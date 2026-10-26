@@ -32,6 +32,15 @@ const toman = (what: string) => z.number().int().positive().describe(`${what} ب
 const page = z.number().int().min(1).optional().describe("شمارهٔ صفحه");
 const confirm = { confirm_token: z.string().optional().describe("فقط بعد از دریافت confirmation_required و تأیید کاربر پر شود") };
 
+const OVERRIDES = z.object({
+  weights: z.record(z.string(), z.number().min(0).max(100)).optional().describe("وزن جدید به‌ازای id معیار"),
+  disable: z.array(z.string()).optional().describe("id معیارهایی که خاموش شوند"),
+  extraKeywords: z.array(z.object({ word: z.string(), weight: z.number().optional(), mode: z.enum(["bonus", "required", "penalty"]).optional() })).optional().describe("کلمهٔ مهم فقط برای همین اجرا"),
+  extraQueries: z.array(z.string()).optional().describe("عبارت جست‌وجوی اضافه؛ {product} = نام محصول"),
+  sources: z.object({ torob: z.boolean(), emalls: z.boolean(), google: z.boolean(), web: z.boolean(), custom: z.boolean() }).partial().optional(),
+  minScore: z.number().min(0).max(100).optional(), excludeDomains: z.array(z.string()).optional(), fetchSites: z.boolean().optional(),
+}).describe("تغییرات فقط برای همین اجرا روی پروفایل");
+
 const PAYER = z.enum(["triboon", "kousha"]);
 const dealLine = z.object({
   kind: z.enum(DEAL_LINE_KINDS).describe(Object.entries(DEAL_LINE_LABELS).map(([k, v]) => `${k}=${v}`).join("، ")),
@@ -111,9 +120,25 @@ export const TOOLS: ToolDef[] = [
   { name: "get_request_timeline", title: "تاریخچهٔ نیاز", description: "رویدادهای سرنخ‌ها و تماس‌های یک نیاز، تازه‌ترین اول.", shape: { requestId: z.number().int() }, ...READ, perm: "pipeline.work", method: "GET", path: (a) => `/api/requests/${a.requestId}/timeline` },
   {
     name: "create_request", title: "ثبت نیاز", description: "نیاز تهاتر تازه (کد BTR-… خودکار). برای شرکت‌های گروه همیشه سازمان خودشان.",
-    shape: { title: z.string().min(2), purpose: z.enum(PURPOSES).optional(), productId: z.number().int().optional(), categoryId: z.number().int().optional(), quantity: z.string().optional(), estimatedValue: toman("ارزش برآوردی").optional(), organizationId: z.number().int().optional() },
+    shape: {
+      title: z.string().min(2), purpose: z.enum(PURPOSES).optional(), productId: z.number().int().optional(), categoryId: z.number().int().optional(), quantity: z.string().optional(),
+      estimatedValue: toman("ارزش برآوردی").optional(), organizationId: z.number().int().optional(),
+      description: z.string().max(4000).optional().describe("توضیحات بیشتر"), links: z.array(z.object({ url: z.string().url(), title: z.string().optional() })).max(10).optional().describe("لینک‌های مرجع (http/https)"),
+      allowDuplicate: z.boolean().optional().describe("اگر نیاز بازِ مشابه هست و کاربر تأیید کرد بازهم ثبت شود"),
+    },
     perm: "requests.create", method: "POST", path: () => "/api/requests", body: (a) => a,
   },
+  {
+    name: "update_request_details", title: "ویرایش مشخصات نیاز", description: "عنوان، توضیحات، لینک‌ها، محصول، مقدار، ارزش یا سازمان نیاز را عوض می‌کند (فقط مسئول، ثبت‌کننده یا مدیر). links کل فهرست جایگزین می‌شود.",
+    shape: {
+      requestId: z.number().int(), title: z.string().min(2).optional(), description: z.string().max(4000).nullable().optional(),
+      links: z.array(z.object({ url: z.string().url(), title: z.string().optional() })).max(10).optional(), productId: z.number().int().nullable().optional(),
+      quantity: z.string().nullable().optional(), estimatedValue: toman("ارزش برآوردی").nullable().optional(), organizationId: z.number().int().nullable().optional(),
+    },
+    perm: "requests.create", method: "PUT", path: (a) => `/api/requests/${a.requestId}/details`, body: ({ requestId: _r, ...rest }) => rest,
+  },
+  { name: "create_product", title: "افزودن محصول", description: "اگر محصولی در فهرست نیست بسازید؛ نام‌های مشابه (فاصله، نیم‌فاصله، املا) تکراری ساخته نمی‌شود و همان قبلی برمی‌گردد (existing=true).", shape: { name: z.string().min(2).max(80), categoryId: z.number().int().optional() }, perm: "requests.create", method: "POST", path: () => "/api/catalog/products", body: (a) => a },
+  { name: "create_organization", title: "افزودن شرکت", description: "شرکت درخواست‌دهندهٔ تازه؛ تکراری ساخته نمی‌شود. فقط تیم تهاتر.", shape: { name: z.string().min(2).max(80) }, perm: "pipeline.work", method: "POST", path: () => "/api/catalog/organizations", body: (a) => a },
   {
     name: "assign_request", title: "اساین نیاز", description: "نیاز را به یک کارشناس بسپارید؛ با cascadeLeads سرنخ‌های باز هم به او می‌روند. فقط مدیر.",
     shape: { requestId: z.number().int(), assigneeId: uuid("کارشناس"), cascadeLeads: z.boolean().optional(), ...confirm },
@@ -132,7 +157,7 @@ export const TOOLS: ToolDef[] = [
     perm: "requests.assign", method: "PATCH", path: (a) => `/api/requests/${a.requestId}`, body: ({ requestId: _r, ...rest }) => rest,
     risk: async (a, call) => (a.status === "cancelled" ? `لغو نیاز ${await nameOf(call, `/api/requests/${a.requestId}`, (d) => `${d.code} — ${d.title}`)}` : null),
   },
-  { name: "get_candidates", title: "کاندیدهای داخلی نیاز", description: "تأمین‌کننده‌های موجود با امتیاز واقعی (تطابق محصول ۴۰، نرخ پاسخ ۳۰، سابقهٔ توافق ۲۰، حضور در لیست ۱۰). q برای جست‌وجوی آزاد.", shape: { requestId: z.number().int(), q: z.string().optional() }, ...READ, perm: "pipeline.work", method: "GET", path: (a) => `/api/requests/${a.requestId}/candidates`, query: (a) => ({ q: a.q }) },
+  { name: "get_candidates", title: "کاندیدهای داخلی نیاز", description: "تأمین‌کننده‌های موجود با امتیاز و ریز محاسبه طبق یک پروفایل امتیازدهی (پیش‌فرض یا profileId از list_scoring_profiles). q برای جست‌وجوی آزاد.", shape: { requestId: z.number().int(), q: z.string().optional(), profileId: z.number().int().optional() }, ...READ, perm: "pipeline.work", method: "GET", path: (a) => `/api/requests/${a.requestId}/candidates`, query: (a) => ({ q: a.q, profileId: a.profileId }) },
   {
     name: "add_leads", title: "افزودن سرنخ به نیاز", description: "تأمین‌کننده‌ها را به پایپ‌لاین نیاز می‌افزاید (مرحلهٔ «جدید»؛ مسئول = مسئول نیاز). بیش از ۱۰ مورد نیاز به تأیید دارد.",
     shape: { requestId: z.number().int(), supplierIds: z.array(uuid("تأمین‌کننده")).min(1).max(50), ...confirm },
@@ -170,7 +195,31 @@ export const TOOLS: ToolDef[] = [
   { name: "get_call_stats", title: "آمار تماس", description: "تماس امروز من/همه، هدف روزانه، نرخ پاسخ ۳۰ روز و شمار سرنخ‌ها در هر مرحله.", shape: {}, ...READ, perm: "pipeline.work", method: "GET", path: () => "/api/calls/stats" },
 
   /* ---------- کشف ---------- */
-  { name: "start_discovery", title: "شروع کشف از وب", description: "کشف داخلی (ترب/ایمالز/گوگل) برای یک نیاز؛ نتیجه با get_discovery.", shape: { requestId: z.number().int() }, perm: "pipeline.work", method: "POST", path: () => "/api/discovery/start", body: (a) => ({ requestId: a.requestId }) },
+  { name: "start_discovery", title: "شروع کشف از وب", description: "کشف داخلی (ترب/ایمالز/گوگل) برای یک نیاز؛ نتیجه با get_discovery.", shape: { requestId: z.number().int(), profileId: z.number().int().optional().describe("پروفایل امتیازدهی؛ خالی = پیش‌فرض"), overrides: OVERRIDES.optional() }, perm: "pipeline.work", method: "POST", path: () => "/api/discovery/start", body: (a) => ({ requestId: a.requestId, profileId: a.profileId, overrides: a.overrides }) },
+  { name: "rescore_candidates", title: "امتیازدهی دوبارهٔ کاندیدهای کشف", description: "کاندیدهای در انتظار تأیید یک نیاز را بدون جست‌وجوی مجدد، با پروفایل یا تنظیم دیگر امتیاز می‌دهد. کاندیدی حذف نمی‌شود؛ ردشده‌ها امتیاز ۰ می‌گیرند.", shape: { requestId: z.number().int(), profileId: z.number().int().optional(), overrides: OVERRIDES.optional() }, perm: "pipeline.work", method: "POST", path: (a) => `/api/discovery/${a.requestId}/rescore`, body: (a) => ({ profileId: a.profileId, overrides: a.overrides }) },
+  { name: "list_scoring_profiles", title: "پروفایل‌های امتیازدهی", description: "پروفایل‌های امتیازدهی کشف و جست‌وجو با معیارها و وزن‌ها. بخوانید تا بدانید برای کاربر چه چیزی مهم است.", shape: {}, ...READ, perm: "pipeline.work", method: "GET", path: () => "/api/scoring/profiles" },
+  { name: "get_scoring_catalog", title: "فهرست معیارهای امتیازدهی", description: "انواع معیار، نشانه‌های سایت، نمونه‌ها و قالب‌های آمادهٔ پروفایل.", shape: {}, ...READ, perm: "pipeline.work", method: "GET", path: () => "/api/scoring/catalog" },
+  {
+    name: "save_scoring_profile", title: "ساخت یا ویرایش پروفایل امتیازدهی", description: "بدون profileId پروفایل تازه می‌سازد (می‌توانید templateKey بدهید)، با profileId ویرایش می‌کند. config شامل criteria[{kind,label,weight,mode(bonus|required|penalty),params…}]، minScore، excludeDomains و … است؛ ورودی اعتبارسنجی و پاک‌سازی می‌شود. فقط مدیر.",
+    shape: { profileId: z.number().int().optional(), name: z.string().min(2).max(60).optional(), description: z.string().max(400).optional(), templateKey: z.string().optional(), config: z.record(z.string(), z.unknown()).optional().describe("ساختار ScoringConfig؛ برای نمونه از list_scoring_profiles بخوانید") },
+    perm: "discovery.configure", method: "POST", path: (a) => (a.profileId ? `/api/scoring/profiles/${a.profileId}` : "/api/scoring/profiles"),
+    run: async (a, call) => {
+      const body = { name: a.name, description: a.description, config: a.config, templateKey: a.templateKey };
+      return a.profileId ? call("PUT", `/api/scoring/profiles/${a.profileId}`, { body }) : call("POST", "/api/scoring/profiles", { body: { ...body, name: a.name ?? "پروفایل ایجنت" } });
+    },
+  },
+  {
+    name: "set_default_scoring_profile", title: "پروفایل پیش‌فرض امتیازدهی", description: "این پروفایل برای همهٔ کشف‌ها و فهرست‌ها پیش‌فرض می‌شود. پرریسک.", shape: { profileId: z.number().int(), ...confirm },
+    perm: "discovery.configure", method: "POST", path: (a) => `/api/scoring/profiles/${a.profileId}/default`, body: () => ({}),
+    risk: async (a, call) => `پروفایل «${await nameOf(call, `/api/scoring/profiles/${a.profileId}`, (d) => d.name)}» برای همهٔ کاربران پیش‌فرض امتیازدهی می‌شود.`,
+  },
+  {
+    name: "archive_scoring_profile", title: "حذف پروفایل امتیازدهی", description: "پروفایل بایگانی می‌شود (پیش‌فرض را نمی‌شود). پرریسک.", shape: { profileId: z.number().int(), ...confirm },
+    perm: "discovery.configure", destructive: true, method: "DELETE", path: (a) => `/api/scoring/profiles/${a.profileId}`, body: () => ({}),
+    risk: async (a, call) => `پروفایل «${await nameOf(call, `/api/scoring/profiles/${a.profileId}`, (d) => d.name)}» حذف (بایگانی) می‌شود.`,
+  },
+  { name: "test_scoring", title: "آزمایش پروفایل روی تأمین‌کننده‌های داخلی", description: "با یک config (ذخیره‌نشده) تأمین‌کننده‌های داخلی یک نیاز را امتیاز می‌دهد و ریز محاسبه را برمی‌گرداند؛ چیزی ذخیره نمی‌شود.", shape: { requestId: z.number().int(), config: z.record(z.string(), z.unknown()), q: z.string().optional() }, ...READ, perm: "pipeline.work", method: "POST", path: () => "/api/scoring/preview", body: (a) => a },
+  { name: "test_domain_scoring", title: "آزمایش پروفایل روی یک دامنه", description: "یک دامنه را (در صورت نیاز با خواندن صفحهٔ اصلی) با config امتیاز می‌دهد و ریز محاسبه را برمی‌گرداند؛ چیزی ذخیره نمی‌شود.", shape: { requestId: z.number().int(), config: z.record(z.string(), z.unknown()), domain: z.string() }, ...READ, perm: "pipeline.work", method: "POST", path: () => "/api/scoring/preview-domain", body: (a) => a },
   { name: "get_discovery", title: "نتیجهٔ کشف", description: "آخرین اجرای کشف و کاندیدهای در انتظار تأیید.", shape: { requestId: z.number().int() }, ...READ, perm: "pipeline.work", method: "GET", path: (a) => `/api/discovery/${a.requestId}` },
   {
     name: "decide_candidates", title: "تأیید/رد کاندیدهای کشف", description: "approve = ساخت تأمین‌کننده و سرنخ؛ reject = حذف از صف. بیش از ۱۰ مورد نیاز به تأیید دارد.",

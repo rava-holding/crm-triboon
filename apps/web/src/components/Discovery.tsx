@@ -2,10 +2,13 @@ import { useEffect, useState } from "react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useSearchParams, Link } from "react-router";
 import { Check, ExternalLink, Globe, ListPlus, Loader2, Radar, Search, Sparkles, X } from "lucide-react";
-import { faNum, fmtShort, type CandidateDto, type RequestDetailDto, type RequestItemDto } from "@triboon/shared";
+import { faNum, fmtShort, type BreakdownItem, type CandidateDto, type RequestDetailDto, type RequestItemDto, type ScoringOverrides } from "@triboon/shared";
 import { api, ApiError } from "../lib/api";
 import { useApp } from "../lib/store";
 import { Chip, DetailModeToggle, Drawer, EmptyHint, ScoreRing, Select } from "./ui";
+import { ScoringRunPanel, emptyOverrides, hasOverrides, useEffectiveConfig } from "./ScoringRunPanel";
+import { ScoreBreakdown } from "./ScoreBreakdown";
+import { barsFrom } from "../lib/scoring";
 
 export default function Discovery() {
   const [params, setParams] = useSearchParams();
@@ -22,10 +25,15 @@ export default function Discovery() {
   const requests = useQuery({ queryKey: ["requests"], queryFn: () => api<RequestItemDto[]>("/requests") });
   const requestId = Number(params.get("request")) || requests.data?.[0]?.id;
   const req = useQuery({ queryKey: ["requests", requestId], queryFn: () => api<RequestDetailDto>(`/requests/${requestId}`), enabled: !!requestId });
+  // پروفایل امتیازدهی انتخاب‌شده (به یاد می‌ماند) و تغییرات فقط برای همین جست‌وجو
+  const [profileId, setProfileIdState] = useState<number | null>(() => { try { return Number(localStorage.getItem("discovery.profile")) || null; } catch { return null; } });
+  const setProfileId = (id: number) => { setProfileIdState(id); try { localStorage.setItem("discovery.profile", String(id)); } catch { /* ذخیره‌سازی در دسترس نیست */ } };
+  const [overrides, setOverrides] = useState<ScoringOverrides>(emptyOverrides);
+  const eff = useEffectiveConfig(profileId, overrides);
   const cands = useQuery({
-    queryKey: ["requests", requestId, "candidates", debounced],
-    queryFn: () => api<CandidateDto[]>(`/requests/${requestId}/candidates${debounced ? `?q=${encodeURIComponent(debounced)}` : ""}`),
-    enabled: !!requestId, placeholderData: keepPreviousData,
+    queryKey: ["requests", requestId, "candidates", debounced, eff.profile?.id, eff.profile?.version, JSON.stringify(overrides)],
+    queryFn: () => api<CandidateDto[]>("/scoring/preview", { method: "POST", body: { requestId, config: eff.config, ...(debounced ? { q: debounced } : {}) } }),
+    enabled: !!requestId && !!eff.config, placeholderData: keepPreviousData,
   });
 
   useEffect(() => setPicked(new Set()), [requestId]);
@@ -70,13 +78,14 @@ export default function Discovery() {
         </div>
       </section>
 
+      <ScoringRunPanel profileId={profileId} onProfile={setProfileId} overrides={overrides} onOverrides={setOverrides} />
+
       <p className="text-[11px] font-bold leading-6 text-mist">
-        امتیاز از داده‌های واقعی محاسبه می‌شود: تطابق محصول (۴۰)، نرخ پاسخ در تماس‌های قبلی (۳۰)، سابقهٔ توافق (۲۰) و حضور در لیست تهاتر فعال (۱۰).
-        {!q && " بدون جست‌وجو فقط تأمین‌کننده‌های هم‌محصول یا هم‌دسته نشان داده می‌شوند."}
+        {!q && "بدون جست‌وجو فقط تأمین‌کننده‌های هم‌محصول یا هم‌دسته نشان داده می‌شوند. "}
         {req.data && !req.data.product && <b className="mt-1 block text-gold-deep">این نیاز محصول ندارد؛ پیشنهادها فقط از روی سابقهٔ تماس و توافق‌اند و ممکن است بی‌ربط باشند. برای نتیجهٔ دقیق‌تر محصول را مشخص کنید یا جست‌وجو کنید.</b>}
       </p>
 
-      {requestId && <WebDiscovery requestId={requestId} />}
+      {requestId && <WebDiscovery requestId={requestId} profileId={eff.profile?.id ?? null} overrides={overrides} />}
 
       {cands.data?.length === 0 && <EmptyHint icon={<Radar size={22} />} text="کاندیدای تازه‌ای پیدا نشد؛ نام یا دامنه را جست‌وجو کنید." />}
 
@@ -128,14 +137,7 @@ export default function Discovery() {
             <div className="scroll-thin flex-1 space-y-4 overflow-y-auto p-5">
               <div>
                 <h4 className="mb-2 text-[10.5px] font-black tracking-wide text-mist">تفکیک امتیاز</h4>
-                <div className="space-y-2.5">
-                  {detail.breakdown.map((b) => (
-                    <div key={b.label}>
-                      <div className="flex justify-between text-[10.5px] font-extrabold text-navy"><span>{b.label}</span><span className="tabular-nums">{faNum(b.value)} از {faNum(b.max)}</span></div>
-                      <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-surface"><div className="h-full rounded-full bg-mint" style={{ width: `${(b.value / b.max) * 100}%` }} /></div>
-                    </div>
-                  ))}
-                </div>
+                <ScoreBreakdown bars={detail.breakdown} />
               </div>
               {detail.products.length > 0 && (
                 <div>
@@ -159,11 +161,11 @@ export default function Discovery() {
 interface AgentLog { client: string | null; queries: string[]; sourcesVisited: string[]; steps: string[]; evidenceUrls: string[]; reason: string | null }
 interface WebState {
   mode: "builtin" | "agent";
-  job: { id: number; kind: string; status: "running" | "done" | "failed" | "waiting_agent"; query: string; log: string[]; aiScored: boolean } | null;
-  candidates: { id: number; name: string; domain: string; city: string | null; source: string; evidence: string | null; score: number; aiReason: string | null; agentLog: AgentLog | null; existing: boolean }[];
+  job: { id: number; kind: string; status: "running" | "done" | "failed" | "waiting_agent"; query: string; log: string[]; aiScored: boolean; profileName: string | null } | null;
+  candidates: { id: number; name: string; domain: string; city: string | null; source: string; evidence: string | null; score: number; aiReason: string | null; agentLog: AgentLog | null; existing: boolean; breakdown: BreakdownItem[] | null }[];
 }
 
-function WebDiscovery({ requestId }: { requestId: number }) {
+function WebDiscovery({ requestId, profileId, overrides }: { requestId: number; profileId: number | null; overrides: ScoringOverrides }) {
   const qc = useQueryClient();
   const { toast } = useApp();
   const [picked, setPicked] = useState<Set<number>>(new Set());
@@ -174,10 +176,16 @@ function WebDiscovery({ requestId }: { requestId: number }) {
   });
   useEffect(() => setPicked(new Set()), [requestId]);
   const start = useMutation({
-    mutationFn: () => api("/discovery/start", { method: "POST", body: { requestId } }),
+    mutationFn: () => api("/discovery/start", { method: "POST", body: { requestId, profileId, ...(hasOverrides(overrides) ? { overrides } : {}) } }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["discovery", requestId] }),
     onError: (e) => toast(e instanceof ApiError ? e.message : "شروع نشد", "danger"),
   });
+  const rescore = useMutation({
+    mutationFn: () => api<{ rescored: number; hidden: number; profile: string }>(`/discovery/${requestId}/rescore`, { method: "POST", body: { profileId, ...(hasOverrides(overrides) ? { overrides } : {}) } }),
+    onSuccess: (r) => { qc.invalidateQueries({ queryKey: ["discovery", requestId] }); toast(`${faNum(r.rescored)} کاندید با «${r.profile}» دوباره امتیاز گرفت${r.hidden ? ` · ${faNum(r.hidden)} مورد فیلتر را رد کرد (امتیاز ۰)` : ""}`, "success"); },
+    onError: (e) => toast(e instanceof ApiError ? e.message : "امتیازدهی دوباره انجام نشد", "danger"),
+  });
+  const [openWhy, setOpenWhy] = useState<number | null>(null);
   const decide = useMutation({
     mutationFn: (action: "approve" | "reject") => api<{ decided: number; leadsCreated: number }>("/discovery/decide", { method: "POST", body: { ids: [...picked], action } }),
     onSuccess: (r, action) => {
@@ -224,7 +232,8 @@ function WebDiscovery({ requestId }: { requestId: number }) {
         <>
           <div className="flex flex-wrap items-center gap-2 text-[11px] font-extrabold text-navy">
             <button onClick={() => setPicked(picked.size === cands.length ? new Set() : new Set(cands.map((c) => c.id)))} className="text-mint-deep hover:underline">{picked.size === cands.length ? "لغو انتخاب همه" : "انتخاب همه"}</button>
-            <span className="text-mist">{faNum(cands.length)} فروشگاه در انتظار تأیید{job?.aiScored && " · امتیاز با هوش مصنوعی"}</span>
+            <span className="text-mist">{faNum(cands.length)} فروشگاه در انتظار تأیید{job?.profileName && ` · امتیاز با «${job.profileName}»`}</span>
+            <button onClick={() => rescore.mutate()} disabled={rescore.isPending} className="rounded-full bg-surface px-3 py-1 text-[10.5px] font-extrabold text-navy hover:bg-surface/70 disabled:opacity-50" title="بدون جست‌وجوی دوباره، با پروفایل و تنظیم فعلی بالا">{rescore.isPending ? "در حال محاسبه…" : "امتیازدهی دوباره با تنظیم فعلی"}</button>
             {picked.size > 0 && (
               <span className="ms-auto flex gap-2">
                 <button onClick={() => decide.mutate("approve")} disabled={decide.isPending} className="btn-triboon px-4 py-1.5 text-[11.5px]"><Check size={13} /> تأیید {faNum(picked.size)} مورد</button>
@@ -248,6 +257,7 @@ function WebDiscovery({ requestId }: { requestId: number }) {
                     <div className="mt-1 flex flex-wrap gap-1">
                       <Chip tone="vio">{({ torob: "ترب", emalls: "ایمالز", google: "گوگل", serpapi: "گوگل", web: "وب", custom: "سفارشی" } as Record<string, string>)[c.source] ?? (c.source.startsWith("agent:") ? `ایجنت ${c.source.slice(6)}` : c.source)}</Chip>
                       {c.existing && <Chip tone="gold">قبلاً در سیستم</Chip>}
+                      {c.breakdown && c.breakdown.length > 0 && <button onClick={() => setOpenWhy(openWhy === c.id ? null : c.id)} className="rounded-full bg-mint/10 px-2 py-0.5 text-[10px] font-extrabold text-mint-deep hover:bg-mint/15">چرا این امتیاز؟</button>}
                       {c.agentLog && <button onClick={() => setOpenLog(openLog === c.id ? null : c.id)} className="rounded-full bg-surface px-2 py-0.5 text-[10px] font-extrabold text-mist hover:text-navy">چطور پیدا شد؟</button>}
                     </div>
                     {openLog === c.id && c.agentLog && (
@@ -259,6 +269,7 @@ function WebDiscovery({ requestId }: { requestId: number }) {
                         {c.agentLog.evidenceUrls.map((u) => <a key={u} href={u} target="_blank" rel="noopener noreferrer" dir="ltr" className="block truncate text-vio hover:underline">{u}</a>)}
                       </div>
                     )}
+                    {openWhy === c.id && c.breakdown && <div className="mt-2 rounded-xl bg-surface/60 p-3"><ScoreBreakdown bars={barsFrom(c.breakdown)} compact /></div>}
                     {c.aiReason && <p className="mt-1 flex items-start gap-1 text-[10.5px] font-bold text-navy/80"><Sparkles size={11} className="mt-0.5 shrink-0 text-mint" /> {c.aiReason}</p>}
                   </div>
                   <ScoreRing score={c.score} size={38} stroke={3.5} />

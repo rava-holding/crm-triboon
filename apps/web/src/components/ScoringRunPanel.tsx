@@ -1,0 +1,160 @@
+import { useMemo, useState } from "react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { ChevronDown, Plus, RotateCcw, SlidersHorizontal, Trash2 } from "lucide-react";
+import { applyOverrides, faNum, weightShares, type CriterionMode, type ScoringConfig, type ScoringOverrides, type ScoringProfile } from "@triboon/shared";
+import { api, ApiError } from "../lib/api";
+import { useCan } from "../lib/auth";
+import { useApp } from "../lib/store";
+import { useProfiles, useScoringCatalog } from "../lib/scoring";
+import { Field, Modal, Select } from "./ui";
+import { RangeField, Switch, TagInput } from "./controls";
+
+export const emptyOverrides: ScoringOverrides = {};
+export const hasOverrides = (o: ScoringOverrides) =>
+  !!(Object.keys(o.weights ?? {}).length || o.disable?.length || o.extraKeywords?.length || o.extraQueries?.length || Object.keys(o.sources ?? {}).length || o.minScore != null || o.excludeDomains?.length || o.fetchSites != null);
+
+/** پروفایل فعلی + تنظیمات «فقط برای همین جست‌وجو». */
+export function useEffectiveConfig(profileId: number | null, overrides: ScoringOverrides) {
+  const profiles = useProfiles();
+  const list = profiles.data ?? [];
+  const profile = list.find((p) => p.id === profileId) ?? list.find((p) => p.isDefault) ?? list[0];
+  const config = useMemo(() => (profile ? applyOverrides(profile.config, overrides) : null), [profile, overrides]);
+  return { profile, config, profiles: list, loading: profiles.isPending };
+}
+
+const MODES: { id: CriterionMode; label: string }[] = [{ id: "bonus", label: "امتیاز مثبت" }, { id: "required", label: "الزامی" }, { id: "penalty", label: "جریمه" }];
+
+export function ScoringRunPanel({ profileId, onProfile, overrides, onOverrides }: {
+  profileId: number | null; onProfile: (id: number) => void; overrides: ScoringOverrides; onOverrides: (o: ScoringOverrides) => void;
+}) {
+  const { profile, config, profiles } = useEffectiveConfig(profileId, overrides);
+  const can = useCan();
+  const aiAvailable = useScoringCatalog().data?.aiAvailable ?? false;
+  const qc = useQueryClient();
+  const { toast } = useApp();
+  const [open, setOpen] = useState(false);
+  const [word, setWord] = useState("");
+  const [wordMode, setWordMode] = useState<CriterionMode>("bonus");
+  const [wordWeight, setWordWeight] = useState(25);
+  const [saving, setSaving] = useState(false);
+  const [saveName, setSaveName] = useState("");
+  const base = profile?.config;
+  const shares = useMemo(() => (config ? weightShares(config) : {}), [config]);
+  const dirty = hasOverrides(overrides);
+  const set = (p: Partial<ScoringOverrides>) => onOverrides({ ...overrides, ...p });
+
+  const saveAs = useMutation({
+    mutationFn: () => api<ScoringProfile>("/scoring/profiles", { method: "POST", body: { name: saveName.trim(), config: config as ScoringConfig } }),
+    onSuccess: (p) => { qc.invalidateQueries({ queryKey: ["scoring", "profiles"] }); onProfile(p.id); onOverrides(emptyOverrides); setSaving(false); toast("به‌عنوان پروفایل جدید ذخیره شد", "success"); },
+    onError: (e) => toast(e instanceof ApiError ? e.message : "ذخیره نشد", "danger"),
+  });
+
+  if (!profile || !base || !config) return null;
+  const src = config.sources;
+  const addWord = () => {
+    const w = word.trim();
+    if (!w) return;
+    set({ extraKeywords: [...(overrides.extraKeywords ?? []), { word: w, weight: wordWeight, mode: wordMode }] });
+    setWord("");
+  };
+
+  return (
+    <section className="glass space-y-3 rounded-3xl p-4 sm:p-5">
+      <header className="flex flex-wrap items-center gap-3">
+        <span className="grid size-8 place-items-center rounded-xl bg-mint/10 text-mint"><SlidersHorizontal size={16} /></span>
+        <div className="min-w-0 flex-1">
+          <h3 className="text-[14px] font-black text-navy-deep">امتیازدهی این جست‌وجو</h3>
+          <p className="text-[10.5px] font-bold text-mist">پروفایل را انتخاب کنید یا فقط برای همین بار چیزهای مهم را تغییر دهید.</p>
+        </div>
+        <div className="w-52"><Select pill value={String(profile.id)} onChange={(v) => { onProfile(Number(v)); onOverrides(emptyOverrides); }} ariaLabel="پروفایل امتیازدهی" options={profiles.map((p) => ({ value: String(p.id), label: p.isDefault ? `${p.name} (پیش‌فرض)` : p.name }))} /></div>
+        <button onClick={() => setOpen((o) => !o)} className={`btn-ghost px-4 py-2 text-[12px] ${dirty ? "border-mint/50 text-mint-deep" : ""}`}>
+          سفارشی‌سازی{dirty ? " ●" : ""} <ChevronDown size={13} className={`transition-transform ${open ? "rotate-180" : ""}`} />
+        </button>
+      </header>
+
+      <div className="flex flex-wrap gap-1.5">
+        {config.criteria.filter((c) => c.enabled && (shares[c.id] || c.mode !== "bonus")).map((c) => (
+          <span key={c.id} className={`rounded-full px-2.5 py-1 text-[10.5px] font-extrabold ${c.mode === "penalty" ? "bg-rose-soft/10 text-rose-soft" : c.mode === "required" ? "bg-gold/15 text-gold-deep" : "bg-surface text-navy/80"}`}>
+            {c.mode === "required" ? "🔒 " : c.mode === "penalty" ? "− " : ""}{c.label}{c.mode === "bonus" ? ` ${faNum(shares[c.id] ?? 0)}٪` : ""}
+          </span>
+        ))}
+        {config.minScore > 0 && <span className="rounded-full bg-surface px-2.5 py-1 text-[10.5px] font-extrabold text-mist">حداقل امتیاز {faNum(config.minScore)}</span>}
+        {dirty && <button onClick={() => onOverrides(emptyOverrides)} className="flex items-center gap-1 rounded-full px-2.5 py-1 text-[10.5px] font-extrabold text-rose-soft hover:bg-rose-soft/10"><RotateCcw size={11} /> برگرداندن به پروفایل</button>}
+      </div>
+
+      {open && (
+        <div className="grid gap-5 border-t border-navy/8 pt-4 lg:grid-cols-2">
+          <div className="space-y-4">
+            <h4 className="text-[11px] font-black text-mist">چه چیزی مهم‌تر باشد؟</h4>
+            {base.criteria.filter((c) => c.mode === "bonus").map((c) => {
+              const off = overrides.disable?.includes(c.id);
+              const w = overrides.weights?.[c.id] ?? c.weight;
+              return (
+                <div key={c.id} className={off || !c.enabled ? "opacity-50" : ""}>
+                  <div className="mb-1 flex items-center gap-2 text-[11.5px] font-extrabold text-navy">
+                    <Switch on={c.enabled && !off} disabled={!c.enabled} label={c.label} onChange={(v) => set({ disable: v ? (overrides.disable ?? []).filter((x) => x !== c.id) : [...(overrides.disable ?? []), c.id] })} />
+                    {c.label}{c.kind === "ai" && !aiAvailable && <span className="rounded-full bg-gold/15 px-2 py-0.5 text-[9.5px] font-extrabold text-gold-deep" title="مدل زبانی تنظیم نیست؛ فقط با ایجنت MCP کار می‌کند">نیازمند مدل یا ایجنت</span>}<span className="ms-auto text-[10px] font-bold text-mist">{!off && c.enabled ? `${faNum(shares[c.id] ?? 0)}٪ سهم` : "خاموش"}</span>
+                  </div>
+                  <RangeField label={`وزن ${c.label}`} value={w} disabled={off || !c.enabled} onChange={(v) => set({ weights: { ...(overrides.weights ?? {}), [c.id]: v } })} />
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="space-y-4">
+            <div>
+              <h4 className="mb-2 text-[11px] font-black text-mist">کلمهٔ مهم برای این جست‌وجو</h4>
+              <div className="flex flex-wrap gap-2">
+                <input value={word} onChange={(e) => setWord(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addWord(); } }} placeholder="مثلاً: گارانتی، عمده، اینماد" aria-label="کلمهٔ مهم" className="field min-w-[160px] flex-1 text-[12.5px]" />
+                <div className="w-36"><Select value={wordMode} onChange={(v) => setWordMode(v as CriterionMode)} ariaLabel="نقش کلمه" options={MODES.map((m) => ({ value: m.id, label: m.label }))} /></div>
+                <button onClick={addWord} disabled={!word.trim()} className="btn-ghost px-3.5 text-[12px] disabled:opacity-50"><Plus size={14} /> افزودن</button>
+              </div>
+              {wordMode !== "required" && <div className="mt-2"><RangeField label="وزن کلمه" value={wordWeight} onChange={setWordWeight} /></div>}
+              <p className="mt-1 text-[10px] font-bold leading-5 text-mist">در نام، شاهد جست‌وجو و متن صفحهٔ اصلی سایت‌ها دنبال می‌شود (خواندن سایت‌ها خودکار روشن می‌شود).</p>
+              {(overrides.extraKeywords ?? []).length > 0 && (
+                <ul className="mt-2 space-y-1">
+                  {overrides.extraKeywords!.map((k, i) => (
+                    <li key={`${k.word}-${i}`} className="flex items-center gap-2 rounded-xl bg-surface/60 px-3 py-1.5 text-[11.5px] font-extrabold text-navy">
+                      {k.word}<span className="text-[10px] text-mist">{MODES.find((m) => m.id === (k.mode ?? "bonus"))?.label}{k.mode !== "required" ? ` · وزن ${faNum(k.weight ?? 15)}` : ""}</span>
+                      <button className="ms-auto text-mist hover:text-rose-soft" aria-label="حذف" onClick={() => set({ extraKeywords: overrides.extraKeywords!.filter((_, j) => j !== i) })}><Trash2 size={13} /></button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+            <Field label="عبارت جست‌وجوی اضافه" hint="{product} = نام محصول"><TagInput tags={overrides.extraQueries ?? []} max={10} onChange={(t) => set({ extraQueries: t })} placeholder="مثلاً: عمده {product}" /></Field>
+            <div>
+              <h4 className="mb-2 text-[11px] font-black text-mist">منبع‌ها</h4>
+              <div className="flex flex-wrap gap-1.5">
+                {([["torob", "ترب"], ["emalls", "ایمالز"], ["google", "گوگل"], ["web", "وب"], ["custom", "سفارشی"]] as const).map(([k, label]) => (
+                  <button key={k} aria-pressed={src[k]} onClick={() => set({ sources: { ...(overrides.sources ?? {}), [k]: !src[k] } })}
+                    className={`rounded-full border px-3 py-1 text-[11px] font-extrabold transition ${src[k] ? "border-vio bg-vio text-white" : "border-navy/12 text-mist hover:text-navy"}`}>{label}</button>
+                ))}
+              </div>
+            </div>
+            <Field label="حداقل امتیاز برای نمایش"><RangeField label="حداقل امتیاز" value={overrides.minScore ?? base.minScore} onChange={(v) => set({ minScore: v })} /></Field>
+            <Field label="دامنه‌هایی که نمی‌خواهیم"><TagInput ltr tags={overrides.excludeDomains ?? []} max={100} onChange={(t) => set({ excludeDomains: t })} placeholder="example.ir" /></Field>
+            <div className="flex items-center justify-between gap-3 text-[12px] font-extrabold text-navy">
+              خواندن صفحهٔ اصلی سایت‌ها (کندتر، دقیق‌تر)
+              <Switch on={config.fetchSites} label="خواندن سایت‌ها" onChange={(v) => set({ fetchSites: v })} />
+            </div>
+          </div>
+
+          {can("discovery.configure") && dirty && (
+            <div className="lg:col-span-2"><button onClick={() => { setSaveName(`${profile.name} (سفارشی)`); setSaving(true); }} className="btn-ghost px-4 py-2 text-[12px]">ذخیرهٔ این تنظیمات به‌عنوان پروفایل جدید</button></div>
+          )}
+        </div>
+      )}
+
+      <Modal open={saving} onClose={() => setSaving(false)}>
+        {saving && (
+          <form onSubmit={(e) => { e.preventDefault(); saveAs.mutate(); }} className="space-y-4 p-6">
+            <h3 className="text-[16px] font-black text-navy-deep">ذخیره به‌عنوان پروفایل</h3>
+            <Field label="نام پروفایل"><input value={saveName} onChange={(e) => setSaveName(e.target.value)} className="field" autoFocus /></Field>
+            <button disabled={saveAs.isPending || saveName.trim().length < 2} className="btn-triboon w-full justify-center py-3 text-[13px] disabled:opacity-50">ذخیره</button>
+          </form>
+        )}
+      </Modal>
+    </section>
+  );
+}

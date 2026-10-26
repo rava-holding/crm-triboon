@@ -19,6 +19,7 @@ ${SERVER_INSTRUCTIONS}
 ## Typical workflows
 - **Assign a request**: list_requests(assignee="unassigned") → list_assignable_users → assign_request(requestId, assigneeId, cascadeLeads).
 - **Find suppliers for a request**: get_request → get_candidates (internal ranking) and/or the discovery tools → add_leads.
+- **Scoring & discovery customisation**: list_scoring_profiles shows what matters to the user (criteria with weights; modes bonus / required / penalty; keywords; cities; site signals; AI questions). start_discovery accepts profileId and per-run overrides (e.g. extraKeywords "گارانتی", extraQueries "عمده {product}"). In agent mode, list_discovery_tasks returns scoring.criteria: answer every ai/keyword/site criterion per candidate in submit_candidates.criteria (value 0..1) and pass siteText from web_read; the server computes the final score. Use test_scoring / test_domain_scoring to preview a config before save_scoring_profile.
 - **Log a call**: get_call_queue or get_lead → log_call(leadId, outcome, note, followUpDays).
 - **Register a deal**: get_lead/search_suppliers → create_deal (needs confirmation) → commission appears in list_commission_entries.
 - **Month end**: generate_settlements(period) → list_settlements → settlement_manager_approve → settlement_finance_approve → settlement_pay (each needs confirmation).

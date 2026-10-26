@@ -33,13 +33,17 @@ export const extraTools: ToolDef[] = [
   },
   {
     name: "submit_candidates", title: "ثبت کاندیدهای کشف‌شده", description:
-      "تأمین‌کننده‌های پیدا‌شده را به صف تأیید کارشناس می‌فرستد (هنوز سرنخ نمی‌شوند). method الزامی است: چه پرس‌وجوهایی زدید، از چه منبع‌هایی دیدید و چه گام‌هایی رفتید؛ در پنل کنار هر کاندید نمایش داده می‌شود. فقط فروشگاه/تأمین‌کنندهٔ واقعی با دامنهٔ خودش؛ بازارچه‌ها (باسلام، دیجی‌کالا…) نه.",
+      "تأمین‌کننده‌های پیدا‌شده را به صف تأیید کارشناس می‌فرستد (هنوز سرنخ نمی‌شوند). امتیاز را خود سرور با پروفایل امتیازدهی همین وظیفه می‌سازد؛ شما فقط به معیارهای اسم‌برده‌شده در list_discovery_tasks پاسخ بدهید. method الزامی است: چه پرس‌وجوهایی زدید، از چه منبع‌هایی دیدید و چه گام‌هایی رفتید؛ در پنل کنار هر کاندید نمایش داده می‌شود. فقط فروشگاه/تأمین‌کنندهٔ واقعی با دامنهٔ خودش؛ بازارچه‌ها (باسلام، دیجی‌کالا…) نه.",
     shape: {
       requestId: z.number().int(),
       candidates: z.array(z.object({
         name: z.string().min(1).describe("نام فروشگاه"), domain: z.string().min(3).describe("دامنه یا آدرس سایت"),
         reason: z.string().optional().describe("چرا مناسب است (جملهٔ کوتاه فارسی)"), evidenceUrls: z.array(z.string().url()).max(5).optional(),
-        relevance: z.number().int().min(0).max(100).optional().describe("امتیاز تناسب با نیاز، ۰ تا ۱۰۰"),
+        relevance: z.number().int().min(0).max(100).optional().describe("امتیاز تناسب با نیاز، ۰ تا ۱۰۰ (برای معیار ai_relevance)"),
+        city: z.string().optional(),
+        criteria: z.array(z.object({ id: z.string().describe("id معیار از scoring.criteria در list_discovery_tasks"), value: z.number().min(0).max(1), note: z.string().optional() })).max(40).optional()
+          .describe("پاسخ شما (۰ تا ۱) به هر معیار پرسشی/هوشمندِ پروفایل؛ بدون آن، معیار در امتیاز نمی‌آید"),
+        siteText: z.string().max(8000).optional().describe("بخشی از متن صفحهٔ اصلی سایت (از web_read) تا معیارهای کلیدواژه و نشانه در سایت بررسی شوند"),
       })).min(1).max(60),
       method: z.object({
         queries: z.array(z.string()).min(1).describe("عبارت‌های جست‌وجو"), sourcesVisited: z.array(z.string()).describe("سایت‌ها/ابزارهایی که بررسی شد"),

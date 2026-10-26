@@ -1,0 +1,38 @@
+import { useQuery } from "@tanstack/react-query";
+import type { Criterion, CriterionKind, ScoringConfig, ScoringProfile } from "@triboon/shared";
+import { api } from "./api";
+
+export interface ScoringCatalog {
+  kinds: { kind: CriterionKind; label: string; hint: string }[];
+  siteSignals: { id: string; label: string }[];
+  presets: { key: string; title: string; criterion: Criterion }[];
+  templates: { key: string; name: string; description: string; config: ScoringConfig }[];
+  aiAvailable: boolean;
+}
+
+export const useProfiles = () => useQuery({ queryKey: ["scoring", "profiles"], queryFn: () => api<ScoringProfile[]>("/scoring/profiles"), staleTime: 60_000 });
+export const useScoringCatalog = () => useQuery({ queryKey: ["scoring", "catalog"], queryFn: () => api<ScoringCatalog>("/scoring/catalog"), staleTime: 10 * 60_000 });
+
+export interface PreviewCandidate {
+  supplierId: string; name: string; domain: string | null; score: number; calls: number; answered: number; deals: number; inList: boolean; products: string[];
+  breakdown: { label: string; value: number; max: number; note?: string; mode?: string; negative?: boolean }[];
+}
+
+export interface DomainPreview {
+  domain: string; existing: boolean; siteRead: boolean; score: number; excluded: boolean; excludedReason: string | null; notes: string[];
+  breakdown: { id: string; label: string; mode: string; weight: number; value: number | null; points: number; note: string; skipped?: boolean }[];
+}
+
+import type { BreakdownItem } from "@triboon/shared";
+
+export interface Bar { label: string; value: number; max: number; note?: string; negative?: boolean; skipped?: boolean; mode?: string }
+
+/** ریز محاسبهٔ ذخیره‌شدهٔ کاندید وب را به نوارهای «امتیاز از سهم» تبدیل می‌کند. */
+export function barsFrom(items: BreakdownItem[]): Bar[] {
+  const used = items.filter((b) => b.mode === "bonus" && !b.skipped);
+  const total = used.reduce((n, b) => n + b.weight, 0);
+  return items.map((b) => ({
+    label: b.label, mode: b.mode, skipped: b.skipped, note: b.note, negative: b.mode === "penalty" && b.points < 0,
+    value: Math.round(Math.abs(b.points)), max: b.mode === "bonus" && !b.skipped && total ? Math.round((b.weight / total) * 100) : Math.round(b.weight),
+  }));
+}
