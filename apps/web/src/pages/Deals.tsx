@@ -1,13 +1,14 @@
 import { useMemo, useState } from "react";
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router";
-import { ChevronLeft, ChevronRight, Handshake, Pencil, Plus } from "lucide-react";
+import { Check, ChevronLeft, ChevronRight, Handshake, Pencil, Plus, Replace } from "lucide-react";
 import {
   DEAL_LINE_LABELS, faNum, fmtMoney, fmtToman, isoToJalali, periodLabel, periodOfInstant, formatJalali, type DealDto, type Period,
 } from "@triboon/shared";
-import { api } from "../lib/api";
+import { api, ApiError } from "../lib/api";
+import { useApp } from "../lib/store";
 import { useCan } from "../lib/auth";
-import { DealFormModal, type DealFormTarget } from "../components/DealForm";
+import { DealFormModal, SupplierPicker, type DealFormTarget } from "../components/DealForm";
 import { Chip, EmptyHint, Select } from "../components/ui";
 
 interface DealsResponse { total: number; totalAmount: number; page: number; items: DealDto[] }
@@ -40,7 +41,9 @@ export default function DealsPage() {
   const [period, setPeriod] = useState("");
   const [page, setPage] = useState(1);
   const [form, setForm] = useState<DealFormTarget | null>(null);
+  const [review, setReview] = useState(false);
   const periods = useMemo(recentPeriods, []);
+  const pending = useQuery({ queryKey: ["deals", "review"], queryFn: () => api<DealDto[]>("/deals/review"), enabled: can("deals.view") });
   const q = useQuery({
     queryKey: ["deals", period, page],
     queryFn: () => api<DealsResponse>(`/deals?page=${page}${period ? `&period=${period}` : ""}`),
@@ -60,6 +63,15 @@ export default function DealsPage() {
           <button onClick={() => setForm({})} className="btn-triboon ms-auto px-4 py-2 text-[12px]"><Plus size={14} /> ثبت توافق</button>
         )}
       </section>
+
+      {(pending.data?.length ?? 0) > 0 && (
+        <button onClick={() => setReview((r) => !r)}
+          className="flex w-full items-center justify-between rounded-2xl border border-gold/40 bg-gold/10 px-4 py-3 text-start text-[12px] font-extrabold text-gold-deep">
+          <span>{faNum(pending.data!.length)} توافق واردشده نیاز به بازبینی نام تأمین‌کننده دارد (تطبیق دقیق نبوده)</span>
+          <span className="text-[11px]">{review ? "بستن" : "بازبینی"}</span>
+        </button>
+      )}
+      {review && pending.data && <ReviewList items={pending.data} />}
 
       {q.data && q.data.items.length === 0 && <EmptyHint icon={<Handshake size={22} />} text="توافقی در این دوره ثبت نشده" />}
 
@@ -98,6 +110,48 @@ export default function DealsPage() {
       )}
 
       <DealFormModal target={form} onClose={() => setForm(null)} />
+    </div>
+  );
+}
+
+/* ---------- بازبینی تطبیق نام ---------- */
+function ReviewList({ items }: { items: DealDto[] }) {
+  const qc = useQueryClient();
+  const { toast } = useApp();
+  const can = useCan();
+  const [moving, setMoving] = useState<string | null>(null);
+  const done = () => { for (const k of ["deals", "credits", "suppliers"]) qc.invalidateQueries({ queryKey: [k] }); };
+  const review = useMutation({
+    mutationFn: ({ id, supplierId }: { id: string; supplierId?: string }) => api(`/deals/${id}/review`, { method: "POST", body: { supplierId } }),
+    onSuccess: () => { done(); setMoving(null); toast("بازبینی ثبت شد", "success"); },
+    onError: (e) => toast(e instanceof ApiError ? e.message : "ثبت نشد", "danger"),
+  });
+  return (
+    <div className="space-y-2.5 rounded-3xl border border-gold/30 p-3">
+      {items.map((d) => (
+        <article key={d.id} className="glass rounded-2xl p-4">
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="min-w-0 flex-1">
+              <div className="text-[13px] font-black text-navy-deep" dir="auto">{d.supplierName}</div>
+              <p className="mt-0.5 text-[10.5px] font-bold text-mist">
+                {d.matchConfidence === "new" ? "تأمین‌کنندهٔ تازه از روی نام ساخته شد" : "فقط با نام تطبیق خورده، نه دامنه"} · {fmtToman(d.total)} · {faNum(formatJalali(isoToJalali(d.dealDate)))}
+              </p>
+              {d.goods && <p className="mt-1 text-[11px] font-bold text-navy/80">{d.goods}</p>}
+            </div>
+            {can("deals.manage") && (
+              <div className="flex gap-2">
+                <button onClick={() => review.mutate({ id: d.id })} disabled={review.isPending} className="btn-ghost px-3 py-1.5 text-[11px] text-growth-deep!"><Check size={13} /> درست است</button>
+                <button onClick={() => setMoving(moving === d.id ? null : d.id)} className="btn-ghost px-3 py-1.5 text-[11px]"><Replace size={13} /> تغییر تأمین‌کننده</button>
+              </div>
+            )}
+          </div>
+          {moving === d.id && (
+            <div className="mt-3 border-t border-navy/8 pt-3">
+              <SupplierPicker onPick={(s) => review.mutate({ id: d.id, supplierId: s.id })} />
+            </div>
+          )}
+        </article>
+      ))}
     </div>
   );
 }

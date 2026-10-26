@@ -137,6 +137,8 @@ export interface DealDto {
   dealDate: string; period: string; goods: string | null; note: string | null; isAsset: boolean;
   cashPaidAmount: number; resoldTo: string | null; usage: "unknown" | "used" | "unused";
   source: string; total: number; lines: DealLineDto[];
+  /** برای توافق‌های واردشده: verified | name | new؛ دستی = null */
+  matchConfidence: string | null; reviewed: boolean;
 }
 export interface CreditBalanceDto { supplierId: string; supplierName: string; kind: CreditKind; granted: number; consumed: number; balance: number }
 

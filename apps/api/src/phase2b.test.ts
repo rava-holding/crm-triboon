@@ -24,7 +24,7 @@ describe.skipIf(!url)("requests, discovery and pipeline API", () => {
   const json = async (res: Response) => (await res.json()) as any;
   const login = async (u: string, p: string) => (await call("/auth/login", { method: "POST", body: { username: u, password: p } })).headers.get("set-cookie")!.split(";")[0];
 
-  let sara: string, org: string, org2: string;
+  let admin: string, sara: string, org: string, org2: string;
   let aviId: number, imajId: number;
   beforeAll(async () => {
     await db.execute(sql`drop schema if exists public cascade; drop schema if exists drizzle cascade; create schema public;`);
@@ -44,7 +44,7 @@ describe.skipIf(!url)("requests, discovery and pipeline API", () => {
       { row: 3, beneficiary: "تریبون", at: new Date(), owner: "هادی", site: "bean.ir", product: "قهوه", contact: null, phone: null, note: "پاسخگو نبودند" },
       { row: 4, beneficiary: "تریبون", at: new Date(), owner: "هادی", site: "pump.ir", product: "پمپ آب", contact: null, phone: null, note: "علاقه داشت" },
     ]));
-    [sara, org, org2] = await Promise.all([login("sara", "sara-pass-123"), login("org1", "org-pass-123"), login("org2", "org-pass-123")]);
+    [admin, sara, org, org2] = await Promise.all([login("admin", "admin-pass-123"), login("sara", "sara-pass-123"), login("org1", "org-pass-123"), login("org2", "org-pass-123")]);
   });
   afterAll(() => close());
 
@@ -96,5 +96,25 @@ describe.skipIf(!url)("requests, discovery and pipeline API", () => {
     expect((await move({ stage: "lost", loseReason: "فقط نقدی کار می‌کنند" })).status).toBe(200);
     const after = await json(await call(`/leads/board?requestId=${reqId}`, { cookie: sara }));
     expect(after.columns.lost.cards[0]).toMatchObject({ id: lead.id, loseReason: "فقط نقدی کار می‌کنند" });
+  });
+
+  it("lists imported deals needing review, moves them and cleans up orphan suppliers", async () => {
+    const [{ sid }] = await db.execute<{ sid: string }>(sql`insert into suppliers (name, name_key, source) values ('قهوه واکا', 'ghahvehvaka', 'import') returning id sid`);
+    const [real] = await db.execute<{ id: string }>(sql`select id from suppliers where domain = 'rio.coffee'`);
+    const [{ did }] = await db.execute<{ did: string }>(sql`insert into deals (supplier_id, deal_date, period, source, import_key, match_confidence)
+      values (${sid}, '2026-08-01', '1405-05', 'import', 'k1', 'new') returning id did`);
+    await db.execute(sql`insert into deal_lines (deal_id, kind, amount) values (${did}, 'list_media', 1000000)`);
+    await db.execute(sql`insert into credit_ledger (supplier_id, kind, entry_type, amount, deal_id, occurred_on) values (${sid}, 'list_media', 'grant', 1000000, ${did}, '2026-08-01')`);
+
+    const pending = await json(await call("/deals/review", { cookie: admin }));
+    expect(pending.map((d: any) => d.id)).toEqual([did]);
+    expect((await call(`/deals/${did}/review`, { method: "POST", cookie: org, body: {} })).status).toBe(403);
+    const moved = await json(await call(`/deals/${did}/review`, { method: "POST", cookie: admin, body: { supplierId: real.id } }));
+    expect(moved).toMatchObject({ supplierId: real.id, reviewed: true });
+    expect(await json(await call("/deals/review", { cookie: admin }))).toEqual([]);
+    const bal = await json(await call(`/credits?supplierId=${real.id}`, { cookie: admin }));
+    expect(bal.find((b: any) => b.kind === "list_media")?.balance).toBe(1_000_000);
+    const [{ n }] = await db.execute<{ n: number }>(sql`select count(*)::int n from suppliers where id = ${sid}`);
+    expect(n).toBe(0); // تأمین‌کنندهٔ یتیم حذف شد
   });
 });

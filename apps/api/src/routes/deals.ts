@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
 import {
   CREDIT_KINDS, DEAL_LINE_KINDS, periodOfIso, type DealDto, type DealLineKind,
@@ -79,6 +79,7 @@ export async function loadDeals(db: Db, where: ReturnType<typeof and> | undefine
       recipientOrgId: d.recipientOrgId, recipientOrg: org, specialistId: d.specialistId, specialist,
       dealDate: d.dealDate, period: d.period, goods: d.goods, note: d.note, isAsset: d.isAsset,
       cashPaidAmount: d.cashPaidAmount, resoldTo: d.resoldTo, usage: d.usage, source: d.source,
+      matchConfidence: d.matchConfidence, reviewed: !!d.reviewedAt,
       total: own.reduce((s, l) => s + l.amount, 0),
       lines: own.map((l) => ({ id: l.id, kind: l.kind as DealLineKind, amount: l.amount, providerOrgId: l.providerOrgId, barterListId: l.barterListId, listKind: l.listKind })),
     };
@@ -101,6 +102,43 @@ export function dealRoutes(deps: AppDeps) {
         select count(*)::int n, coalesce(sum((select sum(amount) from deal_lines l where l.deal_id = d.id)), 0)::text amount
         from deals d where ${period ? sql`d.period = ${period}` : sql`true`} and ${supplierId ? sql`d.supplier_id = ${supplierId}` : sql`true`}`);
       return c.json({ total: n, totalAmount: Number(amount), page, items: await loadDeals(db, where, 50, (page - 1) * 50) });
+    })
+
+    /** توافق‌های واردشده که نامشان با تأمین‌کننده دقیق تطبیق نخورده و هنوز بازبینی نشده‌اند. */
+    .get("/review", requirePerm("deals.view"), async (c) => {
+      const where = and(eq(deals.source, "import"), inArray(deals.matchConfidence, ["name", "new"]), isNull(deals.reviewedAt));
+      return c.json(await loadDeals(db, where, 200, 0));
+    })
+
+    /** تأیید تطبیق، یا انتقال توافق (و اعتبار ثبت‌شده‌اش) به تأمین‌کنندهٔ درست. */
+    .post("/:id/review", requirePerm("deals.manage"), async (c) => {
+      const id = c.req.param("id");
+      if (!isUuid(id)) fail(404, "توافق پیدا نشد");
+      const body = await parseBody(c, z.object({ supplierId: z.string().refine(isUuid, "شناسهٔ تأمین‌کننده نامعتبر است").optional() }));
+      const [deal] = await db.select().from(deals).where(eq(deals.id, id));
+      if (!deal) fail(404, "توافق پیدا نشد");
+      if (body.supplierId) {
+        const [s] = await db.select({ id: suppliers.id }).from(suppliers).where(eq(suppliers.id, body.supplierId));
+        if (!s) fail(400, "تأمین‌کننده پیدا نشد", { supplierId: "نامعتبر" });
+      }
+      await db.transaction(async (tx) => {
+        const moved = body.supplierId && body.supplierId !== deal.supplierId;
+        if (moved) {
+          await tx.update(deals).set({ supplierId: body.supplierId!, leadId: null }).where(eq(deals.id, id));
+          await tx.update(creditLedger).set({ supplierId: body.supplierId! }).where(eq(creditLedger.dealId, id));
+        }
+        await tx.update(deals).set({ reviewedAt: new Date(), updatedAt: new Date() }).where(eq(deals.id, id));
+        // تأمین‌کنندهٔ ساخته‌شده فقط برای همین توافق، بعد از انتقال خالی می‌ماند؛ پاکش می‌کنیم
+        if (moved) {
+          await tx.execute(sql`delete from suppliers s where s.id = ${deal.supplierId} and s.source = 'import'
+            and not exists (select 1 from deals where supplier_id = s.id) and not exists (select 1 from leads where supplier_id = s.id)
+            and not exists (select 1 from call_logs where supplier_id = s.id) and not exists (select 1 from contacts where supplier_id = s.id)
+            and not exists (select 1 from credit_ledger where supplier_id = s.id) and not exists (select 1 from supplier_products where supplier_id = s.id)`);
+        }
+        await audit(tx, { actorId: c.var.user.id, action: "review", entity: "deal", entityId: id, before: { supplierId: deal.supplierId }, after: body });
+      });
+      const [after] = await loadDeals(db, eq(deals.id, id));
+      return c.json(after);
     })
 
     .get("/:id", requirePerm("deals.view"), async (c) => {

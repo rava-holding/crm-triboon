@@ -1,5 +1,5 @@
 import ExcelJS from "exceljs";
-import { desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, isNull, sql } from "drizzle-orm";
 import { jalaliToIso, parseJalali, periodOfIso, squashKey } from "@triboon/shared";
 import type { Db } from "../db/client";
 import { callLogs, dealLines, deals, leads, organizations, suppliers, users, creditLedger } from "../db/schema";
@@ -224,6 +224,12 @@ export async function applyDealImport(db: Db, plan: DealPlan): Promise<DealApply
     }
 
     const already = new Set((await tx.select({ k: deals.importKey }).from(deals).where(eq(deals.source, "import"))).map((r) => r.k));
+    // ردیف‌هایی که پیش از ثبت درجهٔ تطبیق وارد شده بودند، همین‌جا تکمیل می‌شوند
+    for (const d of plan.deals) {
+      if (already.has(d.raw.key)) {
+        await tx.update(deals).set({ matchConfidence: d.match }).where(and(eq(deals.source, "import"), eq(deals.importKey, d.raw.key), isNull(deals.matchConfidence)));
+      }
+    }
     for (const d of plan.deals) {
       if (already.has(d.raw.key)) { report.deals.skippedExisting++; continue; }
       const supplierId = supId.get(d.supplierKey)!;
@@ -241,7 +247,7 @@ export async function applyDealImport(db: Db, plan: DealPlan): Promise<DealApply
         supplierId, leadId: lead?.id ?? null, recipientOrgId: d.recipientOrg ? orgId.get(d.recipientOrg) ?? null : null,
         specialistId: userId.get(d.specialist.username)!, dealDate: d.raw.dateIso!, period: periodOfIso(d.raw.dateIso!),
         goods: d.raw.goods, note: d.raw.note, isAsset: d.isAsset, resoldTo: d.resoldTo, usage: d.usage,
-        source: "import", importKey: d.raw.key,
+        source: "import", importKey: d.raw.key, matchConfidence: d.match,
         legacyCommissionTriboon: fixed3(d.raw.commissionTriboon), legacyCommissionKousha: fixed3(d.raw.commissionKousha),
       }).returning({ id: deals.id });
       report.deals.created++;

@@ -226,6 +226,9 @@ export const deals = pgTable("deals", {
   usage: usageEnum("usage").notNull().default("unknown"),
   source: sourceEnum("source").notNull().default("manual"),
   importKey: text("import_key"),
+  /** درجهٔ اطمینان تطبیق نام توافق با تأمین‌کننده در import: verified | name | new؛ ثبت دستی = null. `reviewedAt` بعد از بازبینی پر می‌شود. */
+  matchConfidence: text("match_confidence"),
+  reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
   /** کمیسیون‌هایی که در اکسل بوده (تومان، بدون گرد کردن)؛ مرجع تست‌های فاز ۳ */
   legacyCommissionTriboon: numeric("legacy_commission_triboon", { precision: 18, scale: 3 }),
   legacyCommissionKousha: numeric("legacy_commission_kousha", { precision: 18, scale: 3 }),
@@ -263,6 +266,11 @@ export const creditLedger = pgTable("credit_ledger", {
   dealId: uuid("deal_id").references(() => deals.id, { onDelete: "set null" }),
   occurredOn: date("occurred_on", { mode: "string" }).notNull(),
   note: text("note"),
+  /** کلید یکتا برای ردیف‌های واردشده (مثلاً «yektanet:<id>») تا import دوباره تکرار نشود */
+  importKey: text("import_key"),
   createdBy: uuid("created_by").references(() => users.id),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-}, (t) => [index("ledger_supplier_idx").on(t.supplierId, t.kind)]);
+}, (t) => [
+  index("ledger_supplier_idx").on(t.supplierId, t.kind),
+  uniqueIndex("ledger_import_key_uq").on(t.importKey),
+]);

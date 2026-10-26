@@ -5,13 +5,14 @@ import { planCallImport, readCallLogs } from "./calls";
 import { applyDealImport, dealTotals, planDealImport, readMonthReportDeals, readOrdKhordadDeals } from "./deals";
 import { activateList, parseListWorkbook, type ListKind } from "./lists";
 import { applyPartners, readPartners } from "./partners";
+import { applyPanelCharges, planPanelCharges, readPanelChargeFile } from "./yektanet";
 
-/** استفاده: etl lists <file> <reportage|backlink> <عنوان> <YYYY-MM-DD> | etl calls <file> | partners <file> | deals <ordibehesht-khordad.xlsx> <month05.xlsx> [--dry] */
+/** استفاده: etl lists <file> <reportage|backlink> <عنوان> <YYYY-MM-DD> | etl calls <file> | yektanet <panel-charges.xls> | partners <file> | deals <ordibehesht-khordad.xlsx> <month05.xlsx> [--dry] */
 const [kind, file, ...rest] = process.argv.slice(2);
 const flags = rest.filter((f) => f.startsWith("--"));
 const extra = rest.filter((f) => !f.startsWith("--"));
 const dry = flags.includes("--dry");
-if (!file || !["calls", "partners", "deals", "lists"].includes(kind)) {
+if (!file || !["calls", "partners", "deals", "lists", "yektanet"].includes(kind)) {
   console.error("usage: etl <calls|partners> <file.xlsx> [--dry]");
   process.exit(1);
 }
@@ -41,6 +42,14 @@ if (kind === "calls") {
     const { db, close } = createDb(requireEnv("DATABASE_URL"));
     const res = await activateList(db, { kind: listKind, title, effectiveFrom, sourceFile: file.split("/").pop(), domains });
     console.log({ id: res.list.id, count: res.count, added: res.diff.added.length, removed: res.diff.removed.length });
+    await close();
+  }
+} else if (kind === "yektanet") {
+  const plan = planPanelCharges(await readPanelChargeFile(file));
+  console.log({ charges: plan.charges.length, rejected: plan.rejected, totalToman: plan.charges.reduce((s, c) => s + c.toman, 0), customers: [...new Set(plan.charges.map((c) => c.customer))] });
+  if (!dry) {
+    const { db, close } = createDb(requireEnv("DATABASE_URL"));
+    console.log(await applyPanelCharges(db, plan));
     await close();
   }
 } else if (kind === "deals") {

@@ -24,7 +24,7 @@ const KIND_OPTIONS = DEAL_LINE_KINDS.map((k) => ({ value: k, label: DEAL_LINE_LA
 const USAGE_OPTIONS = [{ value: "unknown", label: "نامشخص" }, { value: "used", label: "استفاده شده" }, { value: "unused", label: "استفاده نشده" }];
 
 /** انتخاب تأمین‌کننده با جست‌وجو؛ فقط وقتی فرم بدون تأمین‌کنندهٔ ازپیش‌تعیین‌شده باز شود. */
-function SupplierPicker({ onPick }: { onPick: (s: { id: string; name: string }) => void }) {
+export function SupplierPicker({ onPick }: { onPick: (s: { id: string; name: string }) => void }) {
   const [q, setQ] = useState("");
   const [debounced, setDebounced] = useState("");
   useEffect(() => { const t = setTimeout(() => setDebounced(q.trim()), 250); return () => clearTimeout(t); }, [q]);
