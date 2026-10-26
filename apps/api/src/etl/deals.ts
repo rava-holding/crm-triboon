@@ -39,11 +39,11 @@ export const DEAL_NAME_TO_DOMAIN: Record<string, { domain: string; confidence: "
   "تیم گرافیک": { domain: "teamgraphic.ir", confidence: "name" },
 };
 
-/** کارشناس هر شیت. «امیرمحسنی» احتمالاً نام خانوادگی هادی است (همهٔ شرکت‌هایش در لاگ هادی‌اند)؛ فرض، نه قطعیت. */
+/** کارشناس هر شیت. «امیرمحسنی» هنوز مشخص نیست کیست؛ تا روشن شدن، یک کاربر تستی جدا (بدون رمز و غیرفعال) است. */
 const SHEET_SPECIALIST: Record<string, { username: string; name: string }> = {
   "هادی": { username: "hadi", name: "هادی" },
   "ایلیا": { username: "ilya", name: "ایلیا" },
-  "وضعیت": { username: "hadi", name: "هادی" },
+  "وضعیت": { username: "amirmohseni", name: "امیرمحسنی (تستی)" },
 };
 
 const RECIPIENT_ORG: Record<string, string> = { "تریبون": "triboon", "آویشه": "avisheh", "کوشا": "kousha" };
@@ -227,6 +227,7 @@ export async function applyDealImport(db: Db, plan: DealPlan): Promise<DealApply
     // ردیف‌هایی که پیش از ثبت درجهٔ تطبیق وارد شده بودند، همین‌جا تکمیل می‌شوند
     for (const d of plan.deals) {
       if (already.has(d.raw.key)) {
+        await tx.update(deals).set({ specialistId: userId.get(d.specialist.username)! }).where(and(eq(deals.source, "import"), eq(deals.importKey, d.raw.key)));
         await tx.update(deals).set({ matchConfidence: d.match }).where(and(eq(deals.source, "import"), eq(deals.importKey, d.raw.key), isNull(deals.matchConfidence)));
       }
     }
