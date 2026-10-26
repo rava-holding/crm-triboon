@@ -2,7 +2,7 @@ import { sql } from "drizzle-orm";
 import {
   bigint, bigserial, boolean, date, index, integer, jsonb, numeric, pgEnum, pgTable, primaryKey, serial, text, timestamp, uniqueIndex, uuid,
 } from "drizzle-orm/pg-core";
-import { CALL_OUTCOMES, ROLES } from "@triboon/shared";
+import { CALL_OUTCOMES, LINE_TYPES, ROLES, type PayScheme, type RuleConditions } from "@triboon/shared";
 
 export interface PartnerInfo {
   category: string | null;
@@ -274,3 +274,95 @@ export const creditLedger = pgTable("credit_ledger", {
   index("ledger_supplier_idx").on(t.supplierId, t.kind),
   uniqueIndex("ledger_import_key_uq").on(t.importKey),
 ]);
+
+/* ---------- فاز ۳: کمیسیون و تسویه ---------- */
+export const payerEnum = pgEnum("payer", ["triboon", "kousha"]);
+export const settlementStatusEnum = pgEnum("settlement_status", ["draft", "manager_approved", "finance_approved", "paid"]);
+export const lineTypeEnum = pgEnum("settlement_line_type", LINE_TYPES);
+
+/** هر ذخیره، یک نسخهٔ تازه از قواعدِ یک پرداخت‌کننده است؛ نسخهٔ مؤثر = آخرین effectiveFrom ≤ تاریخ توافق. */
+export const commissionRuleSets = pgTable("commission_rule_sets", {
+  id: serial("id").primaryKey(),
+  payer: payerEnum("payer").notNull(),
+  effectiveFrom: date("effective_from", { mode: "string" }).notNull(),
+  note: text("note"),
+  createdBy: uuid("created_by").references(() => users.id),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [index("rule_sets_payer_idx").on(t.payer, t.effectiveFrom)]);
+
+export const commissionRules = pgTable("commission_rules", {
+  id: serial("id").primaryKey(),
+  ruleSetId: integer("rule_set_id").notNull().references(() => commissionRuleSets.id, { onDelete: "cascade" }),
+  priority: integer("priority").notNull(),
+  label: text("label").notNull(),
+  conditions: jsonb("conditions").$type<RuleConditions>().notNull().default({}),
+  ratePct: numeric("rate_pct", { precision: 7, scale: 4 }),
+  fixedAmount: bigint("fixed_amount", { mode: "number" }),
+});
+
+/** طرح پرداخت هر کاربر؛ نسخه‌دار با effectiveFrom. */
+export const paySchemes = pgTable("pay_schemes", {
+  id: serial("id").primaryKey(),
+  userId: uuid("user_id").notNull().references(() => users.id),
+  effectiveFrom: date("effective_from", { mode: "string" }).notNull(),
+  config: jsonb("config").$type<PayScheme>().notNull(),
+  createdBy: uuid("created_by").references(() => users.id),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [index("pay_schemes_user_idx").on(t.userId, t.effectiveFrom)]);
+
+/** کمیسیون هر توافق به ازای هر پرداخت‌کننده. مبالغ میلی‌تومان (هزارم تومان) و صحیح‌اند. */
+export const commissionEntries = pgTable("commission_entries", {
+  id: bigserial("id", { mode: "number" }).primaryKey(),
+  dealId: uuid("deal_id").notNull().references(() => deals.id, { onDelete: "cascade" }),
+  payer: payerEnum("payer").notNull(),
+  payeeId: uuid("payee_id").notNull().references(() => users.id),
+  period: text("period").notNull(),
+  base: bigint("base", { mode: "number" }).notNull(),
+  suggestedMilli: bigint("suggested_milli", { mode: "bigint" }).notNull(),
+  breakdown: jsonb("breakdown").$type<{ kind: string; amount: number; ruleLabel: string | null; ratePct: string | null; fixed: number | null; milli: string }[]>().notNull().default([]),
+  ruleSetId: integer("rule_set_id").references(() => commissionRuleSets.id),
+  /** مبلغ دستی به‌جای پیشنهاد قواعد (با دلیل الزامی) */
+  overrideMilli: bigint("override_milli", { mode: "bigint" }),
+  overrideReason: text("override_reason"),
+  overrideBy: uuid("override_by").references(() => users.id),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  uniqueIndex("entries_deal_payer_uq").on(t.dealId, t.payer),
+  index("entries_period_idx").on(t.period, t.payeeId),
+]);
+
+export const settlements = pgTable("settlements", {
+  id: serial("id").primaryKey(),
+  period: text("period").notNull(),
+  payeeId: uuid("payee_id").notNull().references(() => users.id),
+  status: settlementStatusEnum("status").notNull().default("draft"),
+  totalMilli: bigint("total_milli", { mode: "bigint" }).notNull().default(sql`0`),
+  /** مبلغ نهایی گردشده به تومان صحیح (طبق تنظیم گرد کردن) */
+  roundedTotal: bigint("rounded_total", { mode: "number" }).notNull().default(0),
+  warnings: jsonb("warnings").$type<string[]>().notNull().default([]),
+  schemeSnapshot: jsonb("scheme_snapshot").$type<PayScheme | null>(),
+  managerApprovedBy: uuid("manager_approved_by").references(() => users.id),
+  managerApprovedAt: timestamp("manager_approved_at", { withTimezone: true }),
+  financeApprovedBy: uuid("finance_approved_by").references(() => users.id),
+  financeApprovedAt: timestamp("finance_approved_at", { withTimezone: true }),
+  paidBy: uuid("paid_by").references(() => users.id),
+  paidAt: timestamp("paid_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [uniqueIndex("settlements_period_payee_uq").on(t.period, t.payeeId)]);
+
+export const settlementLines = pgTable("settlement_lines", {
+  id: bigserial("id", { mode: "number" }).primaryKey(),
+  settlementId: integer("settlement_id").notNull().references(() => settlements.id, { onDelete: "cascade" }),
+  type: lineTypeEnum("type").notNull(),
+  payer: payerEnum("payer"),
+  /** علامت‌دار: مثبت = پرداخت به کارشناس، منفی = کسر */
+  amountMilli: bigint("amount_milli", { mode: "bigint" }).notNull(),
+  label: text("label").notNull(),
+  manual: boolean("manual").notNull().default(false),
+  /** اصلاحیه: ماه بسته‌شده‌ای که این تغییر از آن آمده */
+  sourceSettlementId: integer("source_settlement_id").references(() => settlements.id, { onDelete: "set null" }),
+  dealId: uuid("deal_id").references(() => deals.id, { onDelete: "set null" }),
+  createdBy: uuid("created_by").references(() => users.id),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [index("lines_settlement_idx").on(t.settlementId)]);

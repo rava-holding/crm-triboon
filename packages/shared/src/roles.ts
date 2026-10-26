@@ -18,6 +18,12 @@ export const PERMISSIONS = {
   "suppliers.contacts.view": ["admin", "manager", "specialist"],
   "deals.view": ["admin", "manager", "finance", "specialist"],
   "deals.manage": ["admin", "manager", "specialist"],
+  /** کمیسیون و تسویه: کارشناس فقط تسویهٔ خودش را می‌بیند (در API محدود می‌شود). */
+  "commissions.view": ["admin", "manager", "finance", "specialist"],
+  "commissions.manage": ["admin", "manager", "finance"],
+  "commissions.config": ["admin", "manager"],
+  "commissions.approve.manager": ["admin", "manager"],
+  "commissions.approve.finance": ["admin", "finance"],
   "settings.view": ["admin", "manager"],
   "settings.manage": ["admin"],
   "users.manage": ["admin"],

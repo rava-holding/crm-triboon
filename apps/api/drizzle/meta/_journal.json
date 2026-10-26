@@ -29,6 +29,13 @@
       "when": 1793021032865,
       "tag": "0003_phase2b",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1793021328256,
+      "tag": "0004_phase3",
+      "breakpoints": true
     }
   ]
 }

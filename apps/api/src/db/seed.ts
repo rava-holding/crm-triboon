@@ -3,6 +3,7 @@ import { requireEnv } from "../env";
 import { hashPassword, MIN_PASSWORD_LENGTH } from "../lib/password";
 import { createDb, type Db } from "./client";
 import { organizations, users } from "./schema";
+import { ensureDefaultRules } from "../commissions/defaults";
 
 export const ORGANIZATIONS = [
   { code: "triboon", name: "تریبون" },
@@ -15,6 +16,7 @@ export const ORGANIZATIONS = [
 /** idempotent: سازمان‌ها را اضافه می‌کند و اگر مدیر وجود نداشته باشد می‌سازد (رمز موجود را تغییر نمی‌دهد). */
 export async function seed(db: Db, admin: { username: string; password: string; name: string }) {
   await db.insert(organizations).values(ORGANIZATIONS).onConflictDoNothing({ target: organizations.code });
+  await ensureDefaultRules(db);
 
   const username = admin.username.trim().toLowerCase();
   const [existing] = await db.select({ id: users.id }).from(users).where(eq(users.username, username));

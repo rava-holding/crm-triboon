@@ -12,6 +12,8 @@ import { supplierRoutes } from "./routes/suppliers";
 import { callRoutes } from "./routes/calls";
 import { dealRoutes } from "./routes/deals";
 import { listRoutes } from "./routes/lists";
+import { commissionRoutes } from "./routes/commissions";
+import { settlementRoutes } from "./routes/settlements";
 import { dashboardRoutes } from "./routes/dashboard";
 import { requestRoutes } from "./routes/requests";
 import { leadRoutes } from "./routes/leads";
@@ -39,6 +41,8 @@ export function createApp(deps: AppDeps) {
   app.route("/credits", creditRoutes(deps));
   app.route("/requests", requestRoutes(deps));
   app.route("/dashboard", dashboardRoutes(deps));
+  app.route("/commissions", commissionRoutes(deps));
+  app.route("/settlements", settlementRoutes(deps));
   app.route("/leads", leadRoutes(deps));
 
   app.notFound((c) => c.json({ error: "مسیر پیدا نشد" }, 404));

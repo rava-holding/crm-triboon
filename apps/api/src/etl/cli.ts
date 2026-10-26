@@ -5,6 +5,7 @@ import { planCallImport, readCallLogs } from "./calls";
 import { applyDealImport, dealTotals, planDealImport, readMonthReportDeals, readOrdKhordadDeals } from "./deals";
 import { activateList, parseListWorkbook, type ListKind } from "./lists";
 import { applyPartners, readPartners } from "./partners";
+import { applyLegacyCommissions, legacyTotals } from "./commissions";
 import { applyPanelCharges, planPanelCharges, readPanelChargeFile } from "./yektanet";
 
 /** استفاده: etl lists <file> <reportage|backlink> <عنوان> <YYYY-MM-DD> | etl calls <file> | yektanet <panel-charges.xls> | partners <file> | deals <ordibehesht-khordad.xlsx> <month05.xlsx> [--dry] */
@@ -12,6 +13,13 @@ const [kind, file, ...rest] = process.argv.slice(2);
 const flags = rest.filter((f) => f.startsWith("--"));
 const extra = rest.filter((f) => !f.startsWith("--"));
 const dry = flags.includes("--dry");
+if (kind === "commissions") {
+  const { db, close } = createDb(requireEnv("DATABASE_URL"));
+  console.log(await applyLegacyCommissions(db));
+  console.log("totals:", await legacyTotals(db));
+  await close();
+  process.exit(0);
+}
 if (!file || !["calls", "partners", "deals", "lists", "yektanet"].includes(kind)) {
   console.error("usage: etl <calls|partners> <file.xlsx> [--dry]");
   process.exit(1);
