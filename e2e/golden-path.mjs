@@ -1,0 +1,84 @@
+/* مسیر کامل: ورود ← تأمین‌کننده ← نیاز ← کشف داخلی ← پایپ‌لاین ← تماس ← توافق ← تسویه ← پرداخت.
+ * اجرا: `pnpm e2e` (سرور تازه روی DB تست بالا می‌آید). مرورگر: E2E_CHROME یا Chromium نصب‌شدهٔ playwright. */
+import { chromium } from "playwright";
+
+const base = process.env.E2E_BASE ?? "http://127.0.0.1:8799";
+const user = process.env.E2E_USER ?? "admin";
+const pass = process.env.E2E_PASS ?? process.env.ADMIN_PASSWORD;
+if (!pass) throw new Error("E2E_PASS یا ADMIN_PASSWORD را تنظیم کنید");
+
+const browser = await chromium.launch({ headless: true, ...(process.env.E2E_CHROME ? { executablePath: process.env.E2E_CHROME } : {}) });
+const page = await (await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: "fa-IR", colorScheme: "dark" })).newPage();
+const problems = [];
+page.on("pageerror", (e) => problems.push(`pageerror: ${e.message}`));
+page.on("response", (r) => { if (r.status() >= 400 && r.url().includes("/api/") && !r.url().includes("/auth/me")) problems.push(`${r.status()} ${r.url()}`); });
+
+process.on("unhandledRejection", async (e) => { await page.screenshot({ path: process.env.E2E_SHOT ?? "e2e-failure.png" }).catch(() => {}); console.error(e); process.exit(1); });
+let step = 0;
+const ok = (msg) => console.log(`✓ ${++step}. ${msg}`);
+const expectText = async (text, timeout = 8000) => { await page.getByText(text, { exact: false }).first().waitFor({ timeout }); };
+
+await page.goto(`${base}/login`);
+await page.fill("input:not([type=password])", user);
+await page.fill("input[type=password]", pass);
+await page.click("button[type=submit]");
+await page.waitForURL((u) => !u.pathname.startsWith("/login"));
+ok("ورود");
+
+await page.goto(`${base}/suppliers`);
+await page.click("button:has-text('افزودن تأمین‌کننده')");
+await page.fill("form input >> nth=0", "قهوه آزمایشی");
+await page.fill("input[placeholder='example.ir']", "e2e-coffee.ir");
+await page.fill("input[inputmode=tel]", "09121234567");
+await page.click("button:has-text('ثبت تأمین‌کننده')");
+await page.waitForURL(/\/suppliers\/[0-9a-f-]{36}/);
+ok("تأمین‌کنندهٔ دستی ساخته شد");
+
+await page.goto(`${base}/request`);
+await page.fill("input[placeholder^='مثلاً: میکروفون']", "قهوهٔ دفتر e2e");
+await page.click("button:has-text('ثبت نیاز و رفتن به کشف')");
+await page.waitForURL(/discovery\?request=\d+/);
+ok("نیاز ثبت شد و به کشف رفت");
+
+await page.fill("input[placeholder^='جست‌وجوی نام']", "e2e-coffee");
+await page.waitForSelector("button[aria-label='انتخاب']");
+await page.click("button[aria-label='انتخاب']");
+await page.click("button:has-text('افزودن')");
+await expectText("به پایپ‌لاین اضافه شد");
+ok("کاندید داخلی به پایپ‌لاین اضافه شد");
+
+await page.goto(`${base}/pipeline`);
+await page.click("h4:has-text('قهوه آزمایشی')");
+await page.click("button:has-text('ثبت تماس')");
+await page.click("button:has-text('صحبت شد')");
+await page.fill("textarea", "گفت لیست را می‌فرستد");
+await page.click("form button:has-text('ثبت'), button:has-text('ثبت تماس'):below(textarea)");
+await expectText("تماس ثبت شد");
+ok("تماس ثبت شد");
+
+await page.waitForTimeout(600);
+await page.click("button:has-text('ثبت توافق')");
+await page.fill("input[placeholder='مبلغ (تومان)']", "20000000");
+await page.click("button[type=submit]:has-text('ثبت توافق')");
+await page.locator("h3:has-text('ثبت توافق')").waitFor({ state: "detached" });
+ok("توافق با ردیف مبلغ ثبت شد و کارت موفق شد");
+
+await page.goto(`${base}/deals`);
+await expectText("قهوه آزمایشی");
+ok("توافق در فهرست توافق‌ها");
+
+await page.goto(`${base}/reports`);
+await page.click("button:has-text('ساخت یا به‌روزرسانی')");
+await expectText("پیش‌نویس");
+await expectText("۴۰۰٬۰۰۰", 8000).catch(() => expectText("400,000"));
+ok("پیش‌نویس تسویه با کمیسیون ۲٪ (۴۰۰٬۰۰۰ تومان) ساخته شد");
+
+for (const [label, next] of [["تأیید مدیر", "تأیید مالی"], ["تأیید مالی", "ثبت پرداخت"], ["ثبت پرداخت", "پرداخت‌شده"]]) {
+  await page.click(`button:has-text('${label}')`);
+  await expectText(next);
+}
+ok("گردش تأیید مدیر ← مالی ← پرداخت");
+
+await browser.close();
+if (problems.length) { console.error("خطاهای شبکه/صفحه:\n" + problems.join("\n")); process.exit(1); }
+console.log("همه چیز درست بود.");

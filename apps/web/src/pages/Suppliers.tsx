@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowRight, Ban, ExternalLink, Handshake, Pencil, Phone, PhoneCall, Plus, Search, Wallet } from "lucide-react";
+import { UserPlus, ArrowRight, Ban, ExternalLink, Handshake, Pencil, Phone, PhoneCall, Plus, Search, Wallet } from "lucide-react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import {
   CREDIT_LABELS, faNum, fmtDate, fmtInput, fmtShort, fmtToman, fmtTime, formatJalali, isoToJalali, parseToman, periodLabel, relDay, stageById,
@@ -13,7 +13,7 @@ import { LogCallModal, type LogCallTarget } from "../components/LogCallModal";
 import { DealFormModal, type DealFormTarget } from "../components/DealForm";
 import { DealLinesSummary } from "./Deals";
 import { useCan } from "../lib/auth";
-import { Chip, EmptyHint, Select as UiSelect } from "../components/ui";
+import { Chip, EmptyHint, Field, Modal, Select as UiSelect } from "../components/ui";
 
 /* ---------- فهرست ---------- */
 export function SuppliersPage() {
@@ -38,6 +38,8 @@ export function SuppliersPage() {
     placeholderData: keepPreviousData,
   });
   const pages = list.data ? Math.max(1, Math.ceil(list.data.total / list.data.pageSize)) : 1;
+  const [adding, setAdding] = useState(false);
+  const navigate = useNavigate();
 
   return (
     <div className="space-y-4">
@@ -56,6 +58,7 @@ export function SuppliersPage() {
           <input type="checkbox" checked={get("partner") === "1"} onChange={(e) => set("partner", e.target.checked ? "1" : "")} className="size-4 accent-[#c8193f]" />
           پارتنر یکتانت
         </label>
+        <button onClick={() => setAdding(true)} className="btn-triboon ms-auto px-4 py-2 text-[12px]"><UserPlus size={14} /> افزودن تأمین‌کننده</button>
         <label className="flex items-center gap-1.5 text-[11.5px] font-extrabold text-navy">
           <input type="checkbox" checked={get("dnc") === "1"} onChange={(e) => set("dnc", e.target.checked ? "1" : "")} className="size-4 accent-[#c8193f]" />
           تماس نگیرید
@@ -101,6 +104,7 @@ export function SuppliersPage() {
           <button disabled={page >= pages} onClick={() => setParams((p) => { const n = new URLSearchParams(p); n.set("page", String(page + 1)); return n; })} className="btn-ghost px-4 py-2 disabled:opacity-40">بعدی</button>
         </div>
       )}
+      <Modal open={adding} onClose={() => setAdding(false)}>{adding && <AddSupplierForm onDone={(id) => { setAdding(false); navigate(`/suppliers/${id}`); }} />}</Modal>
     </div>
   );
 }
@@ -323,3 +327,32 @@ function ConsumeButton({ supplierId, kind, max }: { supplierId: string; kind: Cr
   );
 }
 
+
+function AddSupplierForm({ onDone }: { onDone: (id: string) => void }) {
+  const qc = useQueryClient();
+  const { toast } = useApp();
+  const [f, setF] = useState({ name: "", domain: "", city: "", contactName: "", phone: "" });
+  const [err, setErr] = useState<ApiError | null>(null);
+  const save = useMutation({
+    mutationFn: () => api<{ id: string }>("/suppliers", { method: "POST", body: Object.fromEntries(Object.entries(f).filter(([, v]) => v.trim())) }),
+    onSuccess: (r) => { qc.invalidateQueries({ queryKey: ["suppliers"] }); toast("تأمین‌کننده افزوده شد", "success"); onDone(r.id); },
+    onError: (e) => setErr(e instanceof ApiError ? e : new ApiError(0, "ثبت نشد")),
+  });
+  const set = (k: keyof typeof f, v: string) => setF((x) => ({ ...x, [k]: v }));
+  return (
+    <form className="space-y-3.5" onSubmit={(e) => { e.preventDefault(); setErr(null); save.mutate(); }}>
+      <h3 className="text-[15px] font-black text-navy-deep">افزودن تأمین‌کننده</h3>
+      <Field label="نام" error={err?.fields?.name}><input value={f.name} onChange={(e) => set("name", e.target.value)} className="field" autoFocus /></Field>
+      <Field label="دامنهٔ وب‌سایت" hint="اختیاری" error={err?.fields?.domain && err.status !== 409 ? err.fields.domain : undefined}>
+        <input value={f.domain} onChange={(e) => set("domain", e.target.value)} dir="ltr" className="field text-left" placeholder="example.ir" />
+      </Field>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Field label="شهر" hint="اختیاری"><input value={f.city} onChange={(e) => set("city", e.target.value)} className="field" /></Field>
+        <Field label="نام مخاطب" hint="اختیاری"><input value={f.contactName} onChange={(e) => set("contactName", e.target.value)} className="field" /></Field>
+      </div>
+      <Field label="شمارهٔ تماس" hint="اختیاری" error={err?.fields?.phone}><input value={f.phone} onChange={(e) => set("phone", e.target.value)} dir="ltr" inputMode="tel" className="field text-left" placeholder="۰۹۱۲…" /></Field>
+      {err && !err.fields?.name && !err.fields?.phone && <p className="rounded-xl bg-rose-soft/10 px-3 py-2 text-[11.5px] font-bold text-rose-soft">{err.message}{err.status === 409 && err.fields?.domain && <Link to={`/suppliers/${err.fields.domain}`} className="ms-2 underline">باز کردن</Link>}</p>}
+      <button disabled={save.isPending || f.name.trim().length < 2} className="btn-triboon w-full justify-center py-2.5 text-[12.5px] disabled:opacity-50">{save.isPending ? "در حال ثبت…" : "ثبت تأمین‌کننده"}</button>
+    </form>
+  );
+}

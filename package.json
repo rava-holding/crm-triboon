@@ -10,6 +10,10 @@
     "test": "pnpm -r test",
     "db:up": "docker compose up -d db",
     "db:migrate": "pnpm --filter @triboon/api db:migrate",
-    "db:seed": "pnpm --filter @triboon/api db:seed"
+    "db:seed": "pnpm --filter @triboon/api db:seed",
+    "e2e": "bash scripts/e2e.sh"
+  },
+  "devDependencies": {
+    "playwright": "1.64.1"
   }
 }

@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { asc, desc, eq, sql, type SQL } from "drizzle-orm";
 import { z } from "zod";
-import { formatPhone } from "@triboon/shared";
+import { formatPhone, normalizeDomain, normalizePhone, squashKey } from "@triboon/shared";
 import { barterRequests, callLogs, categories, contacts, leads, organizations, products, suppliers, users } from "../db/schema";
 import { fail, parseBody, type AppDeps, type AppEnv } from "../context";
 import { audit } from "../lib/audit";
@@ -17,6 +17,14 @@ const PatchBody = z.object({
   city: z.string().trim().max(80).nullable().optional(),
   notes: z.string().trim().max(2000).nullable().optional(),
   doNotContact: z.boolean().optional(),
+});
+
+const CreateBody = z.object({
+  name: z.string().trim().min(2, "نام را وارد کنید").max(200),
+  domain: z.string().trim().max(200).optional(),
+  city: z.string().trim().max(80).optional(),
+  contactName: z.string().trim().max(120).optional(),
+  phone: z.string().trim().max(40).optional(),
 });
 
 /** همهٔ مسیرهای این فایل شمارهٔ تماس را برمی‌گردانند؛ فقط نقش‌های دارای pipeline.work. */
@@ -121,6 +129,28 @@ export function supplierRoutes(deps: AppDeps) {
         leads: lds.map((l) => ({ ...l, nextFollowUpAt: l.nextFollowUpAt?.toISOString() ?? null })),
         calls: history.map((h) => ({ ...h, calledAt: h.calledAt?.toISOString() ?? null })),
       });
+    })
+
+    /** افزودن دستی تأمین‌کننده؛ دامنهٔ تکراری ساخته نمی‌شود و شناسهٔ موجود برگردانده می‌شود. */
+    .post("/", async (c) => {
+      const body = await parseBody(c, CreateBody);
+      const domain = body.domain ? normalizeDomain(body.domain) : null;
+      if (body.domain && !domain) fail(400, "دامنه نامعتبر است", { domain: "نامعتبر" });
+      if (domain) {
+        const [dup] = await db.select({ id: suppliers.id, name: suppliers.name }).from(suppliers).where(eq(suppliers.domain, domain));
+        if (dup) fail(409, `این دامنه قبلاً با نام «${dup.name}» ثبت شده است`, { domain: dup.id });
+      }
+      const phone = body.phone ? normalizePhone(body.phone) : null;
+      if (phone && !phone.phone && !phone.raw) fail(400, "شماره نامعتبر است", { phone: "نامعتبر" });
+      const id = await db.transaction(async (tx) => {
+        const [s] = await tx.insert(suppliers).values({ name: body.name, nameKey: squashKey(body.name), domain, city: body.city ?? null, source: "manual" }).returning({ id: suppliers.id });
+        if (phone || body.contactName) {
+          await tx.insert(contacts).values({ supplierId: s.id, name: body.contactName ?? null, phone: phone?.phone ?? null, phoneRaw: phone?.raw ?? null, channel: phone?.channel ?? "tel" });
+        }
+        await audit(tx, { actorId: c.var.user.id, action: "create", entity: "supplier", entityId: s.id, after: body });
+        return s.id;
+      });
+      return c.json({ id }, 201);
     })
 
     .patch("/:id", async (c) => {

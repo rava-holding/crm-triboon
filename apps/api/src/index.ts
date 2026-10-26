@@ -1,18 +1,39 @@
 import { serve } from "@hono/node-server";
+import { serveStatic } from "@hono/node-server/serve-static";
+import { Hono } from "hono";
 import { createApp } from "./app";
 import { createDb } from "./db/client";
+import { runMigrations } from "./db/migrate";
 import { isProduction, requireEnv } from "./env";
 import { parseMasterKey } from "./lib/secrets";
+import { seed } from "./db/seed";
 
 const { db } = createDb(requireEnv("DATABASE_URL"));
-const app = createApp({
+// در استقرار، مایگریشن و ساخت مدیر اولیه با هر بالا آمدن اجرا می‌شود (idempotent)
+if (process.env.AUTO_MIGRATE === "1") {
+  await runMigrations(db);
+  if (process.env.ADMIN_PASSWORD) {
+    await seed(db, { username: process.env.ADMIN_USERNAME ?? "admin", password: process.env.ADMIN_PASSWORD, name: process.env.ADMIN_NAME ?? "مدیر سیستم" });
+  }
+}
+
+const api = createApp({
   db,
   secretKey: parseMasterKey(requireEnv("APP_SECRET_KEY")),
   secureCookies: isProduction(),
 });
 
+// با WEB_DIST (پوشهٔ build فرانت)، همین سرور فرانت را هم می‌دهد: فایل‌های ثابت + بازگشت به index.html برای مسیرهای SPA
+const app = new Hono();
+app.route("/", api);
+if (process.env.WEB_DIST) {
+  const root = process.env.WEB_DIST;
+  app.use("/*", serveStatic({ root }));
+  app.get("*", serveStatic({ root, path: "index.html" }));
+}
+
 const port = Number(process.env.API_PORT ?? 8787);
 const hostname = process.env.API_HOST ?? "127.0.0.1";
 serve({ fetch: app.fetch, port, hostname }, () => {
-  console.log(`API on http://${hostname}:${port}/api`);
+  console.log(`API on http://${hostname}:${port}/api${process.env.WEB_DIST ? " (+ web)" : ""}`);
 });

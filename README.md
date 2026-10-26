@@ -29,6 +29,8 @@ pnpm typecheck
 pnpm test        # تست‌های یکپارچهٔ API فقط وقتی TEST_DATABASE_URL تنظیم باشد اجرا می‌شوند
 ```
 
+استقرار، پشتیبان‌گیری و انتقال از اکسل: [DEPLOY.md](DEPLOY.md). تست مرورگری مسیر کامل: `pnpm e2e`.
+
 ## نکته‌های امنیتی
 
 - نشست با کوکی `httpOnly` و `SameSite=Lax`؛ فقط هش توکن در DB ذخیره می‌شود.
