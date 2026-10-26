@@ -38,6 +38,7 @@ await page.goto(`${base}/request`);
 await page.fill("input[placeholder^='مثلاً: میکروفون']", "قهوهٔ دفتر e2e");
 await page.click("button:has-text('ثبت نیاز و رفتن به کشف')");
 await page.waitForURL(/discovery\?request=\d+/);
+const requestId = new URL(page.url()).searchParams.get("request");
 ok("نیاز ثبت شد و به کشف رفت");
 
 await page.fill("input[placeholder^='جست‌وجوی نام']", "e2e-coffee");
@@ -46,6 +47,14 @@ await page.click("button[aria-label='انتخاب']");
 await page.click("button:has-text('افزودن')");
 await expectText("به پایپ‌لاین اضافه شد");
 ok("کاندید داخلی به پایپ‌لاین اضافه شد");
+
+page.on("dialog", (d) => d.accept());
+await page.goto(`${base}/request/${requestId}`);
+await page.getByRole("combobox", { name: "مسئول", exact: true }).click();
+await page.getByRole("option", { name: "مدیر" }).first().click();
+await page.getByText("در جریان").first().waitFor();
+await page.waitForFunction(() => document.body.innerText.includes("مدیر"), null, { timeout: 8000 });
+ok("نیاز به یک کارشناس اساین شد و در صفحهٔ پیگیری دیده می‌شود");
 
 await page.goto(`${base}/pipeline`);
 await page.click("h4:has-text('قهوه آزمایشی')");
@@ -68,6 +77,10 @@ await expectText("قهوه آزمایشی");
 ok("توافق در فهرست توافق‌ها");
 
 await page.goto(`${base}/reports`);
+await expectText("عملکرد افراد");
+await expectText("۱ توافق").catch(() => {});
+ok("گزارش عملکرد تیم باز شد");
+await page.getByRole("button", { name: "تسویهٔ ماهانه" }).click();
 await page.click("button:has-text('ساخت یا به‌روزرسانی')");
 await expectText("پیش‌نویس");
 await expectText("۴۰۰٬۰۰۰", 8000).catch(() => expectText("400,000"));

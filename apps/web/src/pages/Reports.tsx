@@ -9,6 +9,7 @@ import { api, ApiError } from "../lib/api";
 import { useCan } from "../lib/auth";
 import { useApp } from "../lib/store";
 import { Chip, EmptyHint, Field, Modal, Select } from "../components/ui";
+import PerformanceTab from "./Performance";
 
 interface Line { id: number; type: LineType; payer: "triboon" | "kousha" | null; amount: string; label: string; manual: boolean; informational: boolean; sourceSettlementId: number | null }
 interface SettlementDto {
@@ -44,23 +45,26 @@ export function recentPeriods(n = 18): Period[] {
 
 export default function ReportsPage() {
   const can = useCan();
-  const [tab, setTab] = useState<"settlements" | "entries">("settlements");
+  const [tab, setTab] = useState<"performance" | "settlements" | "entries">(can("reports.view") ? "performance" : "settlements");
   const [picked, setPicked] = useState<string | null>(null);
   const known = useQuery({ queryKey: ["commission-periods"], queryFn: () => api<string[]>("/commissions/periods") });
   // پیش‌فرض: تازه‌ترین دوره‌ای که داده دارد، وگرنه ماه جاری
   const period = picked ?? known.data?.[0] ?? periodOfInstant(new Date());
   const setPeriod = setPicked;
   const periods = useMemo(() => [...new Set([...recentPeriods(), ...(known.data ?? [])])].sort().reverse(), [known.data]);
+  if (tab === "performance") {
+    return (
+      <div className="space-y-5">
+        <TabBar tab={tab} setTab={setTab} />
+        <PerformanceTab />
+      </div>
+    );
+  }
   return (
     <div className="space-y-5">
       <section className="glass flex flex-wrap items-center gap-3 rounded-3xl p-4">
         <Select pill value={period} onChange={setPeriod} ariaLabel="دورهٔ تسویه" options={periods.map((p) => ({ value: p, label: periodLabel(p) }))} />
-        <div className="flex gap-1.5">
-          {([["settlements", "تسویهٔ ماهانه"], ["entries", "کمیسیون توافق‌ها"]] as const).map(([id, label]) => (
-            <button key={id} onClick={() => setTab(id)}
-              className={`rounded-full px-4 py-2 text-[12px] font-extrabold transition ${tab === id ? "bg-mint/10 text-mint-deep" : "text-navy/75 hover:bg-surface/70"}`}>{label}</button>
-          ))}
-        </div>
+        <TabBar tab={tab} setTab={setTab} inline />
         {can("commissions.manage") && tab === "settlements" && (
           <a href={`/api/settlements/export?period=${period}`} className="btn-ghost ms-auto px-4 py-2 text-[12px]"><Download size={14} /> خروجی Excel</a>
         )}
@@ -68,6 +72,19 @@ export default function ReportsPage() {
       {tab === "settlements" ? <Settlements period={period} /> : <Entries period={period} />}
     </div>
   );
+}
+
+function TabBar({ tab, setTab, inline }: { tab: string; setTab: (t: "performance" | "settlements" | "entries") => void; inline?: boolean }) {
+  const can = useCan();
+  const tabs = [["performance", "عملکرد تیم"], ["settlements", "تسویهٔ ماهانه"], ["entries", "کمیسیون توافق‌ها"]] as const;
+  const bar = (
+    <div className="flex flex-wrap gap-1.5">
+      {tabs.filter(([id]) => (id === "performance" ? can("reports.view") : can("commissions.view"))).map(([id, label]) => (
+        <button key={id} onClick={() => setTab(id)} className={`rounded-full px-4 py-2 text-[12px] font-extrabold transition ${tab === id ? "bg-mint/10 text-mint-deep" : "text-navy/75 hover:bg-surface/70"}`}>{label}</button>
+      ))}
+    </div>
+  );
+  return inline ? bar : <section className="glass rounded-3xl p-3">{bar}</section>;
 }
 
 /* ---------- تسویه‌ها ---------- */

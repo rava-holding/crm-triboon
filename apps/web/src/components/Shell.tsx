@@ -338,7 +338,12 @@ function NotifBell() {
   const [open, setOpen] = useState(false);
   const [seen, setSeen] = useState(0);
   const box = useRef<HTMLDivElement>(null);
+  const navigate = useNavigate();
   const queue = useQuery({ queryKey: ["calls", "queue", "bell"], queryFn: () => api<QueueDto>("/calls/queue"), enabled: can("pipeline.work"), refetchInterval: 120_000 });
+  // نیازهایی که اخیراً به من اساین شده و هنوز دیده نشده‌اند (شناسه‌های دیده‌شده در مرورگر می‌ماند)
+  const assigned = useQuery({ queryKey: ["requests", "list", "bell-assigned"], queryFn: () => api<RequestItemDto[]>("/requests?assignee=me"), enabled: can("pipeline.work"), refetchInterval: 120_000 });
+  const [seenIds, setSeenIds] = useState<number[]>(() => { try { return JSON.parse(localStorage.getItem("tb_seen_assign") ?? "[]"); } catch { return []; } });
+  const fresh = (assigned.data ?? []).filter((r) => r.assignedAt && Date.now() - new Date(r.assignedAt).getTime() < 3 * 86400_000 && !seenIds.includes(r.id));
 
   useEffect(() => {
     const h = (e: MouseEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false); };
@@ -348,12 +353,15 @@ function NotifBell() {
 
   const due = queue.data?.due ?? [];
   const items = due.slice(0, 6);
-  const unread = Math.max(0, due.length - seen);
+  const unread = Math.max(0, due.length - seen) + fresh.length;
   if (!can("pipeline.work")) return null;
 
   return (
     <div ref={box} className="relative">
-      <button onClick={() => { setOpen((o) => !o); setSeen(due.length); }}
+      <button onClick={() => {
+          setOpen((o) => !o); setSeen(due.length);
+          if (fresh.length) { const next = [...new Set([...seenIds, ...fresh.map((r) => r.id)])].slice(-200); setSeenIds(next); try { localStorage.setItem("tb_seen_assign", JSON.stringify(next)); } catch { /* بدون ذخیره‌سازی */ } }
+        }}
         className="relative grid size-9.5 place-items-center rounded-full border border-navy/10 bg-panel/80 text-navy transition hover:border-mint/40 hover:text-mint-deep" aria-label="اعلان‌ها">
         <Bell size={16} />
         {unread > 0 && <span className="absolute -left-0.5 -top-0.5 grid size-4.5 place-items-center rounded-full bg-mint text-[9px] font-black text-white shadow">{faNum(Math.min(unread, 99))}</span>}
@@ -363,7 +371,13 @@ function NotifBell() {
           <motion.div initial={{ opacity: 0, y: 6, scale: 0.98 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 6, scale: 0.98 }}
             className="glass-strong absolute left-0 top-full z-50 mt-2 w-[300px] overflow-hidden rounded-2xl p-1.5">
             <p className="px-3 pb-1 pt-2 text-[10px] font-black text-mist">پیگیری‌های سررسیده</p>
-            {items.length === 0 && <p className="px-3 py-4 text-center text-[11px] font-bold text-mist">پیگیری سررسیده‌ای نیست</p>}
+            {fresh.map((r) => (
+              <button key={`as-${r.id}`} onClick={() => { navigate(`/request/${r.id}`); setOpen(false); }} className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-start transition hover:bg-surface/70">
+                <span className="grid size-7 shrink-0 place-items-center rounded-full bg-vio/10 text-vio"><Inbox size={14} /></span>
+                <span className="min-w-0 flex-1"><span className="block truncate text-[11.5px] font-extrabold text-navy-deep">نیاز تازه به شما اساین شد</span><span className="block truncate text-[10px] font-bold text-mist">{r.code} · {r.title}</span></span>
+              </button>
+            ))}
+            {items.length === 0 && fresh.length === 0 && <p className="px-3 py-4 text-center text-[11px] font-bold text-mist">پیگیری سررسیده‌ای نیست</p>}
             {items.map((i) => {
               const at = i.nextFollowUpAt ? new Date(i.nextFollowUpAt) : null;
               const overdue = followUpTone(at) === "overdue";

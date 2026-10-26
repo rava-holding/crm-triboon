@@ -5,11 +5,11 @@ import {
 } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "react-router";
-import { faNum, fmtDateFull, fmtShort, followUpTone, relDay, stageById, type CallStatsDto, type DashboardDto } from "@triboon/shared";
+import { faNum, fmtDateFull, fmtShort, followUpTone, relDay, stageById, type CallStatsDto, type DashboardDto, type PerformanceReportDto, type RequestItemDto } from "@triboon/shared";
 import { api } from "../lib/api";
 import { useApp } from "../lib/store";
 import { useCan, useMe } from "../lib/auth";
-import { Avatar, Chip, CountUp, SectionLabel } from "./ui";
+import { Avatar, Chip, colorFor, CountUp, SectionLabel } from "./ui";
 
 const ease = [0.22, 1, 0.36, 1] as const;
 const reveal = {
@@ -64,6 +64,8 @@ export default function Dashboard() {
             foot={`ارزش ${fmtShort(k.monthDealsValue)}`} bars={[1, 0, 2, 1, 3, 2, k.monthDeals]} barColor="#008a76" />
         </div>
       </motion.section>
+
+      {ops && <TeamPulse />}
 
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-5">
         {ops && (
@@ -203,5 +205,57 @@ function KpiCard({ icon, tint, label, value, suffix = "", foot, bars, barColor, 
       <div className="mt-0.5 text-[10.5px] font-extrabold text-navy/80">{label}</div>
       <div className="mt-1 text-[9.5px] font-bold leading-4 text-mist/80">{foot}</div>
     </Comp>
+  );
+}
+
+
+/** نوار تیم: وضعیت امروز افراد، نیازهای بدون مسئول و راکد؛ برای کارشناس «نیازهای محول‌شده به من». */
+function TeamPulse() {
+  const can = useCan();
+  const navigate = useNavigate();
+  const manager = can("settings.view");
+  const team = useQuery({ queryKey: ["performance", "today"], queryFn: () => api<PerformanceReportDto>("/reports/performance?range=day"), enabled: manager });
+  const mine = useQuery({ queryKey: ["requests", "list", "me-active"], queryFn: () => api<RequestItemDto[]>("/requests?assignee=me&status=in_progress") });
+  const rows = (team.data?.users ?? []).filter((u) => u.role !== "admin" || u.calls > 0).sort((a, b) => b.calls - a.calls).slice(0, 6);
+  const target = team.data?.targets.dailyCalls ?? 0;
+  if (!manager && !(mine.data?.length)) return null;
+  return (
+    <motion.section {...reveal} className="glass rounded-3xl p-5">
+      <header className="mb-4 flex flex-wrap items-center gap-3">
+        <h3 className="text-[14.5px] font-black text-navy-deep">{manager ? "تیم امروز" : "نیازهای محول‌شده به من"}</h3>
+        {manager && team.data && (
+          <>
+            <button onClick={() => navigate("/request")} className="rounded-full bg-rose-soft/10 px-3 py-1 text-[11px] font-extrabold text-rose-soft hover:bg-rose-soft/15">{faNum(team.data.requests.unassigned)} نیاز بدون مسئول</button>
+            <button onClick={() => navigate("/reports")} className="rounded-full bg-gold/15 px-3 py-1 text-[11px] font-extrabold text-gold-deep hover:bg-gold/25">{faNum(team.data.requests.stale)} نیاز راکد</button>
+            <button onClick={() => navigate("/reports")} className="ms-auto text-[11px] font-extrabold text-mint-deep hover:underline">گزارش کامل تیم</button>
+          </>
+        )}
+      </header>
+      {manager ? (
+        <div className="grid gap-2.5 sm:grid-cols-2 xl:grid-cols-3">
+          {rows.map((u) => (
+            <div key={u.userId} className="light-inset rounded-2xl p-3">
+              <div className="flex items-center gap-2"><Avatar name={u.name} color={colorFor(u.name)} size={26} /><span className="text-[12.5px] font-extrabold text-navy-deep">{u.name}</span>
+                {u.overdue > 0 && <Chip tone="rose" className="ms-auto">{faNum(u.overdue)} عقب‌افتاده</Chip>}</div>
+              <div className="mt-2 flex items-baseline justify-between text-[11px] font-bold text-mist">
+                <span><b className="text-[15px] font-black tabular-nums text-navy-deep">{faNum(u.calls)}</b>{target ? ` از ${faNum(target)}` : ""} تماس امروز</span>
+                <span>{faNum(u.deals)} توافق</span>
+              </div>
+              {target > 0 && <div className="mt-1.5 h-1.5 rounded-full bg-surface"><div className="h-full rounded-full bg-mint" style={{ width: `${Math.min(100, (u.calls / target) * 100)}%` }} /></div>}
+            </div>
+          ))}
+        </div>
+      ) : (
+        <div className="space-y-2">
+          {mine.data?.slice(0, 5).map((r) => (
+            <button key={r.id} onClick={() => navigate(`/request/${r.id}`)} className="light-inset flex w-full items-center gap-3 rounded-2xl p-3 text-start hover:border-mint/30">
+              <span className="ltr rounded-lg bg-vio/8 px-2 py-1 text-[9.5px] font-black text-vio">{r.code}</span>
+              <span className="min-w-0 flex-1 truncate text-[12.5px] font-extrabold text-navy-deep">{r.title}</span>
+              <Chip tone="gold">{faNum(r.leads.active)} در جریان</Chip>
+            </button>
+          ))}
+        </div>
+      )}
+    </motion.section>
   );
 }
