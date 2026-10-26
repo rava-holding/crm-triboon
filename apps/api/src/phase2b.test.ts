@@ -24,7 +24,7 @@ describe.skipIf(!url)("requests, discovery and pipeline API", () => {
   const json = async (res: Response) => (await res.json()) as any;
   const login = async (u: string, p: string) => (await call("/auth/login", { method: "POST", body: { username: u, password: p } })).headers.get("set-cookie")!.split(";")[0];
 
-  let admin: string, sara: string, org: string, org2: string;
+  let sara: string, org: string, org2: string;
   let aviId: number, imajId: number;
   beforeAll(async () => {
     await db.execute(sql`drop schema if exists public cascade; drop schema if exists drizzle cascade; create schema public;`);
@@ -44,7 +44,7 @@ describe.skipIf(!url)("requests, discovery and pipeline API", () => {
       { row: 3, beneficiary: "تریبون", at: new Date(), owner: "هادی", site: "bean.ir", product: "قهوه", contact: null, phone: null, note: "پاسخگو نبودند" },
       { row: 4, beneficiary: "تریبون", at: new Date(), owner: "هادی", site: "pump.ir", product: "پمپ آب", contact: null, phone: null, note: "علاقه داشت" },
     ]));
-    [admin, sara, org, org2] = await Promise.all([login("admin", "admin-pass-123"), login("sara", "sara-pass-123"), login("org1", "org-pass-123"), login("org2", "org-pass-123")]);
+    [sara, org, org2] = await Promise.all([login("sara", "sara-pass-123"), login("org1", "org-pass-123"), login("org2", "org-pass-123")]);
   });
   afterAll(() => close());
 

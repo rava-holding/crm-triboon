@@ -1,13 +1,15 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   PanelRightClose, PanelRightOpen, LayoutDashboard, SquarePen, Radar, SquareKanban, BarChart3, Lock,
-  Bell, Search, Handshake, PhoneCall, Trophy, Clock, Building2, Inbox, Settings, LogOut, Factory,
+  Bell, Search, Handshake, PhoneCall, Clock, Building2, Inbox, Settings, LogOut, Factory,
 } from "lucide-react";
 import { useNavigate } from "react-router";
 import { ROLE_LABELS, type Permission } from "@triboon/shared";
-import { companyById, faNum, followUpTone, relDay, type ViewId } from "../lib/data";
-import { useApp } from "../lib/store";
+import { useQuery } from "@tanstack/react-query";
+import { faNum, followUpTone, relDay, type DashboardDto, type QueueDto, type RequestItemDto, type SupplierListDto } from "@triboon/shared";
+import { api } from "../lib/api";
+import { useApp, type ViewId } from "../lib/store";
 import { useCan, useLogout, useMe } from "../lib/auth";
 import { Avatar, ThemeToggle, Toasts, TriboonLockup, TriboonMark } from "./ui";
 
@@ -74,14 +76,16 @@ export function Shell({ children }: { children: ReactNode }) {
 
 /* ---------- سایدبار دسکتاپ ---------- */
 function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => void }) {
-  const { view, go, deals } = useApp();
+  const { view, go } = useApp();
   const me = useMe();
   const can = useCan();
   const nav = useNav();
   const signOut = useSignOut();
-  const active = deals.filter((d) => !["won", "lost"].includes(d.stage)).length;
-  const won = deals.filter((d) => d.stage === "won");
-  const wonValue = won.reduce((s, d) => s + (d.winInfo?.value ?? d.value), 0);
+  const dash = useQuery({ queryKey: ["dashboard"], queryFn: () => api<DashboardDto>("/dashboard"), enabled: can("dashboard.view") });
+  const active = dash.data?.kpis.activeLeads ?? 0;
+  const wonCount = dash.data?.kpis.monthDeals ?? 0;
+  const wonValue = dash.data?.kpis.monthDealsValue ?? 0;
+  const target = dash.data?.monthlyTarget ?? 0;
 
   return (
     <aside className={`fixed inset-y-0 right-0 z-40 hidden flex-col border-l border-navy/8 bg-panel/80 backdrop-blur-xl transition-[width] duration-300 lg:flex ${collapsed ? "w-[84px]" : "w-[268px]"}`}>
@@ -141,21 +145,21 @@ function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => 
 
         <div className="mt-auto space-y-3 pb-4">
           {/* هدف ماه */}
-          {!collapsed && <div className="light-inset rounded-2xl p-4">
+          {!collapsed && can("dashboard.view") && <div className="light-inset rounded-2xl p-4">
             <div className="flex items-center justify-between text-[11px] font-extrabold text-navy">
-              <span>هدف توافق ماه</span>
-              <span className="text-mint-deep tabular-nums">{faNum(won.length)} از ۲۸</span>
+              <span>هدف توافق این ماه</span>
+              <span className="text-mint-deep tabular-nums">{faNum(wonCount)} از {faNum(target)}</span>
             </div>
             <div className="mt-2.5 h-1.5 overflow-hidden rounded-full bg-surface">
               <motion.div
                 className="h-full rounded-full bg-gradient-to-l from-mint to-mint-deep"
                 initial={{ width: 0 }}
-                animate={{ width: `${Math.min(100, (won.length / 28) * 100)}%` }}
+                animate={{ width: `${target ? Math.min(100, (wonCount / target) * 100) : 0}%` }}
                 transition={{ duration: 1.2, ease: [0.22, 1, 0.36, 1] }}
               />
             </div>
             <p className="mt-2 text-[10px] font-bold leading-5 text-mist">
-              ارزش توافقات: <b className="text-growth-deep tabular-nums">{faNum(Math.round(wonValue / 1_000_000).toLocaleString("en-US"))} میلیون</b>
+              ارزش توافق‌ها: <b className="text-growth-deep tabular-nums">{faNum(Math.round(wonValue / 1_000_000).toLocaleString("en-US"))} میلیون</b>
             </p>
           </div>}
 
@@ -174,9 +178,7 @@ function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => 
               <LogOut size={15} />
             </button>
           </div>
-          {!collapsed && <p className="px-1 text-center text-[9.5px] font-bold text-mist/50">
-            داده‌های پایپ‌لاین هنوز نمونه است (فاز ۰)
-          </p>}
+
         </div>
       </nav>
     </aside>
@@ -274,8 +276,10 @@ function UserMenu() {
 
 /* ---------- جست‌وجوی سراسری ---------- */
 function Finder() {
-  const { requests, deals, setActiveRequest, go, setOpenDeal } = useApp();
+  const navigate = useNavigate();
+  const can = useCan();
   const [q, setQ] = useState("");
+  const [term, setTerm] = useState("");
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
 
@@ -284,50 +288,40 @@ function Finder() {
     document.addEventListener("mousedown", h);
     return () => document.removeEventListener("mousedown", h);
   }, []);
+  useEffect(() => { const t = setTimeout(() => setTerm(q.trim()), 250); return () => clearTimeout(t); }, [q]);
 
-  const res = useMemo(() => {
-    const query = q.trim();
-    if (query.length < 2) return null;
-    const rq = requests.filter((r) => (r.title + r.code).includes(query)).slice(0, 3);
-    const dl = deals.filter((d) => companyById(d.companyId).name.includes(query) || companyById(d.companyId).goods.includes(query)).slice(0, 4);
-    return { rq, dl };
-  }, [q, requests, deals]);
+  const enabled = term.length >= 2;
+  const reqs = useQuery({ queryKey: ["requests", "find", term], queryFn: () => api<RequestItemDto[]>(`/requests?q=${encodeURIComponent(term)}`), enabled });
+  const sups = useQuery({ queryKey: ["suppliers", "find", term], queryFn: () => api<SupplierListDto>(`/suppliers?q=${encodeURIComponent(term)}`), enabled: enabled && can("pipeline.work") });
+  const rq = (reqs.data ?? []).slice(0, 3);
+  const sp = (sups.data?.items ?? []).slice(0, 4);
+  const done = (to: string) => { navigate(to); setOpen(false); setQ(""); };
 
   return (
     <div ref={box} className="relative w-full md:w-72">
       <Search size={15} className="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 text-mist/60" />
-      <input
-        value={q}
-        onChange={(e) => { setQ(e.target.value); setOpen(true); }}
-        onFocus={() => setOpen(true)}
-        placeholder="جست‌وجو در درخواست‌ها و کارت‌ها…"
-        className="field rounded-full! py-2! pr-10! text-[12px]"
-      />
+      <input value={q} onChange={(e) => { setQ(e.target.value); setOpen(true); }} onFocus={() => setOpen(true)}
+        placeholder="جست‌وجوی نیاز یا تأمین‌کننده…" className="field rounded-full! py-2! pr-10! text-[12px]" />
       <AnimatePresence>
-        {open && res && (
-          <motion.div
-            initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 6 }}
-            className="glass-strong absolute inset-x-0 top-full z-50 mt-2 overflow-hidden rounded-2xl p-1.5"
-          >
-            {res.rq.length === 0 && res.dl.length === 0 && (
-              <p className="px-3 py-4 text-center text-[11px] font-bold text-mist">موردی یافت نشد</p>
-            )}
-            {res.rq.length > 0 && <p className="px-3 pb-1 pt-2 text-[9.5px] font-black tracking-wide text-mist/70">درخواست‌های نیاز</p>}
-            {res.rq.map((r) => (
-              <button key={r.id} onClick={() => { setActiveRequest(r.id); go("discovery"); setOpen(false); setQ(""); }}
+        {open && enabled && (reqs.data || sups.data) && (
+          <motion.div initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 6 }}
+            className="glass-strong absolute inset-x-0 top-full z-50 mt-2 overflow-hidden rounded-2xl p-1.5">
+            {rq.length === 0 && sp.length === 0 && <p className="px-3 py-4 text-center text-[11px] font-bold text-mist">موردی یافت نشد</p>}
+            {rq.length > 0 && <p className="px-3 pb-1 pt-2 text-[9.5px] font-black tracking-wide text-mist/70">درخواست‌های نیاز</p>}
+            {rq.map((r) => (
+              <button key={r.id} onClick={() => done(can("pipeline.work") ? `/discovery?request=${r.id}` : "/request")}
                 className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-start transition hover:bg-surface/70">
                 <Inbox size={14} className="shrink-0 text-mint" />
                 <span className="flex-1 truncate text-[12px] font-bold text-navy">{r.title}</span>
                 <span className="ltr text-[9.5px] font-black text-mist/70">{r.code}</span>
               </button>
             ))}
-            {res.dl.length > 0 && <p className="px-3 pb-1 pt-2 text-[9.5px] font-black tracking-wide text-mist/70">کارت‌های پایپ‌لاین</p>}
-            {res.dl.map((d) => (
-              <button key={d.id} onClick={() => { go("pipeline"); setOpenDeal(d.id); setOpen(false); setQ(""); }}
+            {sp.length > 0 && <p className="px-3 pb-1 pt-2 text-[9.5px] font-black tracking-wide text-mist/70">تأمین‌کننده‌ها</p>}
+            {sp.map((s) => (
+              <button key={s.id} onClick={() => done(`/suppliers/${s.id}`)}
                 className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-start transition hover:bg-surface/70">
                 <Building2 size={14} className="shrink-0 text-vio" />
-                <span className="flex-1 truncate text-[12px] font-bold text-navy">{companyById(d.companyId).name}</span>
-                <span className="text-[10px] font-black text-mist">{faNum(d.score)}٪</span>
+                <span className="flex-1 truncate text-[12px] font-bold text-navy" dir="ltr">{s.name}</span>
               </button>
             ))}
           </motion.div>
@@ -337,12 +331,14 @@ function Finder() {
   );
 }
 
-/* ---------- زنگ اعلان‌ها ---------- */
+/* ---------- زنگ اعلان‌ها: پیگیری‌های سررسیده از صف تماس ---------- */
 function NotifBell() {
-  const { deals, go, setOpenDeal, ownerById } = useApp();
+  const { setOpenLead } = useApp();
+  const can = useCan();
   const [open, setOpen] = useState(false);
-  const [read, setRead] = useState<Set<string>>(new Set());
+  const [seen, setSeen] = useState(0);
   const box = useRef<HTMLDivElement>(null);
+  const queue = useQuery({ queryKey: ["calls", "queue", "bell"], queryFn: () => api<QueueDto>("/calls/queue"), enabled: can("pipeline.work"), refetchInterval: 120_000 });
 
   useEffect(() => {
     const h = (e: MouseEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false); };
@@ -350,53 +346,38 @@ function NotifBell() {
     return () => document.removeEventListener("mousedown", h);
   }, []);
 
-  const items = useMemo(() => {
-    const out: { id: string; icon: ReactNode; text: string; sub: string; tone: string; onClick: () => void }[] = [];
-    for (const d of deals) {
-      const tone = followUpTone(d.nextFollowUp);
-      const c = companyById(d.companyId);
-      if (tone === "overdue" && d.stage !== "won" && d.stage !== "lost")
-        out.push({ id: "ov-" + d.id, icon: <PhoneCall size={14} />, text: `پیگیری عقب‌افتاده: ${c.name}`, sub: relDay(d.nextFollowUp) ?? "", tone: "text-rose-soft bg-rose-soft/10", onClick: () => { go("pipeline"); setOpenDeal(d.id); } });
-      else if (tone === "today" && d.stage !== "won" && d.stage !== "lost")
-        out.push({ id: "td-" + d.id, icon: <Clock size={14} />, text: `تماس امروز: ${c.name}`, sub: ownerById(d.owner).name, tone: "text-gold-deep bg-gold/15", onClick: () => { go("pipeline"); setOpenDeal(d.id); } });
-    }
-    const lastWon = deals.filter((d) => d.stage === "won").slice(0, 1)[0];
-    if (lastWon)
-      out.push({ id: "wn-" + lastWon.id, icon: <Trophy size={14} />, text: `توافق ثبت شد: ${companyById(lastWon.companyId).name}`, sub: "به داشبورد KPI اضافه شد", tone: "text-growth-deep bg-growth/10", onClick: () => go("dashboard") });
-    return out.slice(0, 6);
-  }, [deals, go, setOpenDeal, ownerById]);
-
-  const unread = items.filter((i) => !read.has(i.id)).length;
+  const due = queue.data?.due ?? [];
+  const items = due.slice(0, 6);
+  const unread = Math.max(0, due.length - seen);
+  if (!can("pipeline.work")) return null;
 
   return (
     <div ref={box} className="relative">
-      <button
-        onClick={() => { setOpen((o) => !o); setRead(new Set(items.map((i) => i.id))); }}
-        className="relative grid size-9.5 place-items-center rounded-full border border-navy/10 bg-panel/80 text-navy transition hover:border-mint/40 hover:text-mint-deep"
-        aria-label="اعلان‌ها"
-      >
+      <button onClick={() => { setOpen((o) => !o); setSeen(due.length); }}
+        className="relative grid size-9.5 place-items-center rounded-full border border-navy/10 bg-panel/80 text-navy transition hover:border-mint/40 hover:text-mint-deep" aria-label="اعلان‌ها">
         <Bell size={16} />
-        {unread > 0 && (
-          <span className="absolute -left-0.5 -top-0.5 grid size-4.5 place-items-center rounded-full bg-mint text-[9px] font-black text-white shadow">
-            {faNum(unread)}
-          </span>
-        )}
+        {unread > 0 && <span className="absolute -left-0.5 -top-0.5 grid size-4.5 place-items-center rounded-full bg-mint text-[9px] font-black text-white shadow">{faNum(Math.min(unread, 99))}</span>}
       </button>
       <AnimatePresence>
         {open && (
           <motion.div initial={{ opacity: 0, y: 6, scale: 0.98 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 6, scale: 0.98 }}
             className="glass-strong absolute left-0 top-full z-50 mt-2 w-[300px] overflow-hidden rounded-2xl p-1.5">
-            <p className="px-3 pb-1 pt-2 text-[10px] font-black text-mist">اعلان‌های عملیاتی</p>
-            {items.map((i) => (
-              <button key={i.id} onClick={() => { i.onClick(); setOpen(false); }}
-                className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-start transition hover:bg-surface/70">
-                <span className={`grid size-7 shrink-0 place-items-center rounded-full ${i.tone}`}>{i.icon}</span>
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-[11.5px] font-extrabold text-navy-deep">{i.text}</span>
-                  <span className="block text-[10px] font-bold text-mist">{i.sub}</span>
-                </span>
-              </button>
-            ))}
+            <p className="px-3 pb-1 pt-2 text-[10px] font-black text-mist">پیگیری‌های سررسیده</p>
+            {items.length === 0 && <p className="px-3 py-4 text-center text-[11px] font-bold text-mist">پیگیری سررسیده‌ای نیست</p>}
+            {items.map((i) => {
+              const at = i.nextFollowUpAt ? new Date(i.nextFollowUpAt) : null;
+              const overdue = followUpTone(at) === "overdue";
+              return (
+                <button key={i.leadId} onClick={() => { setOpenLead(i.leadId); setOpen(false); }}
+                  className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-start transition hover:bg-surface/70">
+                  <span className={`grid size-7 shrink-0 place-items-center rounded-full ${overdue ? "bg-rose-soft/10 text-rose-soft" : "bg-gold/15 text-gold-deep"}`}>{overdue ? <PhoneCall size={14} /> : <Clock size={14} />}</span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-[11.5px] font-extrabold text-navy-deep" dir="ltr">{i.supplier.name}</span>
+                    <span className="block text-[10px] font-bold text-mist">{relDay(at)} · {i.request.title}</span>
+                  </span>
+                </button>
+              );
+            })}
           </motion.div>
         )}
       </AnimatePresence>
@@ -406,10 +387,12 @@ function NotifBell() {
 
 /* ---------- تب‌بار موبایل ---------- */
 function MobileTabBar() {
-  const { view, go, deals } = useApp();
+  const { view, go } = useApp();
+  const can = useCan();
   // در تب‌بار موبایل جا برای همه نیست؛ کشف و گزارش از منوی دیگر/دسکتاپ در دسترس‌اند
   const nav = useNav().filter((i) => !["discovery", "reports"].includes(i.id));
-  const today = deals.filter((d) => followUpTone(d.nextFollowUp) === "today" && !["won", "lost"].includes(d.stage)).length;
+  const dash = useQuery({ queryKey: ["dashboard"], queryFn: () => api<DashboardDto>("/dashboard"), enabled: can("dashboard.view") });
+  const today = dash.data?.kpis.dueNow ?? 0;
   return (
     <nav className="fixed inset-x-0 bottom-0 z-50 border-t border-navy/8 bg-panel/90 backdrop-blur-xl pb-[env(safe-area-inset-bottom)] lg:hidden">
       <div className="mx-auto grid max-w-md" style={{ gridTemplateColumns: `repeat(${nav.length}, minmax(0, 1fr))` }}>

@@ -66,7 +66,7 @@ export function leadRoutes(deps: AppDeps) {
         ...toLeadCard(row),
         loseNote: lostNote[0]?.n ?? null,
         contacts: contacts.map((ct) => ({ id: ct.id, name: ct.name, phone: ct.phone, phoneDisplay: ct.phone ? formatPhone(ct.phone) : null, channel: ct.channel })),
-        calls: calls.map((k) => ({ id: Number(k.id), at: toIso(k.called_at), outcome: k.outcome, note: k.note, by: k.by, contact: k.contact })),
+        callLog: calls.map((k) => ({ id: Number(k.id), at: toIso(k.called_at), outcome: k.outcome, note: k.note, by: k.by, contact: k.contact })),
         deals: deal,
       });
     })

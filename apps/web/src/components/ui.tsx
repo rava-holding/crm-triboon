@@ -2,7 +2,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalSto
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
 import { X, CheckCircle2, AlertTriangle, Info, Sparkles, Moon, Sun, ChevronDown, Check, PanelRight, Maximize2 } from "lucide-react";
-import { faNum } from "../lib/data";
+import { faNum } from "@triboon/shared";
 import { useApp, type ToastTone } from "../lib/store";
 
 /* ---------- برند ---------- */
@@ -429,7 +429,8 @@ export function Select({ value, onChange, options, placeholder = "انتخاب �
       if (["ArrowDown", "ArrowUp", "Enter", " "].includes(e.key)) { e.preventDefault(); openList(); }
       return;
     }
-    if (e.key === "Escape") { e.preventDefault(); setOpen(false); }
+    // اسکیپ فقط لیست را ببندد، نه مودال/کشوی بالادستی
+    if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); setOpen(false); }
     else if (e.key === "ArrowDown") { e.preventDefault(); setActive((i) => Math.min(options.length - 1, i + 1)); }
     else if (e.key === "ArrowUp") { e.preventDefault(); setActive((i) => Math.max(0, i - 1)); }
     else if (e.key === "Home") { e.preventDefault(); setActive(0); }
@@ -472,3 +473,11 @@ export function Select({ value, onChange, options, placeholder = "انتخاب �
     </>
   );
 }
+
+/** رنگ ثابت برای هر نام (آواتار کارشناس‌ها) */
+const OWNER_COLORS = ["#c8193f", "#0b3d59", "#d97706", "#008a76", "#6d4ab5", "#3d6b8c"];
+export const colorFor = (name: string) => {
+  let h = 0;
+  for (const ch of name) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  return OWNER_COLORS[h % OWNER_COLORS.length];
+};

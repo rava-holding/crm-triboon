@@ -6,9 +6,9 @@ import { AppProvider } from "./lib/store";
 import { RequireAuth, useCan } from "./lib/auth";
 import { Shell } from "./components/Shell";
 import Dashboard from "./components/Dashboard";
-import RequestWizard from "./components/RequestWizard";
 import Discovery from "./components/Discovery";
-import Pipeline, { DealLayer } from "./components/Pipeline";
+import Pipeline, { LeadLayer } from "./components/Pipeline";
+import RequestsPage from "./pages/Requests";
 import LoginPage from "./pages/Login";
 import SettingsPage from "./pages/Settings";
 import CallsPage from "./pages/Calls";
@@ -45,7 +45,7 @@ function Screen() {
           <Route path="suppliers" element={<Guard perm="pipeline.work"><SuppliersPage /></Guard>} />
           <Route path="suppliers/:id" element={<Guard perm="pipeline.work"><SupplierDetailPage /></Guard>} />
           <Route path="deals" element={<Guard perm="deals.view"><DealsPage /></Guard>} />
-          <Route path="request" element={<Guard perm="requests.create"><RequestWizard /></Guard>} />
+          <Route path="request" element={<Guard perm="requests.create"><RequestsPage /></Guard>} />
           <Route path="discovery" element={<Guard perm="pipeline.work"><Discovery /></Guard>} />
           <Route path="pipeline" element={<Guard perm="pipeline.work"><Pipeline /></Guard>} />
           <Route path="settings/*" element={<Guard perm="settings.view"><SettingsPage /></Guard>} />
@@ -68,7 +68,7 @@ export default function App() {
                 <Shell>
                   <Screen />
                 </Shell>
-                <DealLayer />
+                <LeadLayer />
               </AppProvider>
             </RequireAuth>
           } />

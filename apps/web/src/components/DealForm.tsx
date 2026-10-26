@@ -103,7 +103,7 @@ function DealFormBody({ target, onClose }: { target: DealFormTarget; onClose: ()
         : api<DealDto>("/deals", { method: "POST", body: { ...body, supplierId: supplier!.id, leadId: target.leadId ?? null } });
     },
     onSuccess: () => {
-      for (const k of ["deals", "credits", "suppliers", "calls"]) qc.invalidateQueries({ queryKey: [k] });
+      for (const k of ["deals", "credits", "suppliers", "calls", "leads", "dashboard", "requests"]) qc.invalidateQueries({ queryKey: [k] });
       toast(editing ? "توافق ویرایش شد" : "توافق ثبت شد", "success");
       onClose();
     },

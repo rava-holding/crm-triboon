@@ -26,6 +26,7 @@ export const SETTING_SECTIONS: Record<SettingSection, string> = {
 
 export const SETTINGS: SettingDef[] = [
   { key: "calls.dailyTarget", section: "calls", label: "هدف تماس روزانهٔ هر کارشناس", type: "number", default: 20, min: 0 },
+  { key: "deals.monthlyTarget", section: "money", label: "هدف تعداد توافق ماهانه", type: "number", default: 28, min: 0, hint: "برای نوار پیشرفت داشبورد و منوی کناری." },
   { key: "calls.noAnswerFollowUpDays", section: "calls", label: "پیگیری خودکار بعد از «بی‌پاسخ» (روز)", type: "number", default: 2, min: 0 },
   {
     key: "money.settlementRounding", section: "money", label: "گرد کردن مبلغ نهایی تسویه", type: "select", default: "nearest",

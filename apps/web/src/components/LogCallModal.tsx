@@ -14,7 +14,7 @@ export function useLogCall() {
   return useMutation({
     mutationFn: (body: LogCallBody) => api<{ id: number; stage: string; nextFollowUpAt: string | null }>("/calls", { method: "POST", body }),
     onSuccess: () => {
-      for (const key of [["calls"], ["suppliers"]]) qc.invalidateQueries({ queryKey: key });
+      for (const key of [["calls"], ["suppliers"], ["leads"], ["dashboard"], ["requests"]]) qc.invalidateQueries({ queryKey: key });
       toast("تماس ثبت شد", "success");
     },
     onError: (e) => toast(e instanceof ApiError ? e.message : "ثبت تماس انجام نشد", "danger"),

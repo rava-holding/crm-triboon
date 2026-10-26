@@ -180,3 +180,12 @@ export interface BoardDto {
   columns: Record<StageId, { total: number; value: number; cards: LeadCardDto[] }>;
   owners: { id: string; name: string }[];
 }
+
+export interface DashboardDto {
+  period: string; monthlyTarget: number;
+  kpis: { activeLeads: number; inTalk: number; dueNow: number; monthDeals: number; monthDealsValue: number };
+  funnel: { label: string; n: number }[];
+  followUps: LeadCardDto[];
+  requests: RequestItemDto[];
+  activity: { kind: "call" | "deal"; at: string | null; text: string; by: string | null }[];
+}
