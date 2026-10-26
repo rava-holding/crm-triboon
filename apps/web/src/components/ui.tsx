@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
-import { X, CheckCircle2, AlertTriangle, Info, Sparkles, Moon, Sun } from "lucide-react";
+import { X, CheckCircle2, AlertTriangle, Info, Sparkles, Moon, Sun, ChevronDown, Check, PanelRight, Maximize2 } from "lucide-react";
 import { faNum } from "../lib/data";
 import { useApp, type ToastTone } from "../lib/store";
 
@@ -165,7 +166,7 @@ export function Modal({ open, onClose, children, wide = false }: { open: boolean
     <AnimatePresence>
       {open && (
         <motion.div
-          className="fixed inset-0 z-[90] flex items-end justify-center bg-navy-deep/40 backdrop-blur-[3px] sm:items-center sm:p-6"
+          className="fixed inset-0 z-[90] flex items-end justify-center bg-slate-950/45 backdrop-blur-[3px] sm:items-center sm:p-6"
           initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
           onMouseDown={(e) => e.target === e.currentTarget && onClose()}
         >
@@ -187,19 +188,74 @@ export function Modal({ open, onClose, children, wide = false }: { open: boolean
   );
 }
 
-/* ---------- کشو (Drawer) ---------- */
+/* ---------- حالت نمایش جزئیات: کشوی کناری یا مودال (ماندگار در مرورگر) ---------- */
+export type DetailMode = "drawer" | "modal";
+const MODE_KEY = "tb_detail_mode";
+const modeListeners = new Set<() => void>();
+const readMode = (): DetailMode => {
+  try { return localStorage.getItem(MODE_KEY) === "modal" ? "modal" : "drawer"; } catch { return "drawer"; }
+};
+let modeCache = readMode();
+export function setDetailMode(m: DetailMode) {
+  modeCache = m;
+  try { localStorage.setItem(MODE_KEY, m); } catch { /* ذخیره‌سازی در دسترس نیست */ }
+  modeListeners.forEach((l) => l());
+}
+export function useDetailMode() {
+  return useSyncExternalStore(
+    (cb) => { modeListeners.add(cb); return () => { modeListeners.delete(cb); }; },
+    () => modeCache,
+  );
+}
+
+/** دکمهٔ تعویض نمایش جزئیات؛ داخل هدر محتوای Drawer قرار می‌گیرد. */
+export function DetailModeToggle() {
+  const mode = useDetailMode();
+  const toModal = mode === "drawer";
+  return (
+    <button onClick={() => setDetailMode(toModal ? "modal" : "drawer")} aria-label={toModal ? "نمایش به‌صورت مودال" : "نمایش در کشوی کناری"}
+      title={toModal ? "نمایش به‌صورت مودال" : "نمایش در کشوی کناری"}
+      className="hidden size-8 place-items-center rounded-full bg-surface text-mist transition hover:text-navy sm:grid">
+      {toModal ? <Maximize2 size={14} /> : <PanelRight size={14} />}
+    </button>
+  );
+}
+
+/* ---------- کشو (Drawer) — بسته به ترجیح کاربر مودال هم می‌شود ---------- */
 export function Drawer({ open, onClose, children }: { open: boolean; onClose: () => void; children: ReactNode }) {
+  const mode = useDetailMode();
   useEffect(() => {
     const h = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     if (open) window.addEventListener("keydown", h);
     return () => window.removeEventListener("keydown", h);
   }, [open, onClose]);
+  if (mode === "modal") {
+    return (
+      <AnimatePresence>
+        {open && (
+          <motion.div
+            className="fixed inset-0 z-[86] flex items-end justify-center bg-slate-950/45 backdrop-blur-[3px] sm:items-center sm:p-6"
+            initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+            onMouseDown={(e) => e.target === e.currentTarget && onClose()}
+          >
+            <motion.div
+              initial={{ opacity: 0, y: 40, scale: 0.97 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 30, scale: 0.97 }}
+              transition={{ type: "spring", stiffness: 340, damping: 32 }}
+              className="flex max-h-[90dvh] w-full flex-col overflow-hidden rounded-t-3xl bg-ink shadow-2xl sm:max-w-2xl sm:rounded-3xl sm:border sm:border-navy/10"
+            >
+              {children}
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    );
+  }
   return (
     <AnimatePresence>
       {open && (
         <>
           <motion.div
-            className="fixed inset-0 z-[85] bg-navy-deep/35 backdrop-blur-[2px]"
+            className="fixed inset-0 z-[85] bg-slate-950/45 backdrop-blur-[3px]"
             initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
             onClick={onClose}
           />
@@ -310,5 +366,109 @@ export function ThemeToggle() {
         </motion.span>
       </AnimatePresence>
     </button>
+  );
+}
+
+
+/* ---------- انتخاب‌گر سفارشی (جایگزین <select> بومی) ---------- */
+export type SelectOption = { value: string; label: string };
+
+export function Select({ value, onChange, options, placeholder = "انتخاب کنید", disabled, ariaLabel, pill = false, className = "" }: {
+  value: string;
+  onChange: (v: string) => void;
+  options: SelectOption[];
+  placeholder?: string;
+  disabled?: boolean;
+  ariaLabel?: string;
+  /** حالت کپسولی و کوچک برای فیلترها */
+  pill?: boolean;
+  className?: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const [active, setActive] = useState(-1);
+  const [pos, setPos] = useState<{ top: number; left: number; width: number; up: boolean } | null>(null);
+  const btn = useRef<HTMLButtonElement>(null);
+  const list = useRef<HTMLUListElement>(null);
+  const id = useId();
+  const current = options.find((o) => o.value === value);
+
+  const place = () => {
+    const r = btn.current?.getBoundingClientRect();
+    if (!r) return;
+    const room = window.innerHeight - r.bottom;
+    const up = room < 260 && r.top > room;
+    setPos({ top: up ? r.top - 6 : r.bottom + 6, left: r.left, width: Math.max(r.width, 160), up });
+  };
+
+  useLayoutEffect(() => { if (open) place(); }, [open]);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: Event) => {
+      if (e.target instanceof Node && (btn.current?.contains(e.target) || list.current?.contains(e.target))) return;
+      setOpen(false);
+    };
+    window.addEventListener("pointerdown", close);
+    window.addEventListener("resize", place);
+    window.addEventListener("scroll", close, true);
+    return () => {
+      window.removeEventListener("pointerdown", close);
+      window.removeEventListener("resize", place);
+      window.removeEventListener("scroll", close, true);
+    };
+  }, [open]);
+  useEffect(() => {
+    if (open) list.current?.children[active]?.scrollIntoView({ block: "nearest" });
+  }, [active, open]);
+
+  const openList = () => { setActive(Math.max(0, options.findIndex((o) => o.value === value))); setOpen(true); };
+  const pick = (v: string) => { onChange(v); setOpen(false); btn.current?.focus(); };
+
+  const onKey = (e: React.KeyboardEvent) => {
+    if (disabled) return;
+    if (!open) {
+      if (["ArrowDown", "ArrowUp", "Enter", " "].includes(e.key)) { e.preventDefault(); openList(); }
+      return;
+    }
+    if (e.key === "Escape") { e.preventDefault(); setOpen(false); }
+    else if (e.key === "ArrowDown") { e.preventDefault(); setActive((i) => Math.min(options.length - 1, i + 1)); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); setActive((i) => Math.max(0, i - 1)); }
+    else if (e.key === "Home") { e.preventDefault(); setActive(0); }
+    else if (e.key === "End") { e.preventDefault(); setActive(options.length - 1); }
+    else if (e.key === "Enter" || e.key === " ") { e.preventDefault(); if (options[active]) pick(options[active].value); }
+    else if (e.key === "Tab") setOpen(false);
+  };
+
+  return (
+    <>
+      <button
+        ref={btn} type="button" disabled={disabled} onClick={() => (open ? setOpen(false) : openList())} onKeyDown={onKey}
+        role="combobox" aria-expanded={open} aria-haspopup="listbox" aria-controls={id} aria-label={ariaLabel}
+        className={`field flex items-center justify-between gap-2 text-start disabled:cursor-not-allowed disabled:opacity-60 ${
+          pill ? "w-auto max-w-[190px] rounded-full! py-2! ps-3.5! pe-3! text-[11.5px]" : ""} ${open ? "border-mint/55! shadow-[0_0_0_4px_rgba(200,25,63,0.1)]" : ""} ${className}`}
+      >
+        <span className={`min-w-0 truncate ${current ? "" : "text-mist/70"}`}>{current?.label ?? placeholder}</span>
+        <ChevronDown size={pill ? 13 : 15} className={`shrink-0 text-mist transition-transform ${open ? "rotate-180" : ""}`} />
+      </button>
+      {open && pos && createPortal(
+        <ul
+          ref={list} id={id} role="listbox"
+          style={{ position: "fixed", left: pos.left, width: pos.width, ...(pos.up ? { bottom: window.innerHeight - pos.top } : { top: pos.top }), zIndex: 200 }}
+          className="scroll-thin max-h-64 overflow-y-auto rounded-2xl border border-navy/12 bg-panel p-1.5 shadow-[0_18px_50px_-12px_rgba(0,0,0,0.45)]"
+        >
+          {options.map((o, i) => (
+            <li
+              key={o.value} role="option" aria-selected={o.value === value}
+              onPointerEnter={() => setActive(i)} onClick={() => pick(o.value)}
+              className={`flex cursor-pointer items-center justify-between gap-2 rounded-xl px-3 py-2 text-[12.5px] font-bold transition-colors ${
+                i === active ? "bg-mint/10 text-navy-deep" : "text-navy"} ${o.value === value ? "text-mint" : ""}`}
+            >
+              <span className="min-w-0 truncate">{o.label}</span>
+              {o.value === value && <Check size={14} className="shrink-0" />}
+            </li>
+          ))}
+        </ul>,
+        document.body,
+      )}
+    </>
   );
 }

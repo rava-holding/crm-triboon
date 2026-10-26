@@ -5,7 +5,7 @@ import { OUTCOME_LABELS, type CallOutcome, type LogCallBody } from "@triboon/sha
 import { api, ApiError } from "../lib/api";
 import { useApp } from "../lib/store";
 import { CLOSING_OUTCOMES, FOLLOW_UP_OPTIONS, QUEUE_OUTCOMES, defaultFollowUp } from "../lib/outcomes";
-import { Field, Modal } from "./ui";
+import { Field, Modal, Select } from "./ui";
 
 /** بعد از ثبت تماس، همهٔ دادهٔ وابسته به تماس تازه می‌شود. */
 export function useLogCall() {
@@ -72,10 +72,8 @@ function LogCallForm({ target, onClose }: { target: LogCallTarget; onClose: () =
 
         {target.contacts.length > 0 && (
           <Field label="با چه کسی صحبت شد؟">
-            <select value={contactId} onChange={(e) => setContactId(e.target.value)} className="field">
-              <option value="">—</option>
-              {target.contacts.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
-            </select>
+            <Select value={contactId} onChange={setContactId} placeholder="—"
+              options={[{ value: "", label: "—" }, ...target.contacts.map((c) => ({ value: String(c.id), label: c.label }))]} />
           </Field>
         )}
         <Field label="یادداشت" hint="اختیاری">
@@ -84,9 +82,8 @@ function LogCallForm({ target, onClose }: { target: LogCallTarget; onClose: () =
         </Field>
         {!closing && (
           <Field label="پیگیری بعدی">
-            <select value={String(follow)} onChange={(e) => setFollow(e.target.value === "auto" ? "auto" : e.target.value === "null" ? null : Number(e.target.value))} className="field">
-              {FOLLOW_UP_OPTIONS.map((o) => <option key={String(o.value)} value={String(o.value)}>{o.label}</option>)}
-            </select>
+            <Select value={String(follow)} onChange={(v) => setFollow(v === "auto" ? "auto" : v === "null" ? null : Number(v))}
+              options={FOLLOW_UP_OPTIONS.map((o) => ({ value: String(o.value), label: o.label }))} />
           </Field>
         )}
       </div>

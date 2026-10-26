@@ -11,7 +11,7 @@ import {
   type Deal, type StageId,
 } from "../lib/data";
 import { useApp } from "../lib/store";
-import { Avatar, Chip, Drawer, EmptyHint, Modal, ScoreRing } from "./ui";
+import { Avatar, Chip, DetailModeToggle, Drawer, EmptyHint, Modal, ScoreRing } from "./ui";
 
 export default function Pipeline() {
   const { deals, ownerFilter, setOwnerFilter, requestStageChange, setOpenDeal, owners } = useApp();
@@ -76,8 +76,7 @@ export default function Pipeline() {
 
       {/* تخته */}
       <div className="relative">
-        <div className="pointer-events-none absolute inset-y-0 left-0 z-10 w-10 bg-gradient-to-r from-ink-2 to-transparent" />
-        <div className="scroll-thin -mx-4 flex snap-x snap-mandatory gap-3 overflow-x-auto px-4 pb-4 sm:-mx-6 sm:px-6">
+        <div className="scroll-thin -mx-4 flex snap-x snap-mandatory gap-3 overflow-x-auto px-4 pb-4 sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8 scroll-px-4 sm:scroll-px-6 lg:scroll-px-8">
           {STAGES.map((stage) => {
             const cards = visible
               .filter((d) => d.stage === stage.id)
@@ -300,6 +299,7 @@ function DealDrawer({ dealId }: { dealId: string }) {
         </div>
         <div className="flex items-center gap-2">
           <ScoreRing score={d.score} size={48} stroke={4} />
+          <DetailModeToggle />
           <button onClick={() => setOpenDeal(null)} className="grid size-8 place-items-center rounded-full bg-surface text-mist hover:text-navy" aria-label="بستن">
             <X size={15} />
           </button>

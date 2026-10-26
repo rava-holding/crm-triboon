@@ -9,7 +9,7 @@ import {
 import { api, ApiError } from "../lib/api";
 import { useCan, useMe } from "../lib/auth";
 import { useApp } from "../lib/store";
-import { Avatar, Chip, EmptyHint, Field, Modal } from "../components/ui";
+import { Avatar, Chip, EmptyHint, Field, Modal, Select } from "../components/ui";
 
 export default function SettingsPage() {
   const can = useCan();
@@ -141,15 +141,12 @@ function UserForm({ user, orgs, self, onDone }: { user: UserDto | null; orgs: Or
             dir="ltr" className="field text-left disabled:opacity-60" required autoComplete="off" />
         </Field>
         <Field label="نقش" error={err?.fields?.role}>
-          <select value={form.role} onChange={(e) => set("role", e.target.value as Role)} disabled={self} className="field disabled:opacity-60">
-            {ROLES.map((r) => <option key={r} value={r}>{ROLE_LABELS[r]}</option>)}
-          </select>
+          <Select value={form.role} onChange={(v) => set("role", v as Role)} disabled={self}
+            options={ROLES.map((r) => ({ value: r, label: ROLE_LABELS[r] }))} />
         </Field>
         <Field label="سازمان" hint={form.role === "org_member" ? "الزامی" : "اختیاری"} error={err?.fields?.organizationId}>
-          <select value={form.organizationId ?? ""} onChange={(e) => set("organizationId", e.target.value ? Number(e.target.value) : null)} className="field">
-            <option value="">—</option>
-            {orgs.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
-          </select>
+          <Select value={String(form.organizationId ?? "")} onChange={(v) => set("organizationId", v ? Number(v) : null)} placeholder="—"
+            options={[{ value: "", label: "—" }, ...orgs.map((o) => ({ value: String(o.id), label: o.name }))]} />
         </Field>
         <Field label={user ? "رمز عبور جدید" : "رمز عبور"} hint={user ? "خالی = بدون تغییر" : "حداقل ۸ کاراکتر"} error={err?.fields?.password}>
           <input type="password" value={form.password} onChange={(e) => set("password", e.target.value)}
@@ -246,9 +243,7 @@ function SettingRow({ setting, editable }: { setting: SettingDto; editable: bool
       <Field label={def.label} hint={def.type === "secret" ? (setting.isSet ? "تنظیم شده" : "تنظیم نشده") : def.hint} error={err}>
         <div className="flex gap-2">
           {def.type === "select" ? (
-            <select value={String(value)} onChange={(e) => setValue(e.target.value)} disabled={!editable} className="field">
-              {def.options!.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-            </select>
+            <Select value={String(value)} onChange={setValue} disabled={!editable} options={def.options!} />
           ) : (
             <input
               type={def.type === "number" ? "number" : def.type === "secret" ? "password" : "text"}

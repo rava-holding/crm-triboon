@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
-  LayoutDashboard, SquarePen, Radar, SquareKanban, BarChart3, Lock,
+  PanelRightClose, PanelRightOpen, LayoutDashboard, SquarePen, Radar, SquareKanban, BarChart3, Lock,
   Bell, Search, PhoneCall, Trophy, Clock, Building2, Inbox, Settings, LogOut, Factory,
 } from "lucide-react";
 import { useNavigate } from "react-router";
@@ -33,7 +33,21 @@ function useSignOut() {
   return () => logout.mutate(undefined, { onSettled: () => navigate("/login", { replace: true }) });
 }
 
+const COLLAPSE_KEY = "tb_sidebar_collapsed";
+
+function useCollapsed() {
+  const [collapsed, set] = useState(() => {
+    try { return localStorage.getItem(COLLAPSE_KEY) === "1"; } catch { return false; }
+  });
+  const toggle = () => set((c) => {
+    try { localStorage.setItem(COLLAPSE_KEY, c ? "0" : "1"); } catch { /* ذخیره‌سازی در دسترس نیست */ }
+    return !c;
+  });
+  return [collapsed, toggle] as const;
+}
+
 export function Shell({ children }: { children: ReactNode }) {
+  const [collapsed, toggle] = useCollapsed();
   return (
     <div className="relative min-h-dvh">
       {/* پس‌زمینه محیطی */}
@@ -44,8 +58,8 @@ export function Shell({ children }: { children: ReactNode }) {
         <div className="absolute top-1/3 -left-20 h-72 w-72 rounded-full bg-vio/[0.05] blur-3xl" />
       </div>
       <div className="noise" />
-      <Sidebar />
-      <div className="flex min-h-dvh flex-col lg:pr-[268px]">
+      <Sidebar collapsed={collapsed} onToggle={toggle} />
+      <div className={`flex min-h-dvh flex-col transition-[padding] duration-300 ${collapsed ? "lg:pr-[84px]" : "lg:pr-[268px]"}`}>
         <Topbar />
         <main className="mx-auto w-full max-w-[1440px] flex-1 px-4 pb-28 pt-5 sm:px-6 lg:px-8 lg:pb-12">
           {children}
@@ -58,7 +72,7 @@ export function Shell({ children }: { children: ReactNode }) {
 }
 
 /* ---------- سایدبار دسکتاپ ---------- */
-function Sidebar() {
+function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => void }) {
   const { view, go, deals } = useApp();
   const me = useMe();
   const can = useCan();
@@ -69,14 +83,18 @@ function Sidebar() {
   const wonValue = won.reduce((s, d) => s + (d.winInfo?.value ?? d.value), 0);
 
   return (
-    <aside className="fixed inset-y-0 right-0 z-40 hidden w-[268px] flex-col border-l border-navy/8 bg-panel/80 backdrop-blur-xl lg:flex">
-      <div className="flex items-center justify-between px-5 pb-5 pt-6">
-        <TriboonLockup />
+    <aside className={`fixed inset-y-0 right-0 z-40 hidden flex-col border-l border-navy/8 bg-panel/80 backdrop-blur-xl transition-[width] duration-300 lg:flex ${collapsed ? "w-[84px]" : "w-[268px]"}`}>
+      <div className={`flex items-center pb-5 pt-6 ${collapsed ? "flex-col gap-3 px-3" : "justify-between px-5"}`}>
+        {collapsed ? <TriboonMark size={36} /> : <TriboonLockup />}
+        <button onClick={onToggle} title={collapsed ? "باز کردن منو" : "جمع کردن منو"} aria-label={collapsed ? "باز کردن منو" : "جمع کردن منو"}
+          className="grid size-8 shrink-0 place-items-center rounded-full text-mist transition hover:bg-surface/70 hover:text-navy">
+          {collapsed ? <PanelRightOpen size={16} /> : <PanelRightClose size={16} />}
+        </button>
       </div>
       <div className="shimmer-line mx-5 h-px opacity-60" />
 
       <nav className="mt-5 flex flex-1 flex-col gap-1 px-3">
-        <span className="px-3 pb-2 text-[10px] font-black tracking-wider text-mist/70">عملیات تهاتر</span>
+        {collapsed ? <span className="mx-auto mb-1 h-px w-6 bg-navy/10" /> : <span className="px-3 pb-2 text-[10px] font-black tracking-wider text-mist/70">عملیات تهاتر</span>}
         {nav.map((item) => {
           const is = view === item.id;
           const Icon = item.icon;
@@ -84,14 +102,15 @@ function Sidebar() {
             <button
               key={item.id}
               onClick={() => go(item.id)}
-              className={`group relative flex items-center gap-3 rounded-xl px-3 py-2.5 text-[13px] font-bold transition-all duration-200 ${
+              title={collapsed ? item.label : undefined}
+              className={`group relative flex items-center rounded-xl py-2.5 ${collapsed ? "justify-center px-0" : "gap-3 px-3"} text-[13px] font-bold transition-all duration-200 ${
                 is ? "bg-mint/10 text-mint-deep" : item.locked ? "text-mist/60 hover:bg-surface/60" : "text-navy/80 hover:bg-surface/70 hover:text-navy"
               }`}
             >
               {is && <motion.span layoutId="nav-ind" className="absolute inset-y-1.5 right-0 w-[3.5px] rounded-full bg-mint" transition={{ type: "spring", stiffness: 420, damping: 34 }} />}
               <Icon size={17} strokeWidth={is ? 2.4 : 2} className={is ? "text-mint" : ""} />
-              <span className="flex-1 text-start">{item.label}</span>
-              {item.locked ? (
+              {!collapsed && <span className="flex-1 text-start">{item.label}</span>}
+              {collapsed ? null : item.locked ? (
                 <span className="flex items-center gap-1 rounded-full bg-surface px-1.5 py-0.5 text-[9px] font-black text-mist/80">
                   <Lock size={9} /> فاز ۳
                 </span>
@@ -104,23 +123,24 @@ function Sidebar() {
 
         {can("settings.view") && (
           <>
-            <span className="px-3 pb-2 pt-5 text-[10px] font-black tracking-wider text-mist/70">مدیریت</span>
+            {collapsed ? <span className="mx-auto my-2 h-px w-6 bg-navy/10" /> : <span className="px-3 pb-2 pt-5 text-[10px] font-black tracking-wider text-mist/70">مدیریت</span>}
             <button
               onClick={() => go("settings")}
-              className={`group relative flex items-center gap-3 rounded-xl px-3 py-2.5 text-[13px] font-bold transition-all duration-200 ${
+              title={collapsed ? "تنظیمات" : undefined}
+              className={`group relative flex items-center rounded-xl py-2.5 ${collapsed ? "justify-center px-0" : "gap-3 px-3"} text-[13px] font-bold transition-all duration-200 ${
                 view === "settings" ? "bg-mint/10 text-mint-deep" : "text-navy/80 hover:bg-surface/70 hover:text-navy"
               }`}
             >
               {view === "settings" && <motion.span layoutId="nav-ind" className="absolute inset-y-1.5 right-0 w-[3.5px] rounded-full bg-mint" transition={{ type: "spring", stiffness: 420, damping: 34 }} />}
               <Settings size={17} strokeWidth={view === "settings" ? 2.4 : 2} className={view === "settings" ? "text-mint" : ""} />
-              <span className="flex-1 text-start">تنظیمات</span>
+              {!collapsed && <span className="flex-1 text-start">تنظیمات</span>}
             </button>
           </>
         )}
 
         <div className="mt-auto space-y-3 pb-4">
           {/* هدف ماه */}
-          <div className="light-inset rounded-2xl p-4">
+          {!collapsed && <div className="light-inset rounded-2xl p-4">
             <div className="flex items-center justify-between text-[11px] font-extrabold text-navy">
               <span>هدف توافق ماه</span>
               <span className="text-mint-deep tabular-nums">{faNum(won.length)} از ۲۸</span>
@@ -136,26 +156,26 @@ function Sidebar() {
             <p className="mt-2 text-[10px] font-bold leading-5 text-mist">
               ارزش توافقات: <b className="text-growth-deep tabular-nums">{faNum(Math.round(wonValue / 1_000_000).toLocaleString("en-US"))} میلیون</b>
             </p>
-          </div>
+          </div>}
 
           {/* کاربر */}
-          <div className="flex items-center gap-2.5 rounded-2xl border border-navy/8 bg-panel px-3 py-2.5 shadow-sm">
+          <div className={`flex items-center rounded-2xl border border-navy/8 bg-panel shadow-sm ${collapsed ? "flex-col gap-2 px-1 py-2.5" : "gap-2.5 px-3 py-2.5"}`}>
             <span className="relative">
               <Avatar name={me.name} color="#c8193f" size={34} />
               <span className="absolute -bottom-0.5 -left-0.5 size-2.5 rounded-full border-2 border-white bg-growth" />
             </span>
-            <div className="min-w-0 flex-1 leading-tight">
+            {!collapsed && <div className="min-w-0 flex-1 leading-tight">
               <div className="truncate text-[12px] font-extrabold text-navy-deep">{me.name}</div>
               <div className="text-[10px] font-bold text-mist">{ROLE_LABELS[me.role]}</div>
-            </div>
+            </div>}
             <button onClick={signOut} title="خروج" aria-label="خروج"
               className="grid size-8 place-items-center rounded-full text-mist transition hover:bg-rose-soft/10 hover:text-rose-soft">
               <LogOut size={15} />
             </button>
           </div>
-          <p className="px-1 text-center text-[9.5px] font-bold text-mist/50">
+          {!collapsed && <p className="px-1 text-center text-[9.5px] font-bold text-mist/50">
             داده‌های پایپ‌لاین هنوز نمونه است (فاز ۰)
-          </p>
+          </p>}
         </div>
       </nav>
     </aside>

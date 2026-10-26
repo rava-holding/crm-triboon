@@ -7,7 +7,7 @@ import { api } from "../lib/api";
 import { useCan } from "../lib/auth";
 import { CLOSING_OUTCOMES, FOLLOW_UP_OPTIONS, OUTCOME_TONE, QUEUE_OUTCOMES, defaultFollowUp, outcomeLabel } from "../lib/outcomes";
 import { useLogCall } from "../components/LogCallModal";
-import { Chip, EmptyHint } from "../components/ui";
+import { Chip, EmptyHint, Select } from "../components/ui";
 
 type Tab = "due" | "fresh";
 const RECENT_BY_OTHER_DAYS = 3;
@@ -193,11 +193,9 @@ function QueueRow({ item, active, onActivate, follow, onFollow, note, onNote, no
         <div className="mt-3 grid gap-3 border-t border-navy/8 pt-3 lg:grid-cols-[1fr_auto]">
           <textarea ref={noteRef} value={note} onChange={(e) => onNote(e.target.value)} rows={2}
             placeholder="یادداشت (اختیاری) — کلید n" className="field resize-none text-[12px]" />
-          <select value={String(follow)} aria-label="پیگیری بعدی"
-            onChange={(e) => onFollow(e.target.value === "auto" ? "auto" : e.target.value === "null" ? null : Number(e.target.value))}
-            className="field h-fit text-[12px]">
-            {FOLLOW_UP_OPTIONS.map((o) => <option key={String(o.value)} value={String(o.value)}>پیگیری: {o.label}</option>)}
-          </select>
+          <Select value={String(follow)} ariaLabel="پیگیری بعدی" className="h-fit min-w-44 text-[12px]"
+            onChange={(v) => onFollow(v === "auto" ? "auto" : v === "null" ? null : Number(v))}
+            options={FOLLOW_UP_OPTIONS.map((o) => ({ value: String(o.value), label: `پیگیری: ${o.label}` }))} />
         </div>
       )}
 

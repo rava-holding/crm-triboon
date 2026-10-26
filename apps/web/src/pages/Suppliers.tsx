@@ -10,7 +10,7 @@ import { api, ApiError } from "../lib/api";
 import { OUTCOME_TONE, outcomeLabel } from "../lib/outcomes";
 import { useApp } from "../lib/store";
 import { LogCallModal, type LogCallTarget } from "../components/LogCallModal";
-import { Chip, EmptyHint } from "../components/ui";
+import { Chip, EmptyHint, Select as UiSelect } from "../components/ui";
 
 /* ---------- فهرست ---------- */
 export function SuppliersPage() {
@@ -104,10 +104,8 @@ export function SuppliersPage() {
 
 function Select({ value, onChange, label, options }: { value: string; onChange: (v: string) => void; label: string; options: string[][] }) {
   return (
-    <select value={value} onChange={(e) => onChange(e.target.value)} aria-label={label} className="field w-auto max-w-[170px] rounded-full! py-2! text-[11.5px]">
-      <option value="">{label}</option>
-      {options.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-    </select>
+    <UiSelect pill value={value} onChange={onChange} ariaLabel={label} placeholder={label}
+      options={[{ value: "", label }, ...options.map(([v, l]) => ({ value: v, label: l }))]} />
   );
 }
 

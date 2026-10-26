@@ -9,7 +9,7 @@ import {
   scoreBreakdown, type Company,
 } from "../lib/data";
 import { useApp } from "../lib/store";
-import { Chip, Drawer, ScoreRing, SectionLabel } from "./ui";
+import { Chip, DetailModeToggle, Drawer, ScoreRing, SectionLabel } from "./ui";
 
 const SCAN_STEPS = [
   { title: "جست‌وجو در لاگ تماس و سوابق تهاتر", log: "۶۳۸ سایت تماس‌گرفته‌شده و ۳۰ شرکت با تهاتر ثبت‌شده بررسی شد" },
@@ -349,7 +349,10 @@ function CompanyDetail({ company: c, reqId, reqCat, added, onAdd, onClose }: {
           <h3 className="text-[15px] font-black text-navy-deep">{c.name}</h3>
           <p className="mt-1 text-[11px] font-bold text-mist">{c.city} · {CATEGORIES.find((x) => x.id === c.cat)?.label}</p>
         </div>
-        <ScoreRing score={bd.total} size={54} />
+        <div className="flex items-center gap-2">
+          <ScoreRing score={bd.total} size={54} />
+          <DetailModeToggle />
+        </div>
       </header>
       <div className="scroll-thin flex-1 space-y-4 overflow-y-auto p-5">
         <div>
