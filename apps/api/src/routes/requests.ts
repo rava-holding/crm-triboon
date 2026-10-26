@@ -100,6 +100,13 @@ export function requestRoutes(deps: AppDeps) {
       return c.json(rows.map(toRequestItem));
     })
 
+    /** کارشناسانی که می‌توان نیاز یا سرنخ را به آن‌ها اساین کرد. */
+    .get("/assignees", requirePerm("pipeline.work"), async (c) => {
+      const rows = await db.select({ id: users.id, name: users.name, role: users.role }).from(users)
+        .where(and(eq(users.isActive, true), inArray(users.role, ["admin", "manager", "specialist"]))).orderBy(users.name);
+      return c.json(rows);
+    })
+
     .get("/:id", async (c) => {
       const id = intParam(c.req.param("id"));
       if (!id) fail(404, "نیاز پیدا نشد");

@@ -16,7 +16,8 @@ import { OUTCOME_TONE } from "../lib/outcomes";
 import { DealFormModal, type DealFormTarget } from "./DealForm";
 import { LogCallModal, type LogCallTarget } from "./LogCallModal";
 import { DealLinesSummary } from "../pages/Deals";
-import { Avatar, Chip, colorFor, DetailModeToggle, Drawer, EmptyHint, Modal } from "./ui";
+import { useAssignees } from "../lib/assignees";
+import { Avatar, Chip, colorFor, DetailModeToggle, Drawer, EmptyHint, Modal, Select } from "./ui";
 
 const dateOf = (iso: string | null) => (iso ? new Date(iso) : null);
 const invalidate = (qc: ReturnType<typeof useQueryClient>) => {
@@ -272,6 +273,14 @@ function LeadDrawer({ leadId }: { leadId: string }) {
   const can = useCan();
   const { request, layer } = useStageMove();
   const [call, setCall] = useState<LogCallTarget | null>(null);
+  const qcDrawer = useQueryClient();
+  const { toast } = useApp();
+  const assignees = useAssignees();
+  const reassign = useMutation({
+    mutationFn: (ownerId: string) => api(`/leads/${leadId}`, { method: "PATCH", body: { ownerId } }),
+    onSuccess: () => { invalidate(qcDrawer); toast("کارشناس سرنخ عوض شد", "success"); },
+    onError: (e) => toast(e instanceof ApiError ? e.message : "انجام نشد", "danger"),
+  });
   const q = useQuery({ queryKey: ["leads", "detail", leadId], queryFn: () => api<LeadDetail>(`/leads/${leadId}`) });
   if (q.isPending) return <p className="p-8 text-center text-[12px] font-bold text-mist">در حال بارگذاری…</p>;
   if (q.isError) return <p className="p-8 text-center text-[12px] font-bold text-rose-soft">پیدا نشد</p>;
@@ -305,7 +314,13 @@ function LeadDrawer({ leadId }: { leadId: string }) {
       <div className="scroll-thin flex-1 space-y-4 overflow-y-auto p-5">
         <div className="grid grid-cols-2 gap-2">
           <InfoBox label="تماس‌های ثبت‌شده" value={faNum(d.calls)} />
-          <InfoBox label="کارشناس" value={d.owner ?? "بدون کارشناس"} />
+          {can("requests.assign") && !closed ? (
+            <div className="light-inset rounded-xl border p-3">
+              <div className="mb-1 text-[9px] font-black text-mist">کارشناس</div>
+              <Select pill value={d.ownerId ?? ""} ariaLabel="کارشناس" placeholder="بدون کارشناس" onChange={(v) => v && reassign.mutate(v)}
+                options={[...(d.ownerId ? [] : [{ value: "", label: "بدون کارشناس" }]), ...(assignees.data ?? []).map((a) => ({ value: a.id, label: a.name }))]} />
+            </div>
+          ) : <InfoBox label="کارشناس" value={d.owner ?? "بدون کارشناس"} />}
           <InfoBox label="پیگیری بعدی" value={closed ? "—" : relDay(follow) ?? "تعیین نشده"} warn={!closed && followUpTone(follow) === "overdue"} />
           <InfoBox label="ارزش برآوردی" value={d.estimatedValue ? fmtShort(d.estimatedValue) : "نامشخص"} />
         </div>

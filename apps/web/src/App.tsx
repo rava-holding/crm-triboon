@@ -9,6 +9,7 @@ import Dashboard from "./components/Dashboard";
 import Discovery from "./components/Discovery";
 import Pipeline, { LeadLayer } from "./components/Pipeline";
 import RequestsPage from "./pages/Requests";
+import RequestDetailPage from "./pages/RequestDetail";
 import LoginPage from "./pages/Login";
 import SettingsPage from "./pages/Settings";
 import CallsPage from "./pages/Calls";
@@ -48,6 +49,7 @@ function Screen() {
           <Route path="deals" element={<Guard perm="deals.view"><DealsPage /></Guard>} />
           <Route path="reports" element={<Guard perm="commissions.view"><ReportsPage /></Guard>} />
           <Route path="request" element={<Guard perm="requests.create"><RequestsPage /></Guard>} />
+          <Route path="request/:id" element={<Guard perm="requests.create"><RequestDetailPage /></Guard>} />
           <Route path="discovery" element={<Guard perm="pipeline.work"><Discovery /></Guard>} />
           <Route path="pipeline" element={<Guard perm="pipeline.work"><Pipeline /></Guard>} />
           <Route path="settings/*" element={<Guard perm="settings.view"><SettingsPage /></Guard>} />
