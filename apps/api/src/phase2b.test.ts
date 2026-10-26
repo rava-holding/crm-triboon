@@ -117,4 +117,20 @@ describe.skipIf(!url)("requests, discovery and pipeline API", () => {
     const [{ n }] = await db.execute<{ n: number }>(sql`select count(*)::int n from suppliers where id = ${sid}`);
     expect(n).toBe(0); // تأمین‌کنندهٔ یتیم حذف شد
   });
+
+  it("creates suppliers manually with a normalized domain and phone, and refuses duplicates and group companies", async () => {
+    const make = (body: unknown, cookie = sara) => call("/suppliers", { method: "POST", cookie, body });
+    const ok = await make({ name: "قهوه تازه", domain: "https://www.Fresh-Coffee.ir/shop", city: "تهران", contactName: "خانم الف", phone: "۰۹۱۲ ۳۴۵ ۶۷۸۹" });
+    expect(ok.status).toBe(201);
+    const { id } = await json(ok);
+    const detail = await json(await call(`/suppliers/${id}`, { cookie: sara }));
+    expect(detail).toMatchObject({ name: "قهوه تازه", domain: "fresh-coffee.ir", city: "تهران", source: "manual" });
+    expect(detail.contacts[0]).toMatchObject({ name: "خانم الف", phone: "09123456789" });
+    const dup = await make({ name: "دوباره", domain: "fresh-coffee.ir" });
+    expect(dup.status).toBe(409);
+    expect((await json(dup)).fields.domain).toBe(id);
+    expect((await make({ name: "x" })).status).toBe(400);
+    expect((await make({ name: "بدون دامنه معتبر", domain: "not a domain" })).status).toBe(400);
+    expect((await make({ name: "شرکت گروه" }, org)).status).toBe(403);
+  });
 });
