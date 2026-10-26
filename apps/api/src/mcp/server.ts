@@ -4,7 +4,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { can } from "@triboon/shared";
 import type { AppDeps, SessionUser } from "../context";
-import { findPatUser, mcpEnabled, tokenRateLimited } from "../auth/tokens";
+import { findBearerUser, mcpEnabled, tokenRateLimited } from "../auth/tokens";
 import { argsDigest, signConfirm, verifyConfirm } from "./confirm";
 import { internalClient } from "./dispatch";
 import { GUIDE_MARKDOWN, SERVER_INSTRUCTIONS } from "./guide";
@@ -83,6 +83,6 @@ export function mcpHandler(deps: AppDeps, api: Hono<any>, authenticate: (bearer:
 }
 
 export const patAuthenticate = (deps: AppDeps) => async (bearer: string) => {
-  const t = await findPatUser(deps.db, bearer);
-  return t ? { user: t.user, scope: t.scope, limitKey: `pat:${t.tokenId}` } : null;
+  const t = await findBearerUser(deps.db, bearer);
+  return t ? { user: t.user, scope: t.scope, limitKey: `tok:${t.tokenId}` } : null;
 };

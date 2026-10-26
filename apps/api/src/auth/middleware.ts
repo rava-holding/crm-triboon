@@ -3,7 +3,7 @@ import { createMiddleware } from "hono/factory";
 import { can, type Permission } from "@triboon/shared";
 import { fail, type AppDeps, type AppEnv } from "../context";
 import { findSessionUser, SESSION_COOKIE } from "./session";
-import { findPatUser, mcpEnabled, tokenRateLimited } from "./tokens";
+import { findBearerUser, mcpEnabled, tokenRateLimited } from "./tokens";
 
 export const requireAuth = (deps: AppDeps) =>
   createMiddleware<AppEnv>(async (c, next) => {
@@ -11,7 +11,7 @@ export const requireAuth = (deps: AppDeps) =>
     if (bearer) {
       // توکن شخصی API/MCP؛ تا وقتی MCP در تنظیمات خاموش است هیچ توکنی پذیرفته نمی‌شود
       if (!(await mcpEnabled(deps.db))) fail(401, "دسترسی با توکن غیرفعال است");
-      const t = await findPatUser(deps.db, bearer);
+      const t = await findBearerUser(deps.db, bearer);
       if (!t) fail(401, "توکن نامعتبر یا منقضی است");
       if (tokenRateLimited(`pat:${t.tokenId}`)) fail(429, "تعداد درخواست‌ها بیش از حد مجاز است");
       if (t.scope === "read" && !["GET", "HEAD"].includes(c.req.method)) fail(403, "این توکن فقط‌خواندنی است");

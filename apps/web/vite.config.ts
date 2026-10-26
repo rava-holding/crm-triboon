@@ -18,6 +18,10 @@ export default defineConfig({
   server: {
     proxy: {
       "/api": "http://127.0.0.1:8787",
+      // سرور OAuth و MCP (صفحهٔ /oauth/consent را خود Vite می‌دهد)
+      "^/oauth/(authorize|token|register)": "http://127.0.0.1:8787",
+      "/.well-known": "http://127.0.0.1:8787",
+      "/mcp": "http://127.0.0.1:8787",
     },
   },
 });

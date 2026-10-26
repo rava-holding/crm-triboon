@@ -1,7 +1,9 @@
 import { Hono } from "hono";
+import { cors } from "hono/cors";
 import type { AppDeps } from "./context";
 import { createApp } from "./app";
 import { patAuthenticate, mcpHandler } from "./mcp/server";
+import { oauthRoutes } from "./routes/oauth";
 import { readSetting } from "./routes/settings";
 
 /** سرور کامل: API وب زیر /api به‌علاوهٔ MCP روی /mcp. */
@@ -9,7 +11,9 @@ export function createServer(deps: AppDeps) {
   const api = createApp(deps);
   const app = new Hono();
   app.route("/", api);
+  app.route("/", oauthRoutes(deps));
   const publicUrl = async () => String((await readSetting(deps.db, "app.publicUrl")) ?? "").replace(/\/+$/, "");
+  app.use("/mcp", cors({ origin: "*", allowHeaders: ["authorization", "content-type", "accept", "mcp-session-id", "mcp-protocol-version"], exposeHeaders: ["www-authenticate", "mcp-session-id"] }));
   app.all("/mcp", mcpHandler(deps, api, patAuthenticate(deps), publicUrl));
   return { app, api };
 }

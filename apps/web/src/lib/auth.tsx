@@ -70,7 +70,7 @@ export function RequireAuth({ children }: { children: ReactNode }) {
         <button onClick={() => refetch()} className="btn-ghost px-4 py-2 text-[12px]">تلاش دوباره</button>
       </Splash>
     );
-  if (!me) return <Navigate to="/login" replace state={{ from: location.pathname }} />;
+  if (!me) return <Navigate to="/login" replace state={{ from: location.pathname + location.search }} />;
   return <MeCtx.Provider value={me}>{children}</MeCtx.Provider>;
 }
 

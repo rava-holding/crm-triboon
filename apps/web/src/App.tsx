@@ -10,6 +10,7 @@ import Discovery from "./components/Discovery";
 import Pipeline, { LeadLayer } from "./components/Pipeline";
 import RequestsPage from "./pages/Requests";
 import RequestDetailPage from "./pages/RequestDetail";
+import OAuthConsentPage from "./pages/OAuthConsent";
 import LoginPage from "./pages/Login";
 import SettingsPage from "./pages/Settings";
 import CallsPage from "./pages/Calls";
@@ -66,6 +67,7 @@ export default function App() {
       <BrowserRouter>
         <Routes>
           <Route path="/login" element={<LoginPage />} />
+          <Route path="/oauth/consent" element={<RequireAuth><OAuthConsentPage /></RequireAuth>} />
           <Route path="/*" element={
             <RequireAuth>
               <AppProvider>

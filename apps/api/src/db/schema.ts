@@ -438,6 +438,38 @@ export const apiTokens = pgTable("api_tokens", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [index("api_tokens_user_idx").on(t.userId)]);
 
+/** OAuth 2.1 برای کانکتورهای Claude.ai / ChatGPT: ثبت پویای کلاینت (DCR)، کد یک‌بارمصرف با PKCE و توکن‌های چرخشی؛ فقط هش ذخیره می‌شود. */
+export const oauthClients = pgTable("oauth_clients", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  redirectUris: jsonb("redirect_uris").$type<string[]>().notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const oauthCodes = pgTable("oauth_codes", {
+  codeHash: text("code_hash").primaryKey(),
+  clientId: text("client_id").notNull().references(() => oauthClients.id, { onDelete: "cascade" }),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  redirectUri: text("redirect_uri").notNull(),
+  codeChallenge: text("code_challenge").notNull(),
+  scope: text("scope").notNull(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+});
+
+export const oauthTokens = pgTable("oauth_tokens", {
+  id: serial("id").primaryKey(),
+  clientId: text("client_id").notNull().references(() => oauthClients.id, { onDelete: "cascade" }),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  accessHash: text("access_hash").notNull().unique(),
+  refreshHash: text("refresh_hash").notNull().unique(),
+  scope: text("scope").notNull(),
+  accessExpiresAt: timestamp("access_expires_at", { withTimezone: true }).notNull(),
+  refreshExpiresAt: timestamp("refresh_expires_at", { withTimezone: true }).notNull(),
+  revokedAt: timestamp("revoked_at", { withTimezone: true }),
+  lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [index("oauth_tokens_user_idx").on(t.userId)]);
+
 /** تاریخچهٔ تغییرات هر سرنخ (ساخت، تغییر مرحله، تغییر مالک، توافق) برای پیگیری و گزارش‌ها. */
 export const leadEvents = pgTable("lead_events", {
   id: bigserial("id", { mode: "number" }).primaryKey(),

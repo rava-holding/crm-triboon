@@ -18,6 +18,7 @@ import { settlementRoutes } from "./routes/settlements";
 import { discoveryRoutes } from "./routes/discovery";
 import { integrationRoutes } from "./routes/integrations";
 import { auditRoutes } from "./routes/audit";
+import { oauthApiRoutes } from "./routes/oauth";
 import { tokenRoutes } from "./routes/tokens";
 import { reportRoutes } from "./routes/reports";
 import { dashboardRoutes } from "./routes/dashboard";
@@ -54,6 +55,7 @@ export function createApp(deps: AppDeps) {
   app.route("/dashboard", dashboardRoutes(deps));
   app.route("/reports", reportRoutes(deps));
   app.route("/tokens", tokenRoutes(deps));
+  app.route("/oauth", oauthApiRoutes(deps));
   app.route("/audit", auditRoutes(deps));
   app.route("/discovery", discoveryRoutes(deps));
   app.route("/integrations", integrationRoutes(deps));

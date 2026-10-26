@@ -4,6 +4,7 @@ import type { Db } from "../db/client";
 import { apiTokens, users } from "../db/schema";
 import type { SessionUser } from "../context";
 import { readSetting } from "../routes/settings";
+import { findOauthUser } from "./oauth";
 
 export const PAT_PREFIX = "tb_pat_";
 const sha = (t: string) => createHash("sha256").update(t).digest("hex");
@@ -33,6 +34,11 @@ export async function findPatUser(db: Db, token: string): Promise<TokenAuth | nu
     await db.update(apiTokens).set({ lastUsedAt: new Date() }).where(eq(apiTokens.id, row.id));
   }
   return { tokenId: row.id, scope: row.scope as TokenScope, user: { id: row.uid, username: row.username, name: row.name, role: row.role, organizationId: row.organizationId } };
+}
+
+/** هر Bearer: توکن شخصی (tb_pat_) یا توکن OAuth (tb_at_). */
+export async function findBearerUser(db: Db, token: string): Promise<TokenAuth | null> {
+  return token.startsWith(PAT_PREFIX) ? findPatUser(db, token) : findOauthUser(db, token);
 }
 
 export const mcpEnabled = async (db: Db) => Boolean(await readSetting(db, "mcp.enabled"));
