@@ -83,7 +83,7 @@ export default function DealsPage() {
                 <Link to={`/suppliers/${d.supplierId}`} className="text-[13.5px] font-black text-navy-deep hover:underline" dir="ltr">{d.supplierName}</Link>
                 <p className="mt-0.5 text-[11px] font-bold text-mist">
                   {faNum(formatJalali(isoToJalali(d.dealDate)))} · {periodLabel(d.period)}
-                  {d.specialist && ` · ${d.specialist}`}{d.recipientOrg && ` · برای ${d.recipientOrg}`}
+                  {d.specialist && ` · ${d.specialist}`}{d.recipientOrgNames.length > 0 && ` · برای ${d.recipientOrgNames.join("، ")}`}
                   {d.source !== "manual" && " · واردشده"}
                 </p>
               </div>

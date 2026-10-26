@@ -85,7 +85,7 @@ describe.skipIf(!url)("deals, lists and credits API", () => {
   let dealId: string;
   it("creates a deal: period from the date, lead won, credit granted from typed lines", async () => {
     const res = await call("/deals", { method: "POST", cookie: sara, body: {
-      supplierId, leadId, dealDate: "2026-07-31", recipientOrgId: avishehId, goods: "قهوه", isAsset: true, cashPaidAmount: 5_000,
+      supplierId, leadId, dealDate: "2026-07-31", recipientOrgIds: [avishehId], goods: "قهوه", isAsset: true, cashPaidAmount: 5_000,
       lines: [
         { kind: "list_media", amount: 200_000, listKind: "reportage", providerOrgId: triboonId },
         { kind: "yektanet_panel", amount: 50_000 },

@@ -631,3 +631,22 @@ export function PhoneActions({ phone, display, size = "md", className = "" }: { 
     </span>
   );
 }
+
+/** انتخاب چندتایی با چیپ؛ برای فهرست‌های کوتاه مثل شرکت‌های گروه که همه باید یک‌جا دیده شوند. */
+export function MultiChips({ value, onChange, options, ariaLabel }: { value: string[]; onChange: (v: string[]) => void; options: SelectOption[]; ariaLabel?: string }) {
+  const toggle = (v: string) => onChange(value.includes(v) ? value.filter((x) => x !== v) : [...value, v]);
+  return (
+    <div className="flex flex-wrap gap-1.5" role="group" aria-label={ariaLabel}>
+      {options.map((o) => {
+        const on = value.includes(o.value);
+        return (
+          <button key={o.value} type="button" onClick={() => toggle(o.value)} aria-pressed={on}
+            className={`flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-[12px] font-extrabold transition ${on ? "border-mint bg-mint text-white" : "border-navy/12 bg-panel text-navy/80 hover:border-mint/50"}`}>
+            {on && <Check size={12} />}{o.label}
+          </button>
+        );
+      })}
+      {value.length > 1 && <button type="button" onClick={() => onChange([])} className="px-2 text-[11px] font-extrabold text-mist hover:text-rose-soft">پاک‌کردن</button>}
+    </div>
+  );
+}

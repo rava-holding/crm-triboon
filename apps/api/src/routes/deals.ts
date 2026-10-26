@@ -29,7 +29,7 @@ const LineBody = z.object({
 const DealFields = {
   dealDate: isoDay,
   leadId: z.string().refine(isUuid, "شناسهٔ سرنخ نامعتبر است").nullable().optional(),
-  recipientOrgId: z.number().int().positive().nullable().optional(),
+  recipientOrgIds: z.array(z.number().int().positive()).max(10).optional(),
   goods: z.string().trim().max(500).nullable().optional(),
   note: z.string().trim().max(2000).nullable().optional(),
   isAsset: z.boolean().optional(),
@@ -63,22 +63,30 @@ async function writeLines(tx: Tx, deal: { id: string; supplierId: string; dealDa
   }
 }
 
+/** شناسهٔ شرکت‌های گیرنده باید واقعی باشند (ستون آرایه کلید خارجی ندارد). */
+async function assertOrgs(db: Db, ids: number[] | undefined) {
+  const uniq = [...new Set(ids ?? [])];
+  if (!uniq.length) return;
+  const found = await db.select({ id: organizations.id }).from(organizations).where(inArray(organizations.id, uniq));
+  if (found.length !== uniq.length) fail(400, "سازمان نامعتبر است", { recipientOrgIds: "نامعتبر" });
+}
+
 export async function loadDeals(db: Db, where: ReturnType<typeof and> | undefined, limit = 50, offset = 0): Promise<DealDto[]> {
   const rows = await db.select({
-    d: deals, supplier: suppliers.name, org: organizations.name, specialist: users.name,
+    d: deals, supplier: suppliers.name, specialist: users.name,
   }).from(deals)
     .innerJoin(suppliers, eq(suppliers.id, deals.supplierId))
-    .leftJoin(organizations, eq(organizations.id, deals.recipientOrgId))
     .leftJoin(users, eq(users.id, deals.specialistId))
     .where(where).orderBy(desc(deals.dealDate), desc(deals.createdAt)).limit(limit).offset(offset);
   if (!rows.length) return [];
   const ids = rows.map((r) => r.d.id);
   const lines = await db.select().from(dealLines).where(inArray(dealLines.dealId, ids));
-  return rows.map(({ d, supplier, org, specialist }) => {
+  const orgMap = new Map((await db.select({ id: organizations.id, name: organizations.name }).from(organizations)).map((o) => [o.id, o.name]));
+  return rows.map(({ d, supplier, specialist }) => {
     const own = lines.filter((l) => l.dealId === d.id);
     return {
       id: d.id, supplierId: d.supplierId, supplierName: supplier, leadId: d.leadId,
-      recipientOrgId: d.recipientOrgId, recipientOrg: org, specialistId: d.specialistId, specialist,
+      recipientOrgId: d.recipientOrgId, recipientOrg: d.recipientOrgId ? orgMap.get(d.recipientOrgId) ?? null : null, recipientOrgIds: d.recipientOrgIds, recipientOrgNames: d.recipientOrgIds.map((i) => orgMap.get(i)).filter((x): x is string => !!x), specialistId: d.specialistId, specialist,
       dealDate: d.dealDate, period: d.period, goods: d.goods, note: d.note, isAsset: d.isAsset,
       cashPaidAmount: d.cashPaidAmount, resoldTo: d.resoldTo, usage: d.usage, source: d.source,
       matchConfidence: d.matchConfidence, reviewed: !!d.reviewedAt,
@@ -154,6 +162,7 @@ export function dealRoutes(deps: AppDeps) {
     .post("/", requirePerm("deals.manage"), async (c) => {
       const body = await parseBody(c, CreateBody);
       const me = c.var.user;
+      await assertOrgs(db, body.recipientOrgIds);
       const [sup] = await db.select({ id: suppliers.id }).from(suppliers).where(eq(suppliers.id, body.supplierId));
       if (!sup) fail(400, "تأمین‌کننده پیدا نشد", { supplierId: "نامعتبر" });
       if (body.leadId) {
@@ -162,7 +171,7 @@ export function dealRoutes(deps: AppDeps) {
       }
       const id = await db.transaction(async (tx) => {
         const [deal] = await tx.insert(deals).values({
-          supplierId: body.supplierId, leadId: body.leadId ?? null, recipientOrgId: body.recipientOrgId ?? null,
+          supplierId: body.supplierId, leadId: body.leadId ?? null, recipientOrgId: body.recipientOrgIds?.[0] ?? null, recipientOrgIds: [...new Set(body.recipientOrgIds ?? [])],
           specialistId: me.id, dealDate: body.dealDate, period: periodOfIso(body.dealDate),
           goods: body.goods ?? null, note: body.note ?? null, isAsset: body.isAsset ?? false,
           cashPaidAmount: body.cashPaidAmount ?? 0, resoldTo: body.resoldTo ?? null, usage: body.usage ?? "unknown",
@@ -215,12 +224,13 @@ export function dealRoutes(deps: AppDeps) {
       const id = c.req.param("id");
       if (!isUuid(id)) fail(404, "توافق پیدا نشد");
       const body = await parseBody(c, UpdateBody);
+      await assertOrgs(db, body.recipientOrgIds);
       const [before] = await loadDeals(db, eq(deals.id, id));
       if (!before) fail(404, "توافق پیدا نشد");
       await db.transaction(async (tx) => {
         await tx.update(deals).set({
           ...(body.dealDate ? { dealDate: body.dealDate, period: periodOfIso(body.dealDate) } : {}),
-          ...(body.recipientOrgId !== undefined ? { recipientOrgId: body.recipientOrgId } : {}),
+          ...(body.recipientOrgIds !== undefined ? { recipientOrgIds: [...new Set(body.recipientOrgIds)], recipientOrgId: body.recipientOrgIds[0] ?? null } : {}),
           ...(body.goods !== undefined ? { goods: body.goods } : {}),
           ...(body.note !== undefined ? { note: body.note } : {}),
           ...(body.isAsset !== undefined ? { isAsset: body.isAsset } : {}),

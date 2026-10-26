@@ -8,7 +8,7 @@ import {
 import { api, ApiError, uploadFile } from "../lib/api";
 import { useCan } from "../lib/auth";
 import { useApp } from "../lib/store";
-import { Chip, Field, Modal, Select } from "./ui";
+import { Chip, Field, Modal, MultiChips, Select } from "./ui";
 import { JalaliDateInput } from "./JalaliDateInput";
 import { FilePicker, PendingFiles } from "./RequestExtras";
 
@@ -109,10 +109,10 @@ export function FacilityCard({ f, onUse, onEdit, onAdmin, portal }: {
       <div className="mt-1.5 flex justify-between text-[10.5px] font-bold text-mist">
         <span>استفاده: <b className="text-navy">{fmtToman(f.used)}</b></span><span>تعهد: <b className="text-navy">{fmtToman(f.amount)}</b></span>
       </div>
-      {(f.evidence || f.orgName || f.validUntil || (f.closedReason && closed)) && (
+      {(f.evidence || f.orgNames.length > 0 || f.validUntil || (f.closedReason && closed)) && (
         <ul className="mt-3 space-y-0.5 text-[11px] font-bold text-navy/80">
           {f.evidence && <li>شاهد: {f.evidence}</li>}
-          {f.orgName && <li>شرکت گروه: {f.orgName}</li>}
+          {f.orgNames.length > 0 && <li>شرکت‌های گروه: {f.orgNames.join("، ")}</li>}
           {f.validUntil && <li>اعتبار تا: {jd(f.validUntil)}</li>}
           {closed && f.closedReason && <li className="text-rose-soft">دلیل: {f.closedReason}</li>}
         </ul>
@@ -154,14 +154,14 @@ export function FacilityForm({ supplierId, facility, onDone }: { supplierId: str
   const [evidence, setEvidence] = useState(facility?.evidence ?? "");
   const [evidenceUrl, setEvidenceUrl] = useState(facility?.evidenceUrl ?? "");
   const [validUntil, setValidUntil] = useState(facility?.validUntil ?? "");
-  const [orgId, setOrgId] = useState(facility?.orgId ? String(facility.orgId) : "");
+  const [orgIds, setOrgIds] = useState<string[]>((facility?.orgIds ?? []).map(String));
   const [note, setNote] = useState(facility?.internalNote ?? "");
   const [files, setFiles] = useState<File[]>([]);
   const [err, setErr] = useState<ApiError | null>(null);
   const editing = !!facility;
   const save = useMutation({
     mutationFn: async () => {
-      const shared = { assetKind, title: title.trim(), basis, evidence: evidence.trim() || null, evidenceUrl: evidenceUrl.trim() || null, validUntil: validUntil || null, orgId: orgId ? Number(orgId) : null, internalNote: note.trim() || null };
+      const shared = { assetKind, title: title.trim(), basis, evidence: evidence.trim() || null, evidenceUrl: evidenceUrl.trim() || null, validUntil: validUntil || null, orgIds: orgIds.map(Number), internalNote: note.trim() || null };
       const id = editing
         ? (await api(`/accounts/facilities/${facility!.id}`, { method: "PUT", body: shared }), facility!.id)
         : (await api<{ id: string }>(`/accounts/${supplierId}/facilities`, { method: "POST", body: { ...shared, direction, amount: parseToman(amount) } })).id;
@@ -207,8 +207,8 @@ export function FacilityForm({ supplierId, facility, onDone }: { supplierId: str
         <Field label="لینک شاهد" hint="اختیاری" error={err?.fields?.evidenceUrl}><input value={evidenceUrl} onChange={(e) => setEvidenceUrl(e.target.value)} dir="ltr" className="field text-left" placeholder="https://…" /></Field>
         <Field label="اعتبار تا" hint="اختیاری"><JalaliDateInput value={validUntil} onChange={setValidUntil} showPeriod={false} /></Field>
       </div>
-      <Field label="شرکت گروه ذی‌نفع" hint="اختیاری">
-        <Select value={orgId} onChange={setOrgId} placeholder="—" options={[{ value: "", label: "— بدون مشخص‌کردن —" }, ...(filters.data?.organizations ?? []).map((o) => ({ value: String(o.id), label: o.name }))]} />
+      <Field label="شرکت‌های گروه ذی‌نفع" hint="یک یا چند شرکت — اختیاری">
+        <MultiChips value={orgIds} onChange={setOrgIds} ariaLabel="شرکت‌های ذی‌نفع" options={(filters.data?.organizations ?? []).map((o) => ({ value: String(o.id), label: o.name }))} />
       </Field>
       <Field label="یادداشت داخلی" hint="برای طرف‌حساب نمایش داده نمی‌شود"><textarea value={note} onChange={(e) => setNote(e.target.value)} rows={2} className="field resize-y text-[12.5px]" /></Field>
       <Field label="عکس چت یا سند" hint="اختیاری — فقط برای ما دیده می‌شود">
@@ -236,7 +236,7 @@ export function EntryForm({ supplierId, facilities, facilityId, mode, onDone }: 
   const [amount, setAmount] = useState("");
   const [on, setOn] = useState(tehranIsoDate(new Date()));
   const [desc, setDesc] = useState("");
-  const [orgId, setOrgId] = useState("");
+  const [orgIds, setOrgIds] = useState<string[]>([]);
   const [visible, setVisible] = useState(true);
   const [over, setOver] = useState(false);
   const [reason, setReason] = useState("");
@@ -247,7 +247,7 @@ export function EntryForm({ supplierId, facilities, facilityId, mode, onDone }: 
 
   const save = useMutation({
     mutationFn: () => api(`/accounts/${supplierId}/entries`, { method: "POST", body: {
-      type, amount: amt, occurredOn: on, description: desc.trim() || null, orgId: orgId ? Number(orgId) : null, visible,
+      type, amount: amt, occurredOn: on, description: desc.trim() || null, orgIds: orgIds.map(Number), visible,
       ...(mode === "usage" ? { facilityId: fid, ...(type === "adjust" ? { increases } : {}), ...(over ? { allowOverdraw: true, overdrawReason: reason.trim() } : {}) } : {}),
     } }),
     onSuccess: () => { toast("ثبت شد", "success"); onDone(); },
@@ -281,7 +281,7 @@ export function EntryForm({ supplierId, facilities, facilityId, mode, onDone }: 
       </div>
       <Field label={mode === "usage" ? "چه کالا یا خدمتی؟" : "توضیح"} error={err?.fields?.description}><input value={desc} onChange={(e) => setDesc(e.target.value)} className="field" placeholder={mode === "usage" ? "مثلاً: ۱۰ دستگاه لپ‌تاپ" : "مثلاً: تسویهٔ نقدی ماه مهر"} /></Field>
       {mode === "usage" && (
-        <Field label="کدام شرکت گروه؟" hint="اختیاری"><Select value={orgId} onChange={setOrgId} placeholder="—" options={[{ value: "", label: "— مشخص نشده —" }, ...(filters.data?.organizations ?? []).map((o) => ({ value: String(o.id), label: o.name }))]} /></Field>
+        <Field label="کدام شرکت‌های گروه؟" hint="یک یا چند شرکت — اختیاری"><MultiChips value={orgIds} onChange={setOrgIds} ariaLabel="شرکت‌ها" options={(filters.data?.organizations ?? []).map((o) => ({ value: String(o.id), label: o.name }))} /></Field>
       )}
       <label className="flex items-center gap-2 text-[12px] font-extrabold text-navy"><input type="checkbox" checked={visible} onChange={(e) => setVisible(e.target.checked)} className="size-4 accent-[#c8193f]" /> برای طرف‌حساب هم نمایش داده شود</label>
       {(exceeds || over) && (
@@ -315,7 +315,7 @@ export function EntriesList({ entries, onVoid, portal, onAck }: {
               <div className="flex flex-wrap items-center gap-1.5">
                 <span className={`text-[12.5px] font-black ${e.voided ? "line-through" : ""} text-navy-deep`}>{e.legacy ? (e.description?.startsWith("اعتبار از توافق") ? "اعتبار از توافق" : "استفاده (از توافق‌ها)") : ENTRY_LABELS[e.type]}</span>
                 {e.facilityTitle && <span className="text-[11px] font-bold text-mist">· {e.facilityTitle}</span>}
-                {e.orgName && <Chip tone="mist">{e.orgName}</Chip>}
+                {e.orgNames.map((n) => <Chip key={n} tone="mist">{n}</Chip>)}
                 {!e.visible && !portal && <Chip tone="gold">فقط داخلی</Chip>}
                 {e.ack === "confirmed" && <Chip tone="growth"><CheckCircle2 size={10} /> {portal ? "تأیید شد" : ACK_LABELS.confirmed}</Chip>}
                 {e.ack === "disputed" && <Chip tone="rose"><ShieldAlert size={10} /> {ACK_LABELS.disputed}</Chip>}

@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import ExcelJS from "exceljs";
 import { createHash, randomBytes } from "node:crypto";
@@ -29,14 +29,14 @@ const FacilityBody = z.object({
   basis: z.enum(FACILITY_BASES).default("written"),
   evidence: z.string().trim().max(2000).nullable().optional(), evidenceUrl: httpUrl.nullable().optional(),
   validFrom: date.nullable().optional(), validUntil: date.nullable().optional(),
-  orgId: z.number().int().positive().nullable().optional(), dealId: z.string().refine(isUuid, "شناسه نامعتبر است").nullable().optional(),
+  orgIds: z.array(z.number().int().positive()).max(10).optional(), dealId: z.string().refine(isUuid, "شناسه نامعتبر است").nullable().optional(),
   internalNote: z.string().trim().max(2000).nullable().optional(),
 });
 const EntryBody = z.object({
   facilityId: z.string().refine(isUuid, "شناسهٔ تعهد نامعتبر است").nullable().optional(),
   type: z.enum(ENTRY_TYPES), amount: money("مبلغ"), increases: z.boolean().optional(),
   occurredOn: date.optional(), description: z.string().trim().max(500).nullable().optional(),
-  orgId: z.number().int().positive().nullable().optional(), dealId: z.string().refine(isUuid, "شناسه نامعتبر است").nullable().optional(),
+  orgIds: z.array(z.number().int().positive()).max(10).optional(), dealId: z.string().refine(isUuid, "شناسه نامعتبر است").nullable().optional(),
   visible: z.boolean().optional(),
   /** ثبت مصرف بیش از مانده؛ در تعهد لفظی ممکن است ولی باید دلیل داشته باشد */
   allowOverdraw: z.boolean().optional(), overdrawReason: z.string().trim().max(300).optional(),
@@ -60,10 +60,14 @@ export function accountRoutes(deps: AppDeps) {
     if (!f) fail(404, "تعهد پیدا نشد");
     return f;
   };
-  const checkOrg = async (orgId: number | null | undefined) => {
-    if (!orgId) return;
-    const [o] = await db.select({ id: organizations.id }).from(organizations).where(eq(organizations.id, orgId));
-    if (!o) fail(400, "سازمان نامعتبر است", { orgId: "نامعتبر" });
+  /** شرکت‌های ذی‌نفع: یکتا و معتبر؛ اولی در ستون قدیمی orgId هم نگه داشته می‌شود. */
+  const checkOrgs = async (ids: number[] | undefined) => {
+    const uniq = [...new Set(ids ?? [])];
+    if (uniq.length) {
+      const found = await db.select({ id: organizations.id }).from(organizations).where(inArray(organizations.id, uniq));
+      if (found.length !== uniq.length) fail(400, "سازمان نامعتبر است", { orgIds: "نامعتبر" });
+    }
+    return { orgIds: uniq, orgId: uniq[0] ?? null };
   };
 
   return new Hono<AppEnv>()
@@ -114,11 +118,11 @@ export function accountRoutes(deps: AppDeps) {
       sum.columns = [{ width: 30 }, { width: 20 }, { width: 20 }, { width: 20 }];
       const fs = wb.addWorksheet("تعهدها", { views: [{ rightToLeft: true }] });
       fs.addRow(["جهت", "عنوان", "نوع", "مبلغ تعهد", "استفاده‌شده", "مانده", "مبنا", "انقضا", "وضعیت", "شرکت گروه"]).font = { bold: true };
-      for (const f of v.facilities) fs.addRow([DIRECTION_LABELS[f.direction], f.title, ASSET_LABELS[f.assetKind], f.amount, f.used, f.remaining, BASIS_LABELS[f.basis], f.validUntil ?? "", FACILITY_STATUS_LABELS[f.status], f.orgName ?? ""]);
+      for (const f of v.facilities) fs.addRow([DIRECTION_LABELS[f.direction], f.title, ASSET_LABELS[f.assetKind], f.amount, f.used, f.remaining, BASIS_LABELS[f.basis], f.validUntil ?? "", FACILITY_STATUS_LABELS[f.status], f.orgNames.join("، ")]);
       fs.columns = [{ width: 28 }, { width: 36 }, { width: 14 }, { width: 16 }, { width: 16 }, { width: 16 }, { width: 22 }, { width: 14 }, { width: 12 }, { width: 14 }];
       const es = wb.addWorksheet("ریز حساب", { views: [{ rightToLeft: true }] });
       es.addRow(["تاریخ", "نوع", "تعهد", "مبلغ", "شرح", "شرکت گروه", "وضعیت", "تأیید طرف‌حساب"]).font = { bold: true };
-      for (const e of v.entries) es.addRow([e.occurredOn, ENTRY_LABELS[e.type], e.facilityTitle ?? "", e.type === "adjust" && !e.increases ? -e.amount : e.amount, e.description ?? "", e.orgName ?? "", e.voided ? `ابطال: ${e.voidReason ?? ""}` : "", ACK_LABELS[e.ack]]);
+      for (const e of v.entries) es.addRow([e.occurredOn, ENTRY_LABELS[e.type], e.facilityTitle ?? "", e.type === "adjust" && !e.increases ? -e.amount : e.amount, e.description ?? "", e.orgNames.join("، "), e.voided ? `ابطال: ${e.voidReason ?? ""}` : "", ACK_LABELS[e.ack]]);
       es.columns = [{ width: 12 }, { width: 18 }, { width: 34 }, { width: 16 }, { width: 40 }, { width: 14 }, { width: 24 }, { width: 24 }];
       await audit(db, { actorId: c.var.user.id, action: "export", entity: "account", entityId: s.id });
       return new Response(Buffer.from(await wb.xlsx.writeBuffer()), { headers: {
@@ -131,20 +135,20 @@ export function accountRoutes(deps: AppDeps) {
     .post("/:supplierId/facilities", requirePerm("accounts.manage"), async (c) => {
       const s = await supplierOr404(c.req.param("supplierId"));
       const body = await parseBody(c, FacilityBody);
-      await checkOrg(body.orgId);
+      const orgs = await checkOrgs(body.orgIds);
       if (body.validFrom && body.validUntil && body.validUntil < body.validFrom) fail(400, "انقضا قبل از شروع است", { validUntil: "قبل از شروع است" });
-      const [row] = await db.insert(accountFacilities).values({ ...body, supplierId: s.id, orgId: body.orgId ?? null, dealId: body.dealId ?? null, ownerId: c.var.user.id, createdBy: c.var.user.id }).returning();
+      const [row] = await db.insert(accountFacilities).values({ ...body, ...orgs, supplierId: s.id, dealId: body.dealId ?? null, ownerId: c.var.user.id, createdBy: c.var.user.id }).returning();
       await audit(db, { actorId: c.var.user.id, action: "create", entity: "facility", entityId: row.id, after: { ...body, supplier: s.name } });
       return c.json({ id: row.id }, 201);
     })
 
     .put("/facilities/:id", requirePerm("accounts.manage"), async (c) => {
       const f = await facilityOr404(c.req.param("id"));
-      const body = await parseBody(c, FacilityBody.pick({ assetKind: true, title: true, basis: true, evidence: true, evidenceUrl: true, validFrom: true, validUntil: true, orgId: true, internalNote: true }).partial());
-      await checkOrg(body.orgId);
+      const body = await parseBody(c, FacilityBody.pick({ assetKind: true, title: true, basis: true, evidence: true, evidenceUrl: true, validFrom: true, validUntil: true, orgIds: true, internalNote: true }).partial());
+      const orgs = body.orgIds ? await checkOrgs(body.orgIds) : {};
       const from = body.validFrom !== undefined ? body.validFrom : f.validFrom, until = body.validUntil !== undefined ? body.validUntil : f.validUntil;
       if (from && until && until < from) fail(400, "انقضا قبل از شروع است", { validUntil: "قبل از شروع است" });
-      await db.update(accountFacilities).set({ ...body, updatedAt: new Date() }).where(eq(accountFacilities.id, f.id));
+      await db.update(accountFacilities).set({ ...body, ...orgs, updatedAt: new Date() }).where(eq(accountFacilities.id, f.id));
       await audit(db, { actorId: c.var.user.id, action: "update", entity: "facility", entityId: f.id, before: { title: f.title, basis: f.basis, validUntil: f.validUntil }, after: body });
       return c.json({ ok: true });
     })
@@ -222,7 +226,7 @@ export function accountRoutes(deps: AppDeps) {
       const s = await supplierOr404(c.req.param("supplierId"));
       const body = await parseBody(c, EntryBody);
       const me = c.var.user;
-      await checkOrg(body.orgId);
+      const orgs = await checkOrgs(body.orgIds);
       const isPayment = body.type === "payment_in" || body.type === "payment_out";
       if (isPayment && body.facilityId) fail(400, "پرداخت نقدی به تعهد خاصی وصل نمی‌شود", { facilityId: "نامعتبر" });
       if (!isPayment && !body.facilityId) fail(400, "تعهد را انتخاب کنید", { facilityId: "الزامی است" });
@@ -251,7 +255,7 @@ export function accountRoutes(deps: AppDeps) {
         }
         const [row] = await tx.insert(accountEntries).values({
           supplierId: s.id, facilityId: body.facilityId ?? null, type: body.type, amount: body.amount, increases: body.type === "adjust" ? body.increases ?? true : true,
-          occurredOn, description: note, orgId: body.orgId ?? null, dealId: body.dealId ?? null, visible: body.visible ?? true, createdBy: me.id,
+          occurredOn, description: note, ...orgs, dealId: body.dealId ?? null, visible: body.visible ?? true, createdBy: me.id,
         }).returning({ id: accountEntries.id });
         await audit(tx, { actorId: me.id, action: body.type, entity: "account_entry", entityId: row.id, after: { ...body, supplier: s.name } });
         return row.id;

@@ -31,7 +31,7 @@ async function legacyOf(db: Db, supplierIds: string[] | null, today: string) {
     return {
       id: `legacy:${g.kind}`, supplierId: g.supplier_id, legacy: true, direction: "given", assetKind: g.kind === "yektanet_panel" ? "panel" : "media",
       title: `${CREDIT_LABELS[g.kind]} (از توافق‌ها)`, amount, basis: "invoice", evidence: "ثبت‌شده خودکار از توافق‌ها", evidenceUrl: null, validFrom: null, validUntil: null,
-      status: "active", closedReason: null, orgId: null, orgName: null, dealId: null, ownerName: null, internalNote: null, createdAt: null,
+      status: "active", closedReason: null, orgIds: [], orgNames: [], dealId: null, ownerName: null, internalNote: null, createdAt: null,
       used, remaining: amount - used, overdrawn: used > amount, expired: false, expiresInDays: null, attachments: [],
     };
   });
@@ -40,7 +40,7 @@ async function legacyOf(db: Db, supplierIds: string[] | null, today: string) {
     // ردیف‌های قدیمی فقط برای نمایش‌اند؛ جمع‌ها از groups می‌آید. grant (اعطای اعتبار) به‌صورت تعدیل کاهنده نشان داده می‌شود و با description مشخص است
     type: r.entry_type === "consume" ? "usage" : "adjust", amount: Number(r.amount),
     increases: r.entry_type === "consume" ? true : r.entry_type === "grant" ? false : r.increases,
-    occurredOn: r.occurred_on, description: r.entry_type === "grant" ? `اعتبار از توافق${r.note ? ` — ${r.note}` : ""}` : r.note, orgName: null, dealId: r.deal_id, visible: true,
+    occurredOn: r.occurred_on, description: r.entry_type === "grant" ? `اعتبار از توافق${r.note ? ` — ${r.note}` : ""}` : r.note, orgIds: [], orgNames: [], dealId: r.deal_id, visible: true,
     voided: false, voidReason: null, ack: "none", ackNote: null, ackAt: null, createdByName: null, createdAt: null,
   }));
   void today;
@@ -50,31 +50,33 @@ async function legacyOf(db: Db, supplierIds: string[] | null, today: string) {
 /** تعهدها و ریز حساب یک یا همهٔ طرف‌حساب‌ها؛ `portal` یادداشت داخلی و ردیف‌های نامرئی را حذف می‌کند. */
 export async function loadAccounts(db: Db, supplierIds: string[] | null, opts: { portal?: boolean } = {}) {
   const today = tehranIsoDate(new Date());
+  const orgMap = new Map((await db.select({ id: organizations.id, name: organizations.name }).from(organizations)).map((o) => [o.id, o.name]));
+  const namesOf = (ids: number[]) => ids.map((i) => orgMap.get(i)).filter((x): x is string => !!x);
   const facWhere = supplierIds ? inArray(accountFacilities.supplierId, supplierIds) : undefined;
-  const facRows = await db.select({ f: accountFacilities, org: organizations.name, owner: users.name }).from(accountFacilities)
-    .leftJoin(organizations, eq(organizations.id, accountFacilities.orgId)).leftJoin(users, eq(users.id, accountFacilities.ownerId))
+  const facRows = await db.select({ f: accountFacilities, owner: users.name }).from(accountFacilities)
+    .leftJoin(users, eq(users.id, accountFacilities.ownerId))
     .where(facWhere).orderBy(desc(accountFacilities.createdAt));
   const entWhere = supplierIds ? inArray(accountEntries.supplierId, supplierIds) : undefined;
-  const entRows = await db.select({ e: accountEntries, org: organizations.name, by: users.name, ft: accountFacilities.title, fd: accountFacilities.direction }).from(accountEntries)
-    .leftJoin(accountFacilities, eq(accountFacilities.id, accountEntries.facilityId)).leftJoin(organizations, eq(organizations.id, accountEntries.orgId)).leftJoin(users, eq(users.id, accountEntries.createdBy))
+  const entRows = await db.select({ e: accountEntries, by: users.name, ft: accountFacilities.title, fd: accountFacilities.direction }).from(accountEntries)
+    .leftJoin(accountFacilities, eq(accountFacilities.id, accountEntries.facilityId)).leftJoin(users, eq(users.id, accountEntries.createdBy))
     .where(entWhere).orderBy(desc(accountEntries.occurredOn), desc(accountEntries.createdAt));
   const facIds = facRows.map((r) => r.f.id);
   const atts = facIds.length ? await db.select({ id: accountAttachments.id, facilityId: accountAttachments.facilityId, filename: accountAttachments.filename, mime: accountAttachments.mime, size: accountAttachments.size })
     .from(accountAttachments).where(inArray(accountAttachments.facilityId, facIds)).orderBy(asc(accountAttachments.id)) : [];
 
-  const entries: EntryDto[] = entRows.map(({ e, org, by, ft, fd }) => ({
+  const entries: EntryDto[] = entRows.map(({ e, by, ft, fd }) => ({
     id: e.id, supplierId: e.supplierId, facilityId: e.facilityId, facilityTitle: ft ?? null, direction: fd ?? null, legacy: false, type: e.type, amount: e.amount, increases: e.increases,
-    occurredOn: e.occurredOn, description: e.description, orgName: org ?? null, dealId: e.dealId, visible: e.visible, voided: !!e.voidedAt, voidReason: e.voidReason,
+    occurredOn: e.occurredOn, description: e.description, orgIds: e.orgIds, orgNames: namesOf(e.orgIds), dealId: e.dealId, visible: e.visible, voided: !!e.voidedAt, voidReason: e.voidReason,
     ack: e.ack, ackNote: e.ackNote, ackAt: toIso(e.ackAt), createdByName: by ?? null, createdAt: toIso(e.createdAt),
   }));
-  const facilities: FacilityDto[] = facRows.map(({ f, org, owner }) => {
+  const facilities: FacilityDto[] = facRows.map(({ f, owner }) => {
     // پورتال فقط ردیف‌های قابل‌نمایش را می‌شمارد تا جمع‌ها با ردیف‌ها بخواند و رقم مخفی لو نرود
     const used = usedOf(opts.portal ? entries.filter((e) => e.visible) : entries, f.id);
     const left = daysUntil(f.validUntil, today);
     return {
       id: f.id, supplierId: f.supplierId, legacy: false, direction: f.direction, assetKind: f.assetKind, title: f.title, amount: f.amount, basis: f.basis,
       evidence: f.evidence, evidenceUrl: f.evidenceUrl, validFrom: f.validFrom, validUntil: f.validUntil, status: f.status, closedReason: f.closedReason,
-      orgId: f.orgId, orgName: org ?? null, dealId: f.dealId, ownerName: owner ?? null, internalNote: opts.portal ? null : f.internalNote, createdAt: toIso(f.createdAt),
+      orgIds: f.orgIds, orgNames: namesOf(f.orgIds), dealId: f.dealId, ownerName: owner ?? null, internalNote: opts.portal ? null : f.internalNote, createdAt: toIso(f.createdAt),
       used, remaining: f.amount - used, overdrawn: used > f.amount, expired: left !== null && left < 0, expiresInDays: left,
       attachments: atts.filter((a) => a.facilityId === f.id).map(({ id, filename, mime, size }) => ({ id, filename, mime, size })),
     };

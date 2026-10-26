@@ -248,6 +248,8 @@ export const deals = pgTable("deals", {
   leadId: uuid("lead_id").references(() => leads.id),
   /** سازمان ذی‌نفع/تحویل‌گیرندهٔ کالا (تریبون، آویشه، کوشا…) */
   recipientOrgId: integer("recipient_org_id").references(() => organizations.id),
+  /** همهٔ گیرندگان؛ recipientOrgId همان اولی است و کمیسیون با آن حساب می‌شود */
+  recipientOrgIds: integer("recipient_org_ids").array().notNull().default(sql`'{}'::integer[]`),
   specialistId: uuid("specialist_id").references(() => users.id),
   /** روز توافق (میلادی)؛ قابل ویرایش */
   dealDate: date("deal_date", { mode: "string" }).notNull(),
@@ -550,6 +552,8 @@ export const accountFacilities = pgTable("account_facilities", {
   id: uuid("id").primaryKey().defaultRandom(),
   supplierId: uuid("supplier_id").notNull().references(() => suppliers.id),
   orgId: integer("org_id").references(() => organizations.id),
+  /** همهٔ شرکت‌های گروه ذی‌نفع؛ orgId همان اولی است (سازگاری) */
+  orgIds: integer("org_ids").array().notNull().default(sql`'{}'::integer[]`),
   direction: facilityDirectionEnum("direction").notNull(),
   assetKind: assetKindEnum("asset_kind").notNull().default("goods"),
   title: text("title").notNull(),
@@ -581,6 +585,7 @@ export const accountEntries = pgTable("account_entries", {
   occurredOn: date("occurred_on", { mode: "string" }).notNull(),
   description: text("description"),
   orgId: integer("org_id").references(() => organizations.id),
+  orgIds: integer("org_ids").array().notNull().default(sql`'{}'::integer[]`),
   dealId: uuid("deal_id").references(() => deals.id, { onDelete: "set null" }),
   /** برای طرف‌حساب هم دیده شود؟ */
   visible: boolean("visible").notNull().default(true),

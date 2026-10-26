@@ -8,7 +8,7 @@ import {
 import { api, ApiError } from "../lib/api";
 import { useApp } from "../lib/store";
 import { JalaliDateInput } from "./JalaliDateInput";
-import { Field, Modal, Select } from "./ui";
+import { Field, Modal, MultiChips, Select } from "./ui";
 
 interface LineState { kind: DealLineKind; amount: string; listKind: "reportage" | "backlink" }
 export interface DealFormTarget {
@@ -74,7 +74,7 @@ function DealFormBody({ target, onClose }: { target: DealFormTarget; onClose: ()
       ? editing.lines.map((l) => ({ kind: l.kind, amount: fmtInput(String(l.amount)), listKind: l.listKind ?? "reportage" }))
       : [{ kind: "list_media", amount: "", listKind: "reportage" }],
   );
-  const [recipient, setRecipient] = useState(editing?.recipientOrgId ? String(editing.recipientOrgId) : "");
+  const [recipients, setRecipients] = useState<string[]>((editing?.recipientOrgIds ?? []).map(String));
   const [goods, setGoods] = useState(editing?.goods ?? "");
   const [cashPaid, setCashPaid] = useState(editing?.cashPaidAmount ? fmtInput(String(editing.cashPaidAmount)) : "");
   const [isAsset, setIsAsset] = useState(editing?.isAsset ?? false);
@@ -90,7 +90,7 @@ function DealFormBody({ target, onClose }: { target: DealFormTarget; onClose: ()
     mutationFn: () => {
       const body = {
         dealDate: date,
-        recipientOrgId: recipient ? Number(recipient) : null,
+        recipientOrgIds: recipients.map(Number),
         goods: goods.trim() || null,
         note: note.trim() || null,
         isAsset, usage,
@@ -152,9 +152,8 @@ function DealFormBody({ target, onClose }: { target: DealFormTarget; onClose: ()
       <Section n={1} title="زمان و گیرنده">
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label="تاریخ توافق" error={err?.fields?.dealDate}><JalaliDateInput value={date} onChange={setDate} /></Field>
-          <Field label="دریافت‌کنندهٔ رسانه (شرکت گروه)" hint="اختیاری">
-            <Select value={recipient} onChange={setRecipient} placeholder="—"
-              options={[{ value: "", label: "— مشخص نشده —" }, ...(filters.data?.organizations ?? []).map((o) => ({ value: String(o.id), label: o.name }))]} />
+          <Field label="دریافت‌کنندهٔ رسانه (شرکت‌های گروه)" hint="یک یا چند شرکت — اختیاری">
+            <MultiChips value={recipients} onChange={setRecipients} ariaLabel="شرکت‌های دریافت‌کننده" options={(filters.data?.organizations ?? []).map((o) => ({ value: String(o.id), label: o.name }))} />
           </Field>
         </div>
       </Section>

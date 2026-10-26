@@ -53,12 +53,14 @@ describe.skipIf(!url)("counterparty accounts and the public portal", () => {
     const f = await facility(sara);
     expect(f.status).toBe(201);
     facId = (await json(f)).id;
-    expect((await entry(sara, { facilityId: facId, type: "usage", amount: 300 * M, description: "۱۰ دستگاه لپ‌تاپ", orgId: tribOrg })).status).toBe(201);
+    expect((await entry(sara, { facilityId: facId, type: "usage", amount: 300 * M, description: "۱۰ دستگاه لپ‌تاپ", orgIds: [tribOrg, tribOrg + 1] })).status).toBe(201);
     const v = await json(await call(`/accounts/${master}`, { cookie: fin }));
     expect(v.facilities[0]).toMatchObject({ amount: 500 * M, used: 300 * M, remaining: 200 * M, basis: "verbal", overdrawn: false });
     expect(v.summary.received).toMatchObject({ committed: 500 * M, used: 300 * M, remaining: 200 * M, open: 200 * M });
     expect(v.summary.net).toBe(300 * M);
-    expect(v.entries[0]).toMatchObject({ description: "۱۰ دستگاه لپ‌تاپ", orgName: "آویشه" });
+    expect(v.entries[0]).toMatchObject({ description: "۱۰ دستگاه لپ‌تاپ", orgIds: [tribOrg, tribOrg + 1] });
+    expect(v.entries[0].orgNames).toHaveLength(2); // چند شرکت ذی‌نفع
+    expect((await entry(sara, { facilityId: facId, type: "usage", amount: 1, orgIds: [99999] })).status).toBe(400);
   });
 
   it("refuses usage beyond the commitment unless explicitly allowed with a reason, and serialises races", async () => {

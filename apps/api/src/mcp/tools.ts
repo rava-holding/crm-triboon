@@ -51,7 +51,7 @@ const dealFields = {
   dealDate: iso("تاریخ توافق (تعیین‌کنندهٔ دورهٔ تسویه)"),
   lines: z.array(dealLine).min(1).max(20),
   leadId: uuid("سرنخ مرتبط").optional(),
-  recipientOrgId: z.number().int().positive().optional().describe("شناسهٔ سازمان دریافت‌کنندهٔ رسانه (از list_organizations)"),
+  recipientOrgIds: z.array(z.number().int().positive()).max(10).optional().describe("شناسهٔ یک یا چند شرکت گروه دریافت‌کنندهٔ رسانه (از list_organizations)"),
   goods: z.string().optional(), note: z.string().optional(),
   isAsset: z.boolean().optional().describe("دارایی؟ (نرخ کمیسیون متفاوت)"),
   cashPaidAmount: z.number().int().min(0).optional().describe("نقدی که تریبون روی تهاتر پرداخته، تومان"),
@@ -204,7 +204,7 @@ export const TOOLS: ToolDef[] = [
     name: "create_facility", title: "ثبت تعهد اعتبار", description: "تعهد اعتبار با طرف‌حساب: direction=received یعنی آن‌ها به ما اعتبار داده‌اند، given یعنی ما به آن‌ها. basis مبنای تعهد (verbal، chat، written، contract، invoice) و evidence شاهدش است؛ مبلغ تومان. پرریسک.",
     shape: {
       supplierId: uuid("طرف‌حساب"), direction: z.enum(FACILITY_DIRECTIONS), title: z.string().min(2).max(150), amount: toman("مبلغ تعهد"), assetKind: z.enum(ASSET_KINDS).optional(),
-      basis: z.enum(FACILITY_BASES).optional(), evidence: z.string().max(2000).optional(), validUntil: iso("انقضا").optional(), orgId: z.number().int().optional().describe("شرکت گروه ذی‌نفع"),
+      basis: z.enum(FACILITY_BASES).optional(), evidence: z.string().max(2000).optional(), validUntil: iso("انقضا").optional(), orgIds: z.array(z.number().int()).max(10).optional().describe("یک یا چند شرکت گروه ذی‌نفع"),
       internalNote: z.string().max(2000).optional(), ...confirm,
     },
     perm: "accounts.manage", method: "POST", path: (a) => `/api/accounts/${a.supplierId}/facilities`, body: ({ supplierId: _s, confirm_token: _c, ...rest }) => rest,
@@ -212,7 +212,7 @@ export const TOOLS: ToolDef[] = [
   },
   {
     name: "record_account_usage", title: "ثبت استفاده از تعهد", description: "مصرفی که از یک تعهد انجام شده (کالا/خدمتی که گرفتیم یا اعتباری که آن‌ها مصرف کردند). اگر از مانده بیشتر باشد رد می‌شود مگر allowOverdraw با overdrawReason. پرریسک.",
-    shape: { supplierId: uuid("طرف‌حساب"), facilityId: uuid("تعهد"), amount: toman("مبلغ"), occurredOn: iso("تاریخ").optional(), description: z.string().max(500).optional().describe("چه کالا/خدمتی"), orgId: z.number().int().optional(), visible: z.boolean().optional().describe("برای طرف‌حساب هم نمایش داده شود (پیش‌فرض بله)"), allowOverdraw: z.boolean().optional(), overdrawReason: z.string().optional(), ...confirm },
+    shape: { supplierId: uuid("طرف‌حساب"), facilityId: uuid("تعهد"), amount: toman("مبلغ"), occurredOn: iso("تاریخ").optional(), description: z.string().max(500).optional().describe("چه کالا/خدمتی"), orgIds: z.array(z.number().int()).max(10).optional().describe("شرکت‌های گروهی که استفاده کرده‌اند"), visible: z.boolean().optional().describe("برای طرف‌حساب هم نمایش داده شود (پیش‌فرض بله)"), allowOverdraw: z.boolean().optional(), overdrawReason: z.string().optional(), ...confirm },
     perm: "accounts.manage", method: "POST", path: (a) => `/api/accounts/${a.supplierId}/entries`, body: ({ supplierId: _s, confirm_token: _c, ...rest }) => ({ ...rest, type: "usage" }),
     risk: async (a, call) => `ثبت استفادهٔ ${fmtToman(a.amount)} از تعهد «${await nameOf(call, `/api/accounts/${a.supplierId}`, (d) => d.facilities?.find((f: any) => f.id === a.facilityId)?.title)}»${a.description ? ` (${a.description})` : ""}${a.allowOverdraw ? " — بیش از مانده، با دلیل: " + (a.overdrawReason ?? "") : ""}.`,
   },

@@ -136,7 +136,7 @@ export interface DealLineDto {
 }
 export interface DealDto {
   id: string; supplierId: string; supplierName: string; leadId: string | null;
-  recipientOrgId: number | null; recipientOrg: string | null; specialistId: string | null; specialist: string | null;
+  recipientOrgId: number | null; recipientOrg: string | null; recipientOrgIds: number[]; recipientOrgNames: string[]; specialistId: string | null; specialist: string | null;
   dealDate: string; period: string; goods: string | null; note: string | null; isAsset: boolean;
   cashPaidAmount: number; resoldTo: string | null; usage: "unknown" | "used" | "unused";
   source: string; total: number; lines: DealLineDto[];

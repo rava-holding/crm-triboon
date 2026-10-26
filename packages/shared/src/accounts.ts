@@ -32,7 +32,7 @@ export interface FacilityDto {
   direction: FacilityDirection; assetKind: AssetKind; title: string; amount: number;
   basis: FacilityBasis; evidence: string | null; evidenceUrl: string | null;
   validFrom: string | null; validUntil: string | null; status: FacilityStatus; closedReason: string | null;
-  orgId: number | null; orgName: string | null; dealId: string | null; ownerName: string | null;
+  orgIds: number[]; orgNames: string[]; dealId: string | null; ownerName: string | null;
   /** فقط برای کارکنان */ internalNote: string | null;
   createdAt: string | null;
   used: number; remaining: number; overdrawn: boolean; expired: boolean; expiresInDays: number | null;
@@ -42,7 +42,7 @@ export interface FacilityDto {
 export interface EntryDto {
   id: string; supplierId: string; facilityId: string | null; facilityTitle: string | null; direction: FacilityDirection | null; legacy: boolean;
   type: EntryType; amount: number; increases: boolean;
-  occurredOn: string; description: string | null; orgName: string | null; dealId: string | null; visible: boolean;
+  occurredOn: string; description: string | null; orgIds: number[]; orgNames: string[]; dealId: string | null; visible: boolean;
   voided: boolean; voidReason: string | null; ack: AckState; ackNote: string | null; ackAt: string | null;
   createdByName: string | null; createdAt: string | null;
 }
