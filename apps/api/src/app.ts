@@ -1,0 +1,39 @@
+import { Hono } from "hono";
+import { csrf } from "hono/csrf";
+import { HTTPException } from "hono/http-exception";
+import { secureHeaders } from "hono/secure-headers";
+import { sql } from "drizzle-orm";
+import type { AppDeps, AppEnv } from "./context";
+import { createLoginLimiter } from "./auth/rateLimit";
+import { authRoutes } from "./routes/auth";
+import { organizationRoutes, userRoutes } from "./routes/users";
+import { settingRoutes } from "./routes/settings";
+import { supplierRoutes } from "./routes/suppliers";
+import { callRoutes } from "./routes/calls";
+
+export function createApp(deps: AppDeps) {
+  const app = new Hono<AppEnv>().basePath("/api");
+
+  app.use(secureHeaders());
+  // فرم‌های cross-origin رد می‌شوند؛ JSON هم فقط از همان origin (بدون CORS) فرستاده می‌شود
+  app.use(csrf());
+
+  app.get("/health", async (c) => {
+    await deps.db.execute(sql`select 1`);
+    return c.json({ ok: true });
+  });
+  app.route("/auth", authRoutes(deps, createLoginLimiter()));
+  app.route("/users", userRoutes(deps));
+  app.route("/organizations", organizationRoutes(deps));
+  app.route("/settings", settingRoutes(deps));
+  app.route("/suppliers", supplierRoutes(deps));
+  app.route("/calls", callRoutes(deps));
+
+  app.notFound((c) => c.json({ error: "مسیر پیدا نشد" }, 404));
+  app.onError((err, c) => {
+    if (err instanceof HTTPException) return err.getResponse();
+    console.error(err);
+    return c.json({ error: "خطای داخلی سرور" }, 500);
+  });
+  return app;
+}

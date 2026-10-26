@@ -1,0 +1,140 @@
+import { Hono } from "hono";
+import { asc, desc, eq, sql, type SQL } from "drizzle-orm";
+import { z } from "zod";
+import { formatPhone } from "@triboon/shared";
+import { barterRequests, callLogs, categories, contacts, leads, organizations, products, suppliers, users } from "../db/schema";
+import { fail, parseBody, type AppDeps, type AppEnv } from "../context";
+import { audit } from "../lib/audit";
+import { toIso } from "../lib/time";
+import { requireAuth, requirePerm } from "../auth/middleware";
+
+const PAGE_SIZE = 40;
+const isUuid = (s: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s);
+const intParam = (v: string | undefined) => (v && /^\d+$/.test(v) ? Number(v) : undefined);
+
+const PatchBody = z.object({
+  name: z.string().trim().min(1).max(200).optional(),
+  city: z.string().trim().max(80).nullable().optional(),
+  notes: z.string().trim().max(2000).nullable().optional(),
+  doNotContact: z.boolean().optional(),
+});
+
+/** همهٔ مسیرهای این فایل شمارهٔ تماس را برمی‌گردانند؛ فقط نقش‌های دارای pipeline.work. */
+export function supplierRoutes(deps: AppDeps) {
+  const { db } = deps;
+  return new Hono<AppEnv>()
+    .use(requireAuth(deps), requirePerm("pipeline.work"))
+
+    .get("/filters", async (c) => {
+      const [cats, orgs, prods] = await Promise.all([
+        db.select({ id: categories.id, name: categories.name }).from(categories).orderBy(asc(categories.sortOrder)),
+        db.select({ id: organizations.id, name: organizations.name }).from(organizations).orderBy(asc(organizations.id)),
+        db.select({ id: products.id, name: products.name, categoryId: products.categoryId }).from(products).orderBy(asc(products.name)),
+      ]);
+      return c.json({ categories: cats, organizations: orgs, products: prods });
+    })
+
+    .get("/", async (c) => {
+      const q = c.req.query("q")?.trim();
+      const categoryId = intParam(c.req.query("categoryId"));
+      const productId = intParam(c.req.query("productId"));
+      const orgId = intParam(c.req.query("orgId"));
+      const page = Math.max(1, intParam(c.req.query("page")) ?? 1);
+
+      const where: SQL[] = [];
+      if (q) {
+        const like = `%${q.replace(/[%_\\]/g, "\\$&")}%`;
+        where.push(sql`(s.name ilike ${like} or s.domain ilike ${like} or exists (
+          select 1 from contacts ct where ct.supplier_id = s.id and (ct.name ilike ${like} or ct.phone like ${like})))`);
+      }
+      if (productId) where.push(sql`exists (select 1 from supplier_products sp where sp.supplier_id = s.id and sp.product_id = ${productId})`);
+      else if (categoryId) where.push(sql`exists (select 1 from supplier_products sp join products p on p.id = sp.product_id where sp.supplier_id = s.id and p.category_id = ${categoryId})`);
+      if (orgId) where.push(sql`exists (select 1 from leads l join barter_requests r on r.id = l.request_id where l.supplier_id = s.id and r.organization_id = ${orgId})`);
+      if (c.req.query("partner") === "1") where.push(sql`s.partner_info is not null`);
+      if (c.req.query("dnc") === "1") where.push(sql`s.do_not_contact`);
+      const cond = where.length ? sql`where ${sql.join(where, sql` and `)}` : sql``;
+
+      const [{ total }] = await db.execute<{ total: number }>(sql`select count(*)::int total from suppliers s ${cond}`);
+      const rows = await db.execute<{
+        id: string; name: string; domain: string | null; do_not_contact: boolean; is_partner: boolean;
+        calls: number; answered: number; last_at: string | null; products: string[]; phone: string | null;
+      }>(sql`
+        select s.id, s.name, s.domain, s.do_not_contact, (s.partner_info is not null) is_partner,
+               coalesce(k.calls, 0) calls, coalesce(k.answered, 0) answered, k.last_at,
+               array(select p.name from supplier_products sp join products p on p.id = sp.product_id
+                     where sp.supplier_id = s.id order by p.name limit 3) products,
+               (select ct.phone from contacts ct where ct.supplier_id = s.id and ct.phone is not null limit 1) phone
+        from suppliers s
+        left join lateral (
+          select count(*)::int calls, max(called_at) last_at,
+                 count(*) filter (where outcome not in ('no_answer','unreachable','unknown'))::int answered
+          from call_logs where supplier_id = s.id) k on true
+        ${cond}
+        order by k.last_at desc nulls last, s.name
+        limit ${PAGE_SIZE} offset ${(page - 1) * PAGE_SIZE}`);
+
+      return c.json({
+        total, page, pageSize: PAGE_SIZE,
+        items: rows.map((r) => ({
+          id: r.id, name: r.name, domain: r.domain, doNotContact: r.do_not_contact, isPartner: r.is_partner,
+          calls: r.calls, answered: r.answered, lastCallAt: toIso(r.last_at),
+          products: r.products, phone: r.phone ? formatPhone(r.phone) : null,
+        })),
+      });
+    })
+
+    .get("/:id", async (c) => {
+      const id = c.req.param("id");
+      if (!isUuid(id)) fail(404, "تأمین‌کننده پیدا نشد");
+      const [s] = await db.select().from(suppliers).where(eq(suppliers.id, id));
+      if (!s) fail(404, "تأمین‌کننده پیدا نشد");
+
+      const [cts, lds, history, prods] = await Promise.all([
+        db.select().from(contacts).where(eq(contacts.supplierId, id)),
+        db.select({
+          id: leads.id, stage: leads.stage, nextFollowUpAt: leads.nextFollowUpAt, loseReason: leads.loseReason,
+          requestId: barterRequests.id, requestCode: barterRequests.code, requestTitle: barterRequests.title,
+          organization: organizations.name,
+        }).from(leads)
+          .innerJoin(barterRequests, eq(barterRequests.id, leads.requestId))
+          .leftJoin(organizations, eq(organizations.id, barterRequests.organizationId))
+          .where(eq(leads.supplierId, id)),
+        db.select({
+          id: callLogs.id, leadId: callLogs.leadId, calledAt: callLogs.calledAt, dateUnknown: callLogs.dateUnknown,
+          outcome: callLogs.outcome, note: callLogs.note, by: users.name, contactName: contacts.name,
+        }).from(callLogs)
+          .leftJoin(users, eq(users.id, callLogs.userId))
+          .leftJoin(contacts, eq(contacts.id, callLogs.contactId))
+          .where(eq(callLogs.supplierId, id))
+          .orderBy(desc(callLogs.calledAt), desc(callLogs.id)).limit(200),
+        db.execute<{ name: string }>(sql`select p.name from supplier_products sp join products p on p.id = sp.product_id where sp.supplier_id = ${id} order by p.name`),
+      ]);
+
+      return c.json({
+        id: s.id, name: s.name, domain: s.domain, city: s.city, notes: s.notes, source: s.source,
+        doNotContact: s.doNotContact, yektanetAdvertiserId: s.yektanetAdvertiserId, partnerInfo: s.partnerInfo,
+        products: prods.map((p) => p.name),
+        contacts: cts.map((ct) => ({
+          id: ct.id, name: ct.name, role: ct.role, channel: ct.channel,
+          phone: ct.phone, phoneDisplay: ct.phone ? formatPhone(ct.phone) : null, phoneRaw: ct.phoneRaw,
+        })),
+        leads: lds.map((l) => ({ ...l, nextFollowUpAt: l.nextFollowUpAt?.toISOString() ?? null })),
+        calls: history.map((h) => ({ ...h, calledAt: h.calledAt?.toISOString() ?? null })),
+      });
+    })
+
+    .patch("/:id", async (c) => {
+      const id = c.req.param("id");
+      if (!isUuid(id)) fail(404, "تأمین‌کننده پیدا نشد");
+      const body = await parseBody(c, PatchBody);
+      const [before] = await db.select().from(suppliers).where(eq(suppliers.id, id));
+      if (!before) fail(404, "تأمین‌کننده پیدا نشد");
+      const [after] = await db.update(suppliers).set(body).where(eq(suppliers.id, id)).returning();
+      await audit(db, {
+        actorId: c.var.user.id, action: "update", entity: "supplier", entityId: id,
+        before: { name: before.name, city: before.city, notes: before.notes, doNotContact: before.doNotContact },
+        after: { name: after.name, city: after.city, notes: after.notes, doNotContact: after.doNotContact },
+      });
+      return c.json({ ok: true });
+    });
+}

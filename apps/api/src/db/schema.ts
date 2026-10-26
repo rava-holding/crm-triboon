@@ -1,0 +1,268 @@
+import { sql } from "drizzle-orm";
+import {
+  bigint, bigserial, boolean, date, index, integer, jsonb, numeric, pgEnum, pgTable, primaryKey, serial, text, timestamp, uniqueIndex, uuid,
+} from "drizzle-orm/pg-core";
+import { CALL_OUTCOMES, ROLES } from "@triboon/shared";
+
+export interface PartnerInfo {
+  category: string | null;
+  totalToman: number | null;
+  netToman: number | null;
+  firstCooperation: string | null;
+  lastCooperation: string | null;
+  requesters: string | null;
+}
+
+export const roleEnum = pgEnum("role", ROLES);
+
+/** سازمان‌های گروه: تریبون، آویشه، ایماژ، یکتانت، کوشا/شخصی. */
+export const organizations = pgTable("organizations", {
+  id: serial("id").primaryKey(),
+  code: text("code").notNull().unique(),
+  name: text("name").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const users = pgTable("users", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  /** همیشه با حروف کوچک ذخیره می‌شود. */
+  username: text("username").notNull().unique(),
+  name: text("name").notNull(),
+  role: roleEnum("role").notNull(),
+  organizationId: integer("organization_id").references(() => organizations.id),
+  passwordHash: text("password_hash").notNull(),
+  isActive: boolean("is_active").notNull().default(true),
+  lastLoginAt: timestamp("last_login_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** شناسهٔ نشست = sha256 توکن کوکی؛ خود توکن هیچ‌جا ذخیره نمی‌شود. */
+export const sessions = pgTable("sessions", {
+  id: text("id").primaryKey(),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  userAgent: text("user_agent"),
+}, (t) => [index("sessions_user_idx").on(t.userId)]);
+
+/** تنظیمات کلید/مقدار؛ مقدار secret فقط رمزنگاری‌شده در `secret_ciphertext`. */
+export const settings = pgTable("settings", {
+  key: text("key").primaryKey(),
+  value: jsonb("value"),
+  secretCiphertext: text("secret_ciphertext"),
+  updatedBy: uuid("updated_by").references(() => users.id),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const auditLog = pgTable("audit_log", {
+  id: bigserial("id", { mode: "number" }).primaryKey(),
+  actorId: uuid("actor_id").references(() => users.id),
+  action: text("action").notNull(),
+  entity: text("entity").notNull(),
+  entityId: text("entity_id"),
+  before: jsonb("before"),
+  after: jsonb("after"),
+  at: timestamp("at", { withTimezone: true }).notNull().default(sql`now()`),
+}, (t) => [index("audit_entity_idx").on(t.entity, t.entityId)]);
+
+/* ---------- فاز ۱: تأمین‌کننده، نیاز، تماس ---------- */
+export const categories = pgTable("categories", {
+  id: serial("id").primaryKey(),
+  name: text("name").notNull().unique(),
+  sortOrder: integer("sort_order").notNull().default(0),
+});
+
+export const products = pgTable("products", {
+  id: serial("id").primaryKey(),
+  /** نام استاندارد محصول */
+  name: text("name").notNull().unique(),
+  categoryId: integer("category_id").references(() => categories.id),
+});
+
+/** نام‌های آزاد/غلط‌املایی که به یک محصول استاندارد نگاشت می‌شوند. کلید = squashKey(alias) */
+export const productAliases = pgTable("product_aliases", {
+  key: text("key").primaryKey(),
+  alias: text("alias").notNull(),
+  productId: integer("product_id").notNull().references(() => products.id, { onDelete: "cascade" }),
+});
+
+export const sourceEnum = pgEnum("data_source", ["import", "manual", "ai", "partners"]);
+export const purposeEnum = pgEnum("request_purpose", ["internal_need", "revenue", "personal", "unknown"]);
+export const stageEnum = pgEnum("lead_stage", ["new", "queued", "contacted", "negotiating", "draft", "won", "lost"]);
+export const outcomeEnum = pgEnum("call_outcome", CALL_OUTCOMES);
+export const channelEnum = pgEnum("contact_channel", ["tel", "whatsapp", "meet"]);
+
+export const suppliers = pgTable("suppliers", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  name: text("name").notNull(),
+  /** squashKey(name)؛ برای یافتن تکراری وقتی دامنه نیست */
+  nameKey: text("name_key").notNull(),
+  domain: text("domain"),
+  city: text("city"),
+  source: sourceEnum("source").notNull().default("manual"),
+  doNotContact: boolean("do_not_contact").notNull().default(false),
+  yektanetAdvertiserId: text("yektanet_advertiser_id"),
+  crmExternalId: text("crm_external_id"),
+  /** سابقهٔ پارتنر تهاتری از فایل «مشتریان تهاتری»: دسته، مبلغ کل/خالص (تومان)، اولین/آخرین همکاری، درخواست‌دهندگان */
+  partnerInfo: jsonb("partner_info").$type<PartnerInfo | null>(),
+  notes: text("notes"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  uniqueIndex("suppliers_domain_uq").on(t.domain),
+  index("suppliers_name_key_idx").on(t.nameKey),
+]);
+
+export const supplierProducts = pgTable("supplier_products", {
+  supplierId: uuid("supplier_id").notNull().references(() => suppliers.id, { onDelete: "cascade" }),
+  productId: integer("product_id").notNull().references(() => products.id, { onDelete: "cascade" }),
+}, (t) => [primaryKey({ columns: [t.supplierId, t.productId] })]);
+
+export const contacts = pgTable("contacts", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  supplierId: uuid("supplier_id").notNull().references(() => suppliers.id, { onDelete: "cascade" }),
+  name: text("name"),
+  role: text("role"),
+  /** شمارهٔ نرمال (۰۹…) یا null */
+  phone: text("phone"),
+  /** متن اصلی وقتی شماره نامعتبر/ناقص است (برای بازبینی) */
+  phoneRaw: text("phone_raw"),
+  channel: channelEnum("channel").notNull().default("tel"),
+}, (t) => [index("contacts_supplier_idx").on(t.supplierId), index("contacts_phone_idx").on(t.phone)]);
+
+export const barterRequests = pgTable("barter_requests", {
+  id: serial("id").primaryKey(),
+  code: text("code").notNull().unique(),
+  organizationId: integer("organization_id").references(() => organizations.id),
+  purpose: purposeEnum("purpose").notNull().default("unknown"),
+  title: text("title").notNull(),
+  productId: integer("product_id").references(() => products.id),
+  categoryId: integer("category_id").references(() => categories.id),
+  quantity: text("quantity"),
+  estimatedValue: bigint("estimated_value", { mode: "number" }),
+  source: sourceEnum("source").notNull().default("manual"),
+  createdBy: uuid("created_by").references(() => users.id),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  uniqueIndex("requests_org_purpose_product_uq").on(t.organizationId, t.purpose, t.productId),
+]);
+
+export const leads = pgTable("leads", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  requestId: integer("request_id").notNull().references(() => barterRequests.id),
+  supplierId: uuid("supplier_id").notNull().references(() => suppliers.id),
+  ownerId: uuid("owner_id").references(() => users.id),
+  stage: stageEnum("stage").notNull().default("new"),
+  nextFollowUpAt: timestamp("next_follow_up_at", { withTimezone: true }),
+  loseReason: text("lose_reason"),
+  loseNote: text("lose_note"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  uniqueIndex("leads_request_supplier_uq").on(t.requestId, t.supplierId),
+  index("leads_follow_up_idx").on(t.nextFollowUpAt),
+]);
+
+export const callLogs = pgTable("call_logs", {
+  id: bigserial("id", { mode: "number" }).primaryKey(),
+  leadId: uuid("lead_id").references(() => leads.id),
+  supplierId: uuid("supplier_id").notNull().references(() => suppliers.id),
+  contactId: uuid("contact_id").references(() => contacts.id),
+  userId: uuid("user_id").references(() => users.id),
+  /** زمان تماس. در داده‌های import همان زمان ثبت ردیف در اکسل است (نه لزوماً زمان تماس). */
+  calledAt: timestamp("called_at", { withTimezone: true }),
+  dateUnknown: boolean("date_unknown").notNull().default(false),
+  outcome: outcomeEnum("outcome").notNull().default("unknown"),
+  note: text("note"),
+  source: sourceEnum("source").notNull().default("manual"),
+  /** شمارهٔ ردیف در فایل import (برای ردیابی و جلوگیری از import دوباره) */
+  importRow: integer("import_row"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  index("calls_supplier_idx").on(t.supplierId, t.calledAt),
+  index("calls_user_day_idx").on(t.userId, t.calledAt),
+  uniqueIndex("calls_import_row_uq").on(t.source, t.importRow),
+]);
+
+/* ---------- فاز ۲: لیست تهاتر، توافق، دفتر اعتبار ---------- */
+export const listKindEnum = pgEnum("barter_list_kind", ["reportage", "backlink"]);
+export const dealLineKindEnum = pgEnum("deal_line_kind", ["list_media", "yektanet_panel", "cash_received", "other"]);
+export const usageEnum = pgEnum("goods_usage", ["unknown", "used", "unused"]);
+export const ledgerTypeEnum = pgEnum("ledger_entry_type", ["grant", "consume", "adjust"]);
+
+/** لیست رپورتاژ/بک‌لینک؛ هر نسخه جدا نگه داشته می‌شود و هیچ‌وقت حذف نمی‌شود. */
+export const barterLists = pgTable("barter_lists", {
+  id: serial("id").primaryKey(),
+  kind: listKindEnum("kind").notNull(),
+  title: text("title").notNull(),
+  effectiveFrom: date("effective_from", { mode: "string" }).notNull(),
+  sourceFile: text("source_file"),
+  isActive: boolean("is_active").notNull().default(true),
+  createdBy: uuid("created_by").references(() => users.id),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const barterListItems = pgTable("barter_list_items", {
+  listId: integer("list_id").notNull().references(() => barterLists.id, { onDelete: "cascade" }),
+  domain: text("domain").notNull(),
+}, (t) => [primaryKey({ columns: [t.listId, t.domain] })]);
+
+export const deals = pgTable("deals", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  supplierId: uuid("supplier_id").notNull().references(() => suppliers.id),
+  leadId: uuid("lead_id").references(() => leads.id),
+  /** سازمان ذی‌نفع/تحویل‌گیرندهٔ کالا (تریبون، آویشه، کوشا…) */
+  recipientOrgId: integer("recipient_org_id").references(() => organizations.id),
+  specialistId: uuid("specialist_id").references(() => users.id),
+  /** روز توافق (میلادی)؛ قابل ویرایش */
+  dealDate: date("deal_date", { mode: "string" }).notNull(),
+  /** ماه شمسی تسویه، مثل 1405-05؛ پیش‌فرض از dealDate */
+  period: text("period").notNull(),
+  goods: text("goods"),
+  note: text("note"),
+  isAsset: boolean("is_asset").notNull().default(false),
+  /** نقدی که روی تهاتر پرداخت شده؛ جزو پایهٔ کمیسیون نیست */
+  cashPaidAmount: bigint("cash_paid_amount", { mode: "number" }).notNull().default(0),
+  resoldTo: text("resold_to"),
+  usage: usageEnum("usage").notNull().default("unknown"),
+  source: sourceEnum("source").notNull().default("manual"),
+  importKey: text("import_key"),
+  /** کمیسیون‌هایی که در اکسل بوده (تومان، بدون گرد کردن)؛ مرجع تست‌های فاز ۳ */
+  legacyCommissionTriboon: numeric("legacy_commission_triboon", { precision: 18, scale: 3 }),
+  legacyCommissionKousha: numeric("legacy_commission_kousha", { precision: 18, scale: 3 }),
+  createdBy: uuid("created_by").references(() => users.id),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  uniqueIndex("deals_import_key_uq").on(t.source, t.importKey),
+  index("deals_period_idx").on(t.period),
+  index("deals_supplier_idx").on(t.supplierId),
+]);
+
+export const dealLines = pgTable("deal_lines", {
+  id: serial("id").primaryKey(),
+  dealId: uuid("deal_id").notNull().references(() => deals.id, { onDelete: "cascade" }),
+  kind: dealLineKindEnum("kind").notNull(),
+  amount: bigint("amount", { mode: "number" }).notNull(),
+  /** سازمان ارائه‌دهندهٔ اعتبار/Benefit Provider */
+  providerOrgId: integer("provider_org_id").references(() => organizations.id),
+  /** برای list_media: لیست و نوعش */
+  barterListId: integer("barter_list_id").references(() => barterLists.id),
+  listKind: listKindEnum("list_kind"),
+}, (t) => [index("deal_lines_deal_idx").on(t.dealId)]);
+
+/** دفتر اعتبار: مانده = grant − consume ± adjust به ازای تأمین‌کننده و نوع اعتبار (list_media | yektanet_panel). */
+export const creditLedger = pgTable("credit_ledger", {
+  id: bigserial("id", { mode: "number" }).primaryKey(),
+  supplierId: uuid("supplier_id").notNull().references(() => suppliers.id),
+  kind: dealLineKindEnum("kind").notNull(),
+  entryType: ledgerTypeEnum("entry_type").notNull(),
+  /** همیشه مثبت؛ علامت از entryType می‌آید (adjust: مثبت = افزایش مانده، منفی با فیلد signed) */
+  amount: bigint("amount", { mode: "number" }).notNull(),
+  /** فقط برای adjust: جهت تعدیل */
+  increases: boolean("increases").notNull().default(true),
+  dealId: uuid("deal_id").references(() => deals.id, { onDelete: "set null" }),
+  occurredOn: date("occurred_on", { mode: "string" }).notNull(),
+  note: text("note"),
+  createdBy: uuid("created_by").references(() => users.id),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [index("ledger_supplier_idx").on(t.supplierId, t.kind)]);

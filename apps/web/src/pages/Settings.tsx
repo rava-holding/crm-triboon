@@ -1,0 +1,281 @@
+import { useEffect, useState, type FormEvent } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { KeyRound, Pencil, Plus, ShieldCheck, SlidersHorizontal, Users } from "lucide-react";
+import { NavLink, Navigate, Route, Routes } from "react-router";
+import {
+  ROLE_LABELS, ROLES, SETTING_SECTIONS, faNum, fmtDate,
+  type OrganizationDto, type Role, type SettingDto, type SettingSection, type UserDto,
+} from "@triboon/shared";
+import { api, ApiError } from "../lib/api";
+import { useCan, useMe } from "../lib/auth";
+import { useApp } from "../lib/store";
+import { Avatar, Chip, EmptyHint, Field, Modal } from "../components/ui";
+
+export default function SettingsPage() {
+  const can = useCan();
+  const tabs = [
+    can("users.manage") && { to: "/settings/users", label: "کاربران و نقش‌ها", icon: Users },
+    { to: "/settings/general", label: "پیکربندی", icon: SlidersHorizontal },
+  ].filter(Boolean) as { to: string; label: string; icon: typeof Users }[];
+
+  return (
+    <div className="space-y-5">
+      <nav className="flex gap-1.5 overflow-x-auto">
+        {tabs.map((t) => (
+          <NavLink key={t.to} to={t.to}
+            className={({ isActive }) => `flex shrink-0 items-center gap-2 rounded-full px-4 py-2 text-[12px] font-extrabold transition ${
+              isActive ? "bg-mint/10 text-mint-deep" : "text-navy/75 hover:bg-surface/70"}`}>
+            <t.icon size={15} /> {t.label}
+          </NavLink>
+        ))}
+      </nav>
+      <Routes>
+        <Route index element={<Navigate to={tabs[0].to} replace />} />
+        {can("users.manage") && <Route path="users" element={<UsersTab />} />}
+        <Route path="general" element={<GeneralTab />} />
+        <Route path="*" element={<Navigate to={tabs[0].to} replace />} />
+      </Routes>
+    </div>
+  );
+}
+
+/* ---------- کاربران ---------- */
+const useOrgs = () => useQuery({ queryKey: ["organizations"], queryFn: () => api<OrganizationDto[]>("/organizations") });
+
+const roleTone: Record<Role, string> = { admin: "mint", manager: "navy", finance: "gold", specialist: "growth", org_member: "sky" };
+
+function UsersTab() {
+  const me = useMe();
+  const users = useQuery({ queryKey: ["users"], queryFn: () => api<UserDto[]>("/users") });
+  const orgs = useOrgs();
+  const [editing, setEditing] = useState<UserDto | "new" | null>(null);
+  const orgName = (id: number | null) => orgs.data?.find((o) => o.id === id)?.name ?? "—";
+
+  return (
+    <section className="glass rounded-3xl p-4 sm:p-5">
+      <div className="mb-4 flex items-center gap-3">
+        <h2 className="text-[14px] font-black text-navy-deep">کاربران</h2>
+        {users.data && <Chip tone="mist">{faNum(users.data.length)} نفر</Chip>}
+        <button onClick={() => setEditing("new")} className="btn-triboon ms-auto px-4 py-2 text-[12px]">
+          <Plus size={14} /> کاربر جدید
+        </button>
+      </div>
+
+      {users.isPending && <p className="py-6 text-center text-[12px] font-bold text-mist">در حال بارگذاری…</p>}
+      {users.isError && <p className="py-6 text-center text-[12px] font-bold text-rose-soft">{(users.error as Error).message}</p>}
+      {users.data?.length === 0 && <EmptyHint icon={<Users size={22} />} text="هنوز کاربری ثبت نشده است" />}
+
+      <div className="divide-y divide-navy/8">
+        {users.data?.map((u) => (
+          <div key={u.id} className={`flex flex-wrap items-center gap-3 py-3 ${u.isActive ? "" : "opacity-55"}`}>
+            <Avatar name={u.name} color="var(--color-vio)" size={34} />
+            <div className="min-w-0 flex-1 leading-tight">
+              <div className="flex items-center gap-2 text-[12.5px] font-extrabold text-navy-deep">
+                {u.name} {u.id === me.id && <Chip tone="mist">شما</Chip>} {!u.isActive && <Chip tone="rose">غیرفعال</Chip>}
+              </div>
+              <div className="ltr text-right text-[10.5px] font-bold text-mist">{u.username}</div>
+            </div>
+            <Chip tone={roleTone[u.role]}>{ROLE_LABELS[u.role]}</Chip>
+            <span className="hidden w-28 text-[11px] font-bold text-mist sm:block">{orgName(u.organizationId)}</span>
+            <span className="hidden w-28 text-[10.5px] font-bold text-mist/80 md:block">
+              {u.lastLoginAt ? `آخرین ورود ${fmtDate(new Date(u.lastLoginAt))}` : "هنوز وارد نشده"}
+            </span>
+            <button onClick={() => setEditing(u)} aria-label={`ویرایش ${u.name}`}
+              className="grid size-8 place-items-center rounded-full text-mist transition hover:bg-surface hover:text-navy">
+              <Pencil size={14} />
+            </button>
+          </div>
+        ))}
+      </div>
+
+      <Modal open={editing !== null} onClose={() => setEditing(null)}>
+        {editing && <UserForm user={editing === "new" ? null : editing} orgs={orgs.data ?? []} self={editing !== "new" && editing.id === me.id} onDone={() => setEditing(null)} />}
+      </Modal>
+    </section>
+  );
+}
+
+function UserForm({ user, orgs, self, onDone }: { user: UserDto | null; orgs: OrganizationDto[]; self: boolean; onDone: () => void }) {
+  const qc = useQueryClient();
+  const { toast } = useApp();
+  const [form, setForm] = useState({
+    username: user?.username ?? "",
+    name: user?.name ?? "",
+    role: (user?.role ?? "specialist") as Role,
+    organizationId: user?.organizationId ?? null as number | null,
+    isActive: user?.isActive ?? true,
+    password: "",
+  });
+  const set = <K extends keyof typeof form>(k: K, v: (typeof form)[K]) => setForm((f) => ({ ...f, [k]: v }));
+
+  const save = useMutation({
+    mutationFn: () => user
+      ? api<UserDto>(`/users/${user.id}`, {
+          method: "PATCH",
+          body: {
+            name: form.name, role: form.role, organizationId: form.organizationId, isActive: form.isActive,
+            ...(form.password ? { password: form.password } : {}),
+          },
+        })
+      : api<UserDto>("/users", { method: "POST", body: form }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["users"] });
+      toast(user ? "کاربر به‌روزرسانی شد" : "کاربر ساخته شد", "success");
+      onDone();
+    },
+  });
+  const err = save.error instanceof ApiError ? save.error : null;
+  const submit = (e: FormEvent) => { e.preventDefault(); save.mutate(); };
+
+  return (
+    <form onSubmit={submit}>
+      <span className="grid size-12 place-items-center rounded-2xl bg-vio/10 text-vio"><ShieldCheck size={22} /></span>
+      <h3 className="mt-3 text-lg font-black text-navy-deep">{user ? "ویرایش کاربر" : "کاربر جدید"}</h3>
+
+      <div className="mt-5 grid gap-4 sm:grid-cols-2">
+        <Field label="نام و نام خانوادگی" error={err?.fields?.name}>
+          <input value={form.name} onChange={(e) => set("name", e.target.value)} className="field" required />
+        </Field>
+        <Field label="نام کاربری" hint="لاتین کوچک" error={err?.fields?.username}>
+          <input value={form.username} onChange={(e) => set("username", e.target.value)} disabled={!!user}
+            dir="ltr" className="field text-left disabled:opacity-60" required autoComplete="off" />
+        </Field>
+        <Field label="نقش" error={err?.fields?.role}>
+          <select value={form.role} onChange={(e) => set("role", e.target.value as Role)} disabled={self} className="field disabled:opacity-60">
+            {ROLES.map((r) => <option key={r} value={r}>{ROLE_LABELS[r]}</option>)}
+          </select>
+        </Field>
+        <Field label="سازمان" hint={form.role === "org_member" ? "الزامی" : "اختیاری"} error={err?.fields?.organizationId}>
+          <select value={form.organizationId ?? ""} onChange={(e) => set("organizationId", e.target.value ? Number(e.target.value) : null)} className="field">
+            <option value="">—</option>
+            {orgs.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
+          </select>
+        </Field>
+        <Field label={user ? "رمز عبور جدید" : "رمز عبور"} hint={user ? "خالی = بدون تغییر" : "حداقل ۸ کاراکتر"} error={err?.fields?.password}>
+          <input type="password" value={form.password} onChange={(e) => set("password", e.target.value)}
+            dir="ltr" className="field text-left" required={!user} autoComplete="new-password" />
+        </Field>
+        {user && (
+          <label className="flex items-center gap-2 self-end pb-2.5 text-[12px] font-extrabold text-navy">
+            <input type="checkbox" checked={form.isActive} onChange={(e) => set("isActive", e.target.checked)} disabled={self} className="size-4 accent-[#c8193f]" />
+            حساب فعال باشد
+          </label>
+        )}
+      </div>
+
+      {err && !err.fields && <p role="alert" className="mt-4 rounded-xl bg-rose-soft/10 px-3 py-2 text-[11.5px] font-bold text-rose-soft">{err.message}</p>}
+
+      <div className="mt-5 flex gap-2.5">
+        <button type="submit" disabled={save.isPending} className="btn-triboon flex-1 justify-center py-2.5 text-[12.5px]">
+          {save.isPending ? "در حال ذخیره…" : "ذخیره"}
+        </button>
+        <button type="button" onClick={onDone} className="btn-ghost px-5 py-2.5 text-[12px]">انصراف</button>
+      </div>
+    </form>
+  );
+}
+
+/* ---------- پیکربندی عمومی ---------- */
+function GeneralTab() {
+  const can = useCan();
+  const q = useQuery({ queryKey: ["settings"], queryFn: () => api<SettingDto[]>("/settings") });
+  const editable = can("settings.manage");
+
+  if (q.isPending) return <p className="py-6 text-center text-[12px] font-bold text-mist">در حال بارگذاری…</p>;
+  if (q.isError) return <p className="py-6 text-center text-[12px] font-bold text-rose-soft">{(q.error as Error).message}</p>;
+
+  const sections = Object.keys(SETTING_SECTIONS) as SettingSection[];
+  return (
+    <div className="grid gap-4 xl:grid-cols-2">
+      {!editable && (
+        <p className="rounded-2xl bg-gold/12 px-4 py-3 text-[11.5px] font-bold text-gold-deep xl:col-span-2">
+          فقط مدیر سیستم می‌تواند تنظیمات را تغییر دهد.
+        </p>
+      )}
+      {sections.map((sec) => (
+        <section key={sec} className="glass rounded-3xl p-4 sm:p-5">
+          <h2 className="mb-3 text-[13.5px] font-black text-navy-deep">{SETTING_SECTIONS[sec]}</h2>
+          <div className="space-y-4">
+            {q.data.filter((s) => s.def.section === sec).map((s) => (
+              <SettingRow key={s.def.key} setting={s} editable={editable} />
+            ))}
+          </div>
+        </section>
+      ))}
+    </div>
+  );
+}
+
+function SettingRow({ setting, editable }: { setting: SettingDto; editable: boolean }) {
+  const { def } = setting;
+  const qc = useQueryClient();
+  const { toast } = useApp();
+  const initial = def.type === "secret" ? "" : setting.value;
+  const [value, setValue] = useState<string | number | boolean | null>(initial);
+  useEffect(() => setValue(def.type === "secret" ? "" : setting.value), [setting.value, def.type]);
+
+  const save = useMutation({
+    mutationFn: (v: unknown) => api(`/settings/${def.key}`, { method: "PUT", body: { value: v } }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["settings"] });
+      toast(`«${def.label}» ذخیره شد`, "success");
+    },
+  });
+  const err = save.error instanceof ApiError ? save.error.message : undefined;
+  const dirty = def.type === "secret" ? value !== "" : value !== setting.value;
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    if (dirty) save.mutate(def.type === "number" ? Number(value) : value);
+  };
+
+  if (def.type === "boolean") {
+    return (
+      <label className="flex items-center justify-between gap-3">
+        <span>
+          <span className="block text-[12px] font-extrabold text-navy">{def.label}</span>
+          {def.hint && <span className="text-[10.5px] font-bold text-mist">{def.hint}</span>}
+        </span>
+        <input type="checkbox" checked={!!setting.value} disabled={!editable || save.isPending}
+          onChange={(e) => save.mutate(e.target.checked)} className="size-4 accent-[#c8193f]" />
+      </label>
+    );
+  }
+
+  return (
+    <form onSubmit={submit}>
+      <Field label={def.label} hint={def.type === "secret" ? (setting.isSet ? "تنظیم شده" : "تنظیم نشده") : def.hint} error={err}>
+        <div className="flex gap-2">
+          {def.type === "select" ? (
+            <select value={String(value)} onChange={(e) => setValue(e.target.value)} disabled={!editable} className="field">
+              {def.options!.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+            </select>
+          ) : (
+            <input
+              type={def.type === "number" ? "number" : def.type === "secret" ? "password" : "text"}
+              value={value === null ? "" : String(value)}
+              onChange={(e) => setValue(e.target.value)}
+              disabled={!editable}
+              min={def.min}
+              dir={def.type === "number" ? undefined : "ltr"}
+              placeholder={def.type === "secret" && setting.isSet ? "••••••••  (برای تغییر، مقدار جدید وارد کنید)" : ""}
+              autoComplete="off"
+              className={`field ${def.type === "number" ? "" : "text-left"}`}
+            />
+          )}
+          {editable && (
+            <button type="submit" disabled={!dirty || save.isPending} className="btn-ghost shrink-0 px-4 text-[11.5px] disabled:opacity-40">
+              ذخیره
+            </button>
+          )}
+          {editable && def.type === "secret" && setting.isSet && (
+            <button type="button" onClick={() => save.mutate(null)} disabled={save.isPending}
+              className="btn-ghost shrink-0 px-3 text-[11.5px] text-rose-soft" title="پاک کردن">
+              <KeyRound size={14} /> حذف
+            </button>
+          )}
+        </div>
+      </Field>
+      {def.type === "secret" && def.hint && <p className="mt-1 text-[10px] font-bold text-mist/80">{def.hint}</p>}
+    </form>
+  );
+}

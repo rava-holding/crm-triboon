@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#c8193f" />
+    <meta name="description" content="پنل تهاتر هوشمند تریبون — ثبت نیاز، کشف تأمین‌کننده، پایپ‌لاین تماس و تسویه" />
+    <title>تریبون — پنل تهاتر هوشمند</title>
+    <style>html{background:#f4f7f9}html.dark{background:#0a121a}</style>
+    <script>
+      try {
+        var q = new URLSearchParams(location.search).get("theme");
+        var t = q === "dark" || q === "light" ? q : localStorage.getItem("triboon-theme");
+        if (!t) t = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+        if (t === "dark") document.documentElement.classList.add("dark");
+      } catch (e) {}
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

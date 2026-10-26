@@ -1,0 +1,83 @@
+/* ---------- فهرست تنظیمات قابل ویرایش از صفحهٔ تنظیمات ----------
+ * هر کلید یک‌بار این‌جا تعریف می‌شود؛ API با همین فهرست اعتبارسنجی می‌کند و فرانت فرم را از آن می‌سازد.
+ * کلیدهای `secret` رمزنگاری‌شده ذخیره می‌شوند و مقدارشان هرگز به فرانت برنمی‌گردد.
+ */
+export type SettingType = "number" | "string" | "url" | "boolean" | "secret" | "select";
+
+export interface SettingDef {
+  key: string;
+  section: SettingSection;
+  label: string;
+  hint?: string;
+  type: SettingType;
+  default: string | number | boolean | null;
+  options?: { value: string; label: string }[];
+  min?: number;
+}
+
+export type SettingSection = "calls" | "money" | "ai" | "crm";
+
+export const SETTING_SECTIONS: Record<SettingSection, string> = {
+  calls: "تماس و پیگیری",
+  money: "پول و تسویه",
+  ai: "هوش مصنوعی (OpenRouter)",
+  crm: "اتصال CRM تریبون",
+};
+
+export const SETTINGS: SettingDef[] = [
+  { key: "calls.dailyTarget", section: "calls", label: "هدف تماس روزانهٔ هر کارشناس", type: "number", default: 20, min: 0 },
+  { key: "calls.noAnswerFollowUpDays", section: "calls", label: "پیگیری خودکار بعد از «بی‌پاسخ» (روز)", type: "number", default: 2, min: 0 },
+  {
+    key: "money.settlementRounding", section: "money", label: "گرد کردن مبلغ نهایی تسویه", type: "select", default: "nearest",
+    hint: "کمیسیون ردیف‌ها گرد نمی‌شود؛ فقط مبلغ نهایی تسویه به تومان صحیح گرد می‌شود.",
+    options: [
+      { value: "nearest", label: "نزدیک‌ترین تومان" },
+      { value: "floor", label: "رو به پایین" },
+      { value: "ceil", label: "رو به بالا" },
+    ],
+  },
+  { key: "ai.openrouterApiKey", section: "ai", label: "کلید API اوپن‌روتر", type: "secret", default: null, hint: "حساب را تریبون شارژ می‌کند." },
+  { key: "ai.model", section: "ai", label: "مدل", type: "string", default: "", hint: "شناسهٔ مدل در OpenRouter" },
+  { key: "ai.relayUrl", section: "ai", label: "آدرس رلهٔ خارج از ایران", type: "url", default: "", hint: "خالی یعنی اتصال مستقیم" },
+  { key: "ai.dailyCostCapUsd", section: "ai", label: "سقف هزینهٔ روزانه (دلار)", type: "number", default: 5, min: 0 },
+  { key: "crm.enabled", section: "crm", label: "اتصال فعال باشد", type: "boolean", default: false, hint: "تا گرفتن دسترسی API خاموش بماند." },
+  { key: "crm.baseUrl", section: "crm", label: "آدرس API", type: "url", default: "" },
+  { key: "crm.apiToken", section: "crm", label: "توکن API", type: "secret", default: null },
+];
+
+export const settingByKey = (key: string) => SETTINGS.find((s) => s.key === key);
+
+/** مقدار ورودی را با نوع تنظیم تطبیق می‌دهد؛ پیام خطای فارسی یا مقدار نرمال‌شده. */
+export function validateSettingValue(def: SettingDef, value: unknown): { ok: true; value: string | number | boolean | null } | { ok: false; error: string } {
+  switch (def.type) {
+    case "number": {
+      if (typeof value !== "number" || !Number.isFinite(value)) return { ok: false, error: "عدد معتبر وارد کنید" };
+      if (def.min !== undefined && value < def.min) return { ok: false, error: `حداقل ${def.min}` };
+      return { ok: true, value };
+    }
+    case "boolean":
+      return typeof value === "boolean" ? { ok: true, value } : { ok: false, error: "مقدار نامعتبر" };
+    case "select":
+      return typeof value === "string" && def.options?.some((o) => o.value === value)
+        ? { ok: true, value } : { ok: false, error: "گزینهٔ نامعتبر" };
+    case "url": {
+      if (typeof value !== "string") return { ok: false, error: "مقدار نامعتبر" };
+      const v = value.trim();
+      if (!v) return { ok: true, value: "" };
+      try {
+        const u = new URL(v);
+        if (u.protocol !== "https:" && u.protocol !== "http:") throw new Error();
+        return { ok: true, value: v };
+      } catch {
+        return { ok: false, error: "آدرس معتبر (http/https) وارد کنید" };
+      }
+    }
+    case "string":
+      return typeof value === "string" ? { ok: true, value: value.trim() } : { ok: false, error: "مقدار نامعتبر" };
+    case "secret":
+      // null یعنی پاک کردن
+      if (value === null) return { ok: true, value: null };
+      return typeof value === "string" && value.trim().length > 0
+        ? { ok: true, value: value.trim() } : { ok: false, error: "مقدار را وارد کنید" };
+  }
+}
