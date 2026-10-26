@@ -15,11 +15,12 @@ export interface SettingDef {
   min?: number;
 }
 
-export type SettingSection = "calls" | "money" | "ai" | "crm";
+export type SettingSection = "calls" | "money" | "discovery" | "ai" | "crm";
 
 export const SETTING_SECTIONS: Record<SettingSection, string> = {
   calls: "تماس و پیگیری",
   money: "پول و تسویه",
+  discovery: "کشف تأمین‌کننده از وب",
   ai: "هوش مصنوعی (OpenRouter)",
   crm: "اتصال CRM تریبون",
 };
@@ -37,8 +38,11 @@ export const SETTINGS: SettingDef[] = [
       { value: "ceil", label: "رو به بالا" },
     ],
   },
+  { key: "discovery.torobProducts", section: "discovery", label: "تعداد محصول ترب برای هر جست‌وجو", type: "number", default: 3, min: 1, hint: "هر محصول چند فروشگاه دارد؛ بیشتر = کندتر." },
+  { key: "discovery.shopsPerProduct", section: "discovery", label: "حداکثر فروشگاه از هر محصول", type: "number", default: 12, min: 1 },
+  { key: "discovery.emallsSearchUrl", section: "discovery", label: "آدرس جست‌وجوی ایمالز (اختیاری)", type: "url", default: "", hint: "آدرس صفحهٔ نتایج با {q} به‌جای عبارت جست‌وجو؛ خالی = غیرفعال." },
   { key: "ai.openrouterApiKey", section: "ai", label: "کلید API اوپن‌روتر", type: "secret", default: null, hint: "حساب را تریبون شارژ می‌کند." },
-  { key: "ai.model", section: "ai", label: "مدل", type: "string", default: "", hint: "شناسهٔ مدل در OpenRouter" },
+  { key: "ai.model", section: "ai", label: "مدل", type: "string", default: "", hint: "شناسهٔ مدل در OpenRouter؛ بدون مدل و کلید، امتیاز هوش مصنوعی خاموش است." },
   { key: "ai.relayUrl", section: "ai", label: "آدرس رلهٔ خارج از ایران", type: "url", default: "", hint: "خالی یعنی اتصال مستقیم" },
   { key: "ai.dailyCostCapUsd", section: "ai", label: "سقف هزینهٔ روزانه (دلار)", type: "number", default: 5, min: 0 },
   { key: "crm.enabled", section: "crm", label: "اتصال فعال باشد", type: "boolean", default: false, hint: "تا گرفتن دسترسی API خاموش بماند." },

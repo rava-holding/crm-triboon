@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useSearchParams, Link } from "react-router";
-import { Check, ExternalLink, ListPlus, Radar, Search, X } from "lucide-react";
+import { Check, ExternalLink, Globe, ListPlus, Loader2, Radar, Search, Sparkles, X } from "lucide-react";
 import { faNum, fmtShort, type CandidateDto, type RequestDetailDto, type RequestItemDto } from "@triboon/shared";
 import { api, ApiError } from "../lib/api";
 import { useApp } from "../lib/store";
@@ -53,7 +53,7 @@ export default function Discovery() {
         <div className="min-w-[240px] max-w-sm flex-1">
           <Select value={String(requestId ?? "")} ariaLabel="نیاز" placeholder="انتخاب نیاز"
             onChange={(v) => setParams({ request: v }, { replace: true })}
-            options={(requests.data ?? []).map((x) => ({ value: String(x.id), label: `${x.code} — ${x.title}` }))} />
+            options={[...(requests.data ?? []), ...(r && !requests.data?.some((x) => x.id === r.id) ? [r] : [])].map((x) => ({ value: String(x.id), label: `${x.code} — ${x.title}` }))} />
         </div>
         {r && (
           <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold text-mist">
@@ -74,6 +74,8 @@ export default function Discovery() {
         امتیاز از داده‌های واقعی محاسبه می‌شود: تطابق محصول (۴۰)، نرخ پاسخ در تماس‌های قبلی (۳۰)، سابقهٔ توافق (۲۰) و حضور در لیست تهاتر فعال (۱۰).
         {!q && " بدون جست‌وجو فقط تأمین‌کننده‌های هم‌محصول یا هم‌دسته نشان داده می‌شوند."}
       </p>
+
+      {requestId && <WebDiscovery requestId={requestId} />}
 
       {cands.data?.length === 0 && <EmptyHint icon={<Radar size={22} />} text="کاندیدای تازه‌ای پیدا نشد؛ نام یا دامنه را جست‌وجو کنید." />}
 
@@ -149,5 +151,100 @@ export default function Discovery() {
         )}
       </Drawer>
     </div>
+  );
+}
+
+/* ---------- کشف از وب (ترب و ...) با صف تأیید ---------- */
+interface WebState {
+  job: { id: number; status: "running" | "done" | "failed"; query: string; log: string[]; aiScored: boolean } | null;
+  candidates: { id: number; name: string; domain: string; city: string | null; source: string; evidence: string | null; score: number; aiReason: string | null; existing: boolean }[];
+}
+
+function WebDiscovery({ requestId }: { requestId: number }) {
+  const qc = useQueryClient();
+  const { toast } = useApp();
+  const [picked, setPicked] = useState<Set<number>>(new Set());
+  const q = useQuery({
+    queryKey: ["discovery", requestId],
+    queryFn: () => api<WebState>(`/discovery/${requestId}`),
+    refetchInterval: (query) => (query.state.data?.job?.status === "running" ? 2000 : false),
+  });
+  useEffect(() => setPicked(new Set()), [requestId]);
+  const start = useMutation({
+    mutationFn: () => api("/discovery/start", { method: "POST", body: { requestId } }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["discovery", requestId] }),
+    onError: (e) => toast(e instanceof ApiError ? e.message : "شروع نشد", "danger"),
+  });
+  const decide = useMutation({
+    mutationFn: (action: "approve" | "reject") => api<{ decided: number; leadsCreated: number }>("/discovery/decide", { method: "POST", body: { ids: [...picked], action } }),
+    onSuccess: (r, action) => {
+      for (const k of ["discovery", "requests", "leads", "dashboard"]) qc.invalidateQueries({ queryKey: [k] });
+      setPicked(new Set());
+      toast(action === "approve" ? `${faNum(r.leadsCreated)} سرنخ به پایپ‌لاین اضافه شد` : "از صف حذف شد", "success");
+    },
+    onError: (e) => toast(e instanceof ApiError ? e.message : "انجام نشد", "danger"),
+  });
+  const job = q.data?.job;
+  const running = job?.status === "running";
+  const cands = q.data?.candidates ?? [];
+  const toggle = (id: number) => setPicked((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+
+  return (
+    <section className="glass space-y-3 rounded-3xl p-4 sm:p-5">
+      <header className="flex flex-wrap items-center gap-3">
+        <span className="grid size-8 place-items-center rounded-xl bg-vio/10 text-vio"><Globe size={16} /></span>
+        <div className="min-w-0 flex-1">
+          <h3 className="text-[14px] font-black text-navy-deep">کشف از وب</h3>
+          <p className="text-[10.5px] font-bold text-mist">فروشگاه‌های آنلاین فروشندهٔ این نیاز از ترب (و منابع تنظیم‌شده) پیدا و برای تأیید شما در صف گذاشته می‌شوند.</p>
+        </div>
+        <button onClick={() => start.mutate()} disabled={running || start.isPending} className="btn-triboon px-4 py-2 text-[12px] disabled:opacity-60">
+          {running ? <><Loader2 size={14} className="animate-spin" /> در حال کشف…</> : <><Radar size={14} /> {job ? "کشف دوباره" : "شروع کشف"}</>}
+        </button>
+      </header>
+
+      {job && job.log.length > 0 && (
+        <ul className="space-y-0.5 text-[10.5px] font-bold text-mist">{job.log.map((l, i) => <li key={i}>• {l}</li>)}</ul>
+      )}
+      {job?.status === "failed" && <p className="rounded-xl bg-rose-soft/10 px-3 py-2 text-[11.5px] font-bold text-rose-soft">کشف با خطا تمام شد؛ جزئیات بالا.</p>}
+
+      {cands.length > 0 && (
+        <>
+          <div className="flex flex-wrap items-center gap-2 text-[11px] font-extrabold text-navy">
+            <button onClick={() => setPicked(picked.size === cands.length ? new Set() : new Set(cands.map((c) => c.id)))} className="text-mint-deep hover:underline">{picked.size === cands.length ? "لغو انتخاب همه" : "انتخاب همه"}</button>
+            <span className="text-mist">{faNum(cands.length)} فروشگاه در انتظار تأیید{job?.aiScored && " · امتیاز با هوش مصنوعی"}</span>
+            {picked.size > 0 && (
+              <span className="ms-auto flex gap-2">
+                <button onClick={() => decide.mutate("approve")} disabled={decide.isPending} className="btn-triboon px-4 py-1.5 text-[11.5px]"><Check size={13} /> تأیید {faNum(picked.size)} مورد</button>
+                <button onClick={() => decide.mutate("reject")} disabled={decide.isPending} className="btn-ghost px-3 py-1.5 text-[11.5px]"><X size={13} /> رد</button>
+              </span>
+            )}
+          </div>
+          <div className="grid gap-2 md:grid-cols-2 xl:grid-cols-3">
+            {cands.map((c) => {
+              const on = picked.has(c.id);
+              return (
+                <article key={c.id} className={`light-inset flex items-start gap-3 rounded-2xl p-3 transition ${on ? "ring-2 ring-mint/50" : ""}`}>
+                  <button onClick={() => toggle(c.id)} aria-pressed={on} aria-label="انتخاب"
+                    className={`mt-0.5 grid size-5.5 shrink-0 place-items-center rounded-lg border-2 transition ${on ? "border-mint bg-mint text-white" : "border-navy/25 bg-panel text-transparent hover:border-mint"}`}><Check size={13} /></button>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5">
+                      <a href={`https://${c.domain}`} target="_blank" rel="noopener noreferrer" className="truncate text-[12.5px] font-black text-navy-deep hover:underline" dir="ltr">{c.domain}</a>
+                      <ExternalLink size={10} className="shrink-0 text-mist" />
+                    </div>
+                    <p className="truncate text-[10.5px] font-bold text-mist">{c.name}{c.city ? ` · ${c.city}` : ""}</p>
+                    <div className="mt-1 flex flex-wrap gap-1">
+                      <Chip tone="vio">{c.source === "torob" ? "ترب" : c.source}</Chip>
+                      {c.existing && <Chip tone="gold">قبلاً در سیستم</Chip>}
+                    </div>
+                    {c.aiReason && <p className="mt-1 flex items-start gap-1 text-[10.5px] font-bold text-navy/80"><Sparkles size={11} className="mt-0.5 shrink-0 text-mint" /> {c.aiReason}</p>}
+                  </div>
+                  <ScoreRing score={c.score} size={38} stroke={3.5} />
+                </article>
+              );
+            })}
+          </div>
+        </>
+      )}
+    </section>
   );
 }

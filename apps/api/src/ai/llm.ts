@@ -1,0 +1,65 @@
+import { and, gte, sql } from "drizzle-orm";
+import type { Db } from "../db/client";
+import { aiUsage } from "../db/schema";
+import type { AppDeps } from "../context";
+import { readSecret, readSetting } from "../routes/settings";
+
+export class AiError extends Error {}
+const DEFAULT_BASE = "https://openrouter.ai/api/v1";
+
+export interface AiConfig { key: string; model: string; baseUrl: string; capUsd: number }
+
+/** تنظیمات هوش مصنوعی؛ null یعنی هنوز کلید یا مدل تنظیم نشده و ویژگی‌های AI خاموش‌اند. */
+export async function aiConfig(deps: AppDeps): Promise<AiConfig | null> {
+  const key = await readSecret(deps, "ai.openrouterApiKey");
+  const model = String(await readSetting(deps.db, "ai.model") ?? "").trim();
+  if (!key || !model) return null;
+  const relay = String(await readSetting(deps.db, "ai.relayUrl") ?? "").trim().replace(/\/+$/, "");
+  return { key, model, baseUrl: relay || DEFAULT_BASE, capUsd: Number(await readSetting(deps.db, "ai.dailyCostCapUsd")) };
+}
+
+export async function spentTodayUsd(db: Db): Promise<number> {
+  const start = new Date(); start.setUTCHours(0, 0, 0, 0);
+  const [r] = await db.select({ total: sql<string>`coalesce(sum(${aiUsage.costUsd}), 0)::text` }).from(aiUsage).where(and(gte(aiUsage.at, start)));
+  return Number(r.total);
+}
+
+/** JSON را از پاسخ مدل بیرون می‌کشد (با یا بدون ‎```json). */
+export function parseJsonReply(text: string): unknown {
+  const m = text.match(/```(?:json)?\s*([\s\S]*?)```/);
+  const raw = (m ? m[1] : text).trim();
+  const start = raw.search(/[{[]/);
+  if (start < 0) throw new AiError("پاسخ مدل JSON نبود");
+  try { return JSON.parse(raw.slice(start)); } catch { throw new AiError("پاسخ مدل JSON معتبر نبود"); }
+}
+
+/** یک پرسش با پاسخ JSON؛ مصرف و هزینه در ai_usage ثبت و سقف روزانه رعایت می‌شود. */
+export async function chatJson(deps: AppDeps, purpose: string, system: string, user: string, opts: { timeoutMs?: number } = {}): Promise<unknown> {
+  const cfg = await aiConfig(deps);
+  if (!cfg) throw new AiError("کلید یا مدل هوش مصنوعی در تنظیمات وارد نشده است");
+  if (cfg.capUsd > 0 && (await spentTodayUsd(deps.db)) >= cfg.capUsd) throw new AiError("سقف هزینهٔ روزانهٔ هوش مصنوعی پر شده است");
+  let res: Response;
+  try {
+    res = await fetch(`${cfg.baseUrl}/chat/completions`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${cfg.key}` },
+      body: JSON.stringify({
+        model: cfg.model, temperature: 0.2, usage: { include: true }, response_format: { type: "json_object" },
+        messages: [{ role: "system", content: system }, { role: "user", content: user }],
+      }),
+      signal: AbortSignal.timeout(opts.timeoutMs ?? 60_000),
+    });
+  } catch (e) {
+    throw new AiError(`اتصال به سرویس هوش مصنوعی برقرار نشد (${e instanceof Error ? e.message : "خطا"})`);
+  }
+  const data = (await res.json().catch(() => null)) as {
+    choices?: { message?: { content?: string } }[]; usage?: { prompt_tokens?: number; completion_tokens?: number; cost?: number }; error?: { message?: string };
+  } | null;
+  if (!res.ok) throw new AiError(`خطای سرویس هوش مصنوعی ${res.status}${data?.error?.message ? `: ${data.error.message}` : ""}`);
+  await deps.db.insert(aiUsage).values({
+    purpose, model: cfg.model, promptTokens: data?.usage?.prompt_tokens ?? 0, completionTokens: data?.usage?.completion_tokens ?? 0, costUsd: String(data?.usage?.cost ?? 0),
+  });
+  const text = data?.choices?.[0]?.message?.content;
+  if (!text) throw new AiError("پاسخ خالی از مدل");
+  return parseJsonReply(text);
+}

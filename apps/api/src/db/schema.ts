@@ -366,3 +366,48 @@ export const settlementLines = pgTable("settlement_lines", {
   createdBy: uuid("created_by").references(() => users.id),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [index("lines_settlement_idx").on(t.settlementId)]);
+
+/* ---------- فاز ۴: کشف از وب و هوش مصنوعی ---------- */
+export const discoveryStatusEnum = pgEnum("discovery_status", ["running", "done", "failed"]);
+export const candidateStatusEnum = pgEnum("candidate_status", ["pending", "approved", "rejected"]);
+
+export const aiUsage = pgTable("ai_usage", {
+  id: bigserial("id", { mode: "number" }).primaryKey(),
+  at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
+  purpose: text("purpose").notNull(),
+  model: text("model").notNull(),
+  promptTokens: integer("prompt_tokens").notNull().default(0),
+  completionTokens: integer("completion_tokens").notNull().default(0),
+  costUsd: numeric("cost_usd", { precision: 12, scale: 6 }).notNull().default("0"),
+}, (t) => [index("ai_usage_at_idx").on(t.at)]);
+
+export const discoveryJobs = pgTable("discovery_jobs", {
+  id: serial("id").primaryKey(),
+  requestId: integer("request_id").notNull().references(() => barterRequests.id, { onDelete: "cascade" }),
+  status: discoveryStatusEnum("status").notNull().default("running"),
+  query: text("query").notNull(),
+  /** آمار هر منبع و پیام‌های خطا برای نمایش به کاربر */
+  log: jsonb("log").$type<string[]>().notNull().default([]),
+  aiScored: boolean("ai_scored").notNull().default(false),
+  startedBy: uuid("started_by").references(() => users.id),
+  startedAt: timestamp("started_at", { withTimezone: true }).notNull().defaultNow(),
+  finishedAt: timestamp("finished_at", { withTimezone: true }),
+});
+
+export const discoveryCandidates = pgTable("discovery_candidates", {
+  id: serial("id").primaryKey(),
+  jobId: integer("job_id").notNull().references(() => discoveryJobs.id, { onDelete: "cascade" }),
+  requestId: integer("request_id").notNull().references(() => barterRequests.id, { onDelete: "cascade" }),
+  name: text("name").notNull(),
+  domain: text("domain").notNull(),
+  city: text("city"),
+  source: text("source").notNull(),
+  /** عنوان محصولی که این فروشگاه را آورد */
+  evidence: text("evidence"),
+  score: integer("score").notNull().default(50),
+  aiReason: text("ai_reason"),
+  existingSupplierId: uuid("existing_supplier_id").references(() => suppliers.id),
+  status: candidateStatusEnum("status").notNull().default("pending"),
+  decidedBy: uuid("decided_by").references(() => users.id),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [uniqueIndex("candidates_request_domain_uq").on(t.requestId, t.domain)]);

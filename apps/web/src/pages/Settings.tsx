@@ -204,9 +204,32 @@ function GeneralTab() {
             {q.data.filter((s) => s.def.section === sec).map((s) => (
               <SettingRow key={s.def.key} setting={s} editable={editable} />
             ))}
+            {(sec === "ai" || sec === "crm") && <TestConnection kind={sec} editable={editable} />}
           </div>
         </section>
       ))}
+    </div>
+  );
+}
+
+/** تست اتصال هوش مصنوعی یا CRM، با نمایش مصرف امروز. */
+function TestConnection({ kind, editable }: { kind: "ai" | "crm"; editable: boolean }) {
+  const usage = useQuery({ queryKey: ["ai-usage"], queryFn: () => api<{ configured: boolean; model: string | null; spentTodayUsd: number; capUsd: number | null }>("/integrations/ai/usage"), enabled: kind === "ai" });
+  const test = useMutation({
+    mutationFn: () => api<{ ok: boolean; message: string; ms?: number }>(kind === "ai" ? "/integrations/ai/test" : "/integrations/crm/test", { method: "POST" }),
+    onSettled: () => { if (kind === "ai") void usage.refetch(); },
+  });
+  return (
+    <div className="rounded-2xl bg-surface/50 p-3">
+      <div className="flex flex-wrap items-center gap-3">
+        <button onClick={() => test.mutate()} disabled={!editable || test.isPending} className="btn-ghost px-4 py-2 text-[11.5px] disabled:opacity-50">{test.isPending ? "در حال تست…" : "تست اتصال"}</button>
+        {test.data && <span className={`text-[11.5px] font-extrabold ${test.data.ok ? "text-growth-deep" : "text-rose-soft"}`}>{test.data.message}{test.data.ms ? ` · ${faNum(test.data.ms)} میلی‌ثانیه` : ""}</span>}
+      </div>
+      {kind === "ai" && usage.data && (
+        <p className="mt-2 text-[10.5px] font-bold text-mist">
+          {usage.data.configured ? `مدل ${usage.data.model}` : "هنوز کلید یا مدل تنظیم نشده؛ کشف از وب بدون امتیاز هوش مصنوعی کار می‌کند."} · هزینهٔ امروز ${usage.data.spentTodayUsd.toFixed(2)}{usage.data.capUsd ? ` از سقف $${usage.data.capUsd}` : ""}
+        </p>
+      )}
     </div>
   );
 }
