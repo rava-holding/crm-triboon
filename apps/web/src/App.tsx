@@ -12,6 +12,7 @@ import Pipeline, { DealLayer } from "./components/Pipeline";
 import LoginPage from "./pages/Login";
 import SettingsPage from "./pages/Settings";
 import CallsPage from "./pages/Calls";
+import DealsPage from "./pages/Deals";
 import { SupplierDetailPage, SuppliersPage } from "./pages/Suppliers";
 
 const queryClient = new QueryClient({
@@ -43,6 +44,7 @@ function Screen() {
           <Route path="calls" element={<Guard perm="pipeline.work"><CallsPage /></Guard>} />
           <Route path="suppliers" element={<Guard perm="pipeline.work"><SuppliersPage /></Guard>} />
           <Route path="suppliers/:id" element={<Guard perm="pipeline.work"><SupplierDetailPage /></Guard>} />
+          <Route path="deals" element={<Guard perm="deals.view"><DealsPage /></Guard>} />
           <Route path="request" element={<Guard perm="requests.create"><RequestWizard /></Guard>} />
           <Route path="discovery" element={<Guard perm="pipeline.work"><Discovery /></Guard>} />
           <Route path="pipeline" element={<Guard perm="pipeline.work"><Pipeline /></Guard>} />

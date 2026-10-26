@@ -13,7 +13,7 @@ export type CatId =
   | "audio" | "travel" | "food" | "office"
   | "home" | "it" | "print" | "building";
 
-export type ViewId = "dashboard" | "calls" | "suppliers" | "request" | "discovery" | "pipeline" | "reports" | "settings";
+export type ViewId = "dashboard" | "calls" | "suppliers" | "deals" | "request" | "discovery" | "pipeline" | "reports" | "settings";
 
 export interface Category { id: CatId; label: string }
 

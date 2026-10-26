@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { KeyRound, Pencil, Plus, ShieldCheck, SlidersHorizontal, Users } from "lucide-react";
+import { FileSpreadsheet, KeyRound, Pencil, Plus, ShieldCheck, SlidersHorizontal, Users } from "lucide-react";
 import { NavLink, Navigate, Route, Routes } from "react-router";
 import {
   ROLE_LABELS, ROLES, SETTING_SECTIONS, faNum, fmtDate,
@@ -9,12 +9,14 @@ import {
 import { api, ApiError } from "../lib/api";
 import { useCan, useMe } from "../lib/auth";
 import { useApp } from "../lib/store";
+import { ListsTab } from "./ListsTab";
 import { Avatar, Chip, EmptyHint, Field, Modal, Select } from "../components/ui";
 
 export default function SettingsPage() {
   const can = useCan();
   const tabs = [
     can("users.manage") && { to: "/settings/users", label: "کاربران و نقش‌ها", icon: Users },
+    { to: "/settings/lists", label: "لیست‌های تهاتر", icon: FileSpreadsheet },
     { to: "/settings/general", label: "پیکربندی", icon: SlidersHorizontal },
   ].filter(Boolean) as { to: string; label: string; icon: typeof Users }[];
 
@@ -32,6 +34,7 @@ export default function SettingsPage() {
       <Routes>
         <Route index element={<Navigate to={tabs[0].to} replace />} />
         {can("users.manage") && <Route path="users" element={<UsersTab />} />}
+        <Route path="lists" element={<ListsTab />} />
         <Route path="general" element={<GeneralTab />} />
         <Route path="*" element={<Navigate to={tabs[0].to} replace />} />
       </Routes>

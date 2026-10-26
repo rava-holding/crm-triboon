@@ -125,6 +125,7 @@ export const DEAL_LINE_LABELS: Record<DealLineKind, string> = {
 /** انواعی که تأمین‌کننده در ازایشان اعتبار از ما طلب دارد (وارد دفتر اعتبار می‌شوند). */
 export const CREDIT_KINDS = ["list_media", "yektanet_panel"] as const;
 export type CreditKind = (typeof CREDIT_KINDS)[number];
+export const CREDIT_LABELS: Record<CreditKind, string> = { list_media: "اعتبار رسانه از لیست", yektanet_panel: "اعتبار پنل یکتانت" };
 
 export interface DealLineDto {
   id: number; kind: DealLineKind; amount: number; providerOrgId: number | null;

@@ -12,6 +12,7 @@ export const VIEW_PATHS: Record<Exclude<ViewId, "reports">, string> = {
   dashboard: "/",
   calls: "/calls",
   suppliers: "/suppliers",
+  deals: "/deals",
   request: "/request",
   discovery: "/discovery",
   pipeline: "/pipeline",

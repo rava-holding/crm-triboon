@@ -1,15 +1,18 @@
 import { useEffect, useState } from "react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowRight, Ban, ExternalLink, Handshake, Phone, PhoneCall, Search } from "lucide-react";
+import { ArrowRight, Ban, ExternalLink, Handshake, Pencil, Phone, PhoneCall, Plus, Search, Wallet } from "lucide-react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import {
-  faNum, fmtDate, fmtShort, fmtTime, relDay, stageById,
-  type SupplierDetailDto, type SupplierFiltersDto, type SupplierListDto,
+  CREDIT_LABELS, faNum, fmtDate, fmtInput, fmtShort, fmtToman, fmtTime, formatJalali, isoToJalali, parseToman, periodLabel, relDay, stageById,
+  type CreditBalanceDto, type CreditKind, type DealDto, type SupplierDetailDto, type SupplierFiltersDto, type SupplierListDto,
 } from "@triboon/shared";
 import { api, ApiError } from "../lib/api";
 import { OUTCOME_TONE, outcomeLabel } from "../lib/outcomes";
 import { useApp } from "../lib/store";
 import { LogCallModal, type LogCallTarget } from "../components/LogCallModal";
+import { DealFormModal, type DealFormTarget } from "../components/DealForm";
+import { DealLinesSummary } from "./Deals";
+import { useCan } from "../lib/auth";
 import { Chip, EmptyHint, Select as UiSelect } from "../components/ui";
 
 /* ---------- فهرست ---------- */
@@ -116,6 +119,10 @@ export function SupplierDetailPage() {
   const qc = useQueryClient();
   const { toast } = useApp();
   const q = useQuery({ queryKey: ["suppliers", "detail", id], queryFn: () => api<SupplierDetailDto>(`/suppliers/${id}`), retry: false });
+  const can = useCan();
+  const [dealForm, setDealForm] = useState<DealFormTarget | null>(null);
+  const credits = useQuery({ queryKey: ["credits", id], queryFn: () => api<CreditBalanceDto[]>(`/credits?supplierId=${id}`), enabled: can("deals.view") });
+  const supplierDeals = useQuery({ queryKey: ["deals", "supplier", id], queryFn: () => api<{ items: DealDto[] }>(`/deals?supplierId=${id}`), enabled: can("deals.view") });
   const [logTarget, setLogTarget] = useState<LogCallTarget | null>(null);
   const [notes, setNotes] = useState<string | null>(null);
 
@@ -158,6 +165,9 @@ export function SupplierDetailPage() {
               {s.products.map((p) => <Chip key={p} tone="mist">{p}</Chip>)}
             </div>
           </div>
+          {can("deals.manage") && (
+            <button onClick={() => setDealForm({ supplier: { id: s.id, name: s.name } })} className="btn-triboon px-4 py-2 text-[11.5px]"><Plus size={13} /> ثبت توافق</button>
+          )}
           <button onClick={() => patch.mutate({ doNotContact: !s.doNotContact })} disabled={patch.isPending}
             className={`btn-ghost px-4 py-2 text-[11.5px] ${s.doNotContact ? "" : "text-rose-soft"}`}>
             <Ban size={13} /> {s.doNotContact ? "برداشتن «تماس نگیرید»" : "تماس نگیرید"}
@@ -220,6 +230,42 @@ export function SupplierDetailPage() {
         </section>
       </div>
 
+      {can("deals.view") && (
+        <section className="glass rounded-3xl p-5">
+          <h3 className="mb-3 flex items-center gap-2 text-[14px] font-black text-navy-deep"><Wallet size={15} /> اعتبار و توافق‌ها</h3>
+          <div className="grid gap-2.5 sm:grid-cols-2">
+            {(["list_media", "yektanet_panel"] as CreditKind[]).map((k) => {
+              const b = credits.data?.find((x) => x.kind === k);
+              return (
+                <div key={k} className="light-inset rounded-2xl p-3.5">
+                  <div className="text-[10.5px] font-black text-mist">{CREDIT_LABELS[k]}</div>
+                  <div className={`mt-1 text-[15px] font-black tabular-nums ${b && b.balance > 0 ? "text-growth-deep" : "text-navy-deep"}`}>{fmtToman(b?.balance ?? 0)}</div>
+                  <div className="mt-0.5 text-[10.5px] font-bold text-mist">اعتبار داده‌شده {fmtShort(b?.granted ?? 0)} · مصرف‌شده {fmtShort(b?.consumed ?? 0)}</div>
+                  {can("deals.manage") && b && b.balance > 0 && (
+                    <ConsumeButton supplierId={s.id} kind={k} max={b.balance} />
+                  )}
+                </div>
+              );
+            })}
+          </div>
+          {supplierDeals.data && supplierDeals.data.items.length > 0 && (
+            <div className="mt-4 space-y-2">
+              {supplierDeals.data.items.map((d) => (
+                <div key={d.id} className="rounded-2xl border border-navy/8 p-3">
+                  <div className="flex items-center gap-2 text-[11.5px] font-bold text-mist">
+                    <span>{faNum(formatJalali(isoToJalali(d.dealDate)))} · {periodLabel(d.period)}</span>
+                    {d.specialist && <span>· {d.specialist}</span>}
+                    <span className="ms-auto text-[12.5px] font-black text-growth-deep tabular-nums">{fmtToman(d.total)}</span>
+                    {can("deals.manage") && <button onClick={() => setDealForm({ deal: d })} aria-label="ویرایش" className="text-mist hover:text-navy"><Pencil size={13} /></button>}
+                  </div>
+                  <div className="mt-1.5"><DealLinesSummary deal={d} /></div>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+
       <section className="glass rounded-3xl p-5">
         <h3 className="mb-3 text-[14px] font-black text-navy-deep">یادداشت</h3>
         <textarea value={notes ?? s.notes ?? ""} onChange={(e) => setNotes(e.target.value)} rows={3} className="field resize-none text-[12px]" placeholder="نکته‌هایی که همکاران باید بدانند…" />
@@ -252,7 +298,28 @@ export function SupplierDetailPage() {
       </section>
 
       <LogCallModal target={logTarget} onClose={() => setLogTarget(null)} />
+      <DealFormModal target={dealForm} onClose={() => setDealForm(null)} />
     </div>
+  );
+}
+
+/** ثبت مصرف اعتبار (وقتی تأمین‌کننده از اعتبارش استفاده کرد). */
+function ConsumeButton({ supplierId, kind, max }: { supplierId: string; kind: CreditKind; max: number }) {
+  const qc = useQueryClient();
+  const { toast } = useApp();
+  const [open, setOpen] = useState(false);
+  const [amount, setAmount] = useState("");
+  const m = useMutation({
+    mutationFn: () => api("/credits", { method: "POST", body: { supplierId, kind, entryType: "consume", amount: parseToman(amount) } }),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["credits"] }); toast("مصرف ثبت شد", "success"); setOpen(false); setAmount(""); },
+    onError: (e) => toast(e instanceof ApiError ? e.message : "ثبت نشد", "danger"),
+  });
+  if (!open) return <button onClick={() => setOpen(true)} className="mt-2 text-[11px] font-extrabold text-mint-deep hover:underline">ثبت مصرف</button>;
+  return (
+    <form className="mt-2 flex gap-1.5" onSubmit={(e) => { e.preventDefault(); m.mutate(); }}>
+      <input value={amount} onChange={(e) => setAmount(fmtInput(e.target.value))} dir="ltr" inputMode="numeric" placeholder={`حداکثر ${fmtShort(max)}`} className="field py-1.5! text-left text-[12px]" autoFocus />
+      <button disabled={!parseToman(amount) || m.isPending} className="btn-triboon px-3 text-[11px] disabled:opacity-50">ثبت</button>
+    </form>
   );
 }
 

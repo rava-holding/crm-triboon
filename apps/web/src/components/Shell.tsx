@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   PanelRightClose, PanelRightOpen, LayoutDashboard, SquarePen, Radar, SquareKanban, BarChart3, Lock,
-  Bell, Search, PhoneCall, Trophy, Clock, Building2, Inbox, Settings, LogOut, Factory,
+  Bell, Search, Handshake, PhoneCall, Trophy, Clock, Building2, Inbox, Settings, LogOut, Factory,
 } from "lucide-react";
 import { useNavigate } from "react-router";
 import { ROLE_LABELS, type Permission } from "@triboon/shared";
@@ -15,6 +15,7 @@ const NAV: { id: ViewId; label: string; icon: typeof Radar; perm: Permission; lo
   { id: "dashboard", label: "داشبورد", icon: LayoutDashboard, perm: "dashboard.view" },
   { id: "calls", label: "صف تماس امروز", icon: PhoneCall, perm: "pipeline.work" },
   { id: "suppliers", label: "تأمین‌کننده‌ها", icon: Factory, perm: "pipeline.work" },
+  { id: "deals", label: "توافق‌ها", icon: Handshake, perm: "deals.view" },
   { id: "request", label: "درخواست نیاز", icon: SquarePen, perm: "requests.create" },
   { id: "discovery", label: "کشف تأمین‌کننده", icon: Radar, perm: "pipeline.work" },
   { id: "pipeline", label: "پایپ‌لاین تماس", icon: SquareKanban, perm: "pipeline.work" },
@@ -190,6 +191,7 @@ function Topbar() {
     dashboard: ["داشبورد", "نمای زنده عملیات تهاتر"],
     calls: ["صف تماس امروز", "پیگیری‌های رسیده و سرنخ‌های تازه"],
     suppliers: ["تأمین‌کننده‌ها", "همهٔ تأمین‌کننده‌ها با تاریخچهٔ تماس"],
+    deals: ["توافق‌ها", "توافق‌های ثبت‌شده و دورهٔ تسویه"],
     request: ["درخواست نیاز", "ثبت نیاز تهاتر و پیشنهاد اعتبار"],
     discovery: ["کشف هوشمند", "یافتن و امتیازدهی تأمین‌کننده‌ها"],
     pipeline: ["پایپ‌لاین تماس", "پیگیری تا توافق یا شکست"],
