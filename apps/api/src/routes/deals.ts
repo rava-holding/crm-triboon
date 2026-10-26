@@ -1,0 +1,173 @@
+import { Hono } from "hono";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { z } from "zod";
+import {
+  CREDIT_KINDS, DEAL_LINE_KINDS, periodOfIso, type DealDto, type DealLineKind,
+} from "@triboon/shared";
+import type { Db } from "../db/client";
+import {
+  barterLists, creditLedger, dealLines, deals, leads, organizations, suppliers, users,
+} from "../db/schema";
+import { fail, parseBody, type AppDeps, type AppEnv } from "../context";
+import { audit } from "../lib/audit";
+import { intParam, isUuid } from "../lib/validate";
+import { requireAuth, requirePerm } from "../auth/middleware";
+
+const isoDay = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "تاریخ نامعتبر است").refine((s) => !Number.isNaN(Date.parse(s)), "تاریخ نامعتبر است");
+const money = z.number().int("مبلغ باید عدد صحیح تومان باشد").positive("مبلغ باید مثبت باشد").max(1e13);
+
+const LineBody = z.object({
+  kind: z.enum(DEAL_LINE_KINDS),
+  amount: money,
+  providerOrgId: z.number().int().positive().nullable().optional(),
+  barterListId: z.number().int().positive().nullable().optional(),
+  listKind: z.enum(["reportage", "backlink"]).nullable().optional(),
+});
+
+const DealFields = {
+  dealDate: isoDay,
+  leadId: z.string().refine(isUuid, "شناسهٔ سرنخ نامعتبر است").nullable().optional(),
+  recipientOrgId: z.number().int().positive().nullable().optional(),
+  goods: z.string().trim().max(500).nullable().optional(),
+  note: z.string().trim().max(2000).nullable().optional(),
+  isAsset: z.boolean().optional(),
+  cashPaidAmount: z.number().int().min(0).max(1e13).optional(),
+  resoldTo: z.string().trim().max(200).nullable().optional(),
+  usage: z.enum(["unknown", "used", "unused"]).optional(),
+  lines: z.array(LineBody).min(1, "حداقل یک ردیف مبلغ لازم است").max(20),
+};
+const CreateBody = z.object({ supplierId: z.string().refine(isUuid, "شناسهٔ تأمین‌کننده نامعتبر است"), ...DealFields });
+const UpdateBody = z.object(Object.fromEntries(Object.entries(DealFields).map(([k, v]) => [k, v.optional()])) as {
+  [K in keyof typeof DealFields]: z.ZodOptional<(typeof DealFields)[K]>;
+});
+
+type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
+
+/** خطوط توافق را می‌نویسد و اعتبار «از لیست»/«شارژ پنل» را در دفتر ثبت می‌کند. */
+async function writeLines(tx: Tx, deal: { id: string; supplierId: string; dealDate: string }, lines: z.infer<typeof LineBody>[], userId: string) {
+  // لیست پیش‌فرضِ هر ردیف رسانه: لیست فعال همان نوع
+  const active = new Map((await tx.select().from(barterLists).where(eq(barterLists.isActive, true))).map((l) => [l.kind, l.id]));
+  await tx.insert(dealLines).values(lines.map((l) => ({
+    dealId: deal.id, kind: l.kind, amount: l.amount, providerOrgId: l.providerOrgId ?? null,
+    listKind: l.kind === "list_media" ? l.listKind ?? null : null,
+    barterListId: l.kind === "list_media" ? l.barterListId ?? (l.listKind ? active.get(l.listKind) ?? null : null) : null,
+  })));
+  const grants = lines.filter((l) => (CREDIT_KINDS as readonly string[]).includes(l.kind));
+  if (grants.length) {
+    await tx.insert(creditLedger).values(grants.map((l) => ({
+      supplierId: deal.supplierId, kind: l.kind as "list_media" | "yektanet_panel", entryType: "grant" as const,
+      amount: l.amount, dealId: deal.id, occurredOn: deal.dealDate, createdBy: userId,
+    })));
+  }
+}
+
+export async function loadDeals(db: Db, where: ReturnType<typeof and> | undefined, limit = 50, offset = 0): Promise<DealDto[]> {
+  const rows = await db.select({
+    d: deals, supplier: suppliers.name, org: organizations.name, specialist: users.name,
+  }).from(deals)
+    .innerJoin(suppliers, eq(suppliers.id, deals.supplierId))
+    .leftJoin(organizations, eq(organizations.id, deals.recipientOrgId))
+    .leftJoin(users, eq(users.id, deals.specialistId))
+    .where(where).orderBy(desc(deals.dealDate), desc(deals.createdAt)).limit(limit).offset(offset);
+  if (!rows.length) return [];
+  const ids = rows.map((r) => r.d.id);
+  const lines = await db.select().from(dealLines).where(inArray(dealLines.dealId, ids));
+  return rows.map(({ d, supplier, org, specialist }) => {
+    const own = lines.filter((l) => l.dealId === d.id);
+    return {
+      id: d.id, supplierId: d.supplierId, supplierName: supplier, leadId: d.leadId,
+      recipientOrgId: d.recipientOrgId, recipientOrg: org, specialistId: d.specialistId, specialist,
+      dealDate: d.dealDate, period: d.period, goods: d.goods, note: d.note, isAsset: d.isAsset,
+      cashPaidAmount: d.cashPaidAmount, resoldTo: d.resoldTo, usage: d.usage, source: d.source,
+      total: own.reduce((s, l) => s + l.amount, 0),
+      lines: own.map((l) => ({ id: l.id, kind: l.kind as DealLineKind, amount: l.amount, providerOrgId: l.providerOrgId, barterListId: l.barterListId, listKind: l.listKind })),
+    };
+  });
+}
+
+export function dealRoutes(deps: AppDeps) {
+  const { db } = deps;
+  return new Hono<AppEnv>()
+    .use(requireAuth(deps))
+
+    .get("/", requirePerm("deals.view"), async (c) => {
+      const period = c.req.query("period");
+      const supplierId = c.req.query("supplierId");
+      const page = Math.max(1, intParam(c.req.query("page")) ?? 1);
+      if (supplierId && !isUuid(supplierId)) fail(400, "شناسهٔ تأمین‌کننده نامعتبر است");
+      if (period && !/^\d{4}-\d{2}$/.test(period)) fail(400, "دوره باید مثل 1405-05 باشد");
+      const where = and(period ? eq(deals.period, period) : undefined, supplierId ? eq(deals.supplierId, supplierId) : undefined);
+      const [{ n, amount }] = await db.execute<{ n: number; amount: string }>(sql`
+        select count(*)::int n, coalesce(sum((select sum(amount) from deal_lines l where l.deal_id = d.id)), 0)::text amount
+        from deals d where ${period ? sql`d.period = ${period}` : sql`true`} and ${supplierId ? sql`d.supplier_id = ${supplierId}` : sql`true`}`);
+      return c.json({ total: n, totalAmount: Number(amount), page, items: await loadDeals(db, where, 50, (page - 1) * 50) });
+    })
+
+    .get("/:id", requirePerm("deals.view"), async (c) => {
+      const id = c.req.param("id");
+      if (!isUuid(id)) fail(404, "توافق پیدا نشد");
+      const [deal] = await loadDeals(db, eq(deals.id, id));
+      if (!deal) fail(404, "توافق پیدا نشد");
+      return c.json(deal);
+    })
+
+    .post("/", requirePerm("deals.manage"), async (c) => {
+      const body = await parseBody(c, CreateBody);
+      const me = c.var.user;
+      const [sup] = await db.select({ id: suppliers.id }).from(suppliers).where(eq(suppliers.id, body.supplierId));
+      if (!sup) fail(400, "تأمین‌کننده پیدا نشد", { supplierId: "نامعتبر" });
+      if (body.leadId) {
+        const [lead] = await db.select({ supplierId: leads.supplierId }).from(leads).where(eq(leads.id, body.leadId));
+        if (!lead || lead.supplierId !== body.supplierId) fail(400, "سرنخ متعلق به این تأمین‌کننده نیست", { leadId: "نامعتبر" });
+      }
+      const id = await db.transaction(async (tx) => {
+        const [deal] = await tx.insert(deals).values({
+          supplierId: body.supplierId, leadId: body.leadId ?? null, recipientOrgId: body.recipientOrgId ?? null,
+          specialistId: me.id, dealDate: body.dealDate, period: periodOfIso(body.dealDate),
+          goods: body.goods ?? null, note: body.note ?? null, isAsset: body.isAsset ?? false,
+          cashPaidAmount: body.cashPaidAmount ?? 0, resoldTo: body.resoldTo ?? null, usage: body.usage ?? "unknown",
+          source: "manual", createdBy: me.id,
+        }).returning({ id: deals.id, supplierId: deals.supplierId, dealDate: deals.dealDate });
+        await writeLines(tx, deal, body.lines, me.id);
+        if (body.leadId) await tx.update(leads).set({ stage: "won", nextFollowUpAt: null, loseReason: null, loseNote: null }).where(eq(leads.id, body.leadId));
+        await audit(tx, { actorId: me.id, action: "create", entity: "deal", entityId: deal.id, after: body });
+        return deal.id;
+      });
+      const [created] = await loadDeals(db, eq(deals.id, id));
+      return c.json(created, 201);
+    })
+
+    /** ویرایش توافق؛ تغییر تاریخ، دورهٔ تسویه را هم عوض می‌کند. با ارسال lines، خطوط و اعتبار ثبت‌شده بازنویسی می‌شوند. */
+    .patch("/:id", requirePerm("deals.manage"), async (c) => {
+      const id = c.req.param("id");
+      if (!isUuid(id)) fail(404, "توافق پیدا نشد");
+      const body = await parseBody(c, UpdateBody);
+      const [before] = await loadDeals(db, eq(deals.id, id));
+      if (!before) fail(404, "توافق پیدا نشد");
+      await db.transaction(async (tx) => {
+        await tx.update(deals).set({
+          ...(body.dealDate ? { dealDate: body.dealDate, period: periodOfIso(body.dealDate) } : {}),
+          ...(body.recipientOrgId !== undefined ? { recipientOrgId: body.recipientOrgId } : {}),
+          ...(body.goods !== undefined ? { goods: body.goods } : {}),
+          ...(body.note !== undefined ? { note: body.note } : {}),
+          ...(body.isAsset !== undefined ? { isAsset: body.isAsset } : {}),
+          ...(body.cashPaidAmount !== undefined ? { cashPaidAmount: body.cashPaidAmount } : {}),
+          ...(body.resoldTo !== undefined ? { resoldTo: body.resoldTo } : {}),
+          ...(body.usage !== undefined ? { usage: body.usage } : {}),
+          updatedAt: new Date(),
+        }).where(eq(deals.id, id));
+        const date = body.dealDate ?? before.dealDate;
+        if (body.lines) {
+          await tx.delete(dealLines).where(eq(dealLines.dealId, id));
+          await tx.delete(creditLedger).where(and(eq(creditLedger.dealId, id), eq(creditLedger.entryType, "grant")));
+          await writeLines(tx, { id, supplierId: before.supplierId, dealDate: date }, body.lines, c.var.user.id);
+        } else if (body.dealDate) {
+          await tx.update(creditLedger).set({ occurredOn: date }).where(and(eq(creditLedger.dealId, id), eq(creditLedger.entryType, "grant")));
+        }
+        await audit(tx, { actorId: c.var.user.id, action: "update", entity: "deal", entityId: id, before, after: body });
+      });
+      const [after] = await loadDeals(db, eq(deals.id, id));
+      return c.json(after);
+    });
+}
+

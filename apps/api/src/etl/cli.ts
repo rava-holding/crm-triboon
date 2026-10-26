@@ -2,12 +2,16 @@ import { requireEnv } from "../env";
 import { createDb } from "../db/client";
 import { applyCallImport, importCounts } from "./apply";
 import { planCallImport, readCallLogs } from "./calls";
+import { applyDealImport, dealTotals, planDealImport, readMonthReportDeals, readOrdKhordadDeals } from "./deals";
+import { activateList, parseListWorkbook, type ListKind } from "./lists";
 import { applyPartners, readPartners } from "./partners";
 
-/** استفاده: tsx src/etl/cli.ts calls <file.xlsx> | partners <file.xlsx> [--dry] */
-const [kind, file, ...flags] = process.argv.slice(2);
+/** استفاده: etl lists <file> <reportage|backlink> <عنوان> <YYYY-MM-DD> | etl calls <file> | partners <file> | deals <ordibehesht-khordad.xlsx> <month05.xlsx> [--dry] */
+const [kind, file, ...rest] = process.argv.slice(2);
+const flags = rest.filter((f) => f.startsWith("--"));
+const extra = rest.filter((f) => !f.startsWith("--"));
 const dry = flags.includes("--dry");
-if (!file || !["calls", "partners"].includes(kind)) {
+if (!file || !["calls", "partners", "deals", "lists"].includes(kind)) {
   console.error("usage: etl <calls|partners> <file.xlsx> [--dry]");
   process.exit(1);
 }
@@ -23,6 +27,34 @@ if (kind === "calls") {
     const { db, close } = createDb(requireEnv("DATABASE_URL"));
     console.log(await applyCallImport(db, plan));
     console.log("db now:", await importCounts(db));
+    await close();
+  }
+} else if (kind === "lists") {
+  const [listKind, title, effectiveFrom] = extra as [ListKind, string, string];
+  if (!["reportage", "backlink"].includes(listKind) || !title || !/^\d{4}-\d{2}-\d{2}$/.test(effectiveFrom ?? "")) {
+    console.error("usage: etl lists <file> <reportage|backlink> <title> <YYYY-MM-DD>");
+    process.exit(1);
+  }
+  const { domains, skipped } = await parseListWorkbook(file);
+  console.log({ kind: listKind, title, domains: domains.length, skipped });
+  if (!dry) {
+    const { db, close } = createDb(requireEnv("DATABASE_URL"));
+    const res = await activateList(db, { kind: listKind, title, effectiveFrom, sourceFile: file.split("/").pop(), domains });
+    console.log({ id: res.list.id, count: res.count, added: res.diff.added.length, removed: res.diff.removed.length });
+    await close();
+  }
+} else if (kind === "deals") {
+  const rows = [...(await readOrdKhordadDeals(file)), ...(await readMonthReportDeals(extra[0], "m05"))];
+  const plan = planDealImport(rows);
+  const by = (m: string) => plan.deals.filter((d) => d.match === m).length;
+  console.log({ rows: rows.length, deals: plan.deals.length, rejected: plan.rejected, mismatched: plan.mismatched,
+    matched: { verified: by("verified"), byNameOnly: by("name"), newSuppliers: by("new") },
+    newSupplierNames: [...new Set(plan.deals.filter((d) => d.match === "new").map((d) => d.raw.name))],
+    byNameOnlyNames: [...new Set(plan.deals.filter((d) => d.match === "name").map((d) => d.raw.name))] });
+  if (!dry) {
+    const { db, close } = createDb(requireEnv("DATABASE_URL"));
+    console.log(await applyDealImport(db, plan));
+    console.log("totals:", await dealTotals(db));
     await close();
   }
 } else {

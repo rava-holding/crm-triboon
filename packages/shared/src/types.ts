@@ -112,3 +112,29 @@ export interface LogCallBody {
   stage?: "contacted" | "negotiating" | "draft" | "lost";
   loseReason?: string;
 }
+
+/* ---------- توافق، لیست تهاتر، اعتبار ---------- */
+export const DEAL_LINE_KINDS = ["list_media", "yektanet_panel", "cash_received", "other"] as const;
+export type DealLineKind = (typeof DEAL_LINE_KINDS)[number];
+export const DEAL_LINE_LABELS: Record<DealLineKind, string> = {
+  list_media: "رسانه از لیست",
+  yektanet_panel: "شارژ پنل یکتانت",
+  cash_received: "نقد دریافتی",
+  other: "سایر",
+};
+/** انواعی که تأمین‌کننده در ازایشان اعتبار از ما طلب دارد (وارد دفتر اعتبار می‌شوند). */
+export const CREDIT_KINDS = ["list_media", "yektanet_panel"] as const;
+export type CreditKind = (typeof CREDIT_KINDS)[number];
+
+export interface DealLineDto {
+  id: number; kind: DealLineKind; amount: number; providerOrgId: number | null;
+  barterListId: number | null; listKind: "reportage" | "backlink" | null;
+}
+export interface DealDto {
+  id: string; supplierId: string; supplierName: string; leadId: string | null;
+  recipientOrgId: number | null; recipientOrg: string | null; specialistId: string | null; specialist: string | null;
+  dealDate: string; period: string; goods: string | null; note: string | null; isAsset: boolean;
+  cashPaidAmount: number; resoldTo: string | null; usage: "unknown" | "used" | "unused";
+  source: string; total: number; lines: DealLineDto[];
+}
+export interface CreditBalanceDto { supplierId: string; supplierName: string; kind: CreditKind; granted: number; consumed: number; balance: number }

@@ -16,6 +16,8 @@ export const PERMISSIONS = {
   "pipeline.work": ["admin", "manager", "specialist"],
   /** شمارهٔ تماس و مخاطبان تأمین‌کننده؛ شرکت‌های گروه هرگز نمی‌بینند. */
   "suppliers.contacts.view": ["admin", "manager", "specialist"],
+  "deals.view": ["admin", "manager", "finance", "specialist"],
+  "deals.manage": ["admin", "manager", "specialist"],
   "settings.view": ["admin", "manager"],
   "settings.manage": ["admin"],
   "users.manage": ["admin"],

@@ -10,6 +10,9 @@ import { organizationRoutes, userRoutes } from "./routes/users";
 import { settingRoutes } from "./routes/settings";
 import { supplierRoutes } from "./routes/suppliers";
 import { callRoutes } from "./routes/calls";
+import { dealRoutes } from "./routes/deals";
+import { listRoutes } from "./routes/lists";
+import { creditRoutes } from "./routes/credits";
 
 export function createApp(deps: AppDeps) {
   const app = new Hono<AppEnv>().basePath("/api");
@@ -28,6 +31,9 @@ export function createApp(deps: AppDeps) {
   app.route("/settings", settingRoutes(deps));
   app.route("/suppliers", supplierRoutes(deps));
   app.route("/calls", callRoutes(deps));
+  app.route("/deals", dealRoutes(deps));
+  app.route("/barter-lists", listRoutes(deps));
+  app.route("/credits", creditRoutes(deps));
 
   app.notFound((c) => c.json({ error: "مسیر پیدا نشد" }, 404));
   app.onError((err, c) => {
