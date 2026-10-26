@@ -139,3 +139,44 @@ export interface DealDto {
   source: string; total: number; lines: DealLineDto[];
 }
 export interface CreditBalanceDto { supplierId: string; supplierName: string; kind: CreditKind; granted: number; consumed: number; balance: number }
+
+/* ---------- نیاز، سرنخ، کاندیدای کشف ---------- */
+export const PURPOSES = ["internal_need", "revenue", "personal", "unknown"] as const;
+export type Purpose = (typeof PURPOSES)[number];
+export const PURPOSE_LABELS: Record<Purpose, string> = {
+  internal_need: "نیاز داخلی", revenue: "کسب درآمد", personal: "شخصی", unknown: "نامشخص",
+};
+export const LOST_REASONS = [
+  "عدم تمایل به تهاتر", "فقط نقدی کار می‌کنند", "نیازی به تبلیغات ندارند", "آمادگی مالی ندارند",
+  "موجود نبودن کالا", "پروژهٔ طرف مقابل لغو شد", "عدم پاسخ پس از پیگیری مکرر", "سایر",
+] as const;
+
+export interface RequestItemDto {
+  id: number; code: string; title: string; organizationId: number | null; organization: string | null;
+  purpose: Purpose; product: string | null; category: string | null; quantity: string | null;
+  estimatedValue: number | null; createdAt: string;
+  leads: { total: number; active: number; won: number; lost: number };
+}
+export interface LeadCardDto {
+  id: string; stage: StageId; supplierId: string; supplierName: string; domain: string | null;
+  requestId: number; requestCode: string; requestTitle: string; organization: string | null;
+  ownerId: string | null; owner: string | null; nextFollowUpAt: string | null;
+  calls: number; lastCallAt: string | null; estimatedValue: number | null; loseReason: string | null;
+}
+export interface RequestDetailDto extends RequestItemDto {
+  /** برای شرکت‌های گروه null است: فقط آمار می‌بینند، نه تأمین‌کننده‌ها. */
+  leadCards: LeadCardDto[] | null;
+}
+export interface CandidateDto {
+  supplierId: string; name: string; domain: string | null; score: number;
+  breakdown: { label: string; value: number; max: number }[];
+  calls: number; answered: number; deals: number; inList: boolean; products: string[];
+}
+export interface NewRequestBody {
+  title: string; purpose?: Purpose; productId?: number | null; categoryId?: number | null;
+  quantity?: string | null; estimatedValue?: number | null; organizationId?: number | null;
+}
+export interface BoardDto {
+  columns: Record<StageId, { total: number; value: number; cards: LeadCardDto[] }>;
+  owners: { id: string; name: string }[];
+}

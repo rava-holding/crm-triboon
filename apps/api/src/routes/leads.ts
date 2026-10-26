@@ -1,0 +1,95 @@
+import { Hono } from "hono";
+import { eq, sql } from "drizzle-orm";
+import { z } from "zod";
+import { formatPhone, STAGES, type BoardDto, type StageId } from "@triboon/shared";
+import { leads, users } from "../db/schema";
+import { fail, parseBody, type AppDeps, type AppEnv } from "../context";
+import { audit } from "../lib/audit";
+import { isUuid, intParam } from "../lib/validate";
+import { toIso } from "../lib/time";
+import { requireAuth, requirePerm } from "../auth/middleware";
+import { LEAD_SELECT, toLeadCard, type LeadRow } from "./requests";
+import { loadDeals } from "./deals";
+
+const CARDS_PER_STAGE = 60;
+const STAGE_IDS = STAGES.map((s) => s.id) as [StageId, ...StageId[]];
+const PatchBody = z.object({
+  stage: z.enum(STAGE_IDS).optional(),
+  loseReason: z.string().trim().min(2).max(200).optional(),
+  ownerId: z.string().refine(isUuid, "شناسهٔ کارشناس نامعتبر است").nullable().optional(),
+});
+
+export function leadRoutes(deps: AppDeps) {
+  const { db } = deps;
+  return new Hono<AppEnv>()
+    .use(requireAuth(deps), requirePerm("pipeline.work"))
+
+    /** تختهٔ پایپ‌لاین: برای هر مرحله شمار و جمع ارزش کل + حداکثر ۶۰ کارت. */
+    .get("/board", async (c) => {
+      const ownerId = c.req.query("ownerId");
+      const requestId = intParam(c.req.query("requestId"));
+      if (ownerId && !isUuid(ownerId)) fail(400, "شناسهٔ کارشناس نامعتبر است");
+      const where = sql`${ownerId ? sql`l.owner_id = ${ownerId}` : sql`true`} and ${requestId ? sql`l.request_id = ${requestId}` : sql`true`}`;
+      const totals = await db.execute<{ stage: StageId; n: number; value: string }>(sql`
+        select l.stage, count(*)::int n, coalesce(sum(r.estimated_value), 0)::text value
+        from leads l join barter_requests r on r.id = l.request_id where ${where} group by l.stage`);
+      const columns = Object.fromEntries(STAGES.map((s) => [s.id, { total: 0, value: 0, cards: [] }])) as unknown as BoardDto["columns"];
+      for (const t of totals) columns[t.stage] = { total: t.n, value: Number(t.value), cards: [] };
+      await Promise.all(STAGES.map(async (s) => {
+        const order = s.id === "won" || s.id === "lost" ? sql`l.created_at desc` : sql`l.next_follow_up_at asc nulls last, l.created_at desc`;
+        const rows = await db.execute<LeadRow>(sql`${LEAD_SELECT} where l.stage = ${s.id} and ${where} order by ${order} limit ${CARDS_PER_STAGE}`);
+        columns[s.id].cards = rows.map(toLeadCard);
+      }));
+      const owners = await db.select({ id: users.id, name: users.name }).from(users)
+        .where(sql`${users.role} in ('admin','manager','specialist') and (${users.isActive} or exists (select 1 from leads l where l.owner_id = ${users.id}))`).orderBy(users.name);
+      const out: BoardDto = { columns, owners };
+      return c.json(out);
+    })
+
+    /** جزئیات یک سرنخ برای کشو: مخاطب‌ها، تماس‌ها و توافق‌های متصل. */
+    .get("/:id", async (c) => {
+      const id = c.req.param("id");
+      if (!isUuid(id)) fail(404, "سرنخ پیدا نشد");
+      const [row] = await db.execute<LeadRow>(sql`${LEAD_SELECT} where l.id = ${id}`);
+      if (!row) fail(404, "سرنخ پیدا نشد");
+      const [contacts, calls, lostNote] = await Promise.all([
+        db.execute<{ id: string; name: string | null; phone: string | null; channel: string }>(sql`
+          select id, name, phone, channel from contacts where supplier_id = ${row.supplier_id} order by (phone is not null) desc, id`),
+        db.execute<{ id: string; called_at: string | null; outcome: string; note: string | null; by: string | null; contact: string | null }>(sql`
+          select cl.id, cl.called_at, cl.outcome, cl.note, u.name by, ct.name contact from call_logs cl
+          left join users u on u.id = cl.user_id left join contacts ct on ct.id = cl.contact_id
+          where cl.supplier_id = ${row.supplier_id} order by cl.called_at desc nulls last, cl.id desc limit 30`),
+        db.select({ n: leads.loseNote }).from(leads).where(eq(leads.id, id)),
+      ]);
+      const deal = await loadDeals(db, eq(sql`deals.lead_id`, id));
+      return c.json({
+        ...toLeadCard(row),
+        loseNote: lostNote[0]?.n ?? null,
+        contacts: contacts.map((ct) => ({ id: ct.id, name: ct.name, phone: ct.phone, phoneDisplay: ct.phone ? formatPhone(ct.phone) : null, channel: ct.channel })),
+        calls: calls.map((k) => ({ id: Number(k.id), at: toIso(k.called_at), outcome: k.outcome, note: k.note, by: k.by, contact: k.contact })),
+        deals: deal,
+      });
+    })
+
+    /** جابه‌جایی مرحله / تغییر کارشناس. «موفق» فقط با ثبت توافق (POST /deals) ممکن است. */
+    .patch("/:id", async (c) => {
+      const id = c.req.param("id");
+      if (!isUuid(id)) fail(404, "سرنخ پیدا نشد");
+      const body = await parseBody(c, PatchBody);
+      const [lead] = await db.select().from(leads).where(eq(leads.id, id));
+      if (!lead) fail(404, "سرنخ پیدا نشد");
+      if (body.stage === "won") fail(400, "برای موفق‌کردن، توافق را ثبت کنید", { stage: "ثبت توافق لازم است" });
+      if (lead.stage === "won" && body.stage) fail(400, "سرنخ دارای توافق ثبت‌شده را نمی‌شود برگرداند", { stage: "توافق ثبت شده" });
+      if (body.stage === "lost" && !body.loseReason) fail(400, "دلیل شکست را وارد کنید", { loseReason: "الزامی است" });
+      await db.update(leads).set({
+        ...(body.stage ? {
+          stage: body.stage,
+          loseReason: body.stage === "lost" ? body.loseReason! : null,
+          ...(body.stage === "lost" ? { nextFollowUpAt: null } : {}),
+        } : {}),
+        ...(body.ownerId !== undefined ? { ownerId: body.ownerId } : {}),
+      }).where(eq(leads.id, id));
+      await audit(db, { actorId: c.var.user.id, action: "update", entity: "lead", entityId: id, before: { stage: lead.stage, ownerId: lead.ownerId }, after: body });
+      return c.json({ ok: true });
+    });
+}
