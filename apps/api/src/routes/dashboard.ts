@@ -1,9 +1,9 @@
 import { Hono } from "hono";
 import { sql } from "drizzle-orm";
-import { OUTCOME_LABELS, can, periodOfInstant, tehranDayBounds, type CallOutcome, type DashboardDto } from "@triboon/shared";
+import { OUTCOME_LABELS, can, periodOfInstant, type CallOutcome, type DashboardDto } from "@triboon/shared";
 import type { AppDeps, AppEnv } from "../context";
 import { requireAuth, requirePerm } from "../auth/middleware";
-import { toIso, tsParam } from "../lib/time";
+import { toIso } from "../lib/time";
 import { LEAD_SELECT, REQUEST_SELECT, toLeadCard, toRequestItem, type LeadRow, type ReqRow } from "./requests";
 import { readSetting } from "./settings";
 
@@ -16,14 +16,13 @@ export function dashboardRoutes(deps: AppDeps) {
       const ops = can(me.role, "pipeline.work");
       const seeAll = can(me.role, "settings.view");
       const period = periodOfInstant(new Date());
-      const { end } = tehranDayBounds(new Date());
       const own = seeAll ? sql`true` : sql`(l.owner_id is null or l.owner_id = ${me.id})`;
 
       const [k] = await db.execute<{ active: number; talk: number; due: number; deals: number; value: string }>(sql`
         select (select count(*)::int from leads l where l.stage not in ('won','lost') and ${own}) active,
                (select count(*)::int from leads l where l.stage in ('negotiating','draft') and ${own}) talk,
                (select count(*)::int from leads l join suppliers s on s.id = l.supplier_id where l.stage not in ('won','lost') and not s.do_not_contact
-                  and l.next_follow_up_at < ${tsParam(end)} and ${own}) due,
+                  and l.next_follow_up_at <= now() and ${own}) due,
                (select count(*)::int from deals where period = ${period}) deals,
                (select coalesce(sum(dl.amount), 0)::text from deal_lines dl join deals d on d.id = dl.deal_id where d.period = ${period}) value`);
       const [f] = await db.execute<{ leads: number; called: number; talking: number; deals: number }>(sql`

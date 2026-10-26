@@ -4,10 +4,10 @@ import { AnimatePresence, motion } from "framer-motion";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router";
 import {
-  ArrowLeft, CalendarClock, Coins, MessageSquare, StickyNote, ExternalLink, GitMerge, GripVertical, LayoutGrid, List, MoreVertical, PhoneCall, Trophy, UserRound, X, XCircle,
+  ArrowLeft, CalendarClock, Clock, Coins, MessageSquare, StickyNote, ExternalLink, GitMerge, GripVertical, LayoutGrid, List, MoreVertical, PhoneCall, Trophy, UserRound, X, XCircle,
 } from "lucide-react";
 import {
-  LOST_REASONS, OUTCOME_LABELS, STAGES, faNum, fmtDate, fmtShort, fmtTime, fmtToman, followUpTone, relDay, stageById,
+  LOST_REASONS, OUTCOME_LABELS, STAGES, faNum, fmtDate, addDaysIso, fmtFollowUp, fmtShort, fmtTime, fmtToman, followUpTone, relDay, tehranIsoDate, stageById,
   type BoardDto, type CallOutcome, type DashboardDto, type DealDto, type LeadCardDto, type StageId,
 } from "@triboon/shared";
 import { api, ApiError } from "../lib/api";
@@ -15,6 +15,7 @@ import { useCan, useMe } from "../lib/auth";
 import { useApp } from "../lib/store";
 import { OUTCOME_TONE } from "../lib/outcomes";
 import { DealFormModal, type DealFormTarget } from "./DealForm";
+import { atTehran } from "../lib/followup";
 import { LogCallModal, NoteModal, type LogCallTarget } from "./LogCallModal";
 import { DealLinesSummary } from "../pages/Deals";
 import { assigneeSelectOptions, useAssignees } from "../lib/assignees";
@@ -257,7 +258,7 @@ function LeadCard({ lead: d, stageColor, dragging, menuOpen, onMenuToggle, onMen
           {!isWon && !isLost && follow && (
             <span className={`flex items-center gap-1 rounded-full px-2 py-0.5 text-[9px] font-black ${
               tone === "overdue" ? "bg-rose-soft/10 text-rose-deep" : tone === "today" ? "bg-gold/15 text-gold-deep" : "bg-surface text-mist"}`}>
-              <CalendarClock size={9.5} /> {relDay(follow)}
+              <CalendarClock size={9.5} /> {fmtFollowUp(follow)}
             </span>
           )}
         </div>
@@ -294,6 +295,11 @@ function LeadDrawer({ leadId }: { leadId: string }) {
   const qcDrawer = useQueryClient();
   const { toast } = useApp();
   const assignees = useAssignees();
+  const snooze = useMutation({
+    mutationFn: (a: { minutes?: number; at?: string }) => api(`/leads/${leadId}/snooze`, { method: "POST", body: a }),
+    onSuccess: () => { invalidate(qcDrawer); qcDrawer.invalidateQueries({ queryKey: ["calls"] }); toast("پیگیری به تعویق افتاد", "success"); },
+    onError: (e) => toast(e instanceof ApiError ? e.message : "انجام نشد", "danger"),
+  });
   const reassign = useMutation({
     mutationFn: (ownerId: string) => api(`/leads/${leadId}`, { method: "PATCH", body: { ownerId } }),
     onSuccess: () => { invalidate(qcDrawer); toast("کارشناس سرنخ عوض شد", "success"); },
@@ -355,9 +361,18 @@ function LeadDrawer({ leadId }: { leadId: string }) {
             );
           })()}
           <div className="grid grid-cols-2 gap-2.5">
-            <StatTile icon={<CalendarClock size={13} />} label="پیگیری بعدی" value={closed ? "—" : relDay(follow) ?? "تعیین نشده"} warn={!closed && followUpTone(follow) === "overdue"} />
+            <StatTile icon={<CalendarClock size={13} />} label="پیگیری بعدی" value={closed ? "—" : fmtFollowUp(follow) ?? "تعیین نشده"} warn={!closed && followUpTone(follow) === "overdue"} />
             <StatTile icon={<PhoneCall size={13} />} label="کل تماس‌ها" value={faNum(d.calls)} />
           </div>
+          {!closed && can("pipeline.work") && (
+            <div className="flex flex-wrap items-center gap-1.5 text-[10.5px] font-extrabold text-mist">
+              <Clock size={12} /> به تعویق بیندازید:
+              {([[30, "۳۰ دقیقه"], [60, "۱ ساعت"], [180, "۳ ساعت"], [0, "فردا صبح"]] as const).map(([m, l]) => (
+                <button key={l} type="button" disabled={snooze.isPending} onClick={() => snooze.mutate(m ? { minutes: m } : { at: atTehran(addDaysIso(tehranIsoDate(new Date()), 1), "10:00") })}
+                  className="rounded-full border border-navy/12 bg-panel px-3 py-1 text-navy/80 transition hover:border-mint/50 hover:text-mint-deep disabled:opacity-50">{l}</button>
+              ))}
+            </div>
+          )}
         </section>
 
         {/* ۲) مهم‌ترین کار بعدی: با چه کسی و با چه شماره‌ای تماس بگیرد */}

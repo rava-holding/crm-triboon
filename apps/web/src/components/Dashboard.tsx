@@ -5,7 +5,7 @@ import {
 } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "react-router";
-import { faNum, fmtDateFull, fmtShort, followUpTone, relDay, stageById, type CallStatsDto, type DashboardDto, type PerformanceReportDto, type RequestItemDto } from "@triboon/shared";
+import { faNum, fmtDateFull, fmtFollowUp, fmtShort, followUpTone, relDay, stageById, type CallStatsDto, type DashboardDto, type PerformanceReportDto, type RequestItemDto } from "@triboon/shared";
 import { api } from "../lib/api";
 import { useApp } from "../lib/store";
 import { useCan, useMe } from "../lib/auth";
@@ -101,7 +101,7 @@ export default function Dashboard() {
                     <span className="min-w-0 flex-1">
                       <span className="flex min-w-0 items-center gap-2">
                         <span className="truncate text-[12.5px] font-extrabold text-navy-deep" dir="ltr">{l.supplierName}</span>
-                        <Chip tone={tone === "overdue" ? "rose" : tone === "today" ? "gold" : "sky"} className="shrink-0 whitespace-nowrap">{relDay(at)}</Chip>
+                        <Chip tone={tone === "overdue" ? "rose" : tone === "today" ? "gold" : "sky"} className="shrink-0 whitespace-nowrap">{fmtFollowUp(at)}</Chip>
                       </span>
                       <span className="mt-0.5 block truncate text-[10.5px] font-bold text-mist">{l.requestTitle}{l.owner ? ` · ${l.owner}` : ""}</span>
                     </span>

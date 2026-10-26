@@ -1,3 +1,4 @@
+import { tehranIsoDate } from "./jalali";
 /* ---------- قالب‌بندی عدد، پول و تاریخ برای نمایش ---------- */
 const FA_DIGITS = "۰۱۲۳۴۵۶۷۸۹";
 const AR_DIGITS = "٠١٢٣٤٥٦٧٨٩";
@@ -41,11 +42,9 @@ export const fmtDateFull = (d: Date) => {
 export const fmtTime = (d: Date) =>
   new Intl.DateTimeFormat("fa-IR", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Tehran" }).format(d);
 
-const dayDiff = (d: Date) => {
-  const today = new Date(); today.setHours(0, 0, 0, 0);
-  const t = new Date(d); t.setHours(0, 0, 0, 0);
-  return Math.round((t.getTime() - today.getTime()) / 86400000);
-};
+/** اختلاف روز تقویمی (به وقت تهران) تا امروز؛ مستقل از منطقهٔ زمانی مرورگر. */
+const dayDiff = (d: Date) =>
+  Math.round((Date.parse(`${tehranIsoDate(d)}T00:00:00Z`) - Date.parse(`${tehranIsoDate(new Date())}T00:00:00Z`)) / 86_400_000);
 
 export const relDay = (d: Date | null) => {
   if (!d) return null;
@@ -63,4 +62,21 @@ export const followUpTone = (d: Date | null): "overdue" | "today" | "later" | "n
   if (diff < 0) return "overdue";
   if (diff === 0) return "today";
   return "later";
+};
+
+/** موعد پیگیری با ساعت: «۲۰ دقیقهٔ دیگر»، «امروز ۱۴:۳۰»، «فردا»، «۳ ساعت عقب‌افتاده». ساعت پیش‌فرض ۱۰ صبح در روزهای بعد نمایش داده نمی‌شود. */
+export const fmtFollowUp = (d: Date | null, now = new Date()): string | null => {
+  if (!d) return null;
+  const mins = Math.round((d.getTime() - now.getTime()) / 60_000);
+  const day = dayDiff(d);
+  const hhmm = fmtTime(d);
+  if (day === 0) {
+    if (mins <= -60) return `${faNum(Math.round(-mins / 60))} ساعت عقب‌افتاده`;
+    if (mins < -1) return `${faNum(-mins)} دقیقه عقب‌افتاده`;
+    if (mins <= 1) return "همین حالا";
+    if (mins < 60) return `${faNum(mins)} دقیقهٔ دیگر`;
+    return `امروز ${hhmm}`;
+  }
+  const base = relDay(d);
+  return day > 0 && hhmm !== fmtTime(new Date(`${tehranIsoDate(d)}T06:30:00Z`)) ? `${base} ${hhmm}` : base;
 };

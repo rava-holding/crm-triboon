@@ -42,8 +42,8 @@ describe("normalizePhone", () => {
     expect(normalizePhone(null).phone).toBeNull();
   });
   it("formats for display", () => {
-    expect(formatPhone("09127536927")).toBe("۰۹۱۲ ۷۵۳ ۶۹۲۷");
-    expect(formatPhone("02126327441")).toBe("۰۲۱ ۲۶۳۲۷۴۴۱");
+    expect(formatPhone("09127536927")).toBe("\u2066۰۹۱۲ ۷۵۳ ۶۹۲۷\u2069");
+    expect(formatPhone("02126327441")).toBe("\u2066۰۲۱ ۲۶۳۲۷۴۴۱\u2069");
   });
 });
 

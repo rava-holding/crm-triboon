@@ -4,8 +4,10 @@ import { PhoneCall, UserPlus } from "lucide-react";
 import { OUTCOME_LABELS, toEnDigits, type CallOutcome, type LogCallBody } from "@triboon/shared";
 import { api, ApiError } from "../lib/api";
 import { useApp } from "../lib/store";
-import { CLOSING_OUTCOMES, FOLLOW_UP_OPTIONS, QUEUE_OUTCOMES, defaultFollowUp } from "../lib/outcomes";
+import { CLOSING_OUTCOMES, QUEUE_OUTCOMES, defaultFollowUp } from "../lib/outcomes";
 import { Combobox, Field, Modal, Select } from "./ui";
+import { FollowUpPicker } from "./FollowUpPicker";
+import { AUTO, followBody, type FollowUp } from "../lib/followup";
 
 /** بعد از ثبت تماس، همهٔ دادهٔ وابسته به تماس تازه می‌شود. */
 export function useLogCall() {
@@ -66,14 +68,13 @@ function LogCallForm({ target, onClose }: { target: LogCallTarget; onClose: () =
     const digits = toEnDigits(text).replace(/\D/g, "");
     return digits.length >= 7 && digits.length >= text.replace(/\s/g, "").length - 2 ? addContact(null, text) : addContact(text.trim(), null);
   };
-  const [follow, setFollow] = useState<"auto" | number | null>("auto");
+  const [follow, setFollow] = useState<FollowUp>(AUTO);
   const closing = CLOSING_OUTCOMES[outcome];
 
   const submit = () => {
-    const followUpDays = follow === "auto" ? defaultFollowUp(outcome) : follow;
     log.mutate({
       leadId: target.leadId, outcome, note: note.trim() || undefined, contactId: contactId || null,
-      ...(followUpDays !== undefined ? { followUpDays } : {}),
+      ...followBody(follow, defaultFollowUp(outcome)),
       ...(closing ? { stage: "lost" as const, loseReason: closing } : {}),
     }, { onSuccess: onClose });
   };
@@ -116,12 +117,7 @@ function LogCallForm({ target, onClose }: { target: LogCallTarget; onClose: () =
           <textarea value={note} onChange={(e) => setNote(e.target.value)} rows={3} className="field resize-none text-[12px]"
             placeholder="مثلاً: گفت لیست را با مدیریت چک می‌کند و خبر می‌دهد" />
         </Field>
-        {!closing && (
-          <Field label="پیگیری بعدی">
-            <Select value={String(follow)} onChange={(v) => setFollow(v === "auto" ? "auto" : v === "null" ? null : Number(v))}
-              options={FOLLOW_UP_OPTIONS.map((o) => ({ value: String(o.value), label: o.label }))} />
-          </Field>
-        )}
+        {!closing && <FollowUpPicker value={follow} onChange={setFollow} autoLabel={outcome === "no_answer" || outcome === "unreachable" ? "پیش‌فرض (بی‌پاسخ: ۲ روز)" : "پیش‌فرض (۳ روز)"} />}
       </div>
 
       <div className="mt-5 flex gap-2.5">
@@ -149,11 +145,11 @@ function NoteForm({ target, onClose }: { target: LogCallTarget; onClose: () => v
   const [direction, setDirection] = useState<"out" | "in">("out");
   const [body, setBody] = useState("");
   const [contactId, setContactId] = useState(target.contacts[0]?.id ?? "");
-  const [follow, setFollow] = useState<"auto" | number | null>(null);
+  const [follow, setFollow] = useState<FollowUp>(AUTO);
   const save = useMutation({
     mutationFn: () => api(`/leads/${target.leadId}/notes`, { method: "POST", body: {
       kind, body: body.trim(), contactId: contactId || null,
-      ...(kind === "message" ? { channel, direction } : {}), ...(typeof follow === "number" ? { followUpDays: follow } : {}),
+      ...(kind === "message" ? { channel, direction } : {}), ...(follow.k === "days" || follow.k === "at" ? followBody(follow) : {}),
     } }),
     onSuccess: () => { for (const k of [["leads"], ["calls"], ["dashboard"], ["requests"]]) qc.invalidateQueries({ queryKey: k }); toast(kind === "message" ? "پیام ثبت شد" : "یادداشت ثبت شد", "success"); onClose(); },
     onError: (e) => toast(e instanceof ApiError ? e.message : "ثبت نشد", "danger"),
@@ -189,10 +185,7 @@ function NoteForm({ target, onClose }: { target: LogCallTarget; onClose: () => v
           <Select value={contactId} onChange={setContactId} placeholder="—" options={[{ value: "", label: "— مشخص نشده —" }, ...target.contacts.map((c) => ({ value: c.id, label: c.label }))]} />
         </Field>
       )}
-      <Field label="پیگیری بعدی" hint="اگر خالی بماند تغییری نمی‌کند">
-        <Select value={String(follow)} onChange={(v) => setFollow(v === "null" || v === "auto" ? null : Number(v))}
-          options={[{ value: "null", label: "بدون تغییر" }, ...FOLLOW_UP_OPTIONS.filter((o) => typeof o.value === "number").map((o) => ({ value: String(o.value), label: o.label }))]} />
-      </Field>
+      <FollowUpPicker value={follow} onChange={setFollow} allowAuto autoLabel="بدون تغییر" />
       <div className="flex gap-2.5">
         <button disabled={save.isPending || !body.trim()} className="btn-triboon flex-1 justify-center py-3 text-[13px] disabled:opacity-50">{save.isPending ? "در حال ثبت…" : "ثبت"}</button>
         <button type="button" onClick={onClose} className="btn-ghost px-5 py-3 text-[12.5px]">انصراف</button>

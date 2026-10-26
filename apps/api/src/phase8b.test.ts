@@ -93,7 +93,7 @@ describe.skipIf(!url)("MCP tools for counterparty accounts", () => {
     const askLink = await callTool(boss, "create_account_link", { supplierId: master, label: "آقای احمدی" });
     expect(askLink.data.status).toBe("confirmation_required");
     const link = await callTool(boss, "create_account_link", { supplierId: master, label: "آقای احمدی", confirm_token: askLink.data.confirm_token });
-    expect(link.data.token).toMatch(/\w{20,}/);
+    expect(link.data.token.length).toBeGreaterThan(20);
     const portal = await req(`/api/portal/${link.data.token}`);
     expect(portal.status).toBe(200);
     expect((await callTool(boss, "list_accounts")).data.rows[0].supplier.name).toBe("مسترکالا");

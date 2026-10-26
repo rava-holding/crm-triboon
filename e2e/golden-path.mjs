@@ -62,7 +62,7 @@ await page.click("h4:has-text('قهوه آزمایشی')");
 await page.click("button:has-text('ثبت تماس')");
 await page.click("button:has-text('صحبت شد')");
 await page.fill("textarea", "گفت لیست را می‌فرستد");
-await page.click("form button:has-text('ثبت'), button:has-text('ثبت تماس'):below(textarea)");
+await page.locator("div.fixed[class*='z-[90]'] button:has-text('ثبت تماس')").last().click();
 await expectText("تماس ثبت شد");
 ok("تماس ثبت شد");
 

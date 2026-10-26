@@ -189,8 +189,13 @@ export const TOOLS: ToolDef[] = [
   { name: "get_call_queue", title: "صف تماس", description: "پیگیری‌های رسیده و سرنخ‌های تازهٔ بی‌تماس. scope=all فقط برای مدیر.", shape: { scope: z.enum(["mine", "all"]).optional() }, ...READ, perm: "pipeline.work", method: "GET", path: () => "/api/calls/queue", query: (a) => ({ scope: a.scope === "all" ? "all" : undefined }) },
   {
     name: "log_call", title: "ثبت تماس", description: "نتیجهٔ یک تماس را روی سرنخ ثبت می‌کند و پیگیری بعدی را تنظیم می‌کند.",
-    shape: { leadId: uuid("سرنخ"), outcome: z.enum(CALL_OUTCOMES), note: z.string().optional(), contactId: uuid("مخاطب").optional(), followUpDays: z.number().int().min(0).max(365).nullable().optional().describe("چند روز بعد پیگیری؛ null = بدون پیگیری؛ خالی = پیش‌فرض"), stage: z.enum(["contacted", "negotiating", "draft", "lost"]).optional(), loseReason: z.string().optional() },
+    shape: { leadId: uuid("سرنخ"), outcome: z.enum(CALL_OUTCOMES), note: z.string().optional(), contactId: uuid("مخاطب").optional(), followUpDays: z.number().int().min(0).max(365).nullable().optional().describe("چند روز بعد پیگیری (ساعت ۱۰ صبح)؛ null = بدون پیگیری؛ خالی = پیش‌فرض"), followUpAt: z.string().datetime().optional().describe("زمان دقیق پیگیری ISO مثل «یک ساعت دیگر»؛ بر followUpDays مقدم است"), stage: z.enum(["contacted", "negotiating", "draft", "lost"]).optional(), loseReason: z.string().optional() },
     perm: "pipeline.work", method: "POST", path: () => "/api/calls", body: (a) => a,
+  },
+  {
+    name: "snooze_lead", title: "به تعویق انداختن پیگیری", description: "وقتی مشتری گفت «یک ساعت دیگر زنگ بزنید»: پیگیری را بدون ثبت تماس به minutes دقیقه بعد (یا زمان دقیق at) می‌برد؛ تا آن موقع از صف «الان» بیرون می‌ماند.",
+    shape: { leadId: uuid("سرنخ"), minutes: z.number().int().min(5).max(20160).optional(), at: z.string().datetime().optional() },
+    perm: "pipeline.work", method: "POST", path: (a) => `/api/leads/${a.leadId}/snooze`, body: ({ leadId: _l, ...rest }) => rest,
   },
   { name: "get_call_stats", title: "آمار تماس", description: "تماس امروز من/همه، هدف روزانه، نرخ پاسخ ۳۰ روز و شمار سرنخ‌ها در هر مرحله.", shape: {}, ...READ, perm: "pipeline.work", method: "GET", path: () => "/api/calls/stats" },
 
@@ -242,7 +247,7 @@ export const TOOLS: ToolDef[] = [
 
   {
     name: "add_lead_note", title: "ثبت پیام یا یادداشت روی سرنخ", description: "kind=message برای پیام ارسالی/دریافتی (channel: whatsapp، telegram، sms، email، other و direction: out یا in) و kind=note برای یادداشت آزاد. تماس حساب نمی‌شود؛ برای تماس log_call. followUpDays پیگیری بعدی را تعیین می‌کند.",
-    shape: { leadId: uuid("سرنخ"), kind: z.enum(["message", "note"]), body: z.string().min(1).max(1500), channel: z.enum(["whatsapp", "telegram", "sms", "email", "other"]).optional(), direction: z.enum(["out", "in"]).optional(), contactId: uuid("مخاطب").optional(), followUpDays: z.number().int().min(0).max(365).optional() },
+    shape: { leadId: uuid("سرنخ"), kind: z.enum(["message", "note"]), body: z.string().min(1).max(1500), channel: z.enum(["whatsapp", "telegram", "sms", "email", "other"]).optional(), direction: z.enum(["out", "in"]).optional(), contactId: uuid("مخاطب").optional(), followUpDays: z.number().int().min(0).max(365).optional(), followUpAt: z.string().datetime().optional() },
     perm: "pipeline.work", method: "POST", path: (a) => `/api/leads/${a.leadId}/notes`, body: ({ leadId: _l, ...rest }) => rest,
   },
   { name: "rescore_candidates", title: "امتیازدهی دوبارهٔ کاندیدهای کشف", description: "کاندیدهای در انتظار تأیید یک نیاز را بدون جست‌وجوی مجدد، با پروفایل یا تنظیم دیگر امتیاز می‌دهد. کاندیدی حذف نمی‌شود؛ ردشده‌ها امتیاز ۰ می‌گیرند.", shape: { requestId: z.number().int(), profileId: z.number().int().optional(), overrides: OVERRIDES.optional() }, perm: "pipeline.work", method: "POST", path: (a) => `/api/discovery/${a.requestId}/rescore`, body: (a) => ({ profileId: a.profileId, overrides: a.overrides }) },

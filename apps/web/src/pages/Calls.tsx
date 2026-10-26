@@ -1,15 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { AlertTriangle, ExternalLink, Phone, Users } from "lucide-react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { AlertTriangle, Clock, ExternalLink, Phone, Users } from "lucide-react";
 import { Link } from "react-router";
-import { OUTCOME_LABELS, faNum, fmtDate, relDay, stageById, type CallOutcome, type CallStatsDto, type QueueDto, type QueueItemDto } from "@triboon/shared";
-import { api } from "../lib/api";
+import { OUTCOME_LABELS, addDaysIso, faNum, fmtDate, fmtFollowUp, stageById, tehranIsoDate, type CallOutcome, type CallStatsDto, type QueueDto, type QueueItemDto } from "@triboon/shared";
+import { api, ApiError } from "../lib/api";
+import { useApp } from "../lib/store";
+import { FollowUpPicker } from "../components/FollowUpPicker";
+import { AUTO, atTehran, followBody, type FollowUp } from "../lib/followup";
 import { useCan } from "../lib/auth";
-import { CLOSING_OUTCOMES, FOLLOW_UP_OPTIONS, OUTCOME_TONE, QUEUE_OUTCOMES, defaultFollowUp, outcomeLabel } from "../lib/outcomes";
+import { CLOSING_OUTCOMES, OUTCOME_TONE, QUEUE_OUTCOMES, defaultFollowUp, outcomeLabel } from "../lib/outcomes";
 import { useLogCall } from "../components/LogCallModal";
-import { Chip, EmptyHint, PhoneActions, Select } from "../components/ui";
+import { Chip, EmptyHint, PhoneActions } from "../components/ui";
 
-type Tab = "due" | "fresh";
+type Tab = "due" | "later" | "fresh";
 const RECENT_BY_OTHER_DAYS = 3;
 
 export default function CallsPage() {
@@ -21,28 +24,35 @@ export default function CallsPage() {
   const queue = useQuery({
     queryKey: ["calls", "queue", team],
     queryFn: () => api<QueueDto>(`/calls/queue${team ? "?scope=all" : ""}`),
+    // پیگیری‌های ساعتی («یک ساعت دیگر») باید سر وقت از «بعداً» به «الان» بیایند
+    refetchInterval: 30_000,
   });
   const stats = useQuery({ queryKey: ["calls", "stats"], queryFn: () => api<CallStatsDto>("/calls/stats") });
 
   // وقتی پیگیری سررسیده‌ای نیست، مستقیم سرنخ‌های تازه را نشان می‌دهیم
-  const tab: Tab = pickedTab ?? (queue.data && queue.data.due.length === 0 && queue.data.fresh.length > 0 ? "fresh" : "due");
+  const tab: Tab = pickedTab ?? (queue.data && queue.data.due.length === 0 ? (queue.data.fresh.length > 0 ? "fresh" : queue.data.later.length > 0 ? "later" : "due") : "due");
   // سرنخ‌های بدون شمارهٔ معتبر آخر صف می‌روند تا کارشناس وقتش را صرف آن‌ها نکند
   const items = [...(queue.data?.[tab] ?? [])].sort((a, b) => Number(!a.contact?.phone) - Number(!b.contact?.phone));
   const [active, setActive] = useState(0);
   useEffect(() => setActive((i) => Math.min(i, Math.max(0, items.length - 1))), [items.length]);
 
   const log = useLogCall();
-  const [follow, setFollow] = useState<Record<string, "auto" | number | null>>({});
+  const [follow, setFollow] = useState<Record<string, FollowUp>>({});
+  const qc = useQueryClient();
+  const { toast } = useApp();
+  const snooze = useMutation({
+    mutationFn: ({ leadId, minutes, at }: { leadId: string; minutes?: number; at?: string }) => api(`/leads/${leadId}/snooze`, { method: "POST", body: { minutes, at } }),
+    onSuccess: () => { for (const k of [["calls"], ["leads"], ["dashboard"]]) qc.invalidateQueries({ queryKey: k }); toast("پیگیری به تعویق افتاد", "success"); },
+    onError: (e) => toast(e instanceof ApiError ? e.message : "انجام نشد", "danger"),
+  });
   const [notes, setNotes] = useState<Record<string, string>>({});
   const noteRef = useRef<HTMLTextAreaElement>(null);
 
   const submit = useCallback((item: QueueItemDto, outcome: CallOutcome) => {
-    const chosen = follow[item.leadId] ?? "auto";
-    const followUpDays = chosen === "auto" ? defaultFollowUp(outcome) : chosen;
     const closing = CLOSING_OUTCOMES[outcome];
     log.mutate({
       leadId: item.leadId, outcome, note: notes[item.leadId]?.trim() || undefined, contactId: item.contact?.id ?? null,
-      ...(followUpDays !== undefined ? { followUpDays } : {}),
+      ...followBody(follow[item.leadId] ?? AUTO, defaultFollowUp(outcome)),
       ...(closing ? { stage: "lost" as const, loseReason: closing } : {}),
     });
   }, [follow, notes, log]);
@@ -83,6 +93,7 @@ export default function CallsPage() {
 
       <div className="flex flex-wrap items-center gap-2">
         <TabButton on={tab === "due"} onClick={() => setTab("due")}>پیگیری‌ها <b className="tabular-nums">{faNum(queue.data?.due.length ?? 0)}</b></TabButton>
+        <TabButton on={tab === "later"} onClick={() => setTab("later")}>امروز، بعداً <b className="tabular-nums">{faNum(queue.data?.later.length ?? 0)}</b></TabButton>
         <TabButton on={tab === "fresh"} onClick={() => setTab("fresh")}>سرنخ‌های تازه <b className="tabular-nums">{faNum(queue.data?.fresh.length ?? 0)}</b></TabButton>
         {isManager && (
           <label className="ms-auto flex items-center gap-2 text-[11.5px] font-extrabold text-navy">
@@ -98,17 +109,18 @@ export default function CallsPage() {
       {queue.isPending && <p className="py-10 text-center text-[12px] font-bold text-mist">در حال بارگذاری…</p>}
       {queue.isError && <p className="py-10 text-center text-[12px] font-bold text-rose-soft">{(queue.error as Error).message}</p>}
       {queue.data && items.length === 0 && (
-        <EmptyHint icon={<Phone size={22} />} text={tab === "due" ? "پیگیری سررسیده‌ای نیست؛ از «سرنخ‌های تازه» شروع کنید." : "سرنخ تازه‌ای در صف نیست."} />
+        <EmptyHint icon={<Phone size={22} />} text={tab === "due" ? "پیگیری سررسیده‌ای نیست؛ از «سرنخ‌های تازه» شروع کنید." : tab === "later" ? "پیگیری دیگری برای امروز نمانده." : "سرنخ تازه‌ای در صف نیست."} />
       )}
 
       <div className="space-y-3">
         {items.map((item, i) => (
           <QueueRow
             key={item.leadId} item={item} active={i === active} onActivate={() => setActive(i)}
-            follow={follow[item.leadId] ?? "auto"} onFollow={(v) => setFollow((f) => ({ ...f, [item.leadId]: v }))}
+            follow={follow[item.leadId] ?? AUTO} onFollow={(v) => setFollow((f) => ({ ...f, [item.leadId]: v }))}
             note={notes[item.leadId] ?? ""} onNote={(v) => setNotes((n) => ({ ...n, [item.leadId]: v }))}
             noteRef={i === active ? noteRef : undefined}
             onOutcome={(o) => submit(item, o)} busy={log.isPending}
+            onSnooze={tab === "fresh" ? undefined : (a) => snooze.mutate({ leadId: item.leadId, ...a })} snoozing={snooze.isPending}
           />
         ))}
       </div>
@@ -134,18 +146,18 @@ function TabButton({ on, onClick, children }: { on: boolean; onClick: () => void
   );
 }
 
-function QueueRow({ item, active, onActivate, follow, onFollow, note, onNote, noteRef, onOutcome, busy }: {
+function QueueRow({ item, active, onActivate, follow, onFollow, note, onNote, noteRef, onOutcome, busy, onSnooze, snoozing }: {
   item: QueueItemDto; active: boolean; onActivate: () => void;
-  follow: "auto" | number | null; onFollow: (v: "auto" | number | null) => void;
+  follow: FollowUp; onFollow: (v: FollowUp) => void;
   note: string; onNote: (v: string) => void; noteRef?: React.RefObject<HTMLTextAreaElement | null>;
-  onOutcome: (o: CallOutcome) => void; busy: boolean;
+  onOutcome: (o: CallOutcome) => void; busy: boolean; onSnooze?: (a: { minutes?: number; at?: string }) => void; snoozing?: boolean;
 }) {
   const st = stageById(item.stage);
   const last = item.lastCall;
   const lastAt = last?.at ? new Date(last.at) : null;
   const daysSince = lastAt ? Math.floor((Date.now() - lastAt.getTime()) / 86_400_000) : null;
   const warnOther = last?.byOther && daysSince !== null && daysSince <= RECENT_BY_OTHER_DAYS;
-  const due = item.nextFollowUpAt ? relDay(new Date(item.nextFollowUpAt)) : null;
+  const due = item.nextFollowUpAt ? fmtFollowUp(new Date(item.nextFollowUpAt)) : null;
 
   return (
     <article onClick={onActivate}
@@ -194,9 +206,16 @@ function QueueRow({ item, active, onActivate, follow, onFollow, note, onNote, no
         <div className="mt-3 grid gap-3 border-t border-navy/8 pt-3 lg:grid-cols-[1fr_auto]">
           <textarea ref={noteRef} value={note} onChange={(e) => onNote(e.target.value)} rows={2}
             placeholder="یادداشت (اختیاری) — کلید n" className="field resize-none text-[12px]" />
-          <Select value={String(follow)} ariaLabel="پیگیری بعدی" className="h-fit min-w-44 text-[12px]"
-            onChange={(v) => onFollow(v === "auto" ? "auto" : v === "null" ? null : Number(v))}
-            options={FOLLOW_UP_OPTIONS.map((o) => ({ value: String(o.value), label: `پیگیری: ${o.label}` }))} />
+          <div className="min-w-60" onClick={(e) => e.stopPropagation()}><FollowUpPicker value={follow} onChange={onFollow} /></div>
+        </div>
+      )}
+
+      {onSnooze && (
+        <div className="mt-3 flex flex-wrap items-center gap-1.5 text-[10.5px] font-extrabold text-mist" onClick={(e) => e.stopPropagation()}>
+          <Clock size={12} /> فعلاً نمی‌شود؟ به تعویق بیندازید:
+          {([[30, "۳۰ دقیقه"], [60, "۱ ساعت"], [180, "۳ ساعت"], [0, "فردا صبح"]] as const).map(([m, l]) => (
+            <button key={m} type="button" disabled={snoozing} onClick={() => onSnooze(m ? { minutes: m } : { at: atTehran(addDaysIso(tehranIsoDate(new Date()), 1), "10:00") })} className="rounded-full border border-navy/12 bg-panel px-3 py-1 text-navy/80 transition hover:border-mint/50 hover:text-mint-deep disabled:opacity-50">{l}</button>
+          ))}
         </div>
       )}
 

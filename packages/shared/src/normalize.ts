@@ -68,9 +68,12 @@ function digitsToPhone(digits: string, raw: string): NormalizedPhone {
 /** نمایش شمارهٔ نرمال با ارقام فارسی: ۰۹۱۲ ۷۵۳ ۶۹۲۷ */
 export function formatPhone(phone: string): string {
   const fa = (x: string) => x.replace(/\d/g, (d) => "۰۱۲۳۴۵۶۷۸۹"[+d]);
-  if (/^09\d{9}$/.test(phone)) return fa(`${phone.slice(0, 4)} ${phone.slice(4, 7)} ${phone.slice(7)}`);
-  if (/^0\d{10}$/.test(phone)) return fa(`${phone.slice(0, 3)} ${phone.slice(3)}`);
-  return fa(phone);
+  let out: string;
+  if (/^09\d{9}$/.test(phone)) out = fa(`${phone.slice(0, 4)} ${phone.slice(4, 7)} ${phone.slice(7)}`);
+  else if (/^0\d{10}$/.test(phone)) out = fa(`${phone.slice(0, 3)} ${phone.slice(3)}`);
+  else out = fa(phone);
+  // داخل متن راست‌به‌چپ (فهرست‌ها، برچسب‌ها) ارقام شماره جابه‌جا نمایش داده می‌شد؛ ایزولهٔ چپ‌به‌راست ترتیب را ثابت نگه می‌دارد
+  return `\u2066${out}\u2069`;
 }
 
 /* ---------- نتیجهٔ تماس ---------- */

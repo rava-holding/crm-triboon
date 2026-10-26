@@ -20,6 +20,8 @@ const LogBody = z.object({
   contactId: z.string().refine(isUuid).nullable().optional(),
   /** undefined = پیش‌فرض بر اساس نتیجه، null = بدون پیگیری، عدد = چند روز بعد */
   followUpDays: z.number().int().min(0).max(365).nullable().optional(),
+  /** زمان دقیق پیگیری (مثلاً «یک ساعت دیگر»)؛ بر followUpDays مقدم است */
+  followUpAt: z.string().datetime().optional(),
   stage: z.enum(["contacted", "negotiating", "draft", "lost"]).optional(),
   loseReason: z.string().trim().max(200).optional(),
 });
@@ -29,6 +31,13 @@ const followUpAt = (now: Date, days: number) => {
   const { start } = tehranDayBounds(new Date(now.getTime() + days * DAY));
   return new Date(start.getTime() + (10 * 60) * 60_000);
 };
+
+/** زمان دقیق پیگیری باید از چند دقیقهٔ قبل تا یک سال بعد باشد. */
+export function validFollowUp(iso: string, now: Date): Date {
+  const t = new Date(iso);
+  if (Number.isNaN(t.getTime()) || t.getTime() < now.getTime() - 5 * 60_000 || t.getTime() > now.getTime() + 366 * DAY) fail(400, "زمان پیگیری نامعتبر است", { followUpAt: "باید از الان تا یک سال بعد باشد" });
+  return t;
+}
 
 const ANSWERED_SQL = sql`outcome not in ('no_answer','unreachable','unknown')`;
 
@@ -67,8 +76,10 @@ export function callRoutes(deps: AppDeps) {
         phone: string | null; channel: string | null; calls: number; last_at: string | null; last_outcome: string | null;
         last_note: string | null; last_by: string | null; last_by_id: string | null;
       };
-      const [due, fresh] = await Promise.all([
-        db.execute<Row>(sql`${select} and l.next_follow_up_at < ${tsParam(end)} order by l.next_follow_up_at limit 100`),
+      const nowTs = tsParam(new Date());
+      const [due, later, fresh] = await Promise.all([
+        db.execute<Row>(sql`${select} and l.next_follow_up_at <= ${nowTs} order by l.next_follow_up_at limit 100`),
+        db.execute<Row>(sql`${select} and l.next_follow_up_at > ${nowTs} and l.next_follow_up_at < ${tsParam(end)} order by l.next_follow_up_at limit 100`),
         db.execute<Row>(sql`${select} and l.next_follow_up_at is null and l.stage in ('new','queued')
                             order by k.calls asc, lc.called_at asc nulls first limit ${FRESH_LIMIT}`),
       ]);
@@ -84,7 +95,7 @@ export function callRoutes(deps: AppDeps) {
           byOther: !!r.last_by_id && r.last_by_id !== me,
         } : null,
       });
-      return c.json({ due: due.map(shape), fresh: fresh.map(shape) });
+      return c.json({ due: due.map(shape), later: later.map(shape), fresh: fresh.map(shape) });
     })
 
     .post("/", async (c) => {
@@ -103,7 +114,7 @@ export function callRoutes(deps: AppDeps) {
       const unanswered = UNANSWERED.includes(outcome);
       const defaultDays = unanswered ? Number(await readSetting(db, "calls.noAnswerFollowUpDays")) : null;
       const days = body.followUpDays === undefined ? defaultDays : body.followUpDays;
-      const nextFollowUpAt = body.stage === "lost" ? null : days === null ? null : followUpAt(now, days);
+      const nextFollowUpAt = body.stage === "lost" ? null : body.followUpAt ? validFollowUp(body.followUpAt, now) : days === null ? null : followUpAt(now, days);
 
       // سرنخ تازه‌ای که کسی جواب داده، «تماس اول» می‌شود
       const autoStage = !unanswered && outcome !== "unknown" && ["new", "queued"].includes(lead.stage) ? "contacted" : undefined;
@@ -138,7 +149,7 @@ export function callRoutes(deps: AppDeps) {
                (select count(*) from call_logs where called_at >= ${tsParam(since)} and ${ANSWERED_SQL})::int answered30,
                (select count(*) from call_logs where called_at >= ${tsParam(since)})::int total30,
                (select count(*) from leads l join suppliers s on s.id = l.supplier_id
-                 where l.next_follow_up_at < ${tsParam(end)} and l.stage not in ('won','lost') and not s.do_not_contact
+                 where l.next_follow_up_at <= now() and l.stage not in ('won','lost') and not s.do_not_contact
                    and (l.owner_id is null or l.owner_id = ${me}))::int due`);
       const stages = await db.execute<{ stage: string; n: number }>(sql`select stage, count(*)::int n from leads group by stage`);
       return c.json({

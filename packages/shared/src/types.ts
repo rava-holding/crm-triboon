@@ -94,7 +94,8 @@ export interface QueueItemDto {
   calls: number;
   lastCall: { at: string | null; outcome: CallOutcome | null; note: string | null; by: string | null; byOther: boolean } | null;
 }
-export interface QueueDto { due: QueueItemDto[]; fresh: QueueItemDto[] }
+/** due = موعدشان رسیده یا گذشته، later = امروز ولی ساعتی دیرتر (مثلاً «یک ساعت دیگر»)، fresh = سرنخ تازهٔ بدون پیگیری */
+export interface QueueDto { due: QueueItemDto[]; later: QueueItemDto[]; fresh: QueueItemDto[] }
 
 export interface CallStatsDto {
   callsToday: { mine: number; everyone: number };

@@ -11,6 +11,7 @@ import { toIso } from "../lib/time";
 import { requireAuth, requirePerm } from "../auth/middleware";
 import { LEAD_SELECT, assertAssignable, toLeadCard, type LeadRow } from "./requests";
 import { loadDeals } from "./deals";
+import { validFollowUp } from "./calls";
 
 const CARDS_PER_STAGE = 60;
 const STAGE_IDS = STAGES.map((s) => s.id) as [StageId, ...StageId[]];
@@ -82,6 +83,21 @@ export function leadRoutes(deps: AppDeps) {
       });
     })
 
+    /** به تعویق انداختن پیگیری بدون ثبت تماس («یک ساعت دیگر زنگ بزنید»)؛ تا آن زمان از صف «الان» بیرون می‌رود. */
+    .post("/:id/snooze", async (c) => {
+      const id = c.req.param("id");
+      if (!isUuid(id)) fail(404, "سرنخ پیدا نشد");
+      const body = await parseBody(c, z.object({ minutes: z.number().int().min(5).max(60 * 24 * 14).optional(), at: z.string().datetime().optional() }).refine((b) => b.minutes || b.at, "مدت یا زمان را مشخص کنید"));
+      const [lead] = await db.select().from(leads).where(eq(leads.id, id));
+      if (!lead) fail(404, "سرنخ پیدا نشد");
+      if (lead.stage === "won" || lead.stage === "lost") fail(409, "سرنخ بسته‌شده پیگیری ندارد");
+      const now = new Date();
+      const at = body.at ? validFollowUp(body.at, now) : new Date(now.getTime() + body.minutes! * 60_000);
+      await db.update(leads).set({ nextFollowUpAt: at }).where(eq(leads.id, id));
+      await audit(db, { actorId: c.var.user.id, action: "snooze", entity: "lead", entityId: id, before: { at: lead.nextFollowUpAt }, after: { at } });
+      return c.json({ nextFollowUpAt: at.toISOString() });
+    })
+
     /** ثبت پیام (واتساپ، تلگرام، پیامک…) یا یادداشت آزاد؛ می‌تواند پیگیری بعدی را هم تعیین کند. */
     .post("/:id/notes", async (c) => {
       const id = c.req.param("id");
@@ -89,7 +105,7 @@ export function leadRoutes(deps: AppDeps) {
       const body = await parseBody(c, z.object({
         kind: z.enum(["message", "note"]), channel: z.enum(["whatsapp", "telegram", "sms", "email", "other"]).optional(), direction: z.enum(["out", "in"]).optional(),
         body: z.string().trim().min(1, "متن را بنویسید").max(1500), contactId: z.string().refine(isUuid, "مخاطب نامعتبر است").nullable().optional(),
-        followUpDays: z.number().int().min(0).max(365).nullable().optional(),
+        followUpDays: z.number().int().min(0).max(365).nullable().optional(), followUpAt: z.string().datetime().optional(),
       }));
       const [lead] = await db.select().from(leads).where(eq(leads.id, id));
       if (!lead) fail(404, "سرنخ پیدا نشد");
@@ -103,10 +119,13 @@ export function leadRoutes(deps: AppDeps) {
           leadId: id, supplierId: lead.supplierId, contactId: body.contactId ?? null, userId: me.id, kind: body.kind,
           channel: body.kind === "message" ? body.channel ?? "other" : null, direction: body.kind === "message" ? body.direction ?? "out" : null, body: body.body,
         }).returning({ id: leadNotes.id });
-        if (body.followUpDays !== undefined && body.followUpDays !== null && lead.stage !== "won" && lead.stage !== "lost") {
-          const d = new Date(Date.now() + body.followUpDays * 86_400_000);
-          d.setUTCHours(6, 30, 0, 0); // ۱۰ صبح تهران
-          await tx.update(leads).set({ nextFollowUpAt: d }).where(eq(leads.id, id));
+        if (lead.stage !== "won" && lead.stage !== "lost") {
+          if (body.followUpAt) await tx.update(leads).set({ nextFollowUpAt: validFollowUp(body.followUpAt, new Date()) }).where(eq(leads.id, id));
+          else if (body.followUpDays !== undefined && body.followUpDays !== null) {
+            const d = new Date(Date.now() + body.followUpDays * 86_400_000);
+            d.setUTCHours(6, 30, 0, 0); // ۱۰ صبح تهران
+            await tx.update(leads).set({ nextFollowUpAt: d }).where(eq(leads.id, id));
+          }
         }
         await audit(tx, { actorId: me.id, action: body.kind === "message" ? "message" : "note", entity: "lead", entityId: id, after: { channel: body.channel, direction: body.direction, followUpDays: body.followUpDays } });
         return n;

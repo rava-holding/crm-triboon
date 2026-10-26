@@ -7,7 +7,7 @@ import {
 import { useLocation, useNavigate } from "react-router";
 import { ROLE_LABELS, type Permission } from "@triboon/shared";
 import { useQuery } from "@tanstack/react-query";
-import { faNum, followUpTone, relDay, type DashboardDto, type QueueDto, type RequestItemDto, type SupplierListDto } from "@triboon/shared";
+import { faNum, fmtFollowUp, followUpTone, type DashboardDto, type QueueDto, type RequestItemDto, type SupplierListDto } from "@triboon/shared";
 import { api } from "../lib/api";
 import { useApp, type ViewId } from "../lib/store";
 import { useCan, useLogout, useMe } from "../lib/auth";
@@ -369,10 +369,9 @@ function NotifBell() {
   const { setOpenLead } = useApp();
   const can = useCan();
   const [open, setOpen] = useState(false);
-  const [seen, setSeen] = useState(0);
   const box = useRef<HTMLDivElement>(null);
   const navigate = useNavigate();
-  const queue = useQuery({ queryKey: ["calls", "queue", "bell"], queryFn: () => api<QueueDto>("/calls/queue"), enabled: can("pipeline.work"), refetchInterval: 120_000 });
+  const queue = useQuery({ queryKey: ["calls", "queue", "bell"], queryFn: () => api<QueueDto>("/calls/queue"), enabled: can("pipeline.work"), refetchInterval: 30_000 });
   // نیازهایی که اخیراً به من اساین شده و هنوز دیده نشده‌اند (شناسه‌های دیده‌شده در مرورگر می‌ماند)
   const assigned = useQuery({ queryKey: ["requests", "list", "bell-assigned"], queryFn: () => api<RequestItemDto[]>("/requests?assignee=me"), enabled: can("pipeline.work"), refetchInterval: 120_000 });
   const [seenIds, setSeenIds] = useState<number[]>(() => { try { return JSON.parse(localStorage.getItem("tb_seen_assign") ?? "[]"); } catch { return []; } });
@@ -386,13 +385,42 @@ function NotifBell() {
 
   const due = queue.data?.due ?? [];
   const items = due.slice(0, 6);
-  const unread = Math.max(0, due.length - seen) + fresh.length;
+  const later = queue.data?.later ?? [];
+  // نشان زنگ = کارهای «الان» که هنوز انجام نشده‌اند (نه پیام خوانده‌نشده)؛ تا کار انجام یا به تعویق نیفتد باقی می‌ماند
+  const unread = due.length + fresh.length;
+  const { toast } = useApp();
+  const [perm, setPerm] = useState<NotificationPermission | "unsupported">(typeof Notification === "undefined" ? "unsupported" : Notification.permission);
+
+  // عدد روی عنوان تب، تا وقتی پنل در تب دیگری است هم کار عقب‌افتاده دیده شود
+  useEffect(() => {
+    const base = "تریبون — پنل تهاتر هوشمند";
+    document.title = due.length > 0 ? `(${faNum(due.length)}) ${base}` : base;
+    return () => { document.title = base; };
+  }, [due.length]);
+
+  // وقتی پیگیری‌ای «الان» می‌شود (مثلاً یک ساعت گذشته)، اعلان بده؛ اولین بارگذاری فقط مبناست و اعلان نمی‌دهد
+  const known = useRef<Set<string> | null>(null);
+  useEffect(() => {
+    if (!queue.data) return;
+    const ids = new Set(queue.data.due.map((d) => d.leadId));
+    if (known.current) {
+      for (const it of queue.data.due) {
+        if (known.current.has(it.leadId)) continue;
+        const text = `${it.supplier.name} — ${it.request.title}`;
+        toast(`پیگیری رسید: ${text}`, "brand");
+        if (typeof Notification !== "undefined" && Notification.permission === "granted" && document.visibilityState !== "visible") {
+          try { new Notification("پیگیری رسید", { body: text, tag: it.leadId, lang: "fa", dir: "rtl" }); } catch { /* مرورگر اجازه نداد */ }
+        }
+      }
+    }
+    known.current = ids;
+  }, [queue.data, toast]);
   if (!can("pipeline.work")) return null;
 
   return (
     <div ref={box} className="relative">
       <button onClick={() => {
-          setOpen((o) => !o); setSeen(due.length);
+          setOpen((o) => !o);
           if (fresh.length) { const next = [...new Set([...seenIds, ...fresh.map((r) => r.id)])].slice(-200); setSeenIds(next); try { localStorage.setItem("tb_seen_assign", JSON.stringify(next)); } catch { /* بدون ذخیره‌سازی */ } }
         }}
         className="relative grid size-9.5 place-items-center rounded-full border border-navy/10 bg-panel/80 text-navy transition hover:border-mint/40 hover:text-mint-deep" aria-label="اعلان‌ها">
@@ -411,6 +439,7 @@ function NotifBell() {
               </button>
             ))}
             {items.length === 0 && fresh.length === 0 && <p className="px-3 py-4 text-center text-[11px] font-bold text-mist">پیگیری سررسیده‌ای نیست</p>}
+            {due.length > items.length && <button onClick={() => { navigate("/calls"); setOpen(false); }} className="w-full px-3 py-1.5 text-start text-[10.5px] font-extrabold text-mint-deep hover:underline">+ {faNum(due.length - items.length)} پیگیری دیگر در صف تماس</button>}
             {items.map((i) => {
               const at = i.nextFollowUpAt ? new Date(i.nextFollowUpAt) : null;
               const overdue = followUpTone(at) === "overdue";
@@ -420,11 +449,28 @@ function NotifBell() {
                   <span className={`grid size-7 shrink-0 place-items-center rounded-full ${overdue ? "bg-rose-soft/10 text-rose-soft" : "bg-gold/15 text-gold-deep"}`}>{overdue ? <PhoneCall size={14} /> : <Clock size={14} />}</span>
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-[11.5px] font-extrabold text-navy-deep" dir="ltr">{i.supplier.name}</span>
-                    <span className="block text-[10px] font-bold text-mist">{relDay(at)} · {i.request.title}</span>
+                    <span className="block text-[10px] font-bold text-mist">{fmtFollowUp(at)} · {i.request.title}</span>
                   </span>
                 </button>
               );
             })}
+            {later.length > 0 && (
+              <>
+                <p className="px-3 pb-1 pt-3 text-[10px] font-black text-mist">امروز، بعداً</p>
+                {later.slice(0, 4).map((i) => (
+                  <button key={i.leadId} onClick={() => { setOpenLead(i.leadId); setOpen(false); }} className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-start transition hover:bg-surface/70">
+                    <span className="grid size-7 shrink-0 place-items-center rounded-full bg-surface text-mist"><Clock size={14} /></span>
+                    <span className="min-w-0 flex-1"><span className="block truncate text-[11.5px] font-extrabold text-navy-deep" dir="ltr">{i.supplier.name}</span><span className="block text-[10px] font-bold text-mist">{fmtFollowUp(i.nextFollowUpAt ? new Date(i.nextFollowUpAt) : null)}</span></span>
+                  </button>
+                ))}
+              </>
+            )}
+            {perm === "default" && (
+              <button onClick={() => void Notification.requestPermission().then((p) => setPerm(p))} className="mt-1.5 w-full rounded-xl bg-mint/10 px-3 py-2 text-start text-[11px] font-extrabold text-mint-deep hover:bg-mint/15">
+                فعال‌سازی اعلان مرورگر — وقتی در تب دیگری هستید هم خبر می‌دهد
+              </button>
+            )}
+            {perm === "denied" && <p className="px-3 py-2 text-[10px] font-bold text-mist">اعلان مرورگر مسدود است؛ از تنظیمات سایت در مرورگر بازش کنید.</p>}
           </motion.div>
         )}
       </AnimatePresence>

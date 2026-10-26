@@ -68,7 +68,7 @@ describe.skipIf(!url)("suppliers & calls API", () => {
   it("lists, searches and filters suppliers", async () => {
     const all = await json(await call("/suppliers", { cookie: sara }));
     expect(all.total).toBe(3);
-    expect(all.items[0]).toMatchObject({ domain: "sedastore.com", calls: 1, phone: "۰۹۱۲ ۱۱۱ ۲۲۳۳" });
+    expect(all.items[0]).toMatchObject({ domain: "sedastore.com", calls: 1, phone: "\u2066۰۹۱۲ ۱۱۱ ۲۲۳۳\u2069" });
 
     expect((await json(await call("/suppliers?q=rio", { cookie: sara }))).items.map((s: any) => s.domain)).toEqual(["rio.coffee"]);
     expect((await json(await call("/suppliers?q=09135556677", { cookie: sara }))).total).toBe(1);
@@ -104,7 +104,7 @@ describe.skipIf(!url)("suppliers & calls API", () => {
     // قدیمی‌ترین پیگیری اول (rio: ۵ روز پیش + ۲ روز؛ sedastore: ۳ روز پیش + ۲ روز)
     expect(q.due.map((l: any) => l.supplier.domain)).toEqual(["rio.coffee", "sedastore.com"]);
     const sede = q.due.find((l: any) => l.supplier.domain === "sedastore.com");
-    expect(sede.contact).toMatchObject({ phoneDisplay: "۰۹۱۲ ۱۱۱ ۲۲۳۳" });
+    expect(sede.contact).toMatchObject({ phoneDisplay: "\u2066۰۹۱۲ ۱۱۱ ۲۲۳۳\u2069" });
     expect(sede.lastCall).toMatchObject({ outcome: "talked", byOther: false });
     expect(q.fresh.map((l: any) => l.supplier.domain)).toEqual(["old-site.ir"]);
   });
@@ -156,10 +156,11 @@ describe.skipIf(!url)("suppliers & calls API", () => {
     // پیگیری «امروز» ثبت می‌کنیم تا سرنخ حتماً در صف باشد
     await call("/calls", { method: "POST", cookie: hadi, body: { leadId: sede.leads[0].id, outcome: "talked", followUpDays: 0 } });
     const before = await json(await call("/calls/queue", { cookie: hadi }));
-    expect(before.due.some((l: any) => l.supplier.id === sede.id)).toBe(true);
+    // «امروز» ساعت ۱۰ صبح است؛ بسته به ساعت اجرا در «الان» یا «امروز، بعداً» می‌آید
+    expect([...before.due, ...before.later].some((l: any) => l.supplier.id === sede.id)).toBe(true);
     expect((await call(`/suppliers/${sede.id}`, { method: "PATCH", cookie: hadi, body: { doNotContact: true } })).status).toBe(200);
     const q2 = await json(await call("/calls/queue", { cookie: hadi }));
-    expect([...q2.due, ...q2.fresh].some((l: any) => l.supplier.id === sede.id)).toBe(false);
+    expect([...q2.due, ...q2.later, ...q2.fresh].some((l: any) => l.supplier.id === sede.id)).toBe(false);
     expect((await json(await call("/suppliers?dnc=1", { cookie: hadi }))).total).toBe(1);
   });
 

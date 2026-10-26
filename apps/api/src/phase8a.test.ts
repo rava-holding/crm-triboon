@@ -229,4 +229,27 @@ describe.skipIf(!url)("counterparty accounts and the public portal", () => {
     const tl = await json(await call(`/requests/${req.id}/timeline`, { cookie: mgr }));
     expect(tl.map((t: any) => t.text).join(" ")).toContain("پیام واتساپ");
   });
+
+  it("snoozes a follow-up to a precise time and moves it out of the due-now queue until then", async () => {
+    const [req] = await db.execute<{ id: number }>(sql`insert into barter_requests (code, title, purpose) values ('BTR-9002', 'نیاز پیگیری', 'unknown') returning id`);
+    const [lead] = await db.execute<{ id: string }>(sql`insert into leads (request_id, supplier_id, stage, owner_id, next_follow_up_at) values (${req.id}, ${other}, 'contacted', (select id from users where username = 'sara'), now() - interval '5 minutes') returning id`);
+    const q0 = await json(await call("/calls/queue", { cookie: sara }));
+    expect(q0.due.some((l: any) => l.leadId === lead.id)).toBe(true);
+    expect((await call(`/leads/${lead.id}/snooze`, { method: "POST", cookie: sara, body: { minutes: 60 } })).status).toBe(200);
+    const q1 = await json(await call("/calls/queue", { cookie: sara }));
+    expect(q1.due.some((l: any) => l.leadId === lead.id)).toBe(false); // یک ساعت جلوی چشم نیست
+    const inLater = q1.later.some((l: any) => l.leadId === lead.id);
+    const [{ end_of_day }] = await db.execute<{ end_of_day: boolean }>(sql`select (next_follow_up_at < date_trunc('day', now() at time zone 'Asia/Tehran') at time zone 'Asia/Tehran' + interval '1 day') end_of_day from leads where id = ${lead.id}`);
+    expect(inLater).toBe(end_of_day); // امروز → «بعداً»؛ اگر از نیمه‌شب رد شود به روز بعد می‌رود
+    await db.execute(sql`update leads set next_follow_up_at = now() - interval '1 minute' where id = ${lead.id}`);
+    expect((await json(await call("/calls/queue", { cookie: sara }))).due.some((l: any) => l.leadId === lead.id)).toBe(true); // رسید
+    // زمان نامعتبر (گذشته یا خیلی دور) و سرنخ بسته
+    expect((await call(`/leads/${lead.id}/snooze`, { method: "POST", cookie: sara, body: { at: new Date(Date.now() - 3600_000).toISOString() } })).status).toBe(400);
+    expect((await call(`/leads/${lead.id}/snooze`, { method: "POST", cookie: sara, body: {} })).status).toBe(400);
+    expect((await call(`/leads/${lead.id}/snooze`, { method: "POST", cookie: org, body: { minutes: 30 } })).status).toBe(403);
+    // پیگیری دقیق هنگام ثبت پیام
+    const at = new Date(Date.now() + 90 * 60_000).toISOString();
+    expect((await call(`/leads/${lead.id}/notes`, { method: "POST", cookie: sara, body: { kind: "note", body: "یک ساعت و نیم دیگر", followUpAt: at } })).status).toBe(201);
+    expect((await json(await call(`/leads/${lead.id}`, { cookie: sara }))).nextFollowUpAt).toBe(at);
+  });
 });
