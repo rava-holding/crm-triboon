@@ -54,6 +54,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const go = useCallback((v: ViewId) => {
     navigate(VIEW_PATHS[v]);
     window.scrollTo({ top: 0 });
+    document.getElementById("app-scroll")?.scrollTo({ top: 0 });
   }, [navigate]);
 
   const value = useMemo<AppState>(

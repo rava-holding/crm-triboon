@@ -2,13 +2,38 @@ import { Hono } from "hono";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import { OUTCOME_LABELS, STAGES, can, PURPOSES, REQUEST_STATUSES, type CallOutcome, type CandidateDto, type LeadCardDto, type Purpose, type RequestDetailDto, type RequestItemDto, type RequestStatus, type StageId, type TimelineItemDto } from "@triboon/shared";
-import { barterRequests, categories, leads, organizations, products, users } from "../db/schema";
+import { HTTPException } from "hono/http-exception";
+import { bodyLimit } from "hono/body-limit";
+import { barterRequests, categories, leads, organizations, products, requestAttachments, users } from "../db/schema";
 import { fail, parseBody, type AppDeps, type AppEnv } from "../context";
 import { audit } from "../lib/audit";
 import { recordLeadEvents } from "../lib/lead-events";
 import { intParam, isUuid } from "../lib/validate";
 import { toIso } from "../lib/time";
 import { requireAuth, requirePerm } from "../auth/middleware";
+
+/** فقط http/https؛ از javascript: و data: جلوگیری می‌شود. */
+const LinkItem = z.object({
+  url: z.string().trim().max(500).url("لینک نامعتبر است").refine((u) => /^https?:\/\//i.test(u), "فقط لینک http یا https"),
+  title: z.string().trim().max(100).nullable().optional(),
+});
+const DetailsBody = z.object({
+  title: z.string().trim().min(2, "عنوان نیاز را وارد کنید").max(200).optional(),
+  description: z.string().trim().max(4000).nullable().optional(),
+  links: z.array(LinkItem).max(10).optional(),
+  productId: z.number().int().positive().nullable().optional(),
+  quantity: z.string().trim().max(100).nullable().optional(),
+  estimatedValue: z.number().int().positive().max(1e13).nullable().optional(),
+  organizationId: z.number().int().positive().nullable().optional(),
+});
+const ATTACH_MAX = 5 * 1024 * 1024;
+const ATTACH_TYPES: Record<string, { ext: string; magic: (b: Buffer) => boolean }> = {
+  "image/png": { ext: "png", magic: (b) => b.subarray(0, 4).toString("hex") === "89504e47" },
+  "image/jpeg": { ext: "jpg", magic: (b) => b.subarray(0, 3).toString("hex") === "ffd8ff" },
+  "image/webp": { ext: "webp", magic: (b) => b.subarray(0, 4).toString() === "RIFF" && b.subarray(8, 12).toString() === "WEBP" },
+  "image/gif": { ext: "gif", magic: (b) => b.subarray(0, 3).toString() === "GIF" },
+  "application/pdf": { ext: "pdf", magic: (b) => b.subarray(0, 4).toString() === "%PDF" },
+};
 
 const CreateBody = z.object({
   title: z.string().trim().min(2, "عنوان نیاز را وارد کنید").max(200),
@@ -18,6 +43,10 @@ const CreateBody = z.object({
   quantity: z.string().trim().max(100).nullable().optional(),
   estimatedValue: z.number().int().positive().max(1e13).nullable().optional(),
   organizationId: z.number().int().positive().nullable().optional(),
+  description: z.string().trim().max(4000).nullable().optional(),
+  links: z.array(LinkItem).max(10).optional(),
+  /** با وجود نیاز مشابه، باز هم ثبت شود */
+  allowDuplicate: z.boolean().optional(),
 });
 const AddLeadsBody = z.object({ supplierIds: z.array(z.string().uuid("شناسه نامعتبر است")).min(1, "حداقل یک تأمین‌کننده انتخاب کنید").max(50) });
 
@@ -71,6 +100,13 @@ export const toLeadCard = (r: LeadRow): LeadCardDto => ({
   estimatedValue: r.estimated_value ? Number(r.estimated_value) : null, loseReason: r.lose_reason,
 });
 
+/** مدیر همیشه؛ کارشناس اگر مسئول یا ثبت‌کننده باشد؛ شرکت گروه فقط نیاز ثبت‌کردهٔ خودش در سازمان خودش. */
+export function canEditRequest(me: { id: string; role: string; organizationId: number | null }, r: { assigneeId: string | null; createdBy: string | null; organizationId: number | null }) {
+  if (can(me.role as never, "requests.assign")) return true;
+  if (can(me.role as never, "pipeline.work")) return r.assigneeId === me.id || r.createdBy === me.id;
+  return r.createdBy === me.id && r.organizationId === me.organizationId;
+}
+
 /** مقصد اساین باید کاربر فعالی با نقش عملیاتی باشد. */
 export async function assertAssignable(db: AppDeps["db"], userId: string) {
   const [u] = await db.select({ role: users.role, active: users.isActive }).from(users).where(eq(users.id, userId));
@@ -118,7 +154,14 @@ export function requestRoutes(deps: AppDeps) {
         const rows = await db.execute<LeadRow>(sql`${LEAD_SELECT} where l.request_id = ${id} order by l.created_at desc`);
         leadCards = rows.map(toLeadCard);
       }
-      const detail: RequestDetailDto = { ...toRequestItem(row), leadCards };
+      const [extra] = await db.select({ description: barterRequests.description, links: barterRequests.links, productId: barterRequests.productId, createdBy: barterRequests.createdBy })
+        .from(barterRequests).where(eq(barterRequests.id, id));
+      const attachments = await db.select({ id: requestAttachments.id, filename: requestAttachments.filename, mime: requestAttachments.mime, size: requestAttachments.size })
+        .from(requestAttachments).where(eq(requestAttachments.requestId, id)).orderBy(requestAttachments.id);
+      const detail: RequestDetailDto = {
+        ...toRequestItem(row), leadCards, description: extra?.description ?? null, links: extra?.links ?? [], productId: extra?.productId ?? null,
+        attachments, canEdit: canEditRequest(me, { assigneeId: row.assignee_id, createdBy: extra?.createdBy ?? null, organizationId: row.organization_id }),
+      };
       return c.json(detail);
     })
 
@@ -141,12 +184,12 @@ export function requestRoutes(deps: AppDeps) {
         if (!ct) fail(400, "دسته نامعتبر است", { categoryId: "نامعتبر" });
       }
       const purpose = body.purpose ?? "unknown";
-      if (body.productId) {
-        // یک نیاز برای هر (سازمان، هدف، محصول)؛ تکراری را برنگردانیم تا لید دوباره‌کاری نشود
-        const [dup] = await db.select({ id: barterRequests.id, code: barterRequests.code }).from(barterRequests).where(sql`
-          ${barterRequests.productId} = ${body.productId} and ${barterRequests.purpose} = ${purpose}
-          and ${barterRequests.organizationId} is not distinct from ${organizationId}`);
-        if (dup) fail(409, `نیاز مشابهی با کد ${dup.code} از قبل ثبت شده است`, { title: String(dup.id) });
+      if (body.productId && !body.allowDuplicate) {
+        // نیاز مشابه (همان سازمان، هدف و محصول) هنوز باز است؟ اول هشدار می‌دهیم، کاربر می‌تواند بازهم ثبت کند
+        const [dup] = await db.select({ id: barterRequests.id, code: barterRequests.code, title: barterRequests.title }).from(barterRequests).where(sql`
+          ${barterRequests.productId} = ${body.productId} and ${barterRequests.purpose} = ${body.purpose ?? "unknown"}
+          and ${barterRequests.organizationId} is not distinct from ${organizationId} and ${barterRequests.status} in ('open','in_progress')`);
+        if (dup) throw new HTTPException(409, { res: Response.json({ error: `نیاز بازِ مشابهی با کد ${dup.code} وجود دارد`, duplicate: dup }, { status: 409 }) });
       }
       const created = await db.transaction(async (tx) => {
         await tx.execute(sql`select pg_advisory_xact_lock(7001)`);
@@ -154,6 +197,7 @@ export function requestRoutes(deps: AppDeps) {
         const [row] = await tx.insert(barterRequests).values({
           code: `BTR-${next}`, organizationId, purpose, title: body.title, productId: body.productId ?? null, categoryId: body.categoryId ?? null,
           quantity: body.quantity || null, estimatedValue: body.estimatedValue ?? null, source: "manual", createdBy: me.id,
+          description: body.description || null, links: (body.links ?? []).map((l) => ({ url: l.url, title: l.title || null })),
           // کارشناسی که نیاز را ثبت می‌کند خودش مسئولش است؛ نیاز شرکت‌های گروه و مدیر را مدیر اساین می‌کند
           ...(me.role === "specialist" ? { assigneeId: me.id, assignedBy: me.id, assignedAt: new Date() } : {}),
         }).returning({ id: barterRequests.id });
@@ -177,6 +221,93 @@ export function requestRoutes(deps: AppDeps) {
       if (body.assigneeId !== undefined && body.assigneeId !== before.assigneeId) Object.assign(patch, { assigneeId: body.assigneeId, assignedBy: c.var.user.id, assignedAt: new Date() });
       if (Object.keys(patch).length) await db.update(barterRequests).set(patch).where(eq(barterRequests.id, id));
       await audit(db, { actorId: c.var.user.id, action: "update", entity: "request", entityId: String(id), before: { status: before.status, assigneeId: before.assigneeId }, after: body });
+      return c.json({ ok: true });
+    })
+
+    /** ویرایش مشخصات نیاز (عنوان، توضیحات، لینک‌ها، محصول، مقدار، ارزش، سازمان). */
+    .put("/:id/details", requirePerm("requests.create"), async (c) => {
+      const id = intParam(c.req.param("id"));
+      if (!id) fail(404, "نیاز پیدا نشد");
+      const me = c.var.user;
+      const body = await parseBody(c, DetailsBody);
+      const [before] = await db.select().from(barterRequests).where(eq(barterRequests.id, id));
+      if (!before || !canEditRequest(me, before)) fail(404, "نیاز پیدا نشد");
+      if (body.productId) {
+        const [p] = await db.select({ id: products.id, categoryId: products.categoryId }).from(products).where(eq(products.id, body.productId));
+        if (!p) fail(400, "محصول نامعتبر است", { productId: "نامعتبر" });
+      }
+      if (body.organizationId !== undefined) {
+        if (!can(me.role, "pipeline.work")) fail(403, "تغییر سازمان فقط برای تیم تهاتر است");
+        if (body.organizationId) {
+          const [o] = await db.select({ id: organizations.id }).from(organizations).where(eq(organizations.id, body.organizationId));
+          if (!o) fail(400, "سازمان نامعتبر است", { organizationId: "نامعتبر" });
+        }
+      }
+      const patch: Partial<typeof barterRequests.$inferInsert> = {};
+      if (body.title !== undefined) patch.title = body.title;
+      if (body.description !== undefined) patch.description = body.description || null;
+      if (body.links !== undefined) patch.links = body.links.map((l) => ({ url: l.url, title: l.title || null }));
+      if (body.productId !== undefined) patch.productId = body.productId;
+      if (body.quantity !== undefined) patch.quantity = body.quantity || null;
+      if (body.estimatedValue !== undefined) patch.estimatedValue = body.estimatedValue;
+      if (body.organizationId !== undefined) patch.organizationId = body.organizationId;
+      if (Object.keys(patch).length) await db.update(barterRequests).set(patch).where(eq(barterRequests.id, id));
+      await audit(db, {
+        actorId: me.id, action: "update_details", entity: "request", entityId: String(id),
+        before: { title: before.title, productId: before.productId, organizationId: before.organizationId, quantity: before.quantity, estimatedValue: before.estimatedValue },
+        after: body,
+      });
+      return c.json({ ok: true });
+    })
+
+    /** آپلود پیوست (عکس یا PDF، حداکثر ۵ مگابایت و ۱۰ فایل برای هر نیاز). نوع فایل از روی محتوا بررسی می‌شود نه نام آن. */
+    .post("/:id/attachments", requirePerm("requests.create"), bodyLimit({ maxSize: ATTACH_MAX + 200_000, onError: (c) => c.json({ error: "حجم فایل بیش از ۵ مگابایت است" }, 413) }), async (c) => {
+      const id = intParam(c.req.param("id"));
+      if (!id) fail(404, "نیاز پیدا نشد");
+      const me = c.var.user;
+      const [req] = await db.select().from(barterRequests).where(eq(barterRequests.id, id));
+      if (!req || !canEditRequest(me, req)) fail(404, "نیاز پیدا نشد");
+      const form = await c.req.parseBody().catch(() => fail(400, "فایل نامعتبر است"));
+      const file = form["file"];
+      if (!(file instanceof File)) fail(400, "فایلی ارسال نشد");
+      if (file.size > ATTACH_MAX) fail(400, "حجم فایل بیش از ۵ مگابایت است");
+      const buf = Buffer.from(await file.arrayBuffer());
+      const type = Object.entries(ATTACH_TYPES).find(([, t]) => t.magic(buf));
+      if (!type) fail(400, "فقط عکس (PNG، JPG، WebP، GIF) یا PDF مجاز است");
+      const [{ n }] = await db.execute<{ n: number }>(sql`select count(*)::int n from request_attachments where request_id = ${id}`);
+      if (n >= 10) fail(400, "حداکثر ۱۰ پیوست برای هر نیاز");
+      const clean = file.name.replace(/[\u0000-\u001f\\/:*?"<>|]/g, "_").slice(0, 120) || `file.${type[1].ext}`;
+      const [row] = await db.insert(requestAttachments).values({ requestId: id, filename: clean, mime: type[0], size: buf.length, data: buf, uploadedBy: me.id }).returning({ id: requestAttachments.id });
+      await audit(db, { actorId: me.id, action: "attach", entity: "request", entityId: String(id), after: { filename: clean, size: buf.length } });
+      return c.json({ id: row.id, filename: clean, mime: type[0], size: buf.length }, 201);
+    })
+
+    .get("/attachments/:aid", async (c) => {
+      const aid = intParam(c.req.param("aid"));
+      if (!aid) fail(404, "فایل پیدا نشد");
+      const me = c.var.user;
+      const [a] = await db.select().from(requestAttachments).where(eq(requestAttachments.id, aid));
+      if (!a) fail(404, "فایل پیدا نشد");
+      const [req] = await db.select({ organizationId: barterRequests.organizationId }).from(barterRequests).where(eq(barterRequests.id, a.requestId));
+      if (!req || (!can(me.role, "pipeline.work") && req.organizationId !== me.organizationId)) fail(404, "فایل پیدا نشد");
+      const name = encodeURIComponent(a.filename);
+      return new Response(new Uint8Array(a.data), { headers: {
+        "content-type": a.mime, "content-length": String(a.size), "x-content-type-options": "nosniff",
+        "content-security-policy": "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; sandbox",
+        "content-disposition": `${a.mime === "image/gif" || a.mime.startsWith("image/") ? "inline" : "attachment"}; filename*=UTF-8''${name}`,
+        "cache-control": "private, max-age=3600",
+      } });
+    })
+
+    .delete("/:id/attachments/:aid", requirePerm("requests.create"), async (c) => {
+      const id = intParam(c.req.param("id")), aid = intParam(c.req.param("aid"));
+      if (!id || !aid) fail(404, "فایل پیدا نشد");
+      const me = c.var.user;
+      const [req] = await db.select().from(barterRequests).where(eq(barterRequests.id, id));
+      if (!req || !canEditRequest(me, req)) fail(404, "نیاز پیدا نشد");
+      const gone = await db.delete(requestAttachments).where(and(eq(requestAttachments.id, aid), eq(requestAttachments.requestId, id))).returning({ id: requestAttachments.id });
+      if (!gone.length) fail(404, "فایل پیدا نشد");
+      await audit(db, { actorId: me.id, action: "detach", entity: "request", entityId: String(id), after: { attachmentId: aid } });
       return c.json({ ok: true });
     })
 

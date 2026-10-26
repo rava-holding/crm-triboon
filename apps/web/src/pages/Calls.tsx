@@ -7,7 +7,7 @@ import { api } from "../lib/api";
 import { useCan } from "../lib/auth";
 import { CLOSING_OUTCOMES, FOLLOW_UP_OPTIONS, OUTCOME_TONE, QUEUE_OUTCOMES, defaultFollowUp, outcomeLabel } from "../lib/outcomes";
 import { useLogCall } from "../components/LogCallModal";
-import { Chip, EmptyHint, Select } from "../components/ui";
+import { Chip, EmptyHint, PhoneActions, Select } from "../components/ui";
 
 type Tab = "due" | "fresh";
 const RECENT_BY_OTHER_DAYS = 3;
@@ -170,9 +170,7 @@ function QueueRow({ item, active, onActivate, follow, onFollow, note, onNote, no
         </div>
 
         {item.contact?.phone ? (
-          <a href={`tel:+98${item.contact.phone.slice(1)}`} className="btn-triboon px-4 py-2 text-[12.5px]" dir="ltr" onClick={(e) => e.stopPropagation()}>
-            <Phone size={14} /> {item.contact.phoneDisplay}
-          </a>
+          <PhoneActions phone={item.contact.phone} display={item.contact.phoneDisplay} />
         ) : (
           <span className="rounded-full bg-surface px-3 py-2 text-[11px] font-bold text-mist">شمارهٔ معتبر ثبت نشده</span>
         )}

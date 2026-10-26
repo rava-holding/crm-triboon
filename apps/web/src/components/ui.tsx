@@ -1,8 +1,10 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
-import { X, CheckCircle2, AlertTriangle, Info, Sparkles, Moon, Sun, ChevronDown, Check, PanelRight, Maximize2 } from "lucide-react";
-import { faNum } from "@triboon/shared";
+import { X, CheckCircle2, AlertTriangle, Info, Sparkles, Moon, Sun, ChevronDown, Check, PanelRight, Maximize2, Plus, Search as SearchIcon, Loader2, Phone } from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
+import { api } from "../lib/api";
+import { faNum, squashKey, telegramLink, whatsappLink } from "@triboon/shared";
 import { useApp, type ToastTone } from "../lib/store";
 
 /* ---------- برند ---------- */
@@ -83,7 +85,21 @@ export function ScoreRing({ score, size = 56, stroke = 5 }: { score: number; siz
 }
 
 /* ---------- آواتار ---------- */
+/** عکس‌های پروفایل کاربران؛ بر اساس نام کاربر پیدا می‌شود تا همهٔ جاهایی که فقط نام دارند هم عکس را نشان دهند. */
+export function useAvatarMap() {
+  const q = useQuery({ queryKey: ["avatars"], queryFn: () => api<{ id: string; name: string; at: number }[]>("/avatars"), staleTime: 5 * 60_000, retry: false });
+  return new Map((q.data ?? []).map((a) => [a.name.trim(), a]));
+}
+
 export function Avatar({ name, color, size = 30 }: { name: string; color: string; size?: number }) {
+  const hit = useAvatarMap().get(name.trim());
+  const [broken, setBroken] = useState(false);
+  if (hit && !broken) {
+    return (
+      <img src={`/api/avatars/${hit.id}?v=${hit.at}`} alt={name} title={name} width={size} height={size} onError={() => setBroken(true)}
+        className="inline-block shrink-0 rounded-full object-cover" style={{ width: size, height: size }} />
+    );
+  }
   return (
     <span
       className="inline-grid shrink-0 place-items-center rounded-full font-extrabold text-white"
@@ -474,6 +490,110 @@ export function Select({ value, onChange, options, placeholder = "انتخاب �
   );
 }
 
+/** انتخاب‌گر قابل‌جست‌وجو؛ اگر گزینه‌ای با این نام نبود، با onCreate می‌شود همان لحظه ساخت (مثلاً محصول یا شرکت تازه). */
+export function Combobox({ value, onChange, options, onCreate, createNoun = "مورد", emptyLabel, placeholder = "انتخاب کنید", ariaLabel, disabled }: {
+  value: string; onChange: (v: string, label?: string) => void; options: SelectOption[];
+  onCreate?: (name: string) => Promise<SelectOption>;
+  createNoun?: string; emptyLabel?: string; placeholder?: string; ariaLabel?: string; disabled?: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const [q, setQ] = useState("");
+  const [active, setActive] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const [pos, setPos] = useState<{ top: number; left: number; width: number; up: boolean } | null>(null);
+  const btn = useRef<HTMLButtonElement>(null);
+  const box = useRef<HTMLDivElement>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const id = useId();
+  const current = options.find((o) => o.value === value);
+
+  const key = squashKey(q);
+  const filtered = key ? options.filter((o) => squashKey(o.label).includes(key)) : options;
+  const exact = key ? options.some((o) => squashKey(o.label) === key) : true;
+  const canCreate = !!onCreate && q.trim().length >= 2 && !exact;
+  const rows: { value: string; label: string; create?: boolean }[] = [
+    ...(emptyLabel && !key ? [{ value: "", label: emptyLabel }] : []),
+    ...filtered.slice(0, 80),
+    ...(canCreate ? [{ value: "__create__", label: q.trim(), create: true }] : []),
+  ];
+
+  const place = () => {
+    const r = btn.current?.getBoundingClientRect();
+    if (!r) return;
+    const room = window.innerHeight - r.bottom;
+    const up = room < 320 && r.top > room;
+    setPos({ top: up ? r.top - 6 : r.bottom + 6, left: r.left, width: Math.max(r.width, 220), up });
+  };
+  useLayoutEffect(() => { if (open) { place(); setTimeout(() => input.current?.focus(), 0); } }, [open]);
+  useEffect(() => { setActive(0); }, [q, open]);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: Event) => {
+      if (e.target instanceof Node && (btn.current?.contains(e.target) || box.current?.contains(e.target))) return;
+      setOpen(false);
+    };
+    const onScroll = (e: Event) => { if (!(e.target instanceof Node && box.current?.contains(e.target))) setOpen(false); };
+    window.addEventListener("pointerdown", close);
+    window.addEventListener("resize", place);
+    window.addEventListener("scroll", onScroll, true);
+    return () => { window.removeEventListener("pointerdown", close); window.removeEventListener("resize", place); window.removeEventListener("scroll", onScroll, true); };
+  }, [open]);
+
+  const finish = () => { setOpen(false); setQ(""); setErr(null); btn.current?.focus(); };
+  const pickRow = async (r: (typeof rows)[number]) => {
+    if (!r.create) { onChange(r.value, r.label); finish(); return; }
+    if (!onCreate) return;
+    setBusy(true); setErr(null);
+    try { const o = await onCreate(r.label); onChange(o.value, o.label); finish(); }
+    catch (e) { setErr(e instanceof Error ? e.message : "افزودن انجام نشد"); }
+    finally { setBusy(false); }
+  };
+  const onKey = (e: React.KeyboardEvent) => {
+    if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); finish(); }
+    else if (e.key === "ArrowDown") { e.preventDefault(); setActive((i) => Math.min(rows.length - 1, i + 1)); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); setActive((i) => Math.max(0, i - 1)); }
+    else if (e.key === "Enter") { e.preventDefault(); if (rows[active] && !busy) void pickRow(rows[active]); }
+    else if (e.key === "Tab") setOpen(false);
+  };
+
+  return (
+    <>
+      <button ref={btn} type="button" disabled={disabled} onClick={() => setOpen((o) => !o)}
+        role="combobox" aria-expanded={open} aria-haspopup="listbox" aria-controls={id} aria-label={ariaLabel}
+        className={`field flex items-center justify-between gap-2 text-start disabled:cursor-not-allowed disabled:opacity-60 ${open ? "border-mint/55! shadow-[0_0_0_4px_rgba(200,25,63,0.1)]" : ""}`}>
+        <span className={`min-w-0 truncate ${current ? "" : "text-mist/70"}`}>{current?.label ?? (emptyLabel && value === "" ? emptyLabel : placeholder)}</span>
+        <ChevronDown size={15} className={`shrink-0 text-mist transition-transform ${open ? "rotate-180" : ""}`} />
+      </button>
+      {open && pos && createPortal(
+        <div ref={box} onKeyDown={onKey}
+          style={{ position: "fixed", left: pos.left, width: pos.width, ...(pos.up ? { bottom: window.innerHeight - pos.top } : { top: pos.top }), zIndex: 200 }}
+          className="overflow-hidden rounded-2xl border border-navy/12 bg-panel shadow-[0_18px_50px_-12px_rgba(0,0,0,0.45)]">
+          <div className="relative border-b border-navy/8 p-2">
+            <SearchIcon size={14} className="pointer-events-none absolute right-5 top-1/2 -translate-y-1/2 text-mist/60" />
+            <input ref={input} value={q} onChange={(e) => setQ(e.target.value)} placeholder="جست‌وجو…" aria-label="جست‌وجو در گزینه‌ها"
+              className="field rounded-xl! py-2! pr-9! text-[12.5px]" autoComplete="off" />
+          </div>
+          <ul id={id} role="listbox" className="scroll-thin max-h-60 overflow-y-auto p-1.5">
+            {rows.length === 0 && <li className="px-3 py-3 text-center text-[11.5px] font-bold text-mist">موردی پیدا نشد</li>}
+            {rows.map((r, i) => (
+              <li key={r.value + i} role="option" aria-selected={r.value === value} onPointerEnter={() => setActive(i)} onClick={() => !busy && void pickRow(r)}
+                className={`flex cursor-pointer items-center justify-between gap-2 rounded-xl px-3 py-2 text-[12.5px] font-bold transition-colors ${i === active ? "bg-mint/10 text-navy-deep" : "text-navy"} ${r.value === value && !r.create ? "text-mint" : ""} ${r.create ? "text-mint-deep" : ""}`}>
+                {r.create ? (
+                  <span className="flex min-w-0 items-center gap-1.5">{busy ? <Loader2 size={14} className="animate-spin" /> : <Plus size={14} />}<span className="truncate">افزودن {createNoun} «{r.label}»</span></span>
+                ) : <span className="min-w-0 truncate">{r.label}</span>}
+                {r.value === value && !r.create && <Check size={14} className="shrink-0" />}
+              </li>
+            ))}
+          </ul>
+          {err && <p className="border-t border-rose-soft/20 bg-rose-soft/10 px-3 py-2 text-[11px] font-bold text-rose-soft">{err}</p>}
+        </div>,
+        document.body,
+      )}
+    </>
+  );
+}
+
 /** رنگ ثابت برای هر نام (آواتار کارشناس‌ها) */
 const OWNER_COLORS = ["#c8193f", "#0b3d59", "#d97706", "#008a76", "#6d4ab5", "#3d6b8c"];
 export const colorFor = (name: string) => {
@@ -481,3 +601,33 @@ export const colorFor = (name: string) => {
   for (const ch of name) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
   return OWNER_COLORS[h % OWNER_COLORS.length];
 };
+
+/* ---------- دکمه‌های تماس: تلفن، واتساپ، تلگرام ---------- */
+const WaGlyph = ({ size = 15 }: { size?: number }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+    <path d="M12.04 2a9.9 9.9 0 0 0-8.46 15.03L2 22l5.1-1.34A9.9 9.9 0 1 0 12.04 2Zm0 1.8a8.1 8.1 0 1 1-4.13 15.08l-.3-.17-3 .79.8-2.92-.2-.31A8.1 8.1 0 0 1 12.04 3.8Zm-3.2 3.9c-.16 0-.42.06-.64.3-.22.25-.84.82-.84 2s.86 2.32.98 2.48c.12.16 1.67 2.65 4.1 3.6 2.04.8 2.46.64 2.9.6.44-.04 1.42-.58 1.62-1.14.2-.56.2-1.04.14-1.14-.06-.1-.22-.16-.46-.28-.24-.12-1.42-.7-1.64-.78-.22-.08-.38-.12-.54.12-.16.24-.62.78-.76.94-.14.16-.28.18-.52.06-.24-.12-1.02-.38-1.94-1.2-.72-.64-1.2-1.42-1.34-1.66-.14-.24-.02-.37.1-.49.1-.1.24-.28.36-.42.12-.14.16-.24.24-.4.08-.16.04-.3-.02-.42-.06-.12-.54-1.34-.76-1.82-.18-.43-.37-.44-.54-.45h-.46Z" />
+  </svg>
+);
+const TgGlyph = ({ size = 15 }: { size?: number }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+    <path d="M21.9 4.1a1.2 1.2 0 0 0-1.2-.2L2.6 10.9c-.9.35-.88 1.65.03 1.97l4.4 1.6 1.7 5.3c.2.65 1 .87 1.5.4l2.4-2.3 4.4 3.3c.6.45 1.45.12 1.6-.62l3.1-14.7c.06-.3-.02-.6-.2-.8ZM9.2 13.8l8.9-5.5-6.8 6.7-.3 3-1.8-4.2Z" />
+  </svg>
+);
+
+/** تماس تلفنی + واتساپ + تلگرام برای یک شمارهٔ نرمال‌شده؛ واتساپ و تلگرام در اپ یا مرورگر باز می‌شوند. */
+export function PhoneActions({ phone, display, size = "md", className = "" }: { phone: string; display?: string | null; size?: "sm" | "md"; className?: string }) {
+  const btn = size === "sm" ? "size-7" : "size-9";
+  const stop = (e: React.MouseEvent) => e.stopPropagation();
+  return (
+    <span className={`inline-flex items-center gap-1.5 ${className}`} onClick={stop}>
+      <a href={`tel:+98${phone.slice(1)}`} dir="ltr" title="تماس تلفنی"
+        className={`inline-flex items-center gap-1.5 rounded-full font-extrabold ${size === "sm" ? "text-[12px] text-vio" : "btn-triboon px-4 py-2 text-[12.5px]"}`}>
+        <Phone size={size === "sm" ? 13 : 14} /> {display ?? phone}
+      </a>
+      <a href={whatsappLink(phone)} target="_blank" rel="noopener noreferrer" title="باز کردن در واتساپ" aria-label="واتساپ"
+        className={`${btn} grid place-items-center rounded-full bg-[#25D366]/12 text-[#128c7e] transition hover:bg-[#25D366] hover:text-white`}><WaGlyph size={size === "sm" ? 14 : 17} /></a>
+      <a href={telegramLink(phone)} target="_blank" rel="noopener noreferrer" title="باز کردن در تلگرام" aria-label="تلگرام"
+        className={`${btn} grid place-items-center rounded-full bg-[#229ED9]/12 text-[#1b8bbf] transition hover:bg-[#229ED9] hover:text-white`}><TgGlyph size={size === "sm" ? 14 : 17} /></a>
+    </span>
+  );
+}

@@ -40,6 +40,9 @@ export interface SupplierListItem {
   lastCallAt: string | null;
   products: string[];
   phone: string | null;
+  phoneRaw: string | null;
+  contacts: number;
+  deals: number;
 }
 
 export interface SupplierListDto { total: number; page: number; pageSize: number; items: SupplierListItem[] }
@@ -173,6 +176,12 @@ export interface LeadCardDto {
 export interface RequestDetailDto extends RequestItemDto {
   /** برای شرکت‌های گروه null است: فقط آمار می‌بینند، نه تأمین‌کننده‌ها. */
   leadCards: LeadCardDto[] | null;
+  description: string | null;
+  links: { url: string; title: string | null }[];
+  productId: number | null;
+  attachments: { id: number; filename: string; mime: string; size: number }[];
+  /** کاربر جاری می‌تواند مشخصات و پیوست‌ها را ویرایش کند */
+  canEdit: boolean;
 }
 export interface CandidateDto {
   supplierId: string; name: string; domain: string | null; score: number;
@@ -185,6 +194,7 @@ export interface TimelineItemDto {
 export interface NewRequestBody {
   title: string; purpose?: Purpose; productId?: number | null; categoryId?: number | null;
   quantity?: string | null; estimatedValue?: number | null; organizationId?: number | null;
+  description?: string | null; links?: { url: string; title?: string | null }[]; allowDuplicate?: boolean;
 }
 export interface BoardDto {
   columns: Record<StageId, { total: number; value: number; cards: LeadCardDto[] }>;

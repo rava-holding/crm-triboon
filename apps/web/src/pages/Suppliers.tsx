@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { UserPlus, ArrowRight, Ban, ExternalLink, Handshake, Pencil, Phone, PhoneCall, Plus, Search, Wallet } from "lucide-react";
+import { UserPlus, ArrowRight, Ban, X, ExternalLink, Handshake, Pencil, Phone, PhoneCall, Plus, Search, Wallet } from "lucide-react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import {
   CREDIT_LABELS, faNum, fmtDate, fmtInput, fmtShort, fmtToman, fmtTime, formatJalali, isoToJalali, parseToman, periodLabel, relDay, stageById,
@@ -13,7 +13,7 @@ import { LogCallModal, type LogCallTarget } from "../components/LogCallModal";
 import { DealFormModal, type DealFormTarget } from "../components/DealForm";
 import { DealLinesSummary } from "./Deals";
 import { useCan } from "../lib/auth";
-import { Chip, EmptyHint, Field, Modal, Select as UiSelect } from "../components/ui";
+import { Chip, colorFor, EmptyHint, Field, Modal, PhoneActions, Select as UiSelect } from "../components/ui";
 
 /* ---------- فهرست ---------- */
 export function SuppliersPage() {
@@ -41,61 +41,118 @@ export function SuppliersPage() {
   const [adding, setAdding] = useState(false);
   const navigate = useNavigate();
 
+  const segment = get("partner") === "1" ? "partner" : get("dnc") === "1" ? "dnc" : get("contact") === "never" ? "never" : get("contact") === "stale" ? "stale" : get("hasPhone") === "1" ? "phone" : "all";
+  const pickSegment = (id: string) =>
+    setParams((p) => {
+      const n = new URLSearchParams(p);
+      for (const k of ["partner", "dnc", "contact", "hasPhone", "page"]) n.delete(k);
+      if (id === "partner") n.set("partner", "1");
+      else if (id === "dnc") n.set("dnc", "1");
+      else if (id === "never") n.set("contact", "never");
+      else if (id === "stale") n.set("contact", "stale");
+      else if (id === "phone") n.set("hasPhone", "1");
+      return n;
+    }, { replace: true });
+  const chips = [
+    get("categoryId") && { k: "categoryId", label: filters.data?.categories.find((c) => String(c.id) === get("categoryId"))?.name },
+    get("productId") && { k: "productId", label: filters.data?.products.find((x) => String(x.id) === get("productId"))?.name },
+    get("orgId") && { k: "orgId", label: filters.data?.organizations.find((o) => String(o.id) === get("orgId"))?.name },
+    get("q") && { k: "q", label: `«${get("q")}»` },
+  ].filter(Boolean) as { k: string; label?: string }[];
+
   return (
     <div className="space-y-4">
-      <section className="glass flex flex-wrap items-center gap-2.5 rounded-3xl p-3 sm:p-4">
-        <div className="relative min-w-[220px] flex-1">
-          <Search size={15} className="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 text-mist/60" />
-          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="نام، دامنه، مخاطب یا شمارهٔ تلفن…"
-            className="field rounded-full! py-2! pr-10! text-[12px]" />
+      <section className="glass space-y-3 rounded-3xl p-3 sm:p-4">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div className="relative min-w-[220px] flex-1">
+            <Search size={15} className="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 text-mist/60" />
+            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="نام، دامنه، مخاطب یا شمارهٔ تلفن…" className="field rounded-full! py-2.5! pr-10! text-[12.5px]" />
+          </div>
+          <UiSelect pill value={get("sort") || "recent"} onChange={(v) => set("sort", v === "recent" ? "" : v)} ariaLabel="مرتب‌سازی"
+            options={[{ value: "recent", label: "آخرین تماس" }, { value: "calls", label: "بیشترین تماس" }, { value: "answer", label: "بیشترین پاسخ‌دهی" }, { value: "new", label: "تازه‌ترین" }, { value: "name", label: "نام (الفبا)" }]} />
+          <button onClick={() => setAdding(true)} className="btn-triboon ms-auto px-4 py-2.5 text-[12px]"><UserPlus size={14} /> افزودن تأمین‌کننده</button>
         </div>
-        <Select value={get("categoryId")} onChange={(v) => { setParams((p) => { const n = new URLSearchParams(p); n.delete("productId"); return n; }, { replace: true }); set("categoryId", v); }}
-          label="همهٔ دسته‌ها" options={filters.data?.categories.map((c) => [String(c.id), c.name]) ?? []} />
-        <Select value={get("productId")} onChange={(v) => set("productId", v)} label="همهٔ محصولات"
-          options={(filters.data?.products ?? []).filter((p) => !get("categoryId") || String(p.categoryId) === get("categoryId")).map((p) => [String(p.id), p.name])} />
-        <Select value={get("orgId")} onChange={(v) => set("orgId", v)} label="همهٔ سازمان‌ها" options={filters.data?.organizations.map((o) => [String(o.id), o.name]) ?? []} />
-        <label className="flex items-center gap-1.5 text-[11.5px] font-extrabold text-navy">
-          <input type="checkbox" checked={get("partner") === "1"} onChange={(e) => set("partner", e.target.checked ? "1" : "")} className="size-4 accent-[#c8193f]" />
-          پارتنر یکتانت
-        </label>
-        <button onClick={() => setAdding(true)} className="btn-triboon ms-auto px-4 py-2 text-[12px]"><UserPlus size={14} /> افزودن تأمین‌کننده</button>
-        <label className="flex items-center gap-1.5 text-[11.5px] font-extrabold text-navy">
-          <input type="checkbox" checked={get("dnc") === "1"} onChange={(e) => set("dnc", e.target.checked ? "1" : "")} className="size-4 accent-[#c8193f]" />
-          تماس نگیرید
-        </label>
+        <div className="flex flex-wrap items-center gap-1.5">
+          {([["all", "همه"], ["partner", "پارتنر"], ["never", "هرگز تماس نگرفته‌ایم"], ["stale", "بیش از ۳۰ روز بی‌تماس"], ["phone", "دارای شماره"], ["dnc", "تماس نگیرید"]] as const).map(([id, label]) => (
+            <button key={id} onClick={() => pickSegment(id)} aria-pressed={segment === id}
+              className={`rounded-full px-3.5 py-1.5 text-[11.5px] font-extrabold transition ${segment === id ? "bg-navy-deep text-white" : "bg-surface/70 text-navy/80 hover:bg-surface"}`}>{label}</button>
+          ))}
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Select value={get("categoryId")} onChange={(v) => { setParams((p) => { const n = new URLSearchParams(p); n.delete("productId"); return n; }, { replace: true }); set("categoryId", v); }}
+            label="همهٔ دسته‌ها" options={filters.data?.categories.map((c) => [String(c.id), c.name]) ?? []} />
+          <Select value={get("productId")} onChange={(v) => set("productId", v)} label="همهٔ محصولات"
+            options={(filters.data?.products ?? []).filter((p) => !get("categoryId") || String(p.categoryId) === get("categoryId")).map((p) => [String(p.id), p.name])} />
+          <Select value={get("orgId")} onChange={(v) => set("orgId", v)} label="همهٔ سازمان‌ها" options={filters.data?.organizations.map((o) => [String(o.id), o.name]) ?? []} />
+        </div>
+        {chips.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5">
+            {chips.map((c) => (
+              <button key={c.k} onClick={() => { if (c.k === "q") setQ(""); set(c.k, ""); }} className="flex items-center gap-1 rounded-full bg-vio/10 px-2.5 py-1 text-[11px] font-extrabold text-vio">
+                {c.label} <X size={11} />
+              </button>
+            ))}
+            <button onClick={() => { setQ(""); setParams({}, { replace: true }); }} className="px-2 text-[11px] font-extrabold text-mist hover:text-rose-soft">پاک‌کردن همه</button>
+          </div>
+        )}
       </section>
 
       <p className="px-1 text-[11px] font-bold text-mist">
         {list.data ? `${faNum(list.data.total)} تأمین‌کننده` : "در حال بارگذاری…"}
+        {list.data && pages > 1 && ` · صفحهٔ ${faNum(page)} از ${faNum(pages)}`}
       </p>
       {list.isError && <p className="py-8 text-center text-[12px] font-bold text-rose-soft">{(list.error as Error).message}</p>}
       {list.data?.items.length === 0 && <EmptyHint icon={<Search size={22} />} text="تأمین‌کننده‌ای با این فیلترها پیدا نشد" />}
 
-      <div className={`space-y-2 transition-opacity ${list.isPlaceholderData ? "opacity-60" : ""}`}>
-        {list.data?.items.map((s) => {
-          const last = s.lastCallAt ? new Date(s.lastCallAt) : null;
-          return (
-            <Link key={s.id} to={`/suppliers/${s.id}`}
-              className="glass flex flex-wrap items-center gap-x-4 gap-y-2 rounded-2xl p-3.5 transition hover:border-mint/30">
-              <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="truncate text-[13px] font-black text-navy-deep" dir="ltr">{s.name}</span>
-                  {s.isPartner && <Chip tone="growth"><Handshake size={11} /> پارتنر</Chip>}
-                  {s.doNotContact && <Chip tone="rose"><Ban size={11} /> تماس نگیرید</Chip>}
-                </div>
-                <p className="mt-1 truncate text-[11px] font-bold text-mist">{s.products.join(" · ") || "بدون محصول ثبت‌شده"}</p>
-              </div>
-              <div className="flex items-center gap-4 text-[11px] font-bold text-mist">
-                {s.phone && <span className="hidden items-center gap-1 sm:flex" dir="ltr"><Phone size={12} /> {s.phone}</span>}
-                <span className="w-28 text-center">{last ? `آخرین تماس ${relDay(last) ?? ""}` : "هنوز تماسی نیست"}</span>
-                <span className="w-24 text-center tabular-nums">
-                  {faNum(s.calls)} تماس{s.calls > 0 ? ` · ${faNum(Math.round((s.answered / s.calls) * 100))}٪ پاسخ` : ""}
-                </span>
-              </div>
-            </Link>
-          );
-        })}
-      </div>
+      {list.data && list.data.items.length > 0 && (
+        <section className={`glass overflow-hidden rounded-3xl transition-opacity ${list.isPlaceholderData ? "opacity-60" : ""}`}>
+          <div className="hidden grid-cols-[minmax(0,2.2fr)_minmax(0,1.6fr)_minmax(0,1.9fr)_minmax(0,1.1fr)_minmax(0,1fr)] gap-4 border-b border-navy/8 bg-surface/40 px-5 py-2.5 text-[10.5px] font-black text-mist lg:grid">
+            <span>تأمین‌کننده</span><span>محصولات</span><span>تماس</span><span>پاسخ‌دهی</span><span>آخرین تماس</span>
+          </div>
+          <ul className="divide-y divide-navy/6">
+            {list.data.items.map((s) => {
+              const last = s.lastCallAt ? new Date(s.lastCallAt) : null;
+              const rate = s.calls > 0 ? Math.round((s.answered / s.calls) * 100) : null;
+              const stale = last ? Date.now() - last.getTime() > 30 * 86_400_000 : false;
+              return (
+                <li key={s.id} className="group relative">
+                  <Link to={`/suppliers/${s.id}`} aria-label={s.name} className="absolute inset-0 z-0" />
+                  <div className="pointer-events-none relative z-10 grid items-center gap-x-4 gap-y-2 px-4 py-3 transition-colors group-hover:bg-mint/[0.04] sm:px-5 lg:grid-cols-[minmax(0,2.2fr)_minmax(0,1.6fr)_minmax(0,1.9fr)_minmax(0,1.1fr)_minmax(0,1fr)]">
+                    <div className="flex min-w-0 items-center gap-3">
+                      <span className="grid size-10 shrink-0 place-items-center rounded-xl text-[15px] font-black uppercase text-white" style={{ background: colorFor(s.name) }} aria-hidden>{s.name.trim().charAt(0)}</span>
+                      <div className="min-w-0">
+                        <div className="flex min-w-0 items-center gap-1.5">
+                          <span className="truncate text-[13px] font-black text-navy-deep" dir="ltr">{s.name}</span>
+                          {s.isPartner && <span title="پارتنر یکتانت" className="shrink-0 text-growth"><Handshake size={13} /></span>}
+                          {s.doNotContact && <Chip tone="rose" className="shrink-0"><Ban size={10} /> تماس نگیرید</Chip>}
+                        </div>
+                        <p className="truncate text-[10.5px] font-bold text-mist" dir="ltr">{s.domain && s.domain !== s.name ? s.domain : `${faNum(s.contacts)} مخاطب`}{s.deals > 0 ? ` · ${faNum(s.deals)} توافق` : ""}</p>
+                      </div>
+                    </div>
+                    <div className="flex min-w-0 flex-wrap gap-1">
+                      {s.products.length === 0 ? <span className="text-[10.5px] font-bold text-mist/60">بدون محصول</span> : s.products.slice(0, 2).map((p) => <span key={p} className="max-w-[140px] truncate rounded-md bg-surface px-2 py-0.5 text-[10.5px] font-bold text-navy/80">{p}</span>)}
+                      {s.products.length > 2 && <span className="rounded-md bg-surface px-1.5 py-0.5 text-[10.5px] font-bold text-mist">+{faNum(s.products.length - 2)}</span>}
+                    </div>
+                    <div className="pointer-events-auto w-fit">
+                      {s.phoneRaw ? <PhoneActions phone={s.phoneRaw} display={s.phone} size="sm" /> : <span className="text-[10.5px] font-bold text-mist/60">بدون شمارهٔ معتبر</span>}
+                    </div>
+                    <div className="flex items-center gap-2">
+                      {rate === null ? <span className="text-[10.5px] font-bold text-mist/60">—</span> : (
+                        <>
+                          <span className="h-1.5 w-14 overflow-hidden rounded-full bg-surface"><span className="block h-full rounded-full" style={{ width: `${rate}%`, background: rate >= 60 ? "#008a76" : rate >= 30 ? "#d97706" : "#c8193f" }} /></span>
+                          <span className="text-[11px] font-black tabular-nums text-navy">{faNum(rate)}٪</span>
+                          <span className="text-[10px] font-bold text-mist">از {faNum(s.calls)}</span>
+                        </>
+                      )}
+                    </div>
+                    <div className={`text-[11px] font-bold ${stale ? "text-gold-deep" : "text-mist"}`}>{last ? relDay(last) ?? fmtDate(last) : "هنوز تماسی نیست"}</div>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
 
       {pages > 1 && (
         <div className="flex items-center justify-center gap-3 pt-2 text-[12px] font-extrabold">
@@ -197,7 +254,7 @@ export function SupplierDetailPage() {
               <div key={c.id} className="flex items-center gap-3 py-2.5">
                 <div className="min-w-0 flex-1 text-[12.5px] font-extrabold text-navy-deep">{c.name ?? "بدون نام"}</div>
                 {c.phone ? (
-                  <a href={`tel:+98${c.phone.slice(1)}`} className="flex items-center gap-1.5 text-[12px] font-extrabold text-vio" dir="ltr"><Phone size={13} /> {c.phoneDisplay}</a>
+                  <PhoneActions phone={c.phone} display={c.phoneDisplay} size="sm" />
                 ) : (
                   <span className="text-[11px] font-bold text-mist">{c.channel === "whatsapp" ? "واتس‌اپ" : c.channel === "meet" ? "گوگل میت" : c.phoneRaw ? `شمارهٔ ناقص: ${c.phoneRaw}` : "بدون شماره"}</span>
                 )}

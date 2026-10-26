@@ -1,6 +1,6 @@
 import { sql } from "drizzle-orm";
 import {
-  bigint, bigserial, boolean, date, index, integer, jsonb, numeric, pgEnum, pgTable, primaryKey, serial, text, timestamp, uniqueIndex, uuid,
+  bigint, bigserial, boolean, customType, date, index, integer, jsonb, numeric, pgEnum, pgTable, primaryKey, serial, text, timestamp, uniqueIndex, uuid,
 } from "drizzle-orm/pg-core";
 import { CALL_OUTCOMES, LINE_TYPES, ROLES, type PayScheme, type RuleConditions } from "@triboon/shared";
 
@@ -14,6 +14,8 @@ export interface PartnerInfo {
 }
 
 export const roleEnum = pgEnum("role", ROLES);
+
+const bytea = customType<{ data: Buffer; driverData: Buffer }>({ dataType: () => "bytea" });
 
 /** سازمان‌های گروه: تریبون، آویشه، ایماژ، یکتانت، کوشا/شخصی. */
 export const organizations = pgTable("organizations", {
@@ -34,6 +36,14 @@ export const users = pgTable("users", {
   isActive: boolean("is_active").notNull().default(true),
   lastLoginAt: timestamp("last_login_at", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** عکس پروفایل؛ جدا از users نگه داشته می‌شود تا ردیف کاربر و audit سنگین نشود. */
+export const userAvatars = pgTable("user_avatars", {
+  userId: uuid("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
+  mime: text("mime").notNull(),
+  data: bytea("data").notNull(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
@@ -145,6 +155,9 @@ export const barterRequests = pgTable("barter_requests", {
   categoryId: integer("category_id").references(() => categories.id),
   quantity: text("quantity"),
   estimatedValue: bigint("estimated_value", { mode: "number" }),
+  /** توضیحات بیشتر و لینک‌های مرجع (مثلاً صفحهٔ محصول مدنظر) */
+  description: text("description"),
+  links: jsonb("links").$type<{ url: string; title: string | null }[]>().notNull().default(sql`'[]'::jsonb`),
   source: sourceEnum("source").notNull().default("manual"),
   /** مسئول نیاز؛ سرنخ‌های تازه به‌صورت پیش‌فرض به او می‌رسند */
   assigneeId: uuid("assignee_id").references(() => users.id),
@@ -155,8 +168,20 @@ export const barterRequests = pgTable("barter_requests", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [
   index("requests_assignee_idx").on(t.assigneeId),
-  uniqueIndex("requests_org_purpose_product_uq").on(t.organizationId, t.purpose, t.productId),
+  index("requests_org_purpose_product_idx").on(t.organizationId, t.purpose, t.productId),
 ]);
+
+/** پیوست‌های نیاز (عکس و PDF)؛ حجم کم است و در خود دیتابیس می‌ماند تا پشتیبان‌گیری یکجا باشد. */
+export const requestAttachments = pgTable("request_attachments", {
+  id: serial("id").primaryKey(),
+  requestId: integer("request_id").notNull().references(() => barterRequests.id, { onDelete: "cascade" }),
+  filename: text("filename").notNull(),
+  mime: text("mime").notNull(),
+  size: integer("size").notNull(),
+  data: bytea("data").notNull(),
+  uploadedBy: uuid("uploaded_by").references(() => users.id),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [index("request_attachments_request_idx").on(t.requestId)]);
 
 export const leads = pgTable("leads", {
   id: uuid("id").primaryKey().defaultRandom(),

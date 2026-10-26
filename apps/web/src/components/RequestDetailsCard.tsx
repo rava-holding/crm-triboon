@@ -1,0 +1,129 @@
+import { useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link2, Pencil, Save } from "lucide-react";
+import { fmtInput, parseToman, type RequestDetailDto, type SupplierFiltersDto } from "@triboon/shared";
+import { api, ApiError, uploadFile } from "../lib/api";
+import { useCan } from "../lib/auth";
+import { useApp } from "../lib/store";
+import { Combobox, Field } from "./ui";
+import { AttachmentGrid, FilePicker, LinksEditor, PendingFiles, type LinkItem } from "./RequestExtras";
+
+/** توضیحات، لینک‌ها و پیوست‌های نیاز؛ با دسترسی ویرایش، محصول/شرکت/مقدار هم همین‌جا عوض می‌شود. */
+export function RequestDetailsCard({ r }: { r: RequestDetailDto }) {
+  const qc = useQueryClient();
+  const { toast } = useApp();
+  const can = useCan();
+  const ops = can("pipeline.work");
+  const [editing, setEditing] = useState(false);
+  const [title, setTitle] = useState(r.title);
+  const [productId, setProductId] = useState(r.productId ? String(r.productId) : "");
+  const [orgId, setOrgId] = useState(r.organizationId ? String(r.organizationId) : "");
+  const [qty, setQty] = useState(r.quantity ?? "");
+  const [value, setValue] = useState(r.estimatedValue ? fmtInput(String(r.estimatedValue)) : "");
+  const [description, setDescription] = useState(r.description ?? "");
+  const [links, setLinks] = useState<LinkItem[]>(r.links);
+  const [files, setFiles] = useState<File[]>([]);
+  const [err, setErr] = useState<ApiError | null>(null);
+
+  const filters = useQuery({ queryKey: ["suppliers", "filters"], queryFn: () => api<SupplierFiltersDto>("/suppliers/filters"), staleTime: 10 * 60_000, enabled: ops && editing });
+  const refresh = () => { for (const k of ["requests", "dashboard", "leads"]) qc.invalidateQueries({ queryKey: [k] }); };
+
+  const start = () => {
+    setTitle(r.title); setProductId(r.productId ? String(r.productId) : ""); setOrgId(r.organizationId ? String(r.organizationId) : ""); setQty(r.quantity ?? "");
+    setValue(r.estimatedValue ? fmtInput(String(r.estimatedValue)) : ""); setDescription(r.description ?? ""); setLinks(r.links); setFiles([]); setErr(null); setEditing(true);
+  };
+
+  const save = useMutation({
+    mutationFn: async () => {
+      await api(`/requests/${r.id}/details`, { method: "PUT", body: {
+        title: title.trim(), description: description.trim() || null, links: links.map((l) => ({ url: l.url, title: l.title })),
+        quantity: qty.trim() || null, estimatedValue: parseToman(value) || null,
+        ...(ops ? { productId: productId ? Number(productId) : null, organizationId: orgId ? Number(orgId) : null } : {}),
+      } });
+      let failed = 0;
+      for (const f of files) { try { await uploadFile(`/requests/${r.id}/attachments`, f); } catch { failed++; } }
+      return failed;
+    },
+    onSuccess: (failed) => { refresh(); setEditing(false); toast("مشخصات نیاز ذخیره شد", "success"); if (failed) toast(`${failed} پیوست آپلود نشد`, "danger"); },
+    onError: (e) => setErr(e instanceof ApiError ? e : new ApiError(0, "ذخیره نشد")),
+  });
+  const del = useMutation({
+    mutationFn: (aid: number) => api(`/requests/${r.id}/attachments/${aid}`, { method: "DELETE" }),
+    onSuccess: () => { refresh(); toast("پیوست حذف شد", "success"); },
+    onError: (e) => toast(e instanceof ApiError ? e.message : "حذف نشد", "danger"),
+  });
+
+  const createProduct = async (name: string) => {
+    const p = await api<{ id: number; name: string; existing: boolean }>("/catalog/products", { method: "POST", body: { name } });
+    await qc.invalidateQueries({ queryKey: ["suppliers", "filters"] });
+    return { value: String(p.id), label: p.name };
+  };
+  const createOrg = async (name: string) => {
+    const o = await api<{ id: number; name: string }>("/catalog/organizations", { method: "POST", body: { name } });
+    await qc.invalidateQueries({ queryKey: ["suppliers", "filters"] });
+    return { value: String(o.id), label: o.name };
+  };
+
+  const empty = !r.description && r.links.length === 0 && r.attachments.length === 0;
+  if (!r.canEdit && empty) return null;
+
+  return (
+    <section className="glass rounded-3xl p-5">
+      <header className="mb-3 flex items-center gap-2">
+        <h3 className="text-[14px] font-black text-navy-deep">مشخصات و پیوست‌ها</h3>
+        {r.canEdit && !editing && <button onClick={start} className="btn-ghost ms-auto px-3.5 py-1.5 text-[11.5px]"><Pencil size={13} /> ویرایش</button>}
+      </header>
+
+      {!editing ? (
+        <div className="space-y-4">
+          {r.description ? <p className="whitespace-pre-wrap text-[12.5px] font-bold leading-7 text-navy">{r.description}</p> : <p className="text-[11.5px] font-bold text-mist">توضیحاتی ثبت نشده.</p>}
+          {r.links.length > 0 && (
+            <ul className="space-y-1.5">
+              {r.links.map((l) => (
+                <li key={l.url} className="flex items-center gap-2 text-[12px] font-bold">
+                  <Link2 size={14} className="shrink-0 text-mist" />
+                  <a href={l.url} target="_blank" rel="noopener noreferrer nofollow" dir="ltr" className="min-w-0 truncate text-navy hover:text-mint-deep">{l.title || l.url}</a>
+                </li>
+              ))}
+            </ul>
+          )}
+          <AttachmentGrid items={r.attachments} canDelete={r.canEdit} onDelete={(id) => window.confirm("این پیوست حذف شود؟") && del.mutate(id)} />
+        </div>
+      ) : (
+        <div className="space-y-3.5">
+          <Field label="عنوان نیاز" error={err?.fields?.title}><input value={title} onChange={(e) => setTitle(e.target.value)} className="field" /></Field>
+          {ops && (
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field label="محصول">
+                <Combobox value={productId} onChange={setProductId} emptyLabel="— بدون محصول —" createNoun="محصول" ariaLabel="محصول" placeholder="انتخاب یا جست‌وجوی محصول"
+                  options={(filters.data?.products ?? []).map((p) => ({ value: String(p.id), label: p.name }))} onCreate={createProduct} />
+              </Field>
+              <Field label="شرکت درخواست‌دهنده">
+                <Combobox value={orgId} onChange={setOrgId} emptyLabel="— بدون شرکت —" createNoun="شرکت" ariaLabel="شرکت" placeholder="انتخاب یا جست‌وجوی شرکت"
+                  options={(filters.data?.organizations ?? []).map((o) => ({ value: String(o.id), label: o.name }))} onCreate={createOrg} />
+              </Field>
+            </div>
+          )}
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="مقدار / حجم"><input value={qty} onChange={(e) => setQty(e.target.value)} className="field" /></Field>
+            <Field label="ارزش برآوردی (تومان)"><input value={value} onChange={(e) => setValue(fmtInput(e.target.value))} inputMode="numeric" dir="ltr" className="field text-left" /></Field>
+          </div>
+          <Field label="توضیحات بیشتر" error={err?.fields?.description}>
+            <textarea value={description} onChange={(e) => setDescription(e.target.value)} rows={4} maxLength={4000} className="field resize-y text-[12.5px]" />
+          </Field>
+          <Field label="لینک‌های مرجع"><LinksEditor links={links} onChange={setLinks} /></Field>
+          <Field label="پیوست‌ها">
+            <AttachmentGrid items={r.attachments} canDelete onDelete={(id) => window.confirm("این پیوست حذف شود؟") && del.mutate(id)} />
+            <div className="mt-2"><PendingFiles files={files} onRemove={(i) => setFiles((f) => f.filter((_, j) => j !== i))} /></div>
+            <FilePicker files={[...files, ...Array(r.attachments.length) as File[]]} onAdd={(f) => setFiles((x) => [...x, ...f])} busy={save.isPending} />
+          </Field>
+          {err && <p className="rounded-xl bg-rose-soft/10 px-3 py-2 text-[11.5px] font-bold text-rose-soft">{err.message}</p>}
+          <div className="flex gap-2">
+            <button onClick={() => save.mutate()} disabled={save.isPending || title.trim().length < 2} className="btn-triboon px-5 py-2.5 text-[12.5px] disabled:opacity-50"><Save size={14} /> ذخیره</button>
+            <button onClick={() => setEditing(false)} className="btn-ghost px-4 py-2.5 text-[12.5px]">انصراف</button>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}

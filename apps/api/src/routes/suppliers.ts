@@ -60,25 +60,34 @@ export function supplierRoutes(deps: AppDeps) {
       if (orgId) where.push(sql`exists (select 1 from leads l join barter_requests r on r.id = l.request_id where l.supplier_id = s.id and r.organization_id = ${orgId})`);
       if (c.req.query("partner") === "1") where.push(sql`s.partner_info is not null`);
       if (c.req.query("dnc") === "1") where.push(sql`s.do_not_contact`);
+      // فیلتر وضعیت تماس: هرگز تماس نگرفته‌ایم / بیش از ۳۰ روز از آخرین تماس گذشته / با شمارهٔ معتبر
+      const contact = c.req.query("contact");
+      if (contact === "never") where.push(sql`not exists (select 1 from call_logs cl where cl.supplier_id = s.id)`);
+      else if (contact === "stale") where.push(sql`exists (select 1 from call_logs cl where cl.supplier_id = s.id) and not exists (select 1 from call_logs cl where cl.supplier_id = s.id and cl.called_at > now() - interval '30 days')`);
+      if (c.req.query("hasPhone") === "1") where.push(sql`exists (select 1 from contacts ct where ct.supplier_id = s.id and ct.phone is not null)`);
+      const sortKey = c.req.query("sort");
+      const order = sortKey === "name" ? sql`s.name` : sortKey === "calls" ? sql`k.calls desc, s.name` : sortKey === "answer" ? sql`(k.answered::float / nullif(k.calls, 0)) desc nulls last, k.calls desc` : sortKey === "new" ? sql`s.created_at desc` : sql`k.last_at desc nulls last, s.name`;
       const cond = where.length ? sql`where ${sql.join(where, sql` and `)}` : sql``;
 
       const [{ total }] = await db.execute<{ total: number }>(sql`select count(*)::int total from suppliers s ${cond}`);
       const rows = await db.execute<{
         id: string; name: string; domain: string | null; do_not_contact: boolean; is_partner: boolean;
-        calls: number; answered: number; last_at: string | null; products: string[]; phone: string | null;
+        calls: number; answered: number; last_at: string | null; products: string[]; phone: string | null; contacts: number; deals: number;
       }>(sql`
         select s.id, s.name, s.domain, s.do_not_contact, (s.partner_info is not null) is_partner,
                coalesce(k.calls, 0) calls, coalesce(k.answered, 0) answered, k.last_at,
                array(select p.name from supplier_products sp join products p on p.id = sp.product_id
                      where sp.supplier_id = s.id order by p.name limit 3) products,
-               (select ct.phone from contacts ct where ct.supplier_id = s.id and ct.phone is not null limit 1) phone
+               (select ct.phone from contacts ct where ct.supplier_id = s.id and ct.phone is not null limit 1) phone,
+               (select count(*)::int from contacts ct where ct.supplier_id = s.id) contacts,
+               (select count(*)::int from deals d where d.supplier_id = s.id) deals
         from suppliers s
         left join lateral (
           select count(*)::int calls, max(called_at) last_at,
                  count(*) filter (where outcome not in ('no_answer','unreachable','unknown'))::int answered
           from call_logs where supplier_id = s.id) k on true
         ${cond}
-        order by k.last_at desc nulls last, s.name
+        order by ${order}
         limit ${PAGE_SIZE} offset ${(page - 1) * PAGE_SIZE}`);
 
       return c.json({
@@ -86,7 +95,7 @@ export function supplierRoutes(deps: AppDeps) {
         items: rows.map((r) => ({
           id: r.id, name: r.name, domain: r.domain, doNotContact: r.do_not_contact, isPartner: r.is_partner,
           calls: r.calls, answered: r.answered, lastCallAt: toIso(r.last_at),
-          products: r.products, phone: r.phone ? formatPhone(r.phone) : null,
+          products: r.products, phone: r.phone ? formatPhone(r.phone) : null, phoneRaw: r.phone, contacts: r.contacts, deals: r.deals,
         })),
       });
     })

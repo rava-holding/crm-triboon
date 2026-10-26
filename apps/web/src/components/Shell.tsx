@@ -2,15 +2,16 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   PanelRightClose, PanelRightOpen, LayoutDashboard, SquarePen, Radar, SquareKanban, BarChart3, Lock,
-  Bell, Search, Handshake, PhoneCall, Clock, Building2, Inbox, Settings, LogOut, Factory,
+  Bell, Search, Handshake, PhoneCall, Clock, Building2, Inbox, Settings, LogOut, Factory, Camera,
 } from "lucide-react";
-import { useNavigate } from "react-router";
+import { useLocation, useNavigate } from "react-router";
 import { ROLE_LABELS, type Permission } from "@triboon/shared";
 import { useQuery } from "@tanstack/react-query";
 import { faNum, followUpTone, relDay, type DashboardDto, type QueueDto, type RequestItemDto, type SupplierListDto } from "@triboon/shared";
 import { api } from "../lib/api";
 import { useApp, type ViewId } from "../lib/store";
 import { useCan, useLogout, useMe } from "../lib/auth";
+import { ProfileModal } from "./ProfileModal";
 import { Avatar, ThemeToggle, Toasts, TriboonLockup, TriboonMark } from "./ui";
 
 const NAV: { id: ViewId; label: string; icon: typeof Radar; perm: Permission; locked?: boolean }[] = [
@@ -51,6 +52,9 @@ function useCollapsed() {
 
 export function Shell({ children }: { children: ReactNode }) {
   const [collapsed, toggle] = useCollapsed();
+  const { pathname } = useLocation();
+  // با تغییر صفحه، ناحیهٔ اسکرول به بالا برگردد (در دسکتاپ خود محتوا اسکرول می‌شود نه کل صفحه)
+  useEffect(() => { document.getElementById("app-scroll")?.scrollTo({ top: 0 }); }, [pathname]);
   return (
     <div className="relative min-h-dvh">
       {/* پس‌زمینه محیطی */}
@@ -62,7 +66,7 @@ export function Shell({ children }: { children: ReactNode }) {
       </div>
       <div className="noise" />
       <Sidebar collapsed={collapsed} onToggle={toggle} />
-      <div className={`flex min-h-dvh flex-col transition-[padding] duration-300 ${collapsed ? "lg:pr-[84px]" : "lg:pr-[268px]"}`}>
+      <div id="app-scroll" className={`flex min-h-dvh flex-col transition-[padding] duration-300 lg:h-dvh lg:overflow-y-auto lg:overflow-x-hidden ${collapsed ? "lg:pr-[84px]" : "lg:pr-[268px]"}`}>
         <Topbar />
         <main className="mx-auto w-full max-w-[1440px] flex-1 px-4 pb-28 pt-5 sm:px-6 lg:px-8 lg:pb-12">
           {children}
@@ -81,6 +85,7 @@ function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => 
   const can = useCan();
   const nav = useNav();
   const signOut = useSignOut();
+  const [profile, setProfile] = useState(false);
   const dash = useQuery({ queryKey: ["dashboard"], queryFn: () => api<DashboardDto>("/dashboard"), enabled: can("dashboard.view") });
   const active = dash.data?.kpis.activeLeads ?? 0;
   const wonCount = dash.data?.kpis.monthDeals ?? 0;
@@ -165,19 +170,20 @@ function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => 
 
           {/* کاربر */}
           <div className={`flex items-center rounded-2xl border border-navy/8 bg-panel shadow-sm ${collapsed ? "flex-col gap-2 px-1 py-2.5" : "gap-2.5 px-3 py-2.5"}`}>
-            <span className="relative">
+            <button type="button" onClick={() => setProfile(true)} title="پروفایل و عکس من" aria-label="پروفایل من" className="relative shrink-0 rounded-full">
               <Avatar name={me.name} color="#c8193f" size={34} />
               <span className="absolute -bottom-0.5 -left-0.5 size-2.5 rounded-full border-2 border-white bg-growth" />
-            </span>
-            {!collapsed && <div className="min-w-0 flex-1 leading-tight">
+            </button>
+            {!collapsed && <button type="button" onClick={() => setProfile(true)} className="min-w-0 flex-1 text-start leading-tight">
               <div className="truncate text-[12px] font-extrabold text-navy-deep">{me.name}</div>
               <div className="text-[10px] font-bold text-mist">{ROLE_LABELS[me.role]}</div>
-            </div>}
+            </button>}
             <button onClick={signOut} title="خروج" aria-label="خروج"
               className="grid size-8 place-items-center rounded-full text-mist transition hover:bg-rose-soft/10 hover:text-rose-soft">
               <LogOut size={15} />
             </button>
           </div>
+          <ProfileModal open={profile} onClose={() => setProfile(false)} />
 
         </div>
       </nav>
@@ -236,6 +242,7 @@ function UserMenu() {
   const { go } = useApp();
   const signOut = useSignOut();
   const [open, setOpen] = useState(false);
+  const [profile, setProfile] = useState(false);
   const box = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -246,6 +253,7 @@ function UserMenu() {
 
   return (
     <div ref={box} className="relative">
+      <ProfileModal open={profile} onClose={() => setProfile(false)} />
       <button onClick={() => setOpen((o) => !o)} aria-label="حساب کاربری" className="grid place-items-center rounded-full">
         <Avatar name={me.name} color="#c8193f" size={36} />
       </button>
@@ -257,6 +265,10 @@ function UserMenu() {
               <div className="truncate text-[12px] font-extrabold text-navy-deep">{me.name}</div>
               <div className="text-[10px] font-bold text-mist">{ROLE_LABELS[me.role]}</div>
             </div>
+            <button onClick={() => { setProfile(true); setOpen(false); }}
+              className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-start text-[12px] font-bold text-navy transition hover:bg-surface/70">
+              <Camera size={15} /> پروفایل و عکس من
+            </button>
             {can("pipeline.work") && (
               <button onClick={() => { go("discovery"); setOpen(false); }}
                 className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-start text-[12px] font-bold text-navy transition hover:bg-surface/70">

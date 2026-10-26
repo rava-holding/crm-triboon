@@ -1,7 +1,7 @@
 import type { ApiErrorBody } from "@triboon/shared";
 
 export class ApiError extends Error {
-  constructor(public status: number, message: string, public fields?: Record<string, string>) {
+  constructor(public status: number, message: string, public fields?: Record<string, string>, public body?: Record<string, unknown>) {
     super(message);
   }
 }
@@ -25,7 +25,19 @@ export async function api<T>(path: string, init: { method?: string; body?: unkno
   const data = await res.json().catch(() => null);
   if (!res.ok) {
     const body = data as ApiErrorBody | null;
-    throw new ApiError(res.status, body?.error ?? `خطای ${res.status}`, body?.fields);
+    throw new ApiError(res.status, body?.error ?? `خطای ${res.status}`, body?.fields, (data ?? undefined) as Record<string, unknown> | undefined);
   }
+  return data as T;
+}
+
+/** آپلود فایل (multipart)؛ فقط برای پیوست‌ها. */
+export async function uploadFile<T>(path: string, file: File | Blob, method: "POST" | "PUT" = "POST"): Promise<T> {
+  const form = new FormData();
+  form.append("file", file, (file as File).name ?? "file");
+  let res: Response;
+  try { res = await fetch(`/api${path}`, { method, credentials: "same-origin", body: form }); }
+  catch { throw new ApiError(0, "ارتباط با سرور برقرار نشد"); }
+  const data = await res.json().catch(() => null);
+  if (!res.ok) throw new ApiError(res.status, (data as ApiErrorBody | null)?.error ?? `خطای ${res.status}`);
   return data as T;
 }

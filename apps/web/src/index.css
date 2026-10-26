@@ -59,6 +59,12 @@ html {
   color-scheme: light;
 }
 
+/* دسکتاپ: فقط ستون محتوا اسکرول می‌شود تا نوار اسکرول کنار لبهٔ چپِ صفحه بیاید، نه چسبیده به سایدبار راست */
+@media (min-width: 1024px) {
+  html, body { overflow: hidden; height: 100dvh; }
+  #app-scroll { scroll-behavior: smooth; scroll-padding-top: 5.5rem; }
+}
+
 body {
   @apply bg-ink-2 text-navy font-sans antialiased;
   font-feature-settings: "ss01";

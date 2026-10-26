@@ -1,0 +1,466 @@
+import { normalizeFa, normalizeDomain } from "./normalize";
+
+/* ---------- موتور امتیازدهی کاندیدها (پروفایل‌های قابل‌تنظیم) ----------
+ * یک پروفایل = فهرست معیارها + فیلترها + منابع. همین موتور هم برای تأمین‌کننده‌های داخلی،
+ * هم برای کاندیدهای کشف از وب و هم برای کاندیدهای ایجنت استفاده می‌شود؛ پس نتیجه همیشه قابل‌توضیح است:
+ * هر امتیاز با «ریز محاسبه» (breakdown) می‌آید. */
+
+export const CRITERION_KINDS = [
+  "product_match", "answer_rate", "deal_history", "active_list", "partner", "recency", "contact_ready", "city",
+  "multi_source", "source_rank", "source_trust", "site_signal", "keyword", "ai",
+] as const;
+export type CriterionKind = (typeof CRITERION_KINDS)[number];
+
+/** bonus = بر اساس میزان تحقق امتیاز می‌دهد؛ required = اگر محقق نشود کاندید حذف می‌شود؛ penalty = اگر محقق شود امتیاز کم می‌کند. */
+export const CRITERION_MODES = ["bonus", "required", "penalty"] as const;
+export type CriterionMode = (typeof CRITERION_MODES)[number];
+
+export const SITE_SIGNALS = ["enamad", "phone_on_site", "instagram", "about_page", "wholesale", "warranty", "shipping_nationwide", "online_pay"] as const;
+export type SiteSignal = (typeof SITE_SIGNALS)[number];
+
+export const KEYWORD_SCOPES = ["name", "domain", "evidence", "site"] as const;
+export type KeywordScope = (typeof KEYWORD_SCOPES)[number];
+
+export interface CriterionParams {
+  /** keyword */
+  keywords?: string[];
+  scopes?: KeywordScope[];
+  match?: "any" | "all" | "count";
+  /** keyword(count) / multi_source: تعداد هدف برای امتیاز کامل */
+  target?: number;
+  /** site_signal */
+  signal?: SiteSignal;
+  /** city */
+  cities?: string[];
+  /** recency: اگر در این چند روز تماس گرفته شده باشد، ارزش صفر است */
+  days?: number;
+  /** source_rank: تا چه رتبه‌ای ارزش دارد */
+  span?: number;
+  /** source_trust: وزن هر منبع (۰ تا ۱) */
+  trust?: Record<string, number>;
+  /** ai: پرسشی که مدل یا ایجنت باید پاسخ دهد (۰ تا ۱) */
+  prompt?: string;
+}
+
+export interface Criterion {
+  id: string;
+  kind: CriterionKind;
+  label: string;
+  enabled: boolean;
+  mode: CriterionMode;
+  /** ۰ تا ۱۰۰؛ وزن نسبی (جمع وزن‌ها لازم نیست ۱۰۰ باشد) */
+  weight: number;
+  /** وقتی دادهٔ معیار موجود نیست چه کسری از وزن حساب شود (۰ تا ۱) */
+  unknownAs: number;
+  params: CriterionParams;
+}
+
+export interface SourceConfig {
+  torob: boolean; emalls: boolean; google: boolean; web: boolean; custom: boolean;
+  /** تعداد محصول ترب/ایمالز و فروشگاه از هر محصول؛ خالی = تنظیم عمومی */
+  products?: number; shopsPerProduct?: number;
+}
+
+export interface ScoringConfig {
+  criteria: Criterion[];
+  /** کاندیدهای زیر این امتیاز در صف نمایش داده نمی‌شوند */
+  minScore: number;
+  maxResults: number;
+  excludeDomains: string[];
+  /** اگر نام یا دامنه شامل هر یک باشد حذف می‌شود */
+  excludeKeywords: string[];
+  sources: SourceConfig;
+  /** عبارت‌های جست‌وجوی اضافه؛ {product} با نام محصول/نیاز جایگزین می‌شود */
+  extraQueries: string[];
+  /** برای معیارهای «متن سایت» صفحهٔ اصلی هر کاندید خوانده شود */
+  fetchSites: boolean;
+}
+
+export interface ScoringProfile {
+  id: number; name: string; description: string; isDefault: boolean; archived: boolean; version: number;
+  config: ScoringConfig; updatedAt: string; updatedBy: string | null;
+}
+
+/** اطلاعاتی که برای امتیاز یک کاندید در دست است؛ هر چه نباشد «نامعلوم» حساب می‌شود. */
+export interface CandidateFacts {
+  name: string; domain: string | null; city?: string | null;
+  sources?: string[];
+  /** رتبهٔ نتیجه در منبع (از صفر) */
+  rank?: number | null;
+  evidence?: string[];
+  /** متن صفحهٔ اصلی سایت (خلاصه) */
+  siteText?: string | null;
+  /** تطابق متن عنوان نیاز با نام/شاهد (۰ تا ۱) برای کاندیدهای وب */
+  textMatch?: number | null;
+  /* داده‌های داخلی؛ فقط برای تأمین‌کننده‌های موجود در سیستم */
+  exactProduct?: boolean | null; sameCategory?: boolean | null;
+  calls?: number | null; answered?: number | null; deals?: number | null;
+  partner?: boolean | null; inActiveList?: boolean | null;
+  daysSinceLastCall?: number | null; hasPhone?: boolean | null;
+  /** مقدار معیارهای هوشمند (مدل زبانی یا ایجنت کاربر) */
+  external?: Record<string, { value: number; note?: string }>;
+}
+
+export interface BreakdownItem {
+  id: string; kind: CriterionKind; label: string; mode: CriterionMode;
+  weight: number;
+  /** ۰ تا ۱؛ null یعنی داده نبود */
+  value: number | null;
+  /** امتیاز واقعی این معیار از ۱۰۰ (برای penalty منفی) */
+  points: number;
+  note: string;
+  /** معیار برای این کاندید قابل‌اجرا نبود و در امتیاز نیامد */
+  skipped?: boolean;
+}
+
+export interface ScoreResult {
+  score: number;
+  breakdown: BreakdownItem[];
+  excluded: boolean;
+  excludedReason: string | null;
+}
+
+const clamp01 = (n: number) => Math.max(0, Math.min(1, n));
+const norm = (s: string) => normalizeFa(s).toLowerCase();
+
+/** متن‌های قابل جست‌وجو برای هر دامنهٔ کلیدواژه. */
+function haystack(f: CandidateFacts, scope: KeywordScope): string | null {
+  switch (scope) {
+    case "name": return norm(f.name);
+    case "domain": return f.domain ? norm(f.domain) : null;
+    case "evidence": return f.evidence?.length ? norm(f.evidence.join(" ")) : null;
+    case "site": return f.siteText ? norm(f.siteText) : null;
+  }
+}
+
+const SIGNAL_PATTERNS: Record<SiteSignal, RegExp> = {
+  enamad: /enamad\.ir|نماد\s*اعتماد|اینماد/i,
+  phone_on_site: /(?:0|\+98|98)?9\d{9}\b|0\d{2}[\s-]?\d{7,8}\b|تلفن|شماره\s*تماس/,
+  instagram: /instagram\.com/i,
+  about_page: /درباره\s*ما|about[-\s]?us/i,
+  wholesale: /عمده|همکاری\s*در\s*فروش|نمایندگی|قیمت\s*همکار/,
+  warranty: /گارانتی|ضمانت|warranty/i,
+  shipping_nationwide: /ارسال\s*به\s*(?:سراسر|تمام)|پست\s*پیشتاز|تیپاکس|ارسال\s*رایگان/,
+  online_pay: /درگاه\s*پرداخت|پرداخت\s*آنلاین|زرین\s*پال|زیبال|بانک\s*ملت/,
+};
+
+export const SITE_SIGNAL_LABELS: Record<SiteSignal, string> = {
+  enamad: "نماد اعتماد (اینماد)", phone_on_site: "شمارهٔ تماس در سایت", instagram: "لینک اینستاگرام", about_page: "صفحهٔ درباره ما",
+  wholesale: "فروش عمده / همکاری", warranty: "گارانتی یا ضمانت", shipping_nationwide: "ارسال به سراسر کشور", online_pay: "درگاه پرداخت آنلاین",
+};
+
+export const CRITERION_KIND_LABELS: Record<CriterionKind, string> = {
+  product_match: "تطابق محصول", answer_rate: "نرخ پاسخ در تماس‌های قبلی", deal_history: "سابقهٔ توافق", active_list: "حضور در لیست تهاتر فعال",
+  partner: "پارتنر ثبت‌شده", recency: "فاصله از آخرین تماس", contact_ready: "داشتن شمارهٔ تماس", city: "شهر مطلوب",
+  multi_source: "یافت‌شدن در چند منبع", source_rank: "رتبه در نتایج منبع", source_trust: "اعتبار منبع", site_signal: "نشانه در سایت",
+  keyword: "کلیدواژه", ai: "پرسش هوشمند",
+};
+
+export const CRITERION_KIND_HINTS: Record<CriterionKind, string> = {
+  product_match: "دقیق = کامل، هم‌دسته = ۶۰٪؛ برای کاندید وب از شباهت نام و شاهد به نیاز استفاده می‌شود.",
+  answer_rate: "نسبت تماس‌های پاسخ‌داده به کل تماس‌ها؛ بدون سابقه «نامعلوم» است.",
+  deal_history: "دو توافق یا بیشتر = کامل، یک توافق = ۷۰٪، پارتنر = ۵۰٪.",
+  active_list: "دامنه در یکی از لیست‌های تهاتر فعال (بک‌لینک، رپورتاژ…) باشد.",
+  partner: "برای تأمین‌کننده‌ای که اطلاعات پارتنری ثبت شده.",
+  recency: "اگر در چند روز اخیر با او تماس گرفته شده، ارزش کم می‌شود تا مزاحم نشویم.",
+  contact_ready: "تأمین‌کننده‌ای که شمارهٔ معتبر دارد برای تماس آماده‌تر است.",
+  city: "اگر شهر کاندید در فهرست شما باشد امتیاز می‌گیرد.",
+  multi_source: "هر چه در منبع‌های بیشتری ظاهر شود قابل‌اعتمادتر است.",
+  source_rank: "بالاتر بودن در نتایج ترب/ایمالز/گوگل.",
+  source_trust: "برای هر منبع ضریب اعتماد جدا بگذارید (مثلاً ترب بیشتر از جست‌وجوی وب).",
+  site_signal: "از متن صفحهٔ اصلی سایت خوانده می‌شود (نیاز به «خواندن سایت‌ها» دارد).",
+  keyword: "هر کلمهٔ مهم برای شما: در نام، دامنه، شاهد یا متن سایت.",
+  ai: "پرسش آزاد؛ مدل زبانی سرور یا ایجنت شما (از طریق MCP) پاسخ ۰ تا ۱ می‌دهد.",
+};
+
+/** مقدار خام معیار (۰ تا ۱) یا null اگر داده نیست. */
+export type EvalResult = { value: number | null; note: string; na?: true };
+const NA = (note: string): EvalResult => ({ value: null, note, na: true });
+
+export function evalCriterion(c: Criterion, f: CandidateFacts): EvalResult {
+  const p = c.params;
+  switch (c.kind) {
+    case "product_match": {
+      if (f.exactProduct) return { value: 1, note: "تطابق دقیق محصول" };
+      if (f.sameCategory) return { value: 0.6, note: "هم‌دسته" };
+      if (f.exactProduct === false || f.sameCategory === false) {
+        if (f.textMatch != null && f.textMatch > 0) return { value: clamp01(f.textMatch), note: "شباهت متنی به نیاز" };
+        return { value: 0, note: "محصول مشابه ثبت نشده" };
+      }
+      if (f.textMatch != null) return { value: clamp01(f.textMatch), note: f.textMatch > 0 ? "شباهت متنی به نیاز" : "شباهتی به نیاز دیده نشد" };
+      return { value: null, note: "داده‌ای نیست" };
+    }
+    case "answer_rate":
+      if (f.calls == null) return NA("تأمین‌کنندهٔ جدید");
+      if (f.calls === 0) return { value: null, note: "تماسی نبوده" };
+      return { value: clamp01((f.answered ?? 0) / f.calls), note: `${f.answered ?? 0} پاسخ از ${f.calls} تماس` };
+    case "deal_history":
+      if (f.deals == null && f.partner == null) return NA("تأمین‌کنندهٔ جدید");
+      if ((f.deals ?? 0) >= 2) return { value: 1, note: `${f.deals} توافق` };
+      if (f.deals === 1) return { value: 0.7, note: "یک توافق" };
+      return { value: f.partner ? 0.5 : 0, note: f.partner ? "پارتنر" : "بدون توافق" };
+    case "active_list":
+      if (f.inActiveList == null) return NA("تأمین‌کنندهٔ جدید");
+      return { value: f.inActiveList ? 1 : 0, note: f.inActiveList ? "در لیست فعال" : "در لیست فعال نیست" };
+    case "partner":
+      if (f.partner == null) return NA("تأمین‌کنندهٔ جدید");
+      return { value: f.partner ? 1 : 0, note: f.partner ? "پارتنر" : "پارتنر نیست" };
+    case "recency": {
+      if (f.daysSinceLastCall === undefined) return NA("تأمین‌کنندهٔ جدید");
+      const days = Math.max(1, p.days ?? 30);
+      if (f.daysSinceLastCall === null) return { value: 1, note: "تماسی نگرفته‌ایم" };
+      return f.daysSinceLastCall >= days ? { value: 1, note: `${f.daysSinceLastCall} روز از آخرین تماس` } : { value: clamp01(f.daysSinceLastCall / days) * 0.5, note: `تماس ${f.daysSinceLastCall} روز پیش` };
+    }
+    case "contact_ready":
+      if (f.hasPhone == null) return NA("تأمین‌کنندهٔ جدید");
+      return { value: f.hasPhone ? 1 : 0, note: f.hasPhone ? "شمارهٔ معتبر دارد" : "شمارهٔ معتبر ندارد" };
+    case "city": {
+      const cities = (p.cities ?? []).map(norm).filter(Boolean);
+      if (!cities.length) return NA("شهری تعریف نشده");
+      if (!f.city) return { value: null, note: "شهر نامعلوم" };
+      const cur = norm(f.city);
+      return cities.some((x) => cur.includes(x) || x.includes(cur)) ? { value: 1, note: f.city } : { value: 0, note: `${f.city} (خارج از فهرست)` };
+    }
+    case "multi_source": {
+      if (!f.sources) return NA("فقط برای نتایج کشف");
+      const n = new Set(f.sources).size;
+      if (!n) return { value: null, note: "منبعی نیست" };
+      const target = Math.max(2, p.target ?? 3);
+      return { value: clamp01((n - 1) / (target - 1)), note: `${n} منبع` };
+    }
+    case "source_rank": {
+      if (f.sources === undefined) return NA("فقط برای نتایج کشف");
+      if (f.rank == null) return { value: null, note: "رتبه نامعلوم" };
+      const span = Math.max(2, p.span ?? 20);
+      return { value: clamp01(1 - f.rank / span), note: `رتبهٔ ${f.rank + 1}` };
+    }
+    case "source_trust": {
+      const trust = { torob: 1, emalls: 0.8, google: 0.7, web: 0.5, custom: 0.5, agent: 0.7, ...(p.trust ?? {}) };
+      const vals = (f.sources ?? []).map((s) => trust[s.replace(/^agent:.*/, "agent") as keyof typeof trust]).filter((v): v is number => typeof v === "number");
+      if (f.sources === undefined) return NA("فقط برای نتایج کشف");
+      if (!vals.length) return { value: null, note: "منبع نامعلوم" };
+      return { value: clamp01(Math.max(...vals)), note: [...new Set(f.sources)].join("، ") };
+    }
+    case "site_signal": {
+      if (!p.signal || !(p.signal in SIGNAL_PATTERNS)) return { value: null, note: "نشانه تعریف نشده" };
+      if (!f.siteText) return { value: null, note: "متن سایت خوانده نشد" };
+      const hit = SIGNAL_PATTERNS[p.signal].test(f.siteText);
+      return { value: hit ? 1 : 0, note: hit ? "در سایت دیده شد" : "در سایت دیده نشد" };
+    }
+    case "keyword": {
+      const words = (p.keywords ?? []).map(norm).filter(Boolean);
+      if (!words.length) return { value: null, note: "کلمه‌ای تعریف نشده" };
+      const scopes = p.scopes?.length ? p.scopes : (["name", "evidence", "site"] as KeywordScope[]);
+      const texts = scopes.map((s) => haystack(f, s)).filter((t): t is string => t !== null);
+      if (!texts.length) return { value: null, note: "متنی برای بررسی نبود" };
+      const joined = texts.join(" \n ");
+      const found = words.filter((w) => joined.includes(w));
+      const mode = p.match ?? "any";
+      const note = found.length ? `یافت شد: ${found.slice(0, 4).join("، ")}` : "یافت نشد";
+      if (mode === "any") return { value: found.length ? 1 : 0, note };
+      if (mode === "all") return { value: found.length === words.length ? 1 : 0, note };
+      return { value: clamp01(found.length / Math.max(1, Math.min(p.target ?? words.length, words.length))), note: `${found.length} از ${words.length} کلمه` };
+    }
+    case "ai": {
+      const e = f.external?.[c.id];
+      if (!e || !Number.isFinite(e.value)) return { value: null, note: "پاسخ هوشمند نیامده" };
+      return { value: clamp01(e.value), note: e.note ?? "" };
+    }
+  }
+}
+
+/** چه معیارهایی به متن سایت یا مدل هوشمند نیاز دارند؟ برای اینکه فقط در صورت لزوم صفحه خوانده شود. */
+export const needsSiteText = (cfg: ScoringConfig) =>
+  cfg.fetchSites && cfg.criteria.some((c) => c.enabled && (c.kind === "site_signal" || (c.kind === "keyword" && (c.params.scopes ?? []).includes("site"))));
+export const aiCriteria = (cfg: ScoringConfig) => cfg.criteria.filter((c) => c.enabled && c.kind === "ai");
+
+/** امتیاز یک کاندید: میانگین وزنی معیارهای bonus (۰ تا ۱۰۰) منهای penalty؛ required ناقص‌ = حذف. */
+export function scoreCandidate(cfg: ScoringConfig, f: CandidateFacts): ScoreResult {
+  const breakdown: BreakdownItem[] = [];
+  let weighted = 0, total = 0, penalty = 0;
+  let excluded = false;
+  let excludedReason: string | null = null;
+
+  const dom = f.domain ? normalizeDomain(f.domain) ?? f.domain : null;
+  if (dom && cfg.excludeDomains.some((d) => dom === d || dom.endsWith(`.${d}`))) { excluded = true; excludedReason = "دامنه در فهرست حذف است"; }
+  const text = norm(`${f.name} ${f.domain ?? ""}`);
+  const badWord = cfg.excludeKeywords.map(norm).filter(Boolean).find((w) => text.includes(w));
+  if (!excluded && badWord) { excluded = true; excludedReason = `شامل کلمهٔ حذف‌شده «${badWord}»`; }
+
+  for (const c of cfg.criteria) {
+    if (!c.enabled || c.weight <= 0) continue;
+    const { value, note, na } = evalCriterion(c, f);
+    if (na) { breakdown.push({ id: c.id, kind: c.kind, label: c.label, mode: c.mode, weight: c.weight, value: null, points: 0, note: `${note} (در محاسبه نیامد)`, skipped: true }); continue; }
+    const eff = value ?? c.unknownAs;
+    if (c.mode === "required") {
+      if (value !== null && value <= 0 && !excluded) { excluded = true; excludedReason = `شرط الزامی «${c.label}» برقرار نیست`; }
+      breakdown.push({ id: c.id, kind: c.kind, label: c.label, mode: c.mode, weight: c.weight, value, points: 0, note: value === null ? `${note} (شرط بررسی نشد)` : note });
+    } else if (c.mode === "penalty") {
+      const pts = c.weight * (value ?? 0);
+      penalty += pts;
+      breakdown.push({ id: c.id, kind: c.kind, label: c.label, mode: c.mode, weight: c.weight, value, points: -pts, note });
+    } else {
+      weighted += c.weight * eff; total += c.weight;
+      breakdown.push({ id: c.id, kind: c.kind, label: c.label, mode: c.mode, weight: c.weight, value, points: 0, note: value === null ? `${note} (امتیاز خنثی)` : note });
+    }
+  }
+  // سهم هر معیار bonus از ۱۰۰ بعد از نرمال‌سازی وزن‌ها
+  for (const b of breakdown) {
+    if (b.mode !== "bonus" || b.skipped) continue;
+    const c = cfg.criteria.find((x) => x.id === b.id)!;
+    b.points = total > 0 ? Math.round(((c.weight * (b.value ?? c.unknownAs)) / total) * 1000) / 10 : 0;
+  }
+  const base = total > 0 ? (weighted / total) * 100 : 0;
+  const score = Math.max(0, Math.min(100, Math.round(base - penalty)));
+  return { score, breakdown, excluded, excludedReason };
+}
+
+/** سهم درصدی هر معیار bonus از کل ۱۰۰ (برای نمایش وزن‌ها در ویرایشگر). */
+export function weightShares(cfg: ScoringConfig): Record<string, number> {
+  const act = cfg.criteria.filter((c) => c.enabled && c.mode === "bonus" && c.weight > 0);
+  const total = act.reduce((s, c) => s + c.weight, 0);
+  return Object.fromEntries(act.map((c) => [c.id, total ? Math.round((c.weight / total) * 1000) / 10 : 0]));
+}
+
+/** تطبیق ساده بین متن نیاز و متن کاندید (برای کاندیدهای وب که در سیستم نیستند). */
+export function textMatchScore(need: string, ...texts: (string | null | undefined)[]): number {
+  const words = norm(need).split(/[\s,،\-–—/()]+/).filter((w) => w.length >= 3);
+  if (!words.length) return 0;
+  const hay = norm(texts.filter(Boolean).join(" "));
+  if (!hay) return 0;
+  return clamp01(words.filter((w) => hay.includes(w)).length / words.length);
+}
+
+/* ---------- ساخت و اعتبارسنجی پیکربندی ---------- */
+
+let seq = 0;
+export const newCriterionId = (kind: string) => `${kind}_${Date.now().toString(36)}${(seq++).toString(36)}`;
+
+export function makeCriterion(kind: CriterionKind, over: Partial<Criterion> = {}): Criterion {
+  const defaults: Record<CriterionKind, Partial<Criterion>> = {
+    product_match: { weight: 40, unknownAs: 0 },
+    answer_rate: { weight: 30, unknownAs: 0.33 },
+    deal_history: { weight: 20, unknownAs: 0 },
+    active_list: { weight: 10, unknownAs: 0 },
+    partner: { weight: 10, unknownAs: 0 },
+    recency: { weight: 10, unknownAs: 0.5, params: { days: 30 } },
+    contact_ready: { weight: 10, unknownAs: 0.5 },
+    city: { weight: 10, unknownAs: 0.3, params: { cities: [] } },
+    multi_source: { weight: 15, unknownAs: 0.3, params: { target: 3 } },
+    source_rank: { weight: 10, unknownAs: 0.3, params: { span: 20 } },
+    source_trust: { weight: 10, unknownAs: 0.3 },
+    site_signal: { weight: 10, unknownAs: 0.3, params: { signal: "enamad" } },
+    keyword: { weight: 15, unknownAs: 0.2, params: { keywords: [], scopes: ["name", "evidence", "site"], match: "any" } },
+    ai: { weight: 20, unknownAs: 0.3, params: { prompt: "" } },
+  };
+  const d = defaults[kind];
+  return {
+    id: newCriterionId(kind), kind, label: CRITERION_KIND_LABELS[kind], enabled: true, mode: "bonus", weight: 10, unknownAs: 0.3,
+    ...d, ...over, params: { ...(d.params ?? {}), ...(over.params ?? {}) },
+  } as Criterion;
+}
+
+/** پروفایل پیش‌فرض: همان وزن‌های قبلی (۴۰/۳۰/۲۰/۱۰) برای داده داخلی + نشانه‌های وب برای کاندیدهای تازه. */
+export function defaultScoringConfig(): ScoringConfig {
+  return {
+    criteria: [
+      makeCriterion("product_match", { id: "product_match", weight: 40 }),
+      makeCriterion("answer_rate", { id: "answer_rate", weight: 30 }),
+      makeCriterion("deal_history", { id: "deal_history", weight: 20 }),
+      makeCriterion("active_list", { id: "active_list", weight: 10 }),
+      makeCriterion("multi_source", { id: "multi_source", weight: 10, enabled: true }),
+      makeCriterion("source_rank", { id: "source_rank", weight: 10 }),
+    ],
+    minScore: 0, maxResults: 60, excludeDomains: [], excludeKeywords: [],
+    sources: { torob: true, emalls: true, google: true, web: true, custom: true },
+    extraQueries: [], fetchSites: false,
+  };
+}
+
+const num = (v: unknown, lo: number, hi: number, d: number) => (typeof v === "number" && Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : d);
+const strs = (v: unknown, max = 50, len = 80) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string").map((s) => s.trim()).filter(Boolean).slice(0, max).map((s) => s.slice(0, len)) : []);
+
+/** پیکربندی دریافتی (از کاربر/MCP) را به شکل امن و کامل درمی‌آورد. */
+export function sanitizeConfig(raw: unknown): ScoringConfig {
+  const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, any>;
+  const base = defaultScoringConfig();
+  const seen = new Set<string>();
+  const criteria: Criterion[] = (Array.isArray(r.criteria) ? r.criteria : []).slice(0, 40).flatMap((c: any): Criterion[] => {
+    if (!c || !(CRITERION_KINDS as readonly string[]).includes(c.kind)) return [];
+    let id = typeof c.id === "string" && /^[\w-]{1,60}$/.test(c.id) ? c.id : newCriterionId(c.kind);
+    while (seen.has(id)) id = newCriterionId(c.kind);
+    seen.add(id);
+    const p = (c.params && typeof c.params === "object" ? c.params : {}) as Record<string, any>;
+    const params: CriterionParams = {};
+    if (p.keywords) params.keywords = strs(p.keywords, 40, 60);
+    if (p.scopes) params.scopes = (Array.isArray(p.scopes) ? p.scopes : []).filter((s: string) => (KEYWORD_SCOPES as readonly string[]).includes(s));
+    if (p.match && ["any", "all", "count"].includes(p.match)) params.match = p.match;
+    if (p.target != null) params.target = num(p.target, 1, 50, 3);
+    if (p.signal && (SITE_SIGNALS as readonly string[]).includes(p.signal)) params.signal = p.signal;
+    if (p.cities) params.cities = strs(p.cities, 30, 40);
+    if (p.days != null) params.days = num(p.days, 1, 365, 30);
+    if (p.span != null) params.span = num(p.span, 2, 200, 20);
+    if (p.trust && typeof p.trust === "object") params.trust = Object.fromEntries(Object.entries(p.trust).filter(([, v]) => typeof v === "number").map(([k, v]) => [k.slice(0, 30), num(v, 0, 1, 0.5)]));
+    if (typeof p.prompt === "string") params.prompt = p.prompt.slice(0, 400);
+    return [{
+      id, kind: c.kind, label: (typeof c.label === "string" && c.label.trim() ? c.label.trim() : CRITERION_KIND_LABELS[c.kind as CriterionKind]).slice(0, 80),
+      enabled: c.enabled !== false, mode: (CRITERION_MODES as readonly string[]).includes(c.mode) ? c.mode : "bonus",
+      weight: num(c.weight, 0, 100, 10), unknownAs: num(c.unknownAs, 0, 1, 0.3), params,
+    }];
+  });
+  const s = (r.sources ?? {}) as Record<string, any>;
+  return {
+    criteria: Array.isArray(r.criteria) ? criteria : base.criteria,
+    minScore: num(r.minScore, 0, 100, 0), maxResults: Math.round(num(r.maxResults, 1, 200, 60)),
+    excludeDomains: strs(r.excludeDomains, 200, 100).map((d) => normalizeDomain(d) ?? d.toLowerCase()),
+    excludeKeywords: strs(r.excludeKeywords, 100, 60),
+    sources: {
+      torob: s.torob !== false, emalls: s.emalls !== false, google: s.google !== false, web: s.web !== false, custom: s.custom !== false,
+      ...(s.products != null ? { products: Math.round(num(s.products, 1, 20, 3)) } : {}),
+      ...(s.shopsPerProduct != null ? { shopsPerProduct: Math.round(num(s.shopsPerProduct, 1, 40, 12)) } : {}),
+    },
+    extraQueries: strs(r.extraQueries, 10, 120), fetchSites: r.fetchSites === true,
+  };
+}
+
+/** تغییرات «فقط برای این اجرا» روی پروفایل. */
+export interface ScoringOverrides {
+  weights?: Record<string, number>;
+  disable?: string[];
+  extraKeywords?: { word: string; weight?: number; mode?: CriterionMode; scopes?: KeywordScope[] }[];
+  extraQueries?: string[];
+  sources?: Partial<SourceConfig>;
+  minScore?: number;
+  excludeDomains?: string[];
+  fetchSites?: boolean;
+}
+
+export function applyOverrides(cfg: ScoringConfig, o: ScoringOverrides | null | undefined): ScoringConfig {
+  if (!o) return cfg;
+  const out: ScoringConfig = JSON.parse(JSON.stringify(cfg));
+  for (const c of out.criteria) {
+    if (o.weights && o.weights[c.id] != null) c.weight = num(o.weights[c.id], 0, 100, c.weight);
+    if (o.disable?.includes(c.id)) c.enabled = false;
+  }
+  for (const k of (o.extraKeywords ?? []).slice(0, 20)) {
+    const word = k.word?.trim();
+    if (!word) continue;
+    out.criteria.push(makeCriterion("keyword", { label: `کلمه: ${word.slice(0, 30)}`, weight: num(k.weight, 0, 100, 15), mode: k.mode ?? "bonus", params: { keywords: [word.slice(0, 60)], scopes: k.scopes?.length ? k.scopes : ["name", "evidence", "site"], match: "any" } }));
+    if ((k.scopes?.length ? k.scopes : ["site"]).includes("site")) out.fetchSites = o.fetchSites ?? true;
+  }
+  if (o.extraQueries) out.extraQueries = [...new Set([...out.extraQueries, ...strs(o.extraQueries, 10, 120)])].slice(0, 10);
+  if (o.sources) out.sources = { ...out.sources, ...o.sources };
+  if (o.minScore != null) out.minScore = num(o.minScore, 0, 100, out.minScore);
+  if (o.excludeDomains) out.excludeDomains = [...new Set([...out.excludeDomains, ...strs(o.excludeDomains, 100, 100).map((d) => normalizeDomain(d) ?? d)])];
+  if (o.fetchSites != null) out.fetchSites = o.fetchSites;
+  return sanitizeConfig(out);
+}
+
+/** نمونه‌های آمادهٔ معیار برای افزودن سریع در ویرایشگر. */
+export const CRITERION_PRESETS: { key: string; title: string; build: () => Criterion }[] = [
+  ...SITE_SIGNALS.map((s) => ({ key: `signal_${s}`, title: `سایت: ${SITE_SIGNAL_LABELS[s]}`, build: () => makeCriterion("site_signal", { label: SITE_SIGNAL_LABELS[s], params: { signal: s } }) })),
+  { key: "kw_wholesale", title: "کلیدواژه: عمده‌فروشی", build: () => makeCriterion("keyword", { label: "عمده‌فروش", params: { keywords: ["عمده", "عمده فروشی", "همکار"], scopes: ["name", "evidence", "site"], match: "any" } }) },
+  { key: "kw_brand", title: "کلیدواژه: برند / اصالت کالا", build: () => makeCriterion("keyword", { label: "اصالت کالا", params: { keywords: ["اورجینال", "اصل", "نمایندگی رسمی"], scopes: ["name", "evidence", "site"], match: "any" } }) },
+  { key: "city_tehran", title: "شهر: تهران و البرز", build: () => makeCriterion("city", { label: "شهر مطلوب", params: { cities: ["تهران", "کرج"] } }) },
+  { key: "penalty_used", title: "جریمه: کالای دست‌دوم", build: () => makeCriterion("keyword", { label: "کالای دست‌دوم", mode: "penalty", weight: 20, params: { keywords: ["دست دوم", "کارکرده", "استوک"], scopes: ["name", "evidence", "site"], match: "any" } }) },
+];

@@ -30,6 +30,8 @@ export function leadRoutes(deps: AppDeps) {
       const ownerId = c.req.query("ownerId");
       const requestId = intParam(c.req.query("requestId"));
       if (ownerId && !isUuid(ownerId)) fail(400, "شناسهٔ کارشناس نامعتبر است");
+      // نمای لیست همهٔ کارت‌ها را می‌خواهد؛ تخته فقط چند کارت اول هر ستون را
+      const per = Math.min(1000, Math.max(1, intParam(c.req.query("limit")) ?? CARDS_PER_STAGE));
       const where = sql`${ownerId ? sql`l.owner_id = ${ownerId}` : sql`true`} and ${requestId ? sql`l.request_id = ${requestId}` : sql`true`}`;
       const totals = await db.execute<{ stage: StageId; n: number; value: string }>(sql`
         select l.stage, count(*)::int n, coalesce(sum(r.estimated_value), 0)::text value
@@ -38,7 +40,7 @@ export function leadRoutes(deps: AppDeps) {
       for (const t of totals) columns[t.stage] = { total: t.n, value: Number(t.value), cards: [] };
       await Promise.all(STAGES.map(async (s) => {
         const order = s.id === "won" || s.id === "lost" ? sql`l.created_at desc` : sql`l.next_follow_up_at asc nulls last, l.created_at desc`;
-        const rows = await db.execute<LeadRow>(sql`${LEAD_SELECT} where l.stage = ${s.id} and ${where} order by ${order} limit ${CARDS_PER_STAGE}`);
+        const rows = await db.execute<LeadRow>(sql`${LEAD_SELECT} where l.stage = ${s.id} and ${where} order by ${order} limit ${per}`);
         columns[s.id].cards = rows.map(toLeadCard);
       }));
       const owners = await db.select({ id: users.id, name: users.name }).from(users)

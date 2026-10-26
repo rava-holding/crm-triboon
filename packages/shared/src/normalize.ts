@@ -109,3 +109,9 @@ export function classifyNote(note: string | null | undefined): CallOutcome {
   for (const [outcome, re] of RULES) if (re.test(t)) return outcome;
   return "talked";
 }
+
+/** شمارهٔ بین‌المللی بدون + (۰۹۱۲… → ۹۸۹۱۲…) برای لینک واتساپ و تلگرام. */
+export const phoneIntl = (phone: string) => `98${phone.replace(/\D/g, "").replace(/^0/, "")}`;
+export const whatsappLink = (phone: string) => `https://wa.me/${phoneIntl(phone)}`;
+/** لینک شمارهٔ تلگرام؛ اگر آن شماره در تلگرام ثبت باشد، اپ یا نسخهٔ وب مستقیم گفتگو را باز می‌کند. */
+export const telegramLink = (phone: string) => `https://t.me/+${phoneIntl(phone)}`;

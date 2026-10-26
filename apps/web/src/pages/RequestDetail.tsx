@@ -11,6 +11,7 @@ import { assigneeSelectOptions, useAssignees } from "../lib/assignees";
 import { useCan } from "../lib/auth";
 import { useApp } from "../lib/store";
 import { Avatar, Chip, colorFor, EmptyHint, Select } from "../components/ui";
+import { RequestDetailsCard } from "../components/RequestDetailsCard";
 
 const STATUS_TONE: Record<RequestStatus, string> = { open: "sky", in_progress: "gold", done: "growth", cancelled: "rose" };
 
@@ -110,6 +111,8 @@ export default function RequestDetailPage() {
           )}
         </div>
       </section>
+
+      <RequestDetailsCard key={`${r.id}-${r.title}-${r.productId}-${r.attachments.length}`} r={r} />
 
       {ops && (
         <div className="grid gap-5 xl:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">

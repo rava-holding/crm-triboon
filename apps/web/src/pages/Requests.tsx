@@ -5,15 +5,16 @@ import {
   PURPOSES, PURPOSE_LABELS, REQUEST_STATUS_LABELS, faNum, fmtDate, fmtInput, fmtShort, parseToman,
   type NewRequestBody, type Purpose, type RequestItemDto, type SupplierFiltersDto,
 } from "@triboon/shared";
-import { api, ApiError } from "../lib/api";
+import { api, ApiError, uploadFile } from "../lib/api";
 import { useCan } from "../lib/auth";
 import { useApp } from "../lib/store";
 import { assigneeSelectOptions, useAssignees } from "../lib/assignees";
-import { Chip, EmptyHint, Field, Select } from "../components/ui";
+import { Chip, Combobox, EmptyHint, Field, Select } from "../components/ui";
+import { FilePicker, LinksEditor, PendingFiles, type LinkItem } from "../components/RequestExtras";
 import { useNavigate } from "react-router";
 
 export default function RequestsPage() {
-    const can = useCan();
+  const can = useCan();
   const qc = useQueryClient();
   const navigate = useNavigate();
   const { toast } = useApp();
@@ -26,6 +27,11 @@ export default function RequestsPage() {
   const [purpose, setPurpose] = useState<Purpose>("internal_need");
   const [orgId, setOrgId] = useState("");
   const [err, setErr] = useState<ApiError | null>(null);
+  const [description, setDescription] = useState("");
+  const [links, setLinks] = useState<LinkItem[]>([]);
+  const [files, setFiles] = useState<File[]>([]);
+  const [dup, setDup] = useState<{ id: number; code: string; title: string } | null>(null);
+  const [lastPickedName, setLastPickedName] = useState("");
 
   const filters = useQuery({ queryKey: ["suppliers", "filters"], queryFn: () => api<SupplierFiltersDto>("/suppliers/filters"), staleTime: 10 * 60_000, enabled: ops });
   const [filter, setFilter] = useState<"all" | "unassigned" | "me">("all");
@@ -39,27 +45,53 @@ export default function RequestsPage() {
   });
 
   const create = useMutation({
-    mutationFn: (body: NewRequestBody) => api<RequestItemDto>("/requests", { method: "POST", body }),
-    onSuccess: (r) => {
+    mutationFn: async (body: NewRequestBody) => {
+      const r = await api<RequestItemDto>("/requests", { method: "POST", body });
+      // پیوست‌ها بعد از ساخت نیاز آپلود می‌شوند؛ خطای یک فایل نباید ثبت نیاز را خراب کند
+      let failed = 0;
+      for (const f of files) { try { await uploadFile(`/requests/${r.id}/attachments`, f); } catch { failed++; } }
+      return { r, failed };
+    },
+    onSuccess: ({ r, failed }) => {
       qc.invalidateQueries({ queryKey: ["requests"] });
       qc.invalidateQueries({ queryKey: ["dashboard"] });
       toast(`نیاز ${r.code} ثبت شد`, "success");
-      setTitle(""); setProductId(""); setQty(""); setValue(""); setErr(null);
+      if (failed) toast(`${faNum(failed)} پیوست آپلود نشد؛ از صفحهٔ نیاز دوباره امتحان کنید`, "danger");
+      setTitle(""); setProductId(""); setQty(""); setValue(""); setErr(null); setDescription(""); setLinks([]); setFiles([]); setDup(null); setLastPickedName("");
       if (ops) navigate(`/discovery?request=${r.id}`);
     },
-    onError: (e) => setErr(e instanceof ApiError ? e : new ApiError(0, "ثبت نشد")),
+    onError: (e) => {
+      if (e instanceof ApiError && e.status === 409 && e.body?.duplicate) { setDup(e.body.duplicate as { id: number; code: string; title: string }); setErr(null); return; }
+      setErr(e instanceof ApiError ? e : new ApiError(0, "ثبت نشد"));
+    },
   });
 
-  const pickProduct = (v: string) => {
-    setProductId(v);
-    const p = filters.data?.products.find((x) => String(x.id) === v);
-    if (p && !title.trim()) setTitle(p.name);
+  const createProduct = async (name: string) => {
+    const p = await api<{ id: number; name: string; categoryId: number | null; existing: boolean }>("/catalog/products", { method: "POST", body: { name } });
+    await qc.invalidateQueries({ queryKey: ["suppliers", "filters"] });
+    toast(p.existing ? `«${p.name}» از قبل در فهرست بود` : `محصول «${p.name}» اضافه شد`, p.existing ? "info" : "success");
+    return { value: String(p.id), label: p.name };
+  };
+  const createOrg = async (name: string) => {
+    const o = await api<{ id: number; name: string; existing: boolean }>("/catalog/organizations", { method: "POST", body: { name } });
+    await qc.invalidateQueries({ queryKey: ["suppliers", "filters"] });
+    toast(o.existing ? `«${o.name}» از قبل در فهرست بود` : `شرکت «${o.name}» اضافه شد`, o.existing ? "info" : "success");
+    return { value: String(o.id), label: o.name };
   };
 
-  const submit = (e: React.FormEvent) => {
+  const pickProduct = (v: string, label?: string) => {
+    setProductId(v);
+    setDup(null);
+    const p = filters.data?.products.find((x) => String(x.id) === v) ?? (v && label ? { id: Number(v), name: label } : undefined);
+    // عنوان فقط وقتی خالی است یا خودمان قبلاً پرش کرده‌ایم جایگزین می‌شود
+    if (p && (!title.trim() || title === lastPickedName)) { setTitle(p.name); setLastPickedName(p.name); }
+  };
+
+  const submit = (e: React.FormEvent, allowDuplicate = false) => {
     e.preventDefault();
     setErr(null);
     create.mutate({
+      description: description.trim() || null, links: links.map((l) => ({ url: l.url, title: l.title })), ...(allowDuplicate ? { allowDuplicate: true } : {}),
       title: title.trim(), purpose,
       productId: productId ? Number(productId) : null,
       quantity: qty.trim() || null,
@@ -85,13 +117,13 @@ export default function RequestsPage() {
 
         {ops && (
           <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="محصول" hint="برای امتیازدهی دقیق‌تر کشف">
-              <Select value={productId} onChange={pickProduct} placeholder="انتخاب محصول"
-                options={[{ value: "", label: "— بدون محصول —" }, ...(filters.data?.products ?? []).map((p) => ({ value: String(p.id), label: p.name }))]} />
+            <Field label="محصول" hint="جست‌وجو کنید؛ اگر نبود اضافه‌اش کنید">
+              <Combobox value={productId} onChange={pickProduct} placeholder="انتخاب یا جست‌وجوی محصول" emptyLabel="— بدون محصول —" createNoun="محصول" ariaLabel="محصول"
+                options={(filters.data?.products ?? []).map((p) => ({ value: String(p.id), label: p.name }))} onCreate={createProduct} />
             </Field>
-            <Field label="شرکت درخواست‌دهنده">
-              <Select value={orgId} onChange={setOrgId} placeholder="—"
-                options={[{ value: "", label: "—" }, ...(filters.data?.organizations ?? []).map((o) => ({ value: String(o.id), label: o.name }))]} />
+            <Field label="شرکت درخواست‌دهنده" hint="جست‌وجو یا افزودن">
+              <Combobox value={orgId} onChange={setOrgId} placeholder="انتخاب یا جست‌وجوی شرکت" emptyLabel="— بدون شرکت —" createNoun="شرکت" ariaLabel="شرکت درخواست‌دهنده"
+                options={(filters.data?.organizations ?? []).map((o) => ({ value: String(o.id), label: o.name }))} onCreate={createOrg} />
             </Field>
           </div>
         )}
@@ -113,6 +145,27 @@ export default function RequestsPage() {
             ))}
           </div>
         </Field>
+
+        <Field label="توضیحات بیشتر" hint="اختیاری — مشخصات، برند مدنظر، شرایط تحویل…" error={err?.fields?.description}>
+          <textarea value={description} onChange={(e) => setDescription(e.target.value)} rows={3} maxLength={4000} className="field resize-y text-[12.5px]" placeholder="هر چیزی که تیم تهاتر باید بداند" />
+        </Field>
+        <Field label="لینک‌های مرجع" hint="اختیاری — صفحهٔ محصول، نمونه یا فروشگاه مدنظر">
+          <LinksEditor links={links} onChange={setLinks} />
+        </Field>
+        <Field label="عکس و فایل" hint="اختیاری — تا ۱۰ فایل">
+          <PendingFiles files={files} onRemove={(i) => setFiles((f) => f.filter((_, j) => j !== i))} />
+          <FilePicker files={files} onAdd={(f) => setFiles((x) => [...x, ...f])} busy={create.isPending} />
+        </Field>
+
+        {dup && (
+          <div className="rounded-2xl border border-gold/40 bg-gold/10 p-3 text-[12px] font-bold text-gold-deep">
+            نیاز بازِ مشابهی از قبل هست: <button type="button" onClick={() => navigate(`/request/${dup.id}`)} className="underline">{dup.code} — {dup.title}</button>
+            <div className="mt-2 flex flex-wrap gap-2">
+              <button type="button" onClick={() => navigate(`/request/${dup.id}`)} className="btn-ghost px-3 py-1.5 text-[11.5px]">دیدن همان نیاز</button>
+              <button type="button" onClick={(e) => submit(e, true)} className="btn-triboon px-3 py-1.5 text-[11.5px]">بازهم نیاز جدید ثبت شود</button>
+            </div>
+          </div>
+        )}
 
         {err && <p className="rounded-xl bg-rose-soft/10 px-3 py-2 text-[11.5px] font-bold text-rose-soft">{err.message}</p>}
         <button disabled={create.isPending || title.trim().length < 2} className="btn-triboon w-full justify-center py-3 text-[13px] disabled:opacity-50">
@@ -138,7 +191,7 @@ export default function RequestsPage() {
               <div className="min-w-[150px] flex-1">
                 <button onClick={() => navigate(`/request/${r.id}`)} className="block max-w-full truncate text-start text-[12.5px] font-extrabold text-navy-deep hover:underline">{r.title}</button>
                 <div className="mt-0.5 truncate text-[10.5px] font-bold text-mist">
-                  {[r.organization, r.quantity, r.estimatedValue ? fmtShort(r.estimatedValue) : null, fmtDate(new Date(r.createdAt))].filter(Boolean).join(" · ")}
+                  {[r.product, r.organization, r.quantity, r.estimatedValue ? fmtShort(r.estimatedValue) : null, fmtDate(new Date(r.createdAt))].filter(Boolean).join(" · ")}
                 </div>
               </div>
               {ops && (canAssign ? (

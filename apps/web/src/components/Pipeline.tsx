@@ -1,9 +1,10 @@
 import { useMemo, useState, type DragEvent } from "react";
+import { PipelineList } from "./PipelineList";
 import { AnimatePresence, motion } from "framer-motion";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router";
 import {
-  ArrowLeft, CalendarClock, ExternalLink, GitMerge, GripVertical, MoreVertical, PhoneCall, Trophy, X, XCircle,
+  ArrowLeft, CalendarClock, ExternalLink, GitMerge, GripVertical, LayoutGrid, List, MoreVertical, PhoneCall, Trophy, X, XCircle,
 } from "lucide-react";
 import {
   LOST_REASONS, OUTCOME_LABELS, STAGES, faNum, fmtDate, fmtShort, fmtTime, fmtToman, followUpTone, relDay, stageById,
@@ -17,7 +18,7 @@ import { DealFormModal, type DealFormTarget } from "./DealForm";
 import { LogCallModal, type LogCallTarget } from "./LogCallModal";
 import { DealLinesSummary } from "../pages/Deals";
 import { assigneeSelectOptions, useAssignees } from "../lib/assignees";
-import { Avatar, Chip, colorFor, DetailModeToggle, Drawer, EmptyHint, Modal, Select } from "./ui";
+import { Avatar, Chip, colorFor, DetailModeToggle, Drawer, EmptyHint, Modal, PhoneActions, Select } from "./ui";
 
 const dateOf = (iso: string | null) => (iso ? new Date(iso) : null);
 const invalidate = (qc: ReturnType<typeof useQueryClient>) => {
@@ -66,7 +67,12 @@ export default function Pipeline() {
   const [menuFor, setMenuFor] = useState<string | null>(null);
   const { request, layer } = useStageMove();
 
-  const board = useQuery({ queryKey: ["leads", "board", ownerId], queryFn: () => api<BoardDto>(`/leads/board${ownerId ? `?ownerId=${ownerId}` : ""}`) });
+  const [view, setViewState] = useState<"board" | "list">(() => { try { return localStorage.getItem("pipeline.view") === "list" ? "list" : "board"; } catch { return "board"; } });
+  const setView = (v: "board" | "list") => { setViewState(v); try { localStorage.setItem("pipeline.view", v); } catch { /* ذخیره‌سازی در دسترس نیست */ } };
+  const board = useQuery({
+    queryKey: ["leads", "board", ownerId, view],
+    queryFn: () => api<BoardDto>(`/leads/board?${[ownerId ? `ownerId=${ownerId}` : "", view === "list" ? "limit=400" : ""].filter(Boolean).join("&")}`),
+  });
   const dash = useQuery({ queryKey: ["dashboard"], queryFn: () => api<DashboardDto>("/dashboard"), enabled: can("dashboard.view") });
 
   const cols = board.data?.columns;
@@ -98,6 +104,12 @@ export default function Pipeline() {
         <Divider />
         <Stat label="توافق ماه" value={dash.data ? `${faNum(dash.data.kpis.monthDeals)} · ${fmtShort(dash.data.kpis.monthDealsValue)}` : "—"} color="#008a76" />
         <div className="ms-auto flex flex-wrap items-center gap-2">
+          <div className="me-2 flex rounded-full border border-navy/12 bg-panel p-0.5" role="group" aria-label="نحوهٔ نمایش">
+            {([["board", "تخته", LayoutGrid], ["list", "لیست", List]] as const).map(([id, label, Icon]) => (
+              <button key={id} onClick={() => setView(id)} aria-pressed={view === id}
+                className={`flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-extrabold transition ${view === id ? "bg-vio text-white" : "text-mist hover:text-navy"}`}><Icon size={13} /> {label}</button>
+            ))}
+          </div>
           <span className="text-[10px] font-black text-mist">کارشناس:</span>
           <FilterChip on={ownerId === ""} onClick={() => setOwnerId("")}>همه</FilterChip>
           {board.data?.owners.map((o) => (
@@ -109,9 +121,11 @@ export default function Pipeline() {
       {board.isPending && <p className="py-10 text-center text-[12px] font-bold text-mist">در حال بارگذاری…</p>}
       {board.isError && <p className="py-10 text-center text-[12px] font-bold text-rose-soft">بارگذاری تخته انجام نشد</p>}
 
-      {cols && (
+      {cols && view === "list" && <PipelineList cols={cols} onOpen={setOpenLead} onMove={request} />}
+
+      {cols && view === "board" && (
         <div className="relative">
-          <div className="scroll-thin -mx-4 flex snap-x snap-mandatory gap-3 overflow-x-auto px-4 pb-4 sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8 scroll-px-4 sm:scroll-px-6 lg:scroll-px-8">
+          <div className="scroll-thin -mx-4 flex h-[calc(100dvh-235px)] min-h-[420px] snap-x snap-mandatory gap-3 overflow-x-auto px-4 pb-2 sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8 scroll-px-4 sm:scroll-px-6 lg:scroll-px-8">
             {STAGES.map((stage) => {
               const col = cols[stage.id];
               const isOver = overStage === stage.id;
@@ -121,7 +135,7 @@ export default function Pipeline() {
                   onDragOver={(e) => { e.preventDefault(); setOverStage(stage.id); }}
                   onDragLeave={() => setOverStage((s) => (s === stage.id ? null : s))}
                   onDrop={(e) => onDrop(e, stage.id)}
-                  className={`flex w-[280px] shrink-0 snap-start flex-col rounded-2xl border transition-all duration-200 sm:w-[292px] ${
+                  className={`flex h-full w-[280px] shrink-0 snap-start flex-col rounded-2xl border transition-all duration-200 sm:w-[292px] ${
                     isOver ? "scale-[1.015] border-mint/50 bg-mint/[0.04] shadow-lg" : "border-navy/8 bg-panel/55"}`}
                   style={{ background: isOver ? undefined : stage.soft }}
                 >
@@ -132,7 +146,7 @@ export default function Pipeline() {
                     <span className="mr-auto text-[9.5px] font-bold text-mist/80 tabular-nums">{col.value > 0 ? fmtShort(col.value) : ""}</span>
                   </header>
                   <p className="px-3.5 pb-2 text-[9px] font-bold text-mist/70">{stage.hint}</p>
-                  <div className="scroll-thin flex-1 space-y-2 overflow-y-auto px-2.5 pb-3" style={{ maxHeight: "calc(100dvh - 330px)", minHeight: 120 }}>
+                  <div className="scroll-thin min-h-0 flex-1 space-y-2 overflow-y-auto px-2.5 pb-3">
                     <AnimatePresence>
                       {col.cards.map((d) => (
                         <LeadCard key={d.id} lead={d} stageColor={stage.color}
@@ -190,10 +204,11 @@ function LeadCard({ lead: d, stageColor, dragging, menuOpen, onMenuToggle, onMen
   const tone = followUpTone(follow);
   const isWon = d.stage === "won";
   const isLost = d.stage === "lost";
+  const overdue = tone === "overdue" && !isWon && !isLost;
   return (
     <div draggable onDragStart={onDragStart} onDragEnd={onDragEnd}
       className={`drag-card group relative rounded-xl border bg-panel p-3 shadow-sm transition-shadow hover:shadow-md ${dragging ? "drag-ghost" : ""} ${
-        isWon ? "border-growth/35" : isLost ? "border-rose-soft/25 opacity-75" : "border-navy/10 hover:border-mint/30"}`}>
+        isWon ? "border-growth/35" : isLost ? "border-rose-soft/25 opacity-75" : overdue ? "border-navy/10 border-s-2 border-s-rose-soft hover:border-mint/30" : "border-navy/10 hover:border-mint/30"}`}>
       <motion.div layout initial={{ opacity: 0, y: 14, scale: 0.97 }} animate={{ opacity: 1, y: 0, scale: 1 }} transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}>
         {isWon && <span className="absolute inset-x-0 top-0 h-0.5 rounded-t-xl bg-growth" />}
         {isLost && <span className="absolute inset-x-0 top-0 h-0.5 rounded-t-xl bg-rose-soft/70" />}
@@ -201,7 +216,6 @@ function LeadCard({ lead: d, stageColor, dragging, menuOpen, onMenuToggle, onMen
           <button onClick={onOpen} className="min-w-0 flex-1 text-start">
             <div className="flex items-center gap-1.5">
               <h4 className="truncate text-[12px] font-black text-navy-deep" dir="ltr">{d.supplierName}</h4>
-              {tone === "overdue" && !isWon && !isLost && <span className="size-1.5 shrink-0 animate-ping rounded-full bg-rose-soft" />}
             </div>
             <p className="mt-0.5 truncate text-[10px] font-bold text-mist">{d.requestTitle}</p>
           </button>
@@ -339,7 +353,7 @@ function LeadDrawer({ leadId }: { leadId: string }) {
             {d.contacts.slice(0, 3).map((c) => (
               <div key={c.id} className="flex items-center justify-between gap-3 text-[11.5px] font-bold text-navy">
                 <span>{c.name ?? "بدون نام"}</span>
-                {c.phone ? <a href={`tel:+98${c.phone.slice(1)}`} dir="ltr" className="flex items-center gap-1 text-vio"><PhoneCall size={12} /> {c.phoneDisplay}</a>
+                {c.phone ? <PhoneActions phone={c.phone} display={c.phoneDisplay} size="sm" />
                   : <span className="text-mist">{c.channel === "whatsapp" ? "واتس‌اپ" : c.channel === "meet" ? "گوگل میت" : "بدون شماره"}</span>}
               </div>
             ))}

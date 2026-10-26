@@ -71,6 +71,20 @@
       "when": 1793027940598,
       "tag": "0009_phase6_agent_discovery",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1793040595361,
+      "tag": "0010_request_details",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1793041218035,
+      "tag": "0011_user_avatars",
+      "breakpoints": true
     }
   ]
 }
