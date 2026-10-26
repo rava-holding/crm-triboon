@@ -423,6 +423,21 @@ export const discoveryCandidates = pgTable("discovery_candidates", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [uniqueIndex("candidates_request_domain_uq").on(t.requestId, t.domain)]);
 
+/** توکن شخصی API/MCP؛ فقط هش ذخیره می‌شود. scope=read فقط درخواست‌های GET را می‌پذیرد. */
+export const apiTokens = pgTable("api_tokens", {
+  id: serial("id").primaryKey(),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  name: text("name").notNull(),
+  tokenHash: text("token_hash").notNull().unique(),
+  /** چند نویسهٔ اول توکن برای شناسایی در فهرست */
+  prefix: text("prefix").notNull(),
+  scope: text("scope").notNull().default("write"),
+  expiresAt: timestamp("expires_at", { withTimezone: true }),
+  revokedAt: timestamp("revoked_at", { withTimezone: true }),
+  lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [index("api_tokens_user_idx").on(t.userId)]);
+
 /** تاریخچهٔ تغییرات هر سرنخ (ساخت، تغییر مرحله، تغییر مالک، توافق) برای پیگیری و گزارش‌ها. */
 export const leadEvents = pgTable("lead_events", {
   id: bigserial("id", { mode: "number" }).primaryKey(),

@@ -17,6 +17,8 @@ import { commissionRoutes } from "./routes/commissions";
 import { settlementRoutes } from "./routes/settlements";
 import { discoveryRoutes } from "./routes/discovery";
 import { integrationRoutes } from "./routes/integrations";
+import { auditRoutes } from "./routes/audit";
+import { tokenRoutes } from "./routes/tokens";
 import { reportRoutes } from "./routes/reports";
 import { dashboardRoutes } from "./routes/dashboard";
 import { requestRoutes } from "./routes/requests";
@@ -51,6 +53,8 @@ export function createApp(deps: AppDeps) {
   app.route("/requests", requestRoutes(deps));
   app.route("/dashboard", dashboardRoutes(deps));
   app.route("/reports", reportRoutes(deps));
+  app.route("/tokens", tokenRoutes(deps));
+  app.route("/audit", auditRoutes(deps));
   app.route("/discovery", discoveryRoutes(deps));
   app.route("/integrations", integrationRoutes(deps));
   app.route("/commissions", commissionRoutes(deps));

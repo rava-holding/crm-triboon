@@ -1,18 +1,18 @@
 import { Hono } from "hono";
-import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import { z } from "zod";
 import {
   CREDIT_KINDS, DEAL_LINE_KINDS, periodOfIso, type DealDto, type DealLineKind,
 } from "@triboon/shared";
 import type { Db } from "../db/client";
 import {
-  barterLists, creditLedger, dealLines, deals, leads, organizations, suppliers, users,
+  barterLists, creditLedger, dealLines, deals, leads, organizations, settlements, suppliers, users,
 } from "../db/schema";
 import { fail, parseBody, type AppDeps, type AppEnv } from "../context";
 import { audit } from "../lib/audit";
 import { intParam, isUuid } from "../lib/validate";
 import { requireAuth, requirePerm } from "../auth/middleware";
-import { syncDealEntries } from "../commissions/service";
+import { reconcileAdjustments, syncDealEntries } from "../commissions/service";
 import { recordLeadEvents } from "../lib/lead-events";
 
 const isoDay = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "تاریخ نامعتبر است").refine((s) => !Number.isNaN(Date.parse(s)), "تاریخ نامعتبر است");
@@ -180,6 +180,34 @@ export function dealRoutes(deps: AppDeps) {
       });
       const [created] = await loadDeals(db, eq(deals.id, id));
       return c.json(created, 201);
+    })
+
+    /** حذف توافق با دلیل؛ فقط وقتی تسویهٔ ماهش بسته نشده. اعتبار ثبت‌شده و کمیسیون‌هایش هم حذف می‌شوند. */
+    .delete("/:id", requirePerm("deals.delete"), async (c) => {
+      const id = c.req.param("id");
+      if (!isUuid(id)) fail(404, "توافق پیدا نشد");
+      const { reason } = await parseBody(c, z.object({ reason: z.string().trim().min(3, "دلیل حذف را بنویسید").max(300) }));
+      const [before] = await loadDeals(db, eq(deals.id, id));
+      if (!before) fail(404, "توافق پیدا نشد");
+      const [locked] = await db.select({ id: settlements.id }).from(settlements)
+        .where(and(eq(settlements.period, before.period), eq(settlements.payeeId, before.specialistId ?? "00000000-0000-0000-0000-000000000000"), ne(settlements.status, "draft")));
+      if (locked) fail(409, "تسویهٔ این ماه بسته شده؛ حذف ممکن نیست (برای اصلاح، توافق را ویرایش کنید)");
+      const [row] = await db.select({ leadId: deals.leadId, specialistId: deals.specialistId }).from(deals).where(eq(deals.id, id));
+      await db.transaction(async (tx) => {
+        await tx.delete(creditLedger).where(eq(creditLedger.dealId, id));
+        await tx.delete(deals).where(eq(deals.id, id));
+        if (row?.leadId) {
+          const [lead] = await tx.select({ stage: leads.stage, requestId: leads.requestId }).from(leads).where(eq(leads.id, row.leadId));
+          const [other] = await tx.select({ id: deals.id }).from(deals).where(eq(deals.leadId, row.leadId)).limit(1);
+          if (lead?.stage === "won" && !other) {
+            await tx.update(leads).set({ stage: "negotiating" }).where(eq(leads.id, row.leadId));
+            await recordLeadEvents(tx, [{ leadId: row.leadId, requestId: lead.requestId, type: "stage", fromStage: "won", toStage: "negotiating", actorId: c.var.user.id, note: `حذف توافق: ${reason}` }]);
+          }
+        }
+        if (row?.specialistId) await reconcileAdjustments(tx, row.specialistId);
+        await audit(tx, { actorId: c.var.user.id, action: "delete", entity: "deal", entityId: id, before, after: { reason } });
+      });
+      return c.json({ ok: true });
     })
 
     /** ویرایش توافق؛ تغییر تاریخ، دورهٔ تسویه را هم عوض می‌کند. با ارسال lines، خطوط و اعتبار ثبت‌شده بازنویسی می‌شوند. */

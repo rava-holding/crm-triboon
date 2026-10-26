@@ -19,7 +19,11 @@ export const PERMISSIONS = {
   /** اساین نیاز/سرنخ به یک نفر و تغییر مسئول */
   "requests.assign": ["admin", "manager"],
   "reports.view": ["admin", "manager", "finance", "specialist"],
+  /** ساخت توکن شخصی API/MCP */
+  "mcp.use": ["admin", "manager", "finance", "specialist"],
   "deals.view": ["admin", "manager", "finance", "specialist"],
+  /** حذف توافق (با دلیل، فقط در ماه باز) */
+  "deals.delete": ["admin"],
   "deals.manage": ["admin", "manager", "specialist"],
   /** کمیسیون و تسویه: کارشناس فقط تسویهٔ خودش را می‌بیند (در API محدود می‌شود). */
   "commissions.view": ["admin", "manager", "finance", "specialist"],

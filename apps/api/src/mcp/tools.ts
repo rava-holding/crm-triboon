@@ -1,0 +1,330 @@
+import { z } from "zod";
+import {
+  CALL_OUTCOMES, CREDIT_KINDS, DEAL_LINE_KINDS, DEAL_LINE_LABELS, LINE_TYPES, LOST_REASONS, PAY_MODES, PURPOSES, REQUEST_STATUSES, STAGES, fmtToman, normalizeDomain,
+  type Permission,
+} from "@triboon/shared";
+import type { ApiResult, Client, Method } from "./dispatch";
+
+/** تعریف یک ابزار MCP: نگاشت به یک درخواست API (یا یک اجرای ترکیبی)، با مجوز لازم و در صورت پرریسک بودن، سازندهٔ خلاصهٔ تأیید. */
+export interface ToolDef {
+  name: string;
+  title: string;
+  description: string;
+  shape: z.ZodRawShape;
+  perm?: Permission;
+  readOnly?: boolean;
+  destructive?: boolean;
+  method?: Method;
+  path?: (a: any) => string;
+  query?: (a: any) => Record<string, unknown>;
+  body?: (a: any) => unknown;
+  run?: (a: any, call: Client) => Promise<ApiResult>;
+  post?: (data: any, a: any) => unknown;
+  /** خلاصهٔ فارسی برای تأیید؛ null یعنی این فراخوانی پرریسک نیست */
+  risk?: (a: any, call: Client) => Promise<string | null> | string | null;
+}
+
+const uuid = (what: string) => z.string().uuid().describe(`${what} (UUID)`);
+const iso = (what: string) => z.string().regex(/^\d{4}-\d{2}-\d{2}$/).describe(`${what}، میلادی YYYY-MM-DD`);
+const period = z.string().regex(/^\d{4}-\d{2}$/).describe("دورهٔ شمسی مثل 1405-05");
+const toman = (what: string) => z.number().int().positive().describe(`${what} به تومان (عدد صحیح)`);
+const page = z.number().int().min(1).optional().describe("شمارهٔ صفحه");
+const confirm = { confirm_token: z.string().optional().describe("فقط بعد از دریافت confirmation_required و تأیید کاربر پر شود") };
+
+const PAYER = z.enum(["triboon", "kousha"]);
+const dealLine = z.object({
+  kind: z.enum(DEAL_LINE_KINDS).describe(Object.entries(DEAL_LINE_LABELS).map(([k, v]) => `${k}=${v}`).join("، ")),
+  amount: toman("مبلغ ردیف"),
+  listKind: z.enum(["reportage", "backlink"]).optional().describe("فقط برای list_media"),
+});
+const dealFields = {
+  dealDate: iso("تاریخ توافق (تعیین‌کنندهٔ دورهٔ تسویه)"),
+  lines: z.array(dealLine).min(1).max(20),
+  leadId: uuid("سرنخ مرتبط").optional(),
+  recipientOrgId: z.number().int().positive().optional().describe("شناسهٔ سازمان دریافت‌کنندهٔ رسانه (از list_organizations)"),
+  goods: z.string().optional(), note: z.string().optional(),
+  isAsset: z.boolean().optional().describe("دارایی؟ (نرخ کمیسیون متفاوت)"),
+  cashPaidAmount: z.number().int().min(0).optional().describe("نقدی که تریبون روی تهاتر پرداخته، تومان"),
+  resoldTo: z.string().optional(), usage: z.enum(["unknown", "used", "unused"]).optional(),
+};
+const linesText = (lines: { kind: string; amount: number; listKind?: string }[]) =>
+  lines.map((l) => `${DEAL_LINE_LABELS[l.kind as keyof typeof DEAL_LINE_LABELS] ?? l.kind}${l.listKind ? ` (${l.listKind === "reportage" ? "رپورتاژ" : "بک‌لینک"})` : ""}: ${fmtToman(l.amount)}`).join("، ");
+const nameOf = async (call: Client, path: string, pick: (d: any) => string | undefined) => {
+  const r = await call("GET", path);
+  return r.status === 200 ? pick(r.data) ?? "نامشخص" : "نامشخص";
+};
+
+/** برای خروجی‌های بزرگ: فقط نمونه برمی‌گردد تا پنجرهٔ ایجنت پر نشود. */
+const capBoard = (data: any, a: any) => {
+  if (!data?.columns) return data;
+  const stage = a.stage as string | undefined;
+  const limit = a.limit ?? 15;
+  return {
+    owners: data.owners,
+    columns: Object.fromEntries(Object.entries<any>(data.columns).filter(([k]) => !stage || k === stage).map(([k, c]) => [k, { total: c.total, value: c.value, shown: Math.min(c.cards.length, limit), cards: c.cards.slice(0, limit) }])),
+    note: "برای دیدن مرحلهٔ مشخص stage و limit بدهید.",
+  };
+};
+
+const READ = { readOnly: true } as const;
+
+export const TOOLS: ToolDef[] = [
+  /* ---------- مرجع ---------- */
+  { name: "whoami", title: "کاربر جاری", description: "کاربر و نقش فعلی (نقش تعیین می‌کند چه ابزارهایی کار می‌کنند).", shape: {}, ...READ, method: "GET", path: () => "/api/auth/me" },
+  { name: "list_assignable_users", title: "کارشناسان قابل اساین", description: "کاربران فعال با نقش admin/manager/specialist؛ برای اساین نیاز یا سرنخ.", shape: {}, ...READ, perm: "pipeline.work", method: "GET", path: () => "/api/requests/assignees" },
+  { name: "list_organizations", title: "سازمان‌های گروه", description: "تریبون، آویشه، ایماژ، یکتانت، کوشا (شخصی) با شناسه.", shape: {}, ...READ, method: "GET", path: () => "/api/organizations" },
+  { name: "list_catalog", title: "دسته‌ها و محصولات", description: "دسته‌ها، محصولات استاندارد و سازمان‌ها برای فیلتر و ساخت نیاز.", shape: {}, ...READ, perm: "pipeline.work", method: "GET", path: () => "/api/suppliers/filters" },
+  { name: "get_settings", title: "تنظیمات", description: "همهٔ تنظیمات سامانه (مقدار کلیدهای محرمانه هرگز نمایش داده نمی‌شود).", shape: {}, ...READ, perm: "settings.view", method: "GET", path: () => "/api/settings" },
+  {
+    name: "update_setting", title: "تغییر تنظیم", description: "تغییر یک تنظیم غیرمحرمانه (کلیدهای secret فقط از پنل).", shape: { key: z.string(), value: z.union([z.string(), z.number(), z.boolean()]), ...confirm },
+    perm: "settings.manage", method: "PUT", path: (a) => `/api/settings/${encodeURIComponent(a.key)}`, body: (a) => ({ value: a.value }),
+    risk: (a) => `تغییر تنظیم «${a.key}» به «${String(a.value)}»`,
+  },
+
+  /* ---------- تأمین‌کننده ---------- */
+  {
+    name: "search_suppliers", title: "جست‌وجوی تأمین‌کننده", description: "جست‌وجو با نام/دامنه/مخاطب/تلفن و فیلتر دسته، محصول، سازمان، پارتنر یکتانت یا «تماس نگیرید». ۴۰ مورد در هر صفحه.",
+    shape: { q: z.string().optional(), categoryId: z.number().int().optional(), productId: z.number().int().optional(), orgId: z.number().int().optional(), partner: z.boolean().optional(), doNotContact: z.boolean().optional(), page },
+    ...READ, perm: "pipeline.work", method: "GET", path: () => "/api/suppliers",
+    query: (a) => ({ q: a.q, categoryId: a.categoryId, productId: a.productId, orgId: a.orgId, partner: a.partner ? "1" : undefined, dnc: a.doNotContact ? "1" : undefined, page: a.page }),
+  },
+  { name: "get_supplier", title: "جزئیات تأمین‌کننده", description: "مخاطب‌ها، سرنخ‌ها، تاریخچهٔ تماس و سابقهٔ پارتنر.", shape: { supplierId: uuid("تأمین‌کننده") }, ...READ, perm: "pipeline.work", method: "GET", path: (a) => `/api/suppliers/${a.supplierId}` },
+  {
+    name: "create_supplier", title: "ساخت تأمین‌کننده", description: "تأمین‌کنندهٔ دستی؛ دامنهٔ تکراری ۴۰۹ می‌دهد و شناسهٔ موجود را برمی‌گرداند.",
+    shape: { name: z.string().min(2), domain: z.string().optional(), city: z.string().optional(), contactName: z.string().optional(), phone: z.string().optional() },
+    perm: "pipeline.work", method: "POST", path: () => "/api/suppliers", body: (a) => a,
+  },
+  {
+    name: "update_supplier", title: "ویرایش تأمین‌کننده", description: "نام، شهر، یادداشت یا پرچم «تماس نگیرید».",
+    shape: { supplierId: uuid("تأمین‌کننده"), name: z.string().optional(), city: z.string().nullable().optional(), notes: z.string().nullable().optional(), doNotContact: z.boolean().optional() },
+    perm: "pipeline.work", method: "PATCH", path: (a) => `/api/suppliers/${a.supplierId}`, body: ({ supplierId: _s, ...rest }) => rest,
+  },
+
+  /* ---------- نیازها ---------- */
+  {
+    name: "list_requests", title: "فهرست نیازها", description: "نیازهای تهاتر با مسئول، وضعیت و شمار سرنخ‌ها. assignee: me | unassigned | شناسهٔ کاربر. ۲۰۰ مورد آخر.",
+    shape: { q: z.string().optional(), assignee: z.string().optional(), status: z.enum(REQUEST_STATUSES).optional(), orgId: z.number().int().optional() },
+    ...READ, method: "GET", path: () => "/api/requests", query: (a) => a,
+  },
+  { name: "get_request", title: "جزئیات نیاز", description: "نیاز با سرنخ‌هایش (برای شرکت‌های گروه فقط شمارش).", shape: { requestId: z.number().int() }, ...READ, method: "GET", path: (a) => `/api/requests/${a.requestId}` },
+  { name: "get_request_timeline", title: "تاریخچهٔ نیاز", description: "رویدادهای سرنخ‌ها و تماس‌های یک نیاز، تازه‌ترین اول.", shape: { requestId: z.number().int() }, ...READ, perm: "pipeline.work", method: "GET", path: (a) => `/api/requests/${a.requestId}/timeline` },
+  {
+    name: "create_request", title: "ثبت نیاز", description: "نیاز تهاتر تازه (کد BTR-… خودکار). برای شرکت‌های گروه همیشه سازمان خودشان.",
+    shape: { title: z.string().min(2), purpose: z.enum(PURPOSES).optional(), productId: z.number().int().optional(), categoryId: z.number().int().optional(), quantity: z.string().optional(), estimatedValue: toman("ارزش برآوردی").optional(), organizationId: z.number().int().optional() },
+    perm: "requests.create", method: "POST", path: () => "/api/requests", body: (a) => a,
+  },
+  {
+    name: "assign_request", title: "اساین نیاز", description: "نیاز را به یک کارشناس بسپارید؛ با cascadeLeads سرنخ‌های باز هم به او می‌روند. فقط مدیر.",
+    shape: { requestId: z.number().int(), assigneeId: uuid("کارشناس"), cascadeLeads: z.boolean().optional(), ...confirm },
+    perm: "requests.assign", method: "POST", path: (a) => `/api/requests/${a.requestId}/assign`, body: (a) => ({ assigneeId: a.assigneeId, cascadeLeads: a.cascadeLeads ?? false }),
+    risk: async (a, call) => {
+      const [who, req] = await Promise.all([
+        nameOf(call, "/api/requests/assignees", (d) => d.find((u: any) => u.id === a.assigneeId)?.name),
+        nameOf(call, `/api/requests/${a.requestId}`, (d) => `${d.code} — ${d.title}${d.assignee ? ` (مسئول فعلی: ${d.assignee})` : ""}`),
+      ]);
+      return a.cascadeLeads ? `اساین نیاز ${req} به «${who}» و انتقال سرنخ‌های باز آن` : null;
+    },
+  },
+  {
+    name: "update_request", title: "تغییر وضعیت نیاز", description: "وضعیت (open/in_progress/done/cancelled) یا مسئول نیاز. فقط مدیر؛ لغو نیاز پرریسک است.",
+    shape: { requestId: z.number().int(), status: z.enum(REQUEST_STATUSES).optional(), assigneeId: uuid("مسئول").nullable().optional(), ...confirm },
+    perm: "requests.assign", method: "PATCH", path: (a) => `/api/requests/${a.requestId}`, body: ({ requestId: _r, ...rest }) => rest,
+    risk: async (a, call) => (a.status === "cancelled" ? `لغو نیاز ${await nameOf(call, `/api/requests/${a.requestId}`, (d) => `${d.code} — ${d.title}`)}` : null),
+  },
+  { name: "get_candidates", title: "کاندیدهای داخلی نیاز", description: "تأمین‌کننده‌های موجود با امتیاز واقعی (تطابق محصول ۴۰، نرخ پاسخ ۳۰، سابقهٔ توافق ۲۰، حضور در لیست ۱۰). q برای جست‌وجوی آزاد.", shape: { requestId: z.number().int(), q: z.string().optional() }, ...READ, perm: "pipeline.work", method: "GET", path: (a) => `/api/requests/${a.requestId}/candidates`, query: (a) => ({ q: a.q }) },
+  {
+    name: "add_leads", title: "افزودن سرنخ به نیاز", description: "تأمین‌کننده‌ها را به پایپ‌لاین نیاز می‌افزاید (مرحلهٔ «جدید»؛ مسئول = مسئول نیاز). بیش از ۱۰ مورد نیاز به تأیید دارد.",
+    shape: { requestId: z.number().int(), supplierIds: z.array(uuid("تأمین‌کننده")).min(1).max(50), ...confirm },
+    perm: "pipeline.work", method: "POST", path: (a) => `/api/requests/${a.requestId}/leads`, body: (a) => ({ supplierIds: a.supplierIds }),
+    risk: (a) => (a.supplierIds.length > 10 ? `افزودن ${a.supplierIds.length} تأمین‌کننده به پایپ‌لاین نیاز ${a.requestId}` : null),
+  },
+
+  /* ---------- سرنخ و پایپ‌لاین ---------- */
+  {
+    name: "get_board", title: "تختهٔ پایپ‌لاین", description: "تعداد و ارزش هر مرحله و نمونهٔ کارت‌ها. stages: new, queued, contacted, negotiating, draft, won, lost.",
+    shape: { ownerId: uuid("کارشناس").optional(), requestId: z.number().int().optional(), stage: z.enum(STAGES.map((s) => s.id) as [string, ...string[]]).optional(), limit: z.number().int().min(1).max(60).optional() },
+    ...READ, perm: "pipeline.work", method: "GET", path: () => "/api/leads/board", query: (a) => ({ ownerId: a.ownerId, requestId: a.requestId }), post: capBoard,
+  },
+  { name: "get_lead", title: "جزئیات سرنخ", description: "مخاطب‌ها (با شماره)، تاریخچهٔ تماس و توافق‌های سرنخ.", shape: { leadId: uuid("سرنخ") }, ...READ, perm: "pipeline.work", method: "GET", path: (a) => `/api/leads/${a.leadId}` },
+  {
+    name: "move_lead", title: "جابه‌جایی مرحلهٔ سرنخ", description: "مرحله را عوض می‌کند. «won» فقط با create_deal؛ «lost» نیاز به دلیل دارد. تغییر مالک فقط مدیر.",
+    shape: { leadId: uuid("سرنخ"), stage: z.enum(["new", "queued", "contacted", "negotiating", "draft", "lost"]).optional(), loseReason: z.string().optional().describe(`یکی از: ${LOST_REASONS.join("، ")}`), ownerId: uuid("کارشناس").optional(), ...confirm },
+    perm: "pipeline.work", method: "PATCH", path: (a) => `/api/leads/${a.leadId}`, body: ({ leadId: _l, ...rest }) => rest,
+    risk: async (a, call) => (a.stage === "lost" ? `بستن سرنخ ${await nameOf(call, `/api/leads/${a.leadId}`, (d) => `${d.supplierName} (${d.requestCode})`)} به‌عنوان شکست — دلیل: ${a.loseReason ?? "—"}` : null),
+  },
+  {
+    name: "assign_leads", title: "اساین سرنخ‌ها", description: "مالک چند سرنخ را با هم عوض می‌کند. فقط مدیر؛ بیش از ۱۰ سرنخ نیاز به تأیید دارد.",
+    shape: { leadIds: z.array(uuid("سرنخ")).min(1).max(200), ownerId: uuid("کارشناس جدید"), ...confirm },
+    perm: "requests.assign", method: "POST", path: () => "/api/leads/assign", body: (a) => ({ leadIds: a.leadIds, ownerId: a.ownerId }),
+    risk: async (a, call) => (a.leadIds.length > 10 ? `انتقال ${a.leadIds.length} سرنخ به «${await nameOf(call, "/api/requests/assignees", (d) => d.find((u: any) => u.id === a.ownerId)?.name)}»` : null),
+  },
+
+  /* ---------- تماس ---------- */
+  { name: "get_call_queue", title: "صف تماس", description: "پیگیری‌های رسیده و سرنخ‌های تازهٔ بی‌تماس. scope=all فقط برای مدیر.", shape: { scope: z.enum(["mine", "all"]).optional() }, ...READ, perm: "pipeline.work", method: "GET", path: () => "/api/calls/queue", query: (a) => ({ scope: a.scope === "all" ? "all" : undefined }) },
+  {
+    name: "log_call", title: "ثبت تماس", description: "نتیجهٔ یک تماس را روی سرنخ ثبت می‌کند و پیگیری بعدی را تنظیم می‌کند.",
+    shape: { leadId: uuid("سرنخ"), outcome: z.enum(CALL_OUTCOMES), note: z.string().optional(), contactId: uuid("مخاطب").optional(), followUpDays: z.number().int().min(0).max(365).nullable().optional().describe("چند روز بعد پیگیری؛ null = بدون پیگیری؛ خالی = پیش‌فرض"), stage: z.enum(["contacted", "negotiating", "draft", "lost"]).optional(), loseReason: z.string().optional() },
+    perm: "pipeline.work", method: "POST", path: () => "/api/calls", body: (a) => a,
+  },
+  { name: "get_call_stats", title: "آمار تماس", description: "تماس امروز من/همه، هدف روزانه، نرخ پاسخ ۳۰ روز و شمار سرنخ‌ها در هر مرحله.", shape: {}, ...READ, perm: "pipeline.work", method: "GET", path: () => "/api/calls/stats" },
+
+  /* ---------- کشف ---------- */
+  { name: "start_discovery", title: "شروع کشف از وب", description: "کشف داخلی (ترب/ایمالز/گوگل) برای یک نیاز؛ نتیجه با get_discovery.", shape: { requestId: z.number().int() }, perm: "pipeline.work", method: "POST", path: () => "/api/discovery/start", body: (a) => ({ requestId: a.requestId }) },
+  { name: "get_discovery", title: "نتیجهٔ کشف", description: "آخرین اجرای کشف و کاندیدهای در انتظار تأیید.", shape: { requestId: z.number().int() }, ...READ, perm: "pipeline.work", method: "GET", path: (a) => `/api/discovery/${a.requestId}` },
+  {
+    name: "decide_candidates", title: "تأیید/رد کاندیدهای کشف", description: "approve = ساخت تأمین‌کننده و سرنخ؛ reject = حذف از صف. بیش از ۱۰ مورد نیاز به تأیید دارد.",
+    shape: { ids: z.array(z.number().int()).min(1).max(100), action: z.enum(["approve", "reject"]), ...confirm },
+    perm: "pipeline.work", method: "POST", path: () => "/api/discovery/decide", body: (a) => ({ ids: a.ids, action: a.action }),
+    risk: (a) => (a.ids.length > 10 ? `${a.action === "approve" ? "تأیید" : "رد"} ${a.ids.length} کاندید کشف` : null),
+  },
+
+  /* ---------- توافق و اعتبار ---------- */
+  { name: "list_deals", title: "فهرست توافق‌ها", description: "توافق‌ها با ردیف‌های مبلغ؛ فیلتر دوره (1405-05) یا تأمین‌کننده. ۵۰ مورد در هر صفحه + جمع.", shape: { period: period.optional(), supplierId: uuid("تأمین‌کننده").optional(), page }, ...READ, perm: "deals.view", method: "GET", path: () => "/api/deals", query: (a) => a },
+  { name: "get_deal", title: "جزئیات توافق", description: "یک توافق با ردیف‌هایش.", shape: { dealId: uuid("توافق") }, ...READ, perm: "deals.view", method: "GET", path: (a) => `/api/deals/${a.dealId}` },
+  {
+    name: "create_deal", title: "ثبت توافق", description: "توافق تازه با ردیف‌های مبلغ (رسانه از لیست/شارژ پنل یکتانت به اعتبار تأمین‌کننده اضافه می‌شود؛ نقد و سایر نه). کمیسیون خودکار محاسبه می‌شود. پرریسک: نیاز به تأیید.",
+    shape: { supplierId: uuid("تأمین‌کننده"), ...dealFields, ...confirm },
+    perm: "deals.manage", method: "POST", path: () => "/api/deals", body: ({ confirm_token: _c, ...rest }) => rest,
+    risk: async (a, call) => `ثبت توافق با «${await nameOf(call, `/api/suppliers/${a.supplierId}`, (d) => d.name)}» در تاریخ ${a.dealDate}؛ ردیف‌ها: ${linesText(a.lines)}؛ جمع ${fmtToman(a.lines.reduce((s: number, l: any) => s + l.amount, 0))}${a.cashPaidAmount ? `؛ نقد پرداختی ${fmtToman(a.cashPaidAmount)}` : ""}`,
+  },
+  {
+    name: "update_deal", title: "ویرایش توافق", description: "تغییر تاریخ، ردیف‌ها یا فیلدها؛ با ارسال lines ردیف‌ها و اعتبار ثبت‌شده بازنویسی می‌شوند. اگر ماه بسته شده باشد اصلاحیه می‌سازد. پرریسک.",
+    shape: { dealId: uuid("توافق"), ...Object.fromEntries(Object.entries(dealFields).map(([k, v]) => [k, (v as z.ZodTypeAny).optional()])), ...confirm },
+    perm: "deals.manage", method: "PATCH", path: (a) => `/api/deals/${a.dealId}`, body: ({ dealId: _d, confirm_token: _c, ...rest }) => rest,
+    risk: async (a, call) => {
+      const before = await call("GET", `/api/deals/${a.dealId}`);
+      const d = before.data;
+      return `ویرایش توافق ${d?.supplierName ?? a.dealId} (فعلی: ${d?.lines ? linesText(d.lines) : "؟"}، تاریخ ${d?.dealDate ?? "؟"})${a.lines ? ` ← ردیف‌های جدید: ${linesText(a.lines)}` : ""}${a.dealDate ? ` ← تاریخ جدید ${a.dealDate}` : ""}`;
+    },
+  },
+  {
+    name: "delete_deal", title: "حذف توافق", description: "حذف توافق همراه اعتبار و کمیسیونش؛ فقط admin، فقط وقتی تسویهٔ ماه بسته نشده، با دلیل. بسیار پرریسک.",
+    shape: { dealId: uuid("توافق"), reason: z.string().min(3), ...confirm },
+    perm: "deals.delete", destructive: true, method: "DELETE", path: (a) => `/api/deals/${a.dealId}`, body: (a) => ({ reason: a.reason }),
+    risk: async (a, call) => { const d = (await call("GET", `/api/deals/${a.dealId}`)).data; return `حذف دائمی توافق ${d?.supplierName ?? a.dealId} به مبلغ ${fmtToman(d?.total ?? 0)} (${d?.dealDate ?? ""}) — دلیل: ${a.reason}`; },
+  },
+  { name: "list_deals_to_review", title: "توافق‌های نیازمند بازبینی", description: "توافق‌های واردشده که نام تأمین‌کننده‌شان دقیق تطبیق نخورده.", shape: {}, ...READ, perm: "deals.view", method: "GET", path: () => "/api/deals/review" },
+  {
+    name: "review_deal", title: "بازبینی تطبیق توافق", description: "تأیید تطبیق، یا انتقال توافق (و اعتبارش) به تأمین‌کنندهٔ درست با supplierId.",
+    shape: { dealId: uuid("توافق"), supplierId: uuid("تأمین‌کنندهٔ درست").optional(), ...confirm },
+    perm: "deals.manage", method: "POST", path: (a) => `/api/deals/${a.dealId}/review`, body: (a) => ({ supplierId: a.supplierId }),
+    risk: async (a, call) => (a.supplierId ? `انتقال توافق ${a.dealId} (و اعتبار آن) به «${await nameOf(call, `/api/suppliers/${a.supplierId}`, (d) => d.name)}»` : null),
+  },
+  { name: "get_credits", title: "مانده اعتبار", description: "مانده اعتبار رسانه از لیست و پنل یکتانت؛ با supplierId یک تأمین‌کننده، وگرنه همهٔ دارای مانده.", shape: { supplierId: uuid("تأمین‌کننده").optional() }, ...READ, perm: "deals.view", method: "GET", path: () => "/api/credits", query: (a) => a },
+  { name: "get_credit_ledger", title: "دفتر اعتبار", description: "ورودی/خروجی‌های اعتبار یک تأمین‌کننده.", shape: { supplierId: uuid("تأمین‌کننده") }, ...READ, perm: "deals.view", method: "GET", path: () => "/api/credits/ledger", query: (a) => a },
+  {
+    name: "credit_entry", title: "ثبت مصرف یا تعدیل اعتبار", description: "consume = مصرف اعتبار توسط تأمین‌کننده؛ adjust = تعدیل (increases=true افزایش، false کاهش). عدد مالی: پرریسک.",
+    shape: { supplierId: uuid("تأمین‌کننده"), kind: z.enum(CREDIT_KINDS), entryType: z.enum(["consume", "adjust"]), amount: toman("مبلغ"), increases: z.boolean().optional(), occurredOn: iso("تاریخ").optional(), note: z.string().optional(), ...confirm },
+    perm: "deals.manage", method: "POST", path: () => "/api/credits", body: ({ confirm_token: _c, ...rest }) => rest,
+    risk: async (a, call) => `${a.entryType === "consume" ? "مصرف" : a.increases === false ? "کسر تعدیلی" : "افزایش تعدیلی"} ${fmtToman(a.amount)} از اعتبار ${a.kind === "list_media" ? "رسانه" : "پنل یکتانت"} «${await nameOf(call, `/api/suppliers/${a.supplierId}`, (d) => d.name)}»${a.note ? ` — ${a.note}` : ""}`,
+  },
+  { name: "list_barter_lists", title: "لیست‌های تهاتر", description: "نسخه‌های رپورتاژ و بک‌لینک با تعداد دامنه.", shape: {}, ...READ, perm: "deals.view", method: "GET", path: () => "/api/barter-lists" },
+  {
+    name: "check_domain_in_lists", title: "دامنه در لیست‌های فعال؟", description: "بررسی می‌کند دامنه در لیست‌های تهاتر فعال (رپورتاژ/بک‌لینک) هست یا نه.",
+    shape: { domain: z.string() }, ...READ, perm: "deals.view",
+    run: async (a, call) => {
+      const d = normalizeDomain(a.domain);
+      if (!d) return { status: 400, data: { error: "دامنه نامعتبر است" } };
+      const lists = await call("GET", "/api/barter-lists");
+      if (lists.status !== 200) return lists;
+      const found: string[] = [];
+      for (const l of (lists.data as any[]).filter((x) => x.isActive)) {
+        const items = await call("GET", `/api/barter-lists/${l.id}/items`);
+        if (items.status === 200 && (items.data as string[]).includes(d)) found.push(l.kind === "reportage" ? "رپورتاژ" : "بک‌لینک");
+      }
+      return { status: 200, data: { domain: d, inLists: found, inAnyList: found.length > 0 } };
+    },
+  },
+
+  /* ---------- کمیسیون و تسویه ---------- */
+  { name: "get_commission_rules", title: "قواعد کمیسیون", description: "قواعد فعلی و نسخه‌های هر پرداخت‌کننده (triboon، kousha).", shape: {}, ...READ, perm: "commissions.config", method: "GET", path: () => "/api/commissions/rules" },
+  {
+    name: "put_commission_rules", title: "ثبت نسخهٔ تازهٔ قواعد کمیسیون", description: "نسخهٔ جدید قواعد یک پرداخت‌کننده از تاریخ اجرا؛ قواعد به ترتیب اولویت، اولین منطبق برنده است. ماه بسته‌شده تغییر نمی‌کند. پرریسک.",
+    shape: {
+      payer: PAYER, effectiveFrom: iso("تاریخ اجرا"), note: z.string().optional(),
+      rules: z.array(z.object({
+        priority: z.number().int(), label: z.string(),
+        conditions: z.object({ kinds: z.array(z.enum(DEAL_LINE_KINDS)).optional(), isAsset: z.boolean().optional(), recipientOrgs: z.array(z.string()).optional(), notRecipientOrgs: z.array(z.string()).optional(), resold: z.boolean().optional(), minAmount: z.number().int().optional(), maxAmount: z.number().int().optional(), specialistIds: z.array(z.string()).optional() }),
+        ratePct: z.string().nullable().describe("درصد مثل \"3.5\"؛ یا null با fixedAmount"), fixedAmount: z.number().int().nullable(),
+      })).max(50), ...confirm,
+    },
+    perm: "commissions.config", method: "PUT", path: (a) => `/api/commissions/rules/${a.payer}`, body: ({ payer: _p, confirm_token: _c, ...rest }) => rest,
+    risk: (a) => `ثبت نسخهٔ تازهٔ قواعد کمیسیون «${a.payer === "triboon" ? "تریبون" : "کوشا"}» از ${a.effectiveFrom} با ${a.rules.length} قاعده: ${a.rules.map((r: any) => `${r.label} (${r.ratePct !== null ? `${r.ratePct}٪` : fmtToman(r.fixedAmount)})`).join("، ")}`,
+  },
+  {
+    name: "preview_commission_rules", title: "پیش‌نمایش قواعد", description: "اثر قواعد پیشنهادی را روی توافق‌های یک ماه نسبت به قواعد فعلی نشان می‌دهد (ذخیره نمی‌کند).",
+    shape: { payer: PAYER, period, rules: z.array(z.any()).max(50) }, ...READ, perm: "commissions.config", method: "POST", path: () => "/api/commissions/rules/preview", body: (a) => a,
+  },
+  { name: "get_pay_schemes", title: "طرح‌های پرداخت", description: "طرح فعلی و نسخه‌های هر کارشناس (حالت، حقوق، کف، پله‌ها، draw).", shape: {}, ...READ, perm: "commissions.config", method: "GET", path: () => "/api/commissions/schemes" },
+  {
+    name: "put_pay_scheme", title: "ثبت نسخهٔ طرح پرداخت", description: "طرح پرداخت یک کارشناس از تاریخ اجرا. پرریسک.",
+    shape: {
+      userId: uuid("کارشناس"), effectiveFrom: iso("تاریخ اجرا"),
+      config: z.object({
+        mode: z.enum(PAY_MODES), salary: z.number().int().min(0), baseKinds: z.array(z.enum(DEAL_LINE_KINDS)).min(1), floor: z.number().int().min(0),
+        belowFloor: z.enum(["none", "warn", "prorate"]), tierMethod: z.enum(["total", "marginal"]), draw: z.enum(["none", "non_recoverable", "recoverable"]),
+        tiers: z.array(z.object({ from: z.number().int().min(0), ratePct: z.string() })).max(12),
+      }), ...confirm,
+    },
+    perm: "commissions.config", method: "PUT", path: (a) => `/api/commissions/schemes/${a.userId}`, body: ({ userId: _u, confirm_token: _c, ...rest }) => rest,
+    risk: async (a, call) => `ثبت طرح پرداخت «${await nameOf(call, "/api/requests/assignees", (d) => d.find((u: any) => u.id === a.userId)?.name)}» از ${a.effectiveFrom}: حالت ${a.config.mode}، حقوق ${fmtToman(a.config.salary)}، کف ${fmtToman(a.config.floor)}، ${a.config.tiers.length} پله`,
+  },
+  {
+    name: "simulate_pay", title: "شبیه‌ساز پرداخت", description: "طرح (ذخیره‌نشده) را روی اعداد دستی یا ماه واقعی (real) یک کارشناس اجرا می‌کند؛ خروجی خط‌به‌خط.",
+    shape: { scheme: z.any().describe("همان ساختار config در put_pay_scheme"), sales: z.number().int().optional(), triboon: z.number().optional(), kousha: z.number().optional(), carryIn: z.number().optional(), real: z.object({ period, payeeId: uuid("کارشناس") }).optional() },
+    ...READ, perm: "commissions.config", method: "POST", path: () => "/api/commissions/simulate", body: (a) => a,
+  },
+  { name: "list_commission_periods", title: "دوره‌های دارای کمیسیون", description: "دوره‌هایی که کمیسیون یا تسویه دارند.", shape: {}, ...READ, perm: "commissions.view", method: "GET", path: () => "/api/commissions/periods" },
+  { name: "list_commission_entries", title: "کمیسیون توافق‌ها", description: "کمیسیون هر توافق در یک دوره به تفکیک پرداخت‌کننده، با پیشنهاد قواعد و override.", shape: { period, payeeId: uuid("کارشناس").optional() }, ...READ, perm: "commissions.view", method: "GET", path: () => "/api/commissions/entries", query: (a) => a },
+  {
+    name: "override_commission", title: "تغییر دستی کمیسیون یک توافق", description: "amount به تومان (اعشار مجاز) با دلیل؛ amount=null برمی‌گرداند به قواعد. پرریسک.",
+    shape: { entryId: z.number().int(), amount: z.number().min(0).nullable(), reason: z.string().optional(), ...confirm },
+    perm: "commissions.manage", method: "PATCH", path: (a) => `/api/commissions/entries/${a.entryId}`, body: (a) => ({ amount: a.amount, reason: a.reason }),
+    risk: (a) => (a.amount === null ? `بازگرداندن کمیسیون ردیف ${a.entryId} به قواعد` : `تعیین دستی کمیسیون ردیف ${a.entryId} روی ${fmtToman(a.amount)} — دلیل: ${a.reason ?? "—"}`),
+  },
+  { name: "recompute_commissions", title: "محاسبهٔ دوبارهٔ کمیسیون ماه", description: "کمیسیون همهٔ توافق‌های یک دوره را از قواعد فعلی می‌سازد (overrideها می‌مانند).", shape: { period, ...confirm }, perm: "commissions.manage", method: "POST", path: () => "/api/commissions/recompute", body: (a) => ({ period: a.period }), risk: (a) => `محاسبهٔ دوبارهٔ کمیسیون همهٔ توافق‌های ${a.period}` },
+  { name: "list_settlements", title: "تسویه‌های ماه", description: "تسویه هر کارشناس با خطوط، وضعیت و مبلغ نهایی (کارشناس فقط خودش).", shape: { period }, ...READ, perm: "commissions.view", method: "GET", path: () => "/api/settlements", query: (a) => a },
+  { name: "generate_settlements", title: "ساخت پیش‌نویس تسویه", description: "پیش‌نویس تسویهٔ همهٔ کارشناسان ماه را از کمیسیون‌ها و طرح‌ها می‌سازد/به‌روز می‌کند (تأییدشده‌ها دست نمی‌خورند).", shape: { period, ...confirm }, perm: "commissions.manage", method: "POST", path: () => "/api/settlements/generate", body: (a) => ({ period: a.period }), risk: (a) => `ساخت/به‌روزرسانی پیش‌نویس تسویهٔ ${a.period} برای همهٔ کارشناسان` },
+  {
+    name: "add_settlement_line", title: "افزودن خط دستی به تسویه", description: "پیش‌پرداخت، بازپرداخت، کسر بدهی و … در تسویهٔ پیش‌نویس؛ amount علامت‌دار (منفی = کسر). پرریسک.",
+    shape: { settlementId: z.number().int(), type: z.enum(LINE_TYPES), payer: PAYER.nullable().optional(), amount: z.number(), label: z.string().min(2), ...confirm },
+    perm: "commissions.manage", method: "POST", path: (a) => `/api/settlements/${a.settlementId}/lines`, body: ({ settlementId: _s, confirm_token: _c, ...rest }) => rest,
+    risk: (a) => `افزودن خط «${a.label}» (${a.type}) به مبلغ ${fmtToman(a.amount)} به تسویهٔ ${a.settlementId}`,
+  },
+  { name: "remove_settlement_line", title: "حذف خط دستی تسویه", description: "فقط خطوط دستی در تسویهٔ پیش‌نویس. پرریسک.", shape: { settlementId: z.number().int(), lineId: z.number().int(), ...confirm }, perm: "commissions.manage", destructive: true, method: "DELETE", path: (a) => `/api/settlements/${a.settlementId}/lines/${a.lineId}`, risk: (a) => `حذف خط ${a.lineId} از تسویهٔ ${a.settlementId}` },
+  ...(["manager-approve", "finance-approve", "pay", "reopen"] as const).map((act): ToolDef => ({
+    name: `settlement_${act.replace("-", "_")}`,
+    title: { "manager-approve": "تأیید مدیر تسویه", "finance-approve": "تأیید مالی تسویه", pay: "ثبت پرداخت تسویه", reopen: "بازگشت تسویه به پیش‌نویس" }[act],
+    description: { "manager-approve": "پیش‌نویس ← تأیید مدیر.", "finance-approve": "تأیید مدیر ← تأیید مالی.", pay: "تأیید مالی ← پرداخت‌شده (قطعی).", reopen: "برگشت به پیش‌نویس قبل از پرداخت." }[act] + " پرریسک.",
+    shape: { settlementId: z.number().int(), ...confirm },
+    perm: act === "manager-approve" || act === "reopen" ? "commissions.approve.manager" : "commissions.approve.finance",
+    method: "POST", path: (a) => `/api/settlements/${a.settlementId}/${act}`,
+    risk: async (a, call) => {
+      return `${{ "manager-approve": "تأیید مدیر", "finance-approve": "تأیید مالی", pay: "ثبت پرداخت", reopen: "بازگرداندن به پیش‌نویس" }[act]} تسویهٔ شمارهٔ ${a.settlementId}${await settlementBrief(call, a.settlementId)}`;
+    },
+  })),
+
+  /* ---------- گزارش‌ها و پایش ---------- */
+  { name: "get_dashboard", title: "داشبورد", description: "KPIهای ماه، قیف، پیگیری‌های پیش رو، نیازهای اخیر و فعالیت‌ها.", shape: {}, ...READ, perm: "dashboard.view", method: "GET", path: () => "/api/dashboard" },
+  {
+    name: "get_performance_report", title: "گزارش عملکرد تیم", description: "گزارش روزانه/هفتگی(شنبه تا جمعه)/ماهانه/جامع/سفارشی: تماس، نرخ پاسخ، توافق، سرنخ فعال، عقب‌افتاده به تفکیک کارشناس + سری زمانی + قیف + وضعیت نیازها.",
+    shape: { range: z.enum(["day", "week", "month", "all", "custom"]).optional(), at: iso("روز مرجع").optional(), from: iso("شروع (custom)").optional(), to: iso("پایان (custom، شامل)").optional(), userId: uuid("کارشناس").optional() },
+    ...READ, perm: "reports.view", method: "GET", path: () => "/api/reports/performance", query: (a) => a,
+  },
+  {
+    name: "get_audit_log", title: "تاریخچهٔ تغییرات", description: "چه کسی، چه زمانی، از کجا (web/mcp) چه کرد. فیلتر entity (request, lead, deal, settlement, …)، entityId، actorId، via، since.",
+    shape: { entity: z.string().optional(), entityId: z.string().optional(), actorId: uuid("کاربر").optional(), via: z.enum(["web", "mcp"]).optional(), since: z.string().optional(), limit: z.number().int().min(1).max(200).optional() },
+    ...READ, perm: "settings.view", method: "GET", path: () => "/api/audit", query: (a) => a,
+  },
+];
+
+async function settlementBrief(call: Client, id: number): Promise<string> {
+  // تسویه‌ها بر اساس دوره فهرست می‌شوند؛ از دوره‌های اخیر جست‌وجو می‌کنیم
+  const periods = await call("GET", "/api/commissions/periods");
+  for (const p of ((periods.data as string[]) ?? []).slice(0, 6)) {
+    const r = await call("GET", "/api/settlements", { query: { period: p } });
+    const s = (r.data as any[])?.find?.((x) => x.id === id);
+    if (s) return ` — ${s.payee}، دورهٔ ${s.period}، مبلغ نهایی ${fmtToman(s.roundedTotal)} (وضعیت فعلی: ${s.status})`;
+  }
+  return "";
+}

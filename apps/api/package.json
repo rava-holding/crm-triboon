@@ -22,6 +22,7 @@
   },
   "dependencies": {
     "@hono/node-server": "^2.1.5",
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "@triboon/shared": "workspace:*",
     "drizzle-orm": "^0.45.4",
     "exceljs": "^4.4.0",

@@ -15,13 +15,14 @@ export interface SettingDef {
   min?: number;
 }
 
-export type SettingSection = "calls" | "money" | "discovery" | "ai" | "crm";
+export type SettingSection = "calls" | "money" | "discovery" | "ai" | "mcp" | "crm";
 
 export const SETTING_SECTIONS: Record<SettingSection, string> = {
   calls: "تماس و پیگیری",
   money: "پول و تسویه",
   discovery: "کشف تأمین‌کننده از وب",
   ai: "هوش مصنوعی (OpenRouter)",
+  mcp: "MCP و ایجنت‌های هوش مصنوعی",
   crm: "اتصال CRM تریبون",
 };
 
@@ -53,6 +54,8 @@ export const SETTINGS: SettingDef[] = [
   { key: "ai.model", section: "ai", label: "مدل", type: "string", default: "", hint: "شناسهٔ مدل در OpenRouter؛ بدون مدل و کلید، امتیاز هوش مصنوعی خاموش است." },
   { key: "ai.relayUrl", section: "ai", label: "آدرس رلهٔ خارج از ایران", type: "url", default: "", hint: "خالی یعنی اتصال مستقیم" },
   { key: "ai.dailyCostCapUsd", section: "ai", label: "سقف هزینهٔ روزانه (دلار)", type: "number", default: 5, min: 0 },
+  { key: "mcp.enabled", section: "mcp", label: "اتصال MCP و توکن‌های API فعال باشد", type: "boolean", default: false, hint: "تا وقتی خاموش است، هیچ توکنی پذیرفته نمی‌شود." },
+  { key: "app.publicUrl", section: "mcp", label: "آدرس عمومی سامانه (HTTPS)", type: "url", default: "", hint: "برای ساخت آدرس MCP و OAuth؛ مثلاً https://triboon.example.ir" },
   { key: "crm.enabled", section: "crm", label: "اتصال فعال باشد", type: "boolean", default: false, hint: "تا گرفتن دسترسی API خاموش بماند." },
   { key: "crm.baseUrl", section: "crm", label: "آدرس API", type: "url", default: "" },
   { key: "crm.apiToken", section: "crm", label: "توکن API", type: "secret", default: null },

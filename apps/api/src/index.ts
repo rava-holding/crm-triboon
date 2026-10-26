@@ -1,7 +1,6 @@
 import { serve } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
-import { Hono } from "hono";
-import { createApp } from "./app";
+import { createServer } from "./server";
 import { createDb } from "./db/client";
 import { runMigrations } from "./db/migrate";
 import { isProduction, requireEnv } from "./env";
@@ -17,15 +16,13 @@ if (process.env.AUTO_MIGRATE === "1") {
   }
 }
 
-const api = createApp({
+const { app } = createServer({
   db,
   secretKey: parseMasterKey(requireEnv("APP_SECRET_KEY")),
   secureCookies: isProduction(),
 });
 
 // با WEB_DIST (پوشهٔ build فرانت)، همین سرور فرانت را هم می‌دهد: فایل‌های ثابت + بازگشت به index.html برای مسیرهای SPA
-const app = new Hono();
-app.route("/", api);
 if (process.env.WEB_DIST) {
   const root = process.env.WEB_DIST;
   app.use("/*", serveStatic({ root }));

@@ -6,7 +6,7 @@ import { organizations, users } from "../db/schema";
 import { fail, parseBody, type AppDeps, type AppEnv } from "../context";
 import { audit } from "../lib/audit";
 import { hashPassword, MIN_PASSWORD_LENGTH } from "../lib/password";
-import { requireAuth, requirePerm } from "../auth/middleware";
+import { requireAuth, requirePerm, sessionOnly } from "../auth/middleware";
 import { deleteUserSessions } from "../auth/session";
 
 const username = z.string().trim().toLowerCase()
@@ -51,7 +51,7 @@ export function userRoutes(deps: AppDeps) {
   };
 
   return new Hono<AppEnv>()
-    .use(requireAuth(deps), requirePerm("users.manage"))
+    .use(requireAuth(deps), sessionOnly, requirePerm("users.manage"))
     .get("/", async (c) => {
       const rows = await db.select().from(users).orderBy(asc(users.createdAt));
       return c.json(rows.map(toDto));

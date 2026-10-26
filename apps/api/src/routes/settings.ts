@@ -48,6 +48,7 @@ export function settingRoutes(deps: AppDeps) {
     .put("/:key", requirePerm("settings.manage"), async (c) => {
       const def = settingByKey(c.req.param("key"));
       if (!def) fail(404, "تنظیم پیدا نشد");
+      if (def.type === "secret" && c.var.token) fail(403, "کلیدهای محرمانه فقط از داخل پنل تغییر می‌کنند");
       const { value } = await parseBody(c, PutBody);
       const v = validateSettingValue(def, value);
       if (!v.ok) fail(400, v.error, { value: v.error });

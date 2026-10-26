@@ -19,7 +19,7 @@ export interface SessionUser {
   organizationId: number | null;
 }
 
-export type AppEnv = { Variables: { user: SessionUser } };
+export type AppEnv = { Variables: { user: SessionUser; /** اگر با توکن شخصی آمده باشد */ token?: { id: number; scope: "read" | "write" } } };
 
 /** پاسخ خطا با بدنهٔ `{ error, fields? }` که فرانت مستقیم نشان می‌دهد. */
 export function fail(status: 400 | 401 | 403 | 404 | 409 | 415 | 429, error: string, fields?: Record<string, string>): never {
