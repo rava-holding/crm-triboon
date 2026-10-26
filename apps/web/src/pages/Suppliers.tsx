@@ -282,7 +282,7 @@ export function SupplierDetailPage() {
                   </div>
                   <span className="rounded-full px-2 py-1 text-[10px] font-black" style={{ background: st.soft, color: st.color }}>{st.title}</span>
                   {!s.doNotContact && l.stage !== "won" && l.stage !== "lost" && (
-                    <button onClick={() => setLogTarget({ leadId: l.id, title: `${s.name} — ${l.requestTitle}`, contacts: contactOptions })}
+                    <button onClick={() => setLogTarget({ leadId: l.id, supplierId: s.id, title: `${s.name} — ${l.requestTitle}`, contacts: contactOptions })}
                       className="btn-ghost px-3 py-1.5 text-[11px]"><PhoneCall size={12} /> ثبت تماس</button>
                   )}
                 </div>

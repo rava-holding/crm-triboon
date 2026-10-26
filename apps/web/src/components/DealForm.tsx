@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Plus, Search, Trash2 } from "lucide-react";
+import { Handshake, Plus, Search, Trash2 } from "lucide-react";
 import {
-  DEAL_LINE_KINDS, DEAL_LINE_LABELS, fmtInput, fmtToman, parseToman, tehranIsoDate,
+  DEAL_LINE_KINDS, DEAL_LINE_LABELS, faNum, fmtInput, fmtToman, parseToman, tehranIsoDate,
   type DealDto, type DealLineKind, type SupplierFiltersDto, type SupplierListDto,
 } from "@triboon/shared";
 import { api, ApiError } from "../lib/api";
@@ -113,77 +113,101 @@ function DealFormBody({ target, onClose }: { target: DealFormTarget; onClose: ()
   const setLine = (i: number, patch: Partial<LineState>) => setLines((ls) => ls.map((l, j) => (j === i ? { ...l, ...patch } : l)));
   const canSave = !!supplier && total > 0 && lines.every((l) => parseToman(l.amount) > 0) && !save.isPending;
 
+  const KIND_STYLE: Record<DealLineKind, { dot: string; tag: string | null }> = {
+    list_media: { dot: "#6d4ab5", tag: "به اعتبار رسانهٔ تأمین‌کننده اضافه می‌شود" },
+    yektanet_panel: { dot: "#d97706", tag: "به اعتبار پنل یکتانت اضافه می‌شود" },
+    cash_received: { dot: "#008a76", tag: null },
+    other: { dot: "#94a3b8", tag: null },
+  };
+  const Section = ({ n, title, hint, children }: { n: number; title: string; hint?: string; children: React.ReactNode }) => (
+    <section className="rounded-2xl border border-navy/8 bg-surface/40 p-4">
+      <h4 className="mb-3 flex items-center gap-2 text-[12.5px] font-black text-navy-deep">
+        <span className="grid size-5 place-items-center rounded-full bg-navy-deep text-[10px] font-black text-white">{faNum(n)}</span>{title}
+        {hint && <span className="text-[10.5px] font-bold text-mist">{hint}</span>}
+      </h4>
+      {children}
+    </section>
+  );
+
   return (
     <form onSubmit={(e) => { e.preventDefault(); setErr(null); save.mutate(); }} className="space-y-4">
-      <h3 className="text-[16px] font-black text-navy-deep">{editing ? "ویرایش توافق" : "ثبت توافق"}</h3>
+      <header className="flex items-center gap-3 pe-10">
+        <span className="grid size-11 shrink-0 place-items-center rounded-2xl bg-growth/12 text-growth-deep"><Handshake size={21} /></span>
+        <div className="min-w-0">
+          <h3 className="text-[17px] font-black text-navy-deep">{editing ? "ویرایش توافق" : "ثبت توافق"}</h3>
+          <p className="text-[11px] font-bold text-mist">مبلغ‌ها تومان‌اند؛ دورهٔ تسویه از تاریخ توافق تعیین می‌شود.</p>
+        </div>
+      </header>
 
       {!supplier ? (
         <Field label="تأمین‌کننده"><SupplierPicker onPick={setSupplier} /></Field>
       ) : (
-        <div className="flex items-center justify-between rounded-2xl bg-growth/8 px-4 py-2.5">
-          <span className="text-[13px] font-black text-navy-deep" dir="ltr">{supplier.name}</span>
+        <div className="flex items-center gap-3 rounded-2xl border border-growth/30 bg-growth/[0.07] px-4 py-3">
+          <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-growth text-[14px] font-black uppercase text-white">{supplier.name.trim().charAt(0)}</span>
+          <span className="min-w-0 flex-1"><span className="block text-[10px] font-black text-growth-deep">تأمین‌کننده</span><span className="block truncate text-[14px] font-black text-navy-deep" dir="ltr">{supplier.name}</span></span>
           {!editing && !target.supplier && <button type="button" onClick={() => setSupplier(null)} className="text-[11px] font-extrabold text-mist hover:text-navy">تغییر</button>}
         </div>
       )}
 
-      <div className="grid gap-3 sm:grid-cols-2">
-        <Field label="تاریخ توافق" hint="تعیین‌کنندهٔ دورهٔ تسویه" error={err?.fields?.dealDate}>
-          <JalaliDateInput value={date} onChange={setDate} />
-        </Field>
-        <Field label="دریافت‌کنندهٔ رسانه (شرکت گروه)" hint="اختیاری">
-          <Select value={recipient} onChange={setRecipient} placeholder="—"
-            options={[{ value: "", label: "—" }, ...(filters.data?.organizations ?? []).map((o) => ({ value: String(o.id), label: o.name }))]} />
-        </Field>
-      </div>
-
-      <div>
-        <div className="mb-1.5 flex items-center justify-between text-[12px] font-extrabold text-navy">
-          <span>ردیف‌های مبلغ</span>
-          <span className="text-[11px] text-growth-deep tabular-nums">جمع: {fmtToman(total)}</span>
+      <Section n={1} title="زمان و گیرنده">
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label="تاریخ توافق" error={err?.fields?.dealDate}><JalaliDateInput value={date} onChange={setDate} /></Field>
+          <Field label="دریافت‌کنندهٔ رسانه (شرکت گروه)" hint="اختیاری">
+            <Select value={recipient} onChange={setRecipient} placeholder="—"
+              options={[{ value: "", label: "— مشخص نشده —" }, ...(filters.data?.organizations ?? []).map((o) => ({ value: String(o.id), label: o.name }))]} />
+          </Field>
         </div>
+      </Section>
+
+      <Section n={2} title="مبلغ‌ها">
         <div className="space-y-2">
           {lines.map((l, i) => (
-            <div key={i} className="grid grid-cols-[1fr_auto] items-center gap-2 rounded-2xl border border-navy/8 p-2.5 sm:grid-cols-[170px_120px_1fr_auto]">
-              <Select value={l.kind} onChange={(v) => setLine(i, { kind: v as DealLineKind })} options={KIND_OPTIONS} />
-              {l.kind === "list_media"
-                ? <Select value={l.listKind} onChange={(v) => setLine(i, { listKind: v as LineState["listKind"] })} options={LIST_KIND_OPTIONS} />
-                : <span className="hidden sm:block" />}
-              <input value={l.amount} onChange={(e) => setLine(i, { amount: fmtInput(e.target.value) })} dir="ltr" inputMode="numeric"
-                placeholder="مبلغ (تومان)" className="field col-span-2 text-left sm:col-span-1" />
-              <button type="button" onClick={() => setLines((ls) => ls.filter((_, j) => j !== i))} disabled={lines.length === 1} aria-label="حذف ردیف"
-                className="grid size-8 place-items-center rounded-full text-mist hover:bg-rose-soft/10 hover:text-rose-soft disabled:opacity-30">
-                <Trash2 size={14} />
-              </button>
+            <div key={i} className="rounded-2xl border border-navy/8 bg-panel p-2.5">
+              <div className="grid grid-cols-[1fr_auto] items-center gap-2 sm:grid-cols-[180px_120px_1fr_auto]">
+                <div className="flex items-center gap-2"><span className="size-2.5 shrink-0 rounded-full" style={{ background: KIND_STYLE[l.kind].dot }} /><div className="min-w-0 flex-1"><Select value={l.kind} onChange={(v) => setLine(i, { kind: v as DealLineKind })} options={KIND_OPTIONS} /></div></div>
+                {l.kind === "list_media"
+                  ? <Select value={l.listKind} onChange={(v) => setLine(i, { listKind: v as LineState["listKind"] })} options={LIST_KIND_OPTIONS} />
+                  : <span className="hidden sm:block" />}
+                <input value={l.amount} onChange={(e) => setLine(i, { amount: fmtInput(e.target.value) })} dir="ltr" inputMode="numeric"
+                  placeholder="مبلغ (تومان)" className="field col-span-2 text-left font-black sm:col-span-1" />
+                <button type="button" onClick={() => setLines((ls) => ls.filter((_, j) => j !== i))} disabled={lines.length === 1} aria-label="حذف ردیف"
+                  className="grid size-8 place-items-center rounded-full text-mist hover:bg-rose-soft/10 hover:text-rose-soft disabled:opacity-30"><Trash2 size={14} /></button>
+              </div>
+              {KIND_STYLE[l.kind].tag && <p className="mt-1.5 ps-5 text-[10.5px] font-bold text-mist">↳ {KIND_STYLE[l.kind].tag}</p>}
             </div>
           ))}
         </div>
         <button type="button" onClick={() => setLines((ls) => [...ls, { kind: "list_media", amount: "", listKind: "reportage" }])}
-          className="mt-2 flex items-center gap-1.5 text-[11.5px] font-extrabold text-mint-deep hover:underline"><Plus size={13} /> افزودن ردیف</button>
-        <p className="mt-1.5 text-[10.5px] font-bold leading-5 text-mist">«رسانه از لیست» و «شارژ پنل یکتانت» به اعتبار تأمین‌کننده اضافه می‌شوند؛ «نقد دریافتی» و «سایر» نه.</p>
+          className="mt-2.5 flex items-center gap-1.5 rounded-full border border-dashed border-mint/50 px-3.5 py-1.5 text-[11.5px] font-extrabold text-mint-deep hover:bg-mint/[0.06]"><Plus size={13} /> افزودن ردیف</button>
         {err?.fields?.lines && <p className="mt-1 text-[11px] font-bold text-rose-soft">{err.fields.lines}</p>}
-      </div>
+      </Section>
 
-      <div className="grid gap-3 sm:grid-cols-2">
-        <Field label="کالا / خدمت دریافتی" hint="اختیاری"><input value={goods} onChange={(e) => setGoods(e.target.value)} className="field" /></Field>
-        <Field label="نقد پرداخت‌شده توسط ما" hint="اختیاری — خارج از مبالغ بالا">
-          <input value={cashPaid} onChange={(e) => setCashPaid(fmtInput(e.target.value))} dir="ltr" inputMode="numeric" className="field text-left" placeholder="۰" />
-        </Field>
-        <Field label="وضعیت استفاده"><Select value={usage} onChange={setUsage} options={USAGE_OPTIONS} /></Field>
-        <Field label="فروخته‌شده به" hint="اختیاری"><input value={resoldTo} onChange={(e) => setResoldTo(e.target.value)} className="field" /></Field>
-      </div>
-
-      <label className="flex cursor-pointer items-center gap-2.5 text-[12px] font-extrabold text-navy">
-        <input type="checkbox" checked={isAsset} onChange={(e) => setIsAsset(e.target.checked)} className="tri-check" />
-        دارایی است (کالا/خدمتِ قابل نگه‌داری، نه هزینه)
-      </label>
+      <Section n={3} title="کالا یا خدمت دریافتی" hint="اختیاری">
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label="چه چیزی گرفتیم؟"><input value={goods} onChange={(e) => setGoods(e.target.value)} className="field" placeholder="مثلاً: ۱۰ دستگاه لپ‌تاپ" /></Field>
+          <Field label="نقد پرداخت‌شده توسط ما" hint="خارج از مبالغ بالا">
+            <input value={cashPaid} onChange={(e) => setCashPaid(fmtInput(e.target.value))} dir="ltr" inputMode="numeric" className="field text-left" placeholder="۰" />
+          </Field>
+          <Field label="وضعیت استفاده"><Select value={usage} onChange={setUsage} options={USAGE_OPTIONS} /></Field>
+          <Field label="فروخته‌شده به"><input value={resoldTo} onChange={(e) => setResoldTo(e.target.value)} className="field" /></Field>
+        </div>
+        <label className="mt-3 flex cursor-pointer items-center gap-2.5 text-[12px] font-extrabold text-navy">
+          <input type="checkbox" checked={isAsset} onChange={(e) => setIsAsset(e.target.checked)} className="tri-check" />
+          دارایی است (کالا/خدمتِ قابل نگه‌داری، نه هزینه)
+        </label>
+      </Section>
 
       <Field label="یادداشت" hint="اختیاری"><textarea value={note} onChange={(e) => setNote(e.target.value)} rows={2} className="field resize-none text-[12px]" /></Field>
 
       {err && <p className="rounded-xl bg-rose-soft/10 px-3 py-2 text-[11.5px] font-bold text-rose-soft">{err.message}</p>}
-      <div className="flex gap-2.5">
-        <button type="submit" disabled={!canSave} className="btn-triboon flex-1 justify-center py-2.5 text-[12.5px] disabled:opacity-50">{save.isPending ? "در حال ذخیره…" : editing ? "ذخیرهٔ تغییرات" : "ثبت توافق"}</button>
-        <button type="button" onClick={onClose} className="btn-ghost px-5 py-2.5 text-[12.5px]">انصراف</button>
-      </div>
+      <footer className="sticky -bottom-5 z-10 -mx-5 -mb-5 flex items-center gap-3 border-t border-navy/10 bg-panel px-5 py-3.5 sm:-bottom-6 sm:-mx-6 sm:-mb-6 sm:px-6">
+        <div className="min-w-0">
+          <div className="text-[10px] font-black text-mist">جمع توافق</div>
+          <div className="text-[17px] font-black tabular-nums text-growth-deep">{fmtToman(total)}</div>
+        </div>
+        <button type="button" onClick={onClose} className="btn-ghost ms-auto px-5 py-2.5 text-[12.5px]">انصراف</button>
+        <button type="submit" disabled={!canSave} className="btn-triboon px-7 py-2.5 text-[12.5px] disabled:opacity-50">{save.isPending ? "در حال ذخیره…" : editing ? "ذخیرهٔ تغییرات" : "ثبت توافق"}</button>
+      </footer>
     </form>
   );
 }

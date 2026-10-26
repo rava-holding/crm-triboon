@@ -197,4 +197,17 @@ describe.skipIf(!url)("counterparty accounts and the public portal", () => {
     await db.execute(sql`update account_share_links set expires_at = now() - interval '1 day' where id = ${exp.id}`);
     expect((await call(`/portal/${exp.token}`)).status).toBe(404);
   });
+
+  it("adds a new contact for a supplier during a call and de-duplicates by phone", async () => {
+    const a = await call(`/suppliers/${master}/contacts`, { method: "POST", cookie: sara, body: { name: "آقای رضایی", phone: "0912 345 6789" } });
+    expect(a.status).toBe(201);
+    const first = await json(a);
+    expect(first).toMatchObject({ name: "آقای رضایی", phone: "09123456789", existing: false });
+    const again = await json(await call(`/suppliers/${master}/contacts`, { method: "POST", cookie: sara, body: { phone: "+98 912 345 6789" } }));
+    expect(again).toMatchObject({ id: first.id, existing: true });
+    expect((await call(`/suppliers/${master}/contacts`, { method: "POST", cookie: sara, body: {} })).status).toBe(400);
+    expect((await call(`/suppliers/${master}/contacts`, { method: "POST", cookie: org, body: { name: "x" } })).status).toBe(403);
+    const named = await call(`/suppliers/${master}/contacts`, { method: "POST", cookie: sara, body: { name: "فقط نام" } });
+    expect((await json(named)).phone).toBeNull();
+  });
 });

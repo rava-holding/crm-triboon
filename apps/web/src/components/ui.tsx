@@ -4,7 +4,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import { X, CheckCircle2, AlertTriangle, Info, Sparkles, Moon, Sun, ChevronDown, Check, PanelRight, Maximize2, Plus, Search as SearchIcon, Loader2, Phone } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../lib/api";
-import { faNum, squashKey, telegramLink, whatsappLink } from "@triboon/shared";
+import { faNum, isMobilePhone, squashKey, telegramLink, whatsappLink } from "@triboon/shared";
 import { useApp, type ToastTone } from "../lib/store";
 
 /* ---------- برند ---------- */
@@ -191,7 +191,7 @@ export function Modal({ open, onClose, children, wide = false }: { open: boolean
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 40, scale: 0.97 }}
             transition={{ type: "spring", stiffness: 340, damping: 32 }}
-            className={`glass-strong relative max-h-[92dvh] w-full overflow-y-auto rounded-t-3xl p-5 sm:rounded-3xl sm:p-6 ${wide ? "sm:max-w-2xl" : "sm:max-w-lg"}`}
+            className={`relative max-h-[92dvh] w-full overflow-y-auto rounded-t-3xl border border-navy/10 bg-panel p-5 shadow-2xl sm:rounded-3xl sm:p-6 ${wide ? "sm:max-w-2xl" : "sm:max-w-lg"}`}
           >
             <button onClick={onClose} aria-label="بستن" className="absolute left-4 top-4 grid size-8 place-items-center rounded-full bg-surface text-mist transition hover:bg-navy/10 hover:text-navy">
               <X size={16} />
@@ -624,10 +624,10 @@ export function PhoneActions({ phone, display, size = "md", className = "" }: { 
         className={`inline-flex items-center gap-1.5 rounded-full font-extrabold ${size === "sm" ? "text-[12px] text-vio" : "btn-triboon px-4 py-2 text-[12.5px]"}`}>
         <Phone size={size === "sm" ? 13 : 14} /> {display ?? phone}
       </a>
-      <a href={whatsappLink(phone)} target="_blank" rel="noopener noreferrer" title="باز کردن در واتساپ" aria-label="واتساپ"
-        className={`${btn} grid place-items-center rounded-full bg-[#25D366]/12 text-[#128c7e] transition hover:bg-[#25D366] hover:text-white`}><WaGlyph size={size === "sm" ? 14 : 17} /></a>
-      <a href={telegramLink(phone)} target="_blank" rel="noopener noreferrer" title="باز کردن در تلگرام" aria-label="تلگرام"
-        className={`${btn} grid place-items-center rounded-full bg-[#229ED9]/12 text-[#1b8bbf] transition hover:bg-[#229ED9] hover:text-white`}><TgGlyph size={size === "sm" ? 14 : 17} /></a>
+      {isMobilePhone(phone) && <a href={whatsappLink(phone)} target="_blank" rel="noopener noreferrer" title="باز کردن در واتساپ" aria-label="واتساپ"
+        className={`${btn} grid place-items-center rounded-full bg-[#25D366]/12 text-[#128c7e] transition hover:bg-[#25D366] hover:text-white`}><WaGlyph size={size === "sm" ? 14 : 17} /></a>}
+      {isMobilePhone(phone) && <a href={telegramLink(phone)} target="_blank" rel="noopener noreferrer" title="باز کردن در تلگرام" aria-label="تلگرام"
+        className={`${btn} grid place-items-center rounded-full bg-[#229ED9]/12 text-[#1b8bbf] transition hover:bg-[#229ED9] hover:text-white`}><TgGlyph size={size === "sm" ? 14 : 17} /></a>}
     </span>
   );
 }

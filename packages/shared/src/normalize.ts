@@ -115,3 +115,6 @@ export const phoneIntl = (phone: string) => `98${phone.replace(/\D/g, "").replac
 export const whatsappLink = (phone: string) => `https://wa.me/${phoneIntl(phone)}`;
 /** لینک شمارهٔ تلگرام؛ اگر آن شماره در تلگرام ثبت باشد، اپ یا نسخهٔ وب مستقیم گفتگو را باز می‌کند. */
 export const telegramLink = (phone: string) => `https://t.me/+${phoneIntl(phone)}`;
+
+/** فقط موبایل (۰۹…) واتساپ و تلگرام دارد؛ شمارهٔ ثابت (۰۲۱…) فقط تماس تلفنی. */
+export const isMobilePhone = (phone: string) => /^09\d{9}$/.test(phone);

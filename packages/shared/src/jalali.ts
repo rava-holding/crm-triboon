@@ -108,7 +108,7 @@ export function periodRange(p: Period): { start: string; endExclusive: string } 
   };
 }
 
-const JALALI_MONTHS = [
+export const JALALI_MONTHS = [
   "فروردین", "اردیبهشت", "خرداد", "تیر", "مرداد", "شهریور",
   "مهر", "آبان", "آذر", "دی", "بهمن", "اسفند",
 ];

@@ -63,11 +63,13 @@ export default function ReportsPage() {
   return (
     <div className="space-y-5">
       <section className="glass flex flex-wrap items-center gap-3 rounded-3xl p-4">
-        <Select pill value={period} onChange={setPeriod} ariaLabel="دورهٔ تسویه" options={periods.map((p) => ({ value: p, label: periodLabel(p) }))} />
         <TabBar tab={tab} setTab={setTab} inline />
-        {can("commissions.manage") && tab === "settlements" && (
-          <a href={`/api/settlements/export?period=${period}`} className="btn-ghost ms-auto px-4 py-2 text-[12px]"><Download size={14} /> خروجی Excel</a>
-        )}
+        <div className="ms-auto flex shrink-0 items-center gap-2 whitespace-nowrap">
+          <Select pill value={period} onChange={setPeriod} ariaLabel="دورهٔ تسویه" options={periods.map((p) => ({ value: p, label: periodLabel(p) }))} />
+          {can("commissions.manage") && tab === "settlements" && (
+            <a href={`/api/settlements/export?period=${period}`} className="btn-ghost px-4 py-2 text-[12px]"><Download size={14} /> خروجی Excel</a>
+          )}
+        </div>
       </section>
       {tab === "settlements" ? <Settlements period={period} /> : <Entries period={period} />}
     </div>

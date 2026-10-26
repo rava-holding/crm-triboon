@@ -4,7 +4,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router";
 import {
-  ArrowLeft, CalendarClock, ExternalLink, GitMerge, GripVertical, LayoutGrid, List, MoreVertical, PhoneCall, Trophy, X, XCircle,
+  ArrowLeft, CalendarClock, Coins, ExternalLink, GitMerge, GripVertical, LayoutGrid, List, MoreVertical, PhoneCall, Trophy, UserRound, X, XCircle,
 } from "lucide-react";
 import {
   LOST_REASONS, OUTCOME_LABELS, STAGES, faNum, fmtDate, fmtShort, fmtTime, fmtToman, followUpTone, relDay, stageById,
@@ -309,54 +309,75 @@ function LeadDrawer({ leadId }: { leadId: string }) {
 
   return (
     <>
-      <header className="flex items-start justify-between gap-3 border-b border-navy/8 p-5 pb-4">
-        <div className="min-w-0">
-          <div className="flex items-center gap-2">
-            <span className="size-2.5 rounded-full" style={{ background: st.color }} />
-            <span className="text-[10px] font-black" style={{ color: st.color }}>{st.title}</span>
-          </div>
-          <h3 className="mt-1.5 truncate text-[16px] font-black text-navy-deep" dir="ltr">{d.supplierName}</h3>
-          <Link to={`/suppliers/${d.supplierId}`} onClick={() => setOpenLead(null)} className="mt-0.5 flex items-center gap-1.5 text-[10.5px] font-bold text-vio hover:underline">
-            <ExternalLink size={11} /> صفحهٔ تأمین‌کننده
-          </Link>
-        </div>
+      <header className="border-b border-navy/8 px-5 pb-4 pt-4" style={{ background: `linear-gradient(180deg, ${st.soft}, transparent)` }}>
         <div className="flex items-center gap-2">
-          <DetailModeToggle />
-          <button onClick={() => setOpenLead(null)} className="grid size-8 place-items-center rounded-full bg-surface text-mist hover:text-navy" aria-label="بستن"><X size={15} /></button>
+          <span className="inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-black text-white" style={{ background: st.color }}>
+            {d.stage === "won" ? <Trophy size={11} /> : d.stage === "lost" ? <XCircle size={11} /> : <span className="size-1.5 rounded-full bg-white/90" />} {st.title}
+          </span>
+          <span className="ltr rounded-md bg-panel/80 px-2 py-0.5 text-[9.5px] font-black text-vio">{d.requestCode}</span>
+          <span className="ms-auto flex items-center gap-2">
+            <DetailModeToggle />
+            <button onClick={() => setOpenLead(null)} className="grid size-8 place-items-center rounded-full bg-panel/80 text-mist transition hover:text-navy" aria-label="بستن"><X size={15} /></button>
+          </span>
         </div>
+        <h3 className="mt-3 truncate text-[20px] font-black leading-tight text-navy-deep" dir="ltr">{d.supplierName}</h3>
+        <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-bold text-mist">
+          <Link to={`/suppliers/${d.supplierId}`} onClick={() => setOpenLead(null)} className="flex items-center gap-1 text-vio hover:underline"><ExternalLink size={11} /> صفحهٔ تأمین‌کننده</Link>
+          {d.domain && d.domain !== d.supplierName && <a href={`https://${d.domain}`} target="_blank" rel="noopener noreferrer" className="hover:text-navy" dir="ltr">{d.domain}</a>}
+        </div>
+        <ol className="mt-4 flex items-center" aria-label="پیشرفت در پایپ‌لاین">
+          {STAGES.filter((x) => x.id !== "lost").map((x, i, arr) => {
+            const cur = d.stage === "lost" ? -1 : STAGES.findIndex((y) => y.id === d.stage);
+            const my = STAGES.findIndex((y) => y.id === x.id);
+            const done = my < cur, on = my === cur;
+            return (
+              <li key={x.id} className="flex flex-1 items-center last:flex-none" title={x.title}>
+                <span className={`grid size-[18px] shrink-0 place-items-center rounded-full border-2 transition ${on ? "scale-110 border-transparent text-white" : done ? "border-transparent bg-navy/25" : "border-navy/20 bg-panel"}`} style={on ? { background: x.color } : undefined}>
+                  {on && <span className="size-1.5 rounded-full bg-white" />}
+                </span>
+                {i < arr.length - 1 && <span className={`h-0.5 flex-1 rounded-full ${done ? "bg-navy/25" : "bg-navy/10"}`} />}
+              </li>
+            );
+          })}
+        </ol>
       </header>
 
       <div className="scroll-thin flex-1 space-y-4 overflow-y-auto p-5">
-        <div className="grid grid-cols-2 gap-2">
-          <InfoBox label="تماس‌های ثبت‌شده" value={faNum(d.calls)} />
+        <div className="grid grid-cols-2 gap-2.5">
+          <StatTile icon={<PhoneCall size={13} />} label="تماس‌ها" value={faNum(d.calls)} />
+          <StatTile icon={<CalendarClock size={13} />} label="پیگیری بعدی" value={closed ? "—" : relDay(follow) ?? "تعیین نشده"} warn={!closed && followUpTone(follow) === "overdue"} />
+          <StatTile icon={<Coins size={13} />} label="ارزش برآوردی" value={d.estimatedValue ? fmtShort(d.estimatedValue) : "نامشخص"} />
           {can("requests.assign") && !closed ? (
-            <div className="light-inset rounded-xl border p-3">
-              <div className="mb-1 text-[9px] font-black text-mist">کارشناس</div>
+            <div className="rounded-2xl border border-navy/8 bg-surface/50 p-3">
+              <div className="mb-1 flex items-center gap-1.5 text-[10px] font-black text-mist"><UserRound size={13} /> کارشناس</div>
               <Select pill value={d.ownerId ?? ""} ariaLabel="کارشناس" placeholder="بدون کارشناس" onChange={(v) => v && reassign.mutate(v)}
                 options={assigneeSelectOptions(assignees.data, { id: d.ownerId, name: d.owner }, "بدون کارشناس")} />
             </div>
-          ) : <InfoBox label="کارشناس" value={d.owner ?? "بدون کارشناس"} />}
-          <InfoBox label="پیگیری بعدی" value={closed ? "—" : relDay(follow) ?? "تعیین نشده"} warn={!closed && followUpTone(follow) === "overdue"} />
-          <InfoBox label="ارزش برآوردی" value={d.estimatedValue ? fmtShort(d.estimatedValue) : "نامشخص"} />
+          ) : <StatTile icon={<UserRound size={13} />} label="کارشناس" value={d.owner ?? "بدون کارشناس"} />}
         </div>
 
-        <div className="light-inset-muted rounded-2xl p-3.5">
-          <p className="text-[9.5px] font-black text-mist">نیاز متصل</p>
-          <p className="mt-1 text-[11.5px] font-extrabold text-navy">
-            <span className="ltr mr-1 rounded bg-vio/8 px-1.5 py-0.5 text-[8.5px] font-black text-vio">{d.requestCode}</span>
-            {d.requestTitle}{d.organization && <span className="font-bold text-mist"> · {d.organization}</span>}
-          </p>
-        </div>
+        <Link to={`/request/${d.requestId}`} onClick={() => setOpenLead(null)} className="group flex items-center gap-3 rounded-2xl border border-navy/8 bg-surface/50 p-3.5 transition hover:border-mint/40">
+          <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-vio/10 text-vio"><GitMerge size={16} /></span>
+          <span className="min-w-0 flex-1">
+            <span className="block text-[10px] font-black text-mist">نیاز متصل</span>
+            <span className="block truncate text-[12.5px] font-extrabold text-navy-deep">{d.requestTitle}{d.organization && <span className="font-bold text-mist"> · {d.organization}</span>}</span>
+          </span>
+          <ArrowLeft size={14} className="shrink-0 text-mist transition group-hover:-translate-x-0.5 group-hover:text-navy" />
+        </Link>
 
         {d.contacts.length > 0 && (
-          <div className="space-y-1.5">
-            {d.contacts.slice(0, 3).map((c) => (
-              <div key={c.id} className="flex items-center justify-between gap-3 text-[11.5px] font-bold text-navy">
-                <span>{c.name ?? "بدون نام"}</span>
-                {c.phone ? <PhoneActions phone={c.phone} display={c.phoneDisplay} size="sm" />
-                  : <span className="text-mist">{c.channel === "whatsapp" ? "واتس‌اپ" : c.channel === "meet" ? "گوگل میت" : "بدون شماره"}</span>}
-              </div>
-            ))}
+          <div>
+            <h4 className="mb-2 text-[11px] font-black text-navy">مخاطب‌ها</h4>
+            <ul className="space-y-1.5">
+              {d.contacts.slice(0, 4).map((c) => (
+                <li key={c.id} className="flex items-center gap-3 rounded-2xl border border-navy/8 bg-panel px-3 py-2.5">
+                  <span className="grid size-8 shrink-0 place-items-center rounded-full bg-surface text-[12px] font-black text-navy">{(c.name ?? "؟").trim().charAt(0)}</span>
+                  <span className="min-w-0 flex-1 truncate text-[12.5px] font-extrabold text-navy-deep">{c.name ?? "بدون نام"}</span>
+                  {c.phone ? <PhoneActions phone={c.phone} display={c.phoneDisplay} size="sm" />
+                    : <span className="text-[11px] font-bold text-mist">{c.channel === "whatsapp" ? "واتس‌اپ" : c.channel === "meet" ? "گوگل میت" : "بدون شماره"}</span>}
+                </li>
+              ))}
+            </ul>
           </div>
         )}
 
@@ -374,7 +395,7 @@ function LeadDrawer({ leadId }: { leadId: string }) {
         )}
 
         {can("pipeline.work") && !closed && (
-          <button onClick={() => setCall({ leadId: d.id, title: `${d.supplierName} — ${d.requestTitle}`, contacts: contactOptions })} className="btn-triboon w-full justify-center py-2.5 text-[12px]">
+          <button onClick={() => setCall({ leadId: d.id, supplierId: d.supplierId, title: `${d.supplierName} — ${d.requestTitle}`, contacts: contactOptions })} className="btn-triboon w-full justify-center py-2.5 text-[12px]">
             <PhoneCall size={14} /> ثبت تماس
           </button>
         )}
@@ -417,11 +438,11 @@ function LeadDrawer({ leadId }: { leadId: string }) {
   );
 }
 
-function InfoBox({ label, value, warn = false }: { label: string; value: string; warn?: boolean }) {
+function StatTile({ icon, label, value, warn = false }: { icon: React.ReactNode; label: string; value: string; warn?: boolean }) {
   return (
-    <div className={`rounded-xl border p-3 ${warn ? "border-rose-soft/30 bg-rose-soft/5" : "light-inset"}`}>
-      <div className="text-[9px] font-black text-mist">{label}</div>
-      <div className={`mt-1 truncate text-[11.5px] font-extrabold ${warn ? "text-rose-deep" : "text-navy-deep"}`}>{value}</div>
+    <div className={`rounded-2xl border p-3 ${warn ? "border-rose-soft/30 bg-rose-soft/[0.07]" : "border-navy/8 bg-surface/50"}`}>
+      <div className={`flex items-center gap-1.5 text-[10px] font-black ${warn ? "text-rose-deep" : "text-mist"}`}>{icon} {label}</div>
+      <div className={`mt-1.5 truncate text-[13.5px] font-black ${warn ? "text-rose-deep" : "text-navy-deep"}`}>{value}</div>
     </div>
   );
 }

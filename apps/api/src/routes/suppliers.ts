@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { asc, desc, eq, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, sql, type SQL } from "drizzle-orm";
 import { z } from "zod";
 import { formatPhone, normalizeDomain, normalizePhone, squashKey } from "@triboon/shared";
 import { barterRequests, callLogs, categories, contacts, leads, organizations, products, suppliers, users } from "../db/schema";
@@ -160,6 +160,25 @@ export function supplierRoutes(deps: AppDeps) {
         return s.id;
       });
       return c.json({ id }, 201);
+    })
+
+    /** مخاطب تازه برای یک تأمین‌کننده (مثلاً وقتی در تماس با شخص جدیدی صحبت شده)؛ شمارهٔ تکراری همان مخاطب قبلی را برمی‌گرداند. */
+    .post("/:id/contacts", async (c) => {
+      const id = c.req.param("id");
+      if (!isUuid(id)) fail(404, "تأمین‌کننده پیدا نشد");
+      const body = await parseBody(c, z.object({ name: z.string().trim().max(80).nullable().optional(), phone: z.string().trim().max(40).nullable().optional(), role: z.string().trim().max(60).nullable().optional() }));
+      if (!body.name && !body.phone) fail(400, "نام یا شمارهٔ مخاطب را بنویسید", { name: "نام یا شماره الزامی است" });
+      const [s] = await db.select({ id: suppliers.id }).from(suppliers).where(eq(suppliers.id, id));
+      if (!s) fail(404, "تأمین‌کننده پیدا نشد");
+      const phone = body.phone ? normalizePhone(body.phone) : null;
+      if (body.phone && phone && !phone.phone && !phone.raw) fail(400, "شماره نامعتبر است", { phone: "نامعتبر" });
+      if (phone?.phone) {
+        const [dup] = await db.select().from(contacts).where(and(eq(contacts.supplierId, id), eq(contacts.phone, phone.phone)));
+        if (dup) return c.json({ id: dup.id, name: dup.name, phone: dup.phone, phoneDisplay: formatPhone(dup.phone!), existing: true });
+      }
+      const [row] = await db.insert(contacts).values({ supplierId: id, name: body.name || null, role: body.role || null, phone: phone?.phone ?? null, phoneRaw: phone?.raw ?? null, channel: phone?.channel ?? "tel" }).returning();
+      await audit(db, { actorId: c.var.user.id, action: "create", entity: "contact", entityId: row.id, after: { supplierId: id, name: row.name, phone: row.phone } });
+      return c.json({ id: row.id, name: row.name, phone: row.phone, phoneDisplay: row.phone ? formatPhone(row.phone) : null, existing: false }, 201);
     })
 
     .patch("/:id", async (c) => {
