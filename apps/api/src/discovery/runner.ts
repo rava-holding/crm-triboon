@@ -4,7 +4,8 @@ import { barterRequests, discoveryCandidates, discoveryJobs, leads, products, su
 import { aiConfig, chatJson } from "../ai/llm";
 import { getCrmAdapter } from "../integrations/crm";
 import { readSetting } from "../routes/settings";
-import { searchGenericPage, searchTorob, type FoundShop } from "./sources";
+import { searchWeb } from "./websearch";
+import { isMarketplace, searchEmalls, searchGenericPage, searchTorob, type FoundShop } from "./sources";
 
 /** جست‌وجوی وب برای یک نیاز؛ کار در پس‌زمینه اجرا می‌شود و پیشرفت در discovery_jobs می‌نشیند. */
 export async function startDiscovery(deps: AppDeps, requestId: number, userId: string): Promise<number> {
@@ -29,15 +30,26 @@ async function runJob(deps: AppDeps, jobId: number, requestId: number, query: st
   const shopsPerProduct = Number(await readSetting(db, "discovery.shopsPerProduct"));
   try { found.push(...await searchTorob(query, { products, shopsPerProduct }, log)); }
   catch (e) { log(`ترب: ${e instanceof Error ? e.message : "خطا"}`); }
-  const emalls = String(await readSetting(db, "discovery.emallsSearchUrl") ?? "").trim();
-  if (emalls) {
-    try { found.push(...await searchGenericPage(emalls, query, "emalls", log)); }
+  if (await readSetting(db, "discovery.emallsEnabled")) {
+    try { found.push(...await searchEmalls(query, { products, shopsPerProduct }, log)); }
     catch (e) { log(`ایمالز: ${e instanceof Error ? e.message : "خطا"}`); }
+  }
+  try { found.push(...await searchWeb(deps, query, log)); }
+  catch (e) { log(`گوگل: ${e instanceof Error ? e.message : "خطا"}`); }
+  const extra = String(await readSetting(db, "discovery.extraSearchUrl") ?? "").trim();
+  if (extra) {
+    try { found.push(...await searchGenericPage(extra, query, "custom", log)); }
+    catch (e) { log(`منبع سفارشی: ${e instanceof Error ? e.message : "خطا"}`); }
   }
 
   // یکتاسازی بر اساس دامنه؛ تأمین‌کننده‌های موجود و سرنخ‌های همین نیاز حذف/علامت‌گذاری می‌شوند
   const byDomain = new Map<string, FoundShop>();
-  for (const s of found) if (!byDomain.has(s.domain)) byDomain.set(s.domain, s);
+  let marketplaces = 0;
+  for (const s of found) {
+    if (isMarketplace(s.domain)) { marketplaces++; continue; }
+    if (!byDomain.has(s.domain)) byDomain.set(s.domain, s);
+  }
+  if (marketplaces) log(`${marketplaces} نتیجه از بازارچه‌ها (باسلام، دیجی‌کالا…) کنار گذاشته شد`);
   const domains = [...byDomain.keys()];
   const existing = domains.length ? await db.select({ id: suppliers.id, domain: suppliers.domain, dnc: suppliers.doNotContact }).from(suppliers).where(inArray(suppliers.domain, domains)) : [];
   const existingBy = new Map(existing.map((s) => [s.domain!, s]));

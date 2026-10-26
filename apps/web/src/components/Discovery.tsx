@@ -233,7 +233,7 @@ function WebDiscovery({ requestId }: { requestId: number }) {
                     </div>
                     <p className="truncate text-[10.5px] font-bold text-mist">{c.name}{c.city ? ` · ${c.city}` : ""}</p>
                     <div className="mt-1 flex flex-wrap gap-1">
-                      <Chip tone="vio">{c.source === "torob" ? "ترب" : c.source}</Chip>
+                      <Chip tone="vio">{({ torob: "ترب", emalls: "ایمالز", google: "گوگل", serpapi: "گوگل", custom: "سفارشی" } as Record<string, string>)[c.source] ?? c.source}</Chip>
                       {c.existing && <Chip tone="gold">قبلاً در سیستم</Chip>}
                     </div>
                     {c.aiReason && <p className="mt-1 flex items-start gap-1 text-[10.5px] font-bold text-navy/80"><Sparkles size={11} className="mt-0.5 shrink-0 text-mint" /> {c.aiReason}</p>}

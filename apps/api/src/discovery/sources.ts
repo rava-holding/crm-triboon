@@ -5,12 +5,25 @@ export interface FoundShop { name: string; city: string | null; domain: string; 
 const UA = "Mozilla/5.0 (compatible; TriboonBarter/1.0)";
 const get = (url: string, ms = 15_000) => fetch(url, { headers: { "user-agent": UA, accept: "application/json,text/html" }, signal: AbortSignal.timeout(ms) });
 
-/** اولین آدرس فروشگاه را از صفحهٔ «انتقال به سایت فروشگاه» ترب بیرون می‌کشد. */
+/** بازارچه‌ها فروشگاه مستقل نیستند؛ از کاندیدها حذف می‌شوند. */
+export const MARKETPLACES = ["basalam.com", "digikala.com", "torob.com", "emalls.ir", "snappshop.ir", "divar.ir", "sheypoor.com", "amazon.com", "aliexpress.com"];
+export const isMarketplace = (domain: string) => MARKETPLACES.some((m) => domain === m || domain.endsWith(`.${m}`));
+
+/** اگر آدرس یک ریدایرکتور باشد (relay.basalam.com/r?to=…)، مقصد واقعی را برمی‌گرداند. */
+function unwrap(u: string): string {
+  try {
+    const url = new URL(u.replace(/&amp;/g, "&"));
+    const inner = url.searchParams.get("to") ?? url.searchParams.get("url");
+    return inner && /^https?:\/\//i.test(inner) ? inner : u;
+  } catch { return u; }
+}
+
+/** اولین آدرس فروشگاه را از صفحهٔ «انتقال به سایت فروشگاه» (ترب/ایمالز) بیرون می‌کشد. */
 export function shopDomainFromRedirectPage(html: string): string | null {
   const urls = html.match(/https?:\/\/[^\s"'<>\\]+/g) ?? [];
-  for (const u of urls) {
-    if (/torob\.com|w3\.org|google|gstatic|fonts|static/i.test(u)) continue;
-    const d = normalizeDomain(u);
+  for (const raw of urls) {
+    if (/torob\.com|emalls\.ir|w3\.org|google|gstatic|fonts|static/i.test(raw) && !/[?&]to=/.test(raw)) continue;
+    const d = normalizeDomain(unwrap(raw));
     if (d) return d;
   }
   return null;
@@ -61,4 +74,50 @@ export async function searchGenericPage(urlTemplate: string, query: string, sour
   }
   log(`${source}: ${found.size} دامنه از صفحهٔ نتایج`);
   return [...found.values()].slice(0, 40);
+}
+
+
+/* ---------- ایمالز ---------- */
+export interface EmallsShopRow { name: string; city: string | null; clickUrl: string }
+
+const decodeHtml = (t: string) => t.replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16)));
+const reverse = (t: string) => [...t].reverse().join("");
+
+/** لینک محصول‌های صفحهٔ نتایج جست‌وجو. */
+export function parseEmallsProducts(html: string): { name: string; path: string }[] {
+  return [...html.matchAll(/class="prd-name" href="([^"]+)"[^>]*>([^<]*)</g)].map((m) => ({ path: decodeHtml(m[1]), name: decodeHtml(m[2]).trim() }));
+}
+
+/** ردیف فروشگاه‌های صفحهٔ محصول: نام، شهر و لینک خروج (در صفحه برعکس نوشته شده است). */
+export function parseEmallsShops(html: string): EmallsShopRow[] {
+  const out: EmallsShopRow[] = [];
+  for (const chunk of html.split('class="shop-row exId-').slice(1)) {
+    const name = chunk.match(/data-sname="([^"]*)"/)?.[1];
+    const city = chunk.match(/data-city="([^"]*)"/)?.[1] ?? null;
+    const rev = [...chunk.matchAll(/data-esrever="([^"]+)"/g)].map((m) => reverse(decodeHtml(m[1]))).find((u) => /^https:\/\/click\.emalls\.ir\/click\?/.test(u));
+    if (name && rev) out.push({ name: decodeHtml(name), city: city ? decodeHtml(city).split("-").pop() ?? null : null, clickUrl: rev });
+  }
+  return out;
+}
+
+export async function searchEmalls(query: string, opts: { products: number; shopsPerProduct: number }, log: (m: string) => void): Promise<FoundShop[]> {
+  const res = await get(`https://emalls.ir/%D9%84%DB%8C%D8%B3%D8%AA-%D9%82%DB%8C%D9%85%D8%AA~skey~${encodeURIComponent(query)}`);
+  if (!res.ok) throw new Error(`ایمالز پاسخ ${res.status} داد`);
+  const products = parseEmallsProducts(await res.text()).slice(0, opts.products);
+  log(`ایمالز: ${products.length} محصول برای «${query}»`);
+  const out: FoundShop[] = [];
+  const seen = new Set<string>();
+  for (const p of products) {
+    const page = await get(`https://emalls.ir${encodeURI(p.path)}`).then((r) => (r.ok ? r.text() : "")).catch(() => "");
+    const shops = parseEmallsShops(page).filter((s) => !seen.has(s.name)).slice(0, opts.shopsPerProduct);
+    for (let i = 0; i < shops.length; i += 4) {
+      await Promise.all(shops.slice(i, i + 4).map(async (s) => {
+        seen.add(s.name);
+        const html = await get(s.clickUrl, 10_000).then((r) => (r.ok ? r.text() : "")).catch(() => "");
+        const domain = shopDomainFromRedirectPage(html);
+        if (domain) out.push({ name: s.name.trim(), city: s.city?.trim() ?? null, domain, source: "emalls", evidence: p.name });
+      }));
+    }
+  }
+  return out;
 }

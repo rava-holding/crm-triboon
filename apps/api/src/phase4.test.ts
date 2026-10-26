@@ -8,7 +8,8 @@ import { seed } from "./db/seed";
 import { users } from "./db/schema";
 import { hashPassword } from "./lib/password";
 import { parseJsonReply } from "./ai/llm";
-import { shopDomainFromRedirectPage } from "./discovery/sources";
+import { isMarketplace, parseEmallsProducts, parseEmallsShops, shopDomainFromRedirectPage } from "./discovery/sources";
+import { hitsToShops } from "./discovery/websearch";
 import { offCrmAdapter } from "./integrations/crm";
 
 describe("pure helpers", () => {
@@ -17,6 +18,31 @@ describe("pure helpers", () => {
       <a href="https://www.kgkala.ir/product/samsung?utm_source=torob">برو</a></html>`;
     expect(shopDomainFromRedirectPage(html)).toBe("kgkala.ir");
     expect(shopDomainFromRedirectPage("<html>no links</html>")).toBeNull();
+  });
+  it("unwraps redirectors and drops marketplaces", () => {
+    const html = '<a href="https://relay.basalam.com/r?to=https%3A%2F%2Fshop-x.ir%2Fp%2F1&utm=1">x</a>';
+    expect(shopDomainFromRedirectPage(html)).toBe("shop-x.ir");
+    expect(isMarketplace("relay.basalam.com")).toBe(true);
+    expect(isMarketplace("my-shop.ir")).toBe(false);
+  });
+  it("parses Emalls search and product pages (structure captured from the live site)", () => {
+    const search = `<a class="prd-name" href="/%D9%85%D8%B4%D8%AE%D8%B5%D8%A7%D8%AA_x~id~26445812" target="_blank">میکروفون بی‌سیم Hollyland </a>`;
+    expect(parseEmallsProducts(search)).toEqual([{ path: "/%D9%85%D8%B4%D8%AE%D8%B5%D8%A7%D8%AA_x~id~26445812", name: "میکروفون بی‌سیم Hollyland" }]);
+    const click = "https://click.emalls.ir/click?itemid=26445812&exid=378545627&shopType=1&sId=abc";
+    const reversed = [...click].reverse().join("").replace(/&/g, "&amp;");
+    const page = `<div class="shop-row exId-378545627 shoptype-1" data-city="اصفهان-اصفهان" data-sname="دوربین ماهان" data-price="1">
+      <span class="location-tag esrever" data-esrever="${reversed}">اصفهان</span></div>
+      <div class="shop-row exId-1 shoptype-1" data-sname="بدون لینک"></div>`;
+    expect(parseEmallsShops(page)).toEqual([{ name: "دوربین ماهان", city: "اصفهان", clickUrl: click }]);
+  });
+  it("turns search hits into unique shop domains without social networks", () => {
+    const shops = hitsToShops([
+      { link: "https://www.shop-a.ir/product/1", title: "میکروفون | فروشگاه الف - خرید" },
+      { link: "https://shop-a.ir/other", title: "تکراری" },
+      { link: "https://www.instagram.com/shop", title: "اینستاگرام" },
+      { link: "https://shop-b.com", title: "فروشگاه ب" },
+    ], "google", "میکروفون");
+    expect(shops.map((x) => [x.domain, x.name])).toEqual([["shop-a.ir", "میکروفون"], ["shop-b.com", "فروشگاه ب"]]);
   });
   it("parses JSON replies with or without code fences", () => {
     expect(parseJsonReply('{"ok":true}')).toEqual({ ok: true });
@@ -50,6 +76,7 @@ describe.skipIf(!url)("web discovery with AI scoring", () => {
   const mockNetwork = () => {
     vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
       const u = String(input);
+      if (u.includes("emalls.ir")) return new Response("");
       if (u.includes("api.torob.com/v4/base-product/search")) return Response.json({ results: [{ name1: "میکروفون گادفری", more_info_url: "https://api.torob.com/v4/base-product/details/?a=1", is_adv: false }, { name1: "تبلیغ", more_info_url: "https://api.torob.com/x", is_adv: true }] });
       if (u.includes("api.torob.com/v4/base-product/details")) return Response.json({ products_info: { result: [
         { shop_name: "فروشگاه الف", shop_name2: "تهران", shop_id: 1, page_url: "https://api.torob.com/redirect/1" },
@@ -121,11 +148,36 @@ describe.skipIf(!url)("web discovery with AI scoring", () => {
     expect((await call("/integrations/ai/test", { method: "POST", cookie: sara, body: {} })).status).toBe(403);
   });
 
+  it("adds Google results when a search provider is configured, skipping marketplaces", async () => {
+    mockNetwork();
+    const base = globalThis.fetch;
+    vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
+      if (String(input).startsWith("https://www.googleapis.com/customsearch/v1")) {
+        const u = new URL(String(input));
+        expect(u.searchParams.get("cx")).toBe("cx-1");
+        expect(u.searchParams.get("q")).toBe("خرید میکروفون سوم");
+        return Response.json({ items: [{ link: "https://www.google-shop.ir/mic", title: "میکروفون - فروشگاه گوگلی" }, { link: "https://basalam.com/x/product/1", title: "باسلام" }] });
+      }
+      return base(input, init);
+    });
+    await call("/settings/discovery.webSearchProvider", { method: "PUT", cookie: admin, body: { value: "google_cse" } });
+    await call("/settings/discovery.webSearchKey", { method: "PUT", cookie: admin, body: { value: "g-key" } });
+    await call("/settings/discovery.googleCx", { method: "PUT", cookie: admin, body: { value: "cx-1" } });
+    await call("/settings/ai.model", { method: "PUT", cookie: admin, body: { value: "" } }); // بدون AI
+    reqId = (await json(await call("/requests", { method: "POST", cookie: sara, body: { title: "میکروفون سوم" } }))).id;
+    await call("/discovery/start", { method: "POST", cookie: sara, body: { requestId: reqId } });
+    const r = await waitDone();
+    const bySource = Object.fromEntries(r.candidates.map((c: any) => [c.domain, c.source]));
+    expect(bySource).toMatchObject({ "google-shop.ir": "google", "shop-alef.ir": "torob" });
+    expect(Object.keys(bySource)).not.toContain("basalam.com");
+    expect(r.job.log.join(" ")).toContain("بازارچه");
+  });
+
   it("approving candidates creates suppliers and leads once; rejecting removes them from the queue", async () => {
     const r = await json(await call(`/discovery/${reqId}`, { cookie: sara }));
-    const [alef, be] = [r.candidates.find((c: any) => c.domain === "shop-alef.ir"), r.candidates.find((c: any) => c.domain === "shop-be.com")];
+    const alef = r.candidates.find((c: any) => c.domain === "shop-alef.ir");
     expect((await json(await call("/discovery/decide", { method: "POST", cookie: sara, body: { ids: [alef.id], action: "approve" } })))).toEqual({ decided: 1, leadsCreated: 1 });
-    expect((await json(await call("/discovery/decide", { method: "POST", cookie: sara, body: { ids: [alef.id, be.id], action: "reject" } })))).toMatchObject({ decided: 1 }); // الف دیگر در انتظار نیست
+    expect((await json(await call("/discovery/decide", { method: "POST", cookie: sara, body: { ids: r.candidates.map((c: any) => c.id), action: "reject" } })))).toMatchObject({ decided: r.candidates.length - 1 }); // الف دیگر در انتظار نیست
     expect((await json(await call(`/discovery/${reqId}`, { cookie: sara }))).candidates).toEqual([]);
     const board = await json(await call(`/leads/board?requestId=${reqId}`, { cookie: sara }));
     expect(board.columns.new.cards.map((c: any) => c.supplierName)).toEqual(["shop-alef.ir"]);
