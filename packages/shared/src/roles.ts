@@ -18,6 +18,8 @@ export const PERMISSIONS = {
   "suppliers.contacts.view": ["admin", "manager", "specialist"],
   /** اساین نیاز/سرنخ به یک نفر و تغییر مسئول */
   "requests.assign": ["admin", "manager"],
+  /** ساخت و ویرایش پروفایل‌های امتیازدهی کشف */
+  "discovery.configure": ["admin", "manager"],
   "reports.view": ["admin", "manager", "finance", "specialist"],
   /** ساخت توکن شخصی API/MCP */
   "mcp.use": ["admin", "manager", "finance", "specialist"],

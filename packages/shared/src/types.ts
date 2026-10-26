@@ -185,7 +185,7 @@ export interface RequestDetailDto extends RequestItemDto {
 }
 export interface CandidateDto {
   supplierId: string; name: string; domain: string | null; score: number;
-  breakdown: { label: string; value: number; max: number }[];
+  breakdown: { label: string; value: number; max: number; note?: string; mode?: string; negative?: boolean }[];
   calls: number; answered: number; deals: number; inList: boolean; products: string[];
 }
 export interface TimelineItemDto {

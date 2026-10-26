@@ -27,6 +27,7 @@ import { leadRoutes } from "./routes/leads";
 import { creditRoutes } from "./routes/credits";
 import { catalogRoutes } from "./routes/catalog";
 import { avatarRoutes } from "./routes/avatars";
+import { scoringRoutes } from "./routes/scoring";
 
 export function createApp(deps: AppDeps) {
   const app = new Hono<AppEnv>().basePath("/api");
@@ -55,6 +56,7 @@ export function createApp(deps: AppDeps) {
   app.route("/credits", creditRoutes(deps));
   app.route("/catalog", catalogRoutes(deps));
   app.route("/avatars", avatarRoutes(deps));
+  app.route("/scoring", scoringRoutes(deps));
   app.route("/requests", requestRoutes(deps));
   app.route("/dashboard", dashboardRoutes(deps));
   app.route("/reports", reportRoutes(deps));

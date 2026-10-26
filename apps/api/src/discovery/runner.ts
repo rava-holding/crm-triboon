@@ -1,62 +1,89 @@
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import type { AppDeps } from "../context";
 import { barterRequests, discoveryCandidates, discoveryJobs, leads, products, suppliers } from "../db/schema";
-import { aiConfig, chatJson } from "../ai/llm";
 import { getCrmAdapter } from "../integrations/crm";
 import { readSetting } from "../routes/settings";
 import { searchWeb, hitsToShops } from "./websearch";
 import { reachSearch } from "../integrations/reach";
 import { isMarketplace, searchEmalls, searchGenericPage, searchTorob, type FoundShop } from "./sources";
+import { applyOverrides, sanitizeConfig, type ScoringConfig, type ScoringOverrides } from "@triboon/shared";
+import { loadProfile } from "../scoring/profiles";
+import { attachAiAnswers, attachSiteText, buildFacts, rankAll, type RawCandidate } from "../scoring/rank";
 
-/** جست‌وجوی وب برای یک نیاز؛ کار در پس‌زمینه اجرا می‌شود و پیشرفت در discovery_jobs می‌نشیند. */
-export async function startDiscovery(deps: AppDeps, requestId: number, userId: string): Promise<number> {
+/** جست‌وجوی وب برای یک نیاز؛ کار در پس‌زمینه اجرا می‌شود و پیشرفت در discovery_jobs می‌نشیند. امتیاز با پروفایل انتخابی (و تغییرات همین اجرا) محاسبه می‌شود. */
+export async function startDiscovery(deps: AppDeps, requestId: number, userId: string, opts: { profileId?: number | null; overrides?: ScoringOverrides | null } = {}): Promise<number> {
   const [req] = await deps.db.select({ title: barterRequests.title, product: products.name }).from(barterRequests)
     .leftJoin(products, eq(products.id, barterRequests.productId)).where(eq(barterRequests.id, requestId));
   if (!req) throw new Error("نیاز پیدا نشد");
   const query = req.product ?? req.title;
-  const [job] = await deps.db.insert(discoveryJobs).values({ requestId, query, startedBy: userId }).returning({ id: discoveryJobs.id });
-  void runJob(deps, job.id, requestId, query, req.title).catch(async (e) => {
+  const profile = await loadProfile(deps.db, opts.profileId);
+  const cfg = applyOverrides(sanitizeConfig(profile.config), opts.overrides);
+  const [job] = await deps.db.insert(discoveryJobs).values({ requestId, query, startedBy: userId, profileId: profile.id, profileSnapshot: cfg }).returning({ id: discoveryJobs.id });
+  void runJob(deps, job.id, requestId, query, req.title, cfg).catch(async (e) => {
     await deps.db.update(discoveryJobs).set({ status: "failed", finishedAt: new Date(), log: sql`${discoveryJobs.log} || ${JSON.stringify([`خطا: ${e instanceof Error ? e.message : String(e)}`])}::jsonb` }).where(eq(discoveryJobs.id, job.id));
   });
   return job.id;
 }
 
-async function runJob(deps: AppDeps, jobId: number, requestId: number, query: string, title: string) {
+const fillQuery = (tpl: string, product: string) => tpl.replace(/\{product\}/g, product).trim();
+
+async function runJob(deps: AppDeps, jobId: number, requestId: number, query: string, title: string, cfg: ScoringConfig) {
   const { db } = deps;
   const lines: string[] = [];
   const log = (m: string) => { lines.push(m); };
   const found: FoundShop[] = [];
+  const src = cfg.sources;
 
-  const products = Number(await readSetting(db, "discovery.torobProducts"));
-  const shopsPerProduct = Number(await readSetting(db, "discovery.shopsPerProduct"));
-  try { found.push(...await searchTorob(query, { products, shopsPerProduct }, log)); }
-  catch (e) { log(`ترب: ${e instanceof Error ? e.message : "خطا"}`); }
-  if (await readSetting(db, "discovery.emallsEnabled")) {
+  const products = src.products ?? Number(await readSetting(db, "discovery.torobProducts"));
+  const shopsPerProduct = src.shopsPerProduct ?? Number(await readSetting(db, "discovery.shopsPerProduct"));
+  if (src.torob) {
+    try { found.push(...await searchTorob(query, { products, shopsPerProduct }, log)); }
+    catch (e) { log(`ترب: ${e instanceof Error ? e.message : "خطا"}`); }
+  }
+  if (src.emalls && (await readSetting(db, "discovery.emallsEnabled"))) {
     try { found.push(...await searchEmalls(query, { products, shopsPerProduct }, log)); }
     catch (e) { log(`ایمالز: ${e instanceof Error ? e.message : "خطا"}`); }
   }
-  try { found.push(...await searchWeb(deps, query, log)); }
-  catch (e) { log(`گوگل: ${e instanceof Error ? e.message : "خطا"}`); }
-  if (await readSetting(db, "reach.enabled")) {
-    try {
-      const hits = (await Promise.all([reachSearch(`خرید ${query}`, 8), reachSearch(`فروشگاه اینترنتی ${query}`, 8)])).flat().filter((h) => h.url).map((h) => ({ link: h.url!, title: h.title ?? "" }));
-      const shops = hitsToShops(hits, "web", query);
-      log(`جست‌وجوی وب (Exa): ${shops.length} دامنه`);
-      found.push(...shops);
-    } catch (e) { log(`جست‌وجوی وب: ${e instanceof Error ? e.message : "خطا"}`); }
+  // عبارت‌های جست‌وجوی وب: خود نیاز + عبارت‌های اضافهٔ پروفایل (مثلاً «عمده {product}»)
+  const webQueries = [query, ...cfg.extraQueries.map((t) => fillQuery(t, query)).filter(Boolean)];
+  if (src.google) {
+    for (const q of webQueries) {
+      try { found.push(...await searchWeb(deps, q, log)); }
+      catch (e) { log(`گوگل «${q}»: ${e instanceof Error ? e.message : "خطا"}`); }
+    }
+  }
+  if (src.web && (await readSetting(db, "reach.enabled"))) {
+    for (const q of webQueries) {
+      try {
+        const hits = (await Promise.all([reachSearch(`خرید ${q}`, 8), reachSearch(`فروشگاه اینترنتی ${q}`, 8)])).flat().filter((h) => h.url).map((h) => ({ link: h.url!, title: h.title ?? "" }));
+        const shops = hitsToShops(hits, "web", q);
+        log(`جست‌وجوی وب (Exa) «${q}»: ${shops.length} دامنه`);
+        found.push(...shops);
+      } catch (e) { log(`جست‌وجوی وب: ${e instanceof Error ? e.message : "خطا"}`); }
+    }
   }
   const extra = String(await readSetting(db, "discovery.extraSearchUrl") ?? "").trim();
-  if (extra) {
+  if (extra && src.custom) {
     try { found.push(...await searchGenericPage(extra, query, "custom", log)); }
     catch (e) { log(`منبع سفارشی: ${e instanceof Error ? e.message : "خطا"}`); }
   }
 
-  // یکتاسازی بر اساس دامنه؛ تأمین‌کننده‌های موجود و سرنخ‌های همین نیاز حذف/علامت‌گذاری می‌شوند
-  const byDomain = new Map<string, FoundShop>();
+  // یکتاسازی بر اساس دامنه؛ منبع‌ها و رتبه‌ها ادغام می‌شوند تا «یافت‌شدن در چند منبع» قابل‌سنجش باشد
+  const byDomain = new Map<string, RawCandidate>();
+  const rankIn = new Map<string, number>();
   let marketplaces = 0;
   for (const s of found) {
     if (isMarketplace(s.domain)) { marketplaces++; continue; }
-    if (!byDomain.has(s.domain)) byDomain.set(s.domain, s);
+    const rank = rankIn.get(s.source) ?? 0;
+    rankIn.set(s.source, rank + 1);
+    const cur = byDomain.get(s.domain);
+    if (!cur) byDomain.set(s.domain, { name: s.name, domain: s.domain, city: s.city, sources: [s.source], rank, evidence: s.evidence ? [s.evidence] : [] });
+    else {
+      if (!cur.sources.includes(s.source)) cur.sources.push(s.source);
+      cur.rank = Math.min(cur.rank ?? rank, rank);
+      if (s.evidence && !cur.evidence.includes(s.evidence)) cur.evidence.push(s.evidence);
+      if (!cur.city && s.city) cur.city = s.city;
+    }
   }
   if (marketplaces) log(`${marketplaces} نتیجه از بازارچه‌ها (باسلام، دیجی‌کالا…) کنار گذاشته شد`);
   const domains = [...byDomain.keys()];
@@ -69,37 +96,30 @@ async function runJob(deps: AppDeps, jobId: number, requestId: number, query: st
     const ex = existingBy.get(s.domain);
     return !ex || (!ex.dnc && !alreadyLead.has(ex.id));
   });
+  for (const r of fresh) r.existingSupplierId = existingBy.get(r.domain)?.id ?? null;
   log(`${fresh.length} فروشگاه تازه (از ${byDomain.size} یافت‌شده)`);
 
-  // امتیاز: ترتیب منبع + مدل زبانی (اختیاری) + سابقهٔ CRM (اختیاری)
-  const scored = fresh.map((s, i) => ({ s, score: Math.max(30, 70 - Math.floor(i / 2)), reason: null as string | null }));
-  let aiScored = false;
-  if (scored.length && (await aiConfig(deps))) {
-    try {
-      const reply = await chatJson(deps, "discovery_score",
-        "You rate Iranian online stores as barter partners. Reply with JSON only: {\"items\":[{\"id\":number,\"relevance\":0-100,\"reason\":\"short Persian sentence\"}]}. relevance = how likely this store sells the requested need.",
-        JSON.stringify({ need: title, stores: scored.slice(0, 60).map((x, id) => ({ id, name: x.s.name, domain: x.s.domain, product: x.s.evidence })) }));
-      const items = (reply as { items?: { id: number; relevance: number; reason?: string }[] }).items ?? [];
-      for (const it of items) {
-        const t = scored[it.id];
-        if (t && Number.isFinite(it.relevance)) { t.score = Math.max(0, Math.min(100, Math.round(it.relevance))); t.reason = it.reason?.slice(0, 200) ?? null; }
-      }
-      aiScored = true;
-      log("امتیازدهی هوش مصنوعی انجام شد");
-    } catch (e) { log(`هوش مصنوعی: ${e instanceof Error ? e.message : "خطا"}`); }
-  } else if (scored.length) log("هوش مصنوعی تنظیم نشده؛ امتیاز فقط از ترتیب نتایج");
+  // امتیازدهی با پروفایل: سایت‌ها و پاسخ هوشمند فقط وقتی معیارش هست
+  await attachSiteText(cfg, fresh, log);
+  const aiScored = await attachAiAnswers(deps, cfg, title, fresh, log);
+  const facts = await buildFacts(deps, requestId, title, fresh);
 
   const crm = await getCrmAdapter(deps);
+  const ranked = rankAll(cfg, fresh, facts);
   if (crm.enabled) {
-    for (const t of scored.slice(0, 15)) {
-      try { const c = await crm.findCustomer({ domain: t.s.domain, name: t.s.name }); if (c) { t.score = Math.min(100, t.score + 10); t.reason = [t.reason, "سابقه در CRM تریبون"].filter(Boolean).join(" · "); } } catch { /* CRM در دسترس نیست */ }
+    for (const t of ranked.slice(0, 15)) {
+      try { const c = await crm.findCustomer({ domain: t.raw.domain, name: t.raw.name }); if (c) { t.score = Math.min(100, t.score + 10); t.reason = [t.reason, "سابقه در CRM تریبون"].filter(Boolean).join(" · "); } } catch { /* CRM در دسترس نیست */ }
     }
+    ranked.sort((a, b) => b.score - a.score);
   }
+  const dropped = fresh.length - ranked.length;
+  if (dropped > 0) log(`${dropped} کاندید طبق فیلترهای پروفایل (حداقل امتیاز ${cfg.minScore}، شرط‌های الزامی، فهرست حذف) کنار گذاشته شد`);
 
-  if (scored.length) {
-    await db.insert(discoveryCandidates).values(scored.map(({ s, score, reason }) => ({
-      jobId, requestId, name: s.name.slice(0, 200), domain: s.domain, city: s.city, source: s.source, evidence: s.evidence.slice(0, 300), score, aiReason: reason,
-      existingSupplierId: existingBy.get(s.domain)?.id ?? null,
+  if (ranked.length) {
+    await db.insert(discoveryCandidates).values(ranked.map(({ raw, score, reason, breakdown, facts: f }) => ({
+      jobId, requestId, name: raw.name.slice(0, 200), domain: raw.domain, city: raw.city ?? null, source: raw.sources.join("+"), evidence: raw.evidence[0]?.slice(0, 300) ?? null,
+      score, aiReason: reason, breakdown, facts: { ...f, siteText: f.siteText ? f.siteText.slice(0, 3000) : null } as unknown as Record<string, unknown>,
+      existingSupplierId: raw.existingSupplierId ?? null,
     }))).onConflictDoNothing();
   }
   await db.update(discoveryJobs).set({ status: "done", finishedAt: new Date(), log: lines, aiScored }).where(eq(discoveryJobs.id, jobId));

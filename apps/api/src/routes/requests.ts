@@ -11,6 +11,9 @@ import { recordLeadEvents } from "../lib/lead-events";
 import { intParam, isUuid } from "../lib/validate";
 import { toIso } from "../lib/time";
 import { requireAuth, requirePerm } from "../auth/middleware";
+import { sanitizeConfig, scoreCandidate, type ScoringConfig } from "@triboon/shared";
+import { loadProfile } from "../scoring/profiles";
+import { supplierFacts, withTextMatch } from "../scoring/facts";
 
 /** فقط http/https؛ از javascript: و data: جلوگیری می‌شود. */
 const LinkItem = z.object({
@@ -111,6 +114,37 @@ export function canEditRequest(me: { id: string; role: string; organizationId: n
 export async function assertAssignable(db: AppDeps["db"], userId: string) {
   const [u] = await db.select({ role: users.role, active: users.isActive }).from(users).where(eq(users.id, userId));
   if (!u || !u.active || !["admin", "manager", "specialist"].includes(u.role)) fail(400, "کارشناس انتخاب‌شده فعال نیست یا نقش عملیاتی ندارد", { assigneeId: "نامعتبر" });
+}
+
+/** تأمین‌کننده‌های داخلی مرتبط با یک نیاز، امتیازدار با یک پیکربندی (پروفایل ذخیره‌شده یا پیش‌نمایش). */
+export async function internalCandidates(deps: AppDeps, id: number, cfg: ScoringConfig, q?: string): Promise<CandidateDto[]> {
+  const { db } = deps;
+  const like = q ? `%${q.replace(/[%_\\\\]/g, "\\$&")}%` : null;
+  const ids = await db.execute<{ id: string }>(sql`
+    with req as (select r.product_id, coalesce(r.category_id, p.category_id) category_id from barter_requests r left join products p on p.id = r.product_id where r.id = ${id})
+    select s.id from suppliers s
+    where not s.do_not_contact
+      and not exists (select 1 from leads l where l.request_id = ${id} and l.supplier_id = s.id)
+      ${like ? sql`and (s.name ilike ${like} or s.domain ilike ${like})` : sql``}
+      and ${like ? sql`true` : sql`(exists (select 1 from supplier_products sp, req where sp.supplier_id = s.id and (sp.product_id = req.product_id)) or exists (select 1 from supplier_products sp join products p on p.id = sp.product_id, req where sp.supplier_id = s.id and p.category_id = req.category_id) or (select product_id is null and category_id is null from req))`}
+    order by (select count(*) from call_logs cl where cl.supplier_id = s.id) desc
+    limit 600`);
+  const facts = await supplierFacts(db, id, ids.map((r) => r.id));
+  const [reqRow] = await db.select({ title: barterRequests.title }).from(barterRequests).where(eq(barterRequests.id, id));
+  const list = [...facts.entries()].map(([supplierId, f]) => ({ supplierId, f: withTextMatch(f, reqRow?.title ?? "") }));
+  const scored = list.map(({ supplierId, f }) => ({ supplierId, f, r: scoreCandidate(cfg, f) }))
+    .filter((x) => !x.r.excluded && x.r.score >= cfg.minScore)
+    .sort((a, b) => b.r.score - a.r.score || (b.f.calls ?? 0) - (a.f.calls ?? 0)).slice(0, cfg.maxResults);
+  return scored.map(({ supplierId, f, r }) => {
+    // سهم هر معیار از ۱۰۰ فقط بین معیارهایی که برای همین تأمین‌کننده قابل‌اجرا بودند
+    const used = r.breakdown.filter((b) => b.mode === "bonus" && !b.skipped);
+    const totalW = used.reduce((n, b) => n + b.weight, 0);
+    const shareOf = (b: { weight: number }) => (totalW ? (b.weight / totalW) * 100 : 0);
+    return {
+    supplierId, name: f.name, domain: f.domain, score: r.score, calls: f.calls ?? 0, answered: f.answered ?? 0, deals: f.deals ?? 0, inList: !!f.inActiveList, products: f.evidence ?? [],
+    breakdown: r.breakdown.filter((b) => !b.skipped).map((b) => ({ label: b.label, value: Math.round(Math.abs(b.points)), max: b.mode === "bonus" ? Math.round(shareOf(b)) : Math.round(b.weight), note: b.note, mode: b.mode, negative: b.mode === "penalty" && b.points < 0 })),
+  };
+  });
 }
 
 export function requestRoutes(deps: AppDeps) {
@@ -366,50 +400,14 @@ export function requestRoutes(deps: AppDeps) {
       return c.json(items);
     })
 
-    /** کاندیدهای کشف: امتیاز از داده‌های واقعی (تطابق محصول ۴۰، نرخ پاسخ ۳۰، سابقهٔ توافق ۲۰، حضور در لیست فعال ۱۰). */
+    /** کاندیدهای داخلی: امتیاز با پروفایل انتخابی (یا پیش‌فرض) و ریز محاسبه برای هر مورد. */
     .get("/:id/candidates", requirePerm("pipeline.work"), async (c) => {
       const id = intParam(c.req.param("id"));
       if (!id) fail(404, "نیاز پیدا نشد");
-      const [req] = await db.select().from(barterRequests).where(eq(barterRequests.id, id));
+      const [req] = await db.select({ id: barterRequests.id }).from(barterRequests).where(eq(barterRequests.id, id));
       if (!req) fail(404, "نیاز پیدا نشد");
-      const q = c.req.query("q")?.trim();
-      const like = q ? `%${q.replace(/[%_\\]/g, "\\$&")}%` : null;
-      type Row = { id: string; name: string; domain: string | null; calls: number; answered: number; deals: number; partner: boolean; in_list: boolean; exact: boolean; cat: boolean; products: string[] };
-      const rows = await db.execute<Row>(sql`
-        with req as (select r.product_id, coalesce(r.category_id, p.category_id) category_id from barter_requests r left join products p on p.id = r.product_id where r.id = ${id}),
-        active_items as (select i.domain from barter_list_items i join barter_lists bl on bl.id = i.list_id where bl.is_active)
-        select s.id, s.name, s.domain,
-          (select count(*)::int from call_logs cl where cl.supplier_id = s.id) calls,
-          (select count(*)::int from call_logs cl where cl.supplier_id = s.id and cl.outcome not in ('no_answer','unreachable','unknown')) answered,
-          (select count(*)::int from deals d where d.supplier_id = s.id) deals,
-          (s.partner_info is not null) partner,
-          (s.domain is not null and exists (select 1 from active_items a where a.domain = s.domain)) in_list,
-          exists (select 1 from supplier_products sp, req where sp.supplier_id = s.id and sp.product_id = req.product_id) exact,
-          exists (select 1 from supplier_products sp join products p on p.id = sp.product_id, req where sp.supplier_id = s.id and p.category_id = req.category_id) cat,
-          coalesce((select array_agg(p.name order by p.name) from supplier_products sp join products p on p.id = sp.product_id where sp.supplier_id = s.id), '{}') products
-        from suppliers s
-        where not s.do_not_contact
-          and not exists (select 1 from leads l where l.request_id = ${id} and l.supplier_id = s.id)
-          ${like ? sql`and (s.name ilike ${like} or s.domain ilike ${like})` : sql``}
-          and ${like ? sql`true` : sql`(exists (select 1 from supplier_products sp, req where sp.supplier_id = s.id and (sp.product_id = req.product_id)) or exists (select 1 from supplier_products sp join products p on p.id = sp.product_id, req where sp.supplier_id = s.id and p.category_id = req.category_id) or (select product_id is null and category_id is null from req))`}
-      `);
-      const out: CandidateDto[] = rows.map((r) => {
-        const match = r.exact ? 40 : r.cat ? 24 : 0;
-        const answer = r.calls > 0 ? Math.round((30 * r.answered) / r.calls) : 10;
-        const history = r.deals >= 2 ? 20 : r.deals === 1 ? 14 : r.partner ? 10 : 0;
-        const list = r.in_list ? 10 : 0;
-        return {
-          supplierId: r.id, name: r.name, domain: r.domain, calls: r.calls, answered: r.answered, deals: r.deals, inList: r.in_list, products: r.products,
-          score: match + answer + history + list,
-          breakdown: [
-            { label: r.exact ? "تطابق دقیق محصول" : r.cat ? "تطابق هم‌دسته" : "تطابق محصول", value: match, max: 40 },
-            { label: r.calls ? `نرخ پاسخ (${r.answered} از ${r.calls} تماس)` : "نرخ پاسخ (تماسی نیست)", value: answer, max: 30 },
-            { label: "سابقهٔ توافق", value: history, max: 20 },
-            { label: "در لیست تهاتر فعال", value: list, max: 10 },
-          ],
-        };
-      }).sort((a, b) => b.score - a.score || b.calls - a.calls).slice(0, 60);
-      return c.json(out);
+      const profile = await loadProfile(db, intParam(c.req.query("profileId")));
+      return c.json(await internalCandidates(deps, id, sanitizeConfig(profile.config), c.req.query("q")?.trim()));
     })
 
     /** افزودن تأمین‌کننده‌ها به پایپ‌لاین این نیاز (مرحلهٔ «جدید»، کارشناس = کاربر جاری). */

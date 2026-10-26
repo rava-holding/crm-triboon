@@ -97,7 +97,10 @@ describe.skipIf(!url)("agent-driven discovery and web tools over MCP", () => {
     expect(res.data).toMatchObject({ accepted: 2, skipped: 3 });
     const state = await json(await req(`/api/discovery/${requestId}`, { cookie: sara }));
     expect(state.job).toMatchObject({ status: "done", kind: "agent" });
-    expect(state.candidates.map((c: any) => [c.domain, c.score, c.source, c.existing])).toEqual([["alef-shop.ir", 88, "agent:Claude", false], ["old-shop.ir", 40, "agent:Claude", true]]);
+    expect(state.candidates.map((c: any) => [c.domain, c.score, c.source, c.existing])).toMatchObject([["alef-shop.ir", expect.any(Number), "agent:Claude", false], ["old-shop.ir", expect.any(Number), "agent:Claude", true]]);
+    // امتیاز ترکیبی از معیارهای پروفایل است؛ پاسخ ایجنت (ارتباط ۸۸٪) در ریز محاسبه می‌آید و ترتیب را تعیین می‌کند
+    expect(state.candidates[0].score).toBeGreaterThan(state.candidates[1].score);
+    expect(state.candidates[0].breakdown.find((b: any) => b.id === "ai_relevance")).toMatchObject({ value: 0.88 });
     expect(state.candidates[0].agentLog).toMatchObject({ client: "Claude", queries: ["خرید میکروفون یقه ای"], evidenceUrls: ["https://alef-shop.ir/mic"], reason: "فروشندهٔ مستقیم" });
     expect((await call(agent, "list_discovery_tasks")).data).toEqual([]);
     const [a] = await db.execute<{ via: string; tool: string }>(sql`select via, tool from audit_log where action = 'agent_submit'`);

@@ -2,7 +2,7 @@ import { sql } from "drizzle-orm";
 import {
   bigint, bigserial, boolean, customType, date, index, integer, jsonb, numeric, pgEnum, pgTable, primaryKey, serial, text, timestamp, uniqueIndex, uuid,
 } from "drizzle-orm/pg-core";
-import { CALL_OUTCOMES, LINE_TYPES, ROLES, type PayScheme, type RuleConditions } from "@triboon/shared";
+import { CALL_OUTCOMES, LINE_TYPES, ROLES, type PayScheme, type RuleConditions, type ScoringConfig } from "@triboon/shared";
 
 export interface PartnerInfo {
   category: string | null;
@@ -417,6 +417,22 @@ export const aiUsage = pgTable("ai_usage", {
   costUsd: numeric("cost_usd", { precision: 12, scale: 6 }).notNull().default("0"),
 }, (t) => [index("ai_usage_at_idx").on(t.at)]);
 
+/** پروفایل امتیازدهی کشف و جست‌وجوی تأمین‌کننده؛ معیارها، وزن‌ها، منابع و فیلترها. */
+export const scoringProfiles = pgTable("scoring_profiles", {
+  id: serial("id").primaryKey(),
+  name: text("name").notNull(),
+  description: text("description").notNull().default(""),
+  config: jsonb("config").$type<ScoringConfig>().notNull(),
+  isDefault: boolean("is_default").notNull().default(false),
+  archived: boolean("archived").notNull().default(false),
+  /** با هر ویرایش بالا می‌رود تا بدانیم هر کشف با کدام نسخه امتیاز گرفته */
+  version: integer("version").notNull().default(1),
+  createdBy: uuid("created_by").references(() => users.id),
+  updatedBy: uuid("updated_by").references(() => users.id),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [uniqueIndex("scoring_profiles_default_uq").on(t.isDefault).where(sql`is_default`)]);
+
 export const discoveryJobs = pgTable("discovery_jobs", {
   id: serial("id").primaryKey(),
   requestId: integer("request_id").notNull().references(() => barterRequests.id, { onDelete: "cascade" }),
@@ -427,6 +443,9 @@ export const discoveryJobs = pgTable("discovery_jobs", {
   aiScored: boolean("ai_scored").notNull().default(false),
   /** builtin = اجرای خودکار سرور؛ agent = وظیفه‌ای که ایجنت کاربر از طریق MCP انجام می‌دهد */
   kind: text("kind").notNull().default("builtin"),
+  /** پروفایل امتیازدهی این اجرا و نسخهٔ دقیق (با تغییرات همین اجرا) تا نتیجه قابل‌بازتولید باشد */
+  profileId: integer("profile_id").references(() => scoringProfiles.id, { onDelete: "set null" }),
+  profileSnapshot: jsonb("profile_snapshot").$type<ScoringConfig | null>(),
   startedBy: uuid("started_by").references(() => users.id),
   startedAt: timestamp("started_at", { withTimezone: true }).notNull().defaultNow(),
   finishedAt: timestamp("finished_at", { withTimezone: true }),
@@ -444,6 +463,9 @@ export const discoveryCandidates = pgTable("discovery_candidates", {
   evidence: text("evidence"),
   score: integer("score").notNull().default(50),
   aiReason: text("ai_reason"),
+  /** ریز محاسبهٔ امتیاز و دادهٔ خام برای «امتیازدهی دوباره» بدون جست‌وجوی مجدد */
+  breakdown: jsonb("breakdown").$type<unknown[] | null>(),
+  facts: jsonb("facts").$type<Record<string, unknown> | null>(),
   /** چگونگی پیدا شدن (پرسش‌ها، منبع‌ها، گام‌ها، لینک‌های شاهد) برای کاندیدهای ایجنت */
   agentLog: jsonb("agent_log").$type<{ client: string | null; queries: string[]; sourcesVisited: string[]; steps: string[]; evidenceUrls: string[]; reason: string | null } | null>(),
   existingSupplierId: uuid("existing_supplier_id").references(() => suppliers.id),

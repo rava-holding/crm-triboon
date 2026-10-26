@@ -1,0 +1,17 @@
+import { z } from "zod";
+import { CRITERION_MODES, KEYWORD_SCOPES } from "@triboon/shared";
+
+/** تغییرات «فقط برای این اجرا» روی پروفایل امتیازدهی. */
+export const OverridesSchema = z.object({
+  weights: z.record(z.string(), z.number().min(0).max(100)).optional(),
+  disable: z.array(z.string().max(60)).max(40).optional(),
+  extraKeywords: z.array(z.object({
+    word: z.string().trim().min(1).max(60), weight: z.number().min(0).max(100).optional(),
+    mode: z.enum(CRITERION_MODES).optional(), scopes: z.array(z.enum(KEYWORD_SCOPES)).optional(),
+  })).max(20).optional(),
+  extraQueries: z.array(z.string().trim().min(2).max(120)).max(10).optional(),
+  sources: z.object({ torob: z.boolean(), emalls: z.boolean(), google: z.boolean(), web: z.boolean(), custom: z.boolean(), products: z.number().int().min(1).max(20), shopsPerProduct: z.number().int().min(1).max(40) }).partial().optional(),
+  minScore: z.number().min(0).max(100).optional(),
+  excludeDomains: z.array(z.string().max(100)).max(100).optional(),
+  fetchSites: z.boolean().optional(),
+});

@@ -226,7 +226,7 @@ export function evalCriterion(c: Criterion, f: CandidateFacts): EvalResult {
       const n = new Set(f.sources).size;
       if (!n) return { value: null, note: "منبعی نیست" };
       const target = Math.max(2, p.target ?? 3);
-      return { value: clamp01((n - 1) / (target - 1)), note: `${n} منبع` };
+      return { value: clamp01(n / target), note: `${n} منبع` };
     }
     case "source_rank": {
       if (f.sources === undefined) return NA("فقط برای نتایج کشف");
@@ -263,7 +263,7 @@ export function evalCriterion(c: Criterion, f: CandidateFacts): EvalResult {
     }
     case "ai": {
       const e = f.external?.[c.id];
-      if (!e || !Number.isFinite(e.value)) return { value: null, note: "پاسخ هوشمند نیامده" };
+      if (!e || !Number.isFinite(e.value)) return NA("پاسخ هوشمند نیامده");
       return { value: clamp01(e.value), note: e.note ?? "" };
     }
   }
@@ -370,6 +370,7 @@ export function defaultScoringConfig(): ScoringConfig {
       makeCriterion("active_list", { id: "active_list", weight: 10 }),
       makeCriterion("multi_source", { id: "multi_source", weight: 10, enabled: true }),
       makeCriterion("source_rank", { id: "source_rank", weight: 10 }),
+      makeCriterion("ai", { id: "ai_relevance", label: "ارتباط با نیاز (هوشمند)", weight: 25, params: { prompt: "چقدر محتمل است این فروشگاه کالا یا خدمت مورد نیاز را بفروشد؟" } }),
     ],
     minScore: 0, maxResults: 60, excludeDomains: [], excludeKeywords: [],
     sources: { torob: true, emalls: true, google: true, web: true, custom: true },
@@ -463,4 +464,28 @@ export const CRITERION_PRESETS: { key: string; title: string; build: () => Crite
   { key: "kw_brand", title: "کلیدواژه: برند / اصالت کالا", build: () => makeCriterion("keyword", { label: "اصالت کالا", params: { keywords: ["اورجینال", "اصل", "نمایندگی رسمی"], scopes: ["name", "evidence", "site"], match: "any" } }) },
   { key: "city_tehran", title: "شهر: تهران و البرز", build: () => makeCriterion("city", { label: "شهر مطلوب", params: { cities: ["تهران", "کرج"] } }) },
   { key: "penalty_used", title: "جریمه: کالای دست‌دوم", build: () => makeCriterion("keyword", { label: "کالای دست‌دوم", mode: "penalty", weight: 20, params: { keywords: ["دست دوم", "کارکرده", "استوک"], scopes: ["name", "evidence", "site"], match: "any" } }) },
+];
+
+/** قالب‌های آمادهٔ پروفایل برای شروع سریع؛ بعد از ساخت، آزادانه قابل‌ویرایش‌اند. */
+export const SCORING_TEMPLATES: { key: string; name: string; description: string; build: () => ScoringConfig }[] = [
+  { key: "balanced", name: "متعادل", description: "همان امتیازدهی استاندارد: تطابق محصول، نرخ پاسخ، سابقهٔ توافق و لیست فعال + اعتبار منبع برای فروشگاه‌های تازه.", build: () => defaultScoringConfig() },
+  {
+    key: "history", name: "فقط سابقهٔ همکاری", description: "به تأمین‌کننده‌هایی که قبلاً با ما کار کرده‌اند و پاسخگو بوده‌اند وزن بیشتری می‌دهد؛ برای کارهای فوری.",
+    build: () => ({ ...defaultScoringConfig(), criteria: [
+      makeCriterion("answer_rate", { id: "answer_rate", weight: 40 }), makeCriterion("deal_history", { id: "deal_history", weight: 40 }),
+      makeCriterion("product_match", { id: "product_match", weight: 20 }), makeCriterion("recency", { id: "recency", weight: 10, params: { days: 14 } }),
+      makeCriterion("contact_ready", { id: "contact_ready", weight: 10 }),
+    ] }),
+  },
+  {
+    key: "trusted_wholesale", name: "عمده‌فروش معتبر", description: "فروشگاه‌هایی که اینماد، گارانتی و شمارهٔ تماس دارند و عمده می‌فروشند؛ متن سایت‌ها خوانده می‌شود (کندتر).",
+    build: () => ({ ...defaultScoringConfig(), fetchSites: true, minScore: 30, criteria: [
+      makeCriterion("product_match", { id: "product_match", weight: 30 }), makeCriterion("multi_source", { id: "multi_source", weight: 15 }),
+      makeCriterion("site_signal", { label: SITE_SIGNAL_LABELS.enamad, weight: 20, params: { signal: "enamad" } }),
+      makeCriterion("site_signal", { label: SITE_SIGNAL_LABELS.warranty, weight: 10, params: { signal: "warranty" } }),
+      makeCriterion("site_signal", { label: SITE_SIGNAL_LABELS.phone_on_site, weight: 10, params: { signal: "phone_on_site" } }),
+      makeCriterion("keyword", { label: "عمده‌فروش", weight: 20, params: { keywords: ["عمده", "همکار", "نمایندگی"], scopes: ["name", "evidence", "site"], match: "any" } }),
+      makeCriterion("keyword", { label: "کالای دست‌دوم", mode: "penalty", weight: 25, params: { keywords: ["دست دوم", "کارکرده", "استوک"], scopes: ["name", "evidence", "site"], match: "any" } }),
+    ] }),
+  },
 ];

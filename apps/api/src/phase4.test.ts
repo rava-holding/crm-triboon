@@ -90,7 +90,7 @@ describe.skipIf(!url)("web discovery with AI scoring", () => {
         const body = JSON.parse(String(init?.body));
         expect(body.model).toBe("test/model");
         expect((init?.headers as Record<string, string>).authorization).toBe("Bearer sk-test");
-        return Response.json({ choices: [{ message: { content: '{"items":[{"id":0,"relevance":91,"reason":"فروشندهٔ مستقیم"},{"id":1,"relevance":20,"reason":"نامرتبط"}]}' } }], usage: { prompt_tokens: 100, completion_tokens: 20, cost: 0.4 } });
+        return Response.json({ choices: [{ message: { content: '{"items":[{"id":0,"answers":{"ai_relevance":{"value":0.91,"note":"فروشندهٔ مستقیم"}}},{"id":1,"answers":{"ai_relevance":{"value":0.2,"note":"نامرتبط"}}}]}' } }], usage: { prompt_tokens: 100, completion_tokens: 20, cost: 0.4 } });
       }
       return realFetch(input, init);
     });
@@ -133,7 +133,11 @@ describe.skipIf(!url)("web discovery with AI scoring", () => {
     await call("/discovery/start", { method: "POST", cookie: sara, body: { requestId: reqId } });
     const second = await waitDone();
     expect(second.job.aiScored).toBe(true);
-    expect(second.candidates.map((c: any) => [c.domain, c.score, c.aiReason])).toEqual([["shop-alef.ir", 91, "فروشندهٔ مستقیم"], ["shop-be.com", 20, "نامرتبط"]]);
+    // امتیاز حالا ترکیب وزنی معیارهای پروفایل است؛ پاسخ هوشمند یکی از آن‌هاست و ریزش در breakdown می‌آید
+    expect(second.candidates.map((c: any) => c.domain)).toEqual(["shop-alef.ir", "shop-be.com"]);
+    expect(second.candidates[0].score).toBeGreaterThan(second.candidates[1].score);
+    expect(second.candidates[0].aiReason).toContain("فروشندهٔ مستقیم");
+    expect(second.candidates[0].breakdown.find((b: any) => b.id === "ai_relevance")).toMatchObject({ value: 0.91, note: "فروشندهٔ مستقیم" });
     expect(aiCalls).toBe(1);
     expect(await json(await call("/integrations/ai/usage", { cookie: admin }))).toMatchObject({ configured: true, model: "test/model", spentTodayUsd: 0.4, capUsd: 1 });
   });
