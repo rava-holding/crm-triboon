@@ -52,7 +52,7 @@ function Screen() {
           <Route path="request/:id" element={<Guard perm="requests.create"><RequestDetailPage /></Guard>} />
           <Route path="discovery" element={<Guard perm="pipeline.work"><Discovery /></Guard>} />
           <Route path="pipeline" element={<Guard perm="pipeline.work"><Pipeline /></Guard>} />
-          <Route path="settings/*" element={<Guard perm="settings.view"><SettingsPage /></Guard>} />
+          <Route path="settings/*" element={<Guard perm="mcp.use"><SettingsPage /></Guard>} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </motion.div>

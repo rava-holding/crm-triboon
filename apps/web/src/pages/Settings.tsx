@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Calculator, FileSpreadsheet, KeyRound, Percent, Pencil, Plus, ShieldCheck, SlidersHorizontal, Users } from "lucide-react";
+import { Calculator, FileSpreadsheet, KeyRound, Percent, Plug, Pencil, Plus, ShieldCheck, SlidersHorizontal, Users } from "lucide-react";
 import { NavLink, Navigate, Route, Routes } from "react-router";
 import {
   ROLE_LABELS, ROLES, SETTING_SECTIONS, faNum, fmtDate,
@@ -11,16 +11,18 @@ import { useCan, useMe } from "../lib/auth";
 import { useApp } from "../lib/store";
 import { ListsTab } from "./ListsTab";
 import { RulesTab, SchemesTab } from "./CommissionSettings";
+import { McpTab } from "./McpSettings";
 import { Avatar, Chip, EmptyHint, Field, Modal, Select } from "../components/ui";
 
 export default function SettingsPage() {
   const can = useCan();
   const tabs = [
     can("users.manage") && { to: "/settings/users", label: "کاربران و نقش‌ها", icon: Users },
-    { to: "/settings/lists", label: "لیست‌های تهاتر", icon: FileSpreadsheet },
+    can("deals.view") && { to: "/settings/lists", label: "لیست‌های تهاتر", icon: FileSpreadsheet },
     can("commissions.config") && { to: "/settings/rules", label: "قواعد کمیسیون", icon: Percent },
     can("commissions.config") && { to: "/settings/schemes", label: "طرح‌های پرداخت", icon: Calculator },
-    { to: "/settings/general", label: "پیکربندی", icon: SlidersHorizontal },
+    can("mcp.use") && { to: "/settings/mcp", label: "MCP و توکن‌ها", icon: Plug },
+    can("settings.view") && { to: "/settings/general", label: "پیکربندی", icon: SlidersHorizontal },
   ].filter(Boolean) as { to: string; label: string; icon: typeof Users }[];
 
   return (
@@ -39,8 +41,9 @@ export default function SettingsPage() {
         {can("users.manage") && <Route path="users" element={<UsersTab />} />}
         {can("commissions.config") && <Route path="rules" element={<RulesTab />} />}
         {can("commissions.config") && <Route path="schemes" element={<SchemesTab />} />}
-        <Route path="lists" element={<ListsTab />} />
-        <Route path="general" element={<GeneralTab />} />
+        {can("mcp.use") && <Route path="mcp" element={<McpTab />} />}
+        {can("deals.view") && <Route path="lists" element={<ListsTab />} />}
+        {can("settings.view") && <Route path="general" element={<GeneralTab />} />}
         <Route path="*" element={<Navigate to={tabs[0].to} replace />} />
       </Routes>
     </div>

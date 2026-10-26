@@ -126,7 +126,7 @@ function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => 
           );
         })}
 
-        {can("settings.view") && (
+        {can("mcp.use") && (
           <>
             {collapsed ? <span className="mx-auto my-2 h-px w-6 bg-navy/10" /> : <span className="px-3 pb-2 pt-5 text-[10px] font-black tracking-wider text-mist/70">مدیریت</span>}
             <button
@@ -257,7 +257,7 @@ function UserMenu() {
               <div className="truncate text-[12px] font-extrabold text-navy-deep">{me.name}</div>
               <div className="text-[10px] font-bold text-mist">{ROLE_LABELS[me.role]}</div>
             </div>
-            {can("settings.view") && (
+            {can("mcp.use") && (
               <button onClick={() => { go("settings"); setOpen(false); }}
                 className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-start text-[12px] font-bold text-navy transition hover:bg-surface/70">
                 <Settings size={15} /> تنظیمات
