@@ -73,6 +73,7 @@ export default function Discovery() {
       <p className="text-[11px] font-bold leading-6 text-mist">
         امتیاز از داده‌های واقعی محاسبه می‌شود: تطابق محصول (۴۰)، نرخ پاسخ در تماس‌های قبلی (۳۰)، سابقهٔ توافق (۲۰) و حضور در لیست تهاتر فعال (۱۰).
         {!q && " بدون جست‌وجو فقط تأمین‌کننده‌های هم‌محصول یا هم‌دسته نشان داده می‌شوند."}
+        {req.data && !req.data.product && <b className="mt-1 block text-gold-deep">این نیاز محصول ندارد؛ پیشنهادها فقط از روی سابقهٔ تماس و توافق‌اند و ممکن است بی‌ربط باشند. برای نتیجهٔ دقیق‌تر محصول را مشخص کنید یا جست‌وجو کنید.</b>}
       </p>
 
       {requestId && <WebDiscovery requestId={requestId} />}

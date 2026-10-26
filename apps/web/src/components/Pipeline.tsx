@@ -10,13 +10,13 @@ import {
   type BoardDto, type CallOutcome, type DashboardDto, type DealDto, type LeadCardDto, type StageId,
 } from "@triboon/shared";
 import { api, ApiError } from "../lib/api";
-import { useCan } from "../lib/auth";
+import { useCan, useMe } from "../lib/auth";
 import { useApp } from "../lib/store";
 import { OUTCOME_TONE } from "../lib/outcomes";
 import { DealFormModal, type DealFormTarget } from "./DealForm";
 import { LogCallModal, type LogCallTarget } from "./LogCallModal";
 import { DealLinesSummary } from "../pages/Deals";
-import { useAssignees } from "../lib/assignees";
+import { assigneeSelectOptions, useAssignees } from "../lib/assignees";
 import { Avatar, Chip, colorFor, DetailModeToggle, Drawer, EmptyHint, Modal, Select } from "./ui";
 
 const dateOf = (iso: string | null) => (iso ? new Date(iso) : null);
@@ -57,7 +57,10 @@ export function useStageMove() {
 export default function Pipeline() {
   const { setOpenLead } = useApp();
   const can = useCan();
-  const [ownerId, setOwnerId] = useState("");
+  const me = useMe();
+  const canSeeAll = can("settings.view");
+  // کارشناس به‌طور پیش‌فرض فقط کارت‌های خودش را می‌بیند؛ مدیر کل تیم را
+  const [ownerId, setOwnerId] = useState(canSeeAll ? "" : me.id);
   const [dragging, setDragging] = useState<string | null>(null);
   const [overStage, setOverStage] = useState<StageId | null>(null);
   const [menuFor, setMenuFor] = useState<string | null>(null);
@@ -98,9 +101,7 @@ export default function Pipeline() {
           <span className="text-[10px] font-black text-mist">کارشناس:</span>
           <FilterChip on={ownerId === ""} onClick={() => setOwnerId("")}>همه</FilterChip>
           {board.data?.owners.map((o) => (
-            <button key={o.id} onClick={() => setOwnerId(o.id)} title={o.name} className={`transition ${ownerId === o.id ? "scale-110" : "opacity-70 hover:opacity-100"}`}>
-              <Avatar name={o.name} color={colorFor(o.name)} size={26} />
-            </button>
+            <FilterChip key={o.id} on={ownerId === o.id} onClick={() => setOwnerId(o.id)}>{o.id === me.id ? `${o.name} (من)` : o.name}</FilterChip>
           ))}
         </div>
       </section>
@@ -318,7 +319,7 @@ function LeadDrawer({ leadId }: { leadId: string }) {
             <div className="light-inset rounded-xl border p-3">
               <div className="mb-1 text-[9px] font-black text-mist">کارشناس</div>
               <Select pill value={d.ownerId ?? ""} ariaLabel="کارشناس" placeholder="بدون کارشناس" onChange={(v) => v && reassign.mutate(v)}
-                options={[...(d.ownerId ? [] : [{ value: "", label: "بدون کارشناس" }]), ...(assignees.data ?? []).map((a) => ({ value: a.id, label: a.name }))]} />
+                options={assigneeSelectOptions(assignees.data, { id: d.ownerId, name: d.owner }, "بدون کارشناس")} />
             </div>
           ) : <InfoBox label="کارشناس" value={d.owner ?? "بدون کارشناس"} />}
           <InfoBox label="پیگیری بعدی" value={closed ? "—" : relDay(follow) ?? "تعیین نشده"} warn={!closed && followUpTone(follow) === "overdue"} />

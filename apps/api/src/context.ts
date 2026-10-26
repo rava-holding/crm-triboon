@@ -26,6 +26,19 @@ export function fail(status: 400 | 401 | 403 | 404 | 409 | 415 | 429, error: str
   throw new HTTPException(status, { res: Response.json({ error, fields }, { status }) });
 }
 
+/** پیام‌های پیش‌فرض انگلیسی zod را فارسی می‌کند (پیام‌های فارسی خودمان دست‌نخورده می‌مانند). */
+function faIssue(issue: { code: string; message: string }): string {
+  if (!/^[A-Za-z]/.test(issue.message)) return issue.message;
+  switch (issue.code) {
+    case "invalid_type": return /received undefined/.test(issue.message) ? "این فیلد الزامی است" : "نوع مقدار نامعتبر است";
+    case "invalid_value": return "گزینهٔ انتخاب‌شده معتبر نیست";
+    case "too_small": return "مقدار کوچک‌تر از حد مجاز است";
+    case "too_big": return "مقدار بزرگ‌تر از حد مجاز است";
+    case "invalid_format": return "قالب مقدار نامعتبر است";
+    default: return "مقدار نامعتبر است";
+  }
+}
+
 /** بدنهٔ JSON را با zod می‌خواند؛ فقط application/json پذیرفته می‌شود (بخشی از دفاع CSRF). */
 export async function parseBody<S extends z.ZodType>(c: Context, schema: S): Promise<z.infer<S>> {
   if (!c.req.header("content-type")?.toLowerCase().startsWith("application/json")) {
@@ -37,7 +50,7 @@ export async function parseBody<S extends z.ZodType>(c: Context, schema: S): Pro
     const fields: Record<string, string> = {};
     for (const issue of parsed.error.issues) {
       const k = issue.path.join(".") || "_";
-      fields[k] ??= issue.message;
+      fields[k] ??= faIssue(issue);
     }
     fail(400, "ورودی نامعتبر است", fields);
   }

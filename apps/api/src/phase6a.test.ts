@@ -99,7 +99,11 @@ describe.skipIf(!url)("request assignment and lead history", () => {
     const mineSara = await json(await call("/requests?assignee=me", { cookie: sara }));
     expect(mineSara.map((r: any) => r.id)).toEqual([]); // نیاز الان مال علی است
     expect((await json(await call("/requests?assignee=me", { cookie: ali }))).map((r: any) => r.id)).toEqual([reqId]);
-    const second = (await json(await call("/requests", { method: "POST", cookie: sara, body: { title: "چای" } }))).id;
+    const second = (await json(await call("/requests", { method: "POST", cookie: mgr, body: { title: "چای" } }))).id;
+    // کارشناس نیازی که خودش ثبت می‌کند را خودش در دست دارد
+    const own = await json(await call("/requests", { method: "POST", cookie: sara, body: { title: "قهوه" } }));
+    expect(own.assigneeId).toBe(own.assigneeId && (await json(await call("/auth/me", { cookie: sara }))).id);
+    expect((await json(await call("/requests?assignee=me", { cookie: sara }))).map((r: any) => r.id)).toEqual([own.id]);
     expect((await json(await call("/requests?assignee=unassigned", { cookie: mgr }))).map((r: any) => r.id)).toEqual([second]);
     expect((await call(`/requests/${second}`, { method: "PATCH", cookie: sara, body: { status: "cancelled" } })).status).toBe(403);
     expect((await call(`/requests/${second}`, { method: "PATCH", cookie: mgr, body: { status: "cancelled" } })).status).toBe(200);

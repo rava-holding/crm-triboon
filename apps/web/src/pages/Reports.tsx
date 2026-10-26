@@ -76,7 +76,7 @@ export default function ReportsPage() {
 
 function TabBar({ tab, setTab, inline }: { tab: string; setTab: (t: "performance" | "settlements" | "entries") => void; inline?: boolean }) {
   const can = useCan();
-  const tabs = [["performance", "عملکرد تیم"], ["settlements", "تسویهٔ ماهانه"], ["entries", "کمیسیون توافق‌ها"]] as const;
+  const tabs = [["performance", can("reports.view") && !can("settings.view") && !can("commissions.manage") ? "عملکرد من" : "عملکرد تیم"], ["settlements", "تسویهٔ ماهانه"], ["entries", "کمیسیون توافق‌ها"]] as const;
   const bar = (
     <div className="flex flex-wrap gap-1.5">
       {tabs.filter(([id]) => (id === "performance" ? can("reports.view") : can("commissions.view"))).map(([id, label]) => (

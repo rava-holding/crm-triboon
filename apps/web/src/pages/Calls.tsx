@@ -15,7 +15,7 @@ const RECENT_BY_OTHER_DAYS = 3;
 export default function CallsPage() {
   const can = useCan();
   const isManager = can("settings.view");
-  const [tab, setTab] = useState<Tab>("due");
+  const [pickedTab, setTab] = useState<Tab | null>(null);
   const [team, setTeam] = useState(false);
 
   const queue = useQuery({
@@ -24,7 +24,10 @@ export default function CallsPage() {
   });
   const stats = useQuery({ queryKey: ["calls", "stats"], queryFn: () => api<CallStatsDto>("/calls/stats") });
 
-  const items = queue.data?.[tab] ?? [];
+  // وقتی پیگیری سررسیده‌ای نیست، مستقیم سرنخ‌های تازه را نشان می‌دهیم
+  const tab: Tab = pickedTab ?? (queue.data && queue.data.due.length === 0 && queue.data.fresh.length > 0 ? "fresh" : "due");
+  // سرنخ‌های بدون شمارهٔ معتبر آخر صف می‌روند تا کارشناس وقتش را صرف آن‌ها نکند
+  const items = [...(queue.data?.[tab] ?? [])].sort((a, b) => Number(!a.contact?.phone) - Number(!b.contact?.phone));
   const [active, setActive] = useState(0);
   useEffect(() => setActive((i) => Math.min(i, Math.max(0, items.length - 1))), [items.length]);
 
@@ -75,7 +78,7 @@ export default function CallsPage() {
         </div>
         <Stat label="کل تیم امروز" value={faNum(s?.callsToday.everyone ?? 0)} />
         <Stat label="پیگیری سررسیده" value={faNum(s?.dueCount ?? 0)} />
-        <Stat label="نرخ پاسخ ۳۰ روز" value={s?.answerRate30d == null ? "—" : `${faNum(Math.round(s.answerRate30d * 100))}٪`} />
+        <Stat label="نرخ پاسخ تیم (۳۰ روز)" value={s?.answerRate30d == null ? "—" : `${faNum(Math.round(s.answerRate30d * 100))}٪`} />
       </section>
 
       <div className="flex flex-wrap items-center gap-2">

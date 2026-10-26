@@ -55,7 +55,7 @@ export function ListsTab() {
   };
 
   return (
-    <div className="grid gap-5 lg:grid-cols-[1fr_1.1fr]">
+    <div className={`grid gap-5 ${can("settings.manage") ? "lg:grid-cols-[1fr_1.1fr]" : ""}`}>
       <section className="glass rounded-3xl p-5">
         <h3 className="mb-3 text-[14px] font-black text-navy-deep">لیست‌های تهاتر</h3>
         <div className="space-y-2">
@@ -94,7 +94,7 @@ export function ListsTab() {
           )}
         </form>
       ) : (
-        <p className="glass rounded-3xl p-5 text-[12px] font-bold text-mist">آپلود لیست فقط برای مدیر سیستم فعال است.</p>
+        null
       )}
     </div>
   );

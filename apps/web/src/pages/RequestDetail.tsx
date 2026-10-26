@@ -7,7 +7,7 @@ import {
   type RequestDetailDto, type RequestStatus, type TimelineItemDto,
 } from "@triboon/shared";
 import { api, ApiError } from "../lib/api";
-import { useAssignees } from "../lib/assignees";
+import { assigneeSelectOptions, useAssignees } from "../lib/assignees";
 import { useCan } from "../lib/auth";
 import { useApp } from "../lib/store";
 import { Avatar, Chip, colorFor, EmptyHint, Select } from "../components/ui";
@@ -56,7 +56,6 @@ export default function RequestDetailPage() {
   }
   const r = q.data;
   const cards = r.leadCards ?? [];
-  const assigneeOptions = (assignees.data ?? []).map((a) => ({ value: a.id, label: a.name }));
 
   return (
     <div className="space-y-5">
@@ -82,7 +81,7 @@ export default function RequestDetailPage() {
               {canAssign ? (
                 <Select pill value={r.assigneeId ?? ""} placeholder="بدون مسئول" ariaLabel="مسئول"
                   onChange={(v) => v && assign.mutate({ assigneeId: v, cascadeLeads: window.confirm("سرنخ‌های باز این نیاز هم به مسئول جدید منتقل شوند؟") })}
-                  options={[...(r.assigneeId ? [] : [{ value: "", label: "بدون مسئول" }]), ...assigneeOptions]} />
+                  options={assigneeSelectOptions(assignees.data, { id: r.assigneeId, name: r.assignee }, "بدون مسئول")} />
               ) : r.assignee ? (
                 <span className="flex items-center gap-2 text-[12.5px] font-extrabold text-navy-deep"><Avatar name={r.assignee} color={colorFor(r.assignee)} size={24} /> {r.assignee}</span>
               ) : <Chip tone="mist">بدون مسئول</Chip>}
@@ -133,7 +132,7 @@ export default function RequestDetailPage() {
                     {canAssign ? (
                       <Select pill value={l.ownerId ?? ""} ariaLabel="مسئول سرنخ" placeholder="بدون مسئول"
                         onChange={(v) => v && moveLead.mutate({ leadId: l.id, ownerId: v })}
-                        options={[...(l.ownerId ? [] : [{ value: "", label: "بدون مسئول" }]), ...assigneeOptions]} />
+                        options={assigneeSelectOptions(assignees.data, { id: l.ownerId, name: l.owner }, "بدون مسئول")} />
                     ) : l.owner ? <Chip tone="vio"><UserRound size={10} /> {l.owner}</Chip> : null}
                   </div>
                 );

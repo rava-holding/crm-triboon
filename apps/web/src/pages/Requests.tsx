@@ -8,7 +8,7 @@ import {
 import { api, ApiError } from "../lib/api";
 import { useCan } from "../lib/auth";
 import { useApp } from "../lib/store";
-import { useAssignees } from "../lib/assignees";
+import { assigneeSelectOptions, useAssignees } from "../lib/assignees";
 import { Chip, EmptyHint, Field, Select } from "../components/ui";
 import { useNavigate } from "react-router";
 
@@ -144,7 +144,7 @@ export default function RequestsPage() {
               {ops && (canAssign ? (
                 <Select pill value={r.assigneeId ?? ""} ariaLabel="مسئول" placeholder="بدون مسئول"
                   onChange={(v) => v && assign.mutate({ id: r.id, assigneeId: v })}
-                  options={[...(r.assigneeId ? [] : [{ value: "", label: "بدون مسئول" }]), ...(assignees.data ?? []).map((a) => ({ value: a.id, label: a.name }))]} />
+                  options={assigneeSelectOptions(assignees.data, { id: r.assigneeId, name: r.assignee }, "بدون مسئول")} />
               ) : r.assignee ? <Chip tone="vio">{r.assignee}</Chip> : <Chip tone="mist">بدون مسئول</Chip>)}
               {(r.status === "done" || r.status === "cancelled") && <Chip tone={r.status === "done" ? "growth" : "rose"}>{REQUEST_STATUS_LABELS[r.status]}</Chip>}
               {r.leads.won > 0 ? <Chip tone="growth">{faNum(r.leads.won)} توافق</Chip>

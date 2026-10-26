@@ -114,7 +114,7 @@ const JALALI_MONTHS = [
 ];
 export const periodLabel = (p: Period) => {
   const { jy, jm } = parsePeriod(p)!;
-  return `${JALALI_MONTHS[jm - 1]} ${jy}`;
+  return `${JALALI_MONTHS[jm - 1]} ${String(jy).replace(/[0-9]/g, (d) => "۰۱۲۳۴۵۶۷۸۹"[+d])}`;
 };
 
 /**

@@ -22,14 +22,14 @@ const CreateBody = z.object({
 const AddLeadsBody = z.object({ supplierIds: z.array(z.string().uuid("شناسه نامعتبر است")).min(1, "حداقل یک تأمین‌کننده انتخاب کنید").max(50) });
 
 export type ReqRow = {
-  assignee_id: string | null; assignee: string | null; assigned_at: string | null; status: RequestStatus;
+  assignee_id: string | null; assignee: string | null; assigned_at: string | null; assigned_by: string | null; status: RequestStatus;
   id: number; code: string; title: string; organization_id: number | null; organization: string | null; purpose: Purpose;
   product: string | null; category: string | null; quantity: string | null; estimated_value: string | null; created_at: string;
   total: number; active: number; won: number; lost: number;
 };
 
 export const REQUEST_SELECT = sql`
-  select r.assignee_id, ua.name assignee, r.assigned_at, r.status, r.id, r.code, r.title, r.organization_id, o.name organization, r.purpose, p.name product,
+  select r.assignee_id, ua.name assignee, r.assigned_at, r.assigned_by, r.status, r.id, r.code, r.title, r.organization_id, o.name organization, r.purpose, p.name product,
          coalesce(c.name, pc.name) category, r.quantity, r.estimated_value::text, r.created_at,
          (select count(*)::int from leads l where l.request_id = r.id) total,
          (select count(*)::int from leads l where l.request_id = r.id and l.stage not in ('won','lost')) active,
@@ -43,7 +43,7 @@ export const REQUEST_SELECT = sql`
   left join categories pc on pc.id = p.category_id`;
 
 export const toRequestItem = (r: ReqRow): RequestItemDto => ({
-  assigneeId: r.assignee_id, assignee: r.assignee, assignedAt: toIso(r.assigned_at), status: r.status,
+  assigneeId: r.assignee_id, assignee: r.assignee, assignedAt: toIso(r.assigned_at), assignedById: r.assigned_by, status: r.status,
   id: r.id, code: r.code, title: r.title, organizationId: r.organization_id, organization: r.organization, purpose: r.purpose,
   product: r.product, category: r.category, quantity: r.quantity, estimatedValue: r.estimated_value ? Number(r.estimated_value) : null,
   createdAt: toIso(r.created_at)!, leads: { total: r.total, active: r.active, won: r.won, lost: r.lost },
@@ -154,6 +154,8 @@ export function requestRoutes(deps: AppDeps) {
         const [row] = await tx.insert(barterRequests).values({
           code: `BTR-${next}`, organizationId, purpose, title: body.title, productId: body.productId ?? null, categoryId: body.categoryId ?? null,
           quantity: body.quantity || null, estimatedValue: body.estimatedValue ?? null, source: "manual", createdBy: me.id,
+          // کارشناسی که نیاز را ثبت می‌کند خودش مسئولش است؛ نیاز شرکت‌های گروه و مدیر را مدیر اساین می‌کند
+          ...(me.role === "specialist" ? { assigneeId: me.id, assignedBy: me.id, assignedAt: new Date() } : {}),
         }).returning({ id: barterRequests.id });
         await audit(tx, { actorId: me.id, action: "create", entity: "request", entityId: String(row.id), after: body });
         return row;

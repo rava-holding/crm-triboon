@@ -9,3 +9,11 @@ export function useAssignees() {
   const can = useCan();
   return useQuery({ queryKey: ["assignees"], queryFn: () => api<Assignee[]>("/requests/assignees"), enabled: can("pipeline.work"), staleTime: 5 * 60_000 });
 }
+
+/** گزینه‌های انتخاب مسئول؛ مسئول فعلی (حتی اگر غیرفعال شده) همیشه در فهرست می‌ماند تا خالی نمایش داده نشود. */
+export function assigneeSelectOptions(list: Assignee[] | undefined, current: { id: string | null; name: string | null }, emptyLabel: string) {
+  const opts = (list ?? []).map((a) => ({ value: a.id, label: a.name }));
+  if (current.id && !opts.some((o) => o.value === current.id)) opts.unshift({ value: current.id, label: `${current.name ?? "کاربر"} (غیرفعال)` });
+  if (!current.id) opts.unshift({ value: "", label: emptyLabel });
+  return opts;
+}

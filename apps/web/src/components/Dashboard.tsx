@@ -31,6 +31,7 @@ export default function Dashboard() {
   const hour = new Date().getHours();
   const greet = hour < 12 ? "صبح بخیر" : hour < 17 ? "ظهر بخیر" : "عصر بخیر";
   const ops = can("pipeline.work");
+  const seeAll = can("settings.view");
 
   if (!d) return <p className="py-10 text-center text-[12px] font-bold text-mist">{dash.isError ? "بارگذاری داشبورد انجام نشد" : "در حال بارگذاری…"}</p>;
   const k = d.kpis;
@@ -44,7 +45,7 @@ export default function Dashboard() {
           <div>
             <SectionLabel tone="mint">عملیات تهاتر · زنده</SectionLabel>
             <h2 className="mt-3 text-2xl font-black text-navy-deep sm:text-3xl">{greet}، {me.name.split(" ")[0]}</h2>
-            <p className="mt-1.5 text-[12.5px] font-bold text-mist">{fmtDateFull(new Date())}{ops && ` — ${faNum(k.dueNow)} پیگیری سررسیده داری.`}</p>
+            <p className="mt-1.5 text-[12.5px] font-bold text-mist">{fmtDateFull(new Date())}{ops && ` — ${faNum(k.dueNow)} ${seeAll ? "پیگیری سررسیدهٔ تیم" : "پیگیری سررسیده"} ${seeAll ? "منتظر اقدام است." : "داری."}`}</p>
           </div>
           <div className="flex flex-wrap gap-2.5">
             {can("requests.create") && <button onClick={() => go("request")} className="btn-triboon px-5 py-2.5 text-[12.5px]">ثبت نیاز جدید</button>}
@@ -52,16 +53,16 @@ export default function Dashboard() {
           </div>
         </div>
 
-        <div className="relative mt-6 grid grid-cols-2 gap-3 xl:grid-cols-4">
-          <KpiCard icon={<PhoneCall size={15} />} tint="bg-mint/10 text-mint-deep" label="پیگیری‌های سررسیده" value={k.dueNow}
-            foot={callStats.data ? `تماس امروز شما: ${faNum(callStats.data.callsToday.mine)} از ${faNum(callStats.data.target)} · نرخ پاسخ ۳۰ روز: ${callStats.data.answerRate30d == null ? "—" : `${faNum(Math.round(callStats.data.answerRate30d * 100))}٪`}` : "پیگیری‌هایی که موعدشان رسیده"}
-            bars={[5, 8, 6, 9, 7, 11, callStats.data?.callsToday.mine ?? k.dueNow]} barColor="#c8193f" onClick={ops ? () => go("calls") : undefined} />
-          <KpiCard icon={<Handshake size={15} />} tint="bg-vio/10 text-vio" label="سرنخ فعال در پایپ‌لاین" value={k.activeLeads}
-            foot={`${faNum(k.inTalk)} مورد در مذاکره یا پیش‌نویس`} bars={[4, 6, 7, 5, 9, 8, k.activeLeads / 20]} barColor="var(--color-vio)" onClick={ops ? () => go("pipeline") : undefined} />
-          <KpiCard icon={<Coins size={15} />} tint="bg-gold/15 text-gold-deep" label="ارزش توافق این ماه" value={Math.round(k.monthDealsValue / 1_000_000)} suffix=" م‌ت"
-            foot={`${faNum(k.monthDeals)} توافق از هدف ${faNum(d.monthlyTarget)}`} bars={[30, 45, 40, 60, 55, 78, Math.round(k.monthDealsValue / 10_000_000)]} barColor="#d97706" onClick={can("deals.view") ? () => go("deals") : undefined} />
+        <div className={`relative mt-6 grid grid-cols-2 gap-3 ${ops ? "xl:grid-cols-4" : ""}`}>
+          {ops && <KpiCard icon={<PhoneCall size={15} />} tint="bg-mint/10 text-mint-deep" label={seeAll ? "پیگیری‌های سررسیدهٔ تیم" : "پیگیری‌های سررسیده"} value={k.dueNow}
+            foot={callStats.data ? `تماس امروز شما: ${faNum(callStats.data.callsToday.mine)} از ${faNum(callStats.data.target)} · نرخ پاسخ تیم (۳۰ روز): ${callStats.data.answerRate30d == null ? "—" : `${faNum(Math.round(callStats.data.answerRate30d * 100))}٪`}` : "پیگیری‌هایی که موعدشان رسیده"}
+            onClick={() => go("calls")} />}
+          {ops && <KpiCard icon={<Handshake size={15} />} tint="bg-vio/10 text-vio" label={seeAll ? "سرنخ فعال تیم در پایپ‌لاین" : "سرنخ فعال من در پایپ‌لاین"} value={k.activeLeads}
+            foot={`${faNum(k.inTalk)} مورد در مذاکره یا پیش‌نویس`} onClick={() => go("pipeline")} />}
+          <KpiCard icon={<Coins size={15} />} tint="bg-gold/15 text-gold-deep" label="ارزش توافق این ماه" text={fmtShort(k.monthDealsValue)}
+            foot={`${faNum(k.monthDeals)} توافق از هدف ${faNum(d.monthlyTarget)}`} onClick={can("deals.view") ? () => go("deals") : undefined} />
           <KpiCard icon={<Trophy size={15} />} tint="bg-growth/10 text-growth-deep" label="توافق این ماه" value={k.monthDeals} suffix=" مورد"
-            foot={`ارزش ${fmtShort(k.monthDealsValue)}`} bars={[1, 0, 2, 1, 3, 2, k.monthDeals]} barColor="#008a76" />
+            foot={`هدف ماه: ${faNum(d.monthlyTarget)} توافق`} />
         </div>
       </motion.section>
 
@@ -171,36 +172,19 @@ export default function Dashboard() {
   );
 }
 
-function KpiCard({ icon, tint, label, value, suffix = "", foot, bars, barColor, onClick }: {
-  icon: React.ReactNode; tint: string; label: string; value: number; suffix?: string;
-  foot: string; bars: number[]; barColor: string; onClick?: () => void;
+function KpiCard({ icon, tint, label, value, text, suffix = "", foot, onClick }: {
+  icon: React.ReactNode; tint: string; label: string; value?: number; text?: string; suffix?: string;
+  foot: string; onClick?: () => void;
 }) {
-  const max = Math.max(...bars, 1);
   const Comp = onClick ? motion.button : motion.div;
   return (
     <Comp
       {...(onClick ? { whileHover: { y: -3 }, onClick } : {})}
       className={`light-inset rounded-2xl p-3.5 text-start transition hover:shadow-md sm:p-4 ${onClick ? "cursor-pointer hover:border-mint/25" : ""}`}
     >
-      <div className="flex items-center justify-between">
-        <span className={`grid size-7.5 place-items-center rounded-lg ${tint}`}>{icon}</span>
-        <span className="flex h-7 items-end gap-[3px]">
-          {bars.map((b, i) => (
-            <motion.span
-              key={i}
-              className="w-[4px] rounded-full"
-              style={{ background: barColor, opacity: 0.25 + (i / bars.length) * 0.75 }}
-              initial={{ height: 2 }}
-              whileInView={{ height: `${Math.max(12, (b / max) * 100)}%` }}
-              viewport={{ once: true }}
-              transition={{ duration: 0.6, delay: i * 0.05 }}
-            />
-          ))}
-        </span>
-      </div>
+      <span className={`grid size-7.5 place-items-center rounded-lg ${tint}`}>{icon}</span>
       <div className="mt-3 text-xl font-black text-navy-deep sm:text-2xl">
-        <CountUp value={value} />
-        <span className="text-[11px] font-extrabold text-mist">{suffix}</span>
+        {text ?? <><CountUp value={value ?? 0} /><span className="text-[11px] font-extrabold text-mist">{suffix}</span></>}
       </div>
       <div className="mt-0.5 text-[10.5px] font-extrabold text-navy/80">{label}</div>
       <div className="mt-1 text-[9.5px] font-bold leading-4 text-mist/80">{foot}</div>

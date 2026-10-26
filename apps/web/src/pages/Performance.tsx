@@ -44,6 +44,15 @@ export default function PerformanceTab() {
     if (range === "month") return periodLabel(`${isoToJalali(r.from).jy}-${String(isoToJalali(r.from).jm).padStart(2, "0")}`);
     return `${jd(r.from)} تا ${jd(addDaysIso(r.to, -1))}`;
   }, [r, range]);
+  // روزهای بدون داده هم باید در نمودار بیایند، وگرنه هفته‌ای با یک روز فعالیت فقط یک ستون دارد
+  const series = useMemo(() => {
+    if (!r) return [];
+    if (r.granularity !== "day") return r.series;
+    const byKey = new Map(r.series.map((x) => [x.key, x]));
+    const out: typeof r.series = [];
+    for (let d = r.from, n = 0; d < r.to && n < 62; d = addDaysIso(d, 1), n++) out.push(byKey.get(d) ?? { key: d, calls: 0, answered: 0, deals: 0, dealsValue: 0 });
+    return out.length ? out : r.series;
+  }, [r]);
   const rows = useMemo(() => [...(r?.users ?? [])].sort((a, b) => Number(b[sort] ?? -1) - Number(a[sort] ?? -1)), [r, sort]);
 
   return (
@@ -84,13 +93,13 @@ export default function PerformanceTab() {
 
           {!table && (
             <div className="grid gap-4 xl:grid-cols-2">
-              <ChartCard title="تماس‌ها" caption="ستون روشن: همهٔ تماس‌ها — ستون پررنگ: پاسخ‌داده" series={r.series.map((s) => ({ key: s.key, a: s.calls, b: s.answered, label: `${faNum(s.calls)} تماس، ${faNum(s.answered)} پاسخ‌داده` }))} granularity={r.granularity} color="var(--color-mint)" />
-              <ChartCard title="ارزش توافق‌ها" caption="تومان" series={r.series.map((s) => ({ key: s.key, a: s.dealsValue, b: 0, label: `${faNum(s.deals)} توافق · ${fmtShort(s.dealsValue)}` }))} granularity={r.granularity} color="var(--color-growth)" />
+              <ChartCard title="تماس‌ها" caption="ستون روشن: همهٔ تماس‌ها — ستون پررنگ: پاسخ‌داده" series={series.map((s) => ({ key: s.key, a: s.calls, b: s.answered, label: `${faNum(s.calls)} تماس، ${faNum(s.answered)} پاسخ‌داده` }))} granularity={r.granularity} color="var(--color-mint)" />
+              <ChartCard title="ارزش توافق‌ها" caption="تومان" series={series.map((s) => ({ key: s.key, a: s.dealsValue, b: 0, label: `${faNum(s.deals)} توافق · ${fmtShort(s.dealsValue)}` }))} granularity={r.granularity} color="var(--color-growth)" />
             </div>
           )}
 
           <section className="glass overflow-x-auto rounded-3xl p-4">
-            <h3 className="mb-3 text-[14px] font-black text-navy-deep">عملکرد افراد</h3>
+            <h3 className="mb-3 text-[14px] font-black text-navy-deep">{can("settings.view") || can("commissions.manage") ? "عملکرد افراد" : "عملکرد من"}</h3>
             {rows.length === 0 && <EmptyHint icon={<BarChart3 size={20} />} text="دادهای برای این بازه نیست" />}
             <table className="w-full min-w-[760px] text-start text-[12px]">
               <thead>

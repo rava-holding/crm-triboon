@@ -57,7 +57,7 @@ describe.skipIf(!url)("personal tokens and the MCP server", () => {
     saraId = ins.find((u) => u.username === "sara")!.id;
     [admin, mgr, sara, org] = await Promise.all([login("admin", "admin-pass-123"), login("mgr", "mgr-pass-123"), login("sara", "sara-pass-123"), login("org1", "org-pass-123")]);
     [{ id: supplierId }] = await db.execute<{ id: string }>(sql`insert into suppliers (name, name_key, domain, source) values ('قهوه الف', 'ghahvehalef', 'alef.ir', 'manual') returning id`);
-    requestId = (await json(await req("/api/requests", { method: "POST", cookie: sara, body: { title: "قهوه" } }))).id;
+    requestId = (await json(await req("/api/requests", { method: "POST", cookie: mgr, body: { title: "قهوه" } }))).id;
   });
   afterAll(() => close());
 

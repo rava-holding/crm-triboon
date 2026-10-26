@@ -257,6 +257,18 @@ function UserMenu() {
               <div className="truncate text-[12px] font-extrabold text-navy-deep">{me.name}</div>
               <div className="text-[10px] font-bold text-mist">{ROLE_LABELS[me.role]}</div>
             </div>
+            {can("pipeline.work") && (
+              <button onClick={() => { go("discovery"); setOpen(false); }}
+                className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-start text-[12px] font-bold text-navy transition hover:bg-surface/70">
+                <Radar size={15} /> کشف تأمین‌کننده
+              </button>
+            )}
+            {can("commissions.view") && (
+              <button onClick={() => { go("reports"); setOpen(false); }}
+                className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-start text-[12px] font-bold text-navy transition hover:bg-surface/70">
+                <BarChart3 size={15} /> گزارش و کمیسیون
+              </button>
+            )}
             {can("mcp.use") && (
               <button onClick={() => { go("settings"); setOpen(false); }}
                 className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-start text-[12px] font-bold text-navy transition hover:bg-surface/70">
@@ -333,6 +345,7 @@ function Finder() {
 
 /* ---------- زنگ اعلان‌ها: پیگیری‌های سررسیده از صف تماس ---------- */
 function NotifBell() {
+  const me = useMe();
   const { setOpenLead } = useApp();
   const can = useCan();
   const [open, setOpen] = useState(false);
@@ -343,7 +356,7 @@ function NotifBell() {
   // نیازهایی که اخیراً به من اساین شده و هنوز دیده نشده‌اند (شناسه‌های دیده‌شده در مرورگر می‌ماند)
   const assigned = useQuery({ queryKey: ["requests", "list", "bell-assigned"], queryFn: () => api<RequestItemDto[]>("/requests?assignee=me"), enabled: can("pipeline.work"), refetchInterval: 120_000 });
   const [seenIds, setSeenIds] = useState<number[]>(() => { try { return JSON.parse(localStorage.getItem("tb_seen_assign") ?? "[]"); } catch { return []; } });
-  const fresh = (assigned.data ?? []).filter((r) => r.assignedAt && Date.now() - new Date(r.assignedAt).getTime() < 3 * 86400_000 && !seenIds.includes(r.id));
+  const fresh = (assigned.data ?? []).filter((r) => r.assignedAt && r.assignedById !== me.id && Date.now() - new Date(r.assignedAt).getTime() < 3 * 86400_000 && !seenIds.includes(r.id));
 
   useEffect(() => {
     const h = (e: MouseEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false); };
@@ -403,7 +416,7 @@ function NotifBell() {
 function MobileTabBar() {
   const { view, go } = useApp();
   const can = useCan();
-  // در تب‌بار موبایل جا برای همه نیست؛ کشف و گزارش از منوی دیگر/دسکتاپ در دسترس‌اند
+  // در تب‌بار موبایل جا برای همه نیست؛ کشف و گزارش از منوی آواتار (بالا) در دسترس‌اند
   const nav = useNav().filter((i) => !["discovery", "reports"].includes(i.id));
   const dash = useQuery({ queryKey: ["dashboard"], queryFn: () => api<DashboardDto>("/dashboard"), enabled: can("dashboard.view") });
   const today = dash.data?.kpis.dueNow ?? 0;

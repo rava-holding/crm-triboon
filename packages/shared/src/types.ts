@@ -158,7 +158,7 @@ export type RequestStatus = (typeof REQUEST_STATUSES)[number];
 export const REQUEST_STATUS_LABELS: Record<RequestStatus, string> = { open: "باز", in_progress: "در جریان", done: "انجام‌شده", cancelled: "لغوشده" };
 
 export interface RequestItemDto {
-  assigneeId: string | null; assignee: string | null; assignedAt: string | null; status: RequestStatus;
+  assigneeId: string | null; assignee: string | null; assignedAt: string | null; assignedById?: string | null; status: RequestStatus;
   id: number; code: string; title: string; organizationId: number | null; organization: string | null;
   purpose: Purpose; product: string | null; category: string | null; quantity: string | null;
   estimatedValue: number | null; createdAt: string;
