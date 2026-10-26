@@ -199,3 +199,21 @@ export interface DashboardDto {
   requests: RequestItemDto[];
   activity: { kind: "call" | "deal"; at: string | null; text: string; by: string | null }[];
 }
+
+/* ---------- گزارش عملکرد ---------- */
+export interface PerformanceRow {
+  userId: string; name: string; role: string;
+  calls: number; answered: number; answerRate: number | null; suppliers: number;
+  leadsAssigned: number; stageMoves: number; deals: number; dealsValue: number;
+  activeLeads: number; overdue: number; assignedRequests: number;
+}
+export interface PerformanceReportDto {
+  range: string; from: string; to: string;
+  users: PerformanceRow[];
+  totals: Omit<PerformanceRow, "userId" | "name" | "role">;
+  granularity: "day" | "month";
+  series: { key: string; calls: number; answered: number; deals: number; dealsValue: number }[];
+  funnel: { stage: StageId; n: number }[];
+  requests: { open: number; inProgress: number; done: number; cancelled: number; unassigned: number; stale: number };
+  targets: { dailyCalls: number; monthlyDeals: number };
+}

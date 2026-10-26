@@ -127,3 +127,35 @@ export function tehranDayBounds(d: Date): { start: Date; end: Date } {
   const start = new Date(Date.UTC(y, m - 1, day) - TEHRAN_OFFSET_MS);
   return { start, end: new Date(start.getTime() + 86400_000) };
 }
+
+/** نیمه‌شب تهرانِ یک روز میلادی (YYYY-MM-DD) به‌شکل لحظهٔ UTC. */
+export const tehranStartOf = (iso: string): Date => {
+  const [y, m, d] = iso.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, d) - TEHRAN_OFFSET_MS);
+};
+
+/** روز هفته با شنبه = ۰ … جمعه = ۶ برای یک روز میلادی. */
+export const saturdayIndex = (iso: string): number => {
+  const [y, m, d] = iso.split("-").map(Number);
+  return (new Date(Date.UTC(y, m - 1, d)).getUTCDay() + 1) % 7;
+};
+
+export const addDaysIso = (iso: string, days: number): string => {
+  const [y, m, d] = iso.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10);
+};
+
+export type ReportRange = "day" | "week" | "month" | "all" | "custom";
+/**
+ * بازهٔ گزارش به‌صورت [from, to) برحسب روزهای میلادی: روز، هفتهٔ شمسی (شنبه تا جمعه)، ماه شمسی، همه (از `since`) یا سفارشی (to شامل است).
+ * `at` روز مرجع است.
+ */
+export function reportWindow(range: ReportRange, at: string, custom?: { from: string; to: string }, since = "2000-01-01"): { from: string; to: string } {
+  switch (range) {
+    case "day": return { from: at, to: addDaysIso(at, 1) };
+    case "week": { const from = addDaysIso(at, -saturdayIndex(at)); return { from, to: addDaysIso(from, 7) }; }
+    case "month": { const r = periodRange(periodOfIso(at)); return { from: r.start, to: r.endExclusive }; }
+    case "custom": return { from: custom!.from, to: addDaysIso(custom!.to, 1) };
+    default: return { from: since, to: addDaysIso(at, 1) };
+  }
+}

@@ -48,3 +48,20 @@ describe("jalali", () => {
     expect(end.toISOString()).toBe("2026-10-20T20:30:00.000Z");
   });
 });
+
+import { addDaysIso, reportWindow, saturdayIndex, tehranStartOf } from "./jalali";
+describe("report windows", () => {
+  it("weeks start on Saturday and months follow the Jalali calendar", () => {
+    expect(saturdayIndex("2026-10-24")).toBe(0); // شنبه
+    expect(saturdayIndex("2026-10-30")).toBe(6); // جمعه
+    expect(reportWindow("week", "2026-10-28")).toEqual({ from: "2026-10-24", to: "2026-10-31" });
+    expect(reportWindow("day", "2026-10-28")).toEqual({ from: "2026-10-28", to: "2026-10-29" });
+    // آبان ۱۴۰۵: ۱ آبان = ۲۳ اکتبر ۲۰۲۶
+    expect(reportWindow("month", "2026-10-28")).toEqual({ from: "2026-10-23", to: "2026-11-22" });
+    expect(reportWindow("custom", "2026-10-28", { from: "2026-10-01", to: "2026-10-10" })).toEqual({ from: "2026-10-01", to: "2026-10-11" });
+    expect(addDaysIso("2026-12-31", 1)).toBe("2027-01-01");
+  });
+  it("Tehran midnight is 03:30 UTC of the previous day", () => {
+    expect(tehranStartOf("2026-10-28").toISOString()).toBe("2026-10-27T20:30:00.000Z");
+  });
+});
