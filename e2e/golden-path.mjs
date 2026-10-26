@@ -92,6 +92,16 @@ for (const [label, next] of [["تأیید مدیر", "تأیید مالی"], ["�
 }
 ok("گردش تأیید مدیر ← مالی ← پرداخت");
 
+// MCP: روشن‌کردن، ساخت توکن و دیدن ابزارها با یک درخواست JSON-RPC خام
+const api = page.context().request;
+const hdr = { "content-type": "application/json", origin: base };
+await api.put(`${base}/api/settings/mcp.enabled`, { headers: hdr, data: { value: true } });
+const { token } = await (await api.post(`${base}/api/tokens`, { headers: hdr, data: { name: "e2e", scope: "write" } })).json();
+const rpc = await fetch(`${base}/mcp`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json", accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) });
+const tools = (await rpc.json()).result.tools.map((t) => t.name);
+if (!tools.includes("create_deal") || !tools.includes("assign_request") || tools.length < 60) throw new Error(`ابزارهای MCP ناقص است: ${tools.length}`);
+ok(`MCP با توکن شخصی ${tools.length} ابزار را نشان داد`);
+
 await browser.close();
 if (problems.length) { console.error("خطاهای شبکه/صفحه:\n" + problems.join("\n")); process.exit(1); }
 console.log("همه چیز درست بود.");
