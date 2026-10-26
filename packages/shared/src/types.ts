@@ -153,7 +153,12 @@ export const LOST_REASONS = [
   "موجود نبودن کالا", "پروژهٔ طرف مقابل لغو شد", "عدم پاسخ پس از پیگیری مکرر", "سایر",
 ] as const;
 
+export const REQUEST_STATUSES = ["open", "in_progress", "done", "cancelled"] as const;
+export type RequestStatus = (typeof REQUEST_STATUSES)[number];
+export const REQUEST_STATUS_LABELS: Record<RequestStatus, string> = { open: "باز", in_progress: "در جریان", done: "انجام‌شده", cancelled: "لغوشده" };
+
 export interface RequestItemDto {
+  assigneeId: string | null; assignee: string | null; assignedAt: string | null; status: RequestStatus;
   id: number; code: string; title: string; organizationId: number | null; organization: string | null;
   purpose: Purpose; product: string | null; category: string | null; quantity: string | null;
   estimatedValue: number | null; createdAt: string;
@@ -173,6 +178,9 @@ export interface CandidateDto {
   supplierId: string; name: string; domain: string | null; score: number;
   breakdown: { label: string; value: number; max: number }[];
   calls: number; answered: number; deals: number; inList: boolean; products: string[];
+}
+export interface TimelineItemDto {
+  at: string; kind: "event" | "call"; text: string; by: string | null; via: string | null; leadId: string | null; supplier: string | null;
 }
 export interface NewRequestBody {
   title: string; purpose?: Purpose; productId?: number | null; categoryId?: number | null;

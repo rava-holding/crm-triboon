@@ -1,11 +1,12 @@
 import { Hono } from "hono";
-import { eq, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
-import { can, PURPOSES, type CandidateDto, type LeadCardDto, type Purpose, type RequestDetailDto, type RequestItemDto, type StageId } from "@triboon/shared";
-import { barterRequests, categories, leads, organizations, products } from "../db/schema";
+import { OUTCOME_LABELS, STAGES, can, PURPOSES, REQUEST_STATUSES, type CallOutcome, type CandidateDto, type LeadCardDto, type Purpose, type RequestDetailDto, type RequestItemDto, type RequestStatus, type StageId, type TimelineItemDto } from "@triboon/shared";
+import { barterRequests, categories, leads, organizations, products, users } from "../db/schema";
 import { fail, parseBody, type AppDeps, type AppEnv } from "../context";
 import { audit } from "../lib/audit";
-import { intParam } from "../lib/validate";
+import { recordLeadEvents } from "../lib/lead-events";
+import { intParam, isUuid } from "../lib/validate";
 import { toIso } from "../lib/time";
 import { requireAuth, requirePerm } from "../auth/middleware";
 
@@ -20,14 +21,15 @@ const CreateBody = z.object({
 });
 const AddLeadsBody = z.object({ supplierIds: z.array(z.string().uuid("شناسه نامعتبر است")).min(1, "حداقل یک تأمین‌کننده انتخاب کنید").max(50) });
 
-type ReqRow = {
+export type ReqRow = {
+  assignee_id: string | null; assignee: string | null; assigned_at: string | null; status: RequestStatus;
   id: number; code: string; title: string; organization_id: number | null; organization: string | null; purpose: Purpose;
   product: string | null; category: string | null; quantity: string | null; estimated_value: string | null; created_at: string;
   total: number; active: number; won: number; lost: number;
 };
 
-const REQUEST_SELECT = sql`
-  select r.id, r.code, r.title, r.organization_id, o.name organization, r.purpose, p.name product,
+export const REQUEST_SELECT = sql`
+  select r.assignee_id, ua.name assignee, r.assigned_at, r.status, r.id, r.code, r.title, r.organization_id, o.name organization, r.purpose, p.name product,
          coalesce(c.name, pc.name) category, r.quantity, r.estimated_value::text, r.created_at,
          (select count(*)::int from leads l where l.request_id = r.id) total,
          (select count(*)::int from leads l where l.request_id = r.id and l.stage not in ('won','lost')) active,
@@ -35,11 +37,13 @@ const REQUEST_SELECT = sql`
          (select count(*)::int from leads l where l.request_id = r.id and l.stage = 'lost') lost
   from barter_requests r
   left join organizations o on o.id = r.organization_id
+  left join users ua on ua.id = r.assignee_id
   left join products p on p.id = r.product_id
   left join categories c on c.id = r.category_id
   left join categories pc on pc.id = p.category_id`;
 
-const toItem = (r: ReqRow): RequestItemDto => ({
+export const toRequestItem = (r: ReqRow): RequestItemDto => ({
+  assigneeId: r.assignee_id, assignee: r.assignee, assignedAt: toIso(r.assigned_at), status: r.status,
   id: r.id, code: r.code, title: r.title, organizationId: r.organization_id, organization: r.organization, purpose: r.purpose,
   product: r.product, category: r.category, quantity: r.quantity, estimatedValue: r.estimated_value ? Number(r.estimated_value) : null,
   createdAt: toIso(r.created_at)!, leads: { total: r.total, active: r.active, won: r.won, lost: r.lost },
@@ -67,6 +71,12 @@ export const toLeadCard = (r: LeadRow): LeadCardDto => ({
   estimatedValue: r.estimated_value ? Number(r.estimated_value) : null, loseReason: r.lose_reason,
 });
 
+/** مقصد اساین باید کاربر فعالی با نقش عملیاتی باشد. */
+export async function assertAssignable(db: AppDeps["db"], userId: string) {
+  const [u] = await db.select({ role: users.role, active: users.isActive }).from(users).where(eq(users.id, userId));
+  if (!u || !u.active || !["admin", "manager", "specialist"].includes(u.role)) fail(400, "کارشناس انتخاب‌شده فعال نیست یا نقش عملیاتی ندارد", { assigneeId: "نامعتبر" });
+}
+
 export function requestRoutes(deps: AppDeps) {
   const { db } = deps;
   return new Hono<AppEnv>()
@@ -79,9 +89,15 @@ export function requestRoutes(deps: AppDeps) {
       const orgFilter = seeAll ? intParam(c.req.query("orgId")) : me.organizationId ?? -1;
       const q = c.req.query("q")?.trim();
       const conds = [orgFilter ? sql`r.organization_id = ${orgFilter}` : sql`true`];
+      const assignee = c.req.query("assignee");
+      if (assignee === "me") conds.push(sql`r.assignee_id = ${me.id}`);
+      else if (assignee === "unassigned") conds.push(sql`r.assignee_id is null and r.status not in ('done','cancelled')`);
+      else if (assignee && isUuid(assignee)) conds.push(sql`r.assignee_id = ${assignee}`);
+      const status = c.req.query("status");
+      if (status && (REQUEST_STATUSES as readonly string[]).includes(status)) conds.push(sql`r.status = ${status}`);
       if (q) conds.push(sql`(r.title ilike ${`%${q.replace(/[%_\\]/g, "\\$&")}%`} or r.code ilike ${`%${q.replace(/[%_\\]/g, "\\$&")}%`})`);
       const rows = await db.execute<ReqRow>(sql`${REQUEST_SELECT} where ${sql.join(conds, sql` and `)} order by r.id desc limit 200`);
-      return c.json(rows.map(toItem));
+      return c.json(rows.map(toRequestItem));
     })
 
     .get("/:id", async (c) => {
@@ -95,7 +111,7 @@ export function requestRoutes(deps: AppDeps) {
         const rows = await db.execute<LeadRow>(sql`${LEAD_SELECT} where l.request_id = ${id} order by l.created_at desc`);
         leadCards = rows.map(toLeadCard);
       }
-      const detail: RequestDetailDto = { ...toItem(row), leadCards };
+      const detail: RequestDetailDto = { ...toRequestItem(row), leadCards };
       return c.json(detail);
     })
 
@@ -136,7 +152,78 @@ export function requestRoutes(deps: AppDeps) {
         return row;
       });
       const [row] = await db.execute<ReqRow>(sql`${REQUEST_SELECT} where r.id = ${created.id}`);
-      return c.json(toItem(row), 201);
+      return c.json(toRequestItem(row), 201);
+    })
+
+    /** تغییر وضعیت یا مسئول نیاز (فقط مدیر). */
+    .patch("/:id", requirePerm("requests.assign"), async (c) => {
+      const id = intParam(c.req.param("id"));
+      if (!id) fail(404, "نیاز پیدا نشد");
+      const body = await parseBody(c, z.object({ status: z.enum(REQUEST_STATUSES).optional(), assigneeId: z.string().refine(isUuid, "شناسهٔ کارشناس نامعتبر است").nullable().optional() }));
+      const [before] = await db.select().from(barterRequests).where(eq(barterRequests.id, id));
+      if (!before) fail(404, "نیاز پیدا نشد");
+      if (body.assigneeId) await assertAssignable(db, body.assigneeId);
+      const patch: Partial<typeof barterRequests.$inferInsert> = {};
+      if (body.status) patch.status = body.status;
+      if (body.assigneeId !== undefined && body.assigneeId !== before.assigneeId) Object.assign(patch, { assigneeId: body.assigneeId, assignedBy: c.var.user.id, assignedAt: new Date() });
+      if (Object.keys(patch).length) await db.update(barterRequests).set(patch).where(eq(barterRequests.id, id));
+      await audit(db, { actorId: c.var.user.id, action: "update", entity: "request", entityId: String(id), before: { status: before.status, assigneeId: before.assigneeId }, after: body });
+      return c.json({ ok: true });
+    })
+
+    /** اساین نیاز به یک نفر؛ با cascadeLeads سرنخ‌های باز همین نیاز هم به او منتقل می‌شوند. */
+    .post("/:id/assign", requirePerm("requests.assign"), async (c) => {
+      const id = intParam(c.req.param("id"));
+      if (!id) fail(404, "نیاز پیدا نشد");
+      const body = await parseBody(c, z.object({ assigneeId: z.string().refine(isUuid, "شناسهٔ کارشناس نامعتبر است"), cascadeLeads: z.boolean().optional() }));
+      const [req] = await db.select().from(barterRequests).where(eq(barterRequests.id, id));
+      if (!req) fail(404, "نیاز پیدا نشد");
+      await assertAssignable(db, body.assigneeId);
+      const moved = await db.transaction(async (tx) => {
+        await tx.update(barterRequests).set({
+          assigneeId: body.assigneeId, assignedBy: c.var.user.id, assignedAt: new Date(), ...(req.status === "open" ? { status: "in_progress" as const } : {}),
+        }).where(eq(barterRequests.id, id));
+        let n = 0;
+        if (body.cascadeLeads) {
+          const open = await tx.select({ id: leads.id, ownerId: leads.ownerId }).from(leads)
+            .where(and(eq(leads.requestId, id), sql`${leads.stage} not in ('won','lost')`, sql`${leads.ownerId} is distinct from ${body.assigneeId}`));
+          if (open.length) {
+            await tx.update(leads).set({ ownerId: body.assigneeId }).where(inArray(leads.id, open.map((l) => l.id)));
+            await recordLeadEvents(tx, open.map((l) => ({ leadId: l.id, requestId: id, type: "owner" as const, fromOwner: l.ownerId, toOwner: body.assigneeId, actorId: c.var.user.id })));
+            n = open.length;
+          }
+        }
+        await audit(tx, { actorId: c.var.user.id, action: "assign", entity: "request", entityId: String(id), before: { assigneeId: req.assigneeId }, after: { ...body, leadsMoved: n } });
+        return n;
+      });
+      return c.json({ ok: true, leadsMoved: moved });
+    })
+
+    /** تایم‌لاین نیاز: رویدادهای سرنخ‌ها و تماس‌ها، تازه‌ترین اول. */
+    .get("/:id/timeline", requirePerm("pipeline.work"), async (c) => {
+      const id = intParam(c.req.param("id"));
+      if (!id) fail(404, "نیاز پیدا نشد");
+      const rows = await db.execute<{ at: string; kind: "event" | "call"; type: string; from_stage: string | null; to_stage: string | null; from_owner: string | null; to_owner: string | null; outcome: string | null; note: string | null; by: string | null; via: string | null; lead_id: string | null; supplier: string | null }>(sql`
+        select * from (
+          select e.at, 'event' kind, e.type, e.from_stage, e.to_stage, fo.name from_owner, tu.name to_owner, null::text outcome, e.note, a.name "by", e.via, e.lead_id::text, s.name supplier
+          from lead_events e join leads l on l.id = e.lead_id join suppliers s on s.id = l.supplier_id
+          left join users a on a.id = e.actor_id left join users fo on fo.id = e.from_owner left join users tu on tu.id = e.to_owner
+          where e.request_id = ${id}
+          union all
+          select cl.called_at, 'call', 'call', null, null, null, null, cl.outcome::text, cl.note, u.name, 'web', cl.lead_id::text, s.name
+          from call_logs cl join leads l on l.id = cl.lead_id join suppliers s on s.id = cl.supplier_id left join users u on u.id = cl.user_id
+          where l.request_id = ${id} and cl.called_at is not null and cl.source = 'manual'
+        ) t order by at desc limit 200`);
+      const stageTitle = (s: string | null) => (s ? STAGES.find((x) => x.id === s)?.title ?? s : "—");
+      const items: TimelineItemDto[] = rows.map((r) => ({
+        at: toIso(r.at)!, kind: r.kind, by: r.by, via: r.via, leadId: r.lead_id, supplier: r.supplier,
+        text: r.kind === "call" ? `تماس: ${OUTCOME_LABELS[r.outcome as CallOutcome] ?? r.outcome}${r.note ? ` — ${r.note}` : ""}`
+          : r.type === "created" ? `به پایپ‌لاین اضافه شد${r.to_owner ? ` (مسئول: ${r.to_owner})` : ""}`
+          : r.type === "stage" ? `مرحله: ${stageTitle(r.from_stage)} ← ${stageTitle(r.to_stage)}${r.note ? ` — ${r.note}` : ""}`
+          : r.type === "owner" ? `مسئول: ${r.from_owner ?? "—"} ← ${r.to_owner ?? "—"}`
+          : r.type === "deal" ? "توافق ثبت شد" : r.type,
+      }));
+      return c.json(items);
     })
 
     /** کاندیدهای کشف: امتیاز از داده‌های واقعی (تطابق محصول ۴۰، نرخ پاسخ ۳۰، سابقهٔ توافق ۲۰، حضور در لیست فعال ۱۰). */
@@ -192,9 +279,14 @@ export function requestRoutes(deps: AppDeps) {
       const body = await parseBody(c, AddLeadsBody);
       const [req] = await db.select({ id: barterRequests.id }).from(barterRequests).where(eq(barterRequests.id, id));
       if (!req) fail(404, "نیاز پیدا نشد");
+      const [reqRow] = await db.select({ assigneeId: barterRequests.assigneeId, status: barterRequests.status }).from(barterRequests).where(eq(barterRequests.id, id));
+      // سرنخ تازه به مسئول نیاز می‌رسد؛ اگر نیاز اساین نشده، به کسی که اضافه می‌کند
+      const ownerId = reqRow?.assigneeId ?? c.var.user.id;
       const added = await db.insert(leads).values(body.supplierIds.map((supplierId) => ({
-        requestId: id, supplierId, ownerId: c.var.user.id, stage: "new" as const,
+        requestId: id, supplierId, ownerId, stage: "new" as const,
       }))).onConflictDoNothing().returning({ id: leads.id });
+      await recordLeadEvents(db, added.map((l) => ({ leadId: l.id, requestId: id, type: "created" as const, toStage: "new", toOwner: ownerId, actorId: c.var.user.id })));
+      if (added.length && reqRow?.status === "open") await db.update(barterRequests).set({ status: "in_progress" }).where(eq(barterRequests.id, id));
       await audit(db, { actorId: c.var.user.id, action: "add_leads", entity: "request", entityId: String(id), after: { count: added.length } });
       return c.json({ added: added.length, skipped: body.supplierIds.length - added.length }, 201);
     });

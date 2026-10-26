@@ -16,6 +16,9 @@ export const PERMISSIONS = {
   "pipeline.work": ["admin", "manager", "specialist"],
   /** شمارهٔ تماس و مخاطبان تأمین‌کننده؛ شرکت‌های گروه هرگز نمی‌بینند. */
   "suppliers.contacts.view": ["admin", "manager", "specialist"],
+  /** اساین نیاز/سرنخ به یک نفر و تغییر مسئول */
+  "requests.assign": ["admin", "manager"],
+  "reports.view": ["admin", "manager", "finance", "specialist"],
   "deals.view": ["admin", "manager", "finance", "specialist"],
   "deals.manage": ["admin", "manager", "specialist"],
   /** کمیسیون و تسویه: کارشناس فقط تسویهٔ خودش را می‌بیند (در API محدود می‌شود). */

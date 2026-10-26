@@ -1,14 +1,15 @@
 import { Hono } from "hono";
-import { eq, sql } from "drizzle-orm";
+import { eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
-import { formatPhone, STAGES, type BoardDto, type StageId } from "@triboon/shared";
+import { can, formatPhone, STAGES, type BoardDto, type StageId } from "@triboon/shared";
 import { leads, users } from "../db/schema";
 import { fail, parseBody, type AppDeps, type AppEnv } from "../context";
 import { audit } from "../lib/audit";
+import { recordLeadEvents } from "../lib/lead-events";
 import { isUuid, intParam } from "../lib/validate";
 import { toIso } from "../lib/time";
 import { requireAuth, requirePerm } from "../auth/middleware";
-import { LEAD_SELECT, toLeadCard, type LeadRow } from "./requests";
+import { LEAD_SELECT, assertAssignable, toLeadCard, type LeadRow } from "./requests";
 import { loadDeals } from "./deals";
 
 const CARDS_PER_STAGE = 60;
@@ -78,10 +79,13 @@ export function leadRoutes(deps: AppDeps) {
       const body = await parseBody(c, PatchBody);
       const [lead] = await db.select().from(leads).where(eq(leads.id, id));
       if (!lead) fail(404, "سرنخ پیدا نشد");
+      if (body.ownerId !== undefined && !can(c.var.user.role, "requests.assign")) fail(403, "فقط مدیر می‌تواند مسئول سرنخ را عوض کند");
+      if (body.ownerId) await assertAssignable(db, body.ownerId);
       if (body.stage === "won") fail(400, "برای موفق‌کردن، توافق را ثبت کنید", { stage: "ثبت توافق لازم است" });
       if (lead.stage === "won" && body.stage) fail(400, "سرنخ دارای توافق ثبت‌شده را نمی‌شود برگرداند", { stage: "توافق ثبت شده" });
       if (body.stage === "lost" && !body.loseReason) fail(400, "دلیل شکست را وارد کنید", { loseReason: "الزامی است" });
-      await db.update(leads).set({
+      await db.transaction(async (tx) => {
+      await tx.update(leads).set({
         ...(body.stage ? {
           stage: body.stage,
           loseReason: body.stage === "lost" ? body.loseReason! : null,
@@ -89,7 +93,29 @@ export function leadRoutes(deps: AppDeps) {
         } : {}),
         ...(body.ownerId !== undefined ? { ownerId: body.ownerId } : {}),
       }).where(eq(leads.id, id));
-      await audit(db, { actorId: c.var.user.id, action: "update", entity: "lead", entityId: id, before: { stage: lead.stage, ownerId: lead.ownerId }, after: body });
+      const events = [];
+      if (body.stage && body.stage !== lead.stage) events.push({ leadId: id, requestId: lead.requestId, type: "stage" as const, fromStage: lead.stage, toStage: body.stage, actorId: c.var.user.id, note: body.loseReason ?? null });
+      if (body.ownerId !== undefined && body.ownerId !== lead.ownerId) events.push({ leadId: id, requestId: lead.requestId, type: "owner" as const, fromOwner: lead.ownerId, toOwner: body.ownerId, actorId: c.var.user.id });
+      await recordLeadEvents(tx, events);
+      await audit(tx, { actorId: c.var.user.id, action: "update", entity: "lead", entityId: id, before: { stage: lead.stage, ownerId: lead.ownerId }, after: body });
+      });
       return c.json({ ok: true });
+    })
+
+    /** تغییر مسئول چند سرنخ با هم (فقط مدیر). */
+    .post("/assign", async (c) => {
+      if (!can(c.var.user.role, "requests.assign")) fail(403, "فقط مدیر می‌تواند سرنخ‌ها را اساین کند");
+      const body = await parseBody(c, z.object({ leadIds: z.array(z.string().refine(isUuid)).min(1).max(200), ownerId: z.string().refine(isUuid, "شناسهٔ کارشناس نامعتبر است") }));
+      await assertAssignable(db, body.ownerId);
+      const rows = await db.select({ id: leads.id, requestId: leads.requestId, ownerId: leads.ownerId }).from(leads).where(inArray(leads.id, body.leadIds));
+      const changing = rows.filter((r) => r.ownerId !== body.ownerId);
+      await db.transaction(async (tx) => {
+        if (changing.length) {
+          await tx.update(leads).set({ ownerId: body.ownerId }).where(inArray(leads.id, changing.map((r) => r.id)));
+          await recordLeadEvents(tx, changing.map((r) => ({ leadId: r.id, requestId: r.requestId, type: "owner" as const, fromOwner: r.ownerId, toOwner: body.ownerId, actorId: c.var.user.id })));
+        }
+        await audit(tx, { actorId: c.var.user.id, action: "assign_bulk", entity: "lead", after: { ownerId: body.ownerId, count: changing.length } });
+      });
+      return c.json({ moved: changing.length, unchanged: rows.length - changing.length });
     });
 }

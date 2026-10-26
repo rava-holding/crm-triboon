@@ -63,6 +63,9 @@ export const auditLog = pgTable("audit_log", {
   entityId: text("entity_id"),
   before: jsonb("before"),
   after: jsonb("after"),
+  /** web | mcp؛ اگر از MCP آمده باشد نام ابزار در tool می‌آید */
+  via: text("via").notNull().default("web"),
+  tool: text("tool"),
   at: timestamp("at", { withTimezone: true }).notNull().default(sql`now()`),
 }, (t) => [index("audit_entity_idx").on(t.entity, t.entityId)]);
 
@@ -130,6 +133,8 @@ export const contacts = pgTable("contacts", {
   channel: channelEnum("channel").notNull().default("tel"),
 }, (t) => [index("contacts_supplier_idx").on(t.supplierId), index("contacts_phone_idx").on(t.phone)]);
 
+export const requestStatusEnum = pgEnum("request_status", ["open", "in_progress", "done", "cancelled"]);
+
 export const barterRequests = pgTable("barter_requests", {
   id: serial("id").primaryKey(),
   code: text("code").notNull().unique(),
@@ -141,9 +146,15 @@ export const barterRequests = pgTable("barter_requests", {
   quantity: text("quantity"),
   estimatedValue: bigint("estimated_value", { mode: "number" }),
   source: sourceEnum("source").notNull().default("manual"),
+  /** مسئول نیاز؛ سرنخ‌های تازه به‌صورت پیش‌فرض به او می‌رسند */
+  assigneeId: uuid("assignee_id").references(() => users.id),
+  assignedBy: uuid("assigned_by").references(() => users.id),
+  assignedAt: timestamp("assigned_at", { withTimezone: true }),
+  status: requestStatusEnum("status").notNull().default("open"),
   createdBy: uuid("created_by").references(() => users.id),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [
+  index("requests_assignee_idx").on(t.assigneeId),
   uniqueIndex("requests_org_purpose_product_uq").on(t.organizationId, t.purpose, t.productId),
 ]);
 
@@ -411,3 +422,19 @@ export const discoveryCandidates = pgTable("discovery_candidates", {
   decidedBy: uuid("decided_by").references(() => users.id),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [uniqueIndex("candidates_request_domain_uq").on(t.requestId, t.domain)]);
+
+/** تاریخچهٔ تغییرات هر سرنخ (ساخت، تغییر مرحله، تغییر مالک، توافق) برای پیگیری و گزارش‌ها. */
+export const leadEvents = pgTable("lead_events", {
+  id: bigserial("id", { mode: "number" }).primaryKey(),
+  leadId: uuid("lead_id").notNull().references(() => leads.id, { onDelete: "cascade" }),
+  requestId: integer("request_id").notNull().references(() => barterRequests.id, { onDelete: "cascade" }),
+  type: text("type").notNull(),
+  fromStage: text("from_stage"),
+  toStage: text("to_stage"),
+  fromOwner: uuid("from_owner"),
+  toOwner: uuid("to_owner"),
+  actorId: uuid("actor_id").references(() => users.id),
+  via: text("via").notNull().default("web"),
+  note: text("note"),
+  at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [index("lead_events_request_idx").on(t.requestId, t.at), index("lead_events_actor_idx").on(t.actorId, t.at)]);

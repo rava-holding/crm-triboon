@@ -13,6 +13,7 @@ import { audit } from "../lib/audit";
 import { intParam, isUuid } from "../lib/validate";
 import { requireAuth, requirePerm } from "../auth/middleware";
 import { syncDealEntries } from "../commissions/service";
+import { recordLeadEvents } from "../lib/lead-events";
 
 const isoDay = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "تاریخ نامعتبر است").refine((s) => !Number.isNaN(Date.parse(s)), "تاریخ نامعتبر است");
 const money = z.number().int("مبلغ باید عدد صحیح تومان باشد").positive("مبلغ باید مثبت باشد").max(1e13);
@@ -169,7 +170,11 @@ export function dealRoutes(deps: AppDeps) {
         }).returning({ id: deals.id, supplierId: deals.supplierId, dealDate: deals.dealDate });
         await writeLines(tx, deal, body.lines, me.id);
         await syncDealEntries(tx, deal.id);
-        if (body.leadId) await tx.update(leads).set({ stage: "won", nextFollowUpAt: null, loseReason: null, loseNote: null }).where(eq(leads.id, body.leadId));
+        if (body.leadId) {
+          const [prev] = await tx.select({ stage: leads.stage, requestId: leads.requestId }).from(leads).where(eq(leads.id, body.leadId));
+          await tx.update(leads).set({ stage: "won", nextFollowUpAt: null, loseReason: null, loseNote: null }).where(eq(leads.id, body.leadId));
+          if (prev) await recordLeadEvents(tx, [{ leadId: body.leadId, requestId: prev.requestId, type: "deal", fromStage: prev.stage, toStage: "won", actorId: me.id }]);
+        }
         await audit(tx, { actorId: me.id, action: "create", entity: "deal", entityId: deal.id, after: body });
         return deal.id;
       });

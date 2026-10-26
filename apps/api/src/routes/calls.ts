@@ -6,6 +6,7 @@ import { callLogs, contacts, leads } from "../db/schema";
 import { fail, parseBody, type AppDeps, type AppEnv } from "../context";
 import { requireAuth, requirePerm } from "../auth/middleware";
 import { toIso, tsParam } from "../lib/time";
+import { recordLeadEvents } from "../lib/lead-events";
 import { readSetting } from "./settings";
 
 const DAY = 86_400_000;
@@ -118,6 +119,10 @@ export function callRoutes(deps: AppDeps) {
           ownerId: lead.ownerId ?? me.id,
           ...(stage ? { stage, loseReason: stage === "lost" ? body.loseReason! : null, loseNote: stage === "lost" ? body.note || null : null } : {}),
         }).where(eq(leads.id, lead.id));
+        const events = [];
+        if (stage && stage !== lead.stage) events.push({ leadId: lead.id, requestId: lead.requestId, type: "stage" as const, fromStage: lead.stage, toStage: stage, actorId: me.id, note: stage === "lost" ? body.loseReason : null });
+        if (!lead.ownerId) events.push({ leadId: lead.id, requestId: lead.requestId, type: "owner" as const, toOwner: me.id, actorId: me.id });
+        await recordLeadEvents(tx, events);
         return row;
       });
       return c.json({ id: call.id, nextFollowUpAt: nextFollowUpAt?.toISOString() ?? null, stage: stage ?? lead.stage }, 201);

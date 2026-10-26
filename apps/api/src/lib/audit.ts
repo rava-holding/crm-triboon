@@ -1,5 +1,6 @@
 import type { Db } from "../db/client";
 import { auditLog } from "../db/schema";
+import { currentTool, currentVia } from "./request-context";
 
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 
@@ -14,5 +15,7 @@ export async function audit(
     entityId: entry.entityId ?? null,
     before: entry.before ?? null,
     after: entry.after ?? null,
+    via: currentVia(),
+    tool: currentTool(),
   });
 }

@@ -4,6 +4,7 @@ import { HTTPException } from "hono/http-exception";
 import { secureHeaders } from "hono/secure-headers";
 import { sql } from "drizzle-orm";
 import type { AppDeps, AppEnv } from "./context";
+import { INTERNAL_KEY, runWithContext } from "./lib/request-context";
 import { createLoginLimiter } from "./auth/rateLimit";
 import { authRoutes } from "./routes/auth";
 import { organizationRoutes, userRoutes } from "./routes/users";
@@ -24,6 +25,11 @@ import { creditRoutes } from "./routes/credits";
 export function createApp(deps: AppDeps) {
   const app = new Hono<AppEnv>().basePath("/api");
 
+  // مبدأ درخواست (وب یا MCP) برای audit و تاریخچه؛ فقط با کلید داخلی فرایند معتبر است
+  app.use(async (c, next) => {
+    const internal = c.req.header("x-internal-key") === INTERNAL_KEY;
+    await runWithContext({ via: internal && c.req.header("x-via") === "mcp" ? "mcp" : "web", tool: internal ? c.req.header("x-mcp-tool") ?? null : null }, next);
+  });
   app.use(secureHeaders());
   // فرم‌های cross-origin رد می‌شوند؛ JSON هم فقط از همان origin (بدون CORS) فرستاده می‌شود
   app.use(csrf());

@@ -43,6 +43,13 @@
       "when": 1793021899091,
       "tag": "0005_phase4",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1793026601285,
+      "tag": "0006_phase6_assign",
+      "breakpoints": true
     }
   ]
 }

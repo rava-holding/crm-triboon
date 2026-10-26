@@ -4,7 +4,7 @@ import { OUTCOME_LABELS, can, periodOfInstant, tehranDayBounds, type CallOutcome
 import type { AppDeps, AppEnv } from "../context";
 import { requireAuth, requirePerm } from "../auth/middleware";
 import { toIso, tsParam } from "../lib/time";
-import { LEAD_SELECT, toLeadCard, type LeadRow } from "./requests";
+import { LEAD_SELECT, REQUEST_SELECT, toLeadCard, toRequestItem, type LeadRow, type ReqRow } from "./requests";
 import { readSetting } from "./settings";
 
 export function dashboardRoutes(deps: AppDeps) {
@@ -38,24 +38,7 @@ export function dashboardRoutes(deps: AppDeps) {
             where l.stage not in ('won','lost') and l.next_follow_up_at is not null and not sx.do_not_contact and ${own}
             order by l.next_follow_up_at asc limit 6`)).map(toLeadCard)
         : [];
-      const reqRows = await db.execute<{ id: number }>(sql`select id from barter_requests order by id desc limit 5`);
-      const requests = ops ? await Promise.all(reqRows.map(async (r) => {
-        // همان قالب فهرست نیازها؛ از مسیر داخلی نمی‌گذریم تا دوباره‌کاری نشود
-        const [row] = await db.execute<any>(sql`
-          select r.id, r.code, r.title, r.organization_id, o.name organization, r.purpose, p.name product, coalesce(ct.name, pc.name) category,
-                 r.quantity, r.estimated_value::text, r.created_at,
-                 (select count(*)::int from leads l where l.request_id = r.id) total,
-                 (select count(*)::int from leads l where l.request_id = r.id and l.stage not in ('won','lost')) active,
-                 (select count(*)::int from leads l where l.request_id = r.id and l.stage = 'won') won,
-                 (select count(*)::int from leads l where l.request_id = r.id and l.stage = 'lost') lost
-          from barter_requests r left join organizations o on o.id = r.organization_id left join products p on p.id = r.product_id
-          left join categories ct on ct.id = r.category_id left join categories pc on pc.id = p.category_id where r.id = ${r.id}`);
-        return {
-          id: row.id, code: row.code, title: row.title, organizationId: row.organization_id, organization: row.organization, purpose: row.purpose,
-          product: row.product, category: row.category, quantity: row.quantity, estimatedValue: row.estimated_value ? Number(row.estimated_value) : null,
-          createdAt: toIso(row.created_at)!, leads: { total: row.total, active: row.active, won: row.won, lost: row.lost },
-        };
-      })) : [];
+      const requests = ops ? (await db.execute<ReqRow>(sql`${REQUEST_SELECT} order by r.id desc limit 5`)).map(toRequestItem) : [];
 
       const activity = ops ? (await db.execute<{ kind: "call" | "deal"; at: string | null; supplier: string; outcome: string | null; by: string | null; total: string | null }>(sql`
         (select 'call' kind, cl.called_at at, s.name supplier, cl.outcome::text outcome, u.name by, null::text total

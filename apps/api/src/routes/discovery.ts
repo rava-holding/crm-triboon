@@ -2,11 +2,12 @@ import { Hono } from "hono";
 import { and, desc, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 import { squashKey } from "@triboon/shared";
-import { discoveryCandidates, discoveryJobs, leads, suppliers } from "../db/schema";
+import { barterRequests, discoveryCandidates, discoveryJobs, leads, suppliers } from "../db/schema";
 import { fail, parseBody, type AppDeps, type AppEnv } from "../context";
 import { audit } from "../lib/audit";
 import { intParam } from "../lib/validate";
 import { requireAuth, requirePerm } from "../auth/middleware";
+import { recordLeadEvents } from "../lib/lead-events";
 import { startDiscovery } from "../discovery/runner";
 
 const STALE_MS = 10 * 60_000;
@@ -59,7 +60,10 @@ export function discoveryRoutes(deps: AppDeps) {
             const [ex] = await tx.select({ id: suppliers.id }).from(suppliers).where(eq(suppliers.domain, r.domain));
             supplierId = ex?.id ?? (await tx.insert(suppliers).values({ name: r.domain, nameKey: squashKey(r.domain), domain: r.domain, city: r.city, source: "ai", notes: `کشف‌شده از ${r.source}: ${r.name}` }).returning({ id: suppliers.id }))[0].id;
           }
-          const added = await tx.insert(leads).values({ requestId: r.requestId, supplierId, ownerId: c.var.user.id, stage: "new" }).onConflictDoNothing().returning({ id: leads.id });
+          const [rq] = await tx.select({ assigneeId: barterRequests.assigneeId }).from(barterRequests).where(eq(barterRequests.id, r.requestId));
+          const ownerId = rq?.assigneeId ?? c.var.user.id;
+          const added = await tx.insert(leads).values({ requestId: r.requestId, supplierId, ownerId, stage: "new" }).onConflictDoNothing().returning({ id: leads.id });
+          await recordLeadEvents(tx, added.map((l) => ({ leadId: l.id, requestId: r.requestId, type: "created" as const, toStage: "new", toOwner: ownerId, actorId: c.var.user.id })));
           leadsCreated += added.length;
           await tx.update(discoveryCandidates).set({ status: "approved", decidedBy: c.var.user.id, existingSupplierId: supplierId }).where(eq(discoveryCandidates.id, r.id));
         }
