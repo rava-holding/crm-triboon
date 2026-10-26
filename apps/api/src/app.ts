@@ -28,6 +28,8 @@ import { creditRoutes } from "./routes/credits";
 import { catalogRoutes } from "./routes/catalog";
 import { avatarRoutes } from "./routes/avatars";
 import { scoringRoutes } from "./routes/scoring";
+import { accountRoutes } from "./routes/accounts";
+import { portalRoutes } from "./routes/portal";
 
 export function createApp(deps: AppDeps) {
   const app = new Hono<AppEnv>().basePath("/api");
@@ -57,6 +59,8 @@ export function createApp(deps: AppDeps) {
   app.route("/catalog", catalogRoutes(deps));
   app.route("/avatars", avatarRoutes(deps));
   app.route("/scoring", scoringRoutes(deps));
+  app.route("/accounts", accountRoutes(deps));
+  app.route("/portal", portalRoutes(deps));
   app.route("/requests", requestRoutes(deps));
   app.route("/dashboard", dashboardRoutes(deps));
   app.route("/reports", reportRoutes(deps));

@@ -92,6 +92,20 @@
       "when": 1793041520749,
       "tag": "0012_scoring_profiles",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1793043005591,
+      "tag": "0013_accounts",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1793043096614,
+      "tag": "0014_account_comment_public",
+      "breakpoints": true
     }
   ]
 }

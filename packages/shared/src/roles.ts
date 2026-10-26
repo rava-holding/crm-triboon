@@ -20,6 +20,10 @@ export const PERMISSIONS = {
   "requests.assign": ["admin", "manager"],
   /** ساخت و ویرایش پروفایل‌های امتیازدهی کشف */
   "discovery.configure": ["admin", "manager"],
+  /** حساب فی‌مابین با طرف‌حساب‌ها: مشاهده، ثبت تعهد و استفاده، و ابطال/بستن/لینک اشتراک */
+  "accounts.view": ["admin", "manager", "finance", "specialist"],
+  "accounts.manage": ["admin", "manager", "specialist"],
+  "accounts.admin": ["admin", "manager"],
   "reports.view": ["admin", "manager", "finance", "specialist"],
   /** ساخت توکن شخصی API/MCP */
   "mcp.use": ["admin", "manager", "finance", "specialist"],

@@ -2,7 +2,7 @@ import { sql } from "drizzle-orm";
 import {
   bigint, bigserial, boolean, customType, date, index, integer, jsonb, numeric, pgEnum, pgTable, primaryKey, serial, text, timestamp, uniqueIndex, uuid,
 } from "drizzle-orm/pg-core";
-import { CALL_OUTCOMES, LINE_TYPES, ROLES, type PayScheme, type RuleConditions, type ScoringConfig } from "@triboon/shared";
+import { ACK_STATES, ASSET_KINDS, CALL_OUTCOMES, ENTRY_TYPES, FACILITY_BASES, FACILITY_DIRECTIONS, FACILITY_STATUSES, LINE_TYPES, ROLES, type PayScheme, type RuleConditions, type ScoringConfig } from "@triboon/shared";
 
 export interface PartnerInfo {
   category: string | null;
@@ -536,3 +536,101 @@ export const leadEvents = pgTable("lead_events", {
   note: text("note"),
   at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [index("lead_events_request_idx").on(t.requestId, t.at), index("lead_events_actor_idx").on(t.actorId, t.at)]);
+
+/* ---------- حساب فی‌مابین با طرف‌حساب‌ها ---------- */
+export const facilityDirectionEnum = pgEnum("facility_direction", FACILITY_DIRECTIONS);
+export const assetKindEnum = pgEnum("asset_kind", ASSET_KINDS);
+export const facilityBasisEnum = pgEnum("facility_basis", FACILITY_BASES);
+export const facilityStatusEnum = pgEnum("facility_status", FACILITY_STATUSES);
+export const accountEntryTypeEnum = pgEnum("account_entry_type", ENTRY_TYPES);
+export const ackStateEnum = pgEnum("ack_state", ACK_STATES);
+
+/** تعهد/خط اعتبار بین ما و یک طرف‌حساب؛ جهت received = آن‌ها به ما داده‌اند، given = ما به آن‌ها. */
+export const accountFacilities = pgTable("account_facilities", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  supplierId: uuid("supplier_id").notNull().references(() => suppliers.id),
+  orgId: integer("org_id").references(() => organizations.id),
+  direction: facilityDirectionEnum("direction").notNull(),
+  assetKind: assetKindEnum("asset_kind").notNull().default("goods"),
+  title: text("title").notNull(),
+  amount: bigint("amount", { mode: "number" }).notNull(),
+  basis: facilityBasisEnum("basis").notNull().default("written"),
+  evidence: text("evidence"),
+  evidenceUrl: text("evidence_url"),
+  validFrom: date("valid_from", { mode: "string" }),
+  validUntil: date("valid_until", { mode: "string" }),
+  status: facilityStatusEnum("status").notNull().default("active"),
+  closedReason: text("closed_reason"),
+  internalNote: text("internal_note"),
+  dealId: uuid("deal_id").references(() => deals.id, { onDelete: "set null" }),
+  ownerId: uuid("owner_id").references(() => users.id),
+  createdBy: uuid("created_by").references(() => users.id),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [index("facilities_supplier_idx").on(t.supplierId)]);
+
+/** ریز حساب؛ حذف نمی‌شود، ابطال می‌شود تا سابقه بماند. */
+export const accountEntries = pgTable("account_entries", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  supplierId: uuid("supplier_id").notNull().references(() => suppliers.id),
+  facilityId: uuid("facility_id").references(() => accountFacilities.id),
+  type: accountEntryTypeEnum("type").notNull(),
+  amount: bigint("amount", { mode: "number" }).notNull(),
+  /** فقط برای adjust: مصرف زیاد شود یا کم */
+  increases: boolean("increases").notNull().default(true),
+  occurredOn: date("occurred_on", { mode: "string" }).notNull(),
+  description: text("description"),
+  orgId: integer("org_id").references(() => organizations.id),
+  dealId: uuid("deal_id").references(() => deals.id, { onDelete: "set null" }),
+  /** برای طرف‌حساب هم دیده شود؟ */
+  visible: boolean("visible").notNull().default(true),
+  voidedAt: timestamp("voided_at", { withTimezone: true }),
+  voidedBy: uuid("voided_by").references(() => users.id),
+  voidReason: text("void_reason"),
+  ack: ackStateEnum("ack").notNull().default("none"),
+  ackNote: text("ack_note"),
+  ackAt: timestamp("ack_at", { withTimezone: true }),
+  createdBy: uuid("created_by").references(() => users.id),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [index("account_entries_supplier_idx").on(t.supplierId, t.occurredOn), index("account_entries_facility_idx").on(t.facilityId)]);
+
+export const accountComments = pgTable("account_comments", {
+  id: serial("id").primaryKey(),
+  supplierId: uuid("supplier_id").notNull().references(() => suppliers.id),
+  facilityId: uuid("facility_id").references(() => accountFacilities.id),
+  entryId: uuid("entry_id").references(() => accountEntries.id),
+  /** staff یا counterparty (از لینک اشتراک) */
+  author: text("author").notNull(),
+  userId: uuid("user_id").references(() => users.id),
+  authorName: text("author_name").notNull(),
+  body: text("body").notNull(),
+  /** پاسخ ما که طرف‌حساب هم در پورتال می‌بیند؛ پیش‌فرض داخلی */
+  isPublic: boolean("is_public").notNull().default(false),
+  resolvedAt: timestamp("resolved_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [index("account_comments_supplier_idx").on(t.supplierId)]);
+
+/** لینک اشتراک فقط‌خواندنی؛ فقط هش توکن ذخیره می‌شود. */
+export const accountShareLinks = pgTable("account_share_links", {
+  id: serial("id").primaryKey(),
+  supplierId: uuid("supplier_id").notNull().references(() => suppliers.id),
+  tokenHash: text("token_hash").notNull().unique(),
+  label: text("label").notNull().default(""),
+  expiresAt: timestamp("expires_at", { withTimezone: true }),
+  revokedAt: timestamp("revoked_at", { withTimezone: true }),
+  lastViewedAt: timestamp("last_viewed_at", { withTimezone: true }),
+  views: integer("views").notNull().default(0),
+  createdBy: uuid("created_by").references(() => users.id),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const accountAttachments = pgTable("account_attachments", {
+  id: serial("id").primaryKey(),
+  facilityId: uuid("facility_id").notNull().references(() => accountFacilities.id, { onDelete: "cascade" }),
+  filename: text("filename").notNull(),
+  mime: text("mime").notNull(),
+  size: integer("size").notNull(),
+  data: bytea("data").notNull(),
+  uploadedBy: uuid("uploaded_by").references(() => users.id),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [index("account_attachments_facility_idx").on(t.facilityId)]);

@@ -11,6 +11,7 @@ import { recordLeadEvents } from "../lib/lead-events";
 import { intParam, isUuid } from "../lib/validate";
 import { toIso } from "../lib/time";
 import { requireAuth, requirePerm } from "../auth/middleware";
+import { ATTACH_MAX, cleanFilename, fileResponse, sniffMime } from "../lib/files";
 import { sanitizeConfig, scoreCandidate, type ScoringConfig } from "@triboon/shared";
 import { loadProfile } from "../scoring/profiles";
 import { supplierFacts, withTextMatch } from "../scoring/facts";
@@ -29,15 +30,6 @@ const DetailsBody = z.object({
   estimatedValue: z.number().int().positive().max(1e13).nullable().optional(),
   organizationId: z.number().int().positive().nullable().optional(),
 });
-const ATTACH_MAX = 5 * 1024 * 1024;
-const ATTACH_TYPES: Record<string, { ext: string; magic: (b: Buffer) => boolean }> = {
-  "image/png": { ext: "png", magic: (b) => b.subarray(0, 4).toString("hex") === "89504e47" },
-  "image/jpeg": { ext: "jpg", magic: (b) => b.subarray(0, 3).toString("hex") === "ffd8ff" },
-  "image/webp": { ext: "webp", magic: (b) => b.subarray(0, 4).toString() === "RIFF" && b.subarray(8, 12).toString() === "WEBP" },
-  "image/gif": { ext: "gif", magic: (b) => b.subarray(0, 3).toString() === "GIF" },
-  "application/pdf": { ext: "pdf", magic: (b) => b.subarray(0, 4).toString() === "%PDF" },
-};
-
 const CreateBody = z.object({
   title: z.string().trim().min(2, "عنوان نیاز را وارد کنید").max(200),
   purpose: z.enum(PURPOSES).optional(),
@@ -306,11 +298,11 @@ export function requestRoutes(deps: AppDeps) {
       if (!(file instanceof File)) fail(400, "فایلی ارسال نشد");
       if (file.size > ATTACH_MAX) fail(400, "حجم فایل بیش از ۵ مگابایت است");
       const buf = Buffer.from(await file.arrayBuffer());
-      const type = Object.entries(ATTACH_TYPES).find(([, t]) => t.magic(buf));
+      const type = sniffMime(buf);
       if (!type) fail(400, "فقط عکس (PNG، JPG، WebP، GIF) یا PDF مجاز است");
       const [{ n }] = await db.execute<{ n: number }>(sql`select count(*)::int n from request_attachments where request_id = ${id}`);
       if (n >= 10) fail(400, "حداکثر ۱۰ پیوست برای هر نیاز");
-      const clean = file.name.replace(/[\u0000-\u001f\\/:*?"<>|]/g, "_").slice(0, 120) || `file.${type[1].ext}`;
+      const clean = cleanFilename(file.name, type[1].ext);
       const [row] = await db.insert(requestAttachments).values({ requestId: id, filename: clean, mime: type[0], size: buf.length, data: buf, uploadedBy: me.id }).returning({ id: requestAttachments.id });
       await audit(db, { actorId: me.id, action: "attach", entity: "request", entityId: String(id), after: { filename: clean, size: buf.length } });
       return c.json({ id: row.id, filename: clean, mime: type[0], size: buf.length }, 201);
@@ -324,13 +316,7 @@ export function requestRoutes(deps: AppDeps) {
       if (!a) fail(404, "فایل پیدا نشد");
       const [req] = await db.select({ organizationId: barterRequests.organizationId }).from(barterRequests).where(eq(barterRequests.id, a.requestId));
       if (!req || (!can(me.role, "pipeline.work") && req.organizationId !== me.organizationId)) fail(404, "فایل پیدا نشد");
-      const name = encodeURIComponent(a.filename);
-      return new Response(new Uint8Array(a.data), { headers: {
-        "content-type": a.mime, "content-length": String(a.size), "x-content-type-options": "nosniff",
-        "content-security-policy": "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; sandbox",
-        "content-disposition": `${a.mime === "image/gif" || a.mime.startsWith("image/") ? "inline" : "attachment"}; filename*=UTF-8''${name}`,
-        "cache-control": "private, max-age=3600",
-      } });
+      return fileResponse(a);
     })
 
     .delete("/:id/attachments/:aid", requirePerm("requests.create"), async (c) => {
