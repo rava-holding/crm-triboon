@@ -3,8 +3,8 @@ import { useLocation, useNavigate } from "react-router";
 
 export type ViewId = "dashboard" | "calls" | "suppliers" | "deals" | "request" | "discovery" | "pipeline" | "reports" | "settings";
 
-/** مسیر هر نما؛ `reports` تا فاز ۳ قفل است. */
-export const VIEW_PATHS: Record<Exclude<ViewId, "reports">, string> = {
+/** مسیر هر نما */
+export const VIEW_PATHS: Record<ViewId, string> = {
   dashboard: "/",
   calls: "/calls",
   suppliers: "/suppliers",
@@ -12,6 +12,7 @@ export const VIEW_PATHS: Record<Exclude<ViewId, "reports">, string> = {
   request: "/request",
   discovery: "/discovery",
   pipeline: "/pipeline",
+  reports: "/reports",
   settings: "/settings",
 };
 
@@ -51,13 +52,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const go = useCallback((v: ViewId) => {
-    if (v === "reports") {
-      toast("گزارش و کمیسیون در فاز ۳ فعال می‌شود", "info");
-      return;
-    }
     navigate(VIEW_PATHS[v]);
     window.scrollTo({ top: 0 });
-  }, [toast, navigate]);
+  }, [navigate]);
 
   const value = useMemo<AppState>(
     () => ({ view, toasts, openLeadId, go, toast, dismissToast, setOpenLead }),

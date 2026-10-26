@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { and, asc, desc, eq, gte, inArray, ne } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, ne, sql } from "drizzle-orm";
 import { z } from "zod";
 import {
   DEAL_LINE_KINDS, PAY_MODES, computeSettlement, evaluateDeal, milliToDecimal, periodRange, roundSettlement,
@@ -156,6 +156,12 @@ export function commissionRoutes(deps: AppDeps) {
         lines: calc.lines.map((l) => ({ type: l.type, payer: l.payer, amount: milliToDecimal(l.milli), label: l.label })),
         warnings: calc.warnings, total: milliToDecimal(calc.total), rounded: roundSettlement(calc.total, await currentRounding(db)),
       });
+    })
+
+    /** دوره‌هایی که کمیسیون یا تسویه دارند، تازه‌ترین اول (پیش‌فرض صفحهٔ گزارش). */
+    .get("/periods", requirePerm("commissions.view"), async (c) => {
+      const rows = await db.execute<{ period: string }>(sql`select period from commission_entries union select period from settlements order by period desc limit 24`);
+      return c.json(rows.map((r) => r.period));
     })
 
     /* ---------- کمیسیون توافق‌ها ---------- */

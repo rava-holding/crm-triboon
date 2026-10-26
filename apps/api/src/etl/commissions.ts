@@ -1,4 +1,4 @@
-import { and, eq, isNull, isNotNull, or } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import { decimalToMilli } from "@triboon/shared";
 import type { Db } from "../db/client";
 import { commissionEntries, deals } from "../db/schema";
@@ -8,7 +8,7 @@ import { syncDealEntries } from "../commissions/service";
 /** کمیسیون ثبت‌شده در اکسل را برای توافق‌های واردشده نگه می‌دارد: هرجا قاعده با اکسل نخواند، override با همان مبلغ. */
 export async function applyLegacyCommissions(db: Db) {
   const rulesCreated = await ensureDefaultRules(db);
-  const rows = await db.select().from(deals).where(and(eq(deals.source, "import"), or(isNotNull(deals.legacyCommissionTriboon), isNotNull(deals.legacyCommissionKousha))));
+  const rows = await db.select().from(deals).where(eq(deals.source, "import"));
   const report = { rulesCreated, deals: rows.length, matchedByRules: 0, overrides: 0, entries: 0 };
   for (const d of rows) {
     await db.transaction(async (tx) => {
@@ -17,6 +17,7 @@ export async function applyLegacyCommissions(db: Db) {
         const [e] = await tx.select().from(commissionEntries).where(and(eq(commissionEntries.dealId, d.id), eq(commissionEntries.payer, payer)));
         if (!e) continue;
         report.entries++;
+        if (legacy === null) continue; // شیت اکسلی نبوده؛ فقط قواعد
         const want = decimalToMilli(legacy);
         if (want === e.suggestedMilli) { if (payer === "triboon") report.matchedByRules++; continue; }
         if (e.overrideMilli !== null) continue; // override دستی قبلی را بازنویسی نمی‌کنیم

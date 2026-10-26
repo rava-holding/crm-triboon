@@ -21,7 +21,7 @@ const NAV: { id: ViewId; label: string; icon: typeof Radar; perm: Permission; lo
   { id: "request", label: "درخواست نیاز", icon: SquarePen, perm: "requests.create" },
   { id: "discovery", label: "کشف تأمین‌کننده", icon: Radar, perm: "pipeline.work" },
   { id: "pipeline", label: "پایپ‌لاین تماس", icon: SquareKanban, perm: "pipeline.work" },
-  { id: "reports", label: "گزارش و کمیسیون", icon: BarChart3, perm: "dashboard.view", locked: true },
+  { id: "reports", label: "گزارش و کمیسیون", icon: BarChart3, perm: "commissions.view" },
 ];
 
 /** آیتم‌های منوی مجاز برای نقش کاربر جاری. */
@@ -197,7 +197,7 @@ function Topbar() {
     request: ["درخواست نیاز", "ثبت نیاز تهاتر و پیشنهاد اعتبار"],
     discovery: ["کشف هوشمند", "یافتن و امتیازدهی تأمین‌کننده‌ها"],
     pipeline: ["پایپ‌لاین تماس", "پیگیری تا توافق یا شکست"],
-    reports: ["گزارش و کمیسیون", "فاز ۳"],
+    reports: ["گزارش و کمیسیون", "تسویهٔ ماهانه، کمیسیون توافق‌ها و خروجی Excel"],
     settings: ["تنظیمات", "کاربران، نقش‌ها و پیکربندی سیستم"],
   };
   const [t, sub] = titles[view];
