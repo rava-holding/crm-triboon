@@ -32,6 +32,7 @@ await page.fill("input[placeholder='example.ir']", "e2e-coffee.ir");
 await page.fill("input[inputmode=tel]", "09121234567");
 await page.click("button:has-text('ثبت تأمین‌کننده')");
 await page.waitForURL(/\/suppliers\/[0-9a-f-]{36}/);
+const supplierId = page.url().match(/suppliers\/([0-9a-f-]{36})/)[1];
 ok("تأمین‌کنندهٔ دستی ساخته شد");
 
 await page.goto(`${base}/request`);
@@ -91,6 +92,31 @@ for (const [label, next] of [["تأیید مدیر", "تأیید مالی"], ["�
   await expectText(next);
 }
 ok("گردش تأیید مدیر ← مالی ← پرداخت");
+
+// حساب فی‌مابین: تعهد لفظی ۵۰۰م، مصرف ۳۰۰م، لینک عمومی و اعتراض از پورتال بدون ورود
+await page.goto(`${base}/accounts/${supplierId}?new=1`);
+await page.fill("input[placeholder^='مثلاً: خرید تجهیزات']", "اعتبار لفظی e2e");
+await page.fill("input[placeholder='۱٬۰۰۰٬۰۰۰٬۰۰۰']", "500000000");
+await page.click("button:has-text('لفظی')");
+await page.click("button:has-text('ثبت تعهد')");
+await page.locator("button:has-text('ثبت استفاده')").first().click();
+await page.fill("input[placeholder='۳۰۰٬۰۰۰٬۰۰۰']", "300000000");
+await page.fill("input[placeholder^='مثلاً: ۱۰ دستگاه']", "۱۰ لپ‌تاپ");
+await page.getByRole("button", { name: "ثبت", exact: true }).click();
+await expectText("۲۰۰ میلیون");
+ok("تعهد لفظی ۵۰۰م و مصرف ۳۰۰م ثبت شد؛ ۲۰۰م مانده است");
+await page.getByRole("button", { name: "لینک اشتراک" }).click();
+await page.getByRole("button", { name: /ساخت لینک/ }).click();
+const link = await page.locator("input[readonly]").inputValue();
+const guest = await browser.newPage();
+await guest.goto(link);
+await guest.getByText("۱۰ لپ‌تاپ").first().waitFor({ timeout: 8000 });
+await guest.getByRole("button", { name: "اعتراض" }).first().click();
+await guest.fill("textarea", "تعداد درست نیست");
+await guest.getByRole("button", { name: "ثبت اعتراض" }).click();
+await guest.getByText("اعتراض شما ثبت شد").waitFor({ timeout: 8000 });
+await guest.close();
+ok("طرف‌حساب بدون ورود حساب را دید و اعتراض ثبت کرد");
 
 // MCP: روشن‌کردن، ساخت توکن و دیدن ابزارها با یک درخواست JSON-RPC خام
 const api = page.context().request;

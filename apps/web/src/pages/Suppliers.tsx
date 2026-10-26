@@ -13,6 +13,7 @@ import { LogCallModal, type LogCallTarget } from "../components/LogCallModal";
 import { DealFormModal, type DealFormTarget } from "../components/DealForm";
 import { DealLinesSummary } from "./Deals";
 import { useCan } from "../lib/auth";
+import { AccountMiniCard } from "./Accounts";
 import { Chip, colorFor, EmptyHint, Field, Modal, PhoneActions, Select as UiSelect } from "../components/ui";
 
 /* ---------- فهرست ---------- */
@@ -290,6 +291,8 @@ export function SupplierDetailPage() {
           </div>
         </section>
       </div>
+
+      <AccountMiniCard supplierId={s.id} />
 
       {can("deals.view") && (
         <section className="glass rounded-3xl p-5">

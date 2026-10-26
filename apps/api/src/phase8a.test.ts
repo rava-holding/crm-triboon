@@ -23,7 +23,7 @@ describe.skipIf(!url)("counterparty accounts and the public portal", () => {
   const json = async (res: Response) => (await res.json()) as any;
   const login = async (u: string, p: string) => (await call("/auth/login", { method: "POST", body: { username: u, password: p } })).headers.get("set-cookie")!.split(";")[0];
 
-  let admin: string, mgr: string, sara: string, fin: string, org: string, master: string, other: string, tribOrg: number;
+  let mgr: string, sara: string, fin: string, org: string, master: string, other: string, tribOrg: number;
   const M = 1_000_000;
 
   beforeAll(async () => {
@@ -38,7 +38,7 @@ describe.skipIf(!url)("counterparty accounts and the public portal", () => {
       { username: "fin", name: "مالی", role: "finance", passwordHash: await hashPassword("fin-pass-123") },
       { username: "org1", name: "آویشه", role: "org_member", organizationId: o.id, passwordHash: await hashPassword("org-pass-123") },
     ]);
-    [admin, mgr, sara, fin, org] = await Promise.all([login("admin", "admin-pass-123"), login("mgr", "mgr-pass-123"), login("sara", "sara-pass-123"), login("fin", "fin-pass-123"), login("org1", "org-pass-123")]);
+    [mgr, sara, fin, org] = await Promise.all([login("mgr", "mgr-pass-123"), login("sara", "sara-pass-123"), login("fin", "fin-pass-123"), login("org1", "org-pass-123")]);
     [{ id: master }, { id: other }] = await db.execute<{ id: string }>(sql`insert into suppliers (name, name_key, domain, source) values ('مسترکالا', 'mastercala', 'mastercala.ir', 'manual'), ('دیگری', 'digari', 'other.ir', 'manual') returning id`);
   });
   afterAll(() => close());

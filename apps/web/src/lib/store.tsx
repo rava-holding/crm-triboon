@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router";
 
-export type ViewId = "dashboard" | "calls" | "suppliers" | "deals" | "request" | "discovery" | "pipeline" | "reports" | "settings";
+export type ViewId = "dashboard" | "calls" | "suppliers" | "deals" | "accounts" | "request" | "discovery" | "pipeline" | "reports" | "settings";
 
 /** مسیر هر نما */
 export const VIEW_PATHS: Record<ViewId, string> = {
@@ -9,6 +9,7 @@ export const VIEW_PATHS: Record<ViewId, string> = {
   calls: "/calls",
   suppliers: "/suppliers",
   deals: "/deals",
+  accounts: "/accounts",
   request: "/request",
   discovery: "/discovery",
   pipeline: "/pipeline",

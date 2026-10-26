@@ -1,6 +1,6 @@
 import { z } from "zod";
 import {
-  CALL_OUTCOMES, CREDIT_KINDS, DEAL_LINE_KINDS, DEAL_LINE_LABELS, LINE_TYPES, LOST_REASONS, PAY_MODES, PURPOSES, REQUEST_STATUSES, STAGES, fmtToman, normalizeDomain,
+  ASSET_KINDS, FACILITY_BASES, FACILITY_DIRECTIONS, CALL_OUTCOMES, CREDIT_KINDS, DEAL_LINE_KINDS, DEAL_LINE_LABELS, LINE_TYPES, LOST_REASONS, PAY_MODES, PURPOSES, REQUEST_STATUSES, STAGES, fmtToman, normalizeDomain,
   type Permission,
 } from "@triboon/shared";
 import type { AppDeps } from "../context";
@@ -196,6 +196,50 @@ export const TOOLS: ToolDef[] = [
 
   /* ---------- کشف ---------- */
   { name: "start_discovery", title: "شروع کشف از وب", description: "کشف داخلی (ترب/ایمالز/گوگل) برای یک نیاز؛ نتیجه با get_discovery.", shape: { requestId: z.number().int(), profileId: z.number().int().optional().describe("پروفایل امتیازدهی؛ خالی = پیش‌فرض"), overrides: OVERRIDES.optional() }, perm: "pipeline.work", method: "POST", path: () => "/api/discovery/start", body: (a) => ({ requestId: a.requestId, profileId: a.profileId, overrides: a.overrides }) },
+  /* ---------- حساب فی‌مابین با طرف‌حساب‌ها ---------- */
+  { name: "list_accounts", title: "حساب طرف‌حساب‌ها", description: "نمای کلی حساب هر طرف‌حساب: تعهد، مصرف و مانده هر جهت (received = آن‌ها به ما، given = ما به آن‌ها)، تراز (مثبت = ما بدهکاریم)، مغایرت و انقضا.", shape: {}, ...READ, perm: "accounts.view", method: "GET", path: () => "/api/accounts" },
+  { name: "get_account", title: "حساب یک طرف‌حساب", description: "خلاصه، تعهدها (با مصرف و مانده)، ریز حساب و گفتگوهای یک طرف‌حساب (supplierId از search_suppliers).", shape: { supplierId: uuid("طرف‌حساب") }, ...READ, perm: "accounts.view", method: "GET", path: (a) => `/api/accounts/${a.supplierId}` },
+  { name: "list_account_disputes", title: "مغایرت‌های باز حساب", description: "ردیف‌هایی که طرف‌حساب از طریق لینک اشتراک به آن‌ها اعتراض کرده و تعداد پیام‌های بررسی‌نشده.", shape: {}, ...READ, perm: "accounts.view", method: "GET", path: () => "/api/accounts/disputes" },
+  {
+    name: "create_facility", title: "ثبت تعهد اعتبار", description: "تعهد اعتبار با طرف‌حساب: direction=received یعنی آن‌ها به ما اعتبار داده‌اند، given یعنی ما به آن‌ها. basis مبنای تعهد (verbal، chat، written، contract، invoice) و evidence شاهدش است؛ مبلغ تومان. پرریسک.",
+    shape: {
+      supplierId: uuid("طرف‌حساب"), direction: z.enum(FACILITY_DIRECTIONS), title: z.string().min(2).max(150), amount: toman("مبلغ تعهد"), assetKind: z.enum(ASSET_KINDS).optional(),
+      basis: z.enum(FACILITY_BASES).optional(), evidence: z.string().max(2000).optional(), validUntil: iso("انقضا").optional(), orgId: z.number().int().optional().describe("شرکت گروه ذی‌نفع"),
+      internalNote: z.string().max(2000).optional(), ...confirm,
+    },
+    perm: "accounts.manage", method: "POST", path: (a) => `/api/accounts/${a.supplierId}/facilities`, body: ({ supplierId: _s, confirm_token: _c, ...rest }) => rest,
+    risk: async (a, call) => `ثبت تعهد ${a.direction === "received" ? "دریافتی (آن‌ها به ما)" : "اعطایی (ما به آن‌ها)"} «${a.title}» با ${await nameOf(call, `/api/accounts/${a.supplierId}`, (d) => d.supplier?.name)} به مبلغ ${fmtToman(a.amount)}${a.basis ? ` — مبنا: ${a.basis}` : ""}.`,
+  },
+  {
+    name: "record_account_usage", title: "ثبت استفاده از تعهد", description: "مصرفی که از یک تعهد انجام شده (کالا/خدمتی که گرفتیم یا اعتباری که آن‌ها مصرف کردند). اگر از مانده بیشتر باشد رد می‌شود مگر allowOverdraw با overdrawReason. پرریسک.",
+    shape: { supplierId: uuid("طرف‌حساب"), facilityId: uuid("تعهد"), amount: toman("مبلغ"), occurredOn: iso("تاریخ").optional(), description: z.string().max(500).optional().describe("چه کالا/خدمتی"), orgId: z.number().int().optional(), visible: z.boolean().optional().describe("برای طرف‌حساب هم نمایش داده شود (پیش‌فرض بله)"), allowOverdraw: z.boolean().optional(), overdrawReason: z.string().optional(), ...confirm },
+    perm: "accounts.manage", method: "POST", path: (a) => `/api/accounts/${a.supplierId}/entries`, body: ({ supplierId: _s, confirm_token: _c, ...rest }) => ({ ...rest, type: "usage" }),
+    risk: async (a, call) => `ثبت استفادهٔ ${fmtToman(a.amount)} از تعهد «${await nameOf(call, `/api/accounts/${a.supplierId}`, (d) => d.facilities?.find((f: any) => f.id === a.facilityId)?.title)}»${a.description ? ` (${a.description})` : ""}${a.allowOverdraw ? " — بیش از مانده، با دلیل: " + (a.overdrawReason ?? "") : ""}.`,
+  },
+  {
+    name: "record_account_payment", title: "ثبت پرداخت نقدی بین دو طرف", description: "type=payment_out یعنی ما نقد پرداخت کردیم، payment_in یعنی از آن‌ها نقد گرفتیم؛ تراز حساب را تغییر می‌دهد. پرریسک.",
+    shape: { supplierId: uuid("طرف‌حساب"), type: z.enum(["payment_out", "payment_in"]), amount: toman("مبلغ"), occurredOn: iso("تاریخ").optional(), description: z.string().max(500).optional(), ...confirm },
+    perm: "accounts.manage", method: "POST", path: (a) => `/api/accounts/${a.supplierId}/entries`, body: ({ supplierId: _s, confirm_token: _c, ...rest }) => rest,
+    risk: async (a, call) => `${a.type === "payment_out" ? "پرداخت نقدی ما به" : "دریافت نقدی از"} ${await nameOf(call, `/api/accounts/${a.supplierId}`, (d) => d.supplier?.name)} به مبلغ ${fmtToman(a.amount)}.`,
+  },
+  {
+    name: "void_account_entry", title: "ابطال ردیف حساب", description: "ردیف حذف نمی‌شود و با دلیل باطل می‌شود؛ مانده برمی‌گردد. فقط مدیر. پرریسک.", shape: { entryId: uuid("ردیف"), reason: z.string().min(3).max(300), ...confirm },
+    perm: "accounts.admin", destructive: true, method: "POST", path: (a) => `/api/accounts/entries/${a.entryId}/void`, body: (a) => ({ reason: a.reason }),
+    risk: (a) => `ابطال ردیف ${a.entryId} حساب فی‌مابین؛ دلیل: ${a.reason}`,
+  },
+  {
+    name: "close_facility", title: "بستن تعهد", description: "تعهد بسته می‌شود و دیگر استفاده‌ای رویش ثبت نمی‌شود (مانده‌اش از «باز» حذف می‌شود). فقط مدیر. پرریسک.", shape: { facilityId: uuid("تعهد"), reason: z.string().min(3).max(300), ...confirm },
+    perm: "accounts.admin", destructive: true, method: "POST", path: (a) => `/api/accounts/facilities/${a.facilityId}/close`, body: (a) => ({ reason: a.reason }),
+    risk: (a) => `بستن تعهد ${a.facilityId}؛ دلیل: ${a.reason}`,
+  },
+  {
+    name: "create_account_link", title: "ساخت لینک اشتراک حساب", description: "لینک فقط‌خواندنی برای طرف‌حساب (بدون ورود) می‌سازد؛ توکن فقط همین‌یک بار برمی‌گردد. فقط مدیر. پرریسک چون بیرون از سازمان حساب را نشان می‌دهد.",
+    shape: { supplierId: uuid("طرف‌حساب"), label: z.string().max(60).optional(), expiresInDays: z.number().int().min(1).max(365).optional(), ...confirm },
+    perm: "accounts.admin", method: "POST", path: (a) => `/api/accounts/${a.supplierId}/links`, body: ({ supplierId: _s, confirm_token: _c, ...rest }) => rest,
+    risk: async (a, call) => `ساخت لینک عمومی فقط‌خواندنی حساب ${await nameOf(call, `/api/accounts/${a.supplierId}`, (d) => d.supplier?.name)} (اعتبار ${a.expiresInDays ?? 30} روز)؛ هر کس لینک را داشته باشد می‌تواند حساب را ببیند.`,
+  },
+  { name: "revoke_account_link", title: "ابطال لینک اشتراک", description: "لینک اشتراک باطل می‌شود. فقط مدیر.", shape: { linkId: z.number().int(), ...confirm }, perm: "accounts.admin", destructive: true, method: "DELETE", path: (a) => `/api/accounts/links/${a.linkId}`, body: () => ({}), risk: (a) => `ابطال لینک اشتراک شمارهٔ ${a.linkId}` },
+
   { name: "rescore_candidates", title: "امتیازدهی دوبارهٔ کاندیدهای کشف", description: "کاندیدهای در انتظار تأیید یک نیاز را بدون جست‌وجوی مجدد، با پروفایل یا تنظیم دیگر امتیاز می‌دهد. کاندیدی حذف نمی‌شود؛ ردشده‌ها امتیاز ۰ می‌گیرند.", shape: { requestId: z.number().int(), profileId: z.number().int().optional(), overrides: OVERRIDES.optional() }, perm: "pipeline.work", method: "POST", path: (a) => `/api/discovery/${a.requestId}/rescore`, body: (a) => ({ profileId: a.profileId, overrides: a.overrides }) },
   { name: "list_scoring_profiles", title: "پروفایل‌های امتیازدهی", description: "پروفایل‌های امتیازدهی کشف و جست‌وجو با معیارها و وزن‌ها. بخوانید تا بدانید برای کاربر چه چیزی مهم است.", shape: {}, ...READ, perm: "pipeline.work", method: "GET", path: () => "/api/scoring/profiles" },
   { name: "get_scoring_catalog", title: "فهرست معیارهای امتیازدهی", description: "انواع معیار، نشانه‌های سایت، نمونه‌ها و قالب‌های آمادهٔ پروفایل.", shape: {}, ...READ, perm: "pipeline.work", method: "GET", path: () => "/api/scoring/catalog" },

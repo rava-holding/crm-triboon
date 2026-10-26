@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   PanelRightClose, PanelRightOpen, LayoutDashboard, SquarePen, Radar, SquareKanban, BarChart3, Lock,
-  Bell, Search, Handshake, PhoneCall, Clock, Building2, Inbox, Settings, LogOut, Factory, Camera,
+  Bell, Search, Handshake, PhoneCall, Clock, Building2, Inbox, Settings, LogOut, Factory, Camera, Scale,
 } from "lucide-react";
 import { useLocation, useNavigate } from "react-router";
 import { ROLE_LABELS, type Permission } from "@triboon/shared";
@@ -19,6 +19,7 @@ const NAV: { id: ViewId; label: string; icon: typeof Radar; perm: Permission; lo
   { id: "calls", label: "صف تماس امروز", icon: PhoneCall, perm: "pipeline.work" },
   { id: "suppliers", label: "تأمین‌کننده‌ها", icon: Factory, perm: "pipeline.work" },
   { id: "deals", label: "توافق‌ها", icon: Handshake, perm: "deals.view" },
+  { id: "accounts", label: "حساب‌ها", icon: Scale, perm: "accounts.view" },
   { id: "request", label: "درخواست نیاز", icon: SquarePen, perm: "requests.create" },
   { id: "discovery", label: "کشف تأمین‌کننده", icon: Radar, perm: "pipeline.work" },
   { id: "pipeline", label: "پایپ‌لاین تماس", icon: SquareKanban, perm: "pipeline.work" },
@@ -200,6 +201,7 @@ function Topbar() {
     calls: ["صف تماس امروز", "پیگیری‌های رسیده و سرنخ‌های تازه"],
     suppliers: ["تأمین‌کننده‌ها", "همهٔ تأمین‌کننده‌ها با تاریخچهٔ تماس"],
     deals: ["توافق‌ها", "توافق‌های ثبت‌شده و دورهٔ تسویه"],
+    accounts: ["حساب‌ها", "اعتبار دریافتی و اعطایی و تراز با هر طرف‌حساب"],
     request: ["درخواست نیاز", "ثبت نیاز تهاتر و پیشنهاد اعتبار"],
     discovery: ["کشف هوشمند", "یافتن و امتیازدهی تأمین‌کننده‌ها"],
     pipeline: ["پایپ‌لاین تماس", "پیگیری تا توافق یا شکست"],
@@ -273,6 +275,12 @@ function UserMenu() {
               <button onClick={() => { go("discovery"); setOpen(false); }}
                 className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-start text-[12px] font-bold text-navy transition hover:bg-surface/70">
                 <Radar size={15} /> کشف تأمین‌کننده
+              </button>
+            )}
+            {can("accounts.view") && (
+              <button onClick={() => { go("accounts"); setOpen(false); }}
+                className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-start text-[12px] font-bold text-navy transition hover:bg-surface/70">
+                <Scale size={15} /> حساب‌ها
               </button>
             )}
             {can("commissions.view") && (
@@ -429,7 +437,7 @@ function MobileTabBar() {
   const { view, go } = useApp();
   const can = useCan();
   // در تب‌بار موبایل جا برای همه نیست؛ کشف و گزارش از منوی آواتار (بالا) در دسترس‌اند
-  const nav = useNav().filter((i) => !["discovery", "reports"].includes(i.id));
+  const nav = useNav().filter((i) => !["discovery", "reports", "accounts"].includes(i.id));
   const dash = useQuery({ queryKey: ["dashboard"], queryFn: () => api<DashboardDto>("/dashboard"), enabled: can("dashboard.view") });
   const today = dash.data?.kpis.dueNow ?? 0;
   return (

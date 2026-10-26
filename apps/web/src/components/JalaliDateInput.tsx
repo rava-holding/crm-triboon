@@ -4,7 +4,7 @@ import {
 } from "@triboon/shared";
 
 /** ورودی تاریخ شمسی (۱۴۰۵/۰۵/۱۲)؛ مقدار بیرونی ISO میلادی است و دورهٔ تسویه زیر فیلد نشان داده می‌شود. */
-export function JalaliDateInput({ value, onChange, invalid }: { value: string; onChange: (iso: string) => void; invalid?: boolean }) {
+export function JalaliDateInput({ value, onChange, invalid, showPeriod = true }: { value: string; onChange: (iso: string) => void; invalid?: boolean; showPeriod?: boolean }) {
   const [text, setText] = useState(() => (value ? faNum(formatJalali(isoToJalali(value))) : ""));
 
   // وقتی مقدار از بیرون عوض شد (مثلاً «امروز»)، متن هم هماهنگ شود
@@ -27,7 +27,7 @@ export function JalaliDateInput({ value, onChange, invalid }: { value: string; o
         }}
         className={`field text-left ${invalid || (text && !ok) ? "field-error" : ""}`}
       />
-      {value && ok && <p className="mt-1 text-[10.5px] font-bold text-mist">دورهٔ تسویه: {periodLabel(periodOfIso(value))}</p>}
+      {showPeriod && value && ok && <p className="mt-1 text-[10.5px] font-bold text-mist">دورهٔ تسویه: {periodLabel(periodOfIso(value))}</p>}
     </div>
   );
 }

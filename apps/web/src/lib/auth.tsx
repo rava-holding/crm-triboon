@@ -58,6 +58,12 @@ export function useCan() {
   return (perm: Permission) => can(me.role, perm);
 }
 
+/** برای صفحه‌های عمومی (پورتال طرف‌حساب): کاربر مهمان بدون هیچ مجوزی؛ همان کامپوننت‌ها بدون خطا رندر می‌شوند. */
+const GUEST: Me = { id: "guest", username: "guest", name: "مهمان", role: "org_member", organizationId: null };
+export function GuestScope({ children }: { children: ReactNode }) {
+  return <MeCtx.Provider value={GUEST}>{children}</MeCtx.Provider>;
+}
+
 export function RequireAuth({ children }: { children: ReactNode }) {
   const { data: me, isPending, isError, refetch } = useMeQuery();
   const location = useLocation();

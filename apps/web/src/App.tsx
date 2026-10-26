@@ -17,6 +17,8 @@ import CallsPage from "./pages/Calls";
 import DealsPage from "./pages/Deals";
 import ReportsPage from "./pages/Reports";
 import { SupplierDetailPage, SuppliersPage } from "./pages/Suppliers";
+import { AccountDetailPage, AccountsPage } from "./pages/Accounts";
+import PortalPage from "./pages/Portal";
 
 const queryClient = new QueryClient({
   defaultOptions: { queries: { refetchOnWindowFocus: false } },
@@ -48,6 +50,8 @@ function Screen() {
           <Route path="suppliers" element={<Guard perm="pipeline.work"><SuppliersPage /></Guard>} />
           <Route path="suppliers/:id" element={<Guard perm="pipeline.work"><SupplierDetailPage /></Guard>} />
           <Route path="deals" element={<Guard perm="deals.view"><DealsPage /></Guard>} />
+          <Route path="accounts" element={<Guard perm="accounts.view"><AccountsPage /></Guard>} />
+          <Route path="accounts/:id" element={<Guard perm="accounts.view"><AccountDetailPage /></Guard>} />
           <Route path="reports" element={<Guard perm="commissions.view"><ReportsPage /></Guard>} />
           <Route path="request" element={<Guard perm="requests.create"><RequestsPage /></Guard>} />
           <Route path="request/:id" element={<Guard perm="requests.create"><RequestDetailPage /></Guard>} />
@@ -67,6 +71,7 @@ export default function App() {
       <BrowserRouter>
         <Routes>
           <Route path="/login" element={<LoginPage />} />
+          <Route path="/p/:token" element={<PortalPage />} />
           <Route path="/oauth/consent" element={<RequireAuth><OAuthConsentPage /></RequireAuth>} />
           <Route path="/*" element={
             <RequireAuth>

@@ -1,7 +1,7 @@
 import { motion } from "framer-motion";
 import {
   PhoneCall, Handshake, Coins, Radar, ArrowLeft, ChevronLeft,
-  Trophy, RefreshCcw, Flame,
+  Trophy, RefreshCcw, Flame, ShieldAlert,
 } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "react-router";
@@ -25,6 +25,7 @@ export default function Dashboard() {
   const me = useMe();
   const can = useCan();
   const dash = useQuery({ queryKey: ["dashboard"], queryFn: () => api<DashboardDto>("/dashboard") });
+  const disputes = useQuery({ queryKey: ["accounts", "disputes"], queryFn: () => api<{ count: number; openMessages: number }>("/accounts/disputes"), enabled: can("accounts.admin"), refetchInterval: 120_000 });
   const callStats = useQuery({ queryKey: ["calls", "stats"], queryFn: () => api<CallStatsDto>("/calls/stats"), enabled: can("pipeline.work") });
   const d = dash.data;
 
@@ -65,6 +66,15 @@ export default function Dashboard() {
             foot={`هدف ماه: ${faNum(d.monthlyTarget)} توافق`} />
         </div>
       </motion.section>
+
+      {disputes.data && (disputes.data.count > 0 || disputes.data.openMessages > 0) && (
+        <button onClick={() => navigate("/accounts")} className="flex w-full items-center gap-3 rounded-3xl border border-rose-soft/30 bg-rose-soft/[0.07] px-5 py-3.5 text-start transition hover:bg-rose-soft/10">
+          <span className="grid size-9 place-items-center rounded-xl bg-rose-soft/15 text-rose-soft"><ShieldAlert size={17} /></span>
+          <span className="min-w-0 flex-1"><b className="block text-[13px] font-black text-navy-deep">طرف‌حساب‌ها اعتراض یا پیام ثبت کرده‌اند</b>
+            <span className="text-[11px] font-bold text-mist">{faNum(disputes.data.count)} ردیف مورد اعتراض · {faNum(disputes.data.openMessages)} پیام بررسی‌نشده</span></span>
+          <ChevronLeft size={16} className="text-mist" />
+        </button>
+      )}
 
       {ops && <TeamPulse />}
 
