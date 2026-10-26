@@ -373,11 +373,17 @@ export function requestRoutes(deps: AppDeps) {
           select cl.called_at, 'call', 'call', null, null, null, null, cl.outcome::text, cl.note, u.name, 'web', cl.lead_id::text, s.name
           from call_logs cl join leads l on l.id = cl.lead_id join suppliers s on s.id = cl.supplier_id left join users u on u.id = cl.user_id
           where l.request_id = ${id} and cl.called_at is not null and cl.source = 'manual'
+          union all
+          select n.created_at, 'call', n.kind, n.channel, n.direction, null, null, null, n.body, u.name, 'web', n.lead_id::text, s.name
+          from lead_notes n join leads l on l.id = n.lead_id join suppliers s on s.id = n.supplier_id left join users u on u.id = n.user_id
+          where l.request_id = ${id}
         ) t order by at desc limit 200`);
       const stageTitle = (s: string | null) => (s ? STAGES.find((x) => x.id === s)?.title ?? s : "—");
       const items: TimelineItemDto[] = rows.map((r) => ({
         at: toIso(r.at)!, kind: r.kind, by: r.by, via: r.via, leadId: r.lead_id, supplier: r.supplier,
-        text: r.kind === "call" ? `تماس: ${OUTCOME_LABELS[r.outcome as CallOutcome] ?? r.outcome}${r.note ? ` — ${r.note}` : ""}`
+        text: r.type === "message" ? `پیام ${r.from_stage === "telegram" ? "تلگرام" : r.from_stage === "whatsapp" ? "واتساپ" : r.from_stage === "sms" ? "پیامک" : r.from_stage === "email" ? "ایمیل" : ""} (${r.to_stage === "in" ? "دریافتی" : "ارسالی"})${r.note ? ` — ${r.note}` : ""}`
+          : r.type === "note" ? `یادداشت${r.note ? `: ${r.note}` : ""}`
+          : r.kind === "call" ? `تماس: ${OUTCOME_LABELS[r.outcome as CallOutcome] ?? r.outcome}${r.note ? ` — ${r.note}` : ""}`
           : r.type === "created" ? `به پایپ‌لاین اضافه شد${r.to_owner ? ` (مسئول: ${r.to_owner})` : ""}`
           : r.type === "stage" ? `مرحله: ${stageTitle(r.from_stage)} ← ${stageTitle(r.to_stage)}${r.note ? ` — ${r.note}` : ""}`
           : r.type === "owner" ? `مسئول: ${r.from_owner ?? "—"} ← ${r.to_owner ?? "—"}`

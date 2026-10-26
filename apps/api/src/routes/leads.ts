@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import { can, formatPhone, STAGES, type BoardDto, type StageId } from "@triboon/shared";
-import { leads, users } from "../db/schema";
+import { contacts, leadNotes, leads, users } from "../db/schema";
 import { fail, parseBody, type AppDeps, type AppEnv } from "../context";
 import { audit } from "../lib/audit";
 import { recordLeadEvents } from "../lib/lead-events";
@@ -55,7 +55,7 @@ export function leadRoutes(deps: AppDeps) {
       if (!isUuid(id)) fail(404, "سرنخ پیدا نشد");
       const [row] = await db.execute<LeadRow>(sql`${LEAD_SELECT} where l.id = ${id}`);
       if (!row) fail(404, "سرنخ پیدا نشد");
-      const [contacts, calls, lostNote] = await Promise.all([
+      const [contactRows, calls, lostNote, notes] = await Promise.all([
         db.execute<{ id: string; name: string | null; phone: string | null; channel: string }>(sql`
           select id, name, phone, channel from contacts where supplier_id = ${row.supplier_id} order by (phone is not null) desc, id`),
         db.execute<{ id: string; called_at: string | null; outcome: string; note: string | null; by: string | null; contact: string | null }>(sql`
@@ -63,15 +63,55 @@ export function leadRoutes(deps: AppDeps) {
           left join users u on u.id = cl.user_id left join contacts ct on ct.id = cl.contact_id
           where cl.supplier_id = ${row.supplier_id} order by cl.called_at desc nulls last, cl.id desc limit 30`),
         db.select({ n: leads.loseNote }).from(leads).where(eq(leads.id, id)),
+        db.execute<{ id: number; created_at: string; kind: string; channel: string | null; direction: string | null; body: string; by: string | null; contact: string | null }>(sql`
+          select n.id, n.created_at, n.kind, n.channel, n.direction, n.body, u.name by, ct.name contact from lead_notes n
+          left join users u on u.id = n.user_id left join contacts ct on ct.id = n.contact_id
+          where n.lead_id = ${id} order by n.created_at desc limit 30`),
       ]);
       const deal = await loadDeals(db, eq(sql`deals.lead_id`, id));
       return c.json({
         ...toLeadCard(row),
         loseNote: lostNote[0]?.n ?? null,
-        contacts: contacts.map((ct) => ({ id: ct.id, name: ct.name, phone: ct.phone, phoneDisplay: ct.phone ? formatPhone(ct.phone) : null, channel: ct.channel })),
+        contacts: contactRows.map((ct) => ({ id: ct.id, name: ct.name, phone: ct.phone, phoneDisplay: ct.phone ? formatPhone(ct.phone) : null, channel: ct.channel })),
+        activity: [
+          ...calls.map((k) => ({ id: `c${k.id}`, kind: "call" as const, at: toIso(k.called_at), outcome: k.outcome, channel: null, direction: null, text: k.note, by: k.by, contact: k.contact })),
+          ...notes.map((n) => ({ id: `n${n.id}`, kind: n.kind as "message" | "note", at: toIso(n.created_at), outcome: null, channel: n.channel, direction: n.direction, text: n.body, by: n.by, contact: n.contact })),
+        ].sort((a, b) => (Date.parse(b.at ?? "") || 0) - (Date.parse(a.at ?? "") || 0)),
         callLog: calls.map((k) => ({ id: Number(k.id), at: toIso(k.called_at), outcome: k.outcome, note: k.note, by: k.by, contact: k.contact })),
         deals: deal,
       });
+    })
+
+    /** ثبت پیام (واتساپ، تلگرام، پیامک…) یا یادداشت آزاد؛ می‌تواند پیگیری بعدی را هم تعیین کند. */
+    .post("/:id/notes", async (c) => {
+      const id = c.req.param("id");
+      if (!isUuid(id)) fail(404, "سرنخ پیدا نشد");
+      const body = await parseBody(c, z.object({
+        kind: z.enum(["message", "note"]), channel: z.enum(["whatsapp", "telegram", "sms", "email", "other"]).optional(), direction: z.enum(["out", "in"]).optional(),
+        body: z.string().trim().min(1, "متن را بنویسید").max(1500), contactId: z.string().refine(isUuid, "مخاطب نامعتبر است").nullable().optional(),
+        followUpDays: z.number().int().min(0).max(365).nullable().optional(),
+      }));
+      const [lead] = await db.select().from(leads).where(eq(leads.id, id));
+      if (!lead) fail(404, "سرنخ پیدا نشد");
+      if (body.contactId) {
+        const [ct] = await db.select({ supplierId: contacts.supplierId }).from(contacts).where(eq(contacts.id, body.contactId));
+        if (!ct || ct.supplierId !== lead.supplierId) fail(400, "مخاطب متعلق به این تأمین‌کننده نیست", { contactId: "نامعتبر" });
+      }
+      const me = c.var.user;
+      const row = await db.transaction(async (tx) => {
+        const [n] = await tx.insert(leadNotes).values({
+          leadId: id, supplierId: lead.supplierId, contactId: body.contactId ?? null, userId: me.id, kind: body.kind,
+          channel: body.kind === "message" ? body.channel ?? "other" : null, direction: body.kind === "message" ? body.direction ?? "out" : null, body: body.body,
+        }).returning({ id: leadNotes.id });
+        if (body.followUpDays !== undefined && body.followUpDays !== null && lead.stage !== "won" && lead.stage !== "lost") {
+          const d = new Date(Date.now() + body.followUpDays * 86_400_000);
+          d.setUTCHours(6, 30, 0, 0); // ۱۰ صبح تهران
+          await tx.update(leads).set({ nextFollowUpAt: d }).where(eq(leads.id, id));
+        }
+        await audit(tx, { actorId: me.id, action: body.kind === "message" ? "message" : "note", entity: "lead", entityId: id, after: { channel: body.channel, direction: body.direction, followUpDays: body.followUpDays } });
+        return n;
+      });
+      return c.json({ id: row.id }, 201);
     })
 
     /** جابه‌جایی مرحله / تغییر کارشناس. «موفق» فقط با ثبت توافق (POST /deals) ممکن است. */

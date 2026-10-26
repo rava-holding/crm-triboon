@@ -219,6 +219,23 @@ export const callLogs = pgTable("call_logs", {
   uniqueIndex("calls_import_row_uq").on(t.source, t.importRow),
 ]);
 
+/** پیام (واتساپ، تلگرام، پیامک…) و یادداشتِ آزاد روی سرنخ؛ تماس نیستند و در آمار تماس نمی‌آیند. */
+export const leadNotes = pgTable("lead_notes", {
+  id: serial("id").primaryKey(),
+  leadId: uuid("lead_id").notNull().references(() => leads.id, { onDelete: "cascade" }),
+  supplierId: uuid("supplier_id").notNull().references(() => suppliers.id),
+  contactId: uuid("contact_id").references(() => contacts.id),
+  userId: uuid("user_id").references(() => users.id),
+  /** message | note */
+  kind: text("kind").notNull(),
+  /** برای پیام: whatsapp | telegram | sms | email | other */
+  channel: text("channel"),
+  /** برای پیام: out = ما فرستادیم، in = آن‌ها پیام دادند */
+  direction: text("direction"),
+  body: text("body").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [index("lead_notes_lead_idx").on(t.leadId, t.createdAt)]);
+
 /* ---------- فاز ۲: لیست تهاتر، توافق، دفتر اعتبار ---------- */
 export const listKindEnum = pgEnum("barter_list_kind", ["reportage", "backlink"]);
 export const dealLineKindEnum = pgEnum("deal_line_kind", ["list_media", "yektanet_panel", "cash_received", "other"]);

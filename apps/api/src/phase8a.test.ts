@@ -212,4 +212,21 @@ describe.skipIf(!url)("counterparty accounts and the public portal", () => {
     const named = await call(`/suppliers/${master}/contacts`, { method: "POST", cookie: sara, body: { name: "فقط نام" } });
     expect((await json(named)).phone).toBeNull();
   });
+
+  it("logs messages and notes on a lead without counting them as calls", async () => {
+    const [req] = await db.execute<{ id: number }>(sql`insert into barter_requests (code, title, purpose) values ('BTR-9001', 'نیاز تست', 'unknown') returning id`);
+    const [lead] = await db.execute<{ id: string }>(sql`insert into leads (request_id, supplier_id, stage) values (${req.id}, ${master}, 'new') returning id`);
+    const post = (body: unknown, cookie = sara) => call(`/leads/${lead.id}/notes`, { method: "POST", cookie, body });
+    expect((await post({ kind: "message", channel: "whatsapp", direction: "out", body: "لیست قیمت را فرستادم", followUpDays: 2 })).status).toBe(201);
+    expect((await post({ kind: "note", body: "گفتند هفتهٔ بعد مدیر برمی‌گردد" })).status).toBe(201);
+    expect((await post({ kind: "note", body: "  " })).status).toBe(400);
+    expect((await post({ kind: "note", body: "x" }, org)).status).toBe(403);
+    const d = await json(await call(`/leads/${lead.id}`, { cookie: sara }));
+    expect(d.activity.map((a: any) => a.kind)).toEqual(["note", "message"]);
+    expect(d.activity[1]).toMatchObject({ channel: "whatsapp", direction: "out", text: "لیست قیمت را فرستادم", by: "سارا" });
+    expect(d.calls).toBe(0); // پیام و یادداشت تماس حساب نمی‌شوند
+    expect(d.nextFollowUpAt).not.toBeNull();
+    const tl = await json(await call(`/requests/${req.id}/timeline`, { cookie: mgr }));
+    expect(tl.map((t: any) => t.text).join(" ")).toContain("پیام واتساپ");
+  });
 });

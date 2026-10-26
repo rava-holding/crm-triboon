@@ -240,6 +240,11 @@ export const TOOLS: ToolDef[] = [
   },
   { name: "revoke_account_link", title: "ابطال لینک اشتراک", description: "لینک اشتراک باطل می‌شود. فقط مدیر.", shape: { linkId: z.number().int(), ...confirm }, perm: "accounts.admin", destructive: true, method: "DELETE", path: (a) => `/api/accounts/links/${a.linkId}`, body: () => ({}), risk: (a) => `ابطال لینک اشتراک شمارهٔ ${a.linkId}` },
 
+  {
+    name: "add_lead_note", title: "ثبت پیام یا یادداشت روی سرنخ", description: "kind=message برای پیام ارسالی/دریافتی (channel: whatsapp، telegram، sms، email، other و direction: out یا in) و kind=note برای یادداشت آزاد. تماس حساب نمی‌شود؛ برای تماس log_call. followUpDays پیگیری بعدی را تعیین می‌کند.",
+    shape: { leadId: uuid("سرنخ"), kind: z.enum(["message", "note"]), body: z.string().min(1).max(1500), channel: z.enum(["whatsapp", "telegram", "sms", "email", "other"]).optional(), direction: z.enum(["out", "in"]).optional(), contactId: uuid("مخاطب").optional(), followUpDays: z.number().int().min(0).max(365).optional() },
+    perm: "pipeline.work", method: "POST", path: (a) => `/api/leads/${a.leadId}/notes`, body: ({ leadId: _l, ...rest }) => rest,
+  },
   { name: "rescore_candidates", title: "امتیازدهی دوبارهٔ کاندیدهای کشف", description: "کاندیدهای در انتظار تأیید یک نیاز را بدون جست‌وجوی مجدد، با پروفایل یا تنظیم دیگر امتیاز می‌دهد. کاندیدی حذف نمی‌شود؛ ردشده‌ها امتیاز ۰ می‌گیرند.", shape: { requestId: z.number().int(), profileId: z.number().int().optional(), overrides: OVERRIDES.optional() }, perm: "pipeline.work", method: "POST", path: (a) => `/api/discovery/${a.requestId}/rescore`, body: (a) => ({ profileId: a.profileId, overrides: a.overrides }) },
   { name: "list_scoring_profiles", title: "پروفایل‌های امتیازدهی", description: "پروفایل‌های امتیازدهی کشف و جست‌وجو با معیارها و وزن‌ها. بخوانید تا بدانید برای کاربر چه چیزی مهم است.", shape: {}, ...READ, perm: "pipeline.work", method: "GET", path: () => "/api/scoring/profiles" },
   { name: "get_scoring_catalog", title: "فهرست معیارهای امتیازدهی", description: "انواع معیار، نشانه‌های سایت، نمونه‌ها و قالب‌های آمادهٔ پروفایل.", shape: {}, ...READ, perm: "pipeline.work", method: "GET", path: () => "/api/scoring/catalog" },

@@ -4,7 +4,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router";
 import {
-  ArrowLeft, CalendarClock, Coins, ExternalLink, GitMerge, GripVertical, LayoutGrid, List, MoreVertical, PhoneCall, Trophy, UserRound, X, XCircle,
+  ArrowLeft, CalendarClock, Coins, MessageSquare, StickyNote, ExternalLink, GitMerge, GripVertical, LayoutGrid, List, MoreVertical, PhoneCall, Trophy, UserRound, X, XCircle,
 } from "lucide-react";
 import {
   LOST_REASONS, OUTCOME_LABELS, STAGES, faNum, fmtDate, fmtShort, fmtTime, fmtToman, followUpTone, relDay, stageById,
@@ -15,7 +15,7 @@ import { useCan, useMe } from "../lib/auth";
 import { useApp } from "../lib/store";
 import { OUTCOME_TONE } from "../lib/outcomes";
 import { DealFormModal, type DealFormTarget } from "./DealForm";
-import { LogCallModal, type LogCallTarget } from "./LogCallModal";
+import { LogCallModal, NoteModal, type LogCallTarget } from "./LogCallModal";
 import { DealLinesSummary } from "../pages/Deals";
 import { assigneeSelectOptions, useAssignees } from "../lib/assignees";
 import { Avatar, Chip, colorFor, DetailModeToggle, Drawer, EmptyHint, Modal, PhoneActions, Select } from "./ui";
@@ -280,6 +280,7 @@ interface LeadDetail extends LeadCardDto {
   loseNote: string | null;
   contacts: { id: string; name: string | null; phone: string | null; phoneDisplay: string | null; channel: string }[];
   callLog: { id: number; at: string | null; outcome: CallOutcome; note: string | null; by: string | null; contact: string | null }[];
+  activity: { id: string; kind: "call" | "message" | "note"; at: string | null; outcome: CallOutcome | null; channel: string | null; direction: string | null; text: string | null; by: string | null; contact: string | null }[];
   deals: DealDto[];
 }
 
@@ -289,6 +290,7 @@ function LeadDrawer({ leadId }: { leadId: string }) {
   const { request, layer } = useStageMove();
   const [call, setCall] = useState<LogCallTarget | null>(null);
   const [allContacts, setAllContacts] = useState(false);
+  const [noteTarget, setNote] = useState<LogCallTarget | null>(null);
   const qcDrawer = useQueryClient();
   const { toast } = useApp();
   const assignees = useAssignees();
@@ -326,25 +328,39 @@ function LeadDrawer({ leadId }: { leadId: string }) {
           <Link to={`/suppliers/${d.supplierId}`} onClick={() => setOpenLead(null)} className="flex items-center gap-1 text-vio hover:underline"><ExternalLink size={11} /> صفحهٔ تأمین‌کننده</Link>
           {d.domain && d.domain !== d.supplierName && <a href={`https://${d.domain}`} target="_blank" rel="noopener noreferrer" className="hover:text-navy" dir="ltr">{d.domain}</a>}
         </div>
-        <ol className="mt-4 flex items-center" aria-label="پیشرفت در پایپ‌لاین">
-          {STAGES.filter((x) => x.id !== "lost").map((x, i, arr) => {
-            const cur = d.stage === "lost" ? -1 : STAGES.findIndex((y) => y.id === d.stage);
-            const my = STAGES.findIndex((y) => y.id === x.id);
-            const done = my < cur, on = my === cur;
-            return (
-              <li key={x.id} className="flex flex-1 items-center last:flex-none" title={x.title}>
-                <span className={`grid size-[18px] shrink-0 place-items-center rounded-full border-2 transition ${on ? "scale-110 border-transparent text-white" : done ? "border-transparent bg-navy/25" : "border-navy/20 bg-panel"}`} style={on ? { background: x.color } : undefined}>
-                  {on && <span className="size-1.5 rounded-full bg-white" />}
-                </span>
-                {i < arr.length - 1 && <span className={`h-0.5 flex-1 rounded-full ${done ? "bg-navy/25" : "bg-navy/10"}`} />}
-              </li>
-            );
-          })}
-        </ol>
       </header>
 
       <div className="scroll-thin flex-1 space-y-4 overflow-y-auto p-5">
-        {/* ۱) مهم‌ترین کار فروشنده: با چه کسی و با چه شماره‌ای تماس بگیرد */}
+        {/* ۱) وضعیت: آخرین اقدام و موعد پیگیری، تا فروشنده بداند کار کجا مانده */}
+        <section aria-label="وضعیت" className="space-y-2.5">
+          {(() => {
+            const last = d.activity[0];
+            const KIND = { call: "تماس", message: "پیام", note: "یادداشت" } as const;
+            const CH: Record<string, string> = { whatsapp: "واتساپ", telegram: "تلگرام", sms: "پیامک", email: "ایمیل", other: "" };
+            return (
+              <div className="rounded-2xl border border-navy/8 bg-surface/50 p-3.5">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[10.5px] font-black text-mist">
+                  {last ? <>آخرین اقدام: <span className="text-navy">{KIND[last.kind]}{last.kind === "message" && last.channel ? ` ${CH[last.channel]}` : ""}{last.kind === "message" ? (last.direction === "in" ? " (دریافتی)" : " (ارسالی)") : ""}</span></> : "آخرین اقدام"}
+                  {last?.at && <span>· {fmtDate(new Date(last.at))} · {relDay(new Date(last.at))}</span>}
+                  {last?.by && <span>· {last.by}</span>}
+                </div>
+                {last ? (
+                  <div className="mt-2">
+                    {last.kind === "call" && last.outcome && <Chip tone={OUTCOME_TONE[last.outcome]}>{OUTCOME_LABELS[last.outcome]}</Chip>}
+                    {last.text && <p className="mt-1.5 text-[13px] font-bold leading-6 text-navy-deep">«{last.text}»</p>}
+                    {last.contact && <p className="mt-1 text-[10.5px] font-bold text-mist">با {last.contact}</p>}
+                  </div>
+                ) : <p className="mt-1.5 text-[12.5px] font-bold text-mist">هنوز اقدامی ثبت نشده — اولین تماس را بگیرید.</p>}
+              </div>
+            );
+          })()}
+          <div className="grid grid-cols-2 gap-2.5">
+            <StatTile icon={<CalendarClock size={13} />} label="پیگیری بعدی" value={closed ? "—" : relDay(follow) ?? "تعیین نشده"} warn={!closed && followUpTone(follow) === "overdue"} />
+            <StatTile icon={<PhoneCall size={13} />} label="کل تماس‌ها" value={faNum(d.calls)} />
+          </div>
+        </section>
+
+        {/* ۲) مهم‌ترین کار بعدی: با چه کسی و با چه شماره‌ای تماس بگیرد */}
         <section aria-label="تماس">
           <h4 className="mb-2 text-[11px] font-black text-navy">تماس بگیرید</h4>
           {d.contacts.length === 0 && <p className="rounded-2xl border border-dashed border-navy/15 p-4 text-center text-[12px] font-bold text-mist">مخاطبی ثبت نشده؛ هنگام «ثبت تماس» می‌توانید مخاطب اضافه کنید.</p>}
@@ -361,21 +377,6 @@ function LeadDrawer({ leadId }: { leadId: string }) {
             ))}
             {d.contacts.length > 3 && <li className="text-center"><button type="button" onClick={() => setAllContacts((v) => !v)} className="text-[11.5px] font-extrabold text-vio hover:underline">{allContacts ? "نمایش کمتر" : `نمایش ${faNum(d.contacts.length - 3)} مخاطب دیگر`}</button></li>}
           </ul>
-        </section>
-
-        {/* ۲) سرنخ برای تماس بعدی: آخرین تماس چه شد و پیگیری کِی است */}
-        <section aria-label="وضعیت" className="grid grid-cols-2 gap-2.5">
-          <div className="col-span-2 rounded-2xl border border-navy/8 bg-surface/50 p-3.5">
-            <div className="flex items-center gap-1.5 text-[10px] font-black text-mist"><PhoneCall size={12} /> آخرین تماس{d.callLog[0]?.at ? ` · ${fmtDate(new Date(d.callLog[0].at))}` : ""}{d.callLog[0]?.by ? ` · ${d.callLog[0].by}` : ""}</div>
-            {d.callLog[0] ? (
-              <div className="mt-1.5">
-                <Chip tone={OUTCOME_TONE[d.callLog[0].outcome]}>{OUTCOME_LABELS[d.callLog[0].outcome]}</Chip>
-                {d.callLog[0].note && <p className="mt-1.5 text-[12.5px] font-bold leading-6 text-navy-deep">«{d.callLog[0].note}»</p>}
-              </div>
-            ) : <p className="mt-1.5 text-[12.5px] font-bold text-mist">هنوز تماسی ثبت نشده — اولین تماس را بگیرید.</p>}
-          </div>
-          <StatTile icon={<CalendarClock size={13} />} label="پیگیری بعدی" value={closed ? "—" : relDay(follow) ?? "تعیین نشده"} warn={!closed && followUpTone(follow) === "overdue"} />
-          <StatTile icon={<PhoneCall size={13} />} label="کل تماس‌ها" value={faNum(d.calls)} />
         </section>
 
         {/* ۳) زمینه: کم‌استفاده‌تر، فشرده */}
@@ -415,17 +416,20 @@ function LeadDrawer({ leadId }: { leadId: string }) {
         )}
 
         <div>
-          <h4 className="mb-3 flex items-center gap-1.5 text-[11px] font-black text-navy"><GitMerge size={13} className="text-mint" /> تاریخچهٔ تماس</h4>
-          {d.callLog.length === 0 && <p className="text-[11px] font-bold text-mist">تماسی ثبت نشده</p>}
+          <h4 className="mb-3 flex items-center gap-1.5 text-[11px] font-black text-navy"><GitMerge size={13} className="text-mint" /> تاریخچه</h4>
+          {d.activity.length === 0 && <p className="text-[11px] font-bold text-mist">اقدامی ثبت نشده</p>}
           <ol className="relative space-y-3 before:absolute before:inset-y-1 before:right-[9px] before:w-px before:bg-navy/10">
-            {d.callLog.map((a) => (
+            {d.activity.map((a) => (
               <li key={a.id} className="relative pr-7">
-                <span className="absolute right-0 top-0.5 grid size-[19px] place-items-center rounded-full border border-vio/25 bg-panel"><PhoneCall size={10} className="text-vio" /></span>
+                <span className="absolute right-0 top-0.5 grid size-[19px] place-items-center rounded-full border border-vio/25 bg-panel">
+                  {a.kind === "call" ? <PhoneCall size={10} className="text-vio" /> : a.kind === "message" ? <MessageSquare size={10} className="text-growth-deep" /> : <StickyNote size={10} className="text-gold-deep" />}
+                </span>
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <Chip tone={OUTCOME_TONE[a.outcome]}>{OUTCOME_LABELS[a.outcome]}</Chip>
+                  {a.kind === "call" && a.outcome ? <Chip tone={OUTCOME_TONE[a.outcome]}>{OUTCOME_LABELS[a.outcome]}</Chip>
+                    : <Chip tone={a.kind === "message" ? "growth" : "gold"}>{a.kind === "message" ? `پیام ${({ whatsapp: "واتساپ", telegram: "تلگرام", sms: "پیامک", email: "ایمیل" } as Record<string, string>)[a.channel ?? ""] ?? ""} ${a.direction === "in" ? "دریافتی" : "ارسالی"}` : "یادداشت"}</Chip>}
                   {a.contact && <span className="text-[10px] font-bold text-mist">با {a.contact}</span>}
                 </div>
-                {a.note && <p className="mt-1 text-[11px] font-bold leading-5 text-navy">{a.note}</p>}
+                {a.text && <p className="mt-1 text-[11px] font-bold leading-5 text-navy">{a.text}</p>}
                 <p className="mt-0.5 text-[9px] font-bold text-mist/70">{a.at ? `${fmtDate(new Date(a.at))} · ${fmtTime(new Date(a.at))}` : "تاریخ نامشخص"}{a.by ? ` · ${a.by}` : ""}</p>
               </li>
             ))}
@@ -438,16 +442,20 @@ function LeadDrawer({ leadId }: { leadId: string }) {
           <button onClick={() => setCall({ leadId: d.id, supplierId: d.supplierId, title: `${d.supplierName} — ${d.requestTitle}`, contacts: contactOptions })} className="btn-triboon w-full justify-center py-3.5 text-[14px]">
             <PhoneCall size={16} /> ثبت تماس
           </button>
+          <div className="grid grid-cols-2 gap-2">
+            <button onClick={() => setNote({ leadId: d.id, supplierId: d.supplierId, title: `${d.supplierName} — ${d.requestTitle}`, contacts: contactOptions })} className="btn-ghost justify-center py-2.5 text-[12px]"><MessageSquare size={14} /> پیام یا یادداشت</button>
+            {next ? <button onClick={() => request(d, next.id)} className="btn-ghost justify-center py-2.5 text-[12px]">مرحله بعد: {next.title} <ArrowLeft size={13} /></button> : <span />}
+          </div>
           {can("deals.manage") && (
-            <div className="grid grid-cols-[1fr_auto_auto] gap-2">
-              {next ? <button onClick={() => request(d, next.id)} className="btn-ghost justify-center py-2 text-[11.5px]">مرحله بعد: {next.title} <ArrowLeft size={13} /></button> : <span />}
-              <button onClick={() => request(d, "won")} className="btn-ghost border-growth/40 px-4 py-2 text-[11.5px] text-growth-deep! hover:border-growth!"><Trophy size={14} /> توافق</button>
-              <button onClick={() => request(d, "lost")} className="rounded-full border border-rose-soft/30 bg-rose-soft/5 px-4 py-2 text-[11.5px] font-extrabold text-rose-deep transition hover:bg-rose-soft/12"><XCircle size={13} className="ml-1 inline" /> شکست</button>
+            <div className="grid grid-cols-2 gap-2">
+              <button onClick={() => request(d, "won")} className="btn-ghost justify-center border-growth/40 py-2 text-[11.5px] text-growth-deep! hover:border-growth!"><Trophy size={14} /> ثبت توافق</button>
+              <button onClick={() => request(d, "lost")} className="rounded-full border border-rose-soft/30 bg-rose-soft/5 py-2 text-[11.5px] font-extrabold text-rose-deep transition hover:bg-rose-soft/12"><XCircle size={13} className="ml-1 inline" /> ثبت شکست</button>
             </div>
           )}
         </footer>
       )}
       <LogCallModal target={call} onClose={() => setCall(null)} />
+      <NoteModal target={noteTarget} onClose={() => setNote(null)} />
       {layer}
     </>
   );

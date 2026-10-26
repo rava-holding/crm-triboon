@@ -133,3 +133,70 @@ function LogCallForm({ target, onClose }: { target: LogCallTarget; onClose: () =
     </div>
   );
 }
+
+/* ---------- ثبت پیام یا یادداشت (غیر از تماس) ---------- */
+const CHANNELS = [["whatsapp", "واتساپ"], ["telegram", "تلگرام"], ["sms", "پیامک"], ["email", "ایمیل"], ["other", "سایر"]] as const;
+
+export function NoteModal({ target, onClose }: { target: LogCallTarget | null; onClose: () => void }) {
+  return <Modal open={!!target} onClose={onClose}>{target && <NoteForm key={target.leadId} target={target} onClose={onClose} />}</Modal>;
+}
+
+function NoteForm({ target, onClose }: { target: LogCallTarget; onClose: () => void }) {
+  const qc = useQueryClient();
+  const { toast } = useApp();
+  const [kind, setKind] = useState<"message" | "note">("message");
+  const [channel, setChannel] = useState<string>("whatsapp");
+  const [direction, setDirection] = useState<"out" | "in">("out");
+  const [body, setBody] = useState("");
+  const [contactId, setContactId] = useState(target.contacts[0]?.id ?? "");
+  const [follow, setFollow] = useState<"auto" | number | null>(null);
+  const save = useMutation({
+    mutationFn: () => api(`/leads/${target.leadId}/notes`, { method: "POST", body: {
+      kind, body: body.trim(), contactId: contactId || null,
+      ...(kind === "message" ? { channel, direction } : {}), ...(typeof follow === "number" ? { followUpDays: follow } : {}),
+    } }),
+    onSuccess: () => { for (const k of [["leads"], ["calls"], ["dashboard"], ["requests"]]) qc.invalidateQueries({ queryKey: k }); toast(kind === "message" ? "پیام ثبت شد" : "یادداشت ثبت شد", "success"); onClose(); },
+    onError: (e) => toast(e instanceof ApiError ? e.message : "ثبت نشد", "danger"),
+  });
+  return (
+    <form onSubmit={(e) => { e.preventDefault(); save.mutate(); }} className="space-y-4 pt-2">
+      <div>
+        <h3 className="text-[17px] font-black text-navy-deep">پیام یا یادداشت</h3>
+        <p className="mt-1 text-[11.5px] font-bold text-mist">{target.title}</p>
+      </div>
+      <div className="grid grid-cols-2 gap-2">
+        {([["message", "پیام (مکاتبه)"], ["note", "یادداشت داخلی"]] as const).map(([k, l]) => (
+          <button type="button" key={k} onClick={() => setKind(k)} aria-pressed={kind === k}
+            className={`rounded-2xl border p-3 text-[12.5px] font-extrabold transition ${kind === k ? "border-vio bg-vio/[0.07] text-navy-deep" : "border-navy/12 text-mist"}`}>{l}</button>
+        ))}
+      </div>
+      {kind === "message" && (
+        <>
+          <div className="flex flex-wrap gap-1.5">
+            {CHANNELS.map(([k, l]) => <button type="button" key={k} onClick={() => setChannel(k)} aria-pressed={channel === k} className={`rounded-full border px-3 py-1.5 text-[11.5px] font-extrabold ${channel === k ? "border-vio bg-vio text-white" : "border-navy/12 text-mist hover:text-navy"}`}>{l}</button>)}
+          </div>
+          <div className="flex gap-1.5">
+            {([["out", "ما فرستادیم"], ["in", "آن‌ها پیام دادند"]] as const).map(([k, l]) => <button type="button" key={k} onClick={() => setDirection(k)} aria-pressed={direction === k} className={`rounded-full border px-3 py-1.5 text-[11.5px] font-extrabold ${direction === k ? "border-mint bg-mint text-white" : "border-navy/12 text-mist hover:text-navy"}`}>{l}</button>)}
+          </div>
+        </>
+      )}
+      <Field label={kind === "message" ? "متن پیام یا خلاصهٔ آن" : "یادداشت"}>
+        <textarea value={body} onChange={(e) => setBody(e.target.value)} rows={4} maxLength={1500} autoFocus className="field resize-none text-[12.5px]"
+          placeholder={kind === "message" ? "مثلاً: لیست قیمت را فرستادم؛ گفتند تا فردا جواب می‌دهند" : "مثلاً: مدیرشان تا هفتهٔ بعد مسافرت است"} />
+      </Field>
+      {target.contacts.length > 0 && kind === "message" && (
+        <Field label="با چه کسی؟" hint="اختیاری">
+          <Select value={contactId} onChange={setContactId} placeholder="—" options={[{ value: "", label: "— مشخص نشده —" }, ...target.contacts.map((c) => ({ value: c.id, label: c.label }))]} />
+        </Field>
+      )}
+      <Field label="پیگیری بعدی" hint="اگر خالی بماند تغییری نمی‌کند">
+        <Select value={String(follow)} onChange={(v) => setFollow(v === "null" || v === "auto" ? null : Number(v))}
+          options={[{ value: "null", label: "بدون تغییر" }, ...FOLLOW_UP_OPTIONS.filter((o) => typeof o.value === "number").map((o) => ({ value: String(o.value), label: o.label }))]} />
+      </Field>
+      <div className="flex gap-2.5">
+        <button disabled={save.isPending || !body.trim()} className="btn-triboon flex-1 justify-center py-3 text-[13px] disabled:opacity-50">{save.isPending ? "در حال ثبت…" : "ثبت"}</button>
+        <button type="button" onClick={onClose} className="btn-ghost px-5 py-3 text-[12.5px]">انصراف</button>
+      </div>
+    </form>
+  );
+}
