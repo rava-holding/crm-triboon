@@ -4,7 +4,8 @@ import { barterRequests, discoveryCandidates, discoveryJobs, leads, products, su
 import { aiConfig, chatJson } from "../ai/llm";
 import { getCrmAdapter } from "../integrations/crm";
 import { readSetting } from "../routes/settings";
-import { searchWeb } from "./websearch";
+import { searchWeb, hitsToShops } from "./websearch";
+import { reachSearch } from "../integrations/reach";
 import { isMarketplace, searchEmalls, searchGenericPage, searchTorob, type FoundShop } from "./sources";
 
 /** جست‌وجوی وب برای یک نیاز؛ کار در پس‌زمینه اجرا می‌شود و پیشرفت در discovery_jobs می‌نشیند. */
@@ -36,6 +37,14 @@ async function runJob(deps: AppDeps, jobId: number, requestId: number, query: st
   }
   try { found.push(...await searchWeb(deps, query, log)); }
   catch (e) { log(`گوگل: ${e instanceof Error ? e.message : "خطا"}`); }
+  if (await readSetting(db, "reach.enabled")) {
+    try {
+      const hits = (await Promise.all([reachSearch(`خرید ${query}`, 8), reachSearch(`فروشگاه اینترنتی ${query}`, 8)])).flat().filter((h) => h.url).map((h) => ({ link: h.url!, title: h.title ?? "" }));
+      const shops = hitsToShops(hits, "web", query);
+      log(`جست‌وجوی وب (Exa): ${shops.length} دامنه`);
+      found.push(...shops);
+    } catch (e) { log(`جست‌وجوی وب: ${e instanceof Error ? e.message : "خطا"}`); }
+  }
   const extra = String(await readSetting(db, "discovery.extraSearchUrl") ?? "").trim();
   if (extra) {
     try { found.push(...await searchGenericPage(extra, query, "custom", log)); }

@@ -64,6 +64,13 @@
       "when": 1793027656130,
       "tag": "0008_phase6_oauth",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1793027940598,
+      "tag": "0009_phase6_agent_discovery",
+      "breakpoints": true
     }
   ]
 }

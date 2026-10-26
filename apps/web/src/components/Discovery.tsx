@@ -155,9 +155,11 @@ export default function Discovery() {
 }
 
 /* ---------- کشف از وب (ترب و ...) با صف تأیید ---------- */
+interface AgentLog { client: string | null; queries: string[]; sourcesVisited: string[]; steps: string[]; evidenceUrls: string[]; reason: string | null }
 interface WebState {
-  job: { id: number; status: "running" | "done" | "failed"; query: string; log: string[]; aiScored: boolean } | null;
-  candidates: { id: number; name: string; domain: string; city: string | null; source: string; evidence: string | null; score: number; aiReason: string | null; existing: boolean }[];
+  mode: "builtin" | "agent";
+  job: { id: number; kind: string; status: "running" | "done" | "failed" | "waiting_agent"; query: string; log: string[]; aiScored: boolean } | null;
+  candidates: { id: number; name: string; domain: string; city: string | null; source: string; evidence: string | null; score: number; aiReason: string | null; agentLog: AgentLog | null; existing: boolean }[];
 }
 
 function WebDiscovery({ requestId }: { requestId: number }) {
@@ -167,7 +169,7 @@ function WebDiscovery({ requestId }: { requestId: number }) {
   const q = useQuery({
     queryKey: ["discovery", requestId],
     queryFn: () => api<WebState>(`/discovery/${requestId}`),
-    refetchInterval: (query) => (query.state.data?.job?.status === "running" ? 2000 : false),
+    refetchInterval: (query) => (query.state.data?.job?.status === "running" ? 2000 : query.state.data?.job?.status === "waiting_agent" ? 5000 : false),
   });
   useEffect(() => setPicked(new Set()), [requestId]);
   const start = useMutation({
@@ -186,6 +188,9 @@ function WebDiscovery({ requestId }: { requestId: number }) {
   });
   const job = q.data?.job;
   const running = job?.status === "running";
+  const waiting = job?.status === "waiting_agent";
+  const agentMode = q.data?.mode === "agent";
+  const [openLog, setOpenLog] = useState<number | null>(null);
   const cands = q.data?.candidates ?? [];
   const toggle = (id: number) => setPicked((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
 
@@ -197,11 +202,18 @@ function WebDiscovery({ requestId }: { requestId: number }) {
           <h3 className="text-[14px] font-black text-navy-deep">کشف از وب</h3>
           <p className="text-[10.5px] font-bold text-mist">فروشگاه‌های آنلاین فروشندهٔ این نیاز از ترب (و منابع تنظیم‌شده) پیدا و برای تأیید شما در صف گذاشته می‌شوند.</p>
         </div>
-        <button onClick={() => start.mutate()} disabled={running || start.isPending} className="btn-triboon px-4 py-2 text-[12px] disabled:opacity-60">
-          {running ? <><Loader2 size={14} className="animate-spin" /> در حال کشف…</> : <><Radar size={14} /> {job ? "کشف دوباره" : "شروع کشف"}</>}
+        <button onClick={() => start.mutate()} disabled={running || waiting || start.isPending} className="btn-triboon px-4 py-2 text-[12px] disabled:opacity-60">
+          {running ? <><Loader2 size={14} className="animate-spin" /> در حال کشف…</>
+            : waiting ? <><Loader2 size={14} className="animate-spin" /> منتظر ایجنت…</>
+            : <><Radar size={14} /> {agentMode ? "درخواست کشف از ایجنت" : job ? "کشف دوباره" : "شروع کشف"}</>}
         </button>
       </header>
 
+      {agentMode && (waiting || !job) && (
+        <p className="rounded-2xl bg-vio/8 px-4 py-3 text-[11.5px] font-bold leading-6 text-navy">
+          حالت «ایجنت کاربر» فعال است: بعد از زدن دکمه، در Claude/ChatGPT/Gemini خودتان (که به MCP وصل است) بگویید «وظایف کشف باز را انجام بده» یا پرامپت <b dir="ltr">discover_suppliers</b> را اجرا کنید. نتیجه و شرح روش کار همین‌جا در صف تأیید می‌آید.
+        </p>
+      )}
       {job && job.log.length > 0 && (
         <ul className="space-y-0.5 text-[10.5px] font-bold text-mist">{job.log.map((l, i) => <li key={i}>• {l}</li>)}</ul>
       )}
@@ -233,9 +245,19 @@ function WebDiscovery({ requestId }: { requestId: number }) {
                     </div>
                     <p className="truncate text-[10.5px] font-bold text-mist">{c.name}{c.city ? ` · ${c.city}` : ""}</p>
                     <div className="mt-1 flex flex-wrap gap-1">
-                      <Chip tone="vio">{({ torob: "ترب", emalls: "ایمالز", google: "گوگل", serpapi: "گوگل", custom: "سفارشی" } as Record<string, string>)[c.source] ?? c.source}</Chip>
+                      <Chip tone="vio">{({ torob: "ترب", emalls: "ایمالز", google: "گوگل", serpapi: "گوگل", web: "وب", custom: "سفارشی" } as Record<string, string>)[c.source] ?? (c.source.startsWith("agent:") ? `ایجنت ${c.source.slice(6)}` : c.source)}</Chip>
                       {c.existing && <Chip tone="gold">قبلاً در سیستم</Chip>}
+                      {c.agentLog && <button onClick={() => setOpenLog(openLog === c.id ? null : c.id)} className="rounded-full bg-surface px-2 py-0.5 text-[10px] font-extrabold text-mist hover:text-navy">چطور پیدا شد؟</button>}
                     </div>
+                    {openLog === c.id && c.agentLog && (
+                      <div className="mt-2 space-y-1 rounded-xl bg-surface/60 p-2.5 text-[10.5px] font-bold leading-5 text-navy">
+                        <div><b>ایجنت:</b> {c.agentLog.client ?? "—"}</div>
+                        <div><b>جست‌وجوها:</b> {c.agentLog.queries.join("، ")}</div>
+                        {c.agentLog.sourcesVisited.length > 0 && <div><b>منبع‌ها:</b> <span dir="ltr">{c.agentLog.sourcesVisited.join(" · ")}</span></div>}
+                        <ol className="list-decimal ps-4">{c.agentLog.steps.map((s, i) => <li key={i}>{s}</li>)}</ol>
+                        {c.agentLog.evidenceUrls.map((u) => <a key={u} href={u} target="_blank" rel="noopener noreferrer" dir="ltr" className="block truncate text-vio hover:underline">{u}</a>)}
+                      </div>
+                    )}
                     {c.aiReason && <p className="mt-1 flex items-start gap-1 text-[10.5px] font-bold text-navy/80"><Sparkles size={11} className="mt-0.5 shrink-0 text-mint" /> {c.aiReason}</p>}
                   </div>
                   <ScoreRing score={c.score} size={38} stroke={3.5} />

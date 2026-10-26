@@ -49,6 +49,15 @@ export const SETTINGS: SettingDef[] = [
   },
   { key: "discovery.webSearchKey", section: "discovery", label: "کلید جست‌وجوی گوگل (API key)", type: "secret", default: null },
   { key: "discovery.googleCx", section: "discovery", label: "شناسهٔ موتور جست‌وجو (cx)", type: "string", default: "", hint: "فقط برای Google Programmable Search؛ موتور را روی «کل وب» تنظیم کنید." },
+  {
+    key: "discovery.mode", section: "discovery", label: "روش کشف از وب", type: "select", default: "builtin",
+    hint: "«ایجنت کاربر»: دکمهٔ کشف یک وظیفه می‌سازد و ایجنت شما (Claude/ChatGPT/Gemini) از طریق MCP جست‌وجو و کاندید ثبت می‌کند؛ نیازی به OpenRouter نیست.",
+    options: [{ value: "builtin", label: "خودکار روی سرور (ترب، ایمالز، گوگل)" }, { value: "agent", label: "ایجنت کاربر از طریق MCP" }],
+  },
+  {
+    key: "reach.enabled", section: "discovery", label: "ابزار وب با agent-reach", type: "boolean", default: false,
+    hint: "جست‌وجو (Exa) و خواندن صفحه (Jina) برای ابزارهای web_search/web_read و کشف خودکار. آدرس‌ها و عبارت‌های جست‌وجو به این سرویس‌های خارجی فرستاده می‌شود.",
+  },
   { key: "discovery.extraSearchUrl", section: "discovery", label: "منبع سفارشی (اختیاری)", type: "url", default: "", hint: "آدرس صفحهٔ نتایج هر سایت با {q}؛ دامنه‌های بیرونی لینک‌ها کاندید می‌شوند. خالی = غیرفعال." },
   { key: "ai.openrouterApiKey", section: "ai", label: "کلید API اوپن‌روتر", type: "secret", default: null, hint: "حساب را تریبون شارژ می‌کند." },
   { key: "ai.model", section: "ai", label: "مدل", type: "string", default: "", hint: "شناسهٔ مدل در OpenRouter؛ بدون مدل و کلید، امتیاز هوش مصنوعی خاموش است." },

@@ -3,6 +3,7 @@ import {
   CALL_OUTCOMES, CREDIT_KINDS, DEAL_LINE_KINDS, DEAL_LINE_LABELS, LINE_TYPES, LOST_REASONS, PAY_MODES, PURPOSES, REQUEST_STATUSES, STAGES, fmtToman, normalizeDomain,
   type Permission,
 } from "@triboon/shared";
+import type { AppDeps } from "../context";
 import type { ApiResult, Client, Method } from "./dispatch";
 
 /** تعریف یک ابزار MCP: نگاشت به یک درخواست API (یا یک اجرای ترکیبی)، با مجوز لازم و در صورت پرریسک بودن، سازندهٔ خلاصهٔ تأیید. */
@@ -18,7 +19,7 @@ export interface ToolDef {
   path?: (a: any) => string;
   query?: (a: any) => Record<string, unknown>;
   body?: (a: any) => unknown;
-  run?: (a: any, call: Client) => Promise<ApiResult>;
+  run?: (a: any, call: Client, ctx: { deps: AppDeps }) => Promise<ApiResult>;
   post?: (data: any, a: any) => unknown;
   /** خلاصهٔ فارسی برای تأیید؛ null یعنی این فراخوانی پرریسک نیست */
   risk?: (a: any, call: Client) => Promise<string | null> | string | null;

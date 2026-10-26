@@ -379,7 +379,7 @@ export const settlementLines = pgTable("settlement_lines", {
 }, (t) => [index("lines_settlement_idx").on(t.settlementId)]);
 
 /* ---------- فاز ۴: کشف از وب و هوش مصنوعی ---------- */
-export const discoveryStatusEnum = pgEnum("discovery_status", ["running", "done", "failed"]);
+export const discoveryStatusEnum = pgEnum("discovery_status", ["running", "done", "failed", "waiting_agent"]);
 export const candidateStatusEnum = pgEnum("candidate_status", ["pending", "approved", "rejected"]);
 
 export const aiUsage = pgTable("ai_usage", {
@@ -400,6 +400,8 @@ export const discoveryJobs = pgTable("discovery_jobs", {
   /** آمار هر منبع و پیام‌های خطا برای نمایش به کاربر */
   log: jsonb("log").$type<string[]>().notNull().default([]),
   aiScored: boolean("ai_scored").notNull().default(false),
+  /** builtin = اجرای خودکار سرور؛ agent = وظیفه‌ای که ایجنت کاربر از طریق MCP انجام می‌دهد */
+  kind: text("kind").notNull().default("builtin"),
   startedBy: uuid("started_by").references(() => users.id),
   startedAt: timestamp("started_at", { withTimezone: true }).notNull().defaultNow(),
   finishedAt: timestamp("finished_at", { withTimezone: true }),
@@ -417,6 +419,8 @@ export const discoveryCandidates = pgTable("discovery_candidates", {
   evidence: text("evidence"),
   score: integer("score").notNull().default(50),
   aiReason: text("ai_reason"),
+  /** چگونگی پیدا شدن (پرسش‌ها، منبع‌ها، گام‌ها، لینک‌های شاهد) برای کاندیدهای ایجنت */
+  agentLog: jsonb("agent_log").$type<{ client: string | null; queries: string[]; sourcesVisited: string[]; steps: string[]; evidenceUrls: string[]; reason: string | null } | null>(),
   existingSupplierId: uuid("existing_supplier_id").references(() => suppliers.id),
   status: candidateStatusEnum("status").notNull().default("pending"),
   decidedBy: uuid("decided_by").references(() => users.id),
