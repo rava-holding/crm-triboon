@@ -24,7 +24,7 @@ describe.skipIf(!url)("MCP tools for counterparty accounts", () => {
   const json = async (r: Response) => (await r.json()) as any;
   const login = async (u: string, p: string) => (await req("/api/auth/login", { method: "POST", body: { username: u, password: p } })).headers.get("set-cookie")!.split(";")[0];
 
-  let admin: string, mgr: string, sara: string, requestId: number, master: string;
+  let admin: string, mgr: string, sara: string, master: string;
   const makeToken = async (cookie: string, scope: "read" | "write", name = "توکن آزمایشی") => {
     const r = await req("/api/tokens", { method: "POST", cookie, body: { name, scope } });
     if (r.status !== 201) throw new Error(`token create ${r.status}: ${await r.text()}`);
@@ -55,7 +55,6 @@ describe.skipIf(!url)("MCP tools for counterparty accounts", () => {
       { username: "org1", name: "آویشه", role: "org_member", organizationId: a.id, passwordHash: await hashPassword("org-pass-123") },
     ]);
     [admin, mgr, sara] = await Promise.all([login("admin", "admin-pass-123"), login("mgr", "mgr-pass-123"), login("sara", "sara-pass-123")]);
-    requestId = (await json(await req("/api/requests", { method: "POST", cookie: mgr, body: { title: "قهوه" } }))).id;
     [{ id: master }] = await db.execute<{ id: string }>(sql`insert into suppliers (name, name_key, domain, source) values ('مسترکالا', 'mastercala', 'mastercala.ir', 'manual') returning id`);
     await req("/api/settings/mcp.enabled", { method: "PUT", cookie: admin, body: { value: true } });
   });
