@@ -402,9 +402,27 @@ export const settlements = pgTable("settlements", {
   financeApprovedAt: timestamp("finance_approved_at", { withTimezone: true }),
   paidBy: uuid("paid_by").references(() => users.id),
   paidAt: timestamp("paid_at", { withTimezone: true }),
+  /** تاریخ واقعی پرداخت، روش و شمارهٔ پیگیری/فیش (برای تطبیق با بانک) */
+  paidOn: date("paid_on", { mode: "string" }),
+  paymentMethod: text("payment_method"),
+  paymentRef: text("payment_ref"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [uniqueIndex("settlements_period_payee_uq").on(t.period, t.payeeId)]);
+
+/** دفتر رویدادهای تسویه: هر تأیید، پرداخت، برگشت، خط دستی و یادداشت با کاربر، زمان و دلیل؛ هرگز حذف نمی‌شود. */
+export const settlementEvents = pgTable("settlement_events", {
+  id: serial("id").primaryKey(),
+  settlementId: integer("settlement_id").notNull().references(() => settlements.id, { onDelete: "cascade" }),
+  /** manager_approve | finance_approve | pay | reopen | reverse_payment | line_added | line_removed | note */
+  type: text("type").notNull(),
+  fromStatus: text("from_status"),
+  toStatus: text("to_status"),
+  actorId: uuid("actor_id").references(() => users.id),
+  note: text("note"),
+  extra: jsonb("extra").$type<Record<string, unknown> | null>(),
+  at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [index("settlement_events_idx").on(t.settlementId, t.at)]);
 
 export const settlementLines = pgTable("settlement_lines", {
   id: bigserial("id", { mode: "number" }).primaryKey(),

@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, Download, FileSpreadsheet, Pencil, Plus, RefreshCw, Trash2, Undo2 } from "lucide-react";
+import { Download, FileSpreadsheet, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
 import {
   LINE_TYPES, LINE_TYPE_LABELS, faNum, fmtInput, fmtToman, formatJalali, isoToJalali, periodLabel, periodOfInstant,
   type LineType, type Period,
@@ -10,11 +10,16 @@ import { useCan } from "../lib/auth";
 import { useApp } from "../lib/store";
 import { Chip, EmptyHint, Field, Modal, Select } from "../components/ui";
 import PerformanceTab from "./Performance";
+import { SettlementFlow } from "../components/SettlementFlow";
 
 interface Line { id: number; type: LineType; payer: "triboon" | "kousha" | null; amount: string; label: string; manual: boolean; informational: boolean; sourceSettlementId: number | null }
 interface SettlementDto {
   id: number; period: string; payeeId: string; payee: string; status: "draft" | "manager_approved" | "finance_approved" | "paid";
   warnings: string[]; total: string; roundedTotal: number; lines: Line[];
+  managerApprovedBy: string | null; financeApprovedBy: string | null; paidBy: string | null;
+  managerApprovedAt: string | null; financeApprovedAt: string | null; paidAt: string | null;
+  payment: { paidOn: string | null; method: string | null; reference: string | null } | null;
+  events: { id: number; type: string; from: string | null; to: string | null; by: string | null; note: string | null; extra: Record<string, unknown> | null; at: string }[];
 }
 interface EntryDto {
   id: number; supplier: string; payee: string; payer: "triboon" | "kousha"; dealDate: string; base: number;
@@ -43,6 +48,7 @@ export function recentPeriods(n = 18): Period[] {
   return out;
 }
 
+export type { SettlementDto };
 export default function ReportsPage() {
   const can = useCan();
   const [tab, setTab] = useState<"performance" | "settlements" | "entries">(can("reports.view") ? "performance" : "settlements");
@@ -118,13 +124,7 @@ function Settlements({ period }: { period: string }) {
 
 function SettlementCard({ s, onChange, onError }: { s: SettlementDto; onChange: () => void; onError: (e: unknown) => void }) {
   const can = useCan();
-  const { toast } = useApp();
   const [adding, setAdding] = useState(false);
-  const act = useMutation({
-    mutationFn: (action: string) => api(`/settlements/${s.id}/${action}`, { method: "POST" }),
-    onSuccess: () => { onChange(); toast("وضعیت تسویه تغییر کرد", "success"); },
-    onError,
-  });
   const del = useMutation({ mutationFn: (lineId: number) => api(`/settlements/${s.id}/lines/${lineId}`, { method: "DELETE" }), onSuccess: onChange, onError });
   const st = STATUS[s.status];
   const draft = s.status === "draft";
@@ -162,15 +162,8 @@ function SettlementCard({ s, onChange, onError }: { s: SettlementDto; onChange: 
         {s.lines.length === 0 && <p className="py-3 text-[11.5px] font-bold text-mist">خطی ندارد</p>}
       </div>
 
-      <footer className="mt-4 flex flex-wrap gap-2">
-        {draft && can("commissions.manage") && <button onClick={() => setAdding(true)} className="btn-ghost px-3.5 py-2 text-[11.5px]"><Plus size={13} /> خط دستی</button>}
-        {draft && can("commissions.approve.manager") && <button onClick={() => act.mutate("manager-approve")} disabled={act.isPending} className="btn-triboon px-4 py-2 text-[11.5px]"><Check size={13} /> تأیید مدیر</button>}
-        {s.status === "manager_approved" && can("commissions.approve.finance") && <button onClick={() => act.mutate("finance-approve")} disabled={act.isPending} className="btn-triboon px-4 py-2 text-[11.5px]"><Check size={13} /> تأیید مالی</button>}
-        {s.status === "finance_approved" && can("commissions.approve.finance") && <button onClick={() => act.mutate("pay")} disabled={act.isPending} className="rounded-full bg-growth px-4 py-2 text-[11.5px] font-extrabold text-white"><Check size={13} className="ml-1 inline" /> ثبت پرداخت</button>}
-        {(s.status === "manager_approved" || s.status === "finance_approved") && can("commissions.approve.manager") && (
-          <button onClick={() => act.mutate("reopen")} disabled={act.isPending} className="btn-ghost px-3.5 py-2 text-[11.5px]"><Undo2 size={13} /> بازگشت به پیش‌نویس</button>
-        )}
-      </footer>
+      {draft && can("commissions.manage") && <button onClick={() => setAdding(true)} className="btn-ghost mt-3 px-3.5 py-2 text-[11.5px]"><Plus size={13} /> خط دستی</button>}
+      <SettlementFlow s={s} onChange={onChange} onError={onError} />
       <Modal open={adding} onClose={() => setAdding(false)}>{adding && <ManualLine settlementId={s.id} onDone={() => { setAdding(false); onChange(); }} />}</Modal>
     </article>
   );

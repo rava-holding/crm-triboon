@@ -120,6 +120,13 @@
       "when": 1793053069562,
       "tag": "0016_lead_notes",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1793054110853,
+      "tag": "0017_settlement_events",
+      "breakpoints": true
     }
   ]
 }

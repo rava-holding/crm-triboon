@@ -96,7 +96,8 @@ describe.skipIf(!url)("commissions and settlements API", () => {
     expect((await act("finance-approve", fin)).status).toBe(200);
     expect((await call(`/settlements/${settlementId}/lines`, { method: "POST", cookie: fin, body: { type: "advance", amount: -1000, label: "x y" } })).status).toBe(409);
     expect((await act("pay", fin)).status).toBe(200);
-    expect((await act("reopen", mgr)).status).toBe(409); // پرداخت‌شده برنمی‌گردد
+    expect((await act("reopen", mgr)).status).toBe(400); // دلیل الزامی است
+    expect((await call(`/settlements/${settlementId}/reopen`, { method: "POST", cookie: mgr, body: { reason: "اشتباه" } })).status).toBe(409); // پرداخت‌شده برنمی‌گردد
   });
 
   it("never changes a closed month: a later deal edit becomes an adjustment in the next open period", async () => {
@@ -154,6 +155,42 @@ describe.skipIf(!url)("commissions and settlements API", () => {
     expect((await call(`/settlements/export?period=${period}`, { cookie: sara })).status).toBe(403);
     void admin;
   });
-});
 
+  it("keeps an event ledger, requires reasons, guards stale totals, forbids self-approval and allows reversing a payment", async () => {
+    const next = nextPeriod(nextPeriod(period));
+    await db.execute(sql`insert into settlements (period, payee_id, status, rounded_total, total_milli) values (${next}, (select id from users where username = 'mgr'), 'draft', 5000000, 5000000000), (${next}, ${saraId}, 'draft', 7000000, 7000000000)`);
+    const [mine, hers] = await db.execute<{ id: number; payee_id: string }>(sql`select id, payee_id from settlements where period = ${next} order by (payee_id = ${saraId}) asc`);
+    const act = (id: number, action: string, cookie: string, body: unknown = {}) => call(`/settlements/${id}/${action}`, { method: "POST", cookie, body });
+    // کسی تسویهٔ خودش را تأیید نمی‌کند (مدیر خودش دریافت‌کننده است)
+    expect((await act(mine.id, "manager-approve", mgr)).status).toBe(403);
+    // مبلغ کهنه
+    expect((await act(hers.id, "manager-approve", mgr, { expectedTotal: 1 })).status).toBe(409);
+    expect((await act(hers.id, "manager-approve", mgr, { expectedTotal: 7_000_000, note: "با گزارش ماه تطبیق دادم" })).status).toBe(200);
+    // بازگشت به پیش‌نویس بدون دلیل نمی‌شود
+    expect((await act(hers.id, "reopen", mgr)).status).toBe(400);
+    expect((await act(hers.id, "reopen", mgr, { reason: "یک پیش‌پرداخت جا افتاده" })).status).toBe(200);
+    expect((await act(hers.id, "manager-approve", mgr)).status).toBe(200);
+    // دو نفر جدا (تنظیم)
+    await call("/settings/settlements.separateApprovers", { method: "PUT", cookie: admin, body: { value: true } });
+    expect((await act(hers.id, "finance-approve", mgr)).status).toBe(403); // مدیر به‌خاطر نقش هم رد می‌شود
+    await db.execute(sql`update settlements set manager_approved_by = (select id from users where username = 'fin') where id = ${hers.id}`);
+    expect((await act(hers.id, "finance-approve", fin)).status).toBe(403); // همان تأییدکنندهٔ مدیر
+    await call("/settings/settlements.separateApprovers", { method: "PUT", cookie: admin, body: { value: false } });
+    expect((await act(hers.id, "finance-approve", fin)).status).toBe(200);
+    expect((await act(hers.id, "pay", fin, { paidOn: today, method: "bank", reference: "TRK-1234", note: "فیش ضمیمه شد" })).status).toBe(200);
+    const paid = (await json(await call(`/settlements?period=${next}`, { cookie: fin }))).find((x: any) => x.id === hers.id);
+    expect(paid.payment).toMatchObject({ paidOn: today, method: "انتقال بانکی", reference: "TRK-1234" });
+    expect(paid.events.map((e: any) => e.type)).toEqual(["manager_approve", "reopen", "manager_approve", "finance_approve", "pay"]);
+    expect(paid.events[0]).toMatchObject({ note: "با گزارش ماه تطبیق دادم", by: "مدیر تهاتر" });
+    // برگشت پرداخت: فقط با دلیل و فقط مالی
+    expect((await act(hers.id, "reverse-payment", fin)).status).toBe(400);
+    expect((await act(hers.id, "reverse-payment", mgr, { reason: "فیش برگشت خورد" })).status).toBe(403);
+    expect((await act(hers.id, "reverse-payment", fin, { reason: "فیش برگشت خورد" })).status).toBe(200);
+    const back = (await json(await call(`/settlements?period=${next}`, { cookie: fin }))).find((x: any) => x.id === hers.id);
+    expect(back).toMatchObject({ status: "finance_approved", payment: null });
+    expect(back.events.at(-1)).toMatchObject({ type: "reverse_payment", note: "فیش برگشت خورد", from: "paid", to: "finance_approved" });
+    expect((await call(`/settlements/${hers.id}/notes`, { method: "POST", cookie: mgr, body: { body: "فردا دوباره پرداخت می‌شود" } })).status).toBe(201);
+  });
+
+});
 const periodRangeStart = (p: string) => periodRange(p).start;

@@ -87,9 +87,26 @@ await expectText("پیش‌نویس");
 await expectText("۴۰۰٬۰۰۰", 8000).catch(() => expectText("400,000"));
 ok("پیش‌نویس تسویه با کمیسیون ۲٪ (۴۰۰٬۰۰۰ تومان) ساخته شد");
 
-for (const [label, next] of [["تأیید مدیر", "تأیید مالی"], ["تأیید مالی", "ثبت پرداخت"], ["ثبت پرداخت", "پرداخت‌شده"]]) {
-  await page.click(`button:has-text('${label}')`);
-  await expectText(next);
+// تسویهٔ خودِ کاربر را خودش نمی‌تواند تأیید کند؛ پس مدیر دومی وارد می‌شود
+{
+  const r = page.context().request;
+  const h = { "content-type": "application/json", origin: base };
+  await r.post(`${base}/api/users`, { headers: h, data: { username: "e2e-approver", name: "تأییدکنندهٔ e2e", role: "admin", password: "e2e-approver-pass-1" } });
+  await page.context().clearCookies();
+  await page.goto(`${base}/login`);
+  await page.fill("input:not([type=password])", "e2e-approver");
+  await page.fill("input[type=password]", "e2e-approver-pass-1");
+  await page.click("button[type=submit]");
+  await page.waitForURL((u) => !u.pathname.startsWith("/login"));
+  await page.goto(`${base}/reports`);
+  await page.getByRole("button", { name: "تسویهٔ ماهانه" }).click();
+}
+// هر مرحله یک پنجرهٔ تأیید با خلاصهٔ مبلغ و تیک «بررسی کردم» دارد
+for (const [label, done] of [["تأیید مدیر", "تأیید مالی"], ["تأیید مالی", "ثبت پرداخت"], ["ثبت پرداخت", "پرداخت‌شده"]]) {
+  await page.locator(`article button:has-text('${label}…')`).first().click();
+  await page.locator("div.fixed[class*='z-[90]'] input[type=checkbox]").check();
+  await page.locator(`div.fixed[class*='z-[90]'] button:has-text('${label}')`).last().click();
+  await expectText(done);
 }
 ok("گردش تأیید مدیر ← مالی ← پرداخت");
 

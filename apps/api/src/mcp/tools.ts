@@ -396,15 +396,19 @@ export const TOOLS: ToolDef[] = [
     risk: (a) => `افزودن خط «${a.label}» (${a.type}) به مبلغ ${fmtToman(a.amount)} به تسویهٔ ${a.settlementId}`,
   },
   { name: "remove_settlement_line", title: "حذف خط دستی تسویه", description: "فقط خطوط دستی در تسویهٔ پیش‌نویس. پرریسک.", shape: { settlementId: z.number().int(), lineId: z.number().int(), ...confirm }, perm: "commissions.manage", destructive: true, method: "DELETE", path: (a) => `/api/settlements/${a.settlementId}/lines/${a.lineId}`, risk: (a) => `حذف خط ${a.lineId} از تسویهٔ ${a.settlementId}` },
-  ...(["manager-approve", "finance-approve", "pay", "reopen"] as const).map((act): ToolDef => ({
+  ...(["manager-approve", "finance-approve", "pay", "reopen", "reverse-payment"] as const).map((act): ToolDef => ({
     name: `settlement_${act.replace("-", "_")}`,
-    title: { "manager-approve": "تأیید مدیر تسویه", "finance-approve": "تأیید مالی تسویه", pay: "ثبت پرداخت تسویه", reopen: "بازگشت تسویه به پیش‌نویس" }[act],
-    description: { "manager-approve": "پیش‌نویس ← تأیید مدیر.", "finance-approve": "تأیید مدیر ← تأیید مالی.", pay: "تأیید مالی ← پرداخت‌شده (قطعی).", reopen: "برگشت به پیش‌نویس قبل از پرداخت." }[act] + " پرریسک.",
-    shape: { settlementId: z.number().int(), ...confirm },
+    title: { "manager-approve": "تأیید مدیر تسویه", "finance-approve": "تأیید مالی تسویه", pay: "ثبت پرداخت تسویه", reopen: "بازگشت تسویه به پیش‌نویس", "reverse-payment": "برگشت پرداخت تسویه" }[act],
+    description: { "manager-approve": "پیش‌نویس ← تأیید مدیر.", "finance-approve": "تأیید مدیر ← تأیید مالی.", pay: "تأیید مالی ← پرداخت‌شده (paidOn، method: bank|cash|other، reference اختیاری).", reopen: "برگشت به پیش‌نویس قبل از پرداخت؛ reason الزامی.", "reverse-payment": "برگشت پرداخت‌شده به تأیید مالی (فیش برگشت خورد یا اشتباه ثبت شد)؛ reason الزامی." }[act] + " هیچ‌کس تسویهٔ خودش را تأیید یا پرداخت نمی‌کند. expectedTotal مبلغ دیده‌شده را قفل می‌کند. پرریسک.",
+    shape: {
+      settlementId: z.number().int(), expectedTotal: z.number().int().optional().describe("مبلغ نهایی که دیده‌اید؛ اگر عوض شده باشد رد می‌شود"),
+      note: z.string().max(500).optional(), reason: z.string().max(500).optional().describe("برای reopen و reverse-payment الزامی"),
+      ...(act === "pay" ? { paidOn: iso("تاریخ پرداخت").optional(), method: z.enum(["bank", "cash", "other"]).optional(), reference: z.string().max(100).optional() } : {}), ...confirm,
+    },
     perm: act === "manager-approve" || act === "reopen" ? "commissions.approve.manager" : "commissions.approve.finance",
-    method: "POST", path: (a) => `/api/settlements/${a.settlementId}/${act}`,
+    method: "POST", path: (a) => `/api/settlements/${a.settlementId}/${act}`, body: ({ settlementId: _s, confirm_token: _c, ...rest }) => rest,
     risk: async (a, call) => {
-      return `${{ "manager-approve": "تأیید مدیر", "finance-approve": "تأیید مالی", pay: "ثبت پرداخت", reopen: "بازگرداندن به پیش‌نویس" }[act]} تسویهٔ شمارهٔ ${a.settlementId}${await settlementBrief(call, a.settlementId)}`;
+      return `${{ "manager-approve": "تأیید مدیر", "finance-approve": "تأیید مالی", pay: "ثبت پرداخت", reopen: "بازگرداندن به پیش‌نویس", "reverse-payment": "برگشت پرداخت" }[act]} تسویهٔ شمارهٔ ${a.settlementId}${await settlementBrief(call, a.settlementId)}${a.reason ? ` — دلیل: ${a.reason}` : ""}`;
     },
   })),
 
