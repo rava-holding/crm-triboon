@@ -106,7 +106,7 @@ export default function Pipeline() {
         <Stat label="توافق ماه" value={dash.data ? `${faNum(dash.data.kpis.monthDeals)} · ${fmtShort(dash.data.kpis.monthDealsValue)}` : "—"} color="#008a76" />
         <div className="ms-auto flex flex-wrap items-center gap-2">
           <div className="me-2 flex rounded-full border border-navy/12 bg-panel p-0.5" role="group" aria-label="نحوهٔ نمایش">
-            {([["board", "تخته", LayoutGrid], ["list", "لیست", List]] as const).map(([id, label, Icon]) => (
+            {([["board", "کانبان", LayoutGrid], ["list", "لیست", List]] as const).map(([id, label, Icon]) => (
               <button key={id} onClick={() => setView(id)} aria-pressed={view === id}
                 className={`flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-extrabold transition ${view === id ? "bg-vio text-white" : "text-mist hover:text-navy"}`}><Icon size={13} /> {label}</button>
             ))}
@@ -126,7 +126,7 @@ export default function Pipeline() {
 
       {cols && view === "board" && (
         <div className="relative">
-          <div className="scroll-thin -mx-4 flex h-[calc(100dvh-235px)] min-h-[420px] snap-x snap-mandatory gap-3 overflow-x-auto px-4 pb-2 sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8 scroll-px-4 sm:scroll-px-6 lg:scroll-px-8">
+          <div className="scroll-thin -mx-4 flex h-[calc(100dvh-200px)] min-h-[420px] snap-x snap-mandatory gap-3 overflow-x-auto px-4 pb-2 sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8 scroll-px-4 sm:scroll-px-6 lg:scroll-px-8">
             {STAGES.map((stage) => {
               const col = cols[stage.id];
               const isOver = overStage === stage.id;
