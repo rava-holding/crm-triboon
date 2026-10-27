@@ -6,6 +6,12 @@ export class ApiError extends Error {
   }
 }
 
+/** رویداد پایان نشست: RequireAuth گوش می‌دهد و کاربر را با حفظ صفحهٔ فعلی به ورود می‌برد. */
+export const SESSION_EXPIRED = "tb:session-expired";
+const expired = (status: number, path: string) => {
+  if (status === 401 && !path.startsWith("/auth/")) window.dispatchEvent(new Event(SESSION_EXPIRED));
+};
+
 /** درخواست به API هم‌مبدأ؛ کوکی نشست خودکار فرستاده می‌شود. خطاها پیام فارسی سرور را دارند. */
 export async function api<T>(path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
   const method = init.method ?? "GET";
@@ -24,6 +30,7 @@ export async function api<T>(path: string, init: { method?: string; body?: unkno
   if (res.status === 204) return undefined as T;
   const data = await res.json().catch(() => null);
   if (!res.ok) {
+    expired(res.status, path);
     const body = data as ApiErrorBody | null;
     throw new ApiError(res.status, body?.error ?? `خطای ${res.status}`, body?.fields, (data ?? undefined) as Record<string, unknown> | undefined);
   }
@@ -38,6 +45,6 @@ export async function uploadFile<T>(path: string, file: File | Blob, method: "PO
   try { res = await fetch(`/api${path}`, { method, credentials: "same-origin", body: form }); }
   catch { throw new ApiError(0, "ارتباط با سرور برقرار نشد"); }
   const data = await res.json().catch(() => null);
-  if (!res.ok) throw new ApiError(res.status, (data as ApiErrorBody | null)?.error ?? `خطای ${res.status}`);
+  if (!res.ok) { expired(res.status, path); throw new ApiError(res.status, (data as ApiErrorBody | null)?.error ?? `خطای ${res.status}`); }
   return data as T;
 }

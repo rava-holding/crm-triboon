@@ -3,14 +3,15 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tansta
 import { useNavigate, useParams, useSearchParams, Link } from "react-router";
 import { ArrowRight, Banknote, CalendarClock, Download, ExternalLink, Link2, MessageSquare, Plus, Scale, Search, ShieldAlert, Trash2 } from "lucide-react";
 import {
-  ENTRY_TYPES, ENTRY_LABELS, faNum, fmtShort, fmtToman, parseToman, relDay,
+  ENTRY_TYPES, ENTRY_LABELS, faNum, fmtShort, fmtToman, parseToman, fmtAgo,
   type AccountSummaryDto, type CommentDto, type EntryDto, type FacilityDto, type SupplierListDto,
 } from "@triboon/shared";
 import { api, ApiError } from "../lib/api";
 import { useCan } from "../lib/auth";
-import { useApp } from "../lib/store";
-import { Chip, colorFor, EmptyHint, Field, Modal, Select } from "../components/ui";
-import { EntriesList, EntryForm, FacilityCard, FacilityForm, SummaryCards, UsageBar, VoidDialog, ago, jd, netText } from "../components/AccountParts";
+import { useApp, usePageTitle } from "../lib/store";
+import { Chip, colorFor, EmptyHint, Field, Modal, Select, initialOf } from "../components/ui";
+import { EntriesList, EntryForm, FacilityCard, FacilityForm, SummaryCards, UsageBar, VoidDialog, jd, netText } from "../components/AccountParts";
+import { useConfirm } from "../components/ConfirmDialog";
 
 interface OverviewRow { supplier: { id: string; name: string; domain: string | null }; summary: AccountSummaryDto; lastActivity: string | null }
 interface Overview { rows: OverviewRow[]; totals: AccountSummaryDto }
@@ -49,7 +50,7 @@ export function AccountsPage() {
         <div className="flex flex-wrap gap-1.5">
           {FILTERS.map(([id, label]) => (
             <button key={id} onClick={() => setFilter(id)} aria-pressed={filter === id}
-              className={`rounded-full px-3.5 py-1.5 text-[11.5px] font-extrabold transition ${filter === id ? "bg-navy-deep text-white" : "bg-surface/70 text-navy/80 hover:bg-surface"}`}>{label}</button>
+              className={`rounded-full px-3.5 py-1.5 text-[11.5px] font-extrabold transition ${filter === id ? "bg-navy-deep text-ink" : "bg-surface/70 text-navy/80 hover:bg-surface"}`}>{label}</button>
           ))}
         </div>
         {can("accounts.manage") && <button onClick={() => setPicking(true)} className="btn-triboon ms-auto px-4 py-2.5 text-[12px]"><Plus size={14} /> طرف‌حساب یا تعهد تازه</button>}
@@ -68,7 +69,7 @@ export function AccountsPage() {
               <li key={r.supplier.id}>
                 <button onClick={() => navigate(`/accounts/${r.supplier.id}`)} className="grid w-full items-center gap-x-4 gap-y-2 px-4 py-3.5 text-start transition hover:bg-mint/[0.04] sm:px-5 lg:grid-cols-[minmax(0,1.8fr)_minmax(0,1.5fr)_minmax(0,1.5fr)_minmax(0,1.4fr)_minmax(0,0.9fr)]">
                   <div className="flex min-w-0 items-center gap-3">
-                    <span className="grid size-10 shrink-0 place-items-center rounded-xl text-[15px] font-black uppercase text-white" style={{ background: colorFor(r.supplier.name) }}>{r.supplier.name.trim().charAt(0)}</span>
+                    <span className="grid size-10 shrink-0 place-items-center rounded-xl text-[15px] font-black uppercase text-white" style={{ background: colorFor(r.supplier.name) }}>{initialOf(r.supplier.name)}</span>
                     <div className="min-w-0">
                       <div className="truncate text-[13px] font-black text-navy-deep" dir="ltr">{r.supplier.name}</div>
                       <div className="mt-0.5 flex flex-wrap gap-1">
@@ -80,7 +81,7 @@ export function AccountsPage() {
                   <Dir t={r.summary.received} />
                   <Dir t={r.summary.given} />
                   <div className={`text-[12.5px] font-black ${r.summary.net === 0 ? "text-mist" : r.summary.net > 0 ? "text-gold-deep" : "text-vio"}`}>{netText(r.summary.net)}</div>
-                  <div className="text-[11px] font-bold text-mist">{r.lastActivity ? ago(r.lastActivity) : "—"}</div>
+                  <div className="text-[11px] font-bold text-mist">{fmtAgo(r.lastActivity) ?? "—"}</div>
                 </button>
               </li>
             ))}
@@ -94,7 +95,7 @@ export function AccountsPage() {
 }
 
 function Dir({ t }: { t: AccountSummaryDto["received"] }) {
-  if (t.committed === 0) return <span className="text-[11px] font-bold text-mist/60">—</span>;
+  if (t.committed === 0) return <span className="text-[11px] font-bold text-mist">—</span>;
   return (
     <div>
       <div className="flex justify-between text-[11px] font-extrabold text-navy"><span>{fmtShort(Math.max(0, t.remaining))}</span><span className="text-mist">از {fmtShort(t.committed)}</span></div>
@@ -120,7 +121,7 @@ function SupplierPicker({ open, onClose, onPick }: { open: boolean; onClose: () 
         <ul className="scroll-thin max-h-72 space-y-1 overflow-y-auto">
           {res.data?.items.map((s) => (
             <li key={s.id}><button onClick={() => onPick(s.id)} className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-start hover:bg-surface/70">
-              <span className="grid size-8 place-items-center rounded-lg text-[13px] font-black uppercase text-white" style={{ background: colorFor(s.name) }}>{s.name.trim().charAt(0)}</span>
+              <span className="grid size-8 place-items-center rounded-lg text-[13px] font-black uppercase text-white" style={{ background: colorFor(s.name) }}>{initialOf(s.name)}</span>
               <span className="min-w-0"><span className="block truncate text-[12.5px] font-black text-navy-deep" dir="ltr">{s.name}</span><span className="block truncate text-[10.5px] font-bold text-mist" dir="ltr">{s.domain}</span></span>
             </button></li>
           ))}
@@ -140,6 +141,7 @@ export function AccountDetailPage() {
   const { toast } = useApp();
   const can = useCan();
   const q = useQuery({ queryKey: ["accounts", id], queryFn: () => api<AccountData>(`/accounts/${id}`), retry: false });
+  usePageTitle(q.data ? `حساب ${q.data.supplier.name}` : null);
   const [facilityForm, setFacilityForm] = useState<{ edit?: FacilityDto } | null>(null);
   const [entryForm, setEntryForm] = useState<{ facilityId?: string; mode: "usage" | "payment" } | null>(null);
   const [voiding, setVoiding] = useState<EntryDto | null>(null);
@@ -167,7 +169,7 @@ export function AccountDetailPage() {
       <button onClick={() => (window.history.length > 1 ? navigate(-1) : navigate("/accounts"))} className="flex items-center gap-1.5 text-[11.5px] font-extrabold text-mist hover:text-navy"><ArrowRight size={14} /> بازگشت</button>
 
       <section className="glass flex flex-wrap items-center gap-3 rounded-3xl p-4 sm:p-5">
-        <span className="grid size-12 place-items-center rounded-2xl text-[19px] font-black uppercase text-white" style={{ background: colorFor(a.supplier.name) }}>{a.supplier.name.trim().charAt(0)}</span>
+        <span className="grid size-12 place-items-center rounded-2xl text-[19px] font-black uppercase text-white" style={{ background: colorFor(a.supplier.name) }}>{initialOf(a.supplier.name)}</span>
         <div className="min-w-0 flex-1">
           <h2 className="truncate text-xl font-black text-navy-deep" dir="ltr">{a.supplier.name}</h2>
           <Link to={`/suppliers/${a.supplier.id}`} className="flex items-center gap-1 text-[11.5px] font-bold text-vio hover:underline"><ExternalLink size={11} /> صفحهٔ تأمین‌کننده و تاریخچهٔ تماس</Link>
@@ -280,7 +282,7 @@ function Talk({ supplierId, comments, entries, onChange }: { supplierId: string;
             <li key={c.id} className={`rounded-2xl p-3 ${c.author === "counterparty" ? "bg-rose-soft/[0.07]" : "bg-surface/60"} ${c.resolved ? "opacity-60" : ""}`}>
               <div className="flex items-center gap-2 text-[11px] font-extrabold text-navy"><span>{c.authorName}</span>
                 <Chip tone={c.author === "counterparty" ? "rose" : c.public ? "sky" : "mist"}>{c.author === "counterparty" ? "طرف‌حساب" : c.public ? "پاسخ عمومی" : "داخلی"}</Chip>
-                <span className="ms-auto text-[10px] font-bold text-mist">{relDay(new Date(c.createdAt))}</span></div>
+                <span className="ms-auto text-[10px] font-bold text-mist">{fmtAgo(c.createdAt)}</span></div>
               <p className="mt-1 whitespace-pre-wrap text-[12.5px] font-bold leading-6 text-navy-deep">{c.body}</p>
               {c.author === "counterparty" && !c.resolved && can("accounts.manage") && <button onClick={() => resolve.mutate(c.id)} className="mt-1 text-[11px] font-extrabold text-mint-deep hover:underline">بررسی شد</button>}
             </li>
@@ -299,6 +301,7 @@ function Talk({ supplierId, comments, entries, onChange }: { supplierId: string;
 /* ---------- لینک اشتراک ---------- */
 function SharePanel({ supplierId }: { supplierId: string }) {
   const { toast } = useApp();
+  const confirm = useConfirm();
   const qc = useQueryClient();
   const links = useQuery({ queryKey: ["accounts", supplierId, "links"], queryFn: () => api<LinkRow[]>(`/accounts/${supplierId}/links`) });
   const [label, setLabel] = useState("");
@@ -332,8 +335,8 @@ function SharePanel({ supplierId }: { supplierId: string }) {
         {links.data?.map((l) => (
           <li key={l.id} className={`flex flex-wrap items-center gap-3 py-3 ${l.revoked ? "opacity-50" : ""}`}>
             <div className="min-w-0 flex-1"><div className="text-[12.5px] font-black text-navy-deep">{l.label || "بدون برچسب"}</div>
-              <div className="text-[10.5px] font-bold text-mist">{l.revoked ? "باطل‌شده" : l.expiresAt ? `تا ${jd(l.expiresAt)}` : "بدون انقضا"} · {faNum(l.views)} بازدید{l.lastViewedAt ? ` · آخرین: ${relDay(new Date(l.lastViewedAt))}` : ""}</div></div>
-            {!l.revoked && <button onClick={() => window.confirm("این لینک باطل شود؟ کسی که آن را دارد دیگر نمی‌تواند حساب را ببیند.") && revoke.mutate(l.id)} className="btn-ghost px-3 py-1.5 text-[11px] text-rose-soft"><Trash2 size={12} /> ابطال</button>}
+              <div className="text-[10.5px] font-bold text-mist">{l.revoked ? "باطل‌شده" : l.expiresAt ? `تا ${jd(l.expiresAt)}` : "بدون انقضا"} · {faNum(l.views)} بازدید{l.lastViewedAt ? ` · آخرین: ${fmtAgo(l.lastViewedAt)}` : ""}</div></div>
+            {!l.revoked && <button onClick={async () => { if (await confirm.yes({ title: "لینک اشتراک باطل شود؟", message: "کسی که این لینک را دارد دیگر نمی‌تواند حساب را ببیند. این کار برگشت ندارد؛ در صورت نیاز لینک تازه بسازید.", confirmLabel: "ابطال لینک", danger: true })) revoke.mutate(l.id); }} className="btn-ghost px-3 py-1.5 text-[11px] text-rose-soft"><Trash2 size={12} /> ابطال</button>}
           </li>
         ))}
         {links.data?.length === 0 && <li className="py-3 text-[12px] font-bold text-mist">هنوز لینکی ساخته نشده.</li>}
@@ -356,7 +359,7 @@ export function AccountMiniCard({ supplierId }: { supplierId: string }) {
         <h3 className="text-[14px] font-black text-navy-deep">حساب فی‌مابین</h3>
         <Link to={`/accounts/${supplierId}`} className="ms-auto text-[11.5px] font-extrabold text-vio hover:underline">باز کردن حساب</Link>
       </header>
-      {empty ? <p className="mt-3 text-[12px] font-bold text-mist">هنوز تعهد یا اعتباری با این طرف‌حساب ثبت نشده. <Link to={`/accounts/${supplierId}?new=1`} className="text-vio hover:underline">ثبت تعهد</Link></p> : (
+      {empty ? <p className="mt-3 text-[12px] font-bold text-mist">هنوز تعهد یا اعتباری با این طرف‌حساب ثبت نشده. <Link to={`/accounts/${supplierId}?new=1`} className="font-extrabold text-vio underline underline-offset-2">ثبت تعهد</Link></p> : (
         <div className="mt-3 grid gap-3 sm:grid-cols-3 text-[11.5px] font-bold text-mist">
           <div>دریافتی<div className="text-[15px] font-black text-navy-deep">{fmtShort(Math.max(0, s.received.remaining))}</div><UsageBar used={s.received.used} total={s.received.committed} height={5} /></div>
           <div>اعطایی<div className="text-[15px] font-black text-navy-deep">{fmtShort(Math.max(0, s.given.remaining))}</div><UsageBar used={s.given.used} total={s.given.committed} height={5} /></div>

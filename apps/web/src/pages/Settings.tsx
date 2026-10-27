@@ -13,7 +13,7 @@ import { ListsTab } from "./ListsTab";
 import { RulesTab, SchemesTab } from "./CommissionSettings";
 import { McpTab } from "./McpSettings";
 import { ScoringTab } from "./ScoringSettings";
-import { Avatar, Chip, EmptyHint, Field, Modal, Select } from "../components/ui";
+import { Avatar, Chip, EmptyHint, Field, Modal, Select, colorFor } from "../components/ui";
 
 export default function SettingsPage() {
   const can = useCan();
@@ -81,8 +81,9 @@ function UsersTab() {
 
       <div className="divide-y divide-navy/8">
         {users.data?.map((u) => (
-          <div key={u.id} className={`flex flex-wrap items-center gap-3 py-3 ${u.isActive ? "" : "opacity-55"}`}>
-            <Avatar name={u.name} color="var(--color-vio)" size={34} />
+          <div key={u.id} className="flex flex-wrap items-center gap-3 py-3">
+            {/* کاربر غیرفعال: فقط آواتار خاکستری می‌شود تا متن ردیف خوانا بماند */}
+            <span className={u.isActive ? "" : "opacity-50 grayscale"}><Avatar name={u.name} color={colorFor(u.name)} size={34} /></span>
             <div className="min-w-0 flex-1 leading-tight">
               <div className="flex items-center gap-2 text-[12.5px] font-extrabold text-navy-deep">
                 {u.name} {u.id === me.id && <Chip tone="mist">شما</Chip>} {!u.isActive && <Chip tone="rose">غیرفعال</Chip>}
@@ -91,7 +92,7 @@ function UsersTab() {
             </div>
             <Chip tone={roleTone[u.role]}>{ROLE_LABELS[u.role]}</Chip>
             <span className="hidden w-28 text-[11px] font-bold text-mist sm:block">{orgName(u.organizationId)}</span>
-            <span className="hidden w-28 text-[10.5px] font-bold text-mist/80 md:block">
+            <span className="hidden w-28 text-[10.5px] font-bold text-mist md:block">
               {u.lastLoginAt ? `آخرین ورود ${fmtDate(new Date(u.lastLoginAt))}` : "هنوز وارد نشده"}
             </span>
             <button onClick={() => setEditing(u)} aria-label={`ویرایش ${u.name}`}
@@ -307,7 +308,7 @@ function SettingRow({ setting, editable }: { setting: SettingDto; editable: bool
           )}
         </div>
       </Field>
-      {def.type === "secret" && def.hint && <p className="mt-1 text-[10px] font-bold text-mist/80">{def.hint}</p>}
+      {def.type === "secret" && def.hint && <p className="mt-1 text-[10px] font-bold text-mist">{def.hint}</p>}
     </form>
   );
 }

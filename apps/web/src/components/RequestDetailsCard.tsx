@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useConfirm } from "./ConfirmDialog";
 import { Link2, Pencil, Save } from "lucide-react";
 import { fmtInput, parseToman, type RequestDetailDto, type SupplierFiltersDto } from "@triboon/shared";
 import { api, ApiError, uploadFile } from "../lib/api";
@@ -52,6 +53,11 @@ export function RequestDetailsCard({ r }: { r: RequestDetailDto }) {
     onSuccess: () => { refresh(); toast("پیوست حذف شد", "success"); },
     onError: (e) => toast(e instanceof ApiError ? e.message : "حذف نشد", "danger"),
   });
+  const confirm = useConfirm();
+  const removeFile = async (id: number) => {
+    const f = r.attachments.find((a) => a.id === id);
+    if (await confirm.yes({ title: "پیوست حذف شود؟", message: f ? `«${f.filename}» برای همیشه حذف می‌شود.` : undefined, confirmLabel: "حذف پیوست", danger: true })) del.mutate(id);
+  };
 
   const createProduct = async (name: string) => {
     const p = await api<{ id: number; name: string; existing: boolean }>("/catalog/products", { method: "POST", body: { name } });
@@ -87,7 +93,7 @@ export function RequestDetailsCard({ r }: { r: RequestDetailDto }) {
               ))}
             </ul>
           )}
-          <AttachmentGrid items={r.attachments} canDelete={r.canEdit} onDelete={(id) => window.confirm("این پیوست حذف شود؟") && del.mutate(id)} />
+          <AttachmentGrid items={r.attachments} canDelete={r.canEdit} onDelete={removeFile} />
         </div>
       ) : (
         <div className="space-y-3.5">
@@ -113,7 +119,7 @@ export function RequestDetailsCard({ r }: { r: RequestDetailDto }) {
           </Field>
           <Field label="لینک‌های مرجع"><LinksEditor links={links} onChange={setLinks} /></Field>
           <Field label="پیوست‌ها">
-            <AttachmentGrid items={r.attachments} canDelete onDelete={(id) => window.confirm("این پیوست حذف شود؟") && del.mutate(id)} />
+            <AttachmentGrid items={r.attachments} canDelete onDelete={removeFile} />
             <div className="mt-2"><PendingFiles files={files} onRemove={(i) => setFiles((f) => f.filter((_, j) => j !== i))} /></div>
             <FilePicker files={[...files, ...Array(r.attachments.length) as File[]]} onAdd={(f) => setFiles((x) => [...x, ...f])} busy={save.isPending} />
           </Field>

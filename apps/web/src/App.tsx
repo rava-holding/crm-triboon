@@ -1,6 +1,7 @@
 import { AnimatePresence, motion } from "framer-motion";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-router";
+import { BrowserRouter, Link, Navigate, Route, Routes, useLocation } from "react-router";
+import { Compass } from "lucide-react";
 import type { Permission } from "@triboon/shared";
 import { AppProvider } from "./lib/store";
 import { RequireAuth, useCan } from "./lib/auth";
@@ -19,6 +20,7 @@ import ReportsPage from "./pages/Reports";
 import { SupplierDetailPage, SuppliersPage } from "./pages/Suppliers";
 import { AccountDetailPage, AccountsPage } from "./pages/Accounts";
 import PortalPage from "./pages/Portal";
+import { ConfirmProvider } from "./components/ConfirmDialog";
 
 const queryClient = new QueryClient({
   defaultOptions: { queries: { refetchOnWindowFocus: false } },
@@ -29,6 +31,19 @@ function Guard({ perm, children }: { perm: Permission; children: React.ReactNode
   const can = useCan();
   if (can(perm)) return <>{children}</>;
   return <Navigate to={can("dashboard.view") ? "/" : "/request"} replace />;
+}
+
+/** آدرس اشتباه یا قدیمی: به‌جای پرش بی‌صدا به داشبورد، توضیح و راه برگشت. */
+function NotFound() {
+  const { pathname } = useLocation();
+  return (
+    <div className="glass mx-auto mt-6 max-w-md space-y-3 rounded-3xl p-8 text-center">
+      <span className="mx-auto grid size-12 place-items-center rounded-2xl bg-surface text-mist"><Compass size={22} /></span>
+      <h2 className="text-[16px] font-black text-navy-deep">این صفحه پیدا نشد</h2>
+      <p className="text-[12px] font-bold leading-6 text-mist">آدرس <span dir="ltr" className="ltr font-mono">{pathname}</span> در پنل وجود ندارد یا جابه‌جا شده است.</p>
+      <Link to="/" className="btn-triboon px-5 py-2.5 text-[12.5px]">رفتن به صفحهٔ اصلی</Link>
+    </div>
+  );
 }
 
 function Screen() {
@@ -58,7 +73,7 @@ function Screen() {
           <Route path="discovery" element={<Guard perm="pipeline.work"><Discovery /></Guard>} />
           <Route path="pipeline" element={<Guard perm="pipeline.work"><Pipeline /></Guard>} />
           <Route path="settings/*" element={<Guard perm="mcp.use"><SettingsPage /></Guard>} />
-          <Route path="*" element={<Navigate to="/" replace />} />
+          <Route path="*" element={<NotFound />} />
         </Routes>
       </motion.div>
     </AnimatePresence>
@@ -69,6 +84,7 @@ export default function App() {
   return (
     <QueryClientProvider client={queryClient}>
       <BrowserRouter>
+        <ConfirmProvider>
         <Routes>
           <Route path="/login" element={<LoginPage />} />
           <Route path="/p/:token" element={<PortalPage />} />
@@ -84,6 +100,7 @@ export default function App() {
             </RequireAuth>
           } />
         </Routes>
+        </ConfirmProvider>
       </BrowserRouter>
     </QueryClientProvider>
   );

@@ -9,9 +9,10 @@ import { api, ApiError } from "../lib/api";
 import { useCan } from "../lib/auth";
 import { useApp } from "../lib/store";
 import { barsFrom, useProfiles, useScoringCatalog, type DomainPreview, type PreviewCandidate, type ScoringCatalog } from "../lib/scoring";
-import { Chip, EmptyHint, Field, Modal, ScoreRing, Select } from "../components/ui";
+import { Chip, Combobox, EmptyHint, Field, Modal, ScoreRing, Select } from "../components/ui";
 import { RangeField, Switch, TagInput } from "../components/controls";
 import { ScoreBreakdown } from "../components/ScoreBreakdown";
+import { useConfirm } from "../components/ConfirmDialog";
 
 const MODE_LABELS: Record<CriterionMode, string> = { bonus: "امتیاز", required: "شرط الزامی", penalty: "جریمه" };
 const MODE_HINTS: Record<CriterionMode, string> = {
@@ -30,6 +31,7 @@ export function ScoringTab() {
   const canEdit = can("discovery.configure");
   const qc = useQueryClient();
   const { toast } = useApp();
+  const confirm = useConfirm();
   const profiles = useProfiles();
   const catalog = useScoringCatalog();
   const [sel, setSel] = useState<number | null>(null);
@@ -46,7 +48,7 @@ export function ScoringTab() {
   const remove = useMutation({ mutationFn: (id: number) => api(`/scoring/profiles/${id}`, { method: "DELETE", body: {} }), onSuccess: () => { refresh(); setSel(null); toast("پروفایل حذف شد", "success"); }, onError });
 
   return (
-    <div className="grid gap-5 xl:grid-cols-[300px_minmax(0,1fr)]">
+    <div className="grid grid-cols-1 gap-5 xl:grid-cols-[300px_minmax(0,1fr)] [&>*]:min-w-0">
       <aside className="glass h-fit space-y-3 rounded-3xl p-4">
         <header className="flex items-center gap-2">
           <Layers size={16} className="text-vio" />
@@ -63,7 +65,7 @@ export function ScoringTab() {
                   {p.isDefault && <Chip tone="growth"><Star size={10} /> پیش‌فرض</Chip>}
                 </div>
                 <p className="mt-1 text-[10.5px] font-bold text-mist">{faNum(p.config.criteria.filter((c) => c.enabled).length)} معیار فعال · نسخهٔ {faNum(p.version)}</p>
-                {p.description && <p className="mt-1 line-clamp-2 text-[10.5px] font-bold text-mist/80">{p.description}</p>}
+                {p.description && <p className="mt-1 line-clamp-2 text-[10.5px] font-bold text-mist">{p.description}</p>}
               </button>
             </li>
           ))}
@@ -72,7 +74,7 @@ export function ScoringTab() {
           <div className="flex flex-wrap gap-1.5 border-t border-navy/8 pt-3">
             <button onClick={() => dup.mutate(current.id)} className="btn-ghost px-3 py-1.5 text-[11px]"><Copy size={12} /> کپی</button>
             {!current.isDefault && <button onClick={() => makeDefault.mutate(current.id)} className="btn-ghost px-3 py-1.5 text-[11px]"><Star size={12} /> پیش‌فرض شود</button>}
-            {!current.isDefault && <button onClick={() => window.confirm(`پروفایل «${current.name}» حذف شود؟`) && remove.mutate(current.id)} className="btn-ghost px-3 py-1.5 text-[11px] text-rose-soft"><Trash2 size={12} /> حذف</button>}
+            {!current.isDefault && <button onClick={async () => { if (await confirm.yes({ title: `پروفایل «${current.name}» حذف شود؟`, message: "کشف‌های بعدیِ نیازهایی که این پروفایل را داشتند با پروفایل پیش‌فرض امتیاز می‌گیرند.", confirmLabel: "حذف پروفایل", danger: true })) remove.mutate(current.id); }} className="btn-ghost px-3 py-1.5 text-[11px] text-rose-soft"><Trash2 size={12} /> حذف</button>}
           </div>
         )}
       </aside>
@@ -246,6 +248,7 @@ function CriterionRow({ c, color, share, readOnly, onChange, onRemove, onMove }:
   c: Criterion; color: string; share?: number; readOnly: boolean; onChange: (p: Partial<Criterion>) => void; onRemove: () => void; onMove: (dir: -1 | 1) => void;
 }) {
   const [open, setOpen] = useState(false);
+  const confirm = useConfirm();
   const p = c.params;
   const setP = (x: Partial<Criterion["params"]>) => onChange({ params: { ...p, ...x } });
   const hasParams = ["keyword", "site_signal", "city", "recency", "source_rank", "multi_source", "ai"].includes(c.kind);
@@ -259,15 +262,15 @@ function CriterionRow({ c, color, share, readOnly, onChange, onRemove, onMove }:
         <div className="flex rounded-full border border-navy/12 p-0.5" role="group" aria-label="نقش معیار">
           {(["bonus", "required", "penalty"] as const).map((m) => (
             <button key={m} disabled={readOnly} title={MODE_HINTS[m]} onClick={() => onChange({ mode: m })} aria-pressed={c.mode === m}
-              className={`rounded-full px-2.5 py-1 text-[10.5px] font-extrabold transition ${c.mode === m ? (m === "penalty" ? "bg-rose-soft text-white" : m === "required" ? "bg-gold text-white" : "bg-navy-deep text-white") : "text-mist hover:text-navy"}`}>{MODE_LABELS[m]}</button>
+              className={`rounded-full px-2.5 py-1 text-[10.5px] font-extrabold transition ${c.mode === m ? (m === "penalty" ? "bg-rose-soft text-white" : m === "required" ? "bg-gold text-white" : "bg-navy-deep text-ink") : "text-mist hover:text-navy"}`}>{MODE_LABELS[m]}</button>
           ))}
         </div>
         {hasParams && <button onClick={() => setOpen((o) => !o)} className="text-[11px] font-extrabold text-vio hover:underline">{open ? "بستن تنظیمات" : "تنظیمات"}</button>}
         {!readOnly && (
           <span className="flex items-center gap-1 text-mist">
-            <button onClick={() => onMove(-1)} aria-label="بالا" className="rounded px-1 hover:text-navy">↑</button>
-            <button onClick={() => onMove(1)} aria-label="پایین" className="rounded px-1 hover:text-navy">↓</button>
-            <button onClick={() => window.confirm(`معیار «${c.label}» حذف شود؟`) && onRemove()} aria-label="حذف معیار" className="rounded px-1 hover:text-rose-soft"><Trash2 size={14} /></button>
+            <button onClick={() => onMove(-1)} aria-label={`انتقال «${c.label}» به بالا`} title="بالا" className="grid size-8 place-items-center rounded-full transition text-[14px] hover:bg-surface hover:text-navy">↑</button>
+            <button onClick={() => onMove(1)} aria-label={`انتقال «${c.label}» به پایین`} title="پایین" className="grid size-8 place-items-center rounded-full transition text-[14px] hover:bg-surface hover:text-navy">↓</button>
+            <button onClick={async () => { if (await confirm.yes({ title: `معیار «${c.label}» حذف شود؟`, message: "تا وقتی «ذخیره» را نزنید، تغییر اعمال نمی‌شود.", confirmLabel: "حذف معیار", danger: true })) onRemove(); }} aria-label={`حذف معیار «${c.label}»`} title="حذف معیار" className="grid size-8 place-items-center rounded-full transition hover:bg-rose-soft/10 hover:text-rose-soft"><Trash2 size={14} /></button>
           </span>
         )}
       </div>
@@ -286,7 +289,7 @@ function CriterionRow({ c, color, share, readOnly, onChange, onRemove, onMove }:
                   {KEYWORD_SCOPES.map((s) => {
                     const on = (p.scopes ?? []).includes(s);
                     return <button key={s} disabled={readOnly} onClick={() => setP({ scopes: on ? (p.scopes ?? []).filter((x) => x !== s) : [...(p.scopes ?? []), s] })} aria-pressed={on}
-                      className={`rounded-full border px-3 py-1 text-[11px] font-extrabold transition ${on ? "border-vio bg-vio text-white" : "border-navy/12 text-mist hover:text-navy"}`}>{SCOPE_LABELS[s]}</button>;
+                      className={`rounded-full border px-3 py-1 text-[11px] font-extrabold transition ${on ? "border-vio bg-vio text-ink" : "border-navy/12 text-mist hover:text-navy"}`}>{SCOPE_LABELS[s]}</button>;
                   })}
                 </div>
               </Field>
@@ -319,7 +322,7 @@ function CriterionRow({ c, color, share, readOnly, onChange, onRemove, onMove }:
 /* ---------- آزمایشگاه: اثر تنظیمات را روی داده‌های واقعی ببینید (بدون ذخیره) ---------- */
 function Lab({ cfg }: { cfg: ScoringConfig }) {
   const { toast } = useApp();
-  const requests = useQuery({ queryKey: ["requests", "lab"], queryFn: () => api<RequestItemDto[]>("/requests") });
+  const requests = useQuery({ queryKey: ["requests", "picker", "all"], queryFn: () => api<RequestItemDto[]>("/requests?limit=500") });
   const [reqId, setReqId] = useState("");
   const [domain, setDomain] = useState("");
   const [open, setOpen] = useState<string | null>(null);
@@ -346,8 +349,8 @@ function Lab({ cfg }: { cfg: ScoringConfig }) {
       <div className="flex flex-wrap items-end gap-3">
         <div className="min-w-[240px] max-w-sm flex-1">
           <Field label="روی کدام نیاز؟">
-            <Select value={String(rid || "")} onChange={setReqId} ariaLabel="نیاز" placeholder="انتخاب نیاز"
-              options={(requests.data ?? []).slice(0, 80).map((r) => ({ value: String(r.id), label: `${r.code} — ${r.title}` }))} />
+            <Combobox value={String(rid || "")} onChange={(v) => v && setReqId(v)} ariaLabel="نیاز" placeholder="انتخاب نیاز"
+              options={(requests.data ?? []).map((r) => ({ value: String(r.id), label: `${r.code} — ${r.title}` }))} />
           </Field>
         </div>
         <button onClick={() => run.mutate()} disabled={!rid || run.isPending} className="btn-triboon px-5 py-2.5 text-[12px] disabled:opacity-50">{run.isPending ? "در حال محاسبه…" : "امتیاز تأمین‌کننده‌های داخلی"}</button>

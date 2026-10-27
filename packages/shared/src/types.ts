@@ -168,6 +168,10 @@ export interface RequestItemDto {
   estimatedValue: number | null; createdAt: string;
   leads: { total: number; active: number; won: number; lost: number };
 }
+/** فهرست صفحه‌بندی‌شدهٔ نیازها (`GET /requests?paged=1`) */
+export interface RequestPageDto { items: RequestItemDto[]; total: number; limit: number; offset: number }
+/** نیازهای باز برای نشان منو */
+export interface RequestCountsDto { open: number; unassigned: number; mine: number }
 export interface LeadCardDto {
   id: string; stage: StageId; supplierId: string; supplierName: string; domain: string | null;
   requestId: number; requestCode: string; requestTitle: string; organization: string | null;
@@ -214,6 +218,8 @@ export interface DashboardDto {
 /* ---------- گزارش عملکرد ---------- */
 export interface PerformanceRow {
   userId: string; name: string; role: string;
+  /** کاربر فعال است؛ غیرفعال‌ها فقط به‌خاطر سابقه در گزارش می‌آیند */
+  active: boolean;
   calls: number; answered: number; answerRate: number | null; suppliers: number;
   leadsAssigned: number; stageMoves: number; deals: number; dealsValue: number;
   activeLeads: number; overdue: number; assignedRequests: number;
@@ -221,7 +227,7 @@ export interface PerformanceRow {
 export interface PerformanceReportDto {
   range: string; from: string; to: string;
   users: PerformanceRow[];
-  totals: Omit<PerformanceRow, "userId" | "name" | "role">;
+  totals: Omit<PerformanceRow, "userId" | "name" | "role" | "active">;
   granularity: "day" | "month";
   series: { key: string; calls: number; answered: number; deals: number; dealsValue: number }[];
   funnel: { stage: StageId; n: number }[];

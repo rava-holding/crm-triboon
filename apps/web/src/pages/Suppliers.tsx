@@ -1,20 +1,21 @@
 import { useEffect, useState } from "react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { UserPlus, ArrowRight, Ban, X, ExternalLink, Handshake, Pencil, Phone, PhoneCall, Plus, Search, Wallet } from "lucide-react";
+import { UserPlus, ArrowRight, Ban, X, ExternalLink, Handshake, Pencil, Phone, PhoneCall, Plus, Search, Trash2, Wallet } from "lucide-react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import {
-  CREDIT_LABELS, faNum, fmtDate, fmtInput, fmtShort, fmtToman, fmtTime, formatJalali, isoToJalali, parseToman, periodLabel, relDay, stageById,
+  CREDIT_LABELS, faNum, fmtDate, fmtInput, fmtShort, fmtToman, fmtTime, formatJalali, isoToJalali, parseToman, periodLabel, fmtAgo, fmtFollowUp, stageById,
   type CreditBalanceDto, type CreditKind, type DealDto, type SupplierDetailDto, type SupplierFiltersDto, type SupplierListDto,
 } from "@triboon/shared";
 import { api, ApiError } from "../lib/api";
 import { OUTCOME_TONE, outcomeLabel } from "../lib/outcomes";
-import { useApp } from "../lib/store";
+import { useApp, usePageTitle } from "../lib/store";
 import { LogCallModal, type LogCallTarget } from "../components/LogCallModal";
 import { DealFormModal, type DealFormTarget } from "../components/DealForm";
 import { DealLinesSummary } from "./Deals";
 import { useCan } from "../lib/auth";
 import { AccountMiniCard } from "./Accounts";
-import { Chip, colorFor, EmptyHint, Field, Modal, PhoneActions, Select as UiSelect } from "../components/ui";
+import { useConfirm } from "../components/ConfirmDialog";
+import { Chip, colorFor, EmptyHint, Field, Modal, PhoneActions, Select as UiSelect, initialOf } from "../components/ui";
 
 /* ---------- فهرست ---------- */
 export function SuppliersPage() {
@@ -76,7 +77,7 @@ export function SuppliersPage() {
         <div className="flex flex-wrap items-center gap-1.5">
           {([["all", "همه"], ["partner", "پارتنر"], ["never", "هرگز تماس نگرفته‌ایم"], ["stale", "بیش از ۳۰ روز بی‌تماس"], ["phone", "دارای شماره"], ["dnc", "تماس نگیرید"]] as const).map(([id, label]) => (
             <button key={id} onClick={() => pickSegment(id)} aria-pressed={segment === id}
-              className={`rounded-full px-3.5 py-1.5 text-[11.5px] font-extrabold transition ${segment === id ? "bg-navy-deep text-white" : "bg-surface/70 text-navy/80 hover:bg-surface"}`}>{label}</button>
+              className={`rounded-full px-3.5 py-1.5 text-[11.5px] font-extrabold transition ${segment === id ? "bg-navy-deep text-ink" : "bg-surface/70 text-navy/80 hover:bg-surface"}`}>{label}</button>
           ))}
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
@@ -120,7 +121,7 @@ export function SuppliersPage() {
                   <Link to={`/suppliers/${s.id}`} aria-label={s.name} className="absolute inset-0 z-0" />
                   <div className="pointer-events-none relative z-10 grid items-center gap-x-4 gap-y-2 px-4 py-3 transition-colors group-hover:bg-mint/[0.04] sm:px-5 lg:grid-cols-[minmax(0,2.2fr)_minmax(0,1.6fr)_minmax(0,1.9fr)_minmax(0,1.1fr)_minmax(0,1fr)]">
                     <div className="flex min-w-0 items-center gap-3">
-                      <span className="grid size-10 shrink-0 place-items-center rounded-xl text-[15px] font-black uppercase text-white" style={{ background: colorFor(s.name) }} aria-hidden>{s.name.trim().charAt(0)}</span>
+                      <span className="grid size-10 shrink-0 place-items-center rounded-xl text-[15px] font-black uppercase text-white" style={{ background: colorFor(s.name) }} aria-hidden>{initialOf(s.name)}</span>
                       <div className="min-w-0">
                         <div className="flex min-w-0 items-center gap-1.5">
                           <span className="truncate text-[13px] font-black text-navy-deep" dir="ltr">{s.name}</span>
@@ -131,14 +132,14 @@ export function SuppliersPage() {
                       </div>
                     </div>
                     <div className="flex min-w-0 flex-wrap gap-1">
-                      {s.products.length === 0 ? <span className="text-[10.5px] font-bold text-mist/60">بدون محصول</span> : s.products.slice(0, 2).map((p) => <span key={p} className="max-w-[140px] truncate rounded-md bg-surface px-2 py-0.5 text-[10.5px] font-bold text-navy/80">{p}</span>)}
+                      {s.products.length === 0 ? <span className="text-[10.5px] font-bold text-mist">بدون محصول</span> : s.products.slice(0, 2).map((p) => <span key={p} className="max-w-[140px] truncate rounded-md bg-surface px-2 py-0.5 text-[10.5px] font-bold text-navy/80">{p}</span>)}
                       {s.products.length > 2 && <span className="rounded-md bg-surface px-1.5 py-0.5 text-[10.5px] font-bold text-mist">+{faNum(s.products.length - 2)}</span>}
                     </div>
                     <div className="pointer-events-auto w-fit">
-                      {s.phoneRaw ? <PhoneActions phone={s.phoneRaw} display={s.phone} size="sm" /> : <span className="text-[10.5px] font-bold text-mist/60">بدون شمارهٔ معتبر</span>}
+                      {s.phoneRaw ? <PhoneActions phone={s.phoneRaw} display={s.phone} size="sm" /> : <span className="text-[10.5px] font-bold text-mist">بدون شمارهٔ معتبر</span>}
                     </div>
                     <div className="flex items-center gap-2">
-                      {rate === null ? <span className="text-[10.5px] font-bold text-mist/60">—</span> : (
+                      {rate === null ? <span className="text-[10.5px] font-bold text-mist">—</span> : (
                         <>
                           <span className="h-1.5 w-14 overflow-hidden rounded-full bg-surface"><span className="block h-full rounded-full" style={{ width: `${rate}%`, background: rate >= 60 ? "#008a76" : rate >= 30 ? "#d97706" : "#c8193f" }} /></span>
                           <span className="text-[11px] font-black tabular-nums text-navy">{faNum(rate)}٪</span>
@@ -146,7 +147,7 @@ export function SuppliersPage() {
                         </>
                       )}
                     </div>
-                    <div className={`text-[11px] font-bold ${stale ? "text-gold-deep" : "text-mist"}`}>{last ? relDay(last) ?? fmtDate(last) : "هنوز تماسی نیست"}</div>
+                    <div className={`text-[11px] font-bold ${stale ? "text-gold-deep" : "text-mist"}`}>{last ? fmtAgo(last) : "هنوز تماسی نیست"}</div>
                   </div>
                 </li>
               );
@@ -181,12 +182,22 @@ export function SupplierDetailPage() {
   const qc = useQueryClient();
   const { toast } = useApp();
   const q = useQuery({ queryKey: ["suppliers", "detail", id], queryFn: () => api<SupplierDetailDto>(`/suppliers/${id}`), retry: false });
+  usePageTitle(q.data?.name);
   const can = useCan();
   const [dealForm, setDealForm] = useState<DealFormTarget | null>(null);
   const credits = useQuery({ queryKey: ["credits", id], queryFn: () => api<CreditBalanceDto[]>(`/credits?supplierId=${id}`), enabled: can("deals.view") });
   const supplierDeals = useQuery({ queryKey: ["deals", "supplier", id], queryFn: () => api<{ items: DealDto[] }>(`/deals?supplierId=${id}`), enabled: can("deals.view") });
   const [logTarget, setLogTarget] = useState<LogCallTarget | null>(null);
   const [notes, setNotes] = useState<string | null>(null);
+  const [editing, setEditing] = useState(false);
+  const [contactForm, setContactForm] = useState<{ edit?: SupplierDetailDto["contacts"][number] } | null>(null);
+  const { setOpenLead } = useApp();
+  const confirm = useConfirm();
+  const removeContact = useMutation({
+    mutationFn: (cid: string) => api(`/suppliers/${id}/contacts/${cid}`, { method: "DELETE" }),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["suppliers"] }); toast("مخاطب حذف شد", "success"); },
+    onError: (e) => toast(e instanceof ApiError ? e.message : "حذف نشد", "danger"),
+  });
 
   const patch = useMutation({
     mutationFn: (body: { doNotContact?: boolean; notes?: string | null }) => api(`/suppliers/${id}`, { method: "PATCH", body }),
@@ -215,7 +226,7 @@ export function SupplierDetailPage() {
       <section className="glass rounded-3xl p-5">
         <div className="flex flex-wrap items-start gap-3">
           <div className="min-w-0 flex-1">
-            <h2 className="truncate text-xl font-black text-navy-deep" dir="ltr">{s.name}</h2>
+            <h2 className="truncate text-xl font-black text-navy-deep" dir="auto">{s.name}</h2>
             <div className="mt-2 flex flex-wrap items-center gap-2">
               {s.domain && (
                 <a href={`https://${s.domain}`} target="_blank" rel="noopener noreferrer" className="flex items-center gap-1 text-[11.5px] font-bold text-vio hover:underline" dir="ltr">
@@ -227,6 +238,7 @@ export function SupplierDetailPage() {
               {s.products.map((p) => <Chip key={p} tone="mist">{p}</Chip>)}
             </div>
           </div>
+          <button onClick={() => setEditing(true)} className="btn-ghost px-4 py-2 text-[11.5px]"><Pencil size={13} /> ویرایش مشخصات</button>
           {can("deals.manage") && (
             <button onClick={() => setDealForm({ supplier: { id: s.id, name: s.name } })} className="btn-triboon px-4 py-2 text-[11.5px]"><Plus size={13} /> ثبت توافق</button>
           )}
@@ -248,17 +260,30 @@ export function SupplierDetailPage() {
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
         <section className="glass min-w-0 rounded-3xl p-5">
-          <h3 className="mb-3 text-[14px] font-black text-navy-deep">مخاطب‌ها</h3>
+          <header className="mb-3 flex items-center gap-2">
+            <h3 className="text-[14px] font-black text-navy-deep">مخاطب‌ها</h3>
+            <button onClick={() => setContactForm({})} className="btn-ghost ms-auto px-3 py-1.5 text-[11px]"><UserPlus size={13} /> افزودن مخاطب</button>
+          </header>
           {s.contacts.length === 0 && <EmptyHint icon={<Phone size={20} />} text="مخاطبی ثبت نشده" />}
           <div className="divide-y divide-navy/8">
             {s.contacts.map((c) => (
-              <div key={c.id} className="flex items-center gap-3 py-2.5">
-                <div className="min-w-0 flex-1 text-[12.5px] font-extrabold text-navy-deep">{c.name ?? "بدون نام"}</div>
+              <div key={c.id} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 py-2.5">
+                <div className="min-w-0 flex-1 leading-tight">
+                  <div className="truncate text-[12.5px] font-extrabold text-navy-deep">{c.name ?? "بدون نام"}</div>
+                  {c.role && <div className="mt-0.5 text-[10.5px] font-bold text-mist">{c.role}</div>}
+                </div>
                 {c.phone ? (
                   <PhoneActions phone={c.phone} display={c.phoneDisplay} size="sm" />
                 ) : (
                   <span className="text-[11px] font-bold text-mist">{c.channel === "whatsapp" ? "واتس‌اپ" : c.channel === "meet" ? "گوگل میت" : c.phoneRaw ? `شمارهٔ ناقص: ${c.phoneRaw}` : "بدون شماره"}</span>
                 )}
+                <span className="flex items-center">
+                  <button onClick={() => setContactForm({ edit: c })} aria-label={`ویرایش ${c.name ?? "مخاطب"}`} title="ویرایش"
+                    className="grid size-8 place-items-center rounded-full text-mist transition hover:bg-surface hover:text-navy"><Pencil size={13} /></button>
+                  <button onClick={async () => { if (await confirm.yes({ title: "مخاطب حذف شود؟", message: `«${c.name ?? c.phoneDisplay ?? "بدون نام"}» از مخاطب‌های ${s.name} حذف می‌شود. اگر در تاریخچهٔ تماس آمده باشد، به‌جای حذف باید ویرایش شود.`, confirmLabel: "حذف مخاطب", danger: true })) removeContact.mutate(c.id); }}
+                    aria-label={`حذف ${c.name ?? "مخاطب"}`} title="حذف"
+                    className="grid size-8 place-items-center rounded-full text-mist transition hover:bg-rose-soft/10 hover:text-rose-soft"><Trash2 size={13} /></button>
+                </span>
               </div>
             ))}
           </div>
@@ -273,10 +298,10 @@ export function SupplierDetailPage() {
               return (
                 <div key={l.id} className="light-inset flex flex-wrap items-center gap-2 rounded-2xl p-3">
                   <div className="min-w-0 flex-1">
-                    <div className="truncate text-[12.5px] font-extrabold text-navy-deep">{l.requestTitle}</div>
+                    <button onClick={() => setOpenLead(l.id)} title="باز کردن کارت سرنخ" className="block max-w-full truncate text-start text-[12.5px] font-extrabold text-navy-deep hover:underline">{l.requestTitle}</button>
                     <div className="mt-0.5 text-[10.5px] font-bold text-mist">
                       {l.requestCode}{l.organization ? ` · ${l.organization}` : ""}
-                      {l.nextFollowUpAt && ` · پیگیری ${relDay(new Date(l.nextFollowUpAt))}`}
+                      {l.nextFollowUpAt && ` · پیگیری ${fmtFollowUp(new Date(l.nextFollowUpAt))}`}
                       {l.loseReason && ` · ${l.loseReason}`}
                     </div>
                   </div>
@@ -320,7 +345,7 @@ export function SupplierDetailPage() {
                     <span>{faNum(formatJalali(isoToJalali(d.dealDate)))} · {periodLabel(d.period)}</span>
                     {d.specialist && <span>· {d.specialist}</span>}
                     <span className="ms-auto text-[12.5px] font-black text-growth-deep tabular-nums">{fmtToman(d.total)}</span>
-                    {can("deals.manage") && <button onClick={() => setDealForm({ deal: d })} aria-label="ویرایش" className="text-mist hover:text-navy"><Pencil size={13} /></button>}
+                    {can("deals.manage") && <button onClick={() => setDealForm({ deal: d })} aria-label="ویرایش توافق" title="ویرایش توافق" className="grid size-8 place-items-center rounded-full text-mist transition hover:bg-surface hover:text-navy"><Pencil size={13} /></button>}
                   </div>
                   <div className="mt-1.5"><DealLinesSummary deal={d} /></div>
                 </div>
@@ -363,7 +388,79 @@ export function SupplierDetailPage() {
 
       <LogCallModal target={logTarget} onClose={() => setLogTarget(null)} />
       <DealFormModal target={dealForm} onClose={() => setDealForm(null)} />
+      <Modal open={editing} onClose={() => setEditing(false)} label="ویرایش تأمین‌کننده">
+        {editing && <SupplierEditForm s={s} onDone={() => setEditing(false)} />}
+      </Modal>
+      <Modal open={!!contactForm} onClose={() => setContactForm(null)} label={contactForm?.edit ? "ویرایش مخاطب" : "افزودن مخاطب"}>
+        {contactForm && <ContactForm supplierId={s.id} edit={contactForm.edit} onDone={() => setContactForm(null)} />}
+      </Modal>
     </div>
+  );
+}
+
+/** ویرایش نام، دامنه و شهر تأمین‌کننده (دامنهٔ تکراری پذیرفته نمی‌شود). */
+function SupplierEditForm({ s, onDone }: { s: SupplierDetailDto; onDone: () => void }) {
+  const qc = useQueryClient();
+  const { toast } = useApp();
+  const [f, setF] = useState({ name: s.name, domain: s.domain ?? "", city: s.city ?? "" });
+  const [err, setErr] = useState<ApiError | null>(null);
+  const save = useMutation({
+    mutationFn: () => api(`/suppliers/${s.id}`, { method: "PATCH", body: { name: f.name.trim(), domain: f.domain.trim() || null, city: f.city.trim() || null } }),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["suppliers"] }); qc.invalidateQueries({ queryKey: ["calls"] }); toast("مشخصات ذخیره شد", "success"); onDone(); },
+    onError: (e) => setErr(e instanceof ApiError ? e : new ApiError(0, "ذخیره نشد")),
+  });
+  const set = (k: keyof typeof f, v: string) => setF((x) => ({ ...x, [k]: v }));
+  return (
+    <form className="space-y-3.5" onSubmit={(e) => { e.preventDefault(); setErr(null); save.mutate(); }}>
+      <h3 className="pe-10 text-[15px] font-black text-navy-deep">ویرایش تأمین‌کننده</h3>
+      <Field label="نام" error={err?.fields?.name}><input value={f.name} onChange={(e) => set("name", e.target.value)} className="field" autoFocus /></Field>
+      <Field label="دامنهٔ وب‌سایت" hint="اختیاری" error={err?.status === 409 ? undefined : err?.fields?.domain}>
+        <input value={f.domain} onChange={(e) => set("domain", e.target.value)} dir="ltr" className="field text-left" placeholder="example.ir" />
+      </Field>
+      <Field label="شهر" hint="اختیاری"><input value={f.city} onChange={(e) => set("city", e.target.value)} className="field" /></Field>
+      {err && !err.fields?.name && (err.status === 409 || !err.fields?.domain) && <p role="alert" className="rounded-xl bg-rose-soft/10 px-3 py-2 text-[11.5px] font-bold text-rose-soft">{err.message}</p>}
+      <div className="flex gap-2.5">
+        <button disabled={save.isPending || f.name.trim().length < 2} className="btn-triboon flex-1 justify-center py-2.5 text-[12.5px] disabled:opacity-50">{save.isPending ? "در حال ذخیره…" : "ذخیره"}</button>
+        <button type="button" onClick={onDone} className="btn-ghost px-5 py-2.5 text-[12.5px]">انصراف</button>
+      </div>
+    </form>
+  );
+}
+
+/** افزودن یا اصلاح مخاطب (نام، سمت، شماره). */
+function ContactForm({ supplierId, edit, onDone }: { supplierId: string; edit?: SupplierDetailDto["contacts"][number]; onDone: () => void }) {
+  const qc = useQueryClient();
+  const { toast } = useApp();
+  const [f, setF] = useState({ name: edit?.name ?? "", role: edit?.role ?? "", phone: edit?.phone ?? edit?.phoneRaw ?? "" });
+  const [err, setErr] = useState<ApiError | null>(null);
+  const save = useMutation({
+    mutationFn: () => api<{ existing?: boolean }>(edit ? `/suppliers/${supplierId}/contacts/${edit.id}` : `/suppliers/${supplierId}/contacts`, {
+      method: edit ? "PATCH" : "POST", body: { name: f.name.trim() || null, role: f.role.trim() || null, phone: f.phone.trim() || null },
+    }),
+    onSuccess: (r) => {
+      qc.invalidateQueries({ queryKey: ["suppliers"] }); qc.invalidateQueries({ queryKey: ["calls"] });
+      toast(r.existing ? "این شماره از قبل برای همین تأمین‌کننده ثبت بود" : edit ? "مخاطب ذخیره شد" : "مخاطب افزوده شد", r.existing ? "info" : "success");
+      onDone();
+    },
+    onError: (e) => setErr(e instanceof ApiError ? e : new ApiError(0, "ذخیره نشد")),
+  });
+  const set = (k: keyof typeof f, v: string) => setF((x) => ({ ...x, [k]: v }));
+  return (
+    <form className="space-y-3.5" onSubmit={(e) => { e.preventDefault(); setErr(null); save.mutate(); }}>
+      <h3 className="pe-10 text-[15px] font-black text-navy-deep">{edit ? "ویرایش مخاطب" : "افزودن مخاطب"}</h3>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Field label="نام" error={err?.fields?.name}><input value={f.name} onChange={(e) => set("name", e.target.value)} className="field" autoFocus placeholder="مثلاً آقای احمدی" /></Field>
+        <Field label="سمت" hint="اختیاری"><input value={f.role} onChange={(e) => set("role", e.target.value)} className="field" placeholder="مثلاً مدیر فروش" /></Field>
+      </div>
+      <Field label="شمارهٔ تماس" hint="موبایل یا ثابت" error={err?.fields?.phone}>
+        <input value={f.phone} onChange={(e) => set("phone", e.target.value)} dir="ltr" inputMode="tel" className="field text-left" placeholder="۰۹۱۲…" />
+      </Field>
+      {err && !err.fields && <p role="alert" className="rounded-xl bg-rose-soft/10 px-3 py-2 text-[11.5px] font-bold text-rose-soft">{err.message}</p>}
+      <div className="flex gap-2.5">
+        <button disabled={save.isPending || (!f.name.trim() && !f.phone.trim())} className="btn-triboon flex-1 justify-center py-2.5 text-[12.5px] disabled:opacity-50">{save.isPending ? "در حال ذخیره…" : "ذخیره"}</button>
+        <button type="button" onClick={onDone} className="btn-ghost px-5 py-2.5 text-[12.5px]">انصراف</button>
+      </div>
+    </form>
   );
 }
 

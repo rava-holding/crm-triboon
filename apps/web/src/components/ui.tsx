@@ -91,6 +91,12 @@ export function useAvatarMap() {
   return new Map((q.data ?? []).map((a) => [a.name.trim(), a]));
 }
 
+/** حرف اول نام؛ حرف فارسی با اتصال‌دهندهٔ صفرعرض به شکل آغازین نوشته می‌شود («هـ» نه «ه» که شبیه «۰» است). */
+export const initialOf = (name: string) => {
+  const ch = name.trim().charAt(0);
+  return /[\u0620-\u064A\u067E-\u06D3]/.test(ch) ? `${ch}\u200d` : ch.toUpperCase();
+};
+
 export function Avatar({ name, color, size = 30 }: { name: string; color: string; size?: number }) {
   const hit = useAvatarMap().get(name.trim());
   const [broken, setBroken] = useState(false);
@@ -106,7 +112,7 @@ export function Avatar({ name, color, size = 30 }: { name: string; color: string
       style={{ width: size, height: size, background: color, fontSize: size / 2.4 }}
       title={name}
     >
-      {name.trim().charAt(0)}
+      {initialOf(name)}
     </span>
   );
 }
@@ -172,12 +178,38 @@ export function Toasts() {
 }
 
 /* ---------- مودال ---------- */
-export function Modal({ open, onClose, children, wide = false }: { open: boolean; onClose: () => void; children: ReactNode; wide?: boolean }) {
+/* ---------- لایه‌های باز (مودال/کشو): Escape فقط بالاترین لایه را می‌بندد و فوکوس بعد از بستن برمی‌گردد ---------- */
+const layers: number[] = [];
+let layerSeq = 0;
+function useLayer(open: boolean, onClose: () => void, box?: React.RefObject<HTMLElement | null>) {
+  const close = useRef(onClose);
+  close.current = onClose;
   useEffect(() => {
-    const h = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    if (open) window.addEventListener("keydown", h);
-    return () => window.removeEventListener("keydown", h);
-  }, [open, onClose]);
+    if (!open) return;
+    const id = ++layerSeq;
+    layers.push(id);
+    const prev = document.activeElement as HTMLElement | null;
+    const h = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented || layers.at(-1) !== id) return;
+      e.preventDefault();
+      close.current();
+    };
+    window.addEventListener("keydown", h);
+    // اگر محتوای لایه خودش فیلدی را فوکوس نکرد، فوکوس به خود لایه برود تا Tab داخلش بچرخد
+    const t = setTimeout(() => { const el = box?.current; if (el && !el.contains(document.activeElement)) el.focus({ preventScroll: true }); }, 60);
+    return () => {
+      clearTimeout(t);
+      window.removeEventListener("keydown", h);
+      const i = layers.indexOf(id);
+      if (i >= 0) layers.splice(i, 1);
+      if (prev?.isConnected) prev.focus({ preventScroll: true });
+    };
+  }, [open, box]);
+}
+
+export function Modal({ open, onClose, children, wide = false, label }: { open: boolean; onClose: () => void; children: ReactNode; wide?: boolean; label?: string }) {
+  const box = useRef<HTMLDivElement>(null);
+  useLayer(open, onClose, box);
   return (
     <AnimatePresence>
       {open && (
@@ -187,11 +219,12 @@ export function Modal({ open, onClose, children, wide = false }: { open: boolean
           onMouseDown={(e) => e.target === e.currentTarget && onClose()}
         >
           <motion.div
+            ref={box} role="dialog" aria-modal="true" aria-label={label} tabIndex={-1}
             initial={{ opacity: 0, y: 60, scale: 0.97 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 40, scale: 0.97 }}
             transition={{ type: "spring", stiffness: 340, damping: 32 }}
-            className={`relative max-h-[92dvh] w-full overflow-y-auto rounded-t-3xl border border-navy/10 bg-panel p-5 shadow-2xl sm:rounded-3xl sm:p-6 ${wide ? "sm:max-w-2xl" : "sm:max-w-lg"}`}
+            className={`relative max-h-[92dvh] w-full overflow-y-auto rounded-t-3xl outline-none border border-navy/10 bg-panel p-5 shadow-2xl sm:rounded-3xl sm:p-6 ${wide ? "sm:max-w-2xl" : "sm:max-w-lg"}`}
           >
             <button onClick={onClose} aria-label="بستن" className="absolute left-4 top-4 grid size-8 place-items-center rounded-full bg-surface text-mist transition hover:bg-navy/10 hover:text-navy">
               <X size={16} />
@@ -240,11 +273,7 @@ export function DetailModeToggle() {
 /* ---------- کشو (Drawer) — بسته به ترجیح کاربر مودال هم می‌شود ---------- */
 export function Drawer({ open, onClose, children }: { open: boolean; onClose: () => void; children: ReactNode }) {
   const mode = useDetailMode();
-  useEffect(() => {
-    const h = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    if (open) window.addEventListener("keydown", h);
-    return () => window.removeEventListener("keydown", h);
-  }, [open, onClose]);
+  useLayer(open, onClose);
   if (mode === "modal") {
     return (
       <AnimatePresence>
@@ -314,7 +343,7 @@ export function EmptyHint({ icon, text }: { icon: ReactNode; text: string }) {
   return (
     <div className="grid place-items-center gap-2 rounded-2xl border-2 border-dashed border-navy/12 px-4 py-8 text-center">
       <span className="text-mist/50">{icon}</span>
-      <p className="text-[11.5px] font-bold text-mist/70">{text}</p>
+      <p className="text-[11.5px] font-bold text-mist">{text}</p>
     </div>
   );
 }
@@ -324,7 +353,7 @@ export function Field({ label, error, hint, children }: { label: string; error?:
     <label className="block">
       <span className="mb-1.5 flex items-baseline justify-between text-[12px] font-extrabold text-navy">
         {label}
-        {hint && <span className="text-[10px] font-bold text-mist/70">{hint}</span>}
+        {hint && <span className="text-[10px] font-bold text-mist">{hint}</span>}
       </span>
       {children}
       <AnimatePresence>
@@ -459,11 +488,11 @@ export function Select({ value, onChange, options, placeholder = "انتخاب �
     <>
       <button
         ref={btn} type="button" disabled={disabled} onClick={() => (open ? setOpen(false) : openList())} onKeyDown={onKey}
-        role="combobox" aria-expanded={open} aria-haspopup="listbox" aria-controls={id} aria-label={ariaLabel}
+        role="combobox" aria-expanded={open} aria-haspopup="listbox" aria-controls={id} aria-label={ariaLabel ?? (current?.label || placeholder)}
         className={`field flex items-center justify-between gap-2 text-start disabled:cursor-not-allowed disabled:opacity-60 ${
           pill ? "w-auto max-w-[190px] rounded-full! py-2! ps-3.5! pe-3! text-[11.5px]" : ""} ${open ? "border-mint/55! shadow-[0_0_0_4px_rgba(200,25,63,0.1)]" : ""} ${className}`}
       >
-        <span className={`min-w-0 truncate ${current ? "" : "text-mist/70"}`}>{current?.label ?? placeholder}</span>
+        <span className={`min-w-0 truncate ${current ? "" : "text-mist"}`}>{current?.label ?? placeholder}</span>
         <ChevronDown size={pill ? 13 : 15} className={`shrink-0 text-mist transition-transform ${open ? "rotate-180" : ""}`} />
       </button>
       {open && pos && createPortal(
@@ -562,7 +591,7 @@ export function Combobox({ value, onChange, options, onCreate, createNoun = "م�
       <button ref={btn} type="button" disabled={disabled} onClick={() => setOpen((o) => !o)}
         role="combobox" aria-expanded={open} aria-haspopup="listbox" aria-controls={id} aria-label={ariaLabel}
         className={`field flex items-center justify-between gap-2 text-start disabled:cursor-not-allowed disabled:opacity-60 ${open ? "border-mint/55! shadow-[0_0_0_4px_rgba(200,25,63,0.1)]" : ""}`}>
-        <span className={`min-w-0 truncate ${current ? "" : "text-mist/70"}`}>{current?.label ?? (emptyLabel && value === "" ? emptyLabel : placeholder)}</span>
+        <span className={`min-w-0 truncate ${current ? "" : "text-mist"}`}>{current?.label ?? (emptyLabel && value === "" ? emptyLabel : placeholder)}</span>
         <ChevronDown size={15} className={`shrink-0 text-mist transition-transform ${open ? "rotate-180" : ""}`} />
       </button>
       {open && pos && createPortal(
@@ -595,7 +624,7 @@ export function Combobox({ value, onChange, options, onCreate, createNoun = "م�
 }
 
 /** رنگ ثابت برای هر نام (آواتار کارشناس‌ها) */
-const OWNER_COLORS = ["#c8193f", "#0b3d59", "#d97706", "#008a76", "#6d4ab5", "#3d6b8c"];
+const OWNER_COLORS = ["#c8193f", "#0b3d59", "#b45309", "#007d6b", "#6d4ab5", "#3d6b8c"];
 export const colorFor = (name: string) => {
   let h = 0;
   for (const ch of name) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
@@ -621,7 +650,7 @@ export function PhoneActions({ phone, display, size = "md", className = "" }: { 
   return (
     <span className={`inline-flex items-center gap-1.5 ${className}`} onClick={stop}>
       <a href={`tel:+98${phone.slice(1)}`} dir="ltr" title="تماس تلفنی"
-        className={`inline-flex items-center gap-1.5 rounded-full font-extrabold ${size === "sm" ? "text-[12px] text-vio" : "btn-triboon px-4 py-2 text-[12.5px]"}`}>
+        className={`inline-flex items-center gap-1.5 rounded-full font-extrabold ${size === "sm" ? "min-h-7 px-1 text-[12px] text-vio hover:underline" : "btn-triboon px-4 py-2 text-[12.5px]"}`}>
         <Phone size={size === "sm" ? 13 : 14} /> {display ?? phone}
       </a>
       {isMobilePhone(phone) && <a href={whatsappLink(phone)} target="_blank" rel="noopener noreferrer" title="باز کردن در واتساپ" aria-label="واتساپ"

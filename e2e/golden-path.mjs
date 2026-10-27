@@ -36,6 +36,8 @@ const supplierId = page.url().match(/suppliers\/([0-9a-f-]{36})/)[1];
 ok("تأمین‌کنندهٔ دستی ساخته شد");
 
 await page.goto(`${base}/request`);
+// صفحهٔ نیازها اول فهرست است؛ فرم با دکمهٔ «ثبت نیاز جدید» در پنجره باز می‌شود
+await page.click("main button:has-text('ثبت نیاز جدید')");
 await page.fill("input[placeholder^='مثلاً: میکروفون']", "قهوهٔ دفتر e2e");
 await page.click("button:has-text('ثبت نیاز و رفتن به کشف')");
 await page.waitForURL(/discovery\?request=\d+/);

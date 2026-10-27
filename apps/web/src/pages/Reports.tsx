@@ -6,6 +6,7 @@ import {
   type LineType, type Period,
 } from "@triboon/shared";
 import { api, ApiError } from "../lib/api";
+import { useConfirm } from "../components/ConfirmDialog";
 import { useCan } from "../lib/auth";
 import { useApp } from "../lib/store";
 import { Chip, EmptyHint, Field, Modal, Select } from "../components/ui";
@@ -125,6 +126,7 @@ function Settlements({ period }: { period: string }) {
 function SettlementCard({ s, onChange, onError }: { s: SettlementDto; onChange: () => void; onError: (e: unknown) => void }) {
   const can = useCan();
   const [adding, setAdding] = useState(false);
+  const confirm = useConfirm();
   const del = useMutation({ mutationFn: (lineId: number) => api(`/settlements/${s.id}/lines/${lineId}`, { method: "DELETE" }), onSuccess: onChange, onError });
   const st = STATUS[s.status];
   const draft = s.status === "draft";
@@ -155,7 +157,8 @@ function SettlementCard({ s, onChange, onError }: { s: SettlementDto; onChange: 
             </div>
             <span className={`text-[12.5px] font-black tabular-nums ${Number(l.amount) < 0 ? "text-rose-soft" : "text-navy-deep"}`} dir="ltr">{exact(l.amount)}</span>
             {draft && l.manual && can("commissions.manage") && (
-              <button onClick={() => del.mutate(l.id)} aria-label="حذف" className="text-mist hover:text-rose-soft"><Trash2 size={14} /></button>
+              <button onClick={async () => { if (await confirm.yes({ title: "خط دستی حذف شود؟", message: `«${l.label}» به مبلغ ${exact(l.amount)} از این تسویه حذف می‌شود.`, confirmLabel: "حذف خط", danger: true })) del.mutate(l.id); }}
+                aria-label={`حذف خط ${l.label}`} className="grid size-8 shrink-0 place-items-center rounded-full text-mist transition hover:bg-rose-soft/10 hover:text-rose-soft"><Trash2 size={14} /></button>
             )}
           </div>
         ))}

@@ -13,11 +13,14 @@ const isUuid = (s: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-
 const intParam = (v: string | undefined) => (v && /^\d+$/.test(v) ? Number(v) : undefined);
 
 const PatchBody = z.object({
-  name: z.string().trim().min(1).max(200).optional(),
+  name: z.string().trim().min(2, "نام را وارد کنید").max(200).optional(),
+  domain: z.string().trim().max(200).nullable().optional(),
   city: z.string().trim().max(80).nullable().optional(),
   notes: z.string().trim().max(2000).nullable().optional(),
   doNotContact: z.boolean().optional(),
 });
+
+const ContactBody = z.object({ name: z.string().trim().max(80).nullable().optional(), phone: z.string().trim().max(40).nullable().optional(), role: z.string().trim().max(60).nullable().optional() });
 
 const CreateBody = z.object({
   name: z.string().trim().min(2, "نام را وارد کنید").max(200),
@@ -166,7 +169,7 @@ export function supplierRoutes(deps: AppDeps) {
     .post("/:id/contacts", async (c) => {
       const id = c.req.param("id");
       if (!isUuid(id)) fail(404, "تأمین‌کننده پیدا نشد");
-      const body = await parseBody(c, z.object({ name: z.string().trim().max(80).nullable().optional(), phone: z.string().trim().max(40).nullable().optional(), role: z.string().trim().max(60).nullable().optional() }));
+      const body = await parseBody(c, ContactBody);
       if (!body.name && !body.phone) fail(400, "نام یا شمارهٔ مخاطب را بنویسید", { name: "نام یا شماره الزامی است" });
       const [s] = await db.select({ id: suppliers.id }).from(suppliers).where(eq(suppliers.id, id));
       if (!s) fail(404, "تأمین‌کننده پیدا نشد");
@@ -181,17 +184,68 @@ export function supplierRoutes(deps: AppDeps) {
       return c.json({ id: row.id, name: row.name, phone: row.phone, phoneDisplay: row.phone ? formatPhone(row.phone) : null, existing: false }, 201);
     })
 
+    /** ویرایش مخاطب (شمارهٔ اشتباه، نام یا سمت)؛ شمارهٔ تکراری در همین تأمین‌کننده پذیرفته نمی‌شود. */
+    .patch("/:id/contacts/:cid", async (c) => {
+      const id = c.req.param("id"), cid = c.req.param("cid");
+      if (!isUuid(id) || !isUuid(cid)) fail(404, "مخاطب پیدا نشد");
+      const body = await parseBody(c, ContactBody);
+      const [before] = await db.select().from(contacts).where(and(eq(contacts.id, cid), eq(contacts.supplierId, id)));
+      if (!before) fail(404, "مخاطب پیدا نشد");
+      const patch: Partial<typeof contacts.$inferInsert> = {};
+      if (body.name !== undefined) patch.name = body.name || null;
+      if (body.role !== undefined) patch.role = body.role || null;
+      if (body.phone !== undefined) {
+        const phone = body.phone ? normalizePhone(body.phone) : null;
+        if (body.phone && phone && !phone.phone && !phone.raw) fail(400, "شماره نامعتبر است", { phone: "نامعتبر" });
+        if (phone?.phone) {
+          const [dup] = await db.select({ id: contacts.id }).from(contacts).where(and(eq(contacts.supplierId, id), eq(contacts.phone, phone.phone)));
+          if (dup && dup.id !== cid) fail(409, "این شماره برای مخاطب دیگری از همین تأمین‌کننده ثبت شده است", { phone: "تکراری" });
+        }
+        Object.assign(patch, { phone: phone?.phone ?? null, phoneRaw: phone?.raw ?? null, channel: phone?.channel ?? "tel" });
+      }
+      const next = { ...before, ...patch };
+      if (!next.name && !next.phone && !next.phoneRaw) fail(400, "نام یا شمارهٔ مخاطب را بنویسید", { name: "نام یا شماره الزامی است" });
+      const [row] = await db.update(contacts).set(patch).where(eq(contacts.id, cid)).returning();
+      await audit(db, { actorId: c.var.user.id, action: "update", entity: "contact", entityId: cid, before: { name: before.name, role: before.role, phone: before.phone }, after: { name: row.name, role: row.role, phone: row.phone } });
+      return c.json({ id: row.id, name: row.name, phone: row.phone, phoneDisplay: row.phone ? formatPhone(row.phone) : null });
+    })
+
+    /** حذف مخاطب؛ اگر در تاریخچهٔ تماس یا یادداشت آمده باشد حذف نمی‌شود تا سابقه نشکند (باید ویرایش شود). */
+    .delete("/:id/contacts/:cid", async (c) => {
+      const id = c.req.param("id"), cid = c.req.param("cid");
+      if (!isUuid(id) || !isUuid(cid)) fail(404, "مخاطب پیدا نشد");
+      const [before] = await db.select().from(contacts).where(and(eq(contacts.id, cid), eq(contacts.supplierId, id)));
+      if (!before) fail(404, "مخاطب پیدا نشد");
+      const [used] = await db.execute<{ n: number }>(sql`select (select count(*) from call_logs where contact_id = ${cid}) + (select count(*) from lead_notes where contact_id = ${cid}) as n`);
+      if (Number(used?.n ?? 0) > 0) fail(409, "این مخاطب در تاریخچهٔ تماس‌ها آمده و حذف نمی‌شود؛ اگر شماره یا نام اشتباه است، ویرایشش کنید.");
+      await db.delete(contacts).where(eq(contacts.id, cid));
+      await audit(db, { actorId: c.var.user.id, action: "delete", entity: "contact", entityId: cid, before: { supplierId: id, name: before.name, phone: before.phone } });
+      return c.json({ ok: true });
+    })
+
     .patch("/:id", async (c) => {
       const id = c.req.param("id");
       if (!isUuid(id)) fail(404, "تأمین‌کننده پیدا نشد");
-      const body = await parseBody(c, PatchBody);
+      const { domain: domainIn, ...body } = await parseBody(c, PatchBody);
       const [before] = await db.select().from(suppliers).where(eq(suppliers.id, id));
       if (!before) fail(404, "تأمین‌کننده پیدا نشد");
-      const [after] = await db.update(suppliers).set(body).where(eq(suppliers.id, id)).returning();
+      const patch: Partial<typeof suppliers.$inferInsert> = { ...body };
+      // کلید جست‌وجو/یکتایی نام همراه خود نام به‌روز می‌شود
+      if (body.name) patch.nameKey = squashKey(body.name);
+      if (domainIn !== undefined) {
+        const domain = domainIn ? normalizeDomain(domainIn) : null;
+        if (domainIn && !domain) fail(400, "دامنه نامعتبر است", { domain: "نامعتبر" });
+        if (domain && domain !== before.domain) {
+          const [dup] = await db.select({ id: suppliers.id, name: suppliers.name }).from(suppliers).where(eq(suppliers.domain, domain));
+          if (dup && dup.id !== id) fail(409, `این دامنه قبلاً با نام «${dup.name}» ثبت شده است`, { domain: "تکراری" });
+        }
+        patch.domain = domain;
+      }
+      const [after] = await db.update(suppliers).set(patch).where(eq(suppliers.id, id)).returning();
       await audit(db, {
         actorId: c.var.user.id, action: "update", entity: "supplier", entityId: id,
-        before: { name: before.name, city: before.city, notes: before.notes, doNotContact: before.doNotContact },
-        after: { name: after.name, city: after.city, notes: after.notes, doNotContact: after.doNotContact },
+        before: { name: before.name, domain: before.domain, city: before.city, notes: before.notes, doNotContact: before.doNotContact },
+        after: { name: after.name, domain: after.domain, city: after.city, notes: after.notes, doNotContact: after.doNotContact },
       });
       return c.json({ ok: true });
     });

@@ -116,7 +116,7 @@ export function ScoringRunPanel({ profileId, onProfile, overrides, onOverrides }
                   {overrides.extraKeywords!.map((k, i) => (
                     <li key={`${k.word}-${i}`} className="flex items-center gap-2 rounded-xl bg-surface/60 px-3 py-1.5 text-[11.5px] font-extrabold text-navy">
                       {k.word}<span className="text-[10px] text-mist">{MODES.find((m) => m.id === (k.mode ?? "bonus"))?.label}{k.mode !== "required" ? ` · وزن ${faNum(k.weight ?? 15)}` : ""}</span>
-                      <button className="ms-auto text-mist hover:text-rose-soft" aria-label="حذف" onClick={() => set({ extraKeywords: overrides.extraKeywords!.filter((_, j) => j !== i) })}><Trash2 size={13} /></button>
+                      <button className="ms-auto grid size-7 place-items-center rounded-full text-mist transition hover:bg-rose-soft/10 hover:text-rose-soft" aria-label={`حذف کلیدواژهٔ ${k.word}`} onClick={() => set({ extraKeywords: overrides.extraKeywords!.filter((_, j) => j !== i) })}><Trash2 size={13} /></button>
                     </li>
                   ))}
                 </ul>
@@ -128,7 +128,7 @@ export function ScoringRunPanel({ profileId, onProfile, overrides, onOverrides }
               <div className="flex flex-wrap gap-1.5">
                 {([["torob", "ترب"], ["emalls", "ایمالز"], ["google", "گوگل"], ["web", "وب"], ["custom", "سفارشی"]] as const).map(([k, label]) => (
                   <button key={k} aria-pressed={src[k]} onClick={() => set({ sources: { ...(overrides.sources ?? {}), [k]: !src[k] } })}
-                    className={`rounded-full border px-3 py-1 text-[11px] font-extrabold transition ${src[k] ? "border-vio bg-vio text-white" : "border-navy/12 text-mist hover:text-navy"}`}>{label}</button>
+                    className={`rounded-full border px-3 py-1 text-[11px] font-extrabold transition ${src[k] ? "border-vio bg-vio text-ink" : "border-navy/12 text-mist hover:text-navy"}`}>{label}</button>
                 ))}
               </div>
             </div>

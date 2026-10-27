@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router";
 
 export type ViewId = "dashboard" | "calls" | "suppliers" | "deals" | "accounts" | "request" | "discovery" | "pipeline" | "reports" | "settings";
@@ -70,3 +70,20 @@ export function useApp() {
   if (!ctx) throw new Error("useApp outside provider");
   return ctx;
 }
+
+/* ---------- عنوان تب مرورگر: صفحه‌های جزئیات نام موجودیت را جای عنوان صفحه می‌گذارند ---------- */
+let detailTitle: string | null = null;
+const titleListeners = new Set<() => void>();
+const emitTitle = () => titleListeners.forEach((l) => l());
+
+export function usePageTitle(title: string | null | undefined) {
+  useEffect(() => {
+    if (!title) return;
+    detailTitle = title;
+    emitTitle();
+    return () => { if (detailTitle === title) { detailTitle = null; emitTitle(); } };
+  }, [title]);
+}
+
+export const useDetailTitle = () =>
+  useSyncExternalStore((l) => { titleListeners.add(l); return () => titleListeners.delete(l); }, () => detailTitle);

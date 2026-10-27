@@ -5,7 +5,7 @@ import {
 } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "react-router";
-import { faNum, fmtDateFull, fmtFollowUp, fmtShort, followUpTone, relDay, stageById, type CallStatsDto, type DashboardDto, type PerformanceReportDto, type RequestItemDto } from "@triboon/shared";
+import { faNum, fmtDateFull, fmtFollowUp, fmtShort, followUpTone, fmtAgo, stageById, type CallStatsDto, type DashboardDto, type PerformanceReportDto, type RequestItemDto } from "@triboon/shared";
 import { api } from "../lib/api";
 import { useApp } from "../lib/store";
 import { useCan, useMe } from "../lib/auth";
@@ -148,7 +148,7 @@ export default function Dashboard() {
             </header>
             <div className="space-y-2">
               {d.requests.map((r) => (
-                <button key={r.id} onClick={() => navigate(`/discovery?request=${r.id}`)}
+                <button key={r.id} onClick={() => navigate(`/request/${r.id}`)}
                   className="light-inset flex w-full items-center gap-3 rounded-2xl p-3 text-start transition hover:border-mint/30 hover:bg-panel">
                   <span className="ltr rounded-lg bg-vio/8 px-2 py-1 text-[9.5px] font-black text-vio">{r.code}</span>
                   <span className="min-w-0 flex-1">
@@ -171,7 +171,7 @@ export default function Dashboard() {
                     {a.kind === "deal" ? <Trophy size={13} className="text-growth" /> : <PhoneCall size={13} className="text-vio" />}
                   </span>
                   <p className="text-[11.5px] font-bold leading-5 text-navy" dir="auto">{a.text}</p>
-                  <p className="mt-0.5 text-[9.5px] font-bold text-mist/70">{a.at ? relDay(new Date(a.at)) : ""}{a.by ? ` · ${a.by}` : ""}</p>
+                  <p className="mt-0.5 text-[9.5px] font-bold text-mist">{fmtAgo(a.at) ?? ""}{a.by ? ` · ${a.by}` : ""}</p>
                 </li>
               ))}
             </ol>
@@ -197,7 +197,7 @@ function KpiCard({ icon, tint, label, value, text, suffix = "", foot, onClick }:
         {text ?? <><CountUp value={value ?? 0} /><span className="text-[11px] font-extrabold text-mist">{suffix}</span></>}
       </div>
       <div className="mt-0.5 text-[10.5px] font-extrabold text-navy/80">{label}</div>
-      <div className="mt-1 text-[9.5px] font-bold leading-4 text-mist/80">{foot}</div>
+      <div className="mt-1 text-[9.5px] font-bold leading-4 text-mist">{foot}</div>
     </Comp>
   );
 }
@@ -210,7 +210,8 @@ function TeamPulse() {
   const manager = can("settings.view");
   const team = useQuery({ queryKey: ["performance", "today"], queryFn: () => api<PerformanceReportDto>("/reports/performance?range=day"), enabled: manager });
   const mine = useQuery({ queryKey: ["requests", "list", "me-active"], queryFn: () => api<RequestItemDto[]>("/requests?assignee=me&status=in_progress") });
-  const rows = (team.data?.users ?? []).filter((u) => u.role !== "admin" || u.calls > 0).sort((a, b) => b.calls - a.calls).slice(0, 6);
+  // کارشناس‌های فعال؛ مدیر سیستم فقط اگر امروز تماس داشته، و غیرفعال فقط اگر سرنخ عقب‌افتاده دارد (باید به نفر دیگری سپرده شود)
+  const rows = (team.data?.users ?? []).filter((u) => (u.active && u.role !== "admin") || u.calls > 0 || (!u.active && u.overdue > 0)).sort((a, b) => b.calls - a.calls).slice(0, 6);
   const target = team.data?.targets.dailyCalls ?? 0;
   if (!manager && !(mine.data?.length)) return null;
   return (
@@ -227,10 +228,17 @@ function TeamPulse() {
       </header>
       {manager ? (
         <div className="grid gap-2.5 sm:grid-cols-2 xl:grid-cols-3">
+          {team.data && rows.length === 0 && (
+            <p className="col-span-full rounded-2xl bg-surface/50 px-4 py-5 text-center text-[11.5px] font-bold text-mist">
+              هنوز کارشناس فعالی نیست.{can("users.manage") && <> <button onClick={() => navigate("/settings/users")} className="font-extrabold text-mint-deep underline">افزودن کاربر</button></>}
+            </p>
+          )}
           {rows.map((u) => (
-            <div key={u.userId} className="light-inset rounded-2xl p-3">
-              <div className="flex items-center gap-2"><Avatar name={u.name} color={colorFor(u.name)} size={26} /><span className="text-[12.5px] font-extrabold text-navy-deep">{u.name}</span>
+            <div key={u.userId} className={`light-inset rounded-2xl p-3 ${u.active ? "" : "border-dashed"}`}>
+              <div className="flex flex-wrap items-center gap-2"><Avatar name={u.name} color={colorFor(u.name)} size={26} /><span className="text-[12.5px] font-extrabold text-navy-deep">{u.name}</span>
+                {!u.active && <Chip tone="mist" className="text-[10px]">غیرفعال</Chip>}
                 {u.overdue > 0 && <Chip tone="rose" className="ms-auto">{faNum(u.overdue)} عقب‌افتاده</Chip>}</div>
+              {!u.active && u.overdue > 0 && <p className="mt-1.5 text-[10.5px] font-bold text-mist">سرنخ‌هایش را از صفحهٔ هر نیاز به نفر فعال بسپارید.</p>}
               <div className="mt-2 flex items-baseline justify-between text-[11px] font-bold text-mist">
                 <span><b className="text-[15px] font-black tabular-nums text-navy-deep">{faNum(u.calls)}</b>{target ? ` از ${faNum(target)}` : ""} تماس امروز</span>
                 <span>{faNum(u.deals)} توافق</span>

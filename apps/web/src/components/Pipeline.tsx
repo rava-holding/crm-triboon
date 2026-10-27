@@ -7,7 +7,7 @@ import {
   ArrowLeft, CalendarClock, Clock, Coins, MessageSquare, StickyNote, ExternalLink, GitMerge, GripVertical, LayoutGrid, List, MoreVertical, PhoneCall, Trophy, UserRound, X, XCircle,
 } from "lucide-react";
 import {
-  LOST_REASONS, OUTCOME_LABELS, STAGES, faNum, fmtDate, addDaysIso, fmtFollowUp, fmtShort, fmtTime, fmtToman, followUpTone, relDay, tehranIsoDate, stageById,
+  LOST_REASONS, OUTCOME_LABELS, STAGES, faNum, fmtDate, addDaysIso, fmtFollowUp, fmtShort, fmtTime, fmtToman, followUpTone, fmtAgo, tehranIsoDate, stageById,
   type BoardDto, type CallOutcome, type DashboardDto, type DealDto, type LeadCardDto, type StageId,
 } from "@triboon/shared";
 import { api, ApiError } from "../lib/api";
@@ -19,7 +19,7 @@ import { atTehran } from "../lib/followup";
 import { LogCallModal, NoteModal, type LogCallTarget } from "./LogCallModal";
 import { DealLinesSummary } from "../pages/Deals";
 import { assigneeSelectOptions, useAssignees } from "../lib/assignees";
-import { Avatar, Chip, colorFor, DetailModeToggle, Drawer, EmptyHint, Modal, PhoneActions, Select } from "./ui";
+import { Avatar, Chip, colorFor, DetailModeToggle, Drawer, EmptyHint, Modal, PhoneActions, Select, initialOf } from "./ui";
 
 const dateOf = (iso: string | null) => (iso ? new Date(iso) : null);
 const invalidate = (qc: ReturnType<typeof useQueryClient>) => {
@@ -108,7 +108,7 @@ export default function Pipeline() {
           <div className="me-2 flex rounded-full border border-navy/12 bg-panel p-0.5" role="group" aria-label="نحوهٔ نمایش">
             {([["board", "کانبان", LayoutGrid], ["list", "لیست", List]] as const).map(([id, label, Icon]) => (
               <button key={id} onClick={() => setView(id)} aria-pressed={view === id}
-                className={`flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-extrabold transition ${view === id ? "bg-vio text-white" : "text-mist hover:text-navy"}`}><Icon size={13} /> {label}</button>
+                className={`flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-extrabold transition ${view === id ? "bg-vio text-ink" : "text-mist hover:text-navy"}`}><Icon size={13} /> {label}</button>
             ))}
           </div>
           <span className="text-[10px] font-black text-mist">کارشناس:</span>
@@ -126,7 +126,7 @@ export default function Pipeline() {
 
       {cols && view === "board" && (
         <div className="relative">
-          <div className="scroll-thin -mx-4 flex h-[calc(100dvh-200px)] min-h-[420px] snap-x snap-mandatory gap-3 overflow-x-auto px-4 pb-2 sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8 scroll-px-4 sm:scroll-px-6 lg:scroll-px-8">
+          <div tabIndex={0} role="region" aria-label="ستون‌های کانبان (با کلیدهای جهت اسکرول می‌شود)" className="scroll-thin -mx-4 flex h-[calc(100dvh-200px)] min-h-[420px] snap-x snap-mandatory gap-3 overflow-x-auto px-4 pb-2 sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8 scroll-px-4 sm:scroll-px-6 lg:scroll-px-8">
             {STAGES.map((stage) => {
               const col = cols[stage.id];
               const isOver = overStage === stage.id;
@@ -144,9 +144,9 @@ export default function Pipeline() {
                     <span className="size-2.5 rounded-full shadow-sm" style={{ background: stage.color }} />
                     <h3 className="text-[12.5px] font-black text-navy-deep">{stage.title}</h3>
                     <span className="rounded-full bg-panel/90 px-2 py-0.5 text-[10px] font-black tabular-nums" style={{ color: stage.color }}>{faNum(col.total)}</span>
-                    <span className="mr-auto text-[9.5px] font-bold text-mist/80 tabular-nums">{col.value > 0 ? fmtShort(col.value) : ""}</span>
+                    <span className="mr-auto text-[9.5px] font-bold text-mist tabular-nums">{col.value > 0 ? fmtShort(col.value) : ""}</span>
                   </header>
-                  <p className="px-3.5 pb-2 text-[9px] font-bold text-mist/70">{stage.hint}</p>
+                  <p className="px-3.5 pb-2 text-[9px] font-bold text-mist">{stage.hint}</p>
                   <div className="scroll-thin min-h-0 flex-1 space-y-2 overflow-y-auto px-2.5 pb-3">
                     <AnimatePresence>
                       {col.cards.map((d) => (
@@ -189,7 +189,7 @@ function Stat({ label, value, color }: { label: string; value: string; color: st
 const Divider = () => <span className="hidden h-8 w-px bg-navy/10 sm:block" />;
 function FilterChip({ children, on, onClick }: { children: React.ReactNode; on: boolean; onClick: () => void }) {
   return (
-    <button onClick={onClick} className={`rounded-full border px-3 py-1 text-[10.5px] font-extrabold transition ${on ? "border-vio bg-vio text-white" : "border-navy/12 bg-panel text-mist hover:text-navy"}`}>
+    <button onClick={onClick} className={`rounded-full border px-3 py-1 text-[10.5px] font-extrabold transition ${on ? "border-vio bg-vio text-ink" : "border-navy/12 bg-panel text-mist hover:text-navy"}`}>
       {children}
     </button>
   );
@@ -222,7 +222,7 @@ function LeadCard({ lead: d, stageColor, dragging, menuOpen, onMenuToggle, onMen
           </button>
           <div className="relative shrink-0">
             <button onClick={onMenuToggle} aria-label="انتقال"
-              className="grid size-6.5 place-items-center rounded-lg text-mist/50 transition hover:bg-surface hover:text-navy sm:opacity-0 sm:group-hover:opacity-100">
+              className="grid size-6.5 place-items-center rounded-lg text-mist transition hover:bg-surface hover:text-navy sm:opacity-0 sm:group-hover:opacity-100">
               <MoreVertical size={14} />
             </button>
             <AnimatePresence>
@@ -231,7 +231,7 @@ function LeadCard({ lead: d, stageColor, dragging, menuOpen, onMenuToggle, onMen
                   <button className="fixed inset-0 z-20 cursor-default" onClick={onMenuClose} aria-label="بستن منو" />
                   <motion.div initial={{ opacity: 0, y: -6, scale: 0.96 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: -6, scale: 0.96 }}
                     className="glass-strong absolute left-0 top-full z-30 mt-1 w-44 rounded-xl p-1.5">
-                    <p className="px-2.5 pb-1 pt-1.5 text-[9px] font-black text-mist/80">انتقال به…</p>
+                    <p className="px-2.5 pb-1 pt-1.5 text-[9px] font-black text-mist">انتقال به…</p>
                     {STAGES.filter((s) => s.id !== d.stage).map((s) => (
                       <button key={s.id} onClick={() => onMove(s.id)}
                         className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-[11px] font-extrabold text-navy transition hover:bg-surface/80">
@@ -347,7 +347,7 @@ function LeadDrawer({ leadId }: { leadId: string }) {
               <div className="rounded-2xl border border-navy/8 bg-surface/50 p-3.5">
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[10.5px] font-black text-mist">
                   {last ? <>آخرین اقدام: <span className="text-navy">{KIND[last.kind]}{last.kind === "message" && last.channel ? ` ${CH[last.channel]}` : ""}{last.kind === "message" ? (last.direction === "in" ? " (دریافتی)" : " (ارسالی)") : ""}</span></> : "آخرین اقدام"}
-                  {last?.at && <span>· {fmtDate(new Date(last.at))} · {relDay(new Date(last.at))}</span>}
+                  {last?.at && <span>· {fmtAgo(last.at)} · {fmtDate(new Date(last.at))}</span>}
                   {last?.by && <span>· {last.by}</span>}
                 </div>
                 {last ? (
@@ -382,7 +382,7 @@ function LeadDrawer({ leadId }: { leadId: string }) {
           <ul className="space-y-2">
             {d.contacts.slice(0, allContacts ? 12 : 3).map((c, i) => (
               <li key={c.id} className={`flex items-center gap-3 rounded-2xl border p-3 ${i === 0 ? "border-mint/40 bg-mint/[0.05]" : "border-navy/8 bg-panel"}`}>
-                <span className="grid size-9 shrink-0 place-items-center rounded-full bg-surface text-[13px] font-black text-navy">{(c.name ?? "؟").trim().charAt(0)}</span>
+                <span className="grid size-9 shrink-0 place-items-center rounded-full bg-surface text-[13px] font-black text-navy">{initialOf(c.name ?? "؟")}</span>
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-[13px] font-extrabold text-navy-deep">{c.name ?? "بدون نام"}</span>
                   {!c.phone && <span className="text-[11px] font-bold text-mist">{c.channel === "whatsapp" ? "واتس‌اپ" : c.channel === "meet" ? "گوگل میت" : "بدون شماره"}</span>}
@@ -445,7 +445,7 @@ function LeadDrawer({ leadId }: { leadId: string }) {
                   {a.contact && <span className="text-[10px] font-bold text-mist">با {a.contact}</span>}
                 </div>
                 {a.text && <p className="mt-1 text-[11px] font-bold leading-5 text-navy">{a.text}</p>}
-                <p className="mt-0.5 text-[9px] font-bold text-mist/70">{a.at ? `${fmtDate(new Date(a.at))} · ${fmtTime(new Date(a.at))}` : "تاریخ نامشخص"}{a.by ? ` · ${a.by}` : ""}</p>
+                <p className="mt-0.5 text-[9px] font-bold text-mist">{a.at ? `${fmtDate(new Date(a.at))} · ${fmtTime(new Date(a.at))}` : "تاریخ نامشخص"}{a.by ? ` · ${a.by}` : ""}</p>
               </li>
             ))}
           </ol>

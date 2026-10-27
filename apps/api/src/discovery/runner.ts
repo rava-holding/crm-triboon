@@ -6,7 +6,7 @@ import { readSetting } from "../routes/settings";
 import { searchWeb, hitsToShops } from "./websearch";
 import { reachSearch } from "../integrations/reach";
 import { isMarketplace, searchEmalls, searchGenericPage, searchTorob, type FoundShop } from "./sources";
-import { applyOverrides, sanitizeConfig, type ScoringConfig, type ScoringOverrides } from "@triboon/shared";
+import { applyOverrides, sanitizeConfig, type ScoringConfig, type ScoringOverrides, faNum } from "@triboon/shared";
 import { loadProfile } from "../scoring/profiles";
 import { attachAiAnswers, attachSiteText, buildFacts, rankAll, type RawCandidate } from "../scoring/rank";
 
@@ -57,7 +57,7 @@ async function runJob(deps: AppDeps, jobId: number, requestId: number, query: st
       try {
         const hits = (await Promise.all([reachSearch(`خرید ${q}`, 8), reachSearch(`فروشگاه اینترنتی ${q}`, 8)])).flat().filter((h) => h.url).map((h) => ({ link: h.url!, title: h.title ?? "" }));
         const shops = hitsToShops(hits, "web", q);
-        log(`جست‌وجوی وب (Exa) «${q}»: ${shops.length} دامنه`);
+        log(`جست‌وجوی وب (Exa) «${q}»: ${faNum(shops.length)} دامنه`);
         found.push(...shops);
       } catch (e) { log(`جست‌وجوی وب: ${e instanceof Error ? e.message : "خطا"}`); }
     }
@@ -85,7 +85,7 @@ async function runJob(deps: AppDeps, jobId: number, requestId: number, query: st
       if (!cur.city && s.city) cur.city = s.city;
     }
   }
-  if (marketplaces) log(`${marketplaces} نتیجه از بازارچه‌ها (باسلام، دیجی‌کالا…) کنار گذاشته شد`);
+  if (marketplaces) log(`${faNum(marketplaces)} نتیجه از بازارچه‌ها (باسلام، دیجی‌کالا…) کنار گذاشته شد`);
   const domains = [...byDomain.keys()];
   const existing = domains.length ? await db.select({ id: suppliers.id, domain: suppliers.domain, dnc: suppliers.doNotContact }).from(suppliers).where(inArray(suppliers.domain, domains)) : [];
   const existingBy = new Map(existing.map((s) => [s.domain!, s]));
@@ -97,7 +97,7 @@ async function runJob(deps: AppDeps, jobId: number, requestId: number, query: st
     return !ex || (!ex.dnc && !alreadyLead.has(ex.id));
   });
   for (const r of fresh) r.existingSupplierId = existingBy.get(r.domain)?.id ?? null;
-  log(`${fresh.length} فروشگاه تازه (از ${byDomain.size} یافت‌شده)`);
+  log(`${faNum(fresh.length)} فروشگاه تازه (از ${faNum(byDomain.size)} یافت‌شده)`);
 
   // امتیازدهی با پروفایل: سایت‌ها و پاسخ هوشمند فقط وقتی معیارش هست
   await attachSiteText(cfg, fresh, log);
@@ -113,7 +113,7 @@ async function runJob(deps: AppDeps, jobId: number, requestId: number, query: st
     ranked.sort((a, b) => b.score - a.score);
   }
   const dropped = fresh.length - ranked.length;
-  if (dropped > 0) log(`${dropped} کاندید طبق فیلترهای پروفایل (حداقل امتیاز ${cfg.minScore}، شرط‌های الزامی، فهرست حذف) کنار گذاشته شد`);
+  if (dropped > 0) log(`${faNum(dropped)} کاندید طبق فیلترهای پروفایل (حداقل امتیاز ${faNum(cfg.minScore)}، شرط‌های الزامی، فهرست حذف) کنار گذاشته شد`);
 
   if (ranked.length) {
     await db.insert(discoveryCandidates).values(ranked.map(({ raw, score, reason, breakdown, facts: f }) => ({

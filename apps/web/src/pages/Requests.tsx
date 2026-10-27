@@ -1,19 +1,168 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ClipboardList, Inbox, Radar, SquarePen } from "lucide-react";
+import { ChevronLeft, ChevronRight, ClipboardList, Inbox, Plus, Radar, Search, SquarePen } from "lucide-react";
 import {
-  PURPOSES, PURPOSE_LABELS, REQUEST_STATUS_LABELS, faNum, fmtDate, fmtInput, fmtShort, parseToman,
-  type NewRequestBody, type Purpose, type RequestItemDto, type SupplierFiltersDto,
+  PURPOSES, PURPOSE_LABELS, REQUEST_STATUSES, REQUEST_STATUS_LABELS, faNum, fmtDate, fmtInput, fmtShort, parseToman,
+  type NewRequestBody, type Purpose, type RequestItemDto, type RequestPageDto, type RequestStatus, type SupplierFiltersDto,
 } from "@triboon/shared";
 import { api, ApiError, uploadFile } from "../lib/api";
 import { useCan } from "../lib/auth";
 import { useApp } from "../lib/store";
 import { assigneeSelectOptions, useAssignees } from "../lib/assignees";
-import { Chip, Combobox, EmptyHint, Field, Select } from "../components/ui";
+import { Chip, Combobox, EmptyHint, Field, Modal, Select } from "../components/ui";
+import { useConfirm } from "../components/ConfirmDialog";
 import { FilePicker, LinksEditor, PendingFiles, type LinkItem } from "../components/RequestExtras";
-import { useNavigate } from "react-router";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 
+const STATUS_TONE: Record<RequestStatus, string> = { open: "sky", in_progress: "navy", done: "growth", cancelled: "rose" };
+const PAGE = 30;
+
+/** صفحهٔ «نیازها»: اول فهرست؛ فرم ثبت فقط با «ثبت نیاز جدید» (آدرس ‎#new) در پنجره باز می‌شود. */
 export default function RequestsPage() {
+  const can = useCan();
+  const qc = useQueryClient();
+  const navigate = useNavigate();
+  const location = useLocation();
+  const { toast } = useApp();
+  const confirm = useConfirm();
+  const ops = can("pipeline.work");
+
+  // فیلترهای فهرست در آدرس صفحه می‌مانند (لینک «نیازهای من» منو، برگشت از صفحهٔ نیاز، اشتراک لینک)
+  const [params, setParams] = useSearchParams();
+  const filter = (ops && ["unassigned", "me"].includes(params.get("assignee") ?? "") ? params.get("assignee") : "all") as "all" | "unassigned" | "me";
+  const status = params.get("status") ?? "";
+  const page = Math.max(1, Number(params.get("page")) || 1);
+  const [q, setQ] = useState(params.get("q") ?? "");
+  const setParam = (k: string, v: string | null) => setParams((p) => {
+    const n = new URLSearchParams(p);
+    if (v) n.set(k, v); else n.delete(k);
+    if (k !== "page") n.delete("page");
+    return n;
+  }, { replace: true, preventScrollReset: true });
+  useEffect(() => {
+    const t = setTimeout(() => { if ((params.get("q") ?? "") !== q.trim()) setParam("q", q.trim() || null); }, 300);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [q]);
+  const listQs = new URLSearchParams({ paged: "1", limit: String(PAGE), offset: String((page - 1) * PAGE) });
+  if (filter !== "all") listQs.set("assignee", filter);
+  if (status) listQs.set("status", status);
+  if (params.get("q")) listQs.set("q", params.get("q")!);
+  const list = useQuery({ queryKey: ["requests", "list", listQs.toString()], queryFn: () => api<RequestPageDto>(`/requests?${listQs}`), placeholderData: (prev) => prev });
+  const pages = Math.max(1, Math.ceil((list.data?.total ?? 0) / PAGE));
+  const filtered = !!(params.get("q") || status || filter !== "all");
+
+  const assignees = useAssignees();
+  const canAssign = can("requests.assign");
+  const assign = useMutation({
+    mutationFn: ({ id, assigneeId }: { id: number; assigneeId: string }) => api(`/requests/${id}/assign`, { method: "POST", body: { assigneeId, cascadeLeads: false } }),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["requests"] }); qc.invalidateQueries({ queryKey: ["dashboard"] }); toast("مسئول نیاز تغییر کرد", "success"); },
+    onError: (e) => toast(e instanceof ApiError ? e.message : "اساین نشد", "danger"),
+  });
+
+  // پنجرهٔ ثبت: با ‎#new در آدرس باز است؛ دکمهٔ «بازگشت» مرورگر/موبایل هم آن را می‌بندد
+  const newOpen = location.hash === "#new";
+  const [dirty, setDirty] = useState(false);
+  const openNew = () => navigate({ search: location.search, hash: "new" }, { state: { inPage: true } });
+  const dropNew = () => {
+    setDirty(false);
+    if ((location.state as { inPage?: boolean } | null)?.inPage) navigate(-1);
+    else navigate({ search: location.search, hash: "" }, { replace: true });
+  };
+  const closeNew = async () => {
+    if (dirty && !(await confirm.yes({ title: "از ثبت نیاز منصرف می‌شوید؟", message: "اطلاعاتی که در فرم وارد کرده‌اید ذخیره نمی‌شود.", confirmLabel: "بله، بسته شود", danger: true }))) return;
+    dropNew();
+  };
+
+  return (
+    <section className="glass rounded-3xl p-4 sm:p-6" aria-labelledby="req-list-title">
+      <header className="flex flex-wrap items-center gap-3">
+        <h2 id="req-list-title" className="flex items-center gap-2 text-[16px] font-black text-navy-deep">
+          <Inbox size={17} className="text-mint" /> {ops ? "همهٔ نیازها" : "نیازهای سازمان شما"}
+          {list.data && <span className="text-[12px] font-bold text-mist">({faNum(list.data.total)})</span>}
+        </h2>
+        {can("requests.create") && (
+          <button onClick={openNew} className="btn-triboon ms-auto whitespace-nowrap px-4 py-2.5 text-[12.5px]"><Plus size={15} strokeWidth={2.6} /> ثبت نیاز جدید</button>
+        )}
+      </header>
+
+      <div className="mt-4 flex flex-wrap items-center gap-2">
+        <div className="relative min-w-[200px] flex-1">
+          <Search size={14} className="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 text-mist" />
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="جست‌وجوی عنوان یا کد نیاز" aria-label="جست‌وجوی نیاز" className="field rounded-full! py-2.5! pr-10! text-[12.5px]" />
+        </div>
+        <Select pill value={status} ariaLabel="وضعیت نیاز" onChange={(v) => setParam("status", v || null)}
+          options={[{ value: "", label: "همهٔ وضعیت‌ها" }, { value: "active", label: "باز و در جریان" }, ...REQUEST_STATUSES.map((st) => ({ value: st, label: REQUEST_STATUS_LABELS[st] }))]} />
+        {ops && (
+          <div role="tablist" aria-label="مسئول" className="flex rounded-full border border-navy/10 bg-panel/70 p-1">
+            {([["all", "همه"], ["unassigned", "بدون مسئول"], ["me", "سپرده به من"]] as const).map(([id, label]) => (
+              <button key={id} role="tab" aria-selected={filter === id} onClick={() => setParam("assignee", id === "all" ? null : id)}
+                className={`rounded-full px-3.5 py-1.5 text-[11.5px] font-extrabold transition ${filter === id ? "bg-mint/10 text-mint-deep" : "text-navy/80 hover:bg-surface/70"}`}>{label}</button>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <div className={`mt-4 space-y-2 transition-opacity ${list.isFetching && list.isPlaceholderData ? "opacity-60" : ""}`}>
+        {list.isPending && <p className="py-8 text-center text-[12px] font-bold text-mist">در حال بارگذاری…</p>}
+        {list.isError && <p className="py-8 text-center text-[12px] font-bold text-rose-soft">فهرست بارگذاری نشد. <button onClick={() => list.refetch()} className="underline">تلاش دوباره</button></p>}
+        {list.data?.items.length === 0 && (
+          filtered ? (
+            <EmptyHint icon={<Inbox size={20} />} text="نیازی با این فیلترها پیدا نشد" />
+          ) : (
+            <div className="space-y-3 py-6 text-center">
+              <EmptyHint icon={<Inbox size={20} />} text="هنوز نیازی ثبت نشده." />
+              {can("requests.create") && <button onClick={openNew} className="btn-triboon px-5 py-2.5 text-[12.5px]"><Plus size={15} /> ثبت اولین نیاز</button>}
+            </div>
+          )
+        )}
+        {list.data?.items.map((r) => (
+          <div key={r.id} className="light-inset flex flex-wrap items-center gap-x-3 gap-y-2 rounded-2xl p-3 sm:px-4">
+            <span className="ltr shrink-0 rounded-lg bg-vio/8 px-2 py-1 text-[10px] font-black text-vio">{r.code}</span>
+            <div className="min-w-[160px] flex-1">
+              <Link to={`/request/${r.id}`} className="block max-w-full truncate text-start text-[13px] font-extrabold text-navy-deep hover:underline">{r.title}</Link>
+              <div className="mt-0.5 truncate text-[10.5px] font-bold text-mist">
+                {[r.product, r.organization, r.quantity, r.estimatedValue ? fmtShort(r.estimatedValue) : null, fmtDate(new Date(r.createdAt))].filter(Boolean).join(" · ")}
+              </div>
+            </div>
+            <Chip tone={STATUS_TONE[r.status]}>{REQUEST_STATUS_LABELS[r.status]}</Chip>
+            {r.leads.won > 0 ? <Chip tone="growth">{faNum(r.leads.won)} توافق</Chip>
+              : r.leads.active > 0 ? <Chip tone="gold">{faNum(r.leads.active)} سرنخ فعال</Chip>
+              : <Chip tone="mist">{r.leads.total ? "سرنخ‌ها بسته شد" : "در انتظار کشف"}</Chip>}
+            {ops && (canAssign ? (
+              <Select pill value={r.assigneeId ?? ""} ariaLabel={`مسئول ${r.code}`} placeholder="بدون مسئول"
+                onChange={(v) => v && assign.mutate({ id: r.id, assigneeId: v })}
+                options={assigneeSelectOptions(assignees.data, { id: r.assigneeId, name: r.assignee }, "بدون مسئول")} />
+            ) : r.assignee ? <Chip tone="vio">{r.assignee}</Chip> : <Chip tone="mist">بدون مسئول</Chip>)}
+            <span className="flex shrink-0 items-center gap-1.5">
+              <Link to={`/request/${r.id}`} aria-label={`پیگیری نیاز ${r.code}`} title="پیگیری نیاز"
+                className="grid size-8 place-items-center rounded-full bg-surface text-mist transition hover:bg-vio hover:text-ink"><ClipboardList size={14} /></Link>
+              {ops && (
+                <Link to={`/discovery?request=${r.id}`} aria-label={`کشف تأمین‌کننده برای ${r.code}`} title="کشف تأمین‌کننده"
+                  className="grid size-8 place-items-center rounded-full bg-surface text-mist transition hover:bg-mint hover:text-white"><Radar size={14} /></Link>
+              )}
+            </span>
+          </div>
+        ))}
+      </div>
+
+      {pages > 1 && (
+        <nav aria-label="صفحه‌بندی نیازها" className="mt-5 flex items-center justify-between gap-2">
+          <button disabled={page <= 1} onClick={() => setParam("page", String(page - 1))} className="btn-ghost px-3.5 py-2 text-[11.5px] disabled:opacity-40"><ChevronRight size={14} /> قبلی</button>
+          <span className="text-[11.5px] font-bold text-mist">صفحهٔ {faNum(page)} از {faNum(pages)}</span>
+          <button disabled={page >= pages} onClick={() => setParam("page", String(page + 1))} className="btn-ghost px-3.5 py-2 text-[11.5px] disabled:opacity-40">بعدی <ChevronLeft size={14} /></button>
+        </nav>
+      )}
+
+      <Modal open={newOpen} onClose={() => void closeNew()} wide label="ثبت نیاز جدید">
+        {newOpen && <NewRequestForm onDirty={setDirty} onCancel={() => void closeNew()} onCreated={dropNew} />}
+      </Modal>
+    </section>
+  );
+}
+
+/** فرم ثبت نیاز (داخل پنجره). تیم تهاتر بعد از ثبت به کشف می‌رود؛ شرکت گروه به فهرست برمی‌گردد. */
+function NewRequestForm({ onDirty, onCancel, onCreated }: { onDirty: (d: boolean) => void; onCancel: () => void; onCreated: () => void }) {
   const can = useCan();
   const qc = useQueryClient();
   const navigate = useNavigate();
@@ -33,16 +182,12 @@ export default function RequestsPage() {
   const [dup, setDup] = useState<{ id: number; code: string; title: string } | null>(null);
   const [lastPickedName, setLastPickedName] = useState("");
 
+  const dirty = !!(title.trim() || productId || qty.trim() || value || orgId || description.trim() || links.length || files.length);
+  useEffect(() => onDirty(dirty), [dirty, onDirty]);
+
   const filters = useQuery({ queryKey: ["suppliers", "filters"], queryFn: () => api<SupplierFiltersDto>("/suppliers/filters"), staleTime: 10 * 60_000, enabled: ops });
-  const [filter, setFilter] = useState<"all" | "unassigned" | "me">("all");
-  const list = useQuery({ queryKey: ["requests", "list", filter], queryFn: () => api<RequestItemDto[]>(`/requests${filter === "all" ? "" : `?assignee=${filter}`}`) });
-  const assignees = useAssignees();
-  const canAssign = can("requests.assign");
-  const assign = useMutation({
-    mutationFn: ({ id, assigneeId }: { id: number; assigneeId: string }) => api(`/requests/${id}/assign`, { method: "POST", body: { assigneeId, cascadeLeads: false } }),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ["requests"] }); qc.invalidateQueries({ queryKey: ["dashboard"] }); toast("مسئول نیاز تغییر کرد", "success"); },
-    onError: (e) => toast(e instanceof ApiError ? e.message : "اساین نشد", "danger"),
-  });
+  // محصولات برای همه (شرکت گروه هم محصول را جست‌وجو و انتخاب می‌کند)
+  const products = useQuery({ queryKey: ["catalog", "products"], queryFn: () => api<{ id: number; name: string; categoryId: number | null }[]>("/catalog/products"), staleTime: 10 * 60_000 });
 
   const create = useMutation({
     mutationFn: async (body: NewRequestBody) => {
@@ -57,8 +202,9 @@ export default function RequestsPage() {
       qc.invalidateQueries({ queryKey: ["dashboard"] });
       toast(`نیاز ${r.code} ثبت شد`, "success");
       if (failed) toast(`${faNum(failed)} پیوست آپلود نشد؛ از صفحهٔ نیاز دوباره امتحان کنید`, "danger");
-      setTitle(""); setProductId(""); setQty(""); setValue(""); setErr(null); setDescription(""); setLinks([]); setFiles([]); setDup(null); setLastPickedName("");
+      onDirty(false);
       if (ops) navigate(`/discovery?request=${r.id}`);
+      else onCreated();
     },
     onError: (e) => {
       if (e instanceof ApiError && e.status === 409 && e.body?.duplicate) { setDup(e.body.duplicate as { id: number; code: string; title: string }); setErr(null); return; }
@@ -69,6 +215,7 @@ export default function RequestsPage() {
   const createProduct = async (name: string) => {
     const p = await api<{ id: number; name: string; categoryId: number | null; existing: boolean }>("/catalog/products", { method: "POST", body: { name } });
     await qc.invalidateQueries({ queryKey: ["suppliers", "filters"] });
+    await qc.invalidateQueries({ queryKey: ["catalog", "products"] });
     toast(p.existing ? `«${p.name}» از قبل در فهرست بود` : `محصول «${p.name}» اضافه شد`, p.existing ? "info" : "success");
     return { value: String(p.id), label: p.name };
   };
@@ -82,7 +229,7 @@ export default function RequestsPage() {
   const pickProduct = (v: string, label?: string) => {
     setProductId(v);
     setDup(null);
-    const p = filters.data?.products.find((x) => String(x.id) === v) ?? (v && label ? { id: Number(v), name: label } : undefined);
+    const p = products.data?.find((x) => String(x.id) === v) ?? (v && label ? { id: Number(v), name: label } : undefined);
     // عنوان فقط وقتی خالی است یا خودمان قبلاً پرش کرده‌ایم جایگزین می‌شود
     if (p && (!title.trim() || title === lastPickedName)) { setTitle(p.name); setLastPickedName(p.name); }
   };
@@ -101,118 +248,78 @@ export default function RequestsPage() {
   };
 
   return (
-    <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_560px]">
-      <form onSubmit={submit} className="glass space-y-4 rounded-3xl p-5 sm:p-7">
-        <div>
-          <h2 className="flex items-center gap-2 text-[17px] font-black text-navy-deep"><SquarePen size={18} className="text-mint" /> ثبت نیاز جدید</h2>
-          <p className="mt-1 text-[11.5px] font-bold leading-6 text-mist">
-            {ops ? "نیاز را ثبت کنید تا در «کشف تأمین‌کننده» برایش تأمین‌کننده پیدا و به پایپ‌لاین اضافه شود."
-              : "نیاز برای سازمان شما ثبت می‌شود و تیم تهاتر تأمین‌کننده را پیدا می‌کند."}
-          </p>
-        </div>
+    <form onSubmit={submit} className="space-y-4">
+      <div className="pe-10">
+        <h2 className="flex items-center gap-2 text-[17px] font-black text-navy-deep"><SquarePen size={18} className="text-mint" /> ثبت نیاز جدید</h2>
+        <p className="mt-1 text-[11.5px] font-bold leading-6 text-mist">
+          {ops ? "نیاز را ثبت کنید تا در «کشف تأمین‌کننده» برایش تأمین‌کننده پیدا و به پایپ‌لاین اضافه شود."
+            : "نیاز برای سازمان شما ثبت می‌شود و تیم تهاتر تأمین‌کننده را پیدا می‌کند."}
+        </p>
+      </div>
 
-        <Field label="عنوان نیاز" error={err?.fields?.title}>
-          <input value={title} onChange={(e) => setTitle(e.target.value)} className="field" placeholder="مثلاً: میکروفون برای استودیو" autoFocus />
+      <Field label="عنوان نیاز" error={err?.fields?.title}>
+        <input value={title} onChange={(e) => setTitle(e.target.value)} className="field" placeholder="مثلاً: میکروفون برای استودیو" autoFocus />
+      </Field>
+
+      <div className={`grid gap-3 ${ops ? "sm:grid-cols-2" : ""}`}>
+        <Field label="محصول" hint="جست‌وجو یا افزودن">
+          <Combobox value={productId} onChange={pickProduct} placeholder="انتخاب یا جست‌وجوی محصول" emptyLabel="— بدون محصول —" createNoun="محصول" ariaLabel="محصول"
+            options={(products.data ?? []).map((p) => ({ value: String(p.id), label: p.name }))} onCreate={createProduct} />
         </Field>
-
         {ops && (
-          <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="محصول" hint="جست‌وجو کنید؛ اگر نبود اضافه‌اش کنید">
-              <Combobox value={productId} onChange={pickProduct} placeholder="انتخاب یا جست‌وجوی محصول" emptyLabel="— بدون محصول —" createNoun="محصول" ariaLabel="محصول"
-                options={(filters.data?.products ?? []).map((p) => ({ value: String(p.id), label: p.name }))} onCreate={createProduct} />
-            </Field>
-            <Field label="شرکت درخواست‌دهنده" hint="جست‌وجو یا افزودن">
-              <Combobox value={orgId} onChange={setOrgId} placeholder="انتخاب یا جست‌وجوی شرکت" emptyLabel="— بدون شرکت —" createNoun="شرکت" ariaLabel="شرکت درخواست‌دهنده"
-                options={(filters.data?.organizations ?? []).map((o) => ({ value: String(o.id), label: o.name }))} onCreate={createOrg} />
-            </Field>
-          </div>
-        )}
-
-        <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="مقدار / حجم" hint="اختیاری"><input value={qty} onChange={(e) => setQty(e.target.value)} className="field" placeholder="مثلاً ۱۲ عدد" /></Field>
-          <Field label="ارزش برآوردی (تومان)" hint="اختیاری" error={err?.fields?.estimatedValue}>
-            <input value={value} onChange={(e) => setValue(fmtInput(e.target.value))} inputMode="numeric" dir="ltr" className="field text-left" placeholder="۴۵۰٬۰۰۰٬۰۰۰" />
+          <Field label="شرکت درخواست‌دهنده" hint="جست‌وجو یا افزودن">
+            <Combobox value={orgId} onChange={setOrgId} placeholder="انتخاب یا جست‌وجوی شرکت" emptyLabel="— بدون شرکت —" createNoun="شرکت" ariaLabel="شرکت درخواست‌دهنده"
+              options={(filters.data?.organizations ?? []).map((o) => ({ value: String(o.id), label: o.name }))} onCreate={createOrg} />
           </Field>
-        </div>
-
-        <Field label="هدف">
-          <div className="flex flex-wrap gap-1.5">
-            {PURPOSES.map((p) => (
-              <button key={p} type="button" onClick={() => setPurpose(p)}
-                className={`rounded-full border px-3.5 py-1.5 text-[11.5px] font-extrabold transition ${purpose === p ? "border-mint bg-mint text-white" : "border-navy/12 bg-panel text-mist hover:text-navy"}`}>
-                {PURPOSE_LABELS[p]}
-              </button>
-            ))}
-          </div>
-        </Field>
-
-        <Field label="توضیحات بیشتر" hint="اختیاری — مشخصات، برند مدنظر، شرایط تحویل…" error={err?.fields?.description}>
-          <textarea value={description} onChange={(e) => setDescription(e.target.value)} rows={3} maxLength={4000} className="field resize-y text-[12.5px]" placeholder="هر چیزی که تیم تهاتر باید بداند" />
-        </Field>
-        <Field label="لینک‌های مرجع" hint="اختیاری — صفحهٔ محصول، نمونه یا فروشگاه مدنظر">
-          <LinksEditor links={links} onChange={setLinks} />
-        </Field>
-        <Field label="عکس و فایل" hint="اختیاری — تا ۱۰ فایل">
-          <PendingFiles files={files} onRemove={(i) => setFiles((f) => f.filter((_, j) => j !== i))} />
-          <FilePicker files={files} onAdd={(f) => setFiles((x) => [...x, ...f])} busy={create.isPending} />
-        </Field>
-
-        {dup && (
-          <div className="rounded-2xl border border-gold/40 bg-gold/10 p-3 text-[12px] font-bold text-gold-deep">
-            نیاز بازِ مشابهی از قبل هست: <button type="button" onClick={() => navigate(`/request/${dup.id}`)} className="underline">{dup.code} — {dup.title}</button>
-            <div className="mt-2 flex flex-wrap gap-2">
-              <button type="button" onClick={() => navigate(`/request/${dup.id}`)} className="btn-ghost px-3 py-1.5 text-[11.5px]">دیدن همان نیاز</button>
-              <button type="button" onClick={(e) => submit(e, true)} className="btn-triboon px-3 py-1.5 text-[11.5px]">بازهم نیاز جدید ثبت شود</button>
-            </div>
-          </div>
         )}
+      </div>
 
-        {err && <p className="rounded-xl bg-rose-soft/10 px-3 py-2 text-[11.5px] font-bold text-rose-soft">{err.message}</p>}
-        <button disabled={create.isPending || title.trim().length < 2} className="btn-triboon w-full justify-center py-3 text-[13px] disabled:opacity-50">
-          {create.isPending ? "در حال ثبت…" : ops ? "ثبت نیاز و رفتن به کشف" : "ثبت نیاز"}
-        </button>
-      </form>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Field label="مقدار / حجم" hint="اختیاری"><input value={qty} onChange={(e) => setQty(e.target.value)} className="field" placeholder="مثلاً ۱۲ عدد" /></Field>
+        <Field label="ارزش برآوردی (تومان)" hint="اختیاری" error={err?.fields?.estimatedValue}>
+          <input value={value} onChange={(e) => setValue(fmtInput(e.target.value))} inputMode="numeric" dir="ltr" className="field text-left" placeholder="۴۵۰٬۰۰۰٬۰۰۰" />
+        </Field>
+      </div>
 
-      <section className="glass rounded-3xl p-5">
-        <h3 className="mb-3 flex items-center gap-2 text-[14px] font-black text-navy-deep"><Inbox size={15} /> {ops ? "نیازها" : "نیازهای من"}</h3>
-        {ops && (
-          <div className="mb-3 flex flex-wrap gap-1.5">
-            {([["all", "همه"], ["unassigned", "بدون مسئول"], ["me", "مال من"]] as const).map(([id, label]) => (
-              <button key={id} onClick={() => setFilter(id)}
-                className={`rounded-full px-3.5 py-1.5 text-[11px] font-extrabold transition ${filter === id ? "bg-mint/10 text-mint-deep" : "text-navy/75 hover:bg-surface/70"}`}>{label}</button>
-            ))}
-          </div>
-        )}
-        {list.data?.length === 0 && <EmptyHint icon={<Inbox size={20} />} text="هنوز نیازی ثبت نشده" />}
-        <div className="space-y-2">
-          {list.data?.slice(0, 30).map((r) => (
-            <div key={r.id} className="light-inset flex flex-wrap items-center gap-x-3 gap-y-2 rounded-2xl p-3">
-              <span className="ltr rounded-lg bg-vio/8 px-2 py-1 text-[9.5px] font-black text-vio">{r.code}</span>
-              <div className="min-w-[150px] flex-1">
-                <button onClick={() => navigate(`/request/${r.id}`)} className="block max-w-full truncate text-start text-[12.5px] font-extrabold text-navy-deep hover:underline">{r.title}</button>
-                <div className="mt-0.5 truncate text-[10.5px] font-bold text-mist">
-                  {[r.product, r.organization, r.quantity, r.estimatedValue ? fmtShort(r.estimatedValue) : null, fmtDate(new Date(r.createdAt))].filter(Boolean).join(" · ")}
-                </div>
-              </div>
-              {ops && (canAssign ? (
-                <Select pill value={r.assigneeId ?? ""} ariaLabel="مسئول" placeholder="بدون مسئول"
-                  onChange={(v) => v && assign.mutate({ id: r.id, assigneeId: v })}
-                  options={assigneeSelectOptions(assignees.data, { id: r.assigneeId, name: r.assignee }, "بدون مسئول")} />
-              ) : r.assignee ? <Chip tone="vio">{r.assignee}</Chip> : <Chip tone="mist">بدون مسئول</Chip>)}
-              {(r.status === "done" || r.status === "cancelled") && <Chip tone={r.status === "done" ? "growth" : "rose"}>{REQUEST_STATUS_LABELS[r.status]}</Chip>}
-              {r.leads.won > 0 ? <Chip tone="growth">{faNum(r.leads.won)} توافق</Chip>
-                : r.leads.active > 0 ? <Chip tone="gold">{faNum(r.leads.active)} در جریان</Chip>
-                : <Chip tone="sky">{r.leads.total ? "بسته‌شده" : "در انتظار کشف"}</Chip>}
-              <button onClick={() => navigate(`/request/${r.id}`)} aria-label="پیگیری نیاز" title="پیگیری نیاز"
-                className="grid size-8 place-items-center rounded-full bg-surface text-mist hover:bg-vio hover:text-white"><ClipboardList size={14} /></button>
-              {ops && (
-                <button onClick={() => navigate(`/discovery?request=${r.id}`)} aria-label="کشف تأمین‌کننده" title="کشف تأمین‌کننده"
-                  className="grid size-8 place-items-center rounded-full bg-surface text-mist hover:bg-mint hover:text-white"><Radar size={14} /></button>
-              )}
-            </div>
+      <Field label="هدف">
+        <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="هدف نیاز">
+          {PURPOSES.map((p) => (
+            <button key={p} type="button" role="radio" aria-checked={purpose === p} onClick={() => setPurpose(p)}
+              className={`rounded-full border px-3.5 py-1.5 text-[11.5px] font-extrabold transition ${purpose === p ? "border-mint bg-mint text-white" : "border-navy/12 bg-panel text-navy/80 hover:text-navy"}`}>
+              {PURPOSE_LABELS[p]}
+            </button>
           ))}
         </div>
-      </section>
-    </div>
+      </Field>
+
+      <Field label="توضیحات بیشتر" hint="اختیاری — مشخصات، برند مدنظر، شرایط تحویل…" error={err?.fields?.description}>
+        <textarea value={description} onChange={(e) => setDescription(e.target.value)} rows={3} maxLength={4000} className="field resize-y text-[12.5px]" placeholder="هر چیزی که تیم تهاتر باید بداند" />
+      </Field>
+      <Field label="لینک‌های مرجع" hint="اختیاری — صفحهٔ محصول، نمونه یا فروشگاه مدنظر">
+        <LinksEditor links={links} onChange={setLinks} />
+      </Field>
+      <Field label="عکس و فایل" hint="اختیاری — تا ۱۰ فایل">
+        <PendingFiles files={files} onRemove={(i) => setFiles((f) => f.filter((_, j) => j !== i))} />
+        <FilePicker files={files} onAdd={(f) => setFiles((x) => [...x, ...f])} busy={create.isPending} />
+      </Field>
+
+      {dup && (
+        <div className="rounded-2xl border border-gold/40 bg-gold/10 p-3 text-[12px] font-bold text-gold-deep">
+          نیاز بازِ مشابهی از قبل هست: <button type="button" onClick={() => navigate(`/request/${dup.id}`)} className="underline">{dup.code} — {dup.title}</button>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <button type="button" onClick={() => navigate(`/request/${dup.id}`)} className="btn-ghost px-3 py-1.5 text-[11.5px]">دیدن همان نیاز</button>
+            <button type="button" onClick={(e) => submit(e, true)} className="btn-triboon px-3 py-1.5 text-[11.5px]">بازهم نیاز جدید ثبت شود</button>
+          </div>
+        </div>
+      )}
+
+      {err && <p role="alert" className="rounded-xl bg-rose-soft/10 px-3 py-2 text-[11.5px] font-bold text-rose-soft">{err.message}</p>}
+      <div className="flex gap-2.5 pt-1">
+        <button disabled={create.isPending || title.trim().length < 2} className="btn-triboon flex-1 justify-center py-3 text-[13px] disabled:opacity-50">
+          {create.isPending ? "در حال ثبت…" : ops ? "ثبت نیاز و رفتن به کشف" : "ثبت نیاز"}
+        </button>
+        <button type="button" onClick={onCancel} className="btn-ghost px-5 py-3 text-[12.5px]">انصراف</button>
+      </div>
+    </form>
   );
 }

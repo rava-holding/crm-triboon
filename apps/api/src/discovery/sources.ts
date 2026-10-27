@@ -1,4 +1,4 @@
-import { normalizeDomain } from "@triboon/shared";
+import { normalizeDomain, faNum } from "@triboon/shared";
 
 export interface FoundShop { name: string; city: string | null; domain: string; source: string; evidence: string }
 
@@ -37,7 +37,7 @@ export async function searchTorob(query: string, opts: { products: number; shops
   if (!res.ok) throw new Error(`ترب پاسخ ${res.status} داد`);
   const search = (await res.json()) as { results?: TorobProduct[] };
   const products = (search.results ?? []).filter((p) => !p.is_adv && p.more_info_url).slice(0, opts.products);
-  log(`ترب: ${products.length} محصول برای «${query}»`);
+  log(`ترب: ${faNum(products.length)} محصول برای «${query}»`);
   const out: FoundShop[] = [];
   const seenShop = new Set<number>();
   for (const p of products) {
@@ -72,7 +72,7 @@ export async function searchGenericPage(urlTemplate: string, query: string, sour
       if (!found.has(d)) found.set(d, { name: d, city: null, domain: d, source, evidence: query });
     }
   }
-  log(`${source}: ${found.size} دامنه از صفحهٔ نتایج`);
+  log(`${source}: ${faNum(found.size)} دامنه از صفحهٔ نتایج`);
   return [...found.values()].slice(0, 40);
 }
 
@@ -104,7 +104,7 @@ export async function searchEmalls(query: string, opts: { products: number; shop
   const res = await get(`https://emalls.ir/%D9%84%DB%8C%D8%B3%D8%AA-%D9%82%DB%8C%D9%85%D8%AA~skey~${encodeURIComponent(query)}`);
   if (!res.ok) throw new Error(`ایمالز پاسخ ${res.status} داد`);
   const products = parseEmallsProducts(await res.text()).slice(0, opts.products);
-  log(`ایمالز: ${products.length} محصول برای «${query}»`);
+  log(`ایمالز: ${faNum(products.length)} محصول برای «${query}»`);
   const out: FoundShop[] = [];
   const seen = new Set<string>();
   for (const p of products) {

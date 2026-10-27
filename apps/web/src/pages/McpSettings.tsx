@@ -13,9 +13,9 @@ interface AuditRow { id: number; at: string; actor: string | null; action: strin
 function CopyBox({ text, label }: { text: string; label?: string }) {
   const [done, setDone] = useState(false);
   return (
-    <div className="relative">
+    <div className="relative min-w-0">
       {label && <div className="mb-1 text-[10.5px] font-black text-mist">{label}</div>}
-      <pre dir="ltr" className="scroll-thin overflow-x-auto rounded-2xl border border-navy/10 bg-surface/50 py-3 pl-3 pr-12 text-left text-[11.5px] font-bold leading-6 text-navy">{text}</pre>
+      <pre dir="ltr" tabIndex={0} aria-label={label ?? "متن قابل کپی"} className="scroll-thin max-w-full overflow-x-auto rounded-2xl border border-navy/10 bg-surface/50 py-3 pl-3 pr-12 text-left text-[11.5px] font-bold leading-6 text-navy">{text}</pre>
       <button onClick={async () => { try { await navigator.clipboard.writeText(text); setDone(true); setTimeout(() => setDone(false), 1500); } catch { /* کلیپ‌بورد در دسترس نیست */ } }}
         aria-label="کپی" className="absolute right-2 grid size-8 place-items-center rounded-full bg-panel text-mist shadow hover:text-navy" style={{ top: label ? 28 : 8 }}>
         {done ? <Check size={14} className="text-growth" /> : <Copy size={14} />}
@@ -67,7 +67,7 @@ export function McpTab() {
   };
 
   return (
-    <div className="grid gap-5 xl:grid-cols-2">
+    <div className="grid grid-cols-1 gap-5 xl:grid-cols-2 [&>*]:min-w-0">
       <section className="glass space-y-4 rounded-3xl p-5">
         <div className="flex flex-wrap items-center gap-3">
           <span className="grid size-9 place-items-center rounded-xl bg-vio/10 text-vio"><Plug size={17} /></span>

@@ -107,10 +107,15 @@ export function dealRoutes(deps: AppDeps) {
       const page = Math.max(1, intParam(c.req.query("page")) ?? 1);
       if (supplierId && !isUuid(supplierId)) fail(400, "شناسهٔ تأمین‌کننده نامعتبر است");
       if (period && !/^\d{4}-\d{2}$/.test(period)) fail(400, "دوره باید مثل 1405-05 باشد");
-      const where = and(period ? eq(deals.period, period) : undefined, supplierId ? eq(deals.supplierId, supplierId) : undefined);
+      // جست‌وجو در نام یا دامنهٔ تأمین‌کننده
+      const q = c.req.query("q")?.trim().slice(0, 80);
+      const like = q ? `%${q.replace(/[%_\\]/g, "\\$&")}%` : null;
+      const bySupplier = like ? sql`(select s.id from suppliers s where s.name ilike ${like} or s.domain ilike ${like})` : null;
+      const where = and(period ? eq(deals.period, period) : undefined, supplierId ? eq(deals.supplierId, supplierId) : undefined, bySupplier ? sql`${deals.supplierId} in ${bySupplier}` : undefined);
       const [{ n, amount }] = await db.execute<{ n: number; amount: string }>(sql`
         select count(*)::int n, coalesce(sum((select sum(amount) from deal_lines l where l.deal_id = d.id)), 0)::text amount
-        from deals d where ${period ? sql`d.period = ${period}` : sql`true`} and ${supplierId ? sql`d.supplier_id = ${supplierId}` : sql`true`}`);
+        from deals d where ${period ? sql`d.period = ${period}` : sql`true`} and ${supplierId ? sql`d.supplier_id = ${supplierId}` : sql`true`}
+          and ${bySupplier ? sql`d.supplier_id in ${bySupplier}` : sql`true`}`);
       return c.json({ total: n, totalAmount: Number(amount), page, items: await loadDeals(db, where, 50, (page - 1) * 50) });
     })
 

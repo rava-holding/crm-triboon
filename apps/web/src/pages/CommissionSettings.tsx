@@ -87,9 +87,9 @@ function RulesEditor({ payer, data, orgCodes }: { payer: Payer; data: RulesDto; 
               <button onClick={() => r.fixedAmount !== null ? set(i, { fixedAmount: null, ratePct: "0" }) : set(i, { ratePct: null, fixedAmount: 0 })}
                 className="rounded-full border border-navy/12 px-3 py-1.5 text-[11px] font-extrabold text-navy hover:border-mint">{r.fixedAmount !== null ? "تومان ثابت" : "درصد"}</button>
             </div>
-            <button onClick={() => move(i, -1)} aria-label="بالا" className="text-mist hover:text-navy"><ArrowUp size={15} /></button>
-            <button onClick={() => move(i, 1)} aria-label="پایین" className="text-mist hover:text-navy"><ArrowDown size={15} /></button>
-            <button onClick={() => setRules((rs) => rs.filter((_, j) => j !== i))} aria-label="حذف" className="text-mist hover:text-rose-soft"><Trash2 size={15} /></button>
+            <button onClick={() => move(i, -1)} aria-label={`انتقال قاعدهٔ ${faNum(i + 1)} به بالا`} title="بالا" className="grid size-8 place-items-center rounded-full transition text-mist hover:bg-surface hover:text-navy"><ArrowUp size={15} /></button>
+            <button onClick={() => move(i, 1)} aria-label={`انتقال قاعدهٔ ${faNum(i + 1)} به پایین`} title="پایین" className="grid size-8 place-items-center rounded-full transition text-mist hover:bg-surface hover:text-navy"><ArrowDown size={15} /></button>
+            <button onClick={() => setRules((rs) => rs.filter((_, j) => j !== i))} aria-label={`حذف قاعدهٔ ${faNum(i + 1)}`} title="حذف (با «ذخیره» اعمال می‌شود)" className="grid size-8 place-items-center rounded-full transition text-mist hover:bg-rose-soft/10 hover:text-rose-soft"><Trash2 size={15} /></button>
           </div>
           <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <div className="sm:col-span-2">

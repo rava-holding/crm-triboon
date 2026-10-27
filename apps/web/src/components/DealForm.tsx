@@ -8,7 +8,7 @@ import {
 import { api, ApiError } from "../lib/api";
 import { useApp } from "../lib/store";
 import { JalaliDateInput } from "./JalaliDateInput";
-import { Field, Modal, MultiChips, Select } from "./ui";
+import { Field, Modal, MultiChips, Select, initialOf } from "./ui";
 
 interface LineState { kind: DealLineKind; amount: string; listKind: "reportage" | "backlink" }
 export interface DealFormTarget {
@@ -122,7 +122,7 @@ function DealFormBody({ target, onClose }: { target: DealFormTarget; onClose: ()
   const Section = ({ n, title, hint, children }: { n: number; title: string; hint?: string; children: React.ReactNode }) => (
     <section className="rounded-2xl border border-navy/8 bg-surface/40 p-4">
       <h4 className="mb-3 flex items-center gap-2 text-[12.5px] font-black text-navy-deep">
-        <span className="grid size-5 place-items-center rounded-full bg-navy-deep text-[10px] font-black text-white">{faNum(n)}</span>{title}
+        <span className="grid size-5 place-items-center rounded-full bg-navy-deep text-[10px] font-black text-ink">{faNum(n)}</span>{title}
         {hint && <span className="text-[10.5px] font-bold text-mist">{hint}</span>}
       </h4>
       {children}
@@ -143,7 +143,7 @@ function DealFormBody({ target, onClose }: { target: DealFormTarget; onClose: ()
         <Field label="تأمین‌کننده"><SupplierPicker onPick={setSupplier} /></Field>
       ) : (
         <div className="flex items-center gap-3 rounded-2xl border border-growth/30 bg-growth/[0.07] px-4 py-3">
-          <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-growth text-[14px] font-black uppercase text-white">{supplier.name.trim().charAt(0)}</span>
+          <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-growth text-[14px] font-black uppercase text-white">{initialOf(supplier.name)}</span>
           <span className="min-w-0 flex-1"><span className="block text-[10px] font-black text-growth-deep">تأمین‌کننده</span><span className="block truncate text-[14px] font-black text-navy-deep" dir="ltr">{supplier.name}</span></span>
           {!editing && !target.supplier && <button type="button" onClick={() => setSupplier(null)} className="text-[11px] font-extrabold text-mist hover:text-navy">تغییر</button>}
         </div>

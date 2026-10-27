@@ -32,8 +32,8 @@ export async function buildPerformance(db: AppDeps["db"], q: z.infer<typeof Quer
   const userId = onlyUser ?? q.userId ?? null;
   const uCond = (col: string) => (userId ? sql`and ${sql.raw(col)} = ${userId}` : sql``);
 
-  const people = await db.execute<{ id: string; name: string; role: string }>(sql`
-    select id, name, role from users where role in ('admin','manager','specialist')
+  const people = await db.execute<{ id: string; name: string; role: string; active: boolean }>(sql`
+    select id, name, role, is_active active from users where role in ('admin','manager','specialist')
       and (is_active or id in (select owner_id from leads where owner_id is not null) or id in (select user_id from call_logs where user_id is not null) or id in (select specialist_id from deals where specialist_id is not null))
       ${userId ? sql`and id = ${userId}` : sql``} order by name`);
 
@@ -59,12 +59,12 @@ export async function buildPerformance(db: AppDeps["db"], q: z.infer<typeof Quer
     const c = mCalls.get(p.id), d = mDeals.get(p.id), a = mActive.get(p.id);
     const callsN = num(c?.calls), ans = num(c?.answered);
     return {
-      userId: p.id, name: p.name, role: p.role, calls: callsN, answered: ans, answerRate: callsN ? ans / callsN : null, suppliers: num(c?.suppliers),
+      userId: p.id, name: p.name, role: p.role, active: p.active, calls: callsN, answered: ans, answerRate: callsN ? ans / callsN : null, suppliers: num(c?.suppliers),
       leadsAssigned: num(mAssigned.get(p.id)?.n), stageMoves: num(mMoves.get(p.id)?.n), deals: num(d?.n), dealsValue: num(d?.value),
       activeLeads: num(a?.active), overdue: num(a?.overdue), assignedRequests: num(mReq.get(p.id)?.n),
     };
   });
-  const sum = (k: keyof Omit<PerformanceRow, "userId" | "name" | "role" | "answerRate">) => users.reduce((s, u) => s + u[k], 0);
+  const sum = (k: keyof Omit<PerformanceRow, "userId" | "name" | "role" | "active" | "answerRate">) => users.reduce((s, u) => s + u[k], 0);
   const totals = {
     calls: sum("calls"), answered: sum("answered"), answerRate: sum("calls") ? sum("answered") / sum("calls") : null, suppliers: sum("suppliers"),
     leadsAssigned: sum("leadsAssigned"), stageMoves: sum("stageMoves"), deals: sum("deals"), dealsValue: sum("dealsValue"),

@@ -5,7 +5,7 @@ import { Check, ExternalLink, Globe, ListPlus, Loader2, Radar, Search, Sparkles,
 import { faNum, fmtShort, type BreakdownItem, type CandidateDto, type RequestDetailDto, type RequestItemDto, type ScoringOverrides } from "@triboon/shared";
 import { api, ApiError } from "../lib/api";
 import { useApp } from "../lib/store";
-import { Chip, DetailModeToggle, Drawer, EmptyHint, ScoreRing, Select } from "./ui";
+import { Chip, Combobox, DetailModeToggle, Drawer, EmptyHint, ScoreRing } from "./ui";
 import { ScoringRunPanel, emptyOverrides, hasOverrides, useEffectiveConfig } from "./ScoringRunPanel";
 import { ScoreBreakdown } from "./ScoreBreakdown";
 import { barsFrom } from "../lib/scoring";
@@ -22,7 +22,8 @@ export default function Discovery() {
 
   useEffect(() => { const t = setTimeout(() => setDebounced(q.trim()), 300); return () => clearTimeout(t); }, [q]);
 
-  const requests = useQuery({ queryKey: ["requests"], queryFn: () => api<RequestItemDto[]>("/requests") });
+  // فقط نیازهای باز و در جریان کشف لازم دارند
+  const requests = useQuery({ queryKey: ["requests", "picker", "active"], queryFn: () => api<RequestItemDto[]>("/requests?status=active&limit=500") });
   const requestId = Number(params.get("request")) || requests.data?.[0]?.id;
   const req = useQuery({ queryKey: ["requests", requestId], queryFn: () => api<RequestDetailDto>(`/requests/${requestId}`), enabled: !!requestId });
   // پروفایل امتیازدهی انتخاب‌شده (به یاد می‌ماند) و تغییرات فقط برای همین جست‌وجو
@@ -52,15 +53,20 @@ export default function Discovery() {
   const r = req.data;
 
   if (requests.data?.length === 0) {
-    return <EmptyHint icon={<Radar size={22} />} text="هنوز نیازی ثبت نشده؛ ابتدا از «درخواست نیاز» یک نیاز ثبت کنید." />;
+    return (
+      <div className="space-y-3 text-center">
+        <EmptyHint icon={<Radar size={22} />} text="نیاز باز یا در جریانی برای کشف نیست؛ اول یک نیاز ثبت کنید." />
+        <Link to="/request#new" className="btn-triboon px-5 py-2.5 text-[12.5px]">ثبت نیاز جدید</Link>
+      </div>
+    );
   }
 
   return (
     <div className="space-y-5">
       <section className="glass flex flex-wrap items-center gap-3 rounded-3xl p-4 sm:p-5">
         <div className="min-w-[240px] max-w-sm flex-1">
-          <Select value={String(requestId ?? "")} ariaLabel="نیاز" placeholder="انتخاب نیاز"
-            onChange={(v) => setParams({ request: v }, { replace: true })}
+          <Combobox value={String(requestId ?? "")} ariaLabel="نیاز" placeholder="انتخاب نیاز"
+            onChange={(v) => v && setParams({ request: v }, { replace: true })}
             options={[...(requests.data ?? []), ...(r && !requests.data?.some((x) => x.id === r.id) ? [r] : [])].map((x) => ({ value: String(x.id), label: `${x.code} — ${x.title}` }))} />
         </div>
         {r && (

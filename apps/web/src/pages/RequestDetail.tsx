@@ -1,15 +1,16 @@
 import { useMemo } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "react-router";
-import { ArrowRight, GitMerge, PhoneCall, Radar, UserRound } from "lucide-react";
+import { ArrowRight, GitMerge, PhoneCall, Radar, SearchX, UserRound } from "lucide-react";
 import {
-  REQUEST_STATUSES, REQUEST_STATUS_LABELS, STAGES, faNum, fmtDate, fmtShort, fmtTime, relDay, stageById,
+  REQUEST_STATUSES, REQUEST_STATUS_LABELS, STAGES, faNum, fmtDate, fmtShort, fmtTime, fmtAgo, fmtFollowUp, stageById,
   type RequestDetailDto, type RequestStatus, type TimelineItemDto,
 } from "@triboon/shared";
 import { api, ApiError } from "../lib/api";
 import { assigneeSelectOptions, useAssignees } from "../lib/assignees";
 import { useCan } from "../lib/auth";
-import { useApp } from "../lib/store";
+import { useApp, usePageTitle } from "../lib/store";
+import { useConfirm } from "../components/ConfirmDialog";
 import { Avatar, Chip, colorFor, EmptyHint, Select } from "../components/ui";
 import { RequestDetailsCard } from "../components/RequestDetailsCard";
 
@@ -25,8 +26,10 @@ export default function RequestDetailPage() {
   const ops = can("pipeline.work");
   const canAssign = can("requests.assign");
   const assignees = useAssignees();
+  const confirm = useConfirm();
 
   const q = useQuery({ queryKey: ["requests", "detail", id], queryFn: () => api<RequestDetailDto>(`/requests/${id}`), retry: false });
+  usePageTitle(q.data ? `${q.data.code} · ${q.data.title}` : null);
   const timeline = useQuery({ queryKey: ["requests", "timeline", id], queryFn: () => api<TimelineItemDto[]>(`/requests/${id}/timeline`), enabled: ops });
   const refresh = () => { for (const k of ["requests", "leads", "dashboard"]) qc.invalidateQueries({ queryKey: [k] }); };
   const onError = (e: unknown) => toast(e instanceof ApiError ? e.message : "انجام نشد", "danger");
@@ -48,15 +51,43 @@ export default function RequestDetailPage() {
 
   if (q.isPending) return <p className="py-10 text-center text-[12px] font-bold text-mist">در حال بارگذاری…</p>;
   if (q.isError || !q.data) {
+    const notFound = q.error instanceof ApiError && q.error.status === 404;
     return (
-      <div className="py-10 text-center">
-        <p className="text-[12px] font-bold text-rose-soft">{(q.error as Error)?.message ?? "پیدا نشد"}</p>
-        <button onClick={() => navigate("/request")} className="btn-ghost mt-4 px-4 py-2 text-[12px]">بازگشت</button>
+      <div className="glass mx-auto max-w-md space-y-3 rounded-3xl p-8 text-center">
+        <span className="mx-auto grid size-12 place-items-center rounded-2xl bg-surface text-mist"><SearchX size={22} /></span>
+        <h2 className="text-[16px] font-black text-navy-deep">{notFound ? "این نیاز پیدا نشد" : "نیاز بارگذاری نشد"}</h2>
+        <p className="text-[12px] font-bold leading-6 text-mist">
+          {notFound ? "ممکن است حذف شده باشد یا مربوط به سازمان دیگری باشد و دسترسی دیدنش را نداشته باشید." : (q.error as Error)?.message ?? "دوباره امتحان کنید."}
+        </p>
+        <div className="flex justify-center gap-2 pt-1">
+          {!notFound && <button onClick={() => q.refetch()} className="btn-ghost px-4 py-2 text-[12px]">تلاش دوباره</button>}
+          <button onClick={() => navigate("/request")} className="btn-triboon px-4 py-2 text-[12px]">رفتن به فهرست نیازها</button>
+        </div>
       </div>
     );
   }
   const r = q.data;
   const cards = r.leadCards ?? [];
+  /** اگر سرنخ باز با مالک دیگر هست، صریح بپرسد سرنخ‌ها هم منتقل شوند یا نه (بدون دکمهٔ مبهم OK/Cancel). */
+  const changeAssignee = async (v: string) => {
+    if (!v || v === r.assigneeId) return;
+    const name = assignees.data?.find((u) => u.id === v)?.name ?? "مسئول جدید";
+    const movable = cards.filter((c) => c.stage !== "won" && c.stage !== "lost" && c.ownerId !== v).length;
+    let cascadeLeads = false;
+    if (movable > 0) {
+      const pick = await confirm.choose({
+        title: `مسئول نیاز: ${name}`,
+        message: `این نیاز ${faNum(movable)} سرنخ باز دارد که مالکشان کس دیگری است.`,
+        choices: [
+          { value: "cascade", label: "نیاز و سرنخ‌های باز به او سپرده شوند", hint: `${faNum(movable)} سرنخ باز به ${name} منتقل می‌شود` },
+          { value: "only", label: "فقط مسئول نیاز عوض شود", hint: "هر سرنخ پیش مالک فعلی‌اش می‌ماند" },
+        ],
+      });
+      if (!pick) return;
+      cascadeLeads = pick === "cascade";
+    }
+    assign.mutate({ assigneeId: v, cascadeLeads });
+  };
 
   return (
     <div className="space-y-5">
@@ -81,7 +112,7 @@ export default function RequestDetailPage() {
               <div className="mb-1 text-[10px] font-black text-mist">مسئول</div>
               {canAssign ? (
                 <Select pill value={r.assigneeId ?? ""} placeholder="بدون مسئول" ariaLabel="مسئول"
-                  onChange={(v) => v && assign.mutate({ assigneeId: v, cascadeLeads: window.confirm("سرنخ‌های باز این نیاز هم به مسئول جدید منتقل شوند؟") })}
+                  onChange={(v) => void changeAssignee(v)}
                   options={assigneeSelectOptions(assignees.data, { id: r.assigneeId, name: r.assignee }, "بدون مسئول")} />
               ) : r.assignee ? (
                 <span className="flex items-center gap-2 text-[12.5px] font-extrabold text-navy-deep"><Avatar name={r.assignee} color={colorFor(r.assignee)} size={24} /> {r.assignee}</span>
@@ -127,8 +158,8 @@ export default function RequestDetailPage() {
                     <button onClick={() => setOpenLead(l.id)} className="min-w-0 flex-1 text-start">
                       <div className="truncate text-[12.5px] font-extrabold text-navy-deep" dir="ltr">{l.supplierName}</div>
                       <div className="mt-0.5 flex items-center gap-1.5 text-[10.5px] font-bold text-mist">
-                        <PhoneCall size={10} /> {faNum(l.calls)} تماس{l.lastCallAt && ` · آخرین ${relDay(new Date(l.lastCallAt))}`}
-                        {l.nextFollowUpAt && ` · پیگیری ${relDay(new Date(l.nextFollowUpAt))}`}
+                        <PhoneCall size={10} /> {faNum(l.calls)} تماس{l.lastCallAt && ` · آخرین ${fmtAgo(l.lastCallAt)}`}
+                        {l.nextFollowUpAt && ` · پیگیری ${fmtFollowUp(new Date(l.nextFollowUpAt))}`}
                       </div>
                     </button>
                     <span className="rounded-full px-2 py-1 text-[10px] font-black" style={{ background: st.soft, color: st.color }}>{st.title}</span>
@@ -151,7 +182,7 @@ export default function RequestDetailPage() {
                 <li key={i} className="relative pr-6">
                   <span className={`absolute right-0 top-1 size-[15px] rounded-full border bg-panel ${t.kind === "call" ? "border-vio/40" : "border-mint/40"}`} />
                   <p className="text-[11.5px] font-bold leading-5 text-navy" dir="auto">{t.supplier && <b className="text-navy-deep" dir="ltr">{t.supplier} — </b>}{t.text}</p>
-                  <p className="mt-0.5 text-[9.5px] font-bold text-mist/70">{fmtDate(new Date(t.at))} · {fmtTime(new Date(t.at))}{t.by ? ` · ${t.by}` : ""}{t.via === "mcp" ? " · از طریق MCP" : ""}</p>
+                  <p className="mt-0.5 text-[9.5px] font-bold text-mist">{fmtDate(new Date(t.at))} · {fmtTime(new Date(t.at))}{t.by ? ` · ${t.by}` : ""}{t.via === "mcp" ? " · از طریق MCP" : ""}</p>
                 </li>
               ))}
             </ol>

@@ -96,7 +96,7 @@ export default function PortalPage() {
           )}
           {err && <p className="rounded-xl bg-rose-soft/10 px-3 py-2 text-center text-[12px] font-bold text-rose-soft">{err}</p>}
         </main>
-        {toast && <div role="status" className="fixed bottom-6 left-1/2 -translate-x-1/2 rounded-full bg-navy-deep px-5 py-2.5 text-[12.5px] font-extrabold text-white shadow-xl">{toast}</div>}
+        {toast && <div role="status" className="fixed bottom-6 left-1/2 -translate-x-1/2 rounded-full bg-navy-deep px-5 py-2.5 text-[12.5px] font-extrabold text-ink shadow-xl">{toast}</div>}
         <Modal open={!!dispute} onClose={() => setDispute(null)}>
           {dispute && (
             <form onSubmit={(e) => { e.preventDefault(); void ack(dispute, "disputed", note.trim()); }} className="space-y-4 pt-2">

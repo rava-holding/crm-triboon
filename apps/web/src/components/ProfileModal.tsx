@@ -54,7 +54,7 @@ export function ProfileModal({ open, onClose }: { open: boolean; onClose: () => 
         <div className="relative mx-auto w-fit">
           <Avatar name={me.name} color="#c8193f" size={112} />
           <button type="button" onClick={() => input.current?.click()} disabled={busy} aria-label="تغییر عکس"
-            className="absolute -bottom-1 -left-1 grid size-10 place-items-center rounded-full border-2 border-panel bg-vio text-white shadow-md transition hover:brightness-110 disabled:opacity-60">
+            className="absolute -bottom-1 -left-1 grid size-10 place-items-center rounded-full border-2 border-panel bg-vio text-ink shadow-md transition hover:brightness-110 disabled:opacity-60">
             {busy ? <Loader2 size={17} className="animate-spin" /> : <Camera size={17} />}
           </button>
         </div>

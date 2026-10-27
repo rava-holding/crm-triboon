@@ -1,4 +1,4 @@
-import { normalizeDomain } from "@triboon/shared";
+import { normalizeDomain, faNum } from "@triboon/shared";
 import type { AppDeps } from "../context";
 import { readSecret, readSetting } from "../routes/settings";
 import type { FoundShop } from "./sources";
@@ -47,6 +47,6 @@ export async function searchWeb(deps: AppDeps, query: string, log: (m: string) =
     hits = data?.organic_results ?? [];
   }
   const shops = hitsToShops(hits, provider === "google_cse" ? "google" : "serpapi", query);
-  log(`گوگل: ${shops.length} دامنه از ${hits.length} نتیجه`);
+  log(`گوگل: ${faNum(shops.length)} دامنه از ${faNum(hits.length)} نتیجه`);
   return shops;
 }

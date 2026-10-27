@@ -12,23 +12,18 @@ import { Chip, Field, Modal, MultiChips, Select } from "./ui";
 import { JalaliDateInput } from "./JalaliDateInput";
 import { FilePicker, PendingFiles } from "./RequestExtras";
 
-/** «۳ روز پیش» / «امروز» برای یک تاریخ ISO (برخلاف relDay که برای پیگیری‌هاست و «عقب‌افتاده» می‌گوید). */
-export const ago = (iso: string) => {
-  const d = Math.round((Date.now() - Date.parse(`${iso.slice(0, 10)}T12:00:00Z`)) / 86_400_000);
-  return d <= 0 ? "امروز" : d === 1 ? "دیروز" : d < 60 ? `${faNum(d)} روز پیش` : `${faNum(Math.round(d / 30))} ماه پیش`;
-};
-
 /** تاریخ میلادی ISO را شمسی با ارقام فارسی نشان می‌دهد. */
 export const jd = (iso: string) => faNum(formatJalali(isoToJalali(iso.slice(0, 10))));
 
 const BASIS_ICON: Record<FacilityBasis, typeof Phone> = { verbal: Phone, chat: MessageCircle, written: FileText, contract: FileText, invoice: FileText };
 
 /** نوار «مصرف از تعهد»؛ رنگ سبز تا ۸۰٪، نارنجی تا ۱۰۰٪ و قرمز اگر از تعهد گذشته باشد. */
-export function UsageBar({ used, total, height = 8 }: { used: number; total: number; height?: number }) {
+export function UsageBar({ used, total, height = 8, label = "مصرف از تعهد" }: { used: number; total: number; height?: number; label?: string }) {
   const pct = total > 0 ? Math.min(100, (Math.max(0, used) / total) * 100) : used > 0 ? 100 : 0;
-  const color = used > total ? "#c8193f" : pct >= 80 ? "#d97706" : "#008a76";
+  const color = used > total ? "var(--color-mint)" : pct >= 80 ? "var(--color-gold)" : "var(--color-growth)";
   return (
-    <div className="overflow-hidden rounded-full bg-surface" style={{ height }} role="progressbar" aria-valuenow={Math.round(pct)} aria-valuemin={0} aria-valuemax={100}>
+    <div className="overflow-hidden rounded-full bg-surface" style={{ height }} role="progressbar" aria-label={label}
+      aria-valuenow={Math.round(pct)} aria-valuemin={0} aria-valuemax={100} aria-valuetext={`${faNum(Math.round(pct))}٪ ${label}${used > total ? " (بیش از تعهد)" : ""}`}>
       <div className="h-full rounded-full transition-all duration-500" style={{ width: `${pct}%`, background: color }} />
     </div>
   );
@@ -325,7 +320,7 @@ export function EntriesList({ entries, onVoid, portal, onAck }: {
               {e.legacy && e.description && <p className="mt-0.5 text-[11.5px] font-bold text-navy/80">{e.description}</p>}
               {e.ackNote && e.ack === "disputed" && <p className="mt-0.5 text-[11px] font-bold text-rose-soft">اعتراض: {e.ackNote}</p>}
               {e.voided && e.voidReason && <p className="mt-0.5 text-[11px] font-bold text-rose-soft">دلیل ابطال: {e.voidReason}</p>}
-              {!portal && e.createdByName && <p className="mt-0.5 text-[10px] font-bold text-mist/80">ثبت: {e.createdByName}</p>}
+              {!portal && e.createdByName && <p className="mt-0.5 text-[10px] font-bold text-mist">ثبت: {e.createdByName}</p>}
             </div>
             <div className={`w-32 shrink-0 text-end text-[13px] font-black tabular-nums ${payment ? "text-gold-deep" : sign < 0 ? "text-growth-deep" : "text-navy-deep"}`}>
               {sign < 0 ? "−" : ""}{fmtToman(e.amount)}

@@ -27,7 +27,7 @@ export function LinksEditor({ links, onChange, max = 10, disabled }: { links: Li
           {links.map((l, i) => (
             <li key={l.url} className="light-inset flex items-center gap-2 rounded-xl px-3 py-2">
               <Link2 size={14} className="shrink-0 text-mist" />
-              <a href={l.url} target="_blank" rel="noopener noreferrer nofollow" dir="ltr" className="min-w-0 flex-1 truncate text-start text-[12px] font-bold text-navy hover:text-mint-deep">{l.title || hostOf(l.url)}<span className="text-mist/70"> · {l.url.replace(/^https?:\/\//, "").slice(0, 60)}</span></a>
+              <a href={l.url} target="_blank" rel="noopener noreferrer nofollow" dir="ltr" className="min-w-0 flex-1 truncate text-start text-[12px] font-bold text-navy hover:text-mint-deep">{l.title || hostOf(l.url)}<span className="text-mist"> · {l.url.replace(/^https?:\/\//, "").slice(0, 60)}</span></a>
               {!disabled && <button type="button" onClick={() => onChange(links.filter((_, j) => j !== i))} aria-label="حذف لینک" className="text-mist hover:text-rose-soft"><X size={14} /></button>}
             </li>
           ))}

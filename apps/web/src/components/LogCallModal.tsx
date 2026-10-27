@@ -89,7 +89,7 @@ function LogCallForm({ target, onClose }: { target: LogCallTarget; onClose: () =
         <div className="flex flex-wrap gap-1.5">
           {QUEUE_OUTCOMES.map((o) => (
             <button key={o} type="button" onClick={() => setOutcome(o)}
-              className={`rounded-full border px-3 py-1.5 text-[11px] font-extrabold transition ${outcome === o ? "border-vio bg-vio text-white" : "border-navy/12 bg-panel text-mist hover:text-navy"}`}>
+              className={`rounded-full border px-3 py-1.5 text-[11px] font-extrabold transition ${outcome === o ? "border-vio bg-vio text-ink" : "border-navy/12 bg-panel text-mist hover:text-navy"}`}>
               {OUTCOME_LABELS[o]}
             </button>
           ))}
@@ -169,7 +169,7 @@ function NoteForm({ target, onClose }: { target: LogCallTarget; onClose: () => v
       {kind === "message" && (
         <>
           <div className="flex flex-wrap gap-1.5">
-            {CHANNELS.map(([k, l]) => <button type="button" key={k} onClick={() => setChannel(k)} aria-pressed={channel === k} className={`rounded-full border px-3 py-1.5 text-[11.5px] font-extrabold ${channel === k ? "border-vio bg-vio text-white" : "border-navy/12 text-mist hover:text-navy"}`}>{l}</button>)}
+            {CHANNELS.map(([k, l]) => <button type="button" key={k} onClick={() => setChannel(k)} aria-pressed={channel === k} className={`rounded-full border px-3 py-1.5 text-[11.5px] font-extrabold ${channel === k ? "border-vio bg-vio text-ink" : "border-navy/12 text-mist hover:text-navy"}`}>{l}</button>)}
           </div>
           <div className="flex gap-1.5">
             {([["out", "ما فرستادیم"], ["in", "آن‌ها پیام دادند"]] as const).map(([k, l]) => <button type="button" key={k} onClick={() => setDirection(k)} aria-pressed={direction === k} className={`rounded-full border px-3 py-1.5 text-[11.5px] font-extrabold ${direction === k ? "border-mint bg-mint text-white" : "border-navy/12 text-mist hover:text-navy"}`}>{l}</button>)}

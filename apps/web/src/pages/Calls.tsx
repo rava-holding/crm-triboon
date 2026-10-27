@@ -198,7 +198,7 @@ function QueueRow({ item, active, onActivate, follow, onFollow, note, onNote, no
           {warnOther && (
             <Chip tone="gold"><AlertTriangle size={11} /> {faNum(daysSince!)} روز پیش {last.by} تماس گرفته</Chip>
           )}
-          {last.note && <span className="w-full truncate text-mist/80">«{last.note}»</span>}
+          {last.note && <span className="w-full truncate text-mist">«{last.note}»</span>}
         </p>
       )}
 
@@ -224,7 +224,7 @@ function QueueRow({ item, active, onActivate, follow, onFollow, note, onNote, no
           <button key={o} disabled={busy} onClick={(e) => { e.stopPropagation(); onOutcome(o); }}
             className={`rounded-full border px-3 py-1.5 text-[11px] font-extrabold transition disabled:opacity-50 ${
               o in CLOSING_OUTCOMES ? "border-rose-soft/25 text-rose-soft hover:bg-rose-soft/10" : "border-navy/12 bg-panel text-navy hover:border-vio hover:text-vio"}`}>
-            <span className="me-1 text-mist/70">{faNum(i + 1)}</span>{OUTCOME_LABELS[o]}
+            <span className="me-1 text-mist">{faNum(i + 1)}</span>{OUTCOME_LABELS[o]}
           </button>
         ))}
       </div>

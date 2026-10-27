@@ -43,8 +43,8 @@ export const fmtTime = (d: Date) =>
   new Intl.DateTimeFormat("fa-IR", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Tehran" }).format(d);
 
 /** اختلاف روز تقویمی (به وقت تهران) تا امروز؛ مستقل از منطقهٔ زمانی مرورگر. */
-const dayDiff = (d: Date) =>
-  Math.round((Date.parse(`${tehranIsoDate(d)}T00:00:00Z`) - Date.parse(`${tehranIsoDate(new Date())}T00:00:00Z`)) / 86_400_000);
+const dayDiff = (d: Date, now = new Date()) =>
+  Math.round((Date.parse(`${tehranIsoDate(d)}T00:00:00Z`) - Date.parse(`${tehranIsoDate(now)}T00:00:00Z`)) / 86_400_000);
 
 export const relDay = (d: Date | null) => {
   if (!d) return null;
@@ -55,6 +55,30 @@ export const relDay = (d: Date | null) => {
   if (diff < 0) return `${faNum(-diff)} روز عقب‌افتاده`;
   if (diff < 7) return `${faNum(diff)} روز دیگر`;
   return fmtDate(d);
+};
+/** زمان رویداد گذشته (تماس، پیام، فعالیت): «همین حالا»، «۵ دقیقه پیش»، «۳ ساعت پیش»، «دیروز»، «۴ روز پیش»، «۲ ماه پیش».
+ *  برخلاف relDay هرگز «عقب‌افتاده» نمی‌گوید؛ آن فقط برای موعد پیگیری است. */
+export const fmtAgo = (d: Date | string | null | undefined, now = new Date()): string | null => {
+  if (!d) return null;
+  // تاریخ بدون ساعت (مثل occurredOn) ظهر همان روز تهران فرض می‌شود و فقط با روز تقویمی سنجیده می‌شود
+  const dateOnly = typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d);
+  const date = typeof d === "string" ? new Date(dateOnly ? `${d}T08:30:00Z` : d) : d;
+  if (Number.isNaN(date.getTime())) return null;
+  const days = -dayDiff(date, now);
+  if (dateOnly) {
+    if (days < 0) return relDay(date);
+    if (days === 0) return "امروز";
+  } else {
+    const mins = Math.floor((now.getTime() - date.getTime()) / 60_000);
+    if (mins < -1) return relDay(date);
+    if (mins < 1) return "همین حالا";
+    if (mins < 60) return `${faNum(mins)} دقیقه پیش`;
+    if (days <= 0) return `${faNum(Math.floor(mins / 60))} ساعت پیش`;
+  }
+  if (days === 1) return "دیروز";
+  if (days < 30) return `${faNum(days)} روز پیش`;
+  if (days < 365) return `${faNum(Math.round(days / 30))} ماه پیش`;
+  return `${faNum(Math.round(days / 365))} سال پیش`;
 };
 export const followUpTone = (d: Date | null): "overdue" | "today" | "later" | "none" => {
   if (!d) return "none";

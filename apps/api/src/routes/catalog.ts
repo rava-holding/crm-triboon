@@ -13,6 +13,12 @@ export function catalogRoutes(deps: AppDeps) {
   return new Hono<AppEnv>()
     .use(requireAuth(deps))
 
+    /** فهرست محصولات برای انتخاب در فرم نیاز؛ شرکت‌های گروه هم (بدون دیدن تأمین‌کننده‌ها) لازمش دارند. */
+    .get("/products", requirePerm("requests.create"), async (c) => {
+      const rows = await db.select({ id: products.id, name: products.name, categoryId: products.categoryId }).from(products).orderBy(products.name);
+      return c.json(rows);
+    })
+
     .post("/products", requirePerm("requests.create"), async (c) => {
       const body = await parseBody(c, z.object({ name: z.string().trim().min(2, "نام محصول را وارد کنید").max(80), categoryId: z.number().int().positive().nullable().optional() }));
       const key = squashKey(body.name);

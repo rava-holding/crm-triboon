@@ -1,8 +1,8 @@
-import { createContext, useContext, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Navigate, useLocation } from "react-router";
 import { can, type Permission, type Role } from "@triboon/shared";
-import { api, ApiError } from "./api";
+import { api, ApiError, SESSION_EXPIRED } from "./api";
 import { TriboonMark } from "../components/ui";
 
 export interface Me { id: string; username: string; name: string; role: Role; organizationId: number | null }
@@ -67,6 +67,19 @@ export function GuestScope({ children }: { children: ReactNode }) {
 export function RequireAuth({ children }: { children: ReactNode }) {
   const { data: me, isPending, isError, refetch } = useMeQuery();
   const location = useLocation();
+  const qc = useQueryClient();
+  const [expired, setExpired] = useState(false);
+  // نشست در سرور تمام شد (۴۰۱ از هر درخواستی): دادهٔ کاربر قبلی پاک و صفحهٔ ورود با پیام باز شود
+  useEffect(() => {
+    const h = () => {
+      if (!qc.getQueryData(ME_KEY)) return;
+      setExpired(true);
+      qc.clear();
+      qc.setQueryData(ME_KEY, null);
+    };
+    window.addEventListener(SESSION_EXPIRED, h);
+    return () => window.removeEventListener(SESSION_EXPIRED, h);
+  }, [qc]);
 
   if (isPending) return <Splash />;
   if (isError)
@@ -76,7 +89,7 @@ export function RequireAuth({ children }: { children: ReactNode }) {
         <button onClick={() => refetch()} className="btn-ghost px-4 py-2 text-[12px]">تلاش دوباره</button>
       </Splash>
     );
-  if (!me) return <Navigate to="/login" replace state={{ from: location.pathname + location.search }} />;
+  if (!me) return <Navigate to="/login" replace state={{ from: location.pathname + location.search, expired }} />;
   return <MeCtx.Provider value={me}>{children}</MeCtx.Provider>;
 }
 

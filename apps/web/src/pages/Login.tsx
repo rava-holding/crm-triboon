@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { motion } from "framer-motion";
-import { LogIn } from "lucide-react";
+import { Eye, EyeOff, LogIn, TimerOff } from "lucide-react";
 import { Navigate, useLocation, useNavigate } from "react-router";
 import { useLogin, useMeQuery } from "../lib/auth";
 import { ApiError } from "../lib/api";
@@ -10,9 +10,12 @@ export default function LoginPage() {
   const { data: me } = useMeQuery();
   const login = useLogin();
   const navigate = useNavigate();
-  const from = (useLocation().state as { from?: string } | null)?.from ?? "/";
+  const state = useLocation().state as { from?: string; expired?: boolean } | null;
+  const from = state?.from ?? "/";
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
+  const [show, setShow] = useState(false);
+  const [caps, setCaps] = useState(false);
 
   if (me) return <Navigate to={from} replace />;
 
@@ -41,13 +44,25 @@ export default function LoginPage() {
           <p className="text-[11.5px] font-bold text-mist">ورود به پنل تهاتر</p>
         </div>
 
+        {state?.expired && !err && (
+          <p role="status" className="flex items-center gap-2 rounded-xl bg-gold/12 px-3 py-2 text-[11.5px] font-bold text-gold-deep">
+            <TimerOff size={15} className="shrink-0" /> نشست شما به پایان رسید؛ دوباره وارد شوید تا به همان صفحه برگردید.
+          </p>
+        )}
         <Field label="نام کاربری" error={err?.fields?.username}>
           <input value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" autoFocus
             dir="ltr" className="field text-left" required />
         </Field>
         <Field label="رمز عبور" error={err?.fields?.password}>
-          <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password"
-            dir="ltr" className="field text-left" required />
+          <div className="relative">
+            <input type={show ? "text" : "password"} value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password"
+              onKeyUp={(e) => setCaps(e.getModifierState("CapsLock"))} dir="ltr" className="field pr-11! text-left" required />
+            <button type="button" onClick={() => setShow((v) => !v)} aria-label={show ? "پنهان کردن رمز" : "نمایش رمز"} aria-pressed={show}
+              className="absolute right-1.5 top-1/2 grid size-8 -translate-y-1/2 place-items-center rounded-full text-mist transition hover:bg-surface hover:text-navy">
+              {show ? <EyeOff size={15} /> : <Eye size={15} />}
+            </button>
+          </div>
+          {caps && <p className="mt-1.5 text-[10.5px] font-bold text-gold-deep">Caps Lock روشن است.</p>}
         </Field>
 
         {err && !err.fields && (

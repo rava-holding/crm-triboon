@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { ArrowDown, ArrowUp, CalendarClock, ChevronDown, Search } from "lucide-react";
-import { STAGES, faNum, fmtDate, fmtShort, followUpTone, relDay, stageById, type BoardDto, type LeadCardDto, type StageId } from "@triboon/shared";
+import { STAGES, faNum, fmtDate, fmtShort, followUpTone, fmtFollowUp, stageById, type BoardDto, type LeadCardDto, type StageId } from "@triboon/shared";
 import { Avatar, colorFor, EmptyHint } from "./ui";
 
 type SortKey = "supplierName" | "requestTitle" | "owner" | "nextFollowUpAt" | "calls" | "lastCallAt" | "estimatedValue";
@@ -93,7 +93,7 @@ export function PipelineList({ cols, onOpen, onMove }: { cols: BoardDto["columns
                       <ChevronDown size={14} className={`text-mist transition-transform ${shut ? "rotate-90" : ""}`} />
                       <span className="rounded-md px-2 py-0.5 text-[11px] text-white" style={{ background: g.color }}>{g.title}</span>
                       <span className="tabular-nums text-mist">{faNum(g.items.length)}</span>
-                      {sum > 0 && <span className="text-[10.5px] font-bold text-mist/80">{fmtShort(sum)}</span>}
+                      {sum > 0 && <span className="text-[10.5px] font-bold text-mist">{fmtShort(sum)}</span>}
                     </button>
                   </td>
                 </tr>
@@ -130,7 +130,7 @@ function Row({ l, menuOpen, onMenu, onOpen, onMove }: { l: LeadCardDto; menuOpen
         </div>
       </td>
       <td className="border-b border-navy/6 px-3 py-2.5">
-        {l.owner ? <span className="flex items-center gap-2 text-[11.5px] font-bold text-navy"><Avatar name={l.owner} color={colorFor(l.owner)} size={22} />{l.owner}</span> : <span className="text-[11px] font-bold text-mist/70">—</span>}
+        {l.owner ? <span className="flex items-center gap-2 text-[11.5px] font-bold text-navy"><Avatar name={l.owner} color={colorFor(l.owner)} size={22} />{l.owner}</span> : <span className="text-[11px] font-bold text-mist">—</span>}
       </td>
       <td className="relative border-b border-navy/6 px-3 py-2.5" onClick={(e) => e.stopPropagation()}>
         <button onClick={() => onMenu(!menuOpen)} className="rounded-md px-2.5 py-1 text-[10.5px] font-black transition hover:brightness-95" style={{ background: st.soft, color: st.color }}>{st.title}</button>
@@ -138,7 +138,7 @@ function Row({ l, menuOpen, onMenu, onOpen, onMove }: { l: LeadCardDto; menuOpen
           <>
             <button className="fixed inset-0 z-20 cursor-default" onClick={() => onMenu(false)} aria-label="بستن" />
             <div className="glass-strong absolute right-3 top-full z-30 mt-1 w-44 rounded-xl p-1.5">
-              <p className="px-2.5 pb-1 pt-1.5 text-[9px] font-black text-mist/80">انتقال به…</p>
+              <p className="px-2.5 pb-1 pt-1.5 text-[9px] font-black text-mist">انتقال به…</p>
               {STAGES.filter((s) => s.id !== l.stage).map((s) => (
                 <button key={s.id} onClick={() => onMove(s.id)} className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-[11px] font-extrabold text-navy transition hover:bg-surface/80">
                   <span className="size-2 rounded-full" style={{ background: s.color }} /> {s.title}
@@ -151,13 +151,13 @@ function Row({ l, menuOpen, onMenu, onOpen, onMove }: { l: LeadCardDto; menuOpen
       <td className="border-b border-navy/6 px-3 py-2.5">
         {!closedLead && follow ? (
           <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-black ${overdue ? "bg-rose-soft/10 text-rose-deep" : tone === "today" ? "bg-gold/15 text-gold-deep" : "bg-surface text-mist"}`}>
-            <CalendarClock size={10} /> {relDay(follow)}
+            <CalendarClock size={10} /> {fmtFollowUp(follow)}
           </span>
-        ) : <span className="text-mist/50">—</span>}
+        ) : <span className="text-mist">—</span>}
       </td>
       <td className="border-b border-navy/6 px-3 py-2.5 text-[11.5px] font-bold tabular-nums text-navy">{faNum(l.calls)}</td>
       <td className="border-b border-navy/6 px-3 py-2.5 text-[11px] font-bold text-mist">{l.lastCallAt ? fmtDate(new Date(l.lastCallAt)) : "—"}</td>
-      <td className="border-b border-navy/6 px-3 py-2.5 text-[11.5px] font-black tabular-nums text-navy">{l.estimatedValue ? fmtShort(l.estimatedValue) : <span className="font-bold text-mist/50">—</span>}</td>
+      <td className="border-b border-navy/6 px-3 py-2.5 text-[11.5px] font-black tabular-nums text-navy">{l.estimatedValue ? fmtShort(l.estimatedValue) : <span className="font-bold text-mist">—</span>}</td>
     </tr>
   );
 }

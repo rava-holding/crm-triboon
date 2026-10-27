@@ -53,7 +53,10 @@ export default function PerformanceTab() {
     for (let d = r.from, n = 0; d < r.to && n < 62; d = addDaysIso(d, 1), n++) out.push(byKey.get(d) ?? { key: d, calls: 0, answered: 0, deals: 0, dealsValue: 0 });
     return out.length ? out : r.series;
   }, [r]);
-  const rows = useMemo(() => [...(r?.users ?? [])].sort((a, b) => Number(b[sort] ?? -1) - Number(a[sort] ?? -1)), [r, sort]);
+  // کاربر غیرفعال فقط وقتی در این بازه کاری داشته یا سرنخی هنوز به نامش است در جدول می‌آید
+  const rows = useMemo(() => [...(r?.users ?? [])]
+    .filter((u) => u.active || u.calls + u.leadsAssigned + u.stageMoves + u.deals + u.activeLeads + u.overdue + u.assignedRequests > 0)
+    .sort((a, b) => Number(b[sort] ?? -1) - Number(a[sort] ?? -1)), [r, sort]);
 
   return (
     <div className="space-y-5">
@@ -113,7 +116,7 @@ export default function PerformanceTab() {
               <tbody className="divide-y divide-navy/8">
                 {rows.map((u) => (
                   <tr key={u.userId} className="font-bold text-navy">
-                    <td className="py-2.5"><span className="flex items-center gap-2"><Avatar name={u.name} color={colorFor(u.name)} size={24} /><span className="font-extrabold text-navy-deep">{u.name}</span></span></td>
+                    <td className="py-2.5"><span className="flex items-center gap-2"><Avatar name={u.name} color={colorFor(u.name)} size={24} /><span className="font-extrabold text-navy-deep">{u.name}</span>{!u.active && <Chip tone="mist" className="text-[10px]">غیرفعال</Chip>}</span></td>
                     <td className="tabular-nums">{faNum(u.calls)}{r.range === "day" && r.targets.dailyCalls > 0 && <span className="ms-1 text-[10px] text-mist">/ {faNum(r.targets.dailyCalls)}</span>}</td>
                     <td className="tabular-nums">{pct(u.answerRate)}</td>
                     <td className="tabular-nums">{faNum(u.suppliers)}</td>

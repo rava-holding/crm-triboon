@@ -156,10 +156,30 @@ export function requestRoutes(deps: AppDeps) {
       else if (assignee === "unassigned") conds.push(sql`r.assignee_id is null and r.status not in ('done','cancelled')`);
       else if (assignee && isUuid(assignee)) conds.push(sql`r.assignee_id = ${assignee}`);
       const status = c.req.query("status");
-      if (status && (REQUEST_STATUSES as readonly string[]).includes(status)) conds.push(sql`r.status = ${status}`);
+      if (status === "active") conds.push(sql`r.status in ('open','in_progress')`);
+      else if (status && (REQUEST_STATUSES as readonly string[]).includes(status)) conds.push(sql`r.status = ${status}`);
       if (q) conds.push(sql`(r.title ilike ${`%${q.replace(/[%_\\]/g, "\\$&")}%`} or r.code ilike ${`%${q.replace(/[%_\\]/g, "\\$&")}%`})`);
-      const rows = await db.execute<ReqRow>(sql`${REQUEST_SELECT} where ${sql.join(conds, sql` and `)} order by r.id desc limit 200`);
-      return c.json(rows.map(toRequestItem));
+      const where = sql.join(conds, sql` and `);
+      // paged=1 → { items, total } برای صفحه‌بندی فهرست؛ بدون آن همان آرایهٔ قبلی (جست‌وجوی سراسری، MCP)
+      const paged = c.req.query("paged") === "1";
+      const limit = Math.min(paged ? 100 : 500, intParam(c.req.query("limit")) || (paged ? 30 : 200));
+      const offset = intParam(c.req.query("offset")) ?? 0;
+      const rows = await db.execute<ReqRow>(sql`${REQUEST_SELECT} where ${where} order by r.id desc limit ${limit} offset ${offset}`);
+      if (!paged) return c.json(rows.map(toRequestItem));
+      const [{ n }] = await db.execute<{ n: number }>(sql`select count(*)::int n from barter_requests r where ${where}`);
+      return c.json({ items: rows.map(toRequestItem), total: n, limit, offset });
+    })
+
+    /** شمار نیازهای باز برای نشان منو: بدون مسئول و اساین‌شده به من. */
+    .get("/counts", async (c) => {
+      const me = c.var.user;
+      const scope = can(me.role, "pipeline.work") ? sql`true` : sql`r.organization_id = ${me.organizationId ?? -1}`;
+      const [row] = await db.execute<{ open: number; unassigned: number; mine: number }>(sql`
+        select count(*)::int open,
+               count(*) filter (where r.assignee_id is null)::int unassigned,
+               count(*) filter (where r.assignee_id = ${me.id})::int mine
+        from barter_requests r where r.status not in ('done','cancelled') and ${scope}`);
+      return c.json(row);
     })
 
     /** کارشناسانی که می‌توان نیاز یا سرنخ را به آن‌ها اساین کرد. */

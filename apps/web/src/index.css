@@ -21,10 +21,10 @@
   --color-vio: #0b3d59;
 
   /* معنایی */
-  --color-growth: #008a76;
+  --color-growth: #007d6b;
   --color-growth-deep: #006b5c;
   --color-gold: #f59e0b;
-  --color-gold-deep: #d97706;
+  --color-gold-deep: #a35004;
   --color-rose-soft: #e11d48;
   --color-rose-deep: #be123c;
   --color-sky-soft: #3d6b8c;
@@ -209,6 +209,15 @@ body {
 .field {
   @apply w-full rounded-2xl border border-navy/12 bg-panel px-4 py-3 text-sm text-navy-deep placeholder:text-mist/60;
   transition: border-color 0.2s, box-shadow 0.2s;
+}
+/* نشانهٔ فوکوس صفحه‌کلید، یکدست برای همهٔ دکمه‌ها و لینک‌ها (با موس دیده نمی‌شود) */
+:where(a, button, [role="button"], [role="tab"], [role="option"], summary, [tabindex]:not([tabindex="-1"])):focus-visible {
+  outline: 2px solid var(--color-mint);
+  outline-offset: 2px;
+}
+:where(input[type="checkbox"], input[type="radio"], input[type="range"]):focus-visible {
+  outline: 2px solid var(--color-mint);
+  outline-offset: 2px;
 }
 .field:focus {
   outline: none;
