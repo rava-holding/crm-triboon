@@ -7,6 +7,7 @@ import type { AppDeps, AppEnv } from "./context";
 import { INTERNAL_KEY, runWithContext } from "./lib/request-context";
 import { createLoginLimiter } from "./auth/rateLimit";
 import { authRoutes } from "./routes/auth";
+import { passwordResetRoutes } from "./routes/password-reset";
 import { organizationRoutes, userRoutes } from "./routes/users";
 import { settingRoutes } from "./routes/settings";
 import { supplierRoutes } from "./routes/suppliers";
@@ -48,6 +49,7 @@ export function createApp(deps: AppDeps) {
     return c.json({ ok: true });
   });
   app.route("/auth", authRoutes(deps, createLoginLimiter()));
+  app.route("/auth", passwordResetRoutes(deps));
   app.route("/users", userRoutes(deps));
   app.route("/organizations", organizationRoutes(deps));
   app.route("/settings", settingRoutes(deps));

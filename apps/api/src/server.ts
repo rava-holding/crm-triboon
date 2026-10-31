@@ -17,5 +17,10 @@ export function createServer(deps: AppDeps) {
   app.use("/mcp", cors({ origin: "*", allowHeaders: ["authorization", "content-type", "accept", "mcp-session-id", "mcp-protocol-version"], exposeHeaders: ["www-authenticate", "mcp-session-id"] }));
   app.use("/mcp", bodyLimit({ maxSize: 1024 * 1024, onError: (c) => c.json({ error: "بدنهٔ درخواست بیش از ۱ مگابایت است" }, 413) }));
   app.all("/mcp", mcpHandler(deps, api, patAuthenticate(deps), publicUrl));
+  // همان MCP با توکن شخصی داخل آدرس (مثل پیگیر): برای Claude Code بدون OAuth و کانکتورهای بدون احراز
+  const secretUrl = "/mcp/t/:token";
+  app.use(secretUrl, cors({ origin: "*", allowHeaders: ["content-type", "accept", "mcp-session-id", "mcp-protocol-version"], exposeHeaders: ["mcp-session-id"] }));
+  app.use(secretUrl, bodyLimit({ maxSize: 1024 * 1024, onError: (c) => c.json({ error: "بدنهٔ درخواست بیش از ۱ مگابایت است" }, 413) }));
+  app.all(secretUrl, mcpHandler(deps, api, patAuthenticate(deps), publicUrl));
   return { app, api };
 }

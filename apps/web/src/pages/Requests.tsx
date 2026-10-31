@@ -203,7 +203,8 @@ function NewRequestForm({ onDirty, onCancel, onCreated }: { onDirty: (d: boolean
       toast(`نیاز ${r.code} ثبت شد`, "success");
       if (failed) toast(`${faNum(failed)} پیوست آپلود نشد؛ از صفحهٔ نیاز دوباره امتحان کنید`, "danger");
       onDirty(false);
-      if (ops) navigate(`/discovery?request=${r.id}`);
+      // آدرس ‎#new جایگزین می‌شود تا «بازگشت» از کشف دوباره فرم خالی را باز نکند
+      if (ops) navigate(`/discovery?request=${r.id}`, { replace: true });
       else onCreated();
     },
     onError: (e) => {
@@ -262,7 +263,7 @@ function NewRequestForm({ onDirty, onCancel, onCreated }: { onDirty: (d: boolean
       </Field>
 
       <div className={`grid gap-3 ${ops ? "sm:grid-cols-2" : ""}`}>
-        <Field label="محصول" hint="جست‌وجو یا افزودن">
+        <Field label="محصول" hint="فقط برای دسته‌بندی است؛ کشف با عنوان نیاز جست‌وجو می‌کند، پس عنوان را دقیق بنویسید">
           <Combobox value={productId} onChange={pickProduct} placeholder="انتخاب یا جست‌وجوی محصول" emptyLabel="— بدون محصول —" createNoun="محصول" ariaLabel="محصول"
             options={(products.data ?? []).map((p) => ({ value: String(p.id), label: p.name }))} onCreate={createProduct} />
         </Field>
@@ -313,7 +314,7 @@ function NewRequestForm({ onDirty, onCancel, onCreated }: { onDirty: (d: boolean
         </div>
       )}
 
-      {err && <p role="alert" className="rounded-xl bg-rose-soft/10 px-3 py-2 text-[11.5px] font-bold text-rose-soft">{err.message}</p>}
+      {err && <p role="alert" className="rounded-xl bg-rose-soft/10 px-3 py-2 text-[11.5px] font-bold text-rose-deep">{err.message}</p>}
       <div className="flex gap-2.5 pt-1">
         <button disabled={create.isPending || title.trim().length < 2} className="btn-triboon flex-1 justify-center py-3 text-[13px] disabled:opacity-50">
           {create.isPending ? "در حال ثبت…" : ops ? "ثبت نیاز و رفتن به کشف" : "ثبت نیاز"}

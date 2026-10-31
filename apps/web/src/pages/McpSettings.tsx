@@ -44,6 +44,7 @@ export function McpTab() {
   const base = (publicUrl || window.location.origin).replace(/\/+$/, "");
   const mcpUrl = `${base}/mcp`;
   const tokenText = fresh ?? "<توکن شما>";
+  const secretUrl = `${base}/mcp/t/${tokenText}`;
 
   const create = useMutation({
     mutationFn: () => api<{ token: string }>("/tokens", { method: "POST", body: { name, scope, expiresInDays: days ? Number(days) : null } }),
@@ -60,7 +61,9 @@ export function McpTab() {
   });
 
   const snippets: Record<string, string> = {
-    claude: `claude mcp add --transport http triboon ${mcpUrl} \\\n  --header "Authorization: Bearer ${tokenText}"`,
+    claude: `claude mcp add --transport http --scope user triboon ${secretUrl}`,
+    claudeHeader: `claude mcp add --transport http triboon ${mcpUrl} \\\n  --header "Authorization: Bearer ${tokenText}"`,
+    web: secretUrl,
     gemini: JSON.stringify({ mcpServers: { triboon: { httpUrl: mcpUrl, headers: { Authorization: `Bearer ${tokenText}` } } } }, null, 2),
     cursor: JSON.stringify({ mcpServers: { triboon: { url: mcpUrl, headers: { Authorization: `Bearer ${tokenText}` } } } }, null, 2),
     curl: `curl -s ${mcpUrl} \\\n  -H "Authorization: Bearer ${tokenText}" \\\n  -H "Content-Type: application/json" -H "Accept: application/json, text/event-stream" \\\n  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'`,
@@ -86,15 +89,17 @@ export function McpTab() {
 
         <div>
           <div className="mb-2 flex flex-wrap gap-1.5">
-            {[["claude", "Claude Code"], ["gemini", "Gemini CLI"], ["cursor", "Cursor"], ["curl", "تست با curl"]].map(([id, label]) => (
+            {[["claude", "Claude Code"], ["web", "Claude.ai / ChatGPT"], ["claudeHeader", "Claude Code (هدر)"], ["gemini", "Gemini CLI"], ["cursor", "Cursor"], ["curl", "تست با curl"]].map(([id, label]) => (
               <button key={id} onClick={() => setTool(id)} className={`rounded-full px-3.5 py-1.5 text-[11.5px] font-extrabold transition ${tool === id ? "bg-mint/10 text-mint-deep" : "text-navy/75 hover:bg-surface/70"}`}>{label}</button>
             ))}
           </div>
           <CopyBox text={snippets[tool]} />
+          {tool === "web" && <p className="mt-1 text-[10.5px] font-bold leading-6 text-mist">این آدرس را به‌عنوان «کانکتور سفارشی» (بدون احراز هویت/OAuth) اضافه کنید. توکن داخل آدرس است؛ آدرس را مثل رمز نگه دارید و با لغو توکن از همین صفحه فوراً از کار می‌افتد.</p>}
+          {tool === "claude" && <p className="mt-1 text-[10.5px] font-bold leading-6 text-mist">توکن داخل آدرس است و بدون تأیید مرورگر (OAuth) وصل می‌شود. در ‎~/.claude.json ذخیره می‌شود؛ آن را در گیت یا چت نگذارید.</p>}
           {tool === "gemini" && <p className="mt-1 text-[10.5px] font-bold text-mist">در فایل ‎~/.gemini/settings.json قرار دهید.</p>}
           {tool === "cursor" && <p className="mt-1 text-[10.5px] font-bold text-mist">در فایل ‎.cursor/mcp.json قرار دهید.</p>}
         </div>
-        <p className="text-[10.5px] font-bold leading-6 text-mist">Claude.ai و ChatGPT (نسخهٔ وب) توکن ثابت نمی‌پذیرند و به OAuth نیاز دارند؛ بعد از تنظیم آدرس عمومی، فقط آدرس MCP را به‌عنوان «کانکتور سفارشی» اضافه کنید.</p>
+        <p className="text-[10.5px] font-bold leading-6 text-mist">Claude.ai و ChatGPT هدر نمی‌پذیرند: یا آدرس بدون توکن را بدهید تا با OAuth وصل شوند، یا از تب «Claude.ai / ChatGPT» آدرسی که توکن در آن است را بدهید تا بدون OAuth وصل شوند.</p>
       </section>
 
       <section className="glass space-y-4 rounded-3xl p-5">

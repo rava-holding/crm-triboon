@@ -122,7 +122,7 @@ export default function Dashboard() {
           <div className="space-y-3">
             {d.funnel.map((f, i) => {
               const max = Math.max(...d.funnel.map((x) => x.n), 1);
-              const colors = ["var(--color-sky-soft)", "var(--color-vio)", "#c8193f", "#008a76"];
+              const colors = ["var(--color-sky-soft)", "var(--color-vio)", "#c8193f", "var(--color-growth)"];
               return (
                 <div key={f.label}>
                   <div className="mb-1 flex items-center justify-between text-[11px] font-extrabold">
@@ -220,7 +220,7 @@ function TeamPulse() {
         <h3 className="text-[14.5px] font-black text-navy-deep">{manager ? "تیم امروز" : "نیازهای محول‌شده به من"}</h3>
         {manager && team.data && (
           <>
-            <button onClick={() => navigate("/request")} className="rounded-full bg-rose-soft/10 px-3 py-1 text-[11px] font-extrabold text-rose-soft hover:bg-rose-soft/15">{faNum(team.data.requests.unassigned)} نیاز بدون مسئول</button>
+            <button onClick={() => navigate("/request")} className="rounded-full bg-rose-soft/10 px-3 py-1 text-[11px] font-extrabold text-rose-deep hover:bg-rose-soft/15">{faNum(team.data.requests.unassigned)} نیاز بدون مسئول</button>
             <button onClick={() => navigate("/reports")} className="rounded-full bg-gold/15 px-3 py-1 text-[11px] font-extrabold text-gold-deep hover:bg-gold/25">{faNum(team.data.requests.stale)} نیاز راکد</button>
             <button onClick={() => navigate("/reports")} className="ms-auto text-[11px] font-extrabold text-mint-deep hover:underline">گزارش کامل تیم</button>
           </>

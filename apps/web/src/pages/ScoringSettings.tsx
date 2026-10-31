@@ -174,7 +174,7 @@ function ProfileEditor({ profile, catalog, canEdit, onSaved }: { profile: Scorin
         {bonusTotal > 0 && (
           <div>
             <div className="flex h-3 overflow-hidden rounded-full bg-surface" role="img" aria-label="سهم هر معیار از امتیاز">
-              {cfg.criteria.filter((c) => shares[c.id]).map((c, i) => <span key={c.id} title={`${c.label}: ${faNum(shares[c.id])}٪`} style={{ width: `${shares[c.id]}%`, background: ["#c8193f", "#0b3d59", "#d97706", "#008a76", "#6d4ab5", "#3d6b8c", "#94a3b8"][i % 7] }} />)}
+              {cfg.criteria.filter((c) => shares[c.id]).map((c, i) => <span key={c.id} title={`${c.label}: ${faNum(shares[c.id])}٪`} style={{ width: `${shares[c.id]}%`, background: ["#c8193f", "#0b3d59", "var(--color-gold-deep)", "var(--color-growth)", "#6d4ab5", "#3d6b8c", "#94a3b8"][i % 7] }} />)}
             </div>
             <p className="mt-1 text-[10px] font-bold text-mist">سهم هر معیار از ۱۰۰ امتیاز (نوار بالا)؛ رنگ هر معیار در ردیف زیر هم تکرار می‌شود.</p>
           </div>
@@ -182,7 +182,7 @@ function ProfileEditor({ profile, catalog, canEdit, onSaved }: { profile: Scorin
 
         <ul className="space-y-2.5">
           {cfg.criteria.map((c, i) => (
-            <CriterionRow key={c.id} c={c} color={["#c8193f", "#0b3d59", "#d97706", "#008a76", "#6d4ab5", "#3d6b8c", "#94a3b8"][cfg.criteria.filter((x) => shares[x.id]).findIndex((x) => x.id === c.id) % 7] ?? "#94a3b8"}
+            <CriterionRow key={c.id} c={c} color={["#c8193f", "#0b3d59", "var(--color-gold-deep)", "var(--color-growth)", "#6d4ab5", "#3d6b8c", "#94a3b8"][cfg.criteria.filter((x) => shares[x.id]).findIndex((x) => x.id === c.id) % 7] ?? "#94a3b8"}
               share={shares[c.id]} readOnly={!canEdit} onChange={(p) => setCrit(c.id, p)}
               onRemove={() => patch({ criteria: cfg.criteria.filter((x) => x.id !== c.id) })}
               onMove={(d) => { const a = [...cfg.criteria]; const j = i + d; if (j < 0 || j >= a.length) return; [a[i], a[j]] = [a[j], a[i]]; patch({ criteria: a }); }} />

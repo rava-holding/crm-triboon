@@ -94,7 +94,7 @@ export default function PortalPage() {
               </section>
             </>
           )}
-          {err && <p className="rounded-xl bg-rose-soft/10 px-3 py-2 text-center text-[12px] font-bold text-rose-soft">{err}</p>}
+          {err && <p className="rounded-xl bg-rose-soft/10 px-3 py-2 text-center text-[12px] font-bold text-rose-deep">{err}</p>}
         </main>
         {toast && <div role="status" className="fixed bottom-6 left-1/2 -translate-x-1/2 rounded-full bg-navy-deep px-5 py-2.5 text-[12.5px] font-extrabold text-ink shadow-xl">{toast}</div>}
         <Modal open={!!dispute} onClose={() => setDispute(null)}>

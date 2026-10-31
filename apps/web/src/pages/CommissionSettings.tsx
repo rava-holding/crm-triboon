@@ -135,7 +135,7 @@ function RulesEditor({ payer, data, orgCodes }: { payer: Payer; data: RulesDto; 
           <Field label="تاریخ اجرا" error={err?.fields?.effectiveFrom}><JalaliDateInput value={from} onChange={setFrom} /></Field>
           <Field label="یادداشت" hint="اختیاری"><input value={note} onChange={(e) => setNote(e.target.value)} className="field" /></Field>
         </div>
-        {err && !err.fields?.effectiveFrom && <p className="rounded-xl bg-rose-soft/10 px-3 py-2 text-[11.5px] font-bold text-rose-soft">{err.message}{err.fields ? ` — ${Object.values(err.fields)[0]}` : ""}</p>}
+        {err && !err.fields?.effectiveFrom && <p className="rounded-xl bg-rose-soft/10 px-3 py-2 text-[11.5px] font-bold text-rose-deep">{err.message}{err.fields ? ` — ${Object.values(err.fields)[0]}` : ""}</p>}
         <button onClick={() => { setErr(null); save.mutate(); }} disabled={save.isPending} className="btn-triboon px-6 py-2.5 text-[12.5px]">ذخیرهٔ نسخه</button>
         <div className="flex flex-wrap gap-1.5 pt-1">
           {data.versions.map((v) => <Chip key={v.id} tone={v.id === data.setId ? "growth" : "mist"}>از {v.effectiveFrom}{v.id === data.setId ? " · فعلی" : ""}{v.note ? ` — ${v.note}` : ""}</Chip>)}
@@ -242,7 +242,7 @@ function SchemeEditor({ row }: { row: SchemeRow }) {
           <Field label="تاریخ اجرا" error={err?.fields?.effectiveFrom}><JalaliDateInput value={from} onChange={setFrom} /></Field>
           <div className="flex items-end"><button onClick={() => { setErr(null); save.mutate(); }} disabled={save.isPending} className="btn-triboon w-full justify-center py-3 text-[12.5px]">ذخیرهٔ نسخهٔ تازه</button></div>
         </div>
-        {err && !err.fields?.effectiveFrom && <p className="rounded-xl bg-rose-soft/10 px-3 py-2 text-[11.5px] font-bold text-rose-soft">{err.message}</p>}
+        {err && !err.fields?.effectiveFrom && <p className="rounded-xl bg-rose-soft/10 px-3 py-2 text-[11.5px] font-bold text-rose-deep">{err.message}</p>}
         {row.versions.length > 0 && <div className="flex flex-wrap gap-1.5">{row.versions.map((v) => <Chip key={v.id} tone="mist">از {v.effectiveFrom}</Chip>)}</div>}
       </section>
 

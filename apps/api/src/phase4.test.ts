@@ -86,8 +86,10 @@ describe.skipIf(!url)("web discovery with AI scoring", () => {
       if (u.includes("api.torob.com/redirect/1")) return new Response('<a href="https://www.shop-alef.ir/p/1">x</a>');
       if (u.includes("api.torob.com/redirect/2")) return new Response('<a href="https://shop-be.com/p/2">x</a>');
       if (u.includes("openrouter.ai/api/v1/chat/completions")) {
-        aiCalls++;
         const body = JSON.parse(String(init?.body));
+        // ساخت عبارت جست‌وجو جدا از امتیازدهی شمرده می‌شود
+        if (body.messages[0].content.includes("search phrases")) return Response.json({ choices: [{ message: { content: '{"queries":["میکروفون یقه‌ای"],"specific":true}' } }], usage: { prompt_tokens: 10, completion_tokens: 5, cost: 0 } });
+        aiCalls++;
         expect(body.model).toBe("test/model");
         expect((init?.headers as Record<string, string>).authorization).toBe("Bearer sk-test");
         return Response.json({ choices: [{ message: { content: '{"items":[{"id":0,"answers":{"ai_relevance":{"value":0.91,"note":"فروشندهٔ مستقیم"}}},{"id":1,"answers":{"ai_relevance":{"value":0.2,"note":"نامرتبط"}}}]}' } }], usage: { prompt_tokens: 100, completion_tokens: 20, cost: 0.4 } });
@@ -184,6 +186,6 @@ describe.skipIf(!url)("web discovery with AI scoring", () => {
     expect((await json(await call("/discovery/decide", { method: "POST", cookie: sara, body: { ids: r.candidates.map((c: any) => c.id), action: "reject" } })))).toMatchObject({ decided: r.candidates.length - 1 }); // الف دیگر در انتظار نیست
     expect((await json(await call(`/discovery/${reqId}`, { cookie: sara }))).candidates).toEqual([]);
     const board = await json(await call(`/leads/board?requestId=${reqId}`, { cookie: sara }));
-    expect(board.columns.new.cards.map((c: any) => c.supplierName)).toEqual(["shop-alef.ir"]);
+    expect(board.columns.new.cards.map((c: any) => c.supplierName)).toEqual(["فروشگاه الف"]);
   });
 });

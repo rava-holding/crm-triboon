@@ -4,10 +4,13 @@ import { aiUsage } from "../db/schema";
 import type { AppDeps } from "../context";
 import { readSecret, readSetting } from "../routes/settings";
 
-export class AiError extends Error {}
+export class AiError extends Error {
+  /** درخواست پیش از رسیدن به مدل رد شد (دیوار آتش جلوی سرویس، معمولاً به‌خاطر محتوای متن) */
+  constructor(message: string, public blocked = false) { super(message); }
+}
 const DEFAULT_BASE = "https://openrouter.ai/api/v1";
 
-export interface AiConfig { key: string; model: string; baseUrl: string; capUsd: number }
+export interface AiConfig { key: string; model: string; fallbackModel: string; baseUrl: string; capUsd: number }
 
 /** تنظیمات هوش مصنوعی؛ null یعنی هنوز کلید یا مدل تنظیم نشده و ویژگی‌های AI خاموش‌اند. */
 export async function aiConfig(deps: AppDeps): Promise<AiConfig | null> {
@@ -15,7 +18,8 @@ export async function aiConfig(deps: AppDeps): Promise<AiConfig | null> {
   const model = String(await readSetting(deps.db, "ai.model") ?? "").trim();
   if (!key || !model) return null;
   const relay = String(await readSetting(deps.db, "ai.relayUrl") ?? "").trim().replace(/\/+$/, "");
-  return { key, model, baseUrl: relay || DEFAULT_BASE, capUsd: Number(await readSetting(deps.db, "ai.dailyCostCapUsd")) };
+  const fallbackModel = String(await readSetting(deps.db, "ai.fallbackModel") ?? "").trim();
+  return { key, model, fallbackModel: fallbackModel === model ? "" : fallbackModel, baseUrl: relay || DEFAULT_BASE, capUsd: Number(await readSetting(deps.db, "ai.dailyCostCapUsd")) };
 }
 
 export async function spentTodayUsd(db: Db): Promise<number> {
@@ -33,18 +37,24 @@ export function parseJsonReply(text: string): unknown {
   try { return JSON.parse(raw.slice(start)); } catch { throw new AiError("پاسخ مدل JSON معتبر نبود"); }
 }
 
-/** یک پرسش با پاسخ JSON؛ مصرف و هزینه در ai_usage ثبت و سقف روزانه رعایت می‌شود. */
-export async function chatJson(deps: AppDeps, purpose: string, system: string, user: string, opts: { timeoutMs?: number } = {}): Promise<unknown> {
+export interface ChatUsage { model: string; promptTokens: number; completionTokens: number; costUsd: number; ms: number }
+
+/** یک پرسش با پاسخ JSON؛ مصرف و هزینه در ai_usage ثبت و سقف روزانه رعایت می‌شود. با opts.model مدل همین پرسش عوض می‌شود (مقایسهٔ مدل‌ها). */
+export async function chatJsonDetailed(deps: AppDeps, purpose: string, system: string, user: string, opts: { timeoutMs?: number; model?: string; requestId?: number } = {}): Promise<{ reply: unknown; usage: ChatUsage }> {
   const cfg = await aiConfig(deps);
   if (!cfg) throw new AiError("کلید یا مدل هوش مصنوعی در تنظیمات وارد نشده است");
   if (cfg.capUsd > 0 && (await spentTodayUsd(deps.db)) >= cfg.capUsd) throw new AiError("سقف هزینهٔ روزانهٔ هوش مصنوعی پر شده است");
+  const model = opts.model ?? cfg.model;
+  // مدل پشتیبان را خود OpenRouter در صورت خطا یا قطعی مدل اصلی امتحان می‌کند
+  const fallback = !opts.model && cfg.fallbackModel ? { models: [cfg.model, cfg.fallbackModel] } : {};
+  const started = Date.now();
   let res: Response;
   try {
     res = await fetch(`${cfg.baseUrl}/chat/completions`, {
       method: "POST",
       headers: { "content-type": "application/json", authorization: `Bearer ${cfg.key}` },
       body: JSON.stringify({
-        model: cfg.model, temperature: 0.2, usage: { include: true }, response_format: { type: "json_object" },
+        model, ...fallback, temperature: 0.2, usage: { include: true }, response_format: { type: "json_object" },
         messages: [{ role: "system", content: system }, { role: "user", content: user }],
       }),
       signal: AbortSignal.timeout(opts.timeoutMs ?? 60_000),
@@ -52,14 +62,21 @@ export async function chatJson(deps: AppDeps, purpose: string, system: string, u
   } catch (e) {
     throw new AiError(`اتصال به سرویس هوش مصنوعی برقرار نشد (${e instanceof Error ? e.message : "خطا"})`);
   }
-  const data = (await res.json().catch(() => null)) as {
-    choices?: { message?: { content?: string } }[]; usage?: { prompt_tokens?: number; completion_tokens?: number; cost?: number }; error?: { message?: string };
+  const raw = await res.text().catch(() => "");
+  const data = (() => { try { return JSON.parse(raw); } catch { return null; } })() as {
+    model?: string; choices?: { message?: { content?: string } }[]; usage?: { prompt_tokens?: number; completion_tokens?: number; cost?: number }; error?: { message?: string };
   } | null;
-  if (!res.ok) throw new AiError(`خطای سرویس هوش مصنوعی ${res.status}${data?.error?.message ? `: ${data.error.message}` : ""}`);
-  await deps.db.insert(aiUsage).values({
-    purpose, model: cfg.model, promptTokens: data?.usage?.prompt_tokens ?? 0, completionTokens: data?.usage?.completion_tokens ?? 0, costUsd: String(data?.usage?.cost ?? 0),
-  });
+  if (!res.ok) {
+    const detail = data?.error?.message ?? raw.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim().slice(0, 160);
+    throw new AiError(`خطای سرویس هوش مصنوعی ${res.status}${detail ? `: ${detail}` : ""}`, res.status === 403 && !data?.error?.message);
+  }
+  const usage: ChatUsage = { model: data?.model ?? model, promptTokens: data?.usage?.prompt_tokens ?? 0, completionTokens: data?.usage?.completion_tokens ?? 0, costUsd: Number(data?.usage?.cost ?? 0), ms: Date.now() - started };
+  await deps.db.insert(aiUsage).values({ purpose, model: usage.model, promptTokens: usage.promptTokens, completionTokens: usage.completionTokens, costUsd: String(usage.costUsd), requestId: opts.requestId ?? null });
   const text = data?.choices?.[0]?.message?.content;
   if (!text) throw new AiError("پاسخ خالی از مدل");
-  return parseJsonReply(text);
+  return { reply: parseJsonReply(text), usage };
+}
+
+export async function chatJson(deps: AppDeps, purpose: string, system: string, user: string, opts: { timeoutMs?: number; model?: string; requestId?: number } = {}): Promise<unknown> {
+  return (await chatJsonDetailed(deps, purpose, system, user, opts)).reply;
 }

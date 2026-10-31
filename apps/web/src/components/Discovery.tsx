@@ -2,12 +2,13 @@ import { useEffect, useState } from "react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useSearchParams, Link } from "react-router";
 import { Check, ExternalLink, Globe, ListPlus, Loader2, Radar, Search, Sparkles, X } from "lucide-react";
-import { faNum, fmtShort, type BreakdownItem, type CandidateDto, type RequestDetailDto, type RequestItemDto, type ScoringOverrides } from "@triboon/shared";
+import { faNum, fmtShort, type BreakdownItem, type CandidateDto, type CompanyProfileDto, type RequestDetailDto, type RequestItemDto, type ScoringOverrides } from "@triboon/shared";
 import { api, ApiError } from "../lib/api";
 import { useApp } from "../lib/store";
 import { Chip, Combobox, DetailModeToggle, Drawer, EmptyHint, ScoreRing } from "./ui";
 import { ScoringRunPanel, emptyOverrides, hasOverrides, useEffectiveConfig } from "./ScoringRunPanel";
 import { ScoreBreakdown } from "./ScoreBreakdown";
+import { CompanyProfile } from "./CompanyProfile";
 import { barsFrom } from "../lib/scoring";
 
 export default function Discovery() {
@@ -167,8 +168,10 @@ export default function Discovery() {
 interface AgentLog { client: string | null; queries: string[]; sourcesVisited: string[]; steps: string[]; evidenceUrls: string[]; reason: string | null }
 interface WebState {
   mode: "builtin" | "agent";
+  searchQueries: string[];
+  effectiveQueries: string[];
   job: { id: number; kind: string; status: "running" | "done" | "failed" | "waiting_agent"; query: string; log: string[]; aiScored: boolean; profileName: string | null } | null;
-  candidates: { id: number; name: string; domain: string; city: string | null; source: string; evidence: string | null; score: number; aiReason: string | null; agentLog: AgentLog | null; existing: boolean; breakdown: BreakdownItem[] | null }[];
+  candidates: { id: number; name: string; domain: string; city: string | null; source: string; evidence: string | null; score: number; aiReason: string | null; agentLog: AgentLog | null; existing: boolean; breakdown: BreakdownItem[] | null; profile: CompanyProfileDto | null }[];
 }
 
 function WebDiscovery({ requestId, profileId, overrides }: { requestId: number; profileId: number | null; overrides: ScoringOverrides }) {
@@ -178,13 +181,30 @@ function WebDiscovery({ requestId, profileId, overrides }: { requestId: number; 
   const q = useQuery({
     queryKey: ["discovery", requestId],
     queryFn: () => api<WebState>(`/discovery/${requestId}`),
-    refetchInterval: (query) => (query.state.data?.job?.status === "running" ? 2000 : query.state.data?.job?.status === "waiting_agent" ? 5000 : false),
+    refetchInterval: (query) => { const d = query.state.data; return d?.job?.status === "running" ? 2000 : d?.job?.status === "waiting_agent" || d?.candidates.some((c) => c.profile?.status === "pending") ? 5000 : false; },
   });
   useEffect(() => setPicked(new Set()), [requestId]);
+  const [runMode, setRunMode] = useState<"builtin" | "agent" | null>(null);
+  const [queryText, setQueryText] = useState("");
+  const [vague, setVague] = useState<string | null>(null);
+  const savedQueries = (q.data?.searchQueries ?? []).join("\n");
+  useEffect(() => { setQueryText(savedQueries); setVague(null); }, [requestId, savedQueries]);
   const start = useMutation({
-    mutationFn: () => api("/discovery/start", { method: "POST", body: { requestId, profileId, ...(hasOverrides(overrides) ? { overrides } : {}) } }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["discovery", requestId] }),
-    onError: (e) => toast(e instanceof ApiError ? e.message : "شروع نشد", "danger"),
+    mutationFn: async (force: boolean) => {
+      // عبارت‌های تغییرکرده اول ذخیره می‌شوند تا همین اجرا و اجراهای بعد با آن‌ها باشد
+      if (queryText.trim() !== savedQueries) await api(`/discovery/${requestId}/queries`, { method: "PUT", body: { queries: queryText.split("\n") } });
+      return api("/discovery/start", { method: "POST", body: { requestId, profileId, force, ...(runMode ? { mode: runMode } : {}), ...(hasOverrides(overrides) ? { overrides } : {}) } });
+    },
+    onSuccess: () => { setVague(null); qc.invalidateQueries({ queryKey: ["discovery", requestId] }); },
+    onError: (e) => {
+      if (e instanceof ApiError && e.body?.needsDetail) { setVague(e.message); return; }
+      toast(e instanceof ApiError ? e.message : "شروع نشد", "danger");
+    },
+  });
+  const suggest = useMutation({
+    mutationFn: () => api<{ queries: string[]; specific: boolean; reason: string | null }>(`/discovery/${requestId}/suggest-queries`, { method: "POST", body: {} }),
+    onSuccess: (r) => { setQueryText(r.queries.join("\n")); setVague(r.specific ? null : `این نیاز برای جست‌وجو مبهم است${r.reason ? `: ${r.reason}` : ""}`); },
+    onError: (e) => toast(e instanceof ApiError ? e.message : "پیشنهاد ساخته نشد", "danger"),
   });
   const rescore = useMutation({
     mutationFn: () => api<{ rescored: number; hidden: number; profile: string }>(`/discovery/${requestId}/rescore`, { method: "POST", body: { profileId, ...(hasOverrides(overrides) ? { overrides } : {}) } }),
@@ -192,6 +212,7 @@ function WebDiscovery({ requestId, profileId, overrides }: { requestId: number; 
     onError: (e) => toast(e instanceof ApiError ? e.message : "امتیازدهی دوباره انجام نشد", "danger"),
   });
   const [openWhy, setOpenWhy] = useState<number | null>(null);
+  const [openProfile, setOpenProfile] = useState<number | null>(null);
   const decide = useMutation({
     mutationFn: (action: "approve" | "reject") => api<{ decided: number; leadsCreated: number }>("/discovery/decide", { method: "POST", body: { ids: [...picked], action } }),
     onSuccess: (r, action) => {
@@ -204,7 +225,12 @@ function WebDiscovery({ requestId, profileId, overrides }: { requestId: number; 
   const job = q.data?.job;
   const running = job?.status === "running";
   const waiting = job?.status === "waiting_agent";
-  const agentMode = q.data?.mode === "agent";
+  const agentMode = (runMode ?? q.data?.mode) === "agent";
+  const cancelTask = useMutation({
+    mutationFn: () => api(`/discovery/tasks/${job!.id}/cancel`, { method: "POST", body: {} }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["discovery", requestId] }),
+    onError: (e) => toast(e instanceof ApiError ? e.message : "لغو نشد", "danger"),
+  });
   const [openLog, setOpenLog] = useState<number | null>(null);
   const cands = q.data?.candidates ?? [];
   const toggle = (id: number) => setPicked((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
@@ -217,12 +243,33 @@ function WebDiscovery({ requestId, profileId, overrides }: { requestId: number; 
           <h3 className="text-[14px] font-black text-navy-deep">کشف از وب</h3>
           <p className="text-[10.5px] font-bold text-mist">فروشگاه‌های آنلاین فروشندهٔ این نیاز از ترب (و منابع تنظیم‌شده) پیدا و برای تأیید شما در صف گذاشته می‌شوند.</p>
         </div>
-        <button onClick={() => start.mutate()} disabled={running || waiting || start.isPending} className="btn-triboon px-4 py-2 text-[12px] disabled:opacity-60">
+        <div className="flex rounded-xl bg-navy/5 p-0.5 text-[11px] font-black" role="group" aria-label="روش کشف">
+          {([["builtin", "خودکار"], ["agent", "ایجنت"]] as const).map(([m, label]) => (
+            <button key={m} type="button" aria-pressed={(runMode ?? q.data?.mode) === m} onClick={() => setRunMode(m)} className={`rounded-lg px-3 py-1.5 transition ${(runMode ?? q.data?.mode) === m ? "bg-white text-navy-deep shadow-sm" : "text-mist"}`}>{label}</button>
+          ))}
+        </div>
+        {waiting && <button onClick={() => cancelTask.mutate()} disabled={cancelTask.isPending} className="px-3 py-2 text-[11.5px] font-black text-rose-deep">لغو وظیفه</button>}
+        <button onClick={() => start.mutate(false)} disabled={running || waiting || start.isPending} className="btn-triboon px-4 py-2 text-[12px] disabled:opacity-60">
           {running ? <><Loader2 size={14} className="animate-spin" /> در حال کشف…</>
             : waiting ? <><Loader2 size={14} className="animate-spin" /> منتظر ایجنت…</>
             : <><Radar size={14} /> {agentMode ? "درخواست کشف از ایجنت" : job ? "کشف دوباره" : "شروع کشف"}</>}
         </button>
       </header>
+
+      <div className="rounded-2xl bg-surface/50 p-3">
+        <div className="mb-1.5 flex flex-wrap items-center gap-2">
+          <label htmlFor="search-queries" className="text-[11.5px] font-black text-navy-deep">عبارت‌های جست‌وجو</label>
+          <span className="text-[10.5px] font-bold text-mist">هر خط یک عبارت، حداکثر ۴ تا. خالی بماند، خودکار ساخته می‌شود.</span>
+          <button type="button" onClick={() => suggest.mutate()} disabled={suggest.isPending} className="btn-ghost ms-auto px-3 py-1 text-[11px] disabled:opacity-60">{suggest.isPending ? "در حال ساخت…" : "پیشنهاد با هوش مصنوعی"}</button>
+        </div>
+        <textarea id="search-queries" rows={3} value={queryText} onChange={(e) => setQueryText(e.target.value)} className="field text-[12px]" placeholder={(q.data?.effectiveQueries ?? []).join("\n")} />
+        {vague && (
+          <div className="mt-2 flex flex-wrap items-center gap-2 rounded-xl bg-gold/12 px-3 py-2 text-[11.5px] font-bold text-gold-deep">
+            <span className="min-w-0 flex-1">{vague}. عبارت دقیق بنویسید.</span>
+            <button type="button" onClick={() => start.mutate(true)} disabled={start.isPending} className="font-black underline">اجرا با همین عبارت</button>
+          </div>
+        )}
+      </div>
 
       {agentMode && (waiting || !job) && (
         <p className="rounded-2xl bg-vio/8 px-4 py-3 text-[11.5px] font-bold leading-6 text-navy">
@@ -232,7 +279,7 @@ function WebDiscovery({ requestId, profileId, overrides }: { requestId: number; 
       {job && job.log.length > 0 && (
         <ul className="space-y-0.5 text-[10.5px] font-bold text-mist">{job.log.map((l, i) => <li key={i}>• {l}</li>)}</ul>
       )}
-      {job?.status === "failed" && <p className="rounded-xl bg-rose-soft/10 px-3 py-2 text-[11.5px] font-bold text-rose-soft">کشف با خطا تمام شد؛ جزئیات بالا.</p>}
+      {job?.status === "failed" && <p className="rounded-xl bg-rose-soft/10 px-3 py-2 text-[11.5px] font-bold text-rose-deep">کشف با خطا تمام شد؛ جزئیات بالا.</p>}
 
       {cands.length > 0 && (
         <>
@@ -277,6 +324,12 @@ function WebDiscovery({ requestId, profileId, overrides }: { requestId: number; 
                     )}
                     {openWhy === c.id && c.breakdown && <div className="mt-2 rounded-xl bg-surface/60 p-3"><ScoreBreakdown bars={barsFrom(c.breakdown)} compact /></div>}
                     {c.aiReason && <p className="mt-1 flex items-start gap-1 text-[10.5px] font-bold text-navy/80"><Sparkles size={11} className="mt-0.5 shrink-0 text-mint" /> {c.aiReason}</p>}
+                    {c.profile && (
+                      <div className="mt-1.5">
+                        <button type="button" aria-expanded={openProfile === c.id} onClick={() => setOpenProfile(openProfile === c.id ? null : c.id)} className="text-[10.5px] font-extrabold text-mint-deep hover:underline">{openProfile === c.id ? "بستن معرفی شرکت" : c.profile.status === "pending" ? "در حال تحقیق…" : "معرفی شرکت و تماس‌ها"}</button>
+                        {openProfile === c.id && <div className="mt-2 rounded-xl bg-surface/60 p-3"><CompanyProfile profile={c.profile} /></div>}
+                      </div>
+                    )}
                   </div>
                   <ScoreRing score={c.score} size={38} stroke={3.5} />
                 </article>

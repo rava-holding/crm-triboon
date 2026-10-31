@@ -1,0 +1,1 @@
+ALTER TABLE "barter_requests" ADD COLUMN "search_queries" text[] DEFAULT '{}'::text[] NOT NULL;

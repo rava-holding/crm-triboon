@@ -82,7 +82,7 @@ export function ListsTab() {
           <Field label="فایل اکسل" error={err?.fields?.file}>
             <input ref={file} type="file" accept=".xlsx" className="field text-[12px] file:me-3 file:rounded-full file:border-0 file:bg-mint/10 file:px-3 file:py-1 file:text-[11px] file:font-extrabold file:text-mint-deep" />
           </Field>
-          {err && !err.fields && <p className="rounded-xl bg-rose-soft/10 px-3 py-2 text-[11.5px] font-bold text-rose-soft">{err.message}</p>}
+          {err && !err.fields && <p className="rounded-xl bg-rose-soft/10 px-3 py-2 text-[11.5px] font-bold text-rose-deep">{err.message}</p>}
           <button disabled={busy || !title.trim()} className="btn-triboon w-full justify-center py-2.5 text-[12.5px] disabled:opacity-50"><Upload size={14} /> {busy ? "در حال بارگذاری…" : "آپلود و فعال‌سازی"}</button>
           {result && (
             <div className="rounded-2xl bg-growth/8 p-3.5 text-[11.5px] font-bold leading-6 text-growth-deep">

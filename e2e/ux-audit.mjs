@@ -116,7 +116,9 @@ for (const roleKey of pickRoles) {
     page.on("pageerror", (e) => errors.push(`pageerror: ${e.message.slice(0, 160)}`));
     page.on("console", (m) => { if (m.type() === "error" && !/Failed to load resource/.test(m.text())) errors.push(`console: ${m.text().slice(0, 160)}`); });
     page.on("response", (r) => { const u = r.url(); if (r.status() >= 400 && u.includes("/api/") && !u.includes("/auth/me") && !/\/avatars\/[0-9a-f-]{36}/.test(u)) errors.push(`${r.status()} ${u.replace(base, "")}`); });
-    for (const route of ROUTES) {
+    // AUDIT_ROUTES=/,/pipeline → فقط همین مسیرها (پیشوند هم کافی است، مثلاً /suppliers/)
+    const only = process.env.AUDIT_ROUTES?.split(",").filter(Boolean);
+    for (const route of only ? ROUTES.filter((r) => only.some((o) => r === o || (o.length > 1 && o.endsWith("/") && r.startsWith(o)))) : ROUTES) {
       errors.length = 0;
       const [path, hash] = route.split("#");
       await page.goto(base + path).catch(() => {});

@@ -15,6 +15,7 @@ import { DealLinesSummary } from "./Deals";
 import { useCan } from "../lib/auth";
 import { AccountMiniCard } from "./Accounts";
 import { useConfirm } from "../components/ConfirmDialog";
+import { CompanyProfile } from "../components/CompanyProfile";
 import { Chip, colorFor, EmptyHint, Field, Modal, PhoneActions, Select as UiSelect, initialOf } from "../components/ui";
 
 /* ---------- فهرست ---------- */
@@ -141,7 +142,7 @@ export function SuppliersPage() {
                     <div className="flex items-center gap-2">
                       {rate === null ? <span className="text-[10.5px] font-bold text-mist">—</span> : (
                         <>
-                          <span className="h-1.5 w-14 overflow-hidden rounded-full bg-surface"><span className="block h-full rounded-full" style={{ width: `${rate}%`, background: rate >= 60 ? "#008a76" : rate >= 30 ? "#d97706" : "#c8193f" }} /></span>
+                          <span className="h-1.5 w-14 overflow-hidden rounded-full bg-surface"><span className="block h-full rounded-full" style={{ width: `${rate}%`, background: rate >= 60 ? "var(--color-growth)" : rate >= 30 ? "var(--color-gold-deep)" : "#c8193f" }} /></span>
                           <span className="text-[11px] font-black tabular-nums text-navy">{faNum(rate)}٪</span>
                           <span className="text-[10px] font-bold text-mist">از {faNum(s.calls)}</span>
                         </>
@@ -181,7 +182,7 @@ export function SupplierDetailPage() {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const { toast } = useApp();
-  const q = useQuery({ queryKey: ["suppliers", "detail", id], queryFn: () => api<SupplierDetailDto>(`/suppliers/${id}`), retry: false });
+  const q = useQuery({ queryKey: ["suppliers", "detail", id], queryFn: () => api<SupplierDetailDto>(`/suppliers/${id}`), retry: false, refetchInterval: (query) => (query.state.data?.profile?.status === "pending" ? 5000 : false) });
   usePageTitle(q.data?.name);
   const can = useCan();
   const [dealForm, setDealForm] = useState<DealFormTarget | null>(null);
@@ -197,6 +198,12 @@ export function SupplierDetailPage() {
     mutationFn: (cid: string) => api(`/suppliers/${id}/contacts/${cid}`, { method: "DELETE" }),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ["suppliers"] }); toast("مخاطب حذف شد", "success"); },
     onError: (e) => toast(e instanceof ApiError ? e.message : "حذف نشد", "danger"),
+  });
+
+  const research = useMutation({
+    mutationFn: () => api("/discovery/profile", { method: "POST", body: { domain: q.data?.domain, name: q.data?.name } }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["suppliers"] }),
+    onError: (e) => toast(e instanceof ApiError ? e.message : "تحقیق شروع نشد", "danger"),
   });
 
   const patch = useMutation({
@@ -257,6 +264,16 @@ export function SupplierDetailPage() {
           </p>
         )}
       </section>
+
+      {s.domain && (
+        <section className="glass rounded-3xl p-5">
+          <header className="mb-3 flex items-center gap-2">
+            <h3 className="text-[14px] font-black text-navy-deep">معرفی شرکت</h3>
+            <button onClick={() => research.mutate()} disabled={research.isPending || s.profile?.status === "pending"} className="btn-ghost ms-auto px-3 py-1.5 text-[11px] disabled:opacity-50">{s.profile ? "تحقیق دوباره" : "تحقیق دربارهٔ شرکت"}</button>
+          </header>
+          {s.profile ? <CompanyProfile profile={s.profile} /> : <p className="text-[11.5px] font-bold text-mist">هنوز دربارهٔ این شرکت تحقیق نشده است.</p>}
+        </section>
+      )}
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
         <section className="glass min-w-0 rounded-3xl p-5">
@@ -418,7 +435,7 @@ function SupplierEditForm({ s, onDone }: { s: SupplierDetailDto; onDone: () => v
         <input value={f.domain} onChange={(e) => set("domain", e.target.value)} dir="ltr" className="field text-left" placeholder="example.ir" />
       </Field>
       <Field label="شهر" hint="اختیاری"><input value={f.city} onChange={(e) => set("city", e.target.value)} className="field" /></Field>
-      {err && !err.fields?.name && (err.status === 409 || !err.fields?.domain) && <p role="alert" className="rounded-xl bg-rose-soft/10 px-3 py-2 text-[11.5px] font-bold text-rose-soft">{err.message}</p>}
+      {err && !err.fields?.name && (err.status === 409 || !err.fields?.domain) && <p role="alert" className="rounded-xl bg-rose-soft/10 px-3 py-2 text-[11.5px] font-bold text-rose-deep">{err.message}</p>}
       <div className="flex gap-2.5">
         <button disabled={save.isPending || f.name.trim().length < 2} className="btn-triboon flex-1 justify-center py-2.5 text-[12.5px] disabled:opacity-50">{save.isPending ? "در حال ذخیره…" : "ذخیره"}</button>
         <button type="button" onClick={onDone} className="btn-ghost px-5 py-2.5 text-[12.5px]">انصراف</button>
@@ -455,7 +472,7 @@ function ContactForm({ supplierId, edit, onDone }: { supplierId: string; edit?: 
       <Field label="شمارهٔ تماس" hint="موبایل یا ثابت" error={err?.fields?.phone}>
         <input value={f.phone} onChange={(e) => set("phone", e.target.value)} dir="ltr" inputMode="tel" className="field text-left" placeholder="۰۹۱۲…" />
       </Field>
-      {err && !err.fields && <p role="alert" className="rounded-xl bg-rose-soft/10 px-3 py-2 text-[11.5px] font-bold text-rose-soft">{err.message}</p>}
+      {err && !err.fields && <p role="alert" className="rounded-xl bg-rose-soft/10 px-3 py-2 text-[11.5px] font-bold text-rose-deep">{err.message}</p>}
       <div className="flex gap-2.5">
         <button disabled={save.isPending || (!f.name.trim() && !f.phone.trim())} className="btn-triboon flex-1 justify-center py-2.5 text-[12.5px] disabled:opacity-50">{save.isPending ? "در حال ذخیره…" : "ذخیره"}</button>
         <button type="button" onClick={onDone} className="btn-ghost px-5 py-2.5 text-[12.5px]">انصراف</button>
@@ -508,7 +525,7 @@ function AddSupplierForm({ onDone }: { onDone: (id: string) => void }) {
         <Field label="نام مخاطب" hint="اختیاری"><input value={f.contactName} onChange={(e) => set("contactName", e.target.value)} className="field" /></Field>
       </div>
       <Field label="شمارهٔ تماس" hint="اختیاری" error={err?.fields?.phone}><input value={f.phone} onChange={(e) => set("phone", e.target.value)} dir="ltr" inputMode="tel" className="field text-left" placeholder="۰۹۱۲…" /></Field>
-      {err && !err.fields?.name && !err.fields?.phone && <p className="rounded-xl bg-rose-soft/10 px-3 py-2 text-[11.5px] font-bold text-rose-soft">{err.message}{err.status === 409 && err.fields?.domain && <Link to={`/suppliers/${err.fields.domain}`} className="ms-2 underline">باز کردن</Link>}</p>}
+      {err && !err.fields?.name && !err.fields?.phone && <p className="rounded-xl bg-rose-soft/10 px-3 py-2 text-[11.5px] font-bold text-rose-deep">{err.message}{err.status === 409 && err.fields?.domain && <Link to={`/suppliers/${err.fields.domain}`} className="ms-2 underline">باز کردن</Link>}</p>}
       <button disabled={save.isPending || f.name.trim().length < 2} className="btn-triboon w-full justify-center py-2.5 text-[12.5px] disabled:opacity-50">{save.isPending ? "در حال ثبت…" : "ثبت تأمین‌کننده"}</button>
     </form>
   );

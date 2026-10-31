@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import { applyOverrides, sanitizeConfig, squashKey, type ScoringOverrides } from "@triboon/shared";
 import { barterRequests, discoveryCandidates, discoveryJobs, leads, products, suppliers } from "../db/schema";
@@ -9,13 +9,16 @@ import { intParam } from "../lib/validate";
 import { requireAuth, requirePerm } from "../auth/middleware";
 import { recordLeadEvents } from "../lib/lead-events";
 import { startDiscovery } from "../discovery/runner";
-import { isMarketplace } from "../discovery/sources";
+import { isForeignDomain, isMarketplace } from "../discovery/sources";
 import { readSetting } from "./settings";
 import { normalizeDomain } from "@triboon/shared";
 import { loadProfile } from "../scoring/profiles";
 import { scoringProfiles as scoringProfilesT } from "../db/schema";
 import { attachSiteText, buildFacts, rankAll, type RawCandidate } from "../scoring/rank";
 import { asc } from "drizzle-orm";
+import { HTTPException } from "hono/http-exception";
+import { enrichMany, enrichTopCandidates, loadProfiles, syncProfileContacts } from "../discovery/enrich";
+import { MAX_QUERIES, cleanQueries, loadRequestForQuery, prepareQueries, resolveQueries, suggestQueries } from "../discovery/queries";
 import { OverridesSchema } from "../scoring/schema";
 
 const STALE_MS = 10 * 60_000;
@@ -26,10 +29,15 @@ export function discoveryRoutes(deps: AppDeps) {
     .use(requireAuth(deps), requirePerm("pipeline.work"))
 
     .post("/start", async (c) => {
-      const { requestId, profileId, overrides } = await parseBody(c, z.object({ requestId: z.number().int().positive(), profileId: z.number().int().positive().nullable().optional(), overrides: OverridesSchema.optional() }));
+      const { requestId, profileId, overrides, mode, force } = await parseBody(c, z.object({ requestId: z.number().int().positive(), profileId: z.number().int().positive().nullable().optional(), overrides: OverridesSchema.optional(), mode: z.enum(["builtin", "agent"]).optional(), force: z.boolean().optional() }));
       const [running] = await db.select().from(discoveryJobs).where(and(eq(discoveryJobs.requestId, requestId), eq(discoveryJobs.status, "running"))).orderBy(desc(discoveryJobs.id)).limit(1);
       if (running && Date.now() - running.startedAt.getTime() < STALE_MS) fail(409, "کشف این نیاز هم‌اکنون در حال اجراست");
-      if ((await readSetting(db, "discovery.mode")) === "agent") {
+      const forQuery = await loadRequestForQuery(deps, requestId);
+      if (!forQuery) fail(404, "نیاز پیدا نشد");
+      // نیاز مبهم قبل از خرج شدن زمان و هزینه متوقف می‌شود؛ کاربر عبارت می‌دهد یا با force ادامه می‌دهد
+      const plan = await prepareQueries(deps, requestId, forQuery, force);
+      if (!plan.specific) throw new HTTPException(409, { res: Response.json({ error: plan.reason ? `این نیاز برای جست‌وجو مبهم است: ${plan.reason}` : "این نیاز برای جست‌وجو مبهم است", needsDetail: true, reason: plan.reason, queries: plan.queries }, { status: 409 }) });
+      if ((mode ?? (await readSetting(db, "discovery.mode"))) === "agent") {
         // کشف با ایجنت کاربر: فقط یک وظیفه ساخته می‌شود؛ ایجنت از طریق MCP آن را انجام می‌دهد
         const [req] = await db.select({ title: barterRequests.title }).from(barterRequests).where(eq(barterRequests.id, requestId));
         if (!req) fail(404, "نیاز پیدا نشد");
@@ -46,6 +54,63 @@ export function discoveryRoutes(deps: AppDeps) {
       } catch { fail(404, "نیاز پیدا نشد"); }
     })
 
+    /** معرفی ذخیره‌شدهٔ یک شرکت؛ null یعنی هنوز تحقیق نشده. */
+    .get("/profile/:domain", async (c) => {
+      const domain = normalizeDomain(c.req.param("domain"));
+      if (!domain) fail(400, "دامنه نامعتبر است");
+      return c.json((await loadProfiles(deps, [domain])).get(domain) ?? null);
+    })
+
+    /** تحقیق دربارهٔ یک شرکت در پس‌زمینه؛ برای تأمین‌کننده‌های قدیمی یا به‌روزرسانی دستی. */
+    .post("/profile", async (c) => {
+      const body = await parseBody(c, z.object({ domain: z.string().trim().min(3).max(300), name: z.string().trim().max(200).optional(), requestId: z.number().int().positive().optional() }));
+      const domain = normalizeDomain(body.domain);
+      if (!domain) fail(400, "دامنه نامعتبر است");
+      await enrichMany(deps, [{ domain, name: body.name || domain }], { requestId: body.requestId, force: true });
+      await audit(db, { actorId: c.var.user.id, action: "company_research", entity: "discovery", entityId: domain });
+      return c.json({ domain, status: "pending" }, 202);
+    })
+
+    /** پیشنهاد عبارت‌های جست‌وجو از روی مشخصات نیاز؛ ذخیره نمی‌کند. */
+    .post("/:requestId/suggest-queries", async (c) => {
+      const requestId = intParam(c.req.param("requestId"));
+      if (!requestId) fail(404, "نیاز پیدا نشد");
+      const r = await loadRequestForQuery(deps, requestId);
+      if (!r) fail(404, "نیاز پیدا نشد");
+      return c.json(await suggestQueries(deps, requestId, r));
+    })
+
+    /** ثبت عبارت‌های جست‌وجو؛ کارشناس لازم نیست مسئول نیاز باشد چون این فقط ورودی کشف است. */
+    .put("/:requestId/queries", async (c) => {
+      const requestId = intParam(c.req.param("requestId"));
+      if (!requestId) fail(404, "نیاز پیدا نشد");
+      const body = await parseBody(c, z.object({ queries: z.array(z.string().trim().max(120)).max(MAX_QUERIES) }));
+      const searchQueries = cleanQueries(body.queries);
+      const [row] = await db.update(barterRequests).set({ searchQueries }).where(eq(barterRequests.id, requestId)).returning({ id: barterRequests.id });
+      if (!row) fail(404, "نیاز پیدا نشد");
+      await audit(db, { actorId: c.var.user.id, action: "search_queries", entity: "request", entityId: String(requestId), after: { searchQueries } });
+      return c.json({ searchQueries });
+    })
+
+    /** وظیفهٔ منتظر ایجنت را می‌بندد (ایجنتی که انجامش نمی‌دهد نباید دکمهٔ کشف را برای همیشه قفل کند). */
+    .post("/tasks/:id/cancel", async (c) => {
+      const id = intParam(c.req.param("id"));
+      if (!id) fail(404, "وظیفه پیدا نشد");
+      const [job] = await db.update(discoveryJobs).set({ status: "failed", finishedAt: new Date(), log: sql`${discoveryJobs.log} || ${JSON.stringify(["وظیفه لغو شد"])}::jsonb` })
+        .where(and(eq(discoveryJobs.id, id), eq(discoveryJobs.status, "waiting_agent"))).returning({ id: discoveryJobs.id, requestId: discoveryJobs.requestId });
+      if (!job) fail(404, "وظیفهٔ منتظر ایجنت پیدا نشد");
+      await audit(db, { actorId: c.var.user.id, action: "agent_task_cancel", entity: "discovery", entityId: String(job.requestId), after: { jobId: id } });
+      return c.json({ cancelled: id });
+    })
+
+    /** تاریخچهٔ اجراهای کشف یک نیاز (تازه‌ترین اول). */
+    .get("/:requestId/jobs", async (c) => {
+      const requestId = intParam(c.req.param("requestId"));
+      if (!requestId) fail(404, "نیاز پیدا نشد");
+      const rows = await db.select().from(discoveryJobs).where(eq(discoveryJobs.requestId, requestId)).orderBy(desc(discoveryJobs.id)).limit(30);
+      return c.json(rows.map((j) => ({ id: j.id, kind: j.kind, status: j.status, query: j.query, log: j.log, aiScored: j.aiScored, profileId: j.profileId, startedAt: j.startedAt.toISOString(), finishedAt: j.finishedAt?.toISOString() ?? null })));
+    })
+
     /** وظایف کشفِ منتظر ایجنت (برای ابزار MCP). */
     .get("/tasks", async (c) => {
       const rows = await db.select({ j: discoveryJobs, r: barterRequests, product: products.name }).from(discoveryJobs)
@@ -54,7 +119,7 @@ export function discoveryRoutes(deps: AppDeps) {
       return c.json(rows.map(({ j, r, product }) => {
         const cfg = j.profileSnapshot ? sanitizeConfig(j.profileSnapshot) : null;
         return {
-          taskId: j.id, requestId: r.id, code: r.code, title: r.title, product, description: r.description, links: r.links, quantity: r.quantity, estimatedValue: r.estimatedValue, createdAt: j.startedAt.toISOString(),
+          taskId: j.id, requestId: r.id, code: r.code, title: r.title, searchQueries: resolveQueries({ title: r.title, product, searchQueries: r.searchQueries }), product, description: r.description, links: r.links, quantity: r.quantity, estimatedValue: r.estimatedValue, createdAt: j.startedAt.toISOString(),
           // معیارهای مهم کاربر برای این جست‌وجو؛ ایجنت باید برای هر کاندید به همین معیارها پاسخ ۰ تا ۱ بدهد
           scoring: cfg && {
             criteria: cfg.criteria.filter((x) => x.enabled && ["keyword", "ai", "site_signal", "city"].includes(x.kind)).map((x) => ({ id: x.id, label: x.label, kind: x.kind, mode: x.mode, weight: x.weight, question: x.params.prompt || undefined, keywords: x.params.keywords, signal: x.params.signal, cities: x.params.cities })),
@@ -88,7 +153,7 @@ export function discoveryRoutes(deps: AppDeps) {
       for (const cand of body.candidates) {
         const d = normalizeDomain(cand.domain);
         if (!d) { invalid++; continue; }
-        if (isMarketplace(d)) { marketplaces++; continue; }
+        if (isMarketplace(d) || isForeignDomain(d)) { marketplaces++; continue; }
         if (!seen.has(d)) seen.set(d, cand);
       }
       const domains = [...seen.keys()];
@@ -111,7 +176,7 @@ export function discoveryRoutes(deps: AppDeps) {
       await attachSiteText(cfg, raws, () => undefined, 30);
       const facts = await buildFacts(deps, requestId, reqTitle?.title ?? "", raws);
       const ranked = rankAll(cfg, raws, facts);
-      const log = [`ایجنت «${client}»: ${body.candidates.length} کاندید ارسال شد، ${fresh.length} مورد تازه، ${ranked.length} مورد بعد از فیلتر پروفایل «${profile.name}»`, ...(marketplaces ? [`${marketplaces} بازارچه کنار گذاشته شد`] : []), ...(invalid ? [`${invalid} دامنهٔ نامعتبر رد شد`] : [])];
+      const log = [`ایجنت «${client}»: ${body.candidates.length} کاندید ارسال شد، ${fresh.length} مورد تازه، ${ranked.length} مورد بعد از فیلتر پروفایل «${profile.name}»`, ...(marketplaces ? [`${marketplaces} بازارچه یا سایت خارجی کنار گذاشته شد`] : []), ...(invalid ? [`${invalid} دامنهٔ نامعتبر رد شد`] : [])];
       const jobId = await db.transaction(async (tx) => {
         const [waiting] = await tx.select({ id: discoveryJobs.id }).from(discoveryJobs).where(and(eq(discoveryJobs.requestId, requestId), eq(discoveryJobs.status, "waiting_agent"))).orderBy(desc(discoveryJobs.id)).limit(1);
         let id = waiting?.id;
@@ -132,6 +197,7 @@ export function discoveryRoutes(deps: AppDeps) {
         await audit(tx, { actorId: c.var.user.id, action: "agent_submit", entity: "discovery", entityId: String(requestId), after: { client, submitted: body.candidates.length, accepted: ranked.length, queries: body.method.queries, profileId: profile.id } });
         return id!;
       });
+      await enrichTopCandidates(deps, ranked.map((r) => ({ domain: r.raw.domain, name: r.raw.name })), requestId).catch((e) => console.error(e));
       return c.json({ jobId, accepted: ranked.length, skipped: body.candidates.length - ranked.length, note: "کاندیدها در صف تأیید کارشناس قرار گرفتند" }, 201);
     })
 
@@ -184,10 +250,14 @@ export function discoveryRoutes(deps: AppDeps) {
       const profileName = job?.profileId ? (await db.select({ n: scoringProfilesT.name }).from(scoringProfilesT).where(eq(scoringProfilesT.id, job.profileId)))[0]?.n ?? null : null;
       const candidates = await db.select().from(discoveryCandidates).where(and(eq(discoveryCandidates.requestId, requestId), eq(discoveryCandidates.status, "pending")))
         .orderBy(desc(discoveryCandidates.score), discoveryCandidates.id);
+      const forQuery = await loadRequestForQuery(deps, requestId);
+      const profiles = await loadProfiles(deps, candidates.map((x) => x.domain));
       return c.json({
         mode: String(await readSetting(db, "discovery.mode")),
+        searchQueries: forQuery?.searchQueries ?? [],
+        effectiveQueries: forQuery ? resolveQueries(forQuery) : [],
         job: job ? { id: job.id, kind: job.kind, status: job.status, query: job.query, log: job.log, aiScored: job.aiScored, profileId: job.profileId, profileName: profileName, extras: job.profileSnapshot ? { extraQueries: sanitizeConfig(job.profileSnapshot).extraQueries, fetchSites: sanitizeConfig(job.profileSnapshot).fetchSites } : null, startedAt: job.startedAt.toISOString(), finishedAt: job.finishedAt?.toISOString() ?? null } : null,
-        candidates: candidates.map((x) => ({ id: x.id, name: x.name, domain: x.domain, city: x.city, source: x.source, evidence: x.evidence, score: x.score, aiReason: x.aiReason, agentLog: x.agentLog, existing: !!x.existingSupplierId, breakdown: x.breakdown ?? null })),
+        candidates: candidates.map((x) => ({ id: x.id, name: x.name, domain: x.domain, city: x.city, source: x.source, evidence: x.evidence, score: x.score, aiReason: x.aiReason, agentLog: x.agentLog, existing: !!x.existingSupplierId, breakdown: x.breakdown ?? null, profile: profiles.get(x.domain) ?? null })),
       });
     })
 
@@ -205,7 +275,7 @@ export function discoveryRoutes(deps: AppDeps) {
           let supplierId = r.existingSupplierId;
           if (!supplierId) {
             const [ex] = await tx.select({ id: suppliers.id }).from(suppliers).where(eq(suppliers.domain, r.domain));
-            supplierId = ex?.id ?? (await tx.insert(suppliers).values({ name: r.domain, nameKey: squashKey(r.domain), domain: r.domain, city: r.city, source: "ai", notes: `کشف‌شده از ${r.source}: ${r.name}` }).returning({ id: suppliers.id }))[0].id;
+            supplierId = ex?.id ?? (await tx.insert(suppliers).values({ name: (/torob|emalls|agent:/.test(r.source) && r.name.trim()) || r.domain, nameKey: squashKey(r.domain), domain: r.domain, city: r.city, source: "ai", notes: `کشف‌شده از ${r.source}: ${r.name}` }).returning({ id: suppliers.id }))[0].id;
           }
           const [rq] = await tx.select({ assigneeId: barterRequests.assigneeId }).from(barterRequests).where(eq(barterRequests.id, r.requestId));
           const ownerId = rq?.assigneeId ?? c.var.user.id;
@@ -216,6 +286,7 @@ export function discoveryRoutes(deps: AppDeps) {
         }
         await audit(tx, { actorId: c.var.user.id, action: `discovery_${body.action}`, entity: "discovery", after: { ids: rows.map((r) => r.id) } });
       });
+      if (body.action === "approve") await Promise.all(rows.map((r) => syncProfileContacts(deps, r.domain)));
       return c.json({ decided: rows.length, leadsCreated });
     });
 }

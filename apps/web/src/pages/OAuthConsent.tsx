@@ -26,7 +26,7 @@ export default function OAuthConsentPage() {
       <div className="glass w-full max-w-md space-y-5 rounded-3xl p-6">
         <TriboonLockup />
         {bad ? (
-          <p className="rounded-xl bg-rose-soft/10 px-3 py-2 text-[12px] font-bold text-rose-soft">درخواست اتصال نامعتبر است. از برنامهٔ هوش مصنوعی دوباره شروع کنید.</p>
+          <p className="rounded-xl bg-rose-soft/10 px-3 py-2 text-[12px] font-bold text-rose-deep">درخواست اتصال نامعتبر است. از برنامهٔ هوش مصنوعی دوباره شروع کنید.</p>
         ) : (
           <>
             <div className="flex items-start gap-3">
@@ -36,9 +36,9 @@ export default function OAuthConsentPage() {
                 <p className="mt-1 text-[11.5px] font-bold leading-6 text-mist">این برنامه با اعتبار شما ({me.name}) و فقط در حد نقش «{me.role}» کار می‌کند. کارهای پرریسک (مالی، حذف و …) قبل از اجرا از شما تأیید می‌گیرد و همهٔ کارهایش در تاریخچه با برچسب MCP ثبت می‌شود.</p>
               </div>
             </div>
-            <div className="space-y-2">
+            <div className="space-y-2" role="radiogroup" aria-label="سطح دسترسی">
               {([["write", "خواندن و نوشتن", "ثبت و ویرایش نیاز، سرنخ، تماس، توافق و … (با تأیید کارهای پرریسک)"], ["read", "فقط خواندن", "فقط گزارش و اطلاعات؛ هیچ تغییری ایجاد نمی‌کند"]] as const).map(([id, title, desc]) => (
-                <button key={id} onClick={() => setScope(id)} className={`flex w-full items-start gap-3 rounded-2xl border-2 p-3 text-start transition ${scope === id ? "border-mint bg-mint/5" : "border-navy/10"}`}>
+                <button key={id} role="radio" aria-checked={scope === id} onClick={() => setScope(id)} className={`flex w-full items-start gap-3 rounded-2xl border-2 p-3 text-start transition ${scope === id ? "border-mint bg-mint/5" : "border-navy/10"}`}>
                   <span className={`mt-1 grid size-4 shrink-0 place-items-center rounded-full border-2 ${scope === id ? "border-mint" : "border-navy/25"}`}>{scope === id && <span className="size-1.5 rounded-full bg-mint" />}</span>
                   <span><span className="flex items-center gap-2 text-[12.5px] font-extrabold text-navy-deep">{title}{id === "write" && <Chip tone="gold">پیشنهادی</Chip>}</span><span className="text-[10.5px] font-bold text-mist">{desc}</span></span>
                 </button>

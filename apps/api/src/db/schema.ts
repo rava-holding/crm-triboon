@@ -29,6 +29,8 @@ export const users = pgTable("users", {
   id: uuid("id").primaryKey().defaultRandom(),
   /** همیشه با حروف کوچک ذخیره می‌شود. */
   username: text("username").notNull().unique(),
+  /** برای بازیابی رمز؛ با حروف کوچک ذخیره می‌شود و اختیاری است (چند NULL مجاز است). */
+  email: text("email").unique(),
   name: text("name").notNull(),
   role: roleEnum("role").notNull(),
   organizationId: integer("organization_id").references(() => organizations.id),
@@ -55,6 +57,15 @@ export const sessions = pgTable("sessions", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   userAgent: text("user_agent"),
 }, (t) => [index("sessions_user_idx").on(t.userId)]);
+
+/** توکن بازیابی رمز؛ مثل نشست فقط sha256 توکن ذخیره می‌شود و هر توکن یک‌بار مصرف است. */
+export const passwordResets = pgTable("password_resets", {
+  id: text("id").primaryKey(),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  usedAt: timestamp("used_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [index("password_resets_user_idx").on(t.userId)]);
 
 /** تنظیمات کلید/مقدار؛ مقدار secret فقط رمزنگاری‌شده در `secret_ciphertext`. */
 export const settings = pgTable("settings", {
@@ -158,6 +169,8 @@ export const barterRequests = pgTable("barter_requests", {
   /** توضیحات بیشتر و لینک‌های مرجع (مثلاً صفحهٔ محصول مدنظر) */
   description: text("description"),
   links: jsonb("links").$type<{ url: string; title: string | null }[]>().notNull().default(sql`'[]'::jsonb`),
+  /** عبارت‌های دقیق جست‌وجو برای کشف؛ محصول فقط دسته‌بندی است و برای جست‌وجو معمولاً کلی است */
+  searchQueries: text("search_queries").array().notNull().default(sql`'{}'::text[]`),
   source: sourceEnum("source").notNull().default("manual"),
   /** مسئول نیاز؛ سرنخ‌های تازه به‌صورت پیش‌فرض به او می‌رسند */
   assigneeId: uuid("assignee_id").references(() => users.id),
@@ -452,7 +465,27 @@ export const aiUsage = pgTable("ai_usage", {
   promptTokens: integer("prompt_tokens").notNull().default(0),
   completionTokens: integer("completion_tokens").notNull().default(0),
   costUsd: numeric("cost_usd", { precision: 12, scale: 6 }).notNull().default("0"),
+  /** نیازی که این مصرف برایش بوده (اگر مصرف به یک نیاز مربوط باشد) */
+  requestId: integer("request_id").references(() => barterRequests.id, { onDelete: "set null" }),
 }, (t) => [index("ai_usage_at_idx").on(t.at)]);
+
+/** معرفی شرکت از روی سایت و وب، به‌ازای دامنه تا برای نیازهای بعدی هم بماند؛ حتی پیش از ساخته‌شدن تأمین‌کننده. */
+export const companyProfiles = pgTable("company_profiles", {
+  domain: text("domain").primaryKey(),
+  /** pending | done | failed */
+  status: text("status").notNull().default("pending"),
+  name: text("name"),
+  summary: text("summary"),
+  activity: text("activity"),
+  foundedYear: integer("founded_year"),
+  phones: jsonb("phones").$type<string[]>().notNull().default(sql`'[]'::jsonb`),
+  emails: jsonb("emails").$type<string[]>().notNull().default(sql`'[]'::jsonb`),
+  socials: jsonb("socials").$type<{ platform: string; url: string }[]>().notNull().default(sql`'[]'::jsonb`),
+  addresses: jsonb("addresses").$type<{ label: string | null; text: string }[]>().notNull().default(sql`'[]'::jsonb`),
+  sources: jsonb("sources").$type<string[]>().notNull().default(sql`'[]'::jsonb`),
+  error: text("error"),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
 
 /** پروفایل امتیازدهی کشف و جست‌وجوی تأمین‌کننده؛ معیارها، وزن‌ها، منابع و فیلترها. */
 export const scoringProfiles = pgTable("scoring_profiles", {

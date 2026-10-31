@@ -26,6 +26,24 @@ export function leadRoutes(deps: AppDeps) {
   return new Hono<AppEnv>()
     .use(requireAuth(deps), requirePerm("pipeline.work"))
 
+    /** جست‌وجوی سرنخ‌ها با فیلتر (برای ایجنت و گزارش): مرحله، مالک، نیاز، عقب‌افتاده و نام/دامنهٔ تأمین‌کننده. ۵۰ مورد در هر صفحه. */
+    .get("/", async (c) => {
+      const stage = c.req.query("stage");
+      const ownerId = c.req.query("ownerId");
+      const requestId = intParam(c.req.query("requestId"));
+      const q = c.req.query("q")?.trim();
+      const page = Math.max(1, intParam(c.req.query("page")) ?? 1);
+      if (stage && !STAGE_IDS.includes(stage as StageId)) fail(400, "مرحلهٔ نامعتبر");
+      if (ownerId && !isUuid(ownerId)) fail(400, "شناسهٔ کارشناس نامعتبر است");
+      const like = q ? `%${q.replace(/[%_\\]/g, "\\$&")}%` : null;
+      const where = sql`${stage ? sql`l.stage = ${stage}` : sql`true`} and ${ownerId ? sql`l.owner_id = ${ownerId}` : sql`true`} and ${requestId ? sql`l.request_id = ${requestId}` : sql`true`}
+        and ${c.req.query("overdue") === "1" ? sql`l.next_follow_up_at < now() and l.stage not in ('won','lost')` : sql`true`}
+        and ${like ? sql`(s.name ilike ${like} or s.domain ilike ${like})` : sql`true`}`;
+      const [total] = await db.execute<{ n: number }>(sql`select count(*)::int n from leads l join suppliers s on s.id = l.supplier_id where ${where}`);
+      const rows = await db.execute<LeadRow>(sql`${LEAD_SELECT} where ${where} order by l.next_follow_up_at asc nulls last, l.created_at desc limit 50 offset ${(page - 1) * 50}`);
+      return c.json({ total: total?.n ?? 0, page, items: rows.map(toLeadCard) });
+    })
+
     /** تختهٔ پایپ‌لاین: برای هر مرحله شمار و جمع ارزش کل + حداکثر ۶۰ کارت. */
     .get("/board", async (c) => {
       const ownerId = c.req.query("ownerId");

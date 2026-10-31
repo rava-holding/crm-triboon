@@ -29,6 +29,14 @@ services:
       ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:?ADMIN_PASSWORD را تنظیم کنید}
       ADMIN_NAME: ${ADMIN_NAME:-مدیر سیستم}
+      # آدرس عمومی سامانه (لینک بازیابی رمز با آن ساخته می‌شود)، مثلاً https://triboon.example.ir
+      APP_BASE_URL: ${APP_BASE_URL:-}
+      # ایمیل (اختیاری): بدون SMTP_PASS ارسال ایمیل خاموش می‌ماند
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      SMTP_FROM: ${SMTP_FROM:-}
     ports:
       # پشت reverse proxy با TLS (Caddy/nginx/ابر ارائه‌دهنده) منتشر کنید؛ کوکی نشست در production فقط روی HTTPS می‌آید
       - "127.0.0.1:${APP_PORT:-8787}:8787"

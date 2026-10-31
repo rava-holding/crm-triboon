@@ -63,7 +63,7 @@ export function CountUp({ value, format }: { value: number; format?: (n: number)
 export function ScoreRing({ score, size = 56, stroke = 5 }: { score: number; size?: number; stroke?: number }) {
   const r = (size - stroke) / 2;
   const c = 2 * Math.PI * r;
-  const color = score >= 80 ? "#008a76" : score >= 60 ? "#d97706" : "var(--color-sky-soft)";
+  const color = score >= 80 ? "var(--color-growth)" : score >= 60 ? "var(--color-gold-deep)" : "var(--color-sky-soft)";
   return (
     <div className="relative shrink-0" style={{ width: size, height: size }}>
       <svg width={size} height={size} className="-rotate-90">
@@ -615,7 +615,7 @@ export function Combobox({ value, onChange, options, onCreate, createNoun = "Ù…Ù
               </li>
             ))}
           </ul>
-          {err && <p className="border-t border-rose-soft/20 bg-rose-soft/10 px-3 py-2 text-[11px] font-bold text-rose-soft">{err}</p>}
+          {err && <p className="border-t border-rose-soft/20 bg-rose-soft/10 px-3 py-2 text-[11px] font-bold text-rose-deep">{err}</p>}
         </div>,
         document.body,
       )}

@@ -1,0 +1,65 @@
+import { and, eq, inArray, sql } from "drizzle-orm";
+import { squashKey } from "@triboon/shared";
+import type { AppDeps } from "../context";
+import { aiConfig, chatJsonDetailed } from "../ai/llm";
+import { barterRequests, categories, products } from "../db/schema";
+
+export const MAX_QUERIES = 4;
+/** چند عبارت اول در ترب و ایمالز زده می‌شود؛ هر عبارت چند درخواست می‌سازد و کشف نباید از سقف زمانی رد شود */
+export const MARKETPLACE_QUERIES = 2;
+
+/** این‌ها کالا نیستند و جست‌وجو برایشان نتیجهٔ معناداری ندارد */
+const NOT_SEARCHABLE = new Set(["نامشخص", "وجه نقد", "نقد", "سایر", "متفرقه"].map(squashKey));
+
+export interface RequestForQuery { title: string; product: string | null; category: string | null; description: string | null; searchQueries: string[] }
+export interface QueryPlan { queries: string[]; specific: boolean; reason: string | null; source: "saved" | "ai" | "rule" }
+
+export const cleanQueries = (list: readonly string[]) =>
+  [...new Map(list.map((q) => q.replace(/\s+/g, " ").trim()).filter((q) => q.length >= 2).map((q) => [squashKey(q), q.slice(0, 120)])).values()].slice(0, MAX_QUERIES);
+
+/** عبارت جست‌وجو: اول عبارت‌های ثبت‌شده، بعد عنوان نیاز؛ محصول فقط برای دسته‌بندی است و کلی‌تر از عنوان است. */
+export const resolveQueries = (r: Pick<RequestForQuery, "title" | "product" | "searchQueries">): string[] =>
+  r.searchQueries.length ? cleanQueries(r.searchQueries) : cleanQueries([r.title || r.product || ""]);
+
+export async function loadRequestForQuery(deps: AppDeps, requestId: number): Promise<RequestForQuery | null> {
+  const [r] = await deps.db.select({ title: barterRequests.title, description: barterRequests.description, searchQueries: barterRequests.searchQueries, product: products.name, category: categories.name })
+    .from(barterRequests).leftJoin(products, eq(products.id, barterRequests.productId)).leftJoin(categories, eq(categories.id, barterRequests.categoryId))
+    .where(eq(barterRequests.id, requestId));
+  return r ?? null;
+}
+
+/** قاعدهٔ بدون AI: کالا نیست، یا عنوان همان محصول کلی است که چند نیاز باز دارد. */
+async function ruleVagueReason(deps: AppDeps, r: RequestForQuery): Promise<string | null> {
+  const title = squashKey(r.title);
+  if (NOT_SEARCHABLE.has(title) || (r.product && NOT_SEARCHABLE.has(squashKey(r.product)))) return "این نیاز کالای مشخصی ندارد";
+  if (!r.product || squashKey(r.product) !== title) return null;
+  const [row] = await deps.db.select({ n: sql<number>`count(*)::int` }).from(barterRequests)
+    .innerJoin(products, eq(products.id, barterRequests.productId))
+    .where(and(eq(products.name, r.product), inArray(barterRequests.status, ["open", "in_progress"])));
+  return (row?.n ?? 0) >= 2 && !r.description ? `عنوان نیاز همان محصول کلی «${r.product}» است و توضیحی هم ندارد` : null;
+}
+
+/** عبارت‌های خرید را از روی مشخصات نیاز می‌سازد و می‌گوید نیاز آن‌قدر مشخص هست که جست‌وجو معنا داشته باشد یا نه. ذخیره نمی‌کند. */
+export async function suggestQueries(deps: AppDeps, requestId: number, r: RequestForQuery): Promise<QueryPlan> {
+  const vague = await ruleVagueReason(deps, r);
+  if (await aiConfig(deps)) {
+    try {
+      const { reply } = await chatJsonDetailed(deps, "query_gen",
+        'You turn a barter team\'s purchase need into web and price-comparison search phrases for Iranian online stores. Reply with JSON only: {"queries":["..."],"specific":true|false,"reason":"short Persian sentence"}. Give 2 to 4 concrete product phrases, mostly Persian, one English only if it is common in the Iranian market. Never add words like "buy" or "خرید" or "فروشگاه". Base them on the title and description, not on the broad product or category. Set specific=false when the need names no concrete sellable item (for example "food products", "unknown", cash), and then explain what is missing.',
+        JSON.stringify({ title: r.title, description: r.description, product: r.product, category: r.category }), { requestId, timeoutMs: 30_000 });
+      const out = reply as { queries?: unknown; specific?: unknown; reason?: unknown };
+      const queries = cleanQueries(Array.isArray(out.queries) ? out.queries.filter((q): q is string => typeof q === "string") : []);
+      const specific = out.specific !== false && !NOT_SEARCHABLE.has(squashKey(r.title));
+      if (queries.length || !specific) return { queries: queries.length ? queries : resolveQueries(r), specific, reason: typeof out.reason === "string" ? out.reason.slice(0, 300) : null, source: "ai" };
+    } catch { /* AI در دسترس نیست؛ قاعدهٔ ساده کافی است */ }
+  }
+  return { queries: resolveQueries(r), specific: !vague, reason: vague, source: "rule" };
+}
+
+/** برنامهٔ جست‌وجوی یک اجرا: عبارت ذخیره‌شده بدون پرسش از AI؛ در غیر این صورت می‌سازد و اگر مشخص بود برای اجراهای بعد ذخیره می‌کند. */
+export async function prepareQueries(deps: AppDeps, requestId: number, r: RequestForQuery, force = false): Promise<QueryPlan> {
+  if (r.searchQueries.length) return { queries: cleanQueries(r.searchQueries), specific: true, reason: null, source: "saved" };
+  const plan = await suggestQueries(deps, requestId, r);
+  if (plan.source === "ai" && plan.specific) await deps.db.update(barterRequests).set({ searchQueries: plan.queries }).where(eq(barterRequests.id, requestId));
+  return force ? { ...plan, specific: true } : plan;
+}

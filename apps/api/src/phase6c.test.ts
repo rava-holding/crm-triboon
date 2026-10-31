@@ -77,7 +77,7 @@ describe.skipIf(!url)("personal tokens and the MCP server", () => {
 
   it("blocks sensitive areas for tokens, restricts read tokens to GET, and lets users revoke tokens", async () => {
     const w = await makeToken(admin, "write"), r = await makeToken(admin, "read", "فقط خواندنی");
-    expect((await req("/api/users", { bearer: w })).status).toBe(403); // کاربران فقط با نشست وب
+    expect((await req("/api/users", { bearer: w })).status).toBe(200); // کاربران برای مدیر با توکن هم هست، ولی بدون رمز و بدون دست‌زدن به مدیر سیستم (phase9)
     expect((await req("/api/tokens", { bearer: w })).status).toBe(403);
     expect((await req("/api/settings/ai.openrouterApiKey", { method: "PUT", bearer: w, body: { value: "k" } })).status).toBe(403);
     expect((await req("/api/requests", { method: "POST", bearer: r, body: { title: "x y" } })).status).toBe(403);

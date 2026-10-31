@@ -5,21 +5,24 @@ import { getCrmAdapter } from "../integrations/crm";
 import { readSetting } from "../routes/settings";
 import { searchWeb, hitsToShops } from "./websearch";
 import { reachSearch } from "../integrations/reach";
-import { isMarketplace, searchEmalls, searchGenericPage, searchTorob, type FoundShop } from "./sources";
+import { isForeignDomain, isMarketplace, searchEmalls, searchGenericPage, searchTorob, type FoundShop } from "./sources";
 import { applyOverrides, sanitizeConfig, type ScoringConfig, type ScoringOverrides, faNum } from "@triboon/shared";
 import { loadProfile } from "../scoring/profiles";
+import { MARKETPLACE_QUERIES, resolveQueries } from "./queries";
+import { enrichTopCandidates } from "./enrich";
 import { attachAiAnswers, attachSiteText, buildFacts, rankAll, type RawCandidate } from "../scoring/rank";
 
 /** جست‌وجوی وب برای یک نیاز؛ کار در پس‌زمینه اجرا می‌شود و پیشرفت در discovery_jobs می‌نشیند. امتیاز با پروفایل انتخابی (و تغییرات همین اجرا) محاسبه می‌شود. */
 export async function startDiscovery(deps: AppDeps, requestId: number, userId: string, opts: { profileId?: number | null; overrides?: ScoringOverrides | null } = {}): Promise<number> {
-  const [req] = await deps.db.select({ title: barterRequests.title, product: products.name }).from(barterRequests)
+  const [req] = await deps.db.select({ title: barterRequests.title, product: products.name, searchQueries: barterRequests.searchQueries }).from(barterRequests)
     .leftJoin(products, eq(products.id, barterRequests.productId)).where(eq(barterRequests.id, requestId));
   if (!req) throw new Error("نیاز پیدا نشد");
-  const query = req.product ?? req.title;
+  const queries = resolveQueries(req);
+  const query = queries[0] ?? req.title;
   const profile = await loadProfile(deps.db, opts.profileId);
   const cfg = applyOverrides(sanitizeConfig(profile.config), opts.overrides);
   const [job] = await deps.db.insert(discoveryJobs).values({ requestId, query, startedBy: userId, profileId: profile.id, profileSnapshot: cfg }).returning({ id: discoveryJobs.id });
-  void runJob(deps, job.id, requestId, query, req.title, cfg).catch(async (e) => {
+  void runJob(deps, job.id, requestId, queries, req.title, cfg).catch(async (e) => {
     await deps.db.update(discoveryJobs).set({ status: "failed", finishedAt: new Date(), log: sql`${discoveryJobs.log} || ${JSON.stringify([`خطا: ${e instanceof Error ? e.message : String(e)}`])}::jsonb` }).where(eq(discoveryJobs.id, job.id));
   });
   return job.id;
@@ -27,25 +30,31 @@ export async function startDiscovery(deps: AppDeps, requestId: number, userId: s
 
 const fillQuery = (tpl: string, product: string) => tpl.replace(/\{product\}/g, product).trim();
 
-async function runJob(deps: AppDeps, jobId: number, requestId: number, query: string, title: string, cfg: ScoringConfig) {
+async function runJob(deps: AppDeps, jobId: number, requestId: number, queries: string[], title: string, cfg: ScoringConfig) {
   const { db } = deps;
   const lines: string[] = [];
   const log = (m: string) => { lines.push(m); };
   const found: FoundShop[] = [];
   const src = cfg.sources;
+  const query = queries[0] ?? title;
+  log(`عبارت‌های جست‌وجو: ${queries.join("، ")}`);
 
   const products = src.products ?? Number(await readSetting(db, "discovery.torobProducts"));
   const shopsPerProduct = src.shopsPerProduct ?? Number(await readSetting(db, "discovery.shopsPerProduct"));
   if (src.torob) {
-    try { found.push(...await searchTorob(query, { products, shopsPerProduct }, log)); }
-    catch (e) { log(`ترب: ${e instanceof Error ? e.message : "خطا"}`); }
+    for (const q of queries.slice(0, MARKETPLACE_QUERIES)) {
+      try { found.push(...await searchTorob(q, { products, shopsPerProduct }, log)); }
+      catch (e) { log(`ترب: ${e instanceof Error ? e.message : "خطا"}`); }
+    }
   }
   if (src.emalls && (await readSetting(db, "discovery.emallsEnabled"))) {
-    try { found.push(...await searchEmalls(query, { products, shopsPerProduct }, log)); }
-    catch (e) { log(`ایمالز: ${e instanceof Error ? e.message : "خطا"}`); }
+    for (const q of queries.slice(0, MARKETPLACE_QUERIES)) {
+      try { found.push(...await searchEmalls(q, { products, shopsPerProduct }, log)); }
+      catch (e) { log(`ایمالز: ${e instanceof Error ? e.message : "خطا"}`); }
+    }
   }
   // عبارت‌های جست‌وجوی وب: خود نیاز + عبارت‌های اضافهٔ پروفایل (مثلاً «عمده {product}»)
-  const webQueries = [query, ...cfg.extraQueries.map((t) => fillQuery(t, query)).filter(Boolean)];
+  const webQueries = [...queries, ...cfg.extraQueries.map((t) => fillQuery(t, query)).filter(Boolean)];
   if (src.google) {
     for (const q of webQueries) {
       try { found.push(...await searchWeb(deps, q, log)); }
@@ -71,9 +80,10 @@ async function runJob(deps: AppDeps, jobId: number, requestId: number, query: st
   // یکتاسازی بر اساس دامنه؛ منبع‌ها و رتبه‌ها ادغام می‌شوند تا «یافت‌شدن در چند منبع» قابل‌سنجش باشد
   const byDomain = new Map<string, RawCandidate>();
   const rankIn = new Map<string, number>();
-  let marketplaces = 0;
+  let marketplaces = 0, foreign = 0;
   for (const s of found) {
     if (isMarketplace(s.domain)) { marketplaces++; continue; }
+    if (isForeignDomain(s.domain)) { foreign++; continue; }
     const rank = rankIn.get(s.source) ?? 0;
     rankIn.set(s.source, rank + 1);
     const cur = byDomain.get(s.domain);
@@ -86,6 +96,7 @@ async function runJob(deps: AppDeps, jobId: number, requestId: number, query: st
     }
   }
   if (marketplaces) log(`${faNum(marketplaces)} نتیجه از بازارچه‌ها (باسلام، دیجی‌کالا…) کنار گذاشته شد`);
+  if (foreign) log(`${faNum(foreign)} نتیجه از سایت‌های خارجی کنار گذاشته شد`);
   const domains = [...byDomain.keys()];
   const existing = domains.length ? await db.select({ id: suppliers.id, domain: suppliers.domain, dnc: suppliers.doNotContact }).from(suppliers).where(inArray(suppliers.domain, domains)) : [];
   const existingBy = new Map(existing.map((s) => [s.domain!, s]));
@@ -101,7 +112,7 @@ async function runJob(deps: AppDeps, jobId: number, requestId: number, query: st
 
   // امتیازدهی با پروفایل: سایت‌ها و پاسخ هوشمند فقط وقتی معیارش هست
   await attachSiteText(cfg, fresh, log);
-  const aiScored = await attachAiAnswers(deps, cfg, title, fresh, log);
+  const aiScored = await attachAiAnswers(deps, cfg, title, fresh, log, requestId);
   const facts = await buildFacts(deps, requestId, title, fresh);
 
   const crm = await getCrmAdapter(deps);
@@ -115,6 +126,8 @@ async function runJob(deps: AppDeps, jobId: number, requestId: number, query: st
   const dropped = fresh.length - ranked.length;
   if (dropped > 0) log(`${faNum(dropped)} کاندید طبق فیلترهای پروفایل (حداقل امتیاز ${faNum(cfg.minScore)}، شرط‌های الزامی، فهرست حذف) کنار گذاشته شد`);
 
+  if (ranked.length < 3) log("نتیجهٔ کم؛ عبارت‌های جست‌وجو را دقیق‌تر یا متنوع‌تر کنید و دوباره کشف بزنید");
+
   if (ranked.length) {
     await db.insert(discoveryCandidates).values(ranked.map(({ raw, score, reason, breakdown, facts: f }) => ({
       jobId, requestId, name: raw.name.slice(0, 200), domain: raw.domain, city: raw.city ?? null, source: raw.sources.join("+"), evidence: raw.evidence[0]?.slice(0, 300) ?? null,
@@ -122,6 +135,8 @@ async function runJob(deps: AppDeps, jobId: number, requestId: number, query: st
       existingSupplierId: raw.existingSupplierId ?? null,
     }))).onConflictDoNothing();
   }
+  const researching = await enrichTopCandidates(deps, ranked.map((r) => ({ domain: r.raw.domain, name: r.raw.name })), requestId);
+  if (researching) log(`تحقیق دربارهٔ ${faNum(researching)} شرکت در پس‌زمینه شروع شد`);
   await db.update(discoveryJobs).set({ status: "done", finishedAt: new Date(), log: lines, aiScored }).where(eq(discoveryJobs.id, jobId));
 }
 

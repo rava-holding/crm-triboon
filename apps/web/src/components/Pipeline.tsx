@@ -99,11 +99,11 @@ export default function Pipeline() {
       <section className="glass flex flex-wrap items-center gap-x-6 gap-y-3 rounded-3xl px-5 py-4">
         <Stat label="کارت فعال" value={faNum(active)} color="var(--color-vio)" />
         <Divider />
-        <Stat label="ارزش در مذاکره" value={talkValue > 0 ? fmtShort(talkValue) : "—"} color="#d97706" />
+        <Stat label="ارزش در مذاکره" value={talkValue > 0 ? fmtShort(talkValue) : "—"} color="var(--color-gold-deep)" />
         <Divider />
         <Stat label="پیگیری سررسیده" value={dash.data ? faNum(dash.data.kpis.dueNow) : "—"} color="#c8193f" />
         <Divider />
-        <Stat label="توافق ماه" value={dash.data ? `${faNum(dash.data.kpis.monthDeals)} · ${fmtShort(dash.data.kpis.monthDealsValue)}` : "—"} color="#008a76" />
+        <Stat label="توافق ماه" value={dash.data ? `${faNum(dash.data.kpis.monthDeals)} · ${fmtShort(dash.data.kpis.monthDealsValue)}` : "—"} color="var(--color-growth)" />
         <div className="ms-auto flex flex-wrap items-center gap-2">
           <div className="me-2 flex rounded-full border border-navy/12 bg-panel p-0.5" role="group" aria-label="نحوهٔ نمایش">
             {([["board", "کانبان", LayoutGrid], ["list", "لیست", List]] as const).map(([id, label, Icon]) => (
@@ -146,7 +146,7 @@ export default function Pipeline() {
                     <span className="rounded-full bg-panel/90 px-2 py-0.5 text-[10px] font-black tabular-nums" style={{ color: stage.color }}>{faNum(col.total)}</span>
                     <span className="mr-auto text-[9.5px] font-bold text-mist tabular-nums">{col.value > 0 ? fmtShort(col.value) : ""}</span>
                   </header>
-                  <p className="px-3.5 pb-2 text-[9px] font-bold text-mist">{stage.hint}</p>
+                  <p className="px-3.5 pb-2 text-[9.5px] font-bold text-navy/85">{stage.hint}</p>
                   <div className="scroll-thin min-h-0 flex-1 space-y-2 overflow-y-auto px-2.5 pb-3">
                     <AnimatePresence>
                       {col.cards.map((d) => (
@@ -491,7 +491,7 @@ function LoseForm({ lead, onConfirm, onCancel, busy }: { lead: LeadCardDto; onCo
   const [note, setNote] = useState("");
   return (
     <div>
-      <span className="grid size-12 place-items-center rounded-2xl bg-rose-soft/10 text-rose-soft"><XCircle size={22} /></span>
+      <span className="grid size-12 place-items-center rounded-2xl bg-rose-soft/10 text-rose-deep"><XCircle size={22} /></span>
       <h3 className="mt-3 text-lg font-black text-navy-deep">بستن به‌عنوان شکست</h3>
       <p className="mt-1 text-[11.5px] font-bold text-mist" dir="auto">{lead.supplierName} — دلیل را ثبت کنید تا حافظهٔ تهاتر کامل بماند.</p>
       <div className="mt-5 space-y-1.5">
