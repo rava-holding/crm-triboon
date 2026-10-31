@@ -11,14 +11,16 @@ import { deleteUserSessions } from "../auth/session";
 
 const username = z.string().trim().toLowerCase()
   .regex(/^[a-z0-9._-]{3,32}$/, "۳ تا ۳۲ حرف لاتین کوچک، رقم یا . _ -");
+const email = z.string().trim().toLowerCase().max(200).pipe(z.email("ایمیل نامعتبر است"));
 const name = z.string().trim().min(2, "نام را کامل وارد کنید").max(80);
 const password = z.string().min(MIN_PASSWORD_LENGTH, `رمز عبور حداقل ${MIN_PASSWORD_LENGTH} کاراکتر`).max(200);
 const role = z.enum(ROLES, { message: "نقش نامعتبر است" });
 const organizationId = z.number().int().positive().nullable();
 
-const CreateBody = z.object({ username, name, role, password, organizationId: organizationId.default(null) });
+const CreateBody = z.object({ username, name, role, password, organizationId: organizationId.default(null), email: email.nullish().transform((v) => v ?? null) });
 const UpdateBody = z.object({
   name: name.optional(),
+  email: email.nullable().optional(),
   role: role.optional(),
   organizationId: organizationId.optional(),
   isActive: z.boolean().optional(),
@@ -26,7 +28,7 @@ const UpdateBody = z.object({
 });
 
 const toDto = (u: typeof users.$inferSelect): UserDto => ({
-  id: u.id, username: u.username, name: u.name, role: u.role,
+  id: u.id, username: u.username, email: u.email, name: u.name, role: u.role,
   organizationId: u.organizationId, isActive: u.isActive,
   lastLoginAt: u.lastLoginAt?.toISOString() ?? null,
 });
@@ -41,6 +43,13 @@ const isUuid = (s: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-
 
 export function userRoutes(deps: AppDeps) {
   const { db } = deps;
+
+  /** ایمیل یکتاست (بازیابی رمز به آن می‌رود)؛ خودِ کاربر در ویرایش مستثناست. */
+  const assertEmailFree = async (value: string | null | undefined, selfId?: string) => {
+    if (!value) return;
+    const [dup] = await db.select({ id: users.id }).from(users).where(eq(users.email, value));
+    if (dup && dup.id !== selfId) fail(409, "این ایمیل قبلاً برای کاربر دیگری ثبت شده است", { email: "تکراری است" });
+  };
 
   const assertOrg = async (role: string, orgId: number | null) => {
     if (role === "org_member" && orgId === null) fail(400, "ورودی نامعتبر است", { organizationId: "برای نقش «شرکت گروه» سازمان را انتخاب کنید" });
@@ -61,9 +70,10 @@ export function userRoutes(deps: AppDeps) {
       await assertOrg(body.role, body.organizationId);
       const [exists] = await db.select({ id: users.id }).from(users).where(eq(users.username, body.username));
       if (exists) fail(409, "این نام کاربری قبلاً ثبت شده است", { username: "تکراری است" });
+      await assertEmailFree(body.email);
 
       const [created] = await db.insert(users).values({
-        username: body.username, name: body.name, role: body.role,
+        username: body.username, email: body.email, name: body.name, role: body.role,
         organizationId: body.organizationId, passwordHash: await hashPassword(body.password),
       }).returning();
       await audit(db, { actorId: c.var.user.id, action: "create", entity: "user", entityId: created.id, after: auditable(created) });
@@ -83,9 +93,10 @@ export function userRoutes(deps: AppDeps) {
       const nextRole = body.role ?? before.role;
       const nextOrg = body.organizationId !== undefined ? body.organizationId : before.organizationId;
       await assertOrg(nextRole, nextOrg);
+      await assertEmailFree(body.email, id);
 
       const [after] = await db.update(users).set({
-        name: body.name, role: body.role, organizationId: body.organizationId, isActive: body.isActive,
+        name: body.name, email: body.email, role: body.role, organizationId: body.organizationId, isActive: body.isActive,
         passwordHash: body.password ? await hashPassword(body.password) : undefined,
         updatedAt: new Date(),
       }).where(eq(users.id, id)).returning();

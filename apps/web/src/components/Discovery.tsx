@@ -232,7 +232,7 @@ function WebDiscovery({ requestId, profileId, overrides }: { requestId: number; 
       {job && job.log.length > 0 && (
         <ul className="space-y-0.5 text-[10.5px] font-bold text-mist">{job.log.map((l, i) => <li key={i}>• {l}</li>)}</ul>
       )}
-      {job?.status === "failed" && <p className="rounded-xl bg-rose-soft/10 px-3 py-2 text-[11.5px] font-bold text-rose-soft">کشف با خطا تمام شد؛ جزئیات بالا.</p>}
+      {job?.status === "failed" && <p className="rounded-xl bg-rose-soft/10 px-3 py-2 text-[11.5px] font-bold text-rose-deep">کشف با خطا تمام شد؛ جزئیات بالا.</p>}
 
       {cands.length > 0 && (
         <>

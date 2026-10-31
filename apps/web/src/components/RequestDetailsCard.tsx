@@ -123,7 +123,7 @@ export function RequestDetailsCard({ r }: { r: RequestDetailDto }) {
             <div className="mt-2"><PendingFiles files={files} onRemove={(i) => setFiles((f) => f.filter((_, j) => j !== i))} /></div>
             <FilePicker files={[...files, ...Array(r.attachments.length) as File[]]} onAdd={(f) => setFiles((x) => [...x, ...f])} busy={save.isPending} />
           </Field>
-          {err && <p className="rounded-xl bg-rose-soft/10 px-3 py-2 text-[11.5px] font-bold text-rose-soft">{err.message}</p>}
+          {err && <p className="rounded-xl bg-rose-soft/10 px-3 py-2 text-[11.5px] font-bold text-rose-deep">{err.message}</p>}
           <div className="flex gap-2">
             <button onClick={() => save.mutate()} disabled={save.isPending || title.trim().length < 2} className="btn-triboon px-5 py-2.5 text-[12.5px] disabled:opacity-50"><Save size={14} /> ذخیره</button>
             <button onClick={() => setEditing(false)} className="btn-ghost px-4 py-2.5 text-[12.5px]">انصراف</button>

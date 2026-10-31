@@ -1,4 +1,4 @@
-import { useState, type KeyboardEvent } from "react";
+import { useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { X } from "lucide-react";
 
 /** کلید روشن/خاموش. */
@@ -11,16 +11,65 @@ export function Switch({ on, onChange, label, disabled }: { on: boolean; onChang
   );
 }
 
-/** لغزنده با عدد کنارش؛ برای وزن‌ها و آستانه‌ها. */
+/** لغزنده با عدد کنارش؛ برای وزن‌ها و آستانه‌ها.
+ *  راست‌به‌چپ و ساخت خودمان: کمینه سمت راست است و نوار از راست پر می‌شود. لغزندهٔ بومی مرورگر در RTL
+ *  (به‌خصوص با ظاهر سفارشی) در بعضی نسخه‌های Chrome دستگیره را جای دیگری از نشانگر موس می‌کشد. */
 export function RangeField({ value, onChange, min = 0, max = 100, step = 1, suffix = "", label, disabled }: {
   value: number; onChange: (v: number) => void; min?: number; max?: number; step?: number; suffix?: string; label: string; disabled?: boolean;
 }) {
+  const track = useRef<HTMLDivElement>(null);
+  const thumb = useRef<HTMLDivElement>(null);
+  const [drag, setDrag] = useState(false);
+  const pct = max > min ? Math.min(100, Math.max(0, ((value - min) / (max - min)) * 100)) : 0;
+  const snap = (v: number) => {
+    const n = Math.round((v - min) / step) * step + min;
+    return Math.min(max, Math.max(min, Number(n.toFixed(6))));
+  };
+  const set = (v: number) => { const n = snap(v); if (n !== value) onChange(n); };
+  /** مختصات افقی موس → مقدار؛ هرچه به چپ نزدیک‌تر، بیشتر */
+  const fromPointer = (clientX: number) => {
+    const r = track.current!.getBoundingClientRect();
+    const ratio = Math.min(1, Math.max(0, (r.right - clientX) / r.width));
+    return min + ratio * (max - min);
+  };
+  const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
+    if (disabled || e.button !== 0) return;
+    e.preventDefault();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    setDrag(true);
+    thumb.current?.focus({ preventScroll: true });
+    set(fromPointer(e.clientX));
+  };
+  const onPointerMove = (e: PointerEvent<HTMLDivElement>) => { if (drag) set(fromPointer(e.clientX)); };
+  const endDrag = (e: PointerEvent<HTMLDivElement>) => {
+    if (!drag) return;
+    setDrag(false);
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
+  };
+  // جهت کلیدها با جهت دیداری یکی است: ← (به سمت بیشینه) زیاد و → کم می‌کند
+  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (disabled) return;
+    const big = Math.max(step, Math.round((max - min) / 10 / step) * step);
+    const delta: Record<string, number> = { ArrowLeft: step, ArrowUp: step, ArrowRight: -step, ArrowDown: -step, PageUp: big, PageDown: -big };
+    if (e.key in delta) { e.preventDefault(); set(value + delta[e.key]); }
+    else if (e.key === "Home") { e.preventDefault(); set(min); }
+    else if (e.key === "End") { e.preventDefault(); set(max); }
+  };
+  const shown = `${new Intl.NumberFormat("fa-IR").format(value)}${suffix}`;
+
   return (
     <div className="flex items-center gap-3">
-      <input type="range" min={min} max={max} step={step} value={value} aria-label={label} disabled={disabled} onChange={(e) => onChange(Number(e.target.value))}
-        style={{ background: `linear-gradient(to left, #c8193f ${((value - min) / Math.max(1, max - min)) * 100}%, rgba(100,116,139,0.22) ${((value - min) / Math.max(1, max - min)) * 100}%)` }}
-        className="h-1.5 min-w-0 flex-1 cursor-pointer appearance-none rounded-full accent-[#c8193f] disabled:cursor-not-allowed disabled:opacity-50" dir="rtl" />
-      <span className="w-14 shrink-0 text-end text-[12px] font-black tabular-nums text-navy-deep">{new Intl.NumberFormat("fa-IR").format(value)}{suffix}</span>
+      <div onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={endDrag} onPointerCancel={endDrag}
+        className={`min-w-0 flex-1 touch-pan-y select-none px-2 py-2 ${disabled ? "cursor-not-allowed opacity-50" : "cursor-pointer"}`}>
+        <div ref={track} className="relative h-1.5 rounded-full bg-navy/15">
+          <div className="absolute inset-y-0 right-0 rounded-full bg-mint" style={{ width: `${pct}%` }} />
+          <div ref={thumb} role="slider" tabIndex={disabled ? -1 : 0} aria-label={label} aria-valuemin={min} aria-valuemax={max} aria-valuenow={value}
+            aria-valuetext={shown} aria-disabled={disabled || undefined} aria-orientation="horizontal" onKeyDown={onKeyDown}
+            className={`absolute top-1/2 size-4 -translate-y-1/2 translate-x-1/2 rounded-full border-2 border-panel bg-mint shadow-md transition-transform ${drag ? "scale-125" : "hover:scale-110"}`}
+            style={{ right: `${pct}%` }} />
+        </div>
+      </div>
+      <span className="w-14 shrink-0 text-end text-[12px] font-black tabular-nums text-navy-deep">{shown}</span>
     </div>
   );
 }

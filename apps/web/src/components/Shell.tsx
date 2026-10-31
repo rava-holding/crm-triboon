@@ -41,6 +41,14 @@ const GROUPS: { label: string; items: ViewId[] }[] = [
 /** نوار پایین موبایل: چهار صفحهٔ پرکاربرد هر نقش؛ بقیه در «بیشتر». */
 const MOBILE_ORDER: ViewId[] = ["dashboard", "calls", "pipeline", "request", "deals", "accounts", "reports", "suppliers", "discovery"];
 
+/** نمای جاری؛ برای آدرس ناشناخته null تا منو چیزی را فعال نشان ندهد و عنوان «پیدا نشد» شود. */
+function useCurrentView(): ViewId | null {
+  const { view } = useApp();
+  const { pathname } = useLocation();
+  const base = VIEW_PATHS[view];
+  return (base === "/" ? pathname === "/" : pathname === base || pathname.startsWith(`${base}/`)) ? view : null;
+}
+
 function useNavGroups() {
   const can = useCan();
   return GROUPS.map((g) => ({ ...g, items: g.items.filter((id) => can(PAGES[id].perm)) })).filter((g) => g.items.length > 0);
@@ -116,11 +124,11 @@ function useCollapsed() {
 
 /** عنوان تب مرورگر: «(۳) نام صفحه یا موجودیت · تریبون» — عدد = پیگیری‌های رسیده. */
 function useDocumentTitle() {
-  const { view } = useApp();
+  const view = useCurrentView();
   const detail = useDetailTitle();
   const due = useDueQueue().data?.due.length ?? 0;
   useEffect(() => {
-    document.title = `${due ? `(${faNum(due)}) ` : ""}${detail ?? PAGES[view].label} · تریبون`;
+    document.title = `${due ? `(${faNum(due)}) ` : ""}${detail ?? (view ? PAGES[view].label : "صفحه پیدا نشد")} · تریبون`;
   }, [view, detail, due]);
 }
 
@@ -161,7 +169,7 @@ type TipProps = (text: string) => Partial<{
 }>;
 
 function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => void }) {
-  const { view } = useApp();
+  const view = useCurrentView();
   const can = useCan();
   const groups = useNavGroups();
   const badges = useBadges();
@@ -333,9 +341,9 @@ function UserCard({ collapsed }: { collapsed: boolean }) {
 
 /* ---------- تاپ‌بار ---------- */
 function Topbar() {
-  const { view } = useApp();
+  const view = useCurrentView();
   const can = useCan();
-  const p = PAGES[view];
+  const p = view ? PAGES[view] : { label: "صفحه پیدا نشد", sub: "آدرس واردشده در پنل وجود ندارد" };
   return (
     <header className="sticky top-0 z-50 border-b border-navy/8 bg-ink-2/70 backdrop-blur-xl">
       <div className="mx-auto flex max-w-[1440px] items-center gap-3 px-4 py-3 sm:px-6 lg:px-8">
@@ -577,7 +585,7 @@ function NotifBell() {
               return (
                 <button key={i.leadId} onClick={() => { setOpenLead(i.leadId); setOpen(false); }}
                   className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-start transition hover:bg-surface/70">
-                  <span className={`grid size-7 shrink-0 place-items-center rounded-full ${overdue ? "bg-rose-soft/10 text-rose-soft" : "bg-gold/15 text-gold-deep"}`}>{overdue ? <PhoneCall size={14} /> : <Clock size={14} />}</span>
+                  <span className={`grid size-7 shrink-0 place-items-center rounded-full ${overdue ? "bg-rose-soft/10 text-rose-deep" : "bg-gold/15 text-gold-deep"}`}>{overdue ? <PhoneCall size={14} /> : <Clock size={14} />}</span>
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-[11.5px] font-extrabold text-navy-deep" dir="auto">{i.supplier.name}</span>
                     <span className="block truncate text-[10.5px] font-bold text-mist">{fmtFollowUp(at)} · {i.request.title}</span>
@@ -611,12 +619,12 @@ function NotifBell() {
 
 /* ---------- نوار پایین موبایل: چهار صفحهٔ اصلی + «بیشتر» ---------- */
 function MobileTabBar() {
-  const { view } = useApp();
+  const view = useCurrentView();
   const can = useCan();
   const badges = useBadges();
   const [more, setMore] = useState(false);
   const primary = MOBILE_ORDER.filter((id) => can(PAGES[id].perm)).slice(0, 4);
-  const inMore = !primary.includes(view);
+  const inMore = !!view && !primary.includes(view);
   const hiddenBadge = Object.entries(badges).some(([id]) => !primary.includes(id as ViewId));
   useEffect(() => setMore(false), [view]);
 
@@ -657,7 +665,7 @@ function MobileTabBar() {
 
 /** همهٔ بخش‌ها با همان گروه‌بندی منوی دسکتاپ، به‌علاوهٔ پروفایل و خروج. */
 function MoreSheet({ open, onClose, badges }: { open: boolean; onClose: () => void; badges: Partial<Record<ViewId, Badge>> }) {
-  const { view } = useApp();
+  const view = useCurrentView();
   const can = useCan();
   const me = useMe();
   const groups = useNavGroups();

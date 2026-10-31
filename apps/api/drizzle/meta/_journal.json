@@ -127,6 +127,13 @@
       "when": 1793054110853,
       "tag": "0017_settlement_events",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1793436074695,
+      "tag": "0018_remarkable_darkhawk",
+      "breakpoints": true
     }
   ]
 }

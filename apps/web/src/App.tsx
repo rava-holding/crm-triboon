@@ -13,6 +13,7 @@ import RequestsPage from "./pages/Requests";
 import RequestDetailPage from "./pages/RequestDetail";
 import OAuthConsentPage from "./pages/OAuthConsent";
 import LoginPage from "./pages/Login";
+import { ForgotPasswordPage, ResetPasswordPage } from "./pages/PasswordReset";
 import SettingsPage from "./pages/Settings";
 import CallsPage from "./pages/Calls";
 import DealsPage from "./pages/Deals";
@@ -87,6 +88,8 @@ export default function App() {
         <ConfirmProvider>
         <Routes>
           <Route path="/login" element={<LoginPage />} />
+          <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+          <Route path="/reset-password" element={<ResetPasswordPage />} />
           <Route path="/p/:token" element={<PortalPage />} />
           <Route path="/oauth/consent" element={<RequireAuth><OAuthConsentPage /></RequireAuth>} />
           <Route path="/*" element={

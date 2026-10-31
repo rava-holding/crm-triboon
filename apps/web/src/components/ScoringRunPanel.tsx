@@ -74,7 +74,7 @@ export function ScoringRunPanel({ profileId, onProfile, overrides, onOverrides }
 
       <div className="flex flex-wrap gap-1.5">
         {config.criteria.filter((c) => c.enabled && (shares[c.id] || c.mode !== "bonus")).map((c) => (
-          <span key={c.id} className={`rounded-full px-2.5 py-1 text-[10.5px] font-extrabold ${c.mode === "penalty" ? "bg-rose-soft/10 text-rose-soft" : c.mode === "required" ? "bg-gold/15 text-gold-deep" : "bg-surface text-navy/80"}`}>
+          <span key={c.id} className={`rounded-full px-2.5 py-1 text-[10.5px] font-extrabold ${c.mode === "penalty" ? "bg-rose-soft/10 text-rose-deep" : c.mode === "required" ? "bg-gold/15 text-gold-deep" : "bg-surface text-navy/80"}`}>
             {c.mode === "required" ? "🔒 " : c.mode === "penalty" ? "− " : ""}{c.label}{c.mode === "bonus" ? ` ${faNum(shares[c.id] ?? 0)}٪` : ""}
           </span>
         ))}

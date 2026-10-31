@@ -7,6 +7,7 @@ export interface OrganizationDto { id: number; code: string; name: string }
 export interface UserDto {
   id: string;
   username: string;
+  email: string | null;
   name: string;
   role: Role;
   organizationId: number | null;

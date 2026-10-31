@@ -196,7 +196,7 @@ function ManualLine({ settlementId, onDone }: { settlementId: number; onDone: ()
         <input value={amount} onChange={(e) => setAmount(e.target.value.startsWith("-") ? `-${fmtInput(e.target.value)}` : fmtInput(e.target.value))} dir="ltr" inputMode="numeric" className="field text-left" placeholder="-۲۵٬۰۰۰٬۰۰۰" />
       </Field>
       <Field label="شرح" error={err?.fields?.label}><input value={label} onChange={(e) => setLabel(e.target.value)} className="field" placeholder="مثلاً: کسر حقوق" /></Field>
-      {err && !err.fields && <p className="rounded-xl bg-rose-soft/10 px-3 py-2 text-[11.5px] font-bold text-rose-soft">{err.message}</p>}
+      {err && !err.fields && <p className="rounded-xl bg-rose-soft/10 px-3 py-2 text-[11.5px] font-bold text-rose-deep">{err.message}</p>}
       <button disabled={save.isPending || !parsed() || label.trim().length < 2} className="btn-triboon w-full justify-center py-2.5 text-[12.5px] disabled:opacity-50">ثبت خط</button>
     </form>
   );
@@ -252,7 +252,7 @@ function OverrideForm({ entry, onDone }: { entry: EntryDto; onDone: () => void }
       <p className="text-[11.5px] font-bold text-mist">پیشنهاد قواعد: {exact(entry.suggested)} تومان</p>
       <Field label="مبلغ کمیسیون (تومان، می‌تواند اعشار داشته باشد)"><input value={amount} onChange={(e) => setAmount(e.target.value)} dir="ltr" inputMode="decimal" className="field text-left" /></Field>
       <Field label="دلیل"><input value={reason} onChange={(e) => setReason(e.target.value)} className="field" placeholder="مثلاً: توافق ویژه با مدیریت" /></Field>
-      {err && <p className="rounded-xl bg-rose-soft/10 px-3 py-2 text-[11.5px] font-bold text-rose-soft">{err}</p>}
+      {err && <p className="rounded-xl bg-rose-soft/10 px-3 py-2 text-[11.5px] font-bold text-rose-deep">{err}</p>}
       <div className="flex gap-2.5">
         <button disabled={save.isPending || !reason.trim() || amount === "" || Number.isNaN(Number(amount))} className="btn-triboon flex-1 justify-center py-2.5 text-[12.5px] disabled:opacity-50">ذخیره</button>
         {entry.override !== null && <button type="button" onClick={() => save.mutate({ amount: null })} className="btn-ghost px-4 py-2.5 text-[12px]">برگشت به قواعد</button>}

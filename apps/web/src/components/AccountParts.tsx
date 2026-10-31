@@ -210,7 +210,7 @@ export function FacilityForm({ supplierId, facility, onDone }: { supplierId: str
         <PendingFiles files={files} onRemove={(i) => setFiles((f) => f.filter((_, j) => j !== i))} />
         <FilePicker files={[...files, ...Array(facility?.attachments.length ?? 0) as File[]]} onAdd={(f) => setFiles((x) => [...x, ...f])} busy={save.isPending} />
       </Field>
-      {err && <p className="rounded-xl bg-rose-soft/10 px-3 py-2 text-[11.5px] font-bold text-rose-soft">{err.message}</p>}
+      {err && <p className="rounded-xl bg-rose-soft/10 px-3 py-2 text-[11.5px] font-bold text-rose-deep">{err.message}</p>}
       <button disabled={save.isPending || title.trim().length < 2 || (!editing && parseToman(amount) <= 0)} className="btn-triboon w-full justify-center py-3 text-[13px] disabled:opacity-50">{save.isPending ? "در حال ذخیره…" : editing ? "ذخیره" : "ثبت تعهد"}</button>
     </form>
   );
@@ -286,7 +286,7 @@ export function EntryForm({ supplierId, facilities, facilityId, mode, onDone }: 
           {over && <input value={reason} onChange={(e) => setReason(e.target.value)} className="field mt-2 text-[12px]" placeholder="دلیل (الزامی)" />}
         </div>
       )}
-      {err && <p className="rounded-xl bg-rose-soft/10 px-3 py-2 text-[11.5px] font-bold text-rose-soft">{err.message}</p>}
+      {err && <p className="rounded-xl bg-rose-soft/10 px-3 py-2 text-[11.5px] font-bold text-rose-deep">{err.message}</p>}
       <button disabled={save.isPending || amt <= 0 || (mode === "usage" && !fid) || (over && reason.trim().length < 3)} className="btn-triboon w-full justify-center py-3 text-[13px] disabled:opacity-50">{save.isPending ? "در حال ثبت…" : "ثبت"}</button>
     </form>
   );
@@ -330,7 +330,7 @@ export function EntriesList({ entries, onVoid, portal, onAck }: {
               {portal && !e.voided && !e.legacy && e.ack === "none" && (
                 <>
                   <button onClick={() => onAck?.(e, "confirmed")} className="rounded-full bg-growth/10 px-3 py-1 text-[11px] font-extrabold text-growth-deep hover:bg-growth/20">تأیید</button>
-                  <button onClick={() => onAck?.(e, "disputed")} className="rounded-full bg-rose-soft/10 px-3 py-1 text-[11px] font-extrabold text-rose-soft hover:bg-rose-soft/20">اعتراض</button>
+                  <button onClick={() => onAck?.(e, "disputed")} className="rounded-full bg-rose-soft/10 px-3 py-1 text-[11px] font-extrabold text-rose-deep hover:bg-rose-soft/20">اعتراض</button>
                 </>
               )}
             </div>

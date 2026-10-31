@@ -94,7 +94,7 @@ function LogCallForm({ target, onClose }: { target: LogCallTarget; onClose: () =
             </button>
           ))}
         </div>
-        {closing && <p className="rounded-xl bg-rose-soft/10 px-3 py-2 text-[11px] font-bold text-rose-soft">با این نتیجه سرنخ بسته می‌شود (دلیل: {closing}).</p>}
+        {closing && <p className="rounded-xl bg-rose-soft/10 px-3 py-2 text-[11px] font-bold text-rose-deep">با این نتیجه سرنخ بسته می‌شود (دلیل: {closing}).</p>}
 
         <Field label="با چه کسی صحبت شد؟" hint={canAdd ? "اگر شخص تازه‌ای بود، نامش یا شمارهٔ او را تایپ کنید و اضافه‌اش کنید" : undefined}>
           {canAdd ? (

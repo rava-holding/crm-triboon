@@ -115,8 +115,8 @@ function DealFormBody({ target, onClose }: { target: DealFormTarget; onClose: ()
 
   const KIND_STYLE: Record<DealLineKind, { dot: string; tag: string | null }> = {
     list_media: { dot: "#6d4ab5", tag: "به اعتبار رسانهٔ تأمین‌کننده اضافه می‌شود" },
-    yektanet_panel: { dot: "#d97706", tag: "به اعتبار پنل یکتانت اضافه می‌شود" },
-    cash_received: { dot: "#008a76", tag: null },
+    yektanet_panel: { dot: "var(--color-gold-deep)", tag: "به اعتبار پنل یکتانت اضافه می‌شود" },
+    cash_received: { dot: "var(--color-growth)", tag: null },
     other: { dot: "#94a3b8", tag: null },
   };
   const Section = ({ n, title, hint, children }: { n: number; title: string; hint?: string; children: React.ReactNode }) => (
@@ -198,7 +198,7 @@ function DealFormBody({ target, onClose }: { target: DealFormTarget; onClose: ()
 
       <Field label="یادداشت" hint="اختیاری"><textarea value={note} onChange={(e) => setNote(e.target.value)} rows={2} className="field resize-none text-[12px]" /></Field>
 
-      {err && <p className="rounded-xl bg-rose-soft/10 px-3 py-2 text-[11.5px] font-bold text-rose-soft">{err.message}</p>}
+      {err && <p className="rounded-xl bg-rose-soft/10 px-3 py-2 text-[11.5px] font-bold text-rose-deep">{err.message}</p>}
       <footer className="sticky -bottom-5 z-10 -mx-5 -mb-5 flex items-center gap-3 border-t border-navy/10 bg-panel px-5 py-3.5 sm:-bottom-6 sm:-mx-6 sm:-mb-6 sm:px-6">
         <div className="min-w-0">
           <div className="text-[10px] font-black text-mist">جمع توافق</div>

@@ -29,6 +29,8 @@ export const users = pgTable("users", {
   id: uuid("id").primaryKey().defaultRandom(),
   /** همیشه با حروف کوچک ذخیره می‌شود. */
   username: text("username").notNull().unique(),
+  /** برای بازیابی رمز؛ با حروف کوچک ذخیره می‌شود و اختیاری است (چند NULL مجاز است). */
+  email: text("email").unique(),
   name: text("name").notNull(),
   role: roleEnum("role").notNull(),
   organizationId: integer("organization_id").references(() => organizations.id),
@@ -55,6 +57,15 @@ export const sessions = pgTable("sessions", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   userAgent: text("user_agent"),
 }, (t) => [index("sessions_user_idx").on(t.userId)]);
+
+/** توکن بازیابی رمز؛ مثل نشست فقط sha256 توکن ذخیره می‌شود و هر توکن یک‌بار مصرف است. */
+export const passwordResets = pgTable("password_resets", {
+  id: text("id").primaryKey(),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  usedAt: timestamp("used_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [index("password_resets_user_idx").on(t.userId)]);
 
 /** تنظیمات کلید/مقدار؛ مقدار secret فقط رمزنگاری‌شده در `secret_ciphertext`. */
 export const settings = pgTable("settings", {

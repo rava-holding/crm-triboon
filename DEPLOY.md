@@ -2,6 +2,8 @@
 
 ## ۱. بالا آوردن سرور
 
+> مشخصات، ظرفیت و دسترسی سرور production فعلی در [`docs/server.md`](docs/server.md) است؛ دیپلوی روزمره با `scripts/deploy.sh`.
+
 نیازمندی: یک سرور (Liara، آروان یا VPS) با Docker و یک دامنه با TLS. کوکی نشست در production فقط روی HTTPS (یا localhost) ست می‌شود.
 
 ```bash

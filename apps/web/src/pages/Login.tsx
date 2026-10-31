@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { motion } from "framer-motion";
 import { Eye, EyeOff, LogIn, TimerOff } from "lucide-react";
-import { Navigate, useLocation, useNavigate } from "react-router";
+import { Link, Navigate, useLocation, useNavigate } from "react-router";
 import { useLogin, useMeQuery } from "../lib/auth";
 import { ApiError } from "../lib/api";
 import { Field, ThemeToggle, TriboonLockup } from "../components/ui";
@@ -63,10 +63,11 @@ export default function LoginPage() {
             </button>
           </div>
           {caps && <p className="mt-1.5 text-[10.5px] font-bold text-gold-deep">Caps Lock روشن است.</p>}
+          <Link to="/forgot-password" className="mt-2 inline-block text-[11px] font-extrabold text-mist transition hover:text-navy">فراموشی رمز عبور؟</Link>
         </Field>
 
         {err && !err.fields && (
-          <p role="alert" className="rounded-xl bg-rose-soft/10 px-3 py-2 text-[11.5px] font-bold text-rose-soft">{err.message}</p>
+          <p role="alert" className="rounded-xl bg-rose-soft/10 px-3 py-2 text-[11.5px] font-bold text-rose-deep">{err.message}</p>
         )}
 
         <button type="submit" disabled={login.isPending} className="btn-triboon w-full justify-center py-2.5 text-[13px]">

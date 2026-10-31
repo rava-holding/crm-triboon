@@ -23,7 +23,8 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
   const [req, setReq] = useState<Request | null>(null);
   const [reason, setReason] = useState("");
   const resolver = useRef<((a: Answer) => void) | null>(null);
-  const ask = useCallback((r: Request) => new Promise<Answer>((resolve) => { resolver.current = resolve; setReason(""); setReq(r); }), []);
+  // اگر پرسش قبلی هنوز باز است، «انصراف» حساب می‌شود تا هیچ await بی‌جواب نماند
+  const ask = useCallback((r: Request) => new Promise<Answer>((resolve) => { resolver.current?.(null); resolver.current = resolve; setReason(""); setReq(r); }), []);
   const close = (a: Answer) => { resolver.current?.(a); resolver.current = null; setReq(null); };
   const min = req?.reason?.min ?? 3;
 
@@ -33,7 +34,7 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
       <Modal open={!!req} onClose={() => close(null)}>
         {req && (
           <form onSubmit={(e) => { e.preventDefault(); if (req.reason) { if (reason.trim().length >= min) close(reason.trim()); } else if (!req.choices) close(true); }} className="space-y-4 pt-1">
-            <span className={`grid size-11 place-items-center rounded-2xl ${req.danger ? "bg-rose-soft/10 text-rose-soft" : "bg-vio/10 text-vio"}`}>
+            <span className={`grid size-11 place-items-center rounded-2xl ${req.danger ? "bg-rose-soft/10 text-rose-deep" : "bg-vio/10 text-vio"}`}>
               {req.danger ? <AlertTriangle size={20} /> : <HelpCircle size={20} />}
             </span>
             <h3 className="text-[17px] font-black text-navy-deep">{req.title}</h3>

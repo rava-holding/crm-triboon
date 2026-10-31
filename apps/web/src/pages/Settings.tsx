@@ -83,7 +83,7 @@ function UsersTab() {
         {users.data?.map((u) => (
           <div key={u.id} className="flex flex-wrap items-center gap-3 py-3">
             {/* کاربر غیرفعال: فقط آواتار خاکستری می‌شود تا متن ردیف خوانا بماند */}
-            <span className={u.isActive ? "" : "opacity-50 grayscale"}><Avatar name={u.name} color={colorFor(u.name)} size={34} /></span>
+            <span className={u.isActive ? "" : "grayscale"}><Avatar name={u.name} color={colorFor(u.name)} size={34} /></span>
             <div className="min-w-0 flex-1 leading-tight">
               <div className="flex items-center gap-2 text-[12.5px] font-extrabold text-navy-deep">
                 {u.name} {u.id === me.id && <Chip tone="mist">شما</Chip>} {!u.isActive && <Chip tone="rose">غیرفعال</Chip>}
@@ -115,6 +115,7 @@ function UserForm({ user, orgs, self, onDone }: { user: UserDto | null; orgs: Or
   const { toast } = useApp();
   const [form, setForm] = useState({
     username: user?.username ?? "",
+    email: user?.email ?? "",
     name: user?.name ?? "",
     role: (user?.role ?? "specialist") as Role,
     organizationId: user?.organizationId ?? null as number | null,
@@ -128,11 +129,11 @@ function UserForm({ user, orgs, self, onDone }: { user: UserDto | null; orgs: Or
       ? api<UserDto>(`/users/${user.id}`, {
           method: "PATCH",
           body: {
-            name: form.name, role: form.role, organizationId: form.organizationId, isActive: form.isActive,
+            name: form.name, email: form.email.trim() || null, role: form.role, organizationId: form.organizationId, isActive: form.isActive,
             ...(form.password ? { password: form.password } : {}),
           },
         })
-      : api<UserDto>("/users", { method: "POST", body: form }),
+      : api<UserDto>("/users", { method: "POST", body: { ...form, email: form.email.trim() || null } }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["users"] });
       toast(user ? "کاربر به‌روزرسانی شد" : "کاربر ساخته شد", "success");
@@ -155,6 +156,9 @@ function UserForm({ user, orgs, self, onDone }: { user: UserDto | null; orgs: Or
           <input value={form.username} onChange={(e) => set("username", e.target.value)} disabled={!!user}
             dir="ltr" className="field text-left disabled:opacity-60" required autoComplete="off" />
         </Field>
+        <Field label="ایمیل" hint="برای بازیابی رمز؛ اختیاری" error={err?.fields?.email}>
+          <input type="email" value={form.email} onChange={(e) => set("email", e.target.value)} dir="ltr" className="field text-left" autoComplete="off" />
+        </Field>
         <Field label="نقش" error={err?.fields?.role}>
           <Select value={form.role} onChange={(v) => set("role", v as Role)} disabled={self}
             options={ROLES.map((r) => ({ value: r, label: ROLE_LABELS[r] }))} />
@@ -175,7 +179,7 @@ function UserForm({ user, orgs, self, onDone }: { user: UserDto | null; orgs: Or
         )}
       </div>
 
-      {err && !err.fields && <p role="alert" className="mt-4 rounded-xl bg-rose-soft/10 px-3 py-2 text-[11.5px] font-bold text-rose-soft">{err.message}</p>}
+      {err && !err.fields && <p role="alert" className="mt-4 rounded-xl bg-rose-soft/10 px-3 py-2 text-[11.5px] font-bold text-rose-deep">{err.message}</p>}
 
       <div className="mt-5 flex gap-2.5">
         <button type="submit" disabled={save.isPending} className="btn-triboon flex-1 justify-center py-2.5 text-[12.5px]">
@@ -215,7 +219,36 @@ function GeneralTab() {
           </div>
         </section>
       ))}
+      <MailPanel editable={editable} />
     </div>
+  );
+}
+
+/** وضعیت SMTP (از env سرور) و ارسال ایمیل آزمایشی؛ رمز SMTP در پنل نیست. */
+function MailPanel({ editable }: { editable: boolean }) {
+  const status = useQuery({ queryKey: ["mail-status"], queryFn: () => api<{ configured: boolean; host: string | null; from: string | null }>("/integrations/mail/status") });
+  const [to, setTo] = useState("");
+  const test = useMutation({
+    mutationFn: () => api<{ ok: boolean; message: string; ms?: number }>("/integrations/mail/test", { method: "POST", body: { to } }),
+  });
+  const err = test.error instanceof ApiError ? test.error.message : undefined;
+  return (
+    <section className="glass rounded-3xl p-4 sm:p-5">
+      <h2 className="mb-3 text-[13.5px] font-black text-navy-deep">ایمیل (SMTP)</h2>
+      <div className="space-y-3 rounded-2xl bg-surface/50 p-3">
+        <p className="text-[11.5px] font-bold text-mist">
+          {status.data?.configured ? `متصل به ${status.data.host} · فرستنده ${status.data.from}` : "SMTP روی سرور تنظیم نشده است (متغیرهای SMTP_* در .env.production)."}
+        </p>
+        <div className="flex flex-wrap items-center gap-3">
+          <input type="email" dir="ltr" value={to} onChange={(e) => setTo(e.target.value)} placeholder="name@example.com" className="field max-w-xs" disabled={!editable || !status.data?.configured} />
+          <button onClick={() => test.mutate()} disabled={!editable || !status.data?.configured || !to || test.isPending} className="btn-ghost px-4 py-2 text-[11.5px] disabled:opacity-50">
+            {test.isPending ? "در حال ارسال…" : "ارسال ایمیل آزمایشی"}
+          </button>
+        </div>
+        {test.data && <p className={`text-[11.5px] font-extrabold ${test.data.ok ? "text-growth-deep" : "text-rose-soft"}`}>{test.data.message}</p>}
+        {err && <p className="text-[11.5px] font-extrabold text-rose-soft">{err}</p>}
+      </div>
+    </section>
   );
 }
 

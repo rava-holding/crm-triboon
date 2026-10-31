@@ -1,8 +1,12 @@
 import { Hono } from "hono";
+import { z } from "zod";
 import { AiError, aiConfig, chatJson, spentTodayUsd } from "../ai/llm";
 import { getCrmAdapter } from "../integrations/crm";
-import type { AppDeps, AppEnv } from "../context";
+import { MailError, mailStatus, sendMail } from "../integrations/mail";
+import { parseBody, type AppDeps, type AppEnv } from "../context";
 import { requireAuth, requirePerm } from "../auth/middleware";
+
+const MailTestBody = z.object({ to: z.string().trim().toLowerCase().pipe(z.email("ایمیل نامعتبر است")) });
 
 export function integrationRoutes(deps: AppDeps) {
   return new Hono<AppEnv>()
@@ -24,5 +28,19 @@ export function integrationRoutes(deps: AppDeps) {
       }
     })
 
-    .post("/crm/test", requirePerm("settings.manage"), async (c) => c.json(await (await getCrmAdapter(deps)).ping()));
+    .post("/crm/test", requirePerm("settings.manage"), async (c) => c.json(await (await getCrmAdapter(deps)).ping()))
+
+    .get("/mail/status", requirePerm("settings.view"), (c) => c.json(mailStatus()))
+
+    /** ایمیل آزمایشی به آدرسی که مدیر می‌دهد. */
+    .post("/mail/test", requirePerm("settings.manage"), async (c) => {
+      const { to } = await parseBody(c, MailTestBody);
+      const started = Date.now();
+      try {
+        await sendMail({ to, subject: "ایمیل آزمایشی CRM تریبون", text: "این یک ایمیل آزمایشی از سامانه CRM تریبون است. اگر آن را می‌بینید، ارسال ایمیل درست کار می‌کند." });
+        return c.json({ ok: true, message: `ایمیل به ${to} ارسال شد`, ms: Date.now() - started });
+      } catch (e) {
+        return c.json({ ok: false, message: e instanceof MailError ? e.message : "خطای نامشخص", ms: Date.now() - started });
+      }
+    });
 }
