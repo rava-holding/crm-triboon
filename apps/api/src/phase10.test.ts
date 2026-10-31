@@ -163,4 +163,20 @@ describe.skipIf(!url)("MCP: discovery modes, leads in bulk, user management", ()
     expect((await req(`/api/tokens/${row.id}`, { method: "DELETE", cookie: admin, body: {} })).status).toBeLessThan(300);
     expect((await probe(tok)).status).toBe(404);
   });
+
+  it("AI usage report lists each call with its request and totals", async () => {
+    const reqId = (await db.execute<{ id: number }>(sql`select id from barter_requests limit 1`))[0].id;
+    await db.execute(sql`insert into ai_usage (purpose, model, prompt_tokens, completion_tokens, cost_usd, request_id) values ('discovery_score','m/a',1000,200,0.0021,${reqId}),('model_compare','m/b',500,100,0.0005,${reqId}),('test','m/a',10,5,0.00001,null)`);
+    const r = await json(await req("/api/integrations/ai/usage/report?days=7", { cookie: admin }));
+    expect(r.totals).toMatchObject({ calls: 3, promptTokens: 1510, completionTokens: 305 });
+    expect(r.totals.costUsd).toBeCloseTo(0.00261, 5);
+    expect(r.byModel.find((x: any) => x.model === "m/a")).toMatchObject({ calls: 2 });
+    expect(r.rows).toHaveLength(3);
+    expect(r.rows.find((x: any) => x.purpose === "discovery_score").requestCode).toMatch(/^BTR-/);
+    const one = await json(await req(`/api/integrations/ai/usage/report?requestId=${reqId}&model=m/b`, { cookie: admin }));
+    expect(one.totals.calls).toBe(1);
+    expect([401, 403]).toContain((await req("/api/integrations/ai/usage/report", { cookie: sara })).status); // سارا در تست قبلی غیرفعال شد؛ مجوز را تست phase6e/روی نقش‌ها می‌پوشاند
+    const a = await connect(adminTok);
+    expect((await callTool(a, "get_ai_usage_report", { days: 7 })).data.totals.calls).toBe(3);
+  });
 });

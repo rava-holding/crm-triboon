@@ -50,12 +50,12 @@ type AiReply = { items?: { id: number; answers?: Record<string, { value: number;
 const cleanAnswer = (a: { value: number; note?: string }) => ({ value: Math.max(0, Math.min(1, a.value)), note: a.note?.slice(0, 200) });
 
 /** معیارهای هوشمند (ai) با مدل زبانی سرور؛ اگر مدل تنظیم نباشد، معیار در محاسبه نمی‌آید. */
-export async function attachAiAnswers(deps: AppDeps, cfg: ScoringConfig, need: string, raws: RawCandidate[], log: (m: string) => void): Promise<boolean> {
+export async function attachAiAnswers(deps: AppDeps, cfg: ScoringConfig, need: string, raws: RawCandidate[], log: (m: string) => void, requestId?: number): Promise<boolean> {
   const crit = aiCriteria(cfg);
   if (!crit.length || !raws.length) return false;
   if (!(await aiConfig(deps))) { log("معیار هوشمند تعریف شده ولی مدل زبانی تنظیم نیست؛ این معیار در امتیاز نیامد"); return false; }
   try {
-    const { reply } = await chatJsonDetailed(deps, "discovery_score", AI_SYSTEM, aiUserPrompt(need, crit.map((c) => ({ id: c.id, question: c.params.prompt || c.label })), raws));
+    const { reply } = await chatJsonDetailed(deps, "discovery_score", AI_SYSTEM, aiUserPrompt(need, crit.map((c) => ({ id: c.id, question: c.params.prompt || c.label })), raws), { requestId });
     for (const it of (reply as AiReply).items ?? []) {
       const r = raws[it.id];
       if (!r || !it.answers) continue;
@@ -68,8 +68,8 @@ export async function attachAiAnswers(deps: AppDeps, cfg: ScoringConfig, need: s
 }
 
 /** همان پرسش امتیازدهی با یک مدل مشخص و بدون ذخیرهٔ نتیجه؛ برای مقایسهٔ مدل‌ها. */
-export async function scoreWithModel(deps: AppDeps, model: string, need: string, crit: AiCrit[], raws: RawCandidate[]): Promise<{ answers: { domain: string; criterion: string; value: number; note?: string }[]; usage: ChatUsage }> {
-  const { reply, usage } = await chatJsonDetailed(deps, "model_compare", AI_SYSTEM, aiUserPrompt(need, crit, raws), { model, timeoutMs: 90_000 });
+export async function scoreWithModel(deps: AppDeps, model: string, need: string, crit: AiCrit[], raws: RawCandidate[], requestId?: number): Promise<{ answers: { domain: string; criterion: string; value: number; note?: string }[]; usage: ChatUsage }> {
+  const { reply, usage } = await chatJsonDetailed(deps, "model_compare", AI_SYSTEM, aiUserPrompt(need, crit, raws), { model, timeoutMs: 90_000, requestId });
   const answers: { domain: string; criterion: string; value: number; note?: string }[] = [];
   for (const it of (reply as AiReply).items ?? []) {
     const r = raws[it.id];

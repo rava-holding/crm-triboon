@@ -100,6 +100,11 @@ export const moreTools: ToolDef[] = [
 
   /* ---------- هوش مصنوعی و یکپارچه‌سازی ---------- */
   { name: "get_ai_usage", title: "مصرف هوش مصنوعی", description: "مدل فعلی، هزینهٔ امروز و سقف روزانه.", shape: {}, ...READ, perm: "settings.view", method: "GET", path: () => "/api/integrations/ai/usage" },
+  {
+    name: "get_ai_usage_report", title: "گزارش مصرف هوش مصنوعی", description: "هر فراخوانی مدل (زمان، کاربرد، مدل، توکن، هزینهٔ دلاری واقعی از OpenRouter و نیاز مربوط) با جمع و تفکیک روز/مدل/کاربرد. فیلتر: days، purpose (discovery_score، model_compare، test)، model، requestId، page.",
+    shape: { days: z.number().int().min(1).max(365).optional(), purpose: z.string().optional(), model: z.string().optional(), requestId: z.number().int().optional(), page: z.number().int().min(1).optional() },
+    ...READ, perm: "settings.view", method: "GET", path: () => "/api/integrations/ai/usage/report", query: (a) => a,
+  },
   { name: "test_ai", title: "تست اتصال هوش مصنوعی", description: "یک پرسش کوتاه به مدل تنظیم‌شده؛ هزینهٔ ناچیز.", shape: {}, perm: "settings.manage", method: "POST", path: () => "/api/integrations/ai/test", body: () => ({}) },
   {
     name: "compare_ai_models", title: "مقایسهٔ مدل‌های هوش مصنوعی", description: "همان پرسش امتیازدهی را روی کاندیدهای واقعی یک نیاز (که قبلاً کشف شده) با ۱ تا ۵ مدل OpenRouter اجرا می‌کند و هزینه، زمان و میزان هم‌نظری هر مدل با اولی را برمی‌گرداند؛ چیزی ذخیره نمی‌شود. برای انتخاب مدل ارزان و مناسب.",

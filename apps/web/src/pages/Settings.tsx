@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Calculator, FileSpreadsheet, Radar, KeyRound, Percent, Plug, Pencil, Plus, ShieldCheck, SlidersHorizontal, Users } from "lucide-react";
 import { NavLink, Navigate, Route, Routes } from "react-router";
 import {
-  ROLE_LABELS, ROLES, SETTING_SECTIONS, faNum, fmtDate,
+  ROLE_LABELS, ROLES, SETTING_SECTIONS, faNum, fmtDate, fmtTime,
   type OrganizationDto, type Role, type SettingDto, type SettingSection, type UserDto,
 } from "@triboon/shared";
 import { api, ApiError } from "../lib/api";
@@ -216,6 +216,7 @@ function GeneralTab() {
               <SettingRow key={s.def.key} setting={s} editable={editable} />
             ))}
             {(sec === "ai" || sec === "crm") && <TestConnection kind={sec} editable={editable} />}
+            {sec === "ai" && <AiUsageReport />}
           </div>
         </section>
       ))}
@@ -249,6 +250,64 @@ function MailPanel({ editable }: { editable: boolean }) {
         {err && <p className="text-[11.5px] font-extrabold text-rose-soft">{err}</p>}
       </div>
     </section>
+  );
+}
+
+interface UsageReport {
+  days: number; spentTodayUsd: number; capUsd: number | null;
+  totals: { calls: number; promptTokens: number; completionTokens: number; costUsd: number };
+  byDay: { day: string; calls: number; costUsd: number }[]; byModel: { model: string; calls: number; costUsd: number }[]; byPurpose: { purpose: string; calls: number; costUsd: number }[];
+  rows: { id: string; at: string; purpose: string; model: string; promptTokens: number; completionTokens: number; costUsd: number; requestId: number | null; requestCode: string | null }[];
+}
+const PURPOSE_FA: Record<string, string> = { discovery_score: "امتیازدهی کشف", model_compare: "مقایسهٔ مدل", test: "تست اتصال" };
+const usd = (n: number) => `$${n < 0.01 && n > 0 ? n.toFixed(5) : n.toFixed(4)}`;
+
+/** گزارش مصرف هوش مصنوعی: جمع، تفکیک مدل/کاربرد/روز و تک‌تک فراخوانی‌ها با نیاز مربوط. */
+function AiUsageReport() {
+  const [open, setOpen] = useState(false);
+  const [days, setDays] = useState("30");
+  const q = useQuery({ queryKey: ["ai-usage-report", days], queryFn: () => api<UsageReport>(`/integrations/ai/usage/report?days=${days}`), enabled: open });
+  const r = q.data;
+  return (
+    <div className="rounded-2xl bg-surface/50 p-3">
+      <button onClick={() => setOpen(!open)} aria-expanded={open} className="text-[12px] font-extrabold text-navy-deep">{open ? "بستن گزارش مصرف" : "گزارش مصرف هوش مصنوعی"}</button>
+      {open && (
+        <div className="mt-3 space-y-3">
+          <div className="flex flex-wrap items-center gap-2">
+            {[["7", "۷ روز"], ["30", "۳۰ روز"], ["90", "۹۰ روز"], ["365", "یک سال"]].map(([v, l]) => (
+              <button key={v} onClick={() => setDays(v)} aria-pressed={days === v} className={`rounded-full px-3 py-1 text-[11px] font-extrabold ${days === v ? "bg-mint/10 text-mint-deep" : "text-navy/75 hover:bg-surface/70"}`}>{l}</button>
+            ))}
+          </div>
+          {q.isLoading && <p className="text-[11px] font-bold text-mist">در حال بارگذاری…</p>}
+          {r && (
+            <>
+              <p className="text-[11.5px] font-bold text-navy" dir="rtl">
+                {faNum(r.totals.calls)} فراخوانی · هزینه <span dir="ltr">{usd(r.totals.costUsd)}</span> · توکن ورودی {faNum(r.totals.promptTokens)} و خروجی {faNum(r.totals.completionTokens)} · امروز <span dir="ltr">{usd(r.spentTodayUsd)}</span>{r.capUsd ? ` از سقف $${r.capUsd}` : ""}
+              </p>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div><div className="mb-1 text-[10.5px] font-black text-mist">به تفکیک مدل</div>{r.byModel.map((m) => <div key={m.model} className="flex justify-between gap-2 text-[11px] font-bold text-navy"><span dir="ltr" className="truncate">{m.model}</span><span dir="ltr">{faNum(m.calls)}× · {usd(m.costUsd)}</span></div>)}</div>
+                <div><div className="mb-1 text-[10.5px] font-black text-mist">به تفکیک کاربرد</div>{r.byPurpose.map((m) => <div key={m.purpose} className="flex justify-between gap-2 text-[11px] font-bold text-navy"><span>{PURPOSE_FA[m.purpose] ?? m.purpose}</span><span dir="ltr">{faNum(m.calls)}× · {usd(m.costUsd)}</span></div>)}</div>
+              </div>
+              <div>
+                <div className="mb-1 text-[10.5px] font-black text-mist">آخرین فراخوانی‌ها</div>
+                {r.rows.length === 0 && <p className="text-[11px] font-bold text-mist">در این بازه مصرفی ثبت نشده.</p>}
+                <div className="scroll-thin max-h-72 overflow-auto">
+                  {r.rows.map((x) => (
+                    <div key={x.id} className="flex flex-wrap items-center gap-x-3 gap-y-0.5 border-t border-navy/8 py-1.5 text-[10.5px] font-bold text-navy">
+                      <span className="text-mist">{fmtDate(new Date(x.at))} {fmtTime(new Date(x.at))}</span>
+                      <span>{PURPOSE_FA[x.purpose] ?? x.purpose}</span>
+                      {x.requestCode && <Chip tone="vio">{x.requestCode}</Chip>}
+                      <span dir="ltr" className="text-mist">{x.model}</span>
+                      <span className="ms-auto" dir="ltr">{faNum(x.promptTokens)}+{faNum(x.completionTokens)} tok · {usd(x.costUsd)}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </>
+          )}
+        </div>
+      )}
+    </div>
   );
 }
 

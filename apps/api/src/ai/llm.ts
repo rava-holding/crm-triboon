@@ -37,7 +37,7 @@ export function parseJsonReply(text: string): unknown {
 export interface ChatUsage { model: string; promptTokens: number; completionTokens: number; costUsd: number; ms: number }
 
 /** یک پرسش با پاسخ JSON؛ مصرف و هزینه در ai_usage ثبت و سقف روزانه رعایت می‌شود. با opts.model مدل همین پرسش عوض می‌شود (مقایسهٔ مدل‌ها). */
-export async function chatJsonDetailed(deps: AppDeps, purpose: string, system: string, user: string, opts: { timeoutMs?: number; model?: string } = {}): Promise<{ reply: unknown; usage: ChatUsage }> {
+export async function chatJsonDetailed(deps: AppDeps, purpose: string, system: string, user: string, opts: { timeoutMs?: number; model?: string; requestId?: number } = {}): Promise<{ reply: unknown; usage: ChatUsage }> {
   const cfg = await aiConfig(deps);
   if (!cfg) throw new AiError("کلید یا مدل هوش مصنوعی در تنظیمات وارد نشده است");
   if (cfg.capUsd > 0 && (await spentTodayUsd(deps.db)) >= cfg.capUsd) throw new AiError("سقف هزینهٔ روزانهٔ هوش مصنوعی پر شده است");
@@ -64,12 +64,12 @@ export async function chatJsonDetailed(deps: AppDeps, purpose: string, system: s
   } | null;
   if (!res.ok) throw new AiError(`خطای سرویس هوش مصنوعی ${res.status}${data?.error?.message ? `: ${data.error.message}` : ""}`);
   const usage: ChatUsage = { model: data?.model ?? model, promptTokens: data?.usage?.prompt_tokens ?? 0, completionTokens: data?.usage?.completion_tokens ?? 0, costUsd: Number(data?.usage?.cost ?? 0), ms: Date.now() - started };
-  await deps.db.insert(aiUsage).values({ purpose, model: usage.model, promptTokens: usage.promptTokens, completionTokens: usage.completionTokens, costUsd: String(usage.costUsd) });
+  await deps.db.insert(aiUsage).values({ purpose, model: usage.model, promptTokens: usage.promptTokens, completionTokens: usage.completionTokens, costUsd: String(usage.costUsd), requestId: opts.requestId ?? null });
   const text = data?.choices?.[0]?.message?.content;
   if (!text) throw new AiError("پاسخ خالی از مدل");
   return { reply: parseJsonReply(text), usage };
 }
 
-export async function chatJson(deps: AppDeps, purpose: string, system: string, user: string, opts: { timeoutMs?: number; model?: string } = {}): Promise<unknown> {
+export async function chatJson(deps: AppDeps, purpose: string, system: string, user: string, opts: { timeoutMs?: number; model?: string; requestId?: number } = {}): Promise<unknown> {
   return (await chatJsonDetailed(deps, purpose, system, user, opts)).reply;
 }

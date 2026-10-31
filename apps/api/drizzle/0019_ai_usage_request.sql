@@ -1,0 +1,2 @@
+ALTER TABLE "ai_usage" ADD COLUMN "request_id" integer;--> statement-breakpoint
+ALTER TABLE "ai_usage" ADD CONSTRAINT "ai_usage_request_id_barter_requests_id_fk" FOREIGN KEY ("request_id") REFERENCES "public"."barter_requests"("id") ON DELETE set null ON UPDATE no action;

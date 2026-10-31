@@ -1,8 +1,8 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import { AiError, aiConfig, chatJson, spentTodayUsd } from "../ai/llm";
-import { desc, eq } from "drizzle-orm";
-import { barterRequests, discoveryCandidates, discoveryJobs } from "../db/schema";
+import { desc, eq, sql } from "drizzle-orm";
+import { aiUsage, barterRequests, discoveryCandidates, discoveryJobs } from "../db/schema";
 import { aiCriteria, sanitizeConfig } from "@triboon/shared";
 import { loadProfile } from "../scoring/profiles";
 import { scoreWithModel, type RawCandidate } from "../scoring/rank";
@@ -22,6 +22,40 @@ export function integrationRoutes(deps: AppDeps) {
     .get("/ai/usage", requirePerm("settings.view"), async (c) => {
       const cfg = await aiConfig(deps);
       return c.json({ configured: !!cfg, model: cfg?.model ?? null, spentTodayUsd: await spentTodayUsd(deps.db), capUsd: cfg?.capUsd ?? null });
+    })
+
+    /**
+     * گزارش مصرف هوش مصنوعی: جمع، تفکیک روز/مدل/کاربرد و تک‌تک فراخوانی‌ها (۵۰ مورد در هر صفحه).
+     * فیلتر: days (پیش‌فرض ۳۰)، purpose، model، requestId، page. هزینه از خودِ OpenRouter می‌آید، نه تخمین ما.
+     */
+    .get("/ai/usage/report", requirePerm("settings.view"), async (c) => {
+      const q = c.req.query();
+      const days = Math.min(365, Math.max(1, Number(q.days) || 30));
+      const page = Math.max(1, Number(q.page) || 1);
+      const requestId = Number(q.requestId) || null;
+      const since = new Date(Date.now() - days * 86_400_000).toISOString();
+      const where = sql`${aiUsage.at} >= ${since}::timestamptz ${q.purpose ? sql`and ${aiUsage.purpose} = ${q.purpose}` : sql``} ${q.model ? sql`and ${aiUsage.model} = ${q.model}` : sql``} ${requestId ? sql`and ${aiUsage.requestId} = ${requestId}` : sql``}`;
+      const [totals] = await deps.db.execute<{ calls: number; prompt: string; completion: string; cost: string }>(sql`
+        select count(*)::int calls, coalesce(sum(prompt_tokens),0)::text prompt, coalesce(sum(completion_tokens),0)::text completion, coalesce(sum(cost_usd),0)::text cost from ai_usage where ${where}`);
+      const group = async (col: ReturnType<typeof sql.raw>) => deps.db.execute<{ k: string; calls: number; cost: string }>(sql`
+        select ${col} k, count(*)::int calls, coalesce(sum(cost_usd),0)::text cost from ai_usage where ${where} group by 1 order by 3 desc limit 60`);
+      const [byDay, byModel, byPurpose] = await Promise.all([
+        deps.db.execute<{ k: string; calls: number; cost: string }>(sql`select to_char(at at time zone 'Asia/Tehran','YYYY-MM-DD') k, count(*)::int calls, coalesce(sum(cost_usd),0)::text cost from ai_usage where ${where} group by 1 order by 1 desc limit 60`),
+        group(sql.raw("model")), group(sql.raw("purpose")),
+      ]);
+      const rows = await deps.db.execute<{ id: string; at: string; purpose: string; model: string; prompt_tokens: number; completion_tokens: number; cost_usd: string; request_id: number | null; code: string | null }>(sql`
+        select ai_usage.id::text id, ai_usage.at, ai_usage.purpose, ai_usage.model, ai_usage.prompt_tokens, ai_usage.completion_tokens, ai_usage.cost_usd::text cost_usd, ai_usage.request_id, r.code
+        from ai_usage left join barter_requests r on r.id = ai_usage.request_id where ${where}
+        order by ai_usage.at desc limit 50 offset ${(page - 1) * 50}`);
+      const cfg = await aiConfig(deps);
+      return c.json({
+        days, page, spentTodayUsd: await spentTodayUsd(deps.db), capUsd: cfg?.capUsd ?? null,
+        totals: { calls: totals?.calls ?? 0, promptTokens: Number(totals?.prompt ?? 0), completionTokens: Number(totals?.completion ?? 0), costUsd: Number(totals?.cost ?? 0) },
+        byDay: byDay.map((r) => ({ day: r.k, calls: r.calls, costUsd: Number(r.cost) })),
+        byModel: byModel.map((r) => ({ model: r.k, calls: r.calls, costUsd: Number(r.cost) })),
+        byPurpose: byPurpose.map((r) => ({ purpose: r.k, calls: r.calls, costUsd: Number(r.cost) })),
+        rows: rows.map((r) => ({ id: r.id, at: new Date(r.at).toISOString(), purpose: r.purpose, model: r.model, promptTokens: r.prompt_tokens, completionTokens: r.completion_tokens, costUsd: Number(r.cost_usd), requestId: r.request_id, requestCode: r.code })),
+      });
     })
 
     /** تست اتصال: یک پرسش کوتاه؛ نتیجه (و هزینه) در ai_usage ثبت می‌شود. */
@@ -60,7 +94,7 @@ export function integrationRoutes(deps: AppDeps) {
       const results: Result[] = [];
       for (const model of body.models) {
         try {
-          const r = await scoreWithModel(deps, model, req.title, criteria, raws);
+          const r = await scoreWithModel(deps, model, req.title, criteria, raws, body.requestId);
           results.push({ ...r.usage, model, ok: true, answers: r.answers });
         } catch (e) { results.push({ model, ok: false, error: e instanceof AiError ? e.message : "خطا", answers: [] }); }
       }

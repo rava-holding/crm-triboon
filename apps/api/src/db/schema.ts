@@ -463,6 +463,8 @@ export const aiUsage = pgTable("ai_usage", {
   promptTokens: integer("prompt_tokens").notNull().default(0),
   completionTokens: integer("completion_tokens").notNull().default(0),
   costUsd: numeric("cost_usd", { precision: 12, scale: 6 }).notNull().default("0"),
+  /** نیازی که این مصرف برایش بوده (اگر مصرف به یک نیاز مربوط باشد) */
+  requestId: integer("request_id").references(() => barterRequests.id, { onDelete: "set null" }),
 }, (t) => [index("ai_usage_at_idx").on(t.at)]);
 
 /** پروفایل امتیازدهی کشف و جست‌وجوی تأمین‌کننده؛ معیارها، وزن‌ها، منابع و فیلترها. */

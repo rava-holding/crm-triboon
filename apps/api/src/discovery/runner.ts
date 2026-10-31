@@ -101,7 +101,7 @@ async function runJob(deps: AppDeps, jobId: number, requestId: number, query: st
 
   // امتیازدهی با پروفایل: سایت‌ها و پاسخ هوشمند فقط وقتی معیارش هست
   await attachSiteText(cfg, fresh, log);
-  const aiScored = await attachAiAnswers(deps, cfg, title, fresh, log);
+  const aiScored = await attachAiAnswers(deps, cfg, title, fresh, log, requestId);
   const facts = await buildFacts(deps, requestId, title, fresh);
 
   const crm = await getCrmAdapter(deps);
