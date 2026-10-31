@@ -4,7 +4,10 @@ import { aiUsage } from "../db/schema";
 import type { AppDeps } from "../context";
 import { readSecret, readSetting } from "../routes/settings";
 
-export class AiError extends Error {}
+export class AiError extends Error {
+  /** درخواست پیش از رسیدن به مدل رد شد (دیوار آتش جلوی سرویس، معمولاً به‌خاطر محتوای متن) */
+  constructor(message: string, public blocked = false) { super(message); }
+}
 const DEFAULT_BASE = "https://openrouter.ai/api/v1";
 
 export interface AiConfig { key: string; model: string; fallbackModel: string; baseUrl: string; capUsd: number }
@@ -59,10 +62,14 @@ export async function chatJsonDetailed(deps: AppDeps, purpose: string, system: s
   } catch (e) {
     throw new AiError(`اتصال به سرویس هوش مصنوعی برقرار نشد (${e instanceof Error ? e.message : "خطا"})`);
   }
-  const data = (await res.json().catch(() => null)) as {
+  const raw = await res.text().catch(() => "");
+  const data = (() => { try { return JSON.parse(raw); } catch { return null; } })() as {
     model?: string; choices?: { message?: { content?: string } }[]; usage?: { prompt_tokens?: number; completion_tokens?: number; cost?: number }; error?: { message?: string };
   } | null;
-  if (!res.ok) throw new AiError(`خطای سرویس هوش مصنوعی ${res.status}${data?.error?.message ? `: ${data.error.message}` : ""}`);
+  if (!res.ok) {
+    const detail = data?.error?.message ?? raw.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim().slice(0, 160);
+    throw new AiError(`خطای سرویس هوش مصنوعی ${res.status}${detail ? `: ${detail}` : ""}`, res.status === 403 && !data?.error?.message);
+  }
   const usage: ChatUsage = { model: data?.model ?? model, promptTokens: data?.usage?.prompt_tokens ?? 0, completionTokens: data?.usage?.completion_tokens ?? 0, costUsd: Number(data?.usage?.cost ?? 0), ms: Date.now() - started };
   await deps.db.insert(aiUsage).values({ purpose, model: usage.model, promptTokens: usage.promptTokens, completionTokens: usage.completionTokens, costUsd: String(usage.costUsd), requestId: opts.requestId ?? null });
   const text = data?.choices?.[0]?.message?.content;

@@ -76,6 +76,16 @@ const capBoard = (data: any, a: any) => {
   };
 };
 
+/** خروجی کامل کشف (ریز امتیاز و متن سایت هر کاندید) از سقف پنجرهٔ ایجنت رد می‌شود؛ خلاصه برمی‌گردد. */
+const capDiscovery = (data: any, a: any) => {
+  if (a.candidateId) return data.candidates.find((c: any) => c.id === a.candidateId) ?? { error: "این کاندید در صف تأیید نیست" };
+  const offset = a.offset ?? 0, limit = a.limit ?? 30;
+  return {
+    mode: data.mode, searchQueries: data.searchQueries, effectiveQueries: data.effectiveQueries, job: data.job, total: data.candidates.length, offset,
+    candidates: data.candidates.slice(offset, offset + limit).map((c: any) => ({ id: c.id, name: c.name, domain: c.domain, city: c.city, source: c.source, score: c.score, existing: c.existing, reason: c.aiReason?.slice(0, 160) ?? null })),
+  };
+};
+
 const READ = { readOnly: true } as const;
 
 export const TOOLS: ToolDef[] = [
@@ -276,7 +286,11 @@ export const TOOLS: ToolDef[] = [
   },
   { name: "test_scoring", title: "آزمایش پروفایل روی تأمین‌کننده‌های داخلی", description: "با یک config (ذخیره‌نشده) تأمین‌کننده‌های داخلی یک نیاز را امتیاز می‌دهد و ریز محاسبه را برمی‌گرداند؛ چیزی ذخیره نمی‌شود.", shape: { requestId: z.number().int(), config: z.record(z.string(), z.unknown()), q: z.string().optional() }, ...READ, perm: "pipeline.work", method: "POST", path: () => "/api/scoring/preview", body: (a) => a },
   { name: "test_domain_scoring", title: "آزمایش پروفایل روی یک دامنه", description: "یک دامنه را (در صورت نیاز با خواندن صفحهٔ اصلی) با config امتیاز می‌دهد و ریز محاسبه را برمی‌گرداند؛ چیزی ذخیره نمی‌شود.", shape: { requestId: z.number().int(), config: z.record(z.string(), z.unknown()), domain: z.string() }, ...READ, perm: "pipeline.work", method: "POST", path: () => "/api/scoring/preview-domain", body: (a) => a },
-  { name: "get_discovery", title: "نتیجهٔ کشف", description: "آخرین اجرای کشف و کاندیدهای در انتظار تأیید.", shape: { requestId: z.number().int() }, ...READ, perm: "pipeline.work", method: "GET", path: (a) => `/api/discovery/${a.requestId}` },
+  {
+    name: "get_discovery", title: "نتیجهٔ کشف", description: "آخرین اجرای کشف و کاندیدهای در انتظار تأیید، خلاصه و مرتب با امتیاز (۳۰ مورد در هر بار؛ offset برای بقیه). با candidateId جزئیات کامل یک کاندید (ریز امتیاز و روش کار ایجنت) برمی‌گردد.",
+    shape: { requestId: z.number().int(), limit: z.number().int().min(1).max(60).optional(), offset: z.number().int().min(0).optional(), candidateId: z.number().int().optional() },
+    ...READ, perm: "pipeline.work", method: "GET", path: (a) => `/api/discovery/${a.requestId}`, post: capDiscovery,
+  },
   {
     name: "decide_candidates", title: "تأیید/رد کاندیدهای کشف", description: "approve = ساخت تأمین‌کننده و سرنخ؛ reject = حذف از صف. بیش از ۱۰ مورد نیاز به تأیید دارد.",
     shape: { ids: z.array(z.number().int()).min(1).max(100), action: z.enum(["approve", "reject"]), ...confirm },

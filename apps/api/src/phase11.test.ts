@@ -127,4 +127,25 @@ describe.skipIf(!url)("search queries before discovery", () => {
     expect((await setKey("ai.openrouterApiKey", "کلید")).status).toBe(400);
     expect((await setKey("ai.openrouterApiKey", "  sk-or-v1-good\n")).status).toBe(200);
   });
+
+  it("drops foreign stores, retries without site text when blocked, and keeps get_discovery small", async () => {
+    await setKey("ai.openrouterApiKey", "sk-or-v1-abc");
+    const id = await newRequest("پمپ آب خانگی");
+    await req(`/api/discovery/${id}/queries`, { method: "PUT", cookie: admin, body: { queries: ["پمپ آب خانگی"] } });
+    const sub = await json(await req(`/api/discovery/${id}/submit`, { method: "POST", cookie: admin, body: { candidates: [
+      { name: "بانینگز", domain: "bunnings.com.au" }, { name: "پمپ ایران", domain: "pump-iran.ir", siteText: "x".repeat(500) }, { name: "پمپ کام", domain: "pumpshop.com" },
+    ], method: { queries: ["q"], sourcesVisited: [], steps: ["s"] } } }));
+    expect(sub.accepted).toBe(2);
+
+    let calls = 0; const bodies: string[] = [];
+    vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
+      if (!String(input).includes("openrouter.ai")) return realFetch(input, init);
+      calls++; bodies.push(String(init?.body));
+      if (String(init?.body).includes("xxxxx")) return new Response("<html><title>Attention Required</title></html>", { status: 403 });
+      return Response.json({ choices: [{ message: { content: '{"items":[{"id":0,"answers":{"relevance":{"value":0.8}}}]}' } }], usage: { prompt_tokens: 5, completion_tokens: 5, cost: 0.0001 } });
+    });
+    const r = await json(await req("/api/integrations/ai/compare", { method: "POST", cookie: admin, body: { requestId: id, models: ["m/a"] } }));
+    expect(r.summary[0]).toMatchObject({ ok: true, siteOmitted: true });
+    expect(calls).toBe(2);
+  });
 });

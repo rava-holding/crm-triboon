@@ -5,7 +5,7 @@ import { getCrmAdapter } from "../integrations/crm";
 import { readSetting } from "../routes/settings";
 import { searchWeb, hitsToShops } from "./websearch";
 import { reachSearch } from "../integrations/reach";
-import { isMarketplace, searchEmalls, searchGenericPage, searchTorob, type FoundShop } from "./sources";
+import { isForeignDomain, isMarketplace, searchEmalls, searchGenericPage, searchTorob, type FoundShop } from "./sources";
 import { applyOverrides, sanitizeConfig, type ScoringConfig, type ScoringOverrides, faNum } from "@triboon/shared";
 import { loadProfile } from "../scoring/profiles";
 import { MARKETPLACE_QUERIES, resolveQueries } from "./queries";
@@ -79,9 +79,10 @@ async function runJob(deps: AppDeps, jobId: number, requestId: number, queries: 
   // یکتاسازی بر اساس دامنه؛ منبع‌ها و رتبه‌ها ادغام می‌شوند تا «یافت‌شدن در چند منبع» قابل‌سنجش باشد
   const byDomain = new Map<string, RawCandidate>();
   const rankIn = new Map<string, number>();
-  let marketplaces = 0;
+  let marketplaces = 0, foreign = 0;
   for (const s of found) {
     if (isMarketplace(s.domain)) { marketplaces++; continue; }
+    if (isForeignDomain(s.domain)) { foreign++; continue; }
     const rank = rankIn.get(s.source) ?? 0;
     rankIn.set(s.source, rank + 1);
     const cur = byDomain.get(s.domain);
@@ -94,6 +95,7 @@ async function runJob(deps: AppDeps, jobId: number, requestId: number, queries: 
     }
   }
   if (marketplaces) log(`${faNum(marketplaces)} نتیجه از بازارچه‌ها (باسلام، دیجی‌کالا…) کنار گذاشته شد`);
+  if (foreign) log(`${faNum(foreign)} نتیجه از سایت‌های خارجی کنار گذاشته شد`);
   const domains = [...byDomain.keys()];
   const existing = domains.length ? await db.select({ id: suppliers.id, domain: suppliers.domain, dnc: suppliers.doNotContact }).from(suppliers).where(inArray(suppliers.domain, domains)) : [];
   const existingBy = new Map(existing.map((s) => [s.domain!, s]));

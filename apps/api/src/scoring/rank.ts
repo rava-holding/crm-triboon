@@ -1,6 +1,6 @@
 import { aiCriteria, needsSiteText, scoreCandidate, type BreakdownItem, type CandidateFacts, type ScoringConfig } from "@triboon/shared";
 import type { AppDeps } from "../context";
-import { aiConfig, chatJsonDetailed, type ChatUsage } from "../ai/llm";
+import { AiError, aiConfig, chatJsonDetailed, type ChatUsage } from "../ai/llm";
 import { supplierFacts, withTextMatch } from "./facts";
 import { fetchSites } from "./site";
 
@@ -42,10 +42,19 @@ export async function attachSiteText(cfg: ScoringConfig, raws: RawCandidate[], l
 
 const AI_SYSTEM = 'You rate Iranian online stores for a barter team. Reply with JSON only: {"items":[{"id":number,"answers":{"<criterionId>":{"value":0-1,"note":"short Persian sentence"}}}]}. Answer every criterion for every store using only the given data; if unsure use 0.3.';
 type AiCrit = { id: string; question: string };
-const aiUserPrompt = (need: string, crit: AiCrit[], raws: RawCandidate[]) => JSON.stringify({
+const aiUserPrompt = (need: string, crit: AiCrit[], raws: RawCandidate[], withSite = true) => JSON.stringify({
   need, criteria: crit,
-  stores: raws.slice(0, 60).map((r, id) => ({ id, name: r.name, domain: r.domain, evidence: r.evidence.slice(0, 3), site: r.siteText ? r.siteText.slice(0, 600) : undefined })),
+  stores: raws.slice(0, 60).map((r, id) => ({ id, name: r.name, domain: r.domain, evidence: r.evidence.slice(0, 3), site: withSite && r.siteText ? r.siteText.slice(0, 600) : undefined })),
 });
+/** متن سایت‌ها گاهی دیوار آتش جلوی سرویس را فعال می‌کند؛ در این حالت یک بار بدون متن سایت پرسیده می‌شود. */
+async function askAi(deps: AppDeps, purpose: string, need: string, crit: AiCrit[], raws: RawCandidate[], opts: { model?: string; timeoutMs?: number; requestId?: number }) {
+  try { return { ...(await chatJsonDetailed(deps, purpose, AI_SYSTEM, aiUserPrompt(need, crit, raws), opts)), siteOmitted: false }; }
+  catch (e) {
+    if (!(e instanceof AiError && e.blocked)) throw e;
+    return { ...(await chatJsonDetailed(deps, purpose, AI_SYSTEM, aiUserPrompt(need, crit, raws, false), opts)), siteOmitted: true };
+  }
+}
+
 type AiReply = { items?: { id: number; answers?: Record<string, { value: number; note?: string }> }[] };
 const cleanAnswer = (a: { value: number; note?: string }) => ({ value: Math.max(0, Math.min(1, a.value)), note: a.note?.slice(0, 200) });
 
@@ -55,7 +64,8 @@ export async function attachAiAnswers(deps: AppDeps, cfg: ScoringConfig, need: s
   if (!crit.length || !raws.length) return false;
   if (!(await aiConfig(deps))) { log("معیار هوشمند تعریف شده ولی مدل زبانی تنظیم نیست؛ این معیار در امتیاز نیامد"); return false; }
   try {
-    const { reply } = await chatJsonDetailed(deps, "discovery_score", AI_SYSTEM, aiUserPrompt(need, crit.map((c) => ({ id: c.id, question: c.params.prompt || c.label })), raws), { requestId });
+    const { reply, siteOmitted } = await askAi(deps, "discovery_score", need, crit.map((c) => ({ id: c.id, question: c.params.prompt || c.label })), raws, { requestId });
+    if (siteOmitted) log("متن سایت‌ها به مدل نرسید (محدودیت سرویس)؛ امتیاز هوشمند فقط با نام و نشانه‌ها داده شد");
     for (const it of (reply as AiReply).items ?? []) {
       const r = raws[it.id];
       if (!r || !it.answers) continue;
@@ -68,15 +78,15 @@ export async function attachAiAnswers(deps: AppDeps, cfg: ScoringConfig, need: s
 }
 
 /** همان پرسش امتیازدهی با یک مدل مشخص و بدون ذخیرهٔ نتیجه؛ برای مقایسهٔ مدل‌ها. */
-export async function scoreWithModel(deps: AppDeps, model: string, need: string, crit: AiCrit[], raws: RawCandidate[], requestId?: number): Promise<{ answers: { domain: string; criterion: string; value: number; note?: string }[]; usage: ChatUsage }> {
-  const { reply, usage } = await chatJsonDetailed(deps, "model_compare", AI_SYSTEM, aiUserPrompt(need, crit, raws), { model, timeoutMs: 90_000, requestId });
+export async function scoreWithModel(deps: AppDeps, model: string, need: string, crit: AiCrit[], raws: RawCandidate[], requestId?: number): Promise<{ answers: { domain: string; criterion: string; value: number; note?: string }[]; usage: ChatUsage; siteOmitted: boolean }> {
+  const { reply, usage, siteOmitted } = await askAi(deps, "model_compare", need, crit, raws, { model, timeoutMs: 90_000, requestId });
   const answers: { domain: string; criterion: string; value: number; note?: string }[] = [];
   for (const it of (reply as AiReply).items ?? []) {
     const r = raws[it.id];
     if (!r || !it.answers) continue;
     for (const [criterion, a] of Object.entries(it.answers)) if (Number.isFinite(a?.value)) answers.push({ domain: r.domain, criterion, ...cleanAnswer(a) });
   }
-  return { answers, usage };
+  return { answers, usage, siteOmitted };
 }
 
 const reasonOf = (b: BreakdownItem[]) => {

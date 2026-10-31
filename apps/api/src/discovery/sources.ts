@@ -7,6 +7,9 @@ const get = (url: string, ms = 15_000) => fetch(url, { headers: { "user-agent": 
 
 /** بازارچه‌ها فروشگاه مستقل نیستند؛ از کاندیدها حذف می‌شوند. */
 export const MARKETPLACES = ["basalam.com", "digikala.com", "torob.com", "emalls.ir", "snappshop.ir", "divar.ir", "sheypoor.com", "amazon.com", "aliexpress.com"];
+/** دامنهٔ کشوری غیر ایران (bunnings.com.au) فروشندهٔ بازار ایران نیست؛ پسوندهای عمومی دوحرفی مستثنی‌اند. */
+const GENERIC_TLDS = new Set(["ir", "co", "io", "me", "ai", "tv", "cc", "to", "app"]);
+export const isForeignDomain = (domain: string) => { const tld = domain.split(".").pop() ?? ""; return tld.length === 2 && !GENERIC_TLDS.has(tld); };
 export const isMarketplace = (domain: string) => MARKETPLACES.some((m) => domain === m || domain.endsWith(`.${m}`));
 
 /** اگر آدرس یک ریدایرکتور باشد (relay.basalam.com/r?to=…)، مقصد واقعی را برمی‌گرداند. */

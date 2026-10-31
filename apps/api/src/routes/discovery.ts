@@ -9,7 +9,7 @@ import { intParam } from "../lib/validate";
 import { requireAuth, requirePerm } from "../auth/middleware";
 import { recordLeadEvents } from "../lib/lead-events";
 import { startDiscovery } from "../discovery/runner";
-import { isMarketplace } from "../discovery/sources";
+import { isForeignDomain, isMarketplace } from "../discovery/sources";
 import { readSetting } from "./settings";
 import { normalizeDomain } from "@triboon/shared";
 import { loadProfile } from "../scoring/profiles";
@@ -135,7 +135,7 @@ export function discoveryRoutes(deps: AppDeps) {
       for (const cand of body.candidates) {
         const d = normalizeDomain(cand.domain);
         if (!d) { invalid++; continue; }
-        if (isMarketplace(d)) { marketplaces++; continue; }
+        if (isMarketplace(d) || isForeignDomain(d)) { marketplaces++; continue; }
         if (!seen.has(d)) seen.set(d, cand);
       }
       const domains = [...seen.keys()];
@@ -158,7 +158,7 @@ export function discoveryRoutes(deps: AppDeps) {
       await attachSiteText(cfg, raws, () => undefined, 30);
       const facts = await buildFacts(deps, requestId, reqTitle?.title ?? "", raws);
       const ranked = rankAll(cfg, raws, facts);
-      const log = [`ایجنت «${client}»: ${body.candidates.length} کاندید ارسال شد، ${fresh.length} مورد تازه، ${ranked.length} مورد بعد از فیلتر پروفایل «${profile.name}»`, ...(marketplaces ? [`${marketplaces} بازارچه کنار گذاشته شد`] : []), ...(invalid ? [`${invalid} دامنهٔ نامعتبر رد شد`] : [])];
+      const log = [`ایجنت «${client}»: ${body.candidates.length} کاندید ارسال شد، ${fresh.length} مورد تازه، ${ranked.length} مورد بعد از فیلتر پروفایل «${profile.name}»`, ...(marketplaces ? [`${marketplaces} بازارچه یا سایت خارجی کنار گذاشته شد`] : []), ...(invalid ? [`${invalid} دامنهٔ نامعتبر رد شد`] : [])];
       const jobId = await db.transaction(async (tx) => {
         const [waiting] = await tx.select({ id: discoveryJobs.id }).from(discoveryJobs).where(and(eq(discoveryJobs.requestId, requestId), eq(discoveryJobs.status, "waiting_agent"))).orderBy(desc(discoveryJobs.id)).limit(1);
         let id = waiting?.id;

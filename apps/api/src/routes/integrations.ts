@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import { AiError, aiConfig, chatJson, spentTodayUsd } from "../ai/llm";
-import { desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
 import { aiUsage, barterRequests, discoveryCandidates, discoveryJobs } from "../db/schema";
 import { aiCriteria, sanitizeConfig } from "@triboon/shared";
 import { loadProfile } from "../scoring/profiles";
@@ -79,7 +79,7 @@ export function integrationRoutes(deps: AppDeps) {
       const { db } = deps;
       const [req] = await db.select({ title: barterRequests.title }).from(barterRequests).where(eq(barterRequests.id, body.requestId));
       if (!req) fail(404, "نیاز پیدا نشد");
-      const rows = await db.select().from(discoveryCandidates).where(eq(discoveryCandidates.requestId, body.requestId)).orderBy(desc(discoveryCandidates.id)).limit(body.limit ?? 20);
+      const rows = await db.select().from(discoveryCandidates).where(and(eq(discoveryCandidates.requestId, body.requestId), eq(discoveryCandidates.status, "pending"))).orderBy(desc(discoveryCandidates.score)).limit(body.limit ?? 20);
       if (!rows.length) fail(400, "این نیاز کاندید کشف‌شده ندارد؛ اول یک کشف اجرا کنید");
       const [job] = await db.select().from(discoveryJobs).where(eq(discoveryJobs.requestId, body.requestId)).orderBy(desc(discoveryJobs.id)).limit(1);
       const profile = await loadProfile(db, job?.profileId);
@@ -90,19 +90,19 @@ export function integrationRoutes(deps: AppDeps) {
         return { name: r.name, domain: r.domain, city: r.city, sources: f.sources ?? [r.source], rank: null, evidence: f.evidence ?? (r.evidence ? [r.evidence] : []), existingSupplierId: r.existingSupplierId, siteText: f.siteText ?? null };
       });
       type Answer = { domain: string; criterion: string; value: number; note?: string };
-      type Result = { model: string; ok: boolean; error?: string; ms?: number; costUsd?: number; promptTokens?: number; completionTokens?: number; answers: Answer[] };
+      type Result = { model: string; ok: boolean; error?: string; ms?: number; costUsd?: number; siteOmitted?: boolean; promptTokens?: number; completionTokens?: number; answers: Answer[] };
       const results: Result[] = [];
       for (const model of body.models) {
         try {
           const r = await scoreWithModel(deps, model, req.title, criteria, raws, body.requestId);
-          results.push({ ...r.usage, model, ok: true, answers: r.answers });
+          results.push({ ...r.usage, model, ok: true, answers: r.answers, siteOmitted: r.siteOmitted });
         } catch (e) { results.push({ model, ok: false, error: e instanceof AiError ? e.message : "خطا", answers: [] }); }
       }
       // اختلاف میانگین مطلق هر مدل با مدل اول روی پاسخ‌های مشترک (کمتر = هم‌نظرتر)
       const base = new Map(results[0]?.answers.map((a) => [`${a.domain}|${a.criterion}`, a.value]));
       const summary = results.map((r) => {
         const diffs = r.answers.flatMap((a) => (base.has(`${a.domain}|${a.criterion}`) ? [Math.abs(a.value - base.get(`${a.domain}|${a.criterion}`)!)] : []));
-        return { model: r.model, ok: r.ok, error: r.error, answered: r.answers.length, expected: raws.length * criteria.length, ms: r.ms ?? null, costUsd: r.costUsd ?? null, promptTokens: r.promptTokens ?? null, completionTokens: r.completionTokens ?? null, meanAbsDiffVsFirst: diffs.length ? Number((diffs.reduce((s, x) => s + x, 0) / diffs.length).toFixed(3)) : null };
+        return { model: r.model, ok: r.ok, error: r.error, siteOmitted: r.siteOmitted ?? false, answered: r.answers.length, expected: raws.length * criteria.length, ms: r.ms ?? null, costUsd: r.costUsd ?? null, promptTokens: r.promptTokens ?? null, completionTokens: r.completionTokens ?? null, meanAbsDiffVsFirst: diffs.length ? Number((diffs.reduce((s, x) => s + x, 0) / diffs.length).toFixed(3)) : null };
       });
       // نتیجهٔ هر دامنه در هر مدل کنار هم، برای اینکه کاربر با چشم خودش قضاوت کند
       const perDomain = raws.map((r) => ({ domain: r.domain, scores: Object.fromEntries(results.map((x) => { const v = x.answers.filter((a) => a.domain === r.domain); return [x.model, v.length ? Number((v.reduce((s, a) => s + a.value, 0) / v.length).toFixed(2)) : null]; })) }));
