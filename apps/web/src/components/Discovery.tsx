@@ -167,6 +167,8 @@ export default function Discovery() {
 interface AgentLog { client: string | null; queries: string[]; sourcesVisited: string[]; steps: string[]; evidenceUrls: string[]; reason: string | null }
 interface WebState {
   mode: "builtin" | "agent";
+  searchQueries: string[];
+  effectiveQueries: string[];
   job: { id: number; kind: string; status: "running" | "done" | "failed" | "waiting_agent"; query: string; log: string[]; aiScored: boolean; profileName: string | null } | null;
   candidates: { id: number; name: string; domain: string; city: string | null; source: string; evidence: string | null; score: number; aiReason: string | null; agentLog: AgentLog | null; existing: boolean; breakdown: BreakdownItem[] | null }[];
 }
@@ -182,10 +184,26 @@ function WebDiscovery({ requestId, profileId, overrides }: { requestId: number; 
   });
   useEffect(() => setPicked(new Set()), [requestId]);
   const [runMode, setRunMode] = useState<"builtin" | "agent" | null>(null);
+  const [queryText, setQueryText] = useState("");
+  const [vague, setVague] = useState<string | null>(null);
+  const savedQueries = (q.data?.searchQueries ?? []).join("\n");
+  useEffect(() => { setQueryText(savedQueries); setVague(null); }, [requestId, savedQueries]);
   const start = useMutation({
-    mutationFn: () => api("/discovery/start", { method: "POST", body: { requestId, profileId, ...(runMode ? { mode: runMode } : {}), ...(hasOverrides(overrides) ? { overrides } : {}) } }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["discovery", requestId] }),
-    onError: (e) => toast(e instanceof ApiError ? e.message : "شروع نشد", "danger"),
+    mutationFn: async (force: boolean) => {
+      // عبارت‌های تغییرکرده اول ذخیره می‌شوند تا همین اجرا و اجراهای بعد با آن‌ها باشد
+      if (queryText.trim() !== savedQueries) await api(`/discovery/${requestId}/queries`, { method: "PUT", body: { queries: queryText.split("\n") } });
+      return api("/discovery/start", { method: "POST", body: { requestId, profileId, force, ...(runMode ? { mode: runMode } : {}), ...(hasOverrides(overrides) ? { overrides } : {}) } });
+    },
+    onSuccess: () => { setVague(null); qc.invalidateQueries({ queryKey: ["discovery", requestId] }); },
+    onError: (e) => {
+      if (e instanceof ApiError && e.body?.needsDetail) { setVague(e.message); return; }
+      toast(e instanceof ApiError ? e.message : "شروع نشد", "danger");
+    },
+  });
+  const suggest = useMutation({
+    mutationFn: () => api<{ queries: string[]; specific: boolean; reason: string | null }>(`/discovery/${requestId}/suggest-queries`, { method: "POST", body: {} }),
+    onSuccess: (r) => { setQueryText(r.queries.join("\n")); setVague(r.specific ? null : `این نیاز برای جست‌وجو مبهم است${r.reason ? `: ${r.reason}` : ""}`); },
+    onError: (e) => toast(e instanceof ApiError ? e.message : "پیشنهاد ساخته نشد", "danger"),
   });
   const rescore = useMutation({
     mutationFn: () => api<{ rescored: number; hidden: number; profile: string }>(`/discovery/${requestId}/rescore`, { method: "POST", body: { profileId, ...(hasOverrides(overrides) ? { overrides } : {}) } }),
@@ -229,12 +247,27 @@ function WebDiscovery({ requestId, profileId, overrides }: { requestId: number; 
           ))}
         </div>
         {waiting && <button onClick={() => cancelTask.mutate()} disabled={cancelTask.isPending} className="px-3 py-2 text-[11.5px] font-black text-rose-deep">لغو وظیفه</button>}
-        <button onClick={() => start.mutate()} disabled={running || waiting || start.isPending} className="btn-triboon px-4 py-2 text-[12px] disabled:opacity-60">
+        <button onClick={() => start.mutate(false)} disabled={running || waiting || start.isPending} className="btn-triboon px-4 py-2 text-[12px] disabled:opacity-60">
           {running ? <><Loader2 size={14} className="animate-spin" /> در حال کشف…</>
             : waiting ? <><Loader2 size={14} className="animate-spin" /> منتظر ایجنت…</>
             : <><Radar size={14} /> {agentMode ? "درخواست کشف از ایجنت" : job ? "کشف دوباره" : "شروع کشف"}</>}
         </button>
       </header>
+
+      <div className="rounded-2xl bg-surface/50 p-3">
+        <div className="mb-1.5 flex flex-wrap items-center gap-2">
+          <label htmlFor="search-queries" className="text-[11.5px] font-black text-navy-deep">عبارت‌های جست‌وجو</label>
+          <span className="text-[10.5px] font-bold text-mist">هر خط یک عبارت، حداکثر ۴ تا. خالی بماند، خودکار ساخته می‌شود.</span>
+          <button type="button" onClick={() => suggest.mutate()} disabled={suggest.isPending} className="btn-ghost ms-auto px-3 py-1 text-[11px] disabled:opacity-60">{suggest.isPending ? "در حال ساخت…" : "پیشنهاد با هوش مصنوعی"}</button>
+        </div>
+        <textarea id="search-queries" rows={3} value={queryText} onChange={(e) => setQueryText(e.target.value)} className="field text-[12px]" placeholder={(q.data?.effectiveQueries ?? []).join("\n")} />
+        {vague && (
+          <div className="mt-2 flex flex-wrap items-center gap-2 rounded-xl bg-gold/12 px-3 py-2 text-[11.5px] font-bold text-gold-deep">
+            <span className="min-w-0 flex-1">{vague}. عبارت دقیق بنویسید.</span>
+            <button type="button" onClick={() => start.mutate(true)} disabled={start.isPending} className="font-black underline">اجرا با همین عبارت</button>
+          </div>
+        )}
+      </div>
 
       {agentMode && (waiting || !job) && (
         <p className="rounded-2xl bg-vio/8 px-4 py-3 text-[11.5px] font-bold leading-6 text-navy">

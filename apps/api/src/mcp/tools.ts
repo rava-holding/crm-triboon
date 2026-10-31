@@ -119,11 +119,12 @@ export const TOOLS: ToolDef[] = [
   { name: "get_request", title: "جزئیات نیاز", description: "نیاز با سرنخ‌هایش (برای شرکت‌های گروه فقط شمارش).", shape: { requestId: z.number().int() }, ...READ, method: "GET", path: (a) => `/api/requests/${a.requestId}` },
   { name: "get_request_timeline", title: "تاریخچهٔ نیاز", description: "رویدادهای سرنخ‌ها و تماس‌های یک نیاز، تازه‌ترین اول.", shape: { requestId: z.number().int() }, ...READ, perm: "pipeline.work", method: "GET", path: (a) => `/api/requests/${a.requestId}/timeline` },
   {
-    name: "create_request", title: "ثبت نیاز", description: "نیاز تهاتر تازه (کد BTR-… خودکار). برای شرکت‌های گروه همیشه سازمان خودشان.",
+    name: "create_request", title: "ثبت نیاز", description: "نیاز تهاتر تازه (کد BTR-… خودکار). برای شرکت‌های گروه همیشه سازمان خودشان. محصول فقط دسته‌بندی است و کشف با آن جست‌وجو نمی‌کند؛ عنوان را دقیق بنویسید و در صورت امکان searchQueries بدهید.",
     shape: {
       title: z.string().min(2), purpose: z.enum(PURPOSES).optional(), productId: z.number().int().optional(), categoryId: z.number().int().optional(), quantity: z.string().optional(),
       estimatedValue: toman("ارزش برآوردی").optional(), organizationId: z.number().int().optional(),
       description: z.string().max(4000).optional().describe("توضیحات بیشتر"), links: z.array(z.object({ url: z.string().url(), title: z.string().optional() })).max(10).optional().describe("لینک‌های مرجع (http/https)"),
+      searchQueries: z.array(z.string().max(120)).max(4).optional().describe("عبارت‌های دقیق جست‌وجو برای کشف؛ جای محصول را می‌گیرد"),
       allowDuplicate: z.boolean().optional().describe("اگر نیاز بازِ مشابه هست و کاربر تأیید کرد بازهم ثبت شود"),
     },
     perm: "requests.create", method: "POST", path: () => "/api/requests", body: (a) => a,
@@ -134,6 +135,7 @@ export const TOOLS: ToolDef[] = [
       requestId: z.number().int(), title: z.string().min(2).optional(), description: z.string().max(4000).nullable().optional(),
       links: z.array(z.object({ url: z.string().url(), title: z.string().optional() })).max(10).optional(), productId: z.number().int().nullable().optional(),
       quantity: z.string().nullable().optional(), estimatedValue: toman("ارزش برآوردی").nullable().optional(), organizationId: z.number().int().nullable().optional(),
+      searchQueries: z.array(z.string().max(120)).max(4).optional().describe("عبارت‌های دقیق جست‌وجو برای کشف؛ جای محصول را می‌گیرد"),
     },
     perm: "requests.create", method: "PUT", path: (a) => `/api/requests/${a.requestId}/details`, body: ({ requestId: _r, ...rest }) => rest,
   },
@@ -200,7 +202,7 @@ export const TOOLS: ToolDef[] = [
   { name: "get_call_stats", title: "آمار تماس", description: "تماس امروز من/همه، هدف روزانه، نرخ پاسخ ۳۰ روز و شمار سرنخ‌ها در هر مرحله.", shape: {}, ...READ, perm: "pipeline.work", method: "GET", path: () => "/api/calls/stats" },
 
   /* ---------- کشف ---------- */
-  { name: "start_discovery", title: "شروع کشف از وب", description: "کشف برای یک نیاز: mode=builtin کشف خودکار سرور (ترب/ایمالز/گوگل/Exa، با OpenRouter برای معیارهای هوشمند) و mode=agent وظیفه‌ای برای ایجنت؛ نتیجه با get_discovery.", shape: { requestId: z.number().int(), profileId: z.number().int().optional().describe("پروفایل امتیازدهی؛ خالی = پیش‌فرض"), overrides: OVERRIDES.optional(), mode: z.enum(["builtin", "agent"]).optional().describe("builtin = اجرای خودکار سرور؛ agent = ساخت وظیفه برای ایجنت (list_discovery_tasks)؛ خالی = پیش‌فرض تنظیمات") }, perm: "pipeline.work", method: "POST", path: () => "/api/discovery/start", body: (a) => ({ requestId: a.requestId, profileId: a.profileId, overrides: a.overrides, mode: a.mode }) },
+  { name: "start_discovery", title: "شروع کشف از وب", description: "کشف برای یک نیاز: mode=builtin کشف خودکار سرور (ترب/ایمالز/گوگل/Exa، با OpenRouter برای معیارهای هوشمند) و mode=agent وظیفه‌ای برای ایجنت؛ نیاز مبهم خطای needsDetail می‌گیرد و اجرا نمی‌شود؛ عبارت دقیق با set_search_queries بدهید. نتیجه با get_discovery.", shape: { requestId: z.number().int(), profileId: z.number().int().optional().describe("پروفایل امتیازدهی؛ خالی = پیش‌فرض"), overrides: OVERRIDES.optional(), mode: z.enum(["builtin", "agent"]).optional().describe("builtin = اجرای خودکار سرور؛ agent = ساخت وظیفه برای ایجنت (list_discovery_tasks)؛ خالی = پیش‌فرض تنظیمات"), force: z.boolean().optional().describe("فقط اگر کاربر با وجود خطای needsDetail خواست اجرا شود") }, perm: "pipeline.work", method: "POST", path: () => "/api/discovery/start", body: (a) => ({ requestId: a.requestId, profileId: a.profileId, overrides: a.overrides, mode: a.mode, force: a.force }) },
   /* ---------- حساب فی‌مابین با طرف‌حساب‌ها ---------- */
   { name: "list_accounts", title: "حساب طرف‌حساب‌ها", description: "نمای کلی حساب هر طرف‌حساب: تعهد، مصرف و مانده هر جهت (received = آن‌ها به ما، given = ما به آن‌ها)، تراز (مثبت = ما بدهکاریم)، مغایرت و انقضا.", shape: {}, ...READ, perm: "accounts.view", method: "GET", path: () => "/api/accounts" },
   { name: "get_account", title: "حساب یک طرف‌حساب", description: "خلاصه، تعهدها (با مصرف و مانده)، ریز حساب و گفتگوهای یک طرف‌حساب (supplierId از search_suppliers).", shape: { supplierId: uuid("طرف‌حساب") }, ...READ, perm: "accounts.view", method: "GET", path: (a) => `/api/accounts/${a.supplierId}` },

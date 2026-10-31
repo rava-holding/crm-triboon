@@ -16,6 +16,8 @@ import { loadProfile } from "../scoring/profiles";
 import { scoringProfiles as scoringProfilesT } from "../db/schema";
 import { attachSiteText, buildFacts, rankAll, type RawCandidate } from "../scoring/rank";
 import { asc } from "drizzle-orm";
+import { HTTPException } from "hono/http-exception";
+import { MAX_QUERIES, cleanQueries, loadRequestForQuery, prepareQueries, resolveQueries, suggestQueries } from "../discovery/queries";
 import { OverridesSchema } from "../scoring/schema";
 
 const STALE_MS = 10 * 60_000;
@@ -26,9 +28,14 @@ export function discoveryRoutes(deps: AppDeps) {
     .use(requireAuth(deps), requirePerm("pipeline.work"))
 
     .post("/start", async (c) => {
-      const { requestId, profileId, overrides, mode } = await parseBody(c, z.object({ requestId: z.number().int().positive(), profileId: z.number().int().positive().nullable().optional(), overrides: OverridesSchema.optional(), mode: z.enum(["builtin", "agent"]).optional() }));
+      const { requestId, profileId, overrides, mode, force } = await parseBody(c, z.object({ requestId: z.number().int().positive(), profileId: z.number().int().positive().nullable().optional(), overrides: OverridesSchema.optional(), mode: z.enum(["builtin", "agent"]).optional(), force: z.boolean().optional() }));
       const [running] = await db.select().from(discoveryJobs).where(and(eq(discoveryJobs.requestId, requestId), eq(discoveryJobs.status, "running"))).orderBy(desc(discoveryJobs.id)).limit(1);
       if (running && Date.now() - running.startedAt.getTime() < STALE_MS) fail(409, "کشف این نیاز هم‌اکنون در حال اجراست");
+      const forQuery = await loadRequestForQuery(deps, requestId);
+      if (!forQuery) fail(404, "نیاز پیدا نشد");
+      // نیاز مبهم قبل از خرج شدن زمان و هزینه متوقف می‌شود؛ کاربر عبارت می‌دهد یا با force ادامه می‌دهد
+      const plan = await prepareQueries(deps, requestId, forQuery, force);
+      if (!plan.specific) throw new HTTPException(409, { res: Response.json({ error: plan.reason ? `این نیاز برای جست‌وجو مبهم است: ${plan.reason}` : "این نیاز برای جست‌وجو مبهم است", needsDetail: true, reason: plan.reason, queries: plan.queries }, { status: 409 }) });
       if ((mode ?? (await readSetting(db, "discovery.mode"))) === "agent") {
         // کشف با ایجنت کاربر: فقط یک وظیفه ساخته می‌شود؛ ایجنت از طریق MCP آن را انجام می‌دهد
         const [req] = await db.select({ title: barterRequests.title }).from(barterRequests).where(eq(barterRequests.id, requestId));
@@ -44,6 +51,27 @@ export function discoveryRoutes(deps: AppDeps) {
         const jobId = await startDiscovery(deps, requestId, c.var.user.id, { profileId, overrides: overrides as ScoringOverrides | undefined });
         return c.json({ jobId }, 202);
       } catch { fail(404, "نیاز پیدا نشد"); }
+    })
+
+    /** پیشنهاد عبارت‌های جست‌وجو از روی مشخصات نیاز؛ ذخیره نمی‌کند. */
+    .post("/:requestId/suggest-queries", async (c) => {
+      const requestId = intParam(c.req.param("requestId"));
+      if (!requestId) fail(404, "نیاز پیدا نشد");
+      const r = await loadRequestForQuery(deps, requestId);
+      if (!r) fail(404, "نیاز پیدا نشد");
+      return c.json(await suggestQueries(deps, requestId, r));
+    })
+
+    /** ثبت عبارت‌های جست‌وجو؛ کارشناس لازم نیست مسئول نیاز باشد چون این فقط ورودی کشف است. */
+    .put("/:requestId/queries", async (c) => {
+      const requestId = intParam(c.req.param("requestId"));
+      if (!requestId) fail(404, "نیاز پیدا نشد");
+      const body = await parseBody(c, z.object({ queries: z.array(z.string().trim().max(120)).max(MAX_QUERIES) }));
+      const searchQueries = cleanQueries(body.queries);
+      const [row] = await db.update(barterRequests).set({ searchQueries }).where(eq(barterRequests.id, requestId)).returning({ id: barterRequests.id });
+      if (!row) fail(404, "نیاز پیدا نشد");
+      await audit(db, { actorId: c.var.user.id, action: "search_queries", entity: "request", entityId: String(requestId), after: { searchQueries } });
+      return c.json({ searchQueries });
     })
 
     /** وظیفهٔ منتظر ایجنت را می‌بندد (ایجنتی که انجامش نمی‌دهد نباید دکمهٔ کشف را برای همیشه قفل کند). */
@@ -73,7 +101,7 @@ export function discoveryRoutes(deps: AppDeps) {
       return c.json(rows.map(({ j, r, product }) => {
         const cfg = j.profileSnapshot ? sanitizeConfig(j.profileSnapshot) : null;
         return {
-          taskId: j.id, requestId: r.id, code: r.code, title: r.title, product, description: r.description, links: r.links, quantity: r.quantity, estimatedValue: r.estimatedValue, createdAt: j.startedAt.toISOString(),
+          taskId: j.id, requestId: r.id, code: r.code, title: r.title, searchQueries: resolveQueries({ title: r.title, product, searchQueries: r.searchQueries }), product, description: r.description, links: r.links, quantity: r.quantity, estimatedValue: r.estimatedValue, createdAt: j.startedAt.toISOString(),
           // معیارهای مهم کاربر برای این جست‌وجو؛ ایجنت باید برای هر کاندید به همین معیارها پاسخ ۰ تا ۱ بدهد
           scoring: cfg && {
             criteria: cfg.criteria.filter((x) => x.enabled && ["keyword", "ai", "site_signal", "city"].includes(x.kind)).map((x) => ({ id: x.id, label: x.label, kind: x.kind, mode: x.mode, weight: x.weight, question: x.params.prompt || undefined, keywords: x.params.keywords, signal: x.params.signal, cities: x.params.cities })),
@@ -203,8 +231,11 @@ export function discoveryRoutes(deps: AppDeps) {
       const profileName = job?.profileId ? (await db.select({ n: scoringProfilesT.name }).from(scoringProfilesT).where(eq(scoringProfilesT.id, job.profileId)))[0]?.n ?? null : null;
       const candidates = await db.select().from(discoveryCandidates).where(and(eq(discoveryCandidates.requestId, requestId), eq(discoveryCandidates.status, "pending")))
         .orderBy(desc(discoveryCandidates.score), discoveryCandidates.id);
+      const forQuery = await loadRequestForQuery(deps, requestId);
       return c.json({
         mode: String(await readSetting(db, "discovery.mode")),
+        searchQueries: forQuery?.searchQueries ?? [],
+        effectiveQueries: forQuery ? resolveQueries(forQuery) : [],
         job: job ? { id: job.id, kind: job.kind, status: job.status, query: job.query, log: job.log, aiScored: job.aiScored, profileId: job.profileId, profileName: profileName, extras: job.profileSnapshot ? { extraQueries: sanitizeConfig(job.profileSnapshot).extraQueries, fetchSites: sanitizeConfig(job.profileSnapshot).fetchSites } : null, startedAt: job.startedAt.toISOString(), finishedAt: job.finishedAt?.toISOString() ?? null } : null,
         candidates: candidates.map((x) => ({ id: x.id, name: x.name, domain: x.domain, city: x.city, source: x.source, evidence: x.evidence, score: x.score, aiReason: x.aiReason, agentLog: x.agentLog, existing: !!x.existingSupplierId, breakdown: x.breakdown ?? null })),
       });

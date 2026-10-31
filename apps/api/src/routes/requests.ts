@@ -15,6 +15,7 @@ import { ATTACH_MAX, cleanFilename, fileResponse, sniffMime } from "../lib/files
 import { sanitizeConfig, scoreCandidate, type ScoringConfig } from "@triboon/shared";
 import { loadProfile } from "../scoring/profiles";
 import { supplierFacts, withTextMatch } from "../scoring/facts";
+import { MAX_QUERIES, cleanQueries } from "../discovery/queries";
 
 /** فقط http/https؛ از javascript: و data: جلوگیری می‌شود. */
 const LinkItem = z.object({
@@ -29,6 +30,7 @@ const DetailsBody = z.object({
   quantity: z.string().trim().max(100).nullable().optional(),
   estimatedValue: z.number().int().positive().max(1e13).nullable().optional(),
   organizationId: z.number().int().positive().nullable().optional(),
+  searchQueries: z.array(z.string().trim().max(120)).max(MAX_QUERIES).optional(),
 });
 const CreateBody = z.object({
   title: z.string().trim().min(2, "عنوان نیاز را وارد کنید").max(200),
@@ -40,6 +42,7 @@ const CreateBody = z.object({
   organizationId: z.number().int().positive().nullable().optional(),
   description: z.string().trim().max(4000).nullable().optional(),
   links: z.array(LinkItem).max(10).optional(),
+  searchQueries: z.array(z.string().trim().max(120)).max(MAX_QUERIES).optional(),
   /** با وجود نیاز مشابه، باز هم ثبت شود */
   allowDuplicate: z.boolean().optional(),
 });
@@ -200,12 +203,12 @@ export function requestRoutes(deps: AppDeps) {
         const rows = await db.execute<LeadRow>(sql`${LEAD_SELECT} where l.request_id = ${id} order by l.created_at desc`);
         leadCards = rows.map(toLeadCard);
       }
-      const [extra] = await db.select({ description: barterRequests.description, links: barterRequests.links, productId: barterRequests.productId, createdBy: barterRequests.createdBy })
+      const [extra] = await db.select({ description: barterRequests.description, links: barterRequests.links, searchQueries: barterRequests.searchQueries, productId: barterRequests.productId, createdBy: barterRequests.createdBy })
         .from(barterRequests).where(eq(barterRequests.id, id));
       const attachments = await db.select({ id: requestAttachments.id, filename: requestAttachments.filename, mime: requestAttachments.mime, size: requestAttachments.size })
         .from(requestAttachments).where(eq(requestAttachments.requestId, id)).orderBy(requestAttachments.id);
       const detail: RequestDetailDto = {
-        ...toRequestItem(row), leadCards, description: extra?.description ?? null, links: extra?.links ?? [], productId: extra?.productId ?? null,
+        ...toRequestItem(row), leadCards, description: extra?.description ?? null, links: extra?.links ?? [], searchQueries: extra?.searchQueries ?? [], productId: extra?.productId ?? null,
         attachments, canEdit: canEditRequest(me, { assigneeId: row.assignee_id, createdBy: extra?.createdBy ?? null, organizationId: row.organization_id }),
       };
       return c.json(detail);
@@ -243,7 +246,7 @@ export function requestRoutes(deps: AppDeps) {
         const [row] = await tx.insert(barterRequests).values({
           code: `BTR-${next}`, organizationId, purpose, title: body.title, productId: body.productId ?? null, categoryId: body.categoryId ?? null,
           quantity: body.quantity || null, estimatedValue: body.estimatedValue ?? null, source: "manual", createdBy: me.id,
-          description: body.description || null, links: (body.links ?? []).map((l) => ({ url: l.url, title: l.title || null })),
+          description: body.description || null, links: (body.links ?? []).map((l) => ({ url: l.url, title: l.title || null })), searchQueries: cleanQueries(body.searchQueries ?? []),
           // کارشناسی که نیاز را ثبت می‌کند خودش مسئولش است؛ نیاز شرکت‌های گروه و مدیر را مدیر اساین می‌کند
           ...(me.role === "specialist" ? { assigneeId: me.id, assignedBy: me.id, assignedAt: new Date() } : {}),
         }).returning({ id: barterRequests.id });
@@ -294,6 +297,7 @@ export function requestRoutes(deps: AppDeps) {
       if (body.description !== undefined) patch.description = body.description || null;
       if (body.links !== undefined) patch.links = body.links.map((l) => ({ url: l.url, title: l.title || null }));
       if (body.productId !== undefined) patch.productId = body.productId;
+      if (body.searchQueries !== undefined) patch.searchQueries = cleanQueries(body.searchQueries);
       if (body.quantity !== undefined) patch.quantity = body.quantity || null;
       if (body.estimatedValue !== undefined) patch.estimatedValue = body.estimatedValue;
       if (body.organizationId !== undefined) patch.organizationId = body.organizationId;

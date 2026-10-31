@@ -184,6 +184,8 @@ export interface RequestDetailDto extends RequestItemDto {
   leadCards: LeadCardDto[] | null;
   description: string | null;
   links: { url: string; title: string | null }[];
+  /** عبارت‌های دقیق جست‌وجو برای کشف */
+  searchQueries: string[];
   productId: number | null;
   attachments: { id: number; filename: string; mime: string; size: number }[];
   /** کاربر جاری می‌تواند مشخصات و پیوست‌ها را ویرایش کند */

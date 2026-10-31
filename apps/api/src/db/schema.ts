@@ -169,6 +169,8 @@ export const barterRequests = pgTable("barter_requests", {
   /** توضیحات بیشتر و لینک‌های مرجع (مثلاً صفحهٔ محصول مدنظر) */
   description: text("description"),
   links: jsonb("links").$type<{ url: string; title: string | null }[]>().notNull().default(sql`'[]'::jsonb`),
+  /** عبارت‌های دقیق جست‌وجو برای کشف؛ محصول فقط دسته‌بندی است و برای جست‌وجو معمولاً کلی است */
+  searchQueries: text("search_queries").array().notNull().default(sql`'{}'::text[]`),
   source: sourceEnum("source").notNull().default("manual"),
   /** مسئول نیاز؛ سرنخ‌های تازه به‌صورت پیش‌فرض به او می‌رسند */
   assigneeId: uuid("assignee_id").references(() => users.id),

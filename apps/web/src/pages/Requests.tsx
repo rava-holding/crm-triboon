@@ -263,7 +263,7 @@ function NewRequestForm({ onDirty, onCancel, onCreated }: { onDirty: (d: boolean
       </Field>
 
       <div className={`grid gap-3 ${ops ? "sm:grid-cols-2" : ""}`}>
-        <Field label="محصول" hint="جست‌وجو یا افزودن">
+        <Field label="محصول" hint="فقط برای دسته‌بندی است؛ کشف با عنوان نیاز جست‌وجو می‌کند، پس عنوان را دقیق بنویسید">
           <Combobox value={productId} onChange={pickProduct} placeholder="انتخاب یا جست‌وجوی محصول" emptyLabel="— بدون محصول —" createNoun="محصول" ariaLabel="محصول"
             options={(products.data ?? []).map((p) => ({ value: String(p.id), label: p.name }))} onCreate={createProduct} />
         </Field>

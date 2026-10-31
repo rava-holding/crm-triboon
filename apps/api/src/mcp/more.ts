@@ -95,6 +95,8 @@ export const moreTools: ToolDef[] = [
   },
 
   /* ---------- کشف ---------- */
+  { name: "suggest_search_queries", title: "پیشنهاد عبارت جست‌وجو", description: "از روی عنوان و توضیحات نیاز، عبارت‌های دقیق جست‌وجو پیشنهاد می‌دهد و می‌گوید نیاز مشخص است یا مبهم؛ ذخیره نمی‌کند.", shape: { requestId: z.number().int() }, perm: "pipeline.work", method: "POST", path: (a) => `/api/discovery/${a.requestId}/suggest-queries`, body: () => ({}) },
+  { name: "set_search_queries", title: "ثبت عبارت جست‌وجو", description: "عبارت‌های جست‌وجوی کشف را برای یک نیاز ثبت می‌کند (تا ۴ عبارت؛ کل فهرست جایگزین می‌شود، [] یعنی ساخت خودکار).", shape: { requestId: z.number().int(), queries: z.array(z.string().max(120)).max(4) }, perm: "pipeline.work", method: "PUT", path: (a) => `/api/discovery/${a.requestId}/queries`, body: (a) => ({ queries: a.queries }) },
   { name: "cancel_discovery_task", title: "لغو وظیفهٔ کشف ایجنت", description: "وظیفهٔ منتظر ایجنت را می‌بندد تا دکمهٔ کشف آزاد شود (taskId از list_discovery_tasks).", shape: { taskId: z.number().int() }, perm: "pipeline.work", method: "POST", path: (a) => `/api/discovery/tasks/${a.taskId}/cancel`, body: () => ({}) },
   { name: "list_discovery_jobs", title: "تاریخچهٔ اجراهای کشف", description: "اجراهای کشف یک نیاز (خودکار و ایجنت) با وضعیت و لاگ.", shape: { requestId: z.number().int() }, ...READ, perm: "pipeline.work", method: "GET", path: (a) => `/api/discovery/${a.requestId}/jobs` },
 
