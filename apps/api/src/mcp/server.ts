@@ -94,10 +94,13 @@ const unauthorized = (c: Context, msg: string, publicUrl: string) =>
 export function mcpHandler(deps: AppDeps, api: Hono<any>, authenticate: (bearer: string) => Promise<{ user: SessionUser; scope: "read" | "write"; limitKey: string } | null>, publicUrl: () => Promise<string>) {
   return async (c: Context) => {
     if (!(await mcpEnabled(deps.db))) return c.json({ error: "MCP در تنظیمات فعال نیست" }, 404);
-    const bearer = c.req.header("authorization")?.match(/^Bearer\s+(\S+)$/i)?.[1];
+    // آدرس مخفی /mcp/t/<توکن> برای کلاینت‌هایی که فقط «بدون احراز» می‌پذیرند؛ همان توکن شخصی است، پس نقش، سطح دسترسی، انقضا و لغو دقیقاً مثل هدر Bearer اعمال می‌شود.
+    // خطا در این حالت ۴۰۴ ساده است تا کلاینت وارد جریان OAuth نشود و وجود توکن لو نرود.
+    const urlToken = c.req.param("token");
+    const bearer = urlToken ?? c.req.header("authorization")?.match(/^Bearer\s+(\S+)$/i)?.[1];
     if (!bearer) return unauthorized(c, "توکن لازم است", await publicUrl());
     const a = await authenticate(bearer);
-    if (!a) return unauthorized(c, "توکن نامعتبر یا منقضی است", await publicUrl());
+    if (!a) return urlToken ? c.json({ error: "پیدا نشد" }, 404) : unauthorized(c, "توکن نامعتبر یا منقضی است", await publicUrl());
     if (tokenRateLimited(`mcp:${a.limitKey}`, 300)) return c.json({ error: "تعداد درخواست‌ها بیش از حد مجاز است" }, 429);
     const server = buildMcpServer(deps, api, { user: a.user, scope: a.scope, bearer });
     const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });

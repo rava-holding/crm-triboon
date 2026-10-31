@@ -145,4 +145,22 @@ describe.skipIf(!url)("MCP: discovery modes, leads in bulk, user management", ()
     expect(r.isError).toBe(true);
     expect(JSON.stringify(r.data)).toContain("OpenRouter");
   });
+
+  it("personal token works inside the URL like a secret-URL connector, and failures are plain 404", async () => {
+    const tok = await makeToken(admin, "read");
+    const client = new Client({ name: "test", version: "1" });
+    await client.connect(new StreamableHTTPClientTransport(new URL(`http://localhost/mcp/t/${tok}`), { fetch: async (input, init) => app.request(String(input), init as RequestInit) }));
+    expect((await callTool(client, "whoami")).data).toMatchObject({ username: "admin" });
+    // سطح دسترسی توکن در حالت آدرس هم اعمال می‌شود: توکن فقط‌خواندنی ابزار نوشتن ندارد
+    expect((await client.listTools()).tools.map((t) => t.name)).not.toContain("create_user");
+
+    const probe = (t: string) => app.request(`/mcp/t/${t}`, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) });
+    const bad = await probe("tb_pat_" + "x".repeat(40));
+    expect(bad.status).toBe(404);
+    expect(bad.headers.get("www-authenticate")).toBeNull();
+    // لغو توکن آدرس را فوراً می‌بندد
+    const row = (await json(await req("/api/tokens", { cookie: admin }))).find((x: any) => tok.startsWith(x.prefix));
+    expect((await req(`/api/tokens/${row.id}`, { method: "DELETE", cookie: admin, body: {} })).status).toBeLessThan(300);
+    expect((await probe(tok)).status).toBe(404);
+  });
 });
