@@ -40,27 +40,26 @@ fi
 echo "== بررسی اتصال و فایل env روی سرور =="
 "${ssh_cmd[@]}" "test -f $DIR/.env.production" || { echo "خطا: $DIR/.env.production روی سرور نیست" >&2; exit 1; }
 
-if [ "$backup" = 1 ]; then
-  echo "== بکاپ دیتابیس =="
-  "${ssh_cmd[@]}" "set -e; cd $DIR; umask 077; mkdir -p ~/backups
-    f=~/backups/pre-deploy-\$(date +%Y%m%d-%H%M%S).dump
-    $compose exec -T db pg_dump -U triboon -d triboon -Fc > \$f
-    ls -lh \$f
-    ls -1t ~/backups/pre-deploy-*.dump | tail -n +$((KEEP_BACKUPS + 1)) | xargs -r rm -f"
-fi
-
 echo "== انتقال کد =="
 rsync "${rsync_args[@]}" -e "ssh -o BatchMode=yes" ./ "$HOST:$DIR/" | grep -vE '^\.d' | head -40 || true
 
-echo "== build و راه‌اندازی =="
-"${ssh_cmd[@]}" "cd $DIR && $compose up -d --build 2>&1 | grep -E 'Built|Recreate|Started|Running|rror' || true"
+# sudo رمز می‌خواهد (sudo بدون رمز حذف شده)؛ پس بکاپ و build در یک نشست تعاملی ssh -t اجرا می‌شوند تا رمز فقط یک‌بار پرسیده شود.
+# این اسکریپت را باید در ترمینال خودتان اجرا کنید.
+remote="set -e; cd $DIR; sudo -v"
+if [ "$backup" = 1 ]; then
+  remote+="; umask 077; mkdir -p ~/backups; f=~/backups/pre-deploy-\$(date +%Y%m%d-%H%M%S).dump
+    echo '== بکاپ دیتابیس =='; $compose exec -T db pg_dump -U triboon -d triboon -Fc > \$f; ls -lh \$f
+    ls -1t ~/backups/pre-deploy-*.dump | tail -n +$((KEEP_BACKUPS + 1)) | xargs -r rm -f"
+fi
+remote+="; echo '== build و راه‌اندازی =='; $compose up -d --build 2>&1 | grep -E 'Built|Recreate|Started|Running|rror' || true"
+ssh -t "$HOST" "$remote"
 
 echo "== انتظار برای سلامت =="
 for i in $(seq 1 30); do
   code=$(curl -s -m 5 -o /dev/null -w '%{http_code}' "$URL/api/health" || true)
-  if [ "$code" = 200 ]; then echo "سلامت: 200 ($URL)"; "${ssh_cmd[@]}" "cd $DIR && $compose ps --format '{{.Service}}: {{.Status}}'"; exit 0; fi
+  if [ "$code" = 200 ]; then echo "سلامت: 200 ($URL)"; exit 0; fi
   sleep 3
 done
-echo "خطا: سلامت بعد از ۹۰ ثانیه 200 نشد (آخرین کد: ${code:-none}). لاگ:" >&2
-"${ssh_cmd[@]}" "cd $DIR && $compose logs app --tail 30" >&2
+echo "خطا: سلامت بعد از ۹۰ ثانیه 200 نشد (آخرین کد: ${code:-none}). لاگ را ببینید:" >&2
+echo "  ssh -t $HOST 'cd $DIR && $compose logs app --tail 50'" >&2
 exit 1
