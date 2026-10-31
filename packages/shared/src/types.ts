@@ -14,6 +14,10 @@ export interface UserDto {
   lastLoginAt: string | null;
 }
 
+/** پنل توسعه‌دهنده (جعل هویت برای تست در پروداکشن) */
+export interface DevPanelStatusDto { enabled: boolean; impersonating: boolean; actorName: string | null }
+export interface DevPanelUserDto { id: string; username: string; name: string; role: Role; organizationName: string | null }
+
 export interface SettingDto {
   def: SettingDef;
   /** برای کلیدهای secret همیشه null است. */
