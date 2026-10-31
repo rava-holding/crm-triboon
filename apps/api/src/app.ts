@@ -31,6 +31,7 @@ import { avatarRoutes } from "./routes/avatars";
 import { scoringRoutes } from "./routes/scoring";
 import { accountRoutes } from "./routes/accounts";
 import { portalRoutes } from "./routes/portal";
+import { devRoutes } from "./routes/dev";
 
 export function createApp(deps: AppDeps) {
   const app = new Hono<AppEnv>().basePath("/api");
@@ -74,6 +75,7 @@ export function createApp(deps: AppDeps) {
   app.route("/commissions", commissionRoutes(deps));
   app.route("/settlements", settlementRoutes(deps));
   app.route("/leads", leadRoutes(deps));
+  app.route("/dev", devRoutes(deps));
 
   app.notFound((c) => c.json({ error: "مسیر پیدا نشد" }, 404));
   app.onError((err, c) => {

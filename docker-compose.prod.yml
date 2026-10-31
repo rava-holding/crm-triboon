@@ -37,6 +37,9 @@ services:
       SMTP_USER: ${SMTP_USER:-}
       SMTP_PASS: ${SMTP_PASS:-}
       SMTP_FROM: ${SMTP_FROM:-}
+      # پنل توسعه‌دهنده (ورود به پنل کاربران برای تست)؛ پیش‌فرض خاموش
+      DEV_PANEL_ENABLED: ${DEV_PANEL_ENABLED:-0}
+      DEV_PANEL_ALLOWED_USERNAMES: ${DEV_PANEL_ALLOWED_USERNAMES:-}
     ports:
       # پشت reverse proxy با TLS (Caddy/nginx/ابر ارائه‌دهنده) منتشر کنید؛ کوکی نشست در production فقط روی HTTPS می‌آید
       - "127.0.0.1:${APP_PORT:-8787}:8787"

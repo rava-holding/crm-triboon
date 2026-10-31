@@ -28,6 +28,8 @@ export function tokenRoutes(deps: AppDeps) {
 
     /** متن توکن فقط همین یک‌بار در پاسخ می‌آید. */
     .post("/", async (c) => {
+      // توکن از نشست جعل هویت بیشتر از همان ۸ ساعت عمر می‌کند و دسترسی کاربر را نگه می‌دارد
+      if (c.var.user.impersonator) fail(403, "در حالت پنل توسعه‌دهنده نمی‌توان توکن ساخت");
       const body = await parseBody(c, z.object({
         name: z.string().trim().min(2, "نامی برای توکن بنویسید").max(60),
         scope: z.enum(["read", "write"]),

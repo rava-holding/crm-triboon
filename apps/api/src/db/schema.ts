@@ -56,6 +56,8 @@ export const sessions = pgTable("sessions", {
   expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   userAgent: text("user_agent"),
+  /** اگر نشست از «پنل توسعه‌دهنده» ساخته شده باشد، شناسهٔ مدیری که جای کاربر وارد شده است. */
+  impersonatorId: uuid("impersonator_id").references(() => users.id, { onDelete: "cascade" }),
 }, (t) => [index("sessions_user_idx").on(t.userId)]);
 
 /** توکن بازیابی رمز؛ مثل نشست فقط sha256 توکن ذخیره می‌شود و هر توکن یک‌بار مصرف است. */
