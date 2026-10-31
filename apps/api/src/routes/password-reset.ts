@@ -22,6 +22,28 @@ const ResetBody = z.object({
 /** آدرس عمومی از env می‌آید، نه از هدر Host (جلوگیری از جعل لینک بازیابی). */
 const baseUrl = () => (process.env.APP_BASE_URL ?? "").replace(/\/+$/, "");
 
+/** توکن یک‌بارمصرف تعیین رمز می‌سازد (قبلی‌های استفاده‌نشده باطل می‌شوند) و آدرس کامل لینک را برمی‌گرداند. */
+export async function issueResetLink(db: AppDeps["db"], userId: string): Promise<string> {
+  const token = randomBytes(32).toString("base64url");
+  await db.delete(passwordResets).where(and(eq(passwordResets.userId, userId), isNull(passwordResets.usedAt)));
+  await db.insert(passwordResets).values({ id: hashToken(token), userId, expiresAt: new Date(Date.now() + RESET_TTL_MS) });
+  return `${baseUrl()}/reset-password?token=${token}`;
+}
+
+/** لینک تعیین رمز را برای کاربر تازه یا فراموش‌کرده ایمیل می‌کند؛ بدون SMTP یا آدرس عمومی false برمی‌گرداند. */
+export async function sendPasswordLink(db: AppDeps["db"], user: { id: string; name: string; email: string }, kind: "invite" | "reset", send: typeof sendMail = sendMail): Promise<boolean> {
+  if (!mailConfig() || !baseUrl()) return false;
+  const link = await issueResetLink(db, user.id);
+  await send({
+    to: user.email,
+    subject: kind === "invite" ? "دعوت به CRM تریبون: تعیین رمز عبور" : "بازیابی رمز عبور CRM تریبون",
+    text: `سلام ${user.name}،\n\n` + (kind === "invite" ? "برای شما حساب CRM تریبون ساخته شد. " : "") +
+      `برای تعیین رمز عبور روی لینک زیر بزنید (تا ۶۰ دقیقه معتبر است و فقط یک‌بار کار می‌کند):\n\n${link}\n\n` +
+      `اگر انتظار این ایمیل را نداشتید، نادیده‌اش بگیرید.\n`,
+  });
+  return true;
+}
+
 /**
  * بازیابی رمز با لینک ایمیلی. «فراموشی» همیشه یک پاسخ یکسان می‌دهد تا وجود یا نبود ایمیل لو نرود،
  * و به ازای هر ایمیل و کل سامانه محدود است.

@@ -5,8 +5,10 @@ import { ROLES, type UserDto } from "@triboon/shared";
 import { organizations, users } from "../db/schema";
 import { fail, parseBody, type AppDeps, type AppEnv } from "../context";
 import { audit } from "../lib/audit";
+import { randomBytes } from "node:crypto";
 import { hashPassword, MIN_PASSWORD_LENGTH } from "../lib/password";
-import { requireAuth, requirePerm, sessionOnly } from "../auth/middleware";
+import { requireAuth, requirePerm } from "../auth/middleware";
+import { sendPasswordLink } from "./password-reset";
 import { deleteUserSessions } from "../auth/session";
 
 const username = z.string().trim().toLowerCase()
@@ -17,7 +19,7 @@ const password = z.string().min(MIN_PASSWORD_LENGTH, `رمز عبور حداقل
 const role = z.enum(ROLES, { message: "نقش نامعتبر است" });
 const organizationId = z.number().int().positive().nullable();
 
-const CreateBody = z.object({ username, name, role, password, organizationId: organizationId.default(null), email: email.nullish().transform((v) => v ?? null) });
+const CreateBody = z.object({ username, name, role, password: password.optional(), organizationId: organizationId.default(null), email: email.nullish().transform((v) => v ?? null) });
 const UpdateBody = z.object({
   name: name.optional(),
   email: email.nullable().optional(),
@@ -60,13 +62,20 @@ export function userRoutes(deps: AppDeps) {
   };
 
   return new Hono<AppEnv>()
-    .use(requireAuth(deps), sessionOnly, requirePerm("users.manage"))
+    .use(requireAuth(deps), requirePerm("users.manage"))
     .get("/", async (c) => {
       const rows = await db.select().from(users).orderBy(asc(users.createdAt));
       return c.json(rows.map(toDto));
     })
     .post("/", async (c) => {
       const body = await parseBody(c, CreateBody);
+      // توکن API/MCP رمز نمی‌گذارد و نقش مدیر نمی‌دهد؛ کاربر با لینک ایمیلی خودش رمز می‌گذارد
+      const viaToken = !!c.var.token;
+      if (viaToken) {
+        if (body.password) fail(403, "رمز از طریق API/MCP تعیین نمی‌شود؛ لینک تعیین رمز به ایمیل کاربر فرستاده می‌شود");
+        if (body.role === "admin") fail(403, "ساخت مدیر سیستم فقط از داخل پنل ممکن است");
+        if (!body.email) fail(400, "ورودی نامعتبر است", { email: "برای ارسال لینک تعیین رمز، ایمیل لازم است" });
+      } else if (!body.password) fail(400, "ورودی نامعتبر است", { password: `رمز عبور حداقل ${MIN_PASSWORD_LENGTH} کاراکتر` });
       await assertOrg(body.role, body.organizationId);
       const [exists] = await db.select({ id: users.id }).from(users).where(eq(users.username, body.username));
       if (exists) fail(409, "این نام کاربری قبلاً ثبت شده است", { username: "تکراری است" });
@@ -74,10 +83,12 @@ export function userRoutes(deps: AppDeps) {
 
       const [created] = await db.insert(users).values({
         username: body.username, email: body.email, name: body.name, role: body.role,
-        organizationId: body.organizationId, passwordHash: await hashPassword(body.password),
+        organizationId: body.organizationId, passwordHash: await hashPassword(body.password ?? randomBytes(32).toString("base64url")),
       }).returning();
       await audit(db, { actorId: c.var.user.id, action: "create", entity: "user", entityId: created.id, after: auditable(created) });
-      return c.json(toDto(created), 201);
+      let inviteSent = false;
+      if (viaToken && created.email) inviteSent = await sendPasswordLink(db, { id: created.id, name: created.name, email: created.email }, "invite").catch((e) => { console.error("ارسال دعوت ناموفق:", e); return false; });
+      return c.json({ ...toDto(created), ...(viaToken ? { inviteSent } : {}) }, 201);
     })
     .patch("/:id", async (c) => {
       const id = c.req.param("id");
@@ -86,6 +97,11 @@ export function userRoutes(deps: AppDeps) {
       const [before] = await db.select().from(users).where(eq(users.id, id));
       if (!before) fail(404, "کاربر پیدا نشد");
 
+      if (c.var.token) {
+        if (body.password) fail(403, "رمز از طریق API/MCP تغییر نمی‌کند؛ از «ارسال لینک تعیین رمز» استفاده کنید");
+        if (before.role === "admin") fail(403, "ویرایش مدیر سیستم فقط از داخل پنل ممکن است");
+        if (body.role === "admin") fail(403, "دادن نقش مدیر سیستم فقط از داخل پنل ممکن است");
+      }
       const self = id === c.var.user.id;
       if (self && body.isActive === false) fail(400, "نمی‌توانید حساب خودتان را غیرفعال کنید");
       if (self && body.role && body.role !== before.role) fail(400, "نمی‌توانید نقش خودتان را تغییر دهید");
@@ -109,6 +125,20 @@ export function userRoutes(deps: AppDeps) {
         before: auditable(before), after: auditable(after),
       });
       return c.json(toDto(after));
+    })
+    /** لینک تعیین رمز را به ایمیل کاربر می‌فرستد (برای کاربر تازه یا کسی که رمزش را فراموش کرده). */
+    .post("/:id/send-password-link", async (c) => {
+      const id = c.req.param("id");
+      if (!isUuid(id)) fail(404, "کاربر پیدا نشد");
+      const [u] = await db.select().from(users).where(eq(users.id, id));
+      if (!u) fail(404, "کاربر پیدا نشد");
+      if (c.var.token && u.role === "admin") fail(403, "برای مدیر سیستم فقط از داخل پنل ممکن است");
+      if (!u.email) fail(400, "این کاربر ایمیل ندارد");
+      if (!u.isActive) fail(400, "کاربر غیرفعال است");
+      const sent = await sendPasswordLink(db, { id: u.id, name: u.name, email: u.email }, "reset").catch(() => false);
+      await audit(db, { actorId: c.var.user.id, action: "send-password-link", entity: "user", entityId: id, after: { sent } });
+      if (!sent) fail(400, "ارسال ایمیل ممکن نشد؛ تنظیمات SMTP و آدرس عمومی را بررسی کنید");
+      return c.json({ ok: true });
     });
 }
 

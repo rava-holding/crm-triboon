@@ -62,6 +62,7 @@ export const SETTINGS: SettingDef[] = [
   { key: "discovery.extraSearchUrl", section: "discovery", label: "منبع سفارشی (اختیاری)", type: "url", default: "", hint: "آدرس صفحهٔ نتایج هر سایت با {q}؛ دامنه‌های بیرونی لینک‌ها کاندید می‌شوند. خالی = غیرفعال." },
   { key: "ai.openrouterApiKey", section: "ai", label: "کلید API اوپن‌روتر", type: "secret", default: null, hint: "حساب را تریبون شارژ می‌کند." },
   { key: "ai.model", section: "ai", label: "مدل", type: "string", default: "", hint: "شناسهٔ مدل در OpenRouter؛ بدون مدل و کلید، امتیاز هوش مصنوعی خاموش است." },
+  { key: "ai.fallbackModel", section: "ai", label: "مدل پشتیبان", type: "string", default: "", hint: "اگر مدل اصلی خطا بدهد یا در دسترس نباشد، OpenRouter خودش این مدل را امتحان می‌کند. خالی = بدون پشتیبان." },
   { key: "ai.relayUrl", section: "ai", label: "آدرس رلهٔ خارج از ایران", type: "url", default: "", hint: "خالی یعنی اتصال مستقیم" },
   { key: "ai.dailyCostCapUsd", section: "ai", label: "سقف هزینهٔ روزانه (دلار)", type: "number", default: 5, min: 0 },
   { key: "mcp.enabled", section: "mcp", label: "اتصال MCP و توکن‌های API فعال باشد", type: "boolean", default: false, hint: "تا وقتی خاموش است، هیچ توکنی پذیرفته نمی‌شود." },

@@ -11,6 +11,7 @@ import { internalClient } from "./dispatch";
 import { GUIDE_MARKDOWN, SERVER_INSTRUCTIONS } from "./guide";
 import { TOOLS, type ToolDef } from "./tools";
 import { extraTools } from "./extra";
+import { moreTools } from "./more";
 
 export interface McpAuth { user: SessionUser; scope: "read" | "write"; bearer: string }
 
@@ -23,7 +24,7 @@ const ok = (v: unknown) => ({ content: [{ type: "text" as const, text: text(v) }
 const err = (v: unknown) => ({ isError: true, content: [{ type: "text" as const, text: text(v) }] });
 
 /** ابزارهای قابل‌دسترس این کاربر: هم از نظر نقش (RBAC) و هم سطح توکن (read فقط ابزارهای فقط‌خواندنی). */
-export const visibleTools = (auth: Pick<McpAuth, "user" | "scope">, all: ToolDef[] = [...TOOLS, ...extraTools]) =>
+export const visibleTools = (auth: Pick<McpAuth, "user" | "scope">, all: ToolDef[] = [...TOOLS, ...extraTools, ...moreTools]) =>
   all.filter((t) => (!t.perm || can(auth.user.role, t.perm)) && (auth.scope === "write" || t.readOnly));
 
 export function buildMcpServer(deps: AppDeps, api: Hono<any>, auth: McpAuth): McpServer {
@@ -31,7 +32,7 @@ export function buildMcpServer(deps: AppDeps, api: Hono<any>, auth: McpAuth): Mc
   for (const def of visibleTools(auth)) {
     server.registerTool(def.name, {
       title: def.title, description: def.description, inputSchema: def.shape,
-      annotations: { readOnlyHint: !!def.readOnly, destructiveHint: !!def.destructive, idempotentHint: !!def.readOnly, openWorldHint: false },
+      annotations: { readOnlyHint: !!def.readOnly, destructiveHint: !!def.destructive, idempotentHint: !!def.readOnly, openWorldHint: def.name === "web_search" || def.name === "web_read" },
     }, async (args: Record<string, any>) => {
       const call = internalClient(api, auth.bearer, def.name);
       try {

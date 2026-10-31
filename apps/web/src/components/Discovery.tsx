@@ -181,8 +181,9 @@ function WebDiscovery({ requestId, profileId, overrides }: { requestId: number; 
     refetchInterval: (query) => (query.state.data?.job?.status === "running" ? 2000 : query.state.data?.job?.status === "waiting_agent" ? 5000 : false),
   });
   useEffect(() => setPicked(new Set()), [requestId]);
+  const [runMode, setRunMode] = useState<"builtin" | "agent" | null>(null);
   const start = useMutation({
-    mutationFn: () => api("/discovery/start", { method: "POST", body: { requestId, profileId, ...(hasOverrides(overrides) ? { overrides } : {}) } }),
+    mutationFn: () => api("/discovery/start", { method: "POST", body: { requestId, profileId, ...(runMode ? { mode: runMode } : {}), ...(hasOverrides(overrides) ? { overrides } : {}) } }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["discovery", requestId] }),
     onError: (e) => toast(e instanceof ApiError ? e.message : "شروع نشد", "danger"),
   });
@@ -204,7 +205,12 @@ function WebDiscovery({ requestId, profileId, overrides }: { requestId: number; 
   const job = q.data?.job;
   const running = job?.status === "running";
   const waiting = job?.status === "waiting_agent";
-  const agentMode = q.data?.mode === "agent";
+  const agentMode = (runMode ?? q.data?.mode) === "agent";
+  const cancelTask = useMutation({
+    mutationFn: () => api(`/discovery/tasks/${job!.id}/cancel`, { method: "POST", body: {} }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["discovery", requestId] }),
+    onError: (e) => toast(e instanceof ApiError ? e.message : "لغو نشد", "danger"),
+  });
   const [openLog, setOpenLog] = useState<number | null>(null);
   const cands = q.data?.candidates ?? [];
   const toggle = (id: number) => setPicked((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
@@ -217,6 +223,12 @@ function WebDiscovery({ requestId, profileId, overrides }: { requestId: number; 
           <h3 className="text-[14px] font-black text-navy-deep">کشف از وب</h3>
           <p className="text-[10.5px] font-bold text-mist">فروشگاه‌های آنلاین فروشندهٔ این نیاز از ترب (و منابع تنظیم‌شده) پیدا و برای تأیید شما در صف گذاشته می‌شوند.</p>
         </div>
+        <div className="flex rounded-xl bg-navy/5 p-0.5 text-[11px] font-black" role="group" aria-label="روش کشف">
+          {([["builtin", "خودکار"], ["agent", "ایجنت"]] as const).map(([m, label]) => (
+            <button key={m} type="button" aria-pressed={(runMode ?? q.data?.mode) === m} onClick={() => setRunMode(m)} className={`rounded-lg px-3 py-1.5 transition ${(runMode ?? q.data?.mode) === m ? "bg-white text-navy-deep shadow-sm" : "text-mist"}`}>{label}</button>
+          ))}
+        </div>
+        {waiting && <button onClick={() => cancelTask.mutate()} disabled={cancelTask.isPending} className="px-3 py-2 text-[11.5px] font-black text-rose-deep">لغو وظیفه</button>}
         <button onClick={() => start.mutate()} disabled={running || waiting || start.isPending} className="btn-triboon px-4 py-2 text-[12px] disabled:opacity-60">
           {running ? <><Loader2 size={14} className="animate-spin" /> در حال کشف…</>
             : waiting ? <><Loader2 size={14} className="animate-spin" /> منتظر ایجنت…</>

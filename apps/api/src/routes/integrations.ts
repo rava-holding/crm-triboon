@@ -1,6 +1,13 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import { AiError, aiConfig, chatJson, spentTodayUsd } from "../ai/llm";
+import { desc, eq } from "drizzle-orm";
+import { barterRequests, discoveryCandidates, discoveryJobs } from "../db/schema";
+import { aiCriteria, sanitizeConfig } from "@triboon/shared";
+import { loadProfile } from "../scoring/profiles";
+import { scoreWithModel, type RawCandidate } from "../scoring/rank";
+import { audit } from "../lib/audit";
+import { fail } from "../context";
 import { getCrmAdapter } from "../integrations/crm";
 import { MailError, mailStatus, sendMail } from "../integrations/mail";
 import { parseBody, type AppDeps, type AppEnv } from "../context";
@@ -26,6 +33,47 @@ export function integrationRoutes(deps: AppDeps) {
       } catch (e) {
         return c.json({ ok: false, message: e instanceof AiError ? e.message : "خطای نامشخص", ms: Date.now() - started });
       }
+    })
+
+    /**
+     * مقایسهٔ چند مدل روی کاندیدهای واقعی یک نیاز: همان پرسش امتیازدهی با هر مدل، بدون ذخیرهٔ نتیجه.
+     * خروجی هزینه، زمان و میزان اختلاف هر مدل با مدل اول را می‌دهد تا ارزان‌ترین مدلِ هم‌نظر با بقیه انتخاب شود.
+     */
+    .post("/ai/compare", requirePerm("settings.manage"), async (c) => {
+      const body = await parseBody(c, z.object({ requestId: z.number().int().positive(), models: z.array(z.string().trim().min(3).max(100)).min(1).max(5), limit: z.number().int().min(3).max(40).optional() }));
+      if (!(await aiConfig(deps))) fail(400, "اول کلید OpenRouter و یک مدل پیش‌فرض را در تنظیمات وارد کنید");
+      const { db } = deps;
+      const [req] = await db.select({ title: barterRequests.title }).from(barterRequests).where(eq(barterRequests.id, body.requestId));
+      if (!req) fail(404, "نیاز پیدا نشد");
+      const rows = await db.select().from(discoveryCandidates).where(eq(discoveryCandidates.requestId, body.requestId)).orderBy(desc(discoveryCandidates.id)).limit(body.limit ?? 20);
+      if (!rows.length) fail(400, "این نیاز کاندید کشف‌شده ندارد؛ اول یک کشف اجرا کنید");
+      const [job] = await db.select().from(discoveryJobs).where(eq(discoveryJobs.requestId, body.requestId)).orderBy(desc(discoveryJobs.id)).limit(1);
+      const profile = await loadProfile(db, job?.profileId);
+      const crit = aiCriteria(sanitizeConfig(profile.config)).map((x) => ({ id: x.id, question: x.params.prompt || x.label }));
+      const criteria = crit.length ? crit : [{ id: "relevance", question: "How suitable is this store as a supplier for the stated need? (0 = unrelated, 1 = ideal)" }];
+      const raws: RawCandidate[] = rows.map((r) => {
+        const f = (r.facts ?? {}) as { sources?: string[]; evidence?: string[]; siteText?: string | null };
+        return { name: r.name, domain: r.domain, city: r.city, sources: f.sources ?? [r.source], rank: null, evidence: f.evidence ?? (r.evidence ? [r.evidence] : []), existingSupplierId: r.existingSupplierId, siteText: f.siteText ?? null };
+      });
+      type Answer = { domain: string; criterion: string; value: number; note?: string };
+      type Result = { model: string; ok: boolean; error?: string; ms?: number; costUsd?: number; promptTokens?: number; completionTokens?: number; answers: Answer[] };
+      const results: Result[] = [];
+      for (const model of body.models) {
+        try {
+          const r = await scoreWithModel(deps, model, req.title, criteria, raws);
+          results.push({ ...r.usage, model, ok: true, answers: r.answers });
+        } catch (e) { results.push({ model, ok: false, error: e instanceof AiError ? e.message : "خطا", answers: [] }); }
+      }
+      // اختلاف میانگین مطلق هر مدل با مدل اول روی پاسخ‌های مشترک (کمتر = هم‌نظرتر)
+      const base = new Map(results[0]?.answers.map((a) => [`${a.domain}|${a.criterion}`, a.value]));
+      const summary = results.map((r) => {
+        const diffs = r.answers.flatMap((a) => (base.has(`${a.domain}|${a.criterion}`) ? [Math.abs(a.value - base.get(`${a.domain}|${a.criterion}`)!)] : []));
+        return { model: r.model, ok: r.ok, error: r.error, answered: r.answers.length, expected: raws.length * criteria.length, ms: r.ms ?? null, costUsd: r.costUsd ?? null, promptTokens: r.promptTokens ?? null, completionTokens: r.completionTokens ?? null, meanAbsDiffVsFirst: diffs.length ? Number((diffs.reduce((s, x) => s + x, 0) / diffs.length).toFixed(3)) : null };
+      });
+      // نتیجهٔ هر دامنه در هر مدل کنار هم، برای اینکه کاربر با چشم خودش قضاوت کند
+      const perDomain = raws.map((r) => ({ domain: r.domain, scores: Object.fromEntries(results.map((x) => { const v = x.answers.filter((a) => a.domain === r.domain); return [x.model, v.length ? Number((v.reduce((s, a) => s + a.value, 0) / v.length).toFixed(2)) : null]; })) }));
+      await audit(db, { actorId: c.var.user.id, action: "ai_compare", entity: "discovery", entityId: String(body.requestId), after: { models: body.models, candidates: raws.length } });
+      return c.json({ requestId: body.requestId, candidates: raws.length, criteria: criteria.map((x) => x.id), summary, perDomain });
     })
 
     .post("/crm/test", requirePerm("settings.manage"), async (c) => c.json(await (await getCrmAdapter(deps)).ping()))

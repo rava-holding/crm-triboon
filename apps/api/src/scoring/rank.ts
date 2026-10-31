@@ -1,6 +1,6 @@
 import { aiCriteria, needsSiteText, scoreCandidate, type BreakdownItem, type CandidateFacts, type ScoringConfig } from "@triboon/shared";
 import type { AppDeps } from "../context";
-import { aiConfig, chatJson } from "../ai/llm";
+import { aiConfig, chatJsonDetailed, type ChatUsage } from "../ai/llm";
 import { supplierFacts, withTextMatch } from "./facts";
 import { fetchSites } from "./site";
 
@@ -40,29 +40,43 @@ export async function attachSiteText(cfg: ScoringConfig, raws: RawCandidate[], l
   log(`متن صفحهٔ اصلی ${got.size} از ${need.length} سایت خوانده شد`);
 }
 
+const AI_SYSTEM = 'You rate Iranian online stores for a barter team. Reply with JSON only: {"items":[{"id":number,"answers":{"<criterionId>":{"value":0-1,"note":"short Persian sentence"}}}]}. Answer every criterion for every store using only the given data; if unsure use 0.3.';
+type AiCrit = { id: string; question: string };
+const aiUserPrompt = (need: string, crit: AiCrit[], raws: RawCandidate[]) => JSON.stringify({
+  need, criteria: crit,
+  stores: raws.slice(0, 60).map((r, id) => ({ id, name: r.name, domain: r.domain, evidence: r.evidence.slice(0, 3), site: r.siteText ? r.siteText.slice(0, 600) : undefined })),
+});
+type AiReply = { items?: { id: number; answers?: Record<string, { value: number; note?: string }> }[] };
+const cleanAnswer = (a: { value: number; note?: string }) => ({ value: Math.max(0, Math.min(1, a.value)), note: a.note?.slice(0, 200) });
+
 /** معیارهای هوشمند (ai) با مدل زبانی سرور؛ اگر مدل تنظیم نباشد، معیار در محاسبه نمی‌آید. */
 export async function attachAiAnswers(deps: AppDeps, cfg: ScoringConfig, need: string, raws: RawCandidate[], log: (m: string) => void): Promise<boolean> {
   const crit = aiCriteria(cfg);
   if (!crit.length || !raws.length) return false;
   if (!(await aiConfig(deps))) { log("معیار هوشمند تعریف شده ولی مدل زبانی تنظیم نیست؛ این معیار در امتیاز نیامد"); return false; }
   try {
-    const reply = await chatJson(deps, "discovery_score",
-      'You rate Iranian online stores for a barter team. Reply with JSON only: {"items":[{"id":number,"answers":{"<criterionId>":{"value":0-1,"note":"short Persian sentence"}}}]}. Answer every criterion for every store using only the given data; if unsure use 0.3.',
-      JSON.stringify({
-        need,
-        criteria: crit.map((c) => ({ id: c.id, question: c.params.prompt || c.label })),
-        stores: raws.slice(0, 60).map((r, id) => ({ id, name: r.name, domain: r.domain, evidence: r.evidence.slice(0, 3), site: r.siteText ? r.siteText.slice(0, 600) : undefined })),
-      }));
-    const items = (reply as { items?: { id: number; answers?: Record<string, { value: number; note?: string }> }[] }).items ?? [];
-    for (const it of items) {
+    const { reply } = await chatJsonDetailed(deps, "discovery_score", AI_SYSTEM, aiUserPrompt(need, crit.map((c) => ({ id: c.id, question: c.params.prompt || c.label })), raws));
+    for (const it of (reply as AiReply).items ?? []) {
       const r = raws[it.id];
       if (!r || !it.answers) continue;
       r.external = { ...(r.external ?? {}) };
-      for (const [cid, a] of Object.entries(it.answers)) if (Number.isFinite(a?.value)) r.external[cid] = { value: Math.max(0, Math.min(1, a.value)), note: a.note?.slice(0, 200) };
+      for (const [cid, a] of Object.entries(it.answers)) if (Number.isFinite(a?.value)) r.external[cid] = cleanAnswer(a);
     }
     log("معیارهای هوشمند با مدل زبانی پاسخ داده شد");
     return true;
   } catch (e) { log(`هوش مصنوعی: ${e instanceof Error ? e.message : "خطا"}`); return false; }
+}
+
+/** همان پرسش امتیازدهی با یک مدل مشخص و بدون ذخیرهٔ نتیجه؛ برای مقایسهٔ مدل‌ها. */
+export async function scoreWithModel(deps: AppDeps, model: string, need: string, crit: AiCrit[], raws: RawCandidate[]): Promise<{ answers: { domain: string; criterion: string; value: number; note?: string }[]; usage: ChatUsage }> {
+  const { reply, usage } = await chatJsonDetailed(deps, "model_compare", AI_SYSTEM, aiUserPrompt(need, crit, raws), { model, timeoutMs: 90_000 });
+  const answers: { domain: string; criterion: string; value: number; note?: string }[] = [];
+  for (const it of (reply as AiReply).items ?? []) {
+    const r = raws[it.id];
+    if (!r || !it.answers) continue;
+    for (const [criterion, a] of Object.entries(it.answers)) if (Number.isFinite(a?.value)) answers.push({ domain: r.domain, criterion, ...cleanAnswer(a) });
+  }
+  return { answers, usage };
 }
 
 const reasonOf = (b: BreakdownItem[]) => {
