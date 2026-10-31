@@ -3,6 +3,7 @@
 # استفاده:  scripts/deploy.sh [--dry-run] [--no-backup]
 #   --dry-run    فقط نشان می‌دهد rsync چه فایل‌هایی را عوض می‌کند و چیزی را تغییر نمی‌دهد
 #   --no-backup  بکاپ پیش از دیپلوی را رد می‌کند
+#   --force      سد ایمنی کد را رد می‌کند (فقط برای برگرداندن عمدی نسخهٔ قبلی)
 # تنظیم با متغیر محیطی: DEPLOY_HOST (پیش‌فرض ubuntu@78.157.51.142)، DEPLOY_DIR، DEPLOY_URL
 set -euo pipefail
 
@@ -11,12 +12,13 @@ DIR="${DEPLOY_DIR:-triboon-crm}"
 URL="${DEPLOY_URL:-https://triboon.dailyrecipeboxx.com}"
 KEEP_BACKUPS=10
 
-dry=0 backup=1
+dry=0 backup=1 force=0
 for a in "$@"; do
   case "$a" in
     --dry-run) dry=1 ;;
     --no-backup) backup=0 ;;
-    -h|--help) sed -n '2,7p' "$0"; exit 0 ;;
+    --force) force=1 ;;
+    -h|--help) sed -n '2,8p' "$0"; exit 0 ;;
     *) echo "گزینهٔ ناشناخته: $a" >&2; exit 2 ;;
   esac
 done
@@ -29,7 +31,22 @@ compose='docker compose -f docker-compose.prod.yml --env-file .env.production'
 rsync_args=(-az --delete --itemize-changes
   --exclude node_modules --exclude '**/node_modules' --exclude '**/dist'
   --exclude .git --exclude .DS_Store --exclude test-results
-  --exclude '.env' --exclude '.env.production' --exclude '*.zip')
+  --exclude '.env' --exclude '.env.production' --exclude '*.zip' --exclude .deployed-commit)
+
+# سد ایمنی: rsync --delete پوشهٔ فعلی را عیناً روی سرور می‌ریزد؛ پس هر کامیتی که روی سرور هست باید اینجا هم باشد،
+# وگرنه کد پروداکشن پاک می‌شود و دیتابیسِ مایگریشن‌خورده با کد ناسازگار می‌ماند.
+commit=$(git rev-parse HEAD)
+if [ "$force" = 0 ]; then
+  if [ -n "$(git status --porcelain)" ]; then
+    echo "خطا: تغییر کامیت‌نشده هست؛ اول کامیت کنید تا چیزی که دیپلوی می‌شود در گیت باشد." >&2; exit 1
+  fi
+  live=$("${ssh_cmd[@]}" "cat $DIR/.deployed-commit 2>/dev/null" || true)
+  if [ -z "$live" ]; then
+    echo "هشدار: کامیت دیپلوی‌شده روی سرور ثبت نشده؛ این بار سد ایمنی بررسی نشد." >&2
+  elif ! git cat-file -e "$live^{commit}" 2>/dev/null || ! git merge-base --is-ancestor "$live" HEAD; then
+    echo "خطا: کامیت روی سرور ($live) در این پوشه نیست و دیپلوی آن را پاک می‌کند. اول روی origin/main بیاورید: git fetch && git rebase origin/main" >&2; exit 1
+  fi
+fi
 
 if [ "$dry" = 1 ]; then
   echo "== dry-run: تغییراتی که rsync اعمال می‌کرد =="
@@ -56,7 +73,7 @@ remote+="; echo '== build و راه‌اندازی =='; sudo -n $compose up -d -
 echo "== انتظار برای سلامت =="
 for i in $(seq 1 30); do
   code=$(curl -s -m 5 -o /dev/null -w '%{http_code}' "$URL/api/health" || true)
-  if [ "$code" = 200 ]; then echo "سلامت: 200 ($URL)"; exit 0; fi
+  if [ "$code" = 200 ]; then echo "سلامت: 200 ($URL)"; "${ssh_cmd[@]}" "echo $commit > $DIR/.deployed-commit"; exit 0; fi
   sleep 3
 done
 echo "خطا: سلامت بعد از ۹۰ ثانیه 200 نشد (آخرین کد: ${code:-none}). لاگ را ببینید:" >&2

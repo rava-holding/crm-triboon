@@ -95,3 +95,6 @@ sudo systemctl status caddy
 
 ## دیپلوی بدون رمز
 `/etc/sudoers.d/91-triboon-deploy` فقط دو دستور دقیق را بدون رمز اجازه می‌دهد: `docker compose ... up -d --build` و `docker compose ... exec -T db pg_dump -U triboon -d triboon -Fc`. بقیهٔ sudo رمز می‌خواهد. اگر این دو دستور در `scripts/deploy.sh` عوض شوند، این فایل هم باید عوض شود.
+
+## سد ایمنی دیپلوی
+`scripts/deploy.sh` بعد از هر دیپلوی موفق کامیت را در `~/triboon-crm/.deployed-commit` ثبت می‌کند. دیپلوی بعدی فقط از کدی اجرا می‌شود که آن کامیت را دارد و تغییر کامیت‌نشده ندارد؛ پس همیشه از `main` به‌روز دیپلوی کنید. `--force` فقط برای برگرداندن عمدی است.
