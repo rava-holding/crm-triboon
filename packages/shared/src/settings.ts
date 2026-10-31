@@ -60,6 +60,7 @@ export const SETTINGS: SettingDef[] = [
     hint: "جست‌وجو (Exa) و خواندن صفحه (Jina) برای ابزارهای web_search/web_read و کشف خودکار. آدرس‌ها و عبارت‌های جست‌وجو به این سرویس‌های خارجی فرستاده می‌شود.",
   },
   { key: "discovery.extraSearchUrl", section: "discovery", label: "منبع سفارشی (اختیاری)", type: "url", default: "", hint: "آدرس صفحهٔ نتایج هر سایت با {q}؛ دامنه‌های بیرونی لینک‌ها کاندید می‌شوند. خالی = غیرفعال." },
+  { key: "discovery.enrichTop", section: "discovery", label: "تعداد کاندید برای تحقیق دربارهٔ شرکت", type: "number", default: 20, min: 0, hint: "بعد از هر کشف، این تعداد کاندید برتر در پس‌زمینه تحقیق می‌شوند: معرفی برند، تماس‌ها، شبکه‌های اجتماعی و آدرس‌ها. ۰ = خاموش." },
   { key: "ai.openrouterApiKey", section: "ai", label: "کلید API اوپن‌روتر", type: "secret", default: null, hint: "حساب را تریبون شارژ می‌کند." },
   { key: "ai.model", section: "ai", label: "مدل", type: "string", default: "", hint: "شناسهٔ مدل در OpenRouter؛ بدون مدل و کلید، امتیاز هوش مصنوعی خاموش است." },
   { key: "ai.fallbackModel", section: "ai", label: "مدل پشتیبان", type: "string", default: "", hint: "اگر مدل اصلی خطا بدهد یا در دسترس نباشد، OpenRouter خودش این مدل را امتحان می‌کند. خالی = بدون پشتیبان." },

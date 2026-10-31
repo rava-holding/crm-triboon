@@ -6,6 +6,7 @@ import { barterRequests, callLogs, categories, contacts, leads, organizations, p
 import { fail, parseBody, type AppDeps, type AppEnv } from "../context";
 import { audit } from "../lib/audit";
 import { toIso } from "../lib/time";
+import { loadProfiles } from "../discovery/enrich";
 import { requireAuth, requirePerm } from "../auth/middleware";
 
 const PAGE_SIZE = 40;
@@ -130,7 +131,9 @@ export function supplierRoutes(deps: AppDeps) {
         db.execute<{ name: string }>(sql`select p.name from supplier_products sp join products p on p.id = sp.product_id where sp.supplier_id = ${id} order by p.name`),
       ]);
 
+      const profile = s.domain ? (await loadProfiles(deps, [s.domain])).get(s.domain) ?? null : null;
       return c.json({
+        profile,
         id: s.id, name: s.name, domain: s.domain, city: s.city, notes: s.notes, source: s.source,
         doNotContact: s.doNotContact, yektanetAdvertiserId: s.yektanetAdvertiserId, partnerInfo: s.partnerInfo,
         products: prods.map((p) => p.name),

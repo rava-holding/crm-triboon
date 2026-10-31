@@ -9,6 +9,7 @@ import { isForeignDomain, isMarketplace, searchEmalls, searchGenericPage, search
 import { applyOverrides, sanitizeConfig, type ScoringConfig, type ScoringOverrides, faNum } from "@triboon/shared";
 import { loadProfile } from "../scoring/profiles";
 import { MARKETPLACE_QUERIES, resolveQueries } from "./queries";
+import { enrichTopCandidates } from "./enrich";
 import { attachAiAnswers, attachSiteText, buildFacts, rankAll, type RawCandidate } from "../scoring/rank";
 
 /** جست‌وجوی وب برای یک نیاز؛ کار در پس‌زمینه اجرا می‌شود و پیشرفت در discovery_jobs می‌نشیند. امتیاز با پروفایل انتخابی (و تغییرات همین اجرا) محاسبه می‌شود. */
@@ -134,6 +135,8 @@ async function runJob(deps: AppDeps, jobId: number, requestId: number, queries: 
       existingSupplierId: raw.existingSupplierId ?? null,
     }))).onConflictDoNothing();
   }
+  const researching = await enrichTopCandidates(deps, ranked.map((r) => ({ domain: r.raw.domain, name: r.raw.name })), requestId);
+  if (researching) log(`تحقیق دربارهٔ ${faNum(researching)} شرکت در پس‌زمینه شروع شد`);
   await db.update(discoveryJobs).set({ status: "done", finishedAt: new Date(), log: lines, aiScored }).where(eq(discoveryJobs.id, jobId));
 }
 

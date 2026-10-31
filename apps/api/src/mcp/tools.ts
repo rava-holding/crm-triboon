@@ -82,7 +82,7 @@ const capDiscovery = (data: any, a: any) => {
   const offset = a.offset ?? 0, limit = a.limit ?? 30;
   return {
     mode: data.mode, searchQueries: data.searchQueries, effectiveQueries: data.effectiveQueries, job: data.job, total: data.candidates.length, offset,
-    candidates: data.candidates.slice(offset, offset + limit).map((c: any) => ({ id: c.id, name: c.name, domain: c.domain, city: c.city, source: c.source, score: c.score, existing: c.existing, reason: c.aiReason?.slice(0, 160) ?? null })),
+    candidates: data.candidates.slice(offset, offset + limit).map((c: any) => ({ id: c.id, name: c.name, domain: c.domain, city: c.city, source: c.source, score: c.score, existing: c.existing, reason: c.aiReason?.slice(0, 160) ?? null, companySummary: c.profile?.summary?.slice(0, 220) ?? null, profileStatus: c.profile?.status ?? null })),
   };
 };
 

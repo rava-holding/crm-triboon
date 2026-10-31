@@ -2,12 +2,13 @@ import { useEffect, useState } from "react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useSearchParams, Link } from "react-router";
 import { Check, ExternalLink, Globe, ListPlus, Loader2, Radar, Search, Sparkles, X } from "lucide-react";
-import { faNum, fmtShort, type BreakdownItem, type CandidateDto, type RequestDetailDto, type RequestItemDto, type ScoringOverrides } from "@triboon/shared";
+import { faNum, fmtShort, type BreakdownItem, type CandidateDto, type CompanyProfileDto, type RequestDetailDto, type RequestItemDto, type ScoringOverrides } from "@triboon/shared";
 import { api, ApiError } from "../lib/api";
 import { useApp } from "../lib/store";
 import { Chip, Combobox, DetailModeToggle, Drawer, EmptyHint, ScoreRing } from "./ui";
 import { ScoringRunPanel, emptyOverrides, hasOverrides, useEffectiveConfig } from "./ScoringRunPanel";
 import { ScoreBreakdown } from "./ScoreBreakdown";
+import { CompanyProfile } from "./CompanyProfile";
 import { barsFrom } from "../lib/scoring";
 
 export default function Discovery() {
@@ -170,7 +171,7 @@ interface WebState {
   searchQueries: string[];
   effectiveQueries: string[];
   job: { id: number; kind: string; status: "running" | "done" | "failed" | "waiting_agent"; query: string; log: string[]; aiScored: boolean; profileName: string | null } | null;
-  candidates: { id: number; name: string; domain: string; city: string | null; source: string; evidence: string | null; score: number; aiReason: string | null; agentLog: AgentLog | null; existing: boolean; breakdown: BreakdownItem[] | null }[];
+  candidates: { id: number; name: string; domain: string; city: string | null; source: string; evidence: string | null; score: number; aiReason: string | null; agentLog: AgentLog | null; existing: boolean; breakdown: BreakdownItem[] | null; profile: CompanyProfileDto | null }[];
 }
 
 function WebDiscovery({ requestId, profileId, overrides }: { requestId: number; profileId: number | null; overrides: ScoringOverrides }) {
@@ -180,7 +181,7 @@ function WebDiscovery({ requestId, profileId, overrides }: { requestId: number; 
   const q = useQuery({
     queryKey: ["discovery", requestId],
     queryFn: () => api<WebState>(`/discovery/${requestId}`),
-    refetchInterval: (query) => (query.state.data?.job?.status === "running" ? 2000 : query.state.data?.job?.status === "waiting_agent" ? 5000 : false),
+    refetchInterval: (query) => { const d = query.state.data; return d?.job?.status === "running" ? 2000 : d?.job?.status === "waiting_agent" || d?.candidates.some((c) => c.profile?.status === "pending") ? 5000 : false; },
   });
   useEffect(() => setPicked(new Set()), [requestId]);
   const [runMode, setRunMode] = useState<"builtin" | "agent" | null>(null);
@@ -211,6 +212,7 @@ function WebDiscovery({ requestId, profileId, overrides }: { requestId: number; 
     onError: (e) => toast(e instanceof ApiError ? e.message : "امتیازدهی دوباره انجام نشد", "danger"),
   });
   const [openWhy, setOpenWhy] = useState<number | null>(null);
+  const [openProfile, setOpenProfile] = useState<number | null>(null);
   const decide = useMutation({
     mutationFn: (action: "approve" | "reject") => api<{ decided: number; leadsCreated: number }>("/discovery/decide", { method: "POST", body: { ids: [...picked], action } }),
     onSuccess: (r, action) => {
@@ -322,6 +324,12 @@ function WebDiscovery({ requestId, profileId, overrides }: { requestId: number; 
                     )}
                     {openWhy === c.id && c.breakdown && <div className="mt-2 rounded-xl bg-surface/60 p-3"><ScoreBreakdown bars={barsFrom(c.breakdown)} compact /></div>}
                     {c.aiReason && <p className="mt-1 flex items-start gap-1 text-[10.5px] font-bold text-navy/80"><Sparkles size={11} className="mt-0.5 shrink-0 text-mint" /> {c.aiReason}</p>}
+                    {c.profile && (
+                      <div className="mt-1.5">
+                        <button type="button" aria-expanded={openProfile === c.id} onClick={() => setOpenProfile(openProfile === c.id ? null : c.id)} className="text-[10.5px] font-extrabold text-mint-deep hover:underline">{openProfile === c.id ? "بستن معرفی شرکت" : c.profile.status === "pending" ? "در حال تحقیق…" : "معرفی شرکت و تماس‌ها"}</button>
+                        {openProfile === c.id && <div className="mt-2 rounded-xl bg-surface/60 p-3"><CompanyProfile profile={c.profile} /></div>}
+                      </div>
+                    )}
                   </div>
                   <ScoreRing score={c.score} size={38} stroke={3.5} />
                 </article>

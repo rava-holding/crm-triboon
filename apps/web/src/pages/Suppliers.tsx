@@ -15,6 +15,7 @@ import { DealLinesSummary } from "./Deals";
 import { useCan } from "../lib/auth";
 import { AccountMiniCard } from "./Accounts";
 import { useConfirm } from "../components/ConfirmDialog";
+import { CompanyProfile } from "../components/CompanyProfile";
 import { Chip, colorFor, EmptyHint, Field, Modal, PhoneActions, Select as UiSelect, initialOf } from "../components/ui";
 
 /* ---------- فهرست ---------- */
@@ -181,7 +182,7 @@ export function SupplierDetailPage() {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const { toast } = useApp();
-  const q = useQuery({ queryKey: ["suppliers", "detail", id], queryFn: () => api<SupplierDetailDto>(`/suppliers/${id}`), retry: false });
+  const q = useQuery({ queryKey: ["suppliers", "detail", id], queryFn: () => api<SupplierDetailDto>(`/suppliers/${id}`), retry: false, refetchInterval: (query) => (query.state.data?.profile?.status === "pending" ? 5000 : false) });
   usePageTitle(q.data?.name);
   const can = useCan();
   const [dealForm, setDealForm] = useState<DealFormTarget | null>(null);
@@ -197,6 +198,12 @@ export function SupplierDetailPage() {
     mutationFn: (cid: string) => api(`/suppliers/${id}/contacts/${cid}`, { method: "DELETE" }),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ["suppliers"] }); toast("مخاطب حذف شد", "success"); },
     onError: (e) => toast(e instanceof ApiError ? e.message : "حذف نشد", "danger"),
+  });
+
+  const research = useMutation({
+    mutationFn: () => api("/discovery/profile", { method: "POST", body: { domain: q.data?.domain, name: q.data?.name } }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["suppliers"] }),
+    onError: (e) => toast(e instanceof ApiError ? e.message : "تحقیق شروع نشد", "danger"),
   });
 
   const patch = useMutation({
@@ -257,6 +264,16 @@ export function SupplierDetailPage() {
           </p>
         )}
       </section>
+
+      {s.domain && (
+        <section className="glass rounded-3xl p-5">
+          <header className="mb-3 flex items-center gap-2">
+            <h3 className="text-[14px] font-black text-navy-deep">معرفی شرکت</h3>
+            <button onClick={() => research.mutate()} disabled={research.isPending || s.profile?.status === "pending"} className="btn-ghost ms-auto px-3 py-1.5 text-[11px] disabled:opacity-50">{s.profile ? "تحقیق دوباره" : "تحقیق دربارهٔ شرکت"}</button>
+          </header>
+          {s.profile ? <CompanyProfile profile={s.profile} /> : <p className="text-[11.5px] font-bold text-mist">هنوز دربارهٔ این شرکت تحقیق نشده است.</p>}
+        </section>
+      )}
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
         <section className="glass min-w-0 rounded-3xl p-5">

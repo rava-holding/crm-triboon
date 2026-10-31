@@ -64,6 +64,8 @@ export interface PartnerInfoDto {
 }
 
 export interface SupplierDetailDto {
+  /** معرفی شرکت از روی سایت و وب؛ null یعنی هنوز تحقیق نشده */
+  profile: CompanyProfileDto | null;
   id: string;
   name: string;
   domain: string | null;
@@ -179,6 +181,11 @@ export interface LeadCardDto {
   ownerId: string | null; owner: string | null; nextFollowUpAt: string | null;
   calls: number; lastCallAt: string | null; estimatedValue: number | null; loseReason: string | null;
 }
+export interface CompanyProfileDto {
+  domain: string; status: "pending" | "done" | "failed"; name: string | null; summary: string | null; activity: string | null; foundedYear: number | null;
+  phones: string[]; emails: string[]; socials: { platform: string; url: string }[]; addresses: { label: string | null; text: string }[]; sources: string[]; error: string | null; updatedAt: string;
+}
+
 export interface RequestDetailDto extends RequestItemDto {
   /** برای شرکت‌های گروه null است: فقط آمار می‌بینند، نه تأمین‌کننده‌ها. */
   leadCards: LeadCardDto[] | null;

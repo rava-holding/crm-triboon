@@ -469,6 +469,24 @@ export const aiUsage = pgTable("ai_usage", {
   requestId: integer("request_id").references(() => barterRequests.id, { onDelete: "set null" }),
 }, (t) => [index("ai_usage_at_idx").on(t.at)]);
 
+/** معرفی شرکت از روی سایت و وب، به‌ازای دامنه تا برای نیازهای بعدی هم بماند؛ حتی پیش از ساخته‌شدن تأمین‌کننده. */
+export const companyProfiles = pgTable("company_profiles", {
+  domain: text("domain").primaryKey(),
+  /** pending | done | failed */
+  status: text("status").notNull().default("pending"),
+  name: text("name"),
+  summary: text("summary"),
+  activity: text("activity"),
+  foundedYear: integer("founded_year"),
+  phones: jsonb("phones").$type<string[]>().notNull().default(sql`'[]'::jsonb`),
+  emails: jsonb("emails").$type<string[]>().notNull().default(sql`'[]'::jsonb`),
+  socials: jsonb("socials").$type<{ platform: string; url: string }[]>().notNull().default(sql`'[]'::jsonb`),
+  addresses: jsonb("addresses").$type<{ label: string | null; text: string }[]>().notNull().default(sql`'[]'::jsonb`),
+  sources: jsonb("sources").$type<string[]>().notNull().default(sql`'[]'::jsonb`),
+  error: text("error"),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
 /** پروفایل امتیازدهی کشف و جست‌وجوی تأمین‌کننده؛ معیارها، وزن‌ها، منابع و فیلترها. */
 export const scoringProfiles = pgTable("scoring_profiles", {
   id: serial("id").primaryKey(),
