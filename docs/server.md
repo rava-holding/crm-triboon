@@ -92,3 +92,6 @@ sudo systemctl status caddy
 - بکاپ بیرونی از سرور و تست دوره‌ای بازیابی.
 - ثبت کلید OpenRouter و تنظیم MCP در پنل.
 - ارتقای پلن اگر رم یا دیسک کم آمد.
+
+## دیپلوی بدون رمز
+`/etc/sudoers.d/91-triboon-deploy` فقط دو دستور دقیق را بدون رمز اجازه می‌دهد: `docker compose ... up -d --build` و `docker compose ... exec -T db pg_dump -U triboon -d triboon -Fc`. بقیهٔ sudo رمز می‌خواهد. اگر این دو دستور در `scripts/deploy.sh` عوض شوند، این فایل هم باید عوض شود.
