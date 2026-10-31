@@ -1,3 +1,4 @@
+import { DevPanel } from "./components/DevPanel";
 import { AnimatePresence, motion } from "framer-motion";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter, Link, Navigate, Route, Routes, useLocation } from "react-router";
@@ -99,6 +100,7 @@ export default function App() {
                   <Screen />
                 </Shell>
                 <LeadLayer />
+                <DevPanel />
               </AppProvider>
             </RequireAuth>
           } />

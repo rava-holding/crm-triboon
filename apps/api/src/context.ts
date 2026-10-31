@@ -17,6 +17,8 @@ export interface SessionUser {
   name: string;
   role: Role;
   organizationId: number | null;
+  /** فقط وقتی نشست از پنل توسعه‌دهنده است: مدیر واقعی پشت این نشست. */
+  impersonator?: { id: string; name: string };
 }
 
 export type AppEnv = { Variables: { user: SessionUser; /** اگر با توکن شخصی آمده باشد */ token?: { id: number; scope: "read" | "write" } } };

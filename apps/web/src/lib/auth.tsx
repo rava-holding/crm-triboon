@@ -5,7 +5,7 @@ import { can, type Permission, type Role } from "@triboon/shared";
 import { api, ApiError, SESSION_EXPIRED } from "./api";
 import { TriboonMark } from "../components/ui";
 
-export interface Me { id: string; username: string; name: string; role: Role; organizationId: number | null }
+export interface Me { id: string; username: string; name: string; role: Role; organizationId: number | null; impersonator?: { id: string; name: string } }
 
 export const ME_KEY = ["auth", "me"] as const;
 
