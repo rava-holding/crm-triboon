@@ -147,5 +147,15 @@ describe.skipIf(!url)("search queries before discovery", () => {
     const r = await json(await req("/api/integrations/ai/compare", { method: "POST", cookie: admin, body: { requestId: id, models: ["m/a"] } }));
     expect(r.summary[0]).toMatchObject({ ok: true, siteOmitted: true });
     expect(calls).toBe(2);
+
+    // مدلی که پاسخ موفق ولی بی‌امتیاز می‌دهد مبنای مقایسه نمی‌شود و نمونهٔ پاسخش برمی‌گردد
+    vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
+      if (!String(input).includes("openrouter.ai")) return realFetch(input, init);
+      const empty = JSON.parse(String(init?.body)).model === "m/empty";
+      return Response.json({ choices: [{ message: { content: empty ? '{"stores":[]}' : '{"items":[{"id":0,"answers":{"relevance":{"value":0.8}}}]}' } }], usage: { prompt_tokens: 5, completion_tokens: 5, cost: 0.0001 } });
+    });
+    const c = await json(await req("/api/integrations/ai/compare", { method: "POST", cookie: admin, body: { requestId: id, models: ["m/empty", "m/a"] } }));
+    expect(c.summary[0]).toMatchObject({ answered: 0, replyPreview: '{"stores":[]}' });
+    expect(c.summary[1].meanAbsDiffVsFirst).toBe(0);
   });
 });

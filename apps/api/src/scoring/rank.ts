@@ -66,19 +66,22 @@ export async function attachAiAnswers(deps: AppDeps, cfg: ScoringConfig, need: s
   try {
     const { reply, siteOmitted } = await askAi(deps, "discovery_score", need, crit.map((c) => ({ id: c.id, question: c.params.prompt || c.label })), raws, { requestId });
     if (siteOmitted) log("متن سایت‌ها به مدل نرسید (محدودیت سرویس)؛ امتیاز هوشمند فقط با نام و نشانه‌ها داده شد");
+    let applied = 0;
     for (const it of (reply as AiReply).items ?? []) {
       const r = raws[it.id];
       if (!r || !it.answers) continue;
       r.external = { ...(r.external ?? {}) };
-      for (const [cid, a] of Object.entries(it.answers)) if (Number.isFinite(a?.value)) r.external[cid] = cleanAnswer(a);
+      for (const [cid, a] of Object.entries(it.answers)) if (Number.isFinite(a?.value)) { r.external[cid] = cleanAnswer(a); applied++; }
     }
+    // پاسخ موفق بدون امتیاز قابل‌استفاده نباید «امتیازدهی شد» گزارش شود
+    if (!applied) { log("مدل زبانی پاسخ داد ولی امتیاز قابل‌استفاده‌ای نداشت؛ مدل را در تنظیمات عوض کنید"); return false; }
     log("معیارهای هوشمند با مدل زبانی پاسخ داده شد");
     return true;
   } catch (e) { log(`هوش مصنوعی: ${e instanceof Error ? e.message : "خطا"}`); return false; }
 }
 
 /** همان پرسش امتیازدهی با یک مدل مشخص و بدون ذخیرهٔ نتیجه؛ برای مقایسهٔ مدل‌ها. */
-export async function scoreWithModel(deps: AppDeps, model: string, need: string, crit: AiCrit[], raws: RawCandidate[], requestId?: number): Promise<{ answers: { domain: string; criterion: string; value: number; note?: string }[]; usage: ChatUsage; siteOmitted: boolean }> {
+export async function scoreWithModel(deps: AppDeps, model: string, need: string, crit: AiCrit[], raws: RawCandidate[], requestId?: number): Promise<{ answers: { domain: string; criterion: string; value: number; note?: string }[]; usage: ChatUsage; siteOmitted: boolean; preview: string }> {
   const { reply, usage, siteOmitted } = await askAi(deps, "model_compare", need, crit, raws, { model, timeoutMs: 90_000, requestId });
   const answers: { domain: string; criterion: string; value: number; note?: string }[] = [];
   for (const it of (reply as AiReply).items ?? []) {
@@ -86,7 +89,7 @@ export async function scoreWithModel(deps: AppDeps, model: string, need: string,
     if (!r || !it.answers) continue;
     for (const [criterion, a] of Object.entries(it.answers)) if (Number.isFinite(a?.value)) answers.push({ domain: r.domain, criterion, ...cleanAnswer(a) });
   }
-  return { answers, usage, siteOmitted };
+  return { answers, usage, siteOmitted, preview: JSON.stringify(reply).slice(0, 300) };
 }
 
 const reasonOf = (b: BreakdownItem[]) => {

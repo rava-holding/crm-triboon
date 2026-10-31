@@ -255,7 +255,7 @@ export function discoveryRoutes(deps: AppDeps) {
           let supplierId = r.existingSupplierId;
           if (!supplierId) {
             const [ex] = await tx.select({ id: suppliers.id }).from(suppliers).where(eq(suppliers.domain, r.domain));
-            supplierId = ex?.id ?? (await tx.insert(suppliers).values({ name: r.name.trim() || r.domain, nameKey: squashKey(r.domain), domain: r.domain, city: r.city, source: "ai", notes: `کشف‌شده از ${r.source}: ${r.name}` }).returning({ id: suppliers.id }))[0].id;
+            supplierId = ex?.id ?? (await tx.insert(suppliers).values({ name: (/torob|emalls|agent:/.test(r.source) && r.name.trim()) || r.domain, nameKey: squashKey(r.domain), domain: r.domain, city: r.city, source: "ai", notes: `کشف‌شده از ${r.source}: ${r.name}` }).returning({ id: suppliers.id }))[0].id;
           }
           const [rq] = await tx.select({ assigneeId: barterRequests.assigneeId }).from(barterRequests).where(eq(barterRequests.id, r.requestId));
           const ownerId = rq?.assigneeId ?? c.var.user.id;
