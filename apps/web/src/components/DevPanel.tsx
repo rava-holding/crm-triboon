@@ -28,25 +28,19 @@ export function DevPanel() {
 
   return (
     <>
-      {impersonating && (
-        <div role="status" className="fixed inset-x-0 top-0 z-[90] flex items-center justify-center gap-3 bg-rose-soft px-4 py-1.5 text-[12px] font-extrabold text-white">
-          <span>در حال دیدن پنل «{me.name}» ({ROLE_LABELS[me.role]}) هستید — {status.data.actorName}</span>
-          <button onClick={() => stop.mutate()} disabled={stop.isPending}
-            className="inline-flex items-center gap-1 rounded-full bg-white/20 px-3 py-0.5 hover:bg-white/30 disabled:opacity-60">
-            <LogOut size={13} /> بازگشت به حساب خودم
-          </button>
-        </div>
-      )}
-      <button onClick={() => setOpen(true)} aria-label="پنل توسعه‌دهنده" title="پنل توسعه‌دهنده"
-        className="fixed bottom-24 left-4 z-[80] grid size-10 place-items-center rounded-full bg-navy-deep text-ink shadow-lg ring-1 ring-white/10 transition hover:scale-105 lg:bottom-5">
+      <button onClick={() => setOpen(true)} aria-label="پنل توسعه‌دهنده"
+        title={impersonating ? `در پنل «${me.name}» (${ROLE_LABELS[me.role]}) هستید` : "پنل توسعه‌دهنده"}
+        className={`fixed bottom-24 left-4 z-[80] grid size-10 place-items-center rounded-full text-white shadow-lg ring-1 ring-white/10 transition hover:scale-105 lg:bottom-5 ${impersonating ? "bg-rose-soft ring-2 ring-rose-soft/40" : "bg-navy-deep text-ink"}`}>
         <FlaskConical size={18} />
       </button>
-      {open && <UserPicker meId={me.id} onClose={() => setOpen(false)} />}
+      {open && <UserPicker meId={me.id} impersonating={impersonating} actorName={status.data.actorName} onStop={() => stop.mutate()} stopping={stop.isPending} onClose={() => setOpen(false)} />}
     </>
   );
 }
 
-function UserPicker({ meId, onClose }: { meId: string; onClose: () => void }) {
+function UserPicker({ meId, impersonating, actorName, onStop, stopping, onClose }: {
+  meId: string; impersonating: boolean; actorName?: string | null; onStop: () => void; stopping: boolean; onClose: () => void;
+}) {
   const [q, setQ] = useState("");
   const list = useQuery({ queryKey: ["dev", "users"], queryFn: () => api<DevPanelUserDto[]>("/dev/users"), staleTime: 0 });
   const go = useMutation({ mutationFn: (id: string) => api(`/dev/impersonate/${id}`, { method: "POST" }), onSuccess: reload });
@@ -60,6 +54,12 @@ function UserPicker({ meId, onClose }: { meId: string; onClose: () => void }) {
           <h2 className="text-[14px] font-extrabold text-navy-deep">ورود به پنل کاربران (تست)</h2>
           <button onClick={onClose} aria-label="بستن" className="grid size-8 place-items-center rounded-full text-mist hover:bg-surface/70"><X size={16} /></button>
         </div>
+        {impersonating && (
+          <button onClick={onStop} disabled={stopping}
+            className="mb-3 flex w-full items-center justify-center gap-2 rounded-xl bg-rose-soft px-3 py-2 text-[13px] font-extrabold text-white disabled:opacity-60">
+            <LogOut size={14} /> بازگشت به حساب خودم{actorName ? ` (${actorName})` : ""}
+          </button>
+        )}
         <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="جست‌وجوی نام، نام کاربری یا نقش"
           className="mb-3 w-full rounded-xl border border-navy/10 bg-surface/40 px-3 py-2 text-[13px] outline-none focus:border-mint" />
         {go.isError && <p className="mb-2 text-[12px] font-bold text-rose-soft">{(go.error as Error).message}</p>}

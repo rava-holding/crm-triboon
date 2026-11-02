@@ -30,7 +30,7 @@ compose='docker compose -f docker-compose.prod.yml --env-file .env.production'
 # .env.production فقط روی سرور است و با --delete هم پاک نمی‌شود چون در exclude است
 rsync_args=(-az --delete --itemize-changes
   --exclude node_modules --exclude '**/node_modules' --exclude '**/dist'
-  --exclude .git --exclude .DS_Store --exclude test-results
+  --exclude .git --exclude .claude --exclude .DS_Store --exclude test-results
   --exclude '.env' --exclude '.env.production' --exclude '*.zip' --exclude .deployed-commit)
 
 # سد ایمنی: rsync --delete پوشهٔ فعلی را عیناً روی سرور می‌ریزد؛ پس هر کامیتی که روی سرور هست باید اینجا هم باشد،
