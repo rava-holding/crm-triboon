@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { Check, LayoutGrid, List, ListChecks, ListFilter, Search, User, X } from "lucide-react";
+import { Check, LayoutGrid, List, ListChecks, ListFilter, Search, User, UserPlus, X } from "lucide-react";
 import { faNum, squashKey } from "@triboon/shared";
 import { Avatar, colorFor } from "./ui";
 
@@ -14,6 +14,7 @@ type Props = {
   ownerId: string; onOwner: (id: string) => void;
   requests: { value: string; label: string }[];
   requestId: number | null; onRequest: (id: number | null) => void;
+  onAddSupplier: () => void;
 };
 
 /**
@@ -89,6 +90,8 @@ export function PipelineToolbar(p: Props) {
 
       {ownerName && !meMode && <Removable icon={<User size={11} />} label={ownerName} onRemove={() => p.onOwner("")} what="کارشناس" />}
       {requestLabel && <Removable label={requestLabel} onRemove={() => p.onRequest(null)} what="نیاز" />}
+
+      <button onClick={p.onAddSupplier} className="btn-triboon ms-auto px-4 py-2 text-[11.5px]"><UserPlus size={14} /> افزودن تأمین‌کننده</button>
     </div>
   );
 }

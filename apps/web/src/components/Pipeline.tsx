@@ -20,7 +20,7 @@ import { DealFormModal, type DealFormTarget } from "./DealForm";
 import { atTehran } from "../lib/followup";
 import { LogCallModal, NoteModal, type LogCallTarget } from "./LogCallModal";
 import { DealLinesSummary } from "../pages/Deals";
-import { ContactForm } from "../pages/Suppliers";
+import { AddSupplierForm, ContactForm } from "../pages/Suppliers";
 import { assigneeSelectOptions, useAssignees } from "../lib/assignees";
 import { Avatar, Chip, colorFor, DetailModeToggle, Drawer, EmptyHint, Modal, PhoneActions, Select, initialOf } from "./ui";
 
@@ -70,6 +70,7 @@ export default function Pipeline() {
   const [overStage, setOverStage] = useState<StageId | null>(null);
   const [menuFor, setMenuFor] = useState<string | null>(null);
   const { request, layer } = useStageMove();
+  const [addSupplier, setAddSupplier] = useState(false);
 
   type View = "board" | "list" | "requests";
   const [view, setViewState] = useState<View>(() => { try { const v = localStorage.getItem("pipeline.view"); return v === "list" || v === "requests" ? v : "board"; } catch { return "board"; } });
@@ -123,7 +124,7 @@ export default function Pipeline() {
        </div>
        <div className="mt-3.5 border-t border-navy/8 pt-3.5">
         <PipelineToolbar view={view} onView={setView} meId={me.id} meName={me.name} owners={board.data?.owners ?? []}
-          ownerId={ownerId} onOwner={setOwnerId} requests={reqOptions} requestId={requestId} onRequest={setRequestId} />
+          ownerId={ownerId} onOwner={setOwnerId} requests={reqOptions} requestId={requestId} onRequest={setRequestId} onAddSupplier={() => setAddSupplier(true)} />
        </div>
       </section>
 
@@ -189,6 +190,9 @@ export default function Pipeline() {
           </div>
         </div>
       )}
+      <Modal open={addSupplier} onClose={() => setAddSupplier(false)} wide label="افزودن تأمین‌کننده">
+        {addSupplier && <AddSupplierForm initialRequestId={requestId} onDone={() => setAddSupplier(false)} />}
+      </Modal>
       {layer}
     </div>
   );
