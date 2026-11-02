@@ -5,7 +5,7 @@ import { Check, ExternalLink, Globe, ListPlus, Loader2, Radar, Search, Sparkles,
 import { faNum, fmtShort, type BreakdownItem, type CandidateDto, type CompanyProfileDto, type RequestDetailDto, type RequestItemDto, type ScoringOverrides } from "@triboon/shared";
 import { api, ApiError } from "../lib/api";
 import { useApp } from "../lib/store";
-import { Chip, Combobox, DetailModeToggle, Drawer, EmptyHint, ScoreRing } from "./ui";
+import { Chip, Combobox, DetailModeToggle, Drawer, EmptyHint, HoverTip, ScoreRing } from "./ui";
 import { ScoringRunPanel, emptyOverrides, hasOverrides, useEffectiveConfig } from "./ScoringRunPanel";
 import { ScoreBreakdown } from "./ScoreBreakdown";
 import { CompanyProfile } from "./CompanyProfile";
@@ -244,8 +244,8 @@ function WebDiscovery({ requestId, profileId, overrides }: { requestId: number; 
           <p className="text-[10.5px] font-bold text-mist">فروشگاه‌های آنلاین فروشندهٔ این نیاز از ترب (و منابع تنظیم‌شده) پیدا و برای تأیید شما در صف گذاشته می‌شوند.</p>
         </div>
         <div className="flex rounded-xl bg-navy/5 p-0.5 text-[11px] font-black" role="group" aria-label="روش کشف">
-          {([["builtin", "خودکار"], ["agent", "ایجنت"]] as const).map(([m, label]) => (
-            <button key={m} type="button" aria-pressed={(runMode ?? q.data?.mode) === m} onClick={() => setRunMode(m)} className={`rounded-lg px-3 py-1.5 transition ${(runMode ?? q.data?.mode) === m ? "bg-white text-navy-deep shadow-sm" : "text-mist"}`}>{label}</button>
+          {([["builtin", "خودکار", "سیستم خودش از ترب، ایمالز و گوگل می‌گردد، سایت‌ها را می‌خواند و با هوش مصنوعی امتیاز می‌دهد. نتیجه چند دقیقه بعد در صف تأیید است و کاری از شما نمی‌خواهد."], ["agent", "ایجنت", "دستیار هوش مصنوعی خودتان (Claude، ChatGPT یا Gemini که به MCP وصل است) جست‌وجو را انجام می‌دهد. بعد از زدن دکمه در همان دستیار بگویید «وظایف کشف باز را انجام بده». نتیجه و شرح روش کارش در صف تأیید می‌آید."]] as const).map(([m, label, tip]) => (
+            <HoverTip key={m} text={tip}><button type="button" aria-pressed={(runMode ?? q.data?.mode) === m} onClick={() => setRunMode(m)} className={`rounded-lg px-3 py-1.5 transition ${(runMode ?? q.data?.mode) === m ? "bg-panel text-navy-deep shadow-sm ring-1 ring-navy/10" : "text-mist hover:text-navy"}`}>{label}</button></HoverTip>
           ))}
         </div>
         {waiting && <button onClick={() => cancelTask.mutate()} disabled={cancelTask.isPending} className="px-3 py-2 text-[11.5px] font-black text-rose-deep">لغو وظیفه</button>}

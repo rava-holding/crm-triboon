@@ -3,8 +3,8 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tansta
 import { UserPlus, ArrowRight, Ban, X, ExternalLink, Handshake, Pencil, Phone, PhoneCall, Plus, Search, Trash2, Wallet } from "lucide-react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import {
-  CREDIT_LABELS, faNum, fmtDate, fmtInput, fmtShort, fmtToman, fmtTime, formatJalali, isoToJalali, parseToman, periodLabel, fmtAgo, fmtFollowUp, stageById,
-  type CreditBalanceDto, type CreditKind, type DealDto, type SupplierDetailDto, type SupplierFiltersDto, type SupplierListDto,
+  CREDIT_LABELS, faNum, normalizeDomain, fmtDate, fmtInput, fmtShort, fmtToman, fmtTime, formatJalali, isoToJalali, parseToman, periodLabel, fmtAgo, fmtFollowUp, stageById,
+  type CreditBalanceDto, type CreditKind, type DealDto, type RequestItemDto, type SupplierDetailDto, type SupplierFiltersDto, type SupplierListDto,
 } from "@triboon/shared";
 import { api, ApiError } from "../lib/api";
 import { OUTCOME_TONE, outcomeLabel } from "../lib/outcomes";
@@ -164,7 +164,7 @@ export function SuppliersPage() {
           <button disabled={page >= pages} onClick={() => setParams((p) => { const n = new URLSearchParams(p); n.set("page", String(page + 1)); return n; })} className="btn-ghost px-4 py-2 disabled:opacity-40">بعدی</button>
         </div>
       )}
-      <Modal open={adding} onClose={() => setAdding(false)}>{adding && <AddSupplierForm onDone={(id) => { setAdding(false); navigate(`/suppliers/${id}`); }} />}</Modal>
+      <Modal open={adding} onClose={() => setAdding(false)} wide>{adding && <AddSupplierForm onDone={(id) => { setAdding(false); navigate(`/suppliers/${id}`); }} />}</Modal>
     </div>
   );
 }
@@ -445,7 +445,7 @@ function SupplierEditForm({ s, onDone }: { s: SupplierDetailDto; onDone: () => v
 }
 
 /** افزودن یا اصلاح مخاطب (نام، سمت، شماره). */
-function ContactForm({ supplierId, edit, onDone }: { supplierId: string; edit?: SupplierDetailDto["contacts"][number]; onDone: () => void }) {
+export function ContactForm({ supplierId, edit, onDone }: { supplierId: string; edit?: SupplierDetailDto["contacts"][number]; onDone: () => void }) {
   const qc = useQueryClient();
   const { toast } = useApp();
   const [f, setF] = useState({ name: edit?.name ?? "", role: edit?.role ?? "", phone: edit?.phone ?? edit?.phoneRaw ?? "" });
@@ -455,7 +455,7 @@ function ContactForm({ supplierId, edit, onDone }: { supplierId: string; edit?: 
       method: edit ? "PATCH" : "POST", body: { name: f.name.trim() || null, role: f.role.trim() || null, phone: f.phone.trim() || null },
     }),
     onSuccess: (r) => {
-      qc.invalidateQueries({ queryKey: ["suppliers"] }); qc.invalidateQueries({ queryKey: ["calls"] });
+      for (const k of ["suppliers", "calls", "leads", "contacts"]) qc.invalidateQueries({ queryKey: [k] });
       toast(r.existing ? "این شماره از قبل برای همین تأمین‌کننده ثبت بود" : edit ? "مخاطب ذخیره شد" : "مخاطب افزوده شد", r.existing ? "info" : "success");
       onDone();
     },
@@ -502,31 +502,115 @@ function ConsumeButton({ supplierId, kind, max }: { supplierId: string; kind: Cr
 }
 
 
+type DraftContact = { name: string; role: string; phone: string; channel: "tel" | "whatsapp" };
+const emptyContact = (): DraftContact => ({ name: "", role: "", phone: "", channel: "tel" });
+
 function AddSupplierForm({ onDone }: { onDone: (id: string) => void }) {
   const qc = useQueryClient();
   const { toast } = useApp();
-  const [f, setF] = useState({ name: "", domain: "", city: "", contactName: "", phone: "" });
+  const [f, setF] = useState({ name: "", domain: "", city: "", notes: "" });
+  const [people, setPeople] = useState<DraftContact[]>([emptyContact()]);
+  const [requestId, setRequestId] = useState("");
   const [err, setErr] = useState<ApiError | null>(null);
+  const set = (k: keyof typeof f, v: string) => setF((x) => ({ ...x, [k]: v }));
+  const setPerson = (i: number, patch: Partial<DraftContact>) => setPeople((l) => l.map((c, j) => (j === i ? { ...c, ...patch } : c)));
+
+  // تکراری بودن دامنه را همان‌جا نشان می‌دهیم، نه بعد از ثبت
+  const domainKey = normalizeDomain(f.domain) ?? "";
+  const dup = useQuery({
+    queryKey: ["suppliers", "dup", domainKey],
+    queryFn: () => api<SupplierListDto>(`/suppliers?q=${encodeURIComponent(domainKey)}`),
+    enabled: domainKey.length >= 4,
+    staleTime: 15_000,
+  });
+  const existing = dup.data?.items.find((s) => s.domain === domainKey);
+  const reqs = useQuery({ queryKey: ["requests", "pipeline-picker"], queryFn: () => api<RequestItemDto[]>("/requests?status=active&limit=200"), staleTime: 60_000 });
+
+  const filled = people.filter((c) => c.name.trim() || c.phone.trim());
   const save = useMutation({
-    mutationFn: () => api<{ id: string }>("/suppliers", { method: "POST", body: Object.fromEntries(Object.entries(f).filter(([, v]) => v.trim())) }),
-    onSuccess: (r) => { qc.invalidateQueries({ queryKey: ["suppliers"] }); toast("تأمین‌کننده افزوده شد", "success"); onDone(r.id); },
+    mutationFn: async () => {
+      const r = await api<{ id: string }>("/suppliers", {
+        method: "POST",
+        body: {
+          name: f.name, ...(f.domain.trim() && { domain: f.domain }), ...(f.city.trim() && { city: f.city }), ...(f.notes.trim() && { notes: f.notes }),
+          contacts: filled.map((c) => ({ name: c.name, role: c.role, phone: c.phone, channel: c.channel })),
+        },
+      });
+      if (requestId) await api(`/requests/${requestId}/leads`, { method: "POST", body: { supplierIds: [r.id] } });
+      return r;
+    },
+    onSuccess: (r) => {
+      for (const k of ["suppliers", "leads", "requests", "contacts"]) qc.invalidateQueries({ queryKey: [k] });
+      toast(requestId ? "تأمین‌کننده افزوده و به پایپ‌لاین نیاز اضافه شد" : "تأمین‌کننده افزوده شد", "success");
+      onDone(r.id);
+    },
     onError: (e) => setErr(e instanceof ApiError ? e : new ApiError(0, "ثبت نشد")),
   });
-  const set = (k: keyof typeof f, v: string) => setF((x) => ({ ...x, [k]: v }));
+  const phoneErr = (i: number) => err?.fields?.[`contacts.${i}.phone`];
+
   return (
-    <form className="space-y-3.5" onSubmit={(e) => { e.preventDefault(); setErr(null); save.mutate(); }}>
-      <h3 className="text-[15px] font-black text-navy-deep">افزودن تأمین‌کننده</h3>
-      <Field label="نام" error={err?.fields?.name}><input value={f.name} onChange={(e) => set("name", e.target.value)} className="field" autoFocus /></Field>
-      <Field label="دامنهٔ وب‌سایت" hint="اختیاری" error={err?.fields?.domain && err.status !== 409 ? err.fields.domain : undefined}>
-        <input value={f.domain} onChange={(e) => set("domain", e.target.value)} dir="ltr" className="field text-left" placeholder="example.ir" />
-      </Field>
-      <div className="grid gap-3 sm:grid-cols-2">
-        <Field label="شهر" hint="اختیاری"><input value={f.city} onChange={(e) => set("city", e.target.value)} className="field" /></Field>
-        <Field label="نام مخاطب" hint="اختیاری"><input value={f.contactName} onChange={(e) => set("contactName", e.target.value)} className="field" /></Field>
+    <form className="space-y-5" onSubmit={(e) => { e.preventDefault(); setErr(null); save.mutate(); }}>
+      <div className="pe-10">
+        <h3 className="text-[15px] font-black text-navy-deep">افزودن تأمین‌کننده</h3>
+        <p className="mt-0.5 text-[11px] font-bold text-mist">فقط نام لازم است؛ هرچه بیشتر بدانید، امتیازدهی و پیگیری دقیق‌تر می‌شود.</p>
       </div>
-      <Field label="شمارهٔ تماس" hint="اختیاری" error={err?.fields?.phone}><input value={f.phone} onChange={(e) => set("phone", e.target.value)} dir="ltr" inputMode="tel" className="field text-left" placeholder="۰۹۱۲…" /></Field>
-      {err && !err.fields?.name && !err.fields?.phone && <p className="rounded-xl bg-rose-soft/10 px-3 py-2 text-[11.5px] font-bold text-rose-deep">{err.message}{err.status === 409 && err.fields?.domain && <Link to={`/suppliers/${err.fields.domain}`} className="ms-2 underline">باز کردن</Link>}</p>}
-      <button disabled={save.isPending || f.name.trim().length < 2} className="btn-triboon w-full justify-center py-2.5 text-[12.5px] disabled:opacity-50">{save.isPending ? "در حال ثبت…" : "ثبت تأمین‌کننده"}</button>
+
+      <fieldset className="space-y-3.5">
+        <legend className="mb-1 text-[11px] font-black text-vio">مشخصات شرکت</legend>
+        <Field label="نام" error={err?.fields?.name}><input value={f.name} onChange={(e) => set("name", e.target.value)} className="field" autoFocus placeholder="مثلاً فروشگاه گل‌های ایران" /></Field>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label="دامنهٔ وب‌سایت" hint="اختیاری" error={err?.fields?.domain && err.status !== 409 ? err.fields.domain : undefined}>
+            <input value={f.domain} onChange={(e) => set("domain", e.target.value)} dir="ltr" className="field text-left" placeholder="example.ir" />
+          </Field>
+          <Field label="شهر" hint="اختیاری"><input value={f.city} onChange={(e) => set("city", e.target.value)} className="field" placeholder="مثلاً تهران" /></Field>
+        </div>
+        {existing && (
+          <p role="alert" className="flex flex-wrap items-center gap-x-2 rounded-xl bg-gold/12 px-3 py-2 text-[11.5px] font-bold text-gold-deep">
+            این دامنه قبلاً با نام «{existing.name}» ثبت شده است.
+            <Link to={`/suppliers/${existing.id}`} className="underline">باز کردن تأمین‌کنندهٔ موجود</Link>
+          </p>
+        )}
+        <Field label="یادداشت" hint="اختیاری"><textarea value={f.notes} onChange={(e) => set("notes", e.target.value)} rows={2} className="field resize-none" placeholder="چه محصولی دارد؟ از کجا معرفی شده؟" /></Field>
+      </fieldset>
+
+      <fieldset className="space-y-2.5">
+        <legend className="mb-1 flex w-full items-center justify-between text-[11px] font-black text-vio">
+          <span>مخاطب‌ها</span>
+          <button type="button" onClick={() => setPeople((l) => (l.length < 10 ? [...l, emptyContact()] : l))} className="inline-flex items-center gap-1 rounded-full bg-vio/8 px-2.5 py-1 text-[10.5px] font-extrabold text-vio transition hover:bg-vio/14"><Plus size={12} /> مخاطب دیگر</button>
+        </legend>
+        {people.map((c, i) => (
+          <div key={i} className="rounded-2xl border border-navy/10 bg-surface/30 p-3">
+            <div className="mb-2 flex items-center justify-between">
+              <span className="text-[10.5px] font-black text-mist">{i === 0 ? "مخاطب اصلی" : `مخاطب ${faNum(i + 1)}`}</span>
+              {people.length > 1 && <button type="button" onClick={() => setPeople((l) => l.filter((_, j) => j !== i))} aria-label="حذف مخاطب" className="grid size-6 place-items-center rounded-full text-mist transition hover:bg-rose-soft/10 hover:text-rose-deep"><Trash2 size={13} /></button>}
+            </div>
+            <div className="grid gap-2.5 sm:grid-cols-2">
+              <input value={c.name} onChange={(e) => setPerson(i, { name: e.target.value })} className="field" placeholder="نام (مثلاً آقای احمدی)" aria-label="نام مخاطب" />
+              <input value={c.role} onChange={(e) => setPerson(i, { role: e.target.value })} className="field" placeholder="سمت (مثلاً مدیر فروش)" aria-label="سمت مخاطب" />
+            </div>
+            <div className="mt-2.5 flex items-center gap-2">
+              <input value={c.phone} onChange={(e) => setPerson(i, { phone: e.target.value })} dir="ltr" inputMode="tel" className="field flex-1 text-left" placeholder="۰۹۱۲…" aria-label="شمارهٔ تماس" />
+              <div className="flex shrink-0 rounded-full border border-navy/12 bg-panel p-0.5" role="group" aria-label="کانال">
+                {([["tel", "تماس"], ["whatsapp", "واتساپ"]] as const).map(([id, label]) => (
+                  <button key={id} type="button" aria-pressed={c.channel === id} onClick={() => setPerson(i, { channel: id })}
+                    className={`rounded-full px-3 py-1.5 text-[10.5px] font-extrabold transition ${c.channel === id ? "bg-vio text-ink" : "text-mist hover:text-navy"}`}>{label}</button>
+                ))}
+              </div>
+            </div>
+            {phoneErr(i) && <p role="alert" className="mt-1.5 text-[11px] font-bold text-rose-deep">شمارهٔ این مخاطب معتبر نیست</p>}
+          </div>
+        ))}
+      </fieldset>
+
+      <fieldset className="space-y-1.5">
+        <legend className="mb-1 text-[11px] font-black text-vio">افزودن به پایپ‌لاین</legend>
+        <UiSelect value={requestId} onChange={setRequestId} ariaLabel="نیاز" placeholder="بدون نیاز (فقط ثبت در فهرست)"
+          options={[{ value: "", label: "بدون نیاز (فقط ثبت در فهرست)" }, ...(reqs.data ?? []).map((r) => ({ value: String(r.id), label: `${r.code} · ${r.title}` }))]} />
+        <p className="text-[10.5px] font-bold text-mist">با انتخاب نیاز، تأمین‌کننده مستقیم در مرحلهٔ «جدید» همان نیاز قرار می‌گیرد.</p>
+      </fieldset>
+
+      {err && !err.fields?.name && !Object.keys(err.fields ?? {}).some((k) => k.startsWith("contacts.")) && !err.fields?.phone && <p role="alert" className="rounded-xl bg-rose-soft/10 px-3 py-2 text-[11.5px] font-bold text-rose-deep">{err.message}{err.status === 409 && err.fields?.domain && <Link to={`/suppliers/${err.fields.domain}`} className="ms-2 underline">باز کردن</Link>}</p>}
+      <button disabled={save.isPending || f.name.trim().length < 2 || !!existing} className="btn-triboon w-full justify-center py-3 text-[13px] disabled:opacity-50">{save.isPending ? "در حال ثبت…" : "ثبت تأمین‌کننده"}</button>
     </form>
   );
 }

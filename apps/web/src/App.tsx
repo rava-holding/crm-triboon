@@ -20,6 +20,7 @@ import CallsPage from "./pages/Calls";
 import DealsPage from "./pages/Deals";
 import ReportsPage from "./pages/Reports";
 import { SupplierDetailPage, SuppliersPage } from "./pages/Suppliers";
+import { ContactsPage } from "./pages/Contacts";
 import { AccountDetailPage, AccountsPage } from "./pages/Accounts";
 import PortalPage from "./pages/Portal";
 import { ConfirmProvider } from "./components/ConfirmDialog";
@@ -66,6 +67,7 @@ function Screen() {
           <Route path="calls" element={<Guard perm="pipeline.work"><CallsPage /></Guard>} />
           <Route path="suppliers" element={<Guard perm="pipeline.work"><SuppliersPage /></Guard>} />
           <Route path="suppliers/:id" element={<Guard perm="pipeline.work"><SupplierDetailPage /></Guard>} />
+          <Route path="contacts" element={<Guard perm="suppliers.contacts.view"><ContactsPage /></Guard>} />
           <Route path="deals" element={<Guard perm="deals.view"><DealsPage /></Guard>} />
           <Route path="accounts" element={<Guard perm="accounts.view"><AccountsPage /></Guard>} />
           <Route path="accounts/:id" element={<Guard perm="accounts.view"><AccountDetailPage /></Guard>} />

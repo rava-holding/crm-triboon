@@ -1,14 +1,15 @@
 import { useMemo, useState, type DragEvent } from "react";
 import { PipelineList } from "./PipelineList";
+import { PipelineRequests } from "./PipelineRequests";
 import { AnimatePresence, motion } from "framer-motion";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link } from "react-router";
+import { Link, useSearchParams } from "react-router";
 import {
-  ArrowLeft, CalendarClock, Clock, Coins, MessageSquare, StickyNote, ExternalLink, GitMerge, GripVertical, LayoutGrid, List, MoreVertical, PhoneCall, Trophy, UserRound, X, XCircle,
+  ArrowLeft, CalendarClock, Clock, Coins, MessageSquare, StickyNote, ExternalLink, GitMerge, GripVertical, LayoutGrid, List, ListChecks, MoreVertical, UserPlus, PhoneCall, Trophy, UserRound, X, XCircle,
 } from "lucide-react";
 import {
   LOST_REASONS, OUTCOME_LABELS, STAGES, faNum, fmtDate, addDaysIso, fmtFollowUp, fmtShort, fmtTime, fmtToman, followUpTone, fmtAgo, tehranIsoDate, stageById,
-  type BoardDto, type CallOutcome, type DashboardDto, type DealDto, type LeadCardDto, type StageId,
+  type BoardDto, type CallOutcome, type DashboardDto, type DealDto, type LeadCardDto, type RequestItemDto, type StageId,
 } from "@triboon/shared";
 import { api, ApiError } from "../lib/api";
 import { useCan, useMe } from "../lib/auth";
@@ -18,6 +19,7 @@ import { DealFormModal, type DealFormTarget } from "./DealForm";
 import { atTehran } from "../lib/followup";
 import { LogCallModal, NoteModal, type LogCallTarget } from "./LogCallModal";
 import { DealLinesSummary } from "../pages/Deals";
+import { ContactForm } from "../pages/Suppliers";
 import { assigneeSelectOptions, useAssignees } from "../lib/assignees";
 import { Avatar, Chip, colorFor, DetailModeToggle, Drawer, EmptyHint, Modal, PhoneActions, Select, initialOf } from "./ui";
 
@@ -68,11 +70,23 @@ export default function Pipeline() {
   const [menuFor, setMenuFor] = useState<string | null>(null);
   const { request, layer } = useStageMove();
 
-  const [view, setViewState] = useState<"board" | "list">(() => { try { return localStorage.getItem("pipeline.view") === "list" ? "list" : "board"; } catch { return "board"; } });
-  const setView = (v: "board" | "list") => { setViewState(v); try { localStorage.setItem("pipeline.view", v); } catch { /* ذخیره‌سازی در دسترس نیست */ } };
+  type View = "board" | "list" | "requests";
+  const [view, setViewState] = useState<View>(() => { try { const v = localStorage.getItem("pipeline.view"); return v === "list" || v === "requests" ? v : "board"; } catch { return "board"; } });
+  const setView = (v: View) => { setViewState(v); try { localStorage.setItem("pipeline.view", v); } catch { /* ذخیره‌سازی در دسترس نیست */ } };
+  // فیلتر نیاز در آدرس (?request=12) می‌ماند تا لینک‌دادن و رفرش کار کند
+  const [params, setParams] = useSearchParams();
+  const requestId = Number(params.get("request")) || null;
+  const setRequestId = (id: number | null) => setParams((p) => { const n = new URLSearchParams(p); if (id) n.set("request", String(id)); else n.delete("request"); return n; }, { replace: true });
+  const reqs = useQuery({ queryKey: ["requests", "pipeline-picker"], queryFn: () => api<RequestItemDto[]>("/requests?status=active&limit=200"), staleTime: 60_000 });
+  const reqOptions = useMemo(() => {
+    const list = (reqs.data ?? []).map((r) => ({ value: String(r.id), label: `${r.code} · ${r.title}` }));
+    if (requestId && !list.some((o) => o.value === String(requestId))) list.unshift({ value: String(requestId), label: `BTR-${requestId}` });
+    return list;
+  }, [reqs.data, requestId]);
+  const boardView = view === "requests" ? "board" : view;
   const board = useQuery({
-    queryKey: ["leads", "board", ownerId, view],
-    queryFn: () => api<BoardDto>(`/leads/board?${[ownerId ? `ownerId=${ownerId}` : "", view === "list" ? "limit=400" : ""].filter(Boolean).join("&")}`),
+    queryKey: ["leads", "board", ownerId, boardView, requestId],
+    queryFn: () => api<BoardDto>(`/leads/board?${[ownerId ? `ownerId=${ownerId}` : "", requestId ? `requestId=${requestId}` : "", boardView === "list" ? "limit=400" : ""].filter(Boolean).join("&")}`),
   });
   const dash = useQuery({ queryKey: ["dashboard"], queryFn: () => api<DashboardDto>("/dashboard"), enabled: can("dashboard.view") });
 
@@ -106,11 +120,17 @@ export default function Pipeline() {
         <Stat label="توافق ماه" value={dash.data ? `${faNum(dash.data.kpis.monthDeals)} · ${fmtShort(dash.data.kpis.monthDealsValue)}` : "—"} color="var(--color-growth)" />
         <div className="ms-auto flex flex-wrap items-center gap-2">
           <div className="me-2 flex rounded-full border border-navy/12 bg-panel p-0.5" role="group" aria-label="نحوهٔ نمایش">
-            {([["board", "کانبان", LayoutGrid], ["list", "لیست", List]] as const).map(([id, label, Icon]) => (
+            {([["board", "کانبان", LayoutGrid], ["list", "لیست", List], ["requests", "نیازها", ListChecks]] as const).map(([id, label, Icon]) => (
               <button key={id} onClick={() => setView(id)} aria-pressed={view === id}
                 className={`flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-extrabold transition ${view === id ? "bg-vio text-ink" : "text-mist hover:text-navy"}`}><Icon size={13} /> {label}</button>
             ))}
           </div>
+          {view !== "requests" && (
+            <div className="w-60 max-w-full">
+              <Select pill value={requestId ? String(requestId) : ""} onChange={(v) => setRequestId(v ? Number(v) : null)} ariaLabel="فیلتر نیاز"
+                placeholder="همهٔ نیازها" options={[{ value: "", label: "همهٔ نیازها" }, ...reqOptions]} />
+            </div>
+          )}
           <span className="text-[10px] font-black text-mist">کارشناس:</span>
           <FilterChip on={ownerId === ""} onClick={() => setOwnerId("")}>همه</FilterChip>
           {board.data?.owners.map((o) => (
@@ -119,8 +139,16 @@ export default function Pipeline() {
         </div>
       </section>
 
-      {board.isPending && <p className="py-10 text-center text-[12px] font-bold text-mist">در حال بارگذاری…</p>}
-      {board.isError && <p className="py-10 text-center text-[12px] font-bold text-rose-soft">بارگذاری تخته انجام نشد</p>}
+      {requestId && view !== "requests" && (
+        <p className="flex items-center gap-2 text-[11px] font-bold text-mist">
+          فقط سرنخ‌های نیاز <b className="ltr text-navy-deep">{reqOptions.find((o) => o.value === String(requestId))?.label}</b>
+          <button onClick={() => setRequestId(null)} className="inline-flex items-center gap-1 rounded-full bg-surface px-2 py-0.5 text-[10px] font-black text-navy hover:bg-rose-soft/10 hover:text-rose-deep" aria-label="برداشتن فیلتر نیاز"><X size={11} /> برداشتن فیلتر</button>
+        </p>
+      )}
+      {view === "requests" && <PipelineRequests ownerId={ownerId} onPick={(id) => { setRequestId(id); setView("board"); }} />}
+
+      {view !== "requests" && board.isPending && <p className="py-10 text-center text-[12px] font-bold text-mist">در حال بارگذاری…</p>}
+      {view !== "requests" && board.isError && <p className="py-10 text-center text-[12px] font-bold text-rose-soft">بارگذاری تخته انجام نشد</p>}
 
       {cols && view === "list" && <PipelineList cols={cols} onOpen={setOpenLead} onMove={request} />}
 
@@ -207,20 +235,23 @@ function LeadCard({ lead: d, stageColor, dragging, menuOpen, onMenuToggle, onMen
   const isLost = d.stage === "lost";
   const overdue = tone === "overdue" && !isWon && !isLost;
   return (
-    <div draggable onDragStart={onDragStart} onDragEnd={onDragEnd}
-      className={`drag-card group relative rounded-xl border bg-panel p-3 shadow-sm transition-shadow hover:shadow-md ${dragging ? "drag-ghost" : ""} ${
+    <div draggable onDragStart={onDragStart} onDragEnd={onDragEnd} onClick={onOpen}
+      role="button" tabIndex={0} aria-label={`باز کردن ${d.supplierName}`}
+      onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); onOpen(); } }}
+      className={`drag-card group relative cursor-pointer rounded-xl border bg-panel p-3 shadow-sm transition-shadow hover:shadow-md focus-visible:outline-2 focus-visible:outline-mint ${dragging ? "drag-ghost" : ""} ${
         isWon ? "border-growth/35" : isLost ? "border-rose-soft/25 opacity-75" : overdue ? "border-navy/10 border-s-2 border-s-rose-soft hover:border-mint/30" : "border-navy/10 hover:border-mint/30"}`}>
       <motion.div layout initial={{ opacity: 0, y: 14, scale: 0.97 }} animate={{ opacity: 1, y: 0, scale: 1 }} transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}>
         {isWon && <span className="absolute inset-x-0 top-0 h-0.5 rounded-t-xl bg-growth" />}
         {isLost && <span className="absolute inset-x-0 top-0 h-0.5 rounded-t-xl bg-rose-soft/70" />}
         <div className="flex items-start gap-2">
-          <button onClick={onOpen} className="min-w-0 flex-1 text-start">
+          <div className="min-w-0 flex-1 text-start">
             <div className="flex items-center gap-1.5">
               <h4 className="truncate text-[12px] font-black text-navy-deep" dir="ltr">{d.supplierName}</h4>
             </div>
             <p className="mt-0.5 truncate text-[10px] font-bold text-mist">{d.requestTitle}</p>
-          </button>
-          <div className="relative shrink-0">
+          </div>
+          {/* منوی انتقال جدا از «باز کردن کارت» است؛ کلیک داخلش نباید کشو را باز کند */}
+          <div className="relative shrink-0" onClick={(e) => e.stopPropagation()}>
             <button onClick={onMenuToggle} aria-label="انتقال"
               className="grid size-6.5 place-items-center rounded-lg text-mist transition hover:bg-surface hover:text-navy sm:opacity-0 sm:group-hover:opacity-100">
               <MoreVertical size={14} />
@@ -290,6 +321,7 @@ function LeadDrawer({ leadId }: { leadId: string }) {
   const can = useCan();
   const { request, layer } = useStageMove();
   const [call, setCall] = useState<LogCallTarget | null>(null);
+  const [addContact, setAddContact] = useState(false);
   const [allContacts, setAllContacts] = useState(false);
   const [noteTarget, setNote] = useState<LogCallTarget | null>(null);
   const qcDrawer = useQueryClient();
@@ -377,7 +409,10 @@ function LeadDrawer({ leadId }: { leadId: string }) {
 
         {/* ۲) مهم‌ترین کار بعدی: با چه کسی و با چه شماره‌ای تماس بگیرد */}
         <section aria-label="تماس">
-          <h4 className="mb-2 text-[11px] font-black text-navy">تماس بگیرید</h4>
+          <div className="mb-2 flex items-center justify-between">
+            <h4 className="text-[11px] font-black text-navy">تماس بگیرید</h4>
+            <button type="button" onClick={() => setAddContact(true)} className="inline-flex items-center gap-1 rounded-full bg-vio/8 px-2.5 py-1 text-[10.5px] font-extrabold text-vio transition hover:bg-vio/14"><UserPlus size={12} /> افزودن مخاطب</button>
+          </div>
           {d.contacts.length === 0 && <p className="rounded-2xl border border-dashed border-navy/15 p-4 text-center text-[12px] font-bold text-mist">مخاطبی ثبت نشده؛ هنگام «ثبت تماس» می‌توانید مخاطب اضافه کنید.</p>}
           <ul className="space-y-2">
             {d.contacts.slice(0, allContacts ? 12 : 3).map((c, i) => (
@@ -387,7 +422,7 @@ function LeadDrawer({ leadId }: { leadId: string }) {
                   <span className="block truncate text-[13px] font-extrabold text-navy-deep">{c.name ?? "بدون نام"}</span>
                   {!c.phone && <span className="text-[11px] font-bold text-mist">{c.channel === "whatsapp" ? "واتس‌اپ" : c.channel === "meet" ? "گوگل میت" : "بدون شماره"}</span>}
                 </span>
-                {c.phone && <PhoneActions phone={c.phone} display={c.phoneDisplay} size={i === 0 ? "md" : "sm"} />}
+                {c.phone && <PhoneActions phone={c.phone} display={c.phoneDisplay} />}
               </li>
             ))}
             {d.contacts.length > 3 && <li className="text-center"><button type="button" onClick={() => setAllContacts((v) => !v)} className="text-[11.5px] font-extrabold text-vio hover:underline">{allContacts ? "نمایش کمتر" : `نمایش ${faNum(d.contacts.length - 3)} مخاطب دیگر`}</button></li>}
@@ -471,6 +506,9 @@ function LeadDrawer({ leadId }: { leadId: string }) {
       )}
       <LogCallModal target={call} onClose={() => setCall(null)} />
       <NoteModal target={noteTarget} onClose={() => setNote(null)} />
+      <Modal open={addContact} onClose={() => setAddContact(false)} label="افزودن مخاطب">
+        {addContact && <ContactForm supplierId={d.supplierId} onDone={() => setAddContact(false)} />}
+      </Modal>
       {layer}
     </>
   );

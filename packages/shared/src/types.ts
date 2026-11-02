@@ -52,6 +52,14 @@ export interface SupplierListItem {
 
 export interface SupplierListDto { total: number; page: number; pageSize: number; items: SupplierListItem[] }
 
+export interface ContactListItem {
+  id: string; name: string | null; role: string | null; channel: "tel" | "whatsapp" | "meet";
+  phone: string | null; phoneDisplay: string | null; phoneRaw: string | null;
+  supplierId: string; supplierName: string; supplierDomain: string | null; doNotContact: boolean;
+  calls: number; lastCallAt: string | null;
+}
+export interface ContactListDto { total: number; limit: number; offset: number; items: ContactListItem[] }
+
 export interface SupplierFiltersDto {
   categories: { id: number; name: string }[];
   organizations: { id: number; name: string }[];
@@ -174,6 +182,8 @@ export interface RequestItemDto {
   purpose: Purpose; product: string | null; category: string | null; quantity: string | null;
   estimatedValue: number | null; createdAt: string;
   leads: { total: number; active: number; won: number; lost: number };
+  /** تعداد سرنخ در هر مرحله (فقط مرحله‌های دارای سرنخ) */
+  stages: Partial<Record<StageId, number>>;
 }
 /** فهرست صفحه‌بندی‌شدهٔ نیازها (`GET /requests?paged=1`) */
 export interface RequestPageDto { items: RequestItemDto[]; total: number; limit: number; offset: number }

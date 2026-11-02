@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { cloneElement, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactElement, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
 import { X, CheckCircle2, AlertTriangle, Info, Sparkles, Moon, Sun, ChevronDown, Check, PanelRight, Maximize2, Plus, Search as SearchIcon, Loader2, Phone } from "lucide-react";
@@ -677,5 +677,20 @@ export function MultiChips({ value, onChange, options, ariaLabel }: { value: str
       })}
       {value.length > 1 && <button type="button" onClick={() => onChange([])} className="px-2 text-[11px] font-extrabold text-mist hover:text-rose-soft">پاک‌کردن</button>}
     </div>
+  );
+}
+
+/** راهنمای شناور با هاور و فوکوس کیبورد؛ جای title بومی مرورگر (دیر و کوچک است). فقط برای توضیح، نه کار اصلی دکمه. */
+export function HoverTip({ text, children, align = "center" }: { text: string; children: ReactElement<{ "aria-describedby"?: string }>; align?: "center" | "start" | "end" }) {
+  const id = useId();
+  const pos = align === "start" ? "start-0" : align === "end" ? "end-0" : "left-1/2 -translate-x-1/2";
+  return (
+    <span className="group/tip relative inline-flex">
+      {cloneElement(children, { "aria-describedby": id })}
+      <span role="tooltip" id={id}
+        className={`popover pointer-events-none absolute top-full z-50 mt-2 w-64 max-w-[80vw] rounded-xl px-3 py-2 text-start text-[11px] font-bold leading-6 text-navy opacity-0 transition-opacity duration-100 group-hover/tip:opacity-100 group-focus-within/tip:opacity-100 ${pos}`}>
+        {text}
+      </span>
+    </span>
   );
 }

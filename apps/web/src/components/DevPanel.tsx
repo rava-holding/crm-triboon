@@ -30,7 +30,7 @@ export function DevPanel() {
     <>
       <button onClick={() => setOpen(true)} aria-label="پنل توسعه‌دهنده"
         title={impersonating ? `در پنل «${me.name}» (${ROLE_LABELS[me.role]}) هستید` : "پنل توسعه‌دهنده"}
-        className={`fixed bottom-24 left-4 z-[80] grid size-10 place-items-center rounded-full text-white shadow-lg ring-1 ring-white/10 transition hover:scale-105 lg:bottom-5 ${impersonating ? "bg-rose-soft ring-2 ring-rose-soft/40" : "bg-navy-deep text-ink"}`}>
+        className={`fixed bottom-24 left-4 z-[80] grid size-10 place-items-center rounded-full shadow-lg ring-1 transition hover:scale-105 lg:bottom-5 ${impersonating ? "bg-rose-soft text-white ring-2 ring-rose-soft/40" : "bg-panel text-navy ring-navy/15 hover:text-mint-deep"}`}>
         <FlaskConical size={18} />
       </button>
       {open && <UserPicker meId={me.id} impersonating={impersonating} actorName={status.data.actorName} onStop={() => stop.mutate()} stopping={stop.isPending} onClose={() => setOpen(false)} />}

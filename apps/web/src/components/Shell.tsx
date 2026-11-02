@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FocusEvent, type MouseEvent, type Rea
 import { AnimatePresence, motion } from "framer-motion";
 import {
   PanelRightClose, PanelRightOpen, LayoutDashboard, Radar, SquareKanban, BarChart3, Bell, Search, Handshake, PhoneCall, Clock,
-  Building2, Inbox, Settings, LogOut, Factory, Camera, Scale, ClipboardList, Plus, LayoutGrid, Target,
+  Building2, Inbox, Settings, LogOut, Factory, Camera, Scale, ClipboardList, Plus, LayoutGrid, Target, Contact,
 } from "lucide-react";
 import { Link, useLocation, useNavigate } from "react-router";
 import { useQuery } from "@tanstack/react-query";
@@ -26,6 +26,7 @@ const PAGES: Record<ViewId, Page> = {
   discovery: { label: "کشف تأمین‌کننده", short: "کشف", sub: "یافتن و امتیازدهی تأمین‌کننده برای هر نیاز", icon: Radar, perm: "pipeline.work" },
   pipeline: { label: "پایپ‌لاین", sub: "پیگیری سرنخ‌ها از اولین تماس تا توافق", icon: SquareKanban, perm: "pipeline.work" },
   suppliers: { label: "تأمین‌کننده‌ها", short: "تأمین‌کننده", sub: "همهٔ تأمین‌کننده‌ها با تاریخچهٔ تماس", icon: Factory, perm: "pipeline.work" },
+  contacts: { label: "مخاطب‌ها", short: "مخاطب", sub: "همهٔ شخص‌های تأمین‌کننده‌ها با شماره و تاریخچهٔ تماس", icon: Contact, perm: "suppliers.contacts.view" },
   deals: { label: "توافق‌ها", sub: "توافق‌های ثبت‌شده و دورهٔ تسویه", icon: Handshake, perm: "deals.view" },
   accounts: { label: "حساب‌ها", sub: "اعتبار دریافتی و اعطایی و تراز با هر طرف‌حساب", icon: Scale, perm: "accounts.view" },
   reports: { label: "گزارش و کمیسیون", short: "گزارش", sub: "عملکرد تیم، تسویهٔ ماهانه و کمیسیون توافق‌ها", icon: BarChart3, perm: "commissions.view" },
@@ -35,11 +36,11 @@ const PAGES: Record<ViewId, Page> = {
 /** منو به ترتیب جریان کار: کار امروز ← از نیاز تا سرنخ ← توافق، حساب و تسویه. تنظیمات پایین منو می‌ماند. */
 const GROUPS: { label: string; items: ViewId[] }[] = [
   { label: "کار امروز", items: ["dashboard", "calls"] },
-  { label: "فروش و تأمین", items: ["request", "discovery", "pipeline", "suppliers"] },
+  { label: "فروش و تأمین", items: ["request", "discovery", "pipeline", "suppliers", "contacts"] },
   { label: "توافق و مالی", items: ["deals", "accounts", "reports"] },
 ];
 /** نوار پایین موبایل: چهار صفحهٔ پرکاربرد هر نقش؛ بقیه در «بیشتر». */
-const MOBILE_ORDER: ViewId[] = ["dashboard", "calls", "pipeline", "request", "deals", "accounts", "reports", "suppliers", "discovery"];
+const MOBILE_ORDER: ViewId[] = ["dashboard", "calls", "pipeline", "request", "deals", "accounts", "reports", "suppliers", "contacts", "discovery"];
 
 /** نمای جاری؛ برای آدرس ناشناخته null تا منو چیزی را فعال نشان ندهد و عنوان «پیدا نشد» شود. */
 function useCurrentView(): ViewId | null {
@@ -569,10 +570,15 @@ function NotifBell() {
       <AnimatePresence>
         {open && (
           <motion.div initial={{ opacity: 0, y: 6, scale: 0.98 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 6, scale: 0.98 }}
-            className="glass-strong absolute left-0 top-full z-50 mt-2 w-[300px] max-w-[calc(100vw-2rem)] overflow-hidden rounded-2xl p-1.5">
+            className="popover absolute left-0 top-full z-50 mt-2.5 flex max-h-[min(30rem,calc(100dvh-5rem))] w-[330px] max-w-[calc(100vw-2rem)] origin-top-left flex-col overflow-hidden rounded-2xl">
+            <div className="flex items-center justify-between border-b border-navy/8 px-4 py-3">
+              <p className="text-[12.5px] font-black text-navy-deep">اعلان‌ها</p>
+              {unread > 0 && <span className="rounded-full bg-mint/12 px-2 py-0.5 text-[10.5px] font-black text-mint-deep">{faNum(unread)} کار منتظر</span>}
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
             <p className="px-3 pb-1 pt-2 text-[10.5px] font-black text-mist">پیگیری‌های سررسیده</p>
             {fresh.map((r) => (
-              <button key={`as-${r.id}`} onClick={() => { navigate(`/request/${r.id}`); setOpen(false); }} className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-start transition hover:bg-surface/70">
+              <button key={`as-${r.id}`} onClick={() => { navigate(`/request/${r.id}`); setOpen(false); }} className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-start transition hover:bg-mint/8">
                 <span className="grid size-7 shrink-0 place-items-center rounded-full bg-vio/10 text-vio"><Inbox size={14} /></span>
                 <span className="min-w-0 flex-1"><span className="block truncate text-[11.5px] font-extrabold text-navy-deep">نیاز تازه به شما اساین شد</span><span className="block truncate text-[10.5px] font-bold text-mist">{r.code} · {r.title}</span></span>
               </button>
@@ -584,7 +590,7 @@ function NotifBell() {
               const overdue = followUpTone(at) === "overdue";
               return (
                 <button key={i.leadId} onClick={() => { setOpenLead(i.leadId); setOpen(false); }}
-                  className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-start transition hover:bg-surface/70">
+                  className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-start transition hover:bg-mint/8">
                   <span className={`grid size-7 shrink-0 place-items-center rounded-full ${overdue ? "bg-rose-soft/10 text-rose-deep" : "bg-gold/15 text-gold-deep"}`}>{overdue ? <PhoneCall size={14} /> : <Clock size={14} />}</span>
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-[11.5px] font-extrabold text-navy-deep" dir="auto">{i.supplier.name}</span>
@@ -597,19 +603,20 @@ function NotifBell() {
               <>
                 <p className="px-3 pb-1 pt-3 text-[10.5px] font-black text-mist">امروز، بعداً</p>
                 {later.slice(0, 4).map((i) => (
-                  <button key={i.leadId} onClick={() => { setOpenLead(i.leadId); setOpen(false); }} className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-start transition hover:bg-surface/70">
+                  <button key={i.leadId} onClick={() => { setOpenLead(i.leadId); setOpen(false); }} className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-start transition hover:bg-mint/8">
                     <span className="grid size-7 shrink-0 place-items-center rounded-full bg-surface text-mist"><Clock size={14} /></span>
                     <span className="min-w-0 flex-1"><span className="block truncate text-[11.5px] font-extrabold text-navy-deep" dir="auto">{i.supplier.name}</span><span className="block text-[10.5px] font-bold text-mist">{fmtFollowUp(i.nextFollowUpAt ? new Date(i.nextFollowUpAt) : null)}</span></span>
                   </button>
                 ))}
               </>
             )}
+            </div>
             {perm === "default" && (
-              <button onClick={() => void Notification.requestPermission().then((p) => setPerm(p))} className="mt-1.5 w-full rounded-xl bg-mint/10 px-3 py-2 text-start text-[11px] font-extrabold text-mint-deep hover:bg-mint/15">
+              <button onClick={() => void Notification.requestPermission().then((p) => setPerm(p))} className="border-t border-navy/8 bg-mint/8 px-4 py-2.5 text-start text-[11px] font-extrabold text-mint-deep transition hover:bg-mint/14">
                 فعال‌سازی اعلان مرورگر — وقتی در تب دیگری هستید هم خبر می‌دهد
               </button>
             )}
-            {perm === "denied" && <p className="px-3 py-2 text-[10.5px] font-bold text-mist">اعلان مرورگر مسدود است؛ از تنظیمات سایت در مرورگر بازش کنید.</p>}
+            {perm === "denied" && <p className="border-t border-navy/8 bg-surface/40 px-4 py-2.5 text-[10.5px] font-bold text-mist">اعلان مرورگر مسدود است؛ از تنظیمات سایت در مرورگر بازش کنید.</p>}
           </motion.div>
         )}
       </AnimatePresence>
