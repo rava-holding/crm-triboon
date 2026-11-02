@@ -29,7 +29,7 @@ export default function RequestDetailPage() {
   const confirm = useConfirm();
 
   const q = useQuery({ queryKey: ["requests", "detail", id], queryFn: () => api<RequestDetailDto>(`/requests/${id}`), retry: false });
-  usePageTitle(q.data ? `${q.data.code} · ${q.data.title}` : null);
+  usePageTitle(q.data ? q.data.title : null);
   const timeline = useQuery({ queryKey: ["requests", "timeline", id], queryFn: () => api<TimelineItemDto[]>(`/requests/${id}/timeline`), enabled: ops });
   const refresh = () => { for (const k of ["requests", "leads", "dashboard"]) qc.invalidateQueries({ queryKey: [k] }); };
   const onError = (e: unknown) => toast(e instanceof ApiError ? e.message : "انجام نشد", "danger");
@@ -99,7 +99,6 @@ export default function RequestDetailPage() {
         <div className="flex flex-wrap items-start gap-4">
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="ltr rounded-lg bg-vio/8 px-2 py-1 text-[10px] font-black text-vio">{r.code}</span>
               <Chip tone={STATUS_TONE[r.status]}>{REQUEST_STATUS_LABELS[r.status]}</Chip>
             </div>
             <h2 className="mt-2 text-xl font-black text-navy-deep">{r.title}</h2>

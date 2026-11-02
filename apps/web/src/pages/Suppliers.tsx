@@ -317,7 +317,7 @@ export function SupplierDetailPage() {
                   <div className="min-w-0 flex-1">
                     <button onClick={() => setOpenLead(l.id)} title="باز کردن کارت سرنخ" className="block max-w-full truncate text-start text-[12.5px] font-extrabold text-navy-deep hover:underline">{l.requestTitle}</button>
                     <div className="mt-0.5 text-[10.5px] font-bold text-mist">
-                      {l.requestCode}{l.organization ? ` · ${l.organization}` : ""}
+                      {l.organization ?? ""}
                       {l.nextFollowUpAt && ` · پیگیری ${fmtFollowUp(new Date(l.nextFollowUpAt))}`}
                       {l.loseReason && ` · ${l.loseReason}`}
                     </div>
@@ -605,7 +605,7 @@ function AddSupplierForm({ onDone }: { onDone: (id: string) => void }) {
       <fieldset className="space-y-1.5">
         <legend className="mb-1 text-[11px] font-black text-vio">افزودن به پایپ‌لاین</legend>
         <UiSelect value={requestId} onChange={setRequestId} ariaLabel="نیاز" placeholder="بدون نیاز (فقط ثبت در فهرست)"
-          options={[{ value: "", label: "بدون نیاز (فقط ثبت در فهرست)" }, ...(reqs.data ?? []).map((r) => ({ value: String(r.id), label: `${r.code} · ${r.title}` }))]} />
+          options={[{ value: "", label: "بدون نیاز (فقط ثبت در فهرست)" }, ...(reqs.data ?? []).map((r) => ({ value: String(r.id), label: r.title }))]} />
         <p className="text-[10.5px] font-bold text-mist">با انتخاب نیاز، تأمین‌کننده مستقیم در مرحلهٔ «جدید» همان نیاز قرار می‌گیرد.</p>
       </fieldset>
 

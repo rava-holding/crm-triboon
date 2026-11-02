@@ -14,7 +14,7 @@ import { api } from "../lib/api";
 import { useApp, useDetailTitle, VIEW_PATHS, type ViewId } from "../lib/store";
 import { useCan, useLogout, useMe } from "../lib/auth";
 import { ProfileModal } from "./ProfileModal";
-import { Avatar, Modal, ThemeToggle, Toasts, TriboonLockup, TriboonMark } from "./ui";
+import { Avatar, GlobalTips, Modal, ThemeToggle, Toasts, TriboonLockup, TriboonMark } from "./ui";
 
 interface Page { label: string; short?: string; sub: string; icon: typeof Radar; perm: Permission }
 
@@ -159,6 +159,7 @@ export function Shell({ children }: { children: ReactNode }) {
       </div>
       <MobileTabBar />
       <Toasts />
+      <GlobalTips />
     </div>
   );
 }
@@ -278,7 +279,7 @@ function MyRequests() {
           const active = pathname === `/request/${r.id}`;
           return (
             <li key={r.id}>
-              <Link to={`/request/${r.id}`} aria-current={active ? "page" : undefined} title={`${r.code} · ${r.title} (${REQUEST_STATUS_LABELS[r.status]})`}
+              <Link to={`/request/${r.id}`} aria-current={active ? "page" : undefined} title={`${r.title} (${REQUEST_STATUS_LABELS[r.status]})`}
                 className={`flex items-center gap-2.5 rounded-xl px-3 py-1.5 text-[12px] font-bold transition-colors ${active ? "bg-mint/10 text-mint-deep" : "text-navy/85 hover:bg-surface/70 hover:text-navy-deep"}`}>
                 <span aria-hidden className={`size-2 shrink-0 rounded-full ${r.status === "open" ? "bg-gold" : "bg-vio"}`} />
                 <span className="min-w-0 flex-1 truncate">{r.title}</span>
@@ -447,7 +448,7 @@ function Finder({ shortcut = false }: { shortcut?: boolean }) {
   const reqs = useQuery({ queryKey: ["requests", "find", term], queryFn: () => api<RequestItemDto[]>(`/requests?q=${encodeURIComponent(term)}&limit=4`), enabled });
   const sups = useQuery({ queryKey: ["suppliers", "find", term], queryFn: () => api<SupplierListDto>(`/suppliers?q=${encodeURIComponent(term)}`), enabled: enabled && can("pipeline.work") });
   const hits: Hit[] = [
-    ...(reqs.data ?? []).slice(0, 4).map((r): Hit => ({ key: `r${r.id}`, to: `/request/${r.id}`, kind: "request", title: r.title, meta: r.code })),
+    ...(reqs.data ?? []).slice(0, 4).map((r): Hit => ({ key: `r${r.id}`, to: `/request/${r.id}`, kind: "request", title: r.title, meta: r.organization ?? null })),
     ...(sups.data?.items ?? []).slice(0, 5).map((s): Hit => ({ key: `s${s.id}`, to: `/suppliers/${s.id}`, kind: "supplier", title: s.name, meta: s.domain && s.domain !== s.name ? s.domain : null })),
   ];
   const loading = enabled && (reqs.isFetching || sups.isFetching) && hits.length === 0;
@@ -580,7 +581,7 @@ function NotifBell() {
             {fresh.map((r) => (
               <button key={`as-${r.id}`} onClick={() => { navigate(`/request/${r.id}`); setOpen(false); }} className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-start transition hover:bg-mint/8">
                 <span className="grid size-7 shrink-0 place-items-center rounded-full bg-vio/10 text-vio"><Inbox size={14} /></span>
-                <span className="min-w-0 flex-1"><span className="block truncate text-[11.5px] font-extrabold text-navy-deep">نیاز تازه به شما اساین شد</span><span className="block truncate text-[10.5px] font-bold text-mist">{r.code} · {r.title}</span></span>
+                <span className="min-w-0 flex-1"><span className="block truncate text-[11.5px] font-extrabold text-navy-deep">نیاز تازه به شما اساین شد</span><span className="block truncate text-[10.5px] font-bold text-mist">{r.title}</span></span>
               </button>
             ))}
             {items.length === 0 && fresh.length === 0 && <p className="px-3 py-4 text-center text-[11px] font-bold text-mist">پیگیری سررسیده‌ای نیست</p>}

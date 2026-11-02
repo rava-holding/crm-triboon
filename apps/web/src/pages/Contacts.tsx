@@ -39,7 +39,7 @@ export function ContactsPage() {
     <div className="space-y-4">
       <section className="glass space-y-3 rounded-3xl px-5 py-4">
         <div className="flex flex-wrap items-center gap-3">
-          <div className="relative min-w-0 flex-1 sm:max-w-sm">
+          <div className="relative min-w-0 basis-full sm:flex-1 sm:basis-auto sm:max-w-sm">
             <Search size={14} className="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 text-mist/60" />
             <input value={term} onChange={(e) => setTerm(e.target.value)} placeholder="جست‌وجوی نام، سمت، شماره یا تأمین‌کننده…" aria-label="جست‌وجوی مخاطب" className="field rounded-full! py-2.5! pr-10! text-[12px]" />
           </div>
@@ -70,10 +70,7 @@ export function ContactsPage() {
                 </div>
                 <div className="flex items-center gap-2">
                   {c.phone ? (
-                    <>
-                      <span className="ltr text-[11.5px] font-bold tabular-nums text-navy">{c.phoneDisplay}</span>
-                      <PhoneActions phone={c.phone} display={c.phoneDisplay} size="sm" />
-                    </>
+                    <PhoneActions phone={c.phone} display={c.phoneDisplay} size="sm" />
                   ) : <span className="text-[10.5px] font-bold text-mist" dir="ltr">{c.phoneRaw ?? "بدون شماره"}</span>}
                 </div>
                 <div className="flex w-28 flex-col text-[10.5px] font-bold text-mist">
@@ -82,7 +79,7 @@ export function ContactsPage() {
                 </div>
                 {c.doNotContact && <span className="rounded-full bg-rose-soft/10 px-2 py-0.5 text-[9.5px] font-black text-rose-deep">تماس نگیرید</span>}
                 <button onClick={() => setEditing({ supplierId: c.supplierId, supplierName: c.supplierName, edit: c })} aria-label={`ویرایش ${c.name ?? "مخاطب"}`} title="ویرایش"
-                  className="grid size-8 place-items-center rounded-full text-mist transition hover:bg-surface hover:text-navy"><Pencil size={14} /></button>
+                  className="ms-auto grid size-8 place-items-center rounded-full text-mist transition hover:bg-surface hover:text-navy"><Pencil size={14} /></button>
               </li>
             ))}
           </ul>

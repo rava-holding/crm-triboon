@@ -1,11 +1,12 @@
 import { useMemo, useState, type DragEvent } from "react";
 import { PipelineList } from "./PipelineList";
 import { PipelineRequests } from "./PipelineRequests";
+import { PipelineToolbar } from "./PipelineToolbar";
 import { AnimatePresence, motion } from "framer-motion";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router";
 import {
-  ArrowLeft, CalendarClock, Clock, Coins, MessageSquare, StickyNote, ExternalLink, GitMerge, GripVertical, LayoutGrid, List, ListChecks, MoreVertical, UserPlus, PhoneCall, Trophy, UserRound, X, XCircle,
+  ArrowLeft, CalendarClock, Clock, Coins, MessageSquare, StickyNote, ExternalLink, GitMerge, GripVertical, MoreVertical, UserPlus, PhoneCall, Trophy, UserRound, X, XCircle,
 } from "lucide-react";
 import {
   LOST_REASONS, OUTCOME_LABELS, STAGES, faNum, fmtDate, addDaysIso, fmtFollowUp, fmtShort, fmtTime, fmtToman, followUpTone, fmtAgo, tehranIsoDate, stageById,
@@ -79,8 +80,8 @@ export default function Pipeline() {
   const setRequestId = (id: number | null) => setParams((p) => { const n = new URLSearchParams(p); if (id) n.set("request", String(id)); else n.delete("request"); return n; }, { replace: true });
   const reqs = useQuery({ queryKey: ["requests", "pipeline-picker"], queryFn: () => api<RequestItemDto[]>("/requests?status=active&limit=200"), staleTime: 60_000 });
   const reqOptions = useMemo(() => {
-    const list = (reqs.data ?? []).map((r) => ({ value: String(r.id), label: `${r.code} · ${r.title}` }));
-    if (requestId && !list.some((o) => o.value === String(requestId))) list.unshift({ value: String(requestId), label: `BTR-${requestId}` });
+    const list = (reqs.data ?? []).map((r) => ({ value: String(r.id), label: r.title }));
+    if (requestId && !list.some((o) => o.value === String(requestId))) list.unshift({ value: String(requestId), label: "نیاز انتخاب‌شده" });
     return list;
   }, [reqs.data, requestId]);
   const boardView = view === "requests" ? "board" : view;
@@ -110,7 +111,8 @@ export default function Pipeline() {
 
   return (
     <div className="space-y-4">
-      <section className="glass flex flex-wrap items-center gap-x-6 gap-y-3 rounded-3xl px-5 py-4">
+      <section className="glass rounded-3xl px-5 py-4">
+       <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
         <Stat label="کارت فعال" value={faNum(active)} color="var(--color-vio)" />
         <Divider />
         <Stat label="ارزش در مذاکره" value={talkValue > 0 ? fmtShort(talkValue) : "—"} color="var(--color-gold-deep)" />
@@ -118,31 +120,17 @@ export default function Pipeline() {
         <Stat label="پیگیری سررسیده" value={dash.data ? faNum(dash.data.kpis.dueNow) : "—"} color="#c8193f" />
         <Divider />
         <Stat label="توافق ماه" value={dash.data ? `${faNum(dash.data.kpis.monthDeals)} · ${fmtShort(dash.data.kpis.monthDealsValue)}` : "—"} color="var(--color-growth)" />
-        <div className="ms-auto flex flex-wrap items-center gap-2">
-          <div className="me-2 flex rounded-full border border-navy/12 bg-panel p-0.5" role="group" aria-label="نحوهٔ نمایش">
-            {([["board", "کانبان", LayoutGrid], ["list", "لیست", List], ["requests", "نیازها", ListChecks]] as const).map(([id, label, Icon]) => (
-              <button key={id} onClick={() => setView(id)} aria-pressed={view === id}
-                className={`flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-extrabold transition ${view === id ? "bg-vio text-ink" : "text-mist hover:text-navy"}`}><Icon size={13} /> {label}</button>
-            ))}
-          </div>
-          {view !== "requests" && (
-            <div className="w-60 max-w-full">
-              <Select pill value={requestId ? String(requestId) : ""} onChange={(v) => setRequestId(v ? Number(v) : null)} ariaLabel="فیلتر نیاز"
-                placeholder="همهٔ نیازها" options={[{ value: "", label: "همهٔ نیازها" }, ...reqOptions]} />
-            </div>
-          )}
-          <span className="text-[10px] font-black text-mist">کارشناس:</span>
-          <FilterChip on={ownerId === ""} onClick={() => setOwnerId("")}>همه</FilterChip>
-          {board.data?.owners.map((o) => (
-            <FilterChip key={o.id} on={ownerId === o.id} onClick={() => setOwnerId(o.id)}>{o.id === me.id ? `${o.name} (من)` : o.name}</FilterChip>
-          ))}
-        </div>
+       </div>
+       <div className="mt-3.5 border-t border-navy/8 pt-3.5">
+        <PipelineToolbar view={view} onView={setView} meId={me.id} meName={me.name} owners={board.data?.owners ?? []}
+          ownerId={ownerId} onOwner={setOwnerId} requests={reqOptions} requestId={requestId} onRequest={setRequestId} />
+       </div>
       </section>
 
-      {requestId && view !== "requests" && (
-        <p className="flex items-center gap-2 text-[11px] font-bold text-mist">
-          فقط سرنخ‌های نیاز <b className="ltr text-navy-deep">{reqOptions.find((o) => o.value === String(requestId))?.label}</b>
-          <button onClick={() => setRequestId(null)} className="inline-flex items-center gap-1 rounded-full bg-surface px-2 py-0.5 text-[10px] font-black text-navy hover:bg-rose-soft/10 hover:text-rose-deep" aria-label="برداشتن فیلتر نیاز"><X size={11} /> برداشتن فیلتر</button>
+      {cols && view !== "requests" && (ownerId || requestId) && STAGES.every((st) => cols[st.id].total === 0) && (
+        <p className="flex flex-wrap items-center gap-2 rounded-2xl border border-dashed border-navy/15 px-4 py-3 text-[12px] font-bold text-mist">
+          با این فیلترها سرنخی پیدا نشد.
+          <button onClick={() => { setOwnerId(""); setRequestId(null); }} className="font-extrabold text-vio underline">پاک‌کردن فیلترها</button>
         </p>
       )}
       {view === "requests" && <PipelineRequests ownerId={ownerId} onPick={(id) => { setRequestId(id); setView("board"); }} />}
@@ -215,13 +203,6 @@ function Stat({ label, value, color }: { label: string; value: string; color: st
   );
 }
 const Divider = () => <span className="hidden h-8 w-px bg-navy/10 sm:block" />;
-function FilterChip({ children, on, onClick }: { children: React.ReactNode; on: boolean; onClick: () => void }) {
-  return (
-    <button onClick={onClick} className={`rounded-full border px-3 py-1 text-[10.5px] font-extrabold transition ${on ? "border-vio bg-vio text-ink" : "border-navy/12 bg-panel text-mist hover:text-navy"}`}>
-      {children}
-    </button>
-  );
-}
 
 /* ---------- کارت ---------- */
 function LeadCard({ lead: d, stageColor, dragging, menuOpen, onMenuToggle, onMenuClose, onDragStart, onDragEnd, onMove, onOpen }: {
@@ -276,7 +257,6 @@ function LeadCard({ lead: d, stageColor, dragging, menuOpen, onMenuToggle, onMen
           </div>
         </div>
         <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
-          <span className="ltr rounded-md bg-vio/8 px-1.5 py-0.5 text-[8.5px] font-black text-vio">{d.requestCode}</span>
           {d.organization && <span className="rounded-md px-1.5 py-0.5 text-[9px] font-black" style={{ background: stageColor + "1a", color: stageColor }}>{d.organization}</span>}
           {isLost && d.loseReason && <Chip tone="rose">{d.loseReason}</Chip>}
         </div>
@@ -355,7 +335,6 @@ function LeadDrawer({ leadId }: { leadId: string }) {
           <span className="inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-black text-white" style={{ background: st.color }}>
             {d.stage === "won" ? <Trophy size={11} /> : d.stage === "lost" ? <XCircle size={11} /> : <span className="size-1.5 rounded-full bg-white/90" />} {st.title}
           </span>
-          <span className="ltr rounded-md bg-panel/80 px-2 py-0.5 text-[9.5px] font-black text-vio">{d.requestCode}</span>
           <span className="ms-auto flex items-center gap-2">
             <DetailModeToggle />
             <button onClick={() => setOpenLead(null)} className="grid size-8 place-items-center rounded-full bg-panel/80 text-mist transition hover:text-navy" aria-label="بستن"><X size={15} /></button>

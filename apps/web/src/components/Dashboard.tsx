@@ -150,7 +150,6 @@ export default function Dashboard() {
               {d.requests.map((r) => (
                 <button key={r.id} onClick={() => navigate(`/request/${r.id}`)}
                   className="light-inset flex w-full items-center gap-3 rounded-2xl p-3 text-start transition hover:border-mint/30 hover:bg-panel">
-                  <span className="ltr rounded-lg bg-vio/8 px-2 py-1 text-[9.5px] font-black text-vio">{r.code}</span>
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-[12.5px] font-extrabold text-navy-deep">{r.title}</span>
                     <span className="mt-0.5 block text-[10.5px] font-bold text-mist">{[r.organization, r.quantity, r.estimatedValue ? fmtShort(r.estimatedValue) : null].filter(Boolean).join(" · ") || "—"}</span>
@@ -251,7 +250,6 @@ function TeamPulse() {
         <div className="space-y-2">
           {mine.data?.slice(0, 5).map((r) => (
             <button key={r.id} onClick={() => navigate(`/request/${r.id}`)} className="light-inset flex w-full items-center gap-3 rounded-2xl p-3 text-start hover:border-mint/30">
-              <span className="ltr rounded-lg bg-vio/8 px-2 py-1 text-[9.5px] font-black text-vio">{r.code}</span>
               <span className="min-w-0 flex-1 truncate text-[12.5px] font-extrabold text-navy-deep">{r.title}</span>
               <Chip tone="gold">{faNum(r.leads.active)} در جریان</Chip>
             </button>
