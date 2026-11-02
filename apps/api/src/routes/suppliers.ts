@@ -23,12 +23,23 @@ const PatchBody = z.object({
 
 const ContactBody = z.object({ name: z.string().trim().max(80).nullable().optional(), phone: z.string().trim().max(40).nullable().optional(), role: z.string().trim().max(60).nullable().optional() });
 
+const NewContact = z.object({
+  name: z.string().trim().max(80).nullish().transform((v) => v || null),
+  role: z.string().trim().max(60).nullish().transform((v) => v || null),
+  phone: z.string().trim().max(40).nullish().transform((v) => v || null),
+  /** کانال ترجیحی؛ وقتی ندهند از نوع شماره (موبایل/ثابت) حدس زده می‌شود */
+  channel: z.enum(["tel", "whatsapp", "meet"]).optional(),
+});
+
 const CreateBody = z.object({
   name: z.string().trim().min(2, "نام را وارد کنید").max(200),
   domain: z.string().trim().max(200).optional(),
   city: z.string().trim().max(80).optional(),
+  notes: z.string().trim().max(2000).optional(),
+  /** برای سازگاری با MCP و فرم قدیمی: یک مخاطب */
   contactName: z.string().trim().max(120).optional(),
   phone: z.string().trim().max(40).optional(),
+  contacts: z.array(NewContact).max(10).optional(),
 });
 
 /** همهٔ مسیرهای این فایل شمارهٔ تماس را برمی‌گردانند؛ فقط نقش‌های دارای pipeline.work. */
@@ -155,14 +166,21 @@ export function supplierRoutes(deps: AppDeps) {
         const [dup] = await db.select({ id: suppliers.id, name: suppliers.name }).from(suppliers).where(eq(suppliers.domain, domain));
         if (dup) fail(409, `این دامنه قبلاً با نام «${dup.name}» ثبت شده است`, { domain: dup.id });
       }
-      const phone = body.phone ? normalizePhone(body.phone) : null;
-      if (phone && !phone.phone && !phone.raw) fail(400, "شماره نامعتبر است", { phone: "نامعتبر" });
+      // فرم قدیمی (contactName/phone) و فهرست contacts یکی می‌شوند
+      const incoming = [...(body.contacts ?? []), ...(body.contactName || body.phone ? [{ name: body.contactName ?? null, role: null, phone: body.phone ?? null, channel: undefined }] : [])];
+      const seen = new Set<string>();
+      const rows: { name: string | null; role: string | null; phone: string | null; phoneRaw: string | null; channel: "tel" | "whatsapp" | "meet" }[] = [];
+      incoming.forEach((ct, i) => {
+        if (!ct.name && !ct.phone) return;
+        const p = ct.phone ? normalizePhone(ct.phone) : null;
+        if (p && !p.phone && !p.raw) fail(400, "شماره نامعتبر است", { [`contacts.${i}.phone`]: "نامعتبر", phone: "نامعتبر" });
+        if (p?.phone) { if (seen.has(p.phone)) return; seen.add(p.phone); }
+        rows.push({ name: ct.name, role: ct.role, phone: p?.phone ?? null, phoneRaw: p?.raw ?? null, channel: ct.channel ?? p?.channel ?? "tel" });
+      });
       const id = await db.transaction(async (tx) => {
-        const [s] = await tx.insert(suppliers).values({ name: body.name, nameKey: squashKey(body.name), domain, city: body.city ?? null, source: "manual" }).returning({ id: suppliers.id });
-        if (phone || body.contactName) {
-          await tx.insert(contacts).values({ supplierId: s.id, name: body.contactName ?? null, phone: phone?.phone ?? null, phoneRaw: phone?.raw ?? null, channel: phone?.channel ?? "tel" });
-        }
-        await audit(tx, { actorId: c.var.user.id, action: "create", entity: "supplier", entityId: s.id, after: body });
+        const [s] = await tx.insert(suppliers).values({ name: body.name, nameKey: squashKey(body.name), domain, city: body.city ?? null, notes: body.notes || null, source: "manual" }).returning({ id: suppliers.id });
+        if (rows.length) await tx.insert(contacts).values(rows.map((r) => ({ supplierId: s.id, ...r })));
+        await audit(tx, { actorId: c.var.user.id, action: "create", entity: "supplier", entityId: s.id, after: { ...body, contacts: rows.length } });
         return s.id;
       });
       return c.json({ id }, 201);

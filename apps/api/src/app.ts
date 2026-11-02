@@ -11,6 +11,7 @@ import { passwordResetRoutes } from "./routes/password-reset";
 import { organizationRoutes, userRoutes } from "./routes/users";
 import { settingRoutes } from "./routes/settings";
 import { supplierRoutes } from "./routes/suppliers";
+import { contactRoutes } from "./routes/contacts";
 import { callRoutes } from "./routes/calls";
 import { dealRoutes } from "./routes/deals";
 import { listRoutes } from "./routes/lists";
@@ -55,6 +56,7 @@ export function createApp(deps: AppDeps) {
   app.route("/organizations", organizationRoutes(deps));
   app.route("/settings", settingRoutes(deps));
   app.route("/suppliers", supplierRoutes(deps));
+  app.route("/contacts", contactRoutes(deps));
   app.route("/calls", callRoutes(deps));
   app.route("/deals", dealRoutes(deps));
   app.route("/barter-lists", listRoutes(deps));

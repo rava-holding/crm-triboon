@@ -1,13 +1,14 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router";
 
-export type ViewId = "dashboard" | "calls" | "suppliers" | "deals" | "accounts" | "request" | "discovery" | "pipeline" | "reports" | "settings";
+export type ViewId = "dashboard" | "calls" | "suppliers" | "contacts" | "deals" | "accounts" | "request" | "discovery" | "pipeline" | "reports" | "settings";
 
 /** مسیر هر نما */
 export const VIEW_PATHS: Record<ViewId, string> = {
   dashboard: "/",
   calls: "/calls",
   suppliers: "/suppliers",
+  contacts: "/contacts",
   deals: "/deals",
   accounts: "/accounts",
   request: "/request",

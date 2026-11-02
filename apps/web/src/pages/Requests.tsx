@@ -60,6 +60,25 @@ export default function RequestsPage() {
     onError: (e) => toast(e instanceof ApiError ? e.message : "اساین نشد", "danger"),
   });
 
+  // اساین گروهی: انتخاب چند نیاز و سپردن همه به یک نفر
+  const [picked, setPicked] = useState<Set<number>>(new Set());
+  const [bulkTo, setBulkTo] = useState("");
+  const [cascade, setCascade] = useState(false);
+  const selectable = (list.data?.items ?? []).filter((r) => r.status !== "done" && r.status !== "cancelled");
+  const allOnPage = selectable.length > 0 && selectable.every((r) => picked.has(r.id));
+  const togglePick = (id: number) => setPicked((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  const togglePage = () => setPicked((s) => { const n = new Set(s); for (const r of selectable) { if (allOnPage) n.delete(r.id); else n.add(r.id); } return n; });
+  const assignBulk = useMutation({
+    mutationFn: () => api<{ assigned: number; unchanged: number; skipped: number; leadsMoved: number }>("/requests/assign-bulk", { method: "POST", body: { requestIds: [...picked], assigneeId: bulkTo, cascadeLeads: cascade } }),
+    onSuccess: (r) => {
+      for (const k of ["requests", "dashboard", "leads"]) qc.invalidateQueries({ queryKey: [k] });
+      const name = assignees.data?.find((a) => a.id === bulkTo)?.name ?? "کارشناس";
+      toast(`${faNum(r.assigned)} نیاز به ${name} سپرده شد${r.unchanged ? ` · ${faNum(r.unchanged)} از قبل با او بود` : ""}${r.leadsMoved ? ` · ${faNum(r.leadsMoved)} سرنخ منتقل شد` : ""}`, "success");
+      setPicked(new Set()); setBulkTo("");
+    },
+    onError: (e) => toast(e instanceof ApiError ? e.message : "اساین گروهی انجام نشد", "danger"),
+  });
+
   // پنجرهٔ ثبت: با ‎#new در آدرس باز است؛ دکمهٔ «بازگشت» مرورگر/موبایل هم آن را می‌بندد
   const newOpen = location.hash === "#new";
   const [dirty, setDirty] = useState(false);
@@ -116,8 +135,16 @@ export default function RequestsPage() {
             </div>
           )
         )}
+        {canAssign && selectable.length > 0 && (
+          <label className="flex w-fit cursor-pointer items-center gap-2 px-1 text-[11.5px] font-extrabold text-mist hover:text-navy">
+            <input type="checkbox" checked={allOnPage} onChange={togglePage} className="size-4 accent-[var(--color-mint)]" />
+            انتخاب همهٔ نیازهای این صفحه
+          </label>
+        )}
         {list.data?.items.map((r) => (
-          <div key={r.id} className="light-inset flex flex-wrap items-center gap-x-3 gap-y-2 rounded-2xl p-3 sm:px-4">
+          <div key={r.id} className={`light-inset flex flex-wrap items-center gap-x-3 gap-y-2 rounded-2xl p-3 transition sm:px-4 ${picked.has(r.id) ? "ring-2 ring-mint/50" : ""}`}>
+            {canAssign && <input type="checkbox" checked={picked.has(r.id)} disabled={r.status === "done" || r.status === "cancelled"} onChange={() => togglePick(r.id)}
+              aria-label={`انتخاب ${r.code}`} className="size-4 shrink-0 accent-[var(--color-mint)] disabled:opacity-30" />}
             <span className="ltr shrink-0 rounded-lg bg-vio/8 px-2 py-1 text-[10px] font-black text-vio">{r.code}</span>
             <div className="min-w-[160px] flex-1">
               <Link to={`/request/${r.id}`} className="block max-w-full truncate text-start text-[13px] font-extrabold text-navy-deep hover:underline">{r.title}</Link>
@@ -145,6 +172,24 @@ export default function RequestsPage() {
           </div>
         ))}
       </div>
+
+      {picked.size > 0 && (
+        <div role="region" aria-label="اساین گروهی" className="popover sticky bottom-4 z-30 mt-4 flex flex-wrap items-center gap-x-4 gap-y-2.5 rounded-2xl px-4 py-3">
+          <span className="text-[12.5px] font-black text-navy-deep">{faNum(picked.size)} نیاز انتخاب شد</span>
+          <div className="w-52 max-w-full">
+            <Select pill value={bulkTo} onChange={setBulkTo} ariaLabel="سپردن به" placeholder="سپردن به…"
+              options={[{ value: "", label: "سپردن به…" }, ...(assignees.data ?? []).map((a) => ({ value: a.id, label: a.name }))]} />
+          </div>
+          <label className="flex cursor-pointer items-center gap-2 text-[11.5px] font-bold text-mist">
+            <input type="checkbox" checked={cascade} onChange={(e) => setCascade(e.target.checked)} className="size-4 accent-[var(--color-mint)]" />
+            سرنخ‌های باز هم به او منتقل شود
+          </label>
+          <span className="ms-auto flex items-center gap-2">
+            <button onClick={() => setPicked(new Set())} className="btn-ghost px-4 py-2 text-[12px]">لغو انتخاب</button>
+            <button disabled={!bulkTo || assignBulk.isPending} onClick={() => assignBulk.mutate()} className="btn-triboon px-5 py-2 text-[12px] disabled:opacity-50">{assignBulk.isPending ? "در حال اساین…" : "اساین"}</button>
+          </span>
+        </div>
+      )}
 
       {pages > 1 && (
         <nav aria-label="صفحه‌بندی نیازها" className="mt-5 flex items-center justify-between gap-2">

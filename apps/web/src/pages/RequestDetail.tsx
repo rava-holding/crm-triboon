@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "react-router";
-import { ArrowRight, GitMerge, PhoneCall, Radar, SearchX, UserRound } from "lucide-react";
+import { ArrowRight, GitMerge, LayoutGrid, PhoneCall, Radar, SearchX, UserRound } from "lucide-react";
 import {
   REQUEST_STATUSES, REQUEST_STATUS_LABELS, STAGES, faNum, fmtDate, fmtShort, fmtTime, fmtAgo, fmtFollowUp, stageById,
   type RequestDetailDto, type RequestStatus, type TimelineItemDto,
@@ -124,6 +124,7 @@ export default function RequestDetailPage() {
                 <Select pill value={r.status} ariaLabel="وضعیت" onChange={(v) => setStatus.mutate(v)} options={REQUEST_STATUSES.map((s) => ({ value: s, label: REQUEST_STATUS_LABELS[s] }))} />
               </div>
             )}
+            {ops && r.leads.total > 0 && <Link to={`/pipeline?request=${r.id}`} className="btn-ghost px-4 py-2 text-[12px]"><LayoutGrid size={14} className="text-mint" /> مشاهده در پایپ‌لاین</Link>}
             {ops && <Link to={`/discovery?request=${r.id}`} className="btn-ghost px-4 py-2 text-[12px]"><Radar size={14} className="text-mint" /> کشف تأمین‌کننده</Link>}
           </div>
         </div>

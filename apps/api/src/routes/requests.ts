@@ -53,6 +53,7 @@ export type ReqRow = {
   id: number; code: string; title: string; organization_id: number | null; organization: string | null; purpose: Purpose;
   product: string | null; category: string | null; quantity: string | null; estimated_value: string | null; created_at: string;
   total: number; active: number; won: number; lost: number;
+  stages: Partial<Record<StageId, number>> | null;
 };
 
 export const REQUEST_SELECT = sql`
@@ -61,7 +62,8 @@ export const REQUEST_SELECT = sql`
          (select count(*)::int from leads l where l.request_id = r.id) total,
          (select count(*)::int from leads l where l.request_id = r.id and l.stage not in ('won','lost')) active,
          (select count(*)::int from leads l where l.request_id = r.id and l.stage = 'won') won,
-         (select count(*)::int from leads l where l.request_id = r.id and l.stage = 'lost') lost
+         (select count(*)::int from leads l where l.request_id = r.id and l.stage = 'lost') lost,
+         (select jsonb_object_agg(x.stage, x.n) from (select l.stage, count(*)::int n from leads l where l.request_id = r.id group by l.stage) x) stages
   from barter_requests r
   left join organizations o on o.id = r.organization_id
   left join users ua on ua.id = r.assignee_id
@@ -74,6 +76,7 @@ export const toRequestItem = (r: ReqRow): RequestItemDto => ({
   id: r.id, code: r.code, title: r.title, organizationId: r.organization_id, organization: r.organization, purpose: r.purpose,
   product: r.product, category: r.category, quantity: r.quantity, estimatedValue: r.estimated_value ? Number(r.estimated_value) : null,
   createdAt: toIso(r.created_at)!, leads: { total: r.total, active: r.active, won: r.won, lost: r.lost },
+  stages: r.stages ?? {},
 });
 
 export type LeadRow = {
@@ -353,6 +356,40 @@ export function requestRoutes(deps: AppDeps) {
       if (!gone.length) fail(404, "فایل پیدا نشد");
       await audit(db, { actorId: me.id, action: "detach", entity: "request", entityId: String(id), after: { attachmentId: aid } });
       return c.json({ ok: true });
+    })
+
+    /** اساین چند نیاز با هم به یک نفر؛ نیازهای بسته‌شده/لغوشده رد می‌شوند. با cascadeLeads سرنخ‌های باز هر نیاز هم منتقل می‌شوند. */
+    .post("/assign-bulk", requirePerm("requests.assign"), async (c) => {
+      const body = await parseBody(c, z.object({
+        requestIds: z.array(z.number().int().positive()).min(1, "حداقل یک نیاز انتخاب کنید").max(200),
+        assigneeId: z.string().refine(isUuid, "شناسهٔ کارشناس نامعتبر است"),
+        cascadeLeads: z.boolean().optional(),
+      }));
+      await assertAssignable(db, body.assigneeId);
+      const ids = [...new Set(body.requestIds)];
+      const result = await db.transaction(async (tx) => {
+        const reqs = await tx.select().from(barterRequests).where(inArray(barterRequests.id, ids));
+        const open = reqs.filter((r) => r.status !== "done" && r.status !== "cancelled");
+        const changed = open.filter((r) => r.assigneeId !== body.assigneeId);
+        let leadsMoved = 0;
+        for (const req of changed) {
+          await tx.update(barterRequests).set({
+            assigneeId: body.assigneeId, assignedBy: c.var.user.id, assignedAt: new Date(), ...(req.status === "open" ? { status: "in_progress" as const } : {}),
+          }).where(eq(barterRequests.id, req.id));
+          if (body.cascadeLeads) {
+            const ls = await tx.select({ id: leads.id, ownerId: leads.ownerId }).from(leads)
+              .where(and(eq(leads.requestId, req.id), sql`${leads.stage} not in ('won','lost')`, sql`${leads.ownerId} is distinct from ${body.assigneeId}`));
+            if (ls.length) {
+              await tx.update(leads).set({ ownerId: body.assigneeId }).where(inArray(leads.id, ls.map((l) => l.id)));
+              await recordLeadEvents(tx, ls.map((l) => ({ leadId: l.id, requestId: req.id, type: "owner" as const, fromOwner: l.ownerId, toOwner: body.assigneeId, actorId: c.var.user.id })));
+              leadsMoved += ls.length;
+            }
+          }
+          await audit(tx, { actorId: c.var.user.id, action: "assign", entity: "request", entityId: String(req.id), before: { assigneeId: req.assigneeId }, after: { assigneeId: body.assigneeId, bulk: true } });
+        }
+        return { assigned: changed.length, unchanged: open.length - changed.length, skipped: ids.length - open.length, leadsMoved };
+      });
+      return c.json(result);
     })
 
     /** اساین نیاز به یک نفر؛ با cascadeLeads سرنخ‌های باز همین نیاز هم به او منتقل می‌شوند. */
