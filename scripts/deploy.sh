@@ -29,8 +29,8 @@ compose='docker compose -f docker-compose.prod.yml --env-file .env.production'
 
 # .env.production فقط روی سرور است و با --delete هم پاک نمی‌شود چون در exclude است
 rsync_args=(-az --delete --itemize-changes
-  --exclude node_modules --exclude '**/node_modules' --exclude '**/dist'
-  --exclude .git --exclude .claude --exclude .DS_Store --exclude test-results
+  --exclude node_modules --exclude '**/node_modules' --include '/apps/web/dist/' --exclude '**/dist'
+  --exclude .git --exclude .claude --exclude _reference-prototypes --exclude .DS_Store --exclude test-results
   --exclude '.env' --exclude '.env.production' --exclude '*.zip' --exclude .deployed-commit)
 
 # سد ایمنی: rsync --delete پوشهٔ فعلی را عیناً روی سرور می‌ریزد؛ پس هر کامیتی که روی سرور هست باید اینجا هم باشد،
@@ -53,6 +53,12 @@ if [ "$dry" = 1 ]; then
   rsync "${rsync_args[@]}" --dry-run -e "ssh -o BatchMode=yes" ./ "$HOST:$DIR/" | grep -vE '^\.d' || true
   exit 0
 fi
+
+# فرانت اینجا ساخته می‌شود، نه روی سرور ۲ هسته‌ای؛ Dockerfile فقط apps/web/dist آماده را کپی می‌کند.
+echo "== build فرانت (محلی) =="
+pnpm install --frozen-lockfile --silent
+pnpm --filter web build >/dev/null
+test -f apps/web/dist/index.html || { echo "خطا: apps/web/dist/index.html ساخته نشد" >&2; exit 1; }
 
 echo "== بررسی اتصال و فایل env روی سرور =="
 "${ssh_cmd[@]}" "test -f $DIR/.env.production" || { echo "خطا: $DIR/.env.production روی سرور نیست" >&2; exit 1; }
