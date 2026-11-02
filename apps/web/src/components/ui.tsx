@@ -694,3 +694,56 @@ export function HoverTip({ text, children, align = "center" }: { text: string; c
     </span>
   );
 }
+
+/**
+ * تولتیپ سراسری: هر عنصری که `title` دارد به‌جای تولتیپ بومی مرورگر (حدود نیم ثانیه تأخیر، ظاهر سیستم‌عامل)
+ * فوراً با همان ظاهر پنجره‌های شناور نشان داده می‌شود. هنگام نمایش، title موقتاً برداشته می‌شود تا دوبار دیده نشود
+ * و بعد برمی‌گردد تا نام دسترس‌پذیر دکمه‌های فقط‌آیکن از بین نرود.
+ */
+export function GlobalTips() {
+  const [tip, setTip] = useState<{ text: string; x: number; y: number; up: boolean } | null>(null);
+  useEffect(() => {
+    let host: HTMLElement | null = null;
+    let saved = "";
+    const restore = () => {
+      if (host && saved && !host.hasAttribute("title")) host.setAttribute("title", saved);
+      host = null; saved = "";
+      setTip(null);
+    };
+    const show = (el: HTMLElement) => {
+      const text = el.getAttribute("title")?.trim();
+      if (!text) return;
+      restore();
+      host = el; saved = text;
+      el.removeAttribute("title");
+      if (!el.hasAttribute("aria-label") && !el.textContent?.trim()) el.setAttribute("aria-label", text);
+      const r = el.getBoundingClientRect();
+      const up = r.bottom + 48 > window.innerHeight;
+      setTip({ text, x: Math.min(Math.max(r.left + r.width / 2, 120), window.innerWidth - 120), y: up ? r.top - 8 : r.bottom + 8, up });
+    };
+    const target = (e: Event) => (e.target instanceof Element ? (e.target.closest("[title]") as HTMLElement | null) : null);
+    const over = (e: Event) => { const el = target(e); if (el && el !== host) show(el); };
+    const out = (e: Event) => { if (host && !(e.target instanceof Node && host.contains(e.target) && (e as MouseEvent).relatedTarget instanceof Node && host.contains((e as MouseEvent).relatedTarget as Node))) restore(); };
+    const key = (e: KeyboardEvent) => { if (e.key === "Escape") restore(); };
+    document.addEventListener("mouseover", over);
+    document.addEventListener("focusin", over);
+    document.addEventListener("mouseout", out);
+    document.addEventListener("focusout", restore);
+    document.addEventListener("scroll", restore, true);
+    document.addEventListener("keydown", key);
+    return () => {
+      restore();
+      document.removeEventListener("mouseover", over); document.removeEventListener("focusin", over);
+      document.removeEventListener("mouseout", out); document.removeEventListener("focusout", restore);
+      document.removeEventListener("scroll", restore, true); document.removeEventListener("keydown", key);
+    };
+  }, []);
+  if (!tip) return null;
+  return createPortal(
+    <div role="tooltip" style={{ left: tip.x, top: tip.y, transform: `translate(-50%, ${tip.up ? "-100%" : "0"})` }}
+      className="popover pointer-events-none fixed z-[200] max-w-[240px] rounded-lg px-2.5 py-1.5 text-center text-[11px] font-bold leading-5 text-navy-deep">
+      {tip.text}
+    </div>,
+    document.body,
+  );
+}

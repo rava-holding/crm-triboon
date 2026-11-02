@@ -102,6 +102,12 @@ describe.skipIf(!url)("suppliers with contacts, contacts list, request stages (i
     const row = list.find((r: any) => r.id === reqId);
     expect(row.stages).toEqual({ new: 2, contacted: 1 });
     expect(row.leads.total).toBe(3);
+    // «درگیر» یعنی مسئول نیاز یا صاحب یکی از سرنخ‌ها؛ برای نمای نیازهای پایپ‌لاین
+    const [{ id: saraId }] = await db.execute<{ id: string }>(sql`select id from users where username = 'sara'`);
+    const mine = await json(await call(`/requests?involving=${saraId}`, { cookie: sara }));
+    expect(mine.map((r: any) => r.id)).toContain(reqId);
+    const [{ id: otherId }] = await db.execute<{ id: string }>(sql`select id from users where username = 'org1'`);
+    expect(await json(await call(`/requests?involving=${otherId}`, { cookie: sara }))).toEqual([]);
   });
 
   it("assigns several requests to one person at once, skipping closed ones and moving open leads on request", async () => {

@@ -68,7 +68,7 @@ export default function Discovery() {
         <div className="min-w-[240px] max-w-sm flex-1">
           <Combobox value={String(requestId ?? "")} ariaLabel="نیاز" placeholder="انتخاب نیاز"
             onChange={(v) => v && setParams({ request: v }, { replace: true })}
-            options={[...(requests.data ?? []), ...(r && !requests.data?.some((x) => x.id === r.id) ? [r] : [])].map((x) => ({ value: String(x.id), label: `${x.code} — ${x.title}` }))} />
+            options={[...(requests.data ?? []), ...(r && !requests.data?.some((x) => x.id === r.id) ? [r] : [])].map((x) => ({ value: String(x.id), label: x.title }))} />
         </div>
         {r && (
           <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold text-mist">

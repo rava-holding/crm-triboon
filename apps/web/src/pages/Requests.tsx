@@ -9,7 +9,7 @@ import { api, ApiError, uploadFile } from "../lib/api";
 import { useCan } from "../lib/auth";
 import { useApp } from "../lib/store";
 import { assigneeSelectOptions, useAssignees } from "../lib/assignees";
-import { Chip, Combobox, EmptyHint, Field, Modal, Select } from "../components/ui";
+import { Chip, Combobox, EmptyHint, Field, HoverTip, Modal, Select } from "../components/ui";
 import { useConfirm } from "../components/ConfirmDialog";
 import { FilePicker, LinksEditor, PendingFiles, type LinkItem } from "../components/RequestExtras";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
@@ -144,8 +144,7 @@ export default function RequestsPage() {
         {list.data?.items.map((r) => (
           <div key={r.id} className={`light-inset flex flex-wrap items-center gap-x-3 gap-y-2 rounded-2xl p-3 transition sm:px-4 ${picked.has(r.id) ? "ring-2 ring-mint/50" : ""}`}>
             {canAssign && <input type="checkbox" checked={picked.has(r.id)} disabled={r.status === "done" || r.status === "cancelled"} onChange={() => togglePick(r.id)}
-              aria-label={`انتخاب ${r.code}`} className="size-4 shrink-0 accent-[var(--color-mint)] disabled:opacity-30" />}
-            <span className="ltr shrink-0 rounded-lg bg-vio/8 px-2 py-1 text-[10px] font-black text-vio">{r.code}</span>
+              aria-label={`انتخاب ${r.title}`} className="size-4 shrink-0 accent-[var(--color-mint)] disabled:opacity-30" />}
             <div className="min-w-[160px] flex-1">
               <Link to={`/request/${r.id}`} className="block max-w-full truncate text-start text-[13px] font-extrabold text-navy-deep hover:underline">{r.title}</Link>
               <div className="mt-0.5 truncate text-[10.5px] font-bold text-mist">
@@ -157,15 +156,21 @@ export default function RequestsPage() {
               : r.leads.active > 0 ? <Chip tone="gold">{faNum(r.leads.active)} سرنخ فعال</Chip>
               : <Chip tone="mist">{r.leads.total ? "سرنخ‌ها بسته شد" : "در انتظار کشف"}</Chip>}
             {ops && (canAssign ? (
-              <Select pill value={r.assigneeId ?? ""} ariaLabel={`مسئول ${r.code}`} placeholder="بدون مسئول"
+              <Select pill value={r.assigneeId ?? ""} ariaLabel={`مسئول ${r.title}`} placeholder="بدون مسئول"
                 onChange={(v) => v && assign.mutate({ id: r.id, assigneeId: v })}
                 options={assigneeSelectOptions(assignees.data, { id: r.assigneeId, name: r.assignee }, "بدون مسئول")} />
-            ) : r.assignee ? <Chip tone="vio">{r.assignee}</Chip> : <Chip tone="mist">بدون مسئول</Chip>)}
+            ) : (
+              <HoverTip align="end" text="فقط مدیر تهاتر و مدیر سیستم می‌توانند مسئول نیاز را تعیین یا عوض کنند. برای تغییر، از آن‌ها بخواهید.">
+                <span tabIndex={0} className="cursor-not-allowed rounded-full outline-offset-2 focus-visible:outline-2 focus-visible:outline-mint">
+                  {r.assignee ? <Chip tone="vio">{r.assignee}</Chip> : <Chip tone="mist">بدون مسئول</Chip>}
+                </span>
+              </HoverTip>
+            ))}
             <span className="flex shrink-0 items-center gap-1.5">
-              <Link to={`/request/${r.id}`} aria-label={`پیگیری نیاز ${r.code}`} title="پیگیری نیاز"
+              <Link to={`/request/${r.id}`} aria-label={`پیگیری نیاز ${r.title}`} title="پیگیری نیاز"
                 className="grid size-8 place-items-center rounded-full bg-surface text-mist transition hover:bg-vio hover:text-ink"><ClipboardList size={14} /></Link>
               {ops && (
-                <Link to={`/discovery?request=${r.id}`} aria-label={`کشف تأمین‌کننده برای ${r.code}`} title="کشف تأمین‌کننده"
+                <Link to={`/discovery?request=${r.id}`} aria-label={`کشف تأمین‌کننده برای ${r.title}`} title="کشف تأمین‌کننده"
                   className="grid size-8 place-items-center rounded-full bg-surface text-mist transition hover:bg-mint hover:text-white"><Radar size={14} /></Link>
               )}
             </span>
@@ -245,7 +250,7 @@ function NewRequestForm({ onDirty, onCancel, onCreated }: { onDirty: (d: boolean
     onSuccess: ({ r, failed }) => {
       qc.invalidateQueries({ queryKey: ["requests"] });
       qc.invalidateQueries({ queryKey: ["dashboard"] });
-      toast(`نیاز ${r.code} ثبت شد`, "success");
+      toast(`نیاز «${r.title}» ثبت شد`, "success");
       if (failed) toast(`${faNum(failed)} پیوست آپلود نشد؛ از صفحهٔ نیاز دوباره امتحان کنید`, "danger");
       onDirty(false);
       // آدرس ‎#new جایگزین می‌شود تا «بازگشت» از کشف دوباره فرم خالی را باز نکند
@@ -351,7 +356,7 @@ function NewRequestForm({ onDirty, onCancel, onCreated }: { onDirty: (d: boolean
 
       {dup && (
         <div className="rounded-2xl border border-gold/40 bg-gold/10 p-3 text-[12px] font-bold text-gold-deep">
-          نیاز بازِ مشابهی از قبل هست: <button type="button" onClick={() => navigate(`/request/${dup.id}`)} className="underline">{dup.code} — {dup.title}</button>
+          نیاز بازِ مشابهی از قبل هست: <button type="button" onClick={() => navigate(`/request/${dup.id}`)} className="underline">{dup.title}</button>
           <div className="mt-2 flex flex-wrap gap-2">
             <button type="button" onClick={() => navigate(`/request/${dup.id}`)} className="btn-ghost px-3 py-1.5 text-[11.5px]">دیدن همان نیاز</button>
             <button type="button" onClick={(e) => submit(e, true)} className="btn-triboon px-3 py-1.5 text-[11.5px]">بازهم نیاز جدید ثبت شود</button>

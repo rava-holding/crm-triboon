@@ -161,6 +161,9 @@ export function requestRoutes(deps: AppDeps) {
       if (assignee === "me") conds.push(sql`r.assignee_id = ${me.id}`);
       else if (assignee === "unassigned") conds.push(sql`r.assignee_id is null and r.status not in ('done','cancelled')`);
       else if (assignee && isUuid(assignee)) conds.push(sql`r.assignee_id = ${assignee}`);
+      // «درگیر» = مسئول نیاز یا صاحب دست‌کم یک سرنخ آن؛ برای نمای نیازهای پایپ‌لاین
+      const involving = c.req.query("involving");
+      if (involving && isUuid(involving)) conds.push(sql`(r.assignee_id = ${involving} or exists (select 1 from leads l where l.request_id = r.id and l.owner_id = ${involving}))`);
       const status = c.req.query("status");
       if (status === "active") conds.push(sql`r.status in ('open','in_progress')`);
       else if (status && (REQUEST_STATUSES as readonly string[]).includes(status)) conds.push(sql`r.status = ${status}`);

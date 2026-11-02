@@ -125,7 +125,6 @@ function Row({ l, menuOpen, onMenu, onOpen, onMove }: { l: LeadCardDto; menuOpen
       </td>
       <td className="border-b border-navy/6 px-3 py-2.5">
         <div className="flex items-center gap-2">
-          <span className="ltr rounded-md bg-vio/8 px-1.5 py-0.5 text-[9px] font-black text-vio">{l.requestCode}</span>
           <span className="max-w-[170px] truncate text-[11.5px] font-bold text-navy">{l.requestTitle}</span>
         </div>
       </td>

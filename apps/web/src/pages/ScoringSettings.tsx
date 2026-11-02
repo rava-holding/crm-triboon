@@ -350,7 +350,7 @@ function Lab({ cfg }: { cfg: ScoringConfig }) {
         <div className="min-w-[240px] max-w-sm flex-1">
           <Field label="روی کدام نیاز؟">
             <Combobox value={String(rid || "")} onChange={(v) => v && setReqId(v)} ariaLabel="نیاز" placeholder="انتخاب نیاز"
-              options={(requests.data ?? []).map((r) => ({ value: String(r.id), label: `${r.code} — ${r.title}` }))} />
+              options={(requests.data ?? []).map((r) => ({ value: String(r.id), label: r.title }))} />
           </Field>
         </div>
         <button onClick={() => run.mutate()} disabled={!rid || run.isPending} className="btn-triboon px-5 py-2.5 text-[12px] disabled:opacity-50">{run.isPending ? "در حال محاسبه…" : "امتیاز تأمین‌کننده‌های داخلی"}</button>
