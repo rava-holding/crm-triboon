@@ -103,7 +103,7 @@ function BadgePill({ b, dot = false }: { b: Badge; dot?: boolean }) {
   const n = dot && b.n > 99 ? "۹۹+" : faNum(Math.min(b.n, 999));
   return (
     <span title={b.label} className={`rounded-full font-black tabular-nums ${BADGE_TONE[b.tone]} ${dot
-      ? "absolute -left-2 -top-1.5 min-w-4 px-1 text-center text-[9px] leading-4 ring-2 ring-panel"
+      ? "absolute -left-3.5 -top-2.5 grid h-[18px] min-w-[18px] place-items-center px-1 text-[9.5px] leading-none ring-2 ring-panel"
       : "ms-auto shrink-0 px-2 py-0.5 text-[10.5px]"}`}>
       {n}<span className="sr-only"> — {b.label}</span>
     </span>

@@ -505,12 +505,12 @@ function ConsumeButton({ supplierId, kind, max }: { supplierId: string; kind: Cr
 type DraftContact = { name: string; role: string; phone: string; channel: "tel" | "whatsapp" };
 const emptyContact = (): DraftContact => ({ name: "", role: "", phone: "", channel: "tel" });
 
-function AddSupplierForm({ onDone }: { onDone: (id: string) => void }) {
+export function AddSupplierForm({ onDone, initialRequestId }: { onDone: (id: string) => void; initialRequestId?: number | null }) {
   const qc = useQueryClient();
   const { toast } = useApp();
   const [f, setF] = useState({ name: "", domain: "", city: "", notes: "" });
   const [people, setPeople] = useState<DraftContact[]>([emptyContact()]);
-  const [requestId, setRequestId] = useState("");
+  const [requestId, setRequestId] = useState(initialRequestId ? String(initialRequestId) : "");
   const [err, setErr] = useState<ApiError | null>(null);
   const set = (k: keyof typeof f, v: string) => setF((x) => ({ ...x, [k]: v }));
   const setPerson = (i: number, patch: Partial<DraftContact>) => setPeople((l) => l.map((c, j) => (j === i ? { ...c, ...patch } : c)));
