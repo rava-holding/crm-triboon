@@ -12,7 +12,7 @@ import { DealFormModal, SupplierPicker, type DealFormTarget } from "../component
 import { Chip, EmptyHint, Select } from "../components/ui";
 import { useConfirm } from "../components/ConfirmDialog";
 
-interface DealsResponse { total: number; totalAmount: number; page: number; items: DealDto[] }
+interface DealsResponse { total: number; totalAmount: number; page: number; specialists?: { id: string; name: string }[]; items: DealDto[] }
 
 /** دوره‌های اخیر از ماه جاری به عقب. */
 function recentPeriods(n = 18): Period[] {
@@ -40,6 +40,7 @@ export function DealLinesSummary({ deal }: { deal: DealDto }) {
 export default function DealsPage() {
   const can = useCan();
   const [period, setPeriod] = useState("");
+  const [specialist, setSpecialist] = useState("");
   const [page, setPage] = useState(1);
   const [form, setForm] = useState<DealFormTarget | null>(null);
   const [review, setReview] = useState(false);
@@ -49,8 +50,8 @@ export default function DealsPage() {
   const periods = useMemo(recentPeriods, []);
   const pending = useQuery({ queryKey: ["deals", "review"], queryFn: () => api<DealDto[]>("/deals/review"), enabled: can("deals.view") });
   const q = useQuery({
-    queryKey: ["deals", period, page, term],
-    queryFn: () => api<DealsResponse>(`/deals?page=${page}${period ? `&period=${period}` : ""}${term ? `&q=${encodeURIComponent(term)}` : ""}`),
+    queryKey: ["deals", period, specialist, page, term],
+    queryFn: () => api<DealsResponse>(`/deals?page=${page}${period ? `&period=${period}` : ""}${specialist ? `&specialistId=${specialist}` : ""}${term ? `&q=${encodeURIComponent(term)}` : ""}`),
     placeholderData: keepPreviousData,
   });
   const qc = useQueryClient();
@@ -80,6 +81,10 @@ export default function DealsPage() {
         </div>
         <Select pill value={period} onChange={(v) => { setPeriod(v); setPage(1); }} ariaLabel="دورهٔ تسویه" placeholder="همهٔ دوره‌ها"
           options={[{ value: "", label: "همهٔ دوره‌ها" }, ...periods.map((p) => ({ value: p, label: periodLabel(p) }))]} />
+        {(q.data?.specialists?.length ?? 0) > 1 && (
+          <Select pill value={specialist} onChange={(v) => { setSpecialist(v); setPage(1); }} ariaLabel="کارشناس" placeholder="همهٔ کارشناس‌ها"
+            options={[{ value: "", label: "همهٔ کارشناس‌ها" }, ...q.data!.specialists!.map((u) => ({ value: u.id, label: u.name }))]} />
+        )}
         <div className="text-[12px] font-bold text-mist">
           {q.data ? <><b className="text-navy-deep">{faNum(q.data.total)}</b> توافق · جمع <b className="text-growth-deep">{fmtToman(q.data.totalAmount)}</b></> : "در حال بارگذاری…"}
         </div>

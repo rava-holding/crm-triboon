@@ -9,7 +9,7 @@ import {
 import { api, ApiError } from "../lib/api";
 import { useCan } from "../lib/auth";
 import { useApp, usePageTitle } from "../lib/store";
-import { Chip, colorFor, EmptyHint, Field, Modal, Select, initialOf } from "../components/ui";
+import { Chip, colorFor, EmptyHint, Field, Modal, Select, initialOf, ListSkeleton } from "../components/ui";
 import { EntriesList, EntryForm, FacilityCard, FacilityForm, SummaryCards, UsageBar, VoidDialog, jd, netText } from "../components/AccountParts";
 import { useConfirm } from "../components/ConfirmDialog";
 
@@ -56,7 +56,7 @@ export function AccountsPage() {
         {can("accounts.manage") && <button onClick={() => setPicking(true)} className="btn-triboon ms-auto px-4 py-2.5 text-[12px]"><Plus size={14} /> طرف‌حساب یا تعهد تازه</button>}
       </section>
 
-      {data.isPending && <p className="py-10 text-center text-[12px] font-bold text-mist">در حال بارگذاری…</p>}
+      {data.isPending && <ListSkeleton rows={5} />}
       {data.data && rows.length === 0 && <EmptyHint icon={<Scale size={22} />} text={data.data.rows.length ? "طرف‌حسابی با این فیلتر نیست" : "هنوز حسابی ثبت نشده؛ با «طرف‌حساب یا تعهد تازه» شروع کنید."} />}
 
       {rows.length > 0 && (

@@ -10,7 +10,7 @@ import { AUTO, atTehran, followBody, type FollowUp } from "../lib/followup";
 import { useCan } from "../lib/auth";
 import { CLOSING_OUTCOMES, OUTCOME_TONE, QUEUE_OUTCOMES, defaultFollowUp, outcomeLabel } from "../lib/outcomes";
 import { useLogCall } from "../components/LogCallModal";
-import { Chip, EmptyHint, PhoneActions } from "../components/ui";
+import { Chip, EmptyHint, PhoneActions, ListSkeleton } from "../components/ui";
 
 type Tab = "due" | "later" | "fresh";
 const RECENT_BY_OTHER_DAYS = 3;
@@ -106,10 +106,15 @@ export default function CallsPage() {
         </p>
       </div>
 
-      {queue.isPending && <p className="py-10 text-center text-[12px] font-bold text-mist">در حال بارگذاری…</p>}
+      {queue.isPending && <ListSkeleton rows={4} />}
       {queue.isError && <p className="py-10 text-center text-[12px] font-bold text-rose-soft">{(queue.error as Error).message}</p>}
       {queue.data && items.length === 0 && (
-        <EmptyHint icon={<Phone size={22} />} text={tab === "due" ? "پیگیری سررسیده‌ای نیست؛ از «سرنخ‌های تازه» شروع کنید." : tab === "later" ? "پیگیری دیگری برای امروز نمانده." : "سرنخ تازه‌ای در صف نیست."} />
+        <div className="space-y-3 text-center">
+          <EmptyHint icon={<Phone size={22} />} text={tab === "due" ? "پیگیری سررسیده‌ای نیست؛ از «سرنخ‌های تازه» شروع کنید." : tab === "later" ? "پیگیری دیگری برای امروز نمانده." : "سرنخ تازه‌ای در صف نیست."} />
+          {isManager && !team && (
+            <button onClick={() => setTeam(true)} className="btn-ghost px-4 py-2 text-[12px]"><Users size={14} /> صف شخصی شما خالی است؛ صف کل تیم را ببینید</button>
+          )}
+        </div>
       )}
 
       <div className="space-y-3">

@@ -13,7 +13,7 @@ import { ListsTab } from "./ListsTab";
 import { RulesTab, SchemesTab } from "./CommissionSettings";
 import { McpTab } from "./McpSettings";
 import { ScoringTab } from "./ScoringSettings";
-import { Avatar, Chip, EmptyHint, Field, Modal, Select, colorFor } from "../components/ui";
+import { Avatar, Chip, EmptyHint, Field, Modal, Select, colorFor, ListSkeleton } from "../components/ui";
 
 export default function SettingsPage() {
   const can = useCan();
@@ -75,7 +75,7 @@ function UsersTab() {
         </button>
       </div>
 
-      {users.isPending && <p className="py-6 text-center text-[12px] font-bold text-mist">در حال بارگذاری…</p>}
+      {users.isPending && <ListSkeleton rows={5} />}
       {users.isError && <p className="py-6 text-center text-[12px] font-bold text-rose-soft">{(users.error as Error).message}</p>}
       {users.data?.length === 0 && <EmptyHint icon={<Users size={22} />} text="هنوز کاربری ثبت نشده است" />}
 

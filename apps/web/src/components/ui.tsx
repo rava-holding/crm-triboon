@@ -747,3 +747,22 @@ export function GlobalTips() {
     document.body,
   );
 }
+
+/** اسکلت بارگذاری فهرست‌ها: جای متن «در حال بارگذاری…»؛ ساختار صفحه از اول دیده می‌شود و پرش چیدمان نداریم. */
+export function ListSkeleton({ rows = 5, className = "" }: { rows?: number; className?: string }) {
+  return (
+    <div role="status" aria-label="در حال بارگذاری" className={`space-y-2 ${className}`}>
+      {Array.from({ length: rows }, (_, i) => (
+        <div key={i} className="flex animate-pulse items-center gap-3 rounded-2xl border border-navy/6 bg-surface/30 p-3.5">
+          <span className="size-8 shrink-0 rounded-full bg-surface" />
+          <span className="min-w-0 flex-1 space-y-2">
+            <span className="block h-2.5 rounded-full bg-surface" style={{ width: `${55 + ((i * 17) % 35)}%` }} />
+            <span className="block h-2 w-2/5 rounded-full bg-surface/70" />
+          </span>
+          <span className="hidden h-6 w-20 rounded-full bg-surface sm:block" />
+        </div>
+      ))}
+      <span className="sr-only">در حال بارگذاری…</span>
+    </div>
+  );
+}
