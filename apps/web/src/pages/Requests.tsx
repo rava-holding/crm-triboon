@@ -9,7 +9,7 @@ import { api, ApiError, uploadFile } from "../lib/api";
 import { useCan } from "../lib/auth";
 import { useApp } from "../lib/store";
 import { assigneeSelectOptions, useAssignees } from "../lib/assignees";
-import { Chip, Combobox, EmptyHint, Field, HoverTip, Modal, Select } from "../components/ui";
+import { Chip, Combobox, EmptyHint, Field, HoverTip, Modal, Select, ListSkeleton } from "../components/ui";
 import { useConfirm } from "../components/ConfirmDialog";
 import { FilePicker, LinksEditor, PendingFiles, type LinkItem } from "../components/RequestExtras";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
@@ -31,6 +31,10 @@ export default function RequestsPage() {
   const [params, setParams] = useSearchParams();
   const filter = (ops && ["unassigned", "me"].includes(params.get("assignee") ?? "") ? params.get("assignee") : "all") as "all" | "unassigned" | "me";
   const status = params.get("status") ?? "";
+  // مسئول مشخص (غیر از میان‌برهای «بدون مسئول/من») و سازمان؛ فقط برای کارکنان عملیاتی
+  const rawAssignee = params.get("assignee") ?? "";
+  const personId = ops && /^[0-9a-f-]{36}$/i.test(rawAssignee) ? rawAssignee : "";
+  const orgFilter = ops ? params.get("org") ?? "" : "";
   const page = Math.max(1, Number(params.get("page")) || 1);
   const [q, setQ] = useState(params.get("q") ?? "");
   const setParam = (k: string, v: string | null) => setParams((p) => {
@@ -46,13 +50,16 @@ export default function RequestsPage() {
   }, [q]);
   const listQs = new URLSearchParams({ paged: "1", limit: String(PAGE), offset: String((page - 1) * PAGE) });
   if (filter !== "all") listQs.set("assignee", filter);
+  else if (personId) listQs.set("assignee", personId);
+  if (orgFilter) listQs.set("orgId", orgFilter);
   if (status) listQs.set("status", status);
   if (params.get("q")) listQs.set("q", params.get("q")!);
   const list = useQuery({ queryKey: ["requests", "list", listQs.toString()], queryFn: () => api<RequestPageDto>(`/requests?${listQs}`), placeholderData: (prev) => prev });
   const pages = Math.max(1, Math.ceil((list.data?.total ?? 0) / PAGE));
-  const filtered = !!(params.get("q") || status || filter !== "all");
+  const filtered = !!(params.get("q") || status || filter !== "all" || personId || orgFilter);
 
   const assignees = useAssignees();
+  const orgs = useQuery({ queryKey: ["organizations"], queryFn: () => api<{ id: number; name: string }[]>("/organizations"), enabled: ops, staleTime: 10 * 60_000 });
   const canAssign = can("requests.assign");
   const assign = useMutation({
     mutationFn: ({ id, assigneeId }: { id: number; assigneeId: string }) => api(`/requests/${id}/assign`, { method: "POST", body: { assigneeId, cascadeLeads: false } }),
@@ -113,17 +120,25 @@ export default function RequestsPage() {
         <Select pill value={status} ariaLabel="وضعیت نیاز" onChange={(v) => setParam("status", v || null)}
           options={[{ value: "", label: "همهٔ وضعیت‌ها" }, { value: "active", label: "باز و در جریان" }, ...REQUEST_STATUSES.map((st) => ({ value: st, label: REQUEST_STATUS_LABELS[st] }))]} />
         {ops && (
+          <Select pill value={orgFilter} ariaLabel="سازمان" onChange={(v) => setParam("org", v || null)}
+            options={[{ value: "", label: "همهٔ سازمان‌ها" }, ...(orgs.data ?? []).map((o) => ({ value: String(o.id), label: o.name }))]} />
+        )}
+        {ops && (
+          <Select pill value={personId} ariaLabel="مسئول مشخص" onChange={(v) => setParam("assignee", v || null)} placeholder="همهٔ مسئول‌ها"
+            options={[{ value: "", label: "همهٔ مسئول‌ها" }, ...(assignees.data ?? []).map((a) => ({ value: a.id, label: a.name }))]} />
+        )}
+        {ops && (
           <div role="tablist" aria-label="مسئول" className="flex rounded-full border border-navy/10 bg-panel/70 p-1">
             {([["all", "همه"], ["unassigned", "بدون مسئول"], ["me", "سپرده به من"]] as const).map(([id, label]) => (
-              <button key={id} role="tab" aria-selected={filter === id} onClick={() => setParam("assignee", id === "all" ? null : id)}
-                className={`rounded-full px-3.5 py-1.5 text-[11.5px] font-extrabold transition ${filter === id ? "bg-mint/10 text-mint-deep" : "text-navy/80 hover:bg-surface/70"}`}>{label}</button>
+              <button key={id} role="tab" aria-selected={filter === id && !(id === "all" && personId)} onClick={() => setParam("assignee", id === "all" ? null : id)}
+                className={`rounded-full px-3.5 py-1.5 text-[11.5px] font-extrabold transition ${filter === id && !(id === "all" && personId) ? "bg-mint/10 text-mint-deep" : "text-navy/80 hover:bg-surface/70"}`}>{label}</button>
             ))}
           </div>
         )}
       </div>
 
       <div className={`mt-4 space-y-2 transition-opacity ${list.isFetching && list.isPlaceholderData ? "opacity-60" : ""}`}>
-        {list.isPending && <p className="py-8 text-center text-[12px] font-bold text-mist">در حال بارگذاری…</p>}
+        {list.isPending && <ListSkeleton rows={6} />}
         {list.isError && <p className="py-8 text-center text-[12px] font-bold text-rose-soft">فهرست بارگذاری نشد. <button onClick={() => list.refetch()} className="underline">تلاش دوباره</button></p>}
         {list.data?.items.length === 0 && (
           filtered ? (

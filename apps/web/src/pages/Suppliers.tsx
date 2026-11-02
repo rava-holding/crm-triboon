@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { UserPlus, ArrowRight, Ban, X, ExternalLink, Handshake, Pencil, Phone, PhoneCall, Plus, Search, Trash2, Wallet } from "lucide-react";
+import { UserPlus, ArrowRight, Ban, ChevronDown, X, ExternalLink, Handshake, Pencil, Phone, PhoneCall, Plus, Search, Trash2, Wallet } from "lucide-react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import {
   CREDIT_LABELS, faNum, normalizeDomain, fmtDate, fmtInput, fmtShort, fmtToman, fmtTime, formatJalali, isoToJalali, parseToman, periodLabel, fmtAgo, fmtFollowUp, stageById,
@@ -265,16 +265,6 @@ export function SupplierDetailPage() {
         )}
       </section>
 
-      {s.domain && (
-        <section className="glass rounded-3xl p-5">
-          <header className="mb-3 flex items-center gap-2">
-            <h3 className="text-[14px] font-black text-navy-deep">معرفی شرکت</h3>
-            <button onClick={() => research.mutate()} disabled={research.isPending || s.profile?.status === "pending"} className="btn-ghost ms-auto px-3 py-1.5 text-[11px] disabled:opacity-50">{s.profile ? "تحقیق دوباره" : "تحقیق دربارهٔ شرکت"}</button>
-          </header>
-          {s.profile ? <CompanyProfile profile={s.profile} /> : <p className="text-[11.5px] font-bold text-mist">هنوز دربارهٔ این شرکت تحقیق نشده است.</p>}
-        </section>
-      )}
-
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
         <section className="glass min-w-0 rounded-3xl p-5">
           <header className="mb-3 flex items-center gap-2">
@@ -333,6 +323,20 @@ export function SupplierDetailPage() {
           </div>
         </section>
       </div>
+
+      {s.domain && (
+        <details open={s.profile?.status !== "done"} className="glass group rounded-3xl p-5 [&_summary::-webkit-details-marker]:hidden">
+          <summary className="flex cursor-pointer list-none items-center gap-2">
+            <h3 className="text-[14px] font-black text-navy-deep">معرفی شرکت</h3>
+            {s.profile?.status === "done" && <span className="truncate text-[11px] font-bold text-mist">{s.profile.activity ?? s.profile.summary}</span>}
+            <button onClick={(e) => { e.preventDefault(); research.mutate(); }} disabled={research.isPending || s.profile?.status === "pending"} className="btn-ghost ms-auto shrink-0 px-3 py-1.5 text-[11px] disabled:opacity-50">{s.profile ? "تحقیق دوباره" : "تحقیق دربارهٔ شرکت"}</button>
+            <ChevronDown size={16} className="shrink-0 text-mist transition-transform group-open:rotate-180" aria-hidden />
+          </summary>
+          <div className="mt-3">
+            {s.profile ? <CompanyProfile profile={s.profile} /> : <p className="text-[11.5px] font-bold text-mist">هنوز دربارهٔ این شرکت تحقیق نشده است.</p>}
+          </div>
+        </details>
+      )}
 
       <AccountMiniCard supplierId={s.id} />
 

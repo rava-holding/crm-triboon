@@ -8,7 +8,7 @@ import {
 import { api } from "../lib/api";
 import { useCan } from "../lib/auth";
 import { JalaliDateInput } from "../components/JalaliDateInput";
-import { Avatar, Chip, colorFor, EmptyHint } from "../components/ui";
+import { Avatar, Chip, colorFor, EmptyHint, ListSkeleton } from "../components/ui";
 
 type Range = "day" | "week" | "month" | "all" | "custom";
 const RANGES: [Range, string][] = [["day", "روز"], ["week", "هفته"], ["month", "ماه"], ["all", "جامع"], ["custom", "سفارشی"]];
@@ -83,7 +83,7 @@ export default function PerformanceTab() {
         </div>
       </section>
 
-      {q.isPending && <p className="py-8 text-center text-[12px] font-bold text-mist">در حال بارگذاری…</p>}
+      {q.isPending && <ListSkeleton rows={3} />}
       {r && (
         <>
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">

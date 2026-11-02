@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { ChevronLeft } from "lucide-react";
 import { STAGES, faNum, fmtShort, type RequestItemDto, type StageId } from "@triboon/shared";
 import { api } from "../lib/api";
-import { EmptyHint } from "./ui";
+import { EmptyHint, ListSkeleton } from "./ui";
 
 /** در نوار پیشرفت سه مرحلهٔ پایانی قرمزهای نزدیک دارند؛ «شکست» را خاکستری می‌کنیم تا با مذاکره اشتباه نشود. */
 const barColor = (s: (typeof STAGES)[number]) => (s.id === "lost" ? "var(--color-mist)" : s.color);
@@ -30,7 +30,7 @@ export function PipelineRequests({ ownerId, onPick }: { ownerId: string; onPick:
           {STAGES.map((s) => <li key={s.id} className="flex items-center gap-1"><span className="size-2 rounded-full" style={{ background: barColor(s) }} />{s.title}</li>)}
         </ul>
       </div>
-      {q.isPending && <p className="py-10 text-center text-[12px] font-bold text-mist">در حال بارگذاری…</p>}
+      {q.isPending && <ListSkeleton rows={4} className="p-3" />}
       {q.isError && <p className="py-10 text-center text-[12px] font-bold text-rose-soft">بارگذاری نیازها انجام نشد</p>}
       {q.data && rows.length === 0 && <EmptyHint icon={null} text="نیاز بازی برای نمایش نیست" />}
       <ul className="divide-y divide-navy/6">
