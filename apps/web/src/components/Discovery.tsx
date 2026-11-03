@@ -79,18 +79,20 @@ export default function Discovery() {
             <span>· {faNum(r.leads.total)} سرنخ ({faNum(r.leads.active)} فعال، {faNum(r.leads.won)} توافق)</span>
           </div>
         )}
-        <div className="relative ms-auto w-full sm:w-64">
-          <Search size={14} className="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 text-mist/60" />
-          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="جست‌وجوی نام یا دامنه…" className="field rounded-full! py-2! pr-10! text-[12px]" />
+        <div className="ms-auto w-full sm:w-72">
+          <div className="relative">
+            <Search size={14} className="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 text-mist/60" />
+            <input value={q} onChange={(e) => setQ(e.target.value)} aria-describedby="discovery-q-hint" placeholder="جست‌وجوی نام یا دامنه…" className="field rounded-full! py-2! pr-10! text-[12px]" />
+          </div>
+          {!q && <p id="discovery-q-hint" className="mt-1.5 px-2 text-[10.5px] font-bold leading-5 text-mist">بدون جست‌وجو فقط تأمین‌کننده‌های هم‌محصول یا هم‌دسته نشان داده می‌شوند.</p>}
         </div>
       </section>
 
       <ScoringRunPanel profileId={profileId} onProfile={setProfileId} overrides={overrides} onOverrides={setOverrides} />
 
-      <p className="text-[11px] font-bold leading-6 text-mist">
-        {!q && "بدون جست‌وجو فقط تأمین‌کننده‌های هم‌محصول یا هم‌دسته نشان داده می‌شوند. "}
-        {req.data && !req.data.product && <b className="mt-1 block text-gold-deep">این نیاز محصول ندارد؛ پیشنهادها فقط از روی سابقهٔ تماس و توافق‌اند و ممکن است بی‌ربط باشند. برای نتیجهٔ دقیق‌تر محصول را مشخص کنید یا جست‌وجو کنید.</b>}
-      </p>
+      {req.data && !req.data.product && (
+        <p className="text-[11px] font-bold leading-6 text-mist"><b className="block text-gold-deep">این نیاز محصول ندارد؛ پیشنهادها فقط از روی سابقهٔ تماس و توافق‌اند و ممکن است بی‌ربط باشند. برای نتیجهٔ دقیق‌تر محصول را مشخص کنید یا جست‌وجو کنید.</b></p>
+      )}
 
       {requestId && <WebDiscovery requestId={requestId} profileId={eff.profile?.id ?? null} overrides={overrides} />}
 
@@ -243,17 +245,6 @@ function WebDiscovery({ requestId, profileId, overrides }: { requestId: number; 
           <h3 className="text-[14px] font-black text-navy-deep">کشف از وب</h3>
           <p className="text-[10.5px] font-bold text-mist">فروشگاه‌های آنلاین فروشندهٔ این نیاز از ترب (و منابع تنظیم‌شده) پیدا و برای تأیید شما در صف گذاشته می‌شوند.</p>
         </div>
-        <div className="flex rounded-xl bg-navy/5 p-0.5 text-[11px] font-black" role="group" aria-label="روش کشف">
-          {([["builtin", "خودکار", "سیستم خودش از ترب، ایمالز و گوگل می‌گردد، سایت‌ها را می‌خواند و با هوش مصنوعی امتیاز می‌دهد. نتیجه چند دقیقه بعد در صف تأیید است و کاری از شما نمی‌خواهد."], ["agent", "ایجنت", "دستیار هوش مصنوعی خودتان (Claude، ChatGPT یا Gemini که به MCP وصل است) جست‌وجو را انجام می‌دهد. بعد از زدن دکمه در همان دستیار بگویید «وظایف کشف باز را انجام بده». نتیجه و شرح روش کارش در صف تأیید می‌آید."]] as const).map(([m, label, tip]) => (
-            <HoverTip key={m} text={tip}><button type="button" aria-pressed={(runMode ?? q.data?.mode) === m} onClick={() => setRunMode(m)} className={`rounded-lg px-3 py-1.5 transition ${(runMode ?? q.data?.mode) === m ? "bg-panel text-navy-deep shadow-sm ring-1 ring-navy/10" : "text-mist hover:text-navy"}`}>{label}</button></HoverTip>
-          ))}
-        </div>
-        {waiting && <button onClick={() => cancelTask.mutate()} disabled={cancelTask.isPending} className="px-3 py-2 text-[11.5px] font-black text-rose-deep">لغو وظیفه</button>}
-        <button onClick={() => start.mutate(false)} disabled={running || waiting || start.isPending} className="btn-triboon px-4 py-2 text-[12px] disabled:opacity-60">
-          {running ? <><Loader2 size={14} className="animate-spin" /> در حال کشف…</>
-            : waiting ? <><Loader2 size={14} className="animate-spin" /> منتظر ایجنت…</>
-            : <><Radar size={14} /> {agentMode ? "درخواست کشف از ایجنت" : job ? "کشف دوباره" : "شروع کشف"}</>}
-        </button>
       </header>
 
       <div className="rounded-2xl bg-surface/50 p-3">
@@ -269,6 +260,20 @@ function WebDiscovery({ requestId, profileId, overrides }: { requestId: number; 
             <button type="button" onClick={() => start.mutate(true)} disabled={start.isPending} className="font-black underline">اجرا با همین عبارت</button>
           </div>
         )}
+      </div>
+
+      <div className="flex flex-wrap items-center gap-3">
+        <div className="flex rounded-xl bg-navy/5 p-0.5 text-[11px] font-black" role="group" aria-label="روش کشف">
+          {([["builtin", "خودکار", "سیستم خودش از ترب، ایمالز و گوگل می‌گردد، سایت‌ها را می‌خواند و با هوش مصنوعی امتیاز می‌دهد. نتیجه چند دقیقه بعد در صف تأیید است و کاری از شما نمی‌خواهد."], ["agent", "ایجنت", "دستیار هوش مصنوعی خودتان (Claude، ChatGPT یا Gemini که به MCP وصل است) جست‌وجو را انجام می‌دهد. بعد از زدن دکمه در همان دستیار بگویید «وظایف کشف باز را انجام بده». نتیجه و شرح روش کارش در صف تأیید می‌آید."]] as const).map(([m, label, tip]) => (
+            <HoverTip key={m} text={tip}><button type="button" aria-pressed={(runMode ?? q.data?.mode) === m} onClick={() => setRunMode(m)} className={`rounded-lg px-3 py-1.5 transition ${(runMode ?? q.data?.mode) === m ? "bg-panel text-navy-deep shadow-sm ring-1 ring-navy/10" : "text-mist hover:text-navy"}`}>{label}</button></HoverTip>
+          ))}
+        </div>
+        {waiting && <button onClick={() => cancelTask.mutate()} disabled={cancelTask.isPending} className="ms-auto px-3 py-2 text-[11.5px] font-black text-rose-deep">لغو وظیفه</button>}
+        <button onClick={() => start.mutate(false)} disabled={running || waiting || start.isPending} className={`btn-triboon px-5 py-2.5 text-[12.5px] disabled:opacity-60 ${waiting ? "" : "ms-auto"}`}>
+          {running ? <><Loader2 size={14} className="animate-spin" /> در حال کشف…</>
+            : waiting ? <><Loader2 size={14} className="animate-spin" /> منتظر ایجنت…</>
+            : <><Radar size={14} /> {agentMode ? "درخواست کشف از ایجنت" : job ? "کشف دوباره" : "شروع کشف"}</>}
+        </button>
       </div>
 
       {agentMode && (waiting || !job) && (

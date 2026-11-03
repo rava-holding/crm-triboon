@@ -41,6 +41,9 @@ export function ScoringRunPanel({ profileId, onProfile, overrides, onOverrides }
   const base = profile?.config;
   const shares = useMemo(() => (config ? weightShares(config) : {}), [config]);
   const dirty = hasOverrides(overrides);
+  const criteriaChips = config
+    ? config.criteria.filter((c) => c.enabled && (shares[c.id] || c.mode !== "bonus")).sort((a, b) => (shares[b.id] ?? 0) - (shares[a.id] ?? 0))
+    : [];
   const set = (p: Partial<ScoringOverrides>) => onOverrides({ ...overrides, ...p });
 
   const saveAs = useMutation({
@@ -64,23 +67,23 @@ export function ScoringRunPanel({ profileId, onProfile, overrides, onOverrides }
         <span className="grid size-8 place-items-center rounded-xl bg-mint/10 text-mint"><SlidersHorizontal size={16} /></span>
         <div className="min-w-0 flex-1">
           <h3 className="text-[14px] font-black text-navy-deep">امتیازدهی این جست‌وجو</h3>
-          <p className="text-[10.5px] font-bold text-mist">پروفایل را انتخاب کنید یا فقط برای همین بار چیزهای مهم را تغییر دهید.</p>
+          <p className="text-[10.5px] font-bold text-mist">{open ? "پروفایل را انتخاب کنید یا فقط برای همین بار چیزهای مهم را تغییر دهید." : `${faNum(criteriaChips.length)} معیار فعال${dirty ? " · با تغییر برای همین جست‌وجو" : ""}`}</p>
         </div>
         <div className="w-52"><Select pill value={String(profile.id)} onChange={(v) => { onProfile(Number(v)); onOverrides(emptyOverrides); }} ariaLabel="پروفایل امتیازدهی" options={profiles.map((p) => ({ value: String(p.id), label: p.isDefault ? `${p.name} (پیش‌فرض)` : p.name }))} /></div>
-        <button onClick={() => setOpen((o) => !o)} className={`btn-ghost px-4 py-2 text-[12px] ${dirty ? "border-mint/50 text-mint-deep" : ""}`}>
-          سفارشی‌سازی{dirty ? " ●" : ""} <ChevronDown size={13} className={`transition-transform ${open ? "rotate-180" : ""}`} />
+        <button onClick={() => setOpen((o) => !o)} aria-expanded={open} className={`btn-ghost px-4 py-2 text-[12px] ${dirty ? "border-mint/50 text-mint-deep" : ""}`}>
+          {open ? "بستن" : "جزئیات و سفارشی‌سازی"}{dirty ? " ●" : ""} <ChevronDown size={13} className={`transition-transform ${open ? "rotate-180" : ""}`} />
         </button>
       </header>
 
-      <div className="flex flex-wrap gap-1.5">
-        {config.criteria.filter((c) => c.enabled && (shares[c.id] || c.mode !== "bonus")).map((c) => (
+      {open && <div className="flex flex-wrap gap-1.5">
+        {criteriaChips.map((c) => (
           <span key={c.id} className={`rounded-full px-2.5 py-1 text-[10.5px] font-extrabold ${c.mode === "penalty" ? "bg-rose-soft/10 text-rose-deep" : c.mode === "required" ? "bg-gold/15 text-gold-deep" : "bg-surface text-navy/80"}`}>
             {c.mode === "required" ? "🔒 " : c.mode === "penalty" ? "− " : ""}{c.label}{c.mode === "bonus" ? ` ${faNum(shares[c.id] ?? 0)}٪` : ""}
           </span>
         ))}
         {config.minScore > 0 && <span className="rounded-full bg-surface px-2.5 py-1 text-[10.5px] font-extrabold text-mist">حداقل امتیاز {faNum(config.minScore)}</span>}
         {dirty && <button onClick={() => onOverrides(emptyOverrides)} className="flex items-center gap-1 rounded-full px-2.5 py-1 text-[10.5px] font-extrabold text-rose-soft hover:bg-rose-soft/10"><RotateCcw size={11} /> برگرداندن به پروفایل</button>}
-      </div>
+      </div>}
 
       {open && (
         <div className="grid gap-5 border-t border-navy/8 pt-4 lg:grid-cols-2">
