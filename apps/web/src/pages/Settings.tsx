@@ -504,6 +504,9 @@ function SettingRow({ setting, editable }: { setting: SettingDto; editable: bool
         </div>
       </Field>
       {def.type === "secret" && def.hint && <p className="mt-1 text-[10px] font-bold text-mist">{def.hint}</p>}
+      {def.type === "select" && def.options?.find((o) => o.value === String(value))?.description && (
+        <p className="mt-1.5 rounded-xl bg-surface/50 px-3 py-2 text-[10.5px] font-bold leading-5 text-navy/80">{def.options.find((o) => o.value === String(value))!.description}</p>
+      )}
     </form>
   );
 }

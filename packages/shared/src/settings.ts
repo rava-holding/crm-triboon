@@ -11,7 +11,7 @@ export interface SettingDef {
   hint?: string;
   type: SettingType;
   default: string | number | boolean | null;
-  options?: { value: string; label: string }[];
+  options?: { value: string; label: string; description?: string }[];
   min?: number;
 }
 
@@ -35,9 +35,9 @@ export const SETTINGS: SettingDef[] = [
     key: "money.settlementRounding", section: "money", label: "گرد کردن مبلغ نهایی تسویه", type: "select", default: "nearest",
     hint: "کمیسیون ردیف‌ها گرد نمی‌شود؛ فقط مبلغ نهایی تسویه به تومان صحیح گرد می‌شود.",
     options: [
-      { value: "nearest", label: "نزدیک‌ترین تومان" },
-      { value: "floor", label: "رو به پایین" },
-      { value: "ceil", label: "رو به بالا" },
+      { value: "nearest", label: "نزدیک‌ترین تومان", description: "مثلاً ۱٬۲۳۴٬۵۶۷٫۶ می‌شود ۱٬۲۳۴٬۵۶۸ و ۱٬۲۳۴٬۵۶۷٫۴ می‌شود ۱٬۲۳۴٬۵۶۷." },
+      { value: "floor", label: "رو به پایین", description: "همیشه کسر تومان حذف می‌شود؛ ۱٬۲۳۴٬۵۶۷٫۹ می‌شود ۱٬۲۳۴٬۵۶۷. به نفع پرداخت‌کننده." },
+      { value: "ceil", label: "رو به بالا", description: "هر کسری یک تومان کامل حساب می‌شود؛ ۱٬۲۳۴٬۵۶۷٫۱ می‌شود ۱٬۲۳۴٬۵۶۸. به نفع دریافت‌کننده." },
     ],
   },
   { key: "discovery.torobProducts", section: "discovery", label: "تعداد محصول ترب برای هر جست‌وجو", type: "number", default: 3, min: 1, hint: "هر محصول چند فروشگاه دارد؛ بیشتر = کندتر." },
@@ -46,14 +46,21 @@ export const SETTINGS: SettingDef[] = [
   {
     key: "discovery.webSearchProvider", section: "discovery", label: "جست‌وجوی گوگل", type: "select", default: "none",
     hint: "از API رسمی استفاده می‌شود، نه اسکرپ مستقیم. از ایران ممکن است رله لازم باشد.",
-    options: [{ value: "none", label: "خاموش" }, { value: "google_cse", label: "Google Programmable Search" }, { value: "serpapi", label: "SerpAPI" }],
+    options: [
+      { value: "none", label: "خاموش", description: "منبع گوگل در کشف اجرا نمی‌شود. بدون کلید API هم همین حالت را نگه دارید." },
+      { value: "google_cse", label: "Google Programmable Search", description: "API رسمی خود گوگل (کلید API و cx). از ژانویهٔ ۲۰۲۶ برای مشتری جدید بسته شده و فقط پروژه‌هایی که قبلاً داشته‌اند تا ۱ ژانویهٔ ۲۰۲۷ کار می‌کنند. برای راه‌اندازی تازه SerpAPI را انتخاب کنید." },
+      { value: "serpapi", label: "SerpAPI", description: "سرویس واسطی که نتیجهٔ گوگل را برمی‌گرداند. فقط کلید API می‌خواهد (cx لازم نیست). پلن رایگان ۲۵۰ جست‌وجو در ماه دارد؛ بیشتر از آن پولی است." },
+    ],
   },
   { key: "discovery.webSearchKey", section: "discovery", label: "کلید جست‌وجوی گوگل (API key)", type: "secret", default: null },
   { key: "discovery.googleCx", section: "discovery", label: "شناسهٔ موتور جست‌وجو (cx)", type: "string", default: "", hint: "فقط برای Google Programmable Search؛ موتور را روی «کل وب» تنظیم کنید." },
   {
     key: "discovery.mode", section: "discovery", label: "روش کشف از وب", type: "select", default: "builtin",
     hint: "«ایجنت کاربر»: دکمهٔ کشف یک وظیفه می‌سازد و ایجنت شما (Claude/ChatGPT/Gemini) از طریق MCP جست‌وجو و کاندید ثبت می‌کند؛ نیازی به OpenRouter نیست.",
-    options: [{ value: "builtin", label: "خودکار روی سرور (ترب، ایمالز، گوگل)" }, { value: "agent", label: "ایجنت کاربر از طریق MCP" }],
+    options: [
+      { value: "builtin", label: "خودکار روی سرور", description: "سیستم خودش از منبع‌های فعال (ترب، ایمالز، گوگل و …) می‌گردد و چند دقیقه بعد نتیجه در صف تأیید است. کاری از کارشناس نمی‌خواهد." },
+      { value: "agent", label: "ایجنت کاربر از طریق MCP", description: "دکمهٔ کشف فقط یک وظیفه می‌سازد؛ دستیار هوش مصنوعی خود شما (Claude، ChatGPT یا Gemini متصل به MCP) جست‌وجو را انجام می‌دهد. نیازی به مدل روی سرور نیست." },
+    ],
   },
   {
     key: "reach.enabled", section: "discovery", label: "ابزار وب با agent-reach", type: "boolean", default: false,

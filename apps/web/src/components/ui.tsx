@@ -475,7 +475,7 @@ export function ThemeToggle() {
 
 
 /* ---------- انتخاب‌گر سفارشی (جایگزین <select> بومی) ---------- */
-export type SelectOption = { value: string; label: string };
+export type SelectOption = { value: string; label: string; description?: string };
 
 export function Select({ value, onChange, options, placeholder = "انتخاب کنید", disabled, ariaLabel, pill = false, className = "" }: {
   value: string;
@@ -558,16 +558,19 @@ export function Select({ value, onChange, options, placeholder = "انتخاب �
         <ul
           ref={list} id={id} role="listbox"
           style={{ position: "fixed", left: pos.left, width: pos.width, ...(pos.up ? { bottom: window.innerHeight - pos.top } : { top: pos.top }), zIndex: 200 }}
-          className="scroll-thin max-h-64 overflow-y-auto rounded-2xl border border-navy/12 bg-panel p-1.5 shadow-[0_18px_50px_-12px_rgba(0,0,0,0.45)]"
+          className="scroll-thin max-h-80 overflow-y-auto rounded-2xl border border-navy/12 bg-panel p-1.5 shadow-[0_18px_50px_-12px_rgba(0,0,0,0.45)]"
         >
           {options.map((o, i) => (
             <li
               key={o.value} role="option" aria-selected={o.value === value}
               onPointerEnter={() => setActive(i)} onClick={() => pick(o.value)}
-              className={`flex cursor-pointer items-center justify-between gap-2 rounded-xl px-3 py-2 text-[12.5px] font-bold transition-colors ${
+              className={`flex cursor-pointer items-start justify-between gap-2 rounded-xl px-3 py-2 text-[12.5px] font-bold transition-colors ${
                 i === active ? "bg-mint/10 text-navy-deep" : "text-navy"} ${o.value === value ? "text-mint" : ""}`}
             >
-              <span className="min-w-0 truncate">{o.label}</span>
+              <span className="min-w-0">
+                <span className={o.description ? "block" : "block truncate"}>{o.label}</span>
+                {o.description && <span className="mt-0.5 block text-[10.5px] font-medium leading-5 text-mist">{o.description}</span>}
+              </span>
               {o.value === value && <Check size={14} className="shrink-0" />}
             </li>
           ))}
