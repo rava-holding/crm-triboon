@@ -134,7 +134,7 @@ export function ScoringRunPanel({ profileId, onProfile, overrides, onOverrides }
             <div>
               <h4 className="mb-2 text-[11px] font-black text-mist">منبع‌ها</h4>
               <div className="flex flex-wrap gap-1.5">
-                {([["google", "گوگل", "جست‌وجوی گوگل با عبارت‌های نیاز"], ["torob", "ترب", "فروشگاه‌های فروشندهٔ محصول در ترب"], ["emalls", "ایمالز", "فروشگاه‌های فروشندهٔ محصول در ایمالز"], ["web", "جست‌وجوی هوشمند", "موتور جست‌وجوی Exa؛ مکمل گوگل و گاهی نتیجه‌های متفاوت می‌دهد"], ["custom", "سفارشی", "صفحهٔ جست‌وجوی اضافه که مدیر در تنظیمات گذاشته"]] as const).map(([k, label, tip]) => (
+                {([["google", "گوگل", "جست‌وجوی گوگل با عبارت‌های نیاز"], ["torob", "ترب", "فروشگاه‌های فروشندهٔ محصول در ترب"], ["emalls", "ایمالز", "فروشگاه‌های فروشندهٔ محصول در ایمالز"], ["web", "جست‌وجوی هوشمند", "یک موتور جست‌وجوی دیگر (Exa) که فقط وقتی مدیر «ابزار وب» را در تنظیمات روشن کرده باشد کار می‌کند؛ نتیجه‌هایش گاهی با گوگل فرق دارد"], ["custom", "منبع اضافه", "اگر مدیر در تنظیمات آدرس یک سایت جست‌وجوی دیگر گذاشته باشد از آن هم نتیجه می‌گیرد؛ در غیر این صورت کاری نمی‌کند"]] as const).map(([k, label, tip]) => (
                   <button key={k} aria-pressed={src[k]} title={tip} onClick={() => set({ sources: { ...(overrides.sources ?? {}), [k]: !src[k] } })}
                     className={`inline-flex items-center gap-1.5 rounded-full border py-1 pe-3 text-[11px] font-extrabold transition ${["google", "torob", "emalls"].includes(k) ? "ps-1.5" : "ps-3"} ${src[k] ? "border-vio bg-vio text-ink" : "border-navy/12 text-mist hover:text-navy"}`}><SourceLogo source={k} size={18} />{label}</button>
                 ))}
