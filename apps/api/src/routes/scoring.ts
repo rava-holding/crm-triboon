@@ -11,6 +11,7 @@ import { audit } from "../lib/audit";
 import { intParam } from "../lib/validate";
 import { requireAuth, requirePerm } from "../auth/middleware";
 import { aiConfig } from "../ai/llm";
+import { readSecret, readSetting } from "./settings";
 import { ensureDefaultProfile, toProfile } from "../scoring/profiles";
 import { buildFacts, rankAll, attachSiteText, type RawCandidate } from "../scoring/rank";
 import { fetchSiteText } from "../scoring/site";
@@ -32,6 +33,14 @@ export function scoringRoutes(deps: AppDeps) {
       presets: CRITERION_PRESETS.map((p) => ({ key: p.key, title: p.title, criterion: p.build() })),
       templates: SCORING_TEMPLATES.map((t) => ({ key: t.key, name: t.name, description: t.description, config: t.build() })),
       aiAvailable: !!(await aiConfig(deps)),
+      /** کدام منبع‌های کشف الان واقعاً کار می‌کنند (برای نشان‌دادن فقط منبع‌های فعال به کارشناس) */
+      sourcesAvailable: {
+        torob: true,
+        emalls: !!(await readSetting(db, "discovery.emallsEnabled")),
+        google: String(await readSetting(db, "discovery.webSearchProvider")) !== "none" && !!(await readSecret(deps, "discovery.webSearchKey")),
+        web: !!(await readSetting(db, "reach.enabled")),
+        custom: !!String((await readSetting(db, "discovery.extraSearchUrl")) ?? "").trim(),
+      },
     }))
 
     .get("/profiles", async (c) => {

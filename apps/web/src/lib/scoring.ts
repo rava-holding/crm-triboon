@@ -8,6 +8,7 @@ export interface ScoringCatalog {
   presets: { key: string; title: string; criterion: Criterion }[];
   templates: { key: string; name: string; description: string; config: ScoringConfig }[];
   aiAvailable: boolean;
+  sourcesAvailable?: Record<"torob" | "emalls" | "google" | "web" | "custom", boolean>;
 }
 
 export const useProfiles = () => useQuery({ queryKey: ["scoring", "profiles"], queryFn: () => api<ScoringProfile[]>("/scoring/profiles"), staleTime: 60_000 });

@@ -23,6 +23,14 @@ export function useEffectiveConfig(profileId: number | null, overrides: ScoringO
   return { profile, config, profiles: list, loading: profiles.isPending };
 }
 
+const SOURCE_DEFS = [
+  ["google", "گوگل", "جست‌وجوی گوگل با عبارت‌های نیاز"],
+  ["torob", "ترب", "فروشگاه‌های فروشندهٔ محصول در ترب"],
+  ["emalls", "ایمالز", "فروشگاه‌های فروشندهٔ محصول در ایمالز"],
+  ["web", "جست‌وجوی هوشمند", "یک موتور جست‌وجوی دیگر (Exa) که نتیجه‌هایش گاهی با گوگل فرق دارد"],
+  ["custom", "منبع اضافه", "یک سایت جست‌وجوی دیگر که مدیر در تنظیمات اضافه کرده"],
+] as const;
+
 const MODES: { id: CriterionMode; label: string }[] = [{ id: "bonus", label: "امتیاز مثبت" }, { id: "required", label: "الزامی" }, { id: "penalty", label: "جریمه" }];
 
 export function ScoringRunPanel({ profileId, onProfile, overrides, onOverrides }: {
@@ -30,7 +38,9 @@ export function ScoringRunPanel({ profileId, onProfile, overrides, onOverrides }
 }) {
   const { profile, config, profiles } = useEffectiveConfig(profileId, overrides);
   const can = useCan();
-  const aiAvailable = useScoringCatalog().data?.aiAvailable ?? false;
+  const catalog = useScoringCatalog().data;
+  const aiAvailable = catalog?.aiAvailable ?? false;
+  const available = catalog?.sourcesAvailable ?? { torob: true, emalls: true, google: true, web: true, custom: true };
   const qc = useQueryClient();
   const { toast } = useApp();
   const [open, setOpen] = useState(false);
@@ -134,11 +144,16 @@ export function ScoringRunPanel({ profileId, onProfile, overrides, onOverrides }
             <div>
               <h4 className="mb-2 text-[11px] font-black text-mist">منبع‌ها</h4>
               <div className="flex flex-wrap gap-1.5">
-                {([["google", "گوگل", "جست‌وجوی گوگل با عبارت‌های نیاز"], ["torob", "ترب", "فروشگاه‌های فروشندهٔ محصول در ترب"], ["emalls", "ایمالز", "فروشگاه‌های فروشندهٔ محصول در ایمالز"], ["web", "جست‌وجوی هوشمند", "یک موتور جست‌وجوی دیگر (Exa) که فقط وقتی مدیر «ابزار وب» را در تنظیمات روشن کرده باشد کار می‌کند؛ نتیجه‌هایش گاهی با گوگل فرق دارد"], ["custom", "منبع اضافه", "اگر مدیر در تنظیمات آدرس یک سایت جست‌وجوی دیگر گذاشته باشد از آن هم نتیجه می‌گیرد؛ در غیر این صورت کاری نمی‌کند"]] as const).map(([k, label, tip]) => (
+                {SOURCE_DEFS.filter(([k]) => available[k]).map(([k, label, tip]) => (
                   <button key={k} aria-pressed={src[k]} title={tip} onClick={() => set({ sources: { ...(overrides.sources ?? {}), [k]: !src[k] } })}
                     className={`inline-flex items-center gap-1.5 rounded-full border py-1 pe-3 text-[11px] font-extrabold transition ${["google", "torob", "emalls"].includes(k) ? "ps-1.5" : "ps-3"} ${src[k] ? "border-vio bg-vio text-ink" : "border-navy/12 text-mist hover:text-navy"}`}><SourceLogo source={k} size={18} />{label}</button>
                 ))}
               </div>
+              {SOURCE_DEFS.some(([k]) => !available[k]) && (
+                <p className="mt-2 text-[10.5px] font-bold leading-5 text-mist">
+                  غیرفعال: {SOURCE_DEFS.filter(([k]) => !available[k]).map(([, label]) => label).join("، ")}. {can("discovery.configure") ? "از تنظیمات کشف تأمین‌کننده روشن می‌شوند." : "مدیر باید در تنظیمات روشنشان کند."}
+                </p>
+              )}
             </div>
             <Field label="حداقل امتیاز برای نمایش"><RangeField label="حداقل امتیاز" value={overrides.minScore ?? base.minScore} onChange={(v) => set({ minScore: v })} /></Field>
             <Field label="دامنه‌هایی که نمی‌خواهیم"><TagInput ltr tags={overrides.excludeDomains ?? []} max={100} onChange={(t) => set({ excludeDomains: t })} placeholder="example.ir" /></Field>

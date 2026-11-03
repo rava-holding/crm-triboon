@@ -275,7 +275,7 @@ function WebDiscovery({ requestId, profileId, overrides }: { requestId: number; 
           ))}
         </div>
         <p className="min-w-0 basis-full text-[10.5px] font-bold leading-5 text-mist sm:basis-auto sm:flex-1">
-          {agentMode ? "دستیار هوش مصنوعی خودتان (Claude، ChatGPT یا Gemini) جست‌وجو را انجام می‌دهد." : "سیستم خودش از ترب، ایمالز و گوگل می‌گردد و نتیجه چند دقیقه بعد در صف تأیید است."}
+          {agentMode ? "دستیار هوش مصنوعی خودتان (Claude، ChatGPT یا Gemini) جست‌وجو را انجام می‌دهد." : "سیستم خودش از منبع‌های فعال (در «سفارشی‌سازی» دیده می‌شوند) می‌گردد و نتیجه چند دقیقه بعد در صف تأیید است."}
         </p>
         {waiting && <button onClick={() => cancelTask.mutate()} disabled={cancelTask.isPending} className="px-3 py-2 text-[11.5px] font-black text-rose-deep">لغو وظیفه</button>}
         <button onClick={() => start.mutate(false)} disabled={running || waiting || start.isPending} className="btn-triboon px-5 py-2.5 text-[12.5px] disabled:opacity-60">
