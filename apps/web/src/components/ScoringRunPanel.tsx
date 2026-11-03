@@ -7,6 +7,7 @@ import { useCan } from "../lib/auth";
 import { useApp } from "../lib/store";
 import { useProfiles, useScoringCatalog } from "../lib/scoring";
 import { Field, Modal, Select } from "./ui";
+import { SourceLogo } from "./SourceLogos";
 import { RangeField, Switch, TagInput } from "./controls";
 
 export const emptyOverrides: ScoringOverrides = {};
@@ -133,9 +134,9 @@ export function ScoringRunPanel({ profileId, onProfile, overrides, onOverrides }
             <div>
               <h4 className="mb-2 text-[11px] font-black text-mist">منبع‌ها</h4>
               <div className="flex flex-wrap gap-1.5">
-                {([["torob", "ترب"], ["emalls", "ایمالز"], ["google", "گوگل"], ["web", "وب"], ["custom", "سفارشی"]] as const).map(([k, label]) => (
-                  <button key={k} aria-pressed={src[k]} onClick={() => set({ sources: { ...(overrides.sources ?? {}), [k]: !src[k] } })}
-                    className={`rounded-full border px-3 py-1 text-[11px] font-extrabold transition ${src[k] ? "border-vio bg-vio text-ink" : "border-navy/12 text-mist hover:text-navy"}`}>{label}</button>
+                {([["google", "گوگل", "جست‌وجوی گوگل با عبارت‌های نیاز"], ["torob", "ترب", "فروشگاه‌های فروشندهٔ محصول در ترب"], ["emalls", "ایمالز", "فروشگاه‌های فروشندهٔ محصول در ایمالز"], ["web", "جست‌وجوی هوشمند", "موتور جست‌وجوی Exa؛ مکمل گوگل و گاهی نتیجه‌های متفاوت می‌دهد"], ["custom", "سفارشی", "صفحهٔ جست‌وجوی اضافه که مدیر در تنظیمات گذاشته"]] as const).map(([k, label, tip]) => (
+                  <button key={k} aria-pressed={src[k]} title={tip} onClick={() => set({ sources: { ...(overrides.sources ?? {}), [k]: !src[k] } })}
+                    className={`inline-flex items-center gap-1.5 rounded-full border py-1 pe-3 text-[11px] font-extrabold transition ${["google", "torob", "emalls"].includes(k) ? "ps-1.5" : "ps-3"} ${src[k] ? "border-vio bg-vio text-ink" : "border-navy/12 text-mist hover:text-navy"}`}><SourceLogo source={k} size={18} />{label}</button>
                 ))}
               </div>
             </div>

@@ -5,6 +5,7 @@ import { Check, ExternalLink, Globe, ListPlus, Loader2, Radar, Search, Sparkles,
 import { PRIORITY_LABELS, faNum, fmtShort, formatJalali, isoToJalali, type BreakdownItem, type CandidateDto, type CompanyProfileDto, type RequestDetailDto, type RequestItemDto, type ScoringOverrides } from "@triboon/shared";
 import { api, ApiError } from "../lib/api";
 import { useApp } from "../lib/store";
+import { SourceLogo } from "./SourceLogos";
 import { Chip, Combobox, PRIORITY_TONE, DetailModeToggle, Drawer, EmptyHint, HoverTip, ScoreRing } from "./ui";
 import { ScoringRunPanel, emptyOverrides, hasOverrides, useEffectiveConfig } from "./ScoringRunPanel";
 import { ScoreBreakdown } from "./ScoreBreakdown";
@@ -321,7 +322,7 @@ function WebDiscovery({ requestId, profileId, overrides }: { requestId: number; 
                     </div>
                     <p className="truncate text-[10.5px] font-bold text-mist">{c.name}{c.city ? ` · ${c.city}` : ""}</p>
                     <div className="mt-1 flex flex-wrap gap-1">
-                      <Chip tone="vio">{({ torob: "ترب", emalls: "ایمالز", google: "گوگل", serpapi: "گوگل", web: "وب", custom: "سفارشی" } as Record<string, string>)[c.source] ?? (c.source.startsWith("agent:") ? `ایجنت ${c.source.slice(6)}` : c.source)}</Chip>
+                      <Chip tone="vio"><span className="inline-flex items-center gap-1"><SourceLogo source={c.source === "serpapi" ? "google" : c.source} size={13} />{({ torob: "ترب", emalls: "ایمالز", google: "گوگل", serpapi: "گوگل", web: "جست‌وجوی هوشمند", custom: "سفارشی" } as Record<string, string>)[c.source] ?? (c.source.startsWith("agent:") ? `ایجنت ${c.source.slice(6)}` : c.source)}</span></Chip>
                       {c.existing && <Chip tone="gold">قبلاً در سیستم</Chip>}
                       {c.breakdown && c.breakdown.length > 0 && <button onClick={() => setOpenWhy(openWhy === c.id ? null : c.id)} className="rounded-full bg-mint/10 px-2 py-0.5 text-[10px] font-extrabold text-mint-deep hover:bg-mint/15">چرا این امتیاز؟</button>}
                       {c.agentLog && <button onClick={() => setOpenLog(openLog === c.id ? null : c.id)} className="rounded-full bg-surface px-2 py-0.5 text-[10px] font-extrabold text-mist hover:text-navy">چطور پیدا شد؟</button>}
