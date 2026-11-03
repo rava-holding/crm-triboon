@@ -17,19 +17,27 @@ import { Avatar, Chip, EmptyHint, Field, Modal, Select, colorFor, ListSkeleton }
 
 export default function SettingsPage() {
   const can = useCan();
+  const [query, setQuery] = useState("");
   const tabs = [
-    can("users.manage") && { to: "/settings/users", label: "کاربران و نقش‌ها", icon: Users },
-    can("settings.manage") && { to: "/settings/purposes", label: "هدف‌های نیاز", icon: Tags },
-    can("deals.view") && { to: "/settings/lists", label: "لیست‌های تهاتر", icon: FileSpreadsheet },
-    can("commissions.config") && { to: "/settings/rules", label: "قواعد کمیسیون", icon: Percent },
-    can("commissions.config") && { to: "/settings/schemes", label: "طرح‌های پرداخت", icon: Calculator },
-    can("pipeline.work") && { to: "/settings/scoring", label: "کشف و امتیازدهی", icon: Radar },
-    can("mcp.use") && { to: "/settings/mcp", label: "MCP و توکن‌ها", icon: Plug },
-    can("settings.view") && { to: "/settings/general", label: "پیکربندی", icon: SlidersHorizontal },
-  ].filter(Boolean) as { to: string; label: string; icon: typeof Users }[];
+    can("users.manage") && { to: "/settings/users", label: "کاربران و نقش‌ها", icon: Users, keywords: "کاربر نقش دسترسی مجوز سازمان رمز ورود دعوت" },
+    can("settings.manage") && { to: "/settings/purposes", label: "هدف‌های نیاز", icon: Tags, keywords: "هدف نیاز دسته‌بندی فرم نیاز" },
+    can("deals.view") && { to: "/settings/lists", label: "لیست‌های تهاتر", icon: FileSpreadsheet, keywords: "لیست تهاتر اکسل فروشنده تأمین‌کننده" },
+    can("commissions.config") && { to: "/settings/rules", label: "قواعد کمیسیون", icon: Percent, keywords: "کمیسیون قاعده درصد پورسانت" },
+    can("commissions.config") && { to: "/settings/schemes", label: "طرح‌های پرداخت", icon: Calculator, keywords: "طرح پرداخت حقوق پورسانت تسویه" },
+    can("pipeline.work") && { to: "/settings/scoring", label: "کشف و امتیازدهی", icon: Radar, keywords: "کشف امتیاز پروفایل معیار وزن منبع ترب ایمالز گوگل" },
+    can("mcp.use") && { to: "/settings/mcp", label: "MCP و توکن‌ها", icon: Plug, keywords: "mcp توکن ایجنت دستیار هوش مصنوعی اتصال" },
+    can("settings.view") && { to: "/settings/general", label: "پیکربندی", icon: SlidersHorizontal, keywords: "پیکربندی تنظیمات عمومی هدف هوش مصنوعی ایمیل smtp" },
+  ].filter(Boolean) as { to: string; label: string; icon: typeof Users; keywords: string }[];
+  const nq = norm(query);
+  const tabHits = nq ? tabs.filter((t) => norm(`${t.label} ${t.keywords}`).includes(nq)) : [];
 
   return (
     <div className="space-y-5">
+      <div className="relative">
+        <Search size={15} className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 text-mist/70" />
+        <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="جست‌وجو در همهٔ تنظیمات"
+          placeholder="جست‌وجو در همهٔ تنظیمات؛ مثلاً گوگل، کمیسیون، کاربر، ایمیل…" className="field rounded-full! py-2.5! pr-11! text-[12.5px]" />
+      </div>
       <nav className="flex gap-1.5 overflow-x-auto">
         {tabs.map((t) => (
           <NavLink key={t.to} to={t.to}
@@ -39,6 +47,23 @@ export default function SettingsPage() {
           </NavLink>
         ))}
       </nav>
+      {nq ? (
+        <div className="space-y-4">
+          {tabHits.length > 0 && (
+            <section className="glass rounded-3xl p-4 sm:p-5">
+              <h2 className="mb-3 text-[13.5px] font-black text-navy-deep">بخش‌های تنظیمات</h2>
+              <div className="flex flex-wrap gap-2">
+                {tabHits.map((t) => (
+                  <NavLink key={t.to} to={t.to} onClick={() => setQuery("")} className="flex items-center gap-2 rounded-full bg-surface px-4 py-2 text-[12px] font-extrabold text-navy hover:bg-mint/10 hover:text-mint-deep">
+                    <t.icon size={15} /> {t.label}
+                  </NavLink>
+                ))}
+              </div>
+            </section>
+          )}
+          {can("settings.view") ? <GeneralTab query={query} quiet={tabHits.length > 0} /> : tabHits.length === 0 && <EmptyHint icon={<Search size={20} />} text={`تنظیمی با «${query.trim()}» پیدا نشد.`} />}
+        </div>
+      ) : (
       <Routes>
         <Route index element={<Navigate to={tabs[0].to} replace />} />
         {can("users.manage") && <Route path="users" element={<UsersTab />} />}
@@ -51,6 +76,7 @@ export default function SettingsPage() {
         {can("settings.view") && <Route path="general" element={<GeneralTab />} />}
         <Route path="*" element={<Navigate to={tabs[0].to} replace />} />
       </Routes>
+      )}
     </div>
   );
 }
@@ -251,9 +277,8 @@ function UserForm({ user, orgs, self, onDone }: { user: UserDto | null; orgs: Or
 /** برای جست‌وجو: ی/ک عربی، نیم‌فاصله و بزرگی حروف نادیده گرفته می‌شود. */
 const norm = (t: string) => t.toLowerCase().replace(/ي/g, "ی").replace(/ك/g, "ک").replace(/[\u200c\s]+/g, "");
 
-function GeneralTab() {
+function GeneralTab({ query = "", quiet = false }: { query?: string; quiet?: boolean }) {
   const can = useCan();
-  const [query, setQuery] = useState("");
   const q = useQuery({ queryKey: ["settings"], queryFn: () => api<SettingDto[]>("/settings") });
   const editable = can("settings.manage");
 
@@ -268,12 +293,7 @@ function GeneralTab() {
   const showMail = !nq || norm("ایمیل نامه smtp ارسال آزمایشی").includes(nq);
   return (
     <div className="grid gap-4 xl:grid-cols-2">
-      <div className="relative xl:col-span-2">
-        <Search size={15} className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 text-mist/70" />
-        <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="جست‌وجو در تنظیمات"
-          placeholder="جست‌وجو در تنظیمات؛ مثلاً گوگل، ایمیل، هدف تماس…" className="field rounded-full! py-2.5! pr-11! text-[12.5px]" />
-      </div>
-      {nq && sections.length === 0 && !showMail && (
+      {nq && !quiet && sections.length === 0 && !showMail && (
         <div className="xl:col-span-2"><EmptyHint icon={<Search size={20} />} text={`تنظیمی با «${query.trim()}» پیدا نشد.`} /></div>
       )}
       {!editable && (
