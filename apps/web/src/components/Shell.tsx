@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FocusEvent, type MouseEvent, type Rea
 import { AnimatePresence, motion } from "framer-motion";
 import {
   PanelRightClose, PanelRightOpen, LayoutDashboard, Radar, SquareKanban, BarChart3, Bell, Search, Handshake, PhoneCall, Clock,
-  Building2, Inbox, Settings, LogOut, Factory, Camera, Scale, ClipboardList, Plus, LayoutGrid, Target, Contact,
+  Building2, Inbox, Settings, LogOut, Factory, Camera, Scale, ClipboardList, Plus, Ellipsis, Target, Contact,
 } from "lucide-react";
 import { Link, useLocation, useNavigate } from "react-router";
 import { useQuery } from "@tanstack/react-query";
@@ -659,7 +659,7 @@ function MobileTabBar() {
           <button onClick={() => setMore(true)} aria-haspopup="dialog" aria-expanded={more} className="relative flex flex-col items-center gap-1 py-2.5">
             {inMore && <motion.span layoutId="tab-ind" className="absolute top-0 h-0.5 w-8 rounded-full bg-mint" transition={{ type: "spring", stiffness: 420, damping: 34 }} />}
             <span className="relative">
-              <LayoutGrid size={20} strokeWidth={inMore ? 2.4 : 2} className={inMore ? "text-mint" : "text-mist"} />
+              <Ellipsis size={20} strokeWidth={inMore ? 2.4 : 2} className={inMore ? "text-mint" : "text-mist"} />
               {hiddenBadge && <span aria-hidden className="absolute -left-1 -top-0.5 size-2.5 rounded-full bg-mint ring-2 ring-panel" />}
             </span>
             <span className={`text-[10px] font-extrabold ${inMore ? "text-mint-deep" : "text-mist"}`}>بیشتر</span>

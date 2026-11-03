@@ -57,6 +57,8 @@ export interface Criterion {
 
 export interface SourceConfig {
   torob: boolean; emalls: boolean; google: boolean; web: boolean; custom: boolean;
+  /** جست‌وجوی هوش مصنوعی: هر مدل در `aiModels` جدا و با وب‌سرچ جست‌وجو می‌کند */
+  ai: boolean; aiModels: string[];
   /** تعداد محصول ترب/ایمالز و فروشگاه از هر محصول؛ خالی = تنظیم عمومی */
   products?: number; shopsPerProduct?: number;
 }
@@ -235,8 +237,8 @@ export function evalCriterion(c: Criterion, f: CandidateFacts): EvalResult {
       return { value: clamp01(1 - f.rank / span), note: `رتبهٔ ${f.rank + 1}` };
     }
     case "source_trust": {
-      const trust = { torob: 1, emalls: 0.8, google: 0.7, web: 0.5, custom: 0.5, agent: 0.7, ...(p.trust ?? {}) };
-      const vals = (f.sources ?? []).map((s) => trust[s.replace(/^agent:.*/, "agent") as keyof typeof trust]).filter((v): v is number => typeof v === "number");
+      const trust = { torob: 1, emalls: 0.8, google: 0.7, web: 0.5, custom: 0.5, agent: 0.7, ai: 0.6, ...(p.trust ?? {}) };
+      const vals = (f.sources ?? []).map((s) => trust[s.replace(/^agent:.*/, "agent").replace(/^ai:.*/, "ai") as keyof typeof trust]).filter((v): v is number => typeof v === "number");
       if (f.sources === undefined) return NA("فقط برای نتایج کشف");
       if (!vals.length) return { value: null, note: "منبع نامعلوم" };
       return { value: clamp01(Math.max(...vals)), note: [...new Set(f.sources)].join("، ") };
@@ -373,7 +375,8 @@ export function defaultScoringConfig(): ScoringConfig {
       makeCriterion("ai", { id: "ai_relevance", label: "ارتباط با نیاز (هوشمند)", weight: 25, params: { prompt: "چقدر محتمل است این فروشگاه کالا یا خدمت مورد نیاز را بفروشد؟" } }),
     ],
     minScore: 0, maxResults: 60, excludeDomains: [], excludeKeywords: [],
-    sources: { torob: true, emalls: true, google: true, web: true, custom: true },
+    // فقط جست‌وجوی هوش مصنوعی پیش‌فرض روشن است (یک مدل ارزان با وب‌سرچ گوگل)؛ بقیه‌ی منبع‌ها را مدیر هر پروفایل خودش روشن می‌کند
+    sources: { torob: false, emalls: false, google: false, web: false, custom: false, ai: true, aiModels: [DEFAULT_AI_SEARCH_MODEL] },
     extraQueries: [], fetchSites: false,
   };
 }
@@ -409,19 +412,38 @@ export function sanitizeConfig(raw: unknown): ScoringConfig {
       weight: num(c.weight, 0, 100, 10), unknownAs: num(c.unknownAs, 0, 1, 0.3), params,
     }];
   });
-  const s = (r.sources ?? {}) as Record<string, any>;
+  // کانفیگی که اصلاً sources ندارد (کلاینت API/MCP) پیش‌فرض می‌گیرد، نه «همه خاموش»
+  const s = (r.sources && typeof r.sources === "object" ? r.sources : base.sources) as Record<string, any>;
   return {
     criteria: Array.isArray(r.criteria) ? criteria : base.criteria,
     minScore: num(r.minScore, 0, 100, 0), maxResults: Math.round(num(r.maxResults, 1, 200, 60)),
     excludeDomains: strs(r.excludeDomains, 200, 100).map((d) => normalizeDomain(d) ?? d.toLowerCase()),
     excludeKeywords: strs(r.excludeKeywords, 100, 60),
     sources: {
-      torob: s.torob !== false, emalls: s.emalls !== false, google: s.google !== false, web: s.web !== false, custom: s.custom !== false,
+      // کلید غایب = پیش‌فرض (ترب/ایمالز/گوگل/وب/سفارشی خاموش)؛ کلید صریح همان‌طور که هست
+      torob: s.torob === true, emalls: s.emalls === true, google: s.google === true, web: s.web === true, custom: s.custom === true,
+      // پروفایل ذخیره‌شدهٔ قدیمی کلید ai ندارد و باید خاموش بماند تا بی‌خبر هزینهٔ مدل نسازد
+      ai: s.ai === true, aiModels: sanitizeModelIds(s.aiModels),
       ...(s.products != null ? { products: Math.round(num(s.products, 1, 20, 3)) } : {}),
       ...(s.shopsPerProduct != null ? { shopsPerProduct: Math.round(num(s.shopsPerProduct, 1, 40, 12)) } : {}),
     },
     extraQueries: strs(r.extraQueries, 10, 120), fetchSites: r.fetchSites === true,
   };
+}
+
+/** شناسهٔ مدل‌های OpenRouter (مثلاً `openai/gpt-4o`): یکتا، ۳ تا ۱۰۰ نویسه، حداکثر ۵ مدل. */
+export const MAX_AI_MODELS = 5;
+/** مدل پیش‌فرض جست‌وجوی هوش مصنوعی: Gemini Flash، ارزان و با کیفیت جست‌وجوی گوگل (قیمت زنده: openrouter.ai/api/v1/models) */
+export const DEFAULT_AI_SEARCH_MODEL = "google/gemini-2.5-flash";
+export function sanitizeModelIds(v: unknown): string[] {
+  if (!Array.isArray(v)) return [];
+  const out: string[] = [];
+  for (const x of v) {
+    const id = typeof x === "string" ? x.trim() : "";
+    if (id.length >= 3 && id.length <= 100 && /^[\w.\-:/@+]+$/.test(id) && !id.includes("+") && !out.includes(id)) out.push(id);
+    if (out.length >= MAX_AI_MODELS) break;
+  }
+  return out;
 }
 
 /** تغییرات «فقط برای این اجرا» روی پروفایل. */

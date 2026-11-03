@@ -120,7 +120,7 @@ describe.skipIf(!url)("web discovery with AI scoring", () => {
 
   it("finds shops via Torob without AI, then scores them with AI once configured", async () => {
     mockNetwork();
-    expect((await call("/discovery/start", { method: "POST", cookie: sara, body: { requestId: reqId } })).status).toBe(202);
+    expect((await call("/discovery/start", { method: "POST", cookie: sara, body: { requestId: reqId, overrides: { sources: { torob: true, emalls: true, google: true, web: true, custom: true, ai: false } } } })).status).toBe(202);
     const first = await waitDone();
     expect(first.job.status).toBe("done");
     expect(first.job.aiScored).toBe(false);
@@ -132,7 +132,7 @@ describe.skipIf(!url)("web discovery with AI scoring", () => {
     await call("/settings/ai.model", { method: "PUT", cookie: admin, body: { value: "test/model" } });
     await call("/settings/ai.dailyCostCapUsd", { method: "PUT", cookie: admin, body: { value: 1 } });
     reqId = (await json(await call("/requests", { method: "POST", cookie: sara, body: { title: "میکروفون دوم" } }))).id;
-    await call("/discovery/start", { method: "POST", cookie: sara, body: { requestId: reqId } });
+    await call("/discovery/start", { method: "POST", cookie: sara, body: { requestId: reqId, overrides: { sources: { torob: true, emalls: true, google: true, web: true, custom: true, ai: false } } } });
     const second = await waitDone();
     expect(second.job.aiScored).toBe(true);
     // امتیاز حالا ترکیب وزنی معیارهای پروفایل است؛ پاسخ هوشمند یکی از آن‌هاست و ریزش در breakdown می‌آید
@@ -171,7 +171,7 @@ describe.skipIf(!url)("web discovery with AI scoring", () => {
     await call("/settings/discovery.googleCx", { method: "PUT", cookie: admin, body: { value: "cx-1" } });
     await call("/settings/ai.model", { method: "PUT", cookie: admin, body: { value: "" } }); // بدون AI
     reqId = (await json(await call("/requests", { method: "POST", cookie: sara, body: { title: "میکروفون سوم" } }))).id;
-    await call("/discovery/start", { method: "POST", cookie: sara, body: { requestId: reqId } });
+    await call("/discovery/start", { method: "POST", cookie: sara, body: { requestId: reqId, overrides: { sources: { torob: true, emalls: true, google: true, web: true, custom: true, ai: false } } } });
     const r = await waitDone();
     const bySource = Object.fromEntries(r.candidates.map((c: any) => [c.domain, c.source]));
     expect(bySource).toMatchObject({ "google-shop.ir": "google", "shop-alef.ir": "torob" });

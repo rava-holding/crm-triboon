@@ -1,10 +1,10 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Calculator, FileSpreadsheet, Radar, KeyRound, Percent, Plug, Pencil, Plus, ShieldCheck, SlidersHorizontal, Users } from "lucide-react";
-import { NavLink, Navigate, Route, Routes } from "react-router";
+import { Calculator, FileSpreadsheet, Tags, Radar, KeyRound, Percent, Plug, Pencil, Plus, Search, ShieldCheck, SlidersHorizontal, Users } from "lucide-react";
+import { NavLink, Navigate, Route, Routes, useLocation } from "react-router";
 import {
   ROLE_LABELS, ROLES, SETTING_SECTIONS, faNum, fmtDate, fmtTime,
-  type OrganizationDto, type Role, type SettingDto, type SettingSection, type UserDto,
+  type OrganizationDto, type PurposeDto, type Role, type SettingDto, type SettingSection, type UserDto,
 } from "@triboon/shared";
 import { api, ApiError } from "../lib/api";
 import { useCan, useMe } from "../lib/auth";
@@ -17,19 +17,38 @@ import { Avatar, Chip, EmptyHint, Field, Modal, Select, colorFor, ListSkeleton }
 
 export default function SettingsPage() {
   const can = useCan();
+  const [query, setQuery] = useState("");
+  const { pathname } = useLocation();
+  const navRef = useRef<HTMLElement>(null);
+  // تب فعال همیشه وسط نوار بیاید تا تب‌های دو طرفش دیده شوند
+  useEffect(() => {
+    const nav = navRef.current;
+    const el = nav?.querySelector<HTMLElement>("[aria-current=page]");
+    if (!nav || !el) return;
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    el.scrollIntoView({ inline: "center", block: "nearest", behavior: reduce ? "auto" : "smooth" });
+  }, [pathname]);
   const tabs = [
-    can("users.manage") && { to: "/settings/users", label: "کاربران و نقش‌ها", icon: Users },
-    can("deals.view") && { to: "/settings/lists", label: "لیست‌های تهاتر", icon: FileSpreadsheet },
-    can("commissions.config") && { to: "/settings/rules", label: "قواعد کمیسیون", icon: Percent },
-    can("commissions.config") && { to: "/settings/schemes", label: "طرح‌های پرداخت", icon: Calculator },
-    can("pipeline.work") && { to: "/settings/scoring", label: "کشف و امتیازدهی", icon: Radar },
-    can("mcp.use") && { to: "/settings/mcp", label: "MCP و توکن‌ها", icon: Plug },
-    can("settings.view") && { to: "/settings/general", label: "پیکربندی", icon: SlidersHorizontal },
-  ].filter(Boolean) as { to: string; label: string; icon: typeof Users }[];
+    can("users.manage") && { to: "/settings/users", label: "کاربران و نقش‌ها", icon: Users, keywords: "کاربر نقش دسترسی مجوز سازمان رمز ورود دعوت" },
+    can("settings.manage") && { to: "/settings/purposes", label: "هدف‌های نیاز", icon: Tags, keywords: "هدف نیاز دسته‌بندی فرم نیاز" },
+    can("deals.view") && { to: "/settings/lists", label: "لیست‌های تهاتر", icon: FileSpreadsheet, keywords: "لیست تهاتر اکسل فروشنده تأمین‌کننده" },
+    can("commissions.config") && { to: "/settings/rules", label: "قواعد کمیسیون", icon: Percent, keywords: "کمیسیون قاعده درصد پورسانت" },
+    can("commissions.config") && { to: "/settings/schemes", label: "طرح‌های پرداخت", icon: Calculator, keywords: "طرح پرداخت حقوق پورسانت تسویه" },
+    can("pipeline.work") && { to: "/settings/scoring", label: "کشف و امتیازدهی", icon: Radar, keywords: "کشف امتیاز پروفایل معیار وزن منبع ترب ایمالز گوگل" },
+    can("mcp.use") && { to: "/settings/mcp", label: "MCP و توکن‌ها", icon: Plug, keywords: "mcp توکن ایجنت دستیار هوش مصنوعی اتصال" },
+    can("settings.view") && { to: "/settings/general", label: "پیکربندی", icon: SlidersHorizontal, keywords: "پیکربندی تنظیمات عمومی هدف هوش مصنوعی ایمیل smtp" },
+  ].filter(Boolean) as { to: string; label: string; icon: typeof Users; keywords: string }[];
+  const nq = norm(query);
+  const tabHits = nq ? tabs.filter((t) => norm(`${t.label} ${t.keywords}`).includes(nq)) : [];
 
   return (
     <div className="space-y-5">
-      <nav className="flex gap-1.5 overflow-x-auto">
+      <div className="relative">
+        <Search size={15} className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 text-mist/70" />
+        <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="جست‌وجو در همهٔ تنظیمات"
+          placeholder="جست‌وجو در همهٔ تنظیمات؛ مثلاً گوگل، کمیسیون، کاربر، ایمیل…" className="field rounded-full! py-2.5! pr-11! text-[12.5px]" />
+      </div>
+      <nav ref={navRef} aria-label="بخش‌های تنظیمات" className="relative flex gap-1.5 overflow-x-auto scroll-smooth [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         {tabs.map((t) => (
           <NavLink key={t.to} to={t.to}
             className={({ isActive }) => `flex shrink-0 items-center gap-2 rounded-full px-4 py-2 text-[12px] font-extrabold transition ${
@@ -38,6 +57,23 @@ export default function SettingsPage() {
           </NavLink>
         ))}
       </nav>
+      {nq ? (
+        <div className="space-y-4">
+          {tabHits.length > 0 && (
+            <section className="glass rounded-3xl p-4 sm:p-5">
+              <h2 className="mb-3 text-[13.5px] font-black text-navy-deep">بخش‌های تنظیمات</h2>
+              <div className="flex flex-wrap gap-2">
+                {tabHits.map((t) => (
+                  <NavLink key={t.to} to={t.to} onClick={() => setQuery("")} className="flex items-center gap-2 rounded-full bg-surface px-4 py-2 text-[12px] font-extrabold text-navy hover:bg-mint/10 hover:text-mint-deep">
+                    <t.icon size={15} /> {t.label}
+                  </NavLink>
+                ))}
+              </div>
+            </section>
+          )}
+          {can("settings.view") ? <GeneralTab query={query} quiet={tabHits.length > 0} /> : tabHits.length === 0 && <EmptyHint icon={<Search size={20} />} text={`تنظیمی با «${query.trim()}» پیدا نشد.`} />}
+        </div>
+      ) : (
       <Routes>
         <Route index element={<Navigate to={tabs[0].to} replace />} />
         {can("users.manage") && <Route path="users" element={<UsersTab />} />}
@@ -45,11 +81,67 @@ export default function SettingsPage() {
         {can("commissions.config") && <Route path="schemes" element={<SchemesTab />} />}
         {can("pipeline.work") && <Route path="scoring" element={<ScoringTab />} />}
         {can("mcp.use") && <Route path="mcp" element={<McpTab />} />}
+        {can("settings.manage") && <Route path="purposes" element={<PurposesTab />} />}
         {can("deals.view") && <Route path="lists" element={<ListsTab />} />}
         {can("settings.view") && <Route path="general" element={<GeneralTab />} />}
         <Route path="*" element={<Navigate to={tabs[0].to} replace />} />
       </Routes>
+      )}
     </div>
+  );
+}
+
+/* ---------- هدف‌های نیاز ---------- */
+function PurposesTab() {
+  const qc = useQueryClient();
+  const { toast } = useApp();
+  const list = useQuery({ queryKey: ["purposes", "all"], queryFn: () => api<PurposeDto[]>("/catalog/purposes?all=1") });
+  const [label, setLabel] = useState("");
+  const done = () => { void qc.invalidateQueries({ queryKey: ["purposes"] }); };
+  const fail = (e: unknown) => toast(e instanceof ApiError ? e.message : "ذخیره نشد", "danger");
+  const add = useMutation({
+    mutationFn: () => api<{ label: string; existing: boolean }>("/catalog/purposes", { method: "POST", body: { label } }),
+    onSuccess: (r) => { setLabel(""); done(); toast(r.existing ? `«${r.label}» از قبل بود` : `هدف «${r.label}» اضافه شد`, r.existing ? "info" : "success"); },
+    onError: fail,
+  });
+  const patch = useMutation({
+    mutationFn: (v: { key: string; body: Partial<Pick<PurposeDto, "label" | "active">> }) => api(`/catalog/purposes/${v.key}`, { method: "PATCH", body: v.body }),
+    onSuccess: done, onError: (e) => { fail(e); done(); },
+  });
+  return (
+    <section className="glass space-y-4 p-5">
+      <div>
+        <h2 className="text-[15px] font-black text-navy-deep">هدف‌های نیاز</h2>
+        <p className="mt-1 text-[11.5px] font-bold leading-6 text-mist">هدف فقط یک برچسب روی نیاز است و در محاسبه‌ها اثری ندارد. هدف غیرفعال در فرم ثبت نیاز دیده نمی‌شود، ولی نیازهای قبلی‌اش دست‌نخورده می‌مانند.</p>
+      </div>
+      <form onSubmit={(e) => { e.preventDefault(); if (label.trim().length >= 2) add.mutate(); }} className="flex gap-2">
+        <input value={label} onChange={(e) => setLabel(e.target.value)} maxLength={40} placeholder="هدف جدید، مثلاً «تبلیغات برند»" className="field max-w-xs" aria-label="هدف جدید" />
+        <button disabled={label.trim().length < 2 || add.isPending} className="btn-triboon px-4 py-2 text-[12px] disabled:opacity-50"><Plus size={13} /> افزودن</button>
+      </form>
+      {list.isLoading ? <ListSkeleton rows={4} /> : (
+        <ul className="divide-y divide-navy/8">
+          {(list.data ?? []).map((p) => <PurposeRow key={p.key} p={p} onSave={(body) => patch.mutate({ key: p.key, body })} />)}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+function PurposeRow({ p, onSave }: { p: PurposeDto; onSave: (body: Partial<Pick<PurposeDto, "label" | "active">>) => void }) {
+  const [name, setName] = useState(p.label);
+  useEffect(() => setName(p.label), [p.label]);
+  const commit = () => { const v = name.trim(); if (v.length >= 2 && v !== p.label) onSave({ label: v }); else setName(p.label); };
+  return (
+    <li className={`flex flex-wrap items-center gap-3 py-2.5 ${p.active ? "" : "opacity-60"}`}>
+      <input value={name} onChange={(e) => setName(e.target.value)} onBlur={commit} onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+        maxLength={40} aria-label="نام هدف" className="field max-w-[14rem] !py-1.5 text-[12.5px]" />
+      <span className="text-[11px] font-bold text-mist">{faNum(p.used)} نیاز</span>
+      <span className="flex-1" />
+      <button type="button" disabled={p.key === "unknown"} title={p.key === "unknown" ? "هدف پیش‌فرض است و غیرفعال نمی‌شود" : undefined}
+        onClick={() => onSave({ active: !p.active })} className="btn-ghost px-3 py-1.5 text-[11.5px] disabled:cursor-not-allowed disabled:opacity-40">
+        {p.active ? "غیرفعال‌کردن" : "فعال‌کردن"}
+      </button>
+    </li>
   );
 }
 
@@ -149,21 +241,21 @@ function UserForm({ user, orgs, self, onDone }: { user: UserDto | null; orgs: Or
       <h3 className="mt-3 text-lg font-black text-navy-deep">{user ? "ویرایش کاربر" : "کاربر جدید"}</h3>
 
       <div className="mt-5 grid gap-4 sm:grid-cols-2">
-        <Field label="نام و نام خانوادگی" error={err?.fields?.name}>
+        <Field label="نام و نام خانوادگی" required error={err?.fields?.name}>
           <input value={form.name} onChange={(e) => set("name", e.target.value)} className="field" required />
         </Field>
-        <Field label="نام کاربری" hint="لاتین کوچک" error={err?.fields?.username}>
+        <Field label="نام کاربری" required hint="لاتین کوچک" error={err?.fields?.username}>
           <input value={form.username} onChange={(e) => set("username", e.target.value)} disabled={!!user}
             dir="ltr" className="field text-left disabled:opacity-60" required autoComplete="off" />
         </Field>
-        <Field label="ایمیل" hint="برای بازیابی رمز؛ اختیاری" error={err?.fields?.email}>
+        <Field label="ایمیل" optional hint="برای بازیابی رمز" error={err?.fields?.email}>
           <input type="email" value={form.email} onChange={(e) => set("email", e.target.value)} dir="ltr" className="field text-left" autoComplete="off" />
         </Field>
-        <Field label="نقش" error={err?.fields?.role}>
+        <Field label="نقش" required error={err?.fields?.role}>
           <Select value={form.role} onChange={(v) => set("role", v as Role)} disabled={self}
             options={ROLES.map((r) => ({ value: r, label: ROLE_LABELS[r] }))} />
         </Field>
-        <Field label="سازمان" hint={form.role === "org_member" ? "الزامی" : "اختیاری"} error={err?.fields?.organizationId}>
+        <Field label="سازمان" required={form.role === "org_member"} optional={form.role !== "org_member"} error={err?.fields?.organizationId}>
           <Select value={String(form.organizationId ?? "")} onChange={(v) => set("organizationId", v ? Number(v) : null)} placeholder="—"
             options={[{ value: "", label: "—" }, ...orgs.map((o) => ({ value: String(o.id), label: o.name }))]} />
         </Field>
@@ -192,7 +284,10 @@ function UserForm({ user, orgs, self, onDone }: { user: UserDto | null; orgs: Or
 }
 
 /* ---------- پیکربندی عمومی ---------- */
-function GeneralTab() {
+/** برای جست‌وجو: ی/ک عربی، نیم‌فاصله و بزرگی حروف نادیده گرفته می‌شود. */
+const norm = (t: string) => t.toLowerCase().replace(/ي/g, "ی").replace(/ك/g, "ک").replace(/[\u200c\s]+/g, "");
+
+function GeneralTab({ query = "", quiet = false }: { query?: string; quiet?: boolean }) {
   const can = useCan();
   const q = useQuery({ queryKey: ["settings"], queryFn: () => api<SettingDto[]>("/settings") });
   const editable = can("settings.manage");
@@ -200,9 +295,17 @@ function GeneralTab() {
   if (q.isPending) return <p className="py-6 text-center text-[12px] font-bold text-mist">در حال بارگذاری…</p>;
   if (q.isError) return <p className="py-6 text-center text-[12px] font-bold text-rose-soft">{(q.error as Error).message}</p>;
 
-  const sections = Object.keys(SETTING_SECTIONS) as SettingSection[];
+  const nq = norm(query);
+  const matches = (s: SettingDto) => !nq || norm(`${s.def.label} ${s.def.hint ?? ""} ${s.def.key}`).includes(nq);
+  // اگر عنوان بخش بخورد، همهٔ تنظیم‌های همان بخش نشان داده می‌شود
+  const rows = (sec: SettingSection) => q.data.filter((s) => s.def.section === sec && (!nq || norm(SETTING_SECTIONS[sec]).includes(nq) || matches(s)));
+  const sections = (Object.keys(SETTING_SECTIONS) as SettingSection[]).filter((sec) => !nq || rows(sec).length > 0);
+  const showMail = !nq || norm("ایمیل نامه smtp ارسال آزمایشی").includes(nq);
   return (
     <div className="grid gap-4 xl:grid-cols-2">
+      {nq && !quiet && sections.length === 0 && !showMail && (
+        <div className="xl:col-span-2"><EmptyHint icon={<Search size={20} />} text={`تنظیمی با «${query.trim()}» پیدا نشد.`} /></div>
+      )}
       {!editable && (
         <p className="rounded-2xl bg-gold/12 px-4 py-3 text-[11.5px] font-bold text-gold-deep xl:col-span-2">
           فقط مدیر سیستم می‌تواند تنظیمات را تغییر دهد.
@@ -212,15 +315,15 @@ function GeneralTab() {
         <section key={sec} className="glass rounded-3xl p-4 sm:p-5">
           <h2 className="mb-3 text-[13.5px] font-black text-navy-deep">{SETTING_SECTIONS[sec]}</h2>
           <div className="space-y-4">
-            {q.data.filter((s) => s.def.section === sec).map((s) => (
+            {rows(sec).map((s) => (
               <SettingRow key={s.def.key} setting={s} editable={editable} />
             ))}
-            {(sec === "ai" || sec === "crm") && <TestConnection kind={sec} editable={editable} />}
-            {sec === "ai" && <AiUsageReport />}
+            {!nq && (sec === "ai" || sec === "crm") && <TestConnection kind={sec} editable={editable} />}
+            {!nq && sec === "ai" && <AiUsageReport />}
           </div>
         </section>
       ))}
-      <MailPanel editable={editable} />
+      {showMail && <MailPanel editable={editable} />}
     </div>
   );
 }
@@ -401,6 +504,9 @@ function SettingRow({ setting, editable }: { setting: SettingDto; editable: bool
         </div>
       </Field>
       {def.type === "secret" && def.hint && <p className="mt-1 text-[10px] font-bold text-mist">{def.hint}</p>}
+      {def.type === "select" && def.options?.find((o) => o.value === String(value))?.description && (
+        <p className="mt-1.5 rounded-xl bg-surface/50 px-3 py-2 text-[10.5px] font-bold leading-5 text-navy/80">{def.options.find((o) => o.value === String(value))!.description}</p>
+      )}
     </form>
   );
 }

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Handshake, Plus, Search, Trash2 } from "lucide-react";
 import {
@@ -7,6 +7,8 @@ import {
 } from "@triboon/shared";
 import { api, ApiError } from "../lib/api";
 import { useApp } from "../lib/store";
+import { useMe } from "../lib/auth";
+import { clearDraft, readDraft, useDraftSave } from "../lib/draft";
 import { JalaliDateInput } from "./JalaliDateInput";
 import { Field, Modal, MultiChips, Select, initialOf } from "./ui";
 
@@ -65,22 +67,29 @@ function DealFormBody({ target, onClose }: { target: DealFormTarget; onClose: ()
   const qc = useQueryClient();
   const { toast } = useApp();
   const editing = target.deal ?? null;
+  const me = useMe();
+  // پیش‌نویس فقط برای ثبت توافقِ تازه؛ ویرایش از روی خودِ توافق پر می‌شود
+  const draftKey = `deal:${me.id}:${target.supplier?.id ?? "new"}`;
+  type Draft = { supplier: { id: string; name: string } | null; date: string; lines: LineState[]; recipients: string[]; goods: string; cashPaid: string; isAsset: boolean; usage: string; resoldTo: string; note: string };
+  const saved = useRef(editing ? null : readDraft<Draft>(draftKey)).current;
   const [supplier, setSupplier] = useState<{ id: string; name: string } | null>(
-    editing ? { id: editing.supplierId, name: editing.supplierName } : target.supplier ?? null,
+    editing ? { id: editing.supplierId, name: editing.supplierName } : target.supplier ?? saved?.supplier ?? null,
   );
-  const [date, setDate] = useState(editing?.dealDate ?? tehranIsoDate(new Date()));
+  const [date, setDate] = useState(editing?.dealDate ?? saved?.date ?? tehranIsoDate(new Date()));
   const [lines, setLines] = useState<LineState[]>(
     editing
       ? editing.lines.map((l) => ({ kind: l.kind, amount: fmtInput(String(l.amount)), listKind: l.listKind ?? "reportage" }))
-      : [{ kind: "list_media", amount: "", listKind: "reportage" }],
+      : saved?.lines?.length ? saved.lines : [{ kind: "list_media", amount: "", listKind: "reportage" }],
   );
-  const [recipients, setRecipients] = useState<string[]>((editing?.recipientOrgIds ?? []).map(String));
-  const [goods, setGoods] = useState(editing?.goods ?? "");
-  const [cashPaid, setCashPaid] = useState(editing?.cashPaidAmount ? fmtInput(String(editing.cashPaidAmount)) : "");
-  const [isAsset, setIsAsset] = useState(editing?.isAsset ?? false);
-  const [usage, setUsage] = useState<string>(editing?.usage ?? "unknown");
-  const [resoldTo, setResoldTo] = useState(editing?.resoldTo ?? "");
-  const [note, setNote] = useState(editing?.note ?? "");
+  const [recipients, setRecipients] = useState<string[]>(editing ? (editing.recipientOrgIds ?? []).map(String) : saved?.recipients ?? []);
+  const [goods, setGoods] = useState(editing?.goods ?? saved?.goods ?? "");
+  const [cashPaid, setCashPaid] = useState(editing?.cashPaidAmount ? fmtInput(String(editing.cashPaidAmount)) : saved?.cashPaid ?? "");
+  const [isAsset, setIsAsset] = useState(editing?.isAsset ?? saved?.isAsset ?? false);
+  const [usage, setUsage] = useState<string>(editing?.usage ?? saved?.usage ?? "unknown");
+  const [resoldTo, setResoldTo] = useState(editing?.resoldTo ?? saved?.resoldTo ?? "");
+  const [note, setNote] = useState(editing?.note ?? saved?.note ?? "");
+  const blank = !goods.trim() && !note.trim() && !cashPaid && !resoldTo.trim() && lines.every((l) => !l.amount);
+  useDraftSave(draftKey, { supplier, date, lines, recipients, goods, cashPaid, isAsset, usage, resoldTo, note } satisfies Draft, !!editing || blank);
   const [err, setErr] = useState<{ message: string; fields?: Record<string, string> } | null>(null);
 
   const filters = useQuery({ queryKey: ["suppliers", "filters"], queryFn: () => api<SupplierFiltersDto>("/suppliers/filters"), staleTime: 10 * 60_000 });
@@ -105,6 +114,7 @@ function DealFormBody({ target, onClose }: { target: DealFormTarget; onClose: ()
     onSuccess: () => {
       for (const k of ["deals", "credits", "suppliers", "calls", "leads", "dashboard", "requests"]) qc.invalidateQueries({ queryKey: [k] });
       toast(editing ? "توافق ویرایش شد" : "توافق ثبت شد", "success");
+      clearDraft(draftKey);
       onClose();
     },
     onError: (e) => setErr(e instanceof ApiError ? { message: e.message, fields: e.fields } : { message: "ذخیره نشد" }),
@@ -140,7 +150,7 @@ function DealFormBody({ target, onClose }: { target: DealFormTarget; onClose: ()
       </header>
 
       {!supplier ? (
-        <Field label="تأمین‌کننده"><SupplierPicker onPick={setSupplier} /></Field>
+        <Field label="تأمین‌کننده" required><SupplierPicker onPick={setSupplier} /></Field>
       ) : (
         <div className="flex items-center gap-3 rounded-2xl border border-growth/30 bg-growth/[0.07] px-4 py-3">
           <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-growth text-[14px] font-black uppercase text-white">{initialOf(supplier.name)}</span>
@@ -151,8 +161,8 @@ function DealFormBody({ target, onClose }: { target: DealFormTarget; onClose: ()
 
       <Section n={1} title="زمان و گیرنده">
         <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="تاریخ توافق" error={err?.fields?.dealDate}><JalaliDateInput value={date} onChange={setDate} /></Field>
-          <Field label="دریافت‌کنندهٔ رسانه (شرکت‌های گروه)" hint="یک یا چند شرکت — اختیاری">
+          <Field label="تاریخ توافق" required error={err?.fields?.dealDate}><JalaliDateInput value={date} onChange={setDate} /></Field>
+          <Field label="دریافت‌کنندهٔ رسانه (شرکت‌های گروه)" optional hint="یک یا چند شرکت">
             <MultiChips value={recipients} onChange={setRecipients} ariaLabel="شرکت‌های دریافت‌کننده" options={(filters.data?.organizations ?? []).map((o) => ({ value: String(o.id), label: o.name }))} />
           </Field>
         </div>

@@ -9,6 +9,7 @@ import { intParam } from "../lib/validate";
 import { requireAuth, requirePerm } from "../auth/middleware";
 import { recordLeadEvents } from "../lib/lead-events";
 import { startDiscovery } from "../discovery/runner";
+import { sourcesAvailable, usableSources } from "../discovery/availability";
 import { isForeignDomain, isMarketplace } from "../discovery/sources";
 import { readSetting } from "./settings";
 import { normalizeDomain } from "@triboon/shared";
@@ -47,6 +48,13 @@ export function discoveryRoutes(deps: AppDeps) {
         const cfg = applyOverrides(sanitizeConfig(profile.config), overrides as ScoringOverrides | undefined);
         const [job] = await db.insert(discoveryJobs).values({ requestId, query: req.title, kind: "agent", status: "waiting_agent", startedBy: c.var.user.id, profileId: profile.id, profileSnapshot: cfg, log: ["وظیفه برای ایجنت ایجاد شد؛ منتظر انجام از طریق MCP"] }).returning({ id: discoveryJobs.id });
         return c.json({ jobId: job.id, mode: "agent" }, 202);
+      }
+      // اگر هیچ منبع روشن و آماده‌ای نیست، کشف بی‌صدا خالی تمام می‌شد؛ همین‌جا دلیلش را می‌گوییم
+      const runCfg = applyOverrides(sanitizeConfig((await loadProfile(db, profileId)).config), overrides as ScoringOverrides | undefined);
+      if (usableSources(runCfg, await sourcesAvailable(deps)).length === 0) {
+        fail(409, runCfg.sources.ai && !runCfg.sources.aiModels.length
+          ? "جست‌وجوی هوش مصنوعی روشن است ولی مدلی انتخاب نشده؛ در «سفارشی‌سازی» مدل انتخاب کنید"
+          : "هیچ منبع آماده‌ای برای کشف نیست؛ کلید و مدل هوش مصنوعی را در تنظیمات وارد کنید یا یک منبع دیگر را روشن کنید");
       }
       try {
         const jobId = await startDiscovery(deps, requestId, c.var.user.id, { profileId, overrides: overrides as ScoringOverrides | undefined });

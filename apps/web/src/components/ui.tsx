@@ -1,4 +1,4 @@
-import { cloneElement, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactElement, type ReactNode } from "react";
+import { cloneElement, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type InputHTMLAttributes, type ReactElement, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
 import { X, CheckCircle2, AlertTriangle, Info, Sparkles, Moon, Sun, ChevronDown, Check, PanelRight, Maximize2, Plus, Search as SearchIcon, Loader2, Phone } from "lucide-react";
@@ -348,14 +348,24 @@ export function EmptyHint({ icon, text }: { icon: ReactNode; text: string }) {
   );
 }
 
-export function Field({ label, error, hint, children }: { label: string; error?: string; hint?: string; children: ReactNode }) {
+/** برچسب فیلد: `required` ستارهٔ قرمز می‌گذارد، «اختیاری» کنار برچسب می‌آید و `hint` راهنمای کوتاه زیر فیلد است (کنار برچسب نمی‌شکند و ردیف‌ها را ناهم‌تراز نمی‌کند). */
+export function Field({ label, error, hint, required, optional, children }: { label: string; error?: string; hint?: string; required?: boolean; optional?: boolean; children: ReactNode }) {
+  const isOptional = !required && (optional || hint === "اختیاری");
+  const helper = hint && hint !== "اختیاری" ? hint : null;
+  // کلیک روی متن برچسب نباید اولین دکمهٔ داخل فیلد را بزند (مثلاً اولین گزینهٔ ChipChoice)
+  const swallowLabelClick = (e: React.MouseEvent<HTMLLabelElement>) => {
+    const t = e.target as HTMLElement;
+    if (!t.closest("input, select, textarea, button, a, [role=radio], [role=option]") && e.currentTarget.querySelector("button")) e.preventDefault();
+  };
   return (
-    <label className="block">
-      <span className="mb-1.5 flex items-baseline justify-between text-[12px] font-extrabold text-navy">
+    <label className="block" onClick={swallowLabelClick}>
+      <span className="mb-1.5 block text-[12px] font-extrabold text-navy">
         {label}
-        {hint && <span className="text-[10px] font-bold text-mist">{hint}</span>}
+        {required && <span className="ms-1 text-rose-soft" aria-hidden="true" title="الزامی">*</span>}
+        {isOptional && <span className="ms-1 text-[10.5px] font-bold text-mist">(اختیاری)</span>}
       </span>
       {children}
+      {helper && <span className="mt-1.5 block text-[10.5px] font-bold leading-5 text-mist">{helper}</span>}
       <AnimatePresence>
         {error && (
           <motion.span initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} exit={{ opacity: 0, height: 0 }}
@@ -365,6 +375,55 @@ export function Field({ label, error, hint, children }: { label: string; error?:
         )}
       </AnimatePresence>
     </label>
+  );
+}
+
+/** فیلد مبلغ: واحد داخل کادر است نه در برچسب. */
+export function MoneyInput({ className = "", suffix = "تومان", ...rest }: InputHTMLAttributes<HTMLInputElement> & { suffix?: string }) {
+  return (
+    <div className="relative">
+      <input inputMode="numeric" dir="ltr" {...rest} className={`field pr-16 text-left ${className}`} />
+      <span className="pointer-events-none absolute inset-y-0 right-4 flex items-center text-[11.5px] font-extrabold text-mist">{suffix}</span>
+    </div>
+  );
+}
+
+/** نوار دکمه‌های پایین فرم‌های بلند داخل Modal: هنگام اسکرول پایین پنجره می‌چسبد. */
+export function FormActions({ children }: { children: ReactNode }) {
+  return (
+    <div className="sticky -bottom-5 z-10 -mx-5 -mb-5 flex gap-2.5 border-t border-navy/10 bg-panel/95 px-5 py-3 backdrop-blur sm:-bottom-6 sm:-mx-6 sm:-mb-6 sm:px-6">
+      {children}
+    </div>
+  );
+}
+
+/** پله‌های اولویت: رنگ پس‌زمینه از توکن‌های prio-*؛ روی کهربایی همیشه متن تیره، روی بقیه متنِ هم‌جهتِ سطح (ink) برای کنتراست در هر دو تم. */
+export const PRIORITY_BG: Record<string, string> = { low: "bg-prio-low", medium: "bg-prio-medium", high: "bg-prio-high", urgent: "bg-prio-urgent" };
+export const PRIORITY_FG: Record<string, string> = { low: "text-ink", medium: "text-ink", high: "text-slate-900", urgent: "text-white" };
+/** نمایش فشردهٔ اولویت در فهرست‌ها (Chip) */
+export const PRIORITY_TONE: Record<string, string> = { low: "sky", medium: "growth", high: "gold", urgent: "rose" };
+/** انتخاب تک‌گزینه‌ای به‌شکل نوار قطعه‌ای؛ نشانگر انتخاب با انیمیشن بین گزینه‌ها می‌لغزد. با allowClear کلیک دوباره انتخاب را برمی‌دارد. */
+export function ChipChoice({ value, onChange, options, ariaLabel, allowClear, tone }: {
+  value: string; onChange: (v: string) => void; options: { value: string; label: string }[]; ariaLabel: string; allowClear?: boolean; tone?: "priority";
+}) {
+  const n = options.length;
+  const idx = options.findIndex((o) => o.value === value);
+  const rtl = typeof document !== "undefined" && document.documentElement.dir === "rtl";
+  return (
+    <div className="relative flex gap-0.5 rounded-full border border-navy/12 bg-surface/40 p-0.5" role="radiogroup" aria-label={ariaLabel}>
+      <span aria-hidden="true"
+        className={`pointer-events-none absolute inset-y-0.5 start-0.5 rounded-full shadow-sm transition-[transform,background-color,opacity] duration-300 ease-(--ease-spring-soft) motion-reduce:transition-none ${idx < 0 ? "opacity-0" : "opacity-100"} ${tone === "priority" ? PRIORITY_BG[value] ?? "bg-growth" : "bg-mint"}`}
+        style={{ width: `calc((100% - 4px - ${(n - 1) * 2}px) / ${n})`, transform: `translateX(${(rtl ? -1 : 1) * Math.max(idx, 0) * 100}%) translateX(${(rtl ? -1 : 1) * Math.max(idx, 0) * 2}px)` }} />
+      {options.map((o) => {
+        const on = value === o.value;
+        return (
+          <button key={o.value} type="button" role="radio" aria-checked={on} onClick={() => onChange(on && allowClear ? "" : o.value)}
+            className={`relative z-10 flex-1 whitespace-nowrap rounded-full px-2.5 py-1.5 text-[11.5px] font-extrabold transition-colors duration-200 ${on ? (tone === "priority" ? PRIORITY_FG[o.value] : "text-white") : "text-navy/75 hover:text-navy"}`}>
+            {o.label}
+          </button>
+        );
+      })}
+    </div>
   );
 }
 
@@ -416,7 +475,7 @@ export function ThemeToggle() {
 
 
 /* ---------- انتخاب‌گر سفارشی (جایگزین <select> بومی) ---------- */
-export type SelectOption = { value: string; label: string };
+export type SelectOption = { value: string; label: string; description?: string };
 
 export function Select({ value, onChange, options, placeholder = "انتخاب کنید", disabled, ariaLabel, pill = false, className = "" }: {
   value: string;
@@ -499,16 +558,19 @@ export function Select({ value, onChange, options, placeholder = "انتخاب �
         <ul
           ref={list} id={id} role="listbox"
           style={{ position: "fixed", left: pos.left, width: pos.width, ...(pos.up ? { bottom: window.innerHeight - pos.top } : { top: pos.top }), zIndex: 200 }}
-          className="scroll-thin max-h-64 overflow-y-auto rounded-2xl border border-navy/12 bg-panel p-1.5 shadow-[0_18px_50px_-12px_rgba(0,0,0,0.45)]"
+          className="scroll-thin max-h-80 overflow-y-auto rounded-2xl border border-navy/12 bg-panel p-1.5 shadow-[0_18px_50px_-12px_rgba(0,0,0,0.45)]"
         >
           {options.map((o, i) => (
             <li
               key={o.value} role="option" aria-selected={o.value === value}
               onPointerEnter={() => setActive(i)} onClick={() => pick(o.value)}
-              className={`flex cursor-pointer items-center justify-between gap-2 rounded-xl px-3 py-2 text-[12.5px] font-bold transition-colors ${
+              className={`flex cursor-pointer items-start justify-between gap-2 rounded-xl px-3 py-2 text-[12.5px] font-bold transition-colors ${
                 i === active ? "bg-mint/10 text-navy-deep" : "text-navy"} ${o.value === value ? "text-mint" : ""}`}
             >
-              <span className="min-w-0 truncate">{o.label}</span>
+              <span className="min-w-0">
+                <span className={o.description ? "block" : "block truncate"}>{o.label}</span>
+                {o.description && <span className="mt-0.5 block text-[10.5px] font-medium leading-5 text-mist">{o.description}</span>}
+              </span>
               {o.value === value && <Check size={14} className="shrink-0" />}
             </li>
           ))}

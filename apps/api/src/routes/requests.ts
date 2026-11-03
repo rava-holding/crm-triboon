@@ -1,10 +1,10 @@
 import { Hono } from "hono";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
-import { OUTCOME_LABELS, STAGES, can, PURPOSES, REQUEST_STATUSES, type CallOutcome, type CandidateDto, type LeadCardDto, type Purpose, type RequestDetailDto, type RequestItemDto, type RequestStatus, type StageId, type TimelineItemDto } from "@triboon/shared";
+import { OUTCOME_LABELS, STAGES, can, PRIORITIES, REQUEST_KINDS, REQUEST_STATUSES, type CallOutcome, type CandidateDto, type LeadCardDto, type Priority, type Purpose, type RequestDetailDto, type RequestItemDto, type RequestKind, type RequestStatus, type StageId, type TimelineItemDto } from "@triboon/shared";
 import { HTTPException } from "hono/http-exception";
 import { bodyLimit } from "hono/body-limit";
-import { barterRequests, categories, leads, organizations, products, requestAttachments, users } from "../db/schema";
+import { barterRequests, categories, leads, organizations, products, requestAttachments, requestPurposes, users } from "../db/schema";
 import { fail, parseBody, type AppDeps, type AppEnv } from "../context";
 import { audit } from "../lib/audit";
 import { recordLeadEvents } from "../lib/lead-events";
@@ -22,7 +22,13 @@ const LinkItem = z.object({
   url: z.string().trim().max(500).url("لینک نامعتبر است").refine((u) => /^https?:\/\//i.test(u), "فقط لینک http یا https"),
   title: z.string().trim().max(100).nullable().optional(),
 });
+const Extras = {
+  priority: z.enum(PRIORITIES).optional(),
+  kind: z.enum(REQUEST_KINDS).nullable().optional(),
+  dueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "تاریخ نامعتبر است").refine((d) => !Number.isNaN(Date.parse(d)), "تاریخ نامعتبر است").nullable().optional(),
+};
 const DetailsBody = z.object({
+  ...Extras,
   title: z.string().trim().min(2, "عنوان نیاز را وارد کنید").max(200).optional(),
   description: z.string().trim().max(4000).nullable().optional(),
   links: z.array(LinkItem).max(10).optional(),
@@ -33,8 +39,9 @@ const DetailsBody = z.object({
   searchQueries: z.array(z.string().trim().max(120)).max(MAX_QUERIES).optional(),
 });
 const CreateBody = z.object({
+  ...Extras,
   title: z.string().trim().min(2, "عنوان نیاز را وارد کنید").max(200),
-  purpose: z.enum(PURPOSES).optional(),
+  purpose: z.string().trim().min(1).max(40).optional(),
   productId: z.number().int().positive().nullable().optional(),
   categoryId: z.number().int().positive().nullable().optional(),
   quantity: z.string().trim().max(100).nullable().optional(),
@@ -52,13 +59,14 @@ export type ReqRow = {
   assignee_id: string | null; assignee: string | null; assigned_at: string | null; assigned_by: string | null; status: RequestStatus;
   id: number; code: string; title: string; organization_id: number | null; organization: string | null; purpose: Purpose;
   product: string | null; category: string | null; quantity: string | null; estimated_value: string | null; created_at: string;
+  priority: Priority; kind: RequestKind | null; due_date: string | null;
   total: number; active: number; won: number; lost: number;
   stages: Partial<Record<StageId, number>> | null;
 };
 
 export const REQUEST_SELECT = sql`
   select r.assignee_id, ua.name assignee, r.assigned_at, r.assigned_by, r.status, r.id, r.code, r.title, r.organization_id, o.name organization, r.purpose, p.name product,
-         coalesce(c.name, pc.name) category, r.quantity, r.estimated_value::text, r.created_at,
+         coalesce(c.name, pc.name) category, r.quantity, r.estimated_value::text, r.created_at, r.priority, r.kind, r.due_date::text,
          (select count(*)::int from leads l where l.request_id = r.id) total,
          (select count(*)::int from leads l where l.request_id = r.id and l.stage not in ('won','lost')) active,
          (select count(*)::int from leads l where l.request_id = r.id and l.stage = 'won') won,
@@ -75,7 +83,7 @@ export const toRequestItem = (r: ReqRow): RequestItemDto => ({
   assigneeId: r.assignee_id, assignee: r.assignee, assignedAt: toIso(r.assigned_at), assignedById: r.assigned_by, status: r.status,
   id: r.id, code: r.code, title: r.title, organizationId: r.organization_id, organization: r.organization, purpose: r.purpose,
   product: r.product, category: r.category, quantity: r.quantity, estimatedValue: r.estimated_value ? Number(r.estimated_value) : null,
-  createdAt: toIso(r.created_at)!, leads: { total: r.total, active: r.active, won: r.won, lost: r.lost },
+  createdAt: toIso(r.created_at)!, priority: r.priority, kind: r.kind, dueDate: r.due_date, leads: { total: r.total, active: r.active, won: r.won, lost: r.lost },
   stages: r.stages ?? {},
 });
 
@@ -239,6 +247,8 @@ export function requestRoutes(deps: AppDeps) {
         if (!ct) fail(400, "دسته نامعتبر است", { categoryId: "نامعتبر" });
       }
       const purpose = body.purpose ?? "unknown";
+      const [pRow] = await db.select({ active: requestPurposes.active }).from(requestPurposes).where(eq(requestPurposes.key, purpose));
+      if (!pRow || !pRow.active) fail(400, "هدف نامعتبر است", { purpose: "نامعتبر" });
       if (body.productId && !body.allowDuplicate) {
         // نیاز مشابه (همان سازمان، هدف و محصول) هنوز باز است؟ اول هشدار می‌دهیم، کاربر می‌تواند بازهم ثبت کند
         const [dup] = await db.select({ id: barterRequests.id, code: barterRequests.code, title: barterRequests.title }).from(barterRequests).where(sql`
@@ -250,7 +260,7 @@ export function requestRoutes(deps: AppDeps) {
         await tx.execute(sql`select pg_advisory_xact_lock(7001)`);
         const [{ next }] = await tx.execute<{ next: number }>(sql`select coalesce(max(substring(code from 5)::int), 1000) + 1 as next from barter_requests where code ~ '^BTR-[0-9]+$'`);
         const [row] = await tx.insert(barterRequests).values({
-          code: `BTR-${next}`, organizationId, purpose, title: body.title, productId: body.productId ?? null, categoryId: body.categoryId ?? null,
+          code: `BTR-${next}`, organizationId, purpose, priority: body.priority ?? "medium", kind: body.kind ?? null, dueDate: body.dueDate ?? null, title: body.title, productId: body.productId ?? null, categoryId: body.categoryId ?? null,
           quantity: body.quantity || null, estimatedValue: body.estimatedValue ?? null, source: "manual", createdBy: me.id,
           description: body.description || null, links: (body.links ?? []).map((l) => ({ url: l.url, title: l.title || null })), searchQueries: cleanQueries(body.searchQueries ?? []),
           // کارشناسی که نیاز را ثبت می‌کند خودش مسئولش است؛ نیاز شرکت‌های گروه و مدیر را مدیر اساین می‌کند
@@ -307,6 +317,9 @@ export function requestRoutes(deps: AppDeps) {
       if (body.quantity !== undefined) patch.quantity = body.quantity || null;
       if (body.estimatedValue !== undefined) patch.estimatedValue = body.estimatedValue;
       if (body.organizationId !== undefined) patch.organizationId = body.organizationId;
+      if (body.priority !== undefined) patch.priority = body.priority;
+      if (body.kind !== undefined) patch.kind = body.kind;
+      if (body.dueDate !== undefined) patch.dueDate = body.dueDate;
       if (Object.keys(patch).length) await db.update(barterRequests).set(patch).where(eq(barterRequests.id, id));
       await audit(db, {
         actorId: me.id, action: "update_details", entity: "request", entityId: String(id),

@@ -49,11 +49,11 @@ export default function LoginPage() {
             <TimerOff size={15} className="shrink-0" /> نشست شما به پایان رسید؛ دوباره وارد شوید تا به همان صفحه برگردید.
           </p>
         )}
-        <Field label="نام کاربری" error={err?.fields?.username}>
+        <Field label="نام کاربری" required error={err?.fields?.username}>
           <input value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" autoFocus
             dir="ltr" className="field text-left" required />
         </Field>
-        <Field label="رمز عبور" error={err?.fields?.password}>
+        <Field label="رمز عبور" required error={err?.fields?.password}>
           <div className="relative">
             <input type={show ? "text" : "password"} value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password"
               onKeyUp={(e) => setCaps(e.getModifierState("CapsLock"))} dir="ltr" className="field pr-11! text-left" required />

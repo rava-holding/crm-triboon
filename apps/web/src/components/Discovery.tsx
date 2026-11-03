@@ -2,14 +2,19 @@ import { useEffect, useState } from "react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useSearchParams, Link } from "react-router";
 import { Check, ExternalLink, Globe, ListPlus, Loader2, Radar, Search, Sparkles, X } from "lucide-react";
-import { faNum, fmtShort, type BreakdownItem, type CandidateDto, type CompanyProfileDto, type RequestDetailDto, type RequestItemDto, type ScoringOverrides } from "@triboon/shared";
+import { PRIORITY_LABELS, faNum, fmtShort, formatJalali, isoToJalali, type BreakdownItem, type CandidateDto, type CompanyProfileDto, type RequestDetailDto, type RequestItemDto, type ScoringOverrides } from "@triboon/shared";
 import { api, ApiError } from "../lib/api";
 import { useApp } from "../lib/store";
-import { Chip, Combobox, DetailModeToggle, Drawer, EmptyHint, HoverTip, ScoreRing } from "./ui";
+import { SourceLogo } from "./SourceLogos";
+import { Chip, Combobox, PRIORITY_TONE, DetailModeToggle, Drawer, EmptyHint, HoverTip, ScoreRing } from "./ui";
 import { ScoringRunPanel, emptyOverrides, hasOverrides, useEffectiveConfig } from "./ScoringRunPanel";
 import { ScoreBreakdown } from "./ScoreBreakdown";
 import { CompanyProfile } from "./CompanyProfile";
-import { barsFrom } from "../lib/scoring";
+import { barsFrom, shortModel } from "../lib/scoring";
+
+/** برچسب فارسی منبع یک کاندید؛ `ai:<model>` مدل را هم نشان می‌دهد. */
+const SOURCE_NAMES: Record<string, string> = { torob: "ترب", emalls: "ایمالز", google: "گوگل", serpapi: "گوگل", web: "جست‌وجوی هوشمند", custom: "سفارشی", manual: "دستی" };
+const sourceLabel = (src: string) => SOURCE_NAMES[src] ?? (src.startsWith("agent:") ? `ایجنت ${src.slice(6)}` : src.startsWith("ai:") ? `هوش مصنوعی · ${shortModel(src.slice(3))}` : src);
 
 export default function Discovery() {
   const [params, setParams] = useSearchParams();
@@ -73,24 +78,28 @@ export default function Discovery() {
         {r && (
           <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold text-mist">
             {r.organization && <Chip tone="navy">{r.organization}</Chip>}
-            {r.product && <Chip tone="mist">{r.product}</Chip>}
+            {r.product && r.product !== r.title && <Chip tone="mist">{r.product}</Chip>}
+            {r.priority && r.priority !== "medium" && <Chip tone={PRIORITY_TONE[r.priority]}>اولویت {PRIORITY_LABELS[r.priority]}</Chip>}
+            {r.dueDate && <span>تحویل تا {faNum(formatJalali(isoToJalali(r.dueDate)))}</span>}
             {r.quantity && <span>{r.quantity}</span>}
             {r.estimatedValue ? <span>{fmtShort(r.estimatedValue)}</span> : null}
-            <span>· {faNum(r.leads.total)} سرنخ ({faNum(r.leads.active)} فعال، {faNum(r.leads.won)} توافق)</span>
+            {r.leads.total > 0 && <span>· {faNum(r.leads.total)} سرنخ ({faNum(r.leads.active)} فعال{r.leads.won > 0 && `، ${faNum(r.leads.won)} توافق`})</span>}
           </div>
         )}
-        <div className="relative ms-auto w-full sm:w-64">
-          <Search size={14} className="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 text-mist/60" />
-          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="جست‌وجوی نام یا دامنه…" className="field rounded-full! py-2! pr-10! text-[12px]" />
+        <div className="ms-auto w-full sm:w-72">
+          <div className="relative">
+            <Search size={14} className="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 text-mist/60" />
+            <input value={q} onChange={(e) => setQ(e.target.value)} aria-describedby="discovery-q-hint" placeholder="جست‌وجوی نام یا دامنه…" className="field rounded-full! py-2! pr-10! text-[12px]" />
+          </div>
+          {!q && <p id="discovery-q-hint" className="mt-1.5 px-2 text-[10.5px] font-bold leading-5 text-mist">بدون جست‌وجو فقط تأمین‌کننده‌های هم‌محصول یا هم‌دسته نشان داده می‌شوند.</p>}
         </div>
       </section>
 
       <ScoringRunPanel profileId={profileId} onProfile={setProfileId} overrides={overrides} onOverrides={setOverrides} />
 
-      <p className="text-[11px] font-bold leading-6 text-mist">
-        {!q && "بدون جست‌وجو فقط تأمین‌کننده‌های هم‌محصول یا هم‌دسته نشان داده می‌شوند. "}
-        {req.data && !req.data.product && <b className="mt-1 block text-gold-deep">این نیاز محصول ندارد؛ پیشنهادها فقط از روی سابقهٔ تماس و توافق‌اند و ممکن است بی‌ربط باشند. برای نتیجهٔ دقیق‌تر محصول را مشخص کنید یا جست‌وجو کنید.</b>}
-      </p>
+      {req.data && !req.data.product && (
+        <p className="text-[11px] font-bold leading-6 text-mist"><b className="block text-gold-deep">این نیاز محصول ندارد؛ پیشنهادها فقط از روی سابقهٔ تماس و توافق‌اند و ممکن است بی‌ربط باشند. برای نتیجهٔ دقیق‌تر محصول را مشخص کنید یا جست‌وجو کنید.</b></p>
+      )}
 
       {requestId && <WebDiscovery requestId={requestId} profileId={eff.profile?.id ?? null} overrides={overrides} />}
 
@@ -202,8 +211,11 @@ function WebDiscovery({ requestId, profileId, overrides }: { requestId: number; 
     },
   });
   const suggest = useMutation({
-    mutationFn: () => api<{ queries: string[]; specific: boolean; reason: string | null }>(`/discovery/${requestId}/suggest-queries`, { method: "POST", body: {} }),
-    onSuccess: (r) => { setQueryText(r.queries.join("\n")); setVague(r.specific ? null : `این نیاز برای جست‌وجو مبهم است${r.reason ? `: ${r.reason}` : ""}`); },
+    mutationFn: () => api<{ queries: string[]; specific: boolean; reason: string | null; source?: string }>(`/discovery/${requestId}/suggest-queries`, { method: "POST", body: {} }),
+    onSuccess: (r) => {
+      setQueryText(r.queries.join("\n")); setVague(r.specific ? null : `این نیاز برای جست‌وجو مبهم است${r.reason ? `: ${r.reason}` : ""}`);
+      if (r.source === "rule") toast("مدل هوش مصنوعی در دسترس نیست؛ عبارت‌ها از روی عنوان و محصول نیاز ساخته شد", "info");
+    },
     onError: (e) => toast(e instanceof ApiError ? e.message : "پیشنهاد ساخته نشد", "danger"),
   });
   const rescore = useMutation({
@@ -243,32 +255,38 @@ function WebDiscovery({ requestId, profileId, overrides }: { requestId: number; 
           <h3 className="text-[14px] font-black text-navy-deep">کشف از وب</h3>
           <p className="text-[10.5px] font-bold text-mist">فروشگاه‌های آنلاین فروشندهٔ این نیاز از ترب (و منابع تنظیم‌شده) پیدا و برای تأیید شما در صف گذاشته می‌شوند.</p>
         </div>
-        <div className="flex rounded-xl bg-navy/5 p-0.5 text-[11px] font-black" role="group" aria-label="روش کشف">
-          {([["builtin", "خودکار", "سیستم خودش از ترب، ایمالز و گوگل می‌گردد، سایت‌ها را می‌خواند و با هوش مصنوعی امتیاز می‌دهد. نتیجه چند دقیقه بعد در صف تأیید است و کاری از شما نمی‌خواهد."], ["agent", "ایجنت", "دستیار هوش مصنوعی خودتان (Claude، ChatGPT یا Gemini که به MCP وصل است) جست‌وجو را انجام می‌دهد. بعد از زدن دکمه در همان دستیار بگویید «وظایف کشف باز را انجام بده». نتیجه و شرح روش کارش در صف تأیید می‌آید."]] as const).map(([m, label, tip]) => (
-            <HoverTip key={m} text={tip}><button type="button" aria-pressed={(runMode ?? q.data?.mode) === m} onClick={() => setRunMode(m)} className={`rounded-lg px-3 py-1.5 transition ${(runMode ?? q.data?.mode) === m ? "bg-panel text-navy-deep shadow-sm ring-1 ring-navy/10" : "text-mist hover:text-navy"}`}>{label}</button></HoverTip>
-          ))}
-        </div>
-        {waiting && <button onClick={() => cancelTask.mutate()} disabled={cancelTask.isPending} className="px-3 py-2 text-[11.5px] font-black text-rose-deep">لغو وظیفه</button>}
-        <button onClick={() => start.mutate(false)} disabled={running || waiting || start.isPending} className="btn-triboon px-4 py-2 text-[12px] disabled:opacity-60">
-          {running ? <><Loader2 size={14} className="animate-spin" /> در حال کشف…</>
-            : waiting ? <><Loader2 size={14} className="animate-spin" /> منتظر ایجنت…</>
-            : <><Radar size={14} /> {agentMode ? "درخواست کشف از ایجنت" : job ? "کشف دوباره" : "شروع کشف"}</>}
-        </button>
       </header>
 
       <div className="rounded-2xl bg-surface/50 p-3">
         <div className="mb-1.5 flex flex-wrap items-center gap-2">
           <label htmlFor="search-queries" className="text-[11.5px] font-black text-navy-deep">عبارت‌های جست‌وجو</label>
           <span className="text-[10.5px] font-bold text-mist">هر خط یک عبارت، حداکثر ۴ تا. خالی بماند، خودکار ساخته می‌شود.</span>
-          <button type="button" onClick={() => suggest.mutate()} disabled={suggest.isPending} className="btn-ghost ms-auto px-3 py-1 text-[11px] disabled:opacity-60">{suggest.isPending ? "در حال ساخت…" : "پیشنهاد با هوش مصنوعی"}</button>
+          <span className="ms-auto"><HoverTip text="عنوان و توضیحات نیاز را به مدل هوش مصنوعی می‌دهد و ۲ تا ۴ عبارت جست‌وجوی دقیق برای ترب و گوگل می‌سازد و در کادر زیر می‌گذارد. ذخیره نمی‌کند؛ می‌توانید ویرایش کنید و بعد «شروع کشف» را بزنید. اگر مدل تنظیم نباشد، از روی عنوان و محصول نیاز ساخته می‌شود."><button type="button" onClick={() => suggest.mutate()} disabled={suggest.isPending} className="btn-ghost px-3 py-1 text-[11px] disabled:opacity-60"><Sparkles size={12} /> {suggest.isPending ? "در حال ساخت…" : "پیشنهاد با هوش مصنوعی"}</button></HoverTip></span>
         </div>
-        <textarea id="search-queries" rows={3} value={queryText} onChange={(e) => setQueryText(e.target.value)} className="field text-[12px]" placeholder={(q.data?.effectiveQueries ?? []).join("\n")} />
+        <textarea id="search-queries" rows={3} value={queryText} onChange={(e) => setQueryText(e.target.value)} className="field text-[12px]" placeholder={(q.data?.effectiveQueries ?? []).length ? `خودکار، مثلاً:\n${(q.data?.effectiveQueries ?? []).join("\n")}` : "هر خط یک عبارت"} />
         {vague && (
           <div className="mt-2 flex flex-wrap items-center gap-2 rounded-xl bg-gold/12 px-3 py-2 text-[11.5px] font-bold text-gold-deep">
             <span className="min-w-0 flex-1">{vague}. عبارت دقیق بنویسید.</span>
             <button type="button" onClick={() => start.mutate(true)} disabled={start.isPending} className="font-black underline">اجرا با همین عبارت</button>
           </div>
         )}
+      </div>
+
+      <div className="flex flex-wrap items-center gap-3">
+        <div className="flex rounded-xl bg-navy/5 p-0.5 text-[11px] font-black" role="group" aria-label="روش کشف">
+          {([["builtin", "خودکار", "سیستم خودش از ترب، ایمالز و گوگل می‌گردد، سایت‌ها را می‌خواند و با هوش مصنوعی امتیاز می‌دهد. نتیجه چند دقیقه بعد در صف تأیید است و کاری از شما نمی‌خواهد."], ["agent", "دستیار من", "دستیار هوش مصنوعی خودتان (Claude، ChatGPT یا Gemini که به MCP وصل است) جست‌وجو را انجام می‌دهد. بعد از زدن دکمه در همان دستیار بگویید «وظایف کشف باز را انجام بده». نتیجه و شرح روش کارش در صف تأیید می‌آید."]] as const).map(([m, label, tip]) => (
+            <HoverTip key={m} text={tip}><button type="button" aria-pressed={(runMode ?? q.data?.mode) === m} onClick={() => setRunMode(m)} className={`rounded-lg px-3 py-1.5 transition ${(runMode ?? q.data?.mode) === m ? "bg-panel text-navy-deep shadow-sm ring-1 ring-navy/10" : "text-mist hover:text-navy"}`}>{label}</button></HoverTip>
+          ))}
+        </div>
+        <p className="min-w-0 basis-full text-[10.5px] font-bold leading-5 text-mist sm:basis-auto sm:flex-1">
+          {agentMode ? "دستیار هوش مصنوعی خودتان (Claude، ChatGPT یا Gemini) جست‌وجو را انجام می‌دهد." : "سیستم خودش از منبع‌های فعال (در «سفارشی‌سازی» دیده می‌شوند) می‌گردد و نتیجه چند دقیقه بعد در صف تأیید است."}
+        </p>
+        {waiting && <button onClick={() => cancelTask.mutate()} disabled={cancelTask.isPending} className="px-3 py-2 text-[11.5px] font-black text-rose-deep">لغو وظیفه</button>}
+        <button onClick={() => start.mutate(false)} disabled={running || waiting || start.isPending} className="btn-triboon px-5 py-2.5 text-[12.5px] disabled:opacity-60">
+          {running ? <><Loader2 size={14} className="animate-spin" /> در حال کشف…</>
+            : waiting ? <><Loader2 size={14} className="animate-spin" /> منتظر ایجنت…</>
+            : <><Radar size={14} /> {agentMode ? "درخواست کشف از ایجنت" : job ? "کشف دوباره" : "شروع کشف"}</>}
+        </button>
       </div>
 
       {agentMode && (waiting || !job) && (
@@ -308,7 +326,9 @@ function WebDiscovery({ requestId, profileId, overrides }: { requestId: number; 
                     </div>
                     <p className="truncate text-[10.5px] font-bold text-mist">{c.name}{c.city ? ` · ${c.city}` : ""}</p>
                     <div className="mt-1 flex flex-wrap gap-1">
-                      <Chip tone="vio">{({ torob: "ترب", emalls: "ایمالز", google: "گوگل", serpapi: "گوگل", web: "وب", custom: "سفارشی" } as Record<string, string>)[c.source] ?? (c.source.startsWith("agent:") ? `ایجنت ${c.source.slice(6)}` : c.source)}</Chip>
+                      {c.source.split("+").map((src) => (
+                        <Chip key={src} tone="vio"><span className="inline-flex items-center gap-1"><SourceLogo source={src === "serpapi" ? "google" : src} size={13} />{sourceLabel(src)}</span></Chip>
+                      ))}
                       {c.existing && <Chip tone="gold">قبلاً در سیستم</Chip>}
                       {c.breakdown && c.breakdown.length > 0 && <button onClick={() => setOpenWhy(openWhy === c.id ? null : c.id)} className="rounded-full bg-mint/10 px-2 py-0.5 text-[10px] font-extrabold text-mint-deep hover:bg-mint/15">چرا این امتیاز؟</button>}
                       {c.agentLog && <button onClick={() => setOpenLog(openLog === c.id ? null : c.id)} className="rounded-full bg-surface px-2 py-0.5 text-[10px] font-extrabold text-mist hover:text-navy">چطور پیدا شد؟</button>}

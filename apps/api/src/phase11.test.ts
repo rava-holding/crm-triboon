@@ -35,7 +35,7 @@ describe.skipIf(!url)("search queries before discovery", () => {
     return realFetch(input, init);
   });
   const newRequest = async (title: string, extra: Record<string, unknown> = {}) => (await json(await req("/api/requests", { method: "POST", cookie: admin, body: { title, ...extra } }))).id as number;
-  const start = (requestId: number, extra: Record<string, unknown> = {}) => req("/api/discovery/start", { method: "POST", cookie: admin, body: { requestId, ...extra } });
+  const start = (requestId: number, extra: Record<string, unknown> = {}) => req("/api/discovery/start", { method: "POST", cookie: admin, body: { requestId, overrides: { sources: { torob: true, emalls: true, google: true, web: true, custom: true, ai: false } }, ...extra } });
   const waitJob = async (requestId: number) => {
     for (let i = 0; i < 50; i++) {
       const d = await json(await req(`/api/discovery/${requestId}`, { cookie: admin }));

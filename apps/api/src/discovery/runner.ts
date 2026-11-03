@@ -8,6 +8,9 @@ import { reachSearch } from "../integrations/reach";
 import { isForeignDomain, isMarketplace, searchEmalls, searchGenericPage, searchTorob, type FoundShop } from "./sources";
 import { applyOverrides, sanitizeConfig, type ScoringConfig, type ScoringOverrides, faNum } from "@triboon/shared";
 import { loadProfile } from "../scoring/profiles";
+import { aiConfig } from "../ai/llm";
+import { searchWithAiModel } from "./aisearch";
+import { loadRequestForQuery } from "./queries";
 import { MARKETPLACE_QUERIES, resolveQueries } from "./queries";
 import { enrichTopCandidates } from "./enrich";
 import { attachAiAnswers, attachSiteText, buildFacts, rankAll, type RawCandidate } from "../scoring/rank";
@@ -75,6 +78,21 @@ async function runJob(deps: AppDeps, jobId: number, requestId: number, queries: 
   if (extra && src.custom) {
     try { found.push(...await searchGenericPage(extra, query, "custom", log)); }
     catch (e) { log(`منبع سفارشی: ${e instanceof Error ? e.message : "خطا"}`); }
+  }
+
+  if (src.ai) {
+    const models = src.aiModels;
+    if (!models.length) log("جست‌وجوی هوش مصنوعی روشن است ولی مدلی انتخاب نشده");
+    else if (!(await aiConfig(deps))) log("جست‌وجوی هوش مصنوعی: کلید یا مدل هوش مصنوعی در تنظیمات وارد نشده است");
+    else {
+      const need = await loadRequestForQuery(deps, requestId);
+      // هر مدل جدا و هم‌زمان؛ خطای یکی بقیه را متوقف نمی‌کند
+      const runs = await Promise.allSettled(models.map((m) => searchWithAiModel(deps, m, need ?? { title, product: null, category: null, description: null, searchQueries: queries }, queries, requestId, log)));
+      runs.forEach((r, i) => {
+        if (r.status === "fulfilled") found.push(...r.value);
+        else log(`هوش مصنوعی «${models[i]}»: ${r.reason instanceof Error ? r.reason.message : "خطا"}`);
+      });
+    }
   }
 
   // یکتاسازی بر اساس دامنه؛ منبع‌ها و رتبه‌ها ادغام می‌شوند تا «یافت‌شدن در چند منبع» قابل‌سنجش باشد

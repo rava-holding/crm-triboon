@@ -9,7 +9,7 @@ import {
 import { api, ApiError } from "../lib/api";
 import { useCan } from "../lib/auth";
 import { useApp, usePageTitle } from "../lib/store";
-import { Chip, colorFor, EmptyHint, Field, Modal, Select, initialOf, ListSkeleton } from "../components/ui";
+import { Chip, colorFor, EmptyHint, Field, Modal, MoneyInput, Select, initialOf, ListSkeleton } from "../components/ui";
 import { EntriesList, EntryForm, FacilityCard, FacilityForm, SummaryCards, UsageBar, VoidDialog, jd, netText } from "../components/AccountParts";
 import { useConfirm } from "../components/ConfirmDialog";
 
@@ -241,7 +241,7 @@ function AdminAction({ state, onClose, onDone }: { state: { f: FacilityDto; act:
         <form onSubmit={(e) => { e.preventDefault(); run.mutate(); }} className="space-y-4 pt-2">
           <h3 className="text-[16px] font-black text-navy-deep">{titles[state.act]}</h3>
           <p className="text-[12px] font-bold text-navy/80">{state.f.title} — تعهد فعلی {fmtToman(state.f.amount)}، استفاده‌شده {fmtToman(state.f.used)}</p>
-          {state.act === "amount" && <Field label="مبلغ جدید (تومان)"><input value={amount} onChange={(e) => setAmount(e.target.value)} inputMode="numeric" dir="ltr" className="field text-left" autoFocus /></Field>}
+          {state.act === "amount" && <Field label="مبلغ جدید" required><MoneyInput value={amount} onChange={(e) => setAmount(e.target.value)}  autoFocus /></Field>}
           {state.act !== "reopen" && <Field label="دلیل"><input value={reason} onChange={(e) => setReason(e.target.value)} className="field" autoFocus={state.act !== "amount"} /></Field>}
           <button disabled={run.isPending || (state.act !== "reopen" && reason.trim().length < 3) || (state.act === "amount" && !amount.trim())} className="btn-triboon w-full justify-center py-3 text-[13px] disabled:opacity-50">تأیید</button>
         </form>

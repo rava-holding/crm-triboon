@@ -7,7 +7,7 @@ import {
 } from "@triboon/shared";
 import { api, ApiError } from "../lib/api";
 import { useApp } from "../lib/store";
-import { Chip, Field, Select } from "../components/ui";
+import { Chip, Field, MoneyInput, Select } from "../components/ui";
 import { JalaliDateInput } from "../components/JalaliDateInput";
 import { recentPeriods } from "./Reports";
 
@@ -202,7 +202,7 @@ function SchemeEditor({ row }: { row: SchemeRow }) {
         <h3 className="text-[14px] font-black text-navy-deep">طرح پرداخت {row.name}</h3>
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label="حالت"><Select value={s.mode} onChange={(v) => set("mode", v as PayScheme["mode"])} options={PAY_MODES.map((m) => ({ value: m, label: PAY_MODE_LABELS[m] }))} /></Field>
-          <Field label="حقوق ماهانه (تومان)"><input value={s.salary ? fmtInput(String(s.salary)) : ""} onChange={(e) => set("salary", parseToman(e.target.value))} dir="ltr" className="field text-left" placeholder="۰" /></Field>
+          <Field label="حقوق ماهانه"><MoneyInput value={s.salary ? fmtInput(String(s.salary)) : ""} onChange={(e) => set("salary", parseToman(e.target.value))}  placeholder="۰" /></Field>
         </div>
         <div>
           <div className="mb-1 text-[11px] font-extrabold text-navy">پایهٔ فروش (انواعی که در کف و پله حساب می‌شوند)</div>
@@ -215,7 +215,7 @@ function SchemeEditor({ row }: { row: SchemeRow }) {
         </div>
         {s.mode !== "commission" && (
           <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="کف فروش (تومان)"><input value={s.floor ? fmtInput(String(s.floor)) : ""} onChange={(e) => set("floor", parseToman(e.target.value))} dir="ltr" className="field text-left" placeholder="۰ = بدون کف" /></Field>
+            <Field label="کف فروش"><MoneyInput value={s.floor ? fmtInput(String(s.floor)) : ""} onChange={(e) => set("floor", parseToman(e.target.value))}  placeholder="۰ = بدون کف" /></Field>
             <Field label="رفتار زیر کف"><Select value={s.belowFloor} onChange={(v) => set("belowFloor", v as PayScheme["belowFloor"])} options={BELOW} /></Field>
           </div>
         )}
