@@ -1,7 +1,7 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Calculator, FileSpreadsheet, Tags, Radar, KeyRound, Percent, Plug, Pencil, Plus, Search, ShieldCheck, SlidersHorizontal, Users } from "lucide-react";
-import { NavLink, Navigate, Route, Routes } from "react-router";
+import { NavLink, Navigate, Route, Routes, useLocation } from "react-router";
 import {
   ROLE_LABELS, ROLES, SETTING_SECTIONS, faNum, fmtDate, fmtTime,
   type OrganizationDto, type PurposeDto, type Role, type SettingDto, type SettingSection, type UserDto,
@@ -18,6 +18,16 @@ import { Avatar, Chip, EmptyHint, Field, Modal, Select, colorFor, ListSkeleton }
 export default function SettingsPage() {
   const can = useCan();
   const [query, setQuery] = useState("");
+  const { pathname } = useLocation();
+  const navRef = useRef<HTMLElement>(null);
+  // تب فعال همیشه وسط نوار بیاید تا تب‌های دو طرفش دیده شوند
+  useEffect(() => {
+    const nav = navRef.current;
+    const el = nav?.querySelector<HTMLElement>("[aria-current=page]");
+    if (!nav || !el) return;
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    el.scrollIntoView({ inline: "center", block: "nearest", behavior: reduce ? "auto" : "smooth" });
+  }, [pathname]);
   const tabs = [
     can("users.manage") && { to: "/settings/users", label: "کاربران و نقش‌ها", icon: Users, keywords: "کاربر نقش دسترسی مجوز سازمان رمز ورود دعوت" },
     can("settings.manage") && { to: "/settings/purposes", label: "هدف‌های نیاز", icon: Tags, keywords: "هدف نیاز دسته‌بندی فرم نیاز" },
@@ -38,7 +48,7 @@ export default function SettingsPage() {
         <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="جست‌وجو در همهٔ تنظیمات"
           placeholder="جست‌وجو در همهٔ تنظیمات؛ مثلاً گوگل، کمیسیون، کاربر، ایمیل…" className="field rounded-full! py-2.5! pr-11! text-[12.5px]" />
       </div>
-      <nav className="flex gap-1.5 overflow-x-auto">
+      <nav ref={navRef} aria-label="بخش‌های تنظیمات" className="relative flex gap-1.5 overflow-x-auto scroll-smooth [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         {tabs.map((t) => (
           <NavLink key={t.to} to={t.to}
             className={({ isActive }) => `flex shrink-0 items-center gap-2 rounded-full px-4 py-2 text-[12px] font-extrabold transition ${
