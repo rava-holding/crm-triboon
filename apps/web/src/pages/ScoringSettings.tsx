@@ -12,6 +12,7 @@ import { barsFrom, useProfiles, useScoringCatalog, type DomainPreview, type Prev
 import { Chip, Combobox, EmptyHint, Field, Modal, ScoreRing, Select } from "../components/ui";
 import { RangeField, Switch, TagInput } from "../components/controls";
 import { ScoreBreakdown } from "../components/ScoreBreakdown";
+import { ModelPicker } from "../components/ModelPicker";
 import { useConfirm } from "../components/ConfirmDialog";
 
 const MODE_LABELS: Record<CriterionMode, string> = { bonus: "امتیاز", required: "شرط الزامی", penalty: "جریمه" };
@@ -21,7 +22,7 @@ const MODE_HINTS: Record<CriterionMode, string> = {
   penalty: "اگر برقرار باشد، از امتیاز کم می‌شود.",
 };
 const SCOPE_LABELS: Record<KeywordScope, string> = { name: "نام", domain: "دامنه", evidence: "شاهد جست‌وجو", site: "متن سایت" };
-const SOURCE_LABELS = { torob: "ترب", emalls: "ایمالز", google: "گوگل", web: "جست‌وجوی وب (Exa)", custom: "منبع سفارشی" } as const;
+const SOURCE_LABELS = { ai: "جست‌وجوی هوش مصنوعی (مدل‌ها با وب‌سرچ)", torob: "ترب", emalls: "ایمالز", google: "گوگل", web: "جست‌وجوی وب (Exa)", custom: "منبع سفارشی" } as const;
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -202,6 +203,12 @@ function ProfileEditor({ profile, catalog, canEdit, onSaved }: { profile: Scorin
               </div>
             ))}
           </div>
+          {cfg.sources.ai && (
+            <div className="rounded-2xl border border-vio/20 bg-vio/5 p-3">
+              <h5 className="mb-2 text-[11.5px] font-extrabold text-navy">مدل‌های جست‌وجوی هوش مصنوعی</h5>
+              <ModelPicker disabled={!canEdit} value={cfg.sources.aiModels} onChange={(m) => patch({ sources: { ...cfg.sources, aiModels: m } })} />
+            </div>
+          )}
           <div className="grid grid-cols-2 gap-3">
             <Field label="محصول در ترب/ایمالز" hint="خالی = تنظیم عمومی"><input type="number" min={1} max={20} disabled={!canEdit} value={cfg.sources.products ?? ""} onChange={(e) => patch({ sources: { ...cfg.sources, products: e.target.value ? Number(e.target.value) : undefined } })} className="field" /></Field>
             <Field label="فروشگاه از هر محصول"><input type="number" min={1} max={40} disabled={!canEdit} value={cfg.sources.shopsPerProduct ?? ""} onChange={(e) => patch({ sources: { ...cfg.sources, shopsPerProduct: e.target.value ? Number(e.target.value) : undefined } })} className="field" /></Field>

@@ -18,6 +18,12 @@ const LOGOS: Record<string, ReactNode> = {
       <path d="M70 30c0-10 10-14 20-12 0 10-8 16-20 12z" fill="#6DBB22" />
     </svg>
   ),
+  ai: (
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M11 2l2.3 6.4L19.7 11l-6.4 2.3L11 19.7l-2.3-6.4L2.3 11l6.4-2.6z" fill="#7C5CFF" />
+      <path d="M19 14.5l1 2.5 2.5 1-2.5 1-1 2.5-1-2.5-2.5-1 2.5-1z" fill="#B39DFF" />
+    </svg>
+  ),
   emalls: (
     <svg viewBox="0 0 40 40" aria-hidden="true" fill="#FF5A52">
       <rect x="5" y="5" width="30" height="7.5" rx="3.75" />
@@ -28,7 +34,7 @@ const LOGOS: Record<string, ReactNode> = {
 };
 
 export function SourceLogo({ source, size = 16 }: { source: string; size?: number }) {
-  const logo = LOGOS[source];
+  const logo = LOGOS[source.startsWith("ai:") ? "ai" : source];
   if (!logo) return null;
   return <span className="inline-grid shrink-0 place-items-center overflow-hidden rounded-full bg-white p-[2px]" style={{ width: size, height: size }}>{logo}</span>;
 }

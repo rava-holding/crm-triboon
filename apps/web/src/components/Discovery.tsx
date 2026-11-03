@@ -10,7 +10,11 @@ import { Chip, Combobox, PRIORITY_TONE, DetailModeToggle, Drawer, EmptyHint, Hov
 import { ScoringRunPanel, emptyOverrides, hasOverrides, useEffectiveConfig } from "./ScoringRunPanel";
 import { ScoreBreakdown } from "./ScoreBreakdown";
 import { CompanyProfile } from "./CompanyProfile";
-import { barsFrom } from "../lib/scoring";
+import { barsFrom, shortModel } from "../lib/scoring";
+
+/** برچسب فارسی منبع یک کاندید؛ `ai:<model>` مدل را هم نشان می‌دهد. */
+const SOURCE_NAMES: Record<string, string> = { torob: "ترب", emalls: "ایمالز", google: "گوگل", serpapi: "گوگل", web: "جست‌وجوی هوشمند", custom: "سفارشی", manual: "دستی" };
+const sourceLabel = (src: string) => SOURCE_NAMES[src] ?? (src.startsWith("agent:") ? `ایجنت ${src.slice(6)}` : src.startsWith("ai:") ? `هوش مصنوعی · ${shortModel(src.slice(3))}` : src);
 
 export default function Discovery() {
   const [params, setParams] = useSearchParams();
@@ -322,7 +326,9 @@ function WebDiscovery({ requestId, profileId, overrides }: { requestId: number; 
                     </div>
                     <p className="truncate text-[10.5px] font-bold text-mist">{c.name}{c.city ? ` · ${c.city}` : ""}</p>
                     <div className="mt-1 flex flex-wrap gap-1">
-                      <Chip tone="vio"><span className="inline-flex items-center gap-1"><SourceLogo source={c.source === "serpapi" ? "google" : c.source} size={13} />{({ torob: "ترب", emalls: "ایمالز", google: "گوگل", serpapi: "گوگل", web: "جست‌وجوی هوشمند", custom: "سفارشی" } as Record<string, string>)[c.source] ?? (c.source.startsWith("agent:") ? `ایجنت ${c.source.slice(6)}` : c.source)}</span></Chip>
+                      {c.source.split("+").map((src) => (
+                        <Chip key={src} tone="vio"><span className="inline-flex items-center gap-1"><SourceLogo source={src === "serpapi" ? "google" : src} size={13} />{sourceLabel(src)}</span></Chip>
+                      ))}
                       {c.existing && <Chip tone="gold">قبلاً در سیستم</Chip>}
                       {c.breakdown && c.breakdown.length > 0 && <button onClick={() => setOpenWhy(openWhy === c.id ? null : c.id)} className="rounded-full bg-mint/10 px-2 py-0.5 text-[10px] font-extrabold text-mint-deep hover:bg-mint/15">چرا این امتیاز؟</button>}
                       {c.agentLog && <button onClick={() => setOpenLog(openLog === c.id ? null : c.id)} className="rounded-full bg-surface px-2 py-0.5 text-[10px] font-extrabold text-mist hover:text-navy">چطور پیدا شد؟</button>}

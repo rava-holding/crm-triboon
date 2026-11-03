@@ -8,10 +8,16 @@ export interface ScoringCatalog {
   presets: { key: string; title: string; criterion: Criterion }[];
   templates: { key: string; name: string; description: string; config: ScoringConfig }[];
   aiAvailable: boolean;
-  sourcesAvailable?: Record<"torob" | "emalls" | "google" | "web" | "custom", boolean>;
+  sourcesAvailable?: Record<"torob" | "emalls" | "google" | "web" | "custom" | "ai", boolean>;
 }
 
 export const useProfiles = () => useQuery({ queryKey: ["scoring", "profiles"], queryFn: () => api<ScoringProfile[]>("/scoring/profiles"), staleTime: 60_000 });
+export interface AiModelOption { id: string; name: string; contextLength: number | null; promptPerM: number | null; completionPerM: number | null }
+/** فهرست زندهٔ مدل‌های OpenRouter؛ فقط وقتی کاربر منبع هوش مصنوعی را روشن کرده لازم است. */
+export const useAiModels = (enabled = true) => useQuery({ queryKey: ["scoring", "ai-models"], queryFn: () => api<AiModelOption[]>("/scoring/ai-models"), staleTime: 60 * 60_000, enabled });
+/** `openai/gpt-4o:online` → `gpt-4o` */
+export const shortModel = (id: string) => (id.split("/").pop() ?? id).replace(/:.*$/, "");
+
 export const useScoringCatalog = () => useQuery({ queryKey: ["scoring", "catalog"], queryFn: () => api<ScoringCatalog>("/scoring/catalog"), staleTime: 10 * 60_000 });
 
 export interface PreviewCandidate {

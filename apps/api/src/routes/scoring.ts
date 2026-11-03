@@ -11,6 +11,7 @@ import { audit } from "../lib/audit";
 import { intParam } from "../lib/validate";
 import { requireAuth, requirePerm } from "../auth/middleware";
 import { aiConfig } from "../ai/llm";
+import { listAiModels } from "../discovery/aisearch";
 import { readSecret, readSetting } from "./settings";
 import { ensureDefaultProfile, toProfile } from "../scoring/profiles";
 import { buildFacts, rankAll, attachSiteText, type RawCandidate } from "../scoring/rank";
@@ -40,8 +41,12 @@ export function scoringRoutes(deps: AppDeps) {
         google: String(await readSetting(db, "discovery.webSearchProvider")) !== "none" && !!(await readSecret(deps, "discovery.webSearchKey")),
         web: !!(await readSetting(db, "reach.enabled")),
         custom: !!String((await readSetting(db, "discovery.extraSearchUrl")) ?? "").trim(),
+        ai: !!(await aiConfig(deps)),
       },
     }))
+
+    /** فهرست زندهٔ مدل‌های OpenRouter برای انتخاب مدل جست‌وجوی هوش مصنوعی. */
+    .get("/ai-models", async (c) => c.json(await listAiModels(deps)))
 
     .get("/profiles", async (c) => {
       await ensureDefaultProfile(db);

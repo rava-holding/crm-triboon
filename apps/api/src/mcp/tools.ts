@@ -37,7 +37,7 @@ const OVERRIDES = z.object({
   disable: z.array(z.string()).optional().describe("id معیارهایی که خاموش شوند"),
   extraKeywords: z.array(z.object({ word: z.string(), weight: z.number().optional(), mode: z.enum(["bonus", "required", "penalty"]).optional() })).optional().describe("کلمهٔ مهم فقط برای همین اجرا"),
   extraQueries: z.array(z.string()).optional().describe("عبارت جست‌وجوی اضافه؛ {product} = نام محصول"),
-  sources: z.object({ torob: z.boolean(), emalls: z.boolean(), google: z.boolean(), web: z.boolean(), custom: z.boolean() }).partial().optional(),
+  sources: z.object({ torob: z.boolean(), emalls: z.boolean(), google: z.boolean(), web: z.boolean(), custom: z.boolean(), ai: z.boolean().describe("جست‌وجوی هوش مصنوعی با وب‌سرچ"), aiModels: z.array(z.string()).max(5).describe("شناسهٔ مدل‌های OpenRouter؛ هر مدل جدا جست‌وجو می‌کند") }).partial().optional(),
   minScore: z.number().min(0).max(100).optional(), excludeDomains: z.array(z.string()).optional(), fetchSites: z.boolean().optional(),
 }).describe("تغییرات فقط برای همین اجرا روی پروفایل");
 

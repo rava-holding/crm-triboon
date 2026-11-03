@@ -8,6 +8,7 @@ import { useApp } from "../lib/store";
 import { useProfiles, useScoringCatalog } from "../lib/scoring";
 import { Field, Modal, Select } from "./ui";
 import { SourceLogo } from "./SourceLogos";
+import { ModelPicker } from "./ModelPicker";
 import { RangeField, Switch, TagInput } from "./controls";
 
 export const emptyOverrides: ScoringOverrides = {};
@@ -24,6 +25,7 @@ export function useEffectiveConfig(profileId: number | null, overrides: ScoringO
 }
 
 const SOURCE_DEFS = [
+  ["ai", "جست‌وجوی هوش مصنوعی", "یک یا چند مدل هوش مصنوعی هرکدام جدا با وب‌سرچ دنبال فروشگاه می‌گردند؛ مدل‌ها را خودتان انتخاب می‌کنید"],
   ["google", "گوگل", "جست‌وجوی گوگل با عبارت‌های نیاز"],
   ["torob", "ترب", "فروشگاه‌های فروشندهٔ محصول در ترب"],
   ["emalls", "ایمالز", "فروشگاه‌های فروشندهٔ محصول در ایمالز"],
@@ -46,7 +48,7 @@ export function ScoringRunPanel({ profileId, onProfile, overrides, onOverrides }
   const can = useCan();
   const catalog = useScoringCatalog().data;
   const aiAvailable = catalog?.aiAvailable ?? false;
-  const available = catalog?.sourcesAvailable ?? { torob: true, emalls: true, google: true, web: true, custom: true };
+  const available = catalog?.sourcesAvailable ?? { torob: true, emalls: true, google: true, web: true, custom: true, ai: true };
   const qc = useQueryClient();
   const { toast } = useApp();
   const [open, setOpen] = useState(false);
@@ -155,9 +157,16 @@ export function ScoringRunPanel({ profileId, onProfile, overrides, onOverrides }
               <div className="flex flex-wrap gap-1.5">
                 {SOURCE_DEFS.filter(([k]) => available[k]).map(([k, label, tip]) => (
                   <button key={k} aria-pressed={src[k]} title={tip} onClick={() => set({ sources: { ...(overrides.sources ?? {}), [k]: !src[k] } })}
-                    className={`inline-flex items-center gap-1.5 rounded-full border py-1 pe-3 text-[11px] font-extrabold transition ${["google", "torob", "emalls"].includes(k) ? "ps-1.5" : "ps-3"} ${src[k] ? "border-vio bg-vio text-ink" : "border-navy/12 text-mist hover:text-navy"}`}><SourceLogo source={k} size={18} />{label}</button>
+                    className={`inline-flex items-center gap-1.5 rounded-full border py-1 pe-3 text-[11px] font-extrabold transition ${["google", "torob", "emalls", "ai"].includes(k) ? "ps-1.5" : "ps-3"} ${src[k] ? "border-vio bg-vio text-ink" : "border-navy/12 text-mist hover:text-navy"}`}><SourceLogo source={k} size={18} />{label}</button>
                 ))}
               </div>
+              {src.ai && available.ai && (
+                <div className="mt-3 rounded-2xl border border-vio/20 bg-vio/5 p-3">
+                  <h5 className="mb-2 text-[11.5px] font-extrabold text-navy">مدل‌های جست‌وجو</h5>
+                  <ModelPicker value={src.aiModels} onChange={(m) => set({ sources: { ...(overrides.sources ?? {}), aiModels: m } })} />
+                  {src.aiModels.length === 0 && <p className="mt-2 text-[10.5px] font-bold text-gold-deep">حداقل یک مدل انتخاب کنید، وگرنه این منبع کاری نمی‌کند.</p>}
+                </div>
+              )}
               {SOURCE_DEFS.some(([k]) => !available[k]) && (
                 <p className="mt-2 text-[10.5px] font-bold leading-5 text-mist">
                   غیرفعال: {SOURCE_DEFS.filter(([k]) => !available[k]).map(([, label]) => label).join("، ")}. {can("discovery.configure") ? "از تنظیمات کشف تأمین‌کننده روشن می‌شوند." : "مدیر باید در تنظیمات روشنشان کند."}

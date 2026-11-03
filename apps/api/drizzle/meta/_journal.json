@@ -176,6 +176,13 @@
       "when": 1793697335496,
       "tag": "0024_request_priority_kind_due",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1793703512242,
+      "tag": "0025_default_profile_ai_search",
+      "breakpoints": true
     }
   ]
 }

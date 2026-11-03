@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  applyOverrides, defaultScoringConfig, makeCriterion, sanitizeConfig, scoreCandidate, textMatchScore, weightShares, type CandidateFacts, type ScoringConfig,
+  applyOverrides, defaultScoringConfig, makeCriterion, sanitizeConfig, sanitizeModelIds, scoreCandidate, textMatchScore, weightShares, type CandidateFacts, type ScoringConfig,
 } from "./scoring";
 
 const internal = (over: Partial<CandidateFacts> = {}): CandidateFacts => ({
@@ -72,7 +72,7 @@ describe("scoring engine", () => {
     expect(bad.criteria[0].params.keywords).toEqual(["a", "b"]);
     expect(bad.criteria[0].params.scopes).toEqual(["site"]);
     expect(bad.minScore).toBe(100);
-    expect(bad.sources).toMatchObject({ torob: false, emalls: true });
+    expect(bad.sources).toMatchObject({ torob: false, emalls: false, google: false });
 
     const base = defaultScoringConfig();
     const over = applyOverrides(base, { weights: { product_match: 80 }, disable: ["active_list"], extraKeywords: [{ word: "عمده", weight: 30 }], extraQueries: ["عمده {product}"], minScore: 40 });
@@ -88,5 +88,33 @@ describe("scoring engine", () => {
   it("matches request text to candidate text", () => {
     expect(textMatchScore("میکروفون کندنسر", "فروش میکروفون استودیو")).toBe(0.5);
     expect(textMatchScore("میکروفون", "")).toBe(0);
+  });
+});
+
+describe("AI search source", () => {
+  it("keeps every source except AI search off by default; they turn on only when asked", () => {
+    const off = { torob: false, emalls: false, google: false, web: false, custom: false };
+    expect(defaultScoringConfig().sources).toMatchObject({ ...off, ai: true });
+    expect(sanitizeConfig({}).sources).toMatchObject(off);
+    expect(sanitizeConfig({ sources: { torob: true, emalls: true, google: true } }).sources).toMatchObject({ torob: true, emalls: true, google: true, web: false });
+  });
+
+  it("is on by default with one cheap model, but old profiles without the flag stay off", () => {
+    expect(defaultScoringConfig().sources).toMatchObject({ ai: true, aiModels: ["google/gemini-2.5-flash"] });
+    expect(sanitizeConfig({ sources: { torob: true } }).sources).toMatchObject({ ai: false, aiModels: [] });
+  });
+
+  it("cleans model ids: trims, dedups, rejects junk and caps at five", () => {
+    expect(sanitizeModelIds([" openai/gpt-4o ", "openai/gpt-4o", "ab", "bad id", "a+b/c", 5, "anthropic/claude-sonnet-4:online"])).toEqual(["openai/gpt-4o", "anthropic/claude-sonnet-4:online"]);
+    expect(sanitizeModelIds(Array.from({ length: 9 }, (_, i) => `vendor/model-${i}`))).toHaveLength(5);
+    expect(sanitizeModelIds("nope")).toEqual([]);
+  });
+
+  it("merges per-run overrides and trusts ai:<model> sources", () => {
+    const cfg = applyOverrides(defaultScoringConfig(), { sources: { ai: true, aiModels: ["a/b-model"] } });
+    expect(cfg.sources).toMatchObject({ ai: true, aiModels: ["a/b-model"], torob: false, google: false });
+    const crit = makeCriterion("source_trust", { id: "t", weight: 10 });
+    const r = scoreCandidate({ ...cfg, criteria: [crit] }, { name: "x", domain: "x.ir", sources: ["ai:openai/gpt-4o"], rank: 0 });
+    expect(r.breakdown[0].value).toBeGreaterThan(0);
   });
 });
