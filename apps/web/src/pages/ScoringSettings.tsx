@@ -101,7 +101,7 @@ function CreateProfile({ catalog, onDone }: { catalog: ScoringCatalog; onDone: (
   return (
     <form onSubmit={(e) => { e.preventDefault(); create.mutate(); }} className="space-y-4 p-6">
       <h3 className="text-[16px] font-black text-navy-deep">پروفایل امتیازدهی تازه</h3>
-      <Field label="نام"><input value={name} onChange={(e) => setName(e.target.value)} className="field" placeholder="مثلاً: عمده‌فروشان معتبر" autoFocus /></Field>
+      <Field label="نام" required><input value={name} onChange={(e) => setName(e.target.value)} className="field" placeholder="مثلاً: عمده‌فروشان معتبر" autoFocus /></Field>
       <Field label="شروع از قالب" hint="بعد از ساخت همه‌چیز قابل‌ویرایش است">
         <div className="space-y-2">
           {catalog.templates.map((t) => (

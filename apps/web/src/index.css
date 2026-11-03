@@ -28,6 +28,16 @@
   --color-rose-soft: #e11d48;
   --color-rose-deep: #be123c;
   --color-sky-soft: #3d6b8c;
+
+  /* اولویت نیاز: چهار پلهٔ ثابت از آرام تا فوری؛ رنگ هیچ پله‌ای با رنگ برند (mint) اشتباه نمی‌شود */
+  --color-prio-low: #3d6b8c;
+  --color-prio-medium: #007d6b;
+  --color-prio-high: #f59e0b;
+  --color-prio-urgent: #dc2626;
+
+  /* حرکت: یک منحنی و دو مدت برای کل برنامه */
+  --ease-out-soft: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-spring-soft: cubic-bezier(0.3, 1.2, 0.4, 1);
 }
 
 /* ---------- حالت تیره: همان توکن‌ها با مقدار تیره ---------- */
@@ -51,6 +61,11 @@
   --color-rose-soft: #fb4f72;
   --color-rose-deep: #ff7d97;
   --color-sky-soft: #7fb0d3;
+
+  --color-prio-low: #7fb0d3;
+  --color-prio-medium: #19b79c;
+  --color-prio-high: #f59e0b;
+  --color-prio-urgent: #ef4444;
 }
 
 html {

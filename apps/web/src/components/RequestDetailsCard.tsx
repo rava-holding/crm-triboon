@@ -6,7 +6,7 @@ import { PRIORITIES, PRIORITY_LABELS, REQUEST_KINDS, REQUEST_KIND_LABELS, faNum,
 import { api, ApiError, uploadFile } from "../lib/api";
 import { useCan } from "../lib/auth";
 import { useApp } from "../lib/store";
-import { ChipChoice, Combobox, Field } from "./ui";
+import { Chip, ChipChoice, Combobox, Field, MoneyInput, PRIORITY_TONE } from "./ui";
 import { JalaliDateInput } from "./JalaliDateInput";
 import { AttachmentGrid, FilePicker, LinksEditor, PendingFiles, type LinkItem } from "./RequestExtras";
 
@@ -87,7 +87,7 @@ export function RequestDetailsCard({ r }: { r: RequestDetailDto }) {
       {!editing ? (
         <div className="space-y-4">
           <dl className="flex flex-wrap gap-x-6 gap-y-2 text-[12px] font-bold">
-            <div className="flex items-center gap-1.5"><dt className="text-mist">اولویت:</dt><dd className="text-navy">{PRIORITY_LABELS[r.priority]}</dd></div>
+            <div className="flex items-center gap-1.5"><dt className="text-mist">اولویت:</dt><dd><Chip tone={PRIORITY_TONE[r.priority]}>{PRIORITY_LABELS[r.priority]}</Chip></dd></div>
             <div className="flex items-center gap-1.5"><dt className="text-mist">نوع:</dt><dd className="text-navy">{r.kind ? REQUEST_KIND_LABELS[r.kind] : "—"}</dd></div>
             <div className="flex items-center gap-1.5"><dt className="text-mist">تاریخ تحویل مدنظر:</dt><dd className="text-navy">{r.dueDate ? faNum(formatJalali(isoToJalali(r.dueDate))) : "—"}</dd></div>
           </dl>
@@ -121,7 +121,7 @@ export function RequestDetailsCard({ r }: { r: RequestDetailDto }) {
           )}
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label="مقدار / حجم"><input value={qty} onChange={(e) => setQty(e.target.value)} className="field" /></Field>
-            <Field label="ارزش برآوردی (تومان)"><input value={value} onChange={(e) => setValue(fmtInput(e.target.value))} inputMode="numeric" dir="ltr" className="field text-left" /></Field>
+            <Field label="ارزش برآوردی"><MoneyInput value={value} onChange={(e) => setValue(fmtInput(e.target.value))}  /></Field>
           </div>
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label="نوع" hint="اختیاری">

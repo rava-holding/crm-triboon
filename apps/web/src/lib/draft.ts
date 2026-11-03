@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 
 /**
  * پیش‌نویس فرم‌های بلند: هر تغییر در localStorage ذخیره می‌شود تا قطع‌شدن اینترنت، رفرش یا بسته‌شدن اشتباهی پنجره
@@ -35,4 +35,11 @@ export function useDraftSave(key: string, snapshot: unknown, empty: boolean) {
     window.addEventListener("pagehide", flush);
     return () => window.removeEventListener("pagehide", flush);
   }, [key]);
+}
+
+/** پیش‌نویسِ یک متنِ تک‌فیلدی (مثل یادداشت تماس)؛ `clear` را بعد از ثبت موفق صدا بزنید. */
+export function useDraftText(key: string): [string, (v: string) => void, () => void] {
+  const [text, setText] = useState(() => readDraft<{ t: string }>(key)?.t ?? "");
+  useDraftSave(key, { t: text }, !text.trim());
+  return [text, setText, () => { clearDraft(key); setText(""); }];
 }

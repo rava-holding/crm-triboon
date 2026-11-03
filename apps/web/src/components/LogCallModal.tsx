@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useDraftText } from "../lib/draft";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { PhoneCall, UserPlus } from "lucide-react";
 import { OUTCOME_LABELS, toEnDigits, type CallOutcome, type LogCallBody } from "@triboon/shared";
@@ -43,7 +44,7 @@ export function LogCallModal({ target, onClose }: { target: LogCallTarget | null
 function LogCallForm({ target, onClose }: { target: LogCallTarget; onClose: () => void }) {
   const log = useLogCall();
   const [outcome, setOutcome] = useState<CallOutcome>("talked");
-  const [note, setNote] = useState("");
+  const [note, setNote, clearNote] = useDraftText(`call-note:${target.leadId}`);
   const qc = useQueryClient();
   const { toast } = useApp();
   const [contacts, setContacts] = useState(target.contacts);
@@ -76,7 +77,7 @@ function LogCallForm({ target, onClose }: { target: LogCallTarget; onClose: () =
       leadId: target.leadId, outcome, note: note.trim() || undefined, contactId: contactId || null,
       ...followBody(follow, defaultFollowUp(outcome)),
       ...(closing ? { stage: "lost" as const, loseReason: closing } : {}),
-    }, { onSuccess: onClose });
+    }, { onSuccess: () => { clearNote(); onClose(); } });
   };
 
   return (
@@ -143,7 +144,7 @@ function NoteForm({ target, onClose }: { target: LogCallTarget; onClose: () => v
   const [kind, setKind] = useState<"message" | "note">("message");
   const [channel, setChannel] = useState<string>("whatsapp");
   const [direction, setDirection] = useState<"out" | "in">("out");
-  const [body, setBody] = useState("");
+  const [body, setBody, clearBody] = useDraftText(`lead-note:${target.leadId}`);
   const [contactId, setContactId] = useState(target.contacts[0]?.id ?? "");
   const [follow, setFollow] = useState<FollowUp>(AUTO);
   const save = useMutation({
@@ -151,7 +152,7 @@ function NoteForm({ target, onClose }: { target: LogCallTarget; onClose: () => v
       kind, body: body.trim(), contactId: contactId || null,
       ...(kind === "message" ? { channel, direction } : {}), ...(follow.k === "days" || follow.k === "at" ? followBody(follow) : {}),
     } }),
-    onSuccess: () => { for (const k of [["leads"], ["calls"], ["dashboard"], ["requests"]]) qc.invalidateQueries({ queryKey: k }); toast(kind === "message" ? "پیام ثبت شد" : "یادداشت ثبت شد", "success"); onClose(); },
+    onSuccess: () => { for (const k of [["leads"], ["calls"], ["dashboard"], ["requests"]]) qc.invalidateQueries({ queryKey: k }); toast(kind === "message" ? "پیام ثبت شد" : "یادداشت ثبت شد", "success"); clearBody(); onClose(); },
     onError: (e) => toast(e instanceof ApiError ? e.message : "ثبت نشد", "danger"),
   });
   return (

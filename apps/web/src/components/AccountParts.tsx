@@ -8,7 +8,7 @@ import {
 import { api, ApiError, uploadFile } from "../lib/api";
 import { useCan } from "../lib/auth";
 import { useApp } from "../lib/store";
-import { Chip, Field, Modal, MultiChips, Select } from "./ui";
+import { Chip, ChipChoice, Field, Modal, MoneyInput, MultiChips, Select } from "./ui";
 import { JalaliDateInput } from "./JalaliDateInput";
 import { FilePicker, PendingFiles } from "./RequestExtras";
 
@@ -181,10 +181,10 @@ export function FacilityForm({ supplierId, facility, onDone }: { supplierId: str
           ))}
         </div>
       )}
-      <Field label="عنوان" error={err?.fields?.title}><input value={title} onChange={(e) => setTitle(e.target.value)} className="field" placeholder="مثلاً: خرید تجهیزات اداری از مسترکالا" autoFocus /></Field>
+      <Field label="عنوان" required error={err?.fields?.title}><input value={title} onChange={(e) => setTitle(e.target.value)} className="field" placeholder="مثلاً: خرید تجهیزات اداری از مسترکالا" autoFocus /></Field>
       <div className="grid gap-3 sm:grid-cols-2">
-        <Field label="مبلغ تعهد (تومان)" error={err?.fields?.amount}>
-          <input value={amount} onChange={(e) => setAmount(fmtInput(e.target.value))} disabled={editing} inputMode="numeric" dir="ltr" className="field text-left disabled:opacity-60" placeholder="۱٬۰۰۰٬۰۰۰٬۰۰۰" />
+        <Field label="مبلغ تعهد" required={!editing} error={err?.fields?.amount}>
+          <MoneyInput value={amount} onChange={(e) => setAmount(fmtInput(e.target.value))} disabled={editing} className="disabled:opacity-60" placeholder="۱٬۰۰۰٬۰۰۰٬۰۰۰" />
         </Field>
         <Field label="نوع"><Select value={assetKind} onChange={(v) => setAssetKind(v as AssetKind)} options={ASSET_KINDS.map((k) => ({ value: k, label: ASSET_LABELS[k] }))} /></Field>
       </div>
@@ -202,11 +202,11 @@ export function FacilityForm({ supplierId, facility, onDone }: { supplierId: str
         <Field label="لینک شاهد" hint="اختیاری" error={err?.fields?.evidenceUrl}><input value={evidenceUrl} onChange={(e) => setEvidenceUrl(e.target.value)} dir="ltr" className="field text-left" placeholder="https://…" /></Field>
         <Field label="اعتبار تا" hint="اختیاری"><JalaliDateInput value={validUntil} onChange={setValidUntil} showPeriod={false} /></Field>
       </div>
-      <Field label="شرکت‌های گروه ذی‌نفع" hint="یک یا چند شرکت — اختیاری">
+      <Field label="شرکت‌های گروه ذی‌نفع" optional hint="یک یا چند شرکت">
         <MultiChips value={orgIds} onChange={setOrgIds} ariaLabel="شرکت‌های ذی‌نفع" options={(filters.data?.organizations ?? []).map((o) => ({ value: String(o.id), label: o.name }))} />
       </Field>
       <Field label="یادداشت داخلی" hint="برای طرف‌حساب نمایش داده نمی‌شود"><textarea value={note} onChange={(e) => setNote(e.target.value)} rows={2} className="field resize-y text-[12.5px]" /></Field>
-      <Field label="عکس چت یا سند" hint="اختیاری — فقط برای ما دیده می‌شود">
+      <Field label="عکس چت یا سند" optional hint="فقط برای ما دیده می‌شود">
         <PendingFiles files={files} onRemove={(i) => setFiles((f) => f.filter((_, j) => j !== i))} />
         <FilePicker files={[...files, ...Array(facility?.attachments.length ?? 0) as File[]]} onAdd={(f) => setFiles((x) => [...x, ...f])} busy={save.isPending} />
       </Field>
@@ -260,7 +260,7 @@ export function EntryForm({ supplierId, facilities, facilityId, mode, onDone }: 
           {f && <p className="-mt-1 text-[11px] font-bold text-mist">{f.direction === "received" ? "ما از این اعتبار کالا/خدمت گرفته‌ایم." : "آن‌ها از اعتبار رسانه‌ای/پنلی ما استفاده کرده‌اند."} مانده فعلی: <b className="text-navy">{fmtToman(Math.max(0, f.remaining))}</b></p>}
           {can("accounts.admin") && (
             <div className="flex gap-1.5">
-              {([["usage", "استفاده"], ["adjust", "تعدیل (اصلاح)"]] as const).map(([v, l]) => <button type="button" key={v} onClick={() => setType(v)} aria-pressed={type === v} className={`rounded-full border px-3 py-1 text-[11px] font-extrabold ${type === v ? "border-mint bg-mint text-white" : "border-navy/12 text-mist"}`}>{l}</button>)}
+              <div className="w-64 max-w-full"><ChipChoice value={type} onChange={(v) => setType(v as typeof type)} ariaLabel="نوع ردیف" options={[{ value: "usage", label: "استفاده" }, { value: "adjust", label: "تعدیل (اصلاح)" }]} /></div>
               {type === "adjust" && <button type="button" onClick={() => setIncreases((x) => !x)} className="rounded-full border border-navy/12 px-3 py-1 text-[11px] font-extrabold text-navy">{increases ? "مصرف زیاد شود" : "مصرف کم شود"}</button>}
             </div>
           )}
@@ -271,12 +271,12 @@ export function EntryForm({ supplierId, facilities, facilityId, mode, onDone }: 
         </div>
       )}
       <div className="grid gap-3 sm:grid-cols-2">
-        <Field label="مبلغ (تومان)" error={err?.fields?.amount}><input value={amount} onChange={(e) => { setAmount(fmtInput(e.target.value)); setOver(false); }} inputMode="numeric" dir="ltr" className="field text-left" autoFocus placeholder="۳۰۰٬۰۰۰٬۰۰۰" /></Field>
+        <Field label="مبلغ" required error={err?.fields?.amount}><MoneyInput value={amount} onChange={(e) => { setAmount(fmtInput(e.target.value)); setOver(false); }}  autoFocus placeholder="۳۰۰٬۰۰۰٬۰۰۰" /></Field>
         <Field label="تاریخ"><JalaliDateInput value={on} onChange={setOn} showPeriod={false} /></Field>
       </div>
       <Field label={mode === "usage" ? "چه کالا یا خدمتی؟" : "توضیح"} error={err?.fields?.description}><input value={desc} onChange={(e) => setDesc(e.target.value)} className="field" placeholder={mode === "usage" ? "مثلاً: ۱۰ دستگاه لپ‌تاپ" : "مثلاً: تسویهٔ نقدی ماه مهر"} /></Field>
       {mode === "usage" && (
-        <Field label="کدام شرکت‌های گروه؟" hint="یک یا چند شرکت — اختیاری"><MultiChips value={orgIds} onChange={setOrgIds} ariaLabel="شرکت‌ها" options={(filters.data?.organizations ?? []).map((o) => ({ value: String(o.id), label: o.name }))} /></Field>
+        <Field label="کدام شرکت‌های گروه؟" optional hint="یک یا چند شرکت"><MultiChips value={orgIds} onChange={setOrgIds} ariaLabel="شرکت‌ها" options={(filters.data?.organizations ?? []).map((o) => ({ value: String(o.id), label: o.name }))} /></Field>
       )}
       <label className="flex items-center gap-2 text-[12px] font-extrabold text-navy"><input type="checkbox" checked={visible} onChange={(e) => setVisible(e.target.checked)} className="size-4 accent-[#c8193f]" /> برای طرف‌حساب هم نمایش داده شود</label>
       {(exceeds || over) && (
@@ -356,7 +356,7 @@ export function VoidDialog({ entry, onClose, onDone }: { entry: EntryDto | null;
         <form onSubmit={(e) => { e.preventDefault(); run.mutate(); }} className="space-y-4 pt-2">
           <h3 className="text-[16px] font-black text-navy-deep">ابطال ردیف</h3>
           <p className="text-[12px] font-bold leading-6 text-navy/80">ردیف «{entry.description || ENTRY_LABELS[entry.type]}» به مبلغ {fmtToman(entry.amount)} باطل می‌شود. حذف نمی‌شود و در سابقه می‌ماند، ولی در جمع‌ها نمی‌آید.</p>
-          <Field label="دلیل ابطال"><input value={reason} onChange={(e) => setReason(e.target.value)} className="field" autoFocus /></Field>
+          <Field label="دلیل ابطال" required><input value={reason} onChange={(e) => setReason(e.target.value)} className="field" autoFocus /></Field>
           <button disabled={run.isPending || reason.trim().length < 3} className="btn-triboon w-full justify-center py-3 text-[13px] disabled:opacity-50">ابطال ردیف</button>
         </form>
       )}

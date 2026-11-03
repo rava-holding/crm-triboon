@@ -179,7 +179,7 @@ function FlowDialog({ act, s, onClose, onDone, onError }: { act: Act | null; s: 
             <div className="grid gap-3 sm:grid-cols-2">
               <Field label="تاریخ پرداخت"><JalaliDateInput value={paidOn} onChange={setPaidOn} showPeriod={false} /></Field>
               <Field label="روش پرداخت"><Select value={method} onChange={setMethod} options={[{ value: "bank", label: "انتقال بانکی" }, { value: "cash", label: "نقدی" }, { value: "other", label: "سایر" }]} /></Field>
-              <div className="sm:col-span-2"><Field label="شمارهٔ پیگیری یا فیش" hint="اختیاری ولی برای تطبیق با بانک مفید است"><input value={ref} onChange={(e) => setRef(e.target.value)} dir="ltr" className="field text-left" placeholder="مثلاً ۱۲۳۴۵۶" /></Field></div>
+              <div className="sm:col-span-2"><Field label="شمارهٔ پیگیری یا فیش" optional hint="برای تطبیق با بانک مفید است"><input value={ref} onChange={(e) => setRef(e.target.value)} dir="ltr" className="field text-left" placeholder="مثلاً ۱۲۳۴۵۶" /></Field></div>
             </div>
           )}
           <Field label={needReason ? "دلیل (الزامی)" : "یادداشت"} hint={needReason ? undefined : "اختیاری"}>

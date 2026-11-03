@@ -10,7 +10,7 @@ import { useCan, useMe } from "../lib/auth";
 import { clearDraft, readDraft, useDraftSave } from "../lib/draft";
 import { useApp } from "../lib/store";
 import { assigneeSelectOptions, useAssignees } from "../lib/assignees";
-import { Chip, ChipChoice, Combobox, EmptyHint, Field, HoverTip, Modal, Select, ListSkeleton } from "../components/ui";
+import { Chip, ChipChoice, PRIORITY_TONE, Combobox, EmptyHint, Field, FormActions, MoneyInput, HoverTip, Modal, Select, ListSkeleton } from "../components/ui";
 import { useConfirm } from "../components/ConfirmDialog";
 import { JalaliDateInput } from "../components/JalaliDateInput";
 import { FilePicker, LinksEditor, PendingFiles, type LinkItem } from "../components/RequestExtras";
@@ -172,7 +172,7 @@ export default function RequestsPage() {
                 {[r.product, r.organization, r.quantity, r.estimatedValue ? fmtShort(r.estimatedValue) : null, fmtDate(new Date(r.createdAt))].filter(Boolean).join(" · ")}
               </div>
             </div>
-            {(r.priority === "high" || r.priority === "urgent") && <Chip tone={r.priority === "urgent" ? "rose" : "gold"}>{PRIORITY_LABELS[r.priority]}</Chip>}
+            {(r.priority === "high" || r.priority === "urgent") && <Chip tone={PRIORITY_TONE[r.priority]}>{PRIORITY_LABELS[r.priority]}</Chip>}
             <Chip tone={STATUS_TONE[r.status]}>{REQUEST_STATUS_LABELS[r.status]}</Chip>
             {r.leads.won > 0 ? <Chip tone="growth">{faNum(r.leads.won)} توافق</Chip>
               : r.leads.active > 0 ? <Chip tone="gold">{faNum(r.leads.active)} سرنخ فعال</Chip>
@@ -400,10 +400,7 @@ function NewRequestForm({ onDirty, onCancel, onCreated }: { onDirty: (d: boolean
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label="مقدار / حجم" hint="اختیاری"><input value={qty} onChange={(e) => setQty(e.target.value)} className="field" placeholder="مثلاً ۱۲ عدد" /></Field>
         <Field label="ارزش برآوردی" hint="اختیاری" error={err?.fields?.estimatedValue}>
-          <div className="relative">
-            <input value={value} onChange={(e) => setValue(fmtInput(e.target.value))} inputMode="numeric" dir="ltr" className="field pr-16 text-left" placeholder="۴۵۰٬۰۰۰٬۰۰۰" />
-            <span className="pointer-events-none absolute inset-y-0 right-4 flex items-center text-[11.5px] font-extrabold text-mist">تومان</span>
-          </div>
+          <MoneyInput value={value} onChange={(e) => setValue(fmtInput(e.target.value))} placeholder="۴۵۰٬۰۰۰٬۰۰۰" />
         </Field>
       </div>
 
@@ -496,12 +493,12 @@ function NewRequestForm({ onDirty, onCancel, onCreated }: { onDirty: (d: boolean
       )}
 
       {err && <p role="alert" className="rounded-xl bg-rose-soft/10 px-3 py-2 text-[11.5px] font-bold text-rose-deep">{err.message}</p>}
-      <div className="sticky -bottom-5 z-10 -mx-5 -mb-5 flex gap-2.5 border-t border-navy/10 bg-panel/95 px-5 py-3 backdrop-blur sm:-bottom-6 sm:-mx-6 sm:-mb-6 sm:px-6">
+      <FormActions>
         <button disabled={create.isPending || title.trim().length < 2} className="btn-triboon flex-1 justify-center py-3 text-[13px] disabled:opacity-50">
           {create.isPending ? "در حال ثبت…" : ops ? "ثبت نیاز و رفتن به کشف" : "ثبت نیاز"}
         </button>
         <button type="button" onClick={onCancel} className="btn-ghost px-5 py-3 text-[12.5px]">انصراف</button>
-      </div>
+      </FormActions>
     </form>
   );
 }

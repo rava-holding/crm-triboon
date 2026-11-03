@@ -9,7 +9,7 @@ import { api, ApiError } from "../lib/api";
 import { useConfirm } from "../components/ConfirmDialog";
 import { useCan } from "../lib/auth";
 import { useApp } from "../lib/store";
-import { Chip, EmptyHint, Field, Modal, Select } from "../components/ui";
+import { Chip, EmptyHint, Field, Modal, MoneyInput, Select } from "../components/ui";
 import PerformanceTab from "./Performance";
 import { SettlementFlow } from "../components/SettlementFlow";
 
@@ -192,10 +192,10 @@ function ManualLine({ settlementId, onDone }: { settlementId: number; onDone: ()
       <h3 className="text-[15px] font-black text-navy-deep">خط دستی تسویه</h3>
       <Field label="نوع"><Select value={type} onChange={(v) => setType(v as LineType)} options={LINE_TYPES.filter((t) => t !== "commission" && t !== "tier_commission").map((t) => ({ value: t, label: LINE_TYPE_LABELS[t] }))} /></Field>
       <Field label="پرداخت‌کننده" hint="اختیاری"><Select value={payer} onChange={setPayer} placeholder="—" options={[{ value: "", label: "—" }, { value: "triboon", label: "تریبون" }, { value: "kousha", label: "کوشا" }]} /></Field>
-      <Field label="مبلغ (تومان)" hint="مثبت = پرداخت به کارشناس، منفی = کسر" error={err?.fields?.amount}>
-        <input value={amount} onChange={(e) => setAmount(e.target.value.startsWith("-") ? `-${fmtInput(e.target.value)}` : fmtInput(e.target.value))} dir="ltr" inputMode="numeric" className="field text-left" placeholder="-۲۵٬۰۰۰٬۰۰۰" />
+      <Field label="مبلغ" required hint="مثبت = پرداخت به کارشناس، منفی = کسر" error={err?.fields?.amount}>
+        <MoneyInput value={amount} onChange={(e) => setAmount(e.target.value.startsWith("-") ? `-${fmtInput(e.target.value)}` : fmtInput(e.target.value))}  placeholder="-۲۵٬۰۰۰٬۰۰۰" />
       </Field>
-      <Field label="شرح" error={err?.fields?.label}><input value={label} onChange={(e) => setLabel(e.target.value)} className="field" placeholder="مثلاً: کسر حقوق" /></Field>
+      <Field label="شرح" required error={err?.fields?.label}><input value={label} onChange={(e) => setLabel(e.target.value)} className="field" placeholder="مثلاً: کسر حقوق" /></Field>
       {err && !err.fields && <p className="rounded-xl bg-rose-soft/10 px-3 py-2 text-[11.5px] font-bold text-rose-deep">{err.message}</p>}
       <button disabled={save.isPending || !parsed() || label.trim().length < 2} className="btn-triboon w-full justify-center py-2.5 text-[12.5px] disabled:opacity-50">ثبت خط</button>
     </form>
@@ -251,7 +251,7 @@ function OverrideForm({ entry, onDone }: { entry: EntryDto; onDone: () => void }
       <p className="text-[11.5px] font-bold leading-6 text-mist" dir="ltr">{entry.supplier}</p>
       <p className="text-[11.5px] font-bold text-mist">پیشنهاد قواعد: {exact(entry.suggested)} تومان</p>
       <Field label="مبلغ کمیسیون (تومان، می‌تواند اعشار داشته باشد)"><input value={amount} onChange={(e) => setAmount(e.target.value)} dir="ltr" inputMode="decimal" className="field text-left" /></Field>
-      <Field label="دلیل"><input value={reason} onChange={(e) => setReason(e.target.value)} className="field" placeholder="مثلاً: توافق ویژه با مدیریت" /></Field>
+      <Field label="دلیل" required><input value={reason} onChange={(e) => setReason(e.target.value)} className="field" placeholder="مثلاً: توافق ویژه با مدیریت" /></Field>
       {err && <p className="rounded-xl bg-rose-soft/10 px-3 py-2 text-[11.5px] font-bold text-rose-deep">{err}</p>}
       <div className="flex gap-2.5">
         <button disabled={save.isPending || !reason.trim() || amount === "" || Number.isNaN(Number(amount))} className="btn-triboon flex-1 justify-center py-2.5 text-[12.5px] disabled:opacity-50">ذخیره</button>

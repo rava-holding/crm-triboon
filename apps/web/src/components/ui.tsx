@@ -1,4 +1,4 @@
-import { cloneElement, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactElement, type ReactNode } from "react";
+import { cloneElement, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type InputHTMLAttributes, type ReactElement, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
 import { X, CheckCircle2, AlertTriangle, Info, Sparkles, Moon, Sun, ChevronDown, Check, PanelRight, Maximize2, Plus, Search as SearchIcon, Loader2, Phone } from "lucide-react";
@@ -348,18 +348,24 @@ export function EmptyHint({ icon, text }: { icon: ReactNode; text: string }) {
   );
 }
 
-export function Field({ label, error, hint, required, children }: { label: string; error?: string; hint?: string; required?: boolean; children: ReactNode }) {
+/** برچسب فیلد: `required` ستارهٔ قرمز می‌گذارد، «اختیاری» کنار برچسب می‌آید و `hint` راهنمای کوتاه زیر فیلد است (کنار برچسب نمی‌شکند و ردیف‌ها را ناهم‌تراز نمی‌کند). */
+export function Field({ label, error, hint, required, optional, children }: { label: string; error?: string; hint?: string; required?: boolean; optional?: boolean; children: ReactNode }) {
+  const isOptional = !required && (optional || hint === "اختیاری");
+  const helper = hint && hint !== "اختیاری" ? hint : null;
+  // کلیک روی متن برچسب نباید اولین دکمهٔ داخل فیلد را بزند (مثلاً اولین گزینهٔ ChipChoice)
+  const swallowLabelClick = (e: React.MouseEvent<HTMLLabelElement>) => {
+    const t = e.target as HTMLElement;
+    if (!t.closest("input, select, textarea, button, a, [role=radio], [role=option]") && e.currentTarget.querySelector("button")) e.preventDefault();
+  };
   return (
-    <label className="block">
-      <span className="mb-1.5 flex items-baseline justify-between text-[12px] font-extrabold text-navy">
-        <span>
-          {label}
-          {required && <span className="ms-1 text-rose-soft" aria-hidden="true" title="الزامی">*</span>}
-          {hint === "اختیاری" && <span className="ms-1 text-[10.5px] font-bold text-mist">(اختیاری)</span>}
-        </span>
-        {hint && hint !== "اختیاری" && <span className="text-[10px] font-bold text-mist">{hint}</span>}
+    <label className="block" onClick={swallowLabelClick}>
+      <span className="mb-1.5 block text-[12px] font-extrabold text-navy">
+        {label}
+        {required && <span className="ms-1 text-rose-soft" aria-hidden="true" title="الزامی">*</span>}
+        {isOptional && <span className="ms-1 text-[10.5px] font-bold text-mist">(اختیاری)</span>}
       </span>
       {children}
+      {helper && <span className="mt-1.5 block text-[10.5px] font-bold leading-5 text-mist">{helper}</span>}
       <AnimatePresence>
         {error && (
           <motion.span initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} exit={{ opacity: 0, height: 0 }}
@@ -372,7 +378,30 @@ export function Field({ label, error, hint, required, children }: { label: strin
   );
 }
 
-const PRIORITY_BG: Record<string, string> = { low: "bg-sky-soft", medium: "bg-growth", high: "bg-gold", urgent: "bg-red-600" };
+/** فیلد مبلغ: واحد داخل کادر است نه در برچسب. */
+export function MoneyInput({ className = "", suffix = "تومان", ...rest }: InputHTMLAttributes<HTMLInputElement> & { suffix?: string }) {
+  return (
+    <div className="relative">
+      <input inputMode="numeric" dir="ltr" {...rest} className={`field pr-16 text-left ${className}`} />
+      <span className="pointer-events-none absolute inset-y-0 right-4 flex items-center text-[11.5px] font-extrabold text-mist">{suffix}</span>
+    </div>
+  );
+}
+
+/** نوار دکمه‌های پایین فرم‌های بلند داخل Modal: هنگام اسکرول پایین پنجره می‌چسبد. */
+export function FormActions({ children }: { children: ReactNode }) {
+  return (
+    <div className="sticky -bottom-5 z-10 -mx-5 -mb-5 flex gap-2.5 border-t border-navy/10 bg-panel/95 px-5 py-3 backdrop-blur sm:-bottom-6 sm:-mx-6 sm:-mb-6 sm:px-6">
+      {children}
+    </div>
+  );
+}
+
+/** پله‌های اولویت: رنگ پس‌زمینه از توکن‌های prio-*؛ روی کهربایی همیشه متن تیره، روی بقیه متنِ هم‌جهتِ سطح (ink) برای کنتراست در هر دو تم. */
+export const PRIORITY_BG: Record<string, string> = { low: "bg-prio-low", medium: "bg-prio-medium", high: "bg-prio-high", urgent: "bg-prio-urgent" };
+export const PRIORITY_FG: Record<string, string> = { low: "text-ink", medium: "text-ink", high: "text-slate-900", urgent: "text-white" };
+/** نمایش فشردهٔ اولویت در فهرست‌ها (Chip) */
+export const PRIORITY_TONE: Record<string, string> = { low: "sky", medium: "growth", high: "gold", urgent: "rose" };
 /** انتخاب تک‌گزینه‌ای به‌شکل نوار قطعه‌ای؛ نشانگر انتخاب با انیمیشن بین گزینه‌ها می‌لغزد. با allowClear کلیک دوباره انتخاب را برمی‌دارد. */
 export function ChipChoice({ value, onChange, options, ariaLabel, allowClear, tone }: {
   value: string; onChange: (v: string) => void; options: { value: string; label: string }[]; ariaLabel: string; allowClear?: boolean; tone?: "priority";
@@ -383,13 +412,13 @@ export function ChipChoice({ value, onChange, options, ariaLabel, allowClear, to
   return (
     <div className="relative flex gap-0.5 rounded-full border border-navy/12 bg-surface/40 p-0.5" role="radiogroup" aria-label={ariaLabel}>
       <span aria-hidden="true"
-        className={`pointer-events-none absolute inset-y-0.5 start-0.5 rounded-full shadow-sm transition-[transform,background-color,opacity] duration-300 ease-[cubic-bezier(.3,1.2,.4,1)] motion-reduce:transition-none ${idx < 0 ? "opacity-0" : "opacity-100"} ${tone === "priority" ? PRIORITY_BG[value] ?? "bg-growth" : "bg-mint"}`}
+        className={`pointer-events-none absolute inset-y-0.5 start-0.5 rounded-full shadow-sm transition-[transform,background-color,opacity] duration-300 ease-(--ease-spring-soft) motion-reduce:transition-none ${idx < 0 ? "opacity-0" : "opacity-100"} ${tone === "priority" ? PRIORITY_BG[value] ?? "bg-growth" : "bg-mint"}`}
         style={{ width: `calc((100% - 4px - ${(n - 1) * 2}px) / ${n})`, transform: `translateX(${(rtl ? -1 : 1) * Math.max(idx, 0) * 100}%) translateX(${(rtl ? -1 : 1) * Math.max(idx, 0) * 2}px)` }} />
       {options.map((o) => {
         const on = value === o.value;
         return (
           <button key={o.value} type="button" role="radio" aria-checked={on} onClick={() => onChange(on && allowClear ? "" : o.value)}
-            className={`relative z-10 flex-1 whitespace-nowrap rounded-full px-2.5 py-1.5 text-[11.5px] font-extrabold transition-colors duration-200 ${on ? "text-white" : "text-navy/75 hover:text-navy"}`}>
+            className={`relative z-10 flex-1 whitespace-nowrap rounded-full px-2.5 py-1.5 text-[11.5px] font-extrabold transition-colors duration-200 ${on ? (tone === "priority" ? PRIORITY_FG[o.value] : "text-white") : "text-navy/75 hover:text-navy"}`}>
             {o.label}
           </button>
         );

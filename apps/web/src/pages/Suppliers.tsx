@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { UserPlus, ArrowRight, Ban, ChevronDown, X, ExternalLink, Handshake, Pencil, Phone, PhoneCall, Plus, Search, Trash2, Wallet } from "lucide-react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
@@ -12,11 +12,12 @@ import { useApp, usePageTitle } from "../lib/store";
 import { LogCallModal, type LogCallTarget } from "../components/LogCallModal";
 import { DealFormModal, type DealFormTarget } from "../components/DealForm";
 import { DealLinesSummary } from "./Deals";
-import { useCan } from "../lib/auth";
+import { useCan, useMe } from "../lib/auth";
+import { clearDraft, readDraft, useDraftSave } from "../lib/draft";
 import { AccountMiniCard } from "./Accounts";
 import { useConfirm } from "../components/ConfirmDialog";
 import { CompanyProfile } from "../components/CompanyProfile";
-import { Chip, colorFor, EmptyHint, Field, Modal, PhoneActions, Select as UiSelect, initialOf } from "../components/ui";
+import { Chip, ChipChoice, colorFor, EmptyHint, Field, FormActions, Modal, PhoneActions, Select as UiSelect, initialOf } from "../components/ui";
 
 /* ---------- فهرست ---------- */
 export function SuppliersPage() {
@@ -434,7 +435,7 @@ function SupplierEditForm({ s, onDone }: { s: SupplierDetailDto; onDone: () => v
   return (
     <form className="space-y-3.5" onSubmit={(e) => { e.preventDefault(); setErr(null); save.mutate(); }}>
       <h3 className="pe-10 text-[15px] font-black text-navy-deep">ویرایش تأمین‌کننده</h3>
-      <Field label="نام" error={err?.fields?.name}><input value={f.name} onChange={(e) => set("name", e.target.value)} className="field" autoFocus /></Field>
+      <Field label="نام" required error={err?.fields?.name}><input value={f.name} onChange={(e) => set("name", e.target.value)} className="field" autoFocus /></Field>
       <Field label="دامنهٔ وب‌سایت" hint="اختیاری" error={err?.status === 409 ? undefined : err?.fields?.domain}>
         <input value={f.domain} onChange={(e) => set("domain", e.target.value)} dir="ltr" className="field text-left" placeholder="example.ir" />
       </Field>
@@ -512,9 +513,18 @@ const emptyContact = (): DraftContact => ({ name: "", role: "", phone: "", chann
 export function AddSupplierForm({ onDone, initialRequestId }: { onDone: (id: string) => void; initialRequestId?: number | null }) {
   const qc = useQueryClient();
   const { toast } = useApp();
-  const [f, setF] = useState({ name: "", domain: "", city: "", notes: "" });
-  const [people, setPeople] = useState<DraftContact[]>([emptyContact()]);
-  const [requestId, setRequestId] = useState(initialRequestId ? String(initialRequestId) : "");
+  const me = useMe();
+  // پیش‌نویس: با قطع اینترنت یا بستن اتفاقی پنجره، چیزی که تایپ شده از بین نمی‌رود
+  const draftKey = `add-supplier:${me.id}`;
+  type Draft = { f: { name: string; domain: string; city: string; notes: string }; people: DraftContact[]; requestId: string };
+  const saved = useRef(readDraft<Draft>(draftKey)).current;
+  const [f, setF] = useState(saved?.f ?? { name: "", domain: "", city: "", notes: "" });
+  const [people, setPeople] = useState<DraftContact[]>(saved?.people?.length ? saved.people : [emptyContact()]);
+  const [requestId, setRequestId] = useState(initialRequestId ? String(initialRequestId) : (saved?.requestId ?? ""));
+  const [restored, setRestored] = useState(!!saved);
+  const blank = !f.name.trim() && !f.domain.trim() && !f.city.trim() && !f.notes.trim() && people.every((c) => !c.name.trim() && !c.phone.trim() && !c.role.trim());
+  useDraftSave(draftKey, { f, people, requestId } satisfies Draft, blank);
+  const resetDraft = () => { clearDraft(draftKey); setRestored(false); setF({ name: "", domain: "", city: "", notes: "" }); setPeople([emptyContact()]); };
   const [err, setErr] = useState<ApiError | null>(null);
   const set = (k: keyof typeof f, v: string) => setF((x) => ({ ...x, [k]: v }));
   const setPerson = (i: number, patch: Partial<DraftContact>) => setPeople((l) => l.map((c, j) => (j === i ? { ...c, ...patch } : c)));
@@ -544,6 +554,7 @@ export function AddSupplierForm({ onDone, initialRequestId }: { onDone: (id: str
       return r;
     },
     onSuccess: (r) => {
+      clearDraft(draftKey);
       for (const k of ["suppliers", "leads", "requests", "contacts"]) qc.invalidateQueries({ queryKey: [k] });
       toast(requestId ? "تأمین‌کننده افزوده و به پایپ‌لاین نیاز اضافه شد" : "تأمین‌کننده افزوده شد", "success");
       onDone(r.id);
@@ -558,10 +569,16 @@ export function AddSupplierForm({ onDone, initialRequestId }: { onDone: (id: str
         <h3 className="text-[15px] font-black text-navy-deep">افزودن تأمین‌کننده</h3>
         <p className="mt-0.5 text-[11px] font-bold text-mist">فقط نام لازم است؛ هرچه بیشتر بدانید، امتیازدهی و پیگیری دقیق‌تر می‌شود.</p>
       </div>
+      {restored && (
+        <div role="status" className="flex items-center gap-3 rounded-xl bg-gold/10 px-3 py-2 text-[11.5px] font-bold text-gold-deep">
+          پیش‌نویس قبلی شما بازیابی شد.
+          <button type="button" onClick={resetDraft} className="ms-auto underline">پاک‌کردن و شروع از نو</button>
+        </div>
+      )}
 
       <fieldset className="space-y-3.5">
         <legend className="mb-1 text-[11px] font-black text-vio">مشخصات شرکت</legend>
-        <Field label="نام" error={err?.fields?.name}><input value={f.name} onChange={(e) => set("name", e.target.value)} className="field" autoFocus placeholder="مثلاً فروشگاه گل‌های ایران" /></Field>
+        <Field label="نام" required error={err?.fields?.name}><input value={f.name} onChange={(e) => set("name", e.target.value)} className="field" autoFocus placeholder="مثلاً فروشگاه گل‌های ایران" /></Field>
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label="دامنهٔ وب‌سایت" hint="اختیاری" error={err?.fields?.domain && err.status !== 409 ? err.fields.domain : undefined}>
             <input value={f.domain} onChange={(e) => set("domain", e.target.value)} dir="ltr" className="field text-left" placeholder="example.ir" />
@@ -594,12 +611,7 @@ export function AddSupplierForm({ onDone, initialRequestId }: { onDone: (id: str
             </div>
             <div className="mt-2.5 flex items-center gap-2">
               <input value={c.phone} onChange={(e) => setPerson(i, { phone: e.target.value })} dir="ltr" inputMode="tel" className="field flex-1 text-left" placeholder="۰۹۱۲…" aria-label="شمارهٔ تماس" />
-              <div className="flex shrink-0 rounded-full border border-navy/12 bg-panel p-0.5" role="group" aria-label="کانال">
-                {([["tel", "تماس"], ["whatsapp", "واتساپ"]] as const).map(([id, label]) => (
-                  <button key={id} type="button" aria-pressed={c.channel === id} onClick={() => setPerson(i, { channel: id })}
-                    className={`rounded-full px-3 py-1.5 text-[10.5px] font-extrabold transition ${c.channel === id ? "bg-vio text-ink" : "text-mist hover:text-navy"}`}>{label}</button>
-                ))}
-              </div>
+              <div className="w-40 shrink-0"><ChipChoice value={c.channel} onChange={(v) => setPerson(i, { channel: v as "tel" | "whatsapp" })} ariaLabel="کانال" options={[{ value: "tel", label: "تماس" }, { value: "whatsapp", label: "واتساپ" }]} /></div>
             </div>
             {phoneErr(i) && <p role="alert" className="mt-1.5 text-[11px] font-bold text-rose-deep">شمارهٔ این مخاطب معتبر نیست</p>}
           </div>
@@ -614,7 +626,9 @@ export function AddSupplierForm({ onDone, initialRequestId }: { onDone: (id: str
       </fieldset>
 
       {err && !err.fields?.name && !Object.keys(err.fields ?? {}).some((k) => k.startsWith("contacts.")) && !err.fields?.phone && <p role="alert" className="rounded-xl bg-rose-soft/10 px-3 py-2 text-[11.5px] font-bold text-rose-deep">{err.message}{err.status === 409 && err.fields?.domain && <Link to={`/suppliers/${err.fields.domain}`} className="ms-2 underline">باز کردن</Link>}</p>}
-      <button disabled={save.isPending || f.name.trim().length < 2 || !!existing} className="btn-triboon w-full justify-center py-3 text-[13px] disabled:opacity-50">{save.isPending ? "در حال ثبت…" : "ثبت تأمین‌کننده"}</button>
+      <FormActions>
+        <button disabled={save.isPending || f.name.trim().length < 2 || !!existing} className="btn-triboon flex-1 justify-center py-3 text-[13px] disabled:opacity-50">{save.isPending ? "در حال ثبت…" : "ثبت تأمین‌کننده"}</button>
+      </FormActions>
     </form>
   );
 }

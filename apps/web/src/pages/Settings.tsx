@@ -205,21 +205,21 @@ function UserForm({ user, orgs, self, onDone }: { user: UserDto | null; orgs: Or
       <h3 className="mt-3 text-lg font-black text-navy-deep">{user ? "ویرایش کاربر" : "کاربر جدید"}</h3>
 
       <div className="mt-5 grid gap-4 sm:grid-cols-2">
-        <Field label="نام و نام خانوادگی" error={err?.fields?.name}>
+        <Field label="نام و نام خانوادگی" required error={err?.fields?.name}>
           <input value={form.name} onChange={(e) => set("name", e.target.value)} className="field" required />
         </Field>
-        <Field label="نام کاربری" hint="لاتین کوچک" error={err?.fields?.username}>
+        <Field label="نام کاربری" required hint="لاتین کوچک" error={err?.fields?.username}>
           <input value={form.username} onChange={(e) => set("username", e.target.value)} disabled={!!user}
             dir="ltr" className="field text-left disabled:opacity-60" required autoComplete="off" />
         </Field>
-        <Field label="ایمیل" hint="برای بازیابی رمز؛ اختیاری" error={err?.fields?.email}>
+        <Field label="ایمیل" optional hint="برای بازیابی رمز" error={err?.fields?.email}>
           <input type="email" value={form.email} onChange={(e) => set("email", e.target.value)} dir="ltr" className="field text-left" autoComplete="off" />
         </Field>
-        <Field label="نقش" error={err?.fields?.role}>
+        <Field label="نقش" required error={err?.fields?.role}>
           <Select value={form.role} onChange={(v) => set("role", v as Role)} disabled={self}
             options={ROLES.map((r) => ({ value: r, label: ROLE_LABELS[r] }))} />
         </Field>
-        <Field label="سازمان" hint={form.role === "org_member" ? "الزامی" : "اختیاری"} error={err?.fields?.organizationId}>
+        <Field label="سازمان" required={form.role === "org_member"} optional={form.role !== "org_member"} error={err?.fields?.organizationId}>
           <Select value={String(form.organizationId ?? "")} onChange={(v) => set("organizationId", v ? Number(v) : null)} placeholder="—"
             options={[{ value: "", label: "—" }, ...orgs.map((o) => ({ value: String(o.id), label: o.name }))]} />
         </Field>
