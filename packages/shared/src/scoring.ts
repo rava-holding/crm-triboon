@@ -412,15 +412,17 @@ export function sanitizeConfig(raw: unknown): ScoringConfig {
       weight: num(c.weight, 0, 100, 10), unknownAs: num(c.unknownAs, 0, 1, 0.3), params,
     }];
   });
-  const s = (r.sources ?? {}) as Record<string, any>;
+  // کانفیگی که اصلاً sources ندارد (کلاینت API/MCP) پیش‌فرض می‌گیرد، نه «همه خاموش»
+  const s = (r.sources && typeof r.sources === "object" ? r.sources : base.sources) as Record<string, any>;
   return {
     criteria: Array.isArray(r.criteria) ? criteria : base.criteria,
     minScore: num(r.minScore, 0, 100, 0), maxResults: Math.round(num(r.maxResults, 1, 200, 60)),
     excludeDomains: strs(r.excludeDomains, 200, 100).map((d) => normalizeDomain(d) ?? d.toLowerCase()),
     excludeKeywords: strs(r.excludeKeywords, 100, 60),
     sources: {
+      // کلید غایب = پیش‌فرض (ترب/ایمالز/گوگل/وب/سفارشی خاموش)؛ کلید صریح همان‌طور که هست
       torob: s.torob === true, emalls: s.emalls === true, google: s.google === true, web: s.web === true, custom: s.custom === true,
-      // برخلاف بقیه پیش‌فرض خاموش است تا پروفایل‌های قدیمی بی‌خبر هزینه‌ی مدل نسازند
+      // پروفایل ذخیره‌شدهٔ قدیمی کلید ai ندارد و باید خاموش بماند تا بی‌خبر هزینهٔ مدل نسازد
       ai: s.ai === true, aiModels: sanitizeModelIds(s.aiModels),
       ...(s.products != null ? { products: Math.round(num(s.products, 1, 20, 3)) } : {}),
       ...(s.shopsPerProduct != null ? { shopsPerProduct: Math.round(num(s.shopsPerProduct, 1, 40, 12)) } : {}),

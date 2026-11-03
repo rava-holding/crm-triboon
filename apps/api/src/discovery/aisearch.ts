@@ -2,6 +2,7 @@ import { normalizeDomain, faNum } from "@triboon/shared";
 import type { AppDeps } from "../context";
 import { AiError, aiConfig, chatJsonDetailed } from "../ai/llm";
 import type { RequestForQuery } from "./queries";
+import { assertPublicUrl } from "../integrations/reach";
 import { isForeignDomain, isMarketplace, type FoundShop } from "./sources";
 
 /** حداکثر نتیجه‌ای که از هر مدل می‌خواهیم و حداکثر نتیجهٔ وب‌سرچ که OpenRouter به مدل می‌دهد. */
@@ -14,11 +15,21 @@ const SYSTEM = `You are a sourcing researcher for an Iranian barter team. Use we
 
 const hostOf = (url: string) => { try { return normalizeDomain(new URL(url).hostname) ?? null; } catch { return null; } };
 
-/** سایتی که هیچ پاسخی نمی‌دهد (دامنهٔ ساختگی) حذف شود؛ هر پاسخ HTTP یعنی دامنه وجود دارد. */
+/**
+ * سایتی که هیچ پاسخی نمی‌دهد (دامنهٔ ساختگی) حذف شود؛ هر پاسخ HTTP یعنی دامنه وجود دارد.
+ * دامنه را مدل می‌دهد و ممکن است از صفحهٔ وب تزریق شده باشد، پس مثل بقیهٔ خواندن‌های بیرونی
+ * با محافظ SSRF (آدرس داخلی/خصوصی رد) و بررسی دوبارهٔ هر ریدایرکت انجام می‌شود.
+ */
 async function reachable(domain: string): Promise<boolean> {
   try {
-    const res = await fetch(`https://${domain}`, { method: "GET", redirect: "follow", headers: { "user-agent": "Mozilla/5.0 (compatible; TriboonBarter/1.0)" }, signal: AbortSignal.timeout(VERIFY_TIMEOUT_MS) });
-    void res.body?.cancel();
+    let cur = await assertPublicUrl(`https://${domain}`);
+    for (let hop = 0; hop < 4; hop++) {
+      const res = await fetch(cur, { method: "GET", redirect: "manual", headers: { "user-agent": "Mozilla/5.0 (compatible; TriboonBarter/1.0)" }, signal: AbortSignal.timeout(VERIFY_TIMEOUT_MS) });
+      void res.body?.cancel();
+      const loc = res.headers.get("location");
+      if (res.status >= 300 && res.status < 400 && loc) { cur = await assertPublicUrl(new URL(loc, cur).toString()); continue; }
+      return true;
+    }
     return true;
   } catch { return false; }
 }

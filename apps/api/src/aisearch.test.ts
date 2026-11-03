@@ -8,6 +8,11 @@ import { seed } from "./db/seed";
 import { resetAiModelCache } from "./discovery/aisearch";
 
 const url = process.env.TEST_DATABASE_URL;
+/** DNS ساختگی: دامنه‌هایی که با `internal-` شروع می‌شوند به آدرس خصوصی می‌رسند، بقیه به آدرس عمومی */
+vi.mock("node:dns/promises", async (orig) => ({
+  ...(await orig<typeof import("node:dns/promises")>()),
+  lookup: async (host: string) => [{ address: host.startsWith("internal-") ? "10.0.0.5" : "93.184.216.34", family: 4 }],
+}));
 
 type Reply = { shops: { name: string; domain: string; city?: string; reason?: string }[]; cite?: string[] };
 
@@ -23,6 +28,7 @@ describe.skipIf(!url)("AI search discovery source", () => {
   let replies: Record<string, Reply> = {};
   let chatBodies: any[] = [];
   const aliveSites = new Set<string>();
+  let fetchedHosts: string[] = [];
 
   const mockNetwork = () => vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
     const u = String(input);
@@ -41,6 +47,8 @@ describe.skipIf(!url)("AI search discovery source", () => {
       return Response.json({ data: [{ id: "b/model-b", name: "B", context_length: 1000, pricing: { prompt: "0.000002", completion: "0.00001" } }, { id: "a/model-a", name: "A", pricing: {} }] });
     }
     const host = (() => { try { return new URL(u).hostname; } catch { return ""; } })();
+    fetchedHosts.push(host);
+    if (host === "redirector.ir") return new Response(null, { status: 302, headers: { location: "http://169.254.169.254/latest/meta-data/" } });
     if (aliveSites.has(host)) return new Response("<html>ok</html>");
     if (host.endsWith(".ir") || host.endsWith(".com")) throw new Error("ENOTFOUND");
     return realFetch(input, init);
@@ -66,7 +74,7 @@ describe.skipIf(!url)("AI search discovery source", () => {
     await setKey("ai.openrouterApiKey", "sk-or-test");
     await setKey("ai.model", "x/default");
   });
-  afterEach(() => { vi.unstubAllGlobals(); replies = {}; chatBodies = []; aliveSites.clear(); resetAiModelCache(); });
+  afterEach(() => { vi.unstubAllGlobals(); replies = {}; chatBodies = []; fetchedHosts = []; aliveSites.clear(); resetAiModelCache(); });
   afterAll(async () => { await close(); });
 
   it("runs each selected model separately in web-search mode and merges shared domains", async () => {
@@ -113,10 +121,38 @@ describe.skipIf(!url)("AI search discovery source", () => {
     expect(d.job.log.join(" ")).toContain("تأییدنشده");
   });
 
-  it("logs and does nothing when AI source is on but no model is chosen", async () => {
+  it("never fetches internal hosts the model suggests, including via redirects", async () => {
+    mockNetwork();
+    aliveSites.add("alive-shop.ir");
+    replies["a/model-a"] = {
+      cite: ["https://cited-shop.ir/"],
+      shops: [
+        { name: "ok", domain: "alive-shop.ir" }, { name: "meta", domain: "metadata.google.internal" }, { name: "lan", domain: "printer.local" },
+        { name: "dns", domain: "internal-intranet.ir" }, { name: "redir", domain: "redirector.ir" },
+      ],
+    };
+    const id = await newRequest("هیتر تابشی برقی");
+    const d = await run(id, { ai: true, aiModels: ["a/model-a"] });
+    expect(d.candidates.map((c: any) => c.domain)).toEqual(["alive-shop.ir"]);
+    expect(fetchedHosts).toContain("alive-shop.ir");
+    for (const bad of ["metadata.google.internal", "printer.local", "internal-intranet.ir", "169.254.169.254"]) expect(fetchedHosts).not.toContain(bad);
+  });
+
+  it("refuses to start when no enabled source can run, and says why", async () => {
     mockNetwork();
     const id = await newRequest("هیتر تابشی برقی");
-    const d = await run(id, { ai: true, aiModels: [] });
+    const noModels = await req("/api/discovery/start", { method: "POST", cookie: admin, body: { requestId: id, overrides: { sources: sourcesOnly({ ai: true, aiModels: [] }) } } });
+    expect(noModels.status).toBe(409);
+    expect((await json(noModels)).error).toContain("مدلی انتخاب نشده");
+    const none = await req("/api/discovery/start", { method: "POST", cookie: admin, body: { requestId: id, overrides: { sources: sourcesOnly({ ai: false }) } } });
+    expect(none.status).toBe(409);
+    expect((await json(none)).error).toContain("هیچ منبع آماده‌ای");
+  });
+
+  it("logs and skips AI search when it is on without models but another source can run", async () => {
+    mockNetwork();
+    const id = await newRequest("هیتر تابشی برقی");
+    const d = await run(id, { ai: true, aiModels: [], torob: true });
     expect(chatBodies.filter((b) => b.plugins)).toHaveLength(0);
     expect(d.job.log.join(" ")).toContain("مدلی انتخاب نشده");
   });

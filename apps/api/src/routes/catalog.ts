@@ -72,7 +72,7 @@ export function catalogRoutes(deps: AppDeps) {
         return c.json({ key: hit.key, label: hit.label, existing: true });
       }
       const [row] = await db.insert(requestPurposes).values({
-        key: `p-${Date.now().toString(36)}`, label: body.label, sortOrder: Math.max(0, ...all.map((p) => p.sortOrder)) + 1,
+        key: `p-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`, label: body.label, sortOrder: Math.max(0, ...all.map((p) => p.sortOrder)) + 1,
       }).returning();
       await audit(db, { actorId: c.var.user.id, action: "create", entity: "request_purpose", entityId: row.key, after: { label: row.label } });
       return c.json({ key: row.key, label: row.label, existing: false }, 201);

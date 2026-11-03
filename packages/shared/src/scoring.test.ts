@@ -95,7 +95,9 @@ describe("AI search source", () => {
   it("keeps every source except AI search off by default; they turn on only when asked", () => {
     const off = { torob: false, emalls: false, google: false, web: false, custom: false };
     expect(defaultScoringConfig().sources).toMatchObject({ ...off, ai: true });
-    expect(sanitizeConfig({}).sources).toMatchObject(off);
+    expect(sanitizeConfig({ sources: {} }).sources).toMatchObject(off);
+    // کانفیگ بدون sources (کلاینت API/MCP) پیش‌فرض می‌گیرد، نه «همه خاموش»
+    expect(sanitizeConfig({ criteria: [] }).sources).toMatchObject({ ...off, ai: true, aiModels: ["google/gemini-2.5-flash"] });
     expect(sanitizeConfig({ sources: { torob: true, emalls: true, google: true } }).sources).toMatchObject({ torob: true, emalls: true, google: true, web: false });
   });
 
