@@ -31,6 +31,12 @@ const SOURCE_DEFS = [
   ["custom", "منبع اضافه", "یک سایت جست‌وجوی دیگر که مدیر در تنظیمات اضافه کرده"],
 ] as const;
 
+const MODE_HINTS: Record<CriterionMode, string> = {
+  bonus: "هر فروشگاهی که این کلمه را دارد امتیاز بیشتری می‌گیرد.",
+  required: "فروشگاهی که این کلمه را نداشته باشد کنار گذاشته می‌شود.",
+  penalty: "فروشگاهی که این کلمه را دارد امتیازش کم می‌شود.",
+};
+
 const MODES: { id: CriterionMode; label: string }[] = [{ id: "bonus", label: "امتیاز مثبت" }, { id: "required", label: "الزامی" }, { id: "penalty", label: "جریمه" }];
 
 export function ScoringRunPanel({ profileId, onProfile, overrides, onOverrides }: {
@@ -103,7 +109,7 @@ export function ScoringRunPanel({ profileId, onProfile, overrides, onOverrides }
         </div>
         <div className="mt-4 space-y-5 border-t border-navy/8 pt-4">
           <div className="space-y-4">
-            <h4 className="text-[11px] font-black text-mist">چه چیزی مهم‌تر باشد؟</h4>
+            <div><h4 className="text-[12.5px] font-black text-navy-deep">اهمیت معیارها</h4><p className="mt-0.5 text-[10.5px] font-bold text-mist">با لغزنده بگویید هر معیار چقدر مهم باشد؛ «سهم» نسبت آن به مجموع است.</p></div>
             {base.criteria.filter((c) => c.mode === "bonus").map((c) => {
               const off = overrides.disable?.includes(c.id);
               const w = overrides.weights?.[c.id] ?? c.weight;
@@ -119,15 +125,17 @@ export function ScoringRunPanel({ profileId, onProfile, overrides, onOverrides }
             })}
           </div>
 
-          <div className="space-y-4">
+          <div className="space-y-5 border-t border-navy/8 pt-5">
             <div>
-              <h4 className="mb-2 text-[11px] font-black text-mist">کلمهٔ مهم برای این جست‌وجو</h4>
+              <h4 className="text-[12.5px] font-black text-navy-deep">کلمه‌ها و عبارت‌ها</h4>
+              <h5 className="mb-2 mt-3 text-[11.5px] font-extrabold text-navy">کلمهٔ مهم برای این جست‌وجو</h5>
               <div className="flex flex-wrap gap-2">
                 <input value={word} onChange={(e) => setWord(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addWord(); } }} placeholder="مثلاً: گارانتی، عمده، اینماد" aria-label="کلمهٔ مهم" className="field min-w-[160px] flex-1 text-[12.5px]" />
                 <div className="w-36"><Select value={wordMode} onChange={(v) => setWordMode(v as CriterionMode)} ariaLabel="نقش کلمه" options={MODES.map((m) => ({ value: m.id, label: m.label }))} /></div>
                 <button onClick={addWord} disabled={!word.trim()} className="btn-ghost px-3.5 text-[12px] disabled:opacity-50"><Plus size={14} /> افزودن</button>
               </div>
-              {wordMode !== "required" && <div className="mt-2"><RangeField label="وزن کلمه" value={wordWeight} onChange={setWordWeight} /></div>}
+              <p className="mt-1.5 text-[10.5px] font-bold text-mist">{MODE_HINTS[wordMode]}</p>
+              {wordMode !== "required" && <div className="mt-2"><div className="mb-0.5 text-[10.5px] font-extrabold text-navy">وزن این کلمه</div><RangeField label="وزن کلمه" value={wordWeight} onChange={setWordWeight} /></div>}
               <p className="mt-1 text-[10px] font-bold leading-5 text-mist">در نام، شاهد جست‌وجو و متن صفحهٔ اصلی سایت‌ها دنبال می‌شود (خواندن سایت‌ها خودکار روشن می‌شود).</p>
               {(overrides.extraKeywords ?? []).length > 0 && (
                 <ul className="mt-2 space-y-1">
@@ -140,9 +148,10 @@ export function ScoringRunPanel({ profileId, onProfile, overrides, onOverrides }
                 </ul>
               )}
             </div>
-            <Field label="عبارت جست‌وجوی اضافه" hint="{product} = نام محصول"><TagInput tags={overrides.extraQueries ?? []} max={10} onChange={(t) => set({ extraQueries: t })} placeholder="مثلاً: عمده {product}" /></Field>
-            <div>
-              <h4 className="mb-2 text-[11px] font-black text-mist">منبع‌ها</h4>
+            <Field label="عبارت جست‌وجوی اضافه" hint="برای نام محصول بنویسید: {product}"><TagInput tags={overrides.extraQueries ?? []} max={10} onChange={(t) => set({ extraQueries: t })} placeholder="مثلاً: عمده {product}" /></Field>
+            <div className="border-t border-navy/8 pt-5">
+              <h4 className="text-[12.5px] font-black text-navy-deep">منبع‌ها و فیلترها</h4>
+              <h5 className="mb-2 mt-3 text-[11.5px] font-extrabold text-navy">کاندیدها از کجا پیدا شوند؟</h5>
               <div className="flex flex-wrap gap-1.5">
                 {SOURCE_DEFS.filter(([k]) => available[k]).map(([k, label, tip]) => (
                   <button key={k} aria-pressed={src[k]} title={tip} onClick={() => set({ sources: { ...(overrides.sources ?? {}), [k]: !src[k] } })}
@@ -155,11 +164,14 @@ export function ScoringRunPanel({ profileId, onProfile, overrides, onOverrides }
                 </p>
               )}
             </div>
-            <Field label="حداقل امتیاز برای نمایش"><RangeField label="حداقل امتیاز" value={overrides.minScore ?? base.minScore} onChange={(v) => set({ minScore: v })} /></Field>
-            <Field label="دامنه‌هایی که نمی‌خواهیم"><TagInput ltr tags={overrides.excludeDomains ?? []} max={100} onChange={(t) => set({ excludeDomains: t })} placeholder="example.ir" /></Field>
-            <div className="flex items-center justify-between gap-3 text-[12px] font-extrabold text-navy">
-              خواندن صفحهٔ اصلی سایت‌ها (کندتر، دقیق‌تر)
-              <Switch on={config.fetchSites} label="خواندن سایت‌ها" onChange={(v) => set({ fetchSites: v })} />
+            <Field label="حداقل امتیاز برای نمایش" hint="مقدار صفر یعنی همه نشان داده شوند؛ هرچه بالاتر، فقط کاندیدهای قوی‌تر می‌مانند."><RangeField label="حداقل امتیاز" value={overrides.minScore ?? base.minScore} onChange={(v) => set({ minScore: v })} /></Field>
+            <Field label="دامنه‌هایی که نمی‌خواهیم" hint="دامنه را بنویسید و Enter بزنید؛ این سایت‌ها در نتیجه‌ها نمی‌آیند."><TagInput ltr tags={overrides.excludeDomains ?? []} max={100} onChange={(t) => set({ excludeDomains: t })} placeholder="example.ir" /></Field>
+            <div>
+              <div className="flex items-center justify-between gap-3 text-[12px] font-extrabold text-navy">
+                خواندن صفحهٔ اصلی سایت‌ها
+                <Switch on={config.fetchSites} label="خواندن سایت‌ها" onChange={(v) => set({ fetchSites: v })} />
+              </div>
+              <p className="mt-1 text-[10.5px] font-bold leading-5 text-mist">کلمه‌ها در متن خود سایت هم جست‌وجو می‌شوند؛ نتیجه دقیق‌تر ولی کشف کندتر است.</p>
             </div>
           </div>
 
@@ -167,7 +179,7 @@ export function ScoringRunPanel({ profileId, onProfile, overrides, onOverrides }
             <div><button onClick={() => { setSaveName(`${profile.name} (سفارشی)`); setSaving(true); }} className="btn-ghost px-4 py-2 text-[12px]">ذخیرهٔ این تنظیمات به‌عنوان پروفایل جدید</button></div>
           )}
         </div>
-        <button onClick={() => setOpen(false)} className="btn-triboon mt-5 w-full justify-center py-3 text-[13px]">تأیید و بستن</button>
+        <div className="sticky -bottom-5 -mx-5 mt-5 border-t border-navy/8 bg-panel px-5 pb-1 pt-3 sm:-bottom-6 sm:-mx-6 sm:px-6"><button onClick={() => setOpen(false)} className="btn-triboon w-full justify-center py-3 text-[13px]">تأیید و بستن</button></div>
       </Modal>
 
       <Modal open={saving} onClose={() => setSaving(false)}>
