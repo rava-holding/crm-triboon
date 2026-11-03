@@ -1,8 +1,8 @@
 import { Hono } from "hono";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { z } from "zod";
-import { squashKey } from "@triboon/shared";
-import { categories, organizations, productAliases, products } from "../db/schema";
+import { squashKey, type PurposeDto } from "@triboon/shared";
+import { categories, organizations, productAliases, products, requestPurposes } from "../db/schema";
 import { fail, parseBody, type AppDeps, type AppEnv } from "../context";
 import { audit } from "../lib/audit";
 import { requireAuth, requirePerm } from "../auth/middleware";
@@ -49,5 +49,47 @@ export function catalogRoutes(deps: AppDeps) {
       const [row] = await db.insert(organizations).values({ code, name: body.name }).returning({ id: organizations.id, name: organizations.name });
       await audit(db, { actorId: c.var.user.id, action: "create", entity: "organization", entityId: String(row.id), after: { name: row.name } });
       return c.json({ ...row, existing: false }, 201);
+    })
+
+    /** هدف‌های نیاز (فقط برچسب). فرم ثبت نیاز فعال‌ها را نشان می‌دهد؛ تنظیمات همه را با تعداد نیازهای استفاده‌کننده. */
+    .get("/purposes", requirePerm("requests.create"), async (c) => {
+      const rows = await db.execute<{ key: string; label: string; sort_order: number; active: boolean; used: number }>(sql`
+        select p.key, p.label, p.sort_order, p.active, (select count(*)::int from barter_requests r where r.purpose = p.key) used
+        from request_purposes p order by p.sort_order, p.label`);
+      // «نامشخص» فقط مقدار پیش‌فرضِ پشت صحنه است (انتخاب‌نکردن)؛ در فهرست نمی‌آید
+      const all: PurposeDto[] = rows.filter((r) => r.key !== "unknown").map((r) => ({ key: r.key, label: r.label, sortOrder: r.sort_order, active: r.active, used: r.used }));
+      return c.json(c.req.query("all") === "1" ? all : all.filter((p) => p.active));
+    })
+
+    .post("/purposes", requirePerm("pipeline.work"), async (c) => {
+      const body = await parseBody(c, z.object({ label: z.string().trim().min(2, "نام هدف را وارد کنید").max(40) }));
+      const key = squashKey(body.label);
+      const all = await db.select().from(requestPurposes);
+      const hit = all.find((p) => squashKey(p.label) === key);
+      if (hit) {
+        // هدفِ غیرفعال با همین نام دوباره فعال می‌شود
+        if (!hit.active) await db.update(requestPurposes).set({ active: true }).where(eq(requestPurposes.key, hit.key));
+        return c.json({ key: hit.key, label: hit.label, existing: true });
+      }
+      const [row] = await db.insert(requestPurposes).values({
+        key: `p-${Date.now().toString(36)}`, label: body.label, sortOrder: Math.max(0, ...all.map((p) => p.sortOrder)) + 1,
+      }).returning();
+      await audit(db, { actorId: c.var.user.id, action: "create", entity: "request_purpose", entityId: row.key, after: { label: row.label } });
+      return c.json({ key: row.key, label: row.label, existing: false }, 201);
+    })
+
+    .patch("/purposes/:key", requirePerm("settings.manage"), async (c) => {
+      const body = await parseBody(c, z.object({ label: z.string().trim().min(2, "نام هدف را وارد کنید").max(40).optional(), active: z.boolean().optional(), sortOrder: z.number().int().min(0).max(1000).optional() }));
+      const key = c.req.param("key");
+      const [cur] = await db.select().from(requestPurposes).where(eq(requestPurposes.key, key));
+      if (!cur) fail(404, "هدف پیدا نشد");
+      if (body.label && squashKey(body.label) !== squashKey(cur.label)) {
+        const all = await db.select().from(requestPurposes);
+        if (all.some((p) => p.key !== key && squashKey(p.label) === squashKey(body.label!))) fail(409, "هدفی با این نام هست", { label: "تکراری" });
+      }
+      if (body.active === false && key === "unknown") fail(400, "هدف «نامشخص» پیش‌فرض است و غیرفعال نمی‌شود");
+      const [row] = await db.update(requestPurposes).set(body).where(eq(requestPurposes.key, key)).returning();
+      await audit(db, { actorId: c.var.user.id, action: "update", entity: "request_purpose", entityId: key, before: { label: cur.label, active: cur.active }, after: body });
+      return c.json({ key: row.key, label: row.label, active: row.active, sortOrder: row.sortOrder });
     });
 }

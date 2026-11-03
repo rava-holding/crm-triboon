@@ -348,12 +348,16 @@ export function EmptyHint({ icon, text }: { icon: ReactNode; text: string }) {
   );
 }
 
-export function Field({ label, error, hint, children }: { label: string; error?: string; hint?: string; children: ReactNode }) {
+export function Field({ label, error, hint, required, children }: { label: string; error?: string; hint?: string; required?: boolean; children: ReactNode }) {
   return (
     <label className="block">
       <span className="mb-1.5 flex items-baseline justify-between text-[12px] font-extrabold text-navy">
-        {label}
-        {hint && <span className="text-[10px] font-bold text-mist">{hint}</span>}
+        <span>
+          {label}
+          {required && <span className="ms-1 text-rose-soft" aria-hidden="true" title="الزامی">*</span>}
+          {hint === "اختیاری" && <span className="ms-1 text-[10.5px] font-bold text-mist">(اختیاری)</span>}
+        </span>
+        {hint && hint !== "اختیاری" && <span className="text-[10px] font-bold text-mist">{hint}</span>}
       </span>
       {children}
       <AnimatePresence>
@@ -365,6 +369,32 @@ export function Field({ label, error, hint, children }: { label: string; error?:
         )}
       </AnimatePresence>
     </label>
+  );
+}
+
+const PRIORITY_BG: Record<string, string> = { low: "bg-sky-soft", medium: "bg-growth", high: "bg-gold", urgent: "bg-red-600" };
+/** انتخاب تک‌گزینه‌ای به‌شکل نوار قطعه‌ای؛ نشانگر انتخاب با انیمیشن بین گزینه‌ها می‌لغزد. با allowClear کلیک دوباره انتخاب را برمی‌دارد. */
+export function ChipChoice({ value, onChange, options, ariaLabel, allowClear, tone }: {
+  value: string; onChange: (v: string) => void; options: { value: string; label: string }[]; ariaLabel: string; allowClear?: boolean; tone?: "priority";
+}) {
+  const n = options.length;
+  const idx = options.findIndex((o) => o.value === value);
+  const rtl = typeof document !== "undefined" && document.documentElement.dir === "rtl";
+  return (
+    <div className="relative flex gap-0.5 rounded-full border border-navy/12 bg-surface/40 p-0.5" role="radiogroup" aria-label={ariaLabel}>
+      <span aria-hidden="true"
+        className={`pointer-events-none absolute inset-y-0.5 start-0.5 rounded-full shadow-sm transition-[transform,background-color,opacity] duration-300 ease-[cubic-bezier(.3,1.2,.4,1)] motion-reduce:transition-none ${idx < 0 ? "opacity-0" : "opacity-100"} ${tone === "priority" ? PRIORITY_BG[value] ?? "bg-growth" : "bg-mint"}`}
+        style={{ width: `calc((100% - 4px - ${(n - 1) * 2}px) / ${n})`, transform: `translateX(${(rtl ? -1 : 1) * Math.max(idx, 0) * 100}%) translateX(${(rtl ? -1 : 1) * Math.max(idx, 0) * 2}px)` }} />
+      {options.map((o) => {
+        const on = value === o.value;
+        return (
+          <button key={o.value} type="button" role="radio" aria-checked={on} onClick={() => onChange(on && allowClear ? "" : o.value)}
+            className={`relative z-10 flex-1 whitespace-nowrap rounded-full px-2.5 py-1.5 text-[11.5px] font-extrabold transition-colors duration-200 ${on ? "text-white" : "text-navy/75 hover:text-navy"}`}>
+            {o.label}
+          </button>
+        );
+      })}
+    </div>
   );
 }
 

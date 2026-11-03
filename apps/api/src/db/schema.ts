@@ -114,7 +114,6 @@ export const productAliases = pgTable("product_aliases", {
 });
 
 export const sourceEnum = pgEnum("data_source", ["import", "manual", "ai", "partners"]);
-export const purposeEnum = pgEnum("request_purpose", ["internal_need", "revenue", "personal", "unknown"]);
 export const stageEnum = pgEnum("lead_stage", ["new", "queued", "contacted", "negotiating", "draft", "won", "lost"]);
 export const outcomeEnum = pgEnum("call_outcome", CALL_OUTCOMES);
 export const channelEnum = pgEnum("contact_channel", ["tel", "whatsapp", "meet"]);
@@ -158,16 +157,28 @@ export const contacts = pgTable("contacts", {
 
 export const requestStatusEnum = pgEnum("request_status", ["open", "in_progress", "done", "cancelled"]);
 
+/** هدف‌های نیاز؛ فقط برچسب است و ادمین می‌تواند اضافه یا غیرفعال کند. کلیدِ ثابت در barter_requests.purpose ذخیره می‌شود. */
+export const requestPurposes = pgTable("request_purposes", {
+  key: text("key").primaryKey(),
+  label: text("label").notNull().unique(),
+  sortOrder: integer("sort_order").notNull().default(0),
+  active: boolean("active").notNull().default(true),
+});
+
 export const barterRequests = pgTable("barter_requests", {
   id: serial("id").primaryKey(),
   code: text("code").notNull().unique(),
   organizationId: integer("organization_id").references(() => organizations.id),
-  purpose: purposeEnum("purpose").notNull().default("unknown"),
+  purpose: text("purpose").notNull().default("unknown"),
   title: text("title").notNull(),
   productId: integer("product_id").references(() => products.id),
   categoryId: integer("category_id").references(() => categories.id),
   quantity: text("quantity"),
   estimatedValue: bigint("estimated_value", { mode: "number" }),
+  /** اولویت (low|medium|high|urgent)، نوع (goods|service|both) و تاریخ مدنظر برای تحویل‌گرفتنِ کالا یا خدمت */
+  priority: text("priority").notNull().default("medium"),
+  kind: text("kind"),
+  dueDate: date("due_date"),
   /** توضیحات بیشتر و لینک‌های مرجع (مثلاً صفحهٔ محصول مدنظر) */
   description: text("description"),
   links: jsonb("links").$type<{ url: string; title: string | null }[]>().notNull().default(sql`'[]'::jsonb`),

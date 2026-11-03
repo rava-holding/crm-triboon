@@ -1,10 +1,10 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Calculator, FileSpreadsheet, Radar, KeyRound, Percent, Plug, Pencil, Plus, ShieldCheck, SlidersHorizontal, Users } from "lucide-react";
+import { Calculator, FileSpreadsheet, Tags, Radar, KeyRound, Percent, Plug, Pencil, Plus, ShieldCheck, SlidersHorizontal, Users } from "lucide-react";
 import { NavLink, Navigate, Route, Routes } from "react-router";
 import {
   ROLE_LABELS, ROLES, SETTING_SECTIONS, faNum, fmtDate, fmtTime,
-  type OrganizationDto, type Role, type SettingDto, type SettingSection, type UserDto,
+  type OrganizationDto, type PurposeDto, type Role, type SettingDto, type SettingSection, type UserDto,
 } from "@triboon/shared";
 import { api, ApiError } from "../lib/api";
 import { useCan, useMe } from "../lib/auth";
@@ -19,6 +19,7 @@ export default function SettingsPage() {
   const can = useCan();
   const tabs = [
     can("users.manage") && { to: "/settings/users", label: "کاربران و نقش‌ها", icon: Users },
+    can("settings.manage") && { to: "/settings/purposes", label: "هدف‌های نیاز", icon: Tags },
     can("deals.view") && { to: "/settings/lists", label: "لیست‌های تهاتر", icon: FileSpreadsheet },
     can("commissions.config") && { to: "/settings/rules", label: "قواعد کمیسیون", icon: Percent },
     can("commissions.config") && { to: "/settings/schemes", label: "طرح‌های پرداخت", icon: Calculator },
@@ -45,11 +46,66 @@ export default function SettingsPage() {
         {can("commissions.config") && <Route path="schemes" element={<SchemesTab />} />}
         {can("pipeline.work") && <Route path="scoring" element={<ScoringTab />} />}
         {can("mcp.use") && <Route path="mcp" element={<McpTab />} />}
+        {can("settings.manage") && <Route path="purposes" element={<PurposesTab />} />}
         {can("deals.view") && <Route path="lists" element={<ListsTab />} />}
         {can("settings.view") && <Route path="general" element={<GeneralTab />} />}
         <Route path="*" element={<Navigate to={tabs[0].to} replace />} />
       </Routes>
     </div>
+  );
+}
+
+/* ---------- هدف‌های نیاز ---------- */
+function PurposesTab() {
+  const qc = useQueryClient();
+  const { toast } = useApp();
+  const list = useQuery({ queryKey: ["purposes", "all"], queryFn: () => api<PurposeDto[]>("/catalog/purposes?all=1") });
+  const [label, setLabel] = useState("");
+  const done = () => { void qc.invalidateQueries({ queryKey: ["purposes"] }); };
+  const fail = (e: unknown) => toast(e instanceof ApiError ? e.message : "ذخیره نشد", "danger");
+  const add = useMutation({
+    mutationFn: () => api<{ label: string; existing: boolean }>("/catalog/purposes", { method: "POST", body: { label } }),
+    onSuccess: (r) => { setLabel(""); done(); toast(r.existing ? `«${r.label}» از قبل بود` : `هدف «${r.label}» اضافه شد`, r.existing ? "info" : "success"); },
+    onError: fail,
+  });
+  const patch = useMutation({
+    mutationFn: (v: { key: string; body: Partial<Pick<PurposeDto, "label" | "active">> }) => api(`/catalog/purposes/${v.key}`, { method: "PATCH", body: v.body }),
+    onSuccess: done, onError: (e) => { fail(e); done(); },
+  });
+  return (
+    <section className="glass space-y-4 p-5">
+      <div>
+        <h2 className="text-[15px] font-black text-navy-deep">هدف‌های نیاز</h2>
+        <p className="mt-1 text-[11.5px] font-bold leading-6 text-mist">هدف فقط یک برچسب روی نیاز است و در محاسبه‌ها اثری ندارد. هدف غیرفعال در فرم ثبت نیاز دیده نمی‌شود، ولی نیازهای قبلی‌اش دست‌نخورده می‌مانند.</p>
+      </div>
+      <form onSubmit={(e) => { e.preventDefault(); if (label.trim().length >= 2) add.mutate(); }} className="flex gap-2">
+        <input value={label} onChange={(e) => setLabel(e.target.value)} maxLength={40} placeholder="هدف جدید، مثلاً «تبلیغات برند»" className="field max-w-xs" aria-label="هدف جدید" />
+        <button disabled={label.trim().length < 2 || add.isPending} className="btn-triboon px-4 py-2 text-[12px] disabled:opacity-50"><Plus size={13} /> افزودن</button>
+      </form>
+      {list.isLoading ? <ListSkeleton rows={4} /> : (
+        <ul className="divide-y divide-navy/8">
+          {(list.data ?? []).map((p) => <PurposeRow key={p.key} p={p} onSave={(body) => patch.mutate({ key: p.key, body })} />)}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+function PurposeRow({ p, onSave }: { p: PurposeDto; onSave: (body: Partial<Pick<PurposeDto, "label" | "active">>) => void }) {
+  const [name, setName] = useState(p.label);
+  useEffect(() => setName(p.label), [p.label]);
+  const commit = () => { const v = name.trim(); if (v.length >= 2 && v !== p.label) onSave({ label: v }); else setName(p.label); };
+  return (
+    <li className={`flex flex-wrap items-center gap-3 py-2.5 ${p.active ? "" : "opacity-60"}`}>
+      <input value={name} onChange={(e) => setName(e.target.value)} onBlur={commit} onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+        maxLength={40} aria-label="نام هدف" className="field max-w-[14rem] !py-1.5 text-[12.5px]" />
+      <span className="text-[11px] font-bold text-mist">{faNum(p.used)} نیاز</span>
+      <span className="flex-1" />
+      <button type="button" disabled={p.key === "unknown"} title={p.key === "unknown" ? "هدف پیش‌فرض است و غیرفعال نمی‌شود" : undefined}
+        onClick={() => onSave({ active: !p.active })} className="btn-ghost px-3 py-1.5 text-[11.5px] disabled:cursor-not-allowed disabled:opacity-40">
+        {p.active ? "غیرفعال‌کردن" : "فعال‌کردن"}
+      </button>
+    </li>
   );
 }
 

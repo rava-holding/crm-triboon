@@ -162,11 +162,19 @@ export interface DealDto {
 export interface CreditBalanceDto { supplierId: string; supplierName: string; kind: CreditKind; granted: number; consumed: number; balance: number }
 
 /* ---------- نیاز، سرنخ، کاندیدای کشف ---------- */
-export const PURPOSES = ["internal_need", "revenue", "personal", "unknown"] as const;
-export type Purpose = (typeof PURPOSES)[number];
-export const PURPOSE_LABELS: Record<Purpose, string> = {
-  internal_need: "نیاز داخلی", revenue: "کسب درآمد", personal: "شخصی", unknown: "نامشخص",
-};
+/** هدف نیاز یک برچسبِ قابل‌مدیریت است (جدول request_purposes)؛ کلید در نیازها ذخیره می‌شود. */
+export type Purpose = string;
+export const DEFAULT_PURPOSES: { key: string; label: string }[] = [
+  { key: "internal_need", label: "نیاز داخلی" }, { key: "revenue", label: "کسب درآمد" },
+  { key: "personal", label: "شخصی" }, { key: "unknown", label: "نامشخص" },
+];
+export interface PurposeDto { key: string; label: string; sortOrder: number; active: boolean; used: number }
+export const PRIORITIES = ["low", "medium", "high", "urgent"] as const;
+export type Priority = (typeof PRIORITIES)[number];
+export const PRIORITY_LABELS: Record<Priority, string> = { low: "کم", medium: "متوسط", high: "بالا", urgent: "فوری" };
+export const REQUEST_KINDS = ["goods", "service", "both"] as const;
+export type RequestKind = (typeof REQUEST_KINDS)[number];
+export const REQUEST_KIND_LABELS: Record<RequestKind, string> = { goods: "کالا", service: "خدمت", both: "کالا و خدمت" };
 export const LOST_REASONS = [
   "عدم تمایل به تهاتر", "فقط نقدی کار می‌کنند", "نیازی به تبلیغات ندارند", "آمادگی مالی ندارند",
   "موجود نبودن کالا", "پروژهٔ طرف مقابل لغو شد", "عدم پاسخ پس از پیگیری مکرر", "سایر",
@@ -181,6 +189,9 @@ export interface RequestItemDto {
   id: number; code: string; title: string; organizationId: number | null; organization: string | null;
   purpose: Purpose; product: string | null; category: string | null; quantity: string | null;
   estimatedValue: number | null; createdAt: string;
+  priority: Priority; kind: RequestKind | null;
+  /** تاریخ مدنظر برای تحویل‌گرفتن (YYYY-MM-DD میلادی) */
+  dueDate: string | null;
   leads: { total: number; active: number; won: number; lost: number };
   /** تعداد سرنخ در هر مرحله (فقط مرحله‌های دارای سرنخ) */
   stages: Partial<Record<StageId, number>>;
@@ -221,7 +232,7 @@ export interface TimelineItemDto {
   at: string; kind: "event" | "call"; text: string; by: string | null; via: string | null; leadId: string | null; supplier: string | null;
 }
 export interface NewRequestBody {
-  title: string; purpose?: Purpose; productId?: number | null; categoryId?: number | null;
+  title: string; purpose?: Purpose; priority?: Priority; kind?: RequestKind | null; dueDate?: string | null; productId?: number | null; categoryId?: number | null;
   quantity?: string | null; estimatedValue?: number | null; organizationId?: number | null;
   description?: string | null; links?: { url: string; title?: string | null }[]; allowDuplicate?: boolean;
 }

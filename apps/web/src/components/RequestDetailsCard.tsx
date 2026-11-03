@@ -2,11 +2,12 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useConfirm } from "./ConfirmDialog";
 import { Link2, Pencil, Save } from "lucide-react";
-import { fmtInput, parseToman, type RequestDetailDto, type SupplierFiltersDto } from "@triboon/shared";
+import { PRIORITIES, PRIORITY_LABELS, REQUEST_KINDS, REQUEST_KIND_LABELS, faNum, fmtInput, formatJalali, isoToJalali, parseToman, type Priority, type RequestDetailDto, type RequestKind, type SupplierFiltersDto } from "@triboon/shared";
 import { api, ApiError, uploadFile } from "../lib/api";
 import { useCan } from "../lib/auth";
 import { useApp } from "../lib/store";
-import { Combobox, Field } from "./ui";
+import { ChipChoice, Combobox, Field } from "./ui";
+import { JalaliDateInput } from "./JalaliDateInput";
 import { AttachmentGrid, FilePicker, LinksEditor, PendingFiles, type LinkItem } from "./RequestExtras";
 
 /** توضیحات، لینک‌ها و پیوست‌های نیاز؛ با دسترسی ویرایش، محصول/شرکت/مقدار هم همین‌جا عوض می‌شود. */
@@ -21,6 +22,9 @@ export function RequestDetailsCard({ r }: { r: RequestDetailDto }) {
   const [orgId, setOrgId] = useState(r.organizationId ? String(r.organizationId) : "");
   const [qty, setQty] = useState(r.quantity ?? "");
   const [value, setValue] = useState(r.estimatedValue ? fmtInput(String(r.estimatedValue)) : "");
+  const [priority, setPriority] = useState<Priority>(r.priority);
+  const [kind, setKind] = useState<RequestKind | "">(r.kind ?? "");
+  const [dueDate, setDueDate] = useState(r.dueDate ?? "");
   const [description, setDescription] = useState(r.description ?? "");
   const [links, setLinks] = useState<LinkItem[]>(r.links);
   const [files, setFiles] = useState<File[]>([]);
@@ -31,14 +35,14 @@ export function RequestDetailsCard({ r }: { r: RequestDetailDto }) {
 
   const start = () => {
     setTitle(r.title); setProductId(r.productId ? String(r.productId) : ""); setOrgId(r.organizationId ? String(r.organizationId) : ""); setQty(r.quantity ?? "");
-    setValue(r.estimatedValue ? fmtInput(String(r.estimatedValue)) : ""); setDescription(r.description ?? ""); setLinks(r.links); setFiles([]); setErr(null); setEditing(true);
+    setValue(r.estimatedValue ? fmtInput(String(r.estimatedValue)) : ""); setDescription(r.description ?? ""); setPriority(r.priority); setKind(r.kind ?? ""); setDueDate(r.dueDate ?? ""); setLinks(r.links); setFiles([]); setErr(null); setEditing(true);
   };
 
   const save = useMutation({
     mutationFn: async () => {
       await api(`/requests/${r.id}/details`, { method: "PUT", body: {
         title: title.trim(), description: description.trim() || null, links: links.map((l) => ({ url: l.url, title: l.title })),
-        quantity: qty.trim() || null, estimatedValue: parseToman(value) || null,
+        quantity: qty.trim() || null, estimatedValue: parseToman(value) || null, priority, kind: kind || null, dueDate: dueDate || null,
         ...(ops ? { productId: productId ? Number(productId) : null, organizationId: orgId ? Number(orgId) : null } : {}),
       } });
       let failed = 0;
@@ -82,6 +86,11 @@ export function RequestDetailsCard({ r }: { r: RequestDetailDto }) {
 
       {!editing ? (
         <div className="space-y-4">
+          <dl className="flex flex-wrap gap-x-6 gap-y-2 text-[12px] font-bold">
+            <div className="flex items-center gap-1.5"><dt className="text-mist">اولویت:</dt><dd className="text-navy">{PRIORITY_LABELS[r.priority]}</dd></div>
+            <div className="flex items-center gap-1.5"><dt className="text-mist">نوع:</dt><dd className="text-navy">{r.kind ? REQUEST_KIND_LABELS[r.kind] : "—"}</dd></div>
+            <div className="flex items-center gap-1.5"><dt className="text-mist">تاریخ تحویل مدنظر:</dt><dd className="text-navy">{r.dueDate ? faNum(formatJalali(isoToJalali(r.dueDate))) : "—"}</dd></div>
+          </dl>
           {r.description ? <p className="whitespace-pre-wrap text-[12.5px] font-bold leading-7 text-navy">{r.description}</p> : <p className="text-[11.5px] font-bold text-mist">توضیحاتی ثبت نشده.</p>}
           {r.links.length > 0 && (
             <ul className="space-y-1.5">
@@ -114,6 +123,15 @@ export function RequestDetailsCard({ r }: { r: RequestDetailDto }) {
             <Field label="مقدار / حجم"><input value={qty} onChange={(e) => setQty(e.target.value)} className="field" /></Field>
             <Field label="ارزش برآوردی (تومان)"><input value={value} onChange={(e) => setValue(fmtInput(e.target.value))} inputMode="numeric" dir="ltr" className="field text-left" /></Field>
           </div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="نوع" hint="اختیاری">
+              <ChipChoice value={kind} onChange={(v) => setKind(v as RequestKind | "")} ariaLabel="نوع نیاز" allowClear options={REQUEST_KINDS.map((k) => ({ value: k, label: REQUEST_KIND_LABELS[k] }))} />
+            </Field>
+            <Field label="تاریخ تحویل مدنظر" hint="اختیاری" error={err?.fields?.dueDate}><JalaliDateInput value={dueDate} onChange={setDueDate} showPeriod={false} /></Field>
+          </div>
+          <Field label="اولویت">
+            <ChipChoice value={priority} onChange={(v) => setPriority(v as Priority)} ariaLabel="اولویت نیاز" tone="priority" options={PRIORITIES.map((p) => ({ value: p, label: PRIORITY_LABELS[p] }))} />
+          </Field>
           <Field label="توضیحات بیشتر" error={err?.fields?.description}>
             <textarea value={description} onChange={(e) => setDescription(e.target.value)} rows={4} maxLength={4000} className="field resize-y text-[12.5px]" />
           </Field>

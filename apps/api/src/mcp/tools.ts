@@ -1,6 +1,6 @@
 import { z } from "zod";
 import {
-  ASSET_KINDS, FACILITY_BASES, FACILITY_DIRECTIONS, CALL_OUTCOMES, CREDIT_KINDS, DEAL_LINE_KINDS, DEAL_LINE_LABELS, LINE_TYPES, LOST_REASONS, PAY_MODES, PURPOSES, REQUEST_STATUSES, STAGES, fmtToman, normalizeDomain,
+  ASSET_KINDS, FACILITY_BASES, FACILITY_DIRECTIONS, CALL_OUTCOMES, CREDIT_KINDS, DEAL_LINE_KINDS, DEAL_LINE_LABELS, LINE_TYPES, LOST_REASONS, PAY_MODES, PRIORITIES, REQUEST_KINDS, REQUEST_STATUSES, STAGES, fmtToman, normalizeDomain,
   type Permission,
 } from "@triboon/shared";
 import type { AppDeps } from "../context";
@@ -131,10 +131,13 @@ export const TOOLS: ToolDef[] = [
   {
     name: "create_request", title: "ثبت نیاز", description: "نیاز تهاتر تازه (کد BTR-… خودکار). برای شرکت‌های گروه همیشه سازمان خودشان. محصول فقط دسته‌بندی است و کشف با آن جست‌وجو نمی‌کند؛ عنوان را دقیق بنویسید و در صورت امکان searchQueries بدهید.",
     shape: {
-      title: z.string().min(2), purpose: z.enum(PURPOSES).optional(), productId: z.number().int().optional(), categoryId: z.number().int().optional(), quantity: z.string().optional(),
+      title: z.string().min(2), purpose: z.string().optional(), productId: z.number().int().optional(), categoryId: z.number().int().optional(), quantity: z.string().optional(),
       estimatedValue: toman("ارزش برآوردی").optional(), organizationId: z.number().int().optional(),
       description: z.string().max(4000).optional().describe("توضیحات بیشتر"), links: z.array(z.object({ url: z.string().url(), title: z.string().optional() })).max(10).optional().describe("لینک‌های مرجع (http/https)"),
       searchQueries: z.array(z.string().max(120)).max(4).optional().describe("عبارت‌های دقیق جست‌وجو برای کشف؛ جای محصول را می‌گیرد"),
+      priority: z.enum(PRIORITIES).optional().describe("اولویت: low کم، medium متوسط (پیش‌فرض)، high بالا، urgent فوری"),
+      kind: z.enum(REQUEST_KINDS).nullable().optional().describe("goods کالا، service خدمت، both هر دو"),
+      dueDate: z.string().nullable().optional().describe("تاریخ مدنظر برای تحویل‌گرفتن، میلادی YYYY-MM-DD"),
       allowDuplicate: z.boolean().optional().describe("اگر نیاز بازِ مشابه هست و کاربر تأیید کرد بازهم ثبت شود"),
     },
     perm: "requests.create", method: "POST", path: () => "/api/requests", body: (a) => a,
@@ -146,6 +149,9 @@ export const TOOLS: ToolDef[] = [
       links: z.array(z.object({ url: z.string().url(), title: z.string().optional() })).max(10).optional(), productId: z.number().int().nullable().optional(),
       quantity: z.string().nullable().optional(), estimatedValue: toman("ارزش برآوردی").nullable().optional(), organizationId: z.number().int().nullable().optional(),
       searchQueries: z.array(z.string().max(120)).max(4).optional().describe("عبارت‌های دقیق جست‌وجو برای کشف؛ جای محصول را می‌گیرد"),
+      priority: z.enum(PRIORITIES).optional().describe("اولویت: low کم، medium متوسط (پیش‌فرض)، high بالا، urgent فوری"),
+      kind: z.enum(REQUEST_KINDS).nullable().optional().describe("goods کالا، service خدمت، both هر دو"),
+      dueDate: z.string().nullable().optional().describe("تاریخ مدنظر برای تحویل‌گرفتن، میلادی YYYY-MM-DD"),
     },
     perm: "requests.create", method: "PUT", path: (a) => `/api/requests/${a.requestId}/details`, body: ({ requestId: _r, ...rest }) => rest,
   },
