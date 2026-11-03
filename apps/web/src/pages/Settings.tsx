@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Calculator, FileSpreadsheet, Tags, Radar, KeyRound, Percent, Plug, Pencil, Plus, ShieldCheck, SlidersHorizontal, Users } from "lucide-react";
+import { Calculator, FileSpreadsheet, Tags, Radar, KeyRound, Percent, Plug, Pencil, Plus, Search, ShieldCheck, SlidersHorizontal, Users } from "lucide-react";
 import { NavLink, Navigate, Route, Routes } from "react-router";
 import {
   ROLE_LABELS, ROLES, SETTING_SECTIONS, faNum, fmtDate, fmtTime,
@@ -248,17 +248,34 @@ function UserForm({ user, orgs, self, onDone }: { user: UserDto | null; orgs: Or
 }
 
 /* ---------- پیکربندی عمومی ---------- */
+/** برای جست‌وجو: ی/ک عربی، نیم‌فاصله و بزرگی حروف نادیده گرفته می‌شود. */
+const norm = (t: string) => t.toLowerCase().replace(/ي/g, "ی").replace(/ك/g, "ک").replace(/[\u200c\s]+/g, "");
+
 function GeneralTab() {
   const can = useCan();
+  const [query, setQuery] = useState("");
   const q = useQuery({ queryKey: ["settings"], queryFn: () => api<SettingDto[]>("/settings") });
   const editable = can("settings.manage");
 
   if (q.isPending) return <p className="py-6 text-center text-[12px] font-bold text-mist">در حال بارگذاری…</p>;
   if (q.isError) return <p className="py-6 text-center text-[12px] font-bold text-rose-soft">{(q.error as Error).message}</p>;
 
-  const sections = Object.keys(SETTING_SECTIONS) as SettingSection[];
+  const nq = norm(query);
+  const matches = (s: SettingDto) => !nq || norm(`${s.def.label} ${s.def.hint ?? ""} ${s.def.key}`).includes(nq);
+  // اگر عنوان بخش بخورد، همهٔ تنظیم‌های همان بخش نشان داده می‌شود
+  const rows = (sec: SettingSection) => q.data.filter((s) => s.def.section === sec && (!nq || norm(SETTING_SECTIONS[sec]).includes(nq) || matches(s)));
+  const sections = (Object.keys(SETTING_SECTIONS) as SettingSection[]).filter((sec) => !nq || rows(sec).length > 0);
+  const showMail = !nq || norm("ایمیل نامه smtp ارسال آزمایشی").includes(nq);
   return (
     <div className="grid gap-4 xl:grid-cols-2">
+      <div className="relative xl:col-span-2">
+        <Search size={15} className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 text-mist/70" />
+        <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="جست‌وجو در تنظیمات"
+          placeholder="جست‌وجو در تنظیمات؛ مثلاً گوگل، ایمیل، هدف تماس…" className="field rounded-full! py-2.5! pr-11! text-[12.5px]" />
+      </div>
+      {nq && sections.length === 0 && !showMail && (
+        <div className="xl:col-span-2"><EmptyHint icon={<Search size={20} />} text={`تنظیمی با «${query.trim()}» پیدا نشد.`} /></div>
+      )}
       {!editable && (
         <p className="rounded-2xl bg-gold/12 px-4 py-3 text-[11.5px] font-bold text-gold-deep xl:col-span-2">
           فقط مدیر سیستم می‌تواند تنظیمات را تغییر دهد.
@@ -268,15 +285,15 @@ function GeneralTab() {
         <section key={sec} className="glass rounded-3xl p-4 sm:p-5">
           <h2 className="mb-3 text-[13.5px] font-black text-navy-deep">{SETTING_SECTIONS[sec]}</h2>
           <div className="space-y-4">
-            {q.data.filter((s) => s.def.section === sec).map((s) => (
+            {rows(sec).map((s) => (
               <SettingRow key={s.def.key} setting={s} editable={editable} />
             ))}
-            {(sec === "ai" || sec === "crm") && <TestConnection kind={sec} editable={editable} />}
-            {sec === "ai" && <AiUsageReport />}
+            {!nq && (sec === "ai" || sec === "crm") && <TestConnection kind={sec} editable={editable} />}
+            {!nq && sec === "ai" && <AiUsageReport />}
           </div>
         </section>
       ))}
-      <MailPanel editable={editable} />
+      {showMail && <MailPanel editable={editable} />}
     </div>
   );
 }
