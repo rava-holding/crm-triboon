@@ -97,12 +97,13 @@ export const initialOf = (name: string) => {
   return /[\u0620-\u064A\u067E-\u06D3]/.test(ch) ? `${ch}\u200d` : ch.toUpperCase();
 };
 
-export function Avatar({ name, color, size = 30 }: { name: string; color: string; size?: number }) {
+/** tip=false وقتی آواتار داخل دکمه‌ای است که خودش تولتیپ دارد (وگرنه دو تولتیپ روی هم می‌افتند). */
+export function Avatar({ name, color, size = 30, tip = true }: { name: string; color: string; size?: number; tip?: boolean }) {
   const hit = useAvatarMap().get(name.trim());
   const [broken, setBroken] = useState(false);
   if (hit && !broken) {
     return (
-      <img src={`/api/avatars/${hit.id}?v=${hit.at}`} alt={name} title={name} width={size} height={size} onError={() => setBroken(true)}
+      <img src={`/api/avatars/${hit.id}?v=${hit.at}`} alt={name} title={tip ? name : undefined} width={size} height={size} onError={() => setBroken(true)}
         className="inline-block shrink-0 rounded-full object-cover" style={{ width: size, height: size }} />
     );
   }
@@ -110,7 +111,7 @@ export function Avatar({ name, color, size = 30 }: { name: string; color: string
     <span
       className="inline-grid shrink-0 place-items-center rounded-full font-extrabold text-white"
       style={{ width: size, height: size, background: color, fontSize: size / 2.4 }}
-      title={name}
+      title={tip ? name : undefined}
     >
       {initialOf(name)}
     </span>
@@ -811,12 +812,21 @@ export function MultiChips({ value, onChange, options, ariaLabel }: { value: str
 /** راهنمای شناور با هاور و فوکوس کیبورد؛ جای title بومی مرورگر (دیر و کوچک است). فقط برای توضیح، نه کار اصلی دکمه. */
 export function HoverTip({ text, children, align = "center" }: { text: string; children: ReactElement<{ "aria-describedby"?: string }>; align?: "center" | "start" | "end" }) {
   const id = useId();
+  const tipRef = useRef<HTMLSpanElement>(null);
+  const [shift, setShift] = useState(0);
   const pos = align === "start" ? "start-0" : align === "end" ? "end-0" : "left-1/2 -translate-x-1/2";
+  // تولتیپ نزدیک لبهٔ صفحه بیرون نزند: قبل از نمایش اندازه می‌گیرد و به داخل جابه‌جا می‌شود
+  const fit = () => {
+    const r = tipRef.current?.getBoundingClientRect();
+    if (!r) return;
+    const left = r.left - shift, right = r.right - shift, m = 8;
+    setShift(left < m ? m - left : right > window.innerWidth - m ? window.innerWidth - m - right : 0);
+  };
   return (
-    <span className="group/tip relative inline-flex">
+    <span className="group/tip relative inline-flex" onPointerEnter={fit} onFocus={fit}>
       {cloneElement(children, { "aria-describedby": id })}
-      <span role="tooltip" id={id}
-        className={`popover pointer-events-none absolute top-full z-50 mt-2 ${text.length > 36 ? "w-64" : "w-max"} max-w-[80vw] rounded-xl px-3 py-2 text-start text-[11px] font-bold leading-6 text-navy opacity-0 transition-opacity duration-100 group-hover/tip:opacity-100 group-focus-within/tip:opacity-100 group-has-[[aria-expanded=true]]/tip:opacity-0! ${pos}`}>
+      <span role="tooltip" id={id} ref={tipRef} style={shift ? { transform: `translateX(${shift}px)` } : undefined}
+        className={`popover pointer-events-none absolute top-full z-50 mt-2 ${text.length > 36 ? "w-64" : "w-max"} max-w-[80vw] rounded-xl px-3 py-2 text-start text-[11px] font-bold leading-6 text-navy opacity-0 transition-opacity duration-100 group-hover/tip:opacity-100 group-has-[:focus-visible]/tip:opacity-100 group-has-[[aria-expanded=true]]/tip:opacity-0! ${pos}`}>
         {text}
       </span>
     </span>

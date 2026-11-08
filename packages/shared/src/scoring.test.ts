@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  applyOverrides, bestTextMatch, defaultScoringConfig, makeCriterion, sanitizeConfig, sanitizeModelIds, scoreCandidate, textMatchScore, weightShares, type CandidateFacts, type ScoringConfig,
+  applyOverrides, bestTextMatch, decayWeight, defaultScoringConfig, evalCriterion, makeCriterion, sanitizeConfig, sanitizeModelIds, scoreCandidate, textMatchScore, weightShares, type CandidateFacts, type ScoringConfig,
 } from "./scoring";
 
 const internal = (over: Partial<CandidateFacts> = {}): CandidateFacts => ({
@@ -11,8 +11,8 @@ describe("scoring engine", () => {
   it("default profile reproduces the old 40/30/20/10 formula for internal suppliers", () => {
     const cfg = defaultScoringConfig();
     expect(scoreCandidate(cfg, internal()).score).toBe(40 + 23 + 20 + 10); // 3/4 × 30 = 22.5 → گرد شده
-    expect(scoreCandidate(cfg, internal({ exactProduct: false, sameCategory: true, calls: 0, answered: 0, deals: 0, partner: false, inActiveList: false })).score).toBe(24 + 10); // هم‌دسته ۶۰٪ از ۴۰، بدون تماس ۱/۳ از ۳۰
-    expect(scoreCandidate(cfg, internal({ exactProduct: false, sameCategory: false, sameGroup: true, calls: 0, answered: 0, deals: 0, partner: false, inActiveList: false })).score).toBe(12 + 10); // هم‌گروه ۳۰٪ از ۴۰
+    expect(scoreCandidate(cfg, internal({ exactProduct: false, sameCategory: true, calls: 0, answered: 0, deals: 0, partner: false, inActiveList: false })).score).toBe(34); // هم‌دسته ۶۰٪ از ۴۰؛ بی‌تماس ← نرخ پاسخ حساب نمی‌شود: ۲۴ از ۷۰ ≈ ۳۴
+    expect(scoreCandidate(cfg, internal({ exactProduct: false, sameCategory: false, sameGroup: true, calls: 0, answered: 0, deals: 0, partner: false, inActiveList: false })).score).toBe(17); // هم‌گروه ۳۰٪ از ۴۰؛ ۱۲ از ۷۰ ≈ ۱۷
     expect(scoreCandidate(cfg, internal({ deals: 1, partner: false })).breakdown.find((b) => b.id === "deal_history")!.points).toBeCloseTo(14, 0);
   });
 
@@ -127,5 +127,43 @@ describe("AI search source", () => {
     const crit = makeCriterion("source_trust", { id: "t", weight: 10 });
     const r = scoreCandidate({ ...cfg, criteria: [crit] }, { name: "x", domain: "x.ir", sources: ["ai:openai/gpt-4o"], rank: 0 });
     expect(r.breakdown[0].value).toBeGreaterThan(0);
+  });
+  describe("answer rate and cooperation", () => {
+    const h = (items: [number | null, string][]) => items.map(([d, o]) => ({ d, o: o as never }));
+    const ar = (f: Parameters<typeof internal>[0]) => evalCriterion(makeCriterion("answer_rate"), internal(f));
+    const co = (f: Parameters<typeof internal>[0]) => evalCriterion(makeCriterion("cooperation"), internal(f));
+
+    it("is skipped for a supplier we never called", () => {
+      expect(ar({ calls: 0, answered: 0, callHistory: [] }).na).toBe(true);
+      expect(co({ calls: 0, answered: 0, callHistory: [] }).na).toBe(true);
+    });
+
+    it("smooths small samples so one answer is not 100%", () => {
+      expect(ar({ calls: 1, answered: 1, callHistory: h([[0, "talked"]]) }).value).toBeCloseTo(0.75, 2);
+      expect(ar({ calls: 10, answered: 10, callHistory: h(Array.from({ length: 10 }, () => [0, "talked"])) }).value).toBeCloseTo(10.5 / 11, 2);
+    });
+
+    it("weights recent calls more than old ones", () => {
+      const recentGood = h([...Array.from({ length: 5 }, () => [5, "talked"]), ...Array.from({ length: 5 }, () => [700, "no_answer"])] as [number, string][]);
+      const oldGood = h([...Array.from({ length: 5 }, () => [700, "talked"]), ...Array.from({ length: 5 }, () => [5, "no_answer"])] as [number, string][]);
+      expect(ar({ calls: 10, answered: 5, callHistory: recentGood }).value!).toBeGreaterThan(ar({ calls: 10, answered: 5, callHistory: oldGood }).value!);
+    });
+
+    it("treats an unknown call date like a year-old call", () => {
+      expect(decayWeight(null, 180)).toBeCloseTo(decayWeight(365, 180), 6);
+    });
+
+    it("counts a refusal as answered but as negative cooperation", () => {
+      const refused = h([[0, "refused"]]);
+      expect(ar({ calls: 1, answered: 1, callHistory: refused }).value).toBeCloseTo(0.75, 2);
+      expect(co({ calls: 1, answered: 1, callHistory: refused }).value).toBeCloseTo(0.25, 2);
+      expect(co({ calls: 1, answered: 1, callHistory: h([[0, "interested"]]) }).value).toBeCloseTo(0.75, 2);
+      expect(co({ calls: 1, answered: 1, callHistory: h([[0, "talked"]]) }).na).toBe(true);
+    });
+
+    it("clamps the half-life parameter", () => {
+      const cfg = sanitizeConfig({ criteria: [{ ...makeCriterion("answer_rate"), params: { halfLifeDays: 5000 } }] });
+      expect(cfg.criteria[0].params.halfLifeDays).toBe(730);
+    });
   });
 });

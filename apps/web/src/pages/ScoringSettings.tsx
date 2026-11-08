@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronDown, Copy, FlaskConical, Globe, Layers, Lock, Plus, Save, Star, Trash2, Undo2 } from "lucide-react";
 import {
-  CRITERION_KIND_LABELS, KEYWORD_SCOPES, SITE_SIGNALS, SITE_SIGNAL_LABELS, faNum, makeCriterion, weightShares,
+  CRITERION_KIND_LABELS, HALF_LIFE_DAYS, KEYWORD_SCOPES, SITE_SIGNALS, SITE_SIGNAL_LABELS, faNum, makeCriterion, weightShares,
   type Criterion, type CriterionKind, type CriterionMode, type KeywordScope, type RequestItemDto, type ScoringConfig, type ScoringProfile,
 } from "@triboon/shared";
 import { api, ApiError } from "../lib/api";
@@ -258,7 +258,7 @@ function CriterionRow({ c, color, share, readOnly, onChange, onRemove, onMove }:
   const confirm = useConfirm();
   const p = c.params;
   const setP = (x: Partial<Criterion["params"]>) => onChange({ params: { ...p, ...x } });
-  const hasParams = ["keyword", "site_signal", "city", "recency", "source_rank", "multi_source", "ai"].includes(c.kind);
+  const hasParams = ["keyword", "site_signal", "city", "recency", "answer_rate", "cooperation", "source_rank", "multi_source", "ai"].includes(c.kind);
   return (
     <li className={`rounded-2xl border p-3.5 transition ${c.enabled ? "border-navy/10 bg-panel" : "border-navy/8 bg-surface/40 opacity-70"}`}>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
@@ -314,6 +314,7 @@ function CriterionRow({ c, color, share, readOnly, onChange, onRemove, onMove }:
           )}
           {c.kind === "city" && <Field label="شهرهای مطلوب"><TagInput tags={p.cities ?? []} disabled={readOnly} onChange={(t) => setP({ cities: t })} placeholder="تهران، کرج…" /></Field>}
           {c.kind === "recency" && <Field label="اگر در این چند روز اخیر تماس گرفته شده، ارزش کم شود"><RangeField label="روز" value={p.days ?? 30} min={1} max={180} onChange={(v) => setP({ days: v })} suffix=" روز" disabled={readOnly} /></Field>}
+          {(c.kind === "answer_rate" || c.kind === "cooperation") && <Field label="نیمه‌عمر تماس‌ها" hint="بعد از این چند روز، اثر یک تماس در امتیاز نصف می‌شود"><RangeField label="نیمه‌عمر" value={p.halfLifeDays ?? HALF_LIFE_DAYS} min={30} max={365} onChange={(v) => setP({ halfLifeDays: v })} suffix=" روز" disabled={readOnly} /></Field>}
           {c.kind === "source_rank" && <Field label="تا چه رتبه‌ای ارزش دارد"><RangeField label="رتبه" value={p.span ?? 20} min={3} max={100} onChange={(v) => setP({ span: v })} disabled={readOnly} /></Field>}
           {c.kind === "multi_source" && <Field label="در چند منبع باشد تا امتیاز کامل بگیرد"><RangeField label="منبع" value={p.target ?? 3} min={2} max={6} onChange={(v) => setP({ target: v })} disabled={readOnly} /></Field>}
           {c.kind === "ai" && <Field label="پرسش" hint="پاسخ ۰ تا ۱ را مدل زبانی سرور یا ایجنت شما (از طریق MCP) می‌دهد"><textarea rows={2} value={p.prompt ?? ""} disabled={readOnly} onChange={(e) => setP({ prompt: e.target.value })} className="field resize-y text-[12.5px]" placeholder="مثلاً: آیا مستقیماً به مشتری نهایی می‌فروشد؟" /></Field>}

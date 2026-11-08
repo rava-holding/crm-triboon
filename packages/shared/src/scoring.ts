@@ -1,4 +1,4 @@
-import { normalizeFa, normalizeDomain } from "./normalize";
+import { normalizeFa, normalizeDomain, type CallOutcome } from "./normalize";
 
 /* ---------- موتور امتیازدهی کاندیدها (پروفایل‌های قابل‌تنظیم) ----------
  * یک پروفایل = فهرست معیارها + فیلترها + منابع. همین موتور هم برای تأمین‌کننده‌های داخلی،
@@ -6,7 +6,7 @@ import { normalizeFa, normalizeDomain } from "./normalize";
  * هر امتیاز با «ریز محاسبه» (breakdown) می‌آید. */
 
 export const CRITERION_KINDS = [
-  "product_match", "answer_rate", "deal_history", "active_list", "partner", "recency", "contact_ready", "city",
+  "product_match", "answer_rate", "cooperation", "deal_history", "active_list", "partner", "recency", "contact_ready", "city",
   "multi_source", "source_rank", "source_trust", "site_signal", "keyword", "ai",
 ] as const;
 export type CriterionKind = (typeof CRITERION_KINDS)[number];
@@ -36,6 +36,8 @@ export interface CriterionParams {
   days?: number;
   /** source_rank: تا چه رتبه‌ای ارزش دارد */
   span?: number;
+  /** answer_rate/cooperation: بعد از چند روز اثر یک تماس نصف می‌شود */
+  halfLifeDays?: number;
   /** source_trust: وزن هر منبع (۰ تا ۱) */
   trust?: Record<string, number>;
   /** ai: پرسشی که مدل یا ایجنت باید پاسخ دهد (۰ تا ۱) */
@@ -101,6 +103,8 @@ export interface CandidateFacts {
   /** دستهٔ سطح‌اولِ مشترک (زیردسته‌های خواهر) */
   sameGroup?: boolean | null;
   calls?: number | null; answered?: number | null; deals?: number | null;
+  /** تماس‌های اخیر: سن به روز (null = تاریخ نامعلوم) و نتیجه؛ برای وزن‌دهی بر اساس تازگی */
+  callHistory?: { d: number | null; o: CallOutcome }[] | null;
   partner?: boolean | null; inActiveList?: boolean | null;
   daysSinceLastCall?: number | null; hasPhone?: boolean | null;
   /** مقدار معیارهای هوشمند (مدل زبانی یا ایجنت کاربر) */
@@ -156,7 +160,7 @@ export const SITE_SIGNAL_LABELS: Record<SiteSignal, string> = {
 };
 
 export const CRITERION_KIND_LABELS: Record<CriterionKind, string> = {
-  product_match: "تطابق محصول", answer_rate: "نرخ پاسخ در تماس‌های قبلی", deal_history: "سابقهٔ توافق", active_list: "حضور در لیست تهاتر فعال",
+  product_match: "تطابق محصول", answer_rate: "نرخ پاسخ در تماس‌های قبلی", cooperation: "تمایل به همکاری", deal_history: "سابقهٔ توافق", active_list: "حضور در لیست تهاتر فعال",
   partner: "پارتنر ثبت‌شده", recency: "فاصله از آخرین تماس", contact_ready: "داشتن شمارهٔ تماس", city: "شهر مطلوب",
   multi_source: "یافت‌شدن در چند منبع", source_rank: "رتبه در نتایج منبع", source_trust: "اعتبار منبع", site_signal: "نشانه در سایت",
   keyword: "کلیدواژه", ai: "پرسش هوشمند",
@@ -164,7 +168,8 @@ export const CRITERION_KIND_LABELS: Record<CriterionKind, string> = {
 
 export const CRITERION_KIND_HINTS: Record<CriterionKind, string> = {
   product_match: "چقدر کالایی که این تأمین‌کننده می‌فروشد به کالاهای همین نیاز نزدیک است. نیاز می‌تواند چند محصول و یک دسته داشته باشد. اگر یکی از محصولات نیاز را بفروشد امتیاز کامل، اگر کالایی هم‌دسته با نیاز (یا زیردستهٔ دسته‌ای که نیاز انتخاب کرده) بفروشد حدود ۶۰٪، اگر کالایی از زیردستهٔ خواهر در همان دستهٔ اصلی داشته باشد حدود ۳۰٪، و اگر ربطی نداشته باشد صفر. برای فروشگاه‌هایی که برچسب محصول ندارند (مثلاً تازه از وب پیدا شده‌اند) شباهت نام، توضیح فعالیت و متن سایتشان به عنوان نیاز، نام محصولات نیاز و کلیدواژه‌هایشان سنجیده می‌شود؛ کلیدواژه‌ها را در تنظیمات ← «محصولات و دسته‌ها» می‌توانید اضافه کنید.",
-  answer_rate: "از تماس‌هایی که قبلاً با او گرفته‌ایم، چند درصدش را جواب داده. مثلاً ۵ پاسخ از ۱۰ تماس یعنی نصف امتیاز. اگر هنوز تماسی با او نداشته‌ایم، این معیار حساب نمی‌شود.",
+  answer_rate: "چقدر جواب تلفن می‌دهد. هر نتیجه‌ای به‌جز جواب‌ندادن یا خاموش‌بودن پاسخ حساب می‌شود (حتی رد کردن). تماس‌های تازه‌تر اثر بیشتری دارند و چند تماس محدود امتیاز کامل نمی‌دهد. اگر هنوز با او تماس نگرفته‌ایم، این معیار حساب نمی‌شود.",
+  cooperation: "وقتی جواب داده، چقدر اهل همکاری بوده: علاقه‌مند شدن یا ارسال آفر مثبت است، رد کردن یا نیاز نداشتن منفی. تماس‌های تازه‌تر اثر بیشتری دارند. اگر چنین تماسی نبوده، این معیار حساب نمی‌شود.",
   deal_history: "تا حالا با او توافق کرده‌ایم؟ دو توافق یا بیشتر امتیاز کامل، یک توافق ۷۰٪، پارتنر بدون توافق ۵۰٪، و هیچ‌کدام صفر.",
   active_list: "دامنه‌اش در یکی از لیست‌های تهاتر فعال (مثل بک‌لینک یا رپورتاژ) هست یا نه. هست: امتیاز کامل. نیست: صفر.",
   partner: "اگر برایش اطلاعات پارتنری ثبت شده باشد امتیاز کامل می‌گیرد، وگرنه صفر.",
@@ -178,6 +183,16 @@ export const CRITERION_KIND_HINTS: Record<CriterionKind, string> = {
   keyword: "کلمه‌ای که شما مهم می‌دانید در نام، دامنه یا متن سایتش هست یا نه.",
   ai: "یک سؤال آزاد دربارهٔ فروشگاه از مدل هوش مصنوعی؛ جوابش عددی بین صفر و یک است. مدل علاوه بر نام و سایت، عنوان و توضیح نیاز، محصولات و کلیدواژه‌هایش، مسیر دسته، توضیح فعالیت شرکت و محصولات ثبت‌شدهٔ تأمین‌کننده را هم می‌بیند و معنای کلی را می‌سنجد (مثلاً «لوازم تحریر» با «فروشگاه خودکار و دفتر»). به مدل زبانی تنظیم‌شده یا ایجنت (MCP) نیاز دارد.",
 };
+
+/* تازگی تماس‌ها: اثر هر تماس بعد از «نیمه‌عمر» نصف می‌شود؛ تاریخ نامعلوم مثل یک سال پیش. */
+export const HALF_LIFE_DAYS = 180;
+const UNKNOWN_CALL_AGE = 365;
+export const decayWeight = (days: number | null, halfLife: number) => 0.5 ** (Math.max(0, days ?? UNKNOWN_CALL_AGE) / Math.max(1, halfLife));
+/** یک «تماس فرضی» نیمه‌مثبت تا یک یا دو تماس امتیاز کامل یا صفر ندهد (۱ از ۱ ← ۰٫۷۵). */
+const smoothed = (hit: number, all: number) => clamp01((hit + 0.5) / (all + 1));
+const NOT_ANSWERED = new Set<string>(["no_answer", "unreachable", "unknown"]);
+const COOP_POSITIVE = new Set<string>(["interested", "sent_offer"]);
+const COOP_NEGATIVE = new Set<string>(["refused", "no_need"]);
 
 /** مقدار خام معیار (۰ تا ۱) یا null اگر داده نیست. */
 export type EvalResult = { value: number | null; note: string; na?: true };
@@ -197,10 +212,27 @@ export function evalCriterion(c: Criterion, f: CandidateFacts): EvalResult {
       if (f.textMatch != null) return { value: clamp01(f.textMatch), note: f.textMatch > 0 ? "شباهت متنی به نیاز" : "شباهتی به نیاز دیده نشد" };
       return { value: null, note: "داده‌ای نیست" };
     }
-    case "answer_rate":
+    case "answer_rate": {
       if (f.calls == null) return NA("تأمین‌کنندهٔ جدید");
-      if (f.calls === 0) return { value: null, note: "تماسی نبوده" };
-      return { value: clamp01((f.answered ?? 0) / f.calls), note: `${f.answered ?? 0} پاسخ از ${f.calls} تماس` };
+      if (f.calls === 0) return NA("هنوز تماسی نگرفته‌ایم");
+      const note = `${f.answered ?? 0} پاسخ از ${f.calls} تماس`;
+      if (!f.callHistory?.length) return { value: clamp01((f.answered ?? 0) / f.calls), note };
+      const half = p.halfLifeDays ?? HALF_LIFE_DAYS;
+      let all = 0, ans = 0;
+      for (const c of f.callHistory) { const w = decayWeight(c.d, half); all += w; if (!NOT_ANSWERED.has(c.o)) ans += w; }
+      return { value: smoothed(ans, all), note };
+    }
+    case "cooperation": {
+      if (f.calls == null) return NA("تأمین‌کنندهٔ جدید");
+      const half = p.halfLifeDays ?? HALF_LIFE_DAYS;
+      let pos = 0, neg = 0, nPos = 0, nNeg = 0;
+      for (const c of f.callHistory ?? []) {
+        const w = decayWeight(c.d, half);
+        if (COOP_POSITIVE.has(c.o)) { pos += w; nPos++; } else if (COOP_NEGATIVE.has(c.o)) { neg += w; nNeg++; }
+      }
+      if (!nPos && !nNeg) return NA("هنوز پاسخ روشنی نداده");
+      return { value: smoothed(pos, pos + neg), note: `${nPos} مثبت، ${nNeg} منفی` };
+    }
     case "deal_history":
       if (f.deals == null && f.partner == null) return NA("تأمین‌کنندهٔ جدید");
       if ((f.deals ?? 0) >= 2) return { value: 1, note: `${f.deals} توافق` };
@@ -360,7 +392,8 @@ export const newCriterionId = (kind: string) => `${kind}_${Date.now().toString(3
 export function makeCriterion(kind: CriterionKind, over: Partial<Criterion> = {}): Criterion {
   const defaults: Record<CriterionKind, Partial<Criterion>> = {
     product_match: { weight: 40, unknownAs: 0 },
-    answer_rate: { weight: 30, unknownAs: 0.33 },
+    answer_rate: { weight: 30, unknownAs: 0.33, params: { halfLifeDays: HALF_LIFE_DAYS } },
+    cooperation: { weight: 15, unknownAs: 0.3, params: { halfLifeDays: HALF_LIFE_DAYS } },
     deal_history: { weight: 20, unknownAs: 0 },
     active_list: { weight: 10, unknownAs: 0 },
     partner: { weight: 10, unknownAs: 0 },
@@ -387,6 +420,7 @@ export function defaultScoringConfig(): ScoringConfig {
     criteria: [
       makeCriterion("product_match", { id: "product_match", weight: 40 }),
       makeCriterion("answer_rate", { id: "answer_rate", weight: 30 }),
+      makeCriterion("cooperation", { id: "cooperation", weight: 15 }),
       makeCriterion("deal_history", { id: "deal_history", weight: 20 }),
       makeCriterion("active_list", { id: "active_list", weight: 10 }),
       makeCriterion("multi_source", { id: "multi_source", weight: 10, enabled: true }),
@@ -423,6 +457,7 @@ export function sanitizeConfig(raw: unknown): ScoringConfig {
     if (p.cities) params.cities = strs(p.cities, 30, 40);
     if (p.days != null) params.days = num(p.days, 1, 365, 30);
     if (p.span != null) params.span = num(p.span, 2, 200, 20);
+    if (p.halfLifeDays != null) params.halfLifeDays = num(p.halfLifeDays, 7, 730, HALF_LIFE_DAYS);
     if (p.trust && typeof p.trust === "object") params.trust = Object.fromEntries(Object.entries(p.trust).filter(([, v]) => typeof v === "number").map(([k, v]) => [k.slice(0, 30), num(v, 0, 1, 0.5)]));
     if (typeof p.prompt === "string") params.prompt = p.prompt.slice(0, 400);
     return [{
@@ -513,7 +548,7 @@ export const SCORING_TEMPLATES: { key: string; name: string; description: string
   {
     key: "history", name: "فقط سابقهٔ همکاری", description: "به تأمین‌کننده‌هایی که قبلاً با ما کار کرده‌اند و پاسخگو بوده‌اند وزن بیشتری می‌دهد؛ برای کارهای فوری.",
     build: () => ({ ...defaultScoringConfig(), criteria: [
-      makeCriterion("answer_rate", { id: "answer_rate", weight: 40 }), makeCriterion("deal_history", { id: "deal_history", weight: 40 }),
+      makeCriterion("answer_rate", { id: "answer_rate", weight: 40 }), makeCriterion("cooperation", { id: "cooperation", weight: 20 }), makeCriterion("deal_history", { id: "deal_history", weight: 40 }),
       makeCriterion("product_match", { id: "product_match", weight: 20 }), makeCriterion("recency", { id: "recency", weight: 10, params: { days: 14 } }),
       makeCriterion("contact_ready", { id: "contact_ready", weight: 10 }),
     ] }),

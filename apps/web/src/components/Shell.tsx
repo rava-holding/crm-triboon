@@ -230,7 +230,7 @@ function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => 
 
       {collapsed && tip && (
         <span role="tooltip" style={{ top: tip.y }}
-          className="pointer-events-none fixed right-[92px] z-50 -translate-y-1/2 whitespace-nowrap rounded-lg bg-navy-deep px-2.5 py-1.5 text-[11.5px] font-bold text-ink shadow-lg">
+          className="pointer-events-none fixed right-[92px] z-50 -translate-y-1/2 whitespace-nowrap rounded-xl popover px-3 py-1.5 text-[11.5px] font-bold text-navy">
           {tip.text}
         </span>
       )}

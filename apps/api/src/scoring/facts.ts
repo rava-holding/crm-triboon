@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { bestTextMatch, type CandidateFacts } from "@triboon/shared";
+import { bestTextMatch, type CallOutcome, type CandidateFacts } from "@triboon/shared";
 import type { Db } from "../db/client";
 import type { NeedContext } from "./need";
 
@@ -22,7 +22,7 @@ export async function supplierFacts(db: Db, requestId: number, supplierIds: stri
   const out = new Map<string, CandidateFacts>();
   if (!supplierIds.length) return out;
   const rows = await db.execute<{
-    id: string; name: string; domain: string | null; calls: number; answered: number; deals: number; partner: boolean; in_list: boolean;
+    id: string; name: string; domain: string | null; calls: number; answered: number; call_history: { d: number | null; o: CallOutcome }[] | null; deals: number; partner: boolean; in_list: boolean;
     exact: boolean; cat: boolean; grp: boolean; context: string | null; products: string[]; last_days: number | null; has_phone: boolean;
   }>(sql`
     with ${reqCte(requestId)},
@@ -30,6 +30,9 @@ export async function supplierFacts(db: Db, requestId: number, supplierIds: stri
     select s.id, s.name, s.domain,
       (select count(*)::int from call_logs cl where cl.supplier_id = s.id) calls,
       (select count(*)::int from call_logs cl where cl.supplier_id = s.id and cl.outcome not in ('no_answer','unreachable','unknown')) answered,
+      (select jsonb_agg(jsonb_build_object('d', h.d, 'o', h.o)) from (
+        select floor(extract(epoch from (now() - cl.called_at)) / 86400)::int d, cl.outcome o from call_logs cl
+        where cl.supplier_id = s.id order by cl.called_at desc nulls last limit 50) h) call_history,
       (select count(*)::int from deals d where d.supplier_id = s.id) deals,
       (s.partner_info is not null) partner,
       (s.domain is not null and exists (select 1 from active_items a where a.domain = s.domain)) in_list,
@@ -45,7 +48,7 @@ export async function supplierFacts(db: Db, requestId: number, supplierIds: stri
   for (const r of rows) {
     out.set(r.id, {
       name: r.name, domain: r.domain, evidence: r.products, contextText: r.context?.trim() || null,
-      exactProduct: r.exact, sameCategory: r.cat, sameGroup: r.grp, calls: r.calls, answered: r.answered, deals: r.deals, partner: r.partner,
+      exactProduct: r.exact, sameCategory: r.cat, sameGroup: r.grp, calls: r.calls, answered: r.answered, callHistory: r.call_history ?? [], deals: r.deals, partner: r.partner,
       inActiveList: r.in_list, daysSinceLastCall: r.last_days ?? null, hasPhone: r.has_phone,
     });
   }
