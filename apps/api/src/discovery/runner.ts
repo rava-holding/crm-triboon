@@ -1,6 +1,6 @@
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import type { AppDeps } from "../context";
-import { barterRequests, discoveryCandidates, discoveryJobs, leads, products, suppliers } from "../db/schema";
+import { discoveryCandidates, discoveryJobs, leads, suppliers } from "../db/schema";
 import { getCrmAdapter } from "../integrations/crm";
 import { readSetting } from "../routes/settings";
 import { searchWeb, hitsToShops } from "./websearch";
@@ -10,22 +10,21 @@ import { applyOverrides, sanitizeConfig, type ScoringConfig, type ScoringOverrid
 import { loadProfile } from "../scoring/profiles";
 import { aiConfig } from "../ai/llm";
 import { searchWithAiModel } from "./aisearch";
-import { loadRequestForQuery } from "./queries";
-import { MARKETPLACE_QUERIES, resolveQueries } from "./queries";
+import { MARKETPLACE_QUERIES, loadRequestForQuery, resolveQueries, type RequestForQuery } from "./queries";
+import { loadNeed } from "../scoring/need";
 import { enrichTopCandidates } from "./enrich";
 import { attachAiAnswers, attachSiteText, buildFacts, rankAll, type RawCandidate } from "../scoring/rank";
 
 /** جست‌وجوی وب برای یک نیاز؛ کار در پس‌زمینه اجرا می‌شود و پیشرفت در discovery_jobs می‌نشیند. امتیاز با پروفایل انتخابی (و تغییرات همین اجرا) محاسبه می‌شود. */
 export async function startDiscovery(deps: AppDeps, requestId: number, userId: string, opts: { profileId?: number | null; overrides?: ScoringOverrides | null } = {}): Promise<number> {
-  const [req] = await deps.db.select({ title: barterRequests.title, product: products.name, searchQueries: barterRequests.searchQueries }).from(barterRequests)
-    .leftJoin(products, eq(products.id, barterRequests.productId)).where(eq(barterRequests.id, requestId));
+  const req = await loadRequestForQuery(deps, requestId);
   if (!req) throw new Error("نیاز پیدا نشد");
   const queries = resolveQueries(req);
   const query = queries[0] ?? req.title;
   const profile = await loadProfile(deps.db, opts.profileId);
   const cfg = applyOverrides(sanitizeConfig(profile.config), opts.overrides);
   const [job] = await deps.db.insert(discoveryJobs).values({ requestId, query, startedBy: userId, profileId: profile.id, profileSnapshot: cfg }).returning({ id: discoveryJobs.id });
-  void runJob(deps, job.id, requestId, queries, req.title, cfg).catch(async (e) => {
+  void runJob(deps, job.id, requestId, queries, req, cfg).catch(async (e) => {
     await deps.db.update(discoveryJobs).set({ status: "failed", finishedAt: new Date(), log: sql`${discoveryJobs.log} || ${JSON.stringify([`خطا: ${e instanceof Error ? e.message : String(e)}`])}::jsonb` }).where(eq(discoveryJobs.id, job.id));
   });
   return job.id;
@@ -33,7 +32,8 @@ export async function startDiscovery(deps: AppDeps, requestId: number, userId: s
 
 const fillQuery = (tpl: string, product: string) => tpl.replace(/\{product\}/g, product).trim();
 
-async function runJob(deps: AppDeps, jobId: number, requestId: number, queries: string[], title: string, cfg: ScoringConfig) {
+async function runJob(deps: AppDeps, jobId: number, requestId: number, queries: string[], req: RequestForQuery, cfg: ScoringConfig) {
+  const title = req.title;
   const { db } = deps;
   const lines: string[] = [];
   const log = (m: string) => { lines.push(m); };
@@ -46,13 +46,13 @@ async function runJob(deps: AppDeps, jobId: number, requestId: number, queries: 
   const shopsPerProduct = src.shopsPerProduct ?? Number(await readSetting(db, "discovery.shopsPerProduct"));
   if (src.torob) {
     for (const q of queries.slice(0, MARKETPLACE_QUERIES)) {
-      try { found.push(...await searchTorob(q, { products, shopsPerProduct }, log)); }
+      try { found.push(...await searchTorob(q, { products, shopsPerProduct, category: req.torobRef }, log)); }
       catch (e) { log(`ترب: ${e instanceof Error ? e.message : "خطا"}`); }
     }
   }
   if (src.emalls && (await readSetting(db, "discovery.emallsEnabled"))) {
     for (const q of queries.slice(0, MARKETPLACE_QUERIES)) {
-      try { found.push(...await searchEmalls(q, { products, shopsPerProduct }, log)); }
+      try { found.push(...await searchEmalls(q, { products, shopsPerProduct, category: req.emallsRef }, log)); }
       catch (e) { log(`ایمالز: ${e instanceof Error ? e.message : "خطا"}`); }
     }
   }
@@ -130,8 +130,8 @@ async function runJob(deps: AppDeps, jobId: number, requestId: number, queries: 
 
   // امتیازدهی با پروفایل: سایت‌ها و پاسخ هوشمند فقط وقتی معیارش هست
   await attachSiteText(cfg, fresh, log);
-  const aiScored = await attachAiAnswers(deps, cfg, title, fresh, log, requestId);
-  const facts = await buildFacts(deps, requestId, title, fresh);
+  const aiScored = await attachAiAnswers(deps, cfg, await loadNeed(db, requestId), fresh, log, requestId);
+  const facts = await buildFacts(deps, requestId, fresh);
 
   const crm = await getCrmAdapter(deps);
   const ranked = rankAll(cfg, fresh, facts);

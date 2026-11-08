@@ -6,6 +6,7 @@ import { aiUsage, barterRequests, discoveryCandidates, discoveryJobs } from "../
 import { aiCriteria, sanitizeConfig } from "@triboon/shared";
 import { loadProfile } from "../scoring/profiles";
 import { scoreWithModel, type RawCandidate } from "../scoring/rank";
+import { loadNeed } from "../scoring/need";
 import { audit } from "../lib/audit";
 import { fail } from "../context";
 import { getCrmAdapter } from "../integrations/crm";
@@ -79,6 +80,7 @@ export function integrationRoutes(deps: AppDeps) {
       const { db } = deps;
       const [req] = await db.select({ title: barterRequests.title }).from(barterRequests).where(eq(barterRequests.id, body.requestId));
       if (!req) fail(404, "نیاز پیدا نشد");
+      const need = await loadNeed(db, body.requestId);
       const rows = await db.select().from(discoveryCandidates).where(and(eq(discoveryCandidates.requestId, body.requestId), eq(discoveryCandidates.status, "pending"))).orderBy(desc(discoveryCandidates.score)).limit(body.limit ?? 20);
       if (!rows.length) fail(400, "این نیاز کاندید کشف‌شده ندارد؛ اول یک کشف اجرا کنید");
       const [job] = await db.select().from(discoveryJobs).where(eq(discoveryJobs.requestId, body.requestId)).orderBy(desc(discoveryJobs.id)).limit(1);
@@ -94,7 +96,7 @@ export function integrationRoutes(deps: AppDeps) {
       const results: Result[] = [];
       for (const model of body.models) {
         try {
-          const r = await scoreWithModel(deps, model, req.title, criteria, raws, body.requestId);
+          const r = await scoreWithModel(deps, model, need, criteria, raws, body.requestId);
           results.push({ ...r.usage, model, ok: true, answers: r.answers, siteOmitted: r.siteOmitted, preview: r.preview });
         } catch (e) { results.push({ model, ok: false, error: e instanceof AiError ? e.message : "خطا", answers: [] }); }
       }

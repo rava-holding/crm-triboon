@@ -80,7 +80,7 @@ describe.skipIf(!url)("catalog (integration)", () => {
     const merged = await json(await post(`/catalog/products/${mic2.id}/merge`, sara, { intoId: mic.id }));
     expect(merged).toMatchObject({ suppliers: 1, requests: 1 });
     const detail = await json(await call(`/suppliers/${s1.id}`, { cookie: sara }));
-    expect(detail.productItems).toEqual([{ id: mic.id, name: "میکروفون", categoryId: sub.id }]);
+    expect(detail.productItems).toEqual([{ id: mic.id, name: "میکروفون", categoryId: sub.id, source: "manual" }]);
     expect((await json(await call(`/requests/${r.id}`, { cookie: sara }))).productId).toBe(mic.id);
     const again = await json(await post("/catalog/products", sara, { name: "میکروفن" }));
     expect(again).toMatchObject({ id: mic.id, existing: true });

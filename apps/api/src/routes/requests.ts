@@ -4,7 +4,7 @@ import { z } from "zod";
 import { OUTCOME_LABELS, REQUEST_STATUS_LABELS, STAGES, can, PRIORITIES, REQUEST_KINDS, REQUEST_STATUSES, type CallOutcome, type CandidateDto, type LeadCardDto, type Priority, type Purpose, type RequestDetailDto, type RequestItemDto, type RequestKind, type RequestStatus, type StageId, type TimelineItemDto } from "@triboon/shared";
 import { HTTPException } from "hono/http-exception";
 import { bodyLimit } from "hono/body-limit";
-import { auditLog, barterRequests, categories, leads, organizations, products, requestAttachments, requestPurposes, users } from "../db/schema";
+import { auditLog, barterRequests, categories, leads, organizations, requestAttachments, requestProducts, requestPurposes, users } from "../db/schema";
 import { fail, parseBody, type AppDeps, type AppEnv } from "../context";
 import { audit } from "../lib/audit";
 import { recordLeadEvents } from "../lib/lead-events";
@@ -14,7 +14,10 @@ import { requireAuth, requirePerm } from "../auth/middleware";
 import { ATTACH_MAX, cleanFilename, fileResponse, sniffMime } from "../lib/files";
 import { sanitizeConfig, scoreCandidate, type ScoringConfig } from "@triboon/shared";
 import { loadProfile } from "../scoring/profiles";
-import { supplierFacts, withTextMatch } from "../scoring/facts";
+import { reqCte, supplierFacts, withTextMatch } from "../scoring/facts";
+import { loadNeed } from "../scoring/need";
+import { suggestFromLeads } from "../catalog/tagging";
+import { resolveProductIds } from "./suppliers";
 import { MAX_QUERIES, cleanQueries } from "../discovery/queries";
 
 /** فقط http/https؛ از javascript: و data: جلوگیری می‌شود. */
@@ -27,12 +30,36 @@ const Extras = {
   kind: z.enum(REQUEST_KINDS).nullable().optional(),
   dueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "تاریخ نامعتبر است").refine((d) => !Number.isNaN(Date.parse(d)), "تاریخ نامعتبر است").nullable().optional(),
 };
+/** محصولات نیاز: productIds (تا ۱۰ مورد)؛ productId قدیمی (فرم و MCP قدیم) هم پذیرفته و به اولین محصول تبدیل می‌شود. */
+const ProductFields = {
+  productId: z.number().int().positive().nullable().optional(),
+  productIds: z.array(z.number().int().positive()).max(10, "حداکثر ۱۰ محصول").optional(),
+  /** نام محصول (MCP)؛ نامِ ناموجود محصول تازه می‌سازد */
+  productNames: z.array(z.string().trim().min(2).max(80)).max(10).optional(),
+};
+/** undefined = دست‌نخورده؛ [] = پاک‌شدن. اولین شناسه = محصول اصلی. */
+async function wantedProducts(db: AppDeps["db"], b: { productId?: number | null; productIds?: number[]; productNames?: string[] }, actorId: string): Promise<number[] | undefined> {
+  if (b.productIds === undefined && b.productId === undefined && b.productNames === undefined) return undefined;
+  const ids = b.productIds ?? (b.productId ? [b.productId] : []);
+  const out = await db.transaction((tx) => resolveProductIds(tx, { productIds: ids, productNames: b.productNames }, actorId));
+  if ((out?.length ?? 0) > 10) fail(400, "حداکثر ۱۰ محصول", { productIds: "حداکثر ۱۰" });
+  return out ?? [];
+}
+type DbConn = AppDeps["db"] | Parameters<Parameters<AppDeps["db"]["transaction"]>[0]>[0];
+/** محصولات نیاز را جایگزین می‌کند و product_id (محصول اصلی) را اولین می‌گذارد. */
+async function setRequestProducts(db: DbConn, requestId: number, ids: number[]) {
+  await db.delete(requestProducts).where(eq(requestProducts.requestId, requestId));
+  if (ids.length) await db.insert(requestProducts).values(ids.map((productId) => ({ requestId, productId })));
+  await db.update(barterRequests).set({ productId: ids[0] ?? null }).where(eq(barterRequests.id, requestId));
+}
+
 const DetailsBody = z.object({
   ...Extras,
   title: z.string().trim().min(2, "عنوان نیاز را وارد کنید").max(200).optional(),
   description: z.string().trim().max(4000).nullable().optional(),
   links: z.array(LinkItem).max(10).optional(),
-  productId: z.number().int().positive().nullable().optional(),
+  ...ProductFields,
+  categoryId: z.number().int().positive().nullable().optional(),
   quantity: z.string().trim().max(100).nullable().optional(),
   estimatedValue: z.number().int().positive().max(1e13).nullable().optional(),
   organizationId: z.number().int().positive().nullable().optional(),
@@ -42,7 +69,7 @@ const CreateBody = z.object({
   ...Extras,
   title: z.string().trim().min(2, "عنوان نیاز را وارد کنید").max(200),
   purpose: z.string().trim().min(1).max(40).optional(),
-  productId: z.number().int().positive().nullable().optional(),
+  ...ProductFields,
   categoryId: z.number().int().positive().nullable().optional(),
   quantity: z.string().trim().max(100).nullable().optional(),
   estimatedValue: z.number().int().positive().max(1e13).nullable().optional(),
@@ -58,7 +85,7 @@ const AddLeadsBody = z.object({ supplierIds: z.array(z.string().uuid("شناسه
 export type ReqRow = {
   assignee_id: string | null; assignee: string | null; assigned_at: string | null; assigned_by: string | null; status: RequestStatus;
   id: number; code: string; title: string; organization_id: number | null; organization: string | null; purpose: Purpose;
-  product: string | null; category: string | null; quantity: string | null; estimated_value: string | null; created_at: string;
+  product: string | null; category: string | null; category_id: number | null; products: { id: number; name: string }[] | null; quantity: string | null; estimated_value: string | null; created_at: string;
   priority: Priority; kind: RequestKind | null; due_date: string | null;
   total: number; active: number; won: number; lost: number;
   stages: Partial<Record<StageId, number>> | null;
@@ -66,7 +93,10 @@ export type ReqRow = {
 
 export const REQUEST_SELECT = sql`
   select r.assignee_id, ua.name assignee, r.assigned_at, r.assigned_by, r.status, r.id, r.code, r.title, r.organization_id, o.name organization, r.purpose, p.name product,
-         coalesce(c.name, pc.name) category, r.quantity, r.estimated_value::text, r.created_at, r.priority, r.kind, r.due_date::text,
+         (select case when cc.parent_id is null then cc.name else (select name from categories where id = cc.parent_id) || ' › ' || cc.name end from categories cc where cc.id = coalesce(r.category_id, p.category_id)) category, r.category_id,
+         (select coalesce(jsonb_agg(jsonb_build_object('id', x.id, 'name', x.name) order by (x.id = r.product_id) desc, x.name), '[]'::jsonb) from products x
+            where x.id in (select rp.product_id from request_products rp where rp.request_id = r.id union select r.product_id where r.product_id is not null)) products,
+         r.quantity, r.estimated_value::text, r.created_at, r.priority, r.kind, r.due_date::text,
          (select count(*)::int from leads l where l.request_id = r.id) total,
          (select count(*)::int from leads l where l.request_id = r.id and l.stage not in ('won','lost')) active,
          (select count(*)::int from leads l where l.request_id = r.id and l.stage = 'won') won,
@@ -75,14 +105,12 @@ export const REQUEST_SELECT = sql`
   from barter_requests r
   left join organizations o on o.id = r.organization_id
   left join users ua on ua.id = r.assignee_id
-  left join products p on p.id = r.product_id
-  left join categories c on c.id = r.category_id
-  left join categories pc on pc.id = p.category_id`;
+  left join products p on p.id = r.product_id`;
 
 export const toRequestItem = (r: ReqRow): RequestItemDto => ({
   assigneeId: r.assignee_id, assignee: r.assignee, assignedAt: toIso(r.assigned_at), assignedById: r.assigned_by, status: r.status,
   id: r.id, code: r.code, title: r.title, organizationId: r.organization_id, organization: r.organization, purpose: r.purpose,
-  product: r.product, category: r.category, quantity: r.quantity, estimatedValue: r.estimated_value ? Number(r.estimated_value) : null,
+  product: r.product, category: r.category, products: r.products ?? [], categoryId: r.category_id, quantity: r.quantity, estimatedValue: r.estimated_value ? Number(r.estimated_value) : null,
   createdAt: toIso(r.created_at)!, priority: r.priority, kind: r.kind, dueDate: r.due_date, leads: { total: r.total, active: r.active, won: r.won, lost: r.lost },
   stages: r.stages ?? {},
 });
@@ -127,18 +155,21 @@ export async function internalCandidates(deps: AppDeps, id: number, cfg: Scoring
   const { db } = deps;
   const like = q ? `%${q.replace(/[%_\\\\]/g, "\\$&")}%` : null;
   const ids = await db.execute<{ id: string }>(sql`
-    with req as (select r.product_id, coalesce(r.category_id, p.category_id) category_id, (select coalesce(c.parent_id, c.id) from categories c where c.id = coalesce(r.category_id, p.category_id)) group_id from barter_requests r left join products p on p.id = r.product_id where r.id = ${id})
+    with ${reqCte(id)}
     select s.id from suppliers s
     where not s.do_not_contact
       and not exists (select 1 from leads l where l.request_id = ${id} and l.supplier_id = s.id)
       ${like ? sql`and (s.name ilike ${like} or s.domain ilike ${like})` : sql``}
       -- جست‌وجو فقط روی همین مجموعهٔ هم‌محصول/هم‌دسته می‌گردد، نه کل تأمین‌کننده‌ها
-      and (exists (select 1 from supplier_products sp, req where sp.supplier_id = s.id and (sp.product_id = req.product_id)) or exists (select 1 from supplier_products sp join products p on p.id = sp.product_id, req where sp.supplier_id = s.id and p.category_id = req.category_id) or exists (select 1 from supplier_products sp join products p on p.id = sp.product_id join categories pc on pc.id = p.category_id, req where sp.supplier_id = s.id and coalesce(pc.parent_id, pc.id) = req.group_id) or (select product_id is null and category_id is null from req))
+      and (exists (select 1 from supplier_products sp where sp.supplier_id = s.id and sp.product_id in (select product_id from req_products))
+        or exists (select 1 from supplier_products sp join products p on p.id = sp.product_id where sp.supplier_id = s.id and p.category_id in (select id from req_cats))
+        or exists (select 1 from supplier_products sp join products p on p.id = sp.product_id join categories pc on pc.id = p.category_id where sp.supplier_id = s.id and coalesce(pc.parent_id, pc.id) in (select id from req_groups))
+        or (not exists (select 1 from req_products) and not exists (select 1 from req_cats)))
     order by (select count(*) from call_logs cl where cl.supplier_id = s.id) desc
     limit 600`);
   const facts = await supplierFacts(db, id, ids.map((r) => r.id));
-  const [reqRow] = await db.select({ title: barterRequests.title }).from(barterRequests).where(eq(barterRequests.id, id));
-  const list = [...facts.entries()].map(([supplierId, f]) => ({ supplierId, f: withTextMatch(f, reqRow?.title ?? "") }));
+  const need = await loadNeed(db, id);
+  const list = [...facts.entries()].map(([supplierId, f]) => ({ supplierId, f: withTextMatch(f, need) }));
   const scored = list.map(({ supplierId, f }) => ({ supplierId, f, r: scoreCandidate(cfg, f) }))
     .filter((x) => !x.r.excluded && x.r.score >= cfg.minScore)
     .sort((a, b) => b.r.score - a.r.score || (b.f.calls ?? 0) - (a.f.calls ?? 0)).slice(0, cfg.maxResults);
@@ -234,7 +265,7 @@ export function requestRoutes(deps: AppDeps) {
       const attachments = await db.select({ id: requestAttachments.id, filename: requestAttachments.filename, mime: requestAttachments.mime, size: requestAttachments.size })
         .from(requestAttachments).where(eq(requestAttachments.requestId, id)).orderBy(requestAttachments.id);
       const detail: RequestDetailDto = {
-        ...toRequestItem(row), leadCards, description: extra?.description ?? null, links: extra?.links ?? [], searchQueries: extra?.searchQueries ?? [], productId: extra?.productId ?? null,
+        ...toRequestItem(row), leadCards, description: extra?.description ?? null, links: extra?.links ?? [], searchQueries: extra?.searchQueries ?? [], productId: extra?.productId ?? null, productIds: row.products?.map((p) => p.id) ?? [],
         attachments, canEdit: canEditRequest(me, { assigneeId: row.assignee_id, createdBy: extra?.createdBy ?? null, organizationId: row.organization_id }),
       };
       return c.json(detail);
@@ -250,10 +281,8 @@ export function requestRoutes(deps: AppDeps) {
         const [o] = await db.select({ id: organizations.id }).from(organizations).where(eq(organizations.id, organizationId));
         if (!o) fail(400, "سازمان نامعتبر است", { organizationId: "نامعتبر" });
       }
-      if (body.productId) {
-        const [p] = await db.select({ id: products.id }).from(products).where(eq(products.id, body.productId));
-        if (!p) fail(400, "محصول نامعتبر است", { productId: "نامعتبر" });
-      }
+      const productIds = (await wantedProducts(db, body, me.id)) ?? [];
+      const mainProduct = productIds[0] ?? null;
       if (body.categoryId) {
         const [ct] = await db.select({ id: categories.id }).from(categories).where(eq(categories.id, body.categoryId));
         if (!ct) fail(400, "دسته نامعتبر است", { categoryId: "نامعتبر" });
@@ -261,10 +290,10 @@ export function requestRoutes(deps: AppDeps) {
       const purpose = body.purpose ?? "unknown";
       const [pRow] = await db.select({ active: requestPurposes.active }).from(requestPurposes).where(eq(requestPurposes.key, purpose));
       if (!pRow || !pRow.active) fail(400, "هدف نامعتبر است", { purpose: "نامعتبر" });
-      if (body.productId && !body.allowDuplicate) {
+      if (mainProduct && !body.allowDuplicate) {
         // نیاز مشابه (همان سازمان، هدف و محصول) هنوز باز است؟ اول هشدار می‌دهیم، کاربر می‌تواند بازهم ثبت کند
         const [dup] = await db.select({ id: barterRequests.id, code: barterRequests.code, title: barterRequests.title }).from(barterRequests).where(sql`
-          ${barterRequests.productId} = ${body.productId} and ${barterRequests.purpose} = ${body.purpose ?? "unknown"}
+          ${barterRequests.productId} = ${mainProduct} and ${barterRequests.purpose} = ${body.purpose ?? "unknown"}
           and ${barterRequests.organizationId} is not distinct from ${organizationId} and ${barterRequests.status} in ('open','in_progress')`);
         if (dup) throw new HTTPException(409, { res: Response.json({ error: `نیاز بازِ مشابهی با کد ${dup.code} وجود دارد`, duplicate: dup }, { status: 409 }) });
       }
@@ -272,12 +301,13 @@ export function requestRoutes(deps: AppDeps) {
         await tx.execute(sql`select pg_advisory_xact_lock(7001)`);
         const [{ next }] = await tx.execute<{ next: number }>(sql`select coalesce(max(substring(code from 5)::int), 1000) + 1 as next from barter_requests where code ~ '^BTR-[0-9]+$'`);
         const [row] = await tx.insert(barterRequests).values({
-          code: `BTR-${next}`, organizationId, purpose, priority: body.priority ?? "medium", kind: body.kind ?? null, dueDate: body.dueDate ?? null, title: body.title, productId: body.productId ?? null, categoryId: body.categoryId ?? null,
+          code: `BTR-${next}`, organizationId, purpose, priority: body.priority ?? "medium", kind: body.kind ?? null, dueDate: body.dueDate ?? null, title: body.title, productId: mainProduct, categoryId: body.categoryId ?? null,
           quantity: body.quantity || null, estimatedValue: body.estimatedValue ?? null, source: "manual", createdBy: me.id,
           description: body.description || null, links: (body.links ?? []).map((l) => ({ url: l.url, title: l.title || null })), searchQueries: cleanQueries(body.searchQueries ?? []),
           // کارشناسی که نیاز را ثبت می‌کند خودش مسئولش است؛ نیاز شرکت‌های گروه و مدیر را مدیر اساین می‌کند
           ...(me.role === "specialist" ? { assigneeId: me.id, assignedBy: me.id, assignedAt: new Date() } : {}),
         }).returning({ id: barterRequests.id });
+        if (productIds.length) await tx.insert(requestProducts).values(productIds.map((productId) => ({ requestId: row.id, productId })));
         await audit(tx, { actorId: me.id, action: "create", entity: "request", entityId: String(row.id), after: body });
         return row;
       });
@@ -333,9 +363,10 @@ export function requestRoutes(deps: AppDeps) {
       const body = await parseBody(c, DetailsBody);
       const [before] = await db.select().from(barterRequests).where(eq(barterRequests.id, id));
       if (!before || !canEditRequest(me, before)) fail(404, "نیاز پیدا نشد");
-      if (body.productId) {
-        const [p] = await db.select({ id: products.id, categoryId: products.categoryId }).from(products).where(eq(products.id, body.productId));
-        if (!p) fail(400, "محصول نامعتبر است", { productId: "نامعتبر" });
+      const productIds = await wantedProducts(db, body, me.id);
+      if (body.categoryId) {
+        const [ct] = await db.select({ id: categories.id }).from(categories).where(eq(categories.id, body.categoryId));
+        if (!ct) fail(400, "دسته نامعتبر است", { categoryId: "نامعتبر" });
       }
       if (body.organizationId !== undefined) {
         if (!can(me.role, "pipeline.work")) fail(403, "تغییر سازمان فقط برای تیم تهاتر است");
@@ -348,7 +379,7 @@ export function requestRoutes(deps: AppDeps) {
       if (body.title !== undefined) patch.title = body.title;
       if (body.description !== undefined) patch.description = body.description || null;
       if (body.links !== undefined) patch.links = body.links.map((l) => ({ url: l.url, title: l.title || null }));
-      if (body.productId !== undefined) patch.productId = body.productId;
+      if (body.categoryId !== undefined) patch.categoryId = body.categoryId;
       if (body.searchQueries !== undefined) patch.searchQueries = cleanQueries(body.searchQueries);
       if (body.quantity !== undefined) patch.quantity = body.quantity || null;
       if (body.estimatedValue !== undefined) patch.estimatedValue = body.estimatedValue;
@@ -356,7 +387,10 @@ export function requestRoutes(deps: AppDeps) {
       if (body.priority !== undefined) patch.priority = body.priority;
       if (body.kind !== undefined) patch.kind = body.kind;
       if (body.dueDate !== undefined) patch.dueDate = body.dueDate;
-      if (Object.keys(patch).length) await db.update(barterRequests).set(patch).where(eq(barterRequests.id, id));
+      await db.transaction(async (tx) => {
+        if (Object.keys(patch).length) await tx.update(barterRequests).set(patch).where(eq(barterRequests.id, id));
+        if (productIds) await setRequestProducts(tx, id, productIds);
+      });
       await audit(db, {
         actorId: me.id, action: "update_details", entity: "request", entityId: String(id),
         before: { title: before.title, productId: before.productId, organizationId: before.organizationId, quantity: before.quantity, estimatedValue: before.estimatedValue },
@@ -557,7 +591,8 @@ export function requestRoutes(deps: AppDeps) {
       const ownerId = reqRow?.assigneeId ?? c.var.user.id;
       const added = await db.insert(leads).values(body.supplierIds.map((supplierId) => ({
         requestId: id, supplierId, ownerId, stage: "new" as const,
-      }))).onConflictDoNothing().returning({ id: leads.id });
+      }))).onConflictDoNothing().returning({ id: leads.id, supplierId: leads.supplierId });
+      await suggestFromLeads(db, added.map((l) => l.supplierId), id);
       await recordLeadEvents(db, added.map((l) => ({ leadId: l.id, requestId: id, type: "created" as const, toStage: "new", toOwner: ownerId, actorId: c.var.user.id })));
       if (added.length && reqRow?.status === "open") await db.update(barterRequests).set({ status: "in_progress" }).where(eq(barterRequests.id, id));
       await audit(db, { actorId: c.var.user.id, action: "add_leads", entity: "request", entityId: String(id), after: { count: added.length } });

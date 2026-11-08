@@ -134,7 +134,7 @@ export function scoringRoutes(deps: AppDeps) {
       const notes: string[] = [];
       await attachSiteText(body.config, [raw], (m) => notes.push(m));
       if (!raw.siteText && body.config.fetchSites) raw.siteText = await fetchSiteText(domain);
-      const facts = await buildFacts(deps, body.requestId, req.title, [raw]);
+      const facts = await buildFacts(deps, body.requestId, [raw]);
       const [r] = rankAll(body.config, [raw], facts, { keepExcluded: true });
       return c.json({ domain, existing: !!ex, siteRead: !!raw.siteText, score: r.score, excluded: r.excluded, excludedReason: r.excludedReason, breakdown: r.breakdown, notes });
     });

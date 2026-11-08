@@ -15,6 +15,8 @@ import { readSetting } from "./settings";
 import { normalizeDomain } from "@triboon/shared";
 import { loadProfile } from "../scoring/profiles";
 import { scoringProfiles as scoringProfilesT } from "../db/schema";
+import { loadNeed } from "../scoring/need";
+import { suggestFromLeads } from "../catalog/tagging";
 import { attachSiteText, buildFacts, rankAll, type RawCandidate } from "../scoring/rank";
 import { asc } from "drizzle-orm";
 import { HTTPException } from "hono/http-exception";
@@ -124,10 +126,12 @@ export function discoveryRoutes(deps: AppDeps) {
       const rows = await db.select({ j: discoveryJobs, r: barterRequests, product: products.name }).from(discoveryJobs)
         .innerJoin(barterRequests, eq(barterRequests.id, discoveryJobs.requestId)).leftJoin(products, eq(products.id, barterRequests.productId))
         .where(eq(discoveryJobs.status, "waiting_agent")).orderBy(discoveryJobs.id).limit(50);
+      const needs = new Map(await Promise.all([...new Set(rows.map((x) => x.r.id))].map(async (rid) => [rid, await loadNeed(db, rid)] as const)));
       return c.json(rows.map(({ j, r, product }) => {
+        const need = needs.get(r.id)!;
         const cfg = j.profileSnapshot ? sanitizeConfig(j.profileSnapshot) : null;
         return {
-          taskId: j.id, requestId: r.id, code: r.code, title: r.title, searchQueries: resolveQueries({ title: r.title, product, searchQueries: r.searchQueries }), product, description: r.description, links: r.links, quantity: r.quantity, estimatedValue: r.estimatedValue, createdAt: j.startedAt.toISOString(),
+          taskId: j.id, requestId: r.id, code: r.code, title: r.title, searchQueries: resolveQueries({ title: r.title, product, searchQueries: r.searchQueries, products: need.products }), product, products: need.products.map((p) => ({ name: p.name, keywords: p.keywords })), category: need.category && { path: need.category.path, keywords: need.category.keywords }, description: r.description, links: r.links, quantity: r.quantity, estimatedValue: r.estimatedValue, createdAt: j.startedAt.toISOString(),
           // معیارهای مهم کاربر برای این جست‌وجو؛ ایجنت باید برای هر کاندید به همین معیارها پاسخ ۰ تا ۱ بدهد
           scoring: cfg && {
             criteria: cfg.criteria.filter((x) => x.enabled && ["keyword", "ai", "site_signal", "city"].includes(x.kind)).map((x) => ({ id: x.id, label: x.label, kind: x.kind, mode: x.mode, weight: x.weight, question: x.params.prompt || undefined, keywords: x.params.keywords, signal: x.params.signal, cities: x.params.cities })),
@@ -172,7 +176,6 @@ export function discoveryRoutes(deps: AppDeps) {
       const [waitingJob] = await db.select().from(discoveryJobs).where(and(eq(discoveryJobs.requestId, requestId), eq(discoveryJobs.status, "waiting_agent"))).orderBy(desc(discoveryJobs.id)).limit(1);
       const profile = await loadProfile(db, waitingJob?.profileId);
       const cfg = waitingJob?.profileSnapshot ? sanitizeConfig(waitingJob.profileSnapshot) : sanitizeConfig(profile.config);
-      const [reqTitle] = await db.select({ title: barterRequests.title }).from(barterRequests).where(eq(barterRequests.id, requestId));
       const raws: RawCandidate[] = fresh.map(([domain, cand], i) => ({
         name: cand.name, domain, city: cand.city ?? null, sources: [`agent:${client}`], rank: i, evidence: [cand.reason, ...(cand.evidenceUrls ?? [])].filter((x): x is string => !!x),
         existingSupplierId: exBy.get(domain)?.id ?? null, siteText: cand.siteText ?? null,
@@ -182,7 +185,7 @@ export function discoveryRoutes(deps: AppDeps) {
         },
       }));
       await attachSiteText(cfg, raws, () => undefined, 30);
-      const facts = await buildFacts(deps, requestId, reqTitle?.title ?? "", raws);
+      const facts = await buildFacts(deps, requestId, raws);
       const ranked = rankAll(cfg, raws, facts);
       const log = [`ایجنت «${client}»: ${body.candidates.length} کاندید ارسال شد، ${fresh.length} مورد تازه، ${ranked.length} مورد بعد از فیلتر پروفایل «${profile.name}»`, ...(marketplaces ? [`${marketplaces} بازارچه یا سایت خارجی کنار گذاشته شد`] : []), ...(invalid ? [`${invalid} دامنهٔ نامعتبر رد شد`] : [])];
       const jobId = await db.transaction(async (tx) => {
@@ -225,7 +228,7 @@ export function discoveryRoutes(deps: AppDeps) {
         return { name: r.name, domain: r.domain, city: r.city, sources: f.sources ?? r.source.split("+"), rank: f.rank ?? null, evidence: f.evidence ?? (r.evidence ? [r.evidence] : []), existingSupplierId: r.existingSupplierId, siteText: f.siteText ?? null, external: f.external };
       });
       await attachSiteText(cfg, raws, () => undefined, 40);
-      const facts = await buildFacts(deps, requestId, req.title, raws);
+      const facts = await buildFacts(deps, requestId, raws);
       const ranked = rankAll(cfg, raws, facts, { keepExcluded: true });
       const byDomain = new Map(ranked.map((r) => [r.raw.domain, r]));
       let hidden = 0;
@@ -290,6 +293,7 @@ export function discoveryRoutes(deps: AppDeps) {
           const added = await tx.insert(leads).values({ requestId: r.requestId, supplierId, ownerId, stage: "new" }).onConflictDoNothing().returning({ id: leads.id });
           await recordLeadEvents(tx, added.map((l) => ({ leadId: l.id, requestId: r.requestId, type: "created" as const, toStage: "new", toOwner: ownerId, actorId: c.var.user.id })));
           leadsCreated += added.length;
+          if (added.length) await suggestFromLeads(tx, [supplierId], r.requestId);
           await tx.update(discoveryCandidates).set({ status: "approved", decidedBy: c.var.user.id, existingSupplierId: supplierId }).where(eq(discoveryCandidates.id, r.id));
         }
         await audit(tx, { actorId: c.var.user.id, action: `discovery_${body.action}`, entity: "discovery", after: { ids: rows.map((r) => r.id) } });

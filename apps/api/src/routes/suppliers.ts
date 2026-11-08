@@ -1,8 +1,9 @@
 import { Hono } from "hono";
 import { and, asc, desc, eq, inArray, sql, type SQL } from "drizzle-orm";
 import { z } from "zod";
-import { formatPhone, normalizeDomain, normalizePhone, squashKey } from "@triboon/shared";
-import { barterRequests, callLogs, categories, contacts, leads, organizations, productAliases, products, supplierProducts, suppliers, users } from "../db/schema";
+import { formatPhone, normalizeDomain, normalizePhone, squashKey, type ProductLinkSource, type ProductSuggestionDto } from "@triboon/shared";
+import { decideSuggestion, suggestSupplierProducts } from "../catalog/tagging";
+import { barterRequests, callLogs, categories, contacts, leads, organizations, productAliases, products, supplierProductSuggestions, supplierProducts, suppliers, users } from "../db/schema";
 import { fail, parseBody, type AppDeps, type AppEnv } from "../context";
 import { audit } from "../lib/audit";
 import { toIso } from "../lib/time";
@@ -52,7 +53,7 @@ const CreateBody = z.object({
 
 type Tx = Parameters<Parameters<AppDeps["db"]["transaction"]>[0]>[0];
 /** شناسهٔ محصولات از productIds و productNames؛ شناسهٔ ناموجود ← ۴۰۰، نام ناموجود ساخته می‌شود. */
-async function resolveProductIds(tx: Tx, body: { productIds?: number[]; productNames?: string[] }, actorId: string): Promise<number[] | undefined> {
+export async function resolveProductIds(tx: Tx, body: { productIds?: number[]; productNames?: string[] }, actorId: string): Promise<number[] | undefined> {
   if (body.productIds === undefined && body.productNames === undefined) return undefined;
   const ids = new Set(body.productIds ?? []);
   if (ids.size) {
@@ -74,9 +75,14 @@ async function resolveProductIds(tx: Tx, body: { productIds?: number[]; productN
   }
   return [...ids];
 }
+/** فهرست محصولات را جایگزین می‌کند؛ منبع برچسب‌های ماندنی حفظ می‌شود و پیشنهادهای معلق همان محصولات دیگر لازم نیست. */
 const setSupplierProducts = async (tx: Tx, supplierId: string, ids: number[]) => {
+  const prev = new Map((await tx.select({ id: supplierProducts.productId, source: supplierProducts.source }).from(supplierProducts).where(eq(supplierProducts.supplierId, supplierId))).map((r) => [r.id, r.source]));
   await tx.delete(supplierProducts).where(eq(supplierProducts.supplierId, supplierId));
-  if (ids.length) await tx.insert(supplierProducts).values(ids.map((productId) => ({ supplierId, productId })));
+  if (ids.length) {
+    await tx.insert(supplierProducts).values(ids.map((productId) => ({ supplierId, productId, source: prev.get(productId) ?? "manual" })));
+    await tx.delete(supplierProductSuggestions).where(and(eq(supplierProductSuggestions.supplierId, supplierId), inArray(supplierProductSuggestions.productId, ids)));
+  }
 };
 
 /** همهٔ مسیرهای این فایل شمارهٔ تماس را برمی‌گردانند؛ فقط نقش‌های دارای pipeline.work. */
@@ -158,7 +164,7 @@ export function supplierRoutes(deps: AppDeps) {
       const [s] = await db.select().from(suppliers).where(eq(suppliers.id, id));
       if (!s) fail(404, "تأمین‌کننده پیدا نشد");
 
-      const [cts, lds, history, prods] = await Promise.all([
+      const [cts, lds, history, prods, sugg] = await Promise.all([
         db.select().from(contacts).where(eq(contacts.supplierId, id)),
         db.select({
           id: leads.id, stage: leads.stage, nextFollowUpAt: leads.nextFollowUpAt, loseReason: leads.loseReason,
@@ -176,7 +182,8 @@ export function supplierRoutes(deps: AppDeps) {
           .leftJoin(contacts, eq(contacts.id, callLogs.contactId))
           .where(eq(callLogs.supplierId, id))
           .orderBy(desc(callLogs.calledAt), desc(callLogs.id)).limit(200),
-        db.execute<{ id: number; name: string; category_id: number | null }>(sql`select p.id, p.name, p.category_id from supplier_products sp join products p on p.id = sp.product_id where sp.supplier_id = ${id} order by p.name`),
+        db.execute<{ id: number; name: string; category_id: number | null; source: ProductLinkSource }>(sql`select p.id, p.name, p.category_id, sp.source from supplier_products sp join products p on p.id = sp.product_id where sp.supplier_id = ${id} order by p.name`),
+        db.execute<{ product_id: number; name: string; source: "lead" | "ai"; confidence: number | null; reason: string | null }>(sql`select sg.product_id, p.name, sg.source, sg.confidence, sg.reason from supplier_product_suggestions sg join products p on p.id = sg.product_id where sg.supplier_id = ${id} and sg.status = 'pending' order by sg.confidence desc nulls last, p.name`),
       ]);
 
       const profile = s.domain ? (await loadProfiles(deps, [s.domain])).get(s.domain) ?? null : null;
@@ -185,7 +192,8 @@ export function supplierRoutes(deps: AppDeps) {
         id: s.id, name: s.name, domain: s.domain, city: s.city, notes: s.notes, source: s.source,
         doNotContact: s.doNotContact, yektanetAdvertiserId: s.yektanetAdvertiserId, partnerInfo: s.partnerInfo,
         products: prods.map((p) => p.name),
-        productItems: prods.map((p) => ({ id: p.id, name: p.name, categoryId: p.category_id })),
+        productItems: prods.map((p) => ({ id: p.id, name: p.name, categoryId: p.category_id, source: p.source })),
+        productSuggestions: sugg.map((x): ProductSuggestionDto => ({ productId: x.product_id, name: x.name, source: x.source, confidence: x.confidence, reason: x.reason })),
         contacts: cts.map((ct) => ({
           id: ct.id, name: ct.name, role: ct.role, channel: ct.channel,
           phone: ct.phone, phoneDisplay: ct.phone ? formatPhone(ct.phone) : null, phoneRaw: ct.phoneRaw,
@@ -283,6 +291,29 @@ export function supplierRoutes(deps: AppDeps) {
       await db.delete(contacts).where(eq(contacts.id, cid));
       await audit(db, { actorId: c.var.user.id, action: "delete", entity: "contact", entityId: cid, before: { supplierId: id, name: before.name, phone: before.phone } });
       return c.json({ ok: true });
+    })
+
+    /** تأیید یا ردِ پیشنهاد برچسب محصول؛ ردشده دوباره پیشنهاد نمی‌شود. */
+    .post("/:id/product-suggestions/:productId", async (c) => {
+      const id = c.req.param("id"), productId = intParam(c.req.param("productId"));
+      if (!isUuid(id) || !productId) fail(404, "پیشنهاد پیدا نشد");
+      const { action } = await parseBody(c, z.object({ action: z.enum(["accept", "reject"]) }));
+      if (!(await decideSuggestion(db, id, productId, action))) fail(404, "پیشنهاد پیدا نشد");
+      await audit(db, { actorId: c.var.user.id, action: action === "accept" ? "accept_product_suggestion" : "reject_product_suggestion", entity: "supplier", entityId: id, after: { productId } });
+      return c.json({ ok: true });
+    })
+
+    /** اجرای دستیِ پیشنهاد محصول با هوش مصنوعی از روی پروفایل شرکت؛ بدون مدل تنظیم‌شده ۴۰۹. */
+    .post("/:id/suggest-products", async (c) => {
+      const id = c.req.param("id");
+      if (!isUuid(id)) fail(404, "تأمین‌کننده پیدا نشد");
+      let out: Awaited<ReturnType<typeof suggestSupplierProducts>>;
+      try { out = await suggestSupplierProducts(deps, id); }
+      catch (e) { fail(409, e instanceof Error ? e.message : "پیشنهاد هوش مصنوعی ناموفق بود"); }
+      if (out.skipped === "no_ai") fail(409, "مدل هوش مصنوعی در تنظیمات انتخاب نشده است");
+      if (out.skipped === "no_supplier") fail(404, "تأمین‌کننده پیدا نشد");
+      await audit(db, { actorId: c.var.user.id, action: "suggest_products", entity: "supplier", entityId: id, after: out });
+      return c.json(out);
     })
 
     .patch("/:id", async (c) => {

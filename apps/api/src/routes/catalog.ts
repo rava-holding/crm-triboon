@@ -1,11 +1,18 @@
 import { Hono } from "hono";
 import { eq, sql } from "drizzle-orm";
 import { z } from "zod";
-import { squashKey, type CatalogTreeDto, type PurposeDto } from "@triboon/shared";
-import { barterRequests, categories, organizations, productAliases, products, requestPurposes, supplierProducts } from "../db/schema";
+import { squashKey, type CatalogSuggestionDto, type CatalogTreeDto, type PurposeDto } from "@triboon/shared";
+import { barterRequests, categories, organizations, productAliases, products, requestProducts, requestPurposes, supplierProductSuggestions, supplierProducts } from "../db/schema";
 import { fail, parseBody, type AppDeps, type AppEnv } from "../context";
 import { audit } from "../lib/audit";
 import { requireAuth, requirePerm } from "../auth/middleware";
+
+/** کلیدواژه‌ها: فاصله‌های اضافه حذف، ۲ تا ۴۰ کاراکتر، یکتا با squashKey و حداکثر ۲۰ مورد. */
+export const cleanKeywords = (list: readonly string[]) =>
+  [...new Map(list.map((k) => k.replace(/\s+/g, " ").trim()).filter((k) => k.length >= 2).map((k) => [squashKey(k), k.slice(0, 40)])).values()].slice(0, 20);
+const KeywordsIn = z.array(z.string().trim().max(40)).max(40);
+/** شناسهٔ عددی دسته در ترب/ایمالز؛ خالی = پاک‌کردن */
+const MarketRef = z.string().trim().regex(/^\d{1,9}$/, "شناسه باید عدد باشد").nullable().optional().or(z.literal("").transform(() => null));
 
 /** افزودن سریع محصول و سازمان هنگام ثبت نیاز؛ از ساخت تکراری (غلط املایی، فاصله، نیم‌فاصله) جلوگیری می‌شود. */
 export function catalogRoutes(deps: AppDeps) {
@@ -53,18 +60,18 @@ export function catalogRoutes(deps: AppDeps) {
 
     /* ---------- مدیریت کاتالوگ: دسته‌ی دوسطحی، محصول، ادغام ---------- */
     .get("/tree", requirePerm("catalog.manage"), async (c) => {
-      const cats = await db.execute<{ id: number; name: string; parent_id: number | null; sort_order: number; products: number }>(sql`
-        select c.id, c.name, c.parent_id, c.sort_order, (select count(*)::int from products p where p.category_id = c.id) products
+      const cats = await db.execute<{ id: number; name: string; parent_id: number | null; sort_order: number; products: number; keywords: string[]; torob_ref: string | null; emalls_ref: string | null }>(sql`
+        select c.id, c.name, c.parent_id, c.sort_order, c.keywords, c.torob_ref, c.emalls_ref, (select count(*)::int from products p where p.category_id = c.id) products
         from categories c order by c.sort_order, c.name`);
-      const prods = await db.execute<{ id: number; name: string; category_id: number | null; suppliers: number; requests: number; aliases: string[] }>(sql`
-        select p.id, p.name, p.category_id,
+      const prods = await db.execute<{ id: number; name: string; category_id: number | null; suppliers: number; requests: number; aliases: string[]; keywords: string[] }>(sql`
+        select p.id, p.name, p.category_id, p.keywords,
           (select count(*)::int from supplier_products sp where sp.product_id = p.id) suppliers,
-          (select count(*)::int from barter_requests r where r.product_id = p.id) requests,
+          (select count(*)::int from request_products rp where rp.product_id = p.id) requests,
           array(select a.alias from product_aliases a where a.product_id = p.id order by a.alias) aliases
         from products p order by p.name`);
       const out: CatalogTreeDto = {
-        categories: cats.map((r) => ({ id: r.id, name: r.name, parentId: r.parent_id, sortOrder: r.sort_order, products: r.products })),
-        products: prods.map((r) => ({ id: r.id, name: r.name, categoryId: r.category_id, suppliers: r.suppliers, requests: r.requests, aliases: r.aliases })),
+        categories: cats.map((r) => ({ id: r.id, name: r.name, parentId: r.parent_id, sortOrder: r.sort_order, products: r.products, keywords: r.keywords, torobRef: r.torob_ref, emallsRef: r.emalls_ref })),
+        products: prods.map((r) => ({ id: r.id, name: r.name, categoryId: r.category_id, suppliers: r.suppliers, requests: r.requests, aliases: r.aliases, keywords: r.keywords })),
       };
       return c.json(out);
     })
@@ -81,7 +88,7 @@ export function catalogRoutes(deps: AppDeps) {
 
     .patch("/categories/:id", requirePerm("catalog.manage"), async (c) => {
       const id = Number(c.req.param("id"));
-      const body = await parseBody(c, z.object({ name: z.string().trim().min(2, "نام دسته را وارد کنید").max(60).optional(), parentId: z.number().int().positive().nullable().optional(), sortOrder: z.number().int().min(0).max(100000).optional() }));
+      const body = await parseBody(c, z.object({ name: z.string().trim().min(2, "نام دسته را وارد کنید").max(60).optional(), parentId: z.number().int().positive().nullable().optional(), sortOrder: z.number().int().min(0).max(100000).optional(), keywords: KeywordsIn.optional(), torobRef: MarketRef, emallsRef: MarketRef }));
       const [cur] = Number.isInteger(id) ? await db.select().from(categories).where(eq(categories.id, id)) : [];
       if (!cur) fail(404, "دسته پیدا نشد");
       if (body.name !== undefined) await assertCategoryName(body.name, id);
@@ -91,9 +98,11 @@ export function catalogRoutes(deps: AppDeps) {
         const [kids] = await db.execute<{ n: number }>(sql`select count(*)::int n from categories where parent_id = ${id}`);
         if (kids.n > 0) fail(409, "این دسته زیردسته دارد و نمی‌تواند خودش زیردسته شود", { parentId: "دارای زیردسته" });
       }
-      const [row] = await db.update(categories).set(body).where(eq(categories.id, id)).returning();
-      await audit(db, { actorId: c.var.user.id, action: "update", entity: "category", entityId: String(id), before: { name: cur.name, parentId: cur.parentId }, after: { name: row.name, parentId: row.parentId } });
-      return c.json({ id: row.id, name: row.name, parentId: row.parentId, sortOrder: row.sortOrder });
+      const patch = { ...body, ...(body.keywords !== undefined ? { keywords: cleanKeywords(body.keywords) } : {}) };
+      if (!Object.keys(patch).length) return c.json({ id: cur.id, name: cur.name, parentId: cur.parentId, sortOrder: cur.sortOrder, keywords: cur.keywords });
+      const [row] = await db.update(categories).set(patch).where(eq(categories.id, id)).returning();
+      await audit(db, { actorId: c.var.user.id, action: "update", entity: "category", entityId: String(id), before: { name: cur.name, parentId: cur.parentId, keywords: cur.keywords, torobRef: cur.torobRef, emallsRef: cur.emallsRef }, after: { name: row.name, parentId: row.parentId, keywords: row.keywords, torobRef: row.torobRef, emallsRef: row.emallsRef } });
+      return c.json({ id: row.id, name: row.name, parentId: row.parentId, sortOrder: row.sortOrder, keywords: row.keywords, torobRef: row.torobRef, emallsRef: row.emallsRef });
     })
 
     .delete("/categories/:id", requirePerm("catalog.manage"), async (c) => {
@@ -114,7 +123,7 @@ export function catalogRoutes(deps: AppDeps) {
 
     .patch("/products/:id", requirePerm("catalog.manage"), async (c) => {
       const id = Number(c.req.param("id"));
-      const body = await parseBody(c, z.object({ name: z.string().trim().min(2, "نام محصول را وارد کنید").max(80).optional(), categoryId: z.number().int().positive().nullable().optional() }));
+      const body = await parseBody(c, z.object({ name: z.string().trim().min(2, "نام محصول را وارد کنید").max(80).optional(), categoryId: z.number().int().positive().nullable().optional(), keywords: KeywordsIn.optional() }));
       const [cur] = Number.isInteger(id) ? await db.select().from(products).where(eq(products.id, id)) : [];
       if (!cur) fail(404, "محصول پیدا نشد");
       if (body.name !== undefined) {
@@ -128,11 +137,11 @@ export function catalogRoutes(deps: AppDeps) {
         const [ct] = await db.select({ id: categories.id }).from(categories).where(eq(categories.id, body.categoryId));
         if (!ct) fail(400, "دسته نامعتبر است", { categoryId: "نامعتبر" });
       }
-      const patch = { ...(body.name !== undefined ? { name: body.name } : {}), ...(body.categoryId !== undefined ? { categoryId: body.categoryId } : {}) };
-      if (!Object.keys(patch).length) return c.json({ id, name: cur.name, categoryId: cur.categoryId });
+      const patch = { ...(body.name !== undefined ? { name: body.name } : {}), ...(body.categoryId !== undefined ? { categoryId: body.categoryId } : {}), ...(body.keywords !== undefined ? { keywords: cleanKeywords(body.keywords) } : {}) };
+      if (!Object.keys(patch).length) return c.json({ id, name: cur.name, categoryId: cur.categoryId, keywords: cur.keywords });
       const [row] = await db.update(products).set(patch).where(eq(products.id, id)).returning();
-      await audit(db, { actorId: c.var.user.id, action: "update", entity: "product", entityId: String(id), before: { name: cur.name, categoryId: cur.categoryId }, after: { name: row.name, categoryId: row.categoryId } });
-      return c.json({ id: row.id, name: row.name, categoryId: row.categoryId });
+      await audit(db, { actorId: c.var.user.id, action: "update", entity: "product", entityId: String(id), before: { name: cur.name, categoryId: cur.categoryId, keywords: cur.keywords }, after: { name: row.name, categoryId: row.categoryId, keywords: row.keywords } });
+      return c.json({ id: row.id, name: row.name, categoryId: row.categoryId, keywords: row.keywords });
     })
 
     .delete("/products/:id", requirePerm("catalog.manage"), async (c) => {
@@ -141,7 +150,7 @@ export function catalogRoutes(deps: AppDeps) {
       if (!cur) fail(404, "محصول پیدا نشد");
       const [u] = await db.execute<{ sup: number; reqs: number }>(sql`select
         (select count(*)::int from supplier_products where product_id = ${id}) sup,
-        (select count(*)::int from barter_requests where product_id = ${id}) reqs`);
+        (select count(*)::int from request_products where product_id = ${id}) reqs`);
       if (u.sup || u.reqs) fail(409, `این محصول برای ${u.sup} تأمین‌کننده و ${u.reqs} نیاز استفاده شده و حذف نمی‌شود؛ می‌توانید آن را در محصول دیگری ادغام کنید`);
       await db.delete(products).where(eq(products.id, id));
       await audit(db, { actorId: c.var.user.id, action: "delete", entity: "product", entityId: String(id), before: { name: cur.name, categoryId: cur.categoryId } });
@@ -159,19 +168,38 @@ export function catalogRoutes(deps: AppDeps) {
       if (!dst) fail(400, "محصول مقصد پیدا نشد", { intoId: "نامعتبر" });
       const moved = await db.transaction(async (tx) => {
         const sup = await tx.execute<{ n: number }>(sql`select count(*)::int n from supplier_products where product_id = ${id}`);
-        const reqs = await tx.execute<{ n: number }>(sql`select count(*)::int n from barter_requests where product_id = ${id}`);
-        await tx.execute(sql`insert into supplier_products (supplier_id, product_id) select supplier_id, ${intoId} from supplier_products where product_id = ${id} on conflict do nothing`);
+        const reqs = await tx.execute<{ n: number }>(sql`select count(*)::int n from request_products where product_id = ${id}`);
+        await tx.execute(sql`insert into supplier_products (supplier_id, product_id, source) select supplier_id, ${intoId}, source from supplier_products where product_id = ${id} on conflict do nothing`);
         await tx.delete(supplierProducts).where(eq(supplierProducts.productId, id));
+        // پیشنهادهای در انتظار/ردشده هم منتقل می‌شوند، مگر تأمین‌کننده همین حالا مقصد را دارد
+        await tx.execute(sql`insert into supplier_product_suggestions (supplier_id, product_id, source, confidence, reason, status, created_at)
+          select supplier_id, ${intoId}, source, confidence, reason, status, created_at from supplier_product_suggestions sg
+          where sg.product_id = ${id} and not exists (select 1 from supplier_products sp where sp.supplier_id = sg.supplier_id and sp.product_id = ${intoId}) on conflict do nothing`);
+        await tx.delete(supplierProductSuggestions).where(eq(supplierProductSuggestions.productId, id));
+        await tx.execute(sql`insert into request_products (request_id, product_id) select request_id, ${intoId} from request_products where product_id = ${id} on conflict do nothing`);
+        await tx.delete(requestProducts).where(eq(requestProducts.productId, id));
         await tx.update(barterRequests).set({ productId: intoId }).where(eq(barterRequests.productId, id));
         await tx.update(productAliases).set({ productId: intoId }).where(eq(productAliases.productId, id));
         // اگر مقصد دسته ندارد، دستهٔ مبدأ را می‌گیرد
         if (dst.categoryId == null && src.categoryId != null) await tx.update(products).set({ categoryId: src.categoryId }).where(eq(products.id, intoId));
+        // کلیدواژه‌ها اجتماع دو محصول و نام مبدأ هم یکی از آن‌هاست
+        await tx.update(products).set({ keywords: cleanKeywords([...dst.keywords, ...src.keywords, src.name]) }).where(eq(products.id, intoId));
         await tx.delete(products).where(eq(products.id, id));
         await tx.insert(productAliases).values({ key: squashKey(src.name), alias: src.name, productId: intoId }).onConflictDoUpdate({ target: productAliases.key, set: { productId: intoId, alias: src.name } });
         await audit(tx, { actorId: c.var.user.id, action: "merge", entity: "product", entityId: String(intoId), before: { id, name: src.name }, after: { intoId, name: dst.name, suppliers: sup[0].n, requests: reqs[0].n } });
         return { suppliers: sup[0].n, requests: reqs[0].n };
       });
       return c.json({ ok: true, intoId, ...moved });
+    })
+
+    /** پیشنهادهای برچسب محصول در انتظار تأیید (از سرنخ یا هوش مصنوعی)، تازه‌ترین اول. */
+    .get("/suggestions", requirePerm("catalog.manage"), async (c) => {
+      const rows = await db.execute<{ supplier_id: string; supplier_name: string; product_id: number; name: string; category_id: number | null; source: "lead" | "ai"; confidence: number | null; reason: string | null }>(sql`
+        select sg.supplier_id, s.name supplier_name, sg.product_id, p.name, p.category_id, sg.source, sg.confidence, sg.reason
+        from supplier_product_suggestions sg join suppliers s on s.id = sg.supplier_id join products p on p.id = sg.product_id
+        where sg.status = 'pending' order by sg.created_at desc limit 300`);
+      const out: CatalogSuggestionDto[] = rows.map((r) => ({ supplierId: r.supplier_id, supplierName: r.supplier_name, productId: r.product_id, name: r.name, categoryId: r.category_id, source: r.source, confidence: r.confidence, reason: r.reason }));
+      return c.json(out);
     })
 
     .post("/organizations", requirePerm("pipeline.work"), async (c) => {

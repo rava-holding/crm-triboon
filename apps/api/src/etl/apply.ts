@@ -88,7 +88,7 @@ export async function applyCallImport(db: Db, plan: CallImportPlan): Promise<App
       for (const r of rows) supId.set(r.domain ?? `name:${r.nameKey}`, r.id);
     }
 
-    const links = [...plan.suppliers.values()].flatMap((s) => [...s.products].map((p) => ({ supplierId: supId.get(s.key)!, productId: productId.get(p)! })));
+    const links = [...plan.suppliers.values()].flatMap((s) => [...s.products].map((p) => ({ supplierId: supId.get(s.key)!, productId: productId.get(p)!, source: "import" })));
     for (const batch of chunk(links)) await tx.insert(supplierProducts).values(batch).onConflictDoNothing();
 
     /* مخاطب‌ها (کلید یکتا: تأمین‌کننده + نام + شماره) */

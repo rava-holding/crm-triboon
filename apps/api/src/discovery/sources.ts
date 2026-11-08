@@ -35,11 +35,22 @@ export function shopDomainFromRedirectPage(html: string): string | null {
 interface TorobProduct { name1: string; more_info_url: string; is_adv?: boolean }
 interface TorobShop { shop_name: string; shop_name2?: string; shop_id: number; page_url: string }
 
-export async function searchTorob(query: string, opts: { products: number; shopsPerProduct: number }, log: (m: string) => void): Promise<FoundShop[]> {
-  const res = await get(`https://api.torob.com/v4/base-product/search/?q=${encodeURIComponent(query)}&page=0&size=24`);
-  if (!res.ok) throw new Error(`ترب پاسخ ${res.status} داد`);
-  const search = (await res.json()) as { results?: TorobProduct[] };
-  const products = (search.results ?? []).filter((p) => !p.is_adv && p.more_info_url).slice(0, opts.products);
+/** شناسهٔ دسته در بازارها عددی است (ترب: category، ایمالز: ~Category~)؛ مقدار نامعتبر نادیده گرفته می‌شود. */
+const marketRef = (v: string | null | undefined) => (v && /^\d{1,9}$/.test(v.trim()) ? v.trim() : null);
+
+export async function searchTorob(query: string, opts: { products: number; shopsPerProduct: number; category?: string | null }, log: (m: string) => void): Promise<FoundShop[]> {
+  const cat = marketRef(opts.category);
+  const find = async (category: string | null) => {
+    const res = await get(`https://api.torob.com/v4/base-product/search/?q=${encodeURIComponent(query)}&page=0&size=24${category ? `&category=${category}` : ""}`);
+    if (!res.ok) throw new Error(`ترب پاسخ ${res.status} داد`);
+    const search = (await res.json()) as { results?: TorobProduct[] };
+    return (search.results ?? []).filter((p) => !p.is_adv && p.more_info_url).slice(0, opts.products);
+  };
+  // محدودکردن به دسته؛ اگر نتیجه‌ای نبود یک بار بدون دسته تکرار می‌شود
+  let products = cat ? await find(cat).catch(() => []) : [];
+  if (cat && products.length) log(`ترب: محدود به دستهٔ ${cat}`);
+  else if (cat) log("ترب: در دستهٔ تعیین‌شده نتیجه‌ای نبود؛ بدون دسته تکرار شد");
+  if (!products.length) products = await find(null);
   log(`ترب: ${faNum(products.length)} محصول برای «${query}»`);
   const out: FoundShop[] = [];
   const seenShop = new Set<number>();
@@ -103,10 +114,17 @@ export function parseEmallsShops(html: string): EmallsShopRow[] {
   return out;
 }
 
-export async function searchEmalls(query: string, opts: { products: number; shopsPerProduct: number }, log: (m: string) => void): Promise<FoundShop[]> {
-  const res = await get(`https://emalls.ir/%D9%84%DB%8C%D8%B3%D8%AA-%D9%82%DB%8C%D9%85%D8%AA~skey~${encodeURIComponent(query)}`);
-  if (!res.ok) throw new Error(`ایمالز پاسخ ${res.status} داد`);
-  const products = parseEmallsProducts(await res.text()).slice(0, opts.products);
+export async function searchEmalls(query: string, opts: { products: number; shopsPerProduct: number; category?: string | null }, log: (m: string) => void): Promise<FoundShop[]> {
+  const cat = marketRef(opts.category);
+  const find = async (category: string | null) => {
+    const res = await get(`https://emalls.ir/%D9%84%DB%8C%D8%B3%D8%AA-%D9%82%DB%8C%D9%85%D8%AA${category ? `~Category~${category}` : ""}~skey~${encodeURIComponent(query)}`);
+    if (!res.ok) throw new Error(`ایمالز پاسخ ${res.status} داد`);
+    return parseEmallsProducts(await res.text()).slice(0, opts.products);
+  };
+  let products = cat ? await find(cat).catch(() => []) : [];
+  if (cat && products.length) log(`ایمالز: محدود به دستهٔ ${cat}`);
+  else if (cat) log("ایمالز: در دستهٔ تعیین‌شده نتیجه‌ای نبود؛ بدون دسته تکرار شد");
+  if (!products.length) products = await find(null);
   log(`ایمالز: ${faNum(products.length)} محصول برای «${query}»`);
   const out: FoundShop[] = [];
   const seen = new Set<string>();

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  applyOverrides, defaultScoringConfig, makeCriterion, sanitizeConfig, sanitizeModelIds, scoreCandidate, textMatchScore, weightShares, type CandidateFacts, type ScoringConfig,
+  applyOverrides, bestTextMatch, defaultScoringConfig, makeCriterion, sanitizeConfig, sanitizeModelIds, scoreCandidate, textMatchScore, weightShares, type CandidateFacts, type ScoringConfig,
 } from "./scoring";
 
 const internal = (over: Partial<CandidateFacts> = {}): CandidateFacts => ({
@@ -89,6 +89,14 @@ describe("scoring engine", () => {
   it("matches request text to candidate text", () => {
     expect(textMatchScore("میکروفون کندنسر", "فروش میکروفون استودیو")).toBe(0.5);
     expect(textMatchScore("میکروفون", "")).toBe(0);
+  });
+
+  it("bestTextMatch takes the best group/phrase so extra words do not dilute the score", () => {
+    const needs = [["لوازم تحریر"], ["نوشت‌افزار", "خودکار", "مداد رنگی"]];
+    expect(bestTextMatch(needs, "فروشگاه خودکار پارس")).toBe(1);
+    expect(bestTextMatch(needs, "فروش آچار و پیچ")).toBe(0);
+    expect(bestTextMatch([["لوازم تحریر"]], "عمده لوازم")).toBe(0.5);
+    expect(bestTextMatch([], "x")).toBe(0);
   });
 });
 

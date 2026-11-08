@@ -3,6 +3,7 @@ import { normalizePhone, type CompanyProfileDto } from "@triboon/shared";
 import type { AppDeps } from "../context";
 import { aiConfig, chatJsonDetailed } from "../ai/llm";
 import { companyProfiles, contacts, suppliers } from "../db/schema";
+import { suggestSupplierProducts } from "../catalog/tagging";
 import { reachSearch } from "../integrations/reach";
 import { readSetting } from "../routes/settings";
 import { fetchHtml, htmlToText } from "../scoring/site";
@@ -139,6 +140,9 @@ export async function enrichDomain(deps: AppDeps, domain: string, name: string, 
     const row = await research(deps, domain, name, requestId);
     await deps.db.update(companyProfiles).set(row).where(eq(companyProfiles.domain, domain));
     await syncProfileContacts(deps, domain);
+    // پروفایل تازه ← پیشنهاد محصول برای تأمین‌کنندهٔ هم‌دامنه؛ هر خطایی فقط همین کار را رد می‌کند
+    const [sup] = await deps.db.select({ id: suppliers.id }).from(suppliers).where(eq(suppliers.domain, domain));
+    if (sup) await suggestSupplierProducts(deps, sup.id).catch(() => undefined);
   } catch (e) {
     await deps.db.update(companyProfiles).set({ status: "failed", error: (e instanceof Error ? e.message : "خطا").slice(0, 300), updatedAt: new Date() }).where(eq(companyProfiles.domain, domain));
   }
