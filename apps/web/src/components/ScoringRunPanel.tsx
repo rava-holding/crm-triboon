@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Info, Plus, RotateCcw, SlidersHorizontal, Trash2 } from "lucide-react";
-import { applyOverrides, CRITERION_KIND_HINTS, faNum, weightShares, type CriterionMode, type ScoringConfig, type ScoringOverrides, type ScoringProfile } from "@triboon/shared";
+import { Info, RotateCcw, SlidersHorizontal } from "lucide-react";
+import { applyOverrides, CRITERION_KIND_HINTS, faNum, weightShares, type ScoringConfig, type ScoringOverrides, type ScoringProfile } from "@triboon/shared";
 import { api, ApiError } from "../lib/api";
 import { useCan } from "../lib/auth";
 import { useApp } from "../lib/store";
@@ -33,13 +33,7 @@ const SOURCE_DEFS = [
   ["custom", "منبع اضافه", "یک سایت جست‌وجوی دیگر که مدیر در تنظیمات اضافه کرده"],
 ] as const;
 
-const MODE_HINTS: Record<CriterionMode, string> = {
-  bonus: "هر فروشگاهی که این کلمه را دارد امتیاز بیشتری می‌گیرد.",
-  required: "فروشگاهی که این کلمه را نداشته باشد کنار گذاشته می‌شود.",
-  penalty: "فروشگاهی که این کلمه را دارد امتیازش کم می‌شود.",
-};
 
-const MODES: { id: CriterionMode; label: string }[] = [{ id: "bonus", label: "امتیاز مثبت" }, { id: "required", label: "الزامی" }, { id: "penalty", label: "جریمه" }];
 
 export function ScoringRunPanel({ profileId, onProfile, overrides, onOverrides }: {
   profileId: number | null; onProfile: (id: number) => void; overrides: ScoringOverrides; onOverrides: (o: ScoringOverrides) => void;
@@ -52,9 +46,6 @@ export function ScoringRunPanel({ profileId, onProfile, overrides, onOverrides }
   const qc = useQueryClient();
   const { toast } = useApp();
   const [open, setOpen] = useState(false);
-  const [word, setWord] = useState("");
-  const [wordMode, setWordMode] = useState<CriterionMode>("bonus");
-  const [wordWeight, setWordWeight] = useState(25);
   const [saveNameDraft, setSaveNameDraft] = useState<string | null>(null);
   const base = profile?.config;
   const shares = useMemo(() => (config ? weightShares(config) : {}), [config]);
@@ -78,12 +69,6 @@ export function ScoringRunPanel({ profileId, onProfile, overrides, onOverrides }
 
   if (!profile || !base || !config) return null;
   const src = config.sources;
-  const addWord = () => {
-    const w = word.trim();
-    if (!w) return;
-    set({ extraKeywords: [...(overrides.extraKeywords ?? []), { word: w, weight: wordWeight, mode: wordMode }] });
-    setWord("");
-  };
 
   return (
     <>
@@ -147,29 +132,6 @@ export function ScoringRunPanel({ profileId, onProfile, overrides, onOverrides }
 
           <div className="space-y-5 border-t border-navy/8 pt-5">
             <div>
-              <h4 className="text-[12.5px] font-black text-navy-deep">کلمه‌ها و عبارت‌ها</h4>
-              <h5 className="mb-2 mt-3 text-[11.5px] font-extrabold text-navy">کلمهٔ مهم برای این جست‌وجو</h5>
-              <div className="flex flex-wrap gap-2">
-                <input value={word} onChange={(e) => setWord(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addWord(); } }} placeholder="مثلاً: گارانتی، عمده، اینماد" aria-label="کلمهٔ مهم" className="field min-w-[160px] flex-1 text-[12.5px]" />
-                <div className="w-36"><Select value={wordMode} onChange={(v) => setWordMode(v as CriterionMode)} ariaLabel="نقش کلمه" options={MODES.map((m) => ({ value: m.id, label: m.label }))} /></div>
-                <button onClick={addWord} disabled={!word.trim()} className="btn-ghost px-3.5 text-[12px] disabled:opacity-50"><Plus size={14} /> افزودن</button>
-              </div>
-              <p className="mt-1.5 text-[10.5px] font-bold text-mist">{MODE_HINTS[wordMode]}</p>
-              {wordMode !== "required" && <div className="mt-2"><div className="mb-0.5 text-[10.5px] font-extrabold text-navy">وزن این کلمه</div><RangeField label="وزن کلمه" value={wordWeight} onChange={setWordWeight} /></div>}
-              <p className="mt-1 text-[10px] font-bold leading-5 text-mist">در نام، شاهد جست‌وجو و متن صفحهٔ اصلی سایت‌ها دنبال می‌شود (خواندن سایت‌ها خودکار روشن می‌شود).</p>
-              {(overrides.extraKeywords ?? []).length > 0 && (
-                <ul className="mt-2 space-y-1">
-                  {overrides.extraKeywords!.map((k, i) => (
-                    <li key={`${k.word}-${i}`} className="flex items-center gap-2 rounded-xl bg-surface/60 px-3 py-1.5 text-[11.5px] font-extrabold text-navy">
-                      {k.word}<span className="text-[10px] text-mist">{MODES.find((m) => m.id === (k.mode ?? "bonus"))?.label}{k.mode !== "required" ? ` · وزن ${faNum(k.weight ?? 15)}` : ""}</span>
-                      <button className="ms-auto grid size-7 place-items-center rounded-full text-mist transition hover:bg-rose-soft/10 hover:text-rose-soft" aria-label={`حذف کلیدواژهٔ ${k.word}`} onClick={() => set({ extraKeywords: overrides.extraKeywords!.filter((_, j) => j !== i) })}><Trash2 size={13} /></button>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-            <Field label="عبارت جست‌وجوی اضافه" hint="برای نام محصول بنویسید: {product}"><TagInput tags={overrides.extraQueries ?? []} max={10} onChange={(t) => set({ extraQueries: t })} placeholder="مثلاً: عمده {product}" /></Field>
-            <div className="border-t border-navy/8 pt-5">
               <h4 className="text-[12.5px] font-black text-navy-deep">منبع‌ها و فیلترها</h4>
               <h5 className="mb-2 mt-3 text-[11.5px] font-extrabold text-navy">کاندیدها از کجا پیدا شوند؟</h5>
               <div className="flex flex-wrap gap-1.5">
