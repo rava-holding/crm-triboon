@@ -39,10 +39,13 @@ await page.goto(`${base}/request`);
 // صفحهٔ نیازها اول فهرست است؛ فرم با دکمهٔ «ثبت نیاز جدید» در پنجره باز می‌شود
 await page.click("main button:has-text('ثبت نیاز جدید')");
 await page.fill("input[placeholder^='مثلاً: میکروفون']", "قهوهٔ دفتر e2e");
-await page.click("button:has-text('ثبت نیاز و رفتن به کشف')");
+await page.click("form button[type=submit]:has-text('ثبت نیاز')");
+await page.waitForURL(/\/request\/\d+$/);
+const requestId = page.url().match(/request\/(\d+)$/)[1];
+ok("نیاز ثبت شد و صفحهٔ نیاز باز شد");
+await page.click("a:has-text('شروع کشف تأمین‌کننده')");
 await page.waitForURL(/discovery\?request=\d+/);
-const requestId = new URL(page.url()).searchParams.get("request");
-ok("نیاز ثبت شد و به کشف رفت");
+ok("از صفحهٔ نیاز به کشف رفت");
 
 await page.fill("input[placeholder^='جست‌وجوی نام']", "e2e-coffee");
 await page.waitForSelector("button[aria-label='انتخاب']");

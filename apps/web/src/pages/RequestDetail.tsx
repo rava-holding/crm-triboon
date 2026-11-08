@@ -1,7 +1,7 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "react-router";
-import { ArrowRight, GitMerge, LayoutGrid, PhoneCall, Radar, SearchX, UserRound } from "lucide-react";
+import { ArrowRight, GitMerge, LayoutGrid, PhoneCall, Radar, CircleDot, CheckCircle2, Loader, XCircle, SearchX, Trash2, UserRound, UserRoundPlus } from "lucide-react";
 import {
   REQUEST_STATUSES, REQUEST_STATUS_LABELS, STAGES, faNum, fmtDate, fmtShort, fmtTime, fmtAgo, fmtFollowUp, stageById,
   type RequestDetailDto, type RequestStatus, type TimelineItemDto,
@@ -11,8 +11,16 @@ import { assigneeSelectOptions, useAssignees } from "../lib/assignees";
 import { useCan } from "../lib/auth";
 import { useApp, usePageTitle } from "../lib/store";
 import { useConfirm } from "../components/ConfirmDialog";
-import { Avatar, Chip, colorFor, EmptyHint, Select } from "../components/ui";
+import { Avatar, Chip, colorFor, EmptyHint, HoverTip, Select } from "../components/ui";
 import { RequestDetailsCard } from "../components/RequestDetailsCard";
+
+/** آیکون و رنگ دکمهٔ وضعیت؛ با تغییر وضعیت عوض می‌شود. */
+const STATUS_ICON: Record<RequestStatus, { Icon: typeof CircleDot; cls: string }> = {
+  open: { Icon: CircleDot, cls: "text-sky-soft" },
+  in_progress: { Icon: Loader, cls: "text-gold" },
+  done: { Icon: CheckCircle2, cls: "text-growth" },
+  cancelled: { Icon: XCircle, cls: "text-rose-soft" },
+};
 
 const STATUS_TONE: Record<RequestStatus, string> = { open: "sky", in_progress: "gold", done: "growth", cancelled: "rose" };
 
@@ -30,7 +38,10 @@ export default function RequestDetailPage() {
 
   const q = useQuery({ queryKey: ["requests", "detail", id], queryFn: () => api<RequestDetailDto>(`/requests/${id}`), retry: false });
   usePageTitle(q.data ? q.data.title : null);
+  const [showMinor, setShowMinor] = useState(false);
   const timeline = useQuery({ queryKey: ["requests", "timeline", id], queryFn: () => api<TimelineItemDto[]>(`/requests/${id}/timeline`), enabled: ops });
+  const minorCount = (timeline.data ?? []).filter((t) => !t.important).length;
+  const timelineShown = (timeline.data ?? []).filter((t) => showMinor || t.important);
   const refresh = () => { for (const k of ["requests", "leads", "dashboard"]) qc.invalidateQueries({ queryKey: [k] }); };
   const onError = (e: unknown) => toast(e instanceof ApiError ? e.message : "انجام نشد", "danger");
 
@@ -39,6 +50,19 @@ export default function RequestDetailPage() {
     onSuccess: (r) => { refresh(); toast(r.leadsMoved ? `مسئول عوض شد؛ ${faNum(r.leadsMoved)} سرنخ هم منتقل شد` : "مسئول نیاز عوض شد", "success"); }, onError,
   });
   const setStatus = useMutation({ mutationFn: (status: string) => api(`/requests/${id}`, { method: "PATCH", body: { status } }), onSuccess: refresh, onError });
+  const remove = useMutation({
+    mutationFn: () => api(`/requests/${id}`, { method: "DELETE" }),
+    onSuccess: () => { navigate("/request"); qc.removeQueries({ queryKey: ["requests", "detail", id] }); qc.removeQueries({ queryKey: ["requests", "timeline", id] }); refresh(); toast("نیاز حذف شد", "success"); }, onError,
+  });
+  const askDelete = async () => {
+    const n = q.data?.leads.total ?? 0;
+    const ok = await confirm.yes({
+      title: "این نیاز حذف شود؟",
+      message: n ? `نیاز همراه با ${faNum(n)} سرنخ و تاریخچه‌اش برای همیشه پاک می‌شود و برگشت‌پذیر نیست.` : "نیاز برای همیشه پاک می‌شود و برگشت‌پذیر نیست.",
+      confirmLabel: "بله، حذف شود", danger: true,
+    });
+    if (ok) remove.mutate();
+  };
   const moveLead = useMutation({
     mutationFn: (v: { leadId: string; ownerId: string }) => api(`/leads/${v.leadId}`, { method: "PATCH", body: { ownerId: v.ownerId } }),
     onSuccess: refresh, onError,
@@ -106,41 +130,61 @@ export default function RequestDetailPage() {
               {[r.organization, r.product, r.category, r.quantity, r.estimatedValue ? fmtShort(r.estimatedValue) : null, `ثبت ${fmtDate(new Date(r.createdAt))}`].filter(Boolean).join(" · ")}
             </p>
           </div>
-          <div className="flex flex-wrap items-end gap-3">
-            <div>
-              <div className="mb-1 text-[10px] font-black text-mist">مسئول</div>
-              {canAssign ? (
-                <Select pill value={r.assigneeId ?? ""} placeholder="بدون مسئول" ariaLabel="مسئول"
-                  onChange={(v) => void changeAssignee(v)}
-                  options={assigneeSelectOptions(assignees.data, { id: r.assigneeId, name: r.assignee }, "بدون مسئول")} />
-              ) : r.assignee ? (
-                <span className="flex items-center gap-2 text-[12.5px] font-extrabold text-navy-deep"><Avatar name={r.assignee} color={colorFor(r.assignee)} size={24} /> {r.assignee}</span>
-              ) : <Chip tone="mist">بدون مسئول</Chip>}
-            </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {canAssign ? (
+              <HoverTip align="end" text={r.assignee ? `مسئول: ${r.assignee}` : "بدون مسئول؛ برای انتخاب کلیک کنید"}>
+                <span>
+                  <Select value={r.assigneeId ?? ""} placeholder="بدون مسئول" ariaLabel="مسئول"
+                    iconTrigger={r.assignee ? <Avatar name={r.assignee} color={colorFor(r.assignee)} size={28} /> : <UserRoundPlus size={15} />}
+                    onChange={(v) => void changeAssignee(v)}
+                    options={assigneeSelectOptions(assignees.data, { id: r.assigneeId, name: r.assignee }, "بدون مسئول")} />
+                </span>
+              </HoverTip>
+            ) : r.assignee ? (
+              <span className="flex items-center gap-2 text-[12.5px] font-extrabold text-navy-deep"><Avatar name={r.assignee} color={colorFor(r.assignee)} size={24} /> {r.assignee}</span>
+            ) : <Chip tone="mist">بدون مسئول</Chip>}
             {canAssign && (
-              <div>
-                <div className="mb-1 text-[10px] font-black text-mist">وضعیت</div>
-                <Select pill value={r.status} ariaLabel="وضعیت" onChange={(v) => setStatus.mutate(v)} options={REQUEST_STATUSES.map((s) => ({ value: s, label: REQUEST_STATUS_LABELS[s] }))} />
-              </div>
+              <HoverTip align="end" text={`وضعیت: ${REQUEST_STATUS_LABELS[r.status]}`}>
+                <span>
+                  <Select value={r.status} ariaLabel="وضعیت" onChange={(v) => setStatus.mutate(v)} iconTrigger={(() => { const { Icon, cls } = STATUS_ICON[r.status]; return <Icon size={15} className={cls} />; })()}
+                    options={REQUEST_STATUSES.map((s) => ({ value: s, label: REQUEST_STATUS_LABELS[s] }))} />
+                </span>
+              </HoverTip>
             )}
-            {ops && r.leads.total > 0 && <Link to={`/pipeline?request=${r.id}`} className="btn-ghost px-4 py-2 text-[12px]"><LayoutGrid size={14} className="text-mint" /> مشاهده در پایپ‌لاین</Link>}
-            {ops && <Link to={`/discovery?request=${r.id}`} className="btn-ghost px-4 py-2 text-[12px]"><Radar size={14} className="text-mint" /> کشف تأمین‌کننده</Link>}
+            {ops && r.leads.total > 0 && (
+              <HoverTip align="end" text="مشاهده در پایپ‌لاین">
+                <Link to={`/pipeline?request=${r.id}`} aria-label="مشاهده در پایپ‌لاین" className="grid size-9 place-items-center rounded-full bg-surface text-mist transition hover:bg-vio hover:text-ink"><LayoutGrid size={15} /></Link>
+              </HoverTip>
+            )}
+            {ops && (
+              <HoverTip align="end" text="کشف تأمین‌کننده">
+                <Link to={`/discovery?request=${r.id}`} aria-label="کشف تأمین‌کننده" className="grid size-9 place-items-center rounded-full bg-surface text-mist transition hover:bg-vio hover:text-ink"><Radar size={15} /></Link>
+              </HoverTip>
+            )}
+            {canAssign && (
+              <HoverTip align="end" text="حذف نیاز">
+                <button type="button" aria-label="حذف نیاز" onClick={() => void askDelete()} disabled={remove.isPending} className="grid size-9 place-items-center rounded-full bg-surface text-mist transition hover:bg-vio hover:text-ink hover:bg-rose-soft!"><Trash2 size={15} /></button>
+              </HoverTip>
+            )}
           </div>
         </div>
 
-        <div className="mt-5 grid grid-cols-2 gap-2 sm:grid-cols-4 xl:grid-cols-7">
-          {(ops ? funnel : []).map(({ stage, n }) => (
-            <div key={stage.id} className="rounded-2xl border border-navy/8 p-3 text-center" style={{ background: stage.soft }}>
-              <div className="text-[18px] font-black tabular-nums" style={{ color: stage.color }}>{faNum(n)}</div>
-              <div className="text-[10px] font-extrabold text-navy/80">{stage.title}</div>
-            </div>
-          ))}
-          {!ops && (
-            <>
-              <Stat label="کل سرنخ‌ها" n={r.leads.total} /><Stat label="در جریان" n={r.leads.active} /><Stat label="توافق" n={r.leads.won} /><Stat label="شکست" n={r.leads.lost} />
-            </>
-          )}
-        </div>
+        {r.leads.total > 0 && (ops ? (
+          /* فقط مرحله‌هایی که سرنخ دارند؛ کلیک = پایپ‌لاین همین نیاز */
+          <div className="mt-4 flex flex-wrap items-center gap-2">
+            {funnel.filter(({ n }) => n > 0).map(({ stage, n }) => (
+              <Link key={stage.id} to={`/pipeline?request=${r.id}`} title={`مشاهده در پایپ‌لاین: ${stage.title}`}
+                className="inline-flex items-center gap-1.5 rounded-full border border-navy/8 px-3 py-1 text-[11px] font-extrabold text-navy/80 transition hover:border-navy/20"
+                style={{ background: stage.soft }}>
+                <span className="text-[13px] font-black tabular-nums" style={{ color: stage.color }}>{faNum(n)}</span>{stage.title}
+              </Link>
+            ))}
+          </div>
+        ) : (
+          <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
+            <Stat label="کل سرنخ‌ها" n={r.leads.total} /><Stat label="در جریان" n={r.leads.active} /><Stat label="توافق" n={r.leads.won} /><Stat label="شکست" n={r.leads.lost} />
+          </div>
+        ))}
       </section>
 
       <RequestDetailsCard key={`${r.id}-${r.title}-${r.productId}-${r.attachments.length}`} r={r} />
@@ -149,7 +193,14 @@ export default function RequestDetailPage() {
         <div className="grid gap-5 xl:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
           <section className="glass rounded-3xl p-5">
             <h3 className="mb-3 text-[14px] font-black text-navy-deep">سرنخ‌ها <Chip tone="mist">{faNum(cards.length)}</Chip></h3>
-            {cards.length === 0 && <EmptyHint icon={<Radar size={20} />} text="هنوز تأمین‌کننده‌ای به این نیاز اضافه نشده" />}
+            {cards.length === 0 && (
+              <div className="space-y-3 py-4 text-center">
+                <EmptyHint icon={<Radar size={20} />} text="هنوز تأمین‌کننده‌ای به این نیاز اضافه نشده" />
+                {r.status !== "done" && r.status !== "cancelled" && (
+                  <Link to={`/discovery?request=${r.id}`} className="btn-triboon px-5 py-2.5 text-[12.5px]"><Radar size={15} /> شروع کشف تأمین‌کننده</Link>
+                )}
+              </div>
+            )}
             <div className="space-y-2">
               {cards.map((l) => {
                 const st = stageById(l.stage);
@@ -175,12 +226,20 @@ export default function RequestDetailPage() {
           </section>
 
           <section className="glass rounded-3xl p-5">
-            <h3 className="mb-3 flex items-center gap-1.5 text-[14px] font-black text-navy-deep"><GitMerge size={14} className="text-mint" /> تاریخچه</h3>
-            {timeline.data?.length === 0 && <p className="text-[11.5px] font-bold text-mist">رویدادی ثبت نشده</p>}
+            <div className="mb-3 flex items-center gap-2">
+              <h3 className="flex items-center gap-1.5 text-[14px] font-black text-navy-deep"><GitMerge size={14} className="text-mint" /> تاریخچه</h3>
+              {minorCount > 0 && (
+                <button type="button" onClick={() => setShowMinor((v) => !v)} aria-pressed={showMinor}
+                  className={`ms-auto rounded-full px-3 py-1 text-[10.5px] font-extrabold transition ${showMinor ? "bg-mint/10 text-mint-deep" : "bg-surface text-mist hover:text-navy"}`}>
+                  {showMinor ? "پنهان‌کردن رویدادهای جزئی" : `نمایش رویدادهای جزئی (${faNum(minorCount)})`}
+                </button>
+              )}
+            </div>
+            {timelineShown.length === 0 && <p className="text-[11.5px] font-bold text-mist">{timeline.data?.length ? "رویداد مهمی ثبت نشده" : "رویدادی ثبت نشده"}</p>}
             <ol className="relative max-h-[560px] space-y-3 overflow-y-auto before:absolute before:inset-y-1 before:right-[7px] before:w-px before:bg-navy/10">
-              {timeline.data?.map((t, i) => (
-                <li key={i} className="relative pr-6">
-                  <span className={`absolute right-0 top-1 size-[15px] rounded-full border bg-panel ${t.kind === "call" ? "border-vio/40" : "border-mint/40"}`} />
+              {timelineShown.map((t, i) => (
+                <li key={i} className={`relative pr-6 ${t.important ? "" : "opacity-75"}`}>
+                  <span className={`absolute right-0 top-1 size-[15px] rounded-full border bg-panel ${t.kind === "call" ? "border-vio/40" : t.important ? "border-mint/40" : "border-navy/20"}`} />
                   <p className="text-[11.5px] font-bold leading-5 text-navy" dir="auto">{t.supplier && <b className="text-navy-deep" dir="ltr">{t.supplier} — </b>}{t.text}</p>
                   <p className="mt-0.5 text-[9.5px] font-bold text-mist">{fmtDate(new Date(t.at))} · {fmtTime(new Date(t.at))}{t.by ? ` · ${t.by}` : ""}{t.via === "mcp" ? " · از طریق MCP" : ""}</p>
                 </li>

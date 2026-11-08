@@ -8,9 +8,9 @@ export async function supplierFacts(db: Db, requestId: number, supplierIds: stri
   if (!supplierIds.length) return out;
   const rows = await db.execute<{
     id: string; name: string; domain: string | null; calls: number; answered: number; deals: number; partner: boolean; in_list: boolean;
-    exact: boolean; cat: boolean; products: string[]; last_days: number | null; has_phone: boolean;
+    exact: boolean; cat: boolean; grp: boolean; products: string[]; last_days: number | null; has_phone: boolean;
   }>(sql`
-    with req as (select r.product_id, coalesce(r.category_id, p.category_id) category_id from barter_requests r left join products p on p.id = r.product_id where r.id = ${requestId}),
+    with req as (select r.product_id, coalesce(r.category_id, p.category_id) category_id, (select coalesce(c.parent_id, c.id) from categories c where c.id = coalesce(r.category_id, p.category_id)) group_id from barter_requests r left join products p on p.id = r.product_id where r.id = ${requestId}),
     active_items as (select i.domain from barter_list_items i join barter_lists bl on bl.id = i.list_id where bl.is_active)
     select s.id, s.name, s.domain,
       (select count(*)::int from call_logs cl where cl.supplier_id = s.id) calls,
@@ -20,6 +20,7 @@ export async function supplierFacts(db: Db, requestId: number, supplierIds: stri
       (s.domain is not null and exists (select 1 from active_items a where a.domain = s.domain)) in_list,
       exists (select 1 from supplier_products sp, req where sp.supplier_id = s.id and sp.product_id = req.product_id) exact,
       exists (select 1 from supplier_products sp join products p on p.id = sp.product_id, req where sp.supplier_id = s.id and p.category_id = req.category_id) cat,
+      exists (select 1 from supplier_products sp join products p on p.id = sp.product_id join categories pc on pc.id = p.category_id, req where sp.supplier_id = s.id and coalesce(pc.parent_id, pc.id) = req.group_id) grp,
       coalesce((select array_agg(p.name order by p.name) from supplier_products sp join products p on p.id = sp.product_id where sp.supplier_id = s.id), '{}') products,
       (select floor(extract(epoch from (now() - max(called_at))) / 86400)::int from call_logs cl where cl.supplier_id = s.id and cl.called_at is not null) last_days,
       exists (select 1 from contacts ct where ct.supplier_id = s.id and ct.phone is not null) has_phone
@@ -27,7 +28,7 @@ export async function supplierFacts(db: Db, requestId: number, supplierIds: stri
   for (const r of rows) {
     out.set(r.id, {
       name: r.name, domain: r.domain, evidence: r.products,
-      exactProduct: r.exact, sameCategory: r.cat, calls: r.calls, answered: r.answered, deals: r.deals, partner: r.partner,
+      exactProduct: r.exact, sameCategory: r.cat, sameGroup: r.grp, calls: r.calls, answered: r.answered, deals: r.deals, partner: r.partner,
       inActiveList: r.in_list, daysSinceLastCall: r.last_days ?? null, hasPhone: r.has_phone,
     });
   }

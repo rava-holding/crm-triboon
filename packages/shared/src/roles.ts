@@ -37,6 +37,8 @@ export const PERMISSIONS = {
   "commissions.config": ["admin", "manager"],
   "commissions.approve.manager": ["admin", "manager"],
   "commissions.approve.finance": ["admin", "finance"],
+  /** مدیریت کاتالوگ: دسته‌ها، محصولات و ادغام */
+  "catalog.manage": ["admin", "manager", "specialist"],
   "settings.view": ["admin", "manager"],
   "settings.manage": ["admin"],
   "users.manage": ["admin"],

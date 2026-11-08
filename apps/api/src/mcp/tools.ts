@@ -111,13 +111,13 @@ export const TOOLS: ToolDef[] = [
   { name: "get_supplier", title: "جزئیات تأمین‌کننده", description: "مخاطب‌ها، سرنخ‌ها، تاریخچهٔ تماس و سابقهٔ پارتنر.", shape: { supplierId: uuid("تأمین‌کننده") }, ...READ, perm: "pipeline.work", method: "GET", path: (a) => `/api/suppliers/${a.supplierId}` },
   {
     name: "create_supplier", title: "ساخت تأمین‌کننده", description: "تأمین‌کنندهٔ دستی؛ دامنهٔ تکراری ۴۰۹ می‌دهد و شناسهٔ موجود را برمی‌گرداند.",
-    shape: { name: z.string().min(2), domain: z.string().optional(), city: z.string().optional(), contactName: z.string().optional(), phone: z.string().optional() },
-    perm: "pipeline.work", method: "POST", path: () => "/api/suppliers", body: (a) => a,
+    shape: { name: z.string().min(2), domain: z.string().optional(), city: z.string().optional(), contactName: z.string().optional(), phone: z.string().optional(), products: z.array(z.string()).optional().describe("نام محصولات؛ محصول ناموجود ساخته می‌شود") },
+    perm: "pipeline.work", method: "POST", path: () => "/api/suppliers", body: ({ products, ...rest }) => ({ ...rest, ...(products ? { productNames: products } : {}) }),
   },
   {
-    name: "update_supplier", title: "ویرایش تأمین‌کننده", description: "نام، شهر، یادداشت یا پرچم «تماس نگیرید».",
-    shape: { supplierId: uuid("تأمین‌کننده"), name: z.string().optional(), city: z.string().nullable().optional(), notes: z.string().nullable().optional(), doNotContact: z.boolean().optional() },
-    perm: "pipeline.work", method: "PATCH", path: (a) => `/api/suppliers/${a.supplierId}`, body: ({ supplierId: _s, ...rest }) => rest,
+    name: "update_supplier", title: "ویرایش تأمین‌کننده", description: "نام، شهر، یادداشت، پرچم «تماس نگیرید» یا فهرست محصولات (products جایگزین کل فهرست قبلی می‌شود).",
+    shape: { supplierId: uuid("تأمین‌کننده"), name: z.string().optional(), city: z.string().nullable().optional(), notes: z.string().nullable().optional(), doNotContact: z.boolean().optional(), products: z.array(z.string()).optional().describe("نام محصولات؛ جایگزین کل فهرست") },
+    perm: "pipeline.work", method: "PATCH", path: (a) => `/api/suppliers/${a.supplierId}`, body: ({ supplierId: _s, products, ...rest }) => ({ ...rest, ...(products ? { productNames: products } : {}) }),
   },
 
   /* ---------- نیازها ---------- */

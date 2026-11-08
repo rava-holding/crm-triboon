@@ -6,6 +6,7 @@ import { PRIORITIES, PRIORITY_LABELS, REQUEST_KINDS, REQUEST_KIND_LABELS, faNum,
 import { api, ApiError, uploadFile } from "../lib/api";
 import { useCan } from "../lib/auth";
 import { useApp } from "../lib/store";
+import { ProductCategoryPick } from "./CatalogParts";
 import { Chip, ChipChoice, Combobox, Field, MoneyInput, PRIORITY_TONE } from "./ui";
 import { JalaliDateInput } from "./JalaliDateInput";
 import { AttachmentGrid, FilePicker, LinksEditor, PendingFiles, type LinkItem } from "./RequestExtras";
@@ -66,6 +67,7 @@ export function RequestDetailsCard({ r }: { r: RequestDetailDto }) {
   const createProduct = async (name: string) => {
     const p = await api<{ id: number; name: string; existing: boolean }>("/catalog/products", { method: "POST", body: { name } });
     await qc.invalidateQueries({ queryKey: ["suppliers", "filters"] });
+    await qc.invalidateQueries({ queryKey: ["catalog"] });
     return { value: String(p.id), label: p.name };
   };
   const createOrg = async (name: string) => {
@@ -91,18 +93,29 @@ export function RequestDetailsCard({ r }: { r: RequestDetailDto }) {
             <div className="flex items-center gap-1.5"><dt className="text-mist">نوع:</dt><dd className="text-navy">{r.kind ? REQUEST_KIND_LABELS[r.kind] : "—"}</dd></div>
             <div className="flex items-center gap-1.5"><dt className="text-mist">تاریخ تحویل مدنظر:</dt><dd className="text-navy">{r.dueDate ? faNum(formatJalali(isoToJalali(r.dueDate))) : "—"}</dd></div>
           </dl>
-          {r.description ? <p className="whitespace-pre-wrap text-[12.5px] font-bold leading-7 text-navy">{r.description}</p> : <p className="text-[11.5px] font-bold text-mist">توضیحاتی ثبت نشده.</p>}
+          <div>
+            <div className="mb-1 text-[11px] font-black text-mist">توضیحات</div>
+            {r.description ? <p className="whitespace-pre-wrap text-[12.5px] font-bold leading-7 text-navy">{r.description}</p> : <p className="text-[11.5px] font-bold text-mist">توضیحاتی ثبت نشده.</p>}
+          </div>
           {r.links.length > 0 && (
-            <ul className="space-y-1.5">
+            <div>
+              <div className="mb-1.5 text-[11px] font-black text-mist">لینک‌های مرجع</div>
+              <ul className="space-y-1.5">
               {r.links.map((l) => (
                 <li key={l.url} className="flex items-center gap-2 text-[12px] font-bold">
                   <Link2 size={14} className="shrink-0 text-mist" />
                   <a href={l.url} target="_blank" rel="noopener noreferrer nofollow" dir="ltr" className="min-w-0 truncate text-navy hover:text-mint-deep">{l.title || l.url}</a>
                 </li>
               ))}
-            </ul>
+              </ul>
+            </div>
           )}
-          <AttachmentGrid items={r.attachments} canDelete={r.canEdit} onDelete={removeFile} />
+          {r.attachments.length > 0 && (
+            <div>
+              <div className="mb-1.5 text-[11px] font-black text-mist">پیوست‌ها</div>
+              <AttachmentGrid items={r.attachments} canDelete={r.canEdit} onDelete={removeFile} />
+            </div>
+          )}
         </div>
       ) : (
         <div className="space-y-3.5">
@@ -112,6 +125,7 @@ export function RequestDetailsCard({ r }: { r: RequestDetailDto }) {
               <Field label="محصول">
                 <Combobox value={productId} onChange={setProductId} emptyLabel="— بدون محصول —" createNoun="محصول" ariaLabel="محصول" placeholder="انتخاب یا جست‌وجوی محصول"
                   options={(filters.data?.products ?? []).map((p) => ({ value: String(p.id), label: p.name }))} onCreate={createProduct} />
+                <ProductCategoryPick productId={productId ? Number(productId) : null} />
               </Field>
               <Field label="شرکت درخواست‌دهنده">
                 <Combobox value={orgId} onChange={setOrgId} emptyLabel="— بدون شرکت —" createNoun="شرکت" ariaLabel="شرکت" placeholder="انتخاب یا جست‌وجوی شرکت"
@@ -138,8 +152,8 @@ export function RequestDetailsCard({ r }: { r: RequestDetailDto }) {
           <Field label="لینک‌های مرجع"><LinksEditor links={links} onChange={setLinks} /></Field>
           <Field label="پیوست‌ها">
             <AttachmentGrid items={r.attachments} canDelete onDelete={removeFile} />
-            <div className="mt-2"><PendingFiles files={files} onRemove={(i) => setFiles((f) => f.filter((_, j) => j !== i))} /></div>
             <FilePicker files={[...files, ...Array(r.attachments.length) as File[]]} onAdd={(f) => setFiles((x) => [...x, ...f])} busy={save.isPending} />
+            <PendingFiles files={files} onRemove={(i) => setFiles((f) => f.filter((_, j) => j !== i))} />
           </Field>
           {err && <p className="rounded-xl bg-rose-soft/10 px-3 py-2 text-[11.5px] font-bold text-rose-deep">{err.message}</p>}
           <div className="flex gap-2">

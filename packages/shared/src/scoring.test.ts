@@ -12,6 +12,7 @@ describe("scoring engine", () => {
     const cfg = defaultScoringConfig();
     expect(scoreCandidate(cfg, internal()).score).toBe(40 + 23 + 20 + 10); // 3/4 × 30 = 22.5 → گرد شده
     expect(scoreCandidate(cfg, internal({ exactProduct: false, sameCategory: true, calls: 0, answered: 0, deals: 0, partner: false, inActiveList: false })).score).toBe(24 + 10); // هم‌دسته ۶۰٪ از ۴۰، بدون تماس ۱/۳ از ۳۰
+    expect(scoreCandidate(cfg, internal({ exactProduct: false, sameCategory: false, sameGroup: true, calls: 0, answered: 0, deals: 0, partner: false, inActiveList: false })).score).toBe(12 + 10); // هم‌گروه ۳۰٪ از ۴۰
     expect(scoreCandidate(cfg, internal({ deals: 1, partner: false })).breakdown.find((b) => b.id === "deal_history")!.points).toBeCloseTo(14, 0);
   });
 

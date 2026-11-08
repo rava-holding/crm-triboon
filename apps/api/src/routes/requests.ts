@@ -1,10 +1,10 @@
 import { Hono } from "hono";
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
-import { OUTCOME_LABELS, STAGES, can, PRIORITIES, REQUEST_KINDS, REQUEST_STATUSES, type CallOutcome, type CandidateDto, type LeadCardDto, type Priority, type Purpose, type RequestDetailDto, type RequestItemDto, type RequestKind, type RequestStatus, type StageId, type TimelineItemDto } from "@triboon/shared";
+import { OUTCOME_LABELS, REQUEST_STATUS_LABELS, STAGES, can, PRIORITIES, REQUEST_KINDS, REQUEST_STATUSES, type CallOutcome, type CandidateDto, type LeadCardDto, type Priority, type Purpose, type RequestDetailDto, type RequestItemDto, type RequestKind, type RequestStatus, type StageId, type TimelineItemDto } from "@triboon/shared";
 import { HTTPException } from "hono/http-exception";
 import { bodyLimit } from "hono/body-limit";
-import { barterRequests, categories, leads, organizations, products, requestAttachments, requestPurposes, users } from "../db/schema";
+import { auditLog, barterRequests, categories, leads, organizations, products, requestAttachments, requestPurposes, users } from "../db/schema";
 import { fail, parseBody, type AppDeps, type AppEnv } from "../context";
 import { audit } from "../lib/audit";
 import { recordLeadEvents } from "../lib/lead-events";
@@ -127,12 +127,13 @@ export async function internalCandidates(deps: AppDeps, id: number, cfg: Scoring
   const { db } = deps;
   const like = q ? `%${q.replace(/[%_\\\\]/g, "\\$&")}%` : null;
   const ids = await db.execute<{ id: string }>(sql`
-    with req as (select r.product_id, coalesce(r.category_id, p.category_id) category_id from barter_requests r left join products p on p.id = r.product_id where r.id = ${id})
+    with req as (select r.product_id, coalesce(r.category_id, p.category_id) category_id, (select coalesce(c.parent_id, c.id) from categories c where c.id = coalesce(r.category_id, p.category_id)) group_id from barter_requests r left join products p on p.id = r.product_id where r.id = ${id})
     select s.id from suppliers s
     where not s.do_not_contact
       and not exists (select 1 from leads l where l.request_id = ${id} and l.supplier_id = s.id)
       ${like ? sql`and (s.name ilike ${like} or s.domain ilike ${like})` : sql``}
-      and ${like ? sql`true` : sql`(exists (select 1 from supplier_products sp, req where sp.supplier_id = s.id and (sp.product_id = req.product_id)) or exists (select 1 from supplier_products sp join products p on p.id = sp.product_id, req where sp.supplier_id = s.id and p.category_id = req.category_id) or (select product_id is null and category_id is null from req))`}
+      -- جست‌وجو فقط روی همین مجموعهٔ هم‌محصول/هم‌دسته می‌گردد، نه کل تأمین‌کننده‌ها
+      and (exists (select 1 from supplier_products sp, req where sp.supplier_id = s.id and (sp.product_id = req.product_id)) or exists (select 1 from supplier_products sp join products p on p.id = sp.product_id, req where sp.supplier_id = s.id and p.category_id = req.category_id) or exists (select 1 from supplier_products sp join products p on p.id = sp.product_id join categories pc on pc.id = p.category_id, req where sp.supplier_id = s.id and coalesce(pc.parent_id, pc.id) = req.group_id) or (select product_id is null and category_id is null from req))
     order by (select count(*) from call_logs cl where cl.supplier_id = s.id) desc
     limit 600`);
   const facts = await supplierFacts(db, id, ids.map((r) => r.id));
@@ -175,13 +176,24 @@ export function requestRoutes(deps: AppDeps) {
       const status = c.req.query("status");
       if (status === "active") conds.push(sql`r.status in ('open','in_progress')`);
       else if (status && (REQUEST_STATUSES as readonly string[]).includes(status)) conds.push(sql`r.status = ${status}`);
+      const priority = c.req.query("priority");
+      if (priority && (PRIORITIES as readonly string[]).includes(priority)) conds.push(sql`r.priority = ${priority}`);
       if (q) conds.push(sql`(r.title ilike ${`%${q.replace(/[%_\\]/g, "\\$&")}%`} or r.code ilike ${`%${q.replace(/[%_\\]/g, "\\$&")}%`})`);
       const where = sql.join(conds, sql` and `);
       // paged=1 → { items, total } برای صفحه‌بندی فهرست؛ بدون آن همان آرایهٔ قبلی (جست‌وجوی سراسری، MCP)
       const paged = c.req.query("paged") === "1";
       const limit = Math.min(paged ? 100 : 500, intParam(c.req.query("limit")) || (paged ? 30 : 200));
       const offset = intParam(c.req.query("offset")) ?? 0;
-      const rows = await db.execute<ReqRow>(sql`${REQUEST_SELECT} where ${where} order by r.id desc limit ${limit} offset ${offset}`);
+      // مرتب‌سازی فقط از فهرست سفید؛ همیشه با r.id برای ترتیب پایدار بین صفحه‌ها
+      const dir = c.req.query("dir") === "asc" ? sql`asc` : sql`desc`;
+      const sortCol = ({
+        title: sql`r.title`,
+        status: sql`(case r.status when 'open' then 1 when 'in_progress' then 2 when 'done' then 3 else 4 end)`,
+        progress: sql`(select count(*) from leads l where l.request_id = r.id and l.stage = 'won') * 1000 + (select count(*) from leads l where l.request_id = r.id and l.stage not in ('won','lost'))`,
+        assignee: sql`ua.name`,
+      } as Record<string, ReturnType<typeof sql>>)[c.req.query("sort") ?? ""];
+      const order = sortCol ? sql`${sortCol} ${dir} nulls last, r.id desc` : sql`r.id desc`;
+      const rows = await db.execute<ReqRow>(sql`${REQUEST_SELECT} where ${where} order by ${order} limit ${limit} offset ${offset}`);
       if (!paged) return c.json(rows.map(toRequestItem));
       const [{ n }] = await db.execute<{ n: number }>(sql`select count(*)::int n from barter_requests r where ${where}`);
       return c.json({ items: rows.map(toRequestItem), total: n, limit, offset });
@@ -286,6 +298,30 @@ export function requestRoutes(deps: AppDeps) {
       if (body.assigneeId !== undefined && body.assigneeId !== before.assigneeId) Object.assign(patch, { assigneeId: body.assigneeId, assignedBy: c.var.user.id, assignedAt: new Date() });
       if (Object.keys(patch).length) await db.update(barterRequests).set(patch).where(eq(barterRequests.id, id));
       await audit(db, { actorId: c.var.user.id, action: "update", entity: "request", entityId: String(id), before: { status: before.status, assigneeId: before.assigneeId }, after: body });
+      return c.json({ ok: true });
+    })
+
+    /**
+     * حذف کامل نیاز (فقط مدیر). سرنخ‌ها، کاندیداها، پیوست‌ها و رویدادهای نیاز هم پاک می‌شوند.
+     * اگر برای نیاز توافق ثبت شده باشد حذف رد می‌شود (سابقهٔ مالی/کمیسیون)؛ در آن حالت «لغوشده» کافی است.
+     */
+    .delete("/:id", requirePerm("requests.assign"), async (c) => {
+      const id = intParam(c.req.param("id"));
+      if (!id) fail(404, "نیاز پیدا نشد");
+      const [before] = await db.select().from(barterRequests).where(eq(barterRequests.id, id));
+      if (!before) fail(404, "نیاز پیدا نشد");
+      const leadRows = await db.select({ id: leads.id }).from(leads).where(eq(leads.requestId, id));
+      const leadIds = leadRows.map((l) => l.id);
+      await db.transaction(async (tx) => {
+        if (leadIds.length) {
+          const [{ n }] = await tx.execute<{ n: number }>(sql`select count(*)::int n from deals where lead_id in ${leadIds}`);
+          if (n > 0) fail(409, "برای این نیاز توافق ثبت شده و حذف نمی‌شود؛ به‌جای آن وضعیت را «لغوشده» بگذارید");
+          await tx.execute(sql`update call_logs set lead_id = null where lead_id in ${leadIds}`);
+          await tx.delete(leads).where(eq(leads.requestId, id));
+        }
+        await tx.delete(barterRequests).where(eq(barterRequests.id, id));
+      });
+      await audit(db, { actorId: c.var.user.id, action: "delete", entity: "request", entityId: String(id), before: { title: before.title, status: before.status, leads: leadIds.length } });
       return c.json({ ok: true });
     })
 
@@ -458,6 +494,7 @@ export function requestRoutes(deps: AppDeps) {
       const stageTitle = (s: string | null) => (s ? STAGES.find((x) => x.id === s)?.title ?? s : "—");
       const items: TimelineItemDto[] = rows.map((r) => ({
         at: toIso(r.at)!, kind: r.kind, by: r.by, via: r.via, leadId: r.lead_id, supplier: r.supplier,
+        important: r.type !== "message" && r.type !== "note",
         text: r.type === "message" ? `پیام ${r.from_stage === "telegram" ? "تلگرام" : r.from_stage === "whatsapp" ? "واتساپ" : r.from_stage === "sms" ? "پیامک" : r.from_stage === "email" ? "ایمیل" : ""} (${r.to_stage === "in" ? "دریافتی" : "ارسالی"})${r.note ? ` — ${r.note}` : ""}`
           : r.type === "note" ? `یادداشت${r.note ? `: ${r.note}` : ""}`
           : r.kind === "call" ? `تماس: ${OUTCOME_LABELS[r.outcome as CallOutcome] ?? r.outcome}${r.note ? ` — ${r.note}` : ""}`
@@ -466,6 +503,35 @@ export function requestRoutes(deps: AppDeps) {
           : r.type === "owner" ? `مسئول: ${r.from_owner ?? "—"} ← ${r.to_owner ?? "—"}`
           : r.type === "deal" ? "توافق ثبت شد" : r.type,
       }));
+      // رویدادهای خودِ نیاز از لاگ حسابرسی؛ ثبت، وضعیت و مسئول مهم‌اند و بقیه جزئی
+      const aRows = await db.select().from(auditLog).where(and(eq(auditLog.entity, "request"), eq(auditLog.entityId, String(id)))).orderBy(desc(auditLog.at)).limit(100);
+      const ids = new Set<string>();
+      for (const a of aRows) {
+        if (a.actorId) ids.add(a.actorId);
+        for (const v of [a.before, a.after] as { assigneeId?: string | null }[]) if (v && typeof v.assigneeId === "string") ids.add(v.assigneeId);
+      }
+      const names = new Map<string, string>();
+      if (ids.size) for (const u of await db.select({ id: users.id, name: users.name }).from(users).where(inArray(users.id, [...ids]))) names.set(u.id, u.name);
+      const who = (v: unknown) => (typeof v === "string" ? names.get(v) ?? "—" : "—");
+      const own: TimelineItemDto[] = [];
+      for (const a of aRows) {
+        const before = (a.before ?? {}) as { status?: string; assigneeId?: string | null };
+        const after = (a.after ?? {}) as { status?: string; assigneeId?: string | null; count?: number; filename?: string };
+        const base = { at: toIso(a.at)!, kind: "event" as const, by: a.actorId ? names.get(a.actorId) ?? null : null, via: a.via, leadId: null, supplier: null };
+        if (a.action === "create") own.push({ ...base, text: "نیاز ثبت شد", important: true });
+        else if (a.action === "assign") own.push({ ...base, text: `مسئول نیاز: ${who(before.assigneeId)} ← ${who(after.assigneeId)}`, important: true });
+        else if (a.action === "update") {
+          if (after.status && after.status !== before.status) own.push({ ...base, text: `وضعیت نیاز: ${REQUEST_STATUS_LABELS[before.status as RequestStatus] ?? "—"} ← ${REQUEST_STATUS_LABELS[after.status as RequestStatus] ?? after.status}`, important: true });
+          if (after.assigneeId !== undefined && after.assigneeId !== before.assigneeId) own.push({ ...base, text: `مسئول نیاز: ${who(before.assigneeId)} ← ${who(after.assigneeId)}`, important: true });
+        }
+        else if (a.action === "update_details") own.push({ ...base, text: "مشخصات نیاز ویرایش شد", important: false });
+        else if (a.action === "attach") own.push({ ...base, text: `پیوست افزوده شد${after.filename ? `: ${after.filename}` : ""}`, important: false });
+        else if (a.action === "detach") own.push({ ...base, text: "پیوست حذف شد", important: false });
+        else if (a.action === "add_leads") own.push({ ...base, text: `${after.count ?? ""} تأمین‌کننده به نیاز اضافه شد`.trim(), important: false });
+        else if (a.action === "search_queries") own.push({ ...base, text: "عبارت‌های جست‌وجوی کشف تنظیم شد", important: false });
+      }
+      items.push(...own);
+      items.sort((x, y) => y.at.localeCompare(x.at));
       return c.json(items);
     })
 

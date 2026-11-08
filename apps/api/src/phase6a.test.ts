@@ -76,7 +76,9 @@ describe.skipIf(!url)("request assignment and lead history", () => {
     const board = await json(await call(`/leads/board?requestId=${reqId}`, { cookie: ali }));
     expect(board.columns.new.cards.map((c: any) => c.owner)).toEqual(["علی", "علی"]);
     const timeline = await json(await call(`/requests/${reqId}/timeline`, { cookie: ali }));
-    expect(timeline.filter((t: any) => t.text.includes("سارا ← علی"))).toHaveLength(2);
+    // دو رویداد سرنخ + یک رویداد سطح نیاز (مهم، بدون تأمین‌کننده)
+    expect(timeline.filter((t: any) => t.supplier && t.text.includes("سارا ← علی"))).toHaveLength(2);
+    expect(timeline.filter((t: any) => !t.supplier && t.important && t.text === "مسئول نیاز: سارا ← علی")).toHaveLength(1);
   });
 
   it("lead owners change only for managers; stage moves and calls land in the timeline", async () => {

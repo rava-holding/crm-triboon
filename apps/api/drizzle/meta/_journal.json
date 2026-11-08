@@ -183,6 +183,13 @@
       "when": 1793703512242,
       "tag": "0025_default_profile_ai_search",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1794126657588,
+      "tag": "0026_sour_chimera",
+      "breakpoints": true
     }
   ]
 }

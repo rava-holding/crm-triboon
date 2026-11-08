@@ -12,8 +12,8 @@ export function useAssignees() {
 
 /** گزینه‌های انتخاب مسئول؛ مسئول فعلی (حتی اگر غیرفعال شده) همیشه در فهرست می‌ماند تا خالی نمایش داده نشود. */
 export function assigneeSelectOptions(list: Assignee[] | undefined, current: { id: string | null; name: string | null }, emptyLabel: string) {
-  const opts = (list ?? []).map((a) => ({ value: a.id, label: a.name }));
-  if (current.id && !opts.some((o) => o.value === current.id)) opts.unshift({ value: current.id, label: `${current.name ?? "کاربر"} (غیرفعال)` });
+  const opts: { value: string; label: string; avatar?: string }[] = (list ?? []).map((a) => ({ value: a.id, label: a.name, avatar: a.name }));
+  if (current.id && !opts.some((o) => o.value === current.id)) opts.unshift({ value: current.id, label: `${current.name ?? "کاربر"} (غیرفعال)`, avatar: current.name ?? undefined });
   if (!current.id) opts.unshift({ value: "", label: emptyLabel });
   return opts;
 }

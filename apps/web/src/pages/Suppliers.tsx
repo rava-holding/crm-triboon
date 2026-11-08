@@ -16,6 +16,7 @@ import { useCan, useMe } from "../lib/auth";
 import { clearDraft, readDraft, useDraftSave } from "../lib/draft";
 import { AccountMiniCard } from "./Accounts";
 import { useConfirm } from "../components/ConfirmDialog";
+import { ProductPicker, type ProductLite } from "../components/CatalogParts";
 import { CompanyProfile } from "../components/CompanyProfile";
 import { Chip, ChipChoice, colorFor, EmptyHint, Field, FormActions, Modal, PhoneActions, Select as UiSelect, initialOf } from "../components/ui";
 
@@ -425,9 +426,10 @@ function SupplierEditForm({ s, onDone }: { s: SupplierDetailDto; onDone: () => v
   const qc = useQueryClient();
   const { toast } = useApp();
   const [f, setF] = useState({ name: s.name, domain: s.domain ?? "", city: s.city ?? "" });
+  const [prods, setProds] = useState<ProductLite[]>((s.productItems ?? []).map((p) => ({ id: p.id, name: p.name, categoryId: p.categoryId })));
   const [err, setErr] = useState<ApiError | null>(null);
   const save = useMutation({
-    mutationFn: () => api(`/suppliers/${s.id}`, { method: "PATCH", body: { name: f.name.trim(), domain: f.domain.trim() || null, city: f.city.trim() || null } }),
+    mutationFn: () => api(`/suppliers/${s.id}`, { method: "PATCH", body: { name: f.name.trim(), domain: f.domain.trim() || null, city: f.city.trim() || null, productIds: prods.map((p) => p.id) } }),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ["suppliers"] }); qc.invalidateQueries({ queryKey: ["calls"] }); toast("مشخصات ذخیره شد", "success"); onDone(); },
     onError: (e) => setErr(e instanceof ApiError ? e : new ApiError(0, "ذخیره نشد")),
   });
@@ -440,6 +442,7 @@ function SupplierEditForm({ s, onDone }: { s: SupplierDetailDto; onDone: () => v
         <input value={f.domain} onChange={(e) => set("domain", e.target.value)} dir="ltr" className="field text-left" placeholder="example.ir" />
       </Field>
       <Field label="شهر" hint="اختیاری"><input value={f.city} onChange={(e) => set("city", e.target.value)} className="field" /></Field>
+      <Field label="محصولات" hint="اختیاری؛ امتیاز «تطابق محصول» در کشف از همین‌ها می‌آید"><ProductPicker value={prods} onChange={setProds} /></Field>
       {err && !err.fields?.name && (err.status === 409 || !err.fields?.domain) && <p role="alert" className="rounded-xl bg-rose-soft/10 px-3 py-2 text-[11.5px] font-bold text-rose-deep">{err.message}</p>}
       <div className="flex gap-2.5">
         <button disabled={save.isPending || f.name.trim().length < 2} className="btn-triboon flex-1 justify-center py-2.5 text-[12.5px] disabled:opacity-50">{save.isPending ? "در حال ذخیره…" : "ذخیره"}</button>
@@ -516,15 +519,16 @@ export function AddSupplierForm({ onDone, initialRequestId }: { onDone: (id: str
   const me = useMe();
   // پیش‌نویس: با قطع اینترنت یا بستن اتفاقی پنجره، چیزی که تایپ شده از بین نمی‌رود
   const draftKey = `add-supplier:${me.id}`;
-  type Draft = { f: { name: string; domain: string; city: string; notes: string }; people: DraftContact[]; requestId: string };
+  type Draft = { f: { name: string; domain: string; city: string; notes: string }; people: DraftContact[]; requestId: string; prods?: ProductLite[] };
   const saved = useRef(readDraft<Draft>(draftKey)).current;
   const [f, setF] = useState(saved?.f ?? { name: "", domain: "", city: "", notes: "" });
   const [people, setPeople] = useState<DraftContact[]>(saved?.people?.length ? saved.people : [emptyContact()]);
+  const [prods, setProds] = useState<ProductLite[]>(saved?.prods ?? []);
   const [requestId, setRequestId] = useState(initialRequestId ? String(initialRequestId) : (saved?.requestId ?? ""));
   const [restored, setRestored] = useState(!!saved);
-  const blank = !f.name.trim() && !f.domain.trim() && !f.city.trim() && !f.notes.trim() && people.every((c) => !c.name.trim() && !c.phone.trim() && !c.role.trim());
-  useDraftSave(draftKey, { f, people, requestId } satisfies Draft, blank);
-  const resetDraft = () => { clearDraft(draftKey); setRestored(false); setF({ name: "", domain: "", city: "", notes: "" }); setPeople([emptyContact()]); };
+  const blank = !f.name.trim() && !f.domain.trim() && !f.city.trim() && !f.notes.trim() && people.every((c) => !c.name.trim() && !c.phone.trim() && !c.role.trim()) && prods.length === 0;
+  useDraftSave(draftKey, { f, people, requestId, prods } satisfies Draft, blank);
+  const resetDraft = () => { clearDraft(draftKey); setRestored(false); setF({ name: "", domain: "", city: "", notes: "" }); setPeople([emptyContact()]); setProds([]); };
   const [err, setErr] = useState<ApiError | null>(null);
   const set = (k: keyof typeof f, v: string) => setF((x) => ({ ...x, [k]: v }));
   const setPerson = (i: number, patch: Partial<DraftContact>) => setPeople((l) => l.map((c, j) => (j === i ? { ...c, ...patch } : c)));
@@ -548,6 +552,7 @@ export function AddSupplierForm({ onDone, initialRequestId }: { onDone: (id: str
         body: {
           name: f.name, ...(f.domain.trim() && { domain: f.domain }), ...(f.city.trim() && { city: f.city }), ...(f.notes.trim() && { notes: f.notes }),
           contacts: filled.map((c) => ({ name: c.name, role: c.role, phone: c.phone, channel: c.channel })),
+          ...(prods.length && { productIds: prods.map((p) => p.id) }),
         },
       });
       if (requestId) await api(`/requests/${requestId}/leads`, { method: "POST", body: { supplierIds: [r.id] } });
@@ -591,6 +596,7 @@ export function AddSupplierForm({ onDone, initialRequestId }: { onDone: (id: str
             <Link to={`/suppliers/${existing.id}`} className="underline">باز کردن تأمین‌کنندهٔ موجود</Link>
           </p>
         )}
+        <Field label="محصولات" hint="اختیاری؛ امتیاز «تطابق محصول» در کشف از همین‌ها می‌آید"><ProductPicker value={prods} onChange={setProds} /></Field>
         <Field label="یادداشت" hint="اختیاری"><textarea value={f.notes} onChange={(e) => set("notes", e.target.value)} rows={2} className="field resize-none" placeholder="چه محصولی دارد؟ از کجا معرفی شده؟" /></Field>
       </fieldset>
 

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Calculator, FileSpreadsheet, Tags, Radar, KeyRound, Percent, Plug, Pencil, Plus, Search, ShieldCheck, SlidersHorizontal, Users } from "lucide-react";
+import { Boxes, Calculator, FileSpreadsheet, Tags, Radar, KeyRound, Percent, Plug, Pencil, Plus, Search, ShieldCheck, SlidersHorizontal, Users } from "lucide-react";
 import { NavLink, Navigate, Route, Routes, useLocation } from "react-router";
 import {
   ROLE_LABELS, ROLES, SETTING_SECTIONS, faNum, fmtDate, fmtTime,
@@ -13,6 +13,7 @@ import { ListsTab } from "./ListsTab";
 import { RulesTab, SchemesTab } from "./CommissionSettings";
 import { McpTab } from "./McpSettings";
 import { ScoringTab } from "./ScoringSettings";
+import { CatalogTab } from "./CatalogSettings";
 import { Avatar, Chip, EmptyHint, Field, Modal, Select, colorFor, ListSkeleton } from "../components/ui";
 
 export default function SettingsPage() {
@@ -31,6 +32,7 @@ export default function SettingsPage() {
   const tabs = [
     can("users.manage") && { to: "/settings/users", label: "کاربران و نقش‌ها", icon: Users, keywords: "کاربر نقش دسترسی مجوز سازمان رمز ورود دعوت" },
     can("settings.manage") && { to: "/settings/purposes", label: "هدف‌های نیاز", icon: Tags, keywords: "هدف نیاز دسته‌بندی فرم نیاز" },
+    can("catalog.manage") && { to: "/settings/catalog", label: "محصولات و دسته‌ها", icon: Boxes, keywords: "محصول دسته زیردسته کاتالوگ ادغام هم‌نام کالا" },
     can("deals.view") && { to: "/settings/lists", label: "لیست‌های تهاتر", icon: FileSpreadsheet, keywords: "لیست تهاتر اکسل فروشنده تأمین‌کننده" },
     can("commissions.config") && { to: "/settings/rules", label: "قواعد کمیسیون", icon: Percent, keywords: "کمیسیون قاعده درصد پورسانت" },
     can("commissions.config") && { to: "/settings/schemes", label: "طرح‌های پرداخت", icon: Calculator, keywords: "طرح پرداخت حقوق پورسانت تسویه" },
@@ -82,6 +84,7 @@ export default function SettingsPage() {
         {can("pipeline.work") && <Route path="scoring" element={<ScoringTab />} />}
         {can("mcp.use") && <Route path="mcp" element={<McpTab />} />}
         {can("settings.manage") && <Route path="purposes" element={<PurposesTab />} />}
+        {can("catalog.manage") && <Route path="catalog" element={<CatalogTab />} />}
         {can("deals.view") && <Route path="lists" element={<ListsTab />} />}
         {can("settings.view") && <Route path="general" element={<GeneralTab />} />}
         <Route path="*" element={<Navigate to={tabs[0].to} replace />} />

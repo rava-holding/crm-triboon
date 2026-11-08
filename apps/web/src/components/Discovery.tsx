@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useSearchParams, Link } from "react-router";
-import { Check, ExternalLink, Globe, ListPlus, Loader2, Radar, Search, Sparkles, X } from "lucide-react";
+import { ArrowLeftRight, CalendarClock, Check, ClipboardList, ExternalLink, Globe, ListPlus, Loader2, Package, Radar, Search, Sparkles, Users, Wallet, X } from "lucide-react";
 import { PRIORITY_LABELS, faNum, fmtShort, formatJalali, isoToJalali, type BreakdownItem, type CandidateDto, type CompanyProfileDto, type RequestDetailDto, type RequestItemDto, type ScoringOverrides } from "@triboon/shared";
 import { api, ApiError } from "../lib/api";
 import { useApp } from "../lib/store";
@@ -69,33 +69,55 @@ export default function Discovery() {
 
   return (
     <div className="space-y-5">
-      <section className="glass flex flex-wrap items-center gap-3 rounded-3xl p-4 sm:p-5">
-        <div className="min-w-[240px] max-w-sm flex-1">
-          <Combobox value={String(requestId ?? "")} ariaLabel="نیاز" placeholder="انتخاب نیاز"
-            onChange={(v) => v && setParams({ request: v }, { replace: true })}
-            options={[...(requests.data ?? []), ...(r && !requests.data?.some((x) => x.id === r.id) ? [r] : [])].map((x) => ({ value: String(x.id), label: x.title }))} />
+      <section className="glass rounded-3xl p-4 sm:p-5">
+        <div className="flex flex-wrap items-center gap-3">
+          {(() => {
+            const options = [...(requests.data ?? []), ...(r && !requests.data?.some((x) => x.id === r.id) ? [r] : [])].map((x) => ({ value: String(x.id), label: x.title }));
+            const pick = (v: string) => v && setParams({ request: v }, { replace: true });
+            // نیاز از قبل مشخص (از صفحهٔ نیاز یا لینک): عنوان تیتر ساده است و دو آیکون کنار جست‌وجو؛ بدون نیاز، انتخاب‌گر کامل
+            const fixed = !!params.get("request") && !!r;
+            return (
+              <>
+                {fixed ? (
+                  <h2 className="min-w-0 truncate text-[16px] font-black text-navy-deep">{r!.title}</h2>
+                ) : (
+                  <div className="min-w-[220px] max-w-xs flex-1">
+                    <Combobox value={String(requestId ?? "")} ariaLabel="نیاز" placeholder="انتخاب نیاز" onChange={pick} options={options} />
+                  </div>
+                )}
+                <div className="ms-auto flex w-full items-center gap-2 sm:w-auto">
+                  <div className="relative min-w-0 flex-1 sm:w-72 sm:flex-none">
+                    <Search size={14} className="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 text-mist/60" />
+                    <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="جست‌وجو در نتایج (نام یا دامنه)…" aria-label="جست‌وجو در نتایج" className="field rounded-full! py-2! pr-10! text-[12px]" />
+                  </div>
+                  {fixed && (
+                    <HoverTip text="تغییر نیاز">
+                      <span><Combobox value={String(requestId ?? "")} ariaLabel="تغییر نیاز" placeholder="انتخاب نیاز" onChange={pick} options={options} iconTrigger={<ArrowLeftRight size={14} />} /></span>
+                    </HoverTip>
+                  )}
+                  <ScoringRunPanel profileId={profileId} onProfile={setProfileId} overrides={overrides} onOverrides={setOverrides} />
+                  {r && (
+                    <HoverTip align="end" text="صفحهٔ پیگیری نیاز">
+                      <Link to={`/request/${r.id}`} aria-label="صفحهٔ پیگیری نیاز" className="grid size-9 place-items-center rounded-full bg-surface text-mist transition hover:bg-vio hover:text-ink"><ClipboardList size={15} /></Link>
+                    </HoverTip>
+                  )}
+                </div>
+              </>
+            );
+          })()}
         </div>
         {r && (
-          <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold text-mist">
+          <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1.5 border-t border-navy/8 pt-3 text-[11.5px] font-bold text-mist">
             {r.organization && <Chip tone="navy">{r.organization}</Chip>}
             {r.product && r.product !== r.title && <Chip tone="mist">{r.product}</Chip>}
             {r.priority && r.priority !== "medium" && <Chip tone={PRIORITY_TONE[r.priority]}>اولویت {PRIORITY_LABELS[r.priority]}</Chip>}
-            {r.dueDate && <span>تحویل تا {faNum(formatJalali(isoToJalali(r.dueDate)))}</span>}
-            {r.quantity && <span>{r.quantity}</span>}
-            {r.estimatedValue ? <span>{fmtShort(r.estimatedValue)}</span> : null}
-            {r.leads.total > 0 && <span>· {faNum(r.leads.total)} سرنخ ({faNum(r.leads.active)} فعال{r.leads.won > 0 && `، ${faNum(r.leads.won)} توافق`})</span>}
+            {r.quantity && <span className="inline-flex items-center gap-1.5"><Package size={13} />{r.quantity}</span>}
+            {r.estimatedValue ? <span className="inline-flex items-center gap-1.5"><Wallet size={13} />{fmtShort(r.estimatedValue)}</span> : null}
+            {r.dueDate && <span className="inline-flex items-center gap-1.5"><CalendarClock size={13} />تحویل تا {faNum(formatJalali(isoToJalali(r.dueDate)))}</span>}
+            {r.leads.total > 0 && <span className="inline-flex items-center gap-1.5"><Users size={13} />{faNum(r.leads.total)} سرنخ ({faNum(r.leads.active)} فعال{r.leads.won > 0 && `، ${faNum(r.leads.won)} توافق`})</span>}
           </div>
         )}
-        <div className="ms-auto w-full sm:w-72">
-          <div className="relative">
-            <Search size={14} className="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 text-mist/60" />
-            <input value={q} onChange={(e) => setQ(e.target.value)} aria-describedby="discovery-q-hint" placeholder="جست‌وجوی نام یا دامنه…" className="field rounded-full! py-2! pr-10! text-[12px]" />
-          </div>
-          {!q && <p id="discovery-q-hint" className="mt-1.5 px-2 text-[10.5px] font-bold leading-5 text-mist">بدون جست‌وجو فقط تأمین‌کننده‌های هم‌محصول یا هم‌دسته نشان داده می‌شوند.</p>}
-        </div>
       </section>
-
-      <ScoringRunPanel profileId={profileId} onProfile={setProfileId} overrides={overrides} onOverrides={setOverrides} />
 
       {req.data && !req.data.product && (
         <p className="text-[11px] font-bold leading-6 text-mist"><b className="block text-gold-deep">این نیاز محصول ندارد؛ پیشنهادها فقط از روی سابقهٔ تماس و توافق‌اند و ممکن است بی‌ربط باشند. برای نتیجهٔ دقیق‌تر محصول را مشخص کنید یا جست‌وجو کنید.</b></p>
@@ -103,7 +125,7 @@ export default function Discovery() {
 
       {requestId && <WebDiscovery requestId={requestId} profileId={eff.profile?.id ?? null} overrides={overrides} />}
 
-      {cands.data?.length === 0 && <EmptyHint icon={<Radar size={22} />} text="کاندیدای تازه‌ای پیدا نشد؛ نام یا دامنه را جست‌وجو کنید." />}
+      {cands.data?.length === 0 && <EmptyHint icon={<Radar size={22} />} text={debounced ? "در نتایج این نیاز چیزی با این جست‌وجو پیدا نشد." : "تأمین‌کنندهٔ هم‌محصول یا هم‌دسته‌ای برای این نیاز در سیستم نیست؛ از «کشف از وب» استفاده کنید."} />}
 
       <div className="grid gap-2.5 md:grid-cols-2 xl:grid-cols-3">
         {cands.data?.map((c) => {

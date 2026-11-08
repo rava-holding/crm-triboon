@@ -1,12 +1,12 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Plus, RotateCcw, SlidersHorizontal, Trash2 } from "lucide-react";
-import { applyOverrides, faNum, weightShares, type CriterionMode, type ScoringConfig, type ScoringOverrides, type ScoringProfile } from "@triboon/shared";
+import { Info, Plus, RotateCcw, SlidersHorizontal, Trash2 } from "lucide-react";
+import { applyOverrides, CRITERION_KIND_HINTS, faNum, weightShares, type CriterionMode, type ScoringConfig, type ScoringOverrides, type ScoringProfile } from "@triboon/shared";
 import { api, ApiError } from "../lib/api";
 import { useCan } from "../lib/auth";
 import { useApp } from "../lib/store";
 import { useProfiles, useScoringCatalog } from "../lib/scoring";
-import { Field, Modal, Select } from "./ui";
+import { Field, HoverTip, Modal, Select } from "./ui";
 import { SourceLogo } from "./SourceLogos";
 import { ModelPicker } from "./ModelPicker";
 import { RangeField, Switch, TagInput } from "./controls";
@@ -55,11 +55,16 @@ export function ScoringRunPanel({ profileId, onProfile, overrides, onOverrides }
   const [word, setWord] = useState("");
   const [wordMode, setWordMode] = useState<CriterionMode>("bonus");
   const [wordWeight, setWordWeight] = useState(25);
-  const [saving, setSaving] = useState(false);
-  const [saveName, setSaveName] = useState("");
+  const [saveNameDraft, setSaveNameDraft] = useState<string | null>(null);
   const base = profile?.config;
   const shares = useMemo(() => (config ? weightShares(config) : {}), [config]);
   const dirty = hasOverrides(overrides);
+  const saveName = saveNameDraft ?? "";
+  // تغییر بدون نام‌گذاری نباید ماندگار بماند: تا نام ندهد و ذخیره نکند (یا به پروفایل برنگردد) مودال بسته نمی‌شود
+  const locked = dirty && can("discovery.configure");
+  const [needName, setNeedName] = useState(false);
+  const nameRef = useRef<HTMLInputElement>(null);
+  const tryClose = () => { if (locked) { setNeedName(true); nameRef.current?.focus(); return; } setOpen(false); };
   const criteriaChips = config
     ? config.criteria.filter((c) => c.enabled && (shares[c.id] || c.mode !== "bonus")).sort((a, b) => (shares[b.id] ?? 0) - (shares[a.id] ?? 0))
     : [];
@@ -67,7 +72,7 @@ export function ScoringRunPanel({ profileId, onProfile, overrides, onOverrides }
 
   const saveAs = useMutation({
     mutationFn: () => api<ScoringProfile>("/scoring/profiles", { method: "POST", body: { name: saveName.trim(), config: config as ScoringConfig } }),
-    onSuccess: (p) => { qc.invalidateQueries({ queryKey: ["scoring", "profiles"] }); onProfile(p.id); onOverrides(emptyOverrides); setSaving(false); toast("به‌عنوان پروفایل جدید ذخیره شد", "success"); },
+    onSuccess: (p) => { qc.invalidateQueries({ queryKey: ["scoring", "profiles"] }); onProfile(p.id); onOverrides(emptyOverrides); setSaveNameDraft(null); setNeedName(false); setOpen(false); toast("به‌عنوان پروفایل جدید ذخیره شد", "success"); },
     onError: (e) => toast(e instanceof ApiError ? e.message : "ذخیره نشد", "danger"),
   });
 
@@ -81,34 +86,41 @@ export function ScoringRunPanel({ profileId, onProfile, overrides, onOverrides }
   };
 
   return (
-    <section className="glass space-y-3 rounded-3xl p-4 sm:p-5">
-      <header className="flex flex-wrap items-center gap-3">
-        <span className="grid size-8 place-items-center rounded-xl bg-mint/10 text-mint"><SlidersHorizontal size={16} /></span>
-        <div className="min-w-0 flex-1">
-          <h3 className="text-[14px] font-black text-navy-deep">امتیازدهی این جست‌وجو</h3>
-          <p className="text-[10.5px] font-bold text-mist">{`${faNum(criteriaChips.length)} معیار فعال${dirty ? " · با تغییر برای همین جست‌وجو" : ""}`}</p>
-        </div>
-        <div className="w-52"><Select pill value={String(profile.id)} onChange={(v) => { onProfile(Number(v)); onOverrides(emptyOverrides); }} ariaLabel="پروفایل امتیازدهی" options={profiles.map((p) => ({ value: String(p.id), label: p.isDefault ? `${p.name} (پیش‌فرض)` : p.name }))} /></div>
-        <button onClick={() => setOpen((o) => !o)} aria-haspopup="dialog" className={`btn-ghost px-4 py-2 text-[12px] ${dirty ? "border-mint/50 text-mint-deep" : ""}`}>
-          سفارشی‌سازی{dirty ? " ●" : ""} <SlidersHorizontal size={13} />
+    <>
+      <HoverTip align="end" text={`امتیازدهی: ${profile.name} · ${faNum(criteriaChips.length)} معیار فعال${dirty ? " (با تغییر برای همین جست‌وجو)" : ""}`}>
+        <button type="button" onClick={() => setOpen((o) => !o)} aria-haspopup="dialog" aria-label="امتیازدهی این جست‌وجو"
+          className={`relative grid size-9 place-items-center rounded-full transition ${dirty ? "bg-mint/10 text-mint-deep" : "bg-surface text-mist hover:bg-vio hover:text-ink"}`}>
+          <SlidersHorizontal size={15} />
+          {dirty && <span aria-hidden className="absolute -end-0.5 -top-0.5 size-2.5 rounded-full bg-mint ring-2 ring-panel" />}
         </button>
-      </header>
+      </HoverTip>
 
-
-      <Modal open={open} onClose={() => setOpen(false)} wide label="سفارشی‌سازی امتیازدهی">
+      <Modal open={open} onClose={tryClose} wide label="سفارشی‌سازی امتیازدهی">
         <h3 className="text-[16px] font-black text-navy-deep">سفارشی‌سازی امتیازدهی</h3>
         <p className="mt-1 text-[11px] font-bold text-mist">فقط برای همین جست‌وجو اعمال می‌شود، مگر آن را به‌عنوان پروفایل ذخیره کنید.</p>
-        <div className="mt-3">
-      <div className="flex flex-wrap gap-1.5">
-        {criteriaChips.map((c) => (
-          <span key={c.id} className={`rounded-full px-2.5 py-1 text-[10.5px] font-extrabold ${c.mode === "penalty" ? "bg-rose-soft/10 text-rose-deep" : c.mode === "required" ? "bg-gold/15 text-gold-deep" : "bg-surface text-navy/80"}`}>
-            {c.mode === "required" ? "🔒 " : c.mode === "penalty" ? "− " : ""}{c.label}{c.mode === "bonus" ? ` ${faNum(Math.round(shares[c.id] ?? 0))}٪` : ""}
-          </span>
-        ))}
-        {config.minScore > 0 && <span className="rounded-full bg-surface px-2.5 py-1 text-[10.5px] font-extrabold text-mist">حداقل امتیاز {faNum(config.minScore)}</span>}
-        {dirty && <button onClick={() => onOverrides(emptyOverrides)} className="flex items-center gap-1 rounded-full px-2.5 py-1 text-[10.5px] font-extrabold text-rose-soft hover:bg-rose-soft/10"><RotateCcw size={11} /> برگرداندن به پروفایل</button>}
-      </div>
-        </div>
+        {/* پروفایل، نام سفارشی‌سازی جدید، ذخیره و بازگشت، همه در یک ردیف */}
+        <form onSubmit={(e) => { e.preventDefault(); if (locked && saveName.trim().length >= 2) saveAs.mutate(); }} className="mt-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[11.5px] font-extrabold text-mist">پروفایل</span>
+            <div className="w-48">
+              <Select pill value={dirty ? "custom" : String(profile.id)} onChange={(v) => { if (v === "custom") return; onProfile(Number(v)); onOverrides(emptyOverrides); }} ariaLabel="پروفایل امتیازدهی"
+                options={[...(dirty ? [{ value: "custom", label: "سفارشی‌سازی جدید" }] : []), ...profiles.map((p) => ({ value: String(p.id), label: p.isDefault ? `${p.name} (پیش‌فرض)` : p.name }))]} />
+            </div>
+            {locked && (
+              <>
+                <input ref={nameRef} value={saveName} onChange={(e) => { setSaveNameDraft(e.target.value); setNeedName(false); }} aria-label="نام سفارشی‌سازی جدید" aria-invalid={needName} placeholder="نام سفارشی‌سازی…" maxLength={60}
+                  className={`field min-w-[120px] flex-1 rounded-full! py-2! text-[12px] ${needName ? "border-rose-soft/70!" : ""}`} />
+                <button disabled={saveAs.isPending || saveName.trim().length < 2} className="btn-triboon shrink-0 px-4 py-2 text-[12px] disabled:opacity-50">{saveAs.isPending ? "…" : "ذخیره"}</button>
+              </>
+            )}
+            {dirty && (
+              <HoverTip align="end" text="برگرداندن به پروفایل (حذف تغییرها)">
+                <button type="button" onClick={() => onOverrides(emptyOverrides)} aria-label="برگرداندن به پروفایل" className="grid size-8 shrink-0 place-items-center rounded-full text-rose-soft transition hover:bg-rose-soft/10"><RotateCcw size={14} /></button>
+              </HoverTip>
+            )}
+          </div>
+          {needName && locked && <p className="mt-1.5 px-1 text-[10.5px] font-bold text-rose-soft">برای بستن، نام بدهید و ذخیره کنید؛ یا تغییرها را برگردانید.</p>}
+        </form>
         <div className="mt-4 space-y-5 border-t border-navy/8 pt-4">
           <div className="space-y-4">
             <div><h4 className="text-[12.5px] font-black text-navy-deep">اهمیت معیارها</h4><p className="mt-0.5 text-[10.5px] font-bold text-mist">با لغزنده بگویید هر معیار چقدر مهم باشد؛ «سهم» نسبت آن به مجموع است.</p></div>
@@ -119,7 +131,13 @@ export function ScoringRunPanel({ profileId, onProfile, overrides, onOverrides }
                 <div key={c.id} className={off || !c.enabled ? "opacity-50" : ""}>
                   <div className="mb-1 flex items-center gap-2 text-[11.5px] font-extrabold text-navy">
                     <Switch on={c.enabled && !off} disabled={!c.enabled} label={c.label} onChange={(v) => set({ disable: v ? (overrides.disable ?? []).filter((x) => x !== c.id) : [...(overrides.disable ?? []), c.id] })} />
-                    {c.label}{c.kind === "ai" && !aiAvailable && <span className="rounded-full bg-gold/15 px-2 py-0.5 text-[9.5px] font-extrabold text-gold-deep" title="مدل زبانی تنظیم نیست؛ فقط با ایجنت MCP کار می‌کند">نیازمند مدل یا ایجنت</span>}<span className="ms-auto text-[10px] font-bold text-mist">{!off && c.enabled ? `${faNum(Math.round(shares[c.id] ?? 0))}٪ سهم` : "خاموش"}</span>
+                    {c.label}
+                    {CRITERION_KIND_HINTS[c.kind] && (
+                      <HoverTip text={CRITERION_KIND_HINTS[c.kind]}>
+                        <button type="button" aria-label={`توضیح ${c.label}`} className="grid size-5 place-items-center rounded-full text-mist hover:text-navy"><Info size={13} /></button>
+                      </HoverTip>
+                    )}
+                    {c.kind === "ai" && !aiAvailable && <span className="rounded-full bg-gold/15 px-2 py-0.5 text-[9.5px] font-extrabold text-gold-deep" title="مدل زبانی تنظیم نیست؛ فقط با ایجنت MCP کار می‌کند">نیازمند مدل یا ایجنت</span>}<span className="ms-auto text-[10px] font-bold text-mist">{!off && c.enabled ? `${faNum(Math.round(shares[c.id] ?? 0))}٪ سهم` : "خاموش"}</span>
                   </div>
                   <RangeField label={`وزن ${c.label}`} value={w} disabled={off || !c.enabled} onChange={(v) => set({ weights: { ...(overrides.weights ?? {}), [c.id]: v } })} />
                 </div>
@@ -184,22 +202,12 @@ export function ScoringRunPanel({ profileId, onProfile, overrides, onOverrides }
             </div>
           </div>
 
-          {can("discovery.configure") && dirty && (
-            <div><button onClick={() => { setSaveName(`${profile.name} (سفارشی)`); setSaving(true); }} className="btn-ghost px-4 py-2 text-[12px]">ذخیرهٔ این تنظیمات به‌عنوان پروفایل جدید</button></div>
-          )}
         </div>
-        <div className="sticky -bottom-5 -mx-5 mt-5 border-t border-navy/8 bg-panel px-5 pb-1 pt-3 sm:-bottom-6 sm:-mx-6 sm:px-6"><button onClick={() => setOpen(false)} className="btn-triboon w-full justify-center py-3 text-[13px]">تأیید و بستن</button></div>
+        <div className="sticky -bottom-5 -mx-5 mt-5 border-t border-navy/8 bg-panel px-5 pb-1 pt-3 sm:-bottom-6 sm:-mx-6 sm:px-6">{locked
+          ? <button onClick={() => (saveName.trim().length >= 2 ? saveAs.mutate() : tryClose())} disabled={saveAs.isPending} className="btn-triboon w-full justify-center py-3 text-[13px] disabled:opacity-50">ذخیره و بستن</button>
+          : <button onClick={() => setOpen(false)} className="btn-triboon w-full justify-center py-3 text-[13px]">تأیید و بستن</button>}</div>
       </Modal>
 
-      <Modal open={saving} onClose={() => setSaving(false)}>
-        {saving && (
-          <form onSubmit={(e) => { e.preventDefault(); saveAs.mutate(); }} className="space-y-4 p-6">
-            <h3 className="text-[16px] font-black text-navy-deep">ذخیره به‌عنوان پروفایل</h3>
-            <Field label="نام پروفایل"><input value={saveName} onChange={(e) => setSaveName(e.target.value)} className="field" autoFocus /></Field>
-            <button disabled={saveAs.isPending || saveName.trim().length < 2} className="btn-triboon w-full justify-center py-3 text-[13px] disabled:opacity-50">ذخیره</button>
-          </form>
-        )}
-      </Modal>
-    </section>
+    </>
   );
 }
