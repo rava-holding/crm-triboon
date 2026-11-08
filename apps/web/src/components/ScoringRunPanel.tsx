@@ -153,7 +153,7 @@ export function ScoringRunPanel({ profileId, onProfile, overrides, onOverrides }
                 </p>
               )}
             </div>
-            <Field label="حداقل امتیاز برای نمایش" hint="مقدار صفر یعنی همه نشان داده شوند؛ هرچه بالاتر، فقط کاندیدهای قوی‌تر می‌مانند."><RangeField label="حداقل امتیاز" value={overrides.minScore ?? base.minScore} onChange={(v) => set({ minScore: v })} /></Field>
+            <Field label="حداقل امتیاز برای نمایش" hint="کاندیدهای با امتیاز کمتر از این عدد (از ۱۰۰) نمایش داده نمی‌شوند. صفر = همه."><RangeField label="حداقل امتیاز" value={overrides.minScore ?? base.minScore} onChange={(v) => set({ minScore: v })} /></Field>
             <Field label="دامنه‌هایی که نمی‌خواهیم" hint="دامنه را بنویسید و Enter بزنید؛ این سایت‌ها در نتیجه‌ها نمی‌آیند."><TagInput ltr tags={overrides.excludeDomains ?? []} max={100} onChange={(t) => set({ excludeDomains: t })} placeholder="example.ir" /></Field>
             <div>
               <div className="flex items-center justify-between gap-3 text-[12px] font-extrabold text-navy">

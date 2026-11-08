@@ -224,7 +224,7 @@ function ProfileEditor({ profile, catalog, canEdit, onSaved }: { profile: Scorin
 
         <section className="glass space-y-4 rounded-3xl p-5">
           <h3 className="text-[14px] font-black text-navy-deep">فیلترها</h3>
-          <Field label="حداقل امتیاز برای نمایش"><RangeField label="حداقل امتیاز" value={cfg.minScore} onChange={(v) => patch({ minScore: v })} disabled={!canEdit} /></Field>
+          <Field label="حداقل امتیاز برای نمایش" hint="کاندیدهای با امتیاز کمتر از این عدد (از ۱۰۰) نمایش داده نمی‌شوند. صفر = همه."><RangeField label="حداقل امتیاز" value={cfg.minScore} onChange={(v) => patch({ minScore: v })} disabled={!canEdit} /></Field>
           <Field label="حداکثر تعداد نتیجه"><RangeField label="حداکثر نتیجه" value={cfg.maxResults} min={5} max={200} step={5} onChange={(v) => patch({ maxResults: v })} disabled={!canEdit} /></Field>
           <Field label="دامنه‌های حذف‌شده" hint="این دامنه‌ها (و زیردامنه‌هایشان) هرگز کاندید نمی‌شوند">
             <TagInput ltr tags={cfg.excludeDomains} disabled={!canEdit} max={200} onChange={(t) => patch({ excludeDomains: t })} placeholder="example.ir" />
