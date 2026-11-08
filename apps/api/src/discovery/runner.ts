@@ -102,17 +102,21 @@ async function runJob(deps: AppDeps, jobId: number, requestId: number, queries: 
   for (const s of found) {
     if (isMarketplace(s.domain)) { marketplaces++; continue; }
     if (isForeignDomain(s.domain)) { foreign++; continue; }
-    const rank = rankIn.get(s.source) ?? 0;
-    rankIn.set(s.source, rank + 1);
+    // «رتبه در نتایج» فقط از گوگل؛ ترتیب فروشگاه‌ها در ترب/ایمالز/هوش مصنوعی رتبهٔ جست‌وجو نیست
+    let rank: number | null = null;
+    if (s.source === "google") { rank = rankIn.get(s.source) ?? 0; rankIn.set(s.source, rank + 1); }
     const cur = byDomain.get(s.domain);
     if (!cur) byDomain.set(s.domain, { name: s.name, domain: s.domain, city: s.city, sources: [s.source], rank, evidence: s.evidence ? [s.evidence] : [] });
     else {
       if (!cur.sources.includes(s.source)) cur.sources.push(s.source);
-      cur.rank = Math.min(cur.rank ?? rank, rank);
+      if (rank != null) cur.rank = Math.min(cur.rank ?? rank, rank);
       if (s.evidence && !cur.evidence.includes(s.evidence)) cur.evidence.push(s.evidence);
       if (!cur.city && s.city) cur.city = s.city;
     }
   }
+  // «یافت‌شدن در چند منبع» فقط وقتی معنا دارد که دست‌کم دو منبع جست‌وجو شده باشد
+  const searched = new Set(found.map((s) => s.source)).size;
+  for (const c of byDomain.values()) c.searchedSources = searched;
   if (marketplaces) log(`${faNum(marketplaces)} نتیجه از بازارچه‌ها (باسلام، دیجی‌کالا…) کنار گذاشته شد`);
   if (foreign) log(`${faNum(foreign)} نتیجه از سایت‌های خارجی کنار گذاشته شد`);
   const domains = [...byDomain.keys()];
@@ -130,6 +134,12 @@ async function runJob(deps: AppDeps, jobId: number, requestId: number, queries: 
 
   // امتیازدهی با پروفایل: سایت‌ها و پاسخ هوشمند فقط وقتی معیارش هست
   await attachSiteText(cfg, fresh, log);
+  // پرسش هوشمند فقط ۶۰ فروشگاه را می‌بیند؛ اگر بیشتر بود، ۶۰ تای بهتر (امتیاز بدون هوش مصنوعی) اول بروند نه ۶۰ تای اولِ یافته‌ها
+  if (fresh.length > 60) {
+    const pre = rankAll(cfg, fresh, await buildFacts(deps, requestId, fresh));
+    const order = new Map(pre.map((t, i) => [t.raw, i]));
+    fresh.sort((a, b) => (order.get(a) ?? Infinity) - (order.get(b) ?? Infinity));
+  }
   const aiScored = await attachAiAnswers(deps, cfg, await loadNeed(db, requestId), fresh, log, requestId);
   const facts = await buildFacts(deps, requestId, fresh);
 

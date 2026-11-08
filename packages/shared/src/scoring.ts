@@ -10,6 +10,8 @@ export const CRITERION_KINDS = [
   "multi_source", "source_rank", "source_trust", "site_signal", "keyword", "ai",
 ] as const;
 export type CriterionKind = (typeof CRITERION_KINDS)[number];
+/** معیارهای کنارگذاشته: در پروفایل‌های قدیمی هنگام خواندن حذف می‌شوند و در ویرایشگر پیشنهاد نمی‌شوند. */
+export const RETIRED_KINDS: readonly CriterionKind[] = ["active_list"];
 
 /** bonus = بر اساس میزان تحقق امتیاز می‌دهد؛ required = اگر محقق نشود کاندید حذف می‌شود؛ penalty = اگر محقق شود امتیاز کم می‌کند. */
 export const CRITERION_MODES = ["bonus", "required", "penalty"] as const;
@@ -89,6 +91,8 @@ export interface ScoringProfile {
 export interface CandidateFacts {
   name: string; domain: string | null; city?: string | null;
   sources?: string[];
+  /** چند منبع در همان کشف جست‌وجو شد (برای «یافت‌شدن در چند منبع») */
+  searchedSources?: number | null;
   /** رتبهٔ نتیجه در منبع (از صفر) */
   rank?: number | null;
   evidence?: string[];
@@ -162,7 +166,7 @@ export const SITE_SIGNAL_LABELS: Record<SiteSignal, string> = {
 export const CRITERION_KIND_LABELS: Record<CriterionKind, string> = {
   product_match: "تطابق محصول", answer_rate: "نرخ پاسخ در تماس‌های قبلی", cooperation: "تمایل به همکاری", deal_history: "سابقهٔ توافق", active_list: "حضور در لیست تهاتر فعال",
   partner: "پارتنر ثبت‌شده", recency: "فاصله از آخرین تماس", contact_ready: "داشتن شمارهٔ تماس", city: "شهر مطلوب",
-  multi_source: "یافت‌شدن در چند منبع", source_rank: "رتبه در نتایج منبع", source_trust: "اعتبار منبع", site_signal: "نشانه در سایت",
+  multi_source: "یافت‌شدن در چند منبع", source_rank: "رتبه در نتایج گوگل", source_trust: "اعتبار منبع", site_signal: "نشانه در سایت",
   keyword: "کلیدواژه", ai: "پرسش هوشمند",
 };
 
@@ -176,8 +180,8 @@ export const CRITERION_KIND_HINTS: Record<CriterionKind, string> = {
   recency: "برای اینکه مزاحم نشویم: اگر به‌تازگی با او تماس گرفته‌ایم امتیازش کم می‌شود. هرچه از آخرین تماس بیشتر گذشته باشد، امتیازش بیشتر است.",
   contact_ready: "شمارهٔ تماس معتبر دارد یا نه. دارد: امتیاز کامل. ندارد: صفر.",
   city: "اگر شهرش در فهرست شهرهای مطلوب شما باشد امتیاز کامل می‌گیرد، وگرنه صفر.",
-  multi_source: "در چند منبع جست‌وجو (مثل ترب و گوگل) پیدا شده. هرچه در منبع‌های بیشتری ظاهر شود، قابل‌اعتمادتر است.",
-  source_rank: "در نتایج ترب، ایمالز یا گوگل چقدر بالا آمده. رتبهٔ ۱ بیشترین امتیاز را می‌گیرد و هرچه پایین‌تر باشد کمتر.",
+  multi_source: "در چند منبع جست‌وجو (مثل ترب، ایمالز و گوگل) پیدا شده. هرچه در منبع‌های بیشتری ظاهر شود قابل‌اعتمادتر است. اگر در یک کشف فقط یک منبع روشن باشد، این معیار حساب نمی‌شود.",
+  source_rank: "در نتایج گوگل چقدر بالا آمده. رتبهٔ ۱ بیشترین امتیاز را می‌گیرد و هرچه پایین‌تر باشد کمتر. فروشگاهی که از گوگل نیامده، این معیار برایش حساب نمی‌شود.",
   source_trust: "منبعی که فروشگاه از آن پیدا شده چقدر قابل‌اعتماد است؛ مثلاً ترب بیشتر از جست‌وجوی عمومی وب. برای هر منبع می‌توانید ضریب جدا بگذارید.",
   site_signal: "یک نشانهٔ مشخص (مثل اینماد یا گارانتی) در صفحهٔ اصلی سایتش دیده می‌شود یا نه. برای کار کردن باید «خواندن صفحهٔ اصلی سایت‌ها» روشن باشد.",
   keyword: "کلمه‌ای که شما مهم می‌دانید در نام، دامنه یا متن سایتش هست یا نه.",
@@ -262,6 +266,7 @@ export function evalCriterion(c: Criterion, f: CandidateFacts): EvalResult {
     }
     case "multi_source": {
       if (!f.sources) return NA("فقط برای نتایج کشف");
+      if (f.searchedSources != null && f.searchedSources < 2) return NA("فقط یک منبع جست‌وجو شد");
       const n = new Set(f.sources).size;
       if (!n) return { value: null, note: "منبعی نیست" };
       const target = Math.max(2, p.target ?? 3);
@@ -269,7 +274,7 @@ export function evalCriterion(c: Criterion, f: CandidateFacts): EvalResult {
     }
     case "source_rank": {
       if (f.sources === undefined) return NA("فقط برای نتایج کشف");
-      if (f.rank == null) return { value: null, note: "رتبه نامعلوم" };
+      if (f.rank == null) return NA("در نتایج گوگل نبود");
       const span = Math.max(2, p.span ?? 20);
       return { value: clamp01(1 - f.rank / span), note: `رتبهٔ ${f.rank + 1}` };
     }
@@ -422,7 +427,6 @@ export function defaultScoringConfig(): ScoringConfig {
       makeCriterion("answer_rate", { id: "answer_rate", weight: 30 }),
       makeCriterion("cooperation", { id: "cooperation", weight: 15 }),
       makeCriterion("deal_history", { id: "deal_history", weight: 20 }),
-      makeCriterion("active_list", { id: "active_list", weight: 10 }),
       makeCriterion("multi_source", { id: "multi_source", weight: 10, enabled: true }),
       makeCriterion("source_rank", { id: "source_rank", weight: 10 }),
       makeCriterion("ai", { id: "ai_relevance", label: "ارتباط با نیاز (هوشمند)", weight: 25, params: { prompt: "چقدر محتمل است این فروشگاه کالا یا خدمت مورد نیاز را بفروشد؟" } }),
@@ -443,7 +447,7 @@ export function sanitizeConfig(raw: unknown): ScoringConfig {
   const base = defaultScoringConfig();
   const seen = new Set<string>();
   const criteria: Criterion[] = (Array.isArray(r.criteria) ? r.criteria : []).slice(0, 40).flatMap((c: any): Criterion[] => {
-    if (!c || !(CRITERION_KINDS as readonly string[]).includes(c.kind)) return [];
+    if (!c || !(CRITERION_KINDS as readonly string[]).includes(c.kind) || RETIRED_KINDS.includes(c.kind)) return [];
     let id = typeof c.id === "string" && /^[\w-]{1,60}$/.test(c.id) ? c.id : newCriterionId(c.kind);
     while (seen.has(id)) id = newCriterionId(c.kind);
     seen.add(id);
@@ -461,7 +465,8 @@ export function sanitizeConfig(raw: unknown): ScoringConfig {
     if (p.trust && typeof p.trust === "object") params.trust = Object.fromEntries(Object.entries(p.trust).filter(([, v]) => typeof v === "number").map(([k, v]) => [k.slice(0, 30), num(v, 0, 1, 0.5)]));
     if (typeof p.prompt === "string") params.prompt = p.prompt.slice(0, 400);
     return [{
-      id, kind: c.kind, label: (typeof c.label === "string" && c.label.trim() ? c.label.trim() : CRITERION_KIND_LABELS[c.kind as CriterionKind]).slice(0, 80),
+      // برچسب پیش‌فرض قدیمی «رتبه در نتایج منبع» حالا فقط گوگل را می‌سنجد
+      id, kind: c.kind, label: (typeof c.label === "string" && c.label.trim() && c.label.trim() !== "رتبه در نتایج منبع" ? c.label.trim() : CRITERION_KIND_LABELS[c.kind as CriterionKind]).slice(0, 80),
       enabled: c.enabled !== false, mode: (CRITERION_MODES as readonly string[]).includes(c.mode) ? c.mode : "bonus",
       weight: num(c.weight, 0, 100, 10), unknownAs: num(c.unknownAs, 0, 1, 0.3), params,
     }];

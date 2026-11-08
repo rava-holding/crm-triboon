@@ -8,12 +8,12 @@ const internal = (over: Partial<CandidateFacts> = {}): CandidateFacts => ({
 });
 
 describe("scoring engine", () => {
-  it("default profile reproduces the old 40/30/20/10 formula for internal suppliers", () => {
+  it("default profile scores internal suppliers on product, answers and deals", () => {
     const cfg = defaultScoringConfig();
-    expect(scoreCandidate(cfg, internal()).score).toBe(40 + 23 + 20 + 10); // 3/4 × 30 = 22.5 → گرد شده
-    expect(scoreCandidate(cfg, internal({ exactProduct: false, sameCategory: true, calls: 0, answered: 0, deals: 0, partner: false, inActiveList: false })).score).toBe(34); // هم‌دسته ۶۰٪ از ۴۰؛ بی‌تماس ← نرخ پاسخ حساب نمی‌شود: ۲۴ از ۷۰ ≈ ۳۴
-    expect(scoreCandidate(cfg, internal({ exactProduct: false, sameCategory: false, sameGroup: true, calls: 0, answered: 0, deals: 0, partner: false, inActiveList: false })).score).toBe(17); // هم‌گروه ۳۰٪ از ۴۰؛ ۱۲ از ۷۰ ≈ ۱۷
-    expect(scoreCandidate(cfg, internal({ deals: 1, partner: false })).breakdown.find((b) => b.id === "deal_history")!.points).toBeCloseTo(14, 0);
+    expect(scoreCandidate(cfg, internal()).score).toBe(92); // (40 + ۳/۴×30 + 20) از ۹۰؛ همکاری بدون تاریخچه حساب نمی‌شود
+    expect(scoreCandidate(cfg, internal({ exactProduct: false, sameCategory: true, calls: 0, answered: 0, deals: 0, partner: false, inActiveList: false })).score).toBe(40); // هم‌دسته ۶۰٪ از ۴۰؛ بی‌تماس ← نرخ پاسخ حساب نمی‌شود: ۲۴ از ۶۰
+    expect(scoreCandidate(cfg, internal({ exactProduct: false, sameCategory: false, sameGroup: true, calls: 0, answered: 0, deals: 0, partner: false, inActiveList: false })).score).toBe(20); // هم‌گروه ۳۰٪ از ۴۰؛ ۱۲ از ۶۰
+    expect(scoreCandidate(cfg, internal({ deals: 1, partner: false })).breakdown.find((b) => b.id === "deal_history")!.points).toBeCloseTo(15.6, 0); // ۰٫۷ × ۲۰ از ۹۰
   });
 
   it("skips web-only criteria for internal suppliers and internal-only criteria for new web shops", () => {
@@ -76,9 +76,9 @@ describe("scoring engine", () => {
     expect(bad.sources).toMatchObject({ torob: false, emalls: false, google: false });
 
     const base = defaultScoringConfig();
-    const over = applyOverrides(base, { weights: { product_match: 80 }, disable: ["active_list"], extraKeywords: [{ word: "عمده", weight: 30 }], extraQueries: ["عمده {product}"], minScore: 40 });
+    const over = applyOverrides(base, { weights: { product_match: 80 }, disable: ["deal_history"], extraKeywords: [{ word: "عمده", weight: 30 }], extraQueries: ["عمده {product}"], minScore: 40 });
     expect(over.criteria.find((c) => c.id === "product_match")!.weight).toBe(80);
-    expect(over.criteria.find((c) => c.id === "active_list")!.enabled).toBe(false);
+    expect(over.criteria.find((c) => c.id === "deal_history")!.enabled).toBe(false);
     expect(over.criteria.some((c) => c.kind === "keyword" && c.params.keywords?.[0] === "عمده")).toBe(true);
     expect(over.fetchSites).toBe(true); // کلمه در متن سایت هم دنبال می‌شود
     expect(over.minScore).toBe(40);
@@ -165,5 +165,17 @@ describe("AI search source", () => {
       const cfg = sanitizeConfig({ criteria: [{ ...makeCriterion("answer_rate"), params: { halfLifeDays: 5000 } }] });
       expect(cfg.criteria[0].params.halfLifeDays).toBe(730);
     });
+  });
+  it("drops the retired active-list criterion from saved profiles", () => {
+    const cfg = sanitizeConfig({ criteria: [makeCriterion("active_list"), makeCriterion("answer_rate")] });
+    expect(cfg.criteria.map((c) => c.kind)).toEqual(["answer_rate"]);
+    expect(defaultScoringConfig().criteria.some((c) => c.kind === "active_list")).toBe(false);
+  });
+  it("ranks only Google results and needs two searched sources for multi-source", () => {
+    const rank = makeCriterion("source_rank"), multi = makeCriterion("multi_source");
+    expect(evalCriterion(rank, { name: "x", domain: "x.ir", sources: ["torob"], rank: null }).na).toBe(true);
+    expect(evalCriterion(rank, { name: "x", domain: "x.ir", sources: ["google"], rank: 0 }).value).toBe(1);
+    expect(evalCriterion(multi, { name: "x", domain: "x.ir", sources: ["ai:m"], searchedSources: 1 }).na).toBe(true);
+    expect(evalCriterion(multi, { name: "x", domain: "x.ir", sources: ["torob", "google"], searchedSources: 3 }).value).toBeCloseTo(2 / 3, 2);
   });
 });

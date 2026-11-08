@@ -176,8 +176,8 @@ export function discoveryRoutes(deps: AppDeps) {
       const [waitingJob] = await db.select().from(discoveryJobs).where(and(eq(discoveryJobs.requestId, requestId), eq(discoveryJobs.status, "waiting_agent"))).orderBy(desc(discoveryJobs.id)).limit(1);
       const profile = await loadProfile(db, waitingJob?.profileId);
       const cfg = waitingJob?.profileSnapshot ? sanitizeConfig(waitingJob.profileSnapshot) : sanitizeConfig(profile.config);
-      const raws: RawCandidate[] = fresh.map(([domain, cand], i) => ({
-        name: cand.name, domain, city: cand.city ?? null, sources: [`agent:${client}`], rank: i, evidence: [cand.reason, ...(cand.evidenceUrls ?? [])].filter((x): x is string => !!x),
+      const raws: RawCandidate[] = fresh.map(([domain, cand]) => ({
+        name: cand.name, domain, city: cand.city ?? null, sources: [`agent:${client}`], rank: null, evidence: [cand.reason, ...(cand.evidenceUrls ?? [])].filter((x): x is string => !!x),
         existingSupplierId: exBy.get(domain)?.id ?? null, siteText: cand.siteText ?? null,
         external: {
           ...(cand.relevance != null ? { ai_relevance: { value: cand.relevance / 100, note: cand.reason } } : {}),

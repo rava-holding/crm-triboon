@@ -77,8 +77,8 @@ describe.skipIf(!url)("requests, discovery and pipeline API", () => {
     const cands = await json(await call(`/requests/${reqId}/candidates`, { cookie: sara }));
     expect(cands.map((c: any) => c.name)).toEqual(["rio.coffee", "bean.ir"]); // pump.ir هم‌دسته نیست
     expect(cands[0].score).toBeGreaterThan(cands[1].score);
-    // وزن‌ها ۴۰/۳۰/۱۵/۲۰/۱۰ (تطابق، نرخ پاسخ، تمایل به همکاری، توافق، لیست) نسبت به ۱۱۵
-    expect(cands[0].breakdown.map((b: any) => b.max)).toEqual([35, 26, 13, 17, 9]);
+    // وزن‌ها ۴۰/۳۰/۱۵/۲۰ (تطابق، نرخ پاسخ، تمایل به همکاری، توافق) نسبت به ۱۰۵
+    expect(cands[0].breakdown.map((b: any) => b.max)).toEqual([38, 29, 14, 19]);
     expect(cands[0].breakdown.map((b: any) => b.label)).toContain("تمایل به همکاری");
     const add = await json(await call(`/requests/${reqId}/leads`, { method: "POST", cookie: sara, body: { supplierIds: [cands[0].supplierId] } }));
     expect(add).toEqual({ added: 1, skipped: 0 });
