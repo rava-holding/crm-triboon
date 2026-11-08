@@ -151,7 +151,7 @@ export const supplierProducts = pgTable("supplier_products", {
   productId: integer("product_id").notNull().references(() => products.id, { onDelete: "cascade" }),
   /** manual | deal | import | ai: برچسب از کجا آمده */
   source: text("source").notNull().default("manual"),
-}, (t) => [primaryKey({ columns: [t.supplierId, t.productId] })]);
+}, (t) => [primaryKey({ columns: [t.supplierId, t.productId] }), index("supplier_products_product_idx").on(t.productId)]);
 
 /** پیشنهاد برچسب محصول برای تأمین‌کننده (از سرنخ یا هوش مصنوعی)؛ با تأیید یک کاربر به supplier_products می‌رود. ردشده‌ها می‌مانند تا دوباره پیشنهاد نشوند. */
 export const supplierProductSuggestions = pgTable("supplier_product_suggestions", {
@@ -268,6 +268,7 @@ export const callLogs = pgTable("call_logs", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [
   index("calls_supplier_idx").on(t.supplierId, t.calledAt),
+  index("calls_lead_idx").on(t.leadId),
   index("calls_user_day_idx").on(t.userId, t.calledAt),
   uniqueIndex("calls_import_row_uq").on(t.source, t.importRow),
 ]);
@@ -494,7 +495,7 @@ export const settlementLines = pgTable("settlement_lines", {
 }, (t) => [index("lines_settlement_idx").on(t.settlementId)]);
 
 /* ---------- فاز ۴: کشف از وب و هوش مصنوعی ---------- */
-export const discoveryStatusEnum = pgEnum("discovery_status", ["running", "done", "failed", "waiting_agent"]);
+export const discoveryStatusEnum = pgEnum("discovery_status", ["running", "done", "failed", "waiting_agent", "cancelled"]);
 export const candidateStatusEnum = pgEnum("candidate_status", ["pending", "approved", "rejected"]);
 
 export const aiUsage = pgTable("ai_usage", {
@@ -559,7 +560,9 @@ export const discoveryJobs = pgTable("discovery_jobs", {
   startedBy: uuid("started_by").references(() => users.id),
   startedAt: timestamp("started_at", { withTimezone: true }).notNull().defaultNow(),
   finishedAt: timestamp("finished_at", { withTimezone: true }),
-});
+}, (t) => [
+  index("discovery_jobs_request_idx").on(t.requestId, t.id),
+]);
 
 export const discoveryCandidates = pgTable("discovery_candidates", {
   id: serial("id").primaryKey(),
@@ -578,7 +581,7 @@ export const discoveryCandidates = pgTable("discovery_candidates", {
   facts: jsonb("facts").$type<Record<string, unknown> | null>(),
   /** چگونگی پیدا شدن (پرسش‌ها، منبع‌ها، گام‌ها، لینک‌های شاهد) برای کاندیدهای ایجنت */
   agentLog: jsonb("agent_log").$type<{ client: string | null; queries: string[]; sourcesVisited: string[]; steps: string[]; evidenceUrls: string[]; reason: string | null } | null>(),
-  existingSupplierId: uuid("existing_supplier_id").references(() => suppliers.id),
+  existingSupplierId: uuid("existing_supplier_id").references(() => suppliers.id, { onDelete: "set null" }),
   status: candidateStatusEnum("status").notNull().default("pending"),
   decidedBy: uuid("decided_by").references(() => users.id),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),

@@ -6,6 +6,8 @@ import { createDb } from "./db/client";
 import { runMigrations } from "./db/migrate";
 import { seed } from "./db/seed";
 import { resetAiModelCache } from "./discovery/aisearch";
+import { useFetchTransportForTests } from "./lib/safe-fetch";
+useFetchTransportForTests();
 
 const url = process.env.TEST_DATABASE_URL;
 /** DNS ساختگی: دامنه‌هایی که با `internal-` شروع می‌شوند به آدرس خصوصی می‌رسند، بقیه به آدرس عمومی */

@@ -11,6 +11,9 @@ import { parseJsonReply } from "./ai/llm";
 import { isMarketplace, parseEmallsProducts, parseEmallsShops, shopDomainFromRedirectPage } from "./discovery/sources";
 import { hitsToShops } from "./discovery/websearch";
 import { offCrmAdapter } from "./integrations/crm";
+import { useFetchTransportForTests } from "./lib/safe-fetch";
+// شبکه در این تست ساختگی است (fetch جایگزین شده)؛ DNS واقعی لازم نیست
+useFetchTransportForTests({ trustHost: () => true });
 
 describe("pure helpers", () => {
   it("finds the shop domain in Torob's redirect page and ignores assets", () => {

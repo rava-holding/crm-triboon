@@ -84,7 +84,7 @@ describe.skipIf(!url)("MCP: discovery modes, leads in bulk, user management", ()
     expect((await callTool(a, "list_discovery_tasks")).data).toHaveLength(0);
     expect((await callTool(a, "cancel_discovery_task", { taskId: tasks.data[0].taskId })).isError).toBe(true);
     const jobs = await callTool(a, "list_discovery_jobs", { requestId: reqId });
-    expect(jobs.data[0]).toMatchObject({ kind: "agent", status: "failed" });
+    expect(jobs.data[0]).toMatchObject({ kind: "agent", status: "cancelled" });
   });
 
   it("bulk lead moves need confirmation and search_leads filters", async () => {

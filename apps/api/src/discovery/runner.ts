@@ -1,6 +1,6 @@
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import type { AppDeps } from "../context";
-import { discoveryCandidates, discoveryJobs, leads, suppliers } from "../db/schema";
+import { companyProfiles, discoveryCandidates, discoveryJobs, leads, suppliers } from "../db/schema";
 import { getCrmAdapter } from "../integrations/crm";
 import { readSetting } from "../routes/settings";
 import { searchWeb, hitsToShops } from "./websearch";
@@ -15,6 +15,25 @@ import { loadNeed } from "../scoring/need";
 import { enrichTopCandidates } from "./enrich";
 import { attachAiAnswers, attachSiteText, buildFacts, rankAll, type RawCandidate } from "../scoring/rank";
 
+/** حداکثر زمان یک کشف خودکار؛ بعد از آن کار متوقف و «ناموفق» می‌شود تا دکمهٔ کشف قفل نماند. */
+export const JOB_DEADLINE_MS = 8 * 60_000;
+class JobStopped extends Error { constructor(message: string, readonly cancelled: boolean) { super(message); } }
+const running = new Map<number, AbortController>();
+
+/** لغو کشف خودکارِ در حال اجرا (همین فرایند)؛ false یعنی کاری در حال اجرا با این شناسه نیست. */
+export function cancelRunningJob(jobId: number): boolean {
+  const ctrl = running.get(jobId);
+  if (!ctrl) return false;
+  ctrl.abort(new JobStopped("کشف لغو شد", true));
+  return true;
+}
+
+/** هنگام بالا آمدن سرور: کارهایی که «در حال اجرا» مانده‌اند (ری‌استارت/خرابی) بسته و پروفایل‌های نیمه‌کاره دوباره قابل تحقیق می‌شوند. */
+export async function sweepOrphanJobs(db: AppDeps["db"]) {
+  await db.update(discoveryJobs).set({ status: "failed", finishedAt: new Date(), log: sql`${discoveryJobs.log} || ${JSON.stringify(["کشف با ری‌استارت سرور متوقف شد؛ دوباره اجرا کنید"])}::jsonb` }).where(eq(discoveryJobs.status, "running"));
+  await db.update(companyProfiles).set({ status: "failed", error: "ری‌استارت سرور", updatedAt: new Date() }).where(eq(companyProfiles.status, "pending"));
+}
+
 /** جست‌وجوی وب برای یک نیاز؛ کار در پس‌زمینه اجرا می‌شود و پیشرفت در discovery_jobs می‌نشیند. امتیاز با پروفایل انتخابی (و تغییرات همین اجرا) محاسبه می‌شود. */
 export async function startDiscovery(deps: AppDeps, requestId: number, userId: string, opts: { profileId?: number | null; overrides?: ScoringOverrides | null } = {}): Promise<number> {
   const req = await loadRequestForQuery(deps, requestId);
@@ -23,20 +42,39 @@ export async function startDiscovery(deps: AppDeps, requestId: number, userId: s
   const query = queries[0] ?? req.title;
   const profile = await loadProfile(deps.db, opts.profileId);
   const cfg = applyOverrides(sanitizeConfig(profile.config), opts.overrides);
-  const [job] = await deps.db.insert(discoveryJobs).values({ requestId, query, startedBy: userId, profileId: profile.id, profileSnapshot: cfg }).returning({ id: discoveryJobs.id });
-  void runJob(deps, job.id, requestId, queries, req, cfg).catch(async (e) => {
-    await deps.db.update(discoveryJobs).set({ status: "failed", finishedAt: new Date(), log: sql`${discoveryJobs.log} || ${JSON.stringify([`خطا: ${e instanceof Error ? e.message : String(e)}`])}::jsonb` }).where(eq(discoveryJobs.id, job.id));
-  });
+  // اگر کار فعال دیگری برای همین نیاز هست، اجرای دوم ساخته نمی‌شود
+  const [job] = await deps.db.insert(discoveryJobs).values({ requestId, query, startedBy: userId, profileId: profile.id, profileSnapshot: cfg }).onConflictDoNothing().returning({ id: discoveryJobs.id });
+  if (!job) throw new JobConflict();
+  const ctrl = new AbortController();
+  running.set(job.id, ctrl);
+  const timer = setTimeout(() => ctrl.abort(new JobStopped("زمان کشف تمام شد (بیش از ۸ دقیقه)؛ منبع‌ها یا تعداد محصول را کمتر کنید", false)), JOB_DEADLINE_MS);
+  void runJob(deps, job.id, requestId, queries, req, cfg, ctrl.signal).catch(async (e) => {
+    const stop = e instanceof JobStopped ? e : null;
+    try {
+      await deps.db.update(discoveryJobs).set({ status: stop?.cancelled ? "cancelled" : "failed", finishedAt: new Date(), log: sql`${discoveryJobs.log} || ${JSON.stringify([stop ? stop.message : `خطا: ${e instanceof Error ? e.message : String(e)}`])}::jsonb` })
+        .where(and(eq(discoveryJobs.id, job.id), eq(discoveryJobs.status, "running")));
+    } catch (err) { console.error("ثبت پایان کشف ناموفق بود:", err); }
+  }).finally(() => { clearTimeout(timer); running.delete(job.id); });
   return job.id;
 }
 
 const fillQuery = (tpl: string, product: string) => tpl.replace(/\{product\}/g, product).trim();
 
-async function runJob(deps: AppDeps, jobId: number, requestId: number, queries: string[], req: RequestForQuery, cfg: ScoringConfig) {
+/** کشف دیگری برای همین نیاز در حال اجراست. */
+export class JobConflict extends Error { constructor() { super("کشف این نیاز هم‌اکنون در حال اجراست"); } }
+
+async function runJob(deps: AppDeps, jobId: number, requestId: number, queries: string[], req: RequestForQuery, cfg: ScoringConfig, signal: AbortSignal) {
   const title = req.title;
   const { db } = deps;
   const lines: string[] = [];
-  const log = (m: string) => { lines.push(m); };
+  // لاگ حین اجرا ذخیره می‌شود تا کاربر پیشرفت را ببیند و با خرابی سرور از بین نرود
+  let writing: Promise<unknown> = Promise.resolve();
+  const log = (m: string) => {
+    lines.push(m);
+    const snapshot = [...lines];
+    writing = writing.then(() => db.update(discoveryJobs).set({ log: snapshot }).where(and(eq(discoveryJobs.id, jobId), eq(discoveryJobs.status, "running")))).catch(() => undefined);
+  };
+  const checkpoint = () => { if (signal.aborted) throw signal.reason; };
   const found: FoundShop[] = [];
   const src = cfg.sources;
   const query = queries[0] ?? title;
@@ -50,6 +88,7 @@ async function runJob(deps: AppDeps, jobId: number, requestId: number, queries: 
       catch (e) { log(`ترب: ${e instanceof Error ? e.message : "خطا"}`); }
     }
   }
+  checkpoint();
   if (src.emalls && (await readSetting(db, "discovery.emallsEnabled"))) {
     for (const q of queries.slice(0, MARKETPLACE_QUERIES)) {
       try { found.push(...await searchEmalls(q, { products, shopsPerProduct, category: req.emallsRef }, log)); }
@@ -58,12 +97,14 @@ async function runJob(deps: AppDeps, jobId: number, requestId: number, queries: 
   }
   // عبارت‌های جست‌وجوی وب: خود نیاز + عبارت‌های اضافهٔ پروفایل (مثلاً «عمده {product}»)
   const webQueries = [...queries, ...cfg.extraQueries.map((t) => fillQuery(t, query)).filter(Boolean)];
+  checkpoint();
   if (src.google) {
     for (const q of webQueries) {
       try { found.push(...await searchWeb(deps, q, log)); }
       catch (e) { log(`گوگل «${q}»: ${e instanceof Error ? e.message : "خطا"}`); }
     }
   }
+  checkpoint();
   if (src.web && (await readSetting(db, "reach.enabled"))) {
     for (const q of webQueries) {
       try {
@@ -74,12 +115,14 @@ async function runJob(deps: AppDeps, jobId: number, requestId: number, queries: 
       } catch (e) { log(`جست‌وجوی وب: ${e instanceof Error ? e.message : "خطا"}`); }
     }
   }
+  checkpoint();
   const extra = String(await readSetting(db, "discovery.extraSearchUrl") ?? "").trim();
   if (extra && src.custom) {
     try { found.push(...await searchGenericPage(extra, query, "custom", log)); }
     catch (e) { log(`منبع سفارشی: ${e instanceof Error ? e.message : "خطا"}`); }
   }
 
+  checkpoint();
   if (src.ai) {
     const models = src.aiModels;
     if (!models.length) log("جست‌وجوی هوش مصنوعی روشن است ولی مدلی انتخاب نشده");
@@ -95,6 +138,7 @@ async function runJob(deps: AppDeps, jobId: number, requestId: number, queries: 
     }
   }
 
+  checkpoint();
   // یکتاسازی بر اساس دامنه؛ منبع‌ها و رتبه‌ها ادغام می‌شوند تا «یافت‌شدن در چند منبع» قابل‌سنجش باشد
   const byDomain = new Map<string, RawCandidate>();
   const rankIn = new Map<string, number>();
@@ -156,6 +200,7 @@ async function runJob(deps: AppDeps, jobId: number, requestId: number, queries: 
 
   if (ranked.length < 3) log("نتیجهٔ کم؛ عبارت‌های جست‌وجو را دقیق‌تر یا متنوع‌تر کنید و دوباره کشف بزنید");
 
+  checkpoint();
   if (ranked.length) {
     await db.insert(discoveryCandidates).values(ranked.map(({ raw, score, reason, breakdown, facts: f }) => ({
       jobId, requestId, name: raw.name.slice(0, 200), domain: raw.domain, city: raw.city ?? null, source: raw.sources.join("+"), evidence: raw.evidence[0]?.slice(0, 300) ?? null,
@@ -165,7 +210,9 @@ async function runJob(deps: AppDeps, jobId: number, requestId: number, queries: 
   }
   const researching = await enrichTopCandidates(deps, ranked.map((r) => ({ domain: r.raw.domain, name: r.raw.name })), requestId);
   if (researching) log(`تحقیق دربارهٔ ${faNum(researching)} شرکت در پس‌زمینه شروع شد`);
-  await db.update(discoveryJobs).set({ status: "done", finishedAt: new Date(), log: lines, aiScored }).where(eq(discoveryJobs.id, jobId));
+  checkpoint();
+  await writing;
+  await db.update(discoveryJobs).set({ status: "done", finishedAt: new Date(), log: lines, aiScored }).where(and(eq(discoveryJobs.id, jobId), eq(discoveryJobs.status, "running")));
 }
 
 export const latestJob = (db: AppDeps["db"], requestId: number) =>

@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, lt, sql } from "drizzle-orm";
 import { z } from "zod";
 import { applyOverrides, sanitizeConfig, squashKey, type ScoringOverrides } from "@triboon/shared";
 import { barterRequests, discoveryCandidates, discoveryJobs, leads, products, suppliers } from "../db/schema";
@@ -8,7 +8,7 @@ import { audit } from "../lib/audit";
 import { intParam } from "../lib/validate";
 import { requireAuth, requirePerm } from "../auth/middleware";
 import { recordLeadEvents } from "../lib/lead-events";
-import { startDiscovery } from "../discovery/runner";
+import { JobConflict, cancelRunningJob, startDiscovery } from "../discovery/runner";
 import { sourcesAvailable, usableSources } from "../discovery/availability";
 import { isForeignDomain, isMarketplace } from "../discovery/sources";
 import { readSetting } from "./settings";
@@ -33,8 +33,11 @@ export function discoveryRoutes(deps: AppDeps) {
 
     .post("/start", async (c) => {
       const { requestId, profileId, overrides, mode, force } = await parseBody(c, z.object({ requestId: z.number().int().positive(), profileId: z.number().int().positive().nullable().optional(), overrides: OverridesSchema.optional(), mode: z.enum(["builtin", "agent"]).optional(), force: z.boolean().optional() }));
-      const [running] = await db.select().from(discoveryJobs).where(and(eq(discoveryJobs.requestId, requestId), eq(discoveryJobs.status, "running"))).orderBy(desc(discoveryJobs.id)).limit(1);
-      if (running && Date.now() - running.startedAt.getTime() < STALE_MS) fail(409, "کشف این نیاز هم‌اکنون در حال اجراست");
+      // کار «در حال اجرا»ی قدیمی‌تر از مهلت (سرور قطع شده) بسته می‌شود تا ایندکس یکتا راه را باز کند
+      await db.update(discoveryJobs).set({ status: "failed", finishedAt: new Date(), log: sql`${discoveryJobs.log} || ${JSON.stringify(["کشف بیش از حد طول کشید و بسته شد"])}::jsonb` })
+        .where(and(eq(discoveryJobs.requestId, requestId), eq(discoveryJobs.status, "running"), lt(discoveryJobs.startedAt, new Date(Date.now() - STALE_MS))));
+      const [running] = await db.select({ id: discoveryJobs.id }).from(discoveryJobs).where(and(eq(discoveryJobs.requestId, requestId), eq(discoveryJobs.status, "running"))).limit(1);
+      if (running) fail(409, "کشف این نیاز هم‌اکنون در حال اجراست");
       const forQuery = await loadRequestForQuery(deps, requestId);
       if (!forQuery) fail(404, "نیاز پیدا نشد");
       // نیاز مبهم قبل از خرج شدن زمان و هزینه متوقف می‌شود؛ کاربر عبارت می‌دهد یا با force ادامه می‌دهد
@@ -61,7 +64,10 @@ export function discoveryRoutes(deps: AppDeps) {
       try {
         const jobId = await startDiscovery(deps, requestId, c.var.user.id, { profileId, overrides: overrides as ScoringOverrides | undefined });
         return c.json({ jobId }, 202);
-      } catch { fail(404, "نیاز پیدا نشد"); }
+      } catch (e) {
+        if (e instanceof JobConflict) fail(409, e.message);
+        fail(409, `کشف شروع نشد: ${e instanceof Error ? e.message : "خطای ناشناخته"}`);
+      }
     })
 
     /** معرفی ذخیره‌شدهٔ یک شرکت؛ null یعنی هنوز تحقیق نشده. */
@@ -106,10 +112,23 @@ export function discoveryRoutes(deps: AppDeps) {
     .post("/tasks/:id/cancel", async (c) => {
       const id = intParam(c.req.param("id"));
       if (!id) fail(404, "وظیفه پیدا نشد");
-      const [job] = await db.update(discoveryJobs).set({ status: "failed", finishedAt: new Date(), log: sql`${discoveryJobs.log} || ${JSON.stringify(["وظیفه لغو شد"])}::jsonb` })
+      const [job] = await db.update(discoveryJobs).set({ status: "cancelled", finishedAt: new Date(), log: sql`${discoveryJobs.log} || ${JSON.stringify(["وظیفه لغو شد"])}::jsonb` })
         .where(and(eq(discoveryJobs.id, id), eq(discoveryJobs.status, "waiting_agent"))).returning({ id: discoveryJobs.id, requestId: discoveryJobs.requestId });
       if (!job) fail(404, "وظیفهٔ منتظر ایجنت پیدا نشد");
       await audit(db, { actorId: c.var.user.id, action: "agent_task_cancel", entity: "discovery", entityId: String(job.requestId), after: { jobId: id } });
+      return c.json({ cancelled: id });
+    })
+
+    /** لغو کشف خودکارِ در حال اجرا؛ اگر در این فرایند نبود (سرور ری‌استارت شده)، فقط بسته می‌شود. */
+    .post("/jobs/:id/cancel", async (c) => {
+      const id = intParam(c.req.param("id"));
+      if (!id) fail(404, "کشف پیدا نشد");
+      const [job] = await db.select({ id: discoveryJobs.id, status: discoveryJobs.status, requestId: discoveryJobs.requestId }).from(discoveryJobs).where(eq(discoveryJobs.id, id));
+      if (!job || job.status !== "running") fail(404, "کشف در حال اجرایی با این شناسه نیست");
+      if (!cancelRunningJob(id)) {
+        await db.update(discoveryJobs).set({ status: "cancelled", finishedAt: new Date(), log: sql`${discoveryJobs.log} || ${JSON.stringify(["کشف لغو شد"])}::jsonb` }).where(and(eq(discoveryJobs.id, id), eq(discoveryJobs.status, "running")));
+      }
+      await audit(db, { actorId: c.var.user.id, action: "discovery_cancel", entity: "discovery", entityId: String(job.requestId), after: { jobId: id } });
       return c.json({ cancelled: id });
     })
 

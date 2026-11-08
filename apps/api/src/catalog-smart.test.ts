@@ -13,6 +13,9 @@ import { suggestSupplierProducts } from "./catalog/tagging";
 import { attachAiAnswers, type RawCandidate } from "./scoring/rank";
 import { loadNeed } from "./scoring/need";
 import { defaultScoringConfig } from "@triboon/shared";
+import { useFetchTransportForTests } from "./lib/safe-fetch";
+// شبکه در این تست ساختگی است (fetch جایگزین شده)؛ DNS واقعی لازم نیست
+useFetchTransportForTests({ trustHost: () => true });
 
 const url = process.env.TEST_DATABASE_URL;
 

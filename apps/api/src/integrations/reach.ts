@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
+import { htmlToPlainText, isPrivateIp, parsePublicUrl, safeFetch, UnsafeUrlError } from "../lib/safe-fetch";
 
 /**
  * پوششی روی agent-reach (CLI پایتونی MIT): جست‌وجوی وب (Exa) و خواندن صفحه (Jina Reader)، خروجی JSON.
@@ -50,30 +51,19 @@ export async function reachSearch(query: string, limit = 5): Promise<ReachItem[]
   return shape(r.items);
 }
 
-/** SSRF: فقط http(s) عمومی؛ localhost، شبکهٔ خصوصی و آدرس‌های رزرو رد می‌شوند (هم literal هم بعد از resolve DNS). */
-export function isPrivateIp(ip: string): boolean {
-  if (isIP(ip) === 6) {
-    const l = ip.toLowerCase();
-    return l === "::1" || l === "::" || l.startsWith("fc") || l.startsWith("fd") || l.startsWith("fe80") || (l.startsWith("::ffff:") && isPrivateIp(l.slice(7)));
-  }
-  const [a, b] = ip.split(".").map(Number);
-  return a === 10 || a === 127 || a === 0 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127) || a >= 224;
-}
+/** SSRF: پیاده‌سازی در lib/safe-fetch (همهٔ شکل‌های IPv6 و بررسی IP هنگام اتصال). */
+export { isPrivateIp };
 
 export async function assertPublicUrl(raw: string): Promise<URL> {
   let u: URL;
-  try { u = new URL(raw); } catch { throw new ReachError("آدرس نامعتبر است"); }
-  if (!["http:", "https:"].includes(u.protocol) || u.username || u.password) throw new ReachError("فقط آدرس http/https بدون نام‌کاربری مجاز است");
-  const host = u.hostname.replace(/^\[|\]$/g, "").toLowerCase();
-  if (host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local") || host.endsWith(".internal")) throw new ReachError("آدرس داخلی مجاز نیست");
-  if (isIP(host)) { if (isPrivateIp(host)) throw new ReachError("آدرس داخلی مجاز نیست"); return u; }
+  try { u = parsePublicUrl(raw); } catch (e) { throw new ReachError(e instanceof Error ? e.message : "آدرس نامعتبر است"); }
+  const host = u.hostname.replace(/^\[|\]$/g, "");
+  if (isIP(host)) return u;
   const addrs = await lookup(host, { all: true }).catch(() => []);
   if (!addrs.length) throw new ReachError("دامنه پیدا نشد");
   if (addrs.some((a) => isPrivateIp(a.address))) throw new ReachError("دامنه به آدرس داخلی اشاره می‌کند");
   return u;
 }
-
-const stripHtml = (html: string) => html.replace(/<(script|style|noscript)[\s\S]*?<\/\1>/gi, " ").replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
 
 /** خواندن صفحه: اول agent-reach (Jina)، و اگر نبود/شکست خورد، دریافت مستقیم با همان محافظ SSRF. */
 export async function reachRead(raw: string): Promise<ReachItem> {
@@ -82,16 +72,14 @@ export async function reachRead(raw: string): Promise<ReachItem> {
     const r = await run(["read", url.toString()], 60_000);
     if (r.ok && r.items?.length) return shape(r.items)[0];
   } catch (e) { if (!(e instanceof ReachError)) throw e; }
-  let cur = url;
-  for (let hop = 0; hop < 4; hop++) {
-    const res = await fetch(cur, { redirect: "manual", signal: AbortSignal.timeout(15_000), headers: { "user-agent": "Mozilla/5.0 (compatible; TriboonBarter/1.0)" } });
-    if (res.status >= 300 && res.status < 400 && res.headers.get("location")) { cur = await assertPublicUrl(new URL(res.headers.get("location")!, cur).toString()); continue; }
-    if (!res.ok) throw new ReachError(`پاسخ ${res.status} از سایت`);
-    const ct = res.headers.get("content-type") ?? "";
-    if (!/text|html|json|xml/.test(ct)) throw new ReachError("نوع محتوا متنی نیست");
-    const buf = Buffer.from(await res.arrayBuffer()).subarray(0, 2 * 1024 * 1024).toString("utf8");
-    const title = buf.match(/<title[^>]*>([^<]*)/i)?.[1]?.trim() ?? null;
-    return { title, url: cur.toString(), text: (ct.includes("html") ? stripHtml(buf) : buf).slice(0, MAX_TEXT) };
+  try {
+    const res = await safeFetch(url.toString(), { timeoutMs: 15_000, maxBytes: 2 * 1024 * 1024 });
+    if (res.status < 200 || res.status >= 300) throw new ReachError(`پاسخ ${res.status} از سایت`);
+    if (!/text|html|json|xml/.test(res.contentType)) throw new ReachError("نوع محتوا متنی نیست");
+    const title = res.text.slice(0, 20_000).match(/<title[^>]*>([^<]{0,300})/i)?.[1]?.trim() ?? null;
+    return { title, url: res.url, text: (res.contentType.includes("html") ? htmlToPlainText(res.text, { max: MAX_TEXT }) : res.text).slice(0, MAX_TEXT) };
+  } catch (e) {
+    if (e instanceof ReachError) throw e;
+    throw new ReachError(e instanceof UnsafeUrlError ? e.message : "سایت در دسترس نیست");
   }
-  throw new ReachError("تعداد ریدایرکت‌ها زیاد است");
 }

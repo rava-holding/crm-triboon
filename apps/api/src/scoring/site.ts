@@ -1,29 +1,21 @@
-import { assertPublicUrl } from "../integrations/reach";
+import { htmlToPlainText, safeFetch } from "../lib/safe-fetch";
 
-const strip = (html: string) =>
-  html.replace(/<(script|style|noscript|svg)[\s\S]*?<\/\1>/gi, " ").replace(/<a\s[^>]*href=["']([^"']+)["'][^>]*>/gi, " $1 ").replace(/<[^>]+>/g, " ")
-    .replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
+/** HTML → متن (لینک‌ها نگه داشته می‌شوند تا نشانه‌هایی مثل اینماد/اینستاگرام دیده شوند). هزینهٔ خطی. */
+export const htmlToText = (html: string) => htmlToPlainText(html, { keepLinks: true });
 
-export const htmlToText = strip;
-
-/** HTML یک صفحه با محافظ SSRF و دنبال کردن ریدایرکت؛ شکست = null. */
+/** HTML یک صفحه با محافظ SSRF (بررسی IP هنگام اتصال)، ریدایرکت دستی و سقف حجم؛ شکست = null. */
 export async function fetchHtml(raw: string, opts: { timeoutMs?: number } = {}): Promise<{ url: string; html: string } | null> {
   try {
-    let cur = await assertPublicUrl(raw);
-    for (let hop = 0; hop < 3; hop++) {
-      const res = await fetch(cur, { redirect: "manual", signal: AbortSignal.timeout(opts.timeoutMs ?? 8000), headers: { "user-agent": "Mozilla/5.0 (compatible; TriboonBarter/1.0)", accept: "text/html" } });
-      if (res.status >= 300 && res.status < 400 && res.headers.get("location")) { cur = await assertPublicUrl(new URL(res.headers.get("location")!, cur).toString()); continue; }
-      if (!res.ok || !/html|text/.test(res.headers.get("content-type") ?? "")) return null;
-      return { url: cur.toString(), html: Buffer.from(await res.arrayBuffer()).subarray(0, 1.5 * 1024 * 1024).toString("utf8") };
-    }
-  } catch { /* سایت در دسترس نیست یا آدرس مجاز نیست */ }
-  return null;
+    const res = await safeFetch(raw, { timeoutMs: opts.timeoutMs ?? 8000, maxBytes: 1_500_000, accept: "text/html", maxRedirects: 3 });
+    if (res.status < 200 || res.status >= 300 || !/html|text/.test(res.contentType)) return null;
+    return { url: res.url, html: res.text };
+  } catch { return null; /* سایت در دسترس نیست یا آدرس مجاز نیست */ }
 }
 
 /** متن صفحهٔ اصلی یک سایت (برای معیارهای «نشانه در سایت» و کلیدواژه). */
 export async function fetchSiteText(domain: string, opts: { timeoutMs?: number } = {}): Promise<string | null> {
   const page = await fetchHtml(`https://${domain}/`, opts);
-  return page ? strip(page.html).slice(0, 8000) : null;
+  return page ? htmlToText(page.html).slice(0, 8000) : null;
 }
 
 /** چند سایت را با هم‌زمانی کم می‌خواند؛ نتیجه Map دامنه → متن. */

@@ -1,4 +1,5 @@
 import { normalizeDomain, faNum } from "@triboon/shared";
+import { safeFetch } from "../lib/safe-fetch";
 
 export interface FoundShop { name: string; city: string | null; domain: string; source: string; evidence: string }
 
@@ -19,6 +20,20 @@ function unwrap(u: string): string {
     const inner = url.searchParams.get("to") ?? url.searchParams.get("url");
     return inner && /^https?:\/\//i.test(inner) ? inner : u;
   } catch { return u; }
+}
+
+/**
+ * لینک «رفتن به فروشگاه» ترب/ایمالز را دنبال می‌کند و دامنهٔ فروشگاه را برمی‌گرداند.
+ * ریدایرکت‌ها به سایت فروشگاه (ناشناس) می‌رسند، پس با محافظ SSRF و سقف حجم خوانده می‌شود؛
+ * اگر ریدایرکت HTTP به بیرون از بازار رسید، همان دامنهٔ نهایی ملاک است، وگرنه از HTML صفحه.
+ */
+export async function resolveShopDomain(url: string, market: string): Promise<string | null> {
+  try {
+    const res = await safeFetch(url, { timeoutMs: 10_000, maxBytes: 400_000 });
+    const final = normalizeDomain(res.url);
+    if (final && !final.endsWith(market)) return final;
+    return res.status >= 200 && res.status < 300 ? shopDomainFromRedirectPage(res.text) : null;
+  } catch { return null; }
 }
 
 /** اولین آدرس فروشگاه را از صفحهٔ «انتقال به سایت فروشگاه» (ترب/ایمالز) بیرون می‌کشد. */
@@ -63,8 +78,7 @@ export async function searchTorob(query: string, opts: { products: number; shops
     for (let i = 0; i < shops.length; i += 4) {
       await Promise.all(shops.slice(i, i + 4).map(async (s) => {
         seenShop.add(s.shop_id);
-        const page = await get(s.page_url, 10_000).then((r) => (r.ok ? r.text() : "")).catch(() => "");
-        const domain = shopDomainFromRedirectPage(page);
+        const domain = await resolveShopDomain(s.page_url, "torob.com");
         if (domain) out.push({ name: s.shop_name, city: s.shop_name2 ?? null, domain, source: "torob", evidence: p.name1 });
       }));
     }
@@ -134,8 +148,7 @@ export async function searchEmalls(query: string, opts: { products: number; shop
     for (let i = 0; i < shops.length; i += 4) {
       await Promise.all(shops.slice(i, i + 4).map(async (s) => {
         seen.add(s.name);
-        const html = await get(s.clickUrl, 10_000).then((r) => (r.ok ? r.text() : "")).catch(() => "");
-        const domain = shopDomainFromRedirectPage(html);
+        const domain = await resolveShopDomain(s.clickUrl, "emalls.ir");
         if (domain) out.push({ name: s.name.trim(), city: s.city?.trim() ?? null, domain, source: "emalls", evidence: p.name });
       }));
     }
