@@ -1,10 +1,10 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { X } from "lucide-react";
-import type { CatalogCategoryDto, CatalogTreeDto } from "@triboon/shared";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Check, X } from "lucide-react";
+import { faNum, type CatalogCategoryDto, type CatalogTreeDto, type ProductLinkSource, type ProductSuggestionDto } from "@triboon/shared";
 import { api, ApiError } from "../lib/api";
 import { useCan } from "../lib/auth";
 import { useApp } from "../lib/store";
-import { Combobox, Select, type SelectOption } from "./ui";
+import { Combobox, HoverTip, Select, type SelectOption } from "./ui";
 
 export type ProductLite = { id: number; name: string; categoryId?: number | null };
 
@@ -17,7 +17,7 @@ export const useCatalogTree = (enabled = true) =>
   useQuery({ queryKey: ["catalog", "tree"], queryFn: () => api<CatalogTreeDto>("/catalog/tree"), staleTime: 60_000, enabled });
 
 /** گزینه‌های دسته: سطح‌اول‌ها و زیردسته‌ها به‌صورت «والد › زیردسته». */
-export function categoryOptions(cats: CatalogCategoryDto[], opts: { onlyTop?: boolean; exclude?: number } = {}): SelectOption[] {
+export function categoryOptions(cats: Pick<CatalogCategoryDto, "id" | "name" | "parentId">[], opts: { onlyTop?: boolean; exclude?: number } = {}): SelectOption[] {
   const top = cats.filter((c) => c.parentId == null && c.id !== opts.exclude);
   const out: SelectOption[] = [];
   for (const t of top) {
@@ -86,5 +86,41 @@ export function ProductCategoryPick({ productId }: { productId: number | null })
     <div className="mt-2">
       <Select value="" onChange={set} ariaLabel="دستهٔ محصول" placeholder="دستهٔ این محصول؟ (برای تطابق هم‌دسته)" options={categoryOptions(tree.data.categories)} />
     </div>
+  );
+}
+
+export const LINK_SOURCE_LABEL: Record<ProductLinkSource, string> = { manual: "ثبت دستی", deal: "از توافق", import: "از فایل ورودی", ai: "پیشنهاد هوش مصنوعی (تأییدشده)" };
+
+/** توضیح کوتاه یک پیشنهاد برچسب: منبع، درصد اطمینان و دلیل. */
+export const suggestionHint = (sg: Pick<ProductSuggestionDto, "source" | "confidence" | "reason">) =>
+  [sg.source === "ai" ? `پیشنهاد هوش مصنوعی${sg.confidence != null ? ` · اطمینان ${faNum(Math.round(sg.confidence * 100))}٪` : ""}` : "پیشنهاد از سرنخ نیاز", sg.reason].filter(Boolean).join(" — ");
+
+/** تأیید یا ردِ پیشنهاد برچسب محصول؛ بعدش تأمین‌کننده‌ها و کاتالوگ تازه می‌شوند. */
+export function useDecideSuggestion() {
+  const qc = useQueryClient();
+  const { toast } = useApp();
+  return useMutation({
+    mutationFn: (v: { supplierId: string; productId: number; action: "accept" | "reject" }) =>
+      api(`/suppliers/${v.supplierId}/product-suggestions/${v.productId}`, { method: "POST", body: { action: v.action } }),
+    onSuccess: async (_d, v) => {
+      await Promise.all([qc.invalidateQueries({ queryKey: ["suppliers"] }), qc.invalidateQueries({ queryKey: ["catalog"] })]);
+      toast(v.action === "accept" ? "برچسب محصول ثبت شد" : "پیشنهاد رد شد", "success");
+    },
+    onError: (e) => toast(e instanceof ApiError ? e.message : "انجام نشد", "danger"),
+  });
+}
+
+/** چیپ کم‌رنگ پیشنهاد با ✓ و ✕ (تأیید/رد با یک کلیک). */
+export function SuggestionChip({ supplierId, sg }: { supplierId: string; sg: ProductSuggestionDto }) {
+  const decide = useDecideSuggestion();
+  const btn = "grid size-5 place-items-center rounded-full transition disabled:opacity-40";
+  return (
+    <HoverTip text={suggestionHint(sg)}>
+      <span className="inline-flex items-center gap-0.5 rounded-full border border-dashed border-sky-soft/50 bg-sky-soft/5 py-0.5 ps-2.5 pe-1 text-[10.5px] font-bold text-sky-soft">
+        {sg.name}
+        <button type="button" disabled={decide.isPending} onClick={() => decide.mutate({ supplierId, productId: sg.productId, action: "accept" })} aria-label={`تأیید ${sg.name}`} className={`${btn} hover:bg-growth/20 hover:text-growth-deep`}><Check size={12} /></button>
+        <button type="button" disabled={decide.isPending} onClick={() => decide.mutate({ supplierId, productId: sg.productId, action: "reject" })} aria-label={`رد ${sg.name}`} className={`${btn} hover:bg-rose-soft/15 hover:text-rose-deep`}><X size={12} /></button>
+      </span>
+    </HoverTip>
   );
 }

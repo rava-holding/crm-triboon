@@ -10,7 +10,7 @@ import { useCan, useMe } from "../lib/auth";
 import { clearDraft, readDraft, useDraftSave } from "../lib/draft";
 import { useApp } from "../lib/store";
 import { assigneeSelectOptions, useAssignees } from "../lib/assignees";
-import { ProductCategoryPick } from "../components/CatalogParts";
+import { ProductCategoryPick, ProductPicker, categoryOptions, type ProductLite } from "../components/CatalogParts";
 import { Avatar, colorFor, Chip, ChipChoice, PRIORITY_TONE, Combobox, EmptyHint, Field, FormActions, MoneyInput, HoverTip, Modal, Popover, Select, ListSkeleton } from "../components/ui";
 import { useConfirm } from "../components/ConfirmDialog";
 import { JalaliDateInput } from "../components/JalaliDateInput";
@@ -136,6 +136,8 @@ export default function RequestsPage() {
 
   // پنجرهٔ ثبت: با ‎#new در آدرس باز است؛ دکمهٔ «بازگشت» مرورگر/موبایل هم آن را می‌بندد
   const me = useMe();
+  const meOn = filter === "me" || personId === me.id;
+  const otherPerson = personId && personId !== me.id ? personId : "";
   const newOpen = location.hash === "#new";
   const [dirty, setDirty] = useState(false);
   const openNew = () => navigate({ search: location.search, hash: "new" }, { state: { inPage: true } });
@@ -173,22 +175,28 @@ export default function RequestsPage() {
           <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="جست‌وجوی عنوان یا کد نیاز" aria-label="جست‌وجوی نیاز" className="field rounded-full! py-2.5! pr-10! text-[12.5px]" />
         </div>
         {ops && (
-          <HoverTip text={filter === "me" ? "نمایش همهٔ نیازها" : "فقط نیازهای من"}>
-            <button type="button" aria-pressed={filter === "me"} onClick={() => setParam("assignee", filter === "me" ? null : "me")}
-              className={`flex h-10 shrink-0 items-center gap-2 rounded-full ps-1.5 pe-3.5 text-[12px] font-extrabold transition ${filter === "me" ? "bg-mint/10 text-mint-deep ring-1 ring-mint/40" : "bg-surface text-mist hover:bg-vio hover:text-ink"}`}>
-              <Avatar name={me.name} color={colorFor(me.name)} size={28} />
-              من
-              {filter === "me" && <X size={13} />}
+          <HoverTip text={meOn ? "نمایش همهٔ نیازها" : "فقط نیازهای من"}>
+            {/* فقط آواتار؛ خاموش = کم‌رنگ و خاکستری، روشن = رنگی با حلقه */}
+            <button type="button" aria-pressed={meOn} aria-label="فقط نیازهای من" onClick={() => setParam("assignee", meOn ? null : "me")}
+              className={`grid size-10 shrink-0 place-items-center rounded-full transition ${meOn ? "ring-2 ring-mint ring-offset-2 ring-offset-panel" : "bg-surface opacity-55 grayscale hover:opacity-90 hover:grayscale-0"}`}>
+              <Avatar name={me.name} color={colorFor(me.name)} size={meOn ? 40 : 30} tip={false} />
             </button>
           </HoverTip>
         )}
         {ops && (
-          <HoverTip align="end" text={personId ? `مسئول: ${assignees.data?.find((a) => a.id === personId)?.name ?? ""}` : filter === "unassigned" ? "فقط نیازهای بدون مسئول" : "فیلتر بر اساس مسئول"}>
-            <span className={`rounded-full ${personId || filter === "unassigned" ? "ring-2 ring-mint/50" : ""}`}>
-              <Select value={personId || (filter === "unassigned" ? "unassigned" : "")} ariaLabel="فیلتر بر اساس مسئول" placeholder="مسئول"
-                iconTrigger={(() => { const who = assignees.data?.find((a) => a.id === personId); return who ? <Avatar name={who.name} color={colorFor(who.name)} size={26} /> : <Users size={15} />; })()}
-                className="size-10!"
-                onChange={(v) => setParam("assignee", v || null)}
+          <HoverTip align="end" text={otherPerson ? `مسئول: ${assignees.data?.find((a) => a.id === otherPerson)?.name ?? ""}` : filter === "unassigned" ? "فقط نیازهای بدون مسئول" : "فیلتر بر اساس مسئول"}>
+            <span>
+              <Select value={personId || (filter === "unassigned" ? "unassigned" : filter === "me" ? me.id : "")} ariaLabel="فیلتر بر اساس مسئول" placeholder="مسئول"
+                // مثل ClickUp: همیشه آیکون افراد؛ فقط وقتی کسی غیر از خود کاربر (یا «بدون مسئول») انتخاب شده روشن می‌شود و آواتارش کنارش می‌آید
+                iconTrigger={(() => {
+                  const who = assignees.data?.find((a) => a.id === otherPerson);
+                  return <span className="flex items-center gap-1.5"><Users size={15} />{who && <Avatar name={who.name} color={colorFor(who.name)} size={24} tip={false} />}</span>;
+                })()}
+                className={otherPerson || filter === "unassigned"
+                  ? "h-10! w-auto! min-w-10! gap-1.5 px-2.5! bg-vio/15! text-vio! ring-1 ring-vio/60 hover:bg-vio/25!"
+                  : "size-10!"}
+                // انتخاب خودِ کاربر همان «فقط نیازهای من» است تا آواتار بالای فهرست روشن شود
+                onChange={(v) => setParam("assignee", v === me.id ? "me" : v || null)}
                 options={[{ value: "", label: "همهٔ مسئول‌ها" }, { value: "unassigned", label: "بدون مسئول" }, ...(assignees.data ?? []).map((a) => ({ value: a.id, label: a.name, avatar: a.name }))]} />
             </span>
           </HoverTip>
@@ -259,7 +267,7 @@ export default function RequestsPage() {
                 <Link to={`/request/${r.id}`} aria-label={r.title} className="-my-3 flex min-w-[160px] flex-1 flex-col justify-center self-stretch py-3 text-start md:min-w-0">
                   <span className="block max-w-full truncate text-[13px] font-extrabold text-navy-deep group-hover/row:underline">{r.title}</span>
                   <span className="mt-0.5 block truncate text-[10.5px] font-bold text-mist">
-                    {[r.product, r.organization, r.quantity, r.estimatedValue ? fmtShort(r.estimatedValue) : null, fmtDate(new Date(r.createdAt))].filter(Boolean).join(" · ")}
+                    {[r.products.length > 1 ? `${r.products[0].name} و ${faNum(r.products.length - 1)} مورد دیگر` : r.product, r.organization, r.quantity, r.estimatedValue ? fmtShort(r.estimatedValue) : null, fmtDate(new Date(r.createdAt))].filter(Boolean).join(" · ")}
                   </span>
                 </Link>
                 <span className="flex flex-wrap items-center gap-1.5">
@@ -284,7 +292,7 @@ export default function RequestsPage() {
                   <HoverTip align="end" text={r.assignee ? `مسئول: ${r.assignee}` : "بدون مسئول؛ برای انتخاب کلیک کنید"}>
                     <span>
                       <Select value={r.assigneeId ?? ""} ariaLabel={`مسئول ${r.title}`} placeholder="بدون مسئول"
-                        iconTrigger={r.assignee ? <Avatar name={r.assignee} color={colorFor(r.assignee)} size={26} /> : <UserRoundPlus size={14} />}
+                        iconTrigger={r.assignee ? <Avatar name={r.assignee} color={colorFor(r.assignee)} size={26} tip={false} /> : <UserRoundPlus size={14} />}
                         onChange={(v) => v && assign.mutate({ id: r.id, assigneeId: v })}
                         options={assigneeSelectOptions(assignees.data, { id: r.assigneeId, name: r.assignee }, "بدون مسئول")} />
                     </span>
@@ -357,12 +365,13 @@ function NewRequestForm({ onDirty, onCancel }: { onDirty: (d: boolean) => void; 
 
   const me = useMe();
   const draftKey = `new-request:${me.id}`;
-  type Draft = { title: string; productId: string; qty: string; value: string; purpose: Purpose; priority: Priority; kind: RequestKind | ""; dueDate: string; orgId: string; description: string; links: LinkItem[] };
+  type Draft = { title: string; products: ProductLite[]; categoryId: string; qty: string; value: string; purpose: Purpose; priority: Priority; kind: RequestKind | ""; dueDate: string; orgId: string; description: string; links: LinkItem[] };
   const saved = useRef(readDraft<Draft>(draftKey)).current;
   const [restored, setRestored] = useState(!!saved);
 
   const [title, setTitle] = useState(saved?.title ?? "");
-  const [productId, setProductId] = useState(saved?.productId ?? "");
+  const [picked, setPicked] = useState<ProductLite[]>(saved?.products ?? []);
+  const [categoryId, setCategoryId] = useState(saved?.categoryId ?? "");
   const [qty, setQty] = useState(saved?.qty ?? "");
   const [value, setValue] = useState(saved?.value ?? "");
   const [purpose, setPurpose] = useState<Purpose>(saved?.purpose ?? "");
@@ -379,19 +388,17 @@ function NewRequestForm({ onDirty, onCancel }: { onDirty: (d: boolean) => void; 
   const [dup, setDup] = useState<{ id: number; code: string; title: string } | null>(null);
   const [lastPickedName, setLastPickedName] = useState("");
 
-  const dirty = !!(title.trim() || productId || qty.trim() || value || orgId || description.trim() || links.length || files.length);
+  const dirty = !!(title.trim() || picked.length || categoryId || qty.trim() || value || orgId || description.trim() || links.length || files.length);
   useEffect(() => onDirty(dirty), [dirty, onDirty]);
   // فقط وقتی چیزی غیر از پیش‌فرض‌ها پر شده ذخیره می‌شود
-  useDraftSave(draftKey, { title, productId, qty, value, purpose, priority, kind, dueDate, orgId, description, links } satisfies Draft,
+  useDraftSave(draftKey, { title, products: picked, categoryId, qty, value, purpose, priority, kind, dueDate, orgId, description, links } satisfies Draft,
     !(dirty || purpose || kind || dueDate || priority !== "medium"));
   const resetAll = () => {
     clearDraft(draftKey); setRestored(false);
-    setTitle(""); setProductId(""); setQty(""); setValue(""); setPurpose(""); setPriority("medium"); setKind(""); setDueDate(""); setOrgId(""); setDescription(""); setLinks([]);
+    setTitle(""); setPicked([]); setCategoryId(""); setQty(""); setValue(""); setPurpose(""); setPriority("medium"); setKind(""); setDueDate(""); setOrgId(""); setDescription(""); setLinks([]);
   };
 
   const filters = useQuery({ queryKey: ["suppliers", "filters"], queryFn: () => api<SupplierFiltersDto>("/suppliers/filters"), staleTime: 10 * 60_000, enabled: ops });
-  // محصولات برای همه (شرکت گروه هم محصول را جست‌وجو و انتخاب می‌کند)
-  const products = useQuery({ queryKey: ["catalog", "products"], queryFn: () => api<{ id: number; name: string; categoryId: number | null }[]>("/catalog/products"), staleTime: 10 * 60_000 });
 
   const create = useMutation({
     mutationFn: async (body: NewRequestBody) => {
@@ -417,13 +424,6 @@ function NewRequestForm({ onDirty, onCancel }: { onDirty: (d: boolean) => void; 
     },
   });
 
-  const createProduct = async (name: string) => {
-    const p = await api<{ id: number; name: string; categoryId: number | null; existing: boolean }>("/catalog/products", { method: "POST", body: { name } });
-    await qc.invalidateQueries({ queryKey: ["suppliers", "filters"] });
-    await qc.invalidateQueries({ queryKey: ["catalog"] });
-    toast(p.existing ? `«${p.name}» از قبل در فهرست بود` : `محصول «${p.name}» اضافه شد`, p.existing ? "info" : "success");
-    return { value: String(p.id), label: p.name };
-  };
   const createOrg = async (name: string) => {
     const o = await api<{ id: number; name: string; existing: boolean }>("/catalog/organizations", { method: "POST", body: { name } });
     await qc.invalidateQueries({ queryKey: ["suppliers", "filters"] });
@@ -442,12 +442,12 @@ function NewRequestForm({ onDirty, onCancel }: { onDirty: (d: boolean) => void; 
     } catch (e) { toast(e instanceof ApiError ? e.message : "افزودن نشد", "danger"); }
   };
 
-  const pickProduct = (v: string, label?: string) => {
-    setProductId(v);
+  const pickProducts = (list: ProductLite[]) => {
+    setPicked(list);
     setDup(null);
-    const p = products.data?.find((x) => String(x.id) === v) ?? (v && label ? { id: Number(v), name: label } : undefined);
-    // عنوان فقط وقتی خالی است یا خودمان قبلاً پرش کرده‌ایم جایگزین می‌شود
-    if (p && (!title.trim() || title === lastPickedName)) { setTitle(p.name); setLastPickedName(p.name); }
+    // عنوان فقط وقتی خالی است یا خودمان قبلاً پرش کرده‌ایم، با اولین محصول پر می‌شود
+    const first = list[0];
+    if (first && (!title.trim() || title === lastPickedName)) { setTitle(first.name); setLastPickedName(first.name); }
   };
 
   const submit = (e: React.FormEvent, allowDuplicate = false) => {
@@ -456,7 +456,7 @@ function NewRequestForm({ onDirty, onCancel }: { onDirty: (d: boolean) => void; 
     create.mutate({
       description: description.trim() || null, links: links.map((l) => ({ url: l.url, title: l.title })), ...(allowDuplicate ? { allowDuplicate: true } : {}),
       title: title.trim(), ...(purpose ? { purpose } : {}), priority, kind: kind || null, dueDate: dueDate || null,
-      productId: productId ? Number(productId) : null,
+      productIds: picked.map((p) => p.id), categoryId: categoryId ? Number(categoryId) : null,
       quantity: qty.trim() || null,
       estimatedValue: parseToman(value) || null,
       organizationId: ops && orgId ? Number(orgId) : null,
@@ -495,10 +495,9 @@ function NewRequestForm({ onDirty, onCancel }: { onDirty: (d: boolean) => void; 
       </div>
 
       <div className={`grid gap-3 ${ops ? "sm:grid-cols-2" : ""}`}>
-        <Field label="محصول" hint="اختیاری">
-          <Combobox value={productId} onChange={pickProduct} placeholder="انتخاب یا جست‌وجوی محصول" emptyLabel="— بدون محصول —" createNoun="محصول" ariaLabel="محصول"
-            options={(products.data ?? []).map((p) => ({ value: String(p.id), label: p.name }))} onCreate={createProduct} />
-          <ProductCategoryPick productId={productId ? Number(productId) : null} />
+        <Field label="محصولات" hint="اختیاری · چند محصول هم می‌شود">
+          <ProductPicker value={picked} onChange={pickProducts} />
+          <ProductCategoryPick productId={picked.at(-1)?.id ?? null} />
         </Field>
         {ops && (
           <Field label="شرکت درخواست‌دهنده" hint="اختیاری">
@@ -507,7 +506,12 @@ function NewRequestForm({ onDirty, onCancel }: { onDirty: (d: boolean) => void; 
           </Field>
         )}
       </div>
-      {productId && <p className="-mt-1 text-[10.5px] font-bold leading-5 text-mist">محصول فقط برای دسته‌بندی است؛ کشف تأمین‌کننده با عنوان نیاز جست‌وجو می‌کند، پس عنوان را دقیق بنویسید.</p>}
+      {ops && (
+        <Field label="دسته" hint="اختیاری · برای تطابق هم‌دسته">
+          <Select value={categoryId} onChange={setCategoryId} ariaLabel="دستهٔ نیاز" placeholder="— بدون دسته —" options={[{ value: "", label: "— بدون دسته —" }, ...categoryOptions(filters.data?.categories ?? [])]} />
+        </Field>
+      )}
+      {picked.length > 0 && <p className="-mt-1 text-[10.5px] font-bold leading-5 text-mist">محصولات و دسته برای تطابق تأمین‌کننده‌اند؛ کشف با عنوان نیاز و بعد نام و کلیدواژهٔ محصولات جست‌وجو می‌کند، پس عنوان را دقیق بنویسید.</p>}
 
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label="مقدار / حجم" hint="اختیاری"><input value={qty} onChange={(e) => setQty(e.target.value)} className="field" placeholder="مثلاً ۱۲ عدد" /></Field>

@@ -10,6 +10,9 @@ import { hashPassword } from "./lib/password";
 import { resolveQueries } from "./discovery/queries";
 import { searchTorob } from "./discovery/sources";
 import { suggestSupplierProducts } from "./catalog/tagging";
+import { attachAiAnswers, type RawCandidate } from "./scoring/rank";
+import { loadNeed } from "./scoring/need";
+import { defaultScoringConfig } from "@triboon/shared";
 
 const url = process.env.TEST_DATABASE_URL;
 
@@ -216,5 +219,30 @@ describe.skipIf(!url)("smart catalog (integration)", () => {
     seen.length = 0;
     await searchTorob("خودکار", { products: 3, shopsPerProduct: 2, category: "bad;1" }, () => undefined);
     expect(seen[0]).not.toContain("category=");
+  });
+
+  it("AI scoring prompt carries the need products, keywords, category path, company activity and catalog products", async () => {
+    await enableAi();
+    const top = await json(await post("/catalog/categories", sara, { name: "خانه" }));
+    const sub = await json(await post("/catalog/categories", sara, { name: "آشپزخانه", parentId: top.id }));
+    const pot = await json(await post("/catalog/products", sara, { name: "قابلمه", categoryId: sub.id }));
+    await patch(`/catalog/products/${pot.id}`, sara, { keywords: ["دیگ"] });
+    const sup = await json(await post("/suppliers", sara, { name: "ظرف‌سرا", domain: "zarf-sara.ir", productIds: [pot.id] }));
+    await db.execute(sql`insert into company_profiles (domain, name, status, activity) values ('zarf-sara.ir', 'ظرف‌سرا', 'done', 'فروش ظروف آشپزخانه')`);
+    const r = await json(await post("/requests", sara, { title: "ظروف پخت‌وپز", productIds: [pot.id] }));
+    const bodies: any[] = [];
+    vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
+      if (String(input).endsWith("/chat/completions")) {
+        bodies.push(JSON.parse(String(init?.body)));
+        return Response.json({ model: "x/m", choices: [{ message: { content: JSON.stringify({ items: [{ id: 0, answers: { ai_relevance: { value: 0.8, note: "ok" } } }] }) } }], usage: { prompt_tokens: 1, completion_tokens: 1, cost: 0 } });
+      }
+      throw new Error("ENOTFOUND");
+    });
+    const raws: RawCandidate[] = [{ name: "ظرف‌سرا", domain: "zarf-sara.ir", sources: ["torob"], rank: 0, evidence: [], existingSupplierId: sup.id }];
+    const ok = await attachAiAnswers(deps, defaultScoringConfig(), await loadNeed(db, r.id), raws, () => undefined, r.id);
+    expect(ok).toBe(true);
+    const user = JSON.parse(bodies[0].messages[1].content);
+    expect(user.need).toMatchObject({ title: "ظروف پخت‌وپز", products: [{ name: "قابلمه", keywords: ["دیگ"] }], category: { path: "خانه › آشپزخانه" } });
+    expect(user.stores[0]).toMatchObject({ activity: "فروش ظروف آشپزخانه", catalogProducts: ["قابلمه"] });
   });
 });

@@ -127,7 +127,7 @@ export default function RequestDetailPage() {
             </div>
             <h2 className="mt-2 text-xl font-black text-navy-deep">{r.title}</h2>
             <p className="mt-1 text-[11.5px] font-bold text-mist">
-              {[r.organization, r.product, r.category, r.quantity, r.estimatedValue ? fmtShort(r.estimatedValue) : null, `ثبت ${fmtDate(new Date(r.createdAt))}`].filter(Boolean).join(" · ")}
+              {[r.organization, r.products.map((p) => p.name).join("، ") || null, r.category, r.quantity, r.estimatedValue ? fmtShort(r.estimatedValue) : null, `ثبت ${fmtDate(new Date(r.createdAt))}`].filter(Boolean).join(" · ")}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -135,7 +135,7 @@ export default function RequestDetailPage() {
               <HoverTip align="end" text={r.assignee ? `مسئول: ${r.assignee}` : "بدون مسئول؛ برای انتخاب کلیک کنید"}>
                 <span>
                   <Select value={r.assigneeId ?? ""} placeholder="بدون مسئول" ariaLabel="مسئول"
-                    iconTrigger={r.assignee ? <Avatar name={r.assignee} color={colorFor(r.assignee)} size={28} /> : <UserRoundPlus size={15} />}
+                    iconTrigger={r.assignee ? <Avatar name={r.assignee} color={colorFor(r.assignee)} size={28} tip={false} /> : <UserRoundPlus size={15} />}
                     onChange={(v) => void changeAssignee(v)}
                     options={assigneeSelectOptions(assignees.data, { id: r.assigneeId, name: r.assignee }, "بدون مسئول")} />
                 </span>

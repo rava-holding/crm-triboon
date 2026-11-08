@@ -109,7 +109,8 @@ export default function Discovery() {
         {r && (
           <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1.5 border-t border-navy/8 pt-3 text-[11.5px] font-bold text-mist">
             {r.organization && <Chip tone="navy">{r.organization}</Chip>}
-            {r.product && r.product !== r.title && <Chip tone="mist">{r.product}</Chip>}
+            {r.products.filter((p) => p.name !== r.title).map((p) => <Chip key={p.id} tone="mist">{p.name}</Chip>)}
+            {r.category && <Chip tone="sky">{r.category}</Chip>}
             {r.priority && r.priority !== "medium" && <Chip tone={PRIORITY_TONE[r.priority]}>اولویت {PRIORITY_LABELS[r.priority]}</Chip>}
             {r.quantity && <span className="inline-flex items-center gap-1.5"><Package size={13} />{r.quantity}</span>}
             {r.estimatedValue ? <span className="inline-flex items-center gap-1.5"><Wallet size={13} />{fmtShort(r.estimatedValue)}</span> : null}
@@ -119,7 +120,7 @@ export default function Discovery() {
         )}
       </section>
 
-      {req.data && !req.data.product && (
+      {req.data && !req.data.products.length && !req.data.categoryId && (
         <p className="text-[11px] font-bold leading-6 text-mist"><b className="block text-gold-deep">این نیاز محصول ندارد؛ پیشنهادها فقط از روی سابقهٔ تماس و توافق‌اند و ممکن است بی‌ربط باشند. برای نتیجهٔ دقیق‌تر محصول را مشخص کنید یا جست‌وجو کنید.</b></p>
       )}
 

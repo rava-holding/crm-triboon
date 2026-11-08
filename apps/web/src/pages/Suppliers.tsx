@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { UserPlus, ArrowRight, Ban, ChevronDown, X, ExternalLink, Handshake, Pencil, Phone, PhoneCall, Plus, Search, Trash2, Wallet } from "lucide-react";
+import { UserPlus, ArrowRight, Ban, Sparkles, ChevronDown, X, ExternalLink, Handshake, Pencil, Phone, PhoneCall, Plus, Search, Trash2, Wallet } from "lucide-react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import {
   CREDIT_LABELS, faNum, normalizeDomain, fmtDate, fmtInput, fmtShort, fmtToman, fmtTime, formatJalali, isoToJalali, parseToman, periodLabel, fmtAgo, fmtFollowUp, stageById,
@@ -16,9 +16,9 @@ import { useCan, useMe } from "../lib/auth";
 import { clearDraft, readDraft, useDraftSave } from "../lib/draft";
 import { AccountMiniCard } from "./Accounts";
 import { useConfirm } from "../components/ConfirmDialog";
-import { ProductPicker, type ProductLite } from "../components/CatalogParts";
+import { LINK_SOURCE_LABEL, ProductPicker, SuggestionChip, type ProductLite } from "../components/CatalogParts";
 import { CompanyProfile } from "../components/CompanyProfile";
-import { Chip, ChipChoice, colorFor, EmptyHint, Field, FormActions, Modal, PhoneActions, Select as UiSelect, initialOf } from "../components/ui";
+import { Chip, ChipChoice, colorFor, EmptyHint, Field, FormActions, HoverTip, Modal, PhoneActions, Select as UiSelect, initialOf } from "../components/ui";
 
 /* ---------- فهرست ---------- */
 export function SuppliersPage() {
@@ -202,6 +202,12 @@ export function SupplierDetailPage() {
     onError: (e) => toast(e instanceof ApiError ? e.message : "حذف نشد", "danger"),
   });
 
+  const suggestAi = useMutation({
+    mutationFn: () => api<{ suggested: number }>(`/suppliers/${id}/suggest-products`, { method: "POST", body: {} }),
+    onSuccess: async (r) => { await Promise.all([qc.invalidateQueries({ queryKey: ["suppliers"] }), qc.invalidateQueries({ queryKey: ["catalog"] })]); toast(r.suggested ? `${faNum(r.suggested)} پیشنهاد تازه` : "پیشنهاد تازه‌ای پیدا نشد", r.suggested ? "success" : "info"); },
+    onError: (e) => toast(e instanceof ApiError ? e.message : "پیشنهاد گرفته نشد", "danger"),
+  });
+
   const research = useMutation({
     mutationFn: () => api("/discovery/profile", { method: "POST", body: { domain: q.data?.domain, name: q.data?.name } }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["suppliers"] }),
@@ -244,7 +250,12 @@ export function SupplierDetailPage() {
               )}
               {s.partnerInfo && <Chip tone="growth"><Handshake size={11} /> پارتنر یکتانت</Chip>}
               {s.doNotContact && <Chip tone="rose"><Ban size={11} /> تماس نگیرید</Chip>}
-              {s.products.map((p) => <Chip key={p} tone="mist">{p}</Chip>)}
+              {s.productItems.map((p) => <HoverTip key={p.id} text={LINK_SOURCE_LABEL[p.source] ?? "ثبت دستی"}><span><Chip tone="mist">{p.name}</Chip></span></HoverTip>)}
+              {s.productSuggestions.map((sg) => <SuggestionChip key={sg.productId} supplierId={s.id} sg={sg} />)}
+              <HoverTip text="پیشنهاد محصول با هوش مصنوعی از روی پروفایل شرکت">
+                <button type="button" onClick={() => suggestAi.mutate()} disabled={suggestAi.isPending} aria-label="پیشنهاد محصول با هوش مصنوعی"
+                  className="grid size-6 place-items-center rounded-full text-mist transition hover:bg-mint/10 hover:text-mint-deep disabled:opacity-40"><Sparkles size={13} className={suggestAi.isPending ? "animate-pulse" : ""} /></button>
+              </HoverTip>
             </div>
           </div>
           <button onClick={() => setEditing(true)} className="btn-ghost px-4 py-2 text-[11.5px]"><Pencil size={13} /> ویرایش مشخصات</button>

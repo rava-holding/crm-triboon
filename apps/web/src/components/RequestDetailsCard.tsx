@@ -6,8 +6,8 @@ import { PRIORITIES, PRIORITY_LABELS, REQUEST_KINDS, REQUEST_KIND_LABELS, faNum,
 import { api, ApiError, uploadFile } from "../lib/api";
 import { useCan } from "../lib/auth";
 import { useApp } from "../lib/store";
-import { ProductCategoryPick } from "./CatalogParts";
-import { Chip, ChipChoice, Combobox, Field, MoneyInput, PRIORITY_TONE } from "./ui";
+import { ProductCategoryPick, ProductPicker, categoryOptions, type ProductLite } from "./CatalogParts";
+import { Chip, ChipChoice, Combobox, Field, MoneyInput, PRIORITY_TONE, Select } from "./ui";
 import { JalaliDateInput } from "./JalaliDateInput";
 import { AttachmentGrid, FilePicker, LinksEditor, PendingFiles, type LinkItem } from "./RequestExtras";
 
@@ -19,7 +19,8 @@ export function RequestDetailsCard({ r }: { r: RequestDetailDto }) {
   const ops = can("pipeline.work");
   const [editing, setEditing] = useState(false);
   const [title, setTitle] = useState(r.title);
-  const [productId, setProductId] = useState(r.productId ? String(r.productId) : "");
+  const [picked, setPicked] = useState<ProductLite[]>(r.products);
+  const [categoryId, setCategoryId] = useState(r.categoryId ? String(r.categoryId) : "");
   const [orgId, setOrgId] = useState(r.organizationId ? String(r.organizationId) : "");
   const [qty, setQty] = useState(r.quantity ?? "");
   const [value, setValue] = useState(r.estimatedValue ? fmtInput(String(r.estimatedValue)) : "");
@@ -35,7 +36,7 @@ export function RequestDetailsCard({ r }: { r: RequestDetailDto }) {
   const refresh = () => { for (const k of ["requests", "dashboard", "leads"]) qc.invalidateQueries({ queryKey: [k] }); };
 
   const start = () => {
-    setTitle(r.title); setProductId(r.productId ? String(r.productId) : ""); setOrgId(r.organizationId ? String(r.organizationId) : ""); setQty(r.quantity ?? "");
+    setTitle(r.title); setPicked(r.products); setCategoryId(r.categoryId ? String(r.categoryId) : ""); setOrgId(r.organizationId ? String(r.organizationId) : ""); setQty(r.quantity ?? "");
     setValue(r.estimatedValue ? fmtInput(String(r.estimatedValue)) : ""); setDescription(r.description ?? ""); setPriority(r.priority); setKind(r.kind ?? ""); setDueDate(r.dueDate ?? ""); setLinks(r.links); setFiles([]); setErr(null); setEditing(true);
   };
 
@@ -44,7 +45,7 @@ export function RequestDetailsCard({ r }: { r: RequestDetailDto }) {
       await api(`/requests/${r.id}/details`, { method: "PUT", body: {
         title: title.trim(), description: description.trim() || null, links: links.map((l) => ({ url: l.url, title: l.title })),
         quantity: qty.trim() || null, estimatedValue: parseToman(value) || null, priority, kind: kind || null, dueDate: dueDate || null,
-        ...(ops ? { productId: productId ? Number(productId) : null, organizationId: orgId ? Number(orgId) : null } : {}),
+        ...(ops ? { productIds: picked.map((p) => p.id), categoryId: categoryId ? Number(categoryId) : null, organizationId: orgId ? Number(orgId) : null } : {}),
       } });
       let failed = 0;
       for (const f of files) { try { await uploadFile(`/requests/${r.id}/attachments`, f); } catch { failed++; } }
@@ -64,12 +65,6 @@ export function RequestDetailsCard({ r }: { r: RequestDetailDto }) {
     if (await confirm.yes({ title: "پیوست حذف شود؟", message: f ? `«${f.filename}» برای همیشه حذف می‌شود.` : undefined, confirmLabel: "حذف پیوست", danger: true })) del.mutate(id);
   };
 
-  const createProduct = async (name: string) => {
-    const p = await api<{ id: number; name: string; existing: boolean }>("/catalog/products", { method: "POST", body: { name } });
-    await qc.invalidateQueries({ queryKey: ["suppliers", "filters"] });
-    await qc.invalidateQueries({ queryKey: ["catalog"] });
-    return { value: String(p.id), label: p.name };
-  };
   const createOrg = async (name: string) => {
     const o = await api<{ id: number; name: string }>("/catalog/organizations", { method: "POST", body: { name } });
     await qc.invalidateQueries({ queryKey: ["suppliers", "filters"] });
@@ -122,10 +117,12 @@ export function RequestDetailsCard({ r }: { r: RequestDetailDto }) {
           <Field label="عنوان نیاز" error={err?.fields?.title}><input value={title} onChange={(e) => setTitle(e.target.value)} className="field" /></Field>
           {ops && (
             <div className="grid gap-3 sm:grid-cols-2">
-              <Field label="محصول">
-                <Combobox value={productId} onChange={setProductId} emptyLabel="— بدون محصول —" createNoun="محصول" ariaLabel="محصول" placeholder="انتخاب یا جست‌وجوی محصول"
-                  options={(filters.data?.products ?? []).map((p) => ({ value: String(p.id), label: p.name }))} onCreate={createProduct} />
-                <ProductCategoryPick productId={productId ? Number(productId) : null} />
+              <Field label="محصولات">
+                <ProductPicker value={picked} onChange={setPicked} />
+                <ProductCategoryPick productId={picked.at(-1)?.id ?? null} />
+              </Field>
+              <Field label="دسته">
+                <Select value={categoryId} onChange={setCategoryId} ariaLabel="دستهٔ نیاز" placeholder="— بدون دسته —" options={[{ value: "", label: "— بدون دسته —" }, ...categoryOptions(filters.data?.categories ?? [])]} />
               </Field>
               <Field label="شرکت درخواست‌دهنده">
                 <Combobox value={orgId} onChange={setOrgId} emptyLabel="— بدون شرکت —" createNoun="شرکت" ariaLabel="شرکت" placeholder="انتخاب یا جست‌وجوی شرکت"
