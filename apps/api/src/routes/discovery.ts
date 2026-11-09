@@ -21,7 +21,7 @@ import { attachSiteText, buildFacts, rankAll, type RawCandidate } from "../scori
 import { asc } from "drizzle-orm";
 import { HTTPException } from "hono/http-exception";
 import { enrichMany, enrichTopCandidates, loadProfiles, syncProfileContacts } from "../discovery/enrich";
-import { MAX_QUERIES, cleanQueries, loadRequestForQuery, prepareQueries, resolveQueries, suggestQueries } from "../discovery/queries";
+import { cleanQueries, loadRequestForQuery, prepareQueries, resolveQueries, suggestQueries } from "../discovery/queries";
 import { OverridesSchema } from "../scoring/schema";
 
 const STALE_MS = 10 * 60_000;

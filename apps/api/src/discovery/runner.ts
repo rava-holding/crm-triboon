@@ -174,12 +174,16 @@ async function runJob(deps: AppDeps, jobId: number, requestId: number, queries: 
   const alreadyLead = new Set(existing.length
     ? (await db.select({ sid: leads.supplierId }).from(leads).where(and(eq(leads.requestId, requestId), inArray(leads.supplierId, existing.map((e) => e.id))))).map((l) => l.sid)
     : []);
+  // دامنه‌ای که برای همین نیاز قبلاً پیشنهاد شده (در صف، تأییدشده یا ردشده) دوباره امتیاز/سایت‌خوانی نمی‌شود
+  const known = byDomain.size ? new Set((await db.select({ d: discoveryCandidates.domain }).from(discoveryCandidates).where(and(eq(discoveryCandidates.requestId, requestId), inArray(discoveryCandidates.domain, [...byDomain.keys()])))).map((x) => x.d)) : new Set<string>();
   const fresh = [...byDomain.values()].filter((s) => {
+    if (known.has(s.domain)) return false;
     const ex = existingBy.get(s.domain);
     return !ex || (!ex.dnc && !alreadyLead.has(ex.id));
   });
   for (const r of fresh) r.existingSupplierId = existingBy.get(r.domain)?.id ?? null;
-  log(`${faNum(fresh.length)} فروشگاه تازه (از ${faNum(byDomain.size)} یافت‌شده)`);
+  const seenBefore = [...byDomain.keys()].filter((d) => known.has(d)).length;
+  log(`${faNum(fresh.length)} فروشگاه تازه (از ${faNum(byDomain.size)} یافت‌شده${seenBefore ? `؛ ${faNum(seenBefore)} مورد قبلاً برای این نیاز پیشنهاد شده بود` : ""})`);
 
   // امتیازدهی با پروفایل: سایت‌ها و پاسخ هوشمند فقط وقتی معیارش هست
   await attachSiteText(cfg, fresh, log);

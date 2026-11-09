@@ -609,6 +609,11 @@ export function requestRoutes(deps: AppDeps) {
       await suggestFromLeads(db, added.map((l) => l.supplierId), id);
       await recordLeadEvents(db, added.map((l) => ({ leadId: l.id, requestId: id, type: "created" as const, toStage: "new", toOwner: ownerId, actorId: c.var.user.id })));
       if (added.length && reqRow?.status === "open") await db.update(barterRequests).set({ status: "in_progress" }).where(eq(barterRequests.id, id));
+      // همین فروشگاه اگر در صف کشف از وب هم منتظر تأیید بود، دیگر پیشنهاد تکراری نمی‌ماند
+      if (added.length) {
+        await db.execute(sql`update discovery_candidates dc set status = 'approved', existing_supplier_id = s.id
+          from suppliers s where s.id in ${added.map((l) => l.supplierId)} and dc.request_id = ${id} and dc.status = 'pending' and (dc.existing_supplier_id = s.id or dc.domain = s.domain)`);
+      }
       await audit(db, { actorId: c.var.user.id, action: "add_leads", entity: "request", entityId: String(id), after: { count: added.length } });
       return c.json({ added: added.length, skipped: body.supplierIds.length - added.length + blocked.size }, 201);
     });
