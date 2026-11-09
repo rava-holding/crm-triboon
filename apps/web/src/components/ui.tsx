@@ -97,14 +97,31 @@ export const initialOf = (name: string) => {
   return /[\u0620-\u064A\u067E-\u06D3]/.test(ch) ? `${ch}\u200d` : ch.toUpperCase();
 };
 
-/** tip=false وقتی آواتار داخل دکمه‌ای است که خودش تولتیپ دارد (وگرنه دو تولتیپ روی هم می‌افتند). */
+/** تعداد آواتارهای پیش‌فرض در public/avatars (ساخته با scripts/gen-avatars.mjs). */
+export const DEFAULT_AVATARS = 48;
+/** هش ساده و ثابت از نام: هر کاربر همیشه همان آواتار پیش‌فرض را می‌گیرد. */
+export const defaultAvatarIndex = (name: string) => {
+  let h = 2166136261;
+  for (const ch of name.trim()) h = Math.imul(h ^ ch.codePointAt(0)!, 16777619);
+  return (h >>> 0) % DEFAULT_AVATARS;
+};
+
+/** tip=false وقتی آواتار داخل دکمه‌ای است که خودش تولتیپ دارد (وگرنه دو تولتیپ روی هم می‌افتند).
+ *  کاربر بدون عکس، آواتار پیش‌فرض (سبک Notion، ثابت از روی نام) روی زمینهٔ رنگی ملایم می‌گیرد؛ اگر تصویر بالا نیامد، حرف اول. */
 export function Avatar({ name, color, size = 30, tip = true }: { name: string; color: string; size?: number; tip?: boolean }) {
   const hit = useAvatarMap().get(name.trim());
   const [broken, setBroken] = useState(false);
+  const [defBroken, setDefBroken] = useState(false);
   if (hit && !broken) {
     return (
       <img src={`/api/avatars/${hit.id}?v=${hit.at}`} alt={name} title={tip ? name : undefined} width={size} height={size} onError={() => setBroken(true)}
         className="inline-block shrink-0 rounded-full object-cover" style={{ width: size, height: size }} />
+    );
+  }
+  if (!defBroken && name.trim()) {
+    return (
+      <img src={`/avatars/n-${String(defaultAvatarIndex(name)).padStart(2, "0")}.svg`} alt={name} title={tip ? name : undefined} width={size} height={size} loading="lazy" onError={() => setDefBroken(true)}
+        className="inline-block shrink-0 rounded-full object-cover" style={{ width: size, height: size, background: `color-mix(in srgb, ${color} 24%, white)` }} />
     );
   }
   return (
