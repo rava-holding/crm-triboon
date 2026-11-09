@@ -1,6 +1,8 @@
 import { normalizeDomain, faNum } from "@triboon/shared";
+import { safeFetch } from "../lib/safe-fetch";
 
-export interface FoundShop { name: string; city: string | null; domain: string; source: string; evidence: string }
+/** rank: جایگاه در نتایج همان عبارت (از صفر)؛ فقط برای گوگل پر می‌شود. */
+export interface FoundShop { name: string; city: string | null; domain: string; source: string; evidence: string; rank?: number }
 
 const UA = "Mozilla/5.0 (compatible; TriboonBarter/1.0)";
 const get = (url: string, ms = 15_000) => fetch(url, { headers: { "user-agent": UA, accept: "application/json,text/html" }, signal: AbortSignal.timeout(ms) });
@@ -21,6 +23,20 @@ function unwrap(u: string): string {
   } catch { return u; }
 }
 
+/**
+ * لینک «رفتن به فروشگاه» ترب/ایمالز را دنبال می‌کند و دامنهٔ فروشگاه را برمی‌گرداند.
+ * ریدایرکت‌ها به سایت فروشگاه (ناشناس) می‌رسند، پس با محافظ SSRF و سقف حجم خوانده می‌شود؛
+ * اگر ریدایرکت HTTP به بیرون از بازار رسید، همان دامنهٔ نهایی ملاک است، وگرنه از HTML صفحه.
+ */
+export async function resolveShopDomain(url: string, market: string): Promise<string | null> {
+  try {
+    const res = await safeFetch(url, { timeoutMs: 10_000, maxBytes: 400_000 });
+    const final = normalizeDomain(res.url);
+    if (final && !final.endsWith(market)) return final;
+    return res.status >= 200 && res.status < 300 ? shopDomainFromRedirectPage(res.text) : null;
+  } catch { return null; }
+}
+
 /** اولین آدرس فروشگاه را از صفحهٔ «انتقال به سایت فروشگاه» (ترب/ایمالز) بیرون می‌کشد. */
 export function shopDomainFromRedirectPage(html: string): string | null {
   const urls = html.match(/https?:\/\/[^\s"'<>\\]+/g) ?? [];
@@ -35,11 +51,22 @@ export function shopDomainFromRedirectPage(html: string): string | null {
 interface TorobProduct { name1: string; more_info_url: string; is_adv?: boolean }
 interface TorobShop { shop_name: string; shop_name2?: string; shop_id: number; page_url: string }
 
-export async function searchTorob(query: string, opts: { products: number; shopsPerProduct: number }, log: (m: string) => void): Promise<FoundShop[]> {
-  const res = await get(`https://api.torob.com/v4/base-product/search/?q=${encodeURIComponent(query)}&page=0&size=24`);
-  if (!res.ok) throw new Error(`ترب پاسخ ${res.status} داد`);
-  const search = (await res.json()) as { results?: TorobProduct[] };
-  const products = (search.results ?? []).filter((p) => !p.is_adv && p.more_info_url).slice(0, opts.products);
+/** شناسهٔ دسته در بازارها عددی است (ترب: category، ایمالز: ~Category~)؛ مقدار نامعتبر نادیده گرفته می‌شود. */
+const marketRef = (v: string | null | undefined) => (v && /^\d{1,9}$/.test(v.trim()) ? v.trim() : null);
+
+export async function searchTorob(query: string, opts: { products: number; shopsPerProduct: number; category?: string | null }, log: (m: string) => void): Promise<FoundShop[]> {
+  const cat = marketRef(opts.category);
+  const find = async (category: string | null) => {
+    const res = await get(`https://api.torob.com/v4/base-product/search/?q=${encodeURIComponent(query)}&page=0&size=24${category ? `&category=${category}` : ""}`);
+    if (!res.ok) throw new Error(`ترب پاسخ ${res.status} داد`);
+    const search = (await res.json()) as { results?: TorobProduct[] };
+    return (search.results ?? []).filter((p) => !p.is_adv && p.more_info_url).slice(0, opts.products);
+  };
+  // محدودکردن به دسته؛ اگر نتیجه‌ای نبود یک بار بدون دسته تکرار می‌شود
+  let products = cat ? await find(cat).catch(() => []) : [];
+  if (cat && products.length) log(`ترب: محدود به دستهٔ ${cat}`);
+  else if (cat) log("ترب: در دستهٔ تعیین‌شده نتیجه‌ای نبود؛ بدون دسته تکرار شد");
+  if (!products.length) products = await find(null);
   log(`ترب: ${faNum(products.length)} محصول برای «${query}»`);
   const out: FoundShop[] = [];
   const seenShop = new Set<number>();
@@ -52,8 +79,7 @@ export async function searchTorob(query: string, opts: { products: number; shops
     for (let i = 0; i < shops.length; i += 4) {
       await Promise.all(shops.slice(i, i + 4).map(async (s) => {
         seenShop.add(s.shop_id);
-        const page = await get(s.page_url, 10_000).then((r) => (r.ok ? r.text() : "")).catch(() => "");
-        const domain = shopDomainFromRedirectPage(page);
+        const domain = await resolveShopDomain(s.page_url, "torob.com");
         if (domain) out.push({ name: s.shop_name, city: s.shop_name2 ?? null, domain, source: "torob", evidence: p.name1 });
       }));
     }
@@ -72,7 +98,7 @@ export async function searchGenericPage(urlTemplate: string, query: string, sour
   for (const m of html.matchAll(/href=["'](https?:\/\/[^"']+)["']/gi)) {
     const d = normalizeDomain(m[1]);
     if (d && d !== own && !/google|instagram|telegram|aparat|twitter|facebook|youtube|linkedin|whatsapp|wa\.me/.test(d)) {
-      if (!found.has(d)) found.set(d, { name: d, city: null, domain: d, source, evidence: query });
+      if (!found.has(d)) found.set(d, { name: d, city: null, domain: d, source, evidence: "" });
     }
   }
   log(`${source}: ${faNum(found.size)} دامنه از صفحهٔ نتایج`);
@@ -103,10 +129,17 @@ export function parseEmallsShops(html: string): EmallsShopRow[] {
   return out;
 }
 
-export async function searchEmalls(query: string, opts: { products: number; shopsPerProduct: number }, log: (m: string) => void): Promise<FoundShop[]> {
-  const res = await get(`https://emalls.ir/%D9%84%DB%8C%D8%B3%D8%AA-%D9%82%DB%8C%D9%85%D8%AA~skey~${encodeURIComponent(query)}`);
-  if (!res.ok) throw new Error(`ایمالز پاسخ ${res.status} داد`);
-  const products = parseEmallsProducts(await res.text()).slice(0, opts.products);
+export async function searchEmalls(query: string, opts: { products: number; shopsPerProduct: number; category?: string | null }, log: (m: string) => void): Promise<FoundShop[]> {
+  const cat = marketRef(opts.category);
+  const find = async (category: string | null) => {
+    const res = await get(`https://emalls.ir/%D9%84%DB%8C%D8%B3%D8%AA-%D9%82%DB%8C%D9%85%D8%AA${category ? `~Category~${category}` : ""}~skey~${encodeURIComponent(query)}`);
+    if (!res.ok) throw new Error(`ایمالز پاسخ ${res.status} داد`);
+    return parseEmallsProducts(await res.text()).slice(0, opts.products);
+  };
+  let products = cat ? await find(cat).catch(() => []) : [];
+  if (cat && products.length) log(`ایمالز: محدود به دستهٔ ${cat}`);
+  else if (cat) log("ایمالز: در دستهٔ تعیین‌شده نتیجه‌ای نبود؛ بدون دسته تکرار شد");
+  if (!products.length) products = await find(null);
   log(`ایمالز: ${faNum(products.length)} محصول برای «${query}»`);
   const out: FoundShop[] = [];
   const seen = new Set<string>();
@@ -116,8 +149,7 @@ export async function searchEmalls(query: string, opts: { products: number; shop
     for (let i = 0; i < shops.length; i += 4) {
       await Promise.all(shops.slice(i, i + 4).map(async (s) => {
         seen.add(s.name);
-        const html = await get(s.clickUrl, 10_000).then((r) => (r.ok ? r.text() : "")).catch(() => "");
-        const domain = shopDomainFromRedirectPage(html);
+        const domain = await resolveShopDomain(s.clickUrl, "emalls.ir");
         if (domain) out.push({ name: s.name.trim(), city: s.city?.trim() ?? null, domain, source: "emalls", evidence: p.name });
       }));
     }

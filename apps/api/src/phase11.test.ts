@@ -55,13 +55,13 @@ describe.skipIf(!url)("search queries before discovery", () => {
   afterEach(() => { vi.unstubAllGlobals(); searched = []; });
   afterAll(async () => { await close(); });
 
-  it("searches the title, not the broad product, and reports weak results", async () => {
+  it("searches the title first, then the request products, and reports weak results", async () => {
     mockNetwork();
     const [p] = await db.execute<{ id: number }>(sql`insert into products (name) values ('تجهیزات فضای باز') returning id`);
     const id = await newRequest("هیتر تابشی برقی", { productId: p.id });
     expect((await start(id)).status).toBe(202);
     const d = await waitJob(id);
-    expect(searched).toEqual(["هیتر تابشی برقی"]);
+    expect(searched).toEqual(["هیتر تابشی برقی", "تجهیزات فضای باز"]);
     expect(d.job.log.join(" ")).toContain("نتیجهٔ کم");
   });
 

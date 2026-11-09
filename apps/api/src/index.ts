@@ -6,6 +6,7 @@ import { runMigrations } from "./db/migrate";
 import { isProduction, requireEnv } from "./env";
 import { parseMasterKey } from "./lib/secrets";
 import { seed } from "./db/seed";
+import { sweepOrphanJobs } from "./discovery/runner";
 
 const { db } = createDb(requireEnv("DATABASE_URL"));
 // در استقرار، مایگریشن و ساخت مدیر اولیه با هر بالا آمدن اجرا می‌شود (idempotent)
@@ -15,6 +16,9 @@ if (process.env.AUTO_MIGRATE === "1") {
     await seed(db, { username: process.env.ADMIN_USERNAME ?? "admin", password: process.env.ADMIN_PASSWORD, name: process.env.ADMIN_NAME ?? "مدیر سیستم" });
   }
 }
+
+// کشف‌هایی که با ری‌استارت قبلی نیمه‌کاره ماندند بسته می‌شوند (کار کشف در همین فرایند اجرا می‌شود)
+await sweepOrphanJobs(db).catch((e) => console.error("بستن کشف‌های نیمه‌کاره ناموفق بود:", e));
 
 const { app } = createServer({
   db,

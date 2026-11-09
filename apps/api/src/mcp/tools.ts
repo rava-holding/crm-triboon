@@ -111,13 +111,13 @@ export const TOOLS: ToolDef[] = [
   { name: "get_supplier", title: "جزئیات تأمین‌کننده", description: "مخاطب‌ها، سرنخ‌ها، تاریخچهٔ تماس و سابقهٔ پارتنر.", shape: { supplierId: uuid("تأمین‌کننده") }, ...READ, perm: "pipeline.work", method: "GET", path: (a) => `/api/suppliers/${a.supplierId}` },
   {
     name: "create_supplier", title: "ساخت تأمین‌کننده", description: "تأمین‌کنندهٔ دستی؛ دامنهٔ تکراری ۴۰۹ می‌دهد و شناسهٔ موجود را برمی‌گرداند.",
-    shape: { name: z.string().min(2), domain: z.string().optional(), city: z.string().optional(), contactName: z.string().optional(), phone: z.string().optional() },
-    perm: "pipeline.work", method: "POST", path: () => "/api/suppliers", body: (a) => a,
+    shape: { name: z.string().min(2), domain: z.string().optional(), city: z.string().optional(), contactName: z.string().optional(), phone: z.string().optional(), products: z.array(z.string()).optional().describe("نام محصولات؛ محصول ناموجود ساخته می‌شود") },
+    perm: "pipeline.work", method: "POST", path: () => "/api/suppliers", body: ({ products, ...rest }) => ({ ...rest, ...(products ? { productNames: products } : {}) }),
   },
   {
-    name: "update_supplier", title: "ویرایش تأمین‌کننده", description: "نام، شهر، یادداشت یا پرچم «تماس نگیرید».",
-    shape: { supplierId: uuid("تأمین‌کننده"), name: z.string().optional(), city: z.string().nullable().optional(), notes: z.string().nullable().optional(), doNotContact: z.boolean().optional() },
-    perm: "pipeline.work", method: "PATCH", path: (a) => `/api/suppliers/${a.supplierId}`, body: ({ supplierId: _s, ...rest }) => rest,
+    name: "update_supplier", title: "ویرایش تأمین‌کننده", description: "نام، شهر، یادداشت، پرچم «تماس نگیرید» یا فهرست محصولات (products جایگزین کل فهرست قبلی می‌شود).",
+    shape: { supplierId: uuid("تأمین‌کننده"), name: z.string().optional(), city: z.string().nullable().optional(), notes: z.string().nullable().optional(), doNotContact: z.boolean().optional(), products: z.array(z.string()).optional().describe("نام محصولات؛ جایگزین کل فهرست") },
+    perm: "pipeline.work", method: "PATCH", path: (a) => `/api/suppliers/${a.supplierId}`, body: ({ supplierId: _s, products, ...rest }) => ({ ...rest, ...(products ? { productNames: products } : {}) }),
   },
 
   /* ---------- نیازها ---------- */
@@ -131,7 +131,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: "create_request", title: "ثبت نیاز", description: "نیاز تهاتر تازه (کد BTR-… خودکار). برای شرکت‌های گروه همیشه سازمان خودشان. محصول فقط دسته‌بندی است و کشف با آن جست‌وجو نمی‌کند؛ عنوان را دقیق بنویسید و در صورت امکان searchQueries بدهید.",
     shape: {
-      title: z.string().min(2), purpose: z.string().optional(), productId: z.number().int().optional(), categoryId: z.number().int().optional(), quantity: z.string().optional(),
+      title: z.string().min(2), purpose: z.string().optional(), productId: z.number().int().optional(), products: z.array(z.string().min(2).max(80)).max(10).optional().describe("نام محصولات نیاز (تا ۱۰)؛ نام ناموجود محصول تازه می‌سازد. اولی محصول اصلی است"), categoryId: z.number().int().optional().describe("دستهٔ نیاز (سطح اول یا زیردسته)"), quantity: z.string().optional(),
       estimatedValue: toman("ارزش برآوردی").optional(), organizationId: z.number().int().optional(),
       description: z.string().max(4000).optional().describe("توضیحات بیشتر"), links: z.array(z.object({ url: z.string().url(), title: z.string().optional() })).max(10).optional().describe("لینک‌های مرجع (http/https)"),
       searchQueries: z.array(z.string().max(120)).max(4).optional().describe("عبارت‌های دقیق جست‌وجو برای کشف؛ جای محصول را می‌گیرد"),
@@ -140,22 +140,40 @@ export const TOOLS: ToolDef[] = [
       dueDate: z.string().nullable().optional().describe("تاریخ مدنظر برای تحویل‌گرفتن، میلادی YYYY-MM-DD"),
       allowDuplicate: z.boolean().optional().describe("اگر نیاز بازِ مشابه هست و کاربر تأیید کرد بازهم ثبت شود"),
     },
-    perm: "requests.create", method: "POST", path: () => "/api/requests", body: (a) => a,
+    perm: "requests.create", method: "POST", path: () => "/api/requests", body: ({ products, ...rest }) => ({ ...rest, ...(products ? { productNames: products } : {}) }),
   },
   {
     name: "update_request_details", title: "ویرایش مشخصات نیاز", description: "عنوان، توضیحات، لینک‌ها، محصول، مقدار، ارزش یا سازمان نیاز را عوض می‌کند (فقط مسئول، ثبت‌کننده یا مدیر). links کل فهرست جایگزین می‌شود.",
     shape: {
       requestId: z.number().int(), title: z.string().min(2).optional(), description: z.string().max(4000).nullable().optional(),
       links: z.array(z.object({ url: z.string().url(), title: z.string().optional() })).max(10).optional(), productId: z.number().int().nullable().optional(),
+      products: z.array(z.string().min(2).max(80)).max(10).optional().describe("نام محصولات نیاز؛ کل فهرست جایگزین می‌شود ([] = پاک‌کردن)"), categoryId: z.number().int().nullable().optional().describe("دستهٔ نیاز"),
       quantity: z.string().nullable().optional(), estimatedValue: toman("ارزش برآوردی").nullable().optional(), organizationId: z.number().int().nullable().optional(),
       searchQueries: z.array(z.string().max(120)).max(4).optional().describe("عبارت‌های دقیق جست‌وجو برای کشف؛ جای محصول را می‌گیرد"),
       priority: z.enum(PRIORITIES).optional().describe("اولویت: low کم، medium متوسط (پیش‌فرض)، high بالا، urgent فوری"),
       kind: z.enum(REQUEST_KINDS).nullable().optional().describe("goods کالا، service خدمت، both هر دو"),
       dueDate: z.string().nullable().optional().describe("تاریخ مدنظر برای تحویل‌گرفتن، میلادی YYYY-MM-DD"),
     },
-    perm: "requests.create", method: "PUT", path: (a) => `/api/requests/${a.requestId}/details`, body: ({ requestId: _r, ...rest }) => rest,
+    perm: "requests.create", method: "PUT", path: (a) => `/api/requests/${a.requestId}/details`, body: ({ requestId: _r, products, ...rest }) => ({ ...rest, ...(products ? { productNames: products } : {}) }),
   },
   { name: "create_product", title: "افزودن محصول", description: "اگر محصولی در فهرست نیست بسازید؛ نام‌های مشابه (فاصله، نیم‌فاصله، املا) تکراری ساخته نمی‌شود و همان قبلی برمی‌گردد (existing=true).", shape: { name: z.string().min(2).max(80), categoryId: z.number().int().optional() }, perm: "requests.create", method: "POST", path: () => "/api/catalog/products", body: (a) => a },
+  {
+    name: "review_product_suggestions", title: "پیشنهادهای برچسب محصول", description: "پیشنهاد محصول برای تأمین‌کننده‌ها (از سرنخ نیازها یا هوش مصنوعی روی پروفایل شرکت). action=list بدون supplierId همهٔ پیشنهادهای در انتظار کاتالوگ و با supplierId پیشنهادهای همان تأمین‌کننده را می‌دهد؛ accept برچسب را می‌سازد؛ reject ردش می‌کند و دوباره پیشنهاد نمی‌شود؛ suggest_ai پیشنهاد تازه از پروفایل شرکت می‌گیرد (مدل زبانی لازم است).",
+    shape: { action: z.enum(["list", "accept", "reject", "suggest_ai"]).default("list"), supplierId: uuid("تأمین‌کننده").optional(), productId: z.number().int().optional().describe("برای accept و reject") },
+    perm: "pipeline.work", method: "GET", path: () => "/api/catalog/suggestions",
+    run: async (a, call) => {
+      const action = a.action ?? "list";
+      if (action === "list") {
+        if (!a.supplierId) return call("GET", "/api/catalog/suggestions");
+        const r = await call("GET", `/api/suppliers/${a.supplierId}`);
+        return r.status === 200 ? { status: 200, data: r.data.productSuggestions } : r;
+      }
+      if (!a.supplierId) return { status: 400, data: { error: "supplierId لازم است" } };
+      if (action === "suggest_ai") return call("POST", `/api/suppliers/${a.supplierId}/suggest-products`, { body: {} });
+      if (!a.productId) return { status: 400, data: { error: "productId لازم است" } };
+      return call("POST", `/api/suppliers/${a.supplierId}/product-suggestions/${a.productId}`, { body: { action } });
+    },
+  },
   { name: "create_organization", title: "افزودن شرکت", description: "شرکت درخواست‌دهندهٔ تازه؛ تکراری ساخته نمی‌شود. فقط تیم تهاتر.", shape: { name: z.string().min(2).max(80) }, perm: "pipeline.work", method: "POST", path: () => "/api/catalog/organizations", body: (a) => a },
   {
     name: "assign_request", title: "اساین نیاز", description: "نیاز را به یک کارشناس بسپارید؛ با cascadeLeads سرنخ‌های باز هم به او می‌روند. فقط مدیر.",

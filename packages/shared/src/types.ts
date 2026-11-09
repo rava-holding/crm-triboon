@@ -61,7 +61,7 @@ export interface ContactListItem {
 export interface ContactListDto { total: number; limit: number; offset: number; items: ContactListItem[] }
 
 export interface SupplierFiltersDto {
-  categories: { id: number; name: string }[];
+  categories: { id: number; name: string; parentId: number | null }[];
   organizations: { id: number; name: string }[];
   products: { id: number; name: string; categoryId: number | null }[];
 }
@@ -74,6 +74,11 @@ export interface PartnerInfoDto {
   lastCooperation: string | null;
   requesters: string | null;
 }
+
+export type ProductLinkSource = "manual" | "deal" | "import" | "ai";
+export interface ProductSuggestionDto { productId: number; name: string; source: "lead" | "ai"; confidence: number | null; reason: string | null }
+/** پیشنهادهای در انتظار در کل کاتالوگ (تب کاتالوگ) */
+export interface CatalogSuggestionDto extends ProductSuggestionDto { supplierId: string; supplierName: string; categoryId: number | null }
 
 export interface SupplierDetailDto {
   /** معرفی شرکت از روی سایت و وب؛ null یعنی هنوز تحقیق نشده */
@@ -88,6 +93,9 @@ export interface SupplierDetailDto {
   yektanetAdvertiserId: string | null;
   partnerInfo: PartnerInfoDto | null;
   products: string[];
+  productItems: { id: number; name: string; categoryId: number | null; source: ProductLinkSource }[];
+  /** پیشنهاد برچسب محصول (از سرنخ یا هوش مصنوعی) که منتظر تأیید است */
+  productSuggestions: ProductSuggestionDto[];
   contacts: { id: string; name: string | null; role: string | null; channel: "tel" | "whatsapp" | "meet"; phone: string | null; phoneDisplay: string | null; phoneRaw: string | null }[];
   leads: {
     id: string; stage: StageId; nextFollowUpAt: string | null; loseReason: string | null;
@@ -188,6 +196,8 @@ export interface RequestItemDto {
   assigneeId: string | null; assignee: string | null; assignedAt: string | null; assignedById?: string | null; status: RequestStatus;
   id: number; code: string; title: string; organizationId: number | null; organization: string | null;
   purpose: Purpose; product: string | null; category: string | null; quantity: string | null;
+  /** همهٔ محصولات نیاز (product = اولین) و دستهٔ صریح نیاز */
+  products: { id: number; name: string }[]; categoryId: number | null;
   estimatedValue: number | null; createdAt: string;
   priority: Priority; kind: RequestKind | null;
   /** تاریخ مدنظر برای تحویل‌گرفتن (YYYY-MM-DD میلادی) */
@@ -219,6 +229,7 @@ export interface RequestDetailDto extends RequestItemDto {
   /** عبارت‌های دقیق جست‌وجو برای کشف */
   searchQueries: string[];
   productId: number | null;
+  productIds: number[];
   attachments: { id: number; filename: string; mime: string; size: number }[];
   /** کاربر جاری می‌تواند مشخصات و پیوست‌ها را ویرایش کند */
   canEdit: boolean;
@@ -230,9 +241,11 @@ export interface CandidateDto {
 }
 export interface TimelineItemDto {
   at: string; kind: "event" | "call"; text: string; by: string | null; via: string | null; leadId: string | null; supplier: string | null;
+  /** false = رویداد جزئی (یادداشت، پیام، ویرایش مشخصات، پیوست…) که پیش‌فرض مخفی است */
+  important: boolean;
 }
 export interface NewRequestBody {
-  title: string; purpose?: Purpose; priority?: Priority; kind?: RequestKind | null; dueDate?: string | null; productId?: number | null; categoryId?: number | null;
+  title: string; purpose?: Purpose; priority?: Priority; kind?: RequestKind | null; dueDate?: string | null; productId?: number | null; productIds?: number[]; categoryId?: number | null; searchQueries?: string[];
   quantity?: string | null; estimatedValue?: number | null; organizationId?: number | null;
   description?: string | null; links?: { url: string; title?: string | null }[]; allowDuplicate?: boolean;
 }
@@ -269,3 +282,8 @@ export interface PerformanceReportDto {
   requests: { open: number; inProgress: number; done: number; cancelled: number; unassigned: number; stale: number };
   targets: { dailyCalls: number; monthlyDeals: number };
 }
+
+/** درخت کاتالوگ برای تنظیمات: دستهٔ دوسطحی و محصولات با شمار استفاده */
+export interface CatalogCategoryDto { id: number; name: string; parentId: number | null; sortOrder: number; products: number; keywords: string[]; torobRef: string | null; emallsRef: string | null }
+export interface CatalogProductDto { id: number; name: string; categoryId: number | null; suppliers: number; requests: number; aliases: string[]; keywords: string[] }
+export interface CatalogTreeDto { categories: CatalogCategoryDto[]; products: CatalogProductDto[] }

@@ -1,4 +1,4 @@
-import { normalizeFa, normalizeDomain } from "./normalize";
+import { normalizeFa, normalizeDomain, type CallOutcome } from "./normalize";
 
 /* ---------- موتور امتیازدهی کاندیدها (پروفایل‌های قابل‌تنظیم) ----------
  * یک پروفایل = فهرست معیارها + فیلترها + منابع. همین موتور هم برای تأمین‌کننده‌های داخلی،
@@ -6,10 +6,12 @@ import { normalizeFa, normalizeDomain } from "./normalize";
  * هر امتیاز با «ریز محاسبه» (breakdown) می‌آید. */
 
 export const CRITERION_KINDS = [
-  "product_match", "answer_rate", "deal_history", "active_list", "partner", "recency", "contact_ready", "city",
+  "product_match", "answer_rate", "cooperation", "deal_history", "active_list", "partner", "recency", "contact_ready", "city",
   "multi_source", "source_rank", "source_trust", "site_signal", "keyword", "ai",
 ] as const;
 export type CriterionKind = (typeof CRITERION_KINDS)[number];
+/** معیارهای کنارگذاشته: در پروفایل‌های قدیمی هنگام خواندن حذف می‌شوند و در ویرایشگر پیشنهاد نمی‌شوند. */
+export const RETIRED_KINDS: readonly CriterionKind[] = ["active_list"];
 
 /** bonus = بر اساس میزان تحقق امتیاز می‌دهد؛ required = اگر محقق نشود کاندید حذف می‌شود؛ penalty = اگر محقق شود امتیاز کم می‌کند. */
 export const CRITERION_MODES = ["bonus", "required", "penalty"] as const;
@@ -36,6 +38,8 @@ export interface CriterionParams {
   days?: number;
   /** source_rank: تا چه رتبه‌ای ارزش دارد */
   span?: number;
+  /** answer_rate/cooperation: بعد از چند روز اثر یک تماس نصف می‌شود */
+  halfLifeDays?: number;
   /** source_trust: وزن هر منبع (۰ تا ۱) */
   trust?: Record<string, number>;
   /** ai: پرسشی که مدل یا ایجنت باید پاسخ دهد (۰ تا ۱) */
@@ -87,16 +91,26 @@ export interface ScoringProfile {
 export interface CandidateFacts {
   name: string; domain: string | null; city?: string | null;
   sources?: string[];
+  /** چند منبع در همان کشف جست‌وجو شد (برای «یافت‌شدن در چند منبع») */
+  searchedSources?: number | null;
   /** رتبهٔ نتیجه در منبع (از صفر) */
   rank?: number | null;
   evidence?: string[];
+  /** کلیدواژهٔ محصولات و توضیح فعالیت شرکت (پروفایل)؛ فقط در شباهت متنی به‌کار می‌رود */
+  contextText?: string | null;
   /** متن صفحهٔ اصلی سایت (خلاصه) */
   siteText?: string | null;
   /** تطابق متن عنوان نیاز با نام/شاهد (۰ تا ۱) برای کاندیدهای وب */
   textMatch?: number | null;
   /* داده‌های داخلی؛ فقط برای تأمین‌کننده‌های موجود در سیستم */
   exactProduct?: boolean | null; sameCategory?: boolean | null;
+  /** دستهٔ سطح‌اولِ مشترک (زیردسته‌های خواهر) */
+  sameGroup?: boolean | null;
   calls?: number | null; answered?: number | null; deals?: number | null;
+  /** تماس‌های اخیر: سن به روز (null = تاریخ نامعلوم) و نتیجه؛ برای وزن‌دهی بر اساس تازگی */
+  callHistory?: { d: number | null; o: CallOutcome }[] | null;
+  /** سن توافق‌های ثبت‌شده با این تأمین‌کننده به روز (null = تاریخ نامعلوم)؛ هر توافق یک نشانهٔ همکاری مثبت قوی است */
+  dealAges?: (number | null)[] | null;
   partner?: boolean | null; inActiveList?: boolean | null;
   daysSinceLastCall?: number | null; hasPhone?: boolean | null;
   /** مقدار معیارهای هوشمند (مدل زبانی یا ایجنت کاربر) */
@@ -152,28 +166,39 @@ export const SITE_SIGNAL_LABELS: Record<SiteSignal, string> = {
 };
 
 export const CRITERION_KIND_LABELS: Record<CriterionKind, string> = {
-  product_match: "تطابق محصول", answer_rate: "نرخ پاسخ در تماس‌های قبلی", deal_history: "سابقهٔ توافق", active_list: "حضور در لیست تهاتر فعال",
+  product_match: "تطابق محصول", answer_rate: "نرخ پاسخ در تماس‌های قبلی", cooperation: "تمایل به همکاری", deal_history: "سابقهٔ توافق", active_list: "حضور در لیست تهاتر فعال",
   partner: "پارتنر ثبت‌شده", recency: "فاصله از آخرین تماس", contact_ready: "داشتن شمارهٔ تماس", city: "شهر مطلوب",
-  multi_source: "یافت‌شدن در چند منبع", source_rank: "رتبه در نتایج منبع", source_trust: "اعتبار منبع", site_signal: "نشانه در سایت",
+  multi_source: "یافت‌شدن در چند منبع", source_rank: "رتبه در نتایج گوگل", source_trust: "اعتبار منبع", site_signal: "نشانه در سایت",
   keyword: "کلیدواژه", ai: "پرسش هوشمند",
 };
 
 export const CRITERION_KIND_HINTS: Record<CriterionKind, string> = {
-  product_match: "دقیق = کامل، هم‌دسته = ۶۰٪؛ برای کاندید وب از شباهت نام و شاهد به نیاز استفاده می‌شود.",
-  answer_rate: "نسبت تماس‌های پاسخ‌داده به کل تماس‌ها؛ بدون سابقه «نامعلوم» است.",
-  deal_history: "دو توافق یا بیشتر = کامل، یک توافق = ۷۰٪، پارتنر = ۵۰٪.",
-  active_list: "دامنه در یکی از لیست‌های تهاتر فعال (بک‌لینک، رپورتاژ…) باشد.",
-  partner: "برای تأمین‌کننده‌ای که اطلاعات پارتنری ثبت شده.",
-  recency: "اگر در چند روز اخیر با او تماس گرفته شده، ارزش کم می‌شود تا مزاحم نشویم.",
-  contact_ready: "تأمین‌کننده‌ای که شمارهٔ معتبر دارد برای تماس آماده‌تر است.",
-  city: "اگر شهر کاندید در فهرست شما باشد امتیاز می‌گیرد.",
-  multi_source: "هر چه در منبع‌های بیشتری ظاهر شود قابل‌اعتمادتر است.",
-  source_rank: "بالاتر بودن در نتایج ترب/ایمالز/گوگل.",
-  source_trust: "برای هر منبع ضریب اعتماد جدا بگذارید (مثلاً ترب بیشتر از جست‌وجوی وب).",
-  site_signal: "از متن صفحهٔ اصلی سایت خوانده می‌شود (نیاز به «خواندن سایت‌ها» دارد).",
-  keyword: "هر کلمهٔ مهم برای شما: در نام، دامنه، شاهد یا متن سایت.",
-  ai: "پرسش آزاد؛ مدل زبانی سرور یا ایجنت شما (از طریق MCP) پاسخ ۰ تا ۱ می‌دهد.",
+  product_match: "چقدر کالایی که این تأمین‌کننده می‌فروشد به کالاهای همین نیاز نزدیک است. نیاز می‌تواند چند محصول و یک دسته داشته باشد. اگر یکی از محصولات نیاز را بفروشد امتیاز کامل، اگر کالایی هم‌دسته با نیاز (یا زیردستهٔ دسته‌ای که نیاز انتخاب کرده) بفروشد حدود ۶۰٪، اگر کالایی از زیردستهٔ خواهر در همان دستهٔ اصلی داشته باشد حدود ۳۰٪، و اگر ربطی نداشته باشد صفر. برای فروشگاه‌هایی که برچسب محصول ندارند (مثلاً تازه از وب پیدا شده‌اند) شباهت نام، توضیح فعالیت و متن سایتشان به عنوان نیاز، نام محصولات نیاز و کلیدواژه‌هایشان سنجیده می‌شود؛ کلیدواژه‌ها را در تنظیمات ← «محصولات و دسته‌ها» می‌توانید اضافه کنید.",
+  answer_rate: "چقدر جواب تلفن می‌دهد. هر نتیجه‌ای به‌جز جواب‌ندادن یا خاموش‌بودن پاسخ حساب می‌شود (حتی رد کردن). تماس‌های تازه‌تر اثر بیشتری دارند و چند تماس محدود امتیاز کامل نمی‌دهد. اگر هنوز با او تماس نگرفته‌ایم، این معیار حساب نمی‌شود.",
+  cooperation: "وقتی جواب داده، چقدر اهل همکاری بوده: علاقه‌مند شدن یا ارسال آفر مثبت است و هر توافق انجام‌شده مثبتِ قوی (تهاتر دوباره راحت‌تر است)؛ رد کردن یا نیاز نداشتن منفی. تازه‌ترها اثر بیشتری دارند. اگر هیچ‌کدام نبوده، این معیار حساب نمی‌شود.",
+  deal_history: "تا حالا با او توافق کرده‌ایم؟ دو توافق یا بیشتر امتیاز کامل، یک توافق ۷۰٪، پارتنر بدون توافق ۵۰٪، و هیچ‌کدام صفر.",
+  active_list: "دامنه‌اش در یکی از لیست‌های تهاتر فعال (مثل بک‌لینک یا رپورتاژ) هست یا نه. هست: امتیاز کامل. نیست: صفر.",
+  partner: "اگر برایش اطلاعات پارتنری ثبت شده باشد امتیاز کامل می‌گیرد، وگرنه صفر.",
+  recency: "برای اینکه مزاحم نشویم: اگر به‌تازگی با او تماس گرفته‌ایم امتیازش کم می‌شود. هرچه از آخرین تماس بیشتر گذشته باشد، امتیازش بیشتر است.",
+  contact_ready: "شمارهٔ تماس معتبر دارد یا نه. دارد: امتیاز کامل. ندارد: صفر.",
+  city: "اگر شهرش در فهرست شهرهای مطلوب شما باشد امتیاز کامل می‌گیرد، وگرنه صفر.",
+  multi_source: "در چند منبع جست‌وجو (مثل ترب، ایمالز و گوگل) پیدا شده. هرچه در منبع‌های بیشتری ظاهر شود قابل‌اعتمادتر است. اگر در یک کشف فقط یک منبع روشن باشد، این معیار حساب نمی‌شود.",
+  source_rank: "در نتایج گوگل چقدر بالا آمده. رتبهٔ ۱ بیشترین امتیاز را می‌گیرد و هرچه پایین‌تر باشد کمتر. فروشگاهی که از گوگل نیامده، این معیار برایش حساب نمی‌شود.",
+  source_trust: "منبعی که فروشگاه از آن پیدا شده چقدر قابل‌اعتماد است؛ مثلاً ترب بیشتر از جست‌وجوی عمومی وب. برای هر منبع می‌توانید ضریب جدا بگذارید.",
+  site_signal: "یک نشانهٔ مشخص (مثل اینماد یا گارانتی) در صفحهٔ اصلی سایتش دیده می‌شود یا نه. برای کار کردن باید «خواندن صفحهٔ اصلی سایت‌ها» روشن باشد.",
+  keyword: "کلمه‌ای که شما مهم می‌دانید در نام، دامنه یا متن سایتش هست یا نه.",
+  ai: "یک سؤال آزاد دربارهٔ فروشگاه از مدل هوش مصنوعی؛ جوابش عددی بین صفر و یک است. مدل علاوه بر نام و سایت، عنوان و توضیح نیاز، محصولات و کلیدواژه‌هایش، مسیر دسته، توضیح فعالیت شرکت و محصولات ثبت‌شدهٔ تأمین‌کننده را هم می‌بیند و معنای کلی را می‌سنجد (مثلاً «لوازم تحریر» با «فروشگاه خودکار و دفتر»). به مدل زبانی تنظیم‌شده یا ایجنت (MCP) نیاز دارد.",
 };
+
+/* تازگی تماس‌ها: اثر هر تماس بعد از «نیمه‌عمر» نصف می‌شود؛ تاریخ نامعلوم مثل یک سال پیش. */
+export const HALF_LIFE_DAYS = 180;
+const UNKNOWN_CALL_AGE = 365;
+export const decayWeight = (days: number | null, halfLife: number) => 0.5 ** (Math.max(0, days ?? UNKNOWN_CALL_AGE) / Math.max(1, halfLife));
+/** یک «تماس فرضی» نیمه‌مثبت تا یک یا دو تماس امتیاز کامل یا صفر ندهد (۱ از ۱ ← ۰٫۷۵). */
+const smoothed = (hit: number, all: number) => clamp01((hit + 0.5) / (all + 1));
+const NOT_ANSWERED = new Set<string>(["no_answer", "unreachable", "unknown"]);
+const COOP_POSITIVE = new Set<string>(["interested", "sent_offer"]);
+const COOP_NEGATIVE = new Set<string>(["refused", "no_need"]);
 
 /** مقدار خام معیار (۰ تا ۱) یا null اگر داده نیست. */
 export type EvalResult = { value: number | null; note: string; na?: true };
@@ -185,6 +210,7 @@ export function evalCriterion(c: Criterion, f: CandidateFacts): EvalResult {
     case "product_match": {
       if (f.exactProduct) return { value: 1, note: "تطابق دقیق محصول" };
       if (f.sameCategory) return { value: 0.6, note: "هم‌دسته" };
+      if (f.sameGroup) return { value: 0.3, note: "هم‌گروه" };
       if (f.exactProduct === false || f.sameCategory === false) {
         if (f.textMatch != null && f.textMatch > 0) return { value: clamp01(f.textMatch), note: "شباهت متنی به نیاز" };
         return { value: 0, note: "محصول مشابه ثبت نشده" };
@@ -192,10 +218,30 @@ export function evalCriterion(c: Criterion, f: CandidateFacts): EvalResult {
       if (f.textMatch != null) return { value: clamp01(f.textMatch), note: f.textMatch > 0 ? "شباهت متنی به نیاز" : "شباهتی به نیاز دیده نشد" };
       return { value: null, note: "داده‌ای نیست" };
     }
-    case "answer_rate":
+    case "answer_rate": {
       if (f.calls == null) return NA("تأمین‌کنندهٔ جدید");
-      if (f.calls === 0) return { value: null, note: "تماسی نبوده" };
-      return { value: clamp01((f.answered ?? 0) / f.calls), note: `${f.answered ?? 0} پاسخ از ${f.calls} تماس` };
+      if (f.calls === 0) return NA("هنوز تماسی نگرفته‌ایم");
+      const note = `${f.answered ?? 0} پاسخ از ${f.calls} تماس`;
+      if (!f.callHistory?.length) return { value: clamp01((f.answered ?? 0) / f.calls), note };
+      const half = p.halfLifeDays ?? HALF_LIFE_DAYS;
+      let all = 0, ans = 0;
+      for (const c of f.callHistory) { const w = decayWeight(c.d, half); all += w; if (!NOT_ANSWERED.has(c.o)) ans += w; }
+      return { value: smoothed(ans, all), note };
+    }
+    case "cooperation": {
+      if (f.calls == null && f.dealAges == null) return NA("تأمین‌کنندهٔ جدید");
+      const half = p.halfLifeDays ?? HALF_LIFE_DAYS;
+      let pos = 0, neg = 0, nPos = 0, nNeg = 0;
+      for (const c of f.callHistory ?? []) {
+        const w = decayWeight(c.d, half);
+        if (COOP_POSITIVE.has(c.o)) { pos += w; nPos++; } else if (COOP_NEGATIVE.has(c.o)) { neg += w; nNeg++; }
+      }
+      // توافق انجام‌شده قوی‌ترین نشانهٔ همکاری است (تهاتر دوباره راحت‌تر است)؛ هر توافق دو برابر یک تماس مثبت
+      const nDeals = f.dealAges?.length ?? 0;
+      for (const d of f.dealAges ?? []) pos += 2 * decayWeight(d, half * 2);
+      if (!nPos && !nNeg && !nDeals) return NA("هنوز پاسخ روشنی نداده");
+      return { value: smoothed(pos, pos + neg), note: `${nPos + nDeals} مثبت${nDeals ? ` (${nDeals} توافق)` : ""}، ${nNeg} منفی` };
+    }
     case "deal_history":
       if (f.deals == null && f.partner == null) return NA("تأمین‌کنندهٔ جدید");
       if ((f.deals ?? 0) >= 2) return { value: 1, note: `${f.deals} توافق` };
@@ -225,6 +271,7 @@ export function evalCriterion(c: Criterion, f: CandidateFacts): EvalResult {
     }
     case "multi_source": {
       if (!f.sources) return NA("فقط برای نتایج کشف");
+      if (f.searchedSources != null && f.searchedSources < 2) return NA("فقط یک منبع جست‌وجو شد");
       const n = new Set(f.sources).size;
       if (!n) return { value: null, note: "منبعی نیست" };
       const target = Math.max(2, p.target ?? 3);
@@ -232,12 +279,12 @@ export function evalCriterion(c: Criterion, f: CandidateFacts): EvalResult {
     }
     case "source_rank": {
       if (f.sources === undefined) return NA("فقط برای نتایج کشف");
-      if (f.rank == null) return { value: null, note: "رتبه نامعلوم" };
+      if (f.rank == null) return NA("در نتایج گوگل نبود");
       const span = Math.max(2, p.span ?? 20);
       return { value: clamp01(1 - f.rank / span), note: `رتبهٔ ${f.rank + 1}` };
     }
     case "source_trust": {
-      const trust = { torob: 1, emalls: 0.8, google: 0.7, web: 0.5, custom: 0.5, agent: 0.7, ai: 0.6, ...(p.trust ?? {}) };
+      const trust = { torob: 1, emalls: 0.8, google: 0.7, serpapi: 0.7, web: 0.5, custom: 0.5, agent: 0.7, ai: 0.6, ...(p.trust ?? {}) };
       const vals = (f.sources ?? []).map((s) => trust[s.replace(/^agent:.*/, "agent").replace(/^ai:.*/, "ai") as keyof typeof trust]).filter((v): v is number => typeof v === "number");
       if (f.sources === undefined) return NA("فقط برای نتایج کشف");
       if (!vals.length) return { value: null, note: "منبع نامعلوم" };
@@ -333,6 +380,20 @@ export function textMatchScore(need: string, ...texts: (string | null | undefine
   return clamp01(words.filter((w) => hay.includes(w)).length / words.length);
 }
 
+/**
+ * شباهت بهترین «گروه نیاز» با متن کاندید. هر گروه یک محصول (یا عنوان) با نام و مترادف‌هایش است؛
+ * امتیاز گروه = بهترین عبارتش و امتیاز کل = بهترین گروه، تا کلمه‌های زیاد امتیاز را رقیق نکنند.
+ */
+export function bestTextMatch(needs: readonly (readonly string[])[], ...texts: (string | null | undefined)[]): number {
+  let best = 0;
+  for (const group of needs) for (const phrase of group) {
+    if (!phrase?.trim()) continue;
+    best = Math.max(best, textMatchScore(phrase, ...texts));
+    if (best >= 1) return 1;
+  }
+  return best;
+}
+
 /* ---------- ساخت و اعتبارسنجی پیکربندی ---------- */
 
 let seq = 0;
@@ -341,7 +402,8 @@ export const newCriterionId = (kind: string) => `${kind}_${Date.now().toString(3
 export function makeCriterion(kind: CriterionKind, over: Partial<Criterion> = {}): Criterion {
   const defaults: Record<CriterionKind, Partial<Criterion>> = {
     product_match: { weight: 40, unknownAs: 0 },
-    answer_rate: { weight: 30, unknownAs: 0.33 },
+    answer_rate: { weight: 30, unknownAs: 0.33, params: { halfLifeDays: HALF_LIFE_DAYS } },
+    cooperation: { weight: 15, unknownAs: 0.3, params: { halfLifeDays: HALF_LIFE_DAYS } },
     deal_history: { weight: 20, unknownAs: 0 },
     active_list: { weight: 10, unknownAs: 0 },
     partner: { weight: 10, unknownAs: 0 },
@@ -368,8 +430,8 @@ export function defaultScoringConfig(): ScoringConfig {
     criteria: [
       makeCriterion("product_match", { id: "product_match", weight: 40 }),
       makeCriterion("answer_rate", { id: "answer_rate", weight: 30 }),
+      makeCriterion("cooperation", { id: "cooperation", weight: 15 }),
       makeCriterion("deal_history", { id: "deal_history", weight: 20 }),
-      makeCriterion("active_list", { id: "active_list", weight: 10 }),
       makeCriterion("multi_source", { id: "multi_source", weight: 10, enabled: true }),
       makeCriterion("source_rank", { id: "source_rank", weight: 10 }),
       makeCriterion("ai", { id: "ai_relevance", label: "ارتباط با نیاز (هوشمند)", weight: 25, params: { prompt: "چقدر محتمل است این فروشگاه کالا یا خدمت مورد نیاز را بفروشد؟" } }),
@@ -390,7 +452,7 @@ export function sanitizeConfig(raw: unknown): ScoringConfig {
   const base = defaultScoringConfig();
   const seen = new Set<string>();
   const criteria: Criterion[] = (Array.isArray(r.criteria) ? r.criteria : []).slice(0, 40).flatMap((c: any): Criterion[] => {
-    if (!c || !(CRITERION_KINDS as readonly string[]).includes(c.kind)) return [];
+    if (!c || !(CRITERION_KINDS as readonly string[]).includes(c.kind) || RETIRED_KINDS.includes(c.kind)) return [];
     let id = typeof c.id === "string" && /^[\w-]{1,60}$/.test(c.id) ? c.id : newCriterionId(c.kind);
     while (seen.has(id)) id = newCriterionId(c.kind);
     seen.add(id);
@@ -404,10 +466,12 @@ export function sanitizeConfig(raw: unknown): ScoringConfig {
     if (p.cities) params.cities = strs(p.cities, 30, 40);
     if (p.days != null) params.days = num(p.days, 1, 365, 30);
     if (p.span != null) params.span = num(p.span, 2, 200, 20);
+    if (p.halfLifeDays != null) params.halfLifeDays = num(p.halfLifeDays, 7, 730, HALF_LIFE_DAYS);
     if (p.trust && typeof p.trust === "object") params.trust = Object.fromEntries(Object.entries(p.trust).filter(([, v]) => typeof v === "number").map(([k, v]) => [k.slice(0, 30), num(v, 0, 1, 0.5)]));
     if (typeof p.prompt === "string") params.prompt = p.prompt.slice(0, 400);
     return [{
-      id, kind: c.kind, label: (typeof c.label === "string" && c.label.trim() ? c.label.trim() : CRITERION_KIND_LABELS[c.kind as CriterionKind]).slice(0, 80),
+      // برچسب پیش‌فرض قدیمی «رتبه در نتایج منبع» حالا فقط گوگل را می‌سنجد
+      id, kind: c.kind, label: (typeof c.label === "string" && c.label.trim() && c.label.trim() !== "رتبه در نتایج منبع" ? c.label.trim() : CRITERION_KIND_LABELS[c.kind as CriterionKind]).slice(0, 80),
       enabled: c.enabled !== false, mode: (CRITERION_MODES as readonly string[]).includes(c.mode) ? c.mode : "bonus",
       weight: num(c.weight, 0, 100, 10), unknownAs: num(c.unknownAs, 0, 1, 0.3), params,
     }];
@@ -494,7 +558,7 @@ export const SCORING_TEMPLATES: { key: string; name: string; description: string
   {
     key: "history", name: "فقط سابقهٔ همکاری", description: "به تأمین‌کننده‌هایی که قبلاً با ما کار کرده‌اند و پاسخگو بوده‌اند وزن بیشتری می‌دهد؛ برای کارهای فوری.",
     build: () => ({ ...defaultScoringConfig(), criteria: [
-      makeCriterion("answer_rate", { id: "answer_rate", weight: 40 }), makeCriterion("deal_history", { id: "deal_history", weight: 40 }),
+      makeCriterion("answer_rate", { id: "answer_rate", weight: 40 }), makeCriterion("cooperation", { id: "cooperation", weight: 20 }), makeCriterion("deal_history", { id: "deal_history", weight: 40 }),
       makeCriterion("product_match", { id: "product_match", weight: 20 }), makeCriterion("recency", { id: "recency", weight: 10, params: { days: 14 } }),
       makeCriterion("contact_ready", { id: "contact_ready", weight: 10 }),
     ] }),

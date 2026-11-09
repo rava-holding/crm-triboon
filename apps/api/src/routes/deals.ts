@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { linkDealProducts } from "../catalog/tagging";
 import { and, desc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import { z } from "zod";
 import {
@@ -192,6 +193,8 @@ export function dealRoutes(deps: AppDeps) {
           const [prev] = await tx.select({ stage: leads.stage, requestId: leads.requestId }).from(leads).where(eq(leads.id, body.leadId));
           await tx.update(leads).set({ stage: "won", nextFollowUpAt: null, loseReason: null, loseNote: null }).where(eq(leads.id, body.leadId));
           if (prev) await recordLeadEvents(tx, [{ leadId: body.leadId, requestId: prev.requestId, type: "deal", fromStage: prev.stage, toStage: "won", actorId: me.id }]);
+          // توافق = تأیید قطعی؛ محصولات نیاز خودکار به تأمین‌کننده وصل می‌شود
+          if (prev) await linkDealProducts(tx, body.supplierId, prev.requestId);
         }
         await audit(tx, { actorId: me.id, action: "create", entity: "deal", entityId: deal.id, after: body });
         return deal.id;

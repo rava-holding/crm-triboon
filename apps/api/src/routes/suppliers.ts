@@ -1,8 +1,9 @@
 import { Hono } from "hono";
-import { and, asc, desc, eq, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, sql, type SQL } from "drizzle-orm";
 import { z } from "zod";
-import { formatPhone, normalizeDomain, normalizePhone, squashKey } from "@triboon/shared";
-import { barterRequests, callLogs, categories, contacts, leads, organizations, products, suppliers, users } from "../db/schema";
+import { formatPhone, normalizeDomain, normalizePhone, squashKey, type ProductLinkSource, type ProductSuggestionDto } from "@triboon/shared";
+import { decideSuggestion, suggestSupplierProducts } from "../catalog/tagging";
+import { barterRequests, callLogs, categories, contacts, leads, organizations, productAliases, products, supplierProductSuggestions, supplierProducts, suppliers, users } from "../db/schema";
 import { fail, parseBody, type AppDeps, type AppEnv } from "../context";
 import { audit } from "../lib/audit";
 import { toIso } from "../lib/time";
@@ -13,12 +14,19 @@ const PAGE_SIZE = 40;
 const isUuid = (s: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s);
 const intParam = (v: string | undefined) => (v && /^\d+$/.test(v) ? Number(v) : undefined);
 
+/** محصولات تأمین‌کننده: شناسه‌ها، یا نام‌ها (MCP) که با منطق ساخت محصول به شناسه تبدیل می‌شوند. */
+const ProductsField = {
+  productIds: z.array(z.number().int().positive()).max(30).optional(),
+  productNames: z.array(z.string().trim().min(2).max(80)).max(30).optional(),
+};
+
 const PatchBody = z.object({
   name: z.string().trim().min(2, "نام را وارد کنید").max(200).optional(),
   domain: z.string().trim().max(200).nullable().optional(),
   city: z.string().trim().max(80).nullable().optional(),
   notes: z.string().trim().max(2000).nullable().optional(),
   doNotContact: z.boolean().optional(),
+  ...ProductsField,
 });
 
 const ContactBody = z.object({ name: z.string().trim().max(80).nullable().optional(), phone: z.string().trim().max(40).nullable().optional(), role: z.string().trim().max(60).nullable().optional() });
@@ -40,7 +48,42 @@ const CreateBody = z.object({
   contactName: z.string().trim().max(120).optional(),
   phone: z.string().trim().max(40).optional(),
   contacts: z.array(NewContact).max(10).optional(),
+  ...ProductsField,
 });
+
+type Tx = Parameters<Parameters<AppDeps["db"]["transaction"]>[0]>[0];
+/** شناسهٔ محصولات از productIds و productNames؛ شناسهٔ ناموجود ← ۴۰۰، نام ناموجود ساخته می‌شود. */
+export async function resolveProductIds(tx: Tx, body: { productIds?: number[]; productNames?: string[] }, actorId: string): Promise<number[] | undefined> {
+  if (body.productIds === undefined && body.productNames === undefined) return undefined;
+  const ids = new Set(body.productIds ?? []);
+  if (ids.size) {
+    const found = await tx.select({ id: products.id }).from(products).where(inArray(products.id, [...ids]));
+    if (found.length !== ids.size) fail(400, "محصول نامعتبر است", { productIds: "نامعتبر" });
+  }
+  if (body.productNames?.length) {
+    const all = await tx.select({ id: products.id, name: products.name }).from(products);
+    const aliases = await tx.select({ key: productAliases.key, productId: productAliases.productId }).from(productAliases);
+    for (const name of body.productNames) {
+      const key = squashKey(name);
+      const hit = all.find((p) => squashKey(p.name) === key)?.id ?? aliases.find((a) => a.key === key)?.productId;
+      if (hit) { ids.add(hit); continue; }
+      const [row] = await tx.insert(products).values({ name }).returning({ id: products.id, name: products.name });
+      all.push(row);
+      ids.add(row.id);
+      await audit(tx, { actorId, action: "create", entity: "product", entityId: String(row.id), after: { name: row.name } });
+    }
+  }
+  return [...ids];
+}
+/** فهرست محصولات را جایگزین می‌کند؛ منبع برچسب‌های ماندنی حفظ می‌شود و پیشنهادهای معلق همان محصولات دیگر لازم نیست. */
+const setSupplierProducts = async (tx: Tx, supplierId: string, ids: number[]) => {
+  const prev = new Map((await tx.select({ id: supplierProducts.productId, source: supplierProducts.source }).from(supplierProducts).where(eq(supplierProducts.supplierId, supplierId))).map((r) => [r.id, r.source]));
+  await tx.delete(supplierProducts).where(eq(supplierProducts.supplierId, supplierId));
+  if (ids.length) {
+    await tx.insert(supplierProducts).values(ids.map((productId) => ({ supplierId, productId, source: prev.get(productId) ?? "manual" })));
+    await tx.delete(supplierProductSuggestions).where(and(eq(supplierProductSuggestions.supplierId, supplierId), inArray(supplierProductSuggestions.productId, ids)));
+  }
+};
 
 /** همهٔ مسیرهای این فایل شمارهٔ تماس را برمی‌گردانند؛ فقط نقش‌های دارای pipeline.work. */
 export function supplierRoutes(deps: AppDeps) {
@@ -50,7 +93,7 @@ export function supplierRoutes(deps: AppDeps) {
 
     .get("/filters", async (c) => {
       const [cats, orgs, prods] = await Promise.all([
-        db.select({ id: categories.id, name: categories.name }).from(categories).orderBy(asc(categories.sortOrder)),
+        db.select({ id: categories.id, name: categories.name, parentId: categories.parentId }).from(categories).orderBy(asc(categories.sortOrder)),
         db.select({ id: organizations.id, name: organizations.name }).from(organizations).orderBy(asc(organizations.id)),
         db.select({ id: products.id, name: products.name, categoryId: products.categoryId }).from(products).orderBy(asc(products.name)),
       ]);
@@ -71,7 +114,7 @@ export function supplierRoutes(deps: AppDeps) {
           select 1 from contacts ct where ct.supplier_id = s.id and (ct.name ilike ${like} or ct.phone like ${like})))`);
       }
       if (productId) where.push(sql`exists (select 1 from supplier_products sp where sp.supplier_id = s.id and sp.product_id = ${productId})`);
-      else if (categoryId) where.push(sql`exists (select 1 from supplier_products sp join products p on p.id = sp.product_id where sp.supplier_id = s.id and p.category_id = ${categoryId})`);
+      else if (categoryId) where.push(sql`exists (select 1 from supplier_products sp join products p on p.id = sp.product_id where sp.supplier_id = s.id and (p.category_id = ${categoryId} or p.category_id in (select id from categories where parent_id = ${categoryId})))`);
       if (orgId) where.push(sql`exists (select 1 from leads l join barter_requests r on r.id = l.request_id where l.supplier_id = s.id and r.organization_id = ${orgId})`);
       if (c.req.query("partner") === "1") where.push(sql`s.partner_info is not null`);
       if (c.req.query("dnc") === "1") where.push(sql`s.do_not_contact`);
@@ -121,7 +164,7 @@ export function supplierRoutes(deps: AppDeps) {
       const [s] = await db.select().from(suppliers).where(eq(suppliers.id, id));
       if (!s) fail(404, "تأمین‌کننده پیدا نشد");
 
-      const [cts, lds, history, prods] = await Promise.all([
+      const [cts, lds, history, prods, sugg] = await Promise.all([
         db.select().from(contacts).where(eq(contacts.supplierId, id)),
         db.select({
           id: leads.id, stage: leads.stage, nextFollowUpAt: leads.nextFollowUpAt, loseReason: leads.loseReason,
@@ -139,7 +182,8 @@ export function supplierRoutes(deps: AppDeps) {
           .leftJoin(contacts, eq(contacts.id, callLogs.contactId))
           .where(eq(callLogs.supplierId, id))
           .orderBy(desc(callLogs.calledAt), desc(callLogs.id)).limit(200),
-        db.execute<{ name: string }>(sql`select p.name from supplier_products sp join products p on p.id = sp.product_id where sp.supplier_id = ${id} order by p.name`),
+        db.execute<{ id: number; name: string; category_id: number | null; source: ProductLinkSource }>(sql`select p.id, p.name, p.category_id, sp.source from supplier_products sp join products p on p.id = sp.product_id where sp.supplier_id = ${id} order by p.name`),
+        db.execute<{ product_id: number; name: string; source: "lead" | "ai"; confidence: number | null; reason: string | null }>(sql`select sg.product_id, p.name, sg.source, sg.confidence, sg.reason from supplier_product_suggestions sg join products p on p.id = sg.product_id where sg.supplier_id = ${id} and sg.status = 'pending' order by sg.confidence desc nulls last, p.name`),
       ]);
 
       const profile = s.domain ? (await loadProfiles(deps, [s.domain])).get(s.domain) ?? null : null;
@@ -148,6 +192,8 @@ export function supplierRoutes(deps: AppDeps) {
         id: s.id, name: s.name, domain: s.domain, city: s.city, notes: s.notes, source: s.source,
         doNotContact: s.doNotContact, yektanetAdvertiserId: s.yektanetAdvertiserId, partnerInfo: s.partnerInfo,
         products: prods.map((p) => p.name),
+        productItems: prods.map((p) => ({ id: p.id, name: p.name, categoryId: p.category_id, source: p.source })),
+        productSuggestions: sugg.map((x): ProductSuggestionDto => ({ productId: x.product_id, name: x.name, source: x.source, confidence: x.confidence, reason: x.reason })),
         contacts: cts.map((ct) => ({
           id: ct.id, name: ct.name, role: ct.role, channel: ct.channel,
           phone: ct.phone, phoneDisplay: ct.phone ? formatPhone(ct.phone) : null, phoneRaw: ct.phoneRaw,
@@ -178,9 +224,12 @@ export function supplierRoutes(deps: AppDeps) {
         rows.push({ name: ct.name, role: ct.role, phone: p?.phone ?? null, phoneRaw: p?.raw ?? null, channel: ct.channel ?? p?.channel ?? "tel" });
       });
       const id = await db.transaction(async (tx) => {
+        const productIds = await resolveProductIds(tx, body, c.var.user.id);
         const [s] = await tx.insert(suppliers).values({ name: body.name, nameKey: squashKey(body.name), domain, city: body.city ?? null, notes: body.notes || null, source: "manual" }).returning({ id: suppliers.id });
         if (rows.length) await tx.insert(contacts).values(rows.map((r) => ({ supplierId: s.id, ...r })));
-        await audit(tx, { actorId: c.var.user.id, action: "create", entity: "supplier", entityId: s.id, after: { ...body, contacts: rows.length } });
+        if (productIds?.length) await setSupplierProducts(tx, s.id, productIds);
+        const { productNames: _pn, ...logged } = body;
+        await audit(tx, { actorId: c.var.user.id, action: "create", entity: "supplier", entityId: s.id, after: { ...logged, contacts: rows.length } });
         return s.id;
       });
       return c.json({ id }, 201);
@@ -244,10 +293,33 @@ export function supplierRoutes(deps: AppDeps) {
       return c.json({ ok: true });
     })
 
+    /** تأیید یا ردِ پیشنهاد برچسب محصول؛ ردشده دوباره پیشنهاد نمی‌شود. */
+    .post("/:id/product-suggestions/:productId", async (c) => {
+      const id = c.req.param("id"), productId = intParam(c.req.param("productId"));
+      if (!isUuid(id) || !productId) fail(404, "پیشنهاد پیدا نشد");
+      const { action } = await parseBody(c, z.object({ action: z.enum(["accept", "reject"]) }));
+      if (!(await decideSuggestion(db, id, productId, action))) fail(404, "پیشنهاد پیدا نشد");
+      await audit(db, { actorId: c.var.user.id, action: action === "accept" ? "accept_product_suggestion" : "reject_product_suggestion", entity: "supplier", entityId: id, after: { productId } });
+      return c.json({ ok: true });
+    })
+
+    /** اجرای دستیِ پیشنهاد محصول با هوش مصنوعی از روی پروفایل شرکت؛ بدون مدل تنظیم‌شده ۴۰۹. */
+    .post("/:id/suggest-products", async (c) => {
+      const id = c.req.param("id");
+      if (!isUuid(id)) fail(404, "تأمین‌کننده پیدا نشد");
+      let out: Awaited<ReturnType<typeof suggestSupplierProducts>>;
+      try { out = await suggestSupplierProducts(deps, id); }
+      catch (e) { fail(409, e instanceof Error ? e.message : "پیشنهاد هوش مصنوعی ناموفق بود"); }
+      if (out.skipped === "no_ai") fail(409, "مدل هوش مصنوعی در تنظیمات انتخاب نشده است");
+      if (out.skipped === "no_supplier") fail(404, "تأمین‌کننده پیدا نشد");
+      await audit(db, { actorId: c.var.user.id, action: "suggest_products", entity: "supplier", entityId: id, after: out });
+      return c.json(out);
+    })
+
     .patch("/:id", async (c) => {
       const id = c.req.param("id");
       if (!isUuid(id)) fail(404, "تأمین‌کننده پیدا نشد");
-      const { domain: domainIn, ...body } = await parseBody(c, PatchBody);
+      const { domain: domainIn, productIds, productNames, ...body } = await parseBody(c, PatchBody);
       const [before] = await db.select().from(suppliers).where(eq(suppliers.id, id));
       if (!before) fail(404, "تأمین‌کننده پیدا نشد");
       const patch: Partial<typeof suppliers.$inferInsert> = { ...body };
@@ -262,11 +334,21 @@ export function supplierRoutes(deps: AppDeps) {
         }
         patch.domain = domain;
       }
-      const [after] = await db.update(suppliers).set(patch).where(eq(suppliers.id, id)).returning();
+      const [after, prodChange] = await db.transaction(async (tx) => {
+        const ids = await resolveProductIds(tx, { productIds, productNames }, c.var.user.id);
+        const [a] = Object.keys(patch).length ? await tx.update(suppliers).set(patch).where(eq(suppliers.id, id)).returning() : [before];
+        let change: { before: number[]; after: number[] } | null = null;
+        if (ids) {
+          const prev = (await tx.select({ id: supplierProducts.productId }).from(supplierProducts).where(eq(supplierProducts.supplierId, id))).map((r) => r.id).sort((x, y) => x - y);
+          await setSupplierProducts(tx, id, ids);
+          change = { before: prev, after: [...ids].sort((x, y) => x - y) };
+        }
+        return [a, change] as const;
+      });
       await audit(db, {
         actorId: c.var.user.id, action: "update", entity: "supplier", entityId: id,
-        before: { name: before.name, domain: before.domain, city: before.city, notes: before.notes, doNotContact: before.doNotContact },
-        after: { name: after.name, domain: after.domain, city: after.city, notes: after.notes, doNotContact: after.doNotContact },
+        before: { name: before.name, domain: before.domain, city: before.city, notes: before.notes, doNotContact: before.doNotContact, ...(prodChange ? { productIds: prodChange.before } : {}) },
+        after: { name: after.name, domain: after.domain, city: after.city, notes: after.notes, doNotContact: after.doNotContact, ...(prodChange ? { productIds: prodChange.after } : {}) },
       });
       return c.json({ ok: true });
     });

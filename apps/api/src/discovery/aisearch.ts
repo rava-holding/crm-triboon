@@ -2,7 +2,7 @@ import { normalizeDomain, faNum } from "@triboon/shared";
 import type { AppDeps } from "../context";
 import { AiError, aiConfig, chatJsonDetailed } from "../ai/llm";
 import type { RequestForQuery } from "./queries";
-import { assertPublicUrl } from "../integrations/reach";
+import { safeFetch } from "../lib/safe-fetch";
 import { isForeignDomain, isMarketplace, type FoundShop } from "./sources";
 
 /** حداکثر نتیجه‌ای که از هر مدل می‌خواهیم و حداکثر نتیجهٔ وب‌سرچ که OpenRouter به مدل می‌دهد. */
@@ -21,17 +21,7 @@ const hostOf = (url: string) => { try { return normalizeDomain(new URL(url).host
  * با محافظ SSRF (آدرس داخلی/خصوصی رد) و بررسی دوبارهٔ هر ریدایرکت انجام می‌شود.
  */
 async function reachable(domain: string): Promise<boolean> {
-  try {
-    let cur = await assertPublicUrl(`https://${domain}`);
-    for (let hop = 0; hop < 4; hop++) {
-      const res = await fetch(cur, { method: "GET", redirect: "manual", headers: { "user-agent": "Mozilla/5.0 (compatible; TriboonBarter/1.0)" }, signal: AbortSignal.timeout(VERIFY_TIMEOUT_MS) });
-      void res.body?.cancel();
-      const loc = res.headers.get("location");
-      if (res.status >= 300 && res.status < 400 && loc) { cur = await assertPublicUrl(new URL(loc, cur).toString()); continue; }
-      return true;
-    }
-    return true;
-  } catch { return false; }
+  try { await safeFetch(`https://${domain}`, { timeoutMs: VERIFY_TIMEOUT_MS, maxBytes: 4096 }); return true; } catch { return false; }
 }
 
 async function verifyAll(domains: string[]): Promise<Set<string>> {

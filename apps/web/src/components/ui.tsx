@@ -97,12 +97,13 @@ export const initialOf = (name: string) => {
   return /[\u0620-\u064A\u067E-\u06D3]/.test(ch) ? `${ch}\u200d` : ch.toUpperCase();
 };
 
-export function Avatar({ name, color, size = 30 }: { name: string; color: string; size?: number }) {
+/** tip=false وقتی آواتار داخل دکمه‌ای است که خودش تولتیپ دارد (وگرنه دو تولتیپ روی هم می‌افتند). */
+export function Avatar({ name, color, size = 30, tip = true }: { name: string; color: string; size?: number; tip?: boolean }) {
   const hit = useAvatarMap().get(name.trim());
   const [broken, setBroken] = useState(false);
   if (hit && !broken) {
     return (
-      <img src={`/api/avatars/${hit.id}?v=${hit.at}`} alt={name} title={name} width={size} height={size} onError={() => setBroken(true)}
+      <img src={`/api/avatars/${hit.id}?v=${hit.at}`} alt={name} title={tip ? name : undefined} width={size} height={size} onError={() => setBroken(true)}
         className="inline-block shrink-0 rounded-full object-cover" style={{ width: size, height: size }} />
     );
   }
@@ -110,7 +111,7 @@ export function Avatar({ name, color, size = 30 }: { name: string; color: string
     <span
       className="inline-grid shrink-0 place-items-center rounded-full font-extrabold text-white"
       style={{ width: size, height: size, background: color, fontSize: size / 2.4 }}
-      title={name}
+      title={tip ? name : undefined}
     >
       {initialOf(name)}
     </span>
@@ -475,9 +476,16 @@ export function ThemeToggle() {
 
 
 /* ---------- انتخاب‌گر سفارشی (جایگزین <select> بومی) ---------- */
-export type SelectOption = { value: string; label: string; description?: string };
+/** avatar: نام فرد؛ اگر باشد آواتار او کنار گزینه نشان داده می‌شود. */
+/** چپِ لیست شناور زیر یک دکمه: در راست‌به‌چپ لبهٔ راست لیست با لبهٔ راست دکمه هم‌تراز می‌شود تا روی نوار کناری نیفتد؛ همیشه داخل صفحه می‌ماند. */
+function popLeft(r: DOMRect, width: number) {
+  const rtl = document.documentElement.dir === "rtl";
+  return Math.max(8, Math.min(rtl ? r.right - width : r.left, window.innerWidth - width - 8));
+}
 
-export function Select({ value, onChange, options, placeholder = "انتخاب کنید", disabled, ariaLabel, pill = false, className = "" }: {
+export type SelectOption = { value: string; label: string; description?: string; avatar?: string };
+
+export function Select({ value, onChange, options, placeholder = "انتخاب کنید", disabled, ariaLabel, pill = false, className = "", iconTrigger }: {
   value: string;
   onChange: (v: string) => void;
   options: SelectOption[];
@@ -487,6 +495,8 @@ export function Select({ value, onChange, options, placeholder = "انتخاب �
   /** حالت کپسولی و کوچک برای فیلترها */
   pill?: boolean;
   className?: string;
+  /** به‌جای فیلد، فقط یک دکمهٔ گردِ آیکونی نشان می‌دهد که لیست را باز می‌کند (title همان گزینهٔ انتخاب‌شده است). */
+  iconTrigger?: React.ReactNode;
 }) {
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(-1);
@@ -501,7 +511,8 @@ export function Select({ value, onChange, options, placeholder = "انتخاب �
     if (!r) return;
     const room = window.innerHeight - r.bottom;
     const up = room < 260 && r.top > room;
-    setPos({ top: up ? r.top - 6 : r.bottom + 6, left: r.left, width: Math.max(r.width, 160), up });
+    const width = Math.max(r.width, 160);
+    setPos({ top: up ? r.top - 6 : r.bottom + 6, left: popLeft(r, width), width, up });
   };
 
   useLayoutEffect(() => { if (open) place(); }, [open]);
@@ -548,11 +559,15 @@ export function Select({ value, onChange, options, placeholder = "انتخاب �
       <button
         ref={btn} type="button" disabled={disabled} onClick={() => (open ? setOpen(false) : openList())} onKeyDown={onKey}
         role="combobox" aria-expanded={open} aria-haspopup="listbox" aria-controls={id} aria-label={ariaLabel ?? (current?.label || placeholder)}
-        className={`field flex items-center justify-between gap-2 text-start disabled:cursor-not-allowed disabled:opacity-60 ${
+        className={iconTrigger
+          ? `grid size-8 shrink-0 place-items-center rounded-full bg-surface text-mist transition hover:bg-vio hover:text-ink disabled:cursor-not-allowed disabled:opacity-60 ${open ? "ring-2 ring-mint/55" : ""} ${className}`
+          : `field flex items-center justify-between gap-2 text-start disabled:cursor-not-allowed disabled:opacity-60 ${
           pill ? "w-auto max-w-[190px] rounded-full! py-2! ps-3.5! pe-3! text-[11.5px]" : ""} ${open ? "border-mint/55! shadow-[0_0_0_4px_rgba(200,25,63,0.1)]" : ""} ${className}`}
       >
-        <span className={`min-w-0 truncate ${current ? "" : "text-mist"}`}>{current?.label ?? placeholder}</span>
-        <ChevronDown size={pill ? 13 : 15} className={`shrink-0 text-mist transition-transform ${open ? "rotate-180" : ""}`} />
+        {iconTrigger ?? (<>
+          <span className={`min-w-0 truncate ${current ? "" : "text-mist"}`}>{current?.label ?? placeholder}</span>
+          <ChevronDown size={pill ? 13 : 15} className={`shrink-0 text-mist transition-transform ${open ? "rotate-180" : ""}`} />
+        </>)}
       </button>
       {open && pos && createPortal(
         <ul
@@ -567,7 +582,8 @@ export function Select({ value, onChange, options, placeholder = "انتخاب �
               className={`flex cursor-pointer items-start justify-between gap-2 rounded-xl px-3 py-2 text-[12.5px] font-bold transition-colors ${
                 i === active ? "bg-mint/10 text-navy-deep" : "text-navy"} ${o.value === value ? "text-mint" : ""}`}
             >
-              <span className="min-w-0">
+              {o.avatar && <Avatar name={o.avatar} color={colorFor(o.avatar)} size={22} />}
+              <span className="min-w-0 flex-1">
                 <span className={o.description ? "block" : "block truncate"}>{o.label}</span>
                 {o.description && <span className="mt-0.5 block text-[10.5px] font-medium leading-5 text-mist">{o.description}</span>}
               </span>
@@ -581,11 +597,58 @@ export function Select({ value, onChange, options, placeholder = "انتخاب �
   );
 }
 
+/** پنل شناور زیر یک دکمه (مثل پنل فیلتر ClickUp). با بیرون‌کلیک، Esc یا اسکرول بسته می‌شود؛ لیست‌های Select داخلش (role=listbox) بیرون حساب نمی‌شوند. */
+export function Popover({ open, onClose, anchor, children, width = 400, label }: {
+  open: boolean; onClose: () => void; anchor: React.RefObject<HTMLElement | null>; children: ReactNode; width?: number; label?: string;
+}) {
+  const box = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState<{ top: number; left: number; w: number } | null>(null);
+  const place = () => {
+    const r = anchor.current?.getBoundingClientRect();
+    if (!r) return;
+    const w = Math.min(width, window.innerWidth - 16);
+    setPos({ top: r.bottom + 8, left: popLeft(r, w), w });
+  };
+  useLayoutEffect(() => { if (open) place(); }, [open]);
+  useEffect(() => {
+    if (!open) return;
+    const outside = (e: Event) => {
+      const t = e.target;
+      if (!(t instanceof Node)) return;
+      if (box.current?.contains(t) || anchor.current?.contains(t)) return;
+      if (t instanceof Element && t.closest("[role=listbox]")) return;
+      onClose();
+    };
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") { e.stopPropagation(); onClose(); } };
+    const scroll = (e: Event) => { if (!(e.target instanceof Node && box.current?.contains(e.target)) && !(e.target instanceof Element && e.target.closest("[role=listbox]"))) place(); };
+    window.addEventListener("pointerdown", outside);
+    window.addEventListener("keydown", esc);
+    window.addEventListener("resize", place);
+    window.addEventListener("scroll", scroll, true);
+    return () => {
+      window.removeEventListener("pointerdown", outside);
+      window.removeEventListener("keydown", esc);
+      window.removeEventListener("resize", place);
+      window.removeEventListener("scroll", scroll, true);
+    };
+  }, [open]);
+  if (!open || !pos) return null;
+  return createPortal(
+    <div ref={box} role="dialog" aria-label={label} style={{ position: "fixed", top: pos.top, left: pos.left, width: pos.w, zIndex: 150 }}
+      className="popover rounded-2xl border border-navy/12 bg-panel p-3 shadow-[0_18px_50px_-12px_rgba(0,0,0,0.5)]">
+      {children}
+    </div>,
+    document.body,
+  );
+}
+
 /** انتخاب‌گر قابل‌جست‌وجو؛ اگر گزینه‌ای با این نام نبود، با onCreate می‌شود همان لحظه ساخت (مثلاً محصول یا شرکت تازه). */
-export function Combobox({ value, onChange, options, onCreate, createNoun = "مورد", emptyLabel, placeholder = "انتخاب کنید", ariaLabel, disabled }: {
+export function Combobox({ value, onChange, options, onCreate, createNoun = "مورد", emptyLabel, placeholder = "انتخاب کنید", ariaLabel, disabled, iconTrigger }: {
   value: string; onChange: (v: string, label?: string) => void; options: SelectOption[];
   onCreate?: (name: string) => Promise<SelectOption>;
   createNoun?: string; emptyLabel?: string; placeholder?: string; ariaLabel?: string; disabled?: boolean;
+  /** به‌جای فیلد، فقط یک دکمهٔ گرد آیکونی نشان می‌دهد که همین لیست جست‌وجوپذیر را باز می‌کند. */
+  iconTrigger?: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");
@@ -614,7 +677,7 @@ export function Combobox({ value, onChange, options, onCreate, createNoun = "م�
     if (!r) return;
     const room = window.innerHeight - r.bottom;
     const up = room < 320 && r.top > room;
-    setPos({ top: up ? r.top - 6 : r.bottom + 6, left: r.left, width: Math.max(r.width, 220), up });
+    { const width = Math.max(r.width, 260); setPos({ top: up ? r.top - 6 : r.bottom + 6, left: popLeft(r, width), width, up }); }
   };
   useLayoutEffect(() => { if (open) { place(); setTimeout(() => input.current?.focus(), 0); } }, [open]);
   useEffect(() => { setActive(0); }, [q, open]);
@@ -652,9 +715,13 @@ export function Combobox({ value, onChange, options, onCreate, createNoun = "م�
     <>
       <button ref={btn} type="button" disabled={disabled} onClick={() => setOpen((o) => !o)}
         role="combobox" aria-expanded={open} aria-haspopup="listbox" aria-controls={id} aria-label={ariaLabel}
-        className={`field flex items-center justify-between gap-2 text-start disabled:cursor-not-allowed disabled:opacity-60 ${open ? "border-mint/55! shadow-[0_0_0_4px_rgba(200,25,63,0.1)]" : ""}`}>
-        <span className={`min-w-0 truncate ${current ? "" : "text-mist"}`}>{current?.label ?? (emptyLabel && value === "" ? emptyLabel : placeholder)}</span>
-        <ChevronDown size={15} className={`shrink-0 text-mist transition-transform ${open ? "rotate-180" : ""}`} />
+        className={iconTrigger
+          ? `grid size-9 shrink-0 place-items-center rounded-full bg-surface text-mist transition hover:bg-vio hover:text-ink disabled:opacity-60 ${open ? "ring-2 ring-mint/55" : ""}`
+          : `field flex items-center justify-between gap-2 text-start disabled:cursor-not-allowed disabled:opacity-60 ${open ? "border-mint/55! shadow-[0_0_0_4px_rgba(200,25,63,0.1)]" : ""}`}>
+        {iconTrigger ?? (<>
+          <span className={`min-w-0 truncate ${current ? "" : "text-mist"}`}>{current?.label ?? (emptyLabel && value === "" ? emptyLabel : placeholder)}</span>
+          <ChevronDown size={15} className={`shrink-0 text-mist transition-transform ${open ? "rotate-180" : ""}`} />
+        </>)}
       </button>
       {open && pos && createPortal(
         <div ref={box} onKeyDown={onKey}
@@ -745,12 +812,21 @@ export function MultiChips({ value, onChange, options, ariaLabel }: { value: str
 /** راهنمای شناور با هاور و فوکوس کیبورد؛ جای title بومی مرورگر (دیر و کوچک است). فقط برای توضیح، نه کار اصلی دکمه. */
 export function HoverTip({ text, children, align = "center" }: { text: string; children: ReactElement<{ "aria-describedby"?: string }>; align?: "center" | "start" | "end" }) {
   const id = useId();
+  const tipRef = useRef<HTMLSpanElement>(null);
+  const [shift, setShift] = useState(0);
   const pos = align === "start" ? "start-0" : align === "end" ? "end-0" : "left-1/2 -translate-x-1/2";
+  // تولتیپ نزدیک لبهٔ صفحه بیرون نزند: قبل از نمایش اندازه می‌گیرد و به داخل جابه‌جا می‌شود
+  const fit = () => {
+    const r = tipRef.current?.getBoundingClientRect();
+    if (!r) return;
+    const left = r.left - shift, right = r.right - shift, m = 8;
+    setShift(left < m ? m - left : right > window.innerWidth - m ? window.innerWidth - m - right : 0);
+  };
   return (
-    <span className="group/tip relative inline-flex">
+    <span className="group/tip relative inline-flex" onPointerEnter={fit} onFocus={fit}>
       {cloneElement(children, { "aria-describedby": id })}
-      <span role="tooltip" id={id}
-        className={`popover pointer-events-none absolute top-full z-50 mt-2 w-64 max-w-[80vw] rounded-xl px-3 py-2 text-start text-[11px] font-bold leading-6 text-navy opacity-0 transition-opacity duration-100 group-hover/tip:opacity-100 group-focus-within/tip:opacity-100 ${pos}`}>
+      <span role="tooltip" id={id} ref={tipRef} style={shift ? { transform: `translateX(${shift}px)` } : undefined}
+        className={`popover pointer-events-none absolute top-full z-50 mt-2 ${text.length > 36 ? "w-64" : "w-max"} max-w-[80vw] rounded-xl px-3 py-2 text-start text-[11px] font-bold leading-6 text-navy opacity-0 transition-opacity duration-100 group-hover/tip:opacity-100 group-has-[:focus-visible]/tip:opacity-100 group-has-[[aria-expanded=true]]/tip:opacity-0! ${pos}`}>
         {text}
       </span>
     </span>

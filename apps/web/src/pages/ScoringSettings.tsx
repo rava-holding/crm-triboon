@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronDown, Copy, FlaskConical, Globe, Layers, Lock, Plus, Save, Star, Trash2, Undo2 } from "lucide-react";
 import {
-  CRITERION_KIND_LABELS, KEYWORD_SCOPES, SITE_SIGNALS, SITE_SIGNAL_LABELS, faNum, makeCriterion, weightShares,
+  CRITERION_KIND_LABELS, HALF_LIFE_DAYS, KEYWORD_SCOPES, SITE_SIGNALS, SITE_SIGNAL_LABELS, faNum, makeCriterion, weightShares,
   type Criterion, type CriterionKind, type CriterionMode, type KeywordScope, type RequestItemDto, type ScoringConfig, type ScoringProfile,
 } from "@triboon/shared";
 import { api, ApiError } from "../lib/api";
@@ -11,6 +11,7 @@ import { useApp } from "../lib/store";
 import { barsFrom, useProfiles, useScoringCatalog, type DomainPreview, type PreviewCandidate, type ScoringCatalog } from "../lib/scoring";
 import { Chip, Combobox, EmptyHint, Field, Modal, ScoreRing, Select } from "../components/ui";
 import { RangeField, Switch, TagInput } from "../components/controls";
+import { COMING_SOON } from "../components/ScoringRunPanel";
 import { ScoreBreakdown } from "../components/ScoreBreakdown";
 import { ModelPicker } from "../components/ModelPicker";
 import { useConfirm } from "../components/ConfirmDialog";
@@ -198,8 +199,8 @@ function ProfileEditor({ profile, catalog, canEdit, onSaved }: { profile: Scorin
           <div className="space-y-2.5">
             {(Object.keys(SOURCE_LABELS) as (keyof typeof SOURCE_LABELS)[]).map((k) => (
               <div key={k} className="flex items-center justify-between gap-3 text-[12.5px] font-extrabold text-navy">
-                {SOURCE_LABELS[k]}
-                <Switch on={cfg.sources[k]} disabled={!canEdit} label={SOURCE_LABELS[k]} onChange={(v) => patch({ sources: { ...cfg.sources, [k]: v } })} />
+                {SOURCE_LABELS[k]}{COMING_SOON.includes(k) && <span className="ms-2 rounded-full bg-gold/15 px-1.5 py-0.5 text-[9px] font-extrabold text-gold-deep">به‌زودی</span>}
+                <Switch on={COMING_SOON.includes(k) ? false : cfg.sources[k]} disabled={!canEdit || COMING_SOON.includes(k)} label={SOURCE_LABELS[k]} onChange={(v) => patch({ sources: { ...cfg.sources, [k]: v } })} />
               </div>
             ))}
           </div>
@@ -224,7 +225,7 @@ function ProfileEditor({ profile, catalog, canEdit, onSaved }: { profile: Scorin
 
         <section className="glass space-y-4 rounded-3xl p-5">
           <h3 className="text-[14px] font-black text-navy-deep">فیلترها</h3>
-          <Field label="حداقل امتیاز برای نمایش"><RangeField label="حداقل امتیاز" value={cfg.minScore} onChange={(v) => patch({ minScore: v })} disabled={!canEdit} /></Field>
+          <Field label="حداقل امتیاز برای نمایش" hint="کاندیدهای با امتیاز کمتر از این عدد (از ۱۰۰) نمایش داده نمی‌شوند. صفر = همه."><RangeField label="حداقل امتیاز" value={cfg.minScore} onChange={(v) => patch({ minScore: v })} disabled={!canEdit} /></Field>
           <Field label="حداکثر تعداد نتیجه"><RangeField label="حداکثر نتیجه" value={cfg.maxResults} min={5} max={200} step={5} onChange={(v) => patch({ maxResults: v })} disabled={!canEdit} /></Field>
           <Field label="دامنه‌های حذف‌شده" hint="این دامنه‌ها (و زیردامنه‌هایشان) هرگز کاندید نمی‌شوند">
             <TagInput ltr tags={cfg.excludeDomains} disabled={!canEdit} max={200} onChange={(t) => patch({ excludeDomains: t })} placeholder="example.ir" />
@@ -258,7 +259,7 @@ function CriterionRow({ c, color, share, readOnly, onChange, onRemove, onMove }:
   const confirm = useConfirm();
   const p = c.params;
   const setP = (x: Partial<Criterion["params"]>) => onChange({ params: { ...p, ...x } });
-  const hasParams = ["keyword", "site_signal", "city", "recency", "source_rank", "multi_source", "ai"].includes(c.kind);
+  const hasParams = ["keyword", "site_signal", "city", "recency", "answer_rate", "cooperation", "source_rank", "multi_source", "ai"].includes(c.kind);
   return (
     <li className={`rounded-2xl border p-3.5 transition ${c.enabled ? "border-navy/10 bg-panel" : "border-navy/8 bg-surface/40 opacity-70"}`}>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
@@ -314,6 +315,7 @@ function CriterionRow({ c, color, share, readOnly, onChange, onRemove, onMove }:
           )}
           {c.kind === "city" && <Field label="شهرهای مطلوب"><TagInput tags={p.cities ?? []} disabled={readOnly} onChange={(t) => setP({ cities: t })} placeholder="تهران، کرج…" /></Field>}
           {c.kind === "recency" && <Field label="اگر در این چند روز اخیر تماس گرفته شده، ارزش کم شود"><RangeField label="روز" value={p.days ?? 30} min={1} max={180} onChange={(v) => setP({ days: v })} suffix=" روز" disabled={readOnly} /></Field>}
+          {(c.kind === "answer_rate" || c.kind === "cooperation") && <Field label="نیمه‌عمر تماس‌ها" hint="بعد از این چند روز، اثر یک تماس در امتیاز نصف می‌شود"><RangeField label="نیمه‌عمر" value={p.halfLifeDays ?? HALF_LIFE_DAYS} min={30} max={365} onChange={(v) => setP({ halfLifeDays: v })} suffix=" روز" disabled={readOnly} /></Field>}
           {c.kind === "source_rank" && <Field label="تا چه رتبه‌ای ارزش دارد"><RangeField label="رتبه" value={p.span ?? 20} min={3} max={100} onChange={(v) => setP({ span: v })} disabled={readOnly} /></Field>}
           {c.kind === "multi_source" && <Field label="در چند منبع باشد تا امتیاز کامل بگیرد"><RangeField label="منبع" value={p.target ?? 3} min={2} max={6} onChange={(v) => setP({ target: v })} disabled={readOnly} /></Field>}
           {c.kind === "ai" && <Field label="پرسش" hint="پاسخ ۰ تا ۱ را مدل زبانی سرور یا ایجنت شما (از طریق MCP) می‌دهد"><textarea rows={2} value={p.prompt ?? ""} disabled={readOnly} onChange={(e) => setP({ prompt: e.target.value })} className="field resize-y text-[12.5px]" placeholder="مثلاً: آیا مستقیماً به مشتری نهایی می‌فروشد؟" /></Field>}

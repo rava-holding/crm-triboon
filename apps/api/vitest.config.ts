@@ -8,5 +8,7 @@ export default defineConfig({
     fileParallelism: false,
     testTimeout: 20_000,
     hookTimeout: 30_000,
+    // رندر با مرورگر در تست‌ها خاموش است (کند و وابسته به نصب Chromium)
+    env: { RENDER_ENABLED: "0", SITE_CACHE: "0", SITE_DOMAIN_GAP_MS: "0" },
   },
 });

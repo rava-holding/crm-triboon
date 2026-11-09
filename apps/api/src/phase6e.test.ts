@@ -16,7 +16,7 @@ import { assertPublicUrl, isPrivateIp } from "./integrations/reach";
 
 describe("SSRF guard", () => {
   it("recognizes private and reserved addresses", () => {
-    for (const ip of ["127.0.0.1", "10.1.2.3", "172.16.0.9", "192.168.1.1", "169.254.169.254", "0.0.0.0", "100.64.0.1", "::1", "fd00::1", "::ffff:10.0.0.1"]) expect(isPrivateIp(ip), ip).toBe(true);
+    for (const ip of ["127.0.0.1", "10.1.2.3", "172.16.0.9", "192.168.1.1", "169.254.169.254", "0.0.0.0", "100.64.0.1", "::1", "fd00::1", "::ffff:10.0.0.1", "::ffff:a9fe:a9fe", "::ffff:7f00:1", "::7f00:1", "64:ff9b::a9fe:a9fe", "fe80::1", "fe9f::1", "::", "0:0:0:0:0:ffff:192.168.0.1"]) expect(isPrivateIp(ip), ip).toBe(true);
     for (const ip of ["8.8.8.8", "1.1.1.1", "185.10.20.30", "2606:4700::1111"]) expect(isPrivateIp(ip), ip).toBe(false);
   });
   it("rejects non-public URLs before any request is made", async () => {
@@ -24,6 +24,15 @@ describe("SSRF guard", () => {
       await expect(assertPublicUrl(u), u).rejects.toThrow();
     }
     await expect(assertPublicUrl("https://1.1.1.1/")).resolves.toBeInstanceOf(URL);
+  });
+  it("strips HTML in linear time and never connects to hidden internal IPv6 forms", async () => {
+    const { htmlToPlainText, safeFetch } = await import("./lib/safe-fetch");
+    const hostile = "<script>" + "a".repeat(500_000);
+    const t0 = Date.now();
+    expect(htmlToPlainText(`<p>سلام</p>${hostile}`)).toBe("سلام");
+    expect(Date.now() - t0).toBeLessThan(500);
+    expect(htmlToPlainText('<a href="https://enamad.ir/x">نماد</a>', { keepLinks: true })).toContain("https://enamad.ir/x");
+    for (const u of ["http://[::ffff:a9fe:a9fe]/latest", "http://[::ffff:127.0.0.1]/", "http://169.254.169.254/"]) await expect(safeFetch(u), u).rejects.toThrow();
   });
 });
 
@@ -107,7 +116,7 @@ describe.skipIf(!url)("agent-driven discovery and web tools over MCP", () => {
     expect(a).toEqual({ via: "mcp", tool: "submit_candidates" });
     // تأیید کارشناس: سرنخ برای مسئول نیاز ساخته می‌شود
     const ids = state.candidates.map((c: any) => c.id);
-    expect(await json(await req("/api/discovery/decide", { method: "POST", cookie: sara, body: { ids, action: "approve" } }))).toEqual({ decided: 2, leadsCreated: 2 });
+    expect(await json(await req("/api/discovery/decide", { method: "POST", cookie: sara, body: { ids, action: "approve" } }))).toMatchObject({ decided: 2, leadsCreated: 2 });
     const board = await json(await req(`/api/leads/board?requestId=${requestId}`, { cookie: sara }));
     expect(board.columns.new.cards.map((c: any) => c.supplierName).sort()).toEqual(["فروشگاه الف", "فروشگاه قدیمی"]);
   });

@@ -2,7 +2,8 @@ import { and, eq, inArray, sql } from "drizzle-orm";
 import { squashKey } from "@triboon/shared";
 import type { AppDeps } from "../context";
 import { aiConfig, chatJsonDetailed } from "../ai/llm";
-import { barterRequests, categories, products } from "../db/schema";
+import { barterRequests, products } from "../db/schema";
+import { loadNeed } from "../scoring/need";
 
 export const MAX_QUERIES = 4;
 /** چند عبارت اول در ترب و ایمالز زده می‌شود؛ هر عبارت چند درخواست می‌سازد و کشف نباید از سقف زمانی رد شود */
@@ -11,21 +12,33 @@ export const MARKETPLACE_QUERIES = 2;
 /** این‌ها کالا نیستند و جست‌وجو برایشان نتیجهٔ معناداری ندارد */
 const NOT_SEARCHABLE = new Set(["نامشخص", "وجه نقد", "نقد", "سایر", "متفرقه"].map(squashKey));
 
-export interface RequestForQuery { title: string; product: string | null; category: string | null; description: string | null; searchQueries: string[] }
+export interface RequestForQuery {
+  title: string; product: string | null; category: string | null; description: string | null; searchQueries: string[];
+  /** همهٔ محصولات نیاز با کلیدواژه‌هایشان و کلیدواژهٔ دسته؛ ورودی عبارت‌های کشف */
+  products?: { name: string; keywords: string[] }[]; categoryKeywords?: string[];
+  /** شناسهٔ دسته در بازارها (از خود دسته یا والدش) */
+  torobRef?: string | null; emallsRef?: string | null;
+}
 export interface QueryPlan { queries: string[]; specific: boolean; reason: string | null; source: "saved" | "ai" | "rule" }
 
 export const cleanQueries = (list: readonly string[]) =>
   [...new Map(list.map((q) => q.replace(/\s+/g, " ").trim()).filter((q) => q.length >= 2).map((q) => [squashKey(q), q.slice(0, 120)])).values()].slice(0, MAX_QUERIES);
 
-/** عبارت جست‌وجو: اول عبارت‌های ثبت‌شده، بعد عنوان نیاز؛ محصول فقط برای دسته‌بندی است و کلی‌تر از عنوان است. */
-export const resolveQueries = (r: Pick<RequestForQuery, "title" | "product" | "searchQueries">): string[] =>
-  r.searchQueries.length ? cleanQueries(r.searchQueries) : cleanQueries([r.title || r.product || ""]);
+/** عبارت جست‌وجو: اول عبارت‌های ثبت‌شده؛ وگرنه عنوان نیاز و بعد نام و کلیدواژهٔ محصولات نیاز (تا سقف MAX_QUERIES). */
+export const resolveQueries = (r: Pick<RequestForQuery, "title" | "product" | "searchQueries" | "products">): string[] =>
+  r.searchQueries.length ? cleanQueries(r.searchQueries)
+    : cleanQueries([r.title || r.product || "", ...(r.products ?? []).flatMap((p) => [p.name, ...p.keywords.slice(0, 2)])]);
 
 export async function loadRequestForQuery(deps: AppDeps, requestId: number): Promise<RequestForQuery | null> {
-  const [r] = await deps.db.select({ title: barterRequests.title, description: barterRequests.description, searchQueries: barterRequests.searchQueries, product: products.name, category: categories.name })
-    .from(barterRequests).leftJoin(products, eq(products.id, barterRequests.productId)).leftJoin(categories, eq(categories.id, barterRequests.categoryId))
-    .where(eq(barterRequests.id, requestId));
-  return r ?? null;
+  const [r] = await deps.db.select({ searchQueries: barterRequests.searchQueries }).from(barterRequests).where(eq(barterRequests.id, requestId));
+  if (!r) return null;
+  const need = await loadNeed(deps.db, requestId);
+  return {
+    title: need.title, description: need.description, searchQueries: r.searchQueries,
+    product: need.products[0]?.name ?? null, category: need.category?.name ?? null,
+    products: need.products.map((p) => ({ name: p.name, keywords: p.keywords })), categoryKeywords: need.category?.keywords ?? [],
+    torobRef: need.category?.torobRef ?? null, emallsRef: need.category?.emallsRef ?? null,
+  };
 }
 
 /** قاعدهٔ بدون AI: کالا نیست، یا عنوان همان محصول کلی است که چند نیاز باز دارد. */
@@ -45,8 +58,8 @@ export async function suggestQueries(deps: AppDeps, requestId: number, r: Reques
   if (await aiConfig(deps)) {
     try {
       const { reply } = await chatJsonDetailed(deps, "query_gen",
-        'You turn a barter team\'s purchase need into web and price-comparison search phrases for Iranian online stores. Reply with JSON only: {"queries":["..."],"specific":true|false,"reason":"short Persian sentence"}. Give 2 to 4 concrete product phrases, mostly Persian, one English only if it is common in the Iranian market. Never add words like "buy" or "خرید" or "فروشگاه". Base them on the title and description, not on the broad product or category. Set specific=false when the need names no concrete sellable item (for example "food products", "unknown", cash), and then explain what is missing.',
-        JSON.stringify({ title: r.title, description: r.description, product: r.product, category: r.category }), { requestId, timeoutMs: 30_000 });
+        'You turn a barter team\'s purchase need into web and price-comparison search phrases for Iranian online stores. Reply with JSON only: {"queries":["..."],"specific":true|false,"reason":"short Persian sentence"}. Give 2 to 4 concrete product phrases, mostly Persian, one English only if it is common in the Iranian market. Never add words like "buy" or "خرید" or "فروشگاه". Base them on the title and description; the products, keywords and category are context for synonyms and variants, not search phrases by themselves. Set specific=false when the need names no concrete sellable item (for example "food products", "unknown", cash), and then explain what is missing.',
+        JSON.stringify({ title: r.title, description: r.description, product: r.product, category: r.category, products: r.products?.map((p) => ({ name: p.name, keywords: p.keywords.slice(0, 8) })), categoryKeywords: r.categoryKeywords?.slice(0, 8) }), { requestId, timeoutMs: 30_000 });
       const out = reply as { queries?: unknown; specific?: unknown; reason?: unknown };
       const queries = cleanQueries(Array.isArray(out.queries) ? out.queries.filter((q): q is string => typeof q === "string") : []);
       const specific = out.specific !== false && !NOT_SEARCHABLE.has(squashKey(r.title));

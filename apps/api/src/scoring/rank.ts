@@ -1,14 +1,21 @@
+import { eq, inArray } from "drizzle-orm";
 import { aiCriteria, needsSiteText, scoreCandidate, type BreakdownItem, type CandidateFacts, type ScoringConfig } from "@triboon/shared";
 import type { AppDeps } from "../context";
 import { AiError, aiConfig, chatJsonDetailed, type ChatUsage } from "../ai/llm";
+import { companyProfiles, products, supplierProducts, suppliers } from "../db/schema";
 import { supplierFacts, withTextMatch } from "./facts";
+import { loadNeed, needForAi, type NeedContext } from "./need";
 import { fetchSites } from "./site";
 
 /** کاندید خام کشف (وب یا ایجنت) پیش از امتیازدهی. */
 export interface RawCandidate {
   name: string; domain: string; city?: string | null;
   sources: string[]; rank: number | null; evidence: string[];
+  /** چند منبع در این کشف جست‌وجو شد */
+  searchedSources?: number;
   existingSupplierId?: string | null;
+  /** توضیح فعالیت شرکت (پروفایل) و محصولات کاتالوگیِ تأمین‌کنندهٔ هم‌دامنه؛ زمینهٔ شباهت متنی و پرسش هوشمند */
+  profileText?: string | null; catalogProducts?: string[];
   siteText?: string | null;
   external?: Record<string, { value: number; note?: string }>;
 }
@@ -17,15 +24,33 @@ export interface Ranked {
   raw: RawCandidate; facts: CandidateFacts; score: number; breakdown: BreakdownItem[]; excluded: boolean; excludedReason: string | null; reason: string | null;
 }
 
-/** دادهٔ داخلی (برای تأمین‌کنندهٔ موجود) + شباهت متن به نیاز را به هر کاندید اضافه می‌کند. */
-export async function buildFacts(deps: AppDeps, requestId: number, need: string, raws: RawCandidate[]): Promise<CandidateFacts[]> {
+/** برای هر کاندید، توضیح فعالیت شرکت (پروفایل ذخیره‌شده) و محصولات کاتالوگی تأمین‌کنندهٔ هم‌دامنه را می‌آورد. */
+export async function attachCatalogContext(deps: AppDeps, raws: RawCandidate[]): Promise<void> {
+  const domains = [...new Set(raws.map((r) => r.domain).filter(Boolean))];
+  if (!domains.length) return;
+  const profs = await deps.db.select({ domain: companyProfiles.domain, activity: companyProfiles.activity, summary: companyProfiles.summary }).from(companyProfiles).where(inArray(companyProfiles.domain, domains));
+  const text = new Map(profs.map((p) => [p.domain, [p.activity, p.summary].filter(Boolean).join(" ")]));
+  const sup = await deps.db.select({ id: suppliers.id, domain: suppliers.domain }).from(suppliers).where(inArray(suppliers.domain, domains));
+  const byDomain = new Map(sup.map((x) => [x.domain!, x.id]));
+  const prods = sup.length ? await deps.db.select({ supplierId: supplierProducts.supplierId, name: products.name }).from(supplierProducts).innerJoin(products, eq(products.id, supplierProducts.productId)).where(inArray(supplierProducts.supplierId, sup.map((x) => x.id))) : [];
+  for (const r of raws) {
+    r.profileText ??= text.get(r.domain) || null;
+    const sid = r.existingSupplierId ?? byDomain.get(r.domain);
+    r.catalogProducts ??= sid ? prods.filter((p) => p.supplierId === sid).map((p) => p.name) : [];
+  }
+}
+
+/** دادهٔ داخلی (برای تأمین‌کنندهٔ موجود) + شباهت متن نیاز (عنوان، محصولات و دسته با کلیدواژه‌ها) به کاندید را اضافه می‌کند. */
+export async function buildFacts(deps: AppDeps, requestId: number, raws: RawCandidate[]): Promise<CandidateFacts[]> {
   const ids = raws.map((r) => r.existingSupplierId).filter((x): x is string => !!x);
   const internal = await supplierFacts(deps.db, requestId, ids);
+  const need = await loadNeed(deps.db, requestId);
+  await attachCatalogContext(deps, raws);
   return raws.map((r) => {
-    const base: CandidateFacts = { name: r.name, domain: r.domain, city: r.city ?? null, sources: r.sources, rank: r.rank, evidence: r.evidence, siteText: r.siteText ?? null, external: r.external };
+    const base: CandidateFacts = { name: r.name, domain: r.domain, city: r.city ?? null, sources: r.sources, searchedSources: r.searchedSources, rank: r.rank, evidence: r.evidence, siteText: r.siteText ?? null, external: r.external, contextText: r.profileText ?? null };
     const inn = r.existingSupplierId ? internal.get(r.existingSupplierId) : undefined;
     // برای تأمین‌کنندهٔ موجود، شاهد وب با محصولات ثبت‌شده‌اش ترکیب می‌شود
-    const merged: CandidateFacts = inn ? { ...inn, ...base, name: r.name, evidence: [...r.evidence, ...(inn.evidence ?? [])] } : base;
+    const merged: CandidateFacts = inn ? { ...inn, ...base, name: r.name, evidence: [...r.evidence, ...(inn.evidence ?? [])], contextText: [inn.contextText, r.profileText].filter(Boolean).join(" ") || null } : base;
     return withTextMatch(merged, need);
   });
 }
@@ -40,14 +65,18 @@ export async function attachSiteText(cfg: ScoringConfig, raws: RawCandidate[], l
   log(`متن صفحهٔ اصلی ${got.size} از ${need.length} سایت خوانده شد`);
 }
 
-const AI_SYSTEM = 'You rate Iranian online stores for a barter team. Reply with JSON only: {"items":[{"id":number,"answers":{"<criterionId>":{"value":0-1,"note":"short Persian sentence"}}}]}. Answer every criterion for every store using only the given data; if unsure use 0.3.';
+const AI_SYSTEM = 'You rate Iranian online stores for a barter team. The need has a title, optional description, products with keywords and a category path; stores may carry a company activity text and products already tagged in the catalog. Judge semantic fit (for example a stationery need fits a store selling pens and notebooks). Reply with JSON only: {"items":[{"id":number,"answers":{"<criterionId>":{"value":0-1,"note":"short Persian sentence"}}}]}. Answer every criterion for every store using only the given data; if unsure use 0.3.';
 type AiCrit = { id: string; question: string };
-const aiUserPrompt = (need: string, crit: AiCrit[], raws: RawCandidate[], withSite = true) => JSON.stringify({
-  need, criteria: crit,
-  stores: raws.slice(0, 60).map((r, id) => ({ id, name: r.name, domain: r.domain, evidence: r.evidence.slice(0, 3), site: withSite && r.siteText ? r.siteText.slice(0, 600) : undefined })),
+const aiUserPrompt = (need: NeedContext, crit: AiCrit[], raws: RawCandidate[], withSite = true) => JSON.stringify({
+  need: needForAi(need), criteria: crit,
+  stores: raws.slice(0, 60).map((r, id) => ({
+    id, name: r.name, domain: r.domain, evidence: r.evidence.slice(0, 3),
+    activity: r.profileText?.slice(0, 300) || undefined, catalogProducts: r.catalogProducts?.length ? r.catalogProducts.slice(0, 8) : undefined,
+    site: withSite && r.siteText ? r.siteText.slice(0, 600) : undefined,
+  })),
 });
 /** متن سایت‌ها گاهی دیوار آتش جلوی سرویس را فعال می‌کند؛ در این حالت یک بار بدون متن سایت پرسیده می‌شود. */
-async function askAi(deps: AppDeps, purpose: string, need: string, crit: AiCrit[], raws: RawCandidate[], opts: { model?: string; timeoutMs?: number; requestId?: number }) {
+async function askAi(deps: AppDeps, purpose: string, need: NeedContext, crit: AiCrit[], raws: RawCandidate[], opts: { model?: string; timeoutMs?: number; requestId?: number }) {
   try { return { ...(await chatJsonDetailed(deps, purpose, AI_SYSTEM, aiUserPrompt(need, crit, raws), opts)), siteOmitted: false }; }
   catch (e) {
     if (!(e instanceof AiError && e.blocked)) throw e;
@@ -59,11 +88,12 @@ type AiReply = { items?: { id: number; answers?: Record<string, { value: number;
 const cleanAnswer = (a: { value: number; note?: string }) => ({ value: Math.max(0, Math.min(1, a.value)), note: a.note?.slice(0, 200) });
 
 /** معیارهای هوشمند (ai) با مدل زبانی سرور؛ اگر مدل تنظیم نباشد، معیار در محاسبه نمی‌آید. */
-export async function attachAiAnswers(deps: AppDeps, cfg: ScoringConfig, need: string, raws: RawCandidate[], log: (m: string) => void, requestId?: number): Promise<boolean> {
+export async function attachAiAnswers(deps: AppDeps, cfg: ScoringConfig, need: NeedContext, raws: RawCandidate[], log: (m: string) => void, requestId?: number): Promise<boolean> {
   const crit = aiCriteria(cfg);
   if (!crit.length || !raws.length) return false;
   if (!(await aiConfig(deps))) { log("معیار هوشمند تعریف شده ولی مدل زبانی تنظیم نیست؛ این معیار در امتیاز نیامد"); return false; }
   try {
+    await attachCatalogContext(deps, raws);
     const { reply, siteOmitted } = await askAi(deps, "discovery_score", need, crit.map((c) => ({ id: c.id, question: c.params.prompt || c.label })), raws, { requestId });
     if (siteOmitted) log("متن سایت‌ها به مدل نرسید (محدودیت سرویس)؛ امتیاز هوشمند فقط با نام و نشانه‌ها داده شد");
     let applied = 0;
@@ -81,7 +111,8 @@ export async function attachAiAnswers(deps: AppDeps, cfg: ScoringConfig, need: s
 }
 
 /** همان پرسش امتیازدهی با یک مدل مشخص و بدون ذخیرهٔ نتیجه؛ برای مقایسهٔ مدل‌ها. */
-export async function scoreWithModel(deps: AppDeps, model: string, need: string, crit: AiCrit[], raws: RawCandidate[], requestId?: number): Promise<{ answers: { domain: string; criterion: string; value: number; note?: string }[]; usage: ChatUsage; siteOmitted: boolean; preview: string }> {
+export async function scoreWithModel(deps: AppDeps, model: string, need: NeedContext, crit: AiCrit[], raws: RawCandidate[], requestId?: number): Promise<{ answers: { domain: string; criterion: string; value: number; note?: string }[]; usage: ChatUsage; siteOmitted: boolean; preview: string }> {
+  await attachCatalogContext(deps, raws);
   const { reply, usage, siteOmitted } = await askAi(deps, "model_compare", need, crit, raws, { model, timeoutMs: 90_000, requestId });
   const answers: { domain: string; criterion: string; value: number; note?: string }[] = [];
   for (const it of (reply as AiReply).items ?? []) {
@@ -105,5 +136,7 @@ export function rankAll(cfg: ScoringConfig, raws: RawCandidate[], facts: Candida
     return { raw, facts: facts[i], score: r.score, breakdown: r.breakdown, excluded: r.excluded, excludedReason: r.excludedReason, reason: reasonOf(r.breakdown) };
   });
   const kept = opts.keepExcluded ? all : all.filter((x) => !x.excluded && x.score >= cfg.minScore);
-  return kept.sort((a, b) => b.score - a.score).slice(0, cfg.maxResults);
+  const sorted = kept.sort((a, b) => b.score - a.score);
+  // امتیازدهی دوباره با keepExcluded همهٔ ردیف‌ها را نگه می‌دارد؛ سقف فقط برای نتایج تازه است
+  return opts.keepExcluded ? sorted : sorted.slice(0, cfg.maxResults);
 }

@@ -207,8 +207,8 @@ export function FacilityForm({ supplierId, facility, onDone }: { supplierId: str
       </Field>
       <Field label="یادداشت داخلی" hint="برای طرف‌حساب نمایش داده نمی‌شود"><textarea value={note} onChange={(e) => setNote(e.target.value)} rows={2} className="field resize-y text-[12.5px]" /></Field>
       <Field label="عکس چت یا سند" optional hint="فقط برای ما دیده می‌شود">
-        <PendingFiles files={files} onRemove={(i) => setFiles((f) => f.filter((_, j) => j !== i))} />
         <FilePicker files={[...files, ...Array(facility?.attachments.length ?? 0) as File[]]} onAdd={(f) => setFiles((x) => [...x, ...f])} busy={save.isPending} />
+        <PendingFiles files={files} onRemove={(i) => setFiles((f) => f.filter((_, j) => j !== i))} />
       </Field>
       {err && <p className="rounded-xl bg-rose-soft/10 px-3 py-2 text-[11.5px] font-bold text-rose-deep">{err.message}</p>}
       <button disabled={save.isPending || title.trim().length < 2 || (!editing && parseToman(amount) <= 0)} className="btn-triboon w-full justify-center py-3 text-[13px] disabled:opacity-50">{save.isPending ? "در حال ذخیره…" : editing ? "ذخیره" : "ثبت تعهد"}</button>

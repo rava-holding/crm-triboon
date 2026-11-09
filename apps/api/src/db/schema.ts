@@ -1,6 +1,6 @@
 import { sql } from "drizzle-orm";
 import {
-  bigint, bigserial, boolean, customType, date, index, integer, jsonb, numeric, pgEnum, pgTable, primaryKey, serial, text, timestamp, uniqueIndex, uuid,
+  type AnyPgColumn, bigint, bigserial, boolean, customType, date, index, integer, jsonb, numeric, pgEnum, pgTable, primaryKey, real, serial, text, timestamp, uniqueIndex, uuid,
 } from "drizzle-orm/pg-core";
 import { ACK_STATES, ASSET_KINDS, CALL_OUTCOMES, ENTRY_TYPES, FACILITY_BASES, FACILITY_DIRECTIONS, FACILITY_STATUSES, LINE_TYPES, ROLES, type PayScheme, type RuleConditions, type ScoringConfig } from "@triboon/shared";
 
@@ -97,6 +97,13 @@ export const categories = pgTable("categories", {
   id: serial("id").primaryKey(),
   name: text("name").notNull().unique(),
   sortOrder: integer("sort_order").notNull().default(0),
+  /** دسته‌بندی دوسطحی: زیردسته به دستهٔ سطح‌اول اشاره می‌کند (عمق در API کنترل می‌شود) */
+  parentId: integer("parent_id").references((): AnyPgColumn => categories.id),
+  /** کلیدواژه و مترادف؛ در شباهت متنی و عبارت‌های کشف به‌کار می‌رود */
+  keywords: text("keywords").array().notNull().default(sql`'{}'::text[]`),
+  /** شناسهٔ عددی دسته در ترب و ایمالز؛ نتایج بازار را به همین دسته محدود می‌کند */
+  torobRef: text("torob_ref"),
+  emallsRef: text("emalls_ref"),
 });
 
 export const products = pgTable("products", {
@@ -104,6 +111,7 @@ export const products = pgTable("products", {
   /** نام استاندارد محصول */
   name: text("name").notNull().unique(),
   categoryId: integer("category_id").references(() => categories.id),
+  keywords: text("keywords").array().notNull().default(sql`'{}'::text[]`),
 });
 
 /** نام‌های آزاد/غلط‌املایی که به یک محصول استاندارد نگاشت می‌شوند. کلید = squashKey(alias) */
@@ -141,6 +149,19 @@ export const suppliers = pgTable("suppliers", {
 export const supplierProducts = pgTable("supplier_products", {
   supplierId: uuid("supplier_id").notNull().references(() => suppliers.id, { onDelete: "cascade" }),
   productId: integer("product_id").notNull().references(() => products.id, { onDelete: "cascade" }),
+  /** manual | deal | import | ai: برچسب از کجا آمده */
+  source: text("source").notNull().default("manual"),
+}, (t) => [primaryKey({ columns: [t.supplierId, t.productId] }), index("supplier_products_product_idx").on(t.productId)]);
+
+/** پیشنهاد برچسب محصول برای تأمین‌کننده (از سرنخ یا هوش مصنوعی)؛ با تأیید یک کاربر به supplier_products می‌رود. ردشده‌ها می‌مانند تا دوباره پیشنهاد نشوند. */
+export const supplierProductSuggestions = pgTable("supplier_product_suggestions", {
+  supplierId: uuid("supplier_id").notNull().references(() => suppliers.id, { onDelete: "cascade" }),
+  productId: integer("product_id").notNull().references(() => products.id, { onDelete: "cascade" }),
+  source: text("source").notNull(),
+  confidence: real("confidence"),
+  reason: text("reason"),
+  status: text("status").notNull().default("pending"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [primaryKey({ columns: [t.supplierId, t.productId] })]);
 
 export const contacts = pgTable("contacts", {
@@ -197,6 +218,12 @@ export const barterRequests = pgTable("barter_requests", {
   index("requests_org_purpose_product_idx").on(t.organizationId, t.purpose, t.productId),
 ]);
 
+/** محصولات یک نیاز (چندتایی). barter_requests.product_id همان «محصول اصلی» (اولین) است. */
+export const requestProducts = pgTable("request_products", {
+  requestId: integer("request_id").notNull().references(() => barterRequests.id, { onDelete: "cascade" }),
+  productId: integer("product_id").notNull().references(() => products.id, { onDelete: "cascade" }),
+}, (t) => [primaryKey({ columns: [t.requestId, t.productId] })]);
+
 /** پیوست‌های نیاز (عکس و PDF)؛ حجم کم است و در خود دیتابیس می‌ماند تا پشتیبان‌گیری یکجا باشد. */
 export const requestAttachments = pgTable("request_attachments", {
   id: serial("id").primaryKey(),
@@ -241,6 +268,7 @@ export const callLogs = pgTable("call_logs", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [
   index("calls_supplier_idx").on(t.supplierId, t.calledAt),
+  index("calls_lead_idx").on(t.leadId),
   index("calls_user_day_idx").on(t.userId, t.calledAt),
   uniqueIndex("calls_import_row_uq").on(t.source, t.importRow),
 ]);
@@ -467,8 +495,8 @@ export const settlementLines = pgTable("settlement_lines", {
 }, (t) => [index("lines_settlement_idx").on(t.settlementId)]);
 
 /* ---------- فاز ۴: کشف از وب و هوش مصنوعی ---------- */
-export const discoveryStatusEnum = pgEnum("discovery_status", ["running", "done", "failed", "waiting_agent"]);
-export const candidateStatusEnum = pgEnum("candidate_status", ["pending", "approved", "rejected"]);
+export const discoveryStatusEnum = pgEnum("discovery_status", ["running", "done", "failed", "waiting_agent", "cancelled"]);
+export const candidateStatusEnum = pgEnum("candidate_status", ["pending", "approved", "rejected", "saved"]);
 
 export const aiUsage = pgTable("ai_usage", {
   id: bigserial("id", { mode: "number" }).primaryKey(),
@@ -532,7 +560,9 @@ export const discoveryJobs = pgTable("discovery_jobs", {
   startedBy: uuid("started_by").references(() => users.id),
   startedAt: timestamp("started_at", { withTimezone: true }).notNull().defaultNow(),
   finishedAt: timestamp("finished_at", { withTimezone: true }),
-});
+}, (t) => [
+  index("discovery_jobs_request_idx").on(t.requestId, t.id),
+]);
 
 export const discoveryCandidates = pgTable("discovery_candidates", {
   id: serial("id").primaryKey(),
@@ -551,7 +581,7 @@ export const discoveryCandidates = pgTable("discovery_candidates", {
   facts: jsonb("facts").$type<Record<string, unknown> | null>(),
   /** چگونگی پیدا شدن (پرسش‌ها، منبع‌ها، گام‌ها، لینک‌های شاهد) برای کاندیدهای ایجنت */
   agentLog: jsonb("agent_log").$type<{ client: string | null; queries: string[]; sourcesVisited: string[]; steps: string[]; evidenceUrls: string[]; reason: string | null } | null>(),
-  existingSupplierId: uuid("existing_supplier_id").references(() => suppliers.id),
+  existingSupplierId: uuid("existing_supplier_id").references(() => suppliers.id, { onDelete: "set null" }),
   status: candidateStatusEnum("status").notNull().default("pending"),
   decidedBy: uuid("decided_by").references(() => users.id),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
@@ -720,3 +750,12 @@ export const accountAttachments = pgTable("account_attachments", {
   uploadedBy: uuid("uploaded_by").references(() => users.id),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [index("account_attachments_facility_idx").on(t.facilityId)]);
+
+/** کش ماندگار متن سایت فروشگاه‌ها (صفحهٔ اصلی + تماس + درباره) تا کشف‌های بعدی و ری‌استارت دوباره نخوانند. */
+export const siteTexts = pgTable("site_texts", {
+  domain: text("domain").primaryKey(),
+  /** null یعنی خوانده نشد (در دسترس نبود، robots ممنوع کرد، …) */
+  text: text("text"),
+  pages: integer("pages").notNull().default(0),
+  fetchedAt: timestamp("fetched_at", { withTimezone: true }).notNull().defaultNow(),
+});

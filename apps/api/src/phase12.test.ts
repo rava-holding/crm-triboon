@@ -6,6 +6,8 @@ import { createDb } from "./db/client";
 import { runMigrations } from "./db/migrate";
 import { seed } from "./db/seed";
 import { extractContacts } from "./discovery/enrich";
+import { useFetchTransportForTests } from "./lib/safe-fetch";
+useFetchTransportForTests();
 
 vi.mock("node:dns/promises", async (orig) => ({ ...(await orig<typeof import("node:dns/promises")>()), lookup: async () => [{ address: "93.184.216.34", family: 4 }] }));
 

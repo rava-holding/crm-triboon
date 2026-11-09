@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  applyOverrides, defaultScoringConfig, makeCriterion, sanitizeConfig, sanitizeModelIds, scoreCandidate, textMatchScore, weightShares, type CandidateFacts, type ScoringConfig,
+  applyOverrides, bestTextMatch, decayWeight, defaultScoringConfig, evalCriterion, makeCriterion, sanitizeConfig, sanitizeModelIds, scoreCandidate, textMatchScore, weightShares, type CandidateFacts, type ScoringConfig,
 } from "./scoring";
 
 const internal = (over: Partial<CandidateFacts> = {}): CandidateFacts => ({
@@ -8,11 +8,12 @@ const internal = (over: Partial<CandidateFacts> = {}): CandidateFacts => ({
 });
 
 describe("scoring engine", () => {
-  it("default profile reproduces the old 40/30/20/10 formula for internal suppliers", () => {
+  it("default profile scores internal suppliers on product, answers and deals", () => {
     const cfg = defaultScoringConfig();
-    expect(scoreCandidate(cfg, internal()).score).toBe(40 + 23 + 20 + 10); // 3/4 × 30 = 22.5 → گرد شده
-    expect(scoreCandidate(cfg, internal({ exactProduct: false, sameCategory: true, calls: 0, answered: 0, deals: 0, partner: false, inActiveList: false })).score).toBe(24 + 10); // هم‌دسته ۶۰٪ از ۴۰، بدون تماس ۱/۳ از ۳۰
-    expect(scoreCandidate(cfg, internal({ deals: 1, partner: false })).breakdown.find((b) => b.id === "deal_history")!.points).toBeCloseTo(14, 0);
+    expect(scoreCandidate(cfg, internal()).score).toBe(92); // (40 + ۳/۴×30 + 20) از ۹۰؛ همکاری بدون تاریخچه حساب نمی‌شود
+    expect(scoreCandidate(cfg, internal({ exactProduct: false, sameCategory: true, calls: 0, answered: 0, deals: 0, partner: false, inActiveList: false })).score).toBe(40); // هم‌دسته ۶۰٪ از ۴۰؛ بی‌تماس ← نرخ پاسخ حساب نمی‌شود: ۲۴ از ۶۰
+    expect(scoreCandidate(cfg, internal({ exactProduct: false, sameCategory: false, sameGroup: true, calls: 0, answered: 0, deals: 0, partner: false, inActiveList: false })).score).toBe(20); // هم‌گروه ۳۰٪ از ۴۰؛ ۱۲ از ۶۰
+    expect(scoreCandidate(cfg, internal({ deals: 1, partner: false })).breakdown.find((b) => b.id === "deal_history")!.points).toBeCloseTo(15.6, 0); // ۰٫۷ × ۲۰ از ۹۰
   });
 
   it("skips web-only criteria for internal suppliers and internal-only criteria for new web shops", () => {
@@ -75,9 +76,9 @@ describe("scoring engine", () => {
     expect(bad.sources).toMatchObject({ torob: false, emalls: false, google: false });
 
     const base = defaultScoringConfig();
-    const over = applyOverrides(base, { weights: { product_match: 80 }, disable: ["active_list"], extraKeywords: [{ word: "عمده", weight: 30 }], extraQueries: ["عمده {product}"], minScore: 40 });
+    const over = applyOverrides(base, { weights: { product_match: 80 }, disable: ["deal_history"], extraKeywords: [{ word: "عمده", weight: 30 }], extraQueries: ["عمده {product}"], minScore: 40 });
     expect(over.criteria.find((c) => c.id === "product_match")!.weight).toBe(80);
-    expect(over.criteria.find((c) => c.id === "active_list")!.enabled).toBe(false);
+    expect(over.criteria.find((c) => c.id === "deal_history")!.enabled).toBe(false);
     expect(over.criteria.some((c) => c.kind === "keyword" && c.params.keywords?.[0] === "عمده")).toBe(true);
     expect(over.fetchSites).toBe(true); // کلمه در متن سایت هم دنبال می‌شود
     expect(over.minScore).toBe(40);
@@ -88,6 +89,14 @@ describe("scoring engine", () => {
   it("matches request text to candidate text", () => {
     expect(textMatchScore("میکروفون کندنسر", "فروش میکروفون استودیو")).toBe(0.5);
     expect(textMatchScore("میکروفون", "")).toBe(0);
+  });
+
+  it("bestTextMatch takes the best group/phrase so extra words do not dilute the score", () => {
+    const needs = [["لوازم تحریر"], ["نوشت‌افزار", "خودکار", "مداد رنگی"]];
+    expect(bestTextMatch(needs, "فروشگاه خودکار پارس")).toBe(1);
+    expect(bestTextMatch(needs, "فروش آچار و پیچ")).toBe(0);
+    expect(bestTextMatch([["لوازم تحریر"]], "عمده لوازم")).toBe(0.5);
+    expect(bestTextMatch([], "x")).toBe(0);
   });
 });
 
@@ -118,5 +127,65 @@ describe("AI search source", () => {
     const crit = makeCriterion("source_trust", { id: "t", weight: 10 });
     const r = scoreCandidate({ ...cfg, criteria: [crit] }, { name: "x", domain: "x.ir", sources: ["ai:openai/gpt-4o"], rank: 0 });
     expect(r.breakdown[0].value).toBeGreaterThan(0);
+  });
+  describe("answer rate and cooperation", () => {
+    const h = (items: [number | null, string][]) => items.map(([d, o]) => ({ d, o: o as never }));
+    const ar = (f: Parameters<typeof internal>[0]) => evalCriterion(makeCriterion("answer_rate"), internal(f));
+    const co = (f: Parameters<typeof internal>[0]) => evalCriterion(makeCriterion("cooperation"), internal(f));
+
+    it("is skipped for a supplier we never called", () => {
+      expect(ar({ calls: 0, answered: 0, callHistory: [] }).na).toBe(true);
+      expect(co({ calls: 0, answered: 0, callHistory: [] }).na).toBe(true);
+    });
+
+    it("smooths small samples so one answer is not 100%", () => {
+      expect(ar({ calls: 1, answered: 1, callHistory: h([[0, "talked"]]) }).value).toBeCloseTo(0.75, 2);
+      expect(ar({ calls: 10, answered: 10, callHistory: h(Array.from({ length: 10 }, () => [0, "talked"])) }).value).toBeCloseTo(10.5 / 11, 2);
+    });
+
+    it("weights recent calls more than old ones", () => {
+      const recentGood = h([...Array.from({ length: 5 }, () => [5, "talked"]), ...Array.from({ length: 5 }, () => [700, "no_answer"])] as [number, string][]);
+      const oldGood = h([...Array.from({ length: 5 }, () => [700, "talked"]), ...Array.from({ length: 5 }, () => [5, "no_answer"])] as [number, string][]);
+      expect(ar({ calls: 10, answered: 5, callHistory: recentGood }).value!).toBeGreaterThan(ar({ calls: 10, answered: 5, callHistory: oldGood }).value!);
+    });
+
+    it("treats an unknown call date like a year-old call", () => {
+      expect(decayWeight(null, 180)).toBeCloseTo(decayWeight(365, 180), 6);
+    });
+
+    it("counts a refusal as answered but as negative cooperation", () => {
+      const refused = h([[0, "refused"]]);
+      expect(ar({ calls: 1, answered: 1, callHistory: refused }).value).toBeCloseTo(0.75, 2);
+      expect(co({ calls: 1, answered: 1, callHistory: refused }).value).toBeCloseTo(0.25, 2);
+      expect(co({ calls: 1, answered: 1, callHistory: h([[0, "interested"]]) }).value).toBeCloseTo(0.75, 2);
+      expect(co({ calls: 1, answered: 1, callHistory: h([[0, "talked"]]) }).na).toBe(true);
+    });
+
+    it("clamps the half-life parameter", () => {
+      const cfg = sanitizeConfig({ criteria: [{ ...makeCriterion("answer_rate"), params: { halfLifeDays: 5000 } }] });
+      expect(cfg.criteria[0].params.halfLifeDays).toBe(730);
+    });
+  });
+  it("drops the retired active-list criterion from saved profiles", () => {
+    const cfg = sanitizeConfig({ criteria: [makeCriterion("active_list"), makeCriterion("answer_rate")] });
+    expect(cfg.criteria.map((c) => c.kind)).toEqual(["answer_rate"]);
+    expect(defaultScoringConfig().criteria.some((c) => c.kind === "active_list")).toBe(false);
+  });
+  it("ranks only Google results and needs two searched sources for multi-source", () => {
+    const rank = makeCriterion("source_rank"), multi = makeCriterion("multi_source");
+    expect(evalCriterion(rank, { name: "x", domain: "x.ir", sources: ["torob"], rank: null }).na).toBe(true);
+    expect(evalCriterion(rank, { name: "x", domain: "x.ir", sources: ["google"], rank: 0 }).value).toBe(1);
+    expect(evalCriterion(multi, { name: "x", domain: "x.ir", sources: ["ai:m"], searchedSources: 1 }).na).toBe(true);
+    expect(evalCriterion(multi, { name: "x", domain: "x.ir", sources: ["torob", "google"], searchedSources: 3 }).value).toBeCloseTo(2 / 3, 2);
+  });
+  it("counts a registered deal as strong positive cooperation, even without calls", () => {
+    const co = (f: Partial<CandidateFacts>) => evalCriterion(makeCriterion("cooperation"), internal(f));
+    expect(co({ calls: 0, answered: 0, callHistory: [], dealAges: [] }).na).toBe(true);
+    const oneDeal = co({ calls: 0, answered: 0, callHistory: [], dealAges: [30] });
+    expect(oneDeal.na).toBeUndefined();
+    expect(oneDeal.value!).toBeGreaterThan(0.75);
+    // یک رد کردن قبل از توافق، توافق را بی‌اثر نمی‌کند
+    const mixed = co({ calls: 1, answered: 1, callHistory: [{ d: 400, o: "refused" as never }], dealAges: [30] });
+    expect(mixed.value!).toBeGreaterThan(0.5);
   });
 });

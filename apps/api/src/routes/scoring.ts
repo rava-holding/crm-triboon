@@ -3,7 +3,7 @@ import { and, asc, eq, ne } from "drizzle-orm";
 import { z } from "zod";
 import {
   CRITERION_KINDS, CRITERION_KIND_HINTS, CRITERION_KIND_LABELS, CRITERION_PRESETS, SCORING_TEMPLATES, SITE_SIGNALS, SITE_SIGNAL_LABELS,
-  defaultScoringConfig, normalizeDomain, sanitizeConfig, type ScoringConfig,
+  RETIRED_KINDS, defaultScoringConfig, normalizeDomain, sanitizeConfig, type ScoringConfig,
 } from "@triboon/shared";
 import { barterRequests, scoringProfiles } from "../db/schema";
 import { fail, parseBody, type AppDeps, type AppEnv } from "../context";
@@ -29,7 +29,7 @@ export function scoringRoutes(deps: AppDeps) {
 
     /** فهرست معیارها، نمونه‌ها و قالب‌ها برای ویرایشگر. */
     .get("/catalog", async (c) => c.json({
-      kinds: CRITERION_KINDS.map((k) => ({ kind: k, label: CRITERION_KIND_LABELS[k], hint: CRITERION_KIND_HINTS[k] })),
+      kinds: CRITERION_KINDS.filter((k) => !RETIRED_KINDS.includes(k)).map((k) => ({ kind: k, label: CRITERION_KIND_LABELS[k], hint: CRITERION_KIND_HINTS[k] })),
       siteSignals: SITE_SIGNALS.map((s) => ({ id: s, label: SITE_SIGNAL_LABELS[s] })),
       presets: CRITERION_PRESETS.map((p) => ({ key: p.key, title: p.title, criterion: p.build() })),
       templates: SCORING_TEMPLATES.map((t) => ({ key: t.key, name: t.name, description: t.description, config: t.build() })),
@@ -134,7 +134,7 @@ export function scoringRoutes(deps: AppDeps) {
       const notes: string[] = [];
       await attachSiteText(body.config, [raw], (m) => notes.push(m));
       if (!raw.siteText && body.config.fetchSites) raw.siteText = await fetchSiteText(domain);
-      const facts = await buildFacts(deps, body.requestId, req.title, [raw]);
+      const facts = await buildFacts(deps, body.requestId, [raw]);
       const [r] = rankAll(body.config, [raw], facts, { keepExcluded: true });
       return c.json({ domain, existing: !!ex, siteRead: !!raw.siteText, score: r.score, excluded: r.excluded, excludedReason: r.excludedReason, breakdown: r.breakdown, notes });
     });

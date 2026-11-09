@@ -7,6 +7,8 @@ import { runMigrations } from "./db/migrate";
 import { seed } from "./db/seed";
 import { users } from "./db/schema";
 import { hashPassword } from "./lib/password";
+import { useFetchTransportForTests } from "./lib/safe-fetch";
+useFetchTransportForTests();
 
 const url = process.env.TEST_DATABASE_URL;
 
@@ -100,7 +102,7 @@ describe.skipIf(!url)("scoring profiles and discovery customisation", () => {
       if (String(u).includes("omdeh-sound.ir")) return new Response("<html><body>عمده فروشی تجهیزات صوتی - نماد اعتماد enamad.ir - گارانتی معتبر</body></html>", { headers: { "content-type": "text/html" } });
       return real(u, init);
     });
-    vi.spyOn(await import("./integrations/reach"), "assertPublicUrl").mockImplementation(async (raw: string) => new URL(raw));
+    useFetchTransportForTests({ trustHost: (h) => h.endsWith("omdeh-sound.ir") });
     try {
       const cfg = { criteria: [{ kind: "site_signal", id: "e", label: "اینماد", weight: 50, params: { signal: "enamad" } }, { kind: "keyword", id: "k", label: "عمده", weight: 50, params: { keywords: ["عمده"], scopes: ["site"] } }], fetchSites: true };
       const res = await json(await call("/scoring/preview-domain", { method: "POST", cookie: sara, body: { requestId: reqId, config: cfg, domain: "https://www.omdeh-sound.ir/x" } }));
@@ -116,7 +118,7 @@ describe.skipIf(!url)("scoring profiles and discovery customisation", () => {
       const state = await json(await call(`/discovery/${reqId}`, { cookie: sara }));
       expect(state.candidates.map((c: any) => [c.domain, c.score])).toEqual([["omdeh-sound.ir", 100], ["blocked.ir", 0]]);
       expect(state.candidates[1].aiReason).toContain("رد شد");
-    } finally { vi.unstubAllGlobals(); vi.restoreAllMocks(); }
+    } finally { vi.unstubAllGlobals(); vi.restoreAllMocks(); useFetchTransportForTests(); }
   });
 
   it("stores the effective profile on agent tasks and shows the user's criteria to the agent", async () => {
