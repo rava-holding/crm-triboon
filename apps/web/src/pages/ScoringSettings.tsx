@@ -11,6 +11,7 @@ import { useApp } from "../lib/store";
 import { barsFrom, useProfiles, useScoringCatalog, type DomainPreview, type PreviewCandidate, type ScoringCatalog } from "../lib/scoring";
 import { Chip, Combobox, EmptyHint, Field, Modal, ScoreRing, Select } from "../components/ui";
 import { RangeField, Switch, TagInput } from "../components/controls";
+import { COMING_SOON } from "../components/ScoringRunPanel";
 import { ScoreBreakdown } from "../components/ScoreBreakdown";
 import { ModelPicker } from "../components/ModelPicker";
 import { useConfirm } from "../components/ConfirmDialog";
@@ -198,8 +199,8 @@ function ProfileEditor({ profile, catalog, canEdit, onSaved }: { profile: Scorin
           <div className="space-y-2.5">
             {(Object.keys(SOURCE_LABELS) as (keyof typeof SOURCE_LABELS)[]).map((k) => (
               <div key={k} className="flex items-center justify-between gap-3 text-[12.5px] font-extrabold text-navy">
-                {SOURCE_LABELS[k]}
-                <Switch on={cfg.sources[k]} disabled={!canEdit} label={SOURCE_LABELS[k]} onChange={(v) => patch({ sources: { ...cfg.sources, [k]: v } })} />
+                {SOURCE_LABELS[k]}{COMING_SOON.includes(k) && <span className="ms-2 rounded-full bg-gold/15 px-1.5 py-0.5 text-[9px] font-extrabold text-gold-deep">به‌زودی</span>}
+                <Switch on={COMING_SOON.includes(k) ? false : cfg.sources[k]} disabled={!canEdit || COMING_SOON.includes(k)} label={SOURCE_LABELS[k]} onChange={(v) => patch({ sources: { ...cfg.sources, [k]: v } })} />
               </div>
             ))}
           </div>

@@ -24,6 +24,9 @@ export function useEffectiveConfig(profileId: number | null, overrides: ScoringO
   return { profile, config, profiles: list, loading: profiles.isPending };
 }
 
+/** منبع‌هایی که فعلاً غیرفعال و «به‌زودی»اند (در مودال و تنظیمات روشن نمی‌شوند). */
+export const COMING_SOON: readonly string[] = ["torob", "emalls"];
+
 const SOURCE_DEFS = [
   ["ai", "جست‌وجوی هوش مصنوعی", "یک یا چند مدل هوش مصنوعی هرکدام جدا با وب‌سرچ دنبال فروشگاه می‌گردند؛ مدل‌ها را خودتان انتخاب می‌کنید"],
   ["google", "گوگل", "جست‌وجوی گوگل با عبارت‌های نیاز"],
@@ -147,10 +150,17 @@ export function ScoringRunPanel({ profileId, onProfile, overrides, onOverrides }
               <h4 className="text-[12.5px] font-black text-navy-deep">منبع‌ها و فیلترها</h4>
               <h5 className="mb-2 mt-3 text-[11.5px] font-extrabold text-navy">کاندیدها از کجا پیدا شوند؟</h5>
               <div className="flex flex-wrap gap-1.5">
-                {SOURCE_DEFS.filter(([k]) => available[k]).map(([k, label, tip]) => (
-                  <button key={k} aria-pressed={src[k]} title={tip} onClick={() => set({ sources: { ...(overrides.sources ?? {}), [k]: !src[k] } })}
-                    className={`inline-flex items-center gap-1.5 rounded-full border py-1 pe-3 text-[11px] font-extrabold transition ${["google", "torob", "emalls", "ai"].includes(k) ? "ps-1.5" : "ps-3"} ${src[k] ? "border-vio bg-vio text-ink" : "border-navy/12 text-mist hover:text-navy"}`}><SourceLogo source={k} size={18} />{label}</button>
-                ))}
+                {SOURCE_DEFS.filter(([k]) => available[k] || COMING_SOON.includes(k)).map(([k, label, tip]) => {
+                  const soon = COMING_SOON.includes(k);
+                  return (
+                    <button key={k} type="button" aria-pressed={!soon && src[k]} aria-disabled={soon} disabled={soon} title={soon ? `${label}: به‌زودی فعال می‌شود` : tip}
+                      onClick={() => set({ sources: { ...(overrides.sources ?? {}), [k]: !src[k] } })}
+                      className={`inline-flex items-center gap-1.5 rounded-full border py-1 pe-3 text-[11px] font-extrabold transition ${["google", "torob", "emalls", "ai"].includes(k) ? "ps-1.5" : "ps-3"} ${soon ? "cursor-not-allowed border-dashed border-navy/15 text-mist/70" : src[k] ? "border-vio bg-vio text-ink" : "border-navy/12 text-mist hover:text-navy"}`}>
+                      <span className={soon ? "opacity-50 grayscale" : ""}><SourceLogo source={k} size={18} /></span>{label}
+                      {soon && <span className="rounded-full bg-gold/15 px-1.5 py-0.5 text-[9px] font-extrabold text-gold-deep">به‌زودی</span>}
+                    </button>
+                  );
+                })}
               </div>
               {src.ai && available.ai && (
                 <div className="mt-3 rounded-2xl border border-vio/20 bg-vio/5 p-3">
@@ -159,9 +169,9 @@ export function ScoringRunPanel({ profileId, onProfile, overrides, onOverrides }
                   {src.aiModels.length === 0 && <p className="mt-2 text-[10.5px] font-bold text-gold-deep">حداقل یک مدل انتخاب کنید، وگرنه این منبع کاری نمی‌کند.</p>}
                 </div>
               )}
-              {SOURCE_DEFS.some(([k]) => !available[k]) && (
+              {SOURCE_DEFS.some(([k]) => !available[k] && !COMING_SOON.includes(k)) && (
                 <p className="mt-2 text-[10.5px] font-bold leading-5 text-mist">
-                  غیرفعال: {SOURCE_DEFS.filter(([k]) => !available[k]).map(([, label]) => label).join("، ")}. {can("discovery.configure") ? "از تنظیمات کشف تأمین‌کننده روشن می‌شوند." : "مدیر سیستم باید در تنظیمات روشن‌شان کند."}
+                  غیرفعال: {SOURCE_DEFS.filter(([k]) => !available[k] && !COMING_SOON.includes(k)).map(([, label]) => label).join("، ")}. {can("discovery.configure") ? "از تنظیمات کشف تأمین‌کننده روشن می‌شوند." : "مدیر سیستم باید در تنظیمات روشن‌شان کند."}
                 </p>
               )}
             </div>
