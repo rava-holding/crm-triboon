@@ -206,4 +206,17 @@ describe.skipIf(!url)("web discovery with AI scoring", () => {
     expect((await call(`/requests/${reqId}/leads`, { method: "POST", cookie: admin, body: { supplierIds: ["00000000-0000-4000-8000-000000000000"] } })).status).toBe(409);
     await db.execute(sql`update barter_requests set status = 'open' where id = ${reqId}`);
   });
+
+  it("saves a web candidate as a supplier without a lead and keeps it out of the queue", async () => {
+    const [job] = await db.execute<{ id: number }>(sql`insert into discovery_jobs (request_id, status, query) values (${reqId}, 'done', 'q') returning id`);
+    const [cand] = await db.execute<{ id: number }>(sql`insert into discovery_candidates (job_id, request_id, name, domain, source, score) values (${job.id}, ${reqId}, 'فروشگاه ذخیره', 'saved-later.ir', 'torob', 70) returning id`);
+    const r = await json(await call("/discovery/save", { method: "POST", cookie: sara, body: { ids: [cand.id] } }));
+    expect(r).toMatchObject({ saved: 1 });
+    const [sup] = await db.execute<{ id: string }>(sql`select id from suppliers where domain = 'saved-later.ir'`);
+    expect(sup).toBeTruthy();
+    expect((await db.execute<{ n: number }>(sql`select count(*)::int n from leads where supplier_id = ${sup.id}`))[0].n).toBe(0);
+    expect((await db.execute<{ status: string }>(sql`select status from discovery_candidates where id = ${cand.id}`))[0].status).toBe("saved");
+    // دوباره ذخیره‌کردن همان ردیف بی‌اثر است
+    expect(await json(await call("/discovery/save", { method: "POST", cookie: sara, body: { ids: [cand.id] } }))).toMatchObject({ saved: 0 });
+  });
 });

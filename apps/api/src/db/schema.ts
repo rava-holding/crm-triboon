@@ -496,7 +496,7 @@ export const settlementLines = pgTable("settlement_lines", {
 
 /* ---------- فاز ۴: کشف از وب و هوش مصنوعی ---------- */
 export const discoveryStatusEnum = pgEnum("discovery_status", ["running", "done", "failed", "waiting_agent", "cancelled"]);
-export const candidateStatusEnum = pgEnum("candidate_status", ["pending", "approved", "rejected"]);
+export const candidateStatusEnum = pgEnum("candidate_status", ["pending", "approved", "rejected", "saved"]);
 
 export const aiUsage = pgTable("ai_usage", {
   id: bigserial("id", { mode: "number" }).primaryKey(),

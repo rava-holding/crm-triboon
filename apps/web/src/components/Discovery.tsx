@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { useNavigate, useSearchParams, Link } from "react-router";
-import { ArrowLeftRight, CalendarClock, Check, CheckCheck, ClipboardList, ExternalLink, Globe, ListPlus, Loader2, Package, Radar, RefreshCw, Search, Sparkles, Users, Wallet, X } from "lucide-react";
+import { ArrowLeftRight, Bookmark, CalendarClock, Check, CheckCheck, ClipboardList, ExternalLink, Globe, ListPlus, Loader2, Package, Radar, RefreshCw, Search, Sparkles, Users, Wallet, X } from "lucide-react";
 import { PRIORITY_LABELS, faNum, fmtShort, formatJalali, isoToJalali, type BreakdownItem, type CandidateDto, type CompanyProfileDto, type RequestDetailDto, type RequestItemDto, type ScoringOverrides } from "@triboon/shared";
 import { api, ApiError } from "../lib/api";
 import { useConfirm } from "./ConfirmDialog";
@@ -104,6 +104,11 @@ export default function Discovery() {
     mutationFn: async (ids: number[]) => { for (let i = 0; i < ids.length; i += 100) await api("/discovery/decide", { method: "POST", body: { ids: ids.slice(i, i + 100), action: "reject" } }); return ids; },
     onSuccess: (ids) => { done(); setPicked((s) => new Set([...s].filter((k) => !ids.includes(Number(k.slice(2)))))); setDetail(null); toast(`${faNum(ids.length)} مورد از فهرست حذف شد`, "success"); },
     onError: (e) => toast(e instanceof ApiError ? e.message : "انجام نشد", "danger"),
+  });
+  const save = useMutation({
+    mutationFn: async (ids: number[]) => { let n = 0; for (let i = 0; i < ids.length; i += 100) n += (await api<{ saved: number }>("/discovery/save", { method: "POST", body: { ids: ids.slice(i, i + 100) } })).saved; return { n, ids }; },
+    onSuccess: ({ n, ids }) => { done(); qc.invalidateQueries({ queryKey: ["suppliers"] }); setPicked((s) => new Set([...s].filter((k) => !ids.includes(Number(k.slice(2)))))); setDetail(null); toast(n ? `${faNum(n)} فروشگاه به تأمین‌کننده‌ها اضافه شد؛ برای نیازهای دیگر هم پیشنهاد می‌شود` : "موردی ذخیره نشد", n ? "success" : "info"); },
+    onError: (e) => toast(e instanceof ApiError ? e.message : "ذخیره نشد", "danger"),
   });
   const askReject = async (ids: number[]) => {
     if (await confirm.yes({ title: `${faNum(ids.length)} فروشگاه رد شود؟`, message: "برای این نیاز دوباره پیشنهاد نمی‌شوند.", confirmLabel: "بله، رد شود", danger: true })) reject.mutate(ids);
@@ -247,6 +252,11 @@ export default function Discovery() {
             <ListPlus size={16} /> افزودن {faNum(picked.size)} مورد به پایپ‌لاین
           </button>
           {[...picked].some((k) => k.startsWith("w:")) && (
+            <HoverTip text="ذخیره برای بعد: بدون سرنخ به تأمین‌کننده‌ها می‌رود و برای نیازهای دیگر هم پیشنهاد می‌شود">
+              <button type="button" aria-label="ذخیره برای بعد" onClick={() => save.mutate([...picked].filter((k) => k.startsWith("w:")).map((k) => Number(k.slice(2))))} disabled={approve.isPending || reject.isPending || save.isPending} className="grid size-12 place-items-center rounded-full bg-panel text-mist shadow-xl ring-1 ring-navy/10 transition hover:text-mint-deep"><Bookmark size={16} /></button>
+            </HoverTip>
+          )}
+          {[...picked].some((k) => k.startsWith("w:")) && (
             <HoverTip text="رد نتایج وبِ انتخاب‌شده">
               <button type="button" aria-label="رد" onClick={() => void askReject([...picked].filter((k) => k.startsWith("w:")).map((k) => Number(k.slice(2))))} disabled={approve.isPending || reject.isPending} className="grid size-12 place-items-center rounded-full bg-panel text-mist shadow-xl ring-1 ring-navy/10 transition hover:text-rose-soft"><X size={16} /></button>
             </HoverTip>
@@ -314,7 +324,12 @@ export default function Discovery() {
               <button onClick={() => approve.mutate([detail.key])} disabled={approve.isPending} className="btn-triboon w-full justify-center py-3 text-[12.5px]"><ListPlus size={15} /> افزودن به پایپ‌لاین</button>
               <div className="mt-2 flex items-center justify-between">
                 <button onClick={() => navigate(`/pipeline?request=${requestId}`)} className="text-[11px] font-extrabold text-mist hover:text-navy">رفتن به پایپ‌لاین</button>
-                {detail.kind === "web" && <button onClick={() => void askReject([detail.c.id])} className="text-[11px] font-extrabold text-mist hover:text-rose-soft">رد این فروشگاه</button>}
+                {detail.kind === "web" && (
+                  <span className="flex items-center gap-3">
+                    <button onClick={() => save.mutate([detail.c.id])} disabled={save.isPending} className="text-[11px] font-extrabold text-mist hover:text-mint-deep">ذخیره برای بعد</button>
+                    <button onClick={() => void askReject([detail.c.id])} className="text-[11px] font-extrabold text-mist hover:text-rose-soft">رد این فروشگاه</button>
+                  </span>
+                )}
               </div>
             </footer>
           </>

@@ -21,6 +21,7 @@ import { attachSiteText, buildFacts, rankAll, type RawCandidate } from "../scori
 import { asc } from "drizzle-orm";
 import { HTTPException } from "hono/http-exception";
 import { enrichMany, enrichTopCandidates, loadProfiles, syncProfileContacts } from "../discovery/enrich";
+import { suggestSupplierProducts } from "../catalog/tagging";
 import { cleanQueries, loadRequestForQuery, prepareQueries, resolveQueries, suggestQueries } from "../discovery/queries";
 import { OverridesSchema } from "../scoring/schema";
 
@@ -293,6 +294,40 @@ export function discoveryRoutes(deps: AppDeps) {
         job: job ? { id: job.id, kind: job.kind, status: job.status, query: job.query, log: job.log, aiScored: job.aiScored, profileId: job.profileId, profileName: profileName, extras: job.profileSnapshot ? { extraQueries: sanitizeConfig(job.profileSnapshot).extraQueries, fetchSites: sanitizeConfig(job.profileSnapshot).fetchSites } : null, startedAt: job.startedAt.toISOString(), finishedAt: job.finishedAt?.toISOString() ?? null } : null,
         candidates: candidates.map((x) => ({ id: x.id, name: x.name, domain: x.domain, city: x.city, source: x.source, evidence: x.evidence, score: x.score, aiReason: x.aiReason, agentLog: x.agentLog, existing: !!x.existingSupplierId, breakdown: x.breakdown ?? null, profile: profiles.get(x.domain) ?? null })),
       });
+    })
+
+    /**
+     * «ذخیره برای بعد»: فروشگاه بدون سرنخ به تأمین‌کننده‌ها اضافه می‌شود (برای نیازهای دیگر هم کاربرد دارد)،
+     * از صف این نیاز بیرون می‌رود و برایش تحقیق و پیشنهاد محصول کاتالوگ اجرا می‌شود.
+     */
+    .post("/save", async (c) => {
+      const body = await parseBody(c, z.object({ ids: z.array(z.number().int().positive()).min(1).max(100) }));
+      const rows = await db.select().from(discoveryCandidates).where(and(inArray(discoveryCandidates.id, body.ids), eq(discoveryCandidates.status, "pending")));
+      const saved: { supplierId: string; domain: string; name: string }[] = [];
+      let skippedDnc = 0;
+      await db.transaction(async (tx) => {
+        for (const r of rows) {
+          const [claim] = await tx.update(discoveryCandidates).set({ status: "saved", decidedBy: c.var.user.id }).where(and(eq(discoveryCandidates.id, r.id), eq(discoveryCandidates.status, "pending"))).returning({ id: discoveryCandidates.id });
+          if (!claim) continue;
+          let [ex] = await tx.select({ id: suppliers.id, dnc: suppliers.doNotContact }).from(suppliers).where(eq(suppliers.domain, r.domain));
+          if (ex?.dnc) { skippedDnc++; continue; }
+          if (!ex) {
+            const [made] = await tx.insert(suppliers).values({ name: (/torob|emalls|agent:/.test(r.source) && r.name.trim()) || r.domain, nameKey: squashKey(r.domain), domain: r.domain, city: r.city, source: "ai", notes: `ذخیره‌شده از کشف (${r.source}): ${r.name}` }).onConflictDoNothing().returning({ id: suppliers.id });
+            ex = made ? { id: made.id, dnc: false } : (await tx.select({ id: suppliers.id, dnc: suppliers.doNotContact }).from(suppliers).where(eq(suppliers.domain, r.domain)))[0];
+          }
+          if (!ex) continue;
+          await tx.update(discoveryCandidates).set({ existingSupplierId: ex.id }).where(eq(discoveryCandidates.id, r.id));
+          saved.push({ supplierId: ex.id, domain: r.domain, name: r.name });
+        }
+        await audit(tx, { actorId: c.var.user.id, action: "discovery_save", entity: "discovery", after: { ids: rows.map((r) => r.id), saved: saved.length, skippedDnc } });
+      });
+      // تحقیق دربارهٔ شرکت و پیشنهاد محصول برای تأمین‌کنندهٔ تازه (پس‌زمینه؛ خطا کار را خراب نمی‌کند)
+      void (async () => {
+        await enrichMany(deps, saved.map((x) => ({ domain: x.domain, name: x.name })), { force: false }).catch(() => undefined);
+        for (const x of saved) await suggestSupplierProducts(deps, x.supplierId).catch(() => undefined);
+      })();
+      await Promise.all(saved.map((x) => syncProfileContacts(deps, x.domain).catch(() => undefined)));
+      return c.json({ saved: saved.length, skippedDnc });
     })
 
     /** تأیید دسته‌ای = ساخت تأمین‌کننده (اگر نبود) + سرنخ در مرحلهٔ «جدید» برای کاربر جاری. رد = حذف از صف. */
