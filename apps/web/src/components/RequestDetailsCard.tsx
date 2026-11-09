@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { useSearchParams } from "react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useConfirm } from "./ConfirmDialog";
 import { Link2, Pencil, Save } from "lucide-react";
@@ -35,10 +36,18 @@ export function RequestDetailsCard({ r }: { r: RequestDetailDto }) {
   const filters = useQuery({ queryKey: ["suppliers", "filters"], queryFn: () => api<SupplierFiltersDto>("/suppliers/filters"), staleTime: 10 * 60_000, enabled: ops && editing });
   const refresh = () => { for (const k of ["requests", "dashboard", "leads"]) qc.invalidateQueries({ queryKey: [k] }); };
 
+  const [params, setParams] = useSearchParams();
   const start = () => {
     setTitle(r.title); setPicked(r.products); setCategoryId(r.categoryId ? String(r.categoryId) : ""); setOrgId(r.organizationId ? String(r.organizationId) : ""); setQty(r.quantity ?? "");
     setValue(r.estimatedValue ? fmtInput(String(r.estimatedValue)) : ""); setDescription(r.description ?? ""); setPriority(r.priority); setKind(r.kind ?? ""); setDueDate(r.dueDate ?? ""); setLinks(r.links); setFiles([]); setErr(null); setEditing(true);
   };
+  // لینک «تکمیل مشخصات» (?edit=1) ویرایش را خودکار باز می‌کند و پارامتر را پاک می‌کند
+  useEffect(() => {
+    if (params.get("edit") !== "1") return;
+    if (r.canEdit) start();
+    const next = new URLSearchParams(params); next.delete("edit"); setParams(next, { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [params]);
 
   const save = useMutation({
     mutationFn: async () => {

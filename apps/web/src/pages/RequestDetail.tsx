@@ -13,6 +13,7 @@ import { useApp, usePageTitle } from "../lib/store";
 import { useConfirm } from "../components/ConfirmDialog";
 import { Avatar, Chip, colorFor, EmptyHint, HoverTip, Select } from "../components/ui";
 import { RequestDetailsCard } from "../components/RequestDetailsCard";
+import { NeedMoreInfo } from "../components/RequestExtras";
 
 /** آیکون و رنگ دکمهٔ وضعیت؛ با تغییر وضعیت عوض می‌شود. */
 const STATUS_ICON: Record<RequestStatus, { Icon: typeof CircleDot; cls: string }> = {
@@ -196,6 +197,7 @@ export default function RequestDetailPage() {
             {cards.length === 0 && (
               <div className="space-y-3 py-4 text-center">
                 <EmptyHint icon={<Radar size={20} />} text="هنوز تأمین‌کننده‌ای به این نیاز اضافه نشده" />
+                <NeedMoreInfo r={r} />
                 {r.status !== "done" && r.status !== "cancelled" && (
                   <Link to={`/discovery?request=${r.id}`} className="btn-triboon px-5 py-2.5 text-[12.5px]"><Radar size={15} /> شروع کشف تأمین‌کننده</Link>
                 )}

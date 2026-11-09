@@ -2,11 +2,12 @@ import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { useNavigate, useSearchParams, Link } from "react-router";
 import { ArrowLeftRight, Bookmark, CalendarClock, Check, CheckCheck, ClipboardList, ExternalLink, Globe, ListPlus, Loader2, Package, Radar, RefreshCw, Search, Sparkles, Users, Wallet, X } from "lucide-react";
-import { PRIORITY_LABELS, faNum, fmtShort, formatJalali, isoToJalali, type BreakdownItem, type CandidateDto, type CompanyProfileDto, type RequestDetailDto, type RequestItemDto, type ScoringOverrides } from "@triboon/shared";
+import { PRIORITY_LABELS, faNum, requestInfoGap, fmtShort, formatJalali, isoToJalali, type BreakdownItem, type CandidateDto, type CompanyProfileDto, type RequestDetailDto, type RequestItemDto, type ScoringOverrides } from "@triboon/shared";
 import { api, ApiError } from "../lib/api";
 import { useConfirm } from "./ConfirmDialog";
 import { useApp } from "../lib/store";
 import { SourceLogo } from "./SourceLogos";
+import { NeedMoreInfo } from "./RequestExtras";
 import { Chip, Combobox, PRIORITY_TONE, DetailModeToggle, Drawer, EmptyHint, HoverTip, ListSkeleton, ScoreRing } from "./ui";
 import { ScoringRunPanel, emptyOverrides, hasOverrides, useEffectiveConfig } from "./ScoringRunPanel";
 import { ScoreBreakdown } from "./ScoreBreakdown";
@@ -184,9 +185,11 @@ export default function Discovery() {
         )}
       </section>
 
-      {req.data && !req.data.products.length && !req.data.categoryId && (
+      {req.data && !req.data.products.length && !req.data.categoryId && !requestInfoGap(req.data).low && (
         <p className="text-[11px] font-bold leading-6 text-mist"><b className="block text-gold-deep">این نیاز محصول ندارد؛ پیشنهادها فقط از روی سابقهٔ تماس و توافق‌اند و ممکن است بی‌ربط باشند. برای نتیجهٔ دقیق‌تر محصول را مشخص کنید یا جست‌وجو کنید.</b></p>
       )}
+
+      {req.data && <NeedMoreInfo r={req.data} />}
 
       {requestId && <WebDiscovery requestId={requestId} profileId={eff.profile?.id ?? null} overrides={overrides} q={web} />}
 

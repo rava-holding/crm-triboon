@@ -1,7 +1,25 @@
 import { useEffect, useRef, useState } from "react";
-import { FileText, Link2, Loader2, Paperclip, Trash2, X } from "lucide-react";
-import { faNum } from "@triboon/shared";
-import { Modal } from "./ui";
+import { Link } from "react-router";
+import { AlertTriangle, FileText, Link2, Loader2, Paperclip, Pencil, Trash2, X } from "lucide-react";
+import { faNum, requestInfoGap, type RequestDetailDto } from "@triboon/shared";
+import { HoverTip, Modal } from "./ui";
+
+/** هشدار نرم: نیاز کم‌اطلاعات است و کشف نتیجهٔ ضعیفی می‌دهد. کشف را قفل نمی‌کند؛ با تکمیل نیاز خودکار می‌رود. */
+export function NeedMoreInfo({ r }: { r: Pick<RequestDetailDto, "id" | "title" | "products" | "description" | "searchQueries" | "status" | "canEdit"> }) {
+  const gap = requestInfoGap(r);
+  if (!gap.low) return null;
+  return (
+    <div role="status" className="flex items-center gap-2 rounded-xl bg-gold/12 px-3 py-2 text-[11.5px] font-bold text-gold-deep">
+      <AlertTriangle size={14} className="shrink-0" aria-hidden />
+      <span className="min-w-0 flex-1">{gap.text}</span>
+      {r.canEdit && (
+        <HoverTip text="تکمیل مشخصات نیاز">
+          <Link to={`/request/${r.id}?edit=1`} aria-label="تکمیل مشخصات نیاز" className="grid size-7 shrink-0 place-items-center rounded-full bg-gold/15 transition hover:bg-gold/25"><Pencil size={13} /></Link>
+        </HoverTip>
+      )}
+    </div>
+  );
+}
 
 export interface LinkItem { url: string; title: string | null }
 
