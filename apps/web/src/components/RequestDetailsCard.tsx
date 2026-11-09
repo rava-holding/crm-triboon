@@ -8,7 +8,7 @@ import { api, ApiError, uploadFile } from "../lib/api";
 import { useCan } from "../lib/auth";
 import { useApp } from "../lib/store";
 import { ProductCategoryPick, ProductPicker, categoryOptions, type ProductLite } from "./CatalogParts";
-import { Chip, ChipChoice, Combobox, Field, MoneyInput, PRIORITY_TONE, Select } from "./ui";
+import { Chip, ChipChoice, Combobox, Field, FormActions, Modal, MoneyInput, PRIORITY_TONE, Select } from "./ui";
 import { JalaliDateInput } from "./JalaliDateInput";
 import { AttachmentGrid, FilePicker, LinksEditor, PendingFiles, type LinkItem } from "./RequestExtras";
 
@@ -74,6 +74,17 @@ export function RequestDetailsCard({ r }: { r: RequestDetailDto }) {
     if (await confirm.yes({ title: "پیوست حذف شود؟", message: f ? `«${f.filename}» برای همیشه حذف می‌شود.` : undefined, confirmLabel: "حذف پیوست", danger: true })) del.mutate(id);
   };
 
+  // تغییرِ داده‌نشده بدون پرسش بسته می‌شود؛ وگرنه از کاربر تأیید می‌گیریم
+  const dirty = editing && (title !== r.title || description !== (r.description ?? "") || qty !== (r.quantity ?? "") || priority !== r.priority || kind !== (r.kind ?? "") || dueDate !== (r.dueDate ?? "")
+    || categoryId !== (r.categoryId ? String(r.categoryId) : "") || orgId !== (r.organizationId ? String(r.organizationId) : "") || files.length > 0
+    || picked.map((x) => x.id).join() !== r.products.map((x) => x.id).join() || JSON.stringify(links) !== JSON.stringify(r.links)
+    || value !== (r.estimatedValue ? fmtInput(String(r.estimatedValue)) : ""));
+  const closeEdit = async () => {
+    if (save.isPending) return;
+    if (dirty && !(await confirm.yes({ title: "تغییرها ذخیره نشده‌اند", message: "اگر ببندید، تغییرهای این فرم از بین می‌رود.", confirmLabel: "بله، ببند", danger: true }))) return;
+    setEditing(false);
+  };
+
   const createOrg = async (name: string) => {
     const o = await api<{ id: number; name: string }>("/catalog/organizations", { method: "POST", body: { name } });
     await qc.invalidateQueries({ queryKey: ["suppliers", "filters"] });
@@ -87,10 +98,10 @@ export function RequestDetailsCard({ r }: { r: RequestDetailDto }) {
     <section className="glass rounded-3xl p-5">
       <header className="mb-3 flex items-center gap-2">
         <h3 className="text-[14px] font-black text-navy-deep">مشخصات و پیوست‌ها</h3>
-        {r.canEdit && !editing && <button onClick={start} className="btn-ghost ms-auto px-3.5 py-1.5 text-[11.5px]"><Pencil size={13} /> ویرایش</button>}
+        {r.canEdit && <button onClick={start} className="btn-ghost ms-auto px-3.5 py-1.5 text-[11.5px]"><Pencil size={13} /> ویرایش</button>}
       </header>
 
-      {!editing ? (
+      {(
         <div className="space-y-4">
           <dl className="flex flex-wrap gap-x-6 gap-y-2 text-[12px] font-bold">
             <div className="flex items-center gap-1.5"><dt className="text-mist">اولویت:</dt><dd><Chip tone={PRIORITY_TONE[r.priority]}>{PRIORITY_LABELS[r.priority]}</Chip></dd></div>
@@ -121,8 +132,12 @@ export function RequestDetailsCard({ r }: { r: RequestDetailDto }) {
             </div>
           )}
         </div>
-      ) : (
-        <div className="space-y-3.5">
+      )}
+
+      {/* ویرایش در مودال؛ بستن با پس‌زمینه/Escape اگر تغییری داده شده باشد تأیید می‌گیرد */}
+      <Modal open={editing} onClose={() => void closeEdit()} wide label="ویرایش مشخصات نیاز">
+        <h3 className="mb-4 text-[15px] font-black text-navy-deep">ویرایش مشخصات نیاز</h3>
+        <form onSubmit={(e) => { e.preventDefault(); if (!save.isPending && title.trim().length >= 2) save.mutate(); }} className="space-y-3.5">
           <Field label="عنوان نیاز" error={err?.fields?.title}><input value={title} onChange={(e) => setTitle(e.target.value)} className="field" /></Field>
           {ops && (
             <div className="grid gap-3 sm:grid-cols-2">
@@ -162,12 +177,12 @@ export function RequestDetailsCard({ r }: { r: RequestDetailDto }) {
             <PendingFiles files={files} onRemove={(i) => setFiles((f) => f.filter((_, j) => j !== i))} />
           </Field>
           {err && <p className="rounded-xl bg-rose-soft/10 px-3 py-2 text-[11.5px] font-bold text-rose-deep">{err.message}</p>}
-          <div className="flex gap-2">
-            <button onClick={() => save.mutate()} disabled={save.isPending || title.trim().length < 2} className="btn-triboon px-5 py-2.5 text-[12.5px] disabled:opacity-50"><Save size={14} /> ذخیره</button>
-            <button onClick={() => setEditing(false)} className="btn-ghost px-4 py-2.5 text-[12.5px]">انصراف</button>
-          </div>
-        </div>
-      )}
+          <FormActions>
+            <button type="submit" disabled={save.isPending || title.trim().length < 2} className="btn-triboon px-5 py-2.5 text-[12.5px] disabled:opacity-50"><Save size={14} /> ذخیره</button>
+            <button type="button" onClick={() => void closeEdit()} className="btn-ghost px-4 py-2.5 text-[12.5px]">انصراف</button>
+          </FormActions>
+        </form>
+      </Modal>
     </section>
   );
 }
