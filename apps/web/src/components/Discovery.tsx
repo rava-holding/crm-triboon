@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useSearchParams, Link } from "react-router";
 import { ArrowLeftRight, CalendarClock, Check, ClipboardList, ExternalLink, Globe, ListPlus, Loader2, Package, Radar, Search, Sparkles, Users, Wallet, X } from "lucide-react";
 import { PRIORITY_LABELS, faNum, fmtShort, formatJalali, isoToJalali, type BreakdownItem, type CandidateDto, type CompanyProfileDto, type RequestDetailDto, type RequestItemDto, type ScoringOverrides } from "@triboon/shared";
 import { api, ApiError } from "../lib/api";
+import { useConfirm } from "./ConfirmDialog";
 import { useApp } from "../lib/store";
 import { SourceLogo } from "./SourceLogos";
 import { Chip, Combobox, PRIORITY_TONE, DetailModeToggle, Drawer, EmptyHint, HoverTip, ScoreRing } from "./ui";
@@ -40,17 +41,28 @@ export default function Discovery() {
   const cands = useQuery({
     queryKey: ["requests", requestId, "candidates", debounced, eff.profile?.id, eff.profile?.version, JSON.stringify(overrides)],
     queryFn: () => api<CandidateDto[]>("/scoring/preview", { method: "POST", body: { requestId, config: eff.config, ...(debounced ? { q: debounced } : {}) } }),
-    enabled: !!requestId && !!eff.config, placeholderData: keepPreviousData,
+    // نتیجهٔ قبلی فقط برای همان نیاز نگه داشته می‌شود؛ با تغییر نیاز، کارت‌های نیاز قبلی نمایش داده یا اضافه نمی‌شوند
+    enabled: !!requestId && !!eff.config, placeholderData: (prev, prevQuery) => (prevQuery?.queryKey[1] === requestId ? prev : undefined),
   });
 
-  useEffect(() => setPicked(new Set()), [requestId]);
+  // با تغییر نیاز، همه‌چیز مربوط به نیاز قبلی ریست می‌شود
+  useEffect(() => { setPicked(new Set()); setDetail(null); setQ(""); setOverrides(emptyOverrides); }, [requestId]);
+  // نیاز پیش‌فرض در آدرس نوشته می‌شود تا با تغییر فهرست نیازها صفحه بی‌صدا به نیاز دیگری نپرد
+  useEffect(() => { if (!params.get("request") && requests.data?.[0]) setParams({ request: String(requests.data[0].id) }, { replace: true }); }, [params, requests.data, setParams]);
+  // انتخاب‌هایی که دیگر در فهرست دیده نمی‌شوند (جست‌وجو/حداقل امتیاز) از انتخاب خارج می‌شوند
+  useEffect(() => {
+    if (!cands.data || cands.isPlaceholderData) return;
+    const visible = new Set(cands.data.map((x) => x.supplierId));
+    setPicked((s) => (s.size && [...s].some((id) => !visible.has(id)) ? new Set([...s].filter((id) => visible.has(id))) : s));
+  }, [cands.data, cands.isPlaceholderData]);
 
   const add = useMutation({
     mutationFn: (ids: string[]) => api<{ added: number; skipped: number }>(`/requests/${requestId}/leads`, { method: "POST", body: { supplierIds: ids } }),
-    onSuccess: (r) => {
-      for (const k of ["requests", "leads", "dashboard"]) qc.invalidateQueries({ queryKey: [k] });
-      setPicked(new Set()); setDetail(null);
-      toast(`${faNum(r.added)} تأمین‌کننده به پایپ‌لاین اضافه شد`, "success");
+    onSuccess: (r, ids) => {
+      for (const k of ["requests", "leads", "dashboard", "discovery", "calls"]) qc.invalidateQueries({ queryKey: [k] });
+      // فقط همان‌هایی که اضافه شدند از انتخاب برمی‌دارند؛ بقیهٔ انتخاب کاربر می‌ماند
+      setPicked((s) => new Set([...s].filter((id) => !ids.includes(id)))); setDetail(null);
+      toast(r.added ? `${faNum(r.added)} تأمین‌کننده به پایپ‌لاین اضافه شد${r.skipped ? `؛ ${faNum(r.skipped)} مورد رد شد` : ""}` : "تأمین‌کننده‌ای اضافه نشد (قبلاً اضافه شده یا «تماس نگیرید» است)", r.added ? "success" : "info");
     },
     onError: (e) => toast(e instanceof ApiError ? e.message : "افزودن انجام نشد", "danger"),
   });
@@ -187,7 +199,7 @@ export default function Discovery() {
             </div>
             <footer className="border-t border-navy/8 p-4">
               <button onClick={() => add.mutate([detail.supplierId])} disabled={add.isPending} className="btn-triboon w-full justify-center py-3 text-[12.5px]"><ListPlus size={15} /> افزودن به پایپ‌لاین</button>
-              <button onClick={() => navigate("/pipeline")} className="mt-2 w-full text-center text-[11px] font-extrabold text-mist hover:text-navy">رفتن به پایپ‌لاین</button>
+              <button onClick={() => navigate(`/pipeline?request=${requestId}`)} className="mt-2 w-full text-center text-[11px] font-extrabold text-mist hover:text-navy">رفتن به پایپ‌لاین</button>
             </footer>
           </>
         )}
@@ -202,7 +214,7 @@ interface WebState {
   mode: "builtin" | "agent";
   searchQueries: string[];
   effectiveQueries: string[];
-  job: { id: number; kind: string; status: "running" | "done" | "failed" | "waiting_agent"; query: string; log: string[]; aiScored: boolean; profileName: string | null } | null;
+  job: { id: number; kind: string; status: "running" | "done" | "failed" | "waiting_agent" | "cancelled"; query: string; log: string[]; aiScored: boolean; profileName: string | null } | null;
   candidates: { id: number; name: string; domain: string; city: string | null; source: string; evidence: string | null; score: number; aiReason: string | null; agentLog: AgentLog | null; existing: boolean; breakdown: BreakdownItem[] | null; profile: CompanyProfileDto | null }[];
 }
 
@@ -227,7 +239,7 @@ function WebDiscovery({ requestId, profileId, overrides }: { requestId: number; 
       if (queryText.trim() !== savedQueries) await api(`/discovery/${requestId}/queries`, { method: "PUT", body: { queries: queryText.split("\n") } });
       return api("/discovery/start", { method: "POST", body: { requestId, profileId, force, ...(runMode ? { mode: runMode } : {}), ...(hasOverrides(overrides) ? { overrides } : {}) } });
     },
-    onSuccess: () => { setVague(null); qc.invalidateQueries({ queryKey: ["discovery", requestId] }); },
+    onSuccess: () => { setVague(null); return qc.invalidateQueries({ queryKey: ["discovery", requestId] }); },
     onError: (e) => {
       if (e instanceof ApiError && e.body?.needsDetail) { setVague(e.message); return; }
       toast(e instanceof ApiError ? e.message : "شروع نشد", "danger");
@@ -246,14 +258,27 @@ function WebDiscovery({ requestId, profileId, overrides }: { requestId: number; 
     onSuccess: (r) => { qc.invalidateQueries({ queryKey: ["discovery", requestId] }); toast(`${faNum(r.rescored)} کاندید با «${r.profile}» دوباره امتیاز گرفت${r.hidden ? ` · ${faNum(r.hidden)} مورد فیلتر را رد کرد (امتیاز ۰)` : ""}`, "success"); },
     onError: (e) => toast(e instanceof ApiError ? e.message : "امتیازدهی دوباره انجام نشد", "danger"),
   });
+  const confirm = useConfirm();
+  const askReject = async () => {
+    if (await confirm.yes({ title: `${faNum(picked.size)} فروشگاه رد شود؟`, message: "برای این نیاز دوباره پیشنهاد نمی‌شوند.", confirmLabel: "بله، رد شود", danger: true })) decide.mutate("reject");
+  };
   const [openWhy, setOpenWhy] = useState<number | null>(null);
   const [openProfile, setOpenProfile] = useState<number | null>(null);
   const decide = useMutation({
-    mutationFn: (action: "approve" | "reject") => api<{ decided: number; leadsCreated: number }>("/discovery/decide", { method: "POST", body: { ids: [...picked], action } }),
+    // سرور هر بار حداکثر ۱۰۰ مورد می‌پذیرد؛ انتخاب بزرگ دسته‌دسته فرستاده می‌شود
+    mutationFn: async (action: "approve" | "reject") => {
+      const ids = [...picked];
+      const total = { decided: 0, leadsCreated: 0, skippedDnc: 0 };
+      for (let i = 0; i < ids.length; i += 100) {
+        const r = await api<{ decided: number; leadsCreated: number; skippedDnc?: number }>("/discovery/decide", { method: "POST", body: { ids: ids.slice(i, i + 100), action } });
+        total.decided += r.decided; total.leadsCreated += r.leadsCreated; total.skippedDnc += r.skippedDnc ?? 0;
+      }
+      return total;
+    },
     onSuccess: (r, action) => {
-      for (const k of ["discovery", "requests", "leads", "dashboard"]) qc.invalidateQueries({ queryKey: [k] });
+      for (const k of ["discovery", "requests", "leads", "dashboard", "calls"]) qc.invalidateQueries({ queryKey: [k] });
       setPicked(new Set());
-      toast(action === "approve" ? `${faNum(r.leadsCreated)} سرنخ به پایپ‌لاین اضافه شد` : "از صف حذف شد", "success");
+      toast(action === "approve" ? `${faNum(r.leadsCreated)} سرنخ به پایپ‌لاین اضافه شد${r.skippedDnc ? `؛ ${faNum(r.skippedDnc)} مورد «تماس نگیرید» بود` : ""}` : `${faNum(r.decided)} مورد از صف حذف شد`, "success");
     },
     onError: (e) => toast(e instanceof ApiError ? e.message : "انجام نشد", "danger"),
   });
@@ -262,7 +287,7 @@ function WebDiscovery({ requestId, profileId, overrides }: { requestId: number; 
   const waiting = job?.status === "waiting_agent";
   const agentMode = (runMode ?? q.data?.mode) === "agent";
   const cancelTask = useMutation({
-    mutationFn: () => api(`/discovery/tasks/${job!.id}/cancel`, { method: "POST", body: {} }),
+    mutationFn: () => api(job!.status === "running" ? `/discovery/jobs/${job!.id}/cancel` : `/discovery/tasks/${job!.id}/cancel`, { method: "POST", body: {} }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["discovery", requestId] }),
     onError: (e) => toast(e instanceof ApiError ? e.message : "لغو نشد", "danger"),
   });
@@ -276,7 +301,7 @@ function WebDiscovery({ requestId, profileId, overrides }: { requestId: number; 
         <span className="grid size-8 place-items-center rounded-xl bg-vio/10 text-vio"><Globe size={16} /></span>
         <div className="min-w-0 flex-1">
           <h3 className="text-[14px] font-black text-navy-deep">کشف از وب</h3>
-          <p className="text-[10.5px] font-bold text-mist">فروشگاه‌های آنلاین فروشندهٔ این نیاز از ترب (و منابع تنظیم‌شده) پیدا و برای تأیید شما در صف گذاشته می‌شوند.</p>
+          <p className="text-[10.5px] font-bold text-mist">فروشگاه‌های آنلاین فروشندهٔ این نیاز از منبع‌های فعال پیدا و برای تأیید شما در صف گذاشته می‌شوند.</p>
         </div>
       </header>
 
@@ -297,14 +322,14 @@ function WebDiscovery({ requestId, profileId, overrides }: { requestId: number; 
 
       <div className="flex flex-wrap items-center gap-3">
         <div className="flex rounded-xl bg-navy/5 p-0.5 text-[11px] font-black" role="group" aria-label="روش کشف">
-          {([["builtin", "خودکار", "سیستم خودش از ترب، ایمالز و گوگل می‌گردد، سایت‌ها را می‌خواند و با هوش مصنوعی امتیاز می‌دهد. نتیجه چند دقیقه بعد در صف تأیید است و کاری از شما نمی‌خواهد."], ["agent", "دستیار من", "دستیار هوش مصنوعی خودتان (Claude، ChatGPT یا Gemini که به MCP وصل است) جست‌وجو را انجام می‌دهد. بعد از زدن دکمه در همان دستیار بگویید «وظایف کشف باز را انجام بده». نتیجه و شرح روش کارش در صف تأیید می‌آید."]] as const).map(([m, label, tip]) => (
+          {([["builtin", "خودکار", "سیستم خودش از منبع‌های فعال پروفایل می‌گردد و امتیاز می‌دهد. نتیجه چند دقیقه بعد در صف تأیید است."], ["agent", "دستیار من", "دستیار هوش مصنوعی خودتان (Claude، ChatGPT یا Gemini که به MCP وصل است) جست‌وجو را انجام می‌دهد. بعد از زدن دکمه در همان دستیار بگویید «وظایف کشف باز را انجام بده». نتیجه و شرح روش کارش در صف تأیید می‌آید."]] as const).map(([m, label, tip]) => (
             <HoverTip key={m} text={tip}><button type="button" aria-pressed={(runMode ?? q.data?.mode) === m} onClick={() => setRunMode(m)} className={`rounded-lg px-3 py-1.5 transition ${(runMode ?? q.data?.mode) === m ? "bg-panel text-navy-deep shadow-sm ring-1 ring-navy/10" : "text-mist hover:text-navy"}`}>{label}</button></HoverTip>
           ))}
         </div>
         <p className="min-w-0 basis-full text-[10.5px] font-bold leading-5 text-mist sm:basis-auto sm:flex-1">
           {agentMode ? "دستیار هوش مصنوعی خودتان (Claude، ChatGPT یا Gemini) جست‌وجو را انجام می‌دهد." : "سیستم خودش از منبع‌های فعال (در «سفارشی‌سازی» دیده می‌شوند) می‌گردد و نتیجه چند دقیقه بعد در صف تأیید است."}
         </p>
-        {waiting && <button onClick={() => cancelTask.mutate()} disabled={cancelTask.isPending} className="px-3 py-2 text-[11.5px] font-black text-rose-deep">لغو وظیفه</button>}
+        {(waiting || running) && <button onClick={() => cancelTask.mutate()} disabled={cancelTask.isPending} className="px-3 py-2 text-[11.5px] font-black text-rose-deep">{waiting ? "لغو وظیفه" : "لغو کشف"}</button>}
         <button onClick={() => start.mutate(false)} disabled={running || waiting || start.isPending} className="btn-triboon px-5 py-2.5 text-[12.5px] disabled:opacity-60">
           {running ? <><Loader2 size={14} className="animate-spin" /> در حال کشف…</>
             : waiting ? <><Loader2 size={14} className="animate-spin" /> منتظر ایجنت…</>
@@ -320,7 +345,8 @@ function WebDiscovery({ requestId, profileId, overrides }: { requestId: number; 
       {job && job.log.length > 0 && (
         <ul className="space-y-0.5 text-[10.5px] font-bold text-mist">{job.log.map((l, i) => <li key={i}>• {l}</li>)}</ul>
       )}
-      {job?.status === "failed" && <p className="rounded-xl bg-rose-soft/10 px-3 py-2 text-[11.5px] font-bold text-rose-deep">کشف با خطا تمام شد؛ جزئیات بالا.</p>}
+      {job?.status === "failed" && <p className="rounded-xl bg-rose-soft/10 px-3 py-2 text-[11.5px] font-bold text-rose-deep">کشف ناموفق بود{job.log.length ? "؛ دلیلش بالاست" : ""}.</p>}
+      {job?.status === "cancelled" && <p className="rounded-xl bg-surface px-3 py-2 text-[11.5px] font-bold text-mist">کشف لغو شد.</p>}
 
       {cands.length > 0 && (
         <>
@@ -331,7 +357,7 @@ function WebDiscovery({ requestId, profileId, overrides }: { requestId: number; 
             {picked.size > 0 && (
               <span className="ms-auto flex gap-2">
                 <button onClick={() => decide.mutate("approve")} disabled={decide.isPending} className="btn-triboon px-4 py-1.5 text-[11.5px]"><Check size={13} /> تأیید {faNum(picked.size)} مورد</button>
-                <button onClick={() => decide.mutate("reject")} disabled={decide.isPending} className="btn-ghost px-3 py-1.5 text-[11.5px]"><X size={13} /> رد</button>
+                <button onClick={() => void askReject()} disabled={decide.isPending} className="btn-ghost px-3 py-1.5 text-[11.5px]"><X size={13} /> رد</button>
               </span>
             )}
           </div>

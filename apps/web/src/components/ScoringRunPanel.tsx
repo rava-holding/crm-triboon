@@ -59,7 +59,19 @@ export function ScoringRunPanel({ profileId, onProfile, overrides, onOverrides }
   const criteriaChips = config
     ? config.criteria.filter((c) => c.enabled && (shares[c.id] || c.mode !== "bonus")).sort((a, b) => (shares[b.id] ?? 0) - (shares[a.id] ?? 0))
     : [];
-  const set = (p: Partial<ScoringOverrides>) => onOverrides({ ...overrides, ...p });
+  // تغییری که مقدارش با خود پروفایل یکی است «تغییر» حساب نمی‌شود (وگرنه برگرداندن اسلایدر هم مدیر را مجبور به ذخیره می‌کرد)
+  const set = (p: Partial<ScoringOverrides>) => {
+    const next: ScoringOverrides = { ...overrides, ...p };
+    const w = Object.fromEntries(Object.entries(next.weights ?? {}).filter(([id, v]) => base.criteria.find((c) => c.id === id)?.weight !== v));
+    next.weights = Object.keys(w).length ? w : undefined;
+    const dis = (next.disable ?? []).filter((id) => base.criteria.find((c) => c.id === id)?.enabled);
+    next.disable = dis.length ? dis : undefined;
+    const src = Object.fromEntries(Object.entries(next.sources ?? {}).filter(([k, v]) => JSON.stringify((base.sources as unknown as Record<string, unknown>)[k]) !== JSON.stringify(v)));
+    next.sources = Object.keys(src).length ? src : undefined;
+    if (next.minScore === base.minScore) next.minScore = undefined;
+    if (next.fetchSites === base.fetchSites) next.fetchSites = undefined;
+    onOverrides(Object.fromEntries(Object.entries(next).filter(([, v]) => v !== undefined)) as ScoringOverrides);
+  };
 
   const saveAs = useMutation({
     mutationFn: () => api<ScoringProfile>("/scoring/profiles", { method: "POST", body: { name: saveName.trim(), config: config as ScoringConfig } }),
@@ -82,7 +94,7 @@ export function ScoringRunPanel({ profileId, onProfile, overrides, onOverrides }
 
       <Modal open={open} onClose={tryClose} wide label="سفارشی‌سازی امتیازدهی">
         <h3 className="text-[16px] font-black text-navy-deep">سفارشی‌سازی امتیازدهی</h3>
-        <p className="mt-1 text-[11px] font-bold text-mist">فقط برای همین جست‌وجو اعمال می‌شود، مگر آن را به‌عنوان پروفایل ذخیره کنید.</p>
+        <p className="mt-1 text-[11px] font-bold text-mist">{can("discovery.configure") ? "هر تغییر باید با یک نام ذخیره شود، یا به پروفایل برگردد." : "تغییرها فقط برای همین اجرا اعمال می‌شود."}</p>
         {/* پروفایل، نام سفارشی‌سازی جدید، ذخیره و بازگشت، همه در یک ردیف */}
         <form onSubmit={(e) => { e.preventDefault(); if (locked && saveName.trim().length >= 2) saveAs.mutate(); }} className="mt-3">
           <div className="flex flex-wrap items-center gap-2">
@@ -149,7 +161,7 @@ export function ScoringRunPanel({ profileId, onProfile, overrides, onOverrides }
               )}
               {SOURCE_DEFS.some(([k]) => !available[k]) && (
                 <p className="mt-2 text-[10.5px] font-bold leading-5 text-mist">
-                  غیرفعال: {SOURCE_DEFS.filter(([k]) => !available[k]).map(([, label]) => label).join("، ")}. {can("discovery.configure") ? "از تنظیمات کشف تأمین‌کننده روشن می‌شوند." : "مدیر باید در تنظیمات روشنشان کند."}
+                  غیرفعال: {SOURCE_DEFS.filter(([k]) => !available[k]).map(([, label]) => label).join("، ")}. {can("discovery.configure") ? "از تنظیمات کشف تأمین‌کننده روشن می‌شوند." : "مدیر سیستم باید در تنظیمات روشن‌شان کند."}
                 </p>
               )}
             </div>

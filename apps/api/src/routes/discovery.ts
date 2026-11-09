@@ -104,7 +104,7 @@ export function discoveryRoutes(deps: AppDeps) {
     .put("/:requestId/queries", async (c) => {
       const requestId = intParam(c.req.param("requestId"));
       if (!requestId) fail(404, "نیاز پیدا نشد");
-      const body = await parseBody(c, z.object({ queries: z.array(z.string().trim().max(120)).max(MAX_QUERIES) }));
+      const body = await parseBody(c, z.object({ queries: z.array(z.string().max(400)).max(40) }));
       const searchQueries = cleanQueries(body.queries);
       const [row] = await db.update(barterRequests).set({ searchQueries }).where(eq(barterRequests.id, requestId)).returning({ id: barterRequests.id });
       if (!row) fail(404, "نیاز پیدا نشد");

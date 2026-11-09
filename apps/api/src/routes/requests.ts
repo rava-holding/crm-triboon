@@ -165,14 +165,21 @@ export async function internalCandidates(deps: AppDeps, id: number, cfg: Scoring
         or exists (select 1 from supplier_products sp join products p on p.id = sp.product_id where sp.supplier_id = s.id and p.category_id in (select id from req_cats))
         or exists (select 1 from supplier_products sp join products p on p.id = sp.product_id join categories pc on pc.id = p.category_id where sp.supplier_id = s.id and coalesce(pc.parent_id, pc.id) in (select id from req_groups))
         or (not exists (select 1 from req_products) and not exists (select 1 from req_cats)))
-    order by (select count(*) from call_logs cl where cl.supplier_id = s.id) desc
+    -- سقف ۶۰۰ پیش از امتیازدهی: اول بهترین سطح تطابق (دقیق، هم‌دسته، هم‌گروه، بقیه)، بعد پرتماس‌تر، بعد شناسه برای ترتیب پایدار
+    order by
+      (case
+        when exists (select 1 from supplier_products sp where sp.supplier_id = s.id and sp.product_id in (select product_id from req_products)) then 0
+        when exists (select 1 from supplier_products sp join products p on p.id = sp.product_id where sp.supplier_id = s.id and p.category_id in (select id from req_cats)) then 1
+        when exists (select 1 from supplier_products sp join products p on p.id = sp.product_id join categories pc on pc.id = p.category_id where sp.supplier_id = s.id and coalesce(pc.parent_id, pc.id) in (select id from req_groups)) then 2
+        else 3 end),
+      (select count(*) from call_logs cl where cl.supplier_id = s.id) desc, s.id
     limit 600`);
   const facts = await supplierFacts(db, id, ids.map((r) => r.id));
   const need = await loadNeed(db, id);
   const list = [...facts.entries()].map(([supplierId, f]) => ({ supplierId, f: withTextMatch(f, need) }));
   const scored = list.map(({ supplierId, f }) => ({ supplierId, f, r: scoreCandidate(cfg, f) }))
     .filter((x) => !x.r.excluded && x.r.score >= cfg.minScore)
-    .sort((a, b) => b.r.score - a.r.score || (b.f.calls ?? 0) - (a.f.calls ?? 0)).slice(0, cfg.maxResults);
+    .sort((a, b) => b.r.score - a.r.score || (b.f.calls ?? 0) - (a.f.calls ?? 0) || a.supplierId.localeCompare(b.supplierId)).slice(0, cfg.maxResults);
   return scored.map(({ supplierId, f, r }) => {
     // سهم هر معیار از ۱۰۰ فقط بین معیارهایی که برای همین تأمین‌کننده قابل‌اجرا بودند
     const used = r.breakdown.filter((b) => b.mode === "bonus" && !b.skipped);
