@@ -10,6 +10,7 @@ export interface RequestInfoInput {
 export interface RequestInfoGap { low: boolean; text: string }
 
 const MIN_TITLE = 4;
+const TEXT = "برای اینکه نتیجه دقیق‌تری بگیرید، لطفاً اطلاعات محصول یا توضیحات نیازتان را کامل‌تر کنید.";
 const OK: RequestInfoGap = { low: false, text: "" };
 
 /**
@@ -23,10 +24,10 @@ export function requestInfoGap(r: RequestInfoInput): RequestInfoGap {
   const hasQueries = (r.searchQueries ?? []).some((q) => q.trim());
   if (hasQueries) return OK;
   if (!hasProduct && !hasDescription) {
-    return { low: true, text: "نیاز کم‌اطلاعات است؛ برای نتیجهٔ بهتر محصول یا توضیحات را کامل کنید." };
+    return { low: true, text: TEXT };
   }
   if (squashKey(r.title).length < MIN_TITLE && !hasDescription) {
-    return { low: true, text: "عنوان خیلی کوتاه است؛ توضیحات یا عبارت جست‌وجو را کامل کنید." };
+    return { low: true, text: TEXT };
   }
   return OK;
 }

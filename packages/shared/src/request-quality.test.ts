@@ -16,7 +16,7 @@ describe("requestInfoGap", () => {
   it("flags a very short title even with a product", () => {
     const g = requestInfoGap({ ...base, title: "رنگ", products: [{ id: 1 }] });
     expect(g.low).toBe(true);
-    expect(g.text).toContain("عنوان");
+    expect(g.text).toContain("کامل‌تر");
   });
   it("ignores blank description and finished needs", () => {
     expect(requestInfoGap({ ...base, description: "   " }).low).toBe(true);
