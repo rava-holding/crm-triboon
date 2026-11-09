@@ -189,7 +189,8 @@ export default function Discovery() {
         <p className="text-[11px] font-bold leading-6 text-mist"><b className="block text-gold-deep">این نیاز محصول ندارد؛ پیشنهادها فقط از روی سابقهٔ تماس و توافق‌اند و ممکن است بی‌ربط باشند. برای نتیجهٔ دقیق‌تر محصول را مشخص کنید یا جست‌وجو کنید.</b></p>
       )}
 
-      {req.data && <NeedMoreInfo r={req.data} />}
+      {req.data?.archivedAt && <p className="rounded-xl bg-surface px-3 py-2 text-[11.5px] font-bold text-mist">این نیاز آرشیو شده است؛ برای کشف و افزودن سرنخ ابتدا از آرشیو درش بیاورید.</p>}
+      {req.data && !req.data.archivedAt && <NeedMoreInfo r={req.data} />}
 
       {requestId && <WebDiscovery requestId={requestId} profileId={eff.profile?.id ?? null} overrides={overrides} q={web} />}
 

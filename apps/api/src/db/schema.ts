@@ -213,10 +213,14 @@ export const barterRequests = pgTable("barter_requests", {
   assignedBy: uuid("assigned_by").references(() => users.id),
   assignedAt: timestamp("assigned_at", { withTimezone: true }),
   status: requestStatusEnum("status").notNull().default("open"),
+  /** آرشیو: پرچم جدا از وضعیت؛ نیاز از فهرست‌ها و آمار کنار می‌رود ولی سابقه می‌ماند و قابل بازگردانی است. */
+  archivedAt: timestamp("archived_at", { withTimezone: true }),
+  archivedBy: uuid("archived_by").references(() => users.id),
   createdBy: uuid("created_by").references(() => users.id),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [
   index("requests_assignee_idx").on(t.assigneeId),
+  index("requests_archived_idx").on(t.archivedAt),
   index("requests_org_purpose_product_idx").on(t.organizationId, t.purpose, t.productId),
 ]);
 

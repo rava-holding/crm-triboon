@@ -1,4 +1,4 @@
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { squashKey } from "@triboon/shared";
 import type { AppDeps } from "../context";
 import { aiConfig, chatJsonDetailed } from "../ai/llm";
@@ -48,7 +48,7 @@ async function ruleVagueReason(deps: AppDeps, r: RequestForQuery): Promise<strin
   if (!r.product || squashKey(r.product) !== title) return null;
   const [row] = await deps.db.select({ n: sql<number>`count(*)::int` }).from(barterRequests)
     .innerJoin(products, eq(products.id, barterRequests.productId))
-    .where(and(eq(products.name, r.product), inArray(barterRequests.status, ["open", "in_progress"])));
+    .where(and(eq(products.name, r.product), inArray(barterRequests.status, ["open", "in_progress"]), isNull(barterRequests.archivedAt)));
   return (row?.n ?? 0) >= 2 && !r.description ? `عنوان نیاز همان محصول کلی «${r.product}» است و توضیحی هم ندارد` : null;
 }
 

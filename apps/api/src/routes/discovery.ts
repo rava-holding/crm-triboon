@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { and, desc, eq, inArray, lt, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, lt, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { applyOverrides, can, sanitizeConfig, squashKey, type ScoringOverrides } from "@triboon/shared";
 import { barterRequests, discoveryCandidates, discoveryJobs, leads, products, suppliers } from "../db/schema";
@@ -19,6 +19,7 @@ import { loadNeed } from "../scoring/need";
 import { suggestFromLeads } from "../catalog/tagging";
 import { attachSiteText, buildFacts, rankAll, type RawCandidate } from "../scoring/rank";
 import { asc } from "drizzle-orm";
+import { ARCHIVED_MSG } from "./requests";
 import { HTTPException } from "hono/http-exception";
 import { enrichMany, enrichTopCandidates, loadProfiles, syncProfileContacts } from "../discovery/enrich";
 import { suggestSupplierProducts } from "../catalog/tagging";
@@ -43,7 +44,8 @@ export function discoveryRoutes(deps: AppDeps) {
       if (running) fail(409, "کشف این نیاز هم‌اکنون در حال اجراست");
       const forQuery = await loadRequestForQuery(deps, requestId);
       if (!forQuery) fail(404, "نیاز پیدا نشد");
-      const [st] = await db.select({ status: barterRequests.status }).from(barterRequests).where(eq(barterRequests.id, requestId));
+      const [st] = await db.select({ status: barterRequests.status, archivedAt: barterRequests.archivedAt }).from(barterRequests).where(eq(barterRequests.id, requestId));
+      if (st?.archivedAt) fail(409, ARCHIVED_MSG);
       if (st && (st.status === "done" || st.status === "cancelled")) fail(409, "این نیاز بسته شده است؛ کشف برایش اجرا نمی‌شود");
       // نیاز مبهم قبل از خرج شدن زمان و هزینه متوقف می‌شود؛ کاربر عبارت می‌دهد یا با force ادامه می‌دهد
       const plan = await prepareQueries(deps, requestId, forQuery, force);
@@ -336,8 +338,8 @@ export function discoveryRoutes(deps: AppDeps) {
       const rows = await db.select().from(discoveryCandidates).where(and(inArray(discoveryCandidates.id, body.ids), eq(discoveryCandidates.status, "pending")));
       const reqIds = [...new Set(rows.map((r) => r.requestId))];
       if (body.action === "approve" && reqIds.length) {
-        const closed = await db.select({ id: barterRequests.id }).from(barterRequests).where(and(inArray(barterRequests.id, reqIds), inArray(barterRequests.status, ["done", "cancelled"])));
-        if (closed.length) fail(409, "این نیاز بسته شده است؛ کاندیدی به آن اضافه نمی‌شود");
+        const closed = await db.select({ id: barterRequests.id }).from(barterRequests).where(and(inArray(barterRequests.id, reqIds), or(inArray(barterRequests.status, ["done", "cancelled"]), isNotNull(barterRequests.archivedAt))));
+        if (closed.length) fail(409, "این نیاز بسته یا آرشیو شده است؛ کاندیدی به آن اضافه نمی‌شود");
       }
       let leadsCreated = 0, skippedDnc = 0, claimedRows: typeof rows = [];
       await db.transaction(async (tx) => {

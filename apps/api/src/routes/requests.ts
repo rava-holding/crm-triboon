@@ -82,8 +82,10 @@ const CreateBody = z.object({
 });
 const AddLeadsBody = z.object({ supplierIds: z.array(z.string().uuid("شناسه نامعتبر است")).min(1, "حداقل یک تأمین‌کننده انتخاب کنید").max(50) });
 
+export const ARCHIVED_MSG = "این نیاز آرشیو شده است؛ ابتدا از آرشیو درش بیاورید";
+
 export type ReqRow = {
-  assignee_id: string | null; assignee: string | null; assigned_at: string | null; assigned_by: string | null; status: RequestStatus;
+  assignee_id: string | null; assignee: string | null; assigned_at: string | null; assigned_by: string | null; status: RequestStatus; archived_at: string | null;
   id: number; code: string; title: string; organization_id: number | null; organization: string | null; purpose: Purpose;
   product: string | null; category: string | null; category_id: number | null; products: { id: number; name: string }[] | null; quantity: string | null; estimated_value: string | null; created_at: string;
   priority: Priority; kind: RequestKind | null; due_date: string | null;
@@ -92,7 +94,7 @@ export type ReqRow = {
 };
 
 export const REQUEST_SELECT = sql`
-  select r.assignee_id, ua.name assignee, r.assigned_at, r.assigned_by, r.status, r.id, r.code, r.title, r.organization_id, o.name organization, r.purpose, p.name product,
+  select r.assignee_id, ua.name assignee, r.assigned_at, r.assigned_by, r.status, r.archived_at, r.id, r.code, r.title, r.organization_id, o.name organization, r.purpose, p.name product,
          (select case when cc.parent_id is null then cc.name else (select name from categories where id = cc.parent_id) || ' › ' || cc.name end from categories cc where cc.id = coalesce(r.category_id, p.category_id)) category, r.category_id,
          (select coalesce(jsonb_agg(jsonb_build_object('id', x.id, 'name', x.name) order by (x.id = r.product_id) desc, x.name), '[]'::jsonb) from products x
             where x.id in (select rp.product_id from request_products rp where rp.request_id = r.id union select r.product_id where r.product_id is not null)) products,
@@ -108,7 +110,7 @@ export const REQUEST_SELECT = sql`
   left join products p on p.id = r.product_id`;
 
 export const toRequestItem = (r: ReqRow): RequestItemDto => ({
-  assigneeId: r.assignee_id, assignee: r.assignee, assignedAt: toIso(r.assigned_at), assignedById: r.assigned_by, status: r.status,
+  assigneeId: r.assignee_id, assignee: r.assignee, assignedAt: toIso(r.assigned_at), assignedById: r.assigned_by, status: r.status, archivedAt: toIso(r.archived_at),
   id: r.id, code: r.code, title: r.title, organizationId: r.organization_id, organization: r.organization, purpose: r.purpose,
   product: r.product, category: r.category, products: r.products ?? [], categoryId: r.category_id, quantity: r.quantity, estimatedValue: r.estimated_value ? Number(r.estimated_value) : null,
   createdAt: toIso(r.created_at)!, priority: r.priority, kind: r.kind, dueDate: r.due_date, leads: { total: r.total, active: r.active, won: r.won, lost: r.lost },
@@ -204,6 +206,9 @@ export function requestRoutes(deps: AppDeps) {
       const orgFilter = seeAll ? intParam(c.req.query("orgId")) : me.organizationId ?? -1;
       const q = c.req.query("q")?.trim();
       const conds = [orgFilter ? sql`r.organization_id = ${orgFilter}` : sql`true`];
+      const status = c.req.query("status");
+      // آرشیو‌شده‌ها فقط با status=archived دیده می‌شوند
+      conds.push(status === "archived" ? sql`r.archived_at is not null` : sql`r.archived_at is null`);
       const assignee = c.req.query("assignee");
       if (assignee === "me") conds.push(sql`r.assignee_id = ${me.id}`);
       else if (assignee === "unassigned") conds.push(sql`r.assignee_id is null and r.status not in ('done','cancelled')`);
@@ -211,7 +216,6 @@ export function requestRoutes(deps: AppDeps) {
       // «درگیر» = مسئول نیاز یا صاحب دست‌کم یک سرنخ آن؛ برای نمای نیازهای پایپ‌لاین
       const involving = c.req.query("involving");
       if (involving && isUuid(involving)) conds.push(sql`(r.assignee_id = ${involving} or exists (select 1 from leads l where l.request_id = r.id and l.owner_id = ${involving}))`);
-      const status = c.req.query("status");
       if (status === "active") conds.push(sql`r.status in ('open','in_progress')`);
       else if (status && (REQUEST_STATUSES as readonly string[]).includes(status)) conds.push(sql`r.status = ${status}`);
       const priority = c.req.query("priority");
@@ -245,7 +249,7 @@ export function requestRoutes(deps: AppDeps) {
         select count(*)::int open,
                count(*) filter (where r.assignee_id is null)::int unassigned,
                count(*) filter (where r.assignee_id = ${me.id})::int mine
-        from barter_requests r where r.status not in ('done','cancelled') and ${scope}`);
+        from barter_requests r where r.status not in ('done','cancelled') and r.archived_at is null and ${scope}`);
       return c.json(row);
     })
 
@@ -301,7 +305,7 @@ export function requestRoutes(deps: AppDeps) {
         // نیاز مشابه (همان سازمان، هدف و محصول) هنوز باز است؟ اول هشدار می‌دهیم، کاربر می‌تواند بازهم ثبت کند
         const [dup] = await db.select({ id: barterRequests.id, code: barterRequests.code, title: barterRequests.title }).from(barterRequests).where(sql`
           ${barterRequests.productId} = ${mainProduct} and ${barterRequests.purpose} = ${body.purpose ?? "unknown"}
-          and ${barterRequests.organizationId} is not distinct from ${organizationId} and ${barterRequests.status} in ('open','in_progress')`);
+          and ${barterRequests.organizationId} is not distinct from ${organizationId} and ${barterRequests.status} in ('open','in_progress') and ${barterRequests.archivedAt} is null`);
         if (dup) throw new HTTPException(409, { res: Response.json({ error: `نیاز بازِ مشابهی با کد ${dup.code} وجود دارد`, duplicate: dup }, { status: 409 }) });
       }
       const created = await db.transaction(async (tx) => {
@@ -326,15 +330,19 @@ export function requestRoutes(deps: AppDeps) {
     .patch("/:id", requirePerm("requests.assign"), async (c) => {
       const id = intParam(c.req.param("id"));
       if (!id) fail(404, "نیاز پیدا نشد");
-      const body = await parseBody(c, z.object({ status: z.enum(REQUEST_STATUSES).optional(), assigneeId: z.string().refine(isUuid, "شناسهٔ کارشناس نامعتبر است").nullable().optional() }));
+      const body = await parseBody(c, z.object({ status: z.enum(REQUEST_STATUSES).optional(), assigneeId: z.string().refine(isUuid, "شناسهٔ کارشناس نامعتبر است").nullable().optional(), archived: z.boolean().optional() }));
       const [before] = await db.select().from(barterRequests).where(eq(barterRequests.id, id));
       if (!before) fail(404, "نیاز پیدا نشد");
       if (body.assigneeId) await assertAssignable(db, body.assigneeId);
       const patch: Partial<typeof barterRequests.$inferInsert> = {};
       if (body.status) patch.status = body.status;
+      const archiveChange = body.archived !== undefined && body.archived !== !!before.archivedAt;
+      if (archiveChange) Object.assign(patch, body.archived ? { archivedAt: new Date(), archivedBy: c.var.user.id } : { archivedAt: null, archivedBy: null });
       if (body.assigneeId !== undefined && body.assigneeId !== before.assigneeId) Object.assign(patch, { assigneeId: body.assigneeId, assignedBy: c.var.user.id, assignedAt: new Date() });
       if (Object.keys(patch).length) await db.update(barterRequests).set(patch).where(eq(barterRequests.id, id));
-      await audit(db, { actorId: c.var.user.id, action: "update", entity: "request", entityId: String(id), before: { status: before.status, assigneeId: before.assigneeId }, after: body });
+      const { archived: _a, ...rest } = body;
+      if (Object.keys(rest).length) await audit(db, { actorId: c.var.user.id, action: "update", entity: "request", entityId: String(id), before: { status: before.status, assigneeId: before.assigneeId }, after: rest });
+      if (archiveChange) await audit(db, { actorId: c.var.user.id, action: body.archived ? "archive" : "unarchive", entity: "request", entityId: String(id) });
       return c.json({ ok: true });
     })
 
@@ -462,7 +470,7 @@ export function requestRoutes(deps: AppDeps) {
       const ids = [...new Set(body.requestIds)];
       const result = await db.transaction(async (tx) => {
         const reqs = await tx.select().from(barterRequests).where(inArray(barterRequests.id, ids));
-        const open = reqs.filter((r) => r.status !== "done" && r.status !== "cancelled");
+        const open = reqs.filter((r) => r.status !== "done" && r.status !== "cancelled" && !r.archivedAt);
         const changed = open.filter((r) => r.assigneeId !== body.assigneeId);
         let leadsMoved = 0;
         for (const req of changed) {
@@ -485,6 +493,22 @@ export function requestRoutes(deps: AppDeps) {
       return c.json(result);
     })
 
+    /** آرشیو یا بازگردانی چند نیاز با هم. وضعیت نیازها دست نمی‌خورد. */
+    .post("/archive-bulk", requirePerm("requests.assign"), async (c) => {
+      const body = await parseBody(c, z.object({ requestIds: z.array(z.number().int().positive()).min(1, "حداقل یک نیاز انتخاب کنید").max(200), archived: z.boolean() }));
+      const ids = [...new Set(body.requestIds)];
+      const result = await db.transaction(async (tx) => {
+        const reqs = await tx.select({ id: barterRequests.id, archivedAt: barterRequests.archivedAt }).from(barterRequests).where(inArray(barterRequests.id, ids));
+        const todo = reqs.filter((r) => !!r.archivedAt !== body.archived);
+        if (todo.length) {
+          await tx.update(barterRequests).set(body.archived ? { archivedAt: new Date(), archivedBy: c.var.user.id } : { archivedAt: null, archivedBy: null }).where(inArray(barterRequests.id, todo.map((r) => r.id)));
+          for (const r of todo) await audit(tx, { actorId: c.var.user.id, action: body.archived ? "archive" : "unarchive", entity: "request", entityId: String(r.id), after: { bulk: true } });
+        }
+        return { changed: todo.length, unchanged: reqs.length - todo.length, skipped: ids.length - reqs.length };
+      });
+      return c.json(result);
+    })
+
     /** اساین نیاز به یک نفر؛ با cascadeLeads سرنخ‌های باز همین نیاز هم به او منتقل می‌شوند. */
     .post("/:id/assign", requirePerm("requests.assign"), async (c) => {
       const id = intParam(c.req.param("id"));
@@ -492,6 +516,7 @@ export function requestRoutes(deps: AppDeps) {
       const body = await parseBody(c, z.object({ assigneeId: z.string().refine(isUuid, "شناسهٔ کارشناس نامعتبر است"), cascadeLeads: z.boolean().optional() }));
       const [req] = await db.select().from(barterRequests).where(eq(barterRequests.id, id));
       if (!req) fail(404, "نیاز پیدا نشد");
+      if (req.archivedAt) fail(409, ARCHIVED_MSG);
       await assertAssignable(db, body.assigneeId);
       const moved = await db.transaction(async (tx) => {
         await tx.update(barterRequests).set({
@@ -565,6 +590,8 @@ export function requestRoutes(deps: AppDeps) {
           if (after.status && after.status !== before.status) own.push({ ...base, text: `وضعیت نیاز: ${REQUEST_STATUS_LABELS[before.status as RequestStatus] ?? "—"} ← ${REQUEST_STATUS_LABELS[after.status as RequestStatus] ?? after.status}`, important: true });
           if (after.assigneeId !== undefined && after.assigneeId !== before.assigneeId) own.push({ ...base, text: `مسئول نیاز: ${who(before.assigneeId)} ← ${who(after.assigneeId)}`, important: true });
         }
+        else if (a.action === "archive") own.push({ ...base, text: "نیاز آرشیو شد", important: false });
+        else if (a.action === "unarchive") own.push({ ...base, text: "نیاز از آرشیو درآمد", important: false });
         else if (a.action === "update_details") own.push({ ...base, text: "مشخصات نیاز ویرایش شد", important: false });
         else if (a.action === "attach") own.push({ ...base, text: `پیوست افزوده شد${after.filename ? `: ${after.filename}` : ""}`, important: false });
         else if (a.action === "detach") own.push({ ...base, text: "پیوست حذف شد", important: false });
@@ -593,7 +620,8 @@ export function requestRoutes(deps: AppDeps) {
       const body = await parseBody(c, AddLeadsBody);
       const [req] = await db.select({ id: barterRequests.id }).from(barterRequests).where(eq(barterRequests.id, id));
       if (!req) fail(404, "نیاز پیدا نشد");
-      const [reqRow] = await db.select({ assigneeId: barterRequests.assigneeId, status: barterRequests.status }).from(barterRequests).where(eq(barterRequests.id, id));
+      const [reqRow] = await db.select({ assigneeId: barterRequests.assigneeId, status: barterRequests.status, archivedAt: barterRequests.archivedAt }).from(barterRequests).where(eq(barterRequests.id, id));
+      if (reqRow?.archivedAt) fail(409, ARCHIVED_MSG);
       if (reqRow && (reqRow.status === "done" || reqRow.status === "cancelled")) fail(409, "این نیاز بسته شده است؛ سرنخ تازه به آن اضافه نمی‌شود");
       // شناسهٔ ناموجود ۴۰۰ می‌دهد (نه خطای ۵۰۰ کلید خارجی) و «تماس نگیرید» هرگز به پایپ‌لاین نمی‌رود
       const known = await db.select({ id: suppliers.id, dnc: suppliers.doNotContact }).from(suppliers).where(inArray(suppliers.id, body.supplierIds));

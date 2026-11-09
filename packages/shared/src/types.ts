@@ -200,6 +200,8 @@ export interface RequestItemDto {
   products: { id: number; name: string }[]; categoryId: number | null;
   estimatedValue: number | null; createdAt: string;
   priority: Priority; kind: RequestKind | null;
+  /** زمان آرشیو؛ null = آرشیو نشده */
+  archivedAt: string | null;
   /** تاریخ مدنظر برای تحویل‌گرفتن (YYYY-MM-DD میلادی) */
   dueDate: string | null;
   leads: { total: number; active: number; won: number; lost: number };
