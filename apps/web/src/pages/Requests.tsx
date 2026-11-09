@@ -479,7 +479,7 @@ function NewRequestForm({ onDirty, onCancel }: { onDirty: (d: boolean) => void; 
           <button type="button" onClick={resetAll} className="ms-auto underline">پاک‌کردن و شروع از نو</button>
         </div>
       )}
-      <Field label="عنوان نیاز" required error={err?.fields?.title}>
+      <Field label="عنوان نیاز" required error={err?.fields?.title} hint={title.trim().length > 0 && title.trim().length < 4 && !picked.length && !description.trim() ? "عنوان دقیق‌تر یا محصول را مشخص کنید تا کشف بهتر کار کند" : undefined}>
         <input value={title} onChange={(e) => setTitle(e.target.value)} className="field" placeholder="مثلاً: میکروفون برای استودیو" autoFocus />
       </Field>
 
