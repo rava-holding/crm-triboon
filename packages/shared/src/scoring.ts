@@ -109,6 +109,8 @@ export interface CandidateFacts {
   calls?: number | null; answered?: number | null; deals?: number | null;
   /** تماس‌های اخیر: سن به روز (null = تاریخ نامعلوم) و نتیجه؛ برای وزن‌دهی بر اساس تازگی */
   callHistory?: { d: number | null; o: CallOutcome }[] | null;
+  /** سن توافق‌های ثبت‌شده با این تأمین‌کننده به روز (null = تاریخ نامعلوم)؛ هر توافق یک نشانهٔ همکاری مثبت قوی است */
+  dealAges?: (number | null)[] | null;
   partner?: boolean | null; inActiveList?: boolean | null;
   daysSinceLastCall?: number | null; hasPhone?: boolean | null;
   /** مقدار معیارهای هوشمند (مدل زبانی یا ایجنت کاربر) */
@@ -173,7 +175,7 @@ export const CRITERION_KIND_LABELS: Record<CriterionKind, string> = {
 export const CRITERION_KIND_HINTS: Record<CriterionKind, string> = {
   product_match: "چقدر کالایی که این تأمین‌کننده می‌فروشد به کالاهای همین نیاز نزدیک است. نیاز می‌تواند چند محصول و یک دسته داشته باشد. اگر یکی از محصولات نیاز را بفروشد امتیاز کامل، اگر کالایی هم‌دسته با نیاز (یا زیردستهٔ دسته‌ای که نیاز انتخاب کرده) بفروشد حدود ۶۰٪، اگر کالایی از زیردستهٔ خواهر در همان دستهٔ اصلی داشته باشد حدود ۳۰٪، و اگر ربطی نداشته باشد صفر. برای فروشگاه‌هایی که برچسب محصول ندارند (مثلاً تازه از وب پیدا شده‌اند) شباهت نام، توضیح فعالیت و متن سایتشان به عنوان نیاز، نام محصولات نیاز و کلیدواژه‌هایشان سنجیده می‌شود؛ کلیدواژه‌ها را در تنظیمات ← «محصولات و دسته‌ها» می‌توانید اضافه کنید.",
   answer_rate: "چقدر جواب تلفن می‌دهد. هر نتیجه‌ای به‌جز جواب‌ندادن یا خاموش‌بودن پاسخ حساب می‌شود (حتی رد کردن). تماس‌های تازه‌تر اثر بیشتری دارند و چند تماس محدود امتیاز کامل نمی‌دهد. اگر هنوز با او تماس نگرفته‌ایم، این معیار حساب نمی‌شود.",
-  cooperation: "وقتی جواب داده، چقدر اهل همکاری بوده: علاقه‌مند شدن یا ارسال آفر مثبت است، رد کردن یا نیاز نداشتن منفی. تماس‌های تازه‌تر اثر بیشتری دارند. اگر چنین تماسی نبوده، این معیار حساب نمی‌شود.",
+  cooperation: "وقتی جواب داده، چقدر اهل همکاری بوده: علاقه‌مند شدن یا ارسال آفر مثبت است و هر توافق انجام‌شده مثبتِ قوی (تهاتر دوباره راحت‌تر است)؛ رد کردن یا نیاز نداشتن منفی. تازه‌ترها اثر بیشتری دارند. اگر هیچ‌کدام نبوده، این معیار حساب نمی‌شود.",
   deal_history: "تا حالا با او توافق کرده‌ایم؟ دو توافق یا بیشتر امتیاز کامل، یک توافق ۷۰٪، پارتنر بدون توافق ۵۰٪، و هیچ‌کدام صفر.",
   active_list: "دامنه‌اش در یکی از لیست‌های تهاتر فعال (مثل بک‌لینک یا رپورتاژ) هست یا نه. هست: امتیاز کامل. نیست: صفر.",
   partner: "اگر برایش اطلاعات پارتنری ثبت شده باشد امتیاز کامل می‌گیرد، وگرنه صفر.",
@@ -227,15 +229,18 @@ export function evalCriterion(c: Criterion, f: CandidateFacts): EvalResult {
       return { value: smoothed(ans, all), note };
     }
     case "cooperation": {
-      if (f.calls == null) return NA("تأمین‌کنندهٔ جدید");
+      if (f.calls == null && f.dealAges == null) return NA("تأمین‌کنندهٔ جدید");
       const half = p.halfLifeDays ?? HALF_LIFE_DAYS;
       let pos = 0, neg = 0, nPos = 0, nNeg = 0;
       for (const c of f.callHistory ?? []) {
         const w = decayWeight(c.d, half);
         if (COOP_POSITIVE.has(c.o)) { pos += w; nPos++; } else if (COOP_NEGATIVE.has(c.o)) { neg += w; nNeg++; }
       }
-      if (!nPos && !nNeg) return NA("هنوز پاسخ روشنی نداده");
-      return { value: smoothed(pos, pos + neg), note: `${nPos} مثبت، ${nNeg} منفی` };
+      // توافق انجام‌شده قوی‌ترین نشانهٔ همکاری است (تهاتر دوباره راحت‌تر است)؛ هر توافق دو برابر یک تماس مثبت
+      const nDeals = f.dealAges?.length ?? 0;
+      for (const d of f.dealAges ?? []) pos += 2 * decayWeight(d, half * 2);
+      if (!nPos && !nNeg && !nDeals) return NA("هنوز پاسخ روشنی نداده");
+      return { value: smoothed(pos, pos + neg), note: `${nPos + nDeals} مثبت${nDeals ? ` (${nDeals} توافق)` : ""}، ${nNeg} منفی` };
     }
     case "deal_history":
       if (f.deals == null && f.partner == null) return NA("تأمین‌کنندهٔ جدید");

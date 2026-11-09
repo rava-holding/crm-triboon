@@ -178,4 +178,14 @@ describe("AI search source", () => {
     expect(evalCriterion(multi, { name: "x", domain: "x.ir", sources: ["ai:m"], searchedSources: 1 }).na).toBe(true);
     expect(evalCriterion(multi, { name: "x", domain: "x.ir", sources: ["torob", "google"], searchedSources: 3 }).value).toBeCloseTo(2 / 3, 2);
   });
+  it("counts a registered deal as strong positive cooperation, even without calls", () => {
+    const co = (f: Partial<CandidateFacts>) => evalCriterion(makeCriterion("cooperation"), internal(f));
+    expect(co({ calls: 0, answered: 0, callHistory: [], dealAges: [] }).na).toBe(true);
+    const oneDeal = co({ calls: 0, answered: 0, callHistory: [], dealAges: [30] });
+    expect(oneDeal.na).toBeUndefined();
+    expect(oneDeal.value!).toBeGreaterThan(0.75);
+    // یک رد کردن قبل از توافق، توافق را بی‌اثر نمی‌کند
+    const mixed = co({ calls: 1, answered: 1, callHistory: [{ d: 400, o: "refused" as never }], dealAges: [30] });
+    expect(mixed.value!).toBeGreaterThan(0.5);
+  });
 });
