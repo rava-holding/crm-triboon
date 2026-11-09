@@ -4,7 +4,7 @@ import { z } from "zod";
 import { OUTCOME_LABELS, REQUEST_STATUS_LABELS, STAGES, can, PRIORITIES, REQUEST_KINDS, REQUEST_STATUSES, type CallOutcome, type CandidateDto, type LeadCardDto, type Priority, type Purpose, type RequestDetailDto, type RequestItemDto, type RequestKind, type RequestStatus, type StageId, type TimelineItemDto } from "@triboon/shared";
 import { HTTPException } from "hono/http-exception";
 import { bodyLimit } from "hono/body-limit";
-import { auditLog, barterRequests, categories, leads, organizations, requestAttachments, requestProducts, requestPurposes, users } from "../db/schema";
+import { auditLog, barterRequests, categories, leads, organizations, requestAttachments, requestProducts, requestPurposes, suppliers, users } from "../db/schema";
 import { fail, parseBody, type AppDeps, type AppEnv } from "../context";
 import { audit } from "../lib/audit";
 import { recordLeadEvents } from "../lib/lead-events";
@@ -587,6 +587,13 @@ export function requestRoutes(deps: AppDeps) {
       const [req] = await db.select({ id: barterRequests.id }).from(barterRequests).where(eq(barterRequests.id, id));
       if (!req) fail(404, "نیاز پیدا نشد");
       const [reqRow] = await db.select({ assigneeId: barterRequests.assigneeId, status: barterRequests.status }).from(barterRequests).where(eq(barterRequests.id, id));
+      if (reqRow && (reqRow.status === "done" || reqRow.status === "cancelled")) fail(409, "این نیاز بسته شده است؛ سرنخ تازه به آن اضافه نمی‌شود");
+      // شناسهٔ ناموجود ۴۰۰ می‌دهد (نه خطای ۵۰۰ کلید خارجی) و «تماس نگیرید» هرگز به پایپ‌لاین نمی‌رود
+      const known = await db.select({ id: suppliers.id, dnc: suppliers.doNotContact }).from(suppliers).where(inArray(suppliers.id, body.supplierIds));
+      if (known.length !== new Set(body.supplierIds).size) fail(400, "تأمین‌کننده‌ای پیدا نشد");
+      const blocked = new Set(known.filter((k) => k.dnc).map((k) => k.id));
+      body.supplierIds = body.supplierIds.filter((sid) => !blocked.has(sid));
+      if (!body.supplierIds.length) return c.json({ added: 0, skipped: blocked.size }, 201);
       // سرنخ تازه به مسئول نیاز می‌رسد؛ اگر نیاز اساین نشده، به کسی که اضافه می‌کند
       const ownerId = reqRow?.assigneeId ?? c.var.user.id;
       const added = await db.insert(leads).values(body.supplierIds.map((supplierId) => ({
@@ -596,7 +603,7 @@ export function requestRoutes(deps: AppDeps) {
       await recordLeadEvents(db, added.map((l) => ({ leadId: l.id, requestId: id, type: "created" as const, toStage: "new", toOwner: ownerId, actorId: c.var.user.id })));
       if (added.length && reqRow?.status === "open") await db.update(barterRequests).set({ status: "in_progress" }).where(eq(barterRequests.id, id));
       await audit(db, { actorId: c.var.user.id, action: "add_leads", entity: "request", entityId: String(id), after: { count: added.length } });
-      return c.json({ added: added.length, skipped: body.supplierIds.length - added.length }, 201);
+      return c.json({ added: added.length, skipped: body.supplierIds.length - added.length + blocked.size }, 201);
     });
 }
 

@@ -116,7 +116,7 @@ describe.skipIf(!url)("agent-driven discovery and web tools over MCP", () => {
     expect(a).toEqual({ via: "mcp", tool: "submit_candidates" });
     // تأیید کارشناس: سرنخ برای مسئول نیاز ساخته می‌شود
     const ids = state.candidates.map((c: any) => c.id);
-    expect(await json(await req("/api/discovery/decide", { method: "POST", cookie: sara, body: { ids, action: "approve" } }))).toEqual({ decided: 2, leadsCreated: 2 });
+    expect(await json(await req("/api/discovery/decide", { method: "POST", cookie: sara, body: { ids, action: "approve" } }))).toMatchObject({ decided: 2, leadsCreated: 2 });
     const board = await json(await req(`/api/leads/board?requestId=${requestId}`, { cookie: sara }));
     expect(board.columns.new.cards.map((c: any) => c.supplierName).sort()).toEqual(["فروشگاه الف", "فروشگاه قدیمی"]);
   });

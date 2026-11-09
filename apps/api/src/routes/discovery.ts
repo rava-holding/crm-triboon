@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { and, desc, eq, inArray, lt, sql } from "drizzle-orm";
 import { z } from "zod";
-import { applyOverrides, sanitizeConfig, squashKey, type ScoringOverrides } from "@triboon/shared";
+import { applyOverrides, can, sanitizeConfig, squashKey, type ScoringOverrides } from "@triboon/shared";
 import { barterRequests, discoveryCandidates, discoveryJobs, leads, products, suppliers } from "../db/schema";
 import { fail, parseBody, type AppDeps, type AppEnv } from "../context";
 import { audit } from "../lib/audit";
@@ -32,7 +32,9 @@ export function discoveryRoutes(deps: AppDeps) {
     .use(requireAuth(deps), requirePerm("pipeline.work"))
 
     .post("/start", async (c) => {
-      const { requestId, profileId, overrides, mode, force } = await parseBody(c, z.object({ requestId: z.number().int().positive(), profileId: z.number().int().positive().nullable().optional(), overrides: OverridesSchema.optional(), mode: z.enum(["builtin", "agent"]).optional(), force: z.boolean().optional() }));
+      const { requestId, profileId, overrides: rawOverrides, mode, force } = await parseBody(c, z.object({ requestId: z.number().int().positive(), profileId: z.number().int().positive().nullable().optional(), overrides: OverridesSchema.optional(), mode: z.enum(["builtin", "agent"]).optional(), force: z.boolean().optional() }));
+      // منبع‌ها، مدل‌ها و تعداد محصول هزینه می‌سازند؛ فقط کسی که تنظیم کشف را دارد می‌تواند برای یک اجرا عوضشان کند
+      const overrides = rawOverrides && !can(c.var.user.role, "discovery.configure") ? { ...rawOverrides, sources: undefined } : rawOverrides;
       // کار «در حال اجرا»ی قدیمی‌تر از مهلت (سرور قطع شده) بسته می‌شود تا ایندکس یکتا راه را باز کند
       await db.update(discoveryJobs).set({ status: "failed", finishedAt: new Date(), log: sql`${discoveryJobs.log} || ${JSON.stringify(["کشف بیش از حد طول کشید و بسته شد"])}::jsonb` })
         .where(and(eq(discoveryJobs.requestId, requestId), eq(discoveryJobs.status, "running"), lt(discoveryJobs.startedAt, new Date(Date.now() - STALE_MS))));
@@ -40,6 +42,8 @@ export function discoveryRoutes(deps: AppDeps) {
       if (running) fail(409, "کشف این نیاز هم‌اکنون در حال اجراست");
       const forQuery = await loadRequestForQuery(deps, requestId);
       if (!forQuery) fail(404, "نیاز پیدا نشد");
+      const [st] = await db.select({ status: barterRequests.status }).from(barterRequests).where(eq(barterRequests.id, requestId));
+      if (st && (st.status === "done" || st.status === "cancelled")) fail(409, "این نیاز بسته شده است؛ کشف برایش اجرا نمی‌شود");
       // نیاز مبهم قبل از خرج شدن زمان و هزینه متوقف می‌شود؛ کاربر عبارت می‌دهد یا با force ادامه می‌دهد
       const plan = await prepareQueries(deps, requestId, forQuery, force);
       if (!plan.specific) throw new HTTPException(409, { res: Response.json({ error: plan.reason ? `این نیاز برای جست‌وجو مبهم است: ${plan.reason}` : "این نیاز برای جست‌وجو مبهم است", needsDetail: true, reason: plan.reason, queries: plan.queries }, { status: 409 }) });
@@ -196,7 +200,7 @@ export function discoveryRoutes(deps: AppDeps) {
       const profile = await loadProfile(db, waitingJob?.profileId);
       const cfg = waitingJob?.profileSnapshot ? sanitizeConfig(waitingJob.profileSnapshot) : sanitizeConfig(profile.config);
       const raws: RawCandidate[] = fresh.map(([domain, cand]) => ({
-        name: cand.name, domain, city: cand.city ?? null, sources: [`agent:${client}`], rank: null, evidence: [cand.reason, ...(cand.evidenceUrls ?? [])].filter((x): x is string => !!x),
+        name: cand.name, domain, city: cand.city ?? null, sources: [`agent:${client}`], searchedSources: 1, rank: null, evidence: [cand.reason, ...(cand.evidenceUrls ?? [])].filter((x): x is string => !!x),
         existingSupplierId: exBy.get(domain)?.id ?? null, siteText: cand.siteText ?? null,
         external: {
           ...(cand.relevance != null ? { ai_relevance: { value: cand.relevance / 100, note: cand.reason } } : {}),
@@ -218,7 +222,7 @@ export function discoveryRoutes(deps: AppDeps) {
             const cand = byDomain.get(r.raw.domain)!;
             return {
               jobId: id!, requestId, name: r.raw.name, domain: r.raw.domain, city: r.raw.city ?? null, source: `agent:${client}`, evidence: cand.evidenceUrls?.[0] ?? null, score: r.score, aiReason: r.reason ?? cand.reason ?? null,
-              breakdown: r.breakdown, facts: { ...r.facts, siteText: r.facts.siteText ? r.facts.siteText.slice(0, 3000) : null } as unknown as Record<string, unknown>,
+              breakdown: r.breakdown, facts: { ...r.facts, siteText: r.facts.siteText ? r.facts.siteText.slice(0, 8000) : null } as unknown as Record<string, unknown>,
               existingSupplierId: r.raw.existingSupplierId ?? null,
               agentLog: { client, queries: body.method.queries, sourcesVisited: body.method.sourcesVisited, steps: body.method.steps, evidenceUrls: cand.evidenceUrls ?? [], reason: cand.reason ?? null },
             };
@@ -243,8 +247,8 @@ export function discoveryRoutes(deps: AppDeps) {
       const rows = await db.select().from(discoveryCandidates).where(and(eq(discoveryCandidates.requestId, requestId), eq(discoveryCandidates.status, "pending"))).orderBy(asc(discoveryCandidates.id));
       if (!rows.length) return c.json({ rescored: 0, hidden: 0, profile: profile.name });
       const raws: RawCandidate[] = rows.map((r) => {
-        const f = (r.facts ?? {}) as { sources?: string[]; rank?: number | null; evidence?: string[]; siteText?: string | null; external?: RawCandidate["external"] };
-        return { name: r.name, domain: r.domain, city: r.city, sources: f.sources ?? r.source.split("+"), rank: f.rank ?? null, evidence: f.evidence ?? (r.evidence ? [r.evidence] : []), existingSupplierId: r.existingSupplierId, siteText: f.siteText ?? null, external: f.external };
+        const f = (r.facts ?? {}) as { sources?: string[]; searchedSources?: number; rank?: number | null; evidence?: string[]; siteText?: string | null; external?: RawCandidate["external"] };
+        return { name: r.name, domain: r.domain, city: r.city, sources: f.sources ?? r.source.split("+"), searchedSources: f.searchedSources, rank: f.rank ?? null, evidence: f.evidence ?? (r.evidence ? [r.evidence] : []), existingSupplierId: r.existingSupplierId, siteText: f.siteText ?? null, external: f.external };
       });
       await attachSiteText(cfg, raws, () => undefined, 40);
       const facts = await buildFacts(deps, requestId, raws);
@@ -261,7 +265,7 @@ export function discoveryRoutes(deps: AppDeps) {
             await tx.update(discoveryCandidates).set({ score: 0, breakdown: x.breakdown, aiReason: x.excluded ? `رد شد: ${x.excludedReason}` : `زیر حداقل امتیاز (${cfg.minScore}) پروفایل «${profile.name}»` }).where(eq(discoveryCandidates.id, r.id));
             continue;
           }
-          await tx.update(discoveryCandidates).set({ score: x.score, breakdown: x.breakdown, aiReason: x.reason ?? r.aiReason, facts: { ...x.facts, siteText: x.facts.siteText ? x.facts.siteText.slice(0, 3000) : null } as unknown as Record<string, unknown> }).where(eq(discoveryCandidates.id, r.id));
+          await tx.update(discoveryCandidates).set({ score: x.score, breakdown: x.breakdown, aiReason: x.reason ?? r.aiReason, facts: { ...x.facts, siteText: x.facts.siteText ? x.facts.siteText.slice(0, 8000) : null } as unknown as Record<string, unknown> }).where(eq(discoveryCandidates.id, r.id));
         }
         await audit(tx, { actorId: c.var.user.id, action: "rescore", entity: "discovery", entityId: String(requestId), after: { profileId: profile.id, rescored: rows.length - hidden, hidden } });
       });
@@ -295,29 +299,47 @@ export function discoveryRoutes(deps: AppDeps) {
     .post("/decide", async (c) => {
       const body = await parseBody(c, z.object({ ids: z.array(z.number().int().positive()).min(1).max(100), action: z.enum(["approve", "reject"]) }));
       const rows = await db.select().from(discoveryCandidates).where(and(inArray(discoveryCandidates.id, body.ids), eq(discoveryCandidates.status, "pending")));
-      let leadsCreated = 0;
+      const reqIds = [...new Set(rows.map((r) => r.requestId))];
+      if (body.action === "approve" && reqIds.length) {
+        const closed = await db.select({ id: barterRequests.id }).from(barterRequests).where(and(inArray(barterRequests.id, reqIds), inArray(barterRequests.status, ["done", "cancelled"])));
+        if (closed.length) fail(409, "این نیاز بسته شده است؛ کاندیدی به آن اضافه نمی‌شود");
+      }
+      let leadsCreated = 0, skippedDnc = 0, claimedRows: typeof rows = [];
       await db.transaction(async (tx) => {
         for (const r of rows) {
-          if (body.action === "reject") {
-            await tx.update(discoveryCandidates).set({ status: "rejected", decidedBy: c.var.user.id }).where(eq(discoveryCandidates.id, r.id));
-            continue;
-          }
+          // هر کاندید فقط یک بار «گرفته» می‌شود؛ دو کارشناسِ هم‌زمان نمی‌توانند هر دو تأیید کنند
+          const [claim] = await tx.update(discoveryCandidates).set({ status: body.action === "approve" ? "approved" : "rejected", decidedBy: c.var.user.id }).where(and(eq(discoveryCandidates.id, r.id), eq(discoveryCandidates.status, "pending"))).returning({ id: discoveryCandidates.id });
+          if (!claim) continue;
+          if (body.action === "reject") { claimedRows.push(r); continue; }
           let supplierId = r.existingSupplierId;
           if (!supplierId) {
-            const [ex] = await tx.select({ id: suppliers.id }).from(suppliers).where(eq(suppliers.domain, r.domain));
-            supplierId = ex?.id ?? (await tx.insert(suppliers).values({ name: (/torob|emalls|agent:/.test(r.source) && r.name.trim()) || r.domain, nameKey: squashKey(r.domain), domain: r.domain, city: r.city, source: "ai", notes: `کشف‌شده از ${r.source}: ${r.name}` }).returning({ id: suppliers.id }))[0].id;
+            const [ex] = await tx.select({ id: suppliers.id, dnc: suppliers.doNotContact }).from(suppliers).where(eq(suppliers.domain, r.domain));
+            if (ex?.dnc) { skippedDnc++; await tx.update(discoveryCandidates).set({ status: "rejected" }).where(eq(discoveryCandidates.id, r.id)); continue; }
+            supplierId = ex?.id ?? null;
+            if (!supplierId) {
+              const [made] = await tx.insert(suppliers).values({ name: (/torob|emalls|agent:/.test(r.source) && r.name.trim()) || r.domain, nameKey: squashKey(r.domain), domain: r.domain, city: r.city, source: "ai", notes: `کشف‌شده از ${r.source}: ${r.name}` }).onConflictDoNothing().returning({ id: suppliers.id });
+              supplierId = made?.id ?? (await tx.select({ id: suppliers.id }).from(suppliers).where(eq(suppliers.domain, r.domain)))[0]?.id ?? null;
+            }
+          } else {
+            const [ex] = await tx.select({ dnc: suppliers.doNotContact }).from(suppliers).where(eq(suppliers.id, supplierId));
+            if (ex?.dnc) { skippedDnc++; await tx.update(discoveryCandidates).set({ status: "rejected" }).where(eq(discoveryCandidates.id, r.id)); continue; }
           }
-          const [rq] = await tx.select({ assigneeId: barterRequests.assigneeId }).from(barterRequests).where(eq(barterRequests.id, r.requestId));
+          if (!supplierId) continue;
+          const [rq] = await tx.select({ assigneeId: barterRequests.assigneeId, status: barterRequests.status }).from(barterRequests).where(eq(barterRequests.id, r.requestId));
           const ownerId = rq?.assigneeId ?? c.var.user.id;
           const added = await tx.insert(leads).values({ requestId: r.requestId, supplierId, ownerId, stage: "new" }).onConflictDoNothing().returning({ id: leads.id });
           await recordLeadEvents(tx, added.map((l) => ({ leadId: l.id, requestId: r.requestId, type: "created" as const, toStage: "new", toOwner: ownerId, actorId: c.var.user.id })));
           leadsCreated += added.length;
-          if (added.length) await suggestFromLeads(tx, [supplierId], r.requestId);
-          await tx.update(discoveryCandidates).set({ status: "approved", decidedBy: c.var.user.id, existingSupplierId: supplierId }).where(eq(discoveryCandidates.id, r.id));
+          if (added.length) {
+            await suggestFromLeads(tx, [supplierId], r.requestId);
+            if (rq?.status === "open") await tx.update(barterRequests).set({ status: "in_progress" }).where(eq(barterRequests.id, r.requestId));
+          }
+          await tx.update(discoveryCandidates).set({ existingSupplierId: supplierId }).where(eq(discoveryCandidates.id, r.id));
+          claimedRows.push(r);
         }
-        await audit(tx, { actorId: c.var.user.id, action: `discovery_${body.action}`, entity: "discovery", after: { ids: rows.map((r) => r.id) } });
+        await audit(tx, { actorId: c.var.user.id, action: `discovery_${body.action}`, entity: "discovery", after: { ids: claimedRows.map((r) => r.id), skippedDnc } });
       });
-      if (body.action === "approve") await Promise.all(rows.map((r) => syncProfileContacts(deps, r.domain)));
-      return c.json({ decided: rows.length, leadsCreated });
-    });
+      if (body.action === "approve") await Promise.all(claimedRows.map((r) => syncProfileContacts(deps, r.domain).catch(() => undefined)));
+      return c.json({ decided: claimedRows.length, leadsCreated, skippedDnc });
+    })
 }

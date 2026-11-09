@@ -76,6 +76,7 @@ async function runJob(deps: AppDeps, jobId: number, requestId: number, queries: 
   };
   const checkpoint = () => { if (signal.aborted) throw signal.reason; };
   const found: FoundShop[] = [];
+  const searchedSet = new Set<string>();
   const src = cfg.sources;
   const query = queries[0] ?? title;
   log(`عبارت‌های جست‌وجو: ${queries.join("، ")}`);
@@ -83,6 +84,7 @@ async function runJob(deps: AppDeps, jobId: number, requestId: number, queries: 
   const products = src.products ?? Number(await readSetting(db, "discovery.torobProducts"));
   const shopsPerProduct = src.shopsPerProduct ?? Number(await readSetting(db, "discovery.shopsPerProduct"));
   if (src.torob) {
+    searchedSet.add("torob");
     for (const q of queries.slice(0, MARKETPLACE_QUERIES)) {
       try { found.push(...await searchTorob(q, { products, shopsPerProduct, category: req.torobRef }, log)); }
       catch (e) { log(`ترب: ${e instanceof Error ? e.message : "خطا"}`); }
@@ -90,6 +92,7 @@ async function runJob(deps: AppDeps, jobId: number, requestId: number, queries: 
   }
   checkpoint();
   if (src.emalls && (await readSetting(db, "discovery.emallsEnabled"))) {
+    searchedSet.add("emalls");
     for (const q of queries.slice(0, MARKETPLACE_QUERIES)) {
       try { found.push(...await searchEmalls(q, { products, shopsPerProduct, category: req.emallsRef }, log)); }
       catch (e) { log(`ایمالز: ${e instanceof Error ? e.message : "خطا"}`); }
@@ -99,13 +102,15 @@ async function runJob(deps: AppDeps, jobId: number, requestId: number, queries: 
   const webQueries = [...queries, ...cfg.extraQueries.map((t) => fillQuery(t, query)).filter(Boolean)];
   checkpoint();
   if (src.google) {
+    searchedSet.add("google");
     for (const q of webQueries) {
-      try { found.push(...await searchWeb(deps, q, log)); }
+      try { const hits = await searchWeb(deps, q, log); hits.forEach((x, i) => { x.rank = i; }); found.push(...hits); }
       catch (e) { log(`گوگل «${q}»: ${e instanceof Error ? e.message : "خطا"}`); }
     }
   }
   checkpoint();
   if (src.web && (await readSetting(db, "reach.enabled"))) {
+    searchedSet.add("web");
     for (const q of webQueries) {
       try {
         const hits = (await Promise.all([reachSearch(`خرید ${q}`, 8), reachSearch(`فروشگاه اینترنتی ${q}`, 8)])).flat().filter((h) => h.url).map((h) => ({ link: h.url!, title: h.title ?? "" }));
@@ -118,6 +123,7 @@ async function runJob(deps: AppDeps, jobId: number, requestId: number, queries: 
   checkpoint();
   const extra = String(await readSetting(db, "discovery.extraSearchUrl") ?? "").trim();
   if (extra && src.custom) {
+    searchedSet.add("custom");
     try { found.push(...await searchGenericPage(extra, query, "custom", log)); }
     catch (e) { log(`منبع سفارشی: ${e instanceof Error ? e.message : "خطا"}`); }
   }
@@ -128,6 +134,7 @@ async function runJob(deps: AppDeps, jobId: number, requestId: number, queries: 
     if (!models.length) log("جست‌وجوی هوش مصنوعی روشن است ولی مدلی انتخاب نشده");
     else if (!(await aiConfig(deps))) log("جست‌وجوی هوش مصنوعی: کلید یا مدل هوش مصنوعی در تنظیمات وارد نشده است");
     else {
+      searchedSet.add("ai");
       const need = await loadRequestForQuery(deps, requestId);
       // هر مدل جدا و هم‌زمان؛ خطای یکی بقیه را متوقف نمی‌کند
       const runs = await Promise.allSettled(models.map((m) => searchWithAiModel(deps, m, need ?? { title, product: null, category: null, description: null, searchQueries: queries }, queries, requestId, log)));
@@ -141,14 +148,12 @@ async function runJob(deps: AppDeps, jobId: number, requestId: number, queries: 
   checkpoint();
   // یکتاسازی بر اساس دامنه؛ منبع‌ها و رتبه‌ها ادغام می‌شوند تا «یافت‌شدن در چند منبع» قابل‌سنجش باشد
   const byDomain = new Map<string, RawCandidate>();
-  const rankIn = new Map<string, number>();
   let marketplaces = 0, foreign = 0;
   for (const s of found) {
     if (isMarketplace(s.domain)) { marketplaces++; continue; }
     if (isForeignDomain(s.domain)) { foreign++; continue; }
     // «رتبه در نتایج» فقط از گوگل؛ ترتیب فروشگاه‌ها در ترب/ایمالز/هوش مصنوعی رتبهٔ جست‌وجو نیست
-    let rank: number | null = null;
-    if (s.source === "google") { rank = rankIn.get(s.source) ?? 0; rankIn.set(s.source, rank + 1); }
+    const rank: number | null = (s.source === "google" || s.source === "serpapi") && s.rank != null ? s.rank : null;
     const cur = byDomain.get(s.domain);
     if (!cur) byDomain.set(s.domain, { name: s.name, domain: s.domain, city: s.city, sources: [s.source], rank, evidence: s.evidence ? [s.evidence] : [] });
     else {
@@ -159,7 +164,7 @@ async function runJob(deps: AppDeps, jobId: number, requestId: number, queries: 
     }
   }
   // «یافت‌شدن در چند منبع» فقط وقتی معنا دارد که دست‌کم دو منبع جست‌وجو شده باشد
-  const searched = new Set(found.map((s) => s.source)).size;
+  const searched = searchedSet.size;
   for (const c of byDomain.values()) c.searchedSources = searched;
   if (marketplaces) log(`${faNum(marketplaces)} نتیجه از بازارچه‌ها (باسلام، دیجی‌کالا…) کنار گذاشته شد`);
   if (foreign) log(`${faNum(foreign)} نتیجه از سایت‌های خارجی کنار گذاشته شد`);
@@ -204,7 +209,7 @@ async function runJob(deps: AppDeps, jobId: number, requestId: number, queries: 
   if (ranked.length) {
     await db.insert(discoveryCandidates).values(ranked.map(({ raw, score, reason, breakdown, facts: f }) => ({
       jobId, requestId, name: raw.name.slice(0, 200), domain: raw.domain, city: raw.city ?? null, source: raw.sources.join("+"), evidence: raw.evidence[0]?.slice(0, 300) ?? null,
-      score, aiReason: reason, breakdown, facts: { ...f, siteText: f.siteText ? f.siteText.slice(0, 3000) : null } as unknown as Record<string, unknown>,
+      score, aiReason: reason, breakdown, facts: { ...f, siteText: f.siteText ? f.siteText.slice(0, 8000) : null } as unknown as Record<string, unknown>,
       existingSupplierId: raw.existingSupplierId ?? null,
     }))).onConflictDoNothing();
   }

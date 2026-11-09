@@ -136,5 +136,7 @@ export function rankAll(cfg: ScoringConfig, raws: RawCandidate[], facts: Candida
     return { raw, facts: facts[i], score: r.score, breakdown: r.breakdown, excluded: r.excluded, excludedReason: r.excludedReason, reason: reasonOf(r.breakdown) };
   });
   const kept = opts.keepExcluded ? all : all.filter((x) => !x.excluded && x.score >= cfg.minScore);
-  return kept.sort((a, b) => b.score - a.score).slice(0, cfg.maxResults);
+  const sorted = kept.sort((a, b) => b.score - a.score);
+  // امتیازدهی دوباره با keepExcluded همهٔ ردیف‌ها را نگه می‌دارد؛ سقف فقط برای نتایج تازه است
+  return opts.keepExcluded ? sorted : sorted.slice(0, cfg.maxResults);
 }

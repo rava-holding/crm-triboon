@@ -123,7 +123,7 @@ describe.skipIf(!url)("web discovery with AI scoring", () => {
 
   it("finds shops via Torob without AI, then scores them with AI once configured", async () => {
     mockNetwork();
-    expect((await call("/discovery/start", { method: "POST", cookie: sara, body: { requestId: reqId, overrides: { sources: { torob: true, emalls: true, google: true, web: true, custom: true, ai: false } } } })).status).toBe(202);
+    expect((await call("/discovery/start", { method: "POST", cookie: admin, body: { requestId: reqId, overrides: { sources: { torob: true, emalls: true, google: true, web: true, custom: true, ai: false } } } })).status).toBe(202);
     const first = await waitDone();
     expect(first.job.status).toBe("done");
     expect(first.job.aiScored).toBe(false);
@@ -135,7 +135,7 @@ describe.skipIf(!url)("web discovery with AI scoring", () => {
     await call("/settings/ai.model", { method: "PUT", cookie: admin, body: { value: "test/model" } });
     await call("/settings/ai.dailyCostCapUsd", { method: "PUT", cookie: admin, body: { value: 1 } });
     reqId = (await json(await call("/requests", { method: "POST", cookie: sara, body: { title: "میکروفون دوم" } }))).id;
-    await call("/discovery/start", { method: "POST", cookie: sara, body: { requestId: reqId, overrides: { sources: { torob: true, emalls: true, google: true, web: true, custom: true, ai: false } } } });
+    await call("/discovery/start", { method: "POST", cookie: admin, body: { requestId: reqId, overrides: { sources: { torob: true, emalls: true, google: true, web: true, custom: true, ai: false } } } });
     const second = await waitDone();
     expect(second.job.aiScored).toBe(true);
     // امتیاز حالا ترکیب وزنی معیارهای پروفایل است؛ پاسخ هوشمند یکی از آن‌هاست و ریزش در breakdown می‌آید
@@ -174,7 +174,7 @@ describe.skipIf(!url)("web discovery with AI scoring", () => {
     await call("/settings/discovery.googleCx", { method: "PUT", cookie: admin, body: { value: "cx-1" } });
     await call("/settings/ai.model", { method: "PUT", cookie: admin, body: { value: "" } }); // بدون AI
     reqId = (await json(await call("/requests", { method: "POST", cookie: sara, body: { title: "میکروفون سوم" } }))).id;
-    await call("/discovery/start", { method: "POST", cookie: sara, body: { requestId: reqId, overrides: { sources: { torob: true, emalls: true, google: true, web: true, custom: true, ai: false } } } });
+    await call("/discovery/start", { method: "POST", cookie: admin, body: { requestId: reqId, overrides: { sources: { torob: true, emalls: true, google: true, web: true, custom: true, ai: false } } } });
     const r = await waitDone();
     const bySource = Object.fromEntries(r.candidates.map((c: any) => [c.domain, c.source]));
     expect(bySource).toMatchObject({ "google-shop.ir": "google", "shop-alef.ir": "torob" });
@@ -185,10 +185,25 @@ describe.skipIf(!url)("web discovery with AI scoring", () => {
   it("approving candidates creates suppliers and leads once; rejecting removes them from the queue", async () => {
     const r = await json(await call(`/discovery/${reqId}`, { cookie: sara }));
     const alef = r.candidates.find((c: any) => c.domain === "shop-alef.ir");
-    expect((await json(await call("/discovery/decide", { method: "POST", cookie: sara, body: { ids: [alef.id], action: "approve" } })))).toEqual({ decided: 1, leadsCreated: 1 });
+    expect((await json(await call("/discovery/decide", { method: "POST", cookie: sara, body: { ids: [alef.id], action: "approve" } })))).toMatchObject({ decided: 1, leadsCreated: 1 });
     expect((await json(await call("/discovery/decide", { method: "POST", cookie: sara, body: { ids: r.candidates.map((c: any) => c.id), action: "reject" } })))).toMatchObject({ decided: r.candidates.length - 1 }); // الف دیگر در انتظار نیست
     expect((await json(await call(`/discovery/${reqId}`, { cookie: sara }))).candidates).toEqual([]);
     const board = await json(await call(`/leads/board?requestId=${reqId}`, { cookie: sara }));
     expect(board.columns.new.cards.map((c: any) => c.supplierName)).toEqual(["فروشگاه الف"]);
+  });
+
+  it("ignores per-run source overrides from specialists (cost control) and refuses closed requests", async () => {
+    // کارشناس نمی‌تواند منبع‌ها را برای یک اجرا عوض کند؛ همان تنظیم پروفایل اعمال می‌شود
+    const res = await call("/discovery/start", { method: "POST", cookie: sara, body: { requestId: reqId, overrides: { sources: { torob: true, google: true, web: true, ai: false } } } });
+    expect([202, 409]).toContain(res.status);
+    if (res.status === 202) {
+      const job = (await json(await call(`/discovery/${reqId}`, { cookie: sara }))).job;
+      const used = (await db.execute<{ s: any }>(sql`select profile_snapshot->'sources' s from discovery_jobs where id = ${job.id}`))[0].s;
+      expect(used.torob).toBe(false);
+    }
+    await db.execute(sql`update barter_requests set status = 'cancelled' where id = ${reqId}`);
+    expect((await call("/discovery/start", { method: "POST", cookie: admin, body: { requestId: reqId } })).status).toBe(409);
+    expect((await call(`/requests/${reqId}/leads`, { method: "POST", cookie: admin, body: { supplierIds: ["00000000-0000-4000-8000-000000000000"] } })).status).toBe(409);
+    await db.execute(sql`update barter_requests set status = 'open' where id = ${reqId}`);
   });
 });

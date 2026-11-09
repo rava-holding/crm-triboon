@@ -1,7 +1,8 @@
 import { normalizeDomain, faNum } from "@triboon/shared";
 import { safeFetch } from "../lib/safe-fetch";
 
-export interface FoundShop { name: string; city: string | null; domain: string; source: string; evidence: string }
+/** rank: جایگاه در نتایج همان عبارت (از صفر)؛ فقط برای گوگل پر می‌شود. */
+export interface FoundShop { name: string; city: string | null; domain: string; source: string; evidence: string; rank?: number }
 
 const UA = "Mozilla/5.0 (compatible; TriboonBarter/1.0)";
 const get = (url: string, ms = 15_000) => fetch(url, { headers: { "user-agent": UA, accept: "application/json,text/html" }, signal: AbortSignal.timeout(ms) });
@@ -97,7 +98,7 @@ export async function searchGenericPage(urlTemplate: string, query: string, sour
   for (const m of html.matchAll(/href=["'](https?:\/\/[^"']+)["']/gi)) {
     const d = normalizeDomain(m[1]);
     if (d && d !== own && !/google|instagram|telegram|aparat|twitter|facebook|youtube|linkedin|whatsapp|wa\.me/.test(d)) {
-      if (!found.has(d)) found.set(d, { name: d, city: null, domain: d, source, evidence: query });
+      if (!found.has(d)) found.set(d, { name: d, city: null, domain: d, source, evidence: "" });
     }
   }
   log(`${source}: ${faNum(found.size)} دامنه از صفحهٔ نتایج`);

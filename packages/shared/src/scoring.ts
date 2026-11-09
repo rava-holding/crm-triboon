@@ -279,7 +279,7 @@ export function evalCriterion(c: Criterion, f: CandidateFacts): EvalResult {
       return { value: clamp01(1 - f.rank / span), note: `رتبهٔ ${f.rank + 1}` };
     }
     case "source_trust": {
-      const trust = { torob: 1, emalls: 0.8, google: 0.7, web: 0.5, custom: 0.5, agent: 0.7, ai: 0.6, ...(p.trust ?? {}) };
+      const trust = { torob: 1, emalls: 0.8, google: 0.7, serpapi: 0.7, web: 0.5, custom: 0.5, agent: 0.7, ai: 0.6, ...(p.trust ?? {}) };
       const vals = (f.sources ?? []).map((s) => trust[s.replace(/^agent:.*/, "agent").replace(/^ai:.*/, "ai") as keyof typeof trust]).filter((v): v is number => typeof v === "number");
       if (f.sources === undefined) return NA("فقط برای نتایج کشف");
       if (!vals.length) return { value: null, note: "منبع نامعلوم" };
