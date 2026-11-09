@@ -3,13 +3,13 @@
 # سرور ۲ هسته‌ای است و build فرانت روی آن چند دقیقه طول می‌کشید. اینجا فقط وابستگی‌های production API نصب می‌شود.
 FROM node:24-alpine
 RUN corepack enable
-# agent-reach (ابزار web_search/web_read در MCP): CLI پایتونی نسخهٔ پین‌شده با بررسی SHA-256.
-# فایل wheel داخل ریپو (vendor/) است چون سرور گاهی به GitHub نمی‌رسد (۵۰۴)؛ وابستگی‌هایش از PyPI نصب می‌شود.
+# agent-reach (ابزار web_search/web_read در MCP): wheel پین‌شده با بررسی SHA-256 از vendor/ (سرور گاهی به GitHub و PyPI نمی‌رسد).
+# وابستگی‌هایش از مخزن apk آلپاین نصب می‌شود (همان مخزنی که پیش‌تر هم در دسترس بود)، نه PyPI.
 COPY vendor/agent_reach-1.6.0-py3-none-any.whl /tmp/
-RUN apk add --no-cache python3 py3-pip \
+RUN apk add --no-cache python3 py3-pip py3-loguru py3-yaml py3-requests yt-dlp py3-mutagen py3-pycryptodomex py3-brotli py3-websockets py3-certifi py3-urllib3 \
  && echo "79455eafd94302561aa5f52b0722a0fc359279c3170a27c6990486027fd56830  /tmp/agent_reach-1.6.0-py3-none-any.whl" | sha256sum -c - \
- && python3 -m venv /opt/reach \
- && /opt/reach/bin/pip install --no-cache-dir /tmp/agent_reach-1.6.0-py3-none-any.whl && rm /tmp/agent_reach-1.6.0-py3-none-any.whl
+ && python3 -m venv --system-site-packages /opt/reach \
+ && /opt/reach/bin/pip install --no-cache-dir --no-index --no-deps /tmp/agent_reach-1.6.0-py3-none-any.whl && rm /tmp/agent_reach-1.6.0-py3-none-any.whl
 ENV AGENT_REACH_BIN=/opt/reach/bin/agent-reach AGENT_REACH_HOME=/tmp/agent-reach-home
 # رندر سایت‌های JavaScript-محور برای امتیازدهی کشف (مرورگر بدون سر؛ اگر نبود، کشف بدون آن ادامه می‌دهد)
 RUN apk add --no-cache chromium
