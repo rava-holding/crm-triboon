@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { Check, LayoutGrid, List, ListChecks, ListFilter, Search, User, UserPlus, X } from "lucide-react";
 import { faNum, squashKey } from "@triboon/shared";
-import { Avatar, colorFor } from "./ui";
+import { Avatar, colorFor, HoverTip } from "./ui";
 
 export type PipelineView = "board" | "list" | "requests";
 const VIEWS = [["board", "کانبان", LayoutGrid], ["list", "لیست", List], ["requests", "نیازها", ListChecks]] as const;
@@ -87,6 +87,11 @@ export function PipelineToolbar(p: Props) {
         className={`flex items-center gap-1.5 rounded-full border py-1 pe-3 ps-1 text-[11.5px] font-extrabold transition ${meMode ? "border-vio/50 bg-vio/10 text-vio" : "border-navy/12 bg-panel text-navy/80 hover:border-navy/25"}`}>
         <Avatar name={p.meName} color={colorFor(p.meName)} size={22} /> حالت من
       </button>
+      {count > 0 && (
+        <HoverTip text="پاک‌کردن فیلترها">
+          <button type="button" onClick={clearAll} aria-label="پاک‌کردن فیلترها" className="grid size-8 shrink-0 place-items-center rounded-full border border-navy/12 bg-panel text-mist transition hover:border-rose-soft/50 hover:text-rose-deep"><X size={14} /></button>
+        </HoverTip>
+      )}
 
       {ownerName && !meMode && <Removable icon={<User size={11} />} label={ownerName} onRemove={() => p.onOwner("")} what="کارشناس" />}
       {requestLabel && <Removable label={requestLabel} onRemove={() => p.onRequest(null)} what="نیاز" />}

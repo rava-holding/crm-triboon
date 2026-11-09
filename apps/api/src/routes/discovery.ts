@@ -364,8 +364,8 @@ export function discoveryRoutes(deps: AppDeps) {
           if (!supplierId) continue;
           const [rq] = await tx.select({ assigneeId: barterRequests.assigneeId, status: barterRequests.status }).from(barterRequests).where(eq(barterRequests.id, r.requestId));
           const ownerId = rq?.assigneeId ?? c.var.user.id;
-          const added = await tx.insert(leads).values({ requestId: r.requestId, supplierId, ownerId, stage: "new" }).onConflictDoNothing().returning({ id: leads.id });
-          await recordLeadEvents(tx, added.map((l) => ({ leadId: l.id, requestId: r.requestId, type: "created" as const, toStage: "new", toOwner: ownerId, actorId: c.var.user.id })));
+          const added = await tx.insert(leads).values({ requestId: r.requestId, supplierId, ownerId, stage: "queued" }).onConflictDoNothing().returning({ id: leads.id });
+          await recordLeadEvents(tx, added.map((l) => ({ leadId: l.id, requestId: r.requestId, type: "created" as const, toStage: "queued", toOwner: ownerId, actorId: c.var.user.id })));
           leadsCreated += added.length;
           if (added.length) {
             await suggestFromLeads(tx, [supplierId], r.requestId);

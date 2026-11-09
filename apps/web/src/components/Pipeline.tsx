@@ -1,4 +1,5 @@
 import { useMemo, useState, type DragEvent } from "react";
+import { LeadMeetings } from "./LeadMeetings";
 import { PipelineList } from "./PipelineList";
 import { PipelineRequests } from "./PipelineRequests";
 import { PipelineToolbar } from "./PipelineToolbar";
@@ -6,7 +7,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router";
 import {
-  ArrowLeft, CalendarClock, Clock, Coins, MessageSquare, StickyNote, ExternalLink, GitMerge, GripVertical, MoreVertical, UserPlus, PhoneCall, Trophy, UserRound, X, XCircle,
+  ArrowLeft, CalendarClock, CircleAlert, Clock, Coins, MessageSquare, StickyNote, ExternalLink, GitMerge, GripVertical, MoreVertical, UserPlus, PhoneCall, Trophy, UserRound, X, XCircle,
 } from "lucide-react";
 import {
   LOST_REASONS, OUTCOME_LABELS, STAGES, faNum, fmtDate, addDaysIso, fmtFollowUp, fmtShort, fmtTime, fmtToman, followUpTone, fmtAgo, tehranIsoDate, stageById,
@@ -22,7 +23,7 @@ import { LogCallModal, NoteModal, type LogCallTarget } from "./LogCallModal";
 import { DealLinesSummary } from "../pages/Deals";
 import { AddSupplierForm, ContactForm } from "../pages/Suppliers";
 import { assigneeSelectOptions, useAssignees } from "../lib/assignees";
-import { Avatar, Chip, colorFor, DetailModeToggle, Drawer, EmptyHint, Modal, PhoneActions, Select, initialOf } from "./ui";
+import { Avatar, Chip, colorFor, DetailModeToggle, Drawer, EmptyHint, HoverTip, Modal, PhoneActions, Select, initialOf } from "./ui";
 
 const dateOf = (iso: string | null) => (iso ? new Date(iso) : null);
 const invalidate = (qc: ReturnType<typeof useQueryClient>) => {
@@ -129,10 +130,7 @@ export default function Pipeline() {
       </section>
 
       {cols && view !== "requests" && (ownerId || requestId) && STAGES.every((st) => cols[st.id].total === 0) && (
-        <p className="flex flex-wrap items-center gap-2 rounded-2xl border border-dashed border-navy/15 px-4 py-3 text-[12px] font-bold text-mist">
-          با این فیلترها سرنخی پیدا نشد.
-          <button onClick={() => { setOwnerId(""); setRequestId(null); }} className="font-extrabold text-vio underline">پاک‌کردن فیلترها</button>
-        </p>
+        <p className="rounded-2xl border border-dashed border-navy/15 px-4 py-3 text-[12px] font-bold text-mist">با این فیلترها سرنخی پیدا نشد.</p>
       )}
       {view === "requests" && <PipelineRequests ownerId={ownerId} onPick={(id) => { setRequestId(id); setView("board"); }} />}
 
@@ -162,6 +160,9 @@ export default function Pipeline() {
                     <h3 className="text-[12.5px] font-black text-navy-deep">{stage.title}</h3>
                     <span className="rounded-full bg-panel/90 px-2 py-0.5 text-[10px] font-black tabular-nums" style={{ color: stage.color }}>{faNum(col.total)}</span>
                     <span className="mr-auto text-[9.5px] font-bold text-mist tabular-nums">{col.value > 0 ? fmtShort(col.value) : ""}</span>
+                    <HoverTip text={stage.guide} align="end">
+                      <button type="button" aria-label={`راهنمای مرحلهٔ ${stage.title}`} className="grid size-6 shrink-0 place-items-center rounded-full text-mist transition hover:bg-surface hover:text-navy-deep"><CircleAlert size={14} /></button>
+                    </HoverTip>
                   </header>
                   <p className="px-3.5 pb-2 text-[9.5px] font-bold text-navy/85">{stage.hint}</p>
                   <div className="scroll-thin min-h-0 flex-1 space-y-2 overflow-y-auto px-2.5 pb-3">
@@ -234,6 +235,11 @@ function LeadCard({ lead: d, stageColor, dragging, menuOpen, onMenuToggle, onMen
               <h4 className="truncate text-[12px] font-black text-navy-deep" dir="ltr">{d.supplierName}</h4>
             </div>
             <p className="mt-0.5 truncate text-[10px] font-bold text-mist">{d.requestTitle}</p>
+            {d.meeting && (
+              <p className="mt-1 flex items-center gap-1 text-[9.5px] font-extrabold text-sky-soft">
+                <CalendarClock size={10} /> {d.meeting.scheduledAt ? `جلسه: ${fmtDate(new Date(d.meeting.scheduledAt))} ${fmtTime(new Date(d.meeting.scheduledAt))}` : "جلسه: زمان‌بندی نشده"}
+              </p>
+            )}
           </div>
           {/* منوی انتقال جدا از «باز کردن کارت» است؛ کلیک داخلش نباید کشو را باز کند */}
           <div className="relative shrink-0" onClick={(e) => e.stopPropagation()}>
@@ -328,8 +334,10 @@ function LeadDrawer({ leadId }: { leadId: string }) {
   const st = stageById(d.stage);
   const follow = dateOf(d.nextFollowUpAt);
   const closed = d.stage === "won" || d.stage === "lost";
-  const idx = STAGES.findIndex((s) => s.id === d.stage);
-  const next = idx >= 0 && idx < 4 ? STAGES[idx + 1] : null;
+  // «مرحلهٔ بعد» از میان مراحل باز (تا پروپوزال) مشتق می‌شود، نه با اندیس ثابت
+  const openStages = STAGES.filter((s) => s.id !== "won" && s.id !== "lost");
+  const oi = openStages.findIndex((s) => s.id === d.stage);
+  const next = oi >= 0 && oi < openStages.length - 1 ? openStages[oi + 1] : null;
   const contactOptions = d.contacts.map((c) => ({ id: c.id, label: [c.name, c.phoneDisplay].filter(Boolean).join(" — ") || "بدون نام" }));
 
   return (
@@ -411,6 +419,9 @@ function LeadDrawer({ leadId }: { leadId: string }) {
             {d.contacts.length > 3 && <li className="text-center"><button type="button" onClick={() => setAllContacts((v) => !v)} className="text-[11.5px] font-extrabold text-vio hover:underline">{allContacts ? "نمایش کمتر" : `نمایش ${faNum(d.contacts.length - 3)} مخاطب دیگر`}</button></li>}
           </ul>
         </section>
+
+        {/* جلسه‌ها: چندتا برای هر سرنخ؛ مرحلهٔ «جلسه» با ثبت اولین جلسه می‌آید */}
+        <LeadMeetings leadId={leadId} closed={closed} />
 
         {/* ۳) زمینه: کم‌استفاده‌تر، فشرده */}
         <section aria-label="زمینه" className="divide-y divide-navy/6 rounded-2xl border border-navy/8 bg-panel">

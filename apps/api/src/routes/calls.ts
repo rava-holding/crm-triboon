@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { eq, sql } from "drizzle-orm";
+import { and, eq, gte, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
 import { CALL_OUTCOMES, UNANSWERED, can, formatPhone, tehranDayBounds, type CallOutcome } from "@triboon/shared";
 import { callLogs, contacts, leads } from "../db/schema";
@@ -22,7 +22,7 @@ const LogBody = z.object({
   followUpDays: z.number().int().min(0).max(365).nullable().optional(),
   /** زمان دقیق پیگیری (مثلاً «یک ساعت دیگر»)؛ بر followUpDays مقدم است */
   followUpAt: z.string().datetime().optional(),
-  stage: z.enum(["contacted", "negotiating", "draft", "lost"]).optional(),
+  stage: z.enum(["contacted", "negotiating", "meeting", "draft", "lost"]).optional(),
   loseReason: z.string().trim().max(200).optional(),
 });
 
@@ -80,7 +80,7 @@ export function callRoutes(deps: AppDeps) {
       const [due, later, fresh] = await Promise.all([
         db.execute<Row>(sql`${select} and l.next_follow_up_at <= ${nowTs} order by l.next_follow_up_at limit 100`),
         db.execute<Row>(sql`${select} and l.next_follow_up_at > ${nowTs} and l.next_follow_up_at < ${tsParam(end)} order by l.next_follow_up_at limit 100`),
-        db.execute<Row>(sql`${select} and l.next_follow_up_at is null and l.stage in ('new','queued')
+        db.execute<Row>(sql`${select} and l.next_follow_up_at is null and l.stage in ('queued','new')
                             order by k.calls asc, lc.called_at asc nulls first limit ${FRESH_LIMIT}`),
       ]);
       const shape = (r: Row) => ({
@@ -116,27 +116,38 @@ export function callRoutes(deps: AppDeps) {
       const days = body.followUpDays === undefined ? defaultDays : body.followUpDays;
       const nextFollowUpAt = body.stage === "lost" ? null : body.followUpAt ? validFollowUp(body.followUpAt, now) : days === null ? null : followUpAt(now, days);
 
-      // سرنخ تازه‌ای که کسی جواب داده، «تماس اول» می‌شود
-      const autoStage = !unanswered && outcome !== "unknown" && ["new", "queued"].includes(lead.stage) ? "contacted" : undefined;
-      const stage = body.stage ?? autoStage;
+      // ثبت تماس و انتقال مرحله یک تراکنش‌اند؛ قفل ردیف سرنخ، تماس‌های هم‌زمان را پشت‌سرهم می‌کند
+      const result = await db.transaction(async (tx) => {
+        const [cur] = await tx.select().from(leads).where(eq(leads.id, lead.id)).for("update");
+        if (!cur) fail(404, "سرنخ پیدا نشد");
+        // ثبت تکراری (دابل‌کلیک، تلاش دوباره): همان تماس یکسانِ ۱۰ ثانیهٔ اخیر دوباره ثبت نمی‌شود
+        const [dup] = await tx.select({ id: callLogs.id }).from(callLogs).where(and(
+          eq(callLogs.leadId, cur.id), eq(callLogs.userId, me.id), eq(callLogs.outcome, outcome),
+          body.note ? eq(callLogs.note, body.note) : isNull(callLogs.note), gte(callLogs.createdAt, new Date(now.getTime() - 10_000)),
+        )).limit(1);
+        if (dup) return { id: dup.id, stage: cur.stage as string, duplicate: true };
 
-      const call = await db.transaction(async (tx) => {
+        // اولین تماس (حتی بی‌جواب) سرنخِ «در صف تماس» را «پیگیری» می‌کند؛ مرحله‌های بالاتر دست نمی‌خورند.
+        // مرحلهٔ صریح کاربر مقدم است. مرحله از ردیف قفل‌شده خوانده می‌شود، نه از خواندن پیش از تراکنش.
+        const autoStage = ["queued", "new"].includes(cur.stage) ? "contacted" : undefined;
+        const stage = body.stage ?? autoStage;
         const [row] = await tx.insert(callLogs).values({
-          leadId: lead.id, supplierId: lead.supplierId, contactId: body.contactId ?? null, userId: me.id,
+          leadId: cur.id, supplierId: cur.supplierId, contactId: body.contactId ?? null, userId: me.id,
           calledAt: now, outcome, note: body.note || null, source: "manual",
         }).returning({ id: callLogs.id });
         await tx.update(leads).set({
           nextFollowUpAt,
-          ownerId: lead.ownerId ?? me.id,
+          ownerId: cur.ownerId ?? me.id,
           ...(stage ? { stage, loseReason: stage === "lost" ? body.loseReason! : null, loseNote: stage === "lost" ? body.note || null : null } : {}),
-        }).where(eq(leads.id, lead.id));
+        }).where(eq(leads.id, cur.id));
         const events = [];
-        if (stage && stage !== lead.stage) events.push({ leadId: lead.id, requestId: lead.requestId, type: "stage" as const, fromStage: lead.stage, toStage: stage, actorId: me.id, note: stage === "lost" ? body.loseReason : null });
-        if (!lead.ownerId) events.push({ leadId: lead.id, requestId: lead.requestId, type: "owner" as const, toOwner: me.id, actorId: me.id });
+        if (stage && stage !== cur.stage) events.push({ leadId: cur.id, requestId: cur.requestId, type: "stage" as const, fromStage: cur.stage, toStage: stage, actorId: me.id, note: stage === "lost" ? body.loseReason ?? null : null });
+        if (!cur.ownerId) events.push({ leadId: cur.id, requestId: cur.requestId, type: "owner" as const, toOwner: me.id, actorId: me.id });
         await recordLeadEvents(tx, events);
-        return row;
+        return { id: row.id, stage: (stage ?? cur.stage) as string, duplicate: false };
       });
-      return c.json({ id: call.id, nextFollowUpAt: nextFollowUpAt?.toISOString() ?? null, stage: stage ?? lead.stage }, 201);
+      const call = result;
+      return c.json({ id: call.id, nextFollowUpAt: call.duplicate ? null : nextFollowUpAt?.toISOString() ?? null, stage: call.stage, ...(call.duplicate ? { duplicate: true } : {}) }, call.duplicate ? 200 : 201);
     })
 
     .get("/stats", async (c) => {

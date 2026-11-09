@@ -120,7 +120,7 @@ describe.skipIf(!url)("suppliers & calls API", () => {
     expect(next.getUTCHours()).toBe(6);
     expect(next.getUTCMinutes()).toBe(30);
     expect(next.getTime()).toBeGreaterThan(Date.now() + DAY);
-    expect(logged.stage).toBe("queued");
+    expect(logged.stage).toBe("contacted"); // هر تماسی (حتی بی‌پاسخ) سرنخ «در صف تماس» را «پیگیری» می‌کند
 
     const after = await json(await call("/calls/queue", { cookie: hadi }));
     expect(after.due.map((l: any) => l.supplier.domain)).toEqual(["sedastore.com"]);

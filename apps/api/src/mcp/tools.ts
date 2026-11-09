@@ -203,14 +203,14 @@ export const TOOLS: ToolDef[] = [
 
   /* ---------- سرنخ و پایپ‌لاین ---------- */
   {
-    name: "get_board", title: "تختهٔ پایپ‌لاین", description: "تعداد و ارزش هر مرحله و نمونهٔ کارت‌ها. stages: new, queued, contacted, negotiating, draft, won, lost.",
+    name: "get_board", title: "تختهٔ پایپ‌لاین", description: "تعداد و ارزش هر مرحله و نمونهٔ کارت‌ها. stages: queued (در صف تماس), contacted (پیگیری), negotiating (در مذاکره), meeting (جلسه), draft (پروپوزال), won, lost.",
     shape: { ownerId: uuid("کارشناس").optional(), requestId: z.number().int().optional(), stage: z.enum(STAGES.map((s) => s.id) as [string, ...string[]]).optional(), limit: z.number().int().min(1).max(60).optional() },
     ...READ, perm: "pipeline.work", method: "GET", path: () => "/api/leads/board", query: (a) => ({ ownerId: a.ownerId, requestId: a.requestId }), post: capBoard,
   },
   { name: "get_lead", title: "جزئیات سرنخ", description: "مخاطب‌ها (با شماره)، تاریخچهٔ تماس و توافق‌های سرنخ.", shape: { leadId: uuid("سرنخ") }, ...READ, perm: "pipeline.work", method: "GET", path: (a) => `/api/leads/${a.leadId}` },
   {
     name: "move_lead", title: "جابه‌جایی مرحلهٔ سرنخ", description: "مرحله را عوض می‌کند. «won» فقط با create_deal؛ «lost» نیاز به دلیل دارد. تغییر مالک فقط مدیر.",
-    shape: { leadId: uuid("سرنخ"), stage: z.enum(["new", "queued", "contacted", "negotiating", "draft", "lost"]).optional(), loseReason: z.string().optional().describe(`یکی از: ${LOST_REASONS.join("، ")}`), ownerId: uuid("کارشناس").optional(), ...confirm },
+    shape: { leadId: uuid("سرنخ"), stage: z.enum(["new", "queued", "contacted", "negotiating", "meeting", "draft", "lost"]).optional().describe("new قدیمی است و queued حساب می‌شود"), loseReason: z.string().optional().describe(`یکی از: ${LOST_REASONS.join("، ")}`), ownerId: uuid("کارشناس").optional(), ...confirm },
     perm: "pipeline.work", method: "PATCH", path: (a) => `/api/leads/${a.leadId}`, body: ({ leadId: _l, ...rest }) => rest,
     risk: async (a, call) => (a.stage === "lost" ? `بستن سرنخ ${await nameOf(call, `/api/leads/${a.leadId}`, (d) => `${d.supplierName} (${d.requestCode})`)} به‌عنوان شکست — دلیل: ${a.loseReason ?? "—"}` : null),
   },
@@ -285,6 +285,17 @@ export const TOOLS: ToolDef[] = [
     name: "add_lead_note", title: "ثبت پیام یا یادداشت روی سرنخ", description: "kind=message برای پیام ارسالی/دریافتی (channel: whatsapp، telegram، sms، email، other و direction: out یا in) و kind=note برای یادداشت آزاد. تماس حساب نمی‌شود؛ برای تماس log_call. followUpDays پیگیری بعدی را تعیین می‌کند.",
     shape: { leadId: uuid("سرنخ"), kind: z.enum(["message", "note"]), body: z.string().min(1).max(1500), channel: z.enum(["whatsapp", "telegram", "sms", "email", "other"]).optional(), direction: z.enum(["out", "in"]).optional(), contactId: uuid("مخاطب").optional(), followUpDays: z.number().int().min(0).max(365).optional(), followUpAt: z.string().datetime().optional() },
     perm: "pipeline.work", method: "POST", path: (a) => `/api/leads/${a.leadId}/notes`, body: ({ leadId: _l, ...rest }) => rest,
+  },
+  { name: "list_lead_meetings", title: "جلسه‌های سرنخ", description: "همهٔ جلسه‌های یک سرنخ (تازه‌ترین اول): وضعیت (pending_schedule/scheduled/held/cancelled)، زمان اختیاری، توضیحات و نتیجه.", shape: { leadId: uuid("سرنخ") }, ...READ, perm: "pipeline.work", method: "GET", path: (a) => `/api/leads/${a.leadId}/meetings` },
+  {
+    name: "add_lead_meeting", title: "ثبت جلسه برای سرنخ", description: "جلسهٔ تازه برای سرنخ ثبت می‌کند؛ زمان (scheduledAt، ISO) اختیاری است. سرنخی که در صف تماس/پیگیری/مذاکره است به مرحلهٔ «جلسه» می‌رود؛ جلسه‌های قبلی می‌مانند.",
+    shape: { leadId: uuid("سرنخ"), scheduledAt: z.string().datetime().optional().describe("زمان جلسه (ISO)؛ خالی = در انتظار تعیین زمان"), notes: z.string().max(2000).optional() },
+    perm: "pipeline.work", method: "POST", path: (a) => `/api/leads/${a.leadId}/meetings`, body: ({ leadId: _l, ...rest }) => rest,
+  },
+  {
+    name: "update_lead_meeting", title: "تغییر جلسهٔ سرنخ", description: "تعیین/تغییر زمان (scheduledAt؛ null = برداشتن زمان)، status=held (برگزار شد؛ با result) یا cancelled، و یادداشت. برگزاری جلسه مرحلهٔ سرنخ را عوض نمی‌کند؛ برای برگشت به مذاکره از move_lead استفاده کنید.",
+    shape: { leadId: uuid("سرنخ"), meetingId: z.number().int(), scheduledAt: z.string().datetime().nullable().optional(), status: z.enum(["held", "cancelled"]).optional(), notes: z.string().max(2000).nullable().optional(), result: z.string().max(2000).nullable().optional() },
+    perm: "pipeline.work", method: "PATCH", path: (a) => `/api/leads/${a.leadId}/meetings/${a.meetingId}`, body: ({ leadId: _l, meetingId: _m, ...rest }) => rest,
   },
   { name: "rescore_candidates", title: "امتیازدهی دوبارهٔ کاندیدهای کشف", description: "کاندیدهای در انتظار تأیید یک نیاز را بدون جست‌وجوی مجدد، با پروفایل یا تنظیم دیگر امتیاز می‌دهد. کاندیدی حذف نمی‌شود؛ ردشده‌ها امتیاز ۰ می‌گیرند.", shape: { requestId: z.number().int(), profileId: z.number().int().optional(), overrides: OVERRIDES.optional() }, perm: "pipeline.work", method: "POST", path: (a) => `/api/discovery/${a.requestId}/rescore`, body: (a) => ({ profileId: a.profileId, overrides: a.overrides }) },
   { name: "list_scoring_profiles", title: "پروفایل‌های امتیازدهی", description: "پروفایل‌های امتیازدهی کشف و جست‌وجو با معیارها و وزن‌ها. بخوانید تا بدانید برای کاربر چه چیزی مهم است.", shape: {}, ...READ, perm: "pipeline.work", method: "GET", path: () => "/api/scoring/profiles" },

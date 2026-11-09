@@ -75,12 +75,12 @@ export const moreTools: ToolDef[] = [
   /* ---------- سرنخ ---------- */
   {
     name: "search_leads", title: "جست‌وجوی سرنخ‌ها", description: "فهرست سرنخ‌ها با فیلتر مرحله، کارشناس، نیاز، عقب‌افتاده (overdue) و نام/دامنهٔ تأمین‌کننده؛ ۵۰ مورد در هر صفحه. get_board فقط نمونه می‌دهد؛ برای کار روی همهٔ سرنخ‌ها این را بخوانید.",
-    shape: { stage: z.enum(["new", "queued", "contacted", "negotiating", "draft", "won", "lost"]).optional(), ownerId: uuid("کارشناس").optional(), requestId: z.number().int().optional(), overdue: z.boolean().optional(), q: z.string().optional(), page: z.number().int().min(1).optional() },
+    shape: { stage: z.enum(["new", "queued", "contacted", "negotiating", "meeting", "draft", "won", "lost"]).optional().describe("new قدیمی است و queued حساب می‌شود"), ownerId: uuid("کارشناس").optional(), requestId: z.number().int().optional(), overdue: z.boolean().optional(), q: z.string().optional(), page: z.number().int().min(1).optional() },
     ...READ, perm: "pipeline.work", method: "GET", path: () => "/api/leads", query: (a) => ({ ...a, overdue: a.overdue ? "1" : undefined }),
   },
   {
     name: "move_leads", title: "جابه‌جایی دستهٔ سرنخ‌ها", description: "مرحله یا مالک چند سرنخ را با هم عوض می‌کند (حداکثر ۵۰؛ «won» فقط با create_deal). همیشه تأیید می‌گیرد. اگر بعضی رد شوند نتیجهٔ تک‌تک برمی‌گردد.",
-    shape: { leadIds: z.array(z.string().uuid()).min(1).max(50), stage: z.enum(["new", "queued", "contacted", "negotiating", "draft", "lost"]).optional(), loseReason: z.string().optional(), ownerId: uuid("کارشناس").optional(), ...confirm },
+    shape: { leadIds: z.array(z.string().uuid()).min(1).max(50), stage: z.enum(["new", "queued", "contacted", "negotiating", "meeting", "draft", "lost"]).optional().describe("new قدیمی است و queued حساب می‌شود"), loseReason: z.string().optional(), ownerId: uuid("کارشناس").optional(), ...confirm },
     perm: "pipeline.work",
     risk: (a) => `جابه‌جایی ${a.leadIds.length} سرنخ${a.stage ? ` به مرحلهٔ «${a.stage}»${a.stage === "lost" ? ` (دلیل: ${a.loseReason ?? "—"})` : ""}` : ""}${a.ownerId ? " و تغییر کارشناس" : ""}`,
     run: async (a, call) => {

@@ -88,8 +88,8 @@ describe.skipIf(!url)("requests, discovery and pipeline API", () => {
 
   it("moves leads on the board, requires a reason for lost and a deal for won", async () => {
     const board = await json(await call(`/leads/board?requestId=${reqId}`, { cookie: sara }));
-    expect(board.columns.new.total).toBe(1);
-    const lead = board.columns.new.cards[0];
+    expect(board.columns.queued.total).toBe(1);
+    const lead = board.columns.queued.cards[0];
     const move = (body: unknown) => call(`/leads/${lead.id}`, { method: "PATCH", cookie: sara, body });
     expect((await move({ stage: "won" })).status).toBe(400);
     expect((await move({ stage: "lost" })).status).toBe(400);

@@ -1,8 +1,8 @@
 import { Hono } from "hono";
-import { eq, inArray, sql } from "drizzle-orm";
+import { desc, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
-import { can, formatPhone, STAGES, type BoardDto, type StageId } from "@triboon/shared";
-import { contacts, leadNotes, leads, users } from "../db/schema";
+import { can, formatPhone, normalizeStage, STAGES, type LeadMeetingDto, type MeetingStatus, type ActiveStageId, type BoardDto, type StageId } from "@triboon/shared";
+import { contacts, leadMeetings, leadNotes, leads, users } from "../db/schema";
 import { fail, parseBody, type AppDeps, type AppEnv } from "../context";
 import { audit } from "../lib/audit";
 import { recordLeadEvents } from "../lib/lead-events";
@@ -14,11 +14,21 @@ import { loadDeals } from "./deals";
 import { validFollowUp } from "./calls";
 
 const CARDS_PER_STAGE = 60;
-const STAGE_IDS = STAGES.map((s) => s.id) as [StageId, ...StageId[]];
+const STAGE_IDS = STAGES.map((s) => s.id) as [ActiveStageId, ...ActiveStageId[]];
+/** کلاینت‌های قدیمی هنوز `new` می‌فرستند؛ به `queued` نگاشت می‌شود تا داده نامعتبر ساخته نشود. */
+const stageInput = z.preprocess((v) => (v === "new" ? "queued" : v), z.enum(STAGE_IDS));
 const PatchBody = z.object({
-  stage: z.enum(STAGE_IDS).optional(),
+  stage: stageInput.optional(),
   loseReason: z.string().trim().min(2).max(200).optional(),
   ownerId: z.string().refine(isUuid, "شناسهٔ کارشناس نامعتبر است").nullable().optional(),
+});
+
+const MeetingCreate = z.object({ scheduledAt: z.string().datetime().nullable().optional(), notes: z.string().trim().max(2000).nullable().optional() });
+const MeetingPatch = z.object({
+  scheduledAt: z.string().datetime().nullable().optional(),
+  status: z.enum(["held", "cancelled"]).optional(),
+  notes: z.string().trim().max(2000).nullable().optional(),
+  result: z.string().trim().max(2000).nullable().optional(),
 });
 
 export function leadRoutes(deps: AppDeps) {
@@ -28,12 +38,13 @@ export function leadRoutes(deps: AppDeps) {
 
     /** جست‌وجوی سرنخ‌ها با فیلتر (برای ایجنت و گزارش): مرحله، مالک، نیاز، عقب‌افتاده و نام/دامنهٔ تأمین‌کننده. ۵۰ مورد در هر صفحه. */
     .get("/", async (c) => {
-      const stage = c.req.query("stage");
+      const rawStage = c.req.query("stage");
+      const stage = rawStage ? normalizeStage(rawStage) : undefined;
       const ownerId = c.req.query("ownerId");
       const requestId = intParam(c.req.query("requestId"));
       const q = c.req.query("q")?.trim();
       const page = Math.max(1, intParam(c.req.query("page")) ?? 1);
-      if (stage && !STAGE_IDS.includes(stage as StageId)) fail(400, "مرحلهٔ نامعتبر");
+      if (stage && !STAGE_IDS.includes(stage as ActiveStageId)) fail(400, "مرحلهٔ نامعتبر");
       if (ownerId && !isUuid(ownerId)) fail(400, "شناسهٔ کارشناس نامعتبر است");
       const like = q ? `%${q.replace(/[%_\\]/g, "\\$&")}%` : null;
       const where = sql`${stage ? sql`l.stage = ${stage}` : sql`true`} and ${ownerId ? sql`l.owner_id = ${ownerId}` : sql`true`} and ${requestId ? sql`l.request_id = ${requestId}` : sql`true`}
@@ -56,10 +67,14 @@ export function leadRoutes(deps: AppDeps) {
         select l.stage, count(*)::int n, coalesce(sum(r.estimated_value), 0)::text value
         from leads l join barter_requests r on r.id = l.request_id where ${where} group by l.stage`);
       const columns = Object.fromEntries(STAGES.map((s) => [s.id, { total: 0, value: 0, cards: [] }])) as unknown as BoardDto["columns"];
-      for (const t of totals) columns[t.stage] = { total: t.n, value: Number(t.value), cards: [] };
+      // سرنخ قدیمیِ `new` (اگر مانده باشد) در «در صف تماس» شمرده می‌شود
+      for (const t of totals) {
+        const k = normalizeStage(t.stage) as ActiveStageId;
+        columns[k] = { total: columns[k].total + t.n, value: columns[k].value + Number(t.value), cards: [] };
+      }
       await Promise.all(STAGES.map(async (s) => {
         const order = s.id === "won" || s.id === "lost" ? sql`l.created_at desc` : sql`l.next_follow_up_at asc nulls last, l.created_at desc`;
-        const rows = await db.execute<LeadRow>(sql`${LEAD_SELECT} where l.stage = ${s.id} and ${where} order by ${order} limit ${per}`);
+        const rows = await db.execute<LeadRow>(sql`${LEAD_SELECT} where ${s.id === "queued" ? sql`l.stage in ('queued','new')` : sql`l.stage = ${s.id}`} and ${where} order by ${order} limit ${per}`);
         columns[s.id].cards = rows.map(toLeadCard);
       }));
       const owners = await db.select({ id: users.id, name: users.name }).from(users)
@@ -149,6 +164,74 @@ export function leadRoutes(deps: AppDeps) {
         return n;
       });
       return c.json({ id: row.id }, 201);
+    })
+
+    /** جلسه‌های یک سرنخ (تازه‌ترین اول). */
+    .get("/:id/meetings", async (c) => {
+      const id = c.req.param("id");
+      if (!isUuid(id)) fail(404, "سرنخ پیدا نشد");
+      const [lead] = await db.select({ id: leads.id }).from(leads).where(eq(leads.id, id));
+      if (!lead) fail(404, "سرنخ پیدا نشد");
+      const rows = await db.select({ m: leadMeetings, by: users.name }).from(leadMeetings).leftJoin(users, eq(users.id, leadMeetings.createdBy))
+        .where(eq(leadMeetings.leadId, id)).orderBy(desc(leadMeetings.createdAt), desc(leadMeetings.id));
+      const out: LeadMeetingDto[] = rows.map(({ m, by }) => ({
+        id: m.id, status: m.status, scheduledAt: toIso(m.scheduledAt), notes: m.notes, result: m.result,
+        createdAt: toIso(m.createdAt)!, updatedAt: toIso(m.updatedAt)!, createdBy: by,
+      }));
+      return c.json(out);
+    })
+
+    /** ثبت جلسه: زمان اختیاری است (بدون زمان = «در انتظار تعیین زمان»). سرنخ تا مرحلهٔ مذاکره به «جلسه» می‌رود؛ جلسات قبلی دست نمی‌خورند. */
+    .post("/:id/meetings", async (c) => {
+      const id = c.req.param("id");
+      if (!isUuid(id)) fail(404, "سرنخ پیدا نشد");
+      const body = await parseBody(c, MeetingCreate);
+      const [lead] = await db.select().from(leads).where(eq(leads.id, id));
+      if (!lead) fail(404, "سرنخ پیدا نشد");
+      if (lead.stage === "won" || lead.stage === "lost") fail(409, "سرنخ بسته‌شده جلسه ندارد");
+      const at = body.scheduledAt ? new Date(body.scheduledAt) : null;
+      const created = await db.transaction(async (tx) => {
+        const [m] = await tx.insert(leadMeetings).values({ leadId: id, status: at ? "scheduled" : "pending_schedule", scheduledAt: at, notes: body.notes || null, createdBy: c.var.user.id }).returning({ id: leadMeetings.id });
+        const events: Parameters<typeof recordLeadEvents>[1] = [{ leadId: id, requestId: lead.requestId, type: "meeting", actorId: c.var.user.id, note: at ? "جلسه برنامه‌ریزی شد" : "جلسه ثبت شد (زمان تعیین نشده)" }];
+        // فقط از مرحله‌های پیش از جلسه جابه‌جا می‌شود؛ پروپوزال و بالاتر دست‌نخورده می‌ماند
+        if (["queued", "new", "contacted", "negotiating"].includes(lead.stage)) {
+          await tx.update(leads).set({ stage: "meeting" }).where(eq(leads.id, id));
+          events.push({ leadId: id, requestId: lead.requestId, type: "stage", fromStage: lead.stage, toStage: "meeting", actorId: c.var.user.id });
+        }
+        await recordLeadEvents(tx, events);
+        return m;
+      });
+      return c.json({ id: created.id }, 201);
+    })
+
+    /** تغییر جلسه: تعیین/تغییر/برداشتن زمان، برگزارشد (با نتیجه)، لغو، یادداشت. جلسهٔ پایان‌یافته تغییر نمی‌کند. برگزاری هرگز مرحله را عوض نمی‌کند. */
+    .patch("/:id/meetings/:mid", async (c) => {
+      const id = c.req.param("id");
+      const mid = intParam(c.req.param("mid"));
+      if (!isUuid(id) || !mid) fail(404, "جلسه پیدا نشد");
+      const body = await parseBody(c, MeetingPatch);
+      const [lead] = await db.select({ id: leads.id, requestId: leads.requestId }).from(leads).where(eq(leads.id, id));
+      const [cur] = await db.select().from(leadMeetings).where(eq(leadMeetings.id, mid));
+      if (!lead || !cur || cur.leadId !== id) fail(404, "جلسه پیدا نشد");
+      if (cur.status === "held" || cur.status === "cancelled") fail(409, "جلسهٔ پایان‌یافته قابل تغییر نیست");
+      let status: MeetingStatus = cur.status, scheduledAt = cur.scheduledAt, note: string | null = null;
+      if (body.status) {
+        status = body.status;
+        note = body.status === "held" ? "جلسه برگزار شد" : "جلسه لغو شد";
+      } else if (body.scheduledAt !== undefined) {
+        scheduledAt = body.scheduledAt ? new Date(body.scheduledAt) : null;
+        status = scheduledAt ? "scheduled" : "pending_schedule";
+        note = !scheduledAt ? "زمان جلسه برداشته شد" : cur.scheduledAt ? "زمان جلسه تغییر کرد" : "زمان جلسه تعیین شد";
+      }
+      await db.transaction(async (tx) => {
+        await tx.update(leadMeetings).set({
+          status, scheduledAt, updatedAt: new Date(),
+          ...(body.notes !== undefined ? { notes: body.notes || null } : {}),
+          ...(body.result !== undefined ? { result: body.result || null } : {}),
+        }).where(eq(leadMeetings.id, mid));
+        if (note) await recordLeadEvents(tx, [{ leadId: id, requestId: lead.requestId, type: "meeting", actorId: c.var.user.id, note }]);
+      });
+      return c.json({ ok: true });
     })
 
     /** جابه‌جایی مرحله / تغییر کارشناس. «موفق» فقط با ثبت توافق (POST /deals) ممکن است. */

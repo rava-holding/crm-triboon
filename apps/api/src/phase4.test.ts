@@ -189,7 +189,7 @@ describe.skipIf(!url)("web discovery with AI scoring", () => {
     expect((await json(await call("/discovery/decide", { method: "POST", cookie: sara, body: { ids: r.candidates.map((c: any) => c.id), action: "reject" } })))).toMatchObject({ decided: r.candidates.length - 1 }); // الف دیگر در انتظار نیست
     expect((await json(await call(`/discovery/${reqId}`, { cookie: sara }))).candidates).toEqual([]);
     const board = await json(await call(`/leads/board?requestId=${reqId}`, { cookie: sara }));
-    expect(board.columns.new.cards.map((c: any) => c.supplierName)).toEqual(["فروشگاه الف"]);
+    expect(board.columns.queued.cards.map((c: any) => c.supplierName)).toEqual(["فروشگاه الف"]);
   });
 
   it("ignores per-run source overrides from specialists (cost control) and refuses closed requests", async () => {

@@ -28,6 +28,9 @@
   --color-rose-soft: #e11d48;
   --color-rose-deep: #be123c;
   --color-sky-soft: #3d6b8c;
+  /* رنگ‌های اختصاصی مرحله‌های پایپ‌لاین (مذاکره و پروپوزال نباید شبیه شکست/قرمز باشند) */
+  --color-violet: #6d3fc0;
+  --color-fuchsia: #a21caf;
 
   /* اولویت نیاز: چهار پلهٔ ثابت از آرام تا فوری؛ رنگ هیچ پله‌ای با رنگ برند (mint) اشتباه نمی‌شود */
   --color-prio-low: #3d6b8c;
@@ -61,6 +64,8 @@
   --color-rose-soft: #fb4f72;
   --color-rose-deep: #ff7d97;
   --color-sky-soft: #7fb0d3;
+  --color-violet: #ab8af0;
+  --color-fuchsia: #e07be8;
 
   --color-prio-low: #7fb0d3;
   --color-prio-medium: #19b79c;

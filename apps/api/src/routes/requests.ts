@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
-import { OUTCOME_LABELS, REQUEST_STATUS_LABELS, STAGES, can, PRIORITIES, REQUEST_KINDS, REQUEST_STATUSES, type CallOutcome, type CandidateDto, type LeadCardDto, type Priority, type Purpose, type RequestDetailDto, type RequestItemDto, type RequestKind, type RequestStatus, type StageId, type TimelineItemDto } from "@triboon/shared";
+import { OUTCOME_LABELS, REQUEST_STATUS_LABELS, stageById, can, PRIORITIES, REQUEST_KINDS, REQUEST_STATUSES, type CallOutcome, type CandidateDto, type LeadCardDto, type MeetingStatus, type Priority, type Purpose, type RequestDetailDto, type RequestItemDto, type RequestKind, type RequestStatus, type StageId, type TimelineItemDto } from "@triboon/shared";
 import { HTTPException } from "hono/http-exception";
 import { bodyLimit } from "hono/body-limit";
 import { auditLog, barterRequests, categories, leads, organizations, requestAttachments, requestProducts, requestPurposes, suppliers, users } from "../db/schema";
@@ -121,12 +121,15 @@ export type LeadRow = {
   id: string; stage: StageId; supplier_id: string; supplier: string; domain: string | null; request_id: number; request_code: string;
   request_title: string; organization: string | null; owner_id: string | null; owner: string | null; next_follow_up_at: string | null;
   calls: number; last_call_at: string | null; estimated_value: string | null; lose_reason: string | null;
+  meeting: { status: MeetingStatus; at: string | null } | null;
 };
 export const LEAD_SELECT = sql`
   select l.id, l.stage, s.id supplier_id, s.name supplier, s.domain, r.id request_id, r.code request_code, r.title request_title,
          o.name organization, l.owner_id, u.name owner, l.next_follow_up_at, l.lose_reason, r.estimated_value::text,
          (select count(*)::int from call_logs cl where cl.lead_id = l.id) calls,
-         (select max(called_at) from call_logs cl where cl.supplier_id = s.id) last_call_at
+         (select max(called_at) from call_logs cl where cl.supplier_id = s.id) last_call_at,
+         (select jsonb_build_object('status', m.status, 'at', m.scheduled_at) from lead_meetings m
+            where m.lead_id = l.id and m.status in ('pending_schedule','scheduled') order by m.created_at desc limit 1) meeting
   from leads l
   join suppliers s on s.id = l.supplier_id
   join barter_requests r on r.id = l.request_id
@@ -137,6 +140,7 @@ export const toLeadCard = (r: LeadRow): LeadCardDto => ({
   requestId: r.request_id, requestCode: r.request_code, requestTitle: r.request_title, organization: r.organization,
   ownerId: r.owner_id, owner: r.owner, nextFollowUpAt: toIso(r.next_follow_up_at), calls: r.calls, lastCallAt: toIso(r.last_call_at),
   estimatedValue: r.estimated_value ? Number(r.estimated_value) : null, loseReason: r.lose_reason,
+  meeting: r.meeting ? { status: r.meeting.status, scheduledAt: toIso(r.meeting.at) } : null,
 });
 
 /** مدیر همیشه؛ کارشناس اگر مسئول یا ثبت‌کننده باشد؛ شرکت گروه فقط نیاز ثبت‌کردهٔ خودش در سازمان خودش. */
@@ -557,7 +561,7 @@ export function requestRoutes(deps: AppDeps) {
           from lead_notes n join leads l on l.id = n.lead_id join suppliers s on s.id = n.supplier_id left join users u on u.id = n.user_id
           where l.request_id = ${id}
         ) t order by at desc limit 200`);
-      const stageTitle = (s: string | null) => (s ? STAGES.find((x) => x.id === s)?.title ?? s : "—");
+      const stageTitle = (s: string | null) => (s ? stageById(s).title : "—");
       const items: TimelineItemDto[] = rows.map((r) => ({
         at: toIso(r.at)!, kind: r.kind, by: r.by, via: r.via, leadId: r.lead_id, supplier: r.supplier,
         important: r.type !== "message" && r.type !== "note",
@@ -567,6 +571,7 @@ export function requestRoutes(deps: AppDeps) {
           : r.type === "created" ? `به پایپ‌لاین اضافه شد${r.to_owner ? ` (مسئول: ${r.to_owner})` : ""}`
           : r.type === "stage" ? `مرحله: ${stageTitle(r.from_stage)} ← ${stageTitle(r.to_stage)}${r.note ? ` — ${r.note}` : ""}`
           : r.type === "owner" ? `مسئول: ${r.from_owner ?? "—"} ← ${r.to_owner ?? "—"}`
+          : r.type === "meeting" ? `جلسه: ${r.note ?? ""}`.trim()
           : r.type === "deal" ? "توافق ثبت شد" : r.type,
       }));
       // رویدادهای خودِ نیاز از لاگ حسابرسی؛ ثبت، وضعیت و مسئول مهم‌اند و بقیه جزئی
@@ -632,10 +637,10 @@ export function requestRoutes(deps: AppDeps) {
       // سرنخ تازه به مسئول نیاز می‌رسد؛ اگر نیاز اساین نشده، به کسی که اضافه می‌کند
       const ownerId = reqRow?.assigneeId ?? c.var.user.id;
       const added = await db.insert(leads).values(body.supplierIds.map((supplierId) => ({
-        requestId: id, supplierId, ownerId, stage: "new" as const,
+        requestId: id, supplierId, ownerId, stage: "queued" as const,
       }))).onConflictDoNothing().returning({ id: leads.id, supplierId: leads.supplierId });
       await suggestFromLeads(db, added.map((l) => l.supplierId), id);
-      await recordLeadEvents(db, added.map((l) => ({ leadId: l.id, requestId: id, type: "created" as const, toStage: "new", toOwner: ownerId, actorId: c.var.user.id })));
+      await recordLeadEvents(db, added.map((l) => ({ leadId: l.id, requestId: id, type: "created" as const, toStage: "queued", toOwner: ownerId, actorId: c.var.user.id })));
       if (added.length && reqRow?.status === "open") await db.update(barterRequests).set({ status: "in_progress" }).where(eq(barterRequests.id, id));
       // همین فروشگاه اگر در صف کشف از وب هم منتظر تأیید بود، دیگر پیشنهاد تکراری نمی‌ماند
       if (added.length) {

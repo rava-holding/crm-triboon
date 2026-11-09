@@ -65,7 +65,7 @@ describe.skipIf(!url)("request assignment and lead history", () => {
     // مدیر (نه مسئول) سرنخ اضافه می‌کند؛ مالک باید سارا باشد
     expect((await json(await call(`/requests/${reqId}/leads`, { method: "POST", cookie: mgr, body: { supplierIds: [supA, supB] } })))).toEqual({ added: 2, skipped: 0 });
     const board = await json(await call(`/leads/board?requestId=${reqId}`, { cookie: sara }));
-    expect(board.columns.new.cards.map((c: any) => c.owner)).toEqual(["سارا", "سارا"]);
+    expect(board.columns.queued.cards.map((c: any) => c.owner)).toEqual(["سارا", "سارا"]);
     const timeline = await json(await call(`/requests/${reqId}/timeline`, { cookie: sara }));
     expect(timeline.filter((t: any) => t.text.startsWith("به پایپ‌لاین اضافه شد"))).toHaveLength(2);
   });
@@ -74,7 +74,7 @@ describe.skipIf(!url)("request assignment and lead history", () => {
     const res = await json(await call(`/requests/${reqId}/assign`, { method: "POST", cookie: mgr, body: { assigneeId: aliId, cascadeLeads: true } }));
     expect(res.leadsMoved).toBe(2);
     const board = await json(await call(`/leads/board?requestId=${reqId}`, { cookie: ali }));
-    expect(board.columns.new.cards.map((c: any) => c.owner)).toEqual(["علی", "علی"]);
+    expect(board.columns.queued.cards.map((c: any) => c.owner)).toEqual(["علی", "علی"]);
     const timeline = await json(await call(`/requests/${reqId}/timeline`, { cookie: ali }));
     // دو رویداد سرنخ + یک رویداد سطح نیاز (مهم، بدون تأمین‌کننده)
     expect(timeline.filter((t: any) => t.supplier && t.text.includes("سارا ← علی"))).toHaveLength(2);
@@ -83,17 +83,17 @@ describe.skipIf(!url)("request assignment and lead history", () => {
 
   it("lead owners change only for managers; stage moves and calls land in the timeline", async () => {
     const board = await json(await call(`/leads/board?requestId=${reqId}`, { cookie: ali }));
-    const lead = board.columns.new.cards[0];
+    const lead = board.columns.queued.cards[0];
     const patch = (body: unknown, cookie: string) => call(`/leads/${lead.id}`, { method: "PATCH", cookie, body });
     expect((await patch({ ownerId: saraId }, ali)).status).toBe(403);
     expect((await patch({ stage: "negotiating" }, ali)).status).toBe(200);
     expect((await patch({ ownerId: saraId }, mgr)).status).toBe(200);
-    const bulk = await json(await call("/leads/assign", { method: "POST", cookie: mgr, body: { leadIds: board.columns.new.cards.map((c: any) => c.id), ownerId: saraId } }));
+    const bulk = await json(await call("/leads/assign", { method: "POST", cookie: mgr, body: { leadIds: board.columns.queued.cards.map((c: any) => c.id), ownerId: saraId } }));
     expect(bulk).toEqual({ moved: 1, unchanged: 1 });
     expect((await call("/leads/assign", { method: "POST", cookie: ali, body: { leadIds: [lead.id], ownerId: aliId } })).status).toBe(403);
     await call("/calls", { method: "POST", cookie: sara, body: { leadId: lead.id, outcome: "talked", note: "گفت فردا" } });
     const texts = (await json(await call(`/requests/${reqId}/timeline`, { cookie: sara }))).map((t: any) => t.text);
-    expect(texts.some((t: string) => t.includes("مرحله: جدید ← در مذاکره"))).toBe(true);
+    expect(texts.some((t: string) => t.includes("مرحله: در صف تماس ← در مذاکره"))).toBe(true);
     expect(texts.some((t: string) => t.startsWith("تماس:") && t.includes("گفت فردا"))).toBe(true);
   });
 
