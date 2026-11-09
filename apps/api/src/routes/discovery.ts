@@ -223,7 +223,7 @@ export function discoveryRoutes(deps: AppDeps) {
             const cand = byDomain.get(r.raw.domain)!;
             return {
               jobId: id!, requestId, name: r.raw.name, domain: r.raw.domain, city: r.raw.city ?? null, source: `agent:${client}`, evidence: cand.evidenceUrls?.[0] ?? null, score: r.score, aiReason: r.reason ?? cand.reason ?? null,
-              breakdown: r.breakdown, facts: { ...r.facts, siteText: r.facts.siteText ? r.facts.siteText.slice(0, 8000) : null } as unknown as Record<string, unknown>,
+              breakdown: r.breakdown, facts: { ...r.facts, siteText: r.facts.siteText ? r.facts.siteText.slice(0, 12000) : null } as unknown as Record<string, unknown>,
               existingSupplierId: r.raw.existingSupplierId ?? null,
               agentLog: { client, queries: body.method.queries, sourcesVisited: body.method.sourcesVisited, steps: body.method.steps, evidenceUrls: cand.evidenceUrls ?? [], reason: cand.reason ?? null },
             };
@@ -266,7 +266,7 @@ export function discoveryRoutes(deps: AppDeps) {
             await tx.update(discoveryCandidates).set({ score: 0, breakdown: x.breakdown, aiReason: x.excluded ? `رد شد: ${x.excludedReason}` : `زیر حداقل امتیاز (${cfg.minScore}) پروفایل «${profile.name}»` }).where(eq(discoveryCandidates.id, r.id));
             continue;
           }
-          await tx.update(discoveryCandidates).set({ score: x.score, breakdown: x.breakdown, aiReason: x.reason ?? r.aiReason, facts: { ...x.facts, siteText: x.facts.siteText ? x.facts.siteText.slice(0, 8000) : null } as unknown as Record<string, unknown> }).where(eq(discoveryCandidates.id, r.id));
+          await tx.update(discoveryCandidates).set({ score: x.score, breakdown: x.breakdown, aiReason: x.reason ?? r.aiReason, facts: { ...x.facts, siteText: x.facts.siteText ? x.facts.siteText.slice(0, 12000) : null } as unknown as Record<string, unknown> }).where(eq(discoveryCandidates.id, r.id));
         }
         await audit(tx, { actorId: c.var.user.id, action: "rescore", entity: "discovery", entityId: String(requestId), after: { profileId: profile.id, rescored: rows.length - hidden, hidden } });
       });

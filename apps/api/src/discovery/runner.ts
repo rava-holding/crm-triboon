@@ -213,7 +213,7 @@ async function runJob(deps: AppDeps, jobId: number, requestId: number, queries: 
   if (ranked.length) {
     await db.insert(discoveryCandidates).values(ranked.map(({ raw, score, reason, breakdown, facts: f }) => ({
       jobId, requestId, name: raw.name.slice(0, 200), domain: raw.domain, city: raw.city ?? null, source: raw.sources.join("+"), evidence: raw.evidence[0]?.slice(0, 300) ?? null,
-      score, aiReason: reason, breakdown, facts: { ...f, siteText: f.siteText ? f.siteText.slice(0, 8000) : null } as unknown as Record<string, unknown>,
+      score, aiReason: reason, breakdown, facts: { ...f, siteText: f.siteText ? f.siteText.slice(0, 12000) : null } as unknown as Record<string, unknown>,
       existingSupplierId: raw.existingSupplierId ?? null,
     }))).onConflictDoNothing();
   }

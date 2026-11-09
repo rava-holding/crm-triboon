@@ -1,4 +1,7 @@
-import { htmlToPlainText, safeFetch } from "../lib/safe-fetch";
+import { eq } from "drizzle-orm";
+import type { Db } from "../db/client";
+import { siteTexts } from "../db/schema";
+import { htmlAnchors, htmlToPlainText, safeFetch } from "../lib/safe-fetch";
 import { renderHtml } from "../lib/render";
 
 /** HTML → متن (لینک‌ها نگه داشته می‌شوند تا نشانه‌هایی مثل اینماد/اینستاگرام دیده شوند). هزینهٔ خطی. */
@@ -15,12 +18,52 @@ export async function fetchHtml(raw: string, opts: { timeoutMs?: number } = {}):
 
 /** متنی کوتاه‌تر از این یعنی صفحه احتمالاً با JavaScript ساخته می‌شود و HTML ساده خالی بوده است. */
 const THIN_TEXT = 400;
-const CACHE_TTL = 24 * 3600_000;
+const MAX_TEXT = 12_000;
+const MAX_SUBPAGES = 2;
+const MEM_TTL = 24 * 3600_000;
+const DB_TTL = 30 * 24 * 3600_000;
+const DB_TTL_EMPTY = 3 * 24 * 3600_000;
+const domainGap = () => Number(process.env.SITE_DOMAIN_GAP_MS ?? 1000);
 const textCache = new Map<string, { at: number; text: string | null }>();
+
+/** کش ماندگار (جدول site_texts)؛ با SITE_CACHE=0 یا بدون ثبت پایگاه‌داده خاموش است. */
+let cacheDb: Db | null = null;
+export const registerSiteCache = (db: Db | null) => { cacheDb = db; };
+const dbCacheOn = () => cacheDb !== null && process.env.SITE_CACHE !== "0";
+
+async function dbGet(domain: string): Promise<{ text: string | null } | null> {
+  if (!dbCacheOn()) return null;
+  try {
+    const [r] = await cacheDb!.select().from(siteTexts).where(eq(siteTexts.domain, domain)).limit(1);
+    if (!r) return null;
+    const ttl = r.text ? DB_TTL : DB_TTL_EMPTY;
+    return Date.now() - r.fetchedAt.getTime() < ttl ? { text: r.text } : null;
+  } catch { return null; }
+}
+async function dbPut(domain: string, text: string | null, pages: number) {
+  if (!dbCacheOn()) return;
+  try {
+    await cacheDb!.insert(siteTexts).values({ domain, text, pages, fetchedAt: new Date() })
+      .onConflictDoUpdate({ target: siteTexts.domain, set: { text, pages, fetchedAt: new Date() } });
+  } catch { /* کش اختیاری است */ }
+}
+
+/** فاصلهٔ حداقلی بین درخواست‌های هر دامنه (ادب در برابر سایت‌ها)؛ درخواست‌های هم‌زمان یک دامنه صف می‌شوند. */
+const nextSlot = new Map<string, number>();
+async function politeWait(domain: string) {
+  const gap = domainGap();
+  if (gap <= 0) return;
+  const now = Date.now();
+  const at = Math.max(now, nextSlot.get(domain) ?? 0);
+  nextSlot.set(domain, at + gap);
+  if (nextSlot.size > 1000) nextSlot.delete(nextSlot.keys().next().value!);
+  if (at > now) await new Promise((r) => setTimeout(r, at - now));
+}
 
 /** robots.txt: فقط «ممنوعیت کل سایت» برای همهٔ ربات‌ها (Disallow: /) رعایت می‌شود؛ هر خطایی یعنی مجاز. */
 async function robotsAllows(domain: string): Promise<boolean> {
   try {
+    await politeWait(domain);
     const res = await safeFetch(`https://${domain}/robots.txt`, { timeoutMs: 4000, maxBytes: 100_000, accept: "text/plain", maxRedirects: 2 });
     if (res.status < 200 || res.status >= 300 || !/text\/plain/.test(res.contentType)) return true;
     let applies = false;
@@ -36,30 +79,73 @@ async function robotsAllows(domain: string): Promise<boolean> {
   } catch { return true; }
 }
 
+const SUBPAGE = /contact|about|تماس|درباره/i;
+/** لینک صفحهٔ تماس و درباره (همان سایت، بدون تکرار)؛ تماس اول. */
+function subpageLinks(html: string, base: string): string[] {
+  let host: string;
+  try { host = new URL(base).hostname.replace(/^www\./, ""); } catch { return []; }
+  const seen = new Set<string>(), found: { url: string; rank: number }[] = [];
+  for (const [href, label] of htmlAnchors(html)) {
+    if (/^(mailto|tel|javascript|#)/i.test(href.trim())) continue;
+    let u: URL;
+    try { u = new URL(href, base); } catch { continue; }
+    if (!/^https?:$/.test(u.protocol) || u.hostname.replace(/^www\./, "") !== host) continue;
+    u.hash = "";
+    const key = u.origin + u.pathname.replace(/\/+$/, "") + u.search;
+    if (seen.has(key) || u.pathname === "/" || u.pathname === "") continue;
+    const hay = decodeURIComponent(u.pathname) + " " + label.replace(/<[^>]*>/g, " ");
+    if (!SUBPAGE.test(hay)) continue;
+    seen.add(key);
+    found.push({ url: u.toString(), rank: /contact|تماس/i.test(hay) ? 0 : 1 });
+  }
+  return found.sort((a, b) => a.rank - b.rank).slice(0, MAX_SUBPAGES).map((f) => f.url);
+}
+
+/** HTML ساده؛ اگر متن کم بود (SPA) رندر با مرورگر. متن و آدرس نهایی. */
+async function readPage(url: string, opts: { timeoutMs?: number }): Promise<{ url: string; html: string; text: string } | null> {
+  const page = await fetchHtml(url, opts);
+  if (!page) return null;
+  let html = page.html, text = htmlToText(html);
+  if (text.length < THIN_TEXT) {
+    const rendered = await renderHtml(page.url);
+    const rt = rendered ? htmlToText(rendered.html) : "";
+    if (rendered && rt.length > text.length) { html = rendered.html; text = rt; }
+  }
+  return { url: page.url, html, text };
+}
+
 /**
- * متن صفحهٔ اصلی یک سایت (برای معیارهای «نشانه در سایت» و کلیدواژه).
- * اول HTML ساده؛ اگر متن خیلی کم بود (سایت SPA)، با مرورگر بدون سر رندر می‌شود. نتیجه یک روز کش می‌شود.
+ * متن یک سایت برای معیارهای «نشانه در سایت» و کلیدواژه: صفحهٔ اصلی + حداکثر دو صفحهٔ «تماس/درباره».
+ * اول HTML ساده، اگر خالی بود رندر با مرورگر. بین درخواست‌های هر دامنه فاصله می‌افتد.
+ * نتیجه در حافظه (یک روز) و در پایگاه‌داده (۳۰ روز؛ ناموفق ۳ روز) کش می‌شود.
  */
 export async function fetchSiteText(domain: string, opts: { timeoutMs?: number } = {}): Promise<string | null> {
-  const hit = textCache.get(domain);
-  if (hit && Date.now() - hit.at < CACHE_TTL) return hit.text;
-  let text: string | null = null;
+  const mem = textCache.get(domain);
+  if (mem && Date.now() - mem.at < MEM_TTL) return mem.text;
+  const persisted = await dbGet(domain);
+  if (persisted) { textCache.set(domain, { at: Date.now(), text: persisted.text }); return persisted.text; }
+  let text: string | null = null, pages = 0;
   if (await robotsAllows(domain)) {
-    const page = await fetchHtml(`https://${domain}/`, opts);
-    text = page ? htmlToText(page.html).slice(0, 8000) : null;
-    if (page && (text?.length ?? 0) < THIN_TEXT) {
-      const rendered = await renderHtml(page.url);
-      const rt = rendered ? htmlToText(rendered.html).slice(0, 8000) : null;
-      if (rt && rt.length > (text?.length ?? 0)) text = rt;
+    await politeWait(domain);
+    const home = await readPage(`https://${domain}/`, opts);
+    if (home) {
+      const parts = [home.text]; pages = 1;
+      for (const url of subpageLinks(home.html, home.url)) {
+        await politeWait(domain);
+        const sub = await readPage(url, opts);
+        if (sub?.text) { parts.push(sub.text); pages++; }
+      }
+      text = parts.join("\n\n").slice(0, MAX_TEXT);
     }
   }
   textCache.set(domain, { at: Date.now(), text });
   if (textCache.size > 500) textCache.delete(textCache.keys().next().value!);
+  await dbPut(domain, text, pages);
   return text;
 }
 
 /** برای تست‌ها. */
-export const clearSiteTextCache = () => textCache.clear();
+export const clearSiteTextCache = () => { textCache.clear(); nextSlot.clear(); };
 
 /** چند سایت را با هم‌زمانی کم می‌خواند؛ نتیجه Map دامنه → متن. */
 export async function fetchSites(domains: string[], concurrency = 4): Promise<Map<string, string>> {

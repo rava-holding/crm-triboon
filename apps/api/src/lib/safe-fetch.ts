@@ -183,3 +183,22 @@ export function htmlToPlainText(html: string, opts: { keepLinks?: boolean; max?:
   const text = out.join("").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
   return opts.max ? text.slice(0, opts.max) : text;
 }
+
+/** لینک‌های <a> با پیمایش خطی (بدون regex پرهزینه روی HTML بزرگ و ناشناس)؛ حداکثر ۲۰۰۰ لینک. */
+export function* htmlAnchors(html: string): Generator<[string, string]> {
+  const lower = html.toLowerCase();
+  let i = 0, n = 0;
+  while (n < 2000) {
+    const at = lower.indexOf("<a", i);
+    if (at === -1) return;
+    const gt = lower.indexOf(">", at);
+    if (gt === -1 || gt - at > 2000) { i = at + 2; continue; }
+    const ch = lower[at + 2];
+    if (ch !== " " && ch !== "\n" && ch !== "\t") { i = at + 2; continue; }
+    const href = html.slice(at, gt).match(/href\s*=\s*["']([^"']{1,1000})["']/i)?.[1];
+    const close = lower.indexOf("</a", gt);
+    const label = close === -1 ? "" : html.slice(gt + 1, Math.min(close, gt + 201));
+    i = gt + 1; n++;
+    if (href) yield [href, label];
+  }
+}

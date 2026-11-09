@@ -6,9 +6,11 @@ import { createApp } from "./app";
 import { patAuthenticate, mcpHandler } from "./mcp/server";
 import { oauthRoutes } from "./routes/oauth";
 import { readSetting } from "./routes/settings";
+import { registerSiteCache } from "./scoring/site";
 
 /** سرور کامل: API وب زیر /api به‌علاوهٔ MCP روی /mcp. */
 export function createServer(deps: AppDeps) {
+  registerSiteCache(deps.db);
   const api = createApp(deps);
   const app = new Hono();
   app.route("/", api);

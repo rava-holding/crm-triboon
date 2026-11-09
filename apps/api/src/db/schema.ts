@@ -750,3 +750,12 @@ export const accountAttachments = pgTable("account_attachments", {
   uploadedBy: uuid("uploaded_by").references(() => users.id),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [index("account_attachments_facility_idx").on(t.facilityId)]);
+
+/** کش ماندگار متن سایت فروشگاه‌ها (صفحهٔ اصلی + تماس + درباره) تا کشف‌های بعدی و ری‌استارت دوباره نخوانند. */
+export const siteTexts = pgTable("site_texts", {
+  domain: text("domain").primaryKey(),
+  /** null یعنی خوانده نشد (در دسترس نبود، robots ممنوع کرد، …) */
+  text: text("text"),
+  pages: integer("pages").notNull().default(0),
+  fetchedAt: timestamp("fetched_at", { withTimezone: true }).notNull().defaultNow(),
+});
