@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "react-router";
-import { ArrowRight, GitMerge, LayoutGrid, PhoneCall, Radar, CircleDot, CheckCircle2, Loader, XCircle, SearchX, Trash2, UserRound, UserRoundPlus } from "lucide-react";
+import { Archive, ArchiveRestore, ArrowRight, GitMerge, LayoutGrid, PhoneCall, Radar, CircleDot, CheckCircle2, Loader, XCircle, SearchX, Trash2, UserRound, UserRoundPlus } from "lucide-react";
 import {
   REQUEST_STATUSES, REQUEST_STATUS_LABELS, STAGES, faNum, fmtDate, fmtShort, fmtTime, fmtAgo, fmtFollowUp, stageById,
   type RequestDetailDto, type RequestStatus, type TimelineItemDto,
@@ -55,6 +55,19 @@ export default function RequestDetailPage() {
     mutationFn: () => api(`/requests/${id}`, { method: "DELETE" }),
     onSuccess: () => { navigate("/request"); qc.removeQueries({ queryKey: ["requests", "detail", id] }); qc.removeQueries({ queryKey: ["requests", "timeline", id] }); refresh(); toast("نیاز حذف شد", "success"); }, onError,
   });
+  const archive = useMutation({
+    mutationFn: (archived: boolean) => api(`/requests/${id}`, { method: "PATCH", body: { archived } }),
+    onSuccess: (_r, archived) => { refresh(); toast(archived ? "نیاز آرشیو شد" : "نیاز از آرشیو درآمد", "success"); }, onError,
+  });
+  const askArchive = async () => {
+    const active = q.data?.leads.active ?? 0;
+    const ok = await confirm.yes({
+      title: "این نیاز آرشیو شود؟",
+      message: active ? `${faNum(active)} سرنخ فعال دارد؛ سرنخ‌ها در پایپ‌لاین می‌مانند ولی نیاز از فهرست‌ها و آمار پنهان می‌شود. هر زمان می‌توانید برش گردانید.` : "نیاز از فهرست‌ها و آمار پنهان می‌شود و هر زمان می‌توانید برش گردانید.",
+      confirmLabel: "بله، آرشیو شود",
+    });
+    if (ok) archive.mutate(true);
+  };
   const askDelete = async () => {
     const n = q.data?.leads.total ?? 0;
     const ok = await confirm.yes({
@@ -125,6 +138,7 @@ export default function RequestDetailPage() {
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
               <Chip tone={STATUS_TONE[r.status]}>{REQUEST_STATUS_LABELS[r.status]}</Chip>
+              {r.archivedAt && <Chip tone="mist"><Archive size={11} /> آرشیو‌شده</Chip>}
             </div>
             <h2 className="mt-2 text-xl font-black text-navy-deep">{r.title}</h2>
             <p className="mt-1 text-[11.5px] font-bold text-mist">
@@ -157,9 +171,15 @@ export default function RequestDetailPage() {
                 <Link to={`/pipeline?request=${r.id}`} aria-label="مشاهده در پایپ‌لاین" className="grid size-9 place-items-center rounded-full bg-surface text-mist transition hover:bg-vio hover:text-ink"><LayoutGrid size={15} /></Link>
               </HoverTip>
             )}
-            {ops && (
+            {ops && !r.archivedAt && (
               <HoverTip align="end" text="کشف تأمین‌کننده">
                 <Link to={`/discovery?request=${r.id}`} aria-label="کشف تأمین‌کننده" className="grid size-9 place-items-center rounded-full bg-surface text-mist transition hover:bg-vio hover:text-ink"><Radar size={15} /></Link>
+              </HoverTip>
+            )}
+            {canAssign && (
+              <HoverTip align="end" text={r.archivedAt ? "بازگرداندن از آرشیو" : "آرشیو نیاز"}>
+                <button type="button" aria-label={r.archivedAt ? "بازگرداندن از آرشیو" : "آرشیو نیاز"} onClick={() => (r.archivedAt ? archive.mutate(false) : void askArchive())} disabled={archive.isPending}
+                  className="grid size-9 place-items-center rounded-full bg-surface text-mist transition hover:bg-vio hover:text-ink">{r.archivedAt ? <ArchiveRestore size={15} /> : <Archive size={15} />}</button>
               </HoverTip>
             )}
             {canAssign && (
@@ -197,8 +217,8 @@ export default function RequestDetailPage() {
             {cards.length === 0 && (
               <div className="space-y-3 py-4 text-center">
                 <EmptyHint icon={<Radar size={20} />} text="هنوز تأمین‌کننده‌ای به این نیاز اضافه نشده" />
-                <NeedMoreInfo r={r} />
-                {r.status !== "done" && r.status !== "cancelled" && (
+                {!r.archivedAt && <NeedMoreInfo r={r} />}
+                {r.status !== "done" && r.status !== "cancelled" && !r.archivedAt && (
                   <Link to={`/discovery?request=${r.id}`} className="btn-triboon px-5 py-2.5 text-[12.5px]"><Radar size={15} /> شروع کشف تأمین‌کننده</Link>
                 )}
               </div>

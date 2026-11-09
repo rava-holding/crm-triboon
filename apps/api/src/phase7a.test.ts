@@ -155,4 +155,37 @@ describe.skipIf(!url)("request details, attachments and catalog", () => {
     list = await json(await call("/avatars", { cookie: ali }));
     expect(list.length).toBe(0);
   });
+
+  it("archives requests without touching status, hides them everywhere and blocks new work", async () => {
+    const mk = async (title: string) => (await json(await call("/requests", { method: "POST", cookie: sara, body: { title } }))).id as number;
+    const [a, b, c] = [await mk("آرشیو یک"), await mk("آرشیو دو"), await mk("آرشیو سه")];
+    const counts0 = await json(await call("/requests/counts", { cookie: mgr }));
+    const patch = (id: number, cookie: string, body: unknown) => call(`/requests/${id}`, { method: "PATCH", cookie, body });
+    expect((await patch(a, sara, { archived: true })).status).toBe(403); // فقط مدیر
+    expect((await patch(a, mgr, { archived: true })).status).toBe(200);
+    const listed = async (qs = "") => (await json(await call(`/requests${qs}`, { cookie: mgr }))).map((r: any) => r.id);
+    expect(await listed()).not.toContain(a);
+    expect(await listed("?status=active")).not.toContain(a);
+    expect(await listed("?status=archived")).toEqual([a]);
+    expect((await json(await call("/requests/counts", { cookie: mgr }))).open).toBe(counts0.open - 1);
+    const d = await json(await call(`/requests/${a}`, { cookie: mgr }));
+    expect(d).toMatchObject({ status: "open" });
+    expect(d.archivedAt).toBeTruthy();
+    // کار تازه روی نیاز آرشیو‌شده ممنوع است
+    const sup = (await json(await call("/suppliers", { method: "POST", cookie: mgr, body: { name: "تأمین آرشیو", domain: "arch-test.example" } }))).id;
+    expect((await call(`/requests/${a}/leads`, { method: "POST", cookie: mgr, body: { supplierIds: [sup] } })).status).toBe(409);
+    expect((await call(`/requests/${a}/assign`, { method: "POST", cookie: mgr, body: { assigneeId: (await json(await call("/requests/assignees", { cookie: mgr })))[0].id } })).status).toBe(409);
+    expect((await call("/discovery/start", { method: "POST", cookie: mgr, body: { requestId: a } })).status).toBe(409);
+    // بازگردانی
+    expect((await patch(a, mgr, { archived: false })).status).toBe(200);
+    expect(await listed()).toContain(a);
+    // آرشیو گروهی با شناسهٔ ناموجود و تکراری
+    const bulk = await json(await call("/requests/archive-bulk", { method: "POST", cookie: mgr, body: { requestIds: [b, c, c, 999999], archived: true } }));
+    expect(bulk).toEqual({ changed: 2, unchanged: 0, skipped: 1 });
+    expect(await listed("?status=archived")).toEqual(expect.arrayContaining([b, c]));
+    expect((await call("/requests/archive-bulk", { method: "POST", cookie: sara, body: { requestIds: [b], archived: false } })).status).toBe(403);
+    expect(await json(await call("/requests/archive-bulk", { method: "POST", cookie: mgr, body: { requestIds: [b, c], archived: false } }))).toMatchObject({ changed: 2 });
+    const tl = await json(await call(`/requests/${a}/timeline`, { cookie: mgr }));
+    expect(tl.map((t: any) => t.text)).toEqual(expect.arrayContaining(["نیاز آرشیو شد", "نیاز از آرشیو درآمد"]));
+  });
 });

@@ -122,8 +122,8 @@ export const TOOLS: ToolDef[] = [
 
   /* ---------- نیازها ---------- */
   {
-    name: "list_requests", title: "فهرست نیازها", description: "نیازهای تهاتر با مسئول، وضعیت و شمار سرنخ‌ها. assignee: me | unassigned | شناسهٔ کاربر. ۲۰۰ مورد آخر.",
-    shape: { q: z.string().optional(), assignee: z.string().optional(), status: z.enum(REQUEST_STATUSES).optional(), orgId: z.number().int().optional() },
+    name: "list_requests", title: "فهرست نیازها", description: "نیازهای تهاتر با مسئول، وضعیت و شمار سرنخ‌ها. assignee: me | unassigned | شناسهٔ کاربر. ۲۰۰ مورد آخر. نیازهای آرشیو‌شده فقط با status=archived دیده می‌شوند.",
+    shape: { q: z.string().optional(), assignee: z.string().optional(), status: z.enum([...REQUEST_STATUSES, "active", "archived"]).optional(), orgId: z.number().int().optional() },
     ...READ, method: "GET", path: () => "/api/requests", query: (a) => a,
   },
   { name: "get_request", title: "جزئیات نیاز", description: "نیاز با سرنخ‌هایش (برای شرکت‌های گروه فقط شمارش).", shape: { requestId: z.number().int() }, ...READ, method: "GET", path: (a) => `/api/requests/${a.requestId}` },
@@ -188,8 +188,8 @@ export const TOOLS: ToolDef[] = [
     },
   },
   {
-    name: "update_request", title: "تغییر وضعیت نیاز", description: "وضعیت (open/in_progress/done/cancelled) یا مسئول نیاز. فقط مدیر؛ لغو نیاز پرریسک است.",
-    shape: { requestId: z.number().int(), status: z.enum(REQUEST_STATUSES).optional(), assigneeId: uuid("مسئول").nullable().optional(), ...confirm },
+    name: "update_request", title: "تغییر وضعیت نیاز", description: "وضعیت (open/in_progress/done/cancelled)، مسئول یا آرشیو نیاز (archived=true آرشیو، false بازگردانی؛ وضعیت دست نمی‌خورد). فقط مدیر؛ لغو نیاز پرریسک است.",
+    shape: { requestId: z.number().int(), status: z.enum(REQUEST_STATUSES).optional(), assigneeId: uuid("مسئول").nullable().optional(), archived: z.boolean().optional(), ...confirm },
     perm: "requests.assign", method: "PATCH", path: (a) => `/api/requests/${a.requestId}`, body: ({ requestId: _r, ...rest }) => rest,
     risk: async (a, call) => (a.status === "cancelled" ? `لغو نیاز ${await nameOf(call, `/api/requests/${a.requestId}`, (d) => `${d.code} — ${d.title}`)}` : null),
   },

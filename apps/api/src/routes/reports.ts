@@ -50,7 +50,7 @@ export async function buildPerformance(db: AppDeps["db"], q: z.infer<typeof Quer
       select owner_id uid, count(*) filter (where stage not in ('won','lost')) active,
              count(*) filter (where stage not in ('won','lost') and next_follow_up_at < now()) overdue
       from leads where owner_id is not null ${uCond("owner_id")} group by owner_id`),
-    db.execute<{ uid: string; n: N }>(sql`select assignee_id uid, count(*) n from barter_requests where assignee_id is not null and status in ('open','in_progress') ${uCond("assignee_id")} group by assignee_id`),
+    db.execute<{ uid: string; n: N }>(sql`select assignee_id uid, count(*) n from barter_requests where assignee_id is not null and status in ('open','in_progress') and archived_at is null ${uCond("assignee_id")} group by assignee_id`),
   ]);
   const by = <T extends { uid: string }>(rows: T[]) => new Map(rows.map((r) => [r.uid, r]));
   const [mCalls, mMoves, mAssigned, mDeals, mActive, mReq] = [by(calls), by(moves), by(assigned), by(deals), by(active), by(assignedReq)];
@@ -99,7 +99,7 @@ export async function buildPerformance(db: AppDeps["db"], q: z.infer<typeof Quer
              and coalesce(greatest(
                (select max(e.at) from lead_events e where e.request_id = r.id),
                (select max(cl.called_at) from call_logs cl join leads l on l.id = cl.lead_id where l.request_id = r.id)), r.created_at) < now() - interval '7 days') stale
-    from barter_requests r where true ${userId ? sql`and r.assignee_id = ${userId}` : sql``}`);
+    from barter_requests r where r.archived_at is null ${userId ? sql`and r.assignee_id = ${userId}` : sql``}`);
 
   return {
     range: q.range, from: w.from, to: w.to, users, totals, granularity,

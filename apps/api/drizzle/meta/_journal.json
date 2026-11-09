@@ -225,6 +225,13 @@
       "when": 1794214483596,
       "tag": "0031_petite_shape",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1794215572253,
+      "tag": "0032_wandering_cable",
+      "breakpoints": true
     }
   ]
 }

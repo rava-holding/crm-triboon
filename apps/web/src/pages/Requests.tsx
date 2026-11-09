@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ChevronDown, ChevronLeft, ChevronRight, ClipboardList, Inbox, Plus, Radar, Search, SquarePen, UserRoundPlus, Users, X, ListFilter, ArrowUp, ArrowDown, ArrowUpDown } from "lucide-react";
+import { Archive, ArchiveRestore, ChevronDown, ChevronLeft, ChevronRight, ClipboardList, Inbox, Plus, Radar, Search, SquarePen, UserRoundPlus, Users, X, ListFilter, ArrowUp, ArrowDown, ArrowUpDown } from "lucide-react";
 import {
   REQUEST_STATUSES, tehranIsoDate, REQUEST_STATUS_LABELS, faNum, fmtDate, fmtInput, fmtShort, parseToman,
   type NewRequestBody, type Priority, type Purpose, type PurposeDto, type RequestKind, PRIORITIES, PRIORITY_LABELS, REQUEST_KINDS, REQUEST_KIND_LABELS, type RequestItemDto, type RequestPageDto, type RequestStatus, type SupplierFiltersDto,
@@ -95,7 +95,7 @@ export default function RequestsPage() {
   // فیلدهای پنل؛ مسئول عمداً جدا (Me mode و آیکون مسئول) است
   const [draft, setDraft] = useState<string[]>([]);
   const fieldDefs = [
-    { key: "status", param: "status", label: "وضعیت", value: status, options: [{ value: "active", label: "باز و در جریان" }, ...REQUEST_STATUSES.map((st) => ({ value: st, label: REQUEST_STATUS_LABELS[st] }))] },
+    { key: "status", param: "status", label: "وضعیت", value: status, options: [{ value: "active", label: "باز و در جریان" }, ...REQUEST_STATUSES.map((st) => ({ value: st, label: REQUEST_STATUS_LABELS[st] })), { value: "archived", label: "آرشیو‌شده" }] },
     ...(ops ? [{ key: "org", param: "org", label: "سازمان", value: orgFilter, options: (orgs.data ?? []).map((o) => ({ value: String(o.id), label: o.name })) }] : []),
     { key: "priority", param: "priority", label: "اولویت", value: priority, options: PRIORITIES.map((pr) => ({ value: pr, label: PRIORITY_LABELS[pr] })) },
   ];
@@ -119,10 +119,25 @@ export default function RequestsPage() {
   const [picked, setPicked] = useState<Set<number>>(new Set());
   const [bulkTo, setBulkTo] = useState("");
   const [cascade, setCascade] = useState(false);
-  const selectable = (list.data?.items ?? []).filter((r) => r.status !== "done" && r.status !== "cancelled");
+  // آرشیو و بازگردانی برای همهٔ نیازها ممکن است؛ اساین گروهی خودش نیازهای بسته را رد می‌کند
+  const selectable = list.data?.items ?? [];
+  const inArchive = status === "archived";
   const allOnPage = selectable.length > 0 && selectable.every((r) => picked.has(r.id));
   const togglePick = (id: number) => setPicked((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const togglePage = () => setPicked((s) => { const n = new Set(s); for (const r of selectable) { if (allOnPage) n.delete(r.id); else n.add(r.id); } return n; });
+  const archiveBulk = useMutation({
+    mutationFn: (archived: boolean) => api<{ changed: number }>("/requests/archive-bulk", { method: "POST", body: { requestIds: [...picked], archived } }),
+    onSuccess: (r, archived) => {
+      for (const k of ["requests", "dashboard", "leads"]) qc.invalidateQueries({ queryKey: [k] });
+      toast(archived ? `${faNum(r.changed)} نیاز آرشیو شد` : `${faNum(r.changed)} نیاز از آرشیو درآمد`, "success");
+      setPicked(new Set());
+    },
+    onError: (e) => toast(e instanceof ApiError ? e.message : "انجام نشد", "danger"),
+  });
+  const askArchiveBulk = async () => {
+    const ok = await confirm.yes({ title: `${faNum(picked.size)} نیاز آرشیو شود؟`, message: "نیازها از فهرست‌ها و آمار پنهان می‌شوند و سرنخ‌ها و سابقه می‌مانند. با فیلتر «آرشیو‌شده» می‌توانید برشان گردانید.", confirmLabel: "بله، آرشیو شوند" });
+    if (ok) archiveBulk.mutate(true);
+  };
   const assignBulk = useMutation({
     mutationFn: () => api<{ assigned: number; unchanged: number; skipped: number; leadsMoved: number }>("/requests/assign-bulk", { method: "POST", body: { requestIds: [...picked], assigneeId: bulkTo, cascadeLeads: cascade } }),
     onSuccess: (r) => {
@@ -281,6 +296,7 @@ export default function RequestsPage() {
                       </span>
                     </HoverTip>
                   ) : <Chip tone={STATUS_TONE[r.status]}>{REQUEST_STATUS_LABELS[r.status]}</Chip>}
+                  {r.archivedAt && <Chip tone="mist"><Archive size={10} /> آرشیو</Chip>}
                   {(r.priority === "high" || r.priority === "urgent") && <Chip tone={PRIORITY_TONE[r.priority]}>{PRIORITY_LABELS[r.priority]}</Chip>}
                 </span>
                 <span>
@@ -321,17 +337,21 @@ export default function RequestsPage() {
       {picked.size > 0 && (
         <div role="region" aria-label="اساین گروهی" className="popover sticky bottom-4 z-30 mt-4 flex flex-wrap items-center gap-x-4 gap-y-2.5 rounded-2xl px-4 py-3">
           <span className="text-[12.5px] font-black text-navy-deep">{faNum(picked.size)} نیاز انتخاب شد</span>
-          <div className="w-52 max-w-full">
+          {!inArchive && <div className="w-52 max-w-full">
             <Select pill value={bulkTo} onChange={setBulkTo} ariaLabel="سپردن به" placeholder="سپردن به…"
               options={[{ value: "", label: "سپردن به…" }, ...(assignees.data ?? []).map((a) => ({ value: a.id, label: a.name, avatar: a.name }))]} />
-          </div>
-          <label className="flex cursor-pointer items-center gap-2 text-[11.5px] font-bold text-mist">
+          </div>}
+          {!inArchive && <label className="flex cursor-pointer items-center gap-2 text-[11.5px] font-bold text-mist">
             <input type="checkbox" checked={cascade} onChange={(e) => setCascade(e.target.checked)} className="size-4 accent-[var(--color-mint)]" />
             سرنخ‌های باز هم به او منتقل شود
-          </label>
+          </label>}
           <span className="ms-auto flex items-center gap-2">
             <button onClick={() => setPicked(new Set())} className="btn-ghost px-4 py-2 text-[12px]">لغو انتخاب</button>
-            <button disabled={!bulkTo || assignBulk.isPending} onClick={() => assignBulk.mutate()} className="btn-triboon px-5 py-2 text-[12px] disabled:opacity-50">{assignBulk.isPending ? "در حال اساین…" : "اساین"}</button>
+            <HoverTip text={inArchive ? "بازگرداندن از آرشیو" : "آرشیو نیازهای انتخاب‌شده"}>
+              <button type="button" aria-label={inArchive ? "بازگرداندن از آرشیو" : "آرشیو"} disabled={archiveBulk.isPending} onClick={() => (inArchive ? archiveBulk.mutate(false) : void askArchiveBulk())}
+                className="btn-ghost grid size-9 place-items-center !p-0">{inArchive ? <ArchiveRestore size={15} /> : <Archive size={15} />}</button>
+            </HoverTip>
+            {!inArchive && <button disabled={!bulkTo || assignBulk.isPending} onClick={() => assignBulk.mutate()} className="btn-triboon px-5 py-2 text-[12px] disabled:opacity-50">{assignBulk.isPending ? "در حال اساین…" : "اساین"}</button>}
           </span>
         </div>
       )}
