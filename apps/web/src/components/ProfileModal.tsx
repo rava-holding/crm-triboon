@@ -1,12 +1,12 @@
 import { useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useQueryClient } from "@tanstack/react-query";
-import { Camera, Loader2, Trash2 } from "lucide-react";
+import { Camera, Dices, Loader2, Smile, Trash2 } from "lucide-react";
 import { ROLE_LABELS } from "@triboon/shared";
 import { api, ApiError, uploadFile } from "../lib/api";
 import { useMe } from "../lib/auth";
 import { useApp } from "../lib/store";
-import { Avatar, Modal, useAvatarMap } from "./ui";
+import { Avatar, DEFAULT_AVATARS, Modal, defaultAvatarIndex, useAvatarMap } from "./ui";
 
 /** مربع‌کردن و کوچک‌کردن عکس در مرورگر (۳۲۰ پیکسل) تا حجم آپلود چند ده کیلوبایت باشد. */
 async function squarePhoto(file: File): Promise<Blob> {
@@ -26,7 +26,10 @@ export function ProfileModal({ open, onClose }: { open: boolean; onClose: () => 
   const { toast } = useApp();
   const input = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
-  const has = useAvatarMap().has(me.name.trim());
+  const mine = useAvatarMap().get(me.name.trim());
+  const has = !!mine?.photo;
+  const current = mine?.pick ?? defaultAvatarIndex(me.name);
+  const [picking, setPicking] = useState(false);
 
   const upload = async (file: File | undefined) => {
     if (!file) return;
@@ -46,6 +49,14 @@ export function ProfileModal({ open, onClose }: { open: boolean; onClose: () => 
     finally { setBusy(false); }
   };
 
+  const pick = async (n: number | null) => {
+    setBusy(true);
+    try { await api("/avatars/me/pick", { method: "PUT", body: { pick: n } }); await qc.invalidateQueries({ queryKey: ["avatars"] }); }
+    catch (e) { toast(e instanceof ApiError ? e.message : "ذخیره نشد", "danger"); }
+    finally { setBusy(false); }
+  };
+  const shuffle = () => { let n = current; while (n === current) n = Math.floor(Math.random() * DEFAULT_AVATARS); void pick(n); };
+
   // سایدبار backdrop-filter دارد و position:fixed داخلش به خود سایدبار می‌چسبد؛ پس مودال را به body می‌بریم
   return createPortal(
     <Modal open={open} onClose={onClose}>
@@ -63,8 +74,25 @@ export function ProfileModal({ open, onClose }: { open: boolean; onClose: () => 
         <input ref={input} type="file" accept="image/*" hidden onChange={(e) => void upload(e.target.files?.[0])} />
         <div className="mt-5 flex justify-center gap-2">
           <button type="button" onClick={() => input.current?.click()} disabled={busy} className="btn-triboon px-5 py-2.5 text-[12.5px] disabled:opacity-60"><Camera size={14} /> {has ? "تغییر عکس" : "انتخاب عکس"}</button>
+          <button type="button" onClick={() => setPicking((v) => !v)} className="btn-ghost px-4 py-2.5 text-[12.5px]" aria-pressed={picking}><Smile size={14} /> آواتار</button>
           {has && <button type="button" onClick={() => void remove()} disabled={busy} className="btn-ghost px-4 py-2.5 text-[12.5px] text-rose-soft"><Trash2 size={14} /> حذف</button>}
         </div>
+        {picking && (
+          <div className="mt-4">
+            <div className="mb-2 flex items-center justify-between">
+              <span className="text-[11px] font-bold text-mist">یکی را انتخاب کنید</span>
+              <button type="button" onClick={shuffle} disabled={busy} className="btn-ghost px-2.5 py-1.5 text-[11.5px]"><Dices size={13} /> شانسی</button>
+            </div>
+            <div className="grid max-h-44 grid-cols-8 gap-1.5 overflow-y-auto p-1">
+              {Array.from({ length: DEFAULT_AVATARS }, (_, i) => (
+                <button key={i} type="button" onClick={() => void pick(i)} disabled={busy} aria-label={`آواتار ${i + 1}`} aria-pressed={!has && current === i}
+                  className={`rounded-full transition hover:scale-110 ${!has && current === i ? "ring-2 ring-vio ring-offset-1" : ""}`}>
+                  <img src={`/avatars/n-${String(i).padStart(2, "0")}.svg`} alt="" width={36} height={36} loading="lazy" className="rounded-full bg-surface" />
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
         <p className="mt-3 text-[10.5px] font-bold text-mist">هر عکسی را انتخاب کنید؛ خودکار مربعی و کوچک می‌شود.</p>
       </div>
     </Modal>,

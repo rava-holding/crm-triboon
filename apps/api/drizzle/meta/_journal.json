@@ -218,6 +218,13 @@
       "when": 1794211110113,
       "tag": "0030_lonely_sprite",
       "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1794214483596,
+      "tag": "0031_petite_shape",
+      "breakpoints": true
     }
   ]
 }

@@ -87,7 +87,7 @@ export function ScoreRing({ score, size = 56, stroke = 5 }: { score: number; siz
 /* ---------- آواتار ---------- */
 /** عکس‌های پروفایل کاربران؛ بر اساس نام کاربر پیدا می‌شود تا همهٔ جاهایی که فقط نام دارند هم عکس را نشان دهند. */
 export function useAvatarMap() {
-  const q = useQuery({ queryKey: ["avatars"], queryFn: () => api<{ id: string; name: string; at: number }[]>("/avatars"), staleTime: 5 * 60_000, retry: false });
+  const q = useQuery({ queryKey: ["avatars"], queryFn: () => api<{ id: string; name: string; at: number; photo: boolean; pick: number | null }[]>("/avatars"), staleTime: 5 * 60_000, retry: false });
   return new Map((q.data ?? []).map((a) => [a.name.trim(), a]));
 }
 
@@ -112,7 +112,7 @@ export function Avatar({ name, color, size = 30, tip = true }: { name: string; c
   const hit = useAvatarMap().get(name.trim());
   const [broken, setBroken] = useState(false);
   const [defBroken, setDefBroken] = useState(false);
-  if (hit && !broken) {
+  if (hit?.photo && !broken) {
     return (
       <img src={`/api/avatars/${hit.id}?v=${hit.at}`} alt={name} title={tip ? name : undefined} width={size} height={size} onError={() => setBroken(true)}
         className="inline-block shrink-0 rounded-full object-cover" style={{ width: size, height: size }} />
@@ -120,7 +120,7 @@ export function Avatar({ name, color, size = 30, tip = true }: { name: string; c
   }
   if (!defBroken && name.trim()) {
     return (
-      <img src={`/avatars/n-${String(defaultAvatarIndex(name)).padStart(2, "0")}.svg`} alt={name} title={tip ? name : undefined} width={size} height={size} loading="lazy" onError={() => setDefBroken(true)}
+      <img src={`/avatars/n-${String(hit?.pick ?? defaultAvatarIndex(name)).padStart(2, "0")}.svg`} alt={name} title={tip ? name : undefined} width={size} height={size} loading="lazy" onError={() => setDefBroken(true)}
         className="inline-block shrink-0 rounded-full object-cover" style={{ width: size, height: size, background: `color-mix(in srgb, ${color} 24%, white)` }} />
     );
   }

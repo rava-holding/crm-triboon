@@ -139,4 +139,20 @@ describe.skipIf(!url)("request details, attachments and catalog", () => {
     expect((await call("/avatars/me", { method: "DELETE", cookie: sara, body: {} })).status).toBe(200);
     expect((await json(await call("/avatars", { cookie: ali }))).length).toBe(0);
   });
+
+  it("lets a user pick a default avatar, which replaces their photo", async () => {
+    const put = (cookie: string, body: unknown) => call("/avatars/me/pick", { method: "PUT", cookie, body });
+    expect((await put(sara, { pick: 48 })).status).toBe(400);
+    expect((await put(sara, { pick: -1 })).status).toBe(400);
+    const form = new FormData();
+    form.append("file", new File([new Uint8Array(PNG)], "a.png", { type: "image/png" }));
+    expect((await call("/avatars/me", { method: "PUT", cookie: sara, form })).status).toBe(200);
+    expect((await put(sara, { pick: 7 })).status).toBe(200);
+    let list = await json(await call("/avatars", { cookie: ali }));
+    expect(list).toMatchObject([{ name: "سارا", photo: false, pick: 7 }]);
+    expect((await json(await call("/avatars", { cookie: org }))).length).toBe(0); // شرکت گروه آواتار کارشناسان را نمی‌بیند
+    expect((await put(sara, { pick: null })).status).toBe(200);
+    list = await json(await call("/avatars", { cookie: ali }));
+    expect(list.length).toBe(0);
+  });
 });

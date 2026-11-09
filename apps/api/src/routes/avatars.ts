@@ -1,9 +1,10 @@
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import { eq, sql } from "drizzle-orm";
+import { and, eq, isNotNull, or, sql } from "drizzle-orm";
+import { z } from "zod";
 import { can } from "@triboon/shared";
 import { userAvatars, users } from "../db/schema";
-import { fail, type AppDeps, type AppEnv } from "../context";
+import { fail, parseBody, type AppDeps, type AppEnv } from "../context";
 import { audit } from "../lib/audit";
 import { isUuid } from "../lib/validate";
 import { requireAuth, sessionOnly } from "../auth/middleware";
@@ -31,10 +32,10 @@ export function avatarRoutes(deps: AppDeps) {
     /** فهرست کاربرانی که عکس دارند (برای نمایش در همهٔ صفحه‌ها)؛ شرکت‌های گروه فقط عکس خودشان را می‌بینند. */
     .get("/", async (c) => {
       const me = c.var.user;
-      const rows = await db.select({ id: userAvatars.userId, name: users.name, at: userAvatars.updatedAt }).from(userAvatars)
-        .innerJoin(users, eq(users.id, userAvatars.userId))
-        .where(can(me.role, "pipeline.work") ? sql`true` : eq(userAvatars.userId, me.id));
-      return c.json(rows.map((r) => ({ id: r.id, name: r.name, at: r.at.getTime() })));
+      const rows = await db.select({ id: users.id, name: users.name, at: userAvatars.updatedAt, hasPhoto: isNotNull(userAvatars.userId), pick: users.avatarPick }).from(users)
+        .leftJoin(userAvatars, eq(userAvatars.userId, users.id))
+        .where(and(or(isNotNull(userAvatars.userId), isNotNull(users.avatarPick)), can(me.role, "pipeline.work") ? sql`true` : eq(users.id, me.id)));
+      return c.json(rows.map((r) => ({ id: r.id, name: r.name, at: r.at?.getTime() ?? 0, photo: r.hasPhoto, pick: r.pick })));
     })
 
     .get("/:userId", async (c) => {
@@ -61,6 +62,17 @@ export function avatarRoutes(deps: AppDeps) {
       await db.insert(userAvatars).values({ userId: id, mime, data: buf }).onConflictDoUpdate({ target: userAvatars.userId, set: { mime, data: buf, updatedAt: new Date() } });
       await audit(db, { actorId: c.var.user.id, action: "set_avatar", entity: "user", entityId: id, after: { size: buf.length } });
       return c.json({ ok: true, at: Date.now() });
+    })
+
+    /** انتخاب آواتار پیش‌فرض (۰ تا ۴۷)؛ عکس آپلودشده برداشته می‌شود تا انتخاب دیده شود. pick=null یعنی خودکار. */
+    .put("/:userId/pick", sessionOnly, async (c) => {
+      const id = targetId(c as never);
+      const { pick } = await parseBody(c, z.object({ pick: z.number().int().min(0).max(47).nullable() }));
+      const [u] = await db.update(users).set({ avatarPick: pick }).where(eq(users.id, id)).returning({ id: users.id });
+      if (!u) fail(404, "کاربر پیدا نشد");
+      if (pick !== null) await db.delete(userAvatars).where(eq(userAvatars.userId, id));
+      await audit(db, { actorId: c.var.user.id, action: "set_avatar_pick", entity: "user", entityId: id, after: { pick } });
+      return c.json({ ok: true });
     })
 
     .delete("/:userId", sessionOnly, async (c) => {
