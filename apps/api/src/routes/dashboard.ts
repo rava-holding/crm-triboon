@@ -20,7 +20,7 @@ export function dashboardRoutes(deps: AppDeps) {
 
       const [k] = await db.execute<{ active: number; talk: number; due: number; deals: number; value: string }>(sql`
         select (select count(*)::int from leads l where l.stage not in ('won','lost') and ${own}) active,
-               (select count(*)::int from leads l where l.stage in ('negotiating','draft') and ${own}) talk,
+               (select count(*)::int from leads l where l.stage in ('negotiating','meeting','draft') and ${own}) talk,
                (select count(*)::int from leads l join suppliers s on s.id = l.supplier_id where l.stage not in ('won','lost') and not s.do_not_contact
                   and l.next_follow_up_at <= now() and ${own}) due,
                (select count(*)::int from deals where period = ${period}) deals,
@@ -28,7 +28,7 @@ export function dashboardRoutes(deps: AppDeps) {
       const [f] = await db.execute<{ leads: number; called: number; talking: number; deals: number }>(sql`
         select count(*)::int leads,
                count(*) filter (where exists (select 1 from call_logs cl where cl.lead_id = l.id))::int called,
-               count(*) filter (where l.stage in ('negotiating','draft','won'))::int talking,
+               count(*) filter (where l.stage in ('negotiating','meeting','draft','won'))::int talking,
                (select count(*)::int from deals) deals
         from leads l`);
 

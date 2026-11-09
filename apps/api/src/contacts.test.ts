@@ -96,11 +96,11 @@ describe.skipIf(!url)("suppliers with contacts, contacts list, request stages (i
     const ids: string[] = sups.items.slice(0, 3).map((s: any) => s.id);
     expect((await call(`/requests/${reqId}/leads`, { method: "POST", cookie: sara, body: { supplierIds: ids } })).status).toBe(201);
     const board = await json(await call(`/leads/board?requestId=${reqId}`, { cookie: sara }));
-    const first = board.columns.new.cards[0];
+    const first = board.columns.queued.cards[0];
     expect((await call(`/leads/${first.id}`, { method: "PATCH", cookie: sara, body: { stage: "contacted" } })).status).toBe(200);
     const list = await json(await call("/requests?status=active", { cookie: sara }));
     const row = list.find((r: any) => r.id === reqId);
-    expect(row.stages).toEqual({ new: 2, contacted: 1 });
+    expect(row.stages).toEqual({ queued: 2, contacted: 1 });
     expect(row.leads.total).toBe(3);
     // «درگیر» یعنی مسئول نیاز یا صاحب یکی از سرنخ‌ها؛ برای نمای نیازهای پایپ‌لاین
     const [{ id: saraId }] = await db.execute<{ id: string }>(sql`select id from users where username = 'sara'`);

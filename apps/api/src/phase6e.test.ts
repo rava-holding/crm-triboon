@@ -118,7 +118,7 @@ describe.skipIf(!url)("agent-driven discovery and web tools over MCP", () => {
     const ids = state.candidates.map((c: any) => c.id);
     expect(await json(await req("/api/discovery/decide", { method: "POST", cookie: sara, body: { ids, action: "approve" } }))).toMatchObject({ decided: 2, leadsCreated: 2 });
     const board = await json(await req(`/api/leads/board?requestId=${requestId}`, { cookie: sara }));
-    expect(board.columns.new.cards.map((c: any) => c.supplierName).sort()).toEqual(["فروشگاه الف", "فروشگاه قدیمی"]);
+    expect(board.columns.queued.cards.map((c: any) => c.supplierName).sort()).toEqual(["فروشگاه الف", "فروشگاه قدیمی"]);
   });
 
   it("keeps web tools off until enabled, then runs agent-reach read-only and wraps results as untrusted", async () => {

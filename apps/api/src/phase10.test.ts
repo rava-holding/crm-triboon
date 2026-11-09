@@ -92,16 +92,17 @@ describe.skipIf(!url)("MCP: discovery modes, leads in bulk, user management", ()
     const reqId = (await json(await req("/api/requests", { method: "POST", cookie: admin, body: { title: "نیاز دوم" } }))).id as number;
     const ids = (await db.execute<{ id: string }>(sql`insert into suppliers (name, name_key, domain, source) values ('الف','alef','alef.ir','manual'),('ب','be','be.ir','manual') returning id`)).map((r) => r.id);
     await callTool(a, "add_leads", { requestId: reqId, supplierIds: ids });
-    const found = await callTool(a, "search_leads", { requestId: reqId, stage: "new" });
+    const found = await callTool(a, "search_leads", { requestId: reqId, stage: "queued" }); // سرنخ تازه در «در صف تماس» است
     expect(found.data.total).toBe(2);
     expect((await callTool(a, "search_leads", { q: "alef" })).data.total).toBe(1);
     const leadIds = found.data.items.map((l: any) => l.id);
-    const noToken = await callTool(a, "move_leads", { leadIds, stage: "queued" });
+    const noToken = await callTool(a, "move_leads", { leadIds, stage: "contacted" });
     expect(noToken.data.status).toBe("confirmation_required");
-    expect((await callTool(a, "search_leads", { requestId: reqId, stage: "queued" })).data.total).toBe(0);
-    const done = await confirmed(a, "move_leads", { leadIds, stage: "queued" });
+    expect((await callTool(a, "search_leads", { requestId: reqId, stage: "contacted" })).data.total).toBe(0);
+    const done = await confirmed(a, "move_leads", { leadIds, stage: "contacted" });
     expect(done.data).toMatchObject({ moved: 2, total: 2 });
-    expect((await callTool(a, "search_leads", { requestId: reqId, stage: "queued" })).data.total).toBe(2);
+    expect((await callTool(a, "search_leads", { requestId: reqId, stage: "contacted" })).data.total).toBe(2);
+    expect((await callTool(a, "search_leads", { requestId: reqId, stage: "new" })).data.total).toBe(0); // مرحلهٔ قدیمی = در صف تماس (خالی شد)
     const won = await confirmed(a, "move_leads", { leadIds, stage: "lost" });
     expect(won.data.failed).toHaveLength(2); // بدون دلیل شکست رد می‌شود
   });

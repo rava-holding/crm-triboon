@@ -124,7 +124,9 @@ export const productAliases = pgTable("product_aliases", {
 });
 
 export const sourceEnum = pgEnum("data_source", ["import", "manual", "ai", "partners"]);
-export const stageEnum = pgEnum("lead_stage", ["new", "queued", "contacted", "negotiating", "draft", "won", "lost"]);
+/** `new` فقط برای سازگاری با داده و تاریخچهٔ قدیمی در enum مانده؛ سرنخ تازه همیشه `queued` است. */
+export const stageEnum = pgEnum("lead_stage", ["new", "queued", "contacted", "negotiating", "meeting", "draft", "won", "lost"]);
+export const meetingStatusEnum = pgEnum("meeting_status", ["pending_schedule", "scheduled", "held", "cancelled"]);
 export const outcomeEnum = pgEnum("call_outcome", CALL_OUTCOMES);
 export const channelEnum = pgEnum("contact_channel", ["tel", "whatsapp", "meet"]);
 
@@ -247,7 +249,7 @@ export const leads = pgTable("leads", {
   requestId: integer("request_id").notNull().references(() => barterRequests.id),
   supplierId: uuid("supplier_id").notNull().references(() => suppliers.id),
   ownerId: uuid("owner_id").references(() => users.id),
-  stage: stageEnum("stage").notNull().default("new"),
+  stage: stageEnum("stage").notNull().default("queued"),
   nextFollowUpAt: timestamp("next_follow_up_at", { withTimezone: true }),
   loseReason: text("lose_reason"),
   loseNote: text("lose_note"),
@@ -256,6 +258,19 @@ export const leads = pgTable("leads", {
   uniqueIndex("leads_request_supplier_uq").on(t.requestId, t.supplierId),
   index("leads_follow_up_idx").on(t.nextFollowUpAt),
 ]);
+
+/** جلسه‌های یک سرنخ؛ چندتا برای هر سرنخ و ثبت جلسهٔ تازه قبلی‌ها را تغییر نمی‌دهد. زمان اختیاری است. */
+export const leadMeetings = pgTable("lead_meetings", {
+  id: serial("id").primaryKey(),
+  leadId: uuid("lead_id").notNull().references(() => leads.id, { onDelete: "cascade" }),
+  status: meetingStatusEnum("status").notNull().default("pending_schedule"),
+  scheduledAt: timestamp("scheduled_at", { withTimezone: true }),
+  notes: text("notes"),
+  result: text("result"),
+  createdBy: uuid("created_by").references(() => users.id),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [index("lead_meetings_lead_idx").on(t.leadId, t.createdAt)]);
 
 export const callLogs = pgTable("call_logs", {
   id: bigserial("id", { mode: "number" }).primaryKey(),

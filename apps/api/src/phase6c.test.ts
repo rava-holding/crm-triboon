@@ -124,8 +124,8 @@ describe.skipIf(!url)("personal tokens and the MCP server", () => {
     expect(bad.data.status).toBe(404);
     // تأمین‌کننده و سرنخ
     expect((await callTool(boss, "add_leads", { requestId, supplierIds: [supplierId] })).data).toEqual({ added: 1, skipped: 0 });
-    const board = await callTool(boss, "get_board", { requestId, stage: "new" });
-    expect(board.data.columns.new.cards[0]).toMatchObject({ supplierName: "قهوه الف", owner: "سارا" });
+    const board = await callTool(boss, "get_board", { requestId, stage: "queued" });
+    expect(board.data.columns.queued.cards[0]).toMatchObject({ supplierName: "قهوه الف", owner: "سارا" });
   });
 
   it("asks for confirmation on risky tools: nothing runs before the token, the token is bound to the arguments and single-use", async () => {

@@ -32,7 +32,7 @@ export interface ApiErrorBody { error: string; fields?: Record<string, string> }
 
 /* ---------- تأمین‌کننده و تماس ---------- */
 import type { CallOutcome } from "./normalize";
-import type { StageId } from "./stages";
+import type { ActiveStageId, MeetingStatus, StageId } from "./stages";
 
 export interface SupplierListItem {
   id: string;
@@ -217,6 +217,12 @@ export interface LeadCardDto {
   requestId: number; requestCode: string; requestTitle: string; organization: string | null;
   ownerId: string | null; owner: string | null; nextFollowUpAt: string | null;
   calls: number; lastCallAt: string | null; estimatedValue: number | null; loseReason: string | null;
+  /** جلسهٔ فعال (در انتظار تعیین زمان یا برنامه‌ریزی‌شده) تازه‌ترین؛ برای نشان کارت */
+  meeting: { status: MeetingStatus; scheduledAt: string | null } | null;
+}
+export interface LeadMeetingDto {
+  id: number; status: MeetingStatus; scheduledAt: string | null; notes: string | null; result: string | null;
+  createdAt: string; updatedAt: string; createdBy: string | null;
 }
 export interface CompanyProfileDto {
   domain: string; status: "pending" | "done" | "failed"; name: string | null; summary: string | null; activity: string | null; foundedYear: number | null;
@@ -252,7 +258,7 @@ export interface NewRequestBody {
   description?: string | null; links?: { url: string; title?: string | null }[]; allowDuplicate?: boolean;
 }
 export interface BoardDto {
-  columns: Record<StageId, { total: number; value: number; cards: LeadCardDto[] }>;
+  columns: Record<ActiveStageId, { total: number; value: number; cards: LeadCardDto[] }>;
   owners: { id: string; name: string }[];
 }
 

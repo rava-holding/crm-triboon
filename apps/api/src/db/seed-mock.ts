@@ -121,7 +121,7 @@ const STAGE_PLAN: Record<number, Partial<Record<StageId, number>>> = {
   13: { new: 1, contacted: 1, negotiating: 1, draft: 1 },
 };
 
-const STAGE_ORDER: StageId[] = ["new", "queued", "contacted", "negotiating", "draft", "won", "lost"];
+const STAGE_ORDER: StageId[] = ["queued", "contacted", "negotiating", "meeting", "draft", "won", "lost"];
 const CALL_NOTES: Record<string, string[]> = {
   no_answer: ["تلفن پاسخ نداد، بعداً دوباره تماس بگیرم.", "دو بار زنگ زدم برنداشتند.", "پیام صوتی گذاشتم."],
   unreachable: ["تلفن خاموش بود.", "خارج از دسترس."],
@@ -243,7 +243,8 @@ async function main() {
     const req = REQUESTS[reqIdx];
     const used = new Set<number>();
     for (const stage of STAGE_ORDER) {
-      for (let k = 0; k < (plan[stage] ?? 0); k++) {
+      // مرحلهٔ قدیمی «جدید» در طرح‌ها به «در صف تماس» می‌پیوندد
+      for (let k = 0; k < (plan[stage] ?? 0) + (stage === "queued" ? (plan.new ?? 0) : 0); k++) {
         let si = supCursor++ % SUPPLIERS.length;
         while (used.has(si)) si = supCursor++ % SUPPLIERS.length;
         used.add(si);
@@ -252,10 +253,10 @@ async function main() {
         const createdAt = ago(startAgo, int(9, 17));
         // مسیر مرحله‌ها تا مرحلهٔ هدف؛ «won» با ثبت توافق (API) انجام می‌شود، پس این‌جا تا draft می‌رود
         const target = stage === "won" ? "draft" : stage;
-        const path = target === "lost" ? (["new", "queued", "contacted", chance(0.5) ? "negotiating" : "contacted", "lost"] as StageId[]).filter((v, idx, a) => idx === 0 || v !== a[idx - 1]) : STAGE_ORDER.slice(0, STAGE_ORDER.indexOf(target) + 1);
+        const path = target === "lost" ? (["queued", "contacted", chance(0.5) ? "negotiating" : "contacted", "lost"] as StageId[]).filter((v, idx, a) => idx === 0 || v !== a[idx - 1]) : STAGE_ORDER.slice(0, STAGE_ORDER.indexOf(target) + 1);
         const followUp =
           ["won", "lost"].includes(stage) ? null :
-          stage === "new" ? null :
+          stage === "queued" ? null :
           pick([ago(2, 11), ago(1, 15), ago(0, 9), ago(0, 16), inDays(0, 18), inDays(1, 10), inDays(3, 11), inDays(7, 10), null]);
         const lose = stage === "lost" ? pick(LOST_REASONS) : null;
         const [lead] = await db.insert(leads).values({
@@ -264,7 +265,7 @@ async function main() {
         }).returning({ id: leads.id });
         // رویدادها
         let t = createdAt.getTime();
-        await db.insert(leadEvents).values({ leadId: lead.id, requestId: reqId[reqIdx], type: "created", toStage: "new", toOwner: uid[owner], actorId: uid[owner], at: new Date(t) });
+        await db.insert(leadEvents).values({ leadId: lead.id, requestId: reqId[reqIdx], type: "created", toStage: "queued", toOwner: uid[owner], actorId: uid[owner], at: new Date(t) });
         for (let p = 1; p < path.length; p++) {
           t += int(3, 30) * 3600_000;
           await db.insert(leadEvents).values({ leadId: lead.id, requestId: reqId[reqIdx], type: "stage", fromStage: path[p - 1], toStage: path[p], actorId: uid[owner], at: new Date(Math.min(t, now - 3600_000)) });
