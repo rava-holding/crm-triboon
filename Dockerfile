@@ -10,6 +10,9 @@ RUN apk add --no-cache python3 py3-pip \
  && echo "79455eafd94302561aa5f52b0722a0fc359279c3170a27c6990486027fd56830  /tmp/agent_reach-1.6.0-py3-none-any.whl" | sha256sum -c - \
  && /opt/reach/bin/pip install --no-cache-dir /tmp/agent_reach-1.6.0-py3-none-any.whl && rm /tmp/agent_reach-1.6.0-py3-none-any.whl
 ENV AGENT_REACH_BIN=/opt/reach/bin/agent-reach AGENT_REACH_HOME=/tmp/agent-reach-home
+# رندر سایت‌های JavaScript-محور برای امتیازدهی کشف (مرورگر بدون سر؛ اگر نبود، کشف بدون آن ادامه می‌دهد)
+RUN apk add --no-cache chromium
+ENV RENDER_CHROME=/usr/bin/chromium
 WORKDIR /app
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY apps/api/package.json apps/api/
