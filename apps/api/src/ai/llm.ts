@@ -8,6 +8,8 @@ export class AiError extends Error {
   /** درخواست پیش از رسیدن به مدل رد شد (دیوار آتش جلوی سرویس، معمولاً به‌خاطر محتوای متن) */
   /** خطای گذرا (پاسخ خالی، ۵۰۲/۵۰۳/۵۰۴): تکرار همان پرسش معمولاً جواب می‌دهد */
   retryable = false;
+  /** مهلت پرسش تمام شد (نه لغو از بیرون)؛ فقط یک بار تکرار می‌شود چون هر تلاش مهلت کامل می‌خورد */
+  timedOut = false;
   constructor(message: string, public blocked = false, public status?: number) { super(message); }
 }
 export const DEFAULT_BASE = "https://openrouter.ai/api/v1";
@@ -81,7 +83,7 @@ export async function chatJsonDetailed(deps: AppDeps, purpose: string, system: s
   for (let attempt = 0; ; attempt++) {
     try { return await chatJsonOnce(deps, purpose, system, user, opts); }
     catch (e) {
-      if (attempt >= 2 || !(e instanceof AiError && e.retryable) || opts.signal?.aborted) throw e;
+      if (attempt >= (e instanceof AiError && e.timedOut ? 1 : 2) || !(e instanceof AiError && e.retryable) || opts.signal?.aborted) throw e;
       await new Promise((r) => setTimeout(r, (process.env.NODE_ENV === "test" ? 5 : 1200) * (attempt + 1)));
     }
   }
@@ -107,7 +109,10 @@ async function chatJsonOnce(deps: AppDeps, purpose: string, system: string, user
       signal: opts.signal ? AbortSignal.any([opts.signal, AbortSignal.timeout(opts.timeoutMs ?? 60_000)]) : AbortSignal.timeout(opts.timeoutMs ?? 60_000),
     });
   } catch (e) {
-    throw new AiError(`اتصال به سرویس هوش مصنوعی برقرار نشد (${e instanceof Error ? e.message : "خطا"})`);
+    const err = new AiError(`اتصال به سرویس هوش مصنوعی برقرار نشد (${e instanceof Error ? e.message : "خطا"})`);
+    // مهلت خودِ پرسش (نه لغو کشف) تمام شده: یک بار دیگر امتحان می‌کنیم
+    err.timedOut = err.retryable = !opts.signal?.aborted && e instanceof Error && /timeout|timed out/i.test(`${e.name} ${e.message}`);
+    throw err;
   }
   const raw = await res.text().catch(() => "");
   const data = (() => { try { return JSON.parse(raw); } catch { return null; } })() as {
