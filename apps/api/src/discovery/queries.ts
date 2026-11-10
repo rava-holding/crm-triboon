@@ -1,7 +1,7 @@
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { squashKey } from "@triboon/shared";
 import type { AppDeps } from "../context";
-import { aiConfig, chatJsonDetailed } from "../ai/llm";
+import { aiConfig, chatJsonDetailed, queryModelOverride } from "../ai/llm";
 import { barterRequests, products } from "../db/schema";
 import { loadNeed, type BriefAnswer } from "../scoring/need";
 
@@ -21,7 +21,7 @@ export interface RequestForQuery {
   /** شناسهٔ دسته در بازارها (از خود دسته یا والدش) */
   torobRef?: string | null; emallsRef?: string | null;
 }
-export interface QueryPlan { queries: string[]; specific: boolean; reason: string | null; source: "saved" | "ai" | "rule" }
+export interface QueryPlan { queries: string[]; specific: boolean; reason: string | null; source: "saved" | "ai" | "rule"; /** مدلی که عبارت‌ها را ساخت (فقط source=ai) */ model?: string }
 
 export const cleanQueries = (list: readonly string[]) =>
   [...new Map(list.map((q) => q.replace(/\s+/g, " ").trim()).filter((q) => q.length >= 2).map((q) => [squashKey(q), q.slice(0, 120)])).values()].slice(0, MAX_QUERIES);
@@ -58,26 +58,28 @@ async function ruleVagueReason(deps: AppDeps, r: RequestForQuery): Promise<strin
 }
 
 /** عبارت‌های خرید را از روی مشخصات نیاز می‌سازد و می‌گوید نیاز آن‌قدر مشخص هست که جست‌وجو معنا داشته باشد یا نه. ذخیره نمی‌کند. */
-export async function suggestQueries(deps: AppDeps, requestId: number, r: RequestForQuery): Promise<QueryPlan> {
+export async function suggestQueries(deps: AppDeps, requestId: number, r: RequestForQuery, opts: { model?: string } = {}): Promise<QueryPlan> {
   const vague = await ruleVagueReason(deps, r);
-  if (await aiConfig(deps)) {
+  const cfg = await aiConfig(deps);
+  if (cfg) {
+    const model = opts.model ?? (await queryModelOverride(deps)) ?? cfg.model;
     try {
       const { reply } = await chatJsonDetailed(deps, "query_gen",
-        'You turn a barter team\'s purchase need into web and price-comparison search phrases for Iranian online stores. Reply with JSON only: {"queries":["..."],"specific":true|false,"reason":"short Persian sentence"}. Give 2 to 4 concrete product phrases, mostly Persian, one English only if it is common in the Iranian market. Never add words like "buy" or "خرید" or "فروشگاه". Base them on the title and description; the products, keywords and category are context for synonyms and variants, not search phrases by themselves. When a "brief" is given, it holds the answers the requester gave to clarifying questions: honour it (seller type, scale, specs, region) in the phrases. Set specific=false when the need names no concrete sellable item (for example "food products", "unknown", cash), and then explain what is missing.',
-        JSON.stringify({ title: r.title, description: r.description, brief: r.brief?.length ? r.brief : undefined, product: r.product, category: r.category, products: r.products?.map((p) => ({ name: p.name, keywords: p.keywords.slice(0, 8) })), categoryKeywords: r.categoryKeywords?.slice(0, 8) }), { requestId, timeoutMs: 30_000 });
+        'You turn a barter team\'s purchase need into web and price-comparison search phrases for Iranian online stores. Reply with JSON only: {"queries":["..."],"specific":true|false,"reason":"short Persian sentence"}. Give 2 to 4 concrete product phrases, mostly Persian, one English only if it is common in the Iranian market. Never add words like "buy" or "خرید" or "فروشگاه". Base them on the title and description; the products, keywords and category are context for synonyms and variants, not search phrases by themselves. When a "brief" is given, it holds the answers the requester gave to clarifying questions: honour it (seller type, scale, specs, region) in the phrases. When the need is a broad but well-known category (for example stationery, office supplies, cleaning products), do NOT refuse: expand it into its 2 to 4 most typical sellable items (stationery becomes pens, notebooks, pencils, A4 paper) and set specific=true. Set specific=false only when no sellable item can be inferred at all (for example "unknown", "miscellaneous", cash), and then explain what is missing.',
+        JSON.stringify({ title: r.title, description: r.description, brief: r.brief?.length ? r.brief : undefined, product: r.product, category: r.category, products: r.products?.map((p) => ({ name: p.name, keywords: p.keywords.slice(0, 8) })), categoryKeywords: r.categoryKeywords?.slice(0, 8) }), { requestId, timeoutMs: 30_000, model });
       const out = reply as { queries?: unknown; specific?: unknown; reason?: unknown };
       const queries = cleanQueries(Array.isArray(out.queries) ? out.queries.filter((q): q is string => typeof q === "string") : []);
       const specific = out.specific !== false && !NOT_SEARCHABLE.has(squashKey(r.title));
-      if (queries.length || !specific) return { queries: queries.length ? queries : resolveQueries(r), specific, reason: typeof out.reason === "string" ? out.reason.slice(0, 300) : null, source: "ai" };
+      if (queries.length || !specific) return { queries: queries.length ? queries : resolveQueries(r), specific, reason: typeof out.reason === "string" ? out.reason.slice(0, 300) : null, source: "ai", model };
     } catch { /* AI در دسترس نیست؛ قاعدهٔ ساده کافی است */ }
   }
   return { queries: resolveQueries(r), specific: !vague, reason: vague, source: "rule" };
 }
 
 /** برنامهٔ جست‌وجوی یک اجرا: عبارت ذخیره‌شده بدون پرسش از AI؛ در غیر این صورت می‌سازد و اگر مشخص بود برای اجراهای بعد ذخیره می‌کند. */
-export async function prepareQueries(deps: AppDeps, requestId: number, r: RequestForQuery, force = false): Promise<QueryPlan> {
+export async function prepareQueries(deps: AppDeps, requestId: number, r: RequestForQuery, force = false, opts: { model?: string } = {}): Promise<QueryPlan> {
   if (r.searchQueries.length) return { queries: cleanQueries(r.searchQueries), specific: true, reason: null, source: "saved" };
-  const plan = await suggestQueries(deps, requestId, r);
+  const plan = await suggestQueries(deps, requestId, r, opts);
   if (plan.source === "ai" && plan.specific) await deps.db.update(barterRequests).set({ searchQueries: plan.queries }).where(eq(barterRequests.id, requestId));
   return force ? { ...plan, specific: true } : plan;
 }

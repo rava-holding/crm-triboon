@@ -1,7 +1,7 @@
 import { desc, eq, gte, sql } from "drizzle-orm";
 import { aiCriteria, type ScoringConfig } from "@triboon/shared";
 import type { AppDeps } from "../context";
-import { aiConfig, spentTodayUsd } from "../ai/llm";
+import { aiConfig, queryModelOverride, spentTodayUsd } from "../ai/llm";
 import { aiUsage, discoveryCandidates, discoveryJobs } from "../db/schema";
 import { readSetting } from "../routes/settings";
 import { AI_BATCH } from "../scoring/rank";
@@ -35,7 +35,7 @@ const DEFAULT_CANDIDATES = 60;
 
 const round = (n: number) => Math.round(n * 1e4) / 1e4;
 
-export async function estimateDiscovery(deps: AppDeps, _requestId: number, cfg: ScoringConfig, opts: { generateQueries?: boolean } = {}): Promise<Estimate> {
+export async function estimateDiscovery(deps: AppDeps, _requestId: number, cfg: ScoringConfig, opts: { generateQueries?: boolean; queryModel?: string } = {}): Promise<Estimate> {
   const { db } = deps;
   const ai = await aiConfig(deps);
   if (!ai) return { usdMin: 0, usdTypical: 0, usdMax: 0, basis: "price", items: [] };
@@ -60,7 +60,8 @@ export async function estimateDiscovery(deps: AppDeps, _requestId: number, cfg: 
   };
 
   // ساخت عبارت‌ها (اگر عبارت ذخیره‌شده‌ای نباشد)
-  if (opts.generateQueries) add("query_gen", "ساخت عبارت‌های جست‌وجو", ai.model, 1, history("query_gen", ai.model), byTokens(ai.model, 700, 200));
+  const qModel = opts.queryModel ?? (await queryModelOverride(deps)) ?? ai.model;
+  if (opts.generateQueries) add("query_gen", "ساخت عبارت‌های جست‌وجو", qModel, 1, history("query_gen", qModel), byTokens(qModel, 700, 200));
 
   // جست‌وجوی هوش مصنوعی: هر مدل یک بار (همراه وب‌سرچ)
   if (cfg.sources.ai && cfg.sources.aiModels.length) {

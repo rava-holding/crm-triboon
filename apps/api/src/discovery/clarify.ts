@@ -1,5 +1,5 @@
 import type { AppDeps } from "../context";
-import { aiConfig, chatJsonDetailed } from "../ai/llm";
+import { aiConfig, chatJsonDetailed, queryModelOverride } from "../ai/llm";
 import type { RequestForQuery } from "./queries";
 
 /** سوال روشن‌ساز چندگزینه‌ای؛ رابط خودش «سایر» (متن آزاد) و «رد کردن» را اضافه می‌کند. */
@@ -33,11 +33,11 @@ const clean = (v: unknown): ClarifyQuestion[] => {
 };
 
 /** ۲ تا ۳ سوال چندگزینه‌ای از روی مشخصات نیاز؛ با مدل زبانی، و در نبود آن قالب ثابت. */
-export async function generateQuestions(deps: AppDeps, requestId: number, need: RequestForQuery, reason: string | null): Promise<ClarifyResult> {
+export async function generateQuestions(deps: AppDeps, requestId: number, need: RequestForQuery, reason: string | null, opts: { model?: string } = {}): Promise<ClarifyResult> {
   if (await aiConfig(deps)) {
     try {
       const { reply } = await chatJsonDetailed(deps, "clarify", SYSTEM,
-        JSON.stringify({ title: need.title, description: need.description, product: need.product, category: need.category, whyVague: reason }), { requestId, timeoutMs: 30_000 });
+        JSON.stringify({ title: need.title, description: need.description, product: need.product, category: need.category, whyVague: reason }), { requestId, timeoutMs: 30_000, model: opts.model ?? (await queryModelOverride(deps)) });
       const questions = clean(reply);
       if (questions.length >= 2) return { questions, source: "ai" };
     } catch { /* مدل در دسترس نیست؛ قالب ثابت کافی است */ }

@@ -1,25 +1,39 @@
-import { useState } from "react";
-import { Plus, Search, Sparkles, X } from "lucide-react";
+import { useRef, useState } from "react";
+import { ChevronDown, Plus, Search, Sparkles, X } from "lucide-react";
 import { faNum } from "@triboon/shared";
 import { shortModel, useAiModels, type AiModelOption } from "../lib/scoring";
 
 const MAX = 5;
+
+/** برندهای اصلی و پرکاربرد؛ به این ترتیب بالای فهرست می‌آیند و بقیه بعدشان به ترتیب نام. */
+const PROVIDERS = ["google", "openai", "deepseek", "anthropic", "x-ai", "qwen", "meta-llama", "mistralai"];
+const providerRank = (id: string) => { const i = PROVIDERS.indexOf(id.split("/")[0]); return i < 0 ? PROVIDERS.length : i; };
+/**
+ * مدل مناسب کارهای متنی سبک (ساخت عبارت و سوال): از برندهای اصلی، قیمت شناخته‌شده و ارزان (ورودی تا ۱ و خروجی تا ۴ دلار در میلیون توکن)
+ * و بدون نوع تصویر/صدا/جاسازی و بدون نسخهٔ batch (که ناهم‌زمان است و برای کار تعاملی مناسب نیست). فقط یک راهنمایی است، نه محدودیت.
+ */
+export const suggestedForPrep = (m: AiModelOption) =>
+  providerRank(m.id) < 4 && m.promptPerM != null && m.completionPerM != null && m.promptPerM <= 1 && m.completionPerM <= 4 && !/image|audio|tts|embed|moderation|vision|:free|:batch/i.test(m.id);
 const price = (m: AiModelOption) => (m.promptPerM == null ? null : `$${m.promptPerM} ورودی · $${m.completionPerM ?? "؟"} خروجی در هر میلیون توکن`);
 
 /**
  * انتخاب چند مدل OpenRouter برای جست‌وجوی هوش مصنوعی. هر مدل جدا و با وب‌سرچ جست‌وجو می‌کند.
  * فهرست از OpenRouter زنده خوانده می‌شود؛ اگر در دسترس نبود شناسهٔ مدل را دستی بنویسید (مثلاً openai/gpt-4o).
  */
-export function ModelPicker({ value, onChange, disabled }: { value: string[]; onChange: (v: string[]) => void; disabled?: boolean }) {
+export function ModelPicker({ value, onChange, disabled, single = false, suggest, removable = true }: { value: string[]; onChange: (v: string[]) => void; disabled?: boolean; single?: boolean; suggest?: (m: AiModelOption) => boolean; removable?: boolean }) {
   const models = useAiModels();
   const [q, setQ] = useState("");
-  const list = models.data ?? [];
+  /** فهرست با کلیک روی کادر باز می‌شود، حتی بدون تایپ؛ تایپ فقط آن را فیلتر می‌کند */
+  const [open, setOpen] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
+  // برندهای اصلی بالاتر، و در هر برند مدل‌های «پیشنهادی» اول؛ بقیه به ترتیب نام
+  const list = [...(models.data ?? [])].sort((a, b) => providerRank(a.id) - providerRank(b.id) || Number(!!suggest?.(b)) - Number(!!suggest?.(a)) || a.name.localeCompare(b.name));
   const byId = new Map(list.map((m) => [m.id, m]));
   const nq = q.trim().toLowerCase();
-  const hits = nq ? list.filter((m) => !value.includes(m.id) && `${m.id} ${m.name}`.toLowerCase().includes(nq)).slice(0, 30) : [];
+  const hits = (open || nq) ? list.filter((m) => !value.includes(m.id) && (!nq || `${m.id} ${m.name}`.toLowerCase().includes(nq))).slice(0, 40) : [];
   const manual = /^[\w.\-:/@]{3,100}$/.test(q.trim()) && q.includes("/") && !byId.has(q.trim()) && !value.includes(q.trim());
-  const full = value.length >= MAX;
-  const add = (id: string) => { if (!full && !value.includes(id)) onChange([...value, id]); setQ(""); };
+  const full = !single && value.length >= MAX;
+  const add = (id: string) => { if (single) onChange([id]); else if (!full && !value.includes(id)) onChange([...value, id]); setQ(""); setOpen(false); };
 
   return (
     <div className="space-y-2.5">
@@ -29,7 +43,7 @@ export function ModelPicker({ value, onChange, disabled }: { value: string[]; on
             <li key={id} className="flex items-center gap-1.5 rounded-full bg-vio/10 py-1 ps-2.5 pe-1.5 text-[11.5px] font-extrabold text-vio" title={id}>
               <Sparkles size={11} />
               <span dir="ltr">{byId.get(id)?.name ?? shortModel(id)}</span>
-              {!disabled && <button type="button" aria-label={`حذف ${id}`} onClick={() => onChange(value.filter((x) => x !== id))} className="grid size-4 place-items-center rounded-full hover:bg-vio/15"><X size={11} /></button>}
+              {!disabled && removable && <button type="button" aria-label={`حذف ${id}`} onClick={() => onChange(value.filter((x) => x !== id))} className="grid size-4 place-items-center rounded-full hover:bg-vio/15"><X size={11} /></button>}
             </li>
           ))}
         </ul>
@@ -37,19 +51,22 @@ export function ModelPicker({ value, onChange, disabled }: { value: string[]; on
       {!disabled && (
         <div className="relative">
           <Search size={13} className="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 text-mist/70" />
-          <input value={q} onChange={(e) => setQ(e.target.value)} disabled={full} aria-label="جست‌وجوی مدل"
+          <input ref={input} value={q} onChange={(e) => { setQ(e.target.value); setOpen(true); }} onFocus={() => setOpen(true)} onBlur={() => setTimeout(() => setOpen(false), 150)} disabled={full} aria-label="جست‌وجوی مدل"
             onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); if (hits[0]) add(hits[0].id); else if (manual) add(q.trim()); } }}
-            placeholder={full ? `حداکثر ${faNum(MAX)} مدل` : models.isPending ? "در حال خواندن فهرست مدل‌ها…" : "نام مدل را بنویسید؛ مثلاً claude، gpt یا gemini"}
-            className="field rounded-full! py-2! pr-9! text-[12px] disabled:opacity-60" />
+            placeholder={full ? `حداکثر ${faNum(MAX)} مدل` : models.isPending ? "در حال خواندن فهرست مدل‌ها…" : single ? "انتخاب یا جست‌وجوی مدل؛ مثلاً claude، gpt یا gemini" : "نام مدل را بنویسید؛ مثلاً claude، gpt یا gemini"}
+            className="field rounded-full! py-2! pl-9! pr-9! text-[12px] disabled:opacity-60" />
+          <button type="button" tabIndex={-1} aria-label={open ? "بستن فهرست مدل‌ها" : "باز کردن فهرست مدل‌ها"} disabled={full}
+            onMouseDown={(e) => e.preventDefault()} onClick={() => { if (open) { setOpen(false); input.current?.blur(); } else { setOpen(true); input.current?.focus(); } }}
+            className="absolute left-2 top-1/2 grid size-6 -translate-y-1/2 place-items-center rounded-full text-mist hover:bg-navy/8 hover:text-navy disabled:opacity-40"><ChevronDown size={14} className={`transition-transform motion-reduce:transition-none ${open ? "rotate-180" : ""}`} /></button>
         </div>
       )}
       {!disabled && (hits.length > 0 || manual) && (
         <ul className="scroll-thin max-h-56 space-y-0.5 overflow-y-auto rounded-2xl border border-navy/10 bg-surface/40 p-1.5" role="listbox" aria-label="مدل‌های پیشنهادی">
           {hits.map((m) => (
             <li key={m.id}>
-              <button type="button" onClick={() => add(m.id)} className="flex w-full items-start justify-between gap-3 rounded-xl px-3 py-2 text-start hover:bg-mint/10">
+              <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => add(m.id)} className="flex w-full items-start justify-between gap-3 rounded-xl px-3 py-2 text-start hover:bg-mint/10">
                 <span className="min-w-0">
-                  <span className="block truncate text-[12px] font-extrabold text-navy-deep" dir="ltr">{m.name}</span>
+                  <span className="flex items-center gap-1.5 truncate text-[12px] font-extrabold text-navy-deep"><span dir="ltr" className="truncate">{m.name}</span>{suggest?.(m) && <span className="shrink-0 rounded-full bg-growth/15 px-1.5 py-0.5 text-[9px] font-extrabold text-growth-deep">پیشنهادی</span>}</span>
                   <span className="block truncate text-[10.5px] font-bold text-mist" dir="ltr">{m.id}</span>
                 </span>
                 <span className="shrink-0 text-[10px] font-bold text-mist">{price(m) ?? ""}</span>
@@ -65,12 +82,14 @@ export function ModelPicker({ value, onChange, disabled }: { value: string[]; on
           )}
         </ul>
       )}
-      {!disabled && nq && hits.length === 0 && !manual && !models.isPending && (
-        <p className="text-[10.5px] font-bold text-mist">{list.length ? "مدلی با این نام پیدا نشد." : "فهرست مدل‌ها در دسترس نیست؛ شناسه را کامل بنویسید، مثلاً openai/gpt-4o."}</p>
+      {!disabled && (nq || open) && hits.length === 0 && !manual && !models.isPending && (
+        <p className="text-[10.5px] font-bold leading-5 text-mist">{list.length ? "مدلی با این نام پیدا نشد." : "فهرست مدل‌ها از OpenRouter خوانده نشد (اتصال سرور یا رلهٔ خارج از ایران را در تنظیمات هوش مصنوعی ببینید). تا آن وقت شناسه را کامل بنویسید، مثلاً openai/gpt-4o-mini."}</p>
       )}
-      <p className="text-[10.5px] font-bold leading-5 text-mist">
-        هر مدل جدا و با وب‌سرچ جست‌وجو می‌کند و هزینه‌ی خودش را دارد؛ مدلی که منبع وب نیاورد رد می‌شود. تا {faNum(MAX)} مدل.
-      </p>
+      {!single && (
+        <p className="text-[10.5px] font-bold leading-5 text-mist">
+          هر مدل جدا و با وب‌سرچ جست‌وجو می‌کند و هزینه‌ی خودش را دارد؛ مدلی که منبع وب نیاورد رد می‌شود. تا {faNum(MAX)} مدل.
+        </p>
+      )}
     </div>
   );
 }
