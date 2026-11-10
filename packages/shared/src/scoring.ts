@@ -80,6 +80,13 @@ export interface ScoringConfig {
   extraQueries: string[];
   /** برای معیارهای «متن سایت» صفحهٔ اصلی هر کاندید خوانده شود */
   fetchSites: boolean;
+  /**
+   * تطابق محصول شرط لازم است: تأمین‌کنندهٔ ثبت‌شده‌ای که محصولاتش هیچ تطابقی با محصول، دسته یا متن نیاز ندارد
+   * هر قدر هم پاسخ‌دهی و سابقه داشته باشد کنار گذاشته می‌شود، مگر مدل هوشمند به ارتباطش با نیاز نمرهٔ ۰٫۵ یا بیشتر داده باشد.
+   * فروشگاه تازه‌ای که فقط از وب آمده (برچسب محصول ندارد) را این دروازه رد نمی‌کند؛ ربطش را منبع و مدل هوشمند می‌سنجند.
+   * پیش‌فرض روشن (حتی برای پروفایل‌های قدیمی که این کلید را ندارند).
+   */
+  requireProductMatch?: boolean;
 }
 
 export interface ScoringProfile {
@@ -359,6 +366,14 @@ export function scoreCandidate(cfg: ScoringConfig, f: CandidateFacts): ScoreResu
       breakdown.push({ id: c.id, kind: c.kind, label: c.label, mode: c.mode, weight: c.weight, value, points: 0, note: value === null ? `${note} (امتیاز خنثی)` : note });
     }
   }
+  // دروازهٔ تطابق محصول: بی‌تطابق بودن با نیاز را هیچ امتیاز دیگری جبران نمی‌کند (مگر مدل هوشمند ارتباط را تأیید کرده باشد)
+  if (cfg.requireProductMatch !== false && !excluded) {
+    // فقط وقتی داده برچسب محصول دارد و می‌گوید تطابقی نیست (نه وقتی داده‌ای نیست)
+    const taggedNoMatch = f.exactProduct === false || f.sameCategory === false;
+    const pm = taggedNoMatch ? breakdown.find((b) => b.kind === "product_match" && b.mode === "bonus" && !b.skipped) : undefined;
+    const aiVouches = cfg.criteria.some((c) => c.enabled && c.kind === "ai" && (f.external?.[c.id]?.value ?? 0) >= 0.5);
+    if (pm && pm.value === 0 && !aiVouches) { excluded = true; excludedReason = "تطابق محصول ندارد"; }
+  }
   // سهم هر معیار bonus از ۱۰۰ بعد از نرمال‌سازی وزن‌ها
   for (const b of breakdown) {
     if (b.mode !== "bonus" || b.skipped) continue;
@@ -447,7 +462,7 @@ export function defaultScoringConfig(): ScoringConfig {
     minScore: 0, maxResults: 60, excludeDomains: [], excludeKeywords: [],
     // فقط جست‌وجوی هوش مصنوعی پیش‌فرض روشن است (یک مدل ارزان با وب‌سرچ گوگل)؛ بقیه‌ی منبع‌ها را مدیر هر پروفایل خودش روشن می‌کند
     sources: { torob: false, emalls: false, google: false, web: false, custom: false, ai: true, aiModels: [DEFAULT_AI_SEARCH_MODEL] },
-    extraQueries: [], fetchSites: false,
+    extraQueries: [], fetchSites: false, requireProductMatch: true,
   };
 }
 
@@ -499,7 +514,7 @@ export function sanitizeConfig(raw: unknown): ScoringConfig {
       ...(s.products != null ? { products: Math.round(num(s.products, 1, 20, 3)) } : {}),
       ...(s.shopsPerProduct != null ? { shopsPerProduct: Math.round(num(s.shopsPerProduct, 1, 40, 12)) } : {}),
     },
-    extraQueries: strs(r.extraQueries, 10, 120), fetchSites: r.fetchSites === true,
+    extraQueries: strs(r.extraQueries, 10, 120), fetchSites: r.fetchSites === true, requireProductMatch: r.requireProductMatch !== false,
   };
 }
 

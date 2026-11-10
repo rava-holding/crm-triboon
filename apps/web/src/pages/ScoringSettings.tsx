@@ -233,6 +233,10 @@ function ProfileEditor({ profile, catalog, canEdit, onSaved }: { profile: Scorin
         <section className="glass space-y-4 rounded-3xl p-5">
           <h3 className="text-[14px] font-black text-navy-deep">فیلترها</h3>
           <Field label="حداقل امتیاز برای نمایش" hint="کاندیدهای با امتیاز کمتر از این عدد (از ۱۰۰) نمایش داده نمی‌شوند. صفر = همه."><RangeField label="حداقل امتیاز" value={cfg.minScore} onChange={(v) => patch({ minScore: v })} disabled={!canEdit} /></Field>
+          <div className="flex items-start justify-between gap-3">
+            <div><div className="text-[12.5px] font-extrabold text-navy">تطابق محصول شرط لازم است</div><p className="mt-1 text-[10.5px] font-bold leading-5 text-mist">کاندیدی که هیچ ربطی به محصول، دستهٔ نیاز یا متن آن ندارد، هر قدر هم پاسخ‌دهی یا سابقهٔ توافق داشته باشد نمایش داده نمی‌شود (مگر مدل هوشمند ارتباطش را تأیید کرده باشد).</p></div>
+            <Switch on={cfg.requireProductMatch !== false} disabled={!canEdit} label="تطابق محصول شرط لازم" onChange={(v) => patch({ requireProductMatch: v })} />
+          </div>
           <Field label="حداکثر تعداد نتیجه"><RangeField label="حداکثر نتیجه" value={cfg.maxResults} min={5} max={200} step={5} onChange={(v) => patch({ maxResults: v })} disabled={!canEdit} /></Field>
           <Field label="دامنه‌های حذف‌شده" hint="این دامنه‌ها (و زیردامنه‌هایشان) هرگز کاندید نمی‌شوند">
             <TagInput ltr tags={cfg.excludeDomains} disabled={!canEdit} max={200} onChange={(t) => patch({ excludeDomains: t })} placeholder="example.ir" />

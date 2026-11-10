@@ -99,7 +99,8 @@ describe.skipIf(!url)("agent-driven discovery and web tools over MCP", () => {
         { name: "تکراری", domain: "alef-shop.ir" },
         { name: "باسلام", domain: "https://basalam.com/x" },
         { name: "بد", domain: "not a domain" },
-        { name: "قدیمی", domain: "old-shop.ir", relevance: 40 },
+        // تأمین‌کنندهٔ ثبت‌شده بدون تطابق محصول: فقط چون ایجنت ارتباطش را تأیید کرده (۰٫۶) از دروازهٔ تطابق محصول رد می‌شود
+        { name: "قدیمی", domain: "old-shop.ir", relevance: 60 },
       ],
       method: { queries: ["خرید میکروفون یقه ای"], sourcesVisited: ["exa", "alef-shop.ir"], steps: ["جست‌وجو", "بررسی سایت"] },
     });

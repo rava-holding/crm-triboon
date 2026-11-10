@@ -20,7 +20,7 @@ const price = (m: AiModelOption) => (m.promptPerM == null ? null : `$${m.promptP
  * انتخاب چند مدل OpenRouter برای جست‌وجوی هوش مصنوعی. هر مدل جدا و با وب‌سرچ جست‌وجو می‌کند.
  * فهرست از OpenRouter زنده خوانده می‌شود؛ اگر در دسترس نبود شناسهٔ مدل را دستی بنویسید (مثلاً openai/gpt-4o).
  */
-export function ModelPicker({ value, onChange, disabled, single = false, suggest, removable = true }: { value: string[]; onChange: (v: string[]) => void; disabled?: boolean; single?: boolean; suggest?: (m: AiModelOption) => boolean; removable?: boolean }) {
+export function ModelPicker({ value, onChange, disabled, single = false, suggest, removable = true, hideNote = false }: { value: string[]; onChange: (v: string[]) => void; disabled?: boolean; single?: boolean; suggest?: (m: AiModelOption) => boolean; removable?: boolean; hideNote?: boolean }) {
   const models = useAiModels();
   const [q, setQ] = useState("");
   /** فهرست با کلیک روی کادر باز می‌شود، حتی بدون تایپ؛ تایپ فقط آن را فیلتر می‌کند */
@@ -85,7 +85,7 @@ export function ModelPicker({ value, onChange, disabled, single = false, suggest
       {!disabled && (nq || open) && hits.length === 0 && !manual && !models.isPending && (
         <p className="text-[10.5px] font-bold leading-5 text-mist">{list.length ? "مدلی با این نام پیدا نشد." : "فهرست مدل‌ها از OpenRouter خوانده نشد (اتصال سرور یا رلهٔ خارج از ایران را در تنظیمات هوش مصنوعی ببینید). تا آن وقت شناسه را کامل بنویسید، مثلاً openai/gpt-4o-mini."}</p>
       )}
-      {!single && (
+      {!single && !hideNote && (
         <p className="text-[10.5px] font-bold leading-5 text-mist">
           هر مدل جدا و با وب‌سرچ جست‌وجو می‌کند و هزینه‌ی خودش را دارد؛ مدلی که منبع وب نیاورد رد می‌شود. تا {faNum(MAX)} مدل.
         </p>

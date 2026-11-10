@@ -1,18 +1,18 @@
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { useNavigate, useSearchParams, Link } from "react-router";
-import { ArrowLeftRight, Cpu, Bookmark, CalendarClock, Check, CheckCheck, ClipboardList, ExternalLink, Globe, ListPlus, Loader2, Package, Radar, RefreshCw, Search, Sparkles, Users, Wallet, X } from "lucide-react";
+import { ArrowLeftRight, Pencil, Bookmark, CalendarClock, Check, CheckCheck, ClipboardList, ExternalLink, Globe, ListPlus, Loader2, Package, Radar, RefreshCw, Search, Sparkles, Users, Wallet, X } from "lucide-react";
 import { PRIORITY_LABELS, faNum, requestInfoGap, fmtShort, formatJalali, isoToJalali, type BreakdownItem, type CandidateDto, type CompanyProfileDto, type RequestDetailDto, type RequestItemDto, type ScoringOverrides } from "@triboon/shared";
 import { api, ApiError } from "../lib/api";
 import { useConfirm } from "./ConfirmDialog";
 import { useApp } from "../lib/store";
 import { SourceLogo } from "./SourceLogos";
 import { NeedMoreInfo } from "./RequestExtras";
-import { Chip, Combobox, PRIORITY_TONE, DetailModeToggle, Drawer, EmptyHint, HoverTip, ListSkeleton, ScoreRing } from "./ui";
+import { Chip, Combobox, PRIORITY_TONE, DetailModeToggle, Drawer, EmptyHint, FormActions, HoverTip, ListSkeleton, Modal, ScoreRing } from "./ui";
 import { ScoringRunPanel, emptyOverrides, hasOverrides, useEffectiveConfig } from "./ScoringRunPanel";
 import { ScoreBreakdown } from "./ScoreBreakdown";
 import { CompanyProfile } from "./CompanyProfile";
-import { ModelPicker, suggestedForPrep } from "./ModelPicker";
+import { PhraseEditor, type PhrasesCtl } from "./PhraseEditor";
 import { DiscoveryPlanModal, fmtUsd, type BriefAnswerDto, type DiscoveryPlanDto, type ModelsPatch } from "./DiscoveryPlan";
 import { barsFrom, shortModel } from "../lib/scoring";
 
@@ -362,6 +362,9 @@ function WebDiscovery({ requestId, profileId, overrides, onOverrides, q }: { req
   const [runMode, setRunMode] = useState<"builtin" | "agent" | null>(null);
   const [queryText, setQueryText] = useState("");
   const [vague, setVague] = useState<string | null>(null);
+  /** دلیل مبهم‌بودن نیاز از آخرین پیشنهاد ("" = بدون دلیل، null = مبهم نیست) */
+  const [vagueReason, setVagueReason] = useState<string | null>(null);
+  const [editOpen, setEditOpen] = useState(false);
   const savedQueries = (q.data?.searchQueries ?? []).join("\n");
   useEffect(() => { setQueryText(savedQueries); setVague(null); }, [requestId, savedQueries]);
   const [plan, setPlan] = useState<DiscoveryPlanDto | null>(null);
@@ -391,7 +394,12 @@ function WebDiscovery({ requestId, profileId, overrides, onOverrides, q }: { req
   /** پیش از کشف: اگر نیاز مبهم است سوال می‌پرسد و اگر هزینه دارد برآورد دلاری نشان می‌دهد؛ وگرنه مستقیم شروع می‌شود. */
   const prepare = useMutation({
     mutationFn: async () => { await saveQueries(); return api<DiscoveryPlanDto>(`/discovery/${requestId}/plan`, { method: "POST", body: planBody() }); },
-    onSuccess: (p) => { if (!p.vague && !p.needsConfirm) start.mutate({ force: false }); else setPlan(p); },
+    onSuccess: (p) => {
+      // عبارت‌هایی که سرور همین حالا ساخته و ذخیره کرده در مرحلهٔ عبارت‌های مودال پیش‌فرض‌اند
+      if (p.queries?.length) setQueryText(p.queries.join("\n"));
+      void qc.invalidateQueries({ queryKey: ["discovery", requestId] });
+      if (!p.vague && !p.needsConfirm) start.mutate({ force: false }); else setPlan(p);
+    },
     onError: (e) => toast(e instanceof ApiError ? e.message : "آماده‌سازی کشف ناموفق بود", "danger"),
   });
   /** جواب سوال‌ها روی نیاز ذخیره می‌شود و برنامهٔ تازه (با عبارت‌ها و برآورد تازه) برمی‌گردد. */
@@ -408,18 +416,30 @@ function WebDiscovery({ requestId, profileId, overrides, onOverrides, q }: { req
   const saveBrief = async (answers: BriefAnswerDto[]) => {
     await api(`/discovery/${requestId}/brief`, { method: "PUT", body: { answers, ...(queryModel ? { queryModel } : {}) } });
     await qc.invalidateQueries({ queryKey: ["discovery", requestId] });
+    const next = await api<DiscoveryPlanDto>(`/discovery/${requestId}/plan`, { method: "POST", body: planBody() });
+    if (next.queries?.length) setQueryText(next.queries.join("\n"));
+    return next;
+  };
+  /** مرحلهٔ عبارت‌ها در مودال: ذخیره و برآورد دوباره (عبارت‌ها روی ساخت عبارت و هزینه اثر دارند). */
+  const savePhrasesAndReplan = async () => {
+    await saveQueries();
+    await qc.invalidateQueries({ queryKey: ["discovery", requestId] });
     return api<DiscoveryPlanDto>(`/discovery/${requestId}/plan`, { method: "POST", body: planBody() });
   };
+  const savePhrasesOnly = useMutation({
+    mutationFn: saveQueries,
+    onSuccess: async () => { await qc.invalidateQueries({ queryKey: ["discovery", requestId] }); setEditOpen(false); toast("عبارت‌های جست‌وجو ذخیره شد", "success"); },
+    onError: (e) => toast(e instanceof ApiError ? e.message : "ذخیره نشد", "danger"),
+  });
   // مدل ساخت عبارت‌ها: انتخاب کاربر (به یاد می‌ماند)؛ خالی = تنظیمات سیستم
   const [queryModel, setQueryModelState] = useState<string | null>(() => { try { return localStorage.getItem("discovery.queryModel") || null; } catch { return null; } });
   const setQueryModel = (m: string | null) => { setQueryModelState(m); try { if (m) localStorage.setItem("discovery.queryModel", m); else localStorage.removeItem("discovery.queryModel"); } catch { /* ذخیره‌سازی در دسترس نیست */ } };
-  const [modelOpen, setModelOpen] = useState(false);
   const [usedModel, setUsedModel] = useState<string | null>(null);
   const suggest = useMutation({
     mutationFn: () => api<{ queries: string[]; specific: boolean; reason: string | null; source?: string; model?: string }>(`/discovery/${requestId}/suggest-queries`, { method: "POST", body: queryModel ? { model: queryModel } : {} }),
     onSuccess: (r) => {
       setUsedModel(r.source === "ai" ? r.model ?? null : null);
-      setQueryText(r.queries.join("\n")); setVague(r.specific ? null : `این نیاز برای جست‌وجو مبهم است${r.reason ? `: ${r.reason}` : ""}`);
+      setQueryText(r.queries.join("\n")); setVagueReason(r.specific ? null : r.reason ?? "");
       if (r.source === "rule") toast("مدل هوش مصنوعی در دسترس نیست؛ عبارت‌ها از روی عنوان و محصول نیاز ساخته شد", "info");
     },
     onError: (e) => toast(e instanceof ApiError ? e.message : "پیشنهاد ساخته نشد", "danger"),
@@ -435,6 +455,11 @@ function WebDiscovery({ requestId, profileId, overrides, onOverrides, q }: { req
     onError: (e) => toast(e instanceof ApiError ? e.message : "لغو نشد", "danger"),
   });
 
+  const phrases: PhrasesCtl = {
+    text: queryText, setText: setQueryText, model: queryModel, defaultModel: q.data?.defaultQueryModel ?? null, setModel: setQueryModel,
+    suggest: () => suggest.mutate(), suggesting: suggest.isPending, usedModel, vagueReason,
+  };
+
   return (
     <section className="glass space-y-3 rounded-3xl p-4 sm:p-5">
       <header className="flex flex-wrap items-center gap-3">
@@ -445,29 +470,17 @@ function WebDiscovery({ requestId, profileId, overrides, onOverrides, q }: { req
         </div>
       </header>
 
-      <div className="rounded-2xl bg-surface/50 p-3">
-        <div className="mb-1.5 flex flex-wrap items-center gap-2">
-          <label htmlFor="search-queries" className="text-[11.5px] font-black text-navy-deep">عبارت‌های جست‌وجو</label>
-          <span className="text-[10.5px] font-bold text-mist">هر خط یک عبارت، حداکثر ۴ تا. خالی بماند، خودکار ساخته می‌شود.</span>
-          <span className="ms-auto"><HoverTip text="عنوان و توضیحات نیاز را به مدل هوش مصنوعی می‌دهد و ۲ تا ۴ عبارت جست‌وجوی دقیق برای ترب و گوگل می‌سازد و در کادر زیر می‌گذارد. ذخیره نمی‌کند؛ می‌توانید ویرایش کنید و بعد «شروع کشف» را بزنید. اگر مدل تنظیم نباشد، از روی عنوان و محصول نیاز ساخته می‌شود."><button type="button" onClick={() => suggest.mutate()} disabled={suggest.isPending} className="btn-ghost px-3 py-1 text-[11px] disabled:opacity-60"><Sparkles size={12} /> {suggest.isPending ? "در حال ساخت…" : "پیشنهاد با هوش مصنوعی"}</button></HoverTip>
-            <button type="button" onClick={() => setModelOpen((o) => !o)} aria-expanded={modelOpen} aria-label={`مدل ساخت عبارت‌ها: ${queryModel ?? q.data?.defaultQueryModel ?? "پیش‌فرض سیستم"}`} title={`مدل ساخت عبارت‌ها: ${queryModel ?? q.data?.defaultQueryModel ?? "پیش‌فرض سیستم"}`} className={`btn-ghost ms-1.5 grid size-[26.5px] place-items-center !p-0 ${queryModel ? "!border-vio/50 text-vio" : ""}`}><Cpu size={13} /></button></span>
-        </div>
-        {modelOpen && (
-          <div className="mb-2 space-y-2 rounded-xl border border-vio/20 bg-vio/5 p-3">
-            <p className="text-[10.5px] font-bold leading-5 text-mist">مدل مرحلهٔ آماده‌سازی: ساخت عبارت‌های جست‌وجو (با دکمه یا هنگام شروع کشف) و سوال‌های روشن‌ساز و برآورد آن‌ها. جست‌وجوی فروشگاه و امتیازدهی با مدل‌های «سفارشی‌سازی» انجام می‌شود، نه این مدل. پیش‌فرض را مدیر در تنظیمات هوش مصنوعی می‌گذارد. وب‌سرچ لازم نیست؛ یک مدل ارزان کافی است.</p>
-            <ModelPicker single removable={!!queryModel} suggest={suggestedForPrep} value={queryModel ? [queryModel] : q.data?.defaultQueryModel ? [q.data.defaultQueryModel] : []} onChange={(v) => { setQueryModel(v[0] ?? null); if (v.length) setModelOpen(false); }} />
-            {queryModel && queryModel !== q.data?.defaultQueryModel && <button type="button" onClick={() => { setQueryModel(null); setModelOpen(false); }} className="text-[11px] font-black text-mist underline">برگرد به مدل پیش‌فرض سیستم</button>}
-          </div>
-        )}
-        {usedModel && <p className="mb-1.5 text-[10.5px] font-bold text-mist">آخرین پیشنهاد با مدل <span dir="ltr" className="font-extrabold text-navy">{usedModel}</span> ساخته شد.</p>}
-        <textarea id="search-queries" rows={3} value={queryText} onChange={(e) => setQueryText(e.target.value)} className="field text-[12px]" placeholder={(q.data?.effectiveQueries ?? []).length ? `خودکار، مثلاً:\n${(q.data?.effectiveQueries ?? []).join("\n")}` : "هر خط یک عبارت"} />
-        {vague && (
-          <div className="mt-2 flex flex-wrap items-center gap-2 rounded-xl bg-gold/12 px-3 py-2 text-[11.5px] font-bold text-gold-deep">
-            <span className="min-w-0 flex-1">{vague}. عبارت دقیق بنویسید.</span>
-            <button type="button" onClick={() => start.mutate({ force: true })} disabled={start.isPending} className="font-black underline">اجرا با همین عبارت</button>
-          </div>
-        )}
+      <div className="flex flex-wrap items-center gap-2 rounded-2xl bg-surface/50 px-3 py-2.5">
+        <span className="text-[11.5px] font-black text-navy-deep">عبارت‌های جست‌وجو</span>
+        <p className="min-w-0 flex-1 truncate text-[11.5px] font-bold text-mist" title={(q.data?.effectiveQueries ?? []).join(" · ")}>{(q.data?.effectiveQueries ?? []).length ? (q.data?.effectiveQueries ?? []).join(" · ") : "خودکار از عنوان نیاز ساخته می‌شود"}</p>
+        <button type="button" onClick={() => setEditOpen(true)} className="btn-ghost px-3 py-1 text-[11px]"><Pencil size={12} /> ویرایش</button>
       </div>
+      {vague && (
+        <div className="flex flex-wrap items-center gap-2 rounded-xl bg-gold/12 px-3 py-2 text-[11.5px] font-bold text-gold-deep">
+          <span className="min-w-0 flex-1">{vague}. عبارت دقیق بنویسید.</span>
+          <button type="button" onClick={() => start.mutate({ force: true })} disabled={start.isPending} className="font-black underline">اجرا با همین عبارت</button>
+        </div>
+      )}
 
       <div className="flex flex-wrap items-center gap-3">
         <div className="flex rounded-xl bg-navy/5 p-0.5 text-[11px] font-black" role="group" aria-label="روش کشف">
@@ -501,8 +514,18 @@ function WebDiscovery({ requestId, profileId, overrides, onOverrides, q }: { req
       )}
       {job?.status === "failed" && <p className="rounded-xl bg-rose-soft/10 px-3 py-2 text-[11.5px] font-bold text-rose-deep">کشف ناموفق بود{job.log.length ? "؛ دلیلش بالاست" : ""}.</p>}
       {job?.status === "cancelled" && <p className="rounded-xl bg-surface px-3 py-2 text-[11.5px] font-bold text-mist">کشف لغو شد.</p>}
-      <DiscoveryPlanModal plan={plan} starting={start.isPending} onClose={() => { if (!start.isPending) setPlan(null); }} onSubmitAnswers={saveBrief} onChangeModels={changeModels} onStart={({ acceptedUsd, force }) => start.mutate({ force, acceptedUsd })} />
+      <DiscoveryPlanModal plan={plan} starting={start.isPending} phrases={phrases} onSavePhrases={savePhrasesAndReplan} onClose={() => { if (!start.isPending) setPlan(null); }} onSubmitAnswers={saveBrief} onChangeModels={changeModels} onStart={({ acceptedUsd, force }) => start.mutate({ force, acceptedUsd })} />
 
+      <Modal open={editOpen} onClose={() => setEditOpen(false)} label="ویرایش عبارت‌های جست‌وجو">
+        <div className="space-y-4">
+          <h3 className="pe-10 text-[15px] font-black leading-7 text-navy-deep">ویرایش عبارت‌های جست‌وجو</h3>
+          <PhraseEditor ctl={phrases} autoFocus />
+          <FormActions>
+            <button type="button" onClick={() => setEditOpen(false)} className="btn-ghost px-4 py-2 text-[12px]">بستن</button>
+            <button type="button" onClick={() => savePhrasesOnly.mutate()} disabled={savePhrasesOnly.isPending || suggest.isPending} className="btn-triboon ms-auto px-5 py-2 text-[12px] disabled:opacity-60">{savePhrasesOnly.isPending ? "در حال ذخیره…" : "ذخیره"}</button>
+          </FormActions>
+        </div>
+      </Modal>
     </section>
   );
 }
