@@ -10,6 +10,12 @@ describe("friendlyAiError", () => {
     expect(m).toContain("Access denied by security policy"); // متن فنی ته پیام می‌ماند
   });
 
+  it("explains that a :batch variant cannot serve live requests", () => {
+    const m = friendlyAiError(404, "deepseek/x:batch", "deepseek/x:batch cannot be used with the chat/completions endpoint (adapter DeepInfraBatchAdapter).");
+    expect(m).toContain("نسخهٔ ناهم‌زمان (batch)");
+    expect(m).toContain("بدون «:batch»");
+  });
+
   it("maps the common statuses to actionable Persian messages", () => {
     expect(friendlyAiError(401, "m/x", "")).toContain("کلید OpenRouter معتبر نیست");
     expect(friendlyAiError(402, "m/x", "")).toContain("اعتبار حساب");

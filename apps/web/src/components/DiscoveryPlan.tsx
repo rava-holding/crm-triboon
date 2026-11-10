@@ -23,7 +23,7 @@ export interface DiscoveryPlanDto {
   blockedModels?: string[];
 }
 /** تغییر مدل برای همین اجرا؛ null = برگشت به پیش‌فرض */
-export interface ModelsPatch { query?: string | null; scoring?: string | null; profile?: string | null; search?: string[] }
+export interface ModelsPatch { query?: string | null; scoring?: string | null; profile?: string | null; search?: string[]; /** همهٔ انتخاب‌های ذخیره‌شدهٔ کاربر پاک شود */ reset?: boolean }
 export interface BriefAnswerDto { question: string; answer: string }
 
 /** دلار با دو رقم اعشار و ارقام فارسی؛ زیر یک سنت «کمتر از…». */
@@ -196,7 +196,7 @@ function CostStep({ plan, focusModels, starting, skippedAll, onClose, onChangeMo
                 {recalc && <Loader2 size={12} className="animate-spin text-mist" />}
                 <ChevronDown size={14} className={`ms-auto shrink-0 text-mist transition-transform motion-reduce:transition-none ${modelsOpen ? "rotate-180" : ""}`} />
               </button>
-              <Tip text="هر تغییر برآورد هزینه را دوباره حساب می‌کند. مدل‌های «پیشنهادی» برای کارهای متنی سبک ارزان و مناسب‌اند." />
+              <Tip text="هر تغییر برآورد هزینه را دوباره حساب می‌کند و برای دفعه‌های بعد هم پیش‌فرض خود شما می‌شود. مدل‌های «پیشنهادی» برای کارهای متنی سبک ارزان و مناسب‌اند." />
             </div>
             {modelsOpen && (
               <ul className="divide-y divide-navy/8 border-t border-navy/10">
@@ -216,6 +216,7 @@ function CostStep({ plan, focusModels, starting, skippedAll, onClose, onChangeMo
                   names={plan.models?.profile ? [plan.models.profile] : []} open={editing === "profile"} onToggle={() => setEditing(editing === "profile" ? null : "profile")}>
                   <ModelPicker single suggest={suggestedForPrep} value={plan.models?.profile ? [plan.models.profile] : []} onChange={(v) => { void change({ profile: v[0] ?? null }); if (v.length) setEditing(null); }} />
                 </ModelRow>
+                <li className="px-3 py-2"><button type="button" onClick={() => void change({ reset: true })} className="text-[11px] font-black text-mist underline hover:text-navy">برگرداندن همهٔ مدل‌ها به پیش‌فرض سیستم</button></li>
               </ul>
             )}
           </div>
