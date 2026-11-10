@@ -213,3 +213,29 @@ describe("crm_history criterion", () => {
     expect(cfg.criteria[0]).toMatchObject({ kind: "crm_history", weight: 30 });
   });
 });
+
+describe("product match gate", () => {
+  const noMatch = (over: Partial<CandidateFacts> = {}): CandidateFacts => internal({ exactProduct: false, sameCategory: false, sameGroup: false, textMatch: 0, ...over });
+
+  it("excludes a candidate with no product match even when calls and deals score well", () => {
+    const r = scoreCandidate(defaultScoringConfig(), noMatch());
+    expect(r.excluded).toBe(true);
+    expect(r.excludedReason).toBe("تطابق محصول ندارد");
+  });
+
+  it("can be switched off, and old profiles without the key keep the gate", () => {
+    expect(scoreCandidate({ ...defaultScoringConfig(), requireProductMatch: false }, noMatch()).excluded).toBe(false);
+    const { requireProductMatch: _drop, ...legacy } = defaultScoringConfig();
+    expect(sanitizeConfig(legacy).requireProductMatch).toBe(true);
+    expect(sanitizeConfig({ ...legacy, requireProductMatch: false }).requireProductMatch).toBe(false);
+  });
+
+  it("does not exclude a partial match, an unknown match, or one the AI vouches for", () => {
+    const cfg = defaultScoringConfig();
+    expect(scoreCandidate(cfg, noMatch({ textMatch: 0.2 })).excluded).toBe(false);
+    expect(scoreCandidate(cfg, { name: "فروشگاه", domain: "s.ir", sources: ["google"], searchedSources: 2 }).excluded).toBe(false); // دادهٔ تطابق نیست
+    expect(scoreCandidate(cfg, { name: "فروشگاه", domain: "s.ir", sources: ["ai:x"], searchedSources: 2, textMatch: 0 }).excluded).toBe(false); // فروشگاه تازهٔ وب برچسب محصول ندارد
+    expect(scoreCandidate(cfg, noMatch({ external: { ai_relevance: { value: 0.8 } } })).excluded).toBe(false);
+    expect(scoreCandidate(cfg, noMatch({ external: { ai_relevance: { value: 0.2 } } })).excluded).toBe(true);
+  });
+});

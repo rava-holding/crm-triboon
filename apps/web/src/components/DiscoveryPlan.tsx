@@ -1,10 +1,11 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { ArrowLeft, Check, ChevronDown, CircleDollarSign, Loader2, Sparkles } from "lucide-react";
+import { ArrowLeft, Check, ChevronDown, CircleAlert, CircleDollarSign, Loader2, Sparkles } from "lucide-react";
 import { faNum } from "@triboon/shared";
-import { FormActions, Modal } from "./ui";
+import { FormActions, HoverTip, Modal } from "./ui";
 import { shortModel } from "../lib/scoring";
 import { useCan } from "../lib/auth";
 import { ModelPicker, suggestedForPrep } from "./ModelPicker";
+import { PhraseEditor, type PhrasesCtl } from "./PhraseEditor";
 
 /** خروجی `POST /discovery/:id/plan`: آیا نیاز مبهم است (سوال‌های چندگزینه‌ای) و کشف چند دلار خرج دارد. */
 export interface PlanEstimate {
@@ -32,14 +33,16 @@ const OTHER = "__other__";
  * مودال پیش از کشف هوشمند: اگر نیاز مبهم است ۲ تا ۳ سوال چندگزینه‌ای (یکی‌یکی)، بعد برآورد هزینهٔ دلاری و تصمیم کاربر برای ادامه.
  * پاسخ‌ها را والد روی نیاز ذخیره می‌کند و برنامهٔ تازه (با برآورد تازه) برمی‌گرداند.
  */
-export function DiscoveryPlanModal({ plan, starting, onClose, onSubmitAnswers, onChangeModels, onStart }: {
-  plan: DiscoveryPlanDto | null; starting: boolean; onClose: () => void;
+export function DiscoveryPlanModal({ plan, starting, phrases, onClose, onSubmitAnswers, onSavePhrases, onChangeModels, onStart }: {
+  plan: DiscoveryPlanDto | null; starting: boolean; phrases: PhrasesCtl; onClose: () => void;
+  /** عبارت‌ها ذخیره می‌شوند و برنامهٔ تازه (با برآورد تازه) برمی‌گردد */
+  onSavePhrases: () => Promise<DiscoveryPlanDto>;
   onSubmitAnswers: (answers: BriefAnswerDto[]) => Promise<DiscoveryPlanDto>;
   onChangeModels: (patch: ModelsPatch) => Promise<DiscoveryPlanDto>;
   onStart: (opts: { acceptedUsd: number | null; force: boolean }) => void;
 }) {
   const [p, setP] = useState<DiscoveryPlanDto | null>(plan);
-  const [step, setStep] = useState<"questions" | "cost">("cost");
+  const [step, setStep] = useState<"questions" | "phrases" | "cost">("phrases");
   const [i, setI] = useState(0);
   const [picked, setPicked] = useState<Record<string, string>>({});
   const [other, setOther] = useState<Record<string, string>>({});
@@ -50,7 +53,7 @@ export function DiscoveryPlanModal({ plan, starting, onClose, onSubmitAnswers, o
   // هر بار که مودال باز می‌شود از اول شروع می‌کنیم؛ تازه‌شدن برنامه وسط کار (مثلاً برآورد جدید) مرحلهٔ فعلی را به‌هم نمی‌زند
   const open = !!plan;
   useEffect(() => {
-    setStep(plan?.vague && plan.questions.length ? "questions" : "cost");
+    setStep(plan?.vague && plan.questions.length ? "questions" : "phrases");
     setI(0); setPicked({}); setOther({}); setSkippedAll(false); setSaving(false); setError(null);
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (plan) setP(plan); }, [plan]);
@@ -66,11 +69,17 @@ export function DiscoveryPlanModal({ plan, starting, onClose, onSubmitAnswers, o
     setSaving(true); setError(null);
     try {
       const next = await onSubmitAnswers(answered.map((x) => ({ question: x.question, answer: answerOf(x.id) })));
-      setP(next); setStep("cost");
+      setP(next); setStep("phrases");
     } catch (e) { setError(e instanceof Error ? e.message : "ذخیرهٔ پاسخ‌ها ناموفق بود"); }
     finally { setSaving(false); }
   }
-  const skipAll = () => { setSkippedAll(true); setStep("cost"); };
+  const skipAll = () => { setSkippedAll(true); setStep("phrases"); };
+  async function savePhrases() {
+    setSaving(true); setError(null);
+    try { setP(await onSavePhrases()); setStep("cost"); }
+    catch (e) { setError(e instanceof Error ? e.message : "ذخیرهٔ عبارت‌ها ناموفق بود"); }
+    finally { setSaving(false); }
+  }
 
   return (
     <Modal open={!!plan} onClose={onClose} label="آماده‌سازی کشف هوشمند">
@@ -106,6 +115,19 @@ export function DiscoveryPlanModal({ plan, starting, onClose, onSubmitAnswers, o
               : <button type="button" onClick={() => setI(i + 1)} disabled={!canNext && !answered.length} className="btn-triboon px-5 py-2 text-[12px] disabled:opacity-60">{canNext ? "بعدی" : "رد کردن"} <ArrowLeft size={13} /></button>}
           </FormActions>
         </div>
+      ) : step === "phrases" ? (
+        <div className="space-y-4">
+          <header className="space-y-1 pe-10">
+            <p className="flex items-center gap-1.5 text-[10.5px] font-black text-vio"><Sparkles size={12} /> {skippedAll ? "بدون پاسخ به سوال‌ها" : "قدم بعدی"}</p>
+            <h3 className="text-[15px] font-black leading-7 text-navy-deep">با چه عبارت‌هایی دنبال فروشگاه بگردم؟</h3>
+          </header>
+          <PhraseEditor ctl={phrases} autoFocus />
+          {error && <p className="rounded-xl bg-rose-soft/10 px-3 py-2 text-[11.5px] font-bold text-rose-deep">{error}</p>}
+          <FormActions>
+            <button type="button" onClick={onClose} className="btn-ghost px-4 py-2 text-[12px]">لغو</button>
+            <button type="button" onClick={() => void savePhrases()} disabled={saving || phrases.suggesting} className="btn-triboon ms-auto px-5 py-2 text-[12px] disabled:opacity-60">{saving ? <><Loader2 size={13} className="animate-spin" /> ثبت…</> : <>ادامه <ArrowLeft size={13} /></>}</button>
+          </FormActions>
+        </div>
       ) : (
         <CostStep plan={p} starting={starting} skippedAll={skippedAll} onClose={onClose} onChangeModels={async (patch) => { const next = await onChangeModels(patch); setP(next); }} onStart={(acceptedUsd) => onStart({ acceptedUsd, force: skippedAll })} />
       )}
@@ -118,6 +140,8 @@ function CostStep({ plan, starting, skippedAll, onClose, onChangeModels, onStart
   const canConfigure = useCan()("discovery.configure");
   const [modelsOpen, setModelsOpen] = useState(false);
   const [recalc, setRecalc] = useState(false);
+  /** فقط یک ردیف مدل هم‌زمان باز است */
+  const [editing, setEditing] = useState<"search" | "query" | "scoring" | "profile" | null>(null);
   const change = async (patch: ModelsPatch) => { setRecalc(true); try { await onChangeModels(patch); } finally { setRecalc(false); } };
   const free = !e || e.usdTypical <= 0;
   const overCap = !free && plan.dailyCapRemainingUsd != null && e.usdMax > plan.dailyCapRemainingUsd;
@@ -156,27 +180,33 @@ function CostStep({ plan, starting, skippedAll, onClose, onChangeModels, onStart
           </div>
 
           <div className="rounded-2xl border border-navy/10">
-            <button type="button" onClick={() => setModelsOpen((o) => !o)} aria-expanded={modelsOpen} className="flex w-full items-center gap-2 px-3 py-2.5 text-[12px] font-extrabold text-navy">
-              <Sparkles size={13} className="text-vio" /> تغییر مدل‌ها برای این اجرا
-              {recalc && <Loader2 size={12} className="animate-spin text-mist" />}
-              <ChevronDown size={14} className={`ms-auto text-mist transition-transform motion-reduce:transition-none ${modelsOpen ? "rotate-180" : ""}`} />
-            </button>
+            <div className="flex items-center gap-2 px-3 py-2.5">
+              <button type="button" onClick={() => setModelsOpen((o) => !o)} aria-expanded={modelsOpen} className="flex min-w-0 flex-1 items-center gap-2 text-start text-[12px] font-extrabold text-navy">
+                <Sparkles size={13} className="shrink-0 text-vio" /> تغییر مدل‌ها برای این اجرا
+                {recalc && <Loader2 size={12} className="animate-spin text-mist" />}
+                <ChevronDown size={14} className={`ms-auto shrink-0 text-mist transition-transform motion-reduce:transition-none ${modelsOpen ? "rotate-180" : ""}`} />
+              </button>
+              <Tip text="هر تغییر برآورد هزینه را دوباره حساب می‌کند. مدل‌های «پیشنهادی» برای کارهای متنی سبک ارزان و مناسب‌اند." />
+            </div>
             {modelsOpen && (
-              <div className="space-y-4 border-t border-navy/10 p-3">
-                <p className="text-[10.5px] font-bold leading-5 text-mist">هر تغییر برآورد هزینه را دوباره حساب می‌کند. مدل‌های «پیشنهادی» برای کارهای متنی سبک ارزان و مناسب‌اند؛ جست‌وجوی فروشگاه مدلی با وب‌سرچ می‌خواهد.</p>
-                <ModelField label="جست‌وجوی فروشگاه (با وب‌سرچ)" hint={canConfigure ? "تا ۵ مدل؛ هرکدام جدا جست‌وجو می‌کند و هزینهٔ خودش را دارد." : "فقط مدیر می‌تواند مدل‌های جست‌وجو را عوض کند."}>
-                  <ModelPicker value={plan.searchModels ?? []} disabled={!canConfigure} onChange={(v) => void change({ search: v })} />
-                </ModelField>
-                <ModelField label="ساخت عبارت‌ها و سوال‌ها">
-                  <ModelPicker single suggest={suggestedForPrep} value={plan.models?.query ? [plan.models.query] : []} onChange={(v) => void change({ query: v[0] ?? null })} />
-                </ModelField>
-                <ModelField label="امتیازدهی هوشمند کاندیدها">
-                  <ModelPicker single suggest={suggestedForPrep} value={plan.models?.scoring ? [plan.models.scoring] : []} onChange={(v) => void change({ scoring: v[0] ?? null })} />
-                </ModelField>
-                <ModelField label="تحقیق دربارهٔ شرکت‌های برتر">
-                  <ModelPicker single suggest={suggestedForPrep} value={plan.models?.profile ? [plan.models.profile] : []} onChange={(v) => void change({ profile: v[0] ?? null })} />
-                </ModelField>
-              </div>
+              <ul className="divide-y divide-navy/8 border-t border-navy/10">
+                <ModelRow label="جست‌وجوی فروشگاه" tip={`تا ۵ مدل با وب‌سرچ؛ هرکدام جدا جست‌وجو می‌کند و هزینهٔ خودش را دارد و مدلی که منبع وب نیاورد رد می‌شود.${canConfigure ? "" : " فقط مدیر می‌تواند آن را عوض کند."}`}
+                  names={plan.searchModels ?? []} open={editing === "search"} onToggle={() => setEditing(editing === "search" ? null : "search")} disabled={!canConfigure}>
+                  <ModelPicker hideNote value={plan.searchModels ?? []} onChange={(v) => void change({ search: v })} />
+                </ModelRow>
+                <ModelRow label="ساخت عبارت‌ها و سوال‌ها" tip="عبارت‌های جست‌وجو و سوال‌های روشن‌ساز؛ وب‌سرچ لازم نیست و یک مدل ارزان کافی است."
+                  names={plan.models?.query ? [plan.models.query] : []} open={editing === "query"} onToggle={() => setEditing(editing === "query" ? null : "query")}>
+                  <ModelPicker single suggest={suggestedForPrep} value={plan.models?.query ? [plan.models.query] : []} onChange={(v) => { void change({ query: v[0] ?? null }); if (v.length) setEditing(null); }} />
+                </ModelRow>
+                <ModelRow label="امتیازدهی هوشمند" tip="سنجش معنایی ارتباط هر کاندید با نیاز؛ یک مدل ارزان کافی است."
+                  names={plan.models?.scoring ? [plan.models.scoring] : []} open={editing === "scoring"} onToggle={() => setEditing(editing === "scoring" ? null : "scoring")}>
+                  <ModelPicker single suggest={suggestedForPrep} value={plan.models?.scoring ? [plan.models.scoring] : []} onChange={(v) => { void change({ scoring: v[0] ?? null }); if (v.length) setEditing(null); }} />
+                </ModelRow>
+                <ModelRow label="تحقیق دربارهٔ شرکت‌ها" tip="معرفی شرکت‌های برتر از روی سایت و وب؛ یک مدل ارزان کافی است."
+                  names={plan.models?.profile ? [plan.models.profile] : []} open={editing === "profile"} onToggle={() => setEditing(editing === "profile" ? null : "profile")}>
+                  <ModelPicker single suggest={suggestedForPrep} value={plan.models?.profile ? [plan.models.profile] : []} onChange={(v) => { void change({ profile: v[0] ?? null }); if (v.length) setEditing(null); }} />
+                </ModelRow>
+              </ul>
             )}
           </div>
         </>
@@ -193,12 +223,29 @@ function CostStep({ plan, starting, skippedAll, onClose, onChangeModels, onStart
   );
 }
 
-function ModelField({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
+/** نشان «!» با توضیح در تولتیپ، تا کنار متن‌ها شلوغی نسازد. */
+function Tip({ text }: { text: string }) {
   return (
-    <div className="space-y-1.5">
-      <h5 className="text-[11.5px] font-extrabold text-navy">{label}</h5>
-      {children}
-      {hint && <p className="text-[10.5px] font-bold text-mist">{hint}</p>}
-    </div>
+    <HoverTip text={text}>
+      <button type="button" aria-label="راهنما" className="grid size-5 shrink-0 place-items-center rounded-full text-mist hover:text-navy"><CircleAlert size={14} /></button>
+    </HoverTip>
+  );
+}
+
+/** یک ردیف فشردهٔ مدل: برچسب، نام مدل فعلی؛ با کلیک انتخابگر زیرش باز می‌شود. */
+function ModelRow({ label, tip, names, open, onToggle, disabled, children }: { label: string; tip: string; names: string[]; open: boolean; onToggle: () => void; disabled?: boolean; children: ReactNode }) {
+  const shown = names.length ? `${shortModel(names[0])}${names.length > 1 ? ` +${faNum(names.length - 1)}` : ""}` : "پیش‌فرض";
+  return (
+    <li className="px-3 py-2">
+      <div className="flex items-center gap-2">
+        <span className="min-w-0 flex-1 truncate text-[11.5px] font-extrabold text-navy">{label}</span>
+        <Tip text={tip} />
+        <button type="button" onClick={onToggle} disabled={disabled} aria-expanded={open} title={names.join("، ") || "مدل پیش‌فرض سیستم"}
+          className={`flex max-w-[55%] items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-extrabold transition motion-reduce:transition-none disabled:opacity-50 ${open ? "border-vio/50 bg-vio/10 text-vio" : "border-navy/12 text-navy hover:border-navy/25"}`}>
+          <span dir="ltr" className="truncate">{shown}</span><ChevronDown size={12} className={`shrink-0 transition-transform motion-reduce:transition-none ${open ? "rotate-180" : ""}`} />
+        </button>
+      </div>
+      {open && !disabled && <div className="pt-2">{children}</div>}
+    </li>
   );
 }
