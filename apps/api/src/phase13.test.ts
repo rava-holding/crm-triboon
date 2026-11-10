@@ -247,6 +247,9 @@ describe.skipIf(!url)("discovery queue, parallel sources, ranking, clarification
     expect(searchCalls.map((c) => (c.phrases ?? []).join("|")).sort()).toEqual(["دفترچه", "مداد", "خودکار"].sort());
     expect(searchCalls.every((c) => c.webResults === 12)).toBe(true);
     expect(d.candidates.map((c: any) => c.domain).sort()).toEqual(["wr-1.ir", "wr-2.ir"]); // تکراری‌ها ادغام شدند
+    // شاهد هر سه عبارتی که این فروشگاه را پیدا کردند نگه داشته می‌شود تا مدل امتیازدهی همه را ببیند
+    const ev = d.candidates.find((c: any) => c.domain === "wr-1.ir").evidence as string;
+    for (const phrase of ["خودکار", "دفترچه", "مداد"]) expect(ev).toContain(`«${phrase}»`);
 
     // خارج از بازه رد می‌شود
     expect((await start(id, {}, { ai: true, aiModels: ["a/model-a"], webResults: 99 })).status).toBe(400);

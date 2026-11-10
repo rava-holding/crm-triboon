@@ -341,7 +341,8 @@ export function evalCriterion(c: Criterion, f: CandidateFacts): EvalResult {
 
 /** چه معیارهایی به متن سایت یا مدل هوشمند نیاز دارند؟ برای اینکه فقط در صورت لزوم صفحه خوانده شود. */
 export const needsSiteText = (cfg: ScoringConfig) =>
-  cfg.fetchSites && cfg.criteria.some((c) => c.enabled && (c.kind === "site_signal" || (c.kind === "keyword" && (c.params.scopes ?? []).includes("site"))));
+  // متن صفحهٔ اصلی به مدل هوشمند هم داده می‌شود: شاهد جست‌وجو فقط یک جمله است و مدل با آن نمی‌تواند بفهمد فروشگاه چه چیزهایی دارد
+  cfg.fetchSites && cfg.criteria.some((c) => c.enabled && (c.kind === "site_signal" || c.kind === "ai" || (c.kind === "keyword" && (c.params.scopes ?? []).includes("site"))));
 export const aiCriteria = (cfg: ScoringConfig) => cfg.criteria.filter((c) => c.enabled && c.kind === "ai");
 
 /** امتیاز یک کاندید: میانگین وزنی معیارهای bonus (۰ تا ۱۰۰) منهای penalty؛ required ناقص‌ = حذف. */
