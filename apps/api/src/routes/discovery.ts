@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { and, desc, eq, inArray, isNotNull, or, sql } from "drizzle-orm";
 import { z } from "zod";
-import { applyOverrides, can, sanitizeConfig, squashKey, type ScoringOverrides } from "@triboon/shared";
+import { aiCriteria, applyOverrides, can, sanitizeConfig, squashKey, type ScoringOverrides } from "@triboon/shared";
 import { barterRequests, discoveryCandidates, discoveryJobs, discoverySourceRuns, leads, products, suppliers } from "../db/schema";
 import { fail, parseBody, type AppDeps, type AppEnv } from "../context";
 import { audit } from "../lib/audit";
@@ -18,7 +18,7 @@ import { loadProfile } from "../scoring/profiles";
 import { scoringProfiles as scoringProfilesT } from "../db/schema";
 import { loadNeed } from "../scoring/need";
 import { suggestFromLeads } from "../catalog/tagging";
-import { attachSiteText, buildFacts, rankAll, type RawCandidate } from "../scoring/rank";
+import { attachAiAnswers, attachSiteText, buildFacts, rankAll, type RawCandidate } from "../scoring/rank";
 import { asc } from "drizzle-orm";
 import { ARCHIVED_MSG } from "./requests";
 import { HTTPException } from "hono/http-exception";
@@ -368,6 +368,10 @@ export function discoveryRoutes(deps: AppDeps) {
         return { name: r.name, domain: r.domain, city: r.city, sources: f.sources ?? r.source.split("+"), searchedSources: f.searchedSources, rank: f.rank ?? null, evidence: f.evidence ?? (r.evidence ? [r.evidence] : []), existingSupplierId: r.existingSupplierId, siteText: f.siteText ?? null, external: f.external };
       });
       await attachSiteText(cfg, raws, () => undefined, 40);
+      // کاندیدی که پاسخ هوشمند ندارد (مثلاً امتیازدهی همان کشف شکست خورده بود) الان از مدل پرسیده می‌شود؛ بدون آن فقط یک معیار می‌ماند
+      const aiIds = aiCriteria(cfg).map((x) => x.id);
+      const noAnswer = aiIds.length ? raws.filter((r) => !aiIds.some((id) => r.external?.[id])) : [];
+      if (noAnswer.length) await attachAiAnswers(deps, cfg, await loadNeed(db, requestId), noAnswer, () => undefined, requestId).catch(() => false);
       const facts = await buildFacts(deps, requestId, raws);
       const ranked = rankAll(cfg, raws, facts, { keepExcluded: true });
       const byDomain = new Map(ranked.map((r) => [r.raw.domain, r]));

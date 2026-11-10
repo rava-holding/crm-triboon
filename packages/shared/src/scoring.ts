@@ -149,6 +149,8 @@ export interface ScoreResult {
   breakdown: BreakdownItem[];
   excluded: boolean;
   excludedReason: string | null;
+  /** ۰٫۵ تا ۱: چقدر داده برای این امتیاز بود (کمتر از ۱ یعنی امتیاز به‌خاطر کم‌بودن داده کاهش یافته) */
+  confidence?: number;
 }
 
 const clamp01 = (n: number) => Math.max(0, Math.min(1, n));
@@ -343,6 +345,9 @@ export const needsSiteText = (cfg: ScoringConfig) =>
 export const aiCriteria = (cfg: ScoringConfig) => cfg.criteria.filter((c) => c.enabled && c.kind === "ai");
 
 /** امتیاز یک کاندید: میانگین وزنی معیارهای bonus (۰ تا ۱۰۰) منهای penalty؛ required ناقص‌ = حذف. */
+/** سهم وزنیِ دارای داده که برای اعتماد کامل به امتیاز لازم است */
+export const CONFIDENCE_FULL_COVERAGE = 0.35;
+
 export function scoreCandidate(cfg: ScoringConfig, f: CandidateFacts): ScoreResult {
   const breakdown: BreakdownItem[] = [];
   let weighted = 0, total = 0, penalty = 0;
@@ -387,8 +392,13 @@ export function scoreCandidate(cfg: ScoringConfig, f: CandidateFacts): ScoreResu
     b.points = total > 0 ? Math.round(((c.weight * (b.value ?? c.unknownAs)) / total) * 1000) / 10 : 0;
   }
   const base = total > 0 ? (weighted / total) * 100 : 0;
-  const score = Math.max(0, Math.min(100, Math.round(base - penalty)));
-  return { score, breakdown, excluded, excludedReason };
+  // اعتماد: معیارهای بدون داده کنار گذاشته می‌شوند، پس اگر فقط یک یا دو معیار داده داشته باشند میانگین فقط روی همان‌هاست و به‌راحتی ۱۰۰ یا ۰ می‌شود.
+  // وقتی کمتر از ۳۵٪ وزن معیارهای فعال داده دارد، امتیاز تا نصف کم می‌شود؛ با داده‌ٔ کافی هیچ تغییری نمی‌کند.
+  const enabledWeight = cfg.criteria.reduce((s, c) => (c.enabled && c.mode === "bonus" && c.weight > 0 ? s + c.weight : s), 0);
+  const coverage = enabledWeight > 0 ? total / enabledWeight : 1;
+  const confidence = Math.round((0.5 + 0.5 * Math.min(1, coverage / CONFIDENCE_FULL_COVERAGE)) * 100) / 100;
+  const score = Math.max(0, Math.min(100, Math.round(base * confidence - penalty)));
+  return { score, breakdown, excluded, excludedReason, confidence };
 }
 
 /** سهم درصدی هر معیار bonus از کل ۱۰۰ (برای نمایش وزن‌ها در ویرایشگر). */

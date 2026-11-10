@@ -238,6 +238,7 @@ export default function Discovery() {
                             <Chip key={src} tone="vio"><span className="inline-flex items-center gap-1"><SourceLogo source={src === "serpapi" ? "google" : src} size={13} />{sourceLabel(src)}</span></Chip>
                           ))}
                           {it.c.existing && <Chip tone="gold">قبلاً در سیستم</Chip>}
+                          {it.score === 0 && <span className="truncate text-[10px] font-extrabold text-rose-deep" title={it.c.aiReason ?? undefined}>{it.c.aiReason?.startsWith("رد شد") || it.c.aiReason?.startsWith("زیر حداقل") ? it.c.aiReason : "داده کافی برای امتیاز نبود"}</span>}
                           {it.c.profile?.status === "pending" && <span className="inline-flex items-center gap-1 text-[10px] font-extrabold text-vio" aria-live="polite"><Loader2 size={10} className="animate-spin motion-reduce:animate-none" /> در حال تحقیق</span>}
                           <span className="truncate text-[10px] font-bold text-mist">{it.c.name}{it.c.city ? ` · ${it.c.city}` : ""}</span>
                         </div>
@@ -322,18 +323,24 @@ export default function Discovery() {
               {detail.kind === "web" && detail.c.profile && (
                 <div>
                   <h4 className="mb-2 text-[10.5px] font-black tracking-wide text-mist">معرفی شرکت</h4>
-                  <CompanyProfile profile={detail.c.profile} />
+                  <CompanyProfile profile={detail.c.profile} requestId={requestId} />
                 </div>
               )}
             </div>
             <footer className="border-t border-navy/8 p-4">
               <button onClick={() => approve.mutate([detail.key])} disabled={approve.isPending} className="btn-triboon w-full justify-center py-3 text-[12.5px]"><ListPlus size={15} /> افزودن به پایپ‌لاین</button>
               <div className="mt-2 flex items-center justify-between">
-                <button onClick={() => navigate(`/pipeline?request=${requestId}`)} className="text-[11px] font-extrabold text-mist hover:text-navy">رفتن به پایپ‌لاین</button>
+                <HoverTip text="پایپ‌لاین همین نیاز را باز می‌کند؛ تأمین‌کننده‌هایی که اضافه کرده‌اید آنجا پیگیری می‌شوند." align="start">
+                  <button onClick={() => navigate(`/pipeline?request=${requestId}`)} className="text-[11px] font-extrabold text-mist hover:text-navy">رفتن به پایپ‌لاین</button>
+                </HoverTip>
                 {detail.kind === "web" && (
                   <span className="flex items-center gap-3">
-                    <button onClick={() => save.mutate([detail.c.id])} disabled={save.isPending} className="text-[11px] font-extrabold text-mist hover:text-mint-deep">ذخیره برای بعد</button>
-                    <button onClick={() => void askReject([detail.c.id])} className="text-[11px] font-extrabold text-mist hover:text-rose-soft">رد این فروشگاه</button>
+                    <HoverTip text="بدون سرنخ ساختن به فهرست تأمین‌کننده‌ها اضافه می‌شود و از صف این نیاز بیرون می‌رود؛ برای نیازهای دیگر هم پیشنهاد می‌شود و تحقیق شرکت برایش انجام می‌شود." align="end">
+                      <button onClick={() => save.mutate([detail.c.id])} disabled={save.isPending} className="text-[11px] font-extrabold text-mist hover:text-mint-deep">ذخیره برای بعد</button>
+                    </HoverTip>
+                    <HoverTip text="نامناسب بودن این فروشگاه برای همین نیاز ثبت می‌شود؛ از صف بیرون می‌رود و در کشف‌های بعدیِ همین نیاز دوباره پیشنهاد نمی‌شود." align="end">
+                      <button onClick={() => void askReject([detail.c.id])} className="text-[11px] font-extrabold text-mist hover:text-rose-soft">رد این فروشگاه</button>
+                    </HoverTip>
                   </span>
                 )}
               </div>

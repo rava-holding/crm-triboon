@@ -11,17 +11,19 @@ export interface NeedContext {
   /** پاسخ درخواست‌دهنده به سوال‌های روشن‌ساز پیش از کشف (می‌تواند خالی باشد) */
   brief: BriefAnswer[];
   products: NeedProduct[]; category: NeedCategory | null;
+  /** عبارت‌های جست‌وجوی خود کاربر برای این نیاز (کلمه‌های دقیق‌تر از عنوان کلی) */
+  searchQueries: string[];
   /** گروه‌های شباهت متنی: هر گروه یک عبارت اصلی با مترادف‌هایش (عنوان، هر محصول، دسته) */
   groups: string[][];
 }
 
 type Row = {
-  title: string; description: string | null; product_id: number | null; category_id: number | null; brief: { answers?: BriefAnswer[] } | null;
+  title: string; description: string | null; product_id: number | null; category_id: number | null; brief: { answers?: BriefAnswer[] } | null; queries: string[] | null;
 };
 
 /** نیاز را با همهٔ محصولات (request_products؛ اولین = محصول اصلی) و دستهٔ صریح یا دستهٔ محصول اصلی می‌خواند. */
 export async function loadNeed(db: Db, requestId: number): Promise<NeedContext> {
-  const [r] = await db.execute<Row>(sql`select title, description, product_id, category_id, discovery_brief brief from barter_requests where id = ${requestId}`);
+  const [r] = await db.execute<Row>(sql`select title, description, product_id, category_id, discovery_brief brief, search_queries queries from barter_requests where id = ${requestId}`);
   if (!r) return buildNeed("", null, [], null);
   const linked = await db.execute<{ product_id: number }>(sql`select product_id from request_products where request_id = ${requestId}`);
   const ids = [...new Set([...(r.product_id ? [r.product_id] : []), ...linked.map((l) => l.product_id)])];
@@ -39,15 +41,17 @@ export async function loadNeed(db: Db, requestId: number): Promise<NeedContext> 
       torobRef: c.torob_ref ?? c.parent_torob, emallsRef: c.emalls_ref ?? c.parent_emalls,
     };
   }
-  return buildNeed(r.title, r.description, prods.map((p) => ({ id: p.id, name: p.name, keywords: p.keywords })), category, r.brief?.answers ?? []);
+  return buildNeed(r.title, r.description, prods.map((p) => ({ id: p.id, name: p.name, keywords: p.keywords })), category, r.brief?.answers ?? [], r.queries ?? []);
 }
 
-export function buildNeed(title: string, description: string | null, products: NeedProduct[], category: NeedCategory | null, brief: BriefAnswer[] = []): NeedContext {
+export function buildNeed(title: string, description: string | null, products: NeedProduct[], category: NeedCategory | null, brief: BriefAnswer[] = [], searchQueries: string[] = []): NeedContext {
   const groups: string[][] = [];
   if (title.trim()) groups.push([title]);
   for (const p of products) groups.push([p.name, ...p.keywords]);
   if (category) groups.push([category.name, ...category.keywords]);
-  return { title, description, brief, products, category, groups };
+  // هر عبارت جست‌وجو هم یک گروه است: فروشگاهی که با «مداد» یا «خودکار» پیدا شده نباید فقط چون «لوازم تحریر» در متنش نیست صفر شود
+  for (const q of searchQueries.slice(0, 6)) if (q.trim()) groups.push([q]);
+  return { title, description, brief, products, category, searchQueries, groups };
 }
 
 /** نمایش فشردهٔ نیاز برای مدل زبانی. */
@@ -57,4 +61,5 @@ export const needForAi = (n: NeedContext) => ({
   brief: n.brief.length ? n.brief.map((b) => ({ question: b.question.slice(0, 200), answer: b.answer.slice(0, 200) })) : undefined,
   products: n.products.map((p) => ({ name: p.name, keywords: p.keywords.slice(0, 8) })),
   category: n.category ? { path: n.category.path, keywords: n.category.keywords.slice(0, 8) } : undefined,
+  searchPhrases: n.searchQueries.length ? n.searchQueries.slice(0, 6) : undefined,
 });
