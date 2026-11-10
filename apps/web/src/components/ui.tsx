@@ -826,26 +826,44 @@ export function MultiChips({ value, onChange, options, ariaLabel }: { value: str
   );
 }
 
-/** راهنمای شناور با هاور و فوکوس کیبورد؛ جای title بومی مرورگر (دیر و کوچک است). فقط برای توضیح، نه کار اصلی دکمه. */
-export function HoverTip({ text, children, align = "center" }: { text: string; children: ReactElement<{ "aria-describedby"?: string }>; align?: "center" | "start" | "end" }) {
+/**
+ * راهنمای شناور با هاور و فوکوس کیبورد؛ جای title بومی مرورگر (دیر و کوچک است). فقط برای توضیح، نه کار اصلی دکمه.
+ * در یک portal با موقعیت ثابت رسم می‌شود تا زیر پنجره‌های شناور (Modal/Drawer با overflow) نرود و بریده نشود؛
+ * اگر پایین جا نبود به بالای دکمه می‌رود و از لبه‌های صفحه بیرون نمی‌زند. `align` فقط برای سازگاری با کدهای قبلی است.
+ */
+export function HoverTip({ text, children }: { text: string; children: ReactElement<{ "aria-describedby"?: string }>; align?: "center" | "start" | "end" }) {
   const id = useId();
-  const tipRef = useRef<HTMLSpanElement>(null);
-  const [shift, setShift] = useState(0);
-  const pos = align === "start" ? "start-0" : align === "end" ? "end-0" : "left-1/2 -translate-x-1/2";
-  // تولتیپ نزدیک لبهٔ صفحه بیرون نزند: قبل از نمایش اندازه می‌گیرد و به داخل جابه‌جا می‌شود
-  const fit = () => {
-    const r = tipRef.current?.getBoundingClientRect();
-    if (!r) return;
-    const left = r.left - shift, right = r.right - shift, m = 8;
-    setShift(left < m ? m - left : right > window.innerWidth - m ? window.innerWidth - m - right : 0);
+  const host = useRef<HTMLSpanElement>(null);
+  const [tip, setTip] = useState<{ x: number; y: number; up: boolean } | null>(null);
+  const long = text.length > 36;
+  const show = () => {
+    const el = host.current;
+    if (!el || el.querySelector("[aria-expanded=true]")) return; // دکمه‌ای که پنل خودش را باز کرده نیازی به توضیح ندارد
+    const r = el.getBoundingClientRect();
+    const half = long ? 128 : Math.min(text.length * 3.4 + 14, 128);
+    const lines = long ? Math.ceil((text.length * 5.8) / 228) : 1;
+    const height = lines * 24 + 16;
+    const up = r.bottom + height + 14 > window.innerHeight;
+    setTip({ x: Math.min(Math.max(r.left + r.width / 2, half + 8), window.innerWidth - half - 8), y: up ? r.top - 8 : r.bottom + 8, up });
   };
+  const hide = () => setTip(null);
+  useEffect(() => {
+    if (!tip) return;
+    const key = (e: KeyboardEvent) => { if (e.key === "Escape") setTip(null); };
+    window.addEventListener("scroll", hide, true);
+    window.addEventListener("keydown", key);
+    return () => { window.removeEventListener("scroll", hide, true); window.removeEventListener("keydown", key); };
+  }, [tip]);
   return (
-    <span className="group/tip relative inline-flex" onPointerEnter={fit} onFocus={fit}>
+    <span ref={host} className="relative inline-flex" onPointerEnter={show} onPointerLeave={hide} onFocus={show} onBlur={hide} onClickCapture={hide}>
       {cloneElement(children, { "aria-describedby": id })}
-      <span role="tooltip" id={id} ref={tipRef} style={shift ? { transform: `translateX(${shift}px)` } : undefined}
-        className={`popover pointer-events-none absolute top-full z-50 mt-2 ${text.length > 36 ? "w-64" : "w-max"} max-w-[80vw] rounded-xl px-3 py-2 text-start text-[11px] font-bold leading-6 text-navy opacity-0 transition-opacity duration-100 group-hover/tip:opacity-100 group-has-[:focus-visible]/tip:opacity-100 group-has-[[aria-expanded=true]]/tip:opacity-0! ${pos}`}>
-        {text}
-      </span>
+      {tip && createPortal(
+        <span role="tooltip" id={id} style={{ left: tip.x, top: tip.y, transform: `translate(-50%, ${tip.up ? "-100%" : "0"})` }}
+          className={`popover pointer-events-none fixed z-[200] ${long ? "w-64" : "w-max"} max-w-[80vw] rounded-xl px-3 py-2 text-start text-[11px] font-bold leading-6 text-navy`}>
+          {text}
+        </span>,
+        document.body,
+      )}
     </span>
   );
 }

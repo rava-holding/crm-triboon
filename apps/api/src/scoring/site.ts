@@ -147,12 +147,30 @@ export async function fetchSiteText(domain: string, opts: { timeoutMs?: number }
 /** برای تست‌ها. */
 export const clearSiteTextCache = () => { textCache.clear(); nextSlot.clear(); };
 
-/** چند سایت را با هم‌زمانی کم می‌خواند؛ نتیجه Map دامنه → متن. */
-export async function fetchSites(domains: string[], concurrency = 4, onProgress?: (done: number, total: number) => void): Promise<Map<string, string>> {
+/**
+ * چند سایت را با هم‌زمانی کم می‌خواند؛ نتیجه Map دامنه → متن.
+ * هر سایت سقف زمان خودش را دارد و کل کار هم یک بودجهٔ زمانی؛ سایت کند (یا رندر سنگین) بقیه را معطل نمی‌کند و
+ * سایتی که به موقع تمام نشد کنار می‌رود (خواندنش در پس‌زمینه ادامه دارد و در کش می‌نشیند). کارگرها از یک صف مشترک برمی‌دارند.
+ */
+export async function fetchSites(domains: string[], concurrency = 4, onProgress?: (done: number, total: number) => void, opts: { budgetMs?: number; perSiteMs?: number } = {}): Promise<Map<string, string>> {
   const out = new Map<string, string>();
-  for (let i = 0; i < domains.length; i += concurrency) {
-    await Promise.all(domains.slice(i, i + concurrency).map(async (d) => { const t = await fetchSiteText(d); if (t) out.set(d, t); }));
-    onProgress?.(Math.min(i + concurrency, domains.length), domains.length);
-  }
+  const budget = opts.budgetMs ?? 120_000, perSite = opts.perSiteMs ?? 25_000;
+  const deadline = Date.now() + budget;
+  let next = 0, done = 0;
+  const worker = async () => {
+    while (next < domains.length && Date.now() < deadline) {
+      const d = domains[next++];
+      const left = Math.max(1, Math.min(perSite, deadline - Date.now()));
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const t = await Promise.race([
+        fetchSiteText(d).catch(() => null),
+        new Promise<null>((r) => { timer = setTimeout(() => r(null), left); }),
+      ]);
+      clearTimeout(timer);
+      if (t) out.set(d, t);
+      onProgress?.(++done, domains.length);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(concurrency, domains.length) }, worker));
   return out;
 }

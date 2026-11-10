@@ -3,7 +3,7 @@ import { createDb } from "./db/client";
 import { runMigrations } from "./db/migrate";
 import { siteTexts } from "./db/schema";
 import { useFetchTransportForTests } from "./lib/safe-fetch";
-import { clearSiteTextCache, fetchSiteText, registerSiteCache } from "./scoring/site";
+import { clearSiteTextCache, fetchSiteText, fetchSites, registerSiteCache } from "./scoring/site";
 useFetchTransportForTests();
 
 vi.mock("node:dns/promises", async (orig) => ({
@@ -80,5 +80,20 @@ describe.skipIf(!url)("کش ماندگار متن سایت", () => {
     expect(second).toBe(first);
     expect(hits.length).toBe(before);
     await db.delete(siteTexts);
+  });
+
+  it("سایت کند بقیه را معطل نمی‌کند و در بودجهٔ زمانی کنار می‌رود", async () => {
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      const u = new URL(String(input));
+      if (u.hostname === "hang.example.com") return new Promise<Response>(() => undefined);
+      if (u.pathname === "/robots.txt") return new Response("", { status: 404 });
+      return u.pathname === "/" ? html(filler) : new Response("", { status: 404 });
+    }) as typeof fetch;
+    process.env.SITE_DOMAIN_GAP_MS = "0";
+    const t0 = Date.now();
+    const got = await fetchSites(["hang.example.com", "ok1.example.com", "ok2.example.com"], 2, undefined, { budgetMs: 2000, perSiteMs: 300 });
+    delete process.env.SITE_DOMAIN_GAP_MS;
+    expect(Date.now() - t0).toBeLessThan(1800);
+    expect([...got.keys()].sort()).toEqual(["ok1.example.com", "ok2.example.com"]);
   });
 });
