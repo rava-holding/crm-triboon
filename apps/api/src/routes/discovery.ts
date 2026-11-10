@@ -33,6 +33,8 @@ import type { ScoringConfig } from "@triboon/shared";
 
 /** مدل مرحلهٔ آماده‌سازی (عبارت‌ها و سوال‌های روشن‌ساز) که کاربر کنار دکمهٔ پیشنهاد انتخاب کرده؛ خالی = تنظیمات سیستم. روی جست‌وجوی فروشگاه و امتیازدهی اثری ندارد. */
 const QueryModel = z.string().trim().regex(/^[\w.\-:/@]{3,100}$/).optional();
+/** مدل امتیازدهی هوشمند و تحقیق شرکت فقط برای همین اجرا؛ خالی = مدل اصلی. */
+const RunModels = z.object({ scoring: QueryModel, profile: QueryModel }).optional();
 
 /** اگر هیچ منبع روشن و آماده‌ای نیست، کشف بی‌صدا خالی تمام می‌شد؛ همین‌جا دلیلش را می‌گوییم. */
 async function assertUsableSources(deps: AppDeps, cfg: ScoringConfig) {
@@ -56,7 +58,7 @@ export function discoveryRoutes(deps: AppDeps) {
     .use(requireAuth(deps), requirePerm("pipeline.work"))
 
     .post("/start", async (c) => {
-      const { requestId, profileId, overrides: rawOverrides, mode, force, acceptedUsd, queryModel } = await parseBody(c, z.object({ requestId: z.number().int().positive(), profileId: z.number().int().positive().nullable().optional(), overrides: OverridesSchema.optional(), mode: z.enum(["builtin", "agent"]).optional(), force: z.boolean().optional(), acceptedUsd: z.number().min(0).max(1000).optional(), queryModel: QueryModel }));
+      const { requestId, profileId, overrides: rawOverrides, mode, force, acceptedUsd, queryModel, models } = await parseBody(c, z.object({ requestId: z.number().int().positive(), profileId: z.number().int().positive().nullable().optional(), overrides: OverridesSchema.optional(), mode: z.enum(["builtin", "agent"]).optional(), force: z.boolean().optional(), acceptedUsd: z.number().min(0).max(1000).optional(), queryModel: QueryModel, models: RunModels }));
       // منبع‌ها، مدل‌ها و تعداد محصول هزینه می‌سازند؛ فقط کسی که تنظیم کشف را دارد می‌تواند برای یک اجرا عوضشان کند
       const overrides = rawOverrides && !can(c.var.user.role, "discovery.configure") ? { ...rawOverrides, sources: undefined } : rawOverrides;
       // کار رهاشده را صف (ضربان کارگر) پس می‌گیرد؛ اینجا فقط وجود کار فعال را می‌بینیم
@@ -84,13 +86,13 @@ export function discoveryRoutes(deps: AppDeps) {
       // کاربر برآورد هزینه را دیده و پذیرفته (acceptedUsd): اگر هزینهٔ فعلی خیلی بالاتر از آن شده، دوباره تأیید می‌گیریم؛ وگرنه برآورد با کشف ذخیره می‌شود و بودجهٔ سخت می‌سازد
       let estimate: Awaited<ReturnType<typeof estimateDiscovery>> | null = null;
       if (acceptedUsd !== undefined) {
-        estimate = await estimateDiscovery(deps, requestId, runCfg);
+        estimate = await estimateDiscovery(deps, requestId, runCfg, { queryModel, scoringModel: models?.scoring, profileModel: models?.profile });
         if (estimate.usdTypical > acceptedUsd * 1.5 + 0.01) {
           throw new HTTPException(409, { res: Response.json({ error: "هزینهٔ احتمالی کشف از مقداری که تأیید کردید بیشتر شده؛ دوباره تأیید کنید", needsConfirm: true, estimate }, { status: 409 }) });
         }
       }
       try {
-        const jobId = await startDiscovery(deps, requestId, c.var.user.id, { profileId, overrides: overrides as ScoringOverrides | undefined, estimate: estimate as unknown as Record<string, unknown> | null });
+        const jobId = await startDiscovery(deps, requestId, c.var.user.id, { profileId, overrides: overrides as ScoringOverrides | undefined, estimate: estimate as unknown as Record<string, unknown> | null, models: models?.scoring || models?.profile ? { scoring: models.scoring, profile: models.profile } : null });
         return c.json({ jobId }, 202);
       } catch (e) {
         if (e instanceof JobConflict) fail(409, e.message);
@@ -105,7 +107,7 @@ export function discoveryRoutes(deps: AppDeps) {
     .post("/:requestId/plan", async (c) => {
       const requestId = intParam(c.req.param("requestId"));
       if (!requestId) fail(404, "نیاز پیدا نشد");
-      const { profileId, overrides: rawOverrides, mode, queryModel } = await parseBody(c, z.object({ profileId: z.number().int().positive().nullable().optional(), overrides: OverridesSchema.optional(), mode: z.enum(["builtin", "agent"]).optional(), queryModel: QueryModel }));
+      const { profileId, overrides: rawOverrides, mode, queryModel, models } = await parseBody(c, z.object({ profileId: z.number().int().positive().nullable().optional(), overrides: OverridesSchema.optional(), mode: z.enum(["builtin", "agent"]).optional(), queryModel: QueryModel, models: RunModels }));
       const overrides = rawOverrides && !can(c.var.user.role, "discovery.configure") ? { ...rawOverrides, sources: undefined } : rawOverrides;
       await assertOpenRequest(deps, requestId);
       // کشف با ایجنت کاربر هزینهٔ سرور ندارد و ایجنت خودش سوال می‌کند
@@ -116,10 +118,13 @@ export function discoveryRoutes(deps: AppDeps) {
       await assertUsableSources(deps, cfg);
       const plan = await prepareQueries(deps, requestId, forQuery, false, { model: queryModel });
       const questions = plan.specific ? null : await generateQuestions(deps, requestId, forQuery, plan.reason, { model: queryModel });
-      const estimate = await estimateDiscovery(deps, requestId, cfg, { generateQueries: !plan.specific, queryModel });
+      const estimate = await estimateDiscovery(deps, requestId, cfg, { generateQueries: !plan.specific, queryModel, scoringModel: models?.scoring, profileModel: models?.profile });
       return c.json({
         mode: "builtin", vague: !plan.specific, reason: plan.reason, questions: questions?.questions ?? [], questionsSource: questions?.source ?? null,
         queries: plan.queries, estimate, dailyCapRemainingUsd: await dailyCapRemainingUsd(deps), needsConfirm: estimate.usdTypical > 0,
+        // مدل مؤثر هر مرحله (برای نمایش در انتخابگرها) و مدل‌های جست‌وجوی این اجرا
+        models: { query: queryModel ?? (await queryModelOverride(deps)) ?? (await aiConfig(deps))?.model ?? null, scoring: models?.scoring ?? (await aiConfig(deps))?.model ?? null, profile: models?.profile ?? (await aiConfig(deps))?.model ?? null },
+        searchModels: cfg.sources.ai ? cfg.sources.aiModels : [],
       });
     })
 

@@ -48,7 +48,7 @@ export async function sweepOrphanJobs(db: AppDeps["db"]) {
 }
 
 /** ورودی‌های `startDiscovery`: پروفایل/تغییرات همین اجرا و برآورد هزینه‌ای که کاربر دیده است. */
-export interface StartOpts { profileId?: number | null; overrides?: ScoringOverrides | null; estimate?: Record<string, unknown> | null }
+export interface StartOpts { profileId?: number | null; overrides?: ScoringOverrides | null; estimate?: Record<string, unknown> | null; models?: { scoring?: string; profile?: string } | null }
 
 /** کشف خودکار یک نیاز را در صف می‌گذارد؛ یک کارگر (همین یا نمونهٔ دیگر) آن را برمی‌دارد و پیشرفت در discovery_jobs می‌نشیند. */
 export async function startDiscovery(deps: AppDeps, requestId: number, userId: string, opts: StartOpts = {}): Promise<number> {
@@ -58,7 +58,7 @@ export async function startDiscovery(deps: AppDeps, requestId: number, userId: s
   const profile = await loadProfile(deps.db, opts.profileId);
   const cfg = applyOverrides(sanitizeConfig(profile.config), opts.overrides);
   // ایندکس یکتای جزئی اجازه نمی‌دهد دو کار فعال برای یک نیاز بسازیم
-  const id = await enqueueJob(deps.db, { requestId, query: queries[0] ?? req.title, startedBy: userId, profileId: profile.id, profileSnapshot: cfg, estimate: opts.estimate ?? null });
+  const id = await enqueueJob(deps.db, { requestId, query: queries[0] ?? req.title, startedBy: userId, profileId: profile.id, profileSnapshot: cfg, estimate: opts.estimate ?? null, runModels: opts.models ?? null });
   // برداشتن کار (نه اجرایش) را صبر می‌کنیم تا وقتی ظرفیت هست، پاسخ شروع بگوید «در حال اجرا» و نه «در صف»
   await kickWorker(deps);
   return id;
@@ -313,7 +313,7 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   checkpoint();
   let aiScored = false;
   if (await overBudget()) log("بودجهٔ هزینهٔ این کشف تمام شده است؛ امتیازدهی هوشمند انجام نشد");
-  else aiScored = await attachAiAnswers(deps, cfg, await loadNeed(db, requestId), fresh, log, requestId, { jobId, signal });
+  else aiScored = await attachAiAnswers(deps, cfg, await loadNeed(db, requestId), fresh, log, requestId, { jobId, signal, model: job.runModels?.scoring });
   checkpoint();
   const facts = await buildFacts(deps, requestId, fresh);
 
@@ -342,7 +342,7 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
       existingSupplierId: raw.existingSupplierId ?? null,
     }))).onConflictDoNothing();
   }
-  const researching = await enrichTopCandidates(deps, ranked.map((r) => ({ domain: r.raw.domain, name: r.raw.name })), requestId);
+  const researching = await enrichTopCandidates(deps, ranked.map((r) => ({ domain: r.raw.domain, name: r.raw.name })), requestId, job.runModels?.profile);
   if (researching) log(`تحقیق دربارهٔ ${faNum(researching)} شرکت در پس‌زمینه شروع شد`);
   checkpoint();
 

@@ -13,7 +13,7 @@ import { ScoringRunPanel, emptyOverrides, hasOverrides, useEffectiveConfig } fro
 import { ScoreBreakdown } from "./ScoreBreakdown";
 import { CompanyProfile } from "./CompanyProfile";
 import { ModelPicker, suggestedForPrep } from "./ModelPicker";
-import { DiscoveryPlanModal, fmtUsd, type BriefAnswerDto, type DiscoveryPlanDto } from "./DiscoveryPlan";
+import { DiscoveryPlanModal, fmtUsd, type BriefAnswerDto, type DiscoveryPlanDto, type ModelsPatch } from "./DiscoveryPlan";
 import { barsFrom, shortModel } from "../lib/scoring";
 
 /** برچسب فارسی منبع یک کاندید؛ `ai:<model>` مدل را هم نشان می‌دهد. */
@@ -194,7 +194,7 @@ export default function Discovery() {
       {req.data?.archivedAt && <p className="rounded-xl bg-surface px-3 py-2 text-[11.5px] font-bold text-mist">این نیاز آرشیو شده است؛ برای کشف و افزودن سرنخ ابتدا از آرشیو درش بیاورید.</p>}
       {req.data && !req.data.archivedAt && <NeedMoreInfo r={req.data} />}
 
-      {requestId && <WebDiscovery requestId={requestId} profileId={eff.profile?.id ?? null} overrides={overrides} q={web} />}
+      {requestId && <WebDiscovery requestId={requestId} profileId={eff.profile?.id ?? null} overrides={overrides} onOverrides={setOverrides} q={web} />}
 
       {/* فهرست واحد: تأمین‌کنندهٔ داخلی و نتیجهٔ کشف از وب با یک کارت و یک دکمهٔ «افزودن به پایپ‌لاین» */}
       {(cands.isPending && !items.length) ? <ListSkeleton rows={4} /> : items.length === 0 ? (
@@ -356,7 +356,7 @@ interface WebState {
   candidates: { id: number; name: string; domain: string; city: string | null; source: string; evidence: string | null; score: number; aiReason: string | null; agentLog: AgentLog | null; existing: boolean; breakdown: BreakdownItem[] | null; profile: CompanyProfileDto | null }[];
 }
 
-function WebDiscovery({ requestId, profileId, overrides, q }: { requestId: number; profileId: number | null; overrides: ScoringOverrides; q: UseQueryResult<WebState> }) {
+function WebDiscovery({ requestId, profileId, overrides, onOverrides, q }: { requestId: number; profileId: number | null; overrides: ScoringOverrides; onOverrides: (o: ScoringOverrides) => void; q: UseQueryResult<WebState> }) {
   const qc = useQueryClient();
   const { toast } = useApp();
   const [runMode, setRunMode] = useState<"builtin" | "agent" | null>(null);
@@ -365,13 +365,19 @@ function WebDiscovery({ requestId, profileId, overrides, q }: { requestId: numbe
   const savedQueries = (q.data?.searchQueries ?? []).join("\n");
   useEffect(() => { setQueryText(savedQueries); setVague(null); }, [requestId, savedQueries]);
   const [plan, setPlan] = useState<DiscoveryPlanDto | null>(null);
-  const planBody = () => ({ profileId, ...(queryModel ? { queryModel } : {}), ...(runMode ? { mode: runMode } : {}), ...(hasOverrides(overrides) ? { overrides } : {}) });
+  // مدل امتیازدهی هوشمند و تحقیق شرکت فقط برای همین اجرا (مودال هزینه)؛ خالی = مدل اصلی
+  const [runModels, setRunModels] = useState<{ scoring?: string; profile?: string }>({});
+  const modelsBody = (m = runModels) => (m.scoring || m.profile ? { models: m } : {});
+  const planBody = (o: { overrides?: ScoringOverrides; query?: string | null; models?: { scoring?: string; profile?: string } } = {}) => {
+    const ov = o.overrides ?? overrides, qm = o.query === undefined ? queryModel : o.query;
+    return { profileId, ...(qm ? { queryModel: qm } : {}), ...modelsBody(o.models), ...(runMode ? { mode: runMode } : {}), ...(hasOverrides(ov) ? { overrides: ov } : {}) };
+  };
   /** عبارت‌های تغییرکرده اول ذخیره می‌شوند تا همین اجرا و اجراهای بعد با آن‌ها باشد */
   const saveQueries = async () => { if (queryText.trim() !== savedQueries) await api(`/discovery/${requestId}/queries`, { method: "PUT", body: { queries: queryText.split("\n") } }); };
   const start = useMutation({
     mutationFn: async (o: { force: boolean; acceptedUsd?: number | null }) => {
       await saveQueries();
-      return api("/discovery/start", { method: "POST", body: { requestId, profileId, force: o.force, ...(queryModel ? { queryModel } : {}), ...(o.acceptedUsd != null ? { acceptedUsd: o.acceptedUsd } : {}), ...(runMode ? { mode: runMode } : {}), ...(hasOverrides(overrides) ? { overrides } : {}) } });
+      return api("/discovery/start", { method: "POST", body: { requestId, profileId, force: o.force, ...(queryModel ? { queryModel } : {}), ...modelsBody(), ...(o.acceptedUsd != null ? { acceptedUsd: o.acceptedUsd } : {}), ...(runMode ? { mode: runMode } : {}), ...(hasOverrides(overrides) ? { overrides } : {}) } });
     },
     onSuccess: () => { setVague(null); setPlan(null); return qc.invalidateQueries({ queryKey: ["discovery", requestId] }); },
     onError: (e) => {
@@ -389,6 +395,16 @@ function WebDiscovery({ requestId, profileId, overrides, q }: { requestId: numbe
     onError: (e) => toast(e instanceof ApiError ? e.message : "آماده‌سازی کشف ناموفق بود", "danger"),
   });
   /** جواب سوال‌ها روی نیاز ذخیره می‌شود و برنامهٔ تازه (با عبارت‌ها و برآورد تازه) برمی‌گردد. */
+  /** تغییر مدل هر مرحله در مودال هزینه: وضعیت نگه داشته می‌شود و برآورد تازه برمی‌گردد. */
+  const changeModels = async (patch: ModelsPatch) => {
+    const models = { ...runModels };
+    for (const k of ["scoring", "profile"] as const) if (patch[k] !== undefined) { if (patch[k]) models[k] = patch[k]!; else delete models[k]; }
+    let ov = overrides;
+    if (patch.search) { ov = { ...overrides, sources: { ...(overrides.sources ?? {}), ai: true, aiModels: patch.search } }; onOverrides(ov); }
+    if (patch.query !== undefined) setQueryModel(patch.query);
+    setRunModels(models);
+    return api<DiscoveryPlanDto>(`/discovery/${requestId}/plan`, { method: "POST", body: planBody({ overrides: ov, query: patch.query === undefined ? queryModel : patch.query, models }) });
+  };
   const saveBrief = async (answers: BriefAnswerDto[]) => {
     await api(`/discovery/${requestId}/brief`, { method: "PUT", body: { answers, ...(queryModel ? { queryModel } : {}) } });
     await qc.invalidateQueries({ queryKey: ["discovery", requestId] });
@@ -485,7 +501,7 @@ function WebDiscovery({ requestId, profileId, overrides, q }: { requestId: numbe
       )}
       {job?.status === "failed" && <p className="rounded-xl bg-rose-soft/10 px-3 py-2 text-[11.5px] font-bold text-rose-deep">کشف ناموفق بود{job.log.length ? "؛ دلیلش بالاست" : ""}.</p>}
       {job?.status === "cancelled" && <p className="rounded-xl bg-surface px-3 py-2 text-[11.5px] font-bold text-mist">کشف لغو شد.</p>}
-      <DiscoveryPlanModal plan={plan} starting={start.isPending} onClose={() => { if (!start.isPending) setPlan(null); }} onSubmitAnswers={saveBrief} onStart={({ acceptedUsd, force }) => start.mutate({ force, acceptedUsd })} />
+      <DiscoveryPlanModal plan={plan} starting={start.isPending} onClose={() => { if (!start.isPending) setPlan(null); }} onSubmitAnswers={saveBrief} onChangeModels={changeModels} onStart={({ acceptedUsd, force }) => start.mutate({ force, acceptedUsd })} />
 
     </section>
   );
