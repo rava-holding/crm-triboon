@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { useNavigate, useSearchParams, Link } from "react-router";
-import { ArrowLeftRight, Pencil, Bookmark, CalendarClock, Check, CheckCheck, ClipboardList, ExternalLink, Globe, ListPlus, Loader2, Package, Radar, RefreshCw, Search, Sparkles, Users, Wallet, X } from "lucide-react";
+import { ArrowLeftRight, ChevronDown, Pencil, Bookmark, CalendarClock, Check, CheckCheck, ClipboardList, ExternalLink, Globe, ListPlus, Loader2, Package, Radar, RefreshCw, Search, Sparkles, Users, Wallet, X } from "lucide-react";
 import { PRIORITY_LABELS, faNum, requestInfoGap, fmtShort, formatJalali, isoToJalali, type BreakdownItem, type CandidateDto, type CompanyProfileDto, type RequestDetailDto, type RequestItemDto, type ScoringOverrides } from "@triboon/shared";
 import { api, ApiError } from "../lib/api";
 import { useConfirm } from "./ConfirmDialog";
@@ -356,6 +356,25 @@ interface WebState {
   candidates: { id: number; name: string; domain: string; city: string | null; source: string; evidence: string | null; score: number; aiReason: string | null; agentLog: AgentLog | null; existing: boolean; breakdown: BreakdownItem[] | null; profile: CompanyProfileDto | null }[];
 }
 
+/** لاگ کشف به‌صورت یک خط خلاصه (نتیجه + شمار هشدارها)؛ جزئیات با کلیک باز می‌شود تا صفحه شلوغ نشود. */
+function JobLog({ log }: { log: string[] }) {
+  const [open, setOpen] = useState(false);
+  const warn = (l: string) => /خطا|۴۰۳|403|در دسترس نیست|مهلت|ناموفق|رد شد|تمام شده/.test(l);
+  const warnings = log.filter(warn).length;
+  const summary = [...log].reverse().find((l) => /فروشگاه تازه/.test(l)) ?? log[log.length - 1];
+  return (
+    <div className="rounded-xl bg-surface/40 px-3 py-2 text-[10.5px] font-bold text-mist">
+      <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} className="flex w-full items-center gap-2 text-start">
+        <span className="min-w-0 flex-1 truncate">{summary}</span>
+        {warnings > 0 && <span className="shrink-0 rounded-full bg-gold/15 px-2 py-0.5 text-[9.5px] font-extrabold text-gold-deep">{faNum(warnings)} هشدار</span>}
+        <span className="shrink-0 text-navy">{open ? "بستن" : `جزئیات (${faNum(log.length)})`}</span>
+        <ChevronDown size={12} className={`shrink-0 transition-transform motion-reduce:transition-none ${open ? "rotate-180" : ""}`} />
+      </button>
+      {open && <ul className="mt-2 space-y-1 border-t border-navy/8 pt-2">{log.map((l, i) => <li key={i} className={warn(l) ? "text-gold-deep" : ""}>• {l}</li>)}</ul>}
+    </div>
+  );
+}
+
 function WebDiscovery({ requestId, profileId, overrides, onOverrides, q }: { requestId: number; profileId: number | null; overrides: ScoringOverrides; onOverrides: (o: ScoringOverrides) => void; q: UseQueryResult<WebState> }) {
   const qc = useQueryClient();
   const { toast } = useApp();
@@ -507,7 +526,7 @@ function WebDiscovery({ requestId, profileId, overrides, onOverrides, q }: { req
         </p>
       )}
       {job && job.log.length > 0 && (
-        <ul className="space-y-0.5 text-[10.5px] font-bold text-mist">{job.log.map((l, i) => <li key={i}>• {l}</li>)}</ul>
+        <JobLog log={job.log} />
       )}
       {job?.status === "done" && job.costUsd != null && job.costUsd > 0 && (
         <p className="text-[10.5px] font-bold text-mist">هزینهٔ هوش مصنوعی این کشف <b dir="ltr">{fmtUsd(job.costUsd)}</b>{job.estimate?.usdTypical ? <> (برآورد پیش از شروع <span dir="ltr">≈ {fmtUsd(job.estimate.usdTypical)}</span>)</> : null}</p>
