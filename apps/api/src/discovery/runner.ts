@@ -6,10 +6,12 @@ import { readSetting } from "../routes/settings";
 import { searchWeb, hitsToShops } from "./websearch";
 import { reachSearch } from "../integrations/reach";
 import { isForeignDomain, isMarketplace, searchEmalls, searchGenericPage, searchTorob, type FoundShop } from "./sources";
-import { applyOverrides, sanitizeConfig, type ScoringOverrides, faNum } from "@triboon/shared";
+import { applyOverrides, needsSiteText, sanitizeConfig, type ScoringOverrides, faNum } from "@triboon/shared";
 import { loadProfile } from "../scoring/profiles";
-import { aiConfig } from "../ai/llm";
+import { aiConfig, queryModelOverride } from "../ai/llm";
 import { searchWithAiModel } from "./aisearch";
+import { blockedSearchModels } from "./availability";
+import { ProgressTracker } from "./progress";
 import { MARKETPLACE_QUERIES, loadRequestForQuery, resolveQueries } from "./queries";
 import { loadNeed } from "../scoring/need";
 import { enrichTopCandidates } from "./enrich";
@@ -32,6 +34,8 @@ const BUDGET_FACTOR = 1.5;
 class JobStopped extends Error { constructor(message: string, readonly cancelled: boolean) { super(message); } }
 /** کارهایی که همین فرایند دارد؛ فقط برای لغوِ فوری (لغو بین نمونه‌ها از راه ستون cancel_requested می‌رسد) */
 const owned = new Map<number, AbortController>();
+/** پیشرفت زندهٔ کشف‌های در حال اجرای همین فرایند؛ برای ثبت شکست مرحله هنگام خطا */
+const trackers = new Map<number, ProgressTracker>();
 
 /** لغو فوریِ کشفی که در همین فرایند اجرا می‌شود؛ false یعنی کار اینجا نیست (نمونهٔ دیگری آن را دارد یا تمام شده). */
 export function cancelOwnedJob(jobId: number): boolean {
@@ -124,11 +128,12 @@ async function processJob(deps: AppDeps, job: DiscoveryJob) {
     await runJob(deps, job, ctrl.signal);
   } catch (e) {
     const stop = e instanceof JobStopped ? e : null;
+    await trackers.get(job.id)?.abort(!stop, e instanceof Error ? e.message.slice(0, 160) : undefined).catch(() => undefined);
     try {
       await db.update(discoveryJobs).set({ status: stop?.cancelled ? "cancelled" : "failed", finishedAt: new Date(), log: sql`${discoveryJobs.log} || ${JSON.stringify([stop ? stop.message : `خطا: ${e instanceof Error ? e.message : String(e)}`])}::jsonb` }).where(mine);
     } catch (err) { console.error("ثبت پایان کشف ناموفق بود:", err); }
   } finally {
-    clearTimeout(deadline); clearInterval(beat); owned.delete(job.id);
+    clearTimeout(deadline); clearInterval(beat); owned.delete(job.id); trackers.delete(job.id);
     void kickWorker(deps);
   }
 }
@@ -162,11 +167,14 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   const title = req.title;
   const mine = and(eq(discoveryJobs.id, jobId), eq(discoveryJobs.attempts, job.attempts), eq(discoveryJobs.status, "running"));
 
+  const tracker = new ProgressTracker(db, jobId, mine);
+  trackers.set(jobId, tracker);
   const lines: string[] = [...job.log];
   // لاگ حین اجرا ذخیره می‌شود تا کاربر پیشرفت را ببیند و با خرابی سرور از بین نرود
   let writing: Promise<unknown> = Promise.resolve();
   const log = (m: string) => {
     lines.push(m);
+    tracker.note(m);
     const snapshot = [...lines];
     writing = writing.then(() => db.update(discoveryJobs).set({ log: snapshot }).where(mine)).catch(() => undefined);
   };
@@ -178,6 +186,7 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   const overBudget = async () => budgetUsd > 0 && (await jobSpendUsd(db, jobId)) > budgetUsd;
   if (job.attempts > 1) log(`ادامهٔ کشف (تلاش ${faNum(job.attempts)})`);
   log(`عبارت‌های جست‌وجو: ${queries.join("، ")}`);
+  tracker.start("search", "آماده‌سازی منبع‌ها");
 
   const products = src.products ?? Number(await readSetting(db, "discovery.torobProducts"));
   const shopsPerProduct = src.shopsPerProduct ?? Number(await readSetting(db, "discovery.shopsPerProduct"));
@@ -187,6 +196,8 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
 
   /* ---- منبع‌ها: هر کدام یک کار مستقل با مهلت خودش ---- */
   const tasks: SourceTask[] = [];
+  let aiNeed: Awaited<ReturnType<typeof loadRequestForQuery>> = null;
+  const aiTask = (m: string): SourceTask => ({ key: `ai:${m}`, group: "ai", label: `هوش مصنوعی «${m}»`, timeoutMs: aiSourceDeadlineMs(), run: (sig, onCost) => searchWithAiModel(deps, m, aiNeed!, queries, requestId, log, { signal: sig, jobId, onCost }) });
   if (src.torob) tasks.push({ key: "torob", group: "torob", label: "ترب", timeoutMs: sourceDeadlineMs(), run: async (sig) => {
     const out: FoundShop[] = [];
     for (const q of queries.slice(0, MARKETPLACE_QUERIES)) {
@@ -232,17 +243,31 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
     else if (!(await aiConfig(deps))) log("جست‌وجوی هوش مصنوعی: کلید یا مدل هوش مصنوعی در تنظیمات وارد نشده است");
     else if (await overBudget()) log("جست‌وجوی هوش مصنوعی: بودجهٔ هزینهٔ این کشف تمام شده است");
     else {
-      const need = (await loadRequestForQuery(deps, requestId)) ?? { title, product: null, category: null, description: null, searchQueries: queries };
-      for (const m of src.aiModels) tasks.push({ key: `ai:${m}`, group: "ai", label: `هوش مصنوعی «${m}»`, timeoutMs: aiSourceDeadlineMs(), run: (sig, onCost) => searchWithAiModel(deps, m, need, queries, requestId, log, { signal: sig, jobId, onCost }) });
+      aiNeed = (await loadRequestForQuery(deps, requestId)) ?? { title, product: null, category: null, description: null, searchQueries: queries };
+      for (const m of src.aiModels) tasks.push(aiTask(m));
     }
   }
   // «یافت‌شدن در چند منبع» فقط وقتی معنا دارد که دست‌کم دو منبع جست‌وجو شده باشد؛ همهٔ مدل‌های هوش مصنوعی یک منبع حساب می‌شوند
   const searched = new Set(tasks.map((t) => t.group)).size;
+  tracker.step("search", 0, tasks.length, `${faNum(tasks.length)} منبع در حال جست‌وجو`);
+  let searchDone = 0;
+  /** پس از پایان هر منبع: پیشرفت، شمار یافته‌ها و چند فروشگاه برای تیکر زنده */
+  const tick = async (t: SourceTask, shops: FoundShop[]) => {
+    tracker.step("search", ++searchDone, Math.max(tasks.length, searchDone));
+    tracker.counts({ found: tracker.p.counts.found + shops.length });
+    tracker.recent(shops.filter((s) => !isMarketplace(s.domain) && !isForeignDomain(s.domain)).slice(0, 4).map((s) => ({ name: s.name, domain: s.domain, source: t.key })));
+    tracker.cost(await jobSpendUsd(db, jobId));
+  };
 
+  /** منبع‌های برنامه‌ریزی‌شدهٔ این کشف؛ صفحه از روی آن‌ها چیپ «در حال اجرا» می‌سازد */
+  const publishPlanned = () => db.update(discoveryJobs).set({ checkpoint: sql`coalesce(${discoveryJobs.checkpoint}, '{}'::jsonb) || ${JSON.stringify({ planned: tasks.map((t) => t.key) })}::jsonb` }).where(mine).catch(() => undefined);
+  await publishPlanned();
   const checkpointed = ((job.checkpoint ?? {}) as Checkpoint).sources ?? {};
+  /** خطای هر منبع در همین اجرا (null = سالم)؛ برای جایگزینی مدل مسدود */
+  const outcomes = new Map<string, string | null>();
   const runTask = async (t: SourceTask): Promise<FoundShop[]> => {
     const saved = checkpointed[t.key];
-    if (saved) { log(`${t.label}: نتیجهٔ اجرای قبلی استفاده شد (${faNum(saved.found.length)} فروشگاه)`); return saved.found; }
+    if (saved) { outcomes.set(t.key, null); log(`${t.label}: نتیجهٔ اجرای قبلی استفاده شد (${faNum(saved.found.length)} فروشگاه)`); await tick(t, saved.found); return saved.found; }
     const t0 = Date.now();
     const sig = AbortSignal.any([signal, AbortSignal.timeout(t.timeoutMs)]);
     let found: FoundShop[] = [], error: string | null = null, cost = 0;
@@ -253,6 +278,8 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
       log(`${t.label}: ${error}`);
     }
     const ms = Date.now() - t0;
+    outcomes.set(t.key, error);
+    await tick(t, found);
     await db.insert(discoverySourceRuns).values({ jobId, source: t.key, found: found.length, ms, error, costUsd: String(cost) }).catch(() => undefined);
     // فقط منبع سالم ذخیره می‌شود؛ منبعی که خطا داد در تلاش بعدی دوباره امتحان می‌شود
     if (!error) await db.update(discoveryJobs).set({ checkpoint: sql`jsonb_set(coalesce(${discoveryJobs.checkpoint}, '{"sources":{}}'::jsonb), ARRAY['sources', ${t.key}]::text[], ${JSON.stringify({ found, ms })}::jsonb, true)` }).where(mine).catch(() => undefined);
@@ -263,7 +290,33 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   const found: FoundShop[] = [];
   for (const r of settled) if (r.status === "fulfilled") found.push(...r.value);
 
+  // جایگزینی مدل مسدود: اگر هیچ مدل جست‌وجوی هوش مصنوعی جواب نداد و دلیلش ۴۰۳ (مسدود از این سرور) بود،
+  // یک بار با مدل سبک سیستم و بعد مدل اصلی (که پیش‌تر امتحان نشده و مسدود شناخته نیست) دوباره جست‌وجو می‌کنیم.
+  const aiTasks = tasks.filter((t) => t.group === "ai");
+  const blockedKeys = aiTasks.filter((t) => /403|۴۰۳/.test(outcomes.get(t.key) ?? ""));
+  if (aiNeed && blockedKeys.length && !aiTasks.some((t) => outcomes.get(t.key) === null) && !(await overBudget())) {
+    const known = await blockedSearchModels(db);
+    const tried = new Set(aiTasks.map((t) => t.key.slice(3)));
+    const options = [...new Set([await queryModelOverride(deps), (await aiConfig(deps))?.model].filter((m): m is string => !!m && !tried.has(m) && !known.has(m)))];
+    for (const fb of options) {
+      checkpoint();
+      log(`مدل «${blockedKeys[0].key.slice(3)}» از این سرور مسدود بود؛ با «${fb}» دوباره جست‌وجو می‌شود`);
+      const task = aiTask(fb);
+      tasks.push(task);
+      await publishPlanned();
+      found.push(...await runTask(task));
+      if (outcomes.get(task.key) === null) break; // جواب داد؛ لازم نیست مدل بعدی را امتحان کنیم
+    }
+  }
+
+  const okSources = tasks.filter((t) => outcomes.get(t.key) === null).length;
+  if (!tasks.length) tracker.fail("search", "هیچ منبع فعالی برای جست‌وجو نبود");
+  else if (!okSources) tracker.fail("search", "همهٔ منبع‌ها خطا دادند");
+  else tracker.finish("search", `${faNum(okSources)} از ${faNum(tasks.length)} منبع پاسخ داد`);
+  await tracker.flush();
+
   /* ---- یکتاسازی بر اساس دامنه؛ منبع‌ها و رتبه‌ها ادغام می‌شوند ---- */
+  tracker.start("merge", "یکتاسازی بر اساس دامنه");
   const byDomain = new Map<string, RawCandidate>();
   let marketplaces = 0, foreign = 0;
   for (const s of found) {
@@ -308,12 +361,20 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
     const order = new Map(pre.map((t, i) => [t.raw, t.excluded ? i + 1e6 : i]));
     fresh.sort((a, b) => (order.get(a) ?? Infinity) - (order.get(b) ?? Infinity));
   }
+  tracker.counts({ found: byDomain.size, fresh: fresh.length });
+  tracker.finish("merge", `${faNum(fresh.length)} فروشگاه تازه از ${faNum(byDomain.size)} یافت‌شده`);
   checkpoint();
-  await attachSiteText(cfg, fresh, log);
+  if (fresh.length && needsSiteText(cfg)) {
+    tracker.start("sites", "خواندن صفحهٔ اصلی سایت‌ها");
+    await attachSiteText(cfg, fresh, log, 40, (done, total) => tracker.step("sites", done, total));
+    tracker.finish("sites");
+  } else tracker.skip("sites", fresh.length ? "خواندن سایت‌ها در این پروفایل خاموش است" : "فروشگاهی برای ادامه نبود");
   checkpoint();
+  if (fresh.length) tracker.start("score", "امتیازدهی هوشمند");
+  else tracker.skip("score", "فروشگاهی برای امتیازدهی نبود");
   let aiScored = false;
   if (await overBudget()) log("بودجهٔ هزینهٔ این کشف تمام شده است؛ امتیازدهی هوشمند انجام نشد");
-  else aiScored = await attachAiAnswers(deps, cfg, await loadNeed(db, requestId), fresh, log, requestId, { jobId, signal, model: job.runModels?.scoring });
+  else aiScored = await attachAiAnswers(deps, cfg, await loadNeed(db, requestId), fresh, log, requestId, { jobId, signal, model: job.runModels?.scoring, onProgress: (done, total) => tracker.step("score", done, total, "پرسش هوشمند از مدل") });
   checkpoint();
   const facts = await buildFacts(deps, requestId, fresh);
 
@@ -329,12 +390,20 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
     }
   }
   const ranked = rankAll(cfg, fresh, facts);
+  if (fresh.length) {
+    tracker.counts({ ranked: ranked.length });
+    tracker.top(ranked.slice(0, 3).map((r) => ({ name: r.raw.name, domain: r.raw.domain, score: r.score })));
+    tracker.cost(await jobSpendUsd(db, jobId));
+    tracker.finish("score", `${faNum(ranked.length)} کاندید با امتیاز`);
+  }
   const dropped = fresh.length - ranked.length;
   if (dropped > 0) log(`${faNum(dropped)} کاندید طبق فیلترهای پروفایل (حداقل امتیاز ${faNum(cfg.minScore)}، شرط‌های الزامی، فهرست حذف) کنار گذاشته شد`);
 
   if (ranked.length < 3) log("نتیجهٔ کم؛ عبارت‌های جست‌وجو را دقیق‌تر یا متنوع‌تر کنید و دوباره کشف بزنید");
 
   checkpoint();
+  if (ranked.length) tracker.start("save", "ذخیره در صف تأیید");
+  else tracker.skip("save", "کاندیدی برای ذخیره نبود");
   if (ranked.length) {
     await db.insert(discoveryCandidates).values(ranked.map(({ raw, score, reason, breakdown, facts: f }) => ({
       jobId, requestId, name: raw.name.slice(0, 200), domain: raw.domain, city: raw.city ?? null, source: raw.sources.join("+"), evidence: raw.evidence[0]?.slice(0, 300) ?? null,
@@ -342,14 +411,19 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
       existingSupplierId: raw.existingSupplierId ?? null,
     }))).onConflictDoNothing();
   }
+  if (ranked.length) tracker.finish("save", `${faNum(ranked.length)} کاندید در صف تأیید`);
+  if (ranked.length) tracker.start("enrich", "تحقیق دربارهٔ شرکت‌های برتر");
   const researching = await enrichTopCandidates(deps, ranked.map((r) => ({ domain: r.raw.domain, name: r.raw.name })), requestId, job.runModels?.profile);
-  if (researching) log(`تحقیق دربارهٔ ${faNum(researching)} شرکت در پس‌زمینه شروع شد`);
+  if (researching) { log(`تحقیق دربارهٔ ${faNum(researching)} شرکت در پس‌زمینه شروع شد`); tracker.finish("enrich", `${faNum(researching)} شرکت در پس‌زمینه ادامه دارد`); }
+  else tracker.skip("enrich", ranked.length ? "تحقیق شرکت‌ها خاموش است یا همه قبلاً تحقیق شده‌اند" : "شرکتی برای تحقیق نبود");
   checkpoint();
 
   // هزینهٔ واقعی در برابر برآوردی که کاربر دید (تحقیق شرکت در پس‌زمینه ادامه دارد و در این عدد نیست)
   const spent = await jobSpendUsd(db, jobId);
   const estimated = (job.estimate as { usdTypical?: number } | null)?.usdTypical;
   if (spent > 0 || estimated) log(`هزینهٔ هوش مصنوعی این کشف $${spent.toFixed(3)}${estimated ? ` (برآورد پیش از شروع ≈ $${estimated.toFixed(2)})` : ""}`);
+  tracker.cost(spent);
+  await tracker.flush();
   await writing;
   await db.update(discoveryJobs).set({ status: "done", finishedAt: new Date(), log: lines, aiScored, costUsd: String(spent) }).where(mine);
 }

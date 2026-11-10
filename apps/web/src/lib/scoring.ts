@@ -12,11 +12,15 @@ export interface ScoringCatalog {
 }
 
 export const useProfiles = () => useQuery({ queryKey: ["scoring", "profiles"], queryFn: () => api<ScoringProfile[]>("/scoring/profiles"), staleTime: 60_000 });
-export interface AiModelOption { id: string; name: string; contextLength: number | null; promptPerM: number | null; completionPerM: number | null }
+export interface AiModelOption { id: string; name: string; contextLength: number | null; promptPerM: number | null; completionPerM: number | null; /** آخرین جست‌وجویش از این سرور ۴۰۳ گرفت */ blocked?: boolean }
 /** فهرست زندهٔ مدل‌های OpenRouter؛ فقط وقتی کاربر منبع هوش مصنوعی را روشن کرده لازم است. */
 export const useAiModels = (enabled = true) => useQuery({ queryKey: ["scoring", "ai-models"], queryFn: () => api<AiModelOption[]>("/scoring/ai-models"), staleTime: 60 * 60_000, enabled });
 /** `openai/gpt-4o:online` → `gpt-4o` */
 export const shortModel = (id: string) => (id.split("/").pop() ?? id).replace(/:.*$/, "");
+
+/** برچسب فارسی منبع یک کاندید یا اجرای کشف؛ `ai:<model>` مدل را هم نشان می‌دهد. */
+const SOURCE_NAMES: Record<string, string> = { torob: "ترب", emalls: "ایمالز", google: "گوگل", serpapi: "گوگل", web: "جست‌وجوی هوشمند", custom: "سفارشی", manual: "دستی" };
+export const sourceLabel = (src: string) => SOURCE_NAMES[src] ?? (src.startsWith("agent:") ? `ایجنت ${src.slice(6)}` : src.startsWith("ai:") ? `هوش مصنوعی · ${shortModel(src.slice(3))}` : src);
 
 export const useScoringCatalog = () => useQuery({ queryKey: ["scoring", "catalog"], queryFn: () => api<ScoringCatalog>("/scoring/catalog"), staleTime: 10 * 60_000 });
 

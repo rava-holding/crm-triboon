@@ -12,7 +12,7 @@ import { intParam } from "../lib/validate";
 import { requireAuth, requirePerm } from "../auth/middleware";
 import { aiConfig } from "../ai/llm";
 import { listAiModels } from "../discovery/aisearch";
-import { sourcesAvailable } from "../discovery/availability";
+import { blockedSearchModels, sourcesAvailable } from "../discovery/availability";
 import { ensureDefaultProfile, toProfile } from "../scoring/profiles";
 import { buildFacts, rankAll, attachSiteText, type RawCandidate } from "../scoring/rank";
 import { fetchSiteText } from "../scoring/site";
@@ -39,7 +39,11 @@ export function scoringRoutes(deps: AppDeps) {
     }))
 
     /** فهرست زندهٔ مدل‌های OpenRouter برای انتخاب مدل جست‌وجوی هوش مصنوعی. */
-    .get("/ai-models", async (c) => c.json(await listAiModels(deps)))
+    .get("/ai-models", async (c) => {
+      // مدلی که آخرین جست‌وجویش از این سرور ۴۰۳ گرفت علامت می‌خورد
+      const blocked = await blockedSearchModels(db);
+      return c.json((await listAiModels(deps)).map((m) => (blocked.has(m.id) ? { ...m, blocked: true } : m)));
+    })
 
     .get("/profiles", async (c) => {
       await ensureDefaultProfile(db);

@@ -228,7 +228,16 @@ body {
   60% { inset-inline-start: 100%; right: -90%; }
   100% { inset-inline-start: 100%; right: -90%; }
 }
+@keyframes orbit {
+  to { transform: rotate(360deg); }
+}
+@keyframes orbit-rev {
+  to { transform: rotate(-360deg); }
+}
 .animate-float-y { animation: float-y 5.5s ease-in-out infinite; }
+/* قمرهای رادار کشف: حلقه می‌چرخد و هر قمر وارونه می‌چرخد تا ایستاده بماند */
+.animate-orbit { animation: orbit 22s linear infinite; }
+.animate-orbit-rev { animation: orbit-rev 22s linear infinite; }
 .animate-spin-slower { animation: spin-slower 26s linear infinite; }
 .animate-spin-rev { animation: spin-rev 20s linear infinite; }
 .radar-sweep { animation: radar-sweep 2.4s linear infinite; }

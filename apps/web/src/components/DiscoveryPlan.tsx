@@ -19,6 +19,8 @@ export interface DiscoveryPlanDto {
   queries?: string[]; estimate: PlanEstimate | null; dailyCapRemainingUsd: number | null; needsConfirm: boolean;
   /** مدل مؤثر هر مرحله و مدل‌های جست‌وجوی همین اجرا */
   models?: { query: string | null; scoring: string | null; profile: string | null }; searchModels?: string[];
+  /** مدل‌های جست‌وجوی این اجرا که دفعهٔ قبل از این سرور ۴۰۳ گرفتند */
+  blockedModels?: string[];
 }
 /** تغییر مدل برای همین اجرا؛ null = برگشت به پیش‌فرض */
 export interface ModelsPatch { query?: string | null; scoring?: string | null; profile?: string | null; search?: string[] }
@@ -33,8 +35,10 @@ const OTHER = "__other__";
  * مودال پیش از کشف هوشمند: اگر نیاز مبهم است ۲ تا ۳ سوال چندگزینه‌ای (یکی‌یکی)، بعد برآورد هزینهٔ دلاری و تصمیم کاربر برای ادامه.
  * پاسخ‌ها را والد روی نیاز ذخیره می‌کند و برنامهٔ تازه (با برآورد تازه) برمی‌گرداند.
  */
-export function DiscoveryPlanModal({ plan, starting, phrases, onClose, onSubmitAnswers, onSavePhrases, onChangeModels, onStart }: {
+export function DiscoveryPlanModal({ plan, starting, phrases, focusModels = false, onClose, onSubmitAnswers, onSavePhrases, onChangeModels, onStart }: {
   plan: DiscoveryPlanDto | null; starting: boolean; phrases: PhrasesCtl; onClose: () => void;
+  /** از کارت خطا: مستقیم مرحلهٔ هزینه با بخش مدل‌ها باز */
+  focusModels?: boolean;
   /** عبارت‌ها ذخیره می‌شوند و برنامهٔ تازه (با برآورد تازه) برمی‌گردد */
   onSavePhrases: () => Promise<DiscoveryPlanDto>;
   onSubmitAnswers: (answers: BriefAnswerDto[]) => Promise<DiscoveryPlanDto>;
@@ -53,7 +57,7 @@ export function DiscoveryPlanModal({ plan, starting, phrases, onClose, onSubmitA
   // هر بار که مودال باز می‌شود از اول شروع می‌کنیم؛ تازه‌شدن برنامه وسط کار (مثلاً برآورد جدید) مرحلهٔ فعلی را به‌هم نمی‌زند
   const open = !!plan;
   useEffect(() => {
-    setStep(plan?.vague && plan.questions.length ? "questions" : "phrases");
+    setStep(focusModels ? "cost" : plan?.vague && plan.questions.length ? "questions" : "phrases");
     setI(0); setPicked({}); setOther({}); setSkippedAll(false); setSaving(false); setError(null);
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (plan) setP(plan); }, [plan]);
@@ -129,19 +133,19 @@ export function DiscoveryPlanModal({ plan, starting, phrases, onClose, onSubmitA
           </FormActions>
         </div>
       ) : (
-        <CostStep plan={p} starting={starting} skippedAll={skippedAll} onClose={onClose} onChangeModels={async (patch) => { const next = await onChangeModels(patch); setP(next); }} onStart={(acceptedUsd) => onStart({ acceptedUsd, force: skippedAll })} />
+        <CostStep plan={p} focusModels={focusModels} starting={starting} skippedAll={skippedAll} onClose={onClose} onChangeModels={async (patch) => { const next = await onChangeModels(patch); setP(next); }} onStart={(acceptedUsd) => onStart({ acceptedUsd, force: skippedAll })} />
       )}
     </Modal>
   );
 }
 
-function CostStep({ plan, starting, skippedAll, onClose, onChangeModels, onStart }: { plan: DiscoveryPlanDto; starting: boolean; skippedAll: boolean; onClose: () => void; onChangeModels: (patch: ModelsPatch) => Promise<void>; onStart: (acceptedUsd: number | null) => void }) {
+function CostStep({ plan, focusModels, starting, skippedAll, onClose, onChangeModels, onStart }: { plan: DiscoveryPlanDto; focusModels: boolean; starting: boolean; skippedAll: boolean; onClose: () => void; onChangeModels: (patch: ModelsPatch) => Promise<void>; onStart: (acceptedUsd: number | null) => void }) {
   const e = plan.estimate;
   const canConfigure = useCan()("discovery.configure");
-  const [modelsOpen, setModelsOpen] = useState(false);
+  const [modelsOpen, setModelsOpen] = useState(focusModels || !!plan.blockedModels?.length);
   const [recalc, setRecalc] = useState(false);
   /** فقط یک ردیف مدل هم‌زمان باز است */
-  const [editing, setEditing] = useState<"search" | "query" | "scoring" | "profile" | null>(null);
+  const [editing, setEditing] = useState<"search" | "query" | "scoring" | "profile" | null>(focusModels || plan.blockedModels?.length ? "search" : null);
   const change = async (patch: ModelsPatch) => { setRecalc(true); try { await onChangeModels(patch); } finally { setRecalc(false); } };
   const free = !e || e.usdTypical <= 0;
   const overCap = !free && plan.dailyCapRemainingUsd != null && e.usdMax > plan.dailyCapRemainingUsd;
@@ -155,6 +159,12 @@ function CostStep({ plan, starting, skippedAll, onClose, onChangeModels, onStart
         </div>
       </header>
 
+      {!!plan.blockedModels?.length && (
+        <p className="flex items-start gap-2 rounded-xl bg-rose-soft/10 px-3 py-2 text-[11.5px] font-bold leading-5 text-rose-deep">
+          <CircleAlert size={14} className="mt-0.5 shrink-0" />
+          <span>آخرین جست‌وجو با {plan.blockedModels.map((m) => shortModel(m)).join("، ")} از این سرور ۴۰۳ گرفت و احتمالاً نتیجه‌ای نمی‌دهد. در «تغییر مدل‌ها» مدل دیگری برای جست‌وجوی فروشگاه انتخاب کنید.</span>
+        </p>
+      )}
       {!free && e && (
         <>
           <div className={`space-y-4 transition-opacity motion-reduce:transition-none ${recalc ? "pointer-events-none opacity-50" : ""}`}>

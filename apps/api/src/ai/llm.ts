@@ -6,7 +6,7 @@ import { readSecret, readSetting } from "../routes/settings";
 
 export class AiError extends Error {
   /** درخواست پیش از رسیدن به مدل رد شد (دیوار آتش جلوی سرویس، معمولاً به‌خاطر محتوای متن) */
-  constructor(message: string, public blocked = false) { super(message); }
+  constructor(message: string, public blocked = false, public status?: number) { super(message); }
 }
 export const DEFAULT_BASE = "https://openrouter.ai/api/v1";
 
@@ -100,7 +100,7 @@ export async function chatJsonDetailed(deps: AppDeps, purpose: string, system: s
   } | null;
   if (!res.ok) {
     const detail = data?.error?.message ?? raw.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim().slice(0, 160);
-    throw new AiError(friendlyAiError(res.status, model, detail), res.status === 403 && !data?.error?.message);
+    throw new AiError(friendlyAiError(res.status, model, detail), res.status === 403 && !data?.error?.message, res.status);
   }
   const usage: ChatUsage = { model: data?.model ?? model, promptTokens: data?.usage?.prompt_tokens ?? 0, completionTokens: data?.usage?.completion_tokens ?? 0, costUsd: Number(data?.usage?.cost ?? 0), ms: Date.now() - started };
   await deps.db.insert(aiUsage).values({ purpose, model: usage.model, promptTokens: usage.promptTokens, completionTokens: usage.completionTokens, costUsd: String(usage.costUsd), requestId: opts.requestId ?? null, jobId: opts.jobId ?? null });
