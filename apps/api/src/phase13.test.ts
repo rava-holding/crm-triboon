@@ -358,4 +358,24 @@ describe.skipIf(!url)("discovery queue, parallel sources, ranking, clarification
       expect((await req(path, { method, cookie: admin, body })).status).toBe(400);
     }
   });
+  it("names an approved supplier after the shop, falling back to the domain, and backfills old domain-named ones", async () => {
+    mockNetwork();
+    searches["a/model-a"] = { cite: ["https://nm-1.ir/"], shops: [{ name: "فروشگاه شقایق", domain: "nm-1.ir" }, { name: "nm-2.ir", domain: "nm-2.ir" }] };
+    const id = await newRequest("هیتر تابشی برقی دیواری");
+    expect((await start(id)).status).toBe(202);
+    const d = await finished(id);
+    await req("/api/discovery/decide", { method: "POST", cookie: admin, body: { ids: d.candidates.map((c: any) => c.id), action: "approve" } });
+    const nameOf = async (domain: string) => (await db.execute<{ name: string }>(sql`select name from suppliers where domain = ${domain}`))[0]?.name;
+    expect(await nameOf("nm-1.ir")).toBe("فروشگاه شقایق");
+    expect(await nameOf("nm-2.ir")).toBe("nm-2.ir"); // نام معلوم نیست ← دامنه
+
+    // مایگریشن: تأمین‌کنندهٔ قدیمیِ هم‌نام با دامنه، از نام کاندیدش نام می‌گیرد؛ نام دستی دست نمی‌خورد
+    await db.execute(sql`update suppliers set name = domain where domain = 'nm-1.ir'`);
+    await db.execute(sql`insert into suppliers (name, name_key, domain, source) values ('نام دستی', 'manual-name', 'manual-shop.ir', 'manual')`);
+    const { readFileSync } = await import("node:fs");
+    const sqlText = readFileSync(new URL("../drizzle/0039_supplier_names_from_discovery.sql", import.meta.url), "utf8");
+    for (const stmt of sqlText.split("--> statement-breakpoint")) if (stmt.replace(/--.*$/gm, "").trim()) await db.execute(sql.raw(stmt));
+    expect(await nameOf("nm-1.ir")).toBe("فروشگاه شقایق");
+    expect(await nameOf("manual-shop.ir")).toBe("نام دستی");
+  });
 });

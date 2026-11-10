@@ -27,6 +27,19 @@ export async function queryModelOverride(deps: AppDeps): Promise<string | undefi
   return String(await readSetting(deps.db, "ai.queryModel") ?? "").trim() || undefined;
 }
 
+/** خطای سرویس هوش مصنوعی را به پیام فارسیِ قابل‌اقدام تبدیل می‌کند؛ متن فنی ته پیام می‌ماند. */
+export function friendlyAiError(status: number, model: string, detail: string): string {
+  const tail = detail ? ` (${detail})` : "";
+  switch (status) {
+    case 401: return `کلید OpenRouter معتبر نیست؛ آن را در تنظیمات هوش مصنوعی بررسی کنید${tail}`;
+    case 402: return `اعتبار حساب OpenRouter تمام شده؛ حساب را شارژ کنید${tail}`;
+    case 403: return `مدل «${model}» از این سرور در دسترس نیست (۴۰۳: محدودیت منطقه یا سیاست امنیتی). مدل دیگری انتخاب کنید (مثلاً از OpenAI) یا رلهٔ خارج از ایران را در تنظیمات هوش مصنوعی بگذارید${tail}`;
+    case 404: return `مدل «${model}» پیدا نشد؛ شناسه را بررسی کنید یا مدل دیگری انتخاب کنید${tail}`;
+    case 429: return `تعداد درخواست‌ها به سقف رسید؛ کمی بعد دوباره تلاش کنید${tail}`;
+    default: return `خطای سرویس هوش مصنوعی ${status} برای مدل «${model}»${tail}`;
+  }
+}
+
 export async function spentTodayUsd(db: Db): Promise<number> {
   const start = new Date(); start.setUTCHours(0, 0, 0, 0);
   const [r] = await db.select({ total: sql<string>`coalesce(sum(${aiUsage.costUsd}), 0)::text` }).from(aiUsage).where(and(gte(aiUsage.at, start)));
@@ -87,7 +100,7 @@ export async function chatJsonDetailed(deps: AppDeps, purpose: string, system: s
   } | null;
   if (!res.ok) {
     const detail = data?.error?.message ?? raw.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim().slice(0, 160);
-    throw new AiError(`خطای سرویس هوش مصنوعی ${res.status}${detail ? `: ${detail}` : ""}`, res.status === 403 && !data?.error?.message);
+    throw new AiError(friendlyAiError(res.status, model, detail), res.status === 403 && !data?.error?.message);
   }
   const usage: ChatUsage = { model: data?.model ?? model, promptTokens: data?.usage?.prompt_tokens ?? 0, completionTokens: data?.usage?.completion_tokens ?? 0, costUsd: Number(data?.usage?.cost ?? 0), ms: Date.now() - started };
   await deps.db.insert(aiUsage).values({ purpose, model: usage.model, promptTokens: usage.promptTokens, completionTokens: usage.completionTokens, costUsd: String(usage.costUsd), requestId: opts.requestId ?? null, jobId: opts.jobId ?? null });

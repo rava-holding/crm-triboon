@@ -2,7 +2,7 @@ import { and, eq, inArray, sql } from "drizzle-orm";
 import { bestTextMatch } from "@triboon/shared";
 import type { AppDeps } from "../context";
 import type { Db } from "../db/client";
-import { aiConfig, chatJsonDetailed } from "../ai/llm";
+import { aiConfig, chatJsonDetailed, queryModelOverride } from "../ai/llm";
 import { companyProfiles, supplierProductSuggestions, supplierProducts, suppliers } from "../db/schema";
 
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
@@ -84,7 +84,7 @@ export async function suggestSupplierProducts(deps: AppDeps, supplierId: string)
   const { reply } = await chatJsonDetailed(deps, "catalog_tag", SYSTEM, JSON.stringify({
     company: { name: s.name, domain: s.domain, activity: prof?.activity ?? undefined, summary: prof?.summary?.slice(0, 1200) ?? undefined, notes: s.notes?.slice(0, 300) || undefined },
     catalog: picked.map((p) => ({ productId: p.id, name: p.name, category: p.path ?? undefined, keywords: p.keywords.slice(0, 6) })),
-  }), { timeoutMs: 60_000 });
+  }), { timeoutMs: 60_000, model: await queryModelOverride(deps) });
   const items = ((reply as { items?: { productId?: unknown; confidence?: unknown; reason?: unknown }[] }).items ?? [])
     .filter((x): x is { productId: number; confidence: number; reason?: unknown } => Number.isInteger(x.productId) && valid.has(x.productId as number) && typeof x.confidence === "number" && x.confidence >= MIN_CONFIDENCE);
   const uniq = [...new Map(items.map((x) => [x.productId, x])).values()];

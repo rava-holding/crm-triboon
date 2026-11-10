@@ -1,7 +1,7 @@
-import { eq, inArray } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { normalizePhone, type CompanyProfileDto } from "@triboon/shared";
 import type { AppDeps } from "../context";
-import { aiConfig, chatJsonDetailed } from "../ai/llm";
+import { aiConfig, chatJsonDetailed, queryModelOverride } from "../ai/llm";
 import { companyProfiles, contacts, suppliers } from "../db/schema";
 import { suggestSupplierProducts } from "../catalog/tagging";
 import { reachSearch } from "../integrations/reach";
@@ -121,7 +121,7 @@ async function research(deps: AppDeps, domain: string, name: string, requestId?:
 
   let ai: { name?: unknown; summary?: unknown; activity?: unknown; foundedYear?: unknown; addresses?: unknown } = {};
   if (await aiConfig(deps)) {
-    const { reply } = await chatJsonDetailed(deps, "company_profile", SYSTEM, JSON.stringify({ domain, nameSeen: name, sitePages: pages, otherSources: outside.slice(0, 5) }), { requestId, timeoutMs: 60_000, model });
+    const { reply } = await chatJsonDetailed(deps, "company_profile", SYSTEM, JSON.stringify({ domain, nameSeen: name, sitePages: pages, otherSources: outside.slice(0, 5) }), { requestId, timeoutMs: 60_000, model: model ?? (await queryModelOverride(deps)) });
     ai = reply as typeof ai;
   }
   const str = (v: unknown, max: number) => (typeof v === "string" && v.trim() ? v.trim().slice(0, max) : null);
@@ -140,6 +140,8 @@ export async function enrichDomain(deps: AppDeps, domain: string, name: string, 
     const row = await research(deps, domain, name, requestId, model);
     await deps.db.update(companyProfiles).set(row).where(eq(companyProfiles.domain, domain));
     await syncProfileContacts(deps, domain);
+    // تأمین‌کننده‌ای که فقط با دامنه ثبت شده، بعد از تحقیق نام برندش را می‌گیرد (نام دستی کاربر هرگز عوض نمی‌شود)
+    if (row.name && row.name.trim().toLowerCase() !== domain) await deps.db.update(suppliers).set({ name: row.name.trim().slice(0, 120) }).where(and(eq(suppliers.domain, domain), eq(suppliers.name, domain)));
     // پروفایل تازه ← پیشنهاد محصول برای تأمین‌کنندهٔ هم‌دامنه؛ هر خطایی فقط همین کار را رد می‌کند
     const [sup] = await deps.db.select({ id: suppliers.id }).from(suppliers).where(eq(suppliers.domain, domain));
     if (sup) await suggestSupplierProducts(deps, sup.id).catch(() => undefined);
