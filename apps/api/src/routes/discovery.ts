@@ -13,7 +13,7 @@ import { requestCancel } from "../discovery/queue";
 import { blockedSearchModels, sourcesAvailable, usableSources } from "../discovery/availability";
 import { isForeignDomain, isMarketplace } from "../discovery/sources";
 import { readSetting } from "./settings";
-import { normalizeDomain } from "@triboon/shared";
+import { normalizeDomain, WEB_RESULTS_DEFAULT } from "@triboon/shared";
 import { loadProfile } from "../scoring/profiles";
 import { scoringProfiles as scoringProfilesT } from "../db/schema";
 import { loadNeed } from "../scoring/need";
@@ -95,7 +95,7 @@ export function discoveryRoutes(deps: AppDeps) {
       // کاربر برآورد هزینه را دیده و پذیرفته (acceptedUsd): اگر هزینهٔ فعلی خیلی بالاتر از آن شده، دوباره تأیید می‌گیریم؛ وگرنه برآورد با کشف ذخیره می‌شود و بودجهٔ سخت می‌سازد
       let estimate: Awaited<ReturnType<typeof estimateDiscovery>> | null = null;
       if (acceptedUsd !== undefined) {
-        estimate = await estimateDiscovery(deps, requestId, runCfg, { queryModel, scoringModel: models?.scoring, profileModel: models?.profile });
+        estimate = await estimateDiscovery(deps, requestId, runCfg, { phrases: plan.queries.length, queryModel, scoringModel: models?.scoring, profileModel: models?.profile });
         if (estimate.usdTypical > acceptedUsd * 1.5 + 0.01) {
           throw new HTTPException(409, { res: Response.json({ error: "هزینهٔ احتمالی کشف از مقداری که تأیید کردید بیشتر شده؛ دوباره تأیید کنید", needsConfirm: true, estimate }, { status: 409 }) });
         }
@@ -128,13 +128,14 @@ export function discoveryRoutes(deps: AppDeps) {
       const blocked = await blockedSearchModels(db);
       const plan = await prepareQueries(deps, requestId, forQuery, false, { model: queryModel });
       const questions = plan.specific ? null : await generateQuestions(deps, requestId, forQuery, plan.reason, { model: queryModel });
-      const estimate = await estimateDiscovery(deps, requestId, cfg, { generateQueries: !plan.specific, queryModel, scoringModel: models?.scoring, profileModel: models?.profile });
+      const estimate = await estimateDiscovery(deps, requestId, cfg, { phrases: plan.queries.length || undefined, generateQueries: !plan.specific, queryModel, scoringModel: models?.scoring, profileModel: models?.profile });
       return c.json({
         mode: "builtin", vague: !plan.specific, reason: plan.reason, questions: questions?.questions ?? [], questionsSource: questions?.source ?? null,
         queries: plan.queries, estimate, dailyCapRemainingUsd: await dailyCapRemainingUsd(deps), needsConfirm: estimate.usdTypical > 0,
         // مدل مؤثر هر مرحله (برای نمایش در انتخابگرها) و مدل‌های جست‌وجوی این اجرا
         models: { query: queryModel ?? (await queryModelOverride(deps)) ?? (await aiConfig(deps))?.model ?? null, scoring: models?.scoring ?? (await aiConfig(deps))?.model ?? null, profile: models?.profile ?? (await queryModelOverride(deps)) ?? (await aiConfig(deps))?.model ?? null },
         searchModels: cfg.sources.ai ? cfg.sources.aiModels : [],
+        webResults: cfg.sources.webResults ?? WEB_RESULTS_DEFAULT,
         // مدل‌های جست‌وجوی این اجرا که دفعهٔ قبل از این سرور ۴۰۳ گرفتند
         blockedModels: cfg.sources.ai ? cfg.sources.aiModels.filter((m) => blocked.has(m)) : [],
       });

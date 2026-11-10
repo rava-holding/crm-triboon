@@ -1,5 +1,5 @@
 import { desc, eq, gte, sql } from "drizzle-orm";
-import { aiCriteria, type ScoringConfig } from "@triboon/shared";
+import { aiCriteria, WEB_RESULTS_DEFAULT, type ScoringConfig } from "@triboon/shared";
 import type { AppDeps } from "../context";
 import { aiConfig, queryModelOverride, spentTodayUsd } from "../ai/llm";
 import { aiUsage, discoveryCandidates, discoveryJobs } from "../db/schema";
@@ -29,13 +29,12 @@ const FALLBACK_PRICE = { prompt: 0.3, completion: 2.5 };
  * تطبیق داده شود؛ مصرف واقعی ai_usage (که هزینهٔ افزونه را هم دارد) بعد از ۵ کشف جای آن را می‌گیرد.
  */
 export const WEB_PLUGIN_USD_PER_RESULT = 0.004;
-const WEB_RESULTS = 8;
 /** تعداد کاندیدی که اگر سابقه نباشد انتظار می‌رود */
 const DEFAULT_CANDIDATES = 60;
 
 const round = (n: number) => Math.round(n * 1e4) / 1e4;
 
-export async function estimateDiscovery(deps: AppDeps, _requestId: number, cfg: ScoringConfig, opts: { generateQueries?: boolean; queryModel?: string; scoringModel?: string; profileModel?: string } = {}): Promise<Estimate> {
+export async function estimateDiscovery(deps: AppDeps, _requestId: number, cfg: ScoringConfig, opts: { phrases?: number; generateQueries?: boolean; queryModel?: string; scoringModel?: string; profileModel?: string } = {}): Promise<Estimate> {
   const { db } = deps;
   const ai = await aiConfig(deps);
   if (!ai) return { usdMin: 0, usdTypical: 0, usdMax: 0, basis: "price", items: [] };
@@ -68,7 +67,9 @@ export async function estimateDiscovery(deps: AppDeps, _requestId: number, cfg: 
     for (const m of cfg.sources.aiModels) {
       // مدل‌ها با نام خودشان در ai_usage می‌نشینند (گاهی با پسوند نسخه)؛ پیشوند را هم قبول می‌کنیم
       const hist = history("ai_search", m) ?? (() => { const r = rows.find((x) => x.purpose === "ai_search" && x.model.startsWith(m) && x.n >= MIN_HISTORY && Number(x.avg) > 0); return r ? Number(r.avg) : null; })();
-      add(`ai_search:${m}`, `جست‌وجوی هوش مصنوعی «${m}»`, m, 1, hist, byTokens(m, 6000, 1500) + WEB_PLUGIN_USD_PER_RESULT * WEB_RESULTS);
+      // هر عبارت یک پرسش جداست؛ سابقهٔ ai_search میانگین هر پرسش با ۸ نتیجهٔ وب است و برای تعداد دیگر معتبر نیست
+      const webResults = cfg.sources.webResults ?? WEB_RESULTS_DEFAULT;
+      add(`ai_search:${m}`, `جست‌وجوی هوش مصنوعی «${m}»`, m, Math.max(1, Math.min(4, opts.phrases ?? 4)), webResults === WEB_RESULTS_DEFAULT ? hist : null, byTokens(m, 6000, 1500) + WEB_PLUGIN_USD_PER_RESULT * webResults);
     }
   }
 
