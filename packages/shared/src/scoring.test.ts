@@ -62,8 +62,22 @@ describe("scoring engine", () => {
     // بدون پاسخ هوشمند، معیار در محاسبه نمی‌آید (نه امتیاز می‌دهد نه کم می‌کند)
     const mixed = { ...defaultScoringConfig(), criteria: [makeCriterion("product_match", { id: "pm", weight: 50 }), c] };
     const res = scoreCandidate(mixed, { name: "a", domain: "a.ir", exactProduct: true });
-    expect(res.score).toBe(100);
+    expect(res.score).toBe(98); // یک‌سوم وزن‌ها داده دارد: کمی کمتر از ۱۰۰ چون اعتماد کامل نیست
     expect(res.breakdown.find((b) => b.id === "ai1")!.skipped).toBe(true);
+  });
+
+  it("a single available criterion cannot reach 100: low data coverage lowers confidence", () => {
+    const cfg = defaultScoringConfig();
+    const thin = scoreCandidate(cfg, { name: "a", domain: "a.ir", sources: ["ai:x"], textMatch: 1 });
+    expect(thin.breakdown.filter((b) => !b.skipped).length).toBeLessThanOrEqual(2); // فقط یکی دو معیار داده دارند
+    expect(thin.score).toBeLessThan(90);
+    expect(thin.confidence).toBeLessThan(1);
+    // با پاسخ هوشمند و چند منبع، داده کافی است و ۱۰۰ ممکن می‌شود
+    const rich = scoreCandidate(cfg, { name: "a", domain: "a.ir", sources: ["ai:x", "torob"], searchedSources: 2, rank: 1, textMatch: 1, external: { ai_relevance: { value: 1 } } });
+    expect(rich.confidence).toBe(1);
+    expect(rich.score).toBeGreaterThan(thin.score);
+    // بی‌تطابق بودن با نیاز هم‌چنان امتیاز را خیلی پایین نگه می‌دارد
+    expect(scoreCandidate(cfg, { name: "a", domain: "a.ir", sources: ["ai:x"], textMatch: 0 }).score).toBeLessThan(15);
   });
 
   it("sanitizes untrusted configs and applies per-run overrides without mutating the profile", () => {
