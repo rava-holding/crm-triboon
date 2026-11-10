@@ -598,6 +598,8 @@ export const discoveryJobs = pgTable("discovery_jobs", {
   estimate: jsonb("estimate").$type<Record<string, unknown> | null>(),
   /** هزینهٔ واقعی هوش مصنوعی این کشف */
   costUsd: numeric("cost_usd", { precision: 12, scale: 6 }),
+  /** مدل‌هایی که کاربر فقط برای همین اجرا انتخاب کرده: امتیازدهی هوشمند و تحقیق شرکت (خالی = مدل اصلی) */
+  runModels: jsonb("run_models").$type<{ scoring?: string; profile?: string } | null>(),
 }, (t) => [
   index("discovery_jobs_request_idx").on(t.requestId, t.id),
   uniqueIndex("discovery_jobs_active_uq").on(t.requestId).where(sql`active`),

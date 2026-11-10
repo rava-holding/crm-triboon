@@ -35,7 +35,7 @@ const DEFAULT_CANDIDATES = 60;
 
 const round = (n: number) => Math.round(n * 1e4) / 1e4;
 
-export async function estimateDiscovery(deps: AppDeps, _requestId: number, cfg: ScoringConfig, opts: { generateQueries?: boolean; queryModel?: string } = {}): Promise<Estimate> {
+export async function estimateDiscovery(deps: AppDeps, _requestId: number, cfg: ScoringConfig, opts: { generateQueries?: boolean; queryModel?: string; scoringModel?: string; profileModel?: string } = {}): Promise<Estimate> {
   const { db } = deps;
   const ai = await aiConfig(deps);
   if (!ai) return { usdMin: 0, usdTypical: 0, usdMax: 0, basis: "price", items: [] };
@@ -83,13 +83,15 @@ export async function estimateDiscovery(deps: AppDeps, _requestId: number, cfg: 
     }
     expected = Math.min(expected, 120);
     const batches = Math.ceil(expected / AI_BATCH);
-    const perBatch = byTokens(ai.model, 500 + AI_BATCH * (180 + (cfg.fetchSites ? 150 : 0)), AI_BATCH * crit.length * 45);
-    add("discovery_score", "امتیازدهی هوشمند کاندیدها", ai.model, batches, history("discovery_score", ai.model), perBatch);
+    const sModel = opts.scoringModel ?? ai.model;
+    const perBatch = byTokens(sModel, 500 + AI_BATCH * (180 + (cfg.fetchSites ? 150 : 0)), AI_BATCH * crit.length * 45);
+    add("discovery_score", "امتیازدهی هوشمند کاندیدها", sModel, batches, history("discovery_score", sModel), perBatch);
   }
 
   // تحقیق دربارهٔ شرکت‌های برتر (پس از کشف، در پس‌زمینه)
   const top = Number(await readSetting(db, "discovery.enrichTop"));
-  if (top > 0) add("company_profile", "تحقیق دربارهٔ شرکت‌های برتر", ai.model, Math.round(top * 0.7), history("company_profile", ai.model), byTokens(ai.model, 3500, 450));
+  const pModel = opts.profileModel ?? ai.model;
+  if (top > 0) add("company_profile", "تحقیق دربارهٔ شرکت‌های برتر", pModel, Math.round(top * 0.7), history("company_profile", pModel), byTokens(pModel, 3500, 450));
 
   const typical = round(items.reduce((s, i) => s + i.usd, 0));
   const fromHistory = items.some((i) => i.basis === "history");

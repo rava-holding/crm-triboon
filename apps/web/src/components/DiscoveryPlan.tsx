@@ -1,8 +1,10 @@
-import { useEffect, useState } from "react";
-import { ArrowLeft, Check, CircleDollarSign, Loader2, Sparkles } from "lucide-react";
+import { useEffect, useState, type ReactNode } from "react";
+import { ArrowLeft, Check, ChevronDown, CircleDollarSign, Loader2, Sparkles } from "lucide-react";
 import { faNum } from "@triboon/shared";
 import { FormActions, Modal } from "./ui";
 import { shortModel } from "../lib/scoring";
+import { useCan } from "../lib/auth";
+import { ModelPicker, suggestedForPrep } from "./ModelPicker";
 
 /** خروجی `POST /discovery/:id/plan`: آیا نیاز مبهم است (سوال‌های چندگزینه‌ای) و کشف چند دلار خرج دارد. */
 export interface PlanEstimate {
@@ -14,7 +16,11 @@ export interface DiscoveryPlanDto {
   mode: "builtin" | "agent"; vague: boolean; reason: string | null;
   questions: ClarifyQuestionDto[]; questionsSource?: "ai" | "template" | null;
   queries?: string[]; estimate: PlanEstimate | null; dailyCapRemainingUsd: number | null; needsConfirm: boolean;
+  /** مدل مؤثر هر مرحله و مدل‌های جست‌وجوی همین اجرا */
+  models?: { query: string | null; scoring: string | null; profile: string | null }; searchModels?: string[];
 }
+/** تغییر مدل برای همین اجرا؛ null = برگشت به پیش‌فرض */
+export interface ModelsPatch { query?: string | null; scoring?: string | null; profile?: string | null; search?: string[] }
 export interface BriefAnswerDto { question: string; answer: string }
 
 /** دلار با دو رقم اعشار و ارقام فارسی؛ زیر یک سنت «کمتر از…». */
@@ -26,9 +32,10 @@ const OTHER = "__other__";
  * مودال پیش از کشف هوشمند: اگر نیاز مبهم است ۲ تا ۳ سوال چندگزینه‌ای (یکی‌یکی)، بعد برآورد هزینهٔ دلاری و تصمیم کاربر برای ادامه.
  * پاسخ‌ها را والد روی نیاز ذخیره می‌کند و برنامهٔ تازه (با برآورد تازه) برمی‌گرداند.
  */
-export function DiscoveryPlanModal({ plan, starting, onClose, onSubmitAnswers, onStart }: {
+export function DiscoveryPlanModal({ plan, starting, onClose, onSubmitAnswers, onChangeModels, onStart }: {
   plan: DiscoveryPlanDto | null; starting: boolean; onClose: () => void;
   onSubmitAnswers: (answers: BriefAnswerDto[]) => Promise<DiscoveryPlanDto>;
+  onChangeModels: (patch: ModelsPatch) => Promise<DiscoveryPlanDto>;
   onStart: (opts: { acceptedUsd: number | null; force: boolean }) => void;
 }) {
   const [p, setP] = useState<DiscoveryPlanDto | null>(plan);
@@ -40,11 +47,13 @@ export function DiscoveryPlanModal({ plan, starting, onClose, onSubmitAnswers, o
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // هر بار که مودال برای برنامهٔ تازه‌ای باز می‌شود از اول شروع می‌کنیم
+  // هر بار که مودال باز می‌شود از اول شروع می‌کنیم؛ تازه‌شدن برنامه وسط کار (مثلاً برآورد جدید) مرحلهٔ فعلی را به‌هم نمی‌زند
+  const open = !!plan;
   useEffect(() => {
-    setP(plan); setStep(plan?.vague && plan.questions.length ? "questions" : "cost");
+    setStep(plan?.vague && plan.questions.length ? "questions" : "cost");
     setI(0); setPicked({}); setOther({}); setSkippedAll(false); setSaving(false); setError(null);
-  }, [plan]);
+  }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (plan) setP(plan); }, [plan]);
 
   if (!p) return <Modal open={false} onClose={onClose}>{null}</Modal>;
   const q = p.questions[i];
@@ -67,7 +76,7 @@ export function DiscoveryPlanModal({ plan, starting, onClose, onSubmitAnswers, o
     <Modal open={!!plan} onClose={onClose} label="آماده‌سازی کشف هوشمند">
       {step === "questions" && q ? (
         <div className="space-y-4">
-          <header className="space-y-1 ps-10">
+          <header className="space-y-1 pe-10">
             <p className="flex items-center gap-1.5 text-[10.5px] font-black text-vio"><Sparkles size={12} /> برای اینکه دقیق‌تر بگردم، چند سوال کوتاه</p>
             <h3 className="text-[15px] font-black leading-7 text-navy-deep">{q.question}</h3>
             {p.reason && i === 0 && <p className="text-[11px] font-bold leading-5 text-mist">{p.reason}</p>}
@@ -98,28 +107,33 @@ export function DiscoveryPlanModal({ plan, starting, onClose, onSubmitAnswers, o
           </FormActions>
         </div>
       ) : (
-        <CostStep plan={p} starting={starting} skippedAll={skippedAll} onClose={onClose} onStart={(acceptedUsd) => onStart({ acceptedUsd, force: skippedAll })} />
+        <CostStep plan={p} starting={starting} skippedAll={skippedAll} onClose={onClose} onChangeModels={async (patch) => { const next = await onChangeModels(patch); setP(next); }} onStart={(acceptedUsd) => onStart({ acceptedUsd, force: skippedAll })} />
       )}
     </Modal>
   );
 }
 
-function CostStep({ plan, starting, skippedAll, onClose, onStart }: { plan: DiscoveryPlanDto; starting: boolean; skippedAll: boolean; onClose: () => void; onStart: (acceptedUsd: number | null) => void }) {
+function CostStep({ plan, starting, skippedAll, onClose, onChangeModels, onStart }: { plan: DiscoveryPlanDto; starting: boolean; skippedAll: boolean; onClose: () => void; onChangeModels: (patch: ModelsPatch) => Promise<void>; onStart: (acceptedUsd: number | null) => void }) {
   const e = plan.estimate;
+  const canConfigure = useCan()("discovery.configure");
+  const [modelsOpen, setModelsOpen] = useState(false);
+  const [recalc, setRecalc] = useState(false);
+  const change = async (patch: ModelsPatch) => { setRecalc(true); try { await onChangeModels(patch); } finally { setRecalc(false); } };
   const free = !e || e.usdTypical <= 0;
   const overCap = !free && plan.dailyCapRemainingUsd != null && e.usdMax > plan.dailyCapRemainingUsd;
   return (
     <div className="space-y-4">
-      <header className="flex items-start gap-3 ps-10">
-        <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-vio/10 text-vio"><CircleDollarSign size={17} /></span>
-        <div className="min-w-0">
-          <h3 className="text-[15px] font-black text-navy-deep">{free ? "کشف آماده است" : "هزینهٔ احتمالی این کشف"}</h3>
-          <p className="text-[11px] font-bold leading-5 text-mist">{free ? "این اجرا هزینهٔ هوش مصنوعی ندارد." : "این مبلغ فقط برآورد است؛ هزینهٔ واقعی بعد از پایان کشف همین‌جا نوشته می‌شود."}</p>
+      <header className="flex items-center gap-3 pe-10">
+        <span className="grid size-11 shrink-0 place-items-center rounded-2xl bg-vio/10 text-vio"><CircleDollarSign size={20} /></span>
+        <div className="min-w-0 text-start">
+          <h3 className="text-[16px] font-black leading-6 text-navy-deep">{free ? "کشف آماده است" : "هزینهٔ احتمالی این کشف"}</h3>
+          <p className="text-[11.5px] font-bold leading-5 text-mist">{free ? "این اجرا هزینهٔ هوش مصنوعی ندارد." : "این مبلغ فقط برآورد است؛ هزینهٔ واقعی بعد از پایان کشف همین‌جا نوشته می‌شود."}</p>
         </div>
       </header>
 
       {!free && e && (
         <>
+          <div className={`space-y-4 transition-opacity motion-reduce:transition-none ${recalc ? "pointer-events-none opacity-50" : ""}`}>
           <div className="rounded-2xl bg-surface/60 p-4 text-center">
             <p className="text-[28px] font-black leading-none text-navy-deep" dir="ltr">≈ {fmtUsd(e.usdTypical)}</p>
             <p className="mt-2 text-[11px] font-bold text-mist">معمولاً بین <b dir="ltr">{fmtUsd(e.usdMin)}</b> تا <b dir="ltr">{fmtUsd(e.usdMax)}</b></p>
@@ -139,6 +153,32 @@ function CostStep({ plan, starting, skippedAll, onClose, onStart }: { plan: Disc
               {overCap ? "ممکن است به سقف هزینهٔ امروز برسد و بعضی مرحله‌ها اجرا نشوند. " : ""}باقی‌ماندهٔ سقف روزانهٔ هوش مصنوعی: <b dir="ltr">{fmtUsd(plan.dailyCapRemainingUsd)}</b>
             </p>
           )}
+          </div>
+
+          <div className="rounded-2xl border border-navy/10">
+            <button type="button" onClick={() => setModelsOpen((o) => !o)} aria-expanded={modelsOpen} className="flex w-full items-center gap-2 px-3 py-2.5 text-[12px] font-extrabold text-navy">
+              <Sparkles size={13} className="text-vio" /> تغییر مدل‌ها برای این اجرا
+              {recalc && <Loader2 size={12} className="animate-spin text-mist" />}
+              <ChevronDown size={14} className={`ms-auto text-mist transition-transform motion-reduce:transition-none ${modelsOpen ? "rotate-180" : ""}`} />
+            </button>
+            {modelsOpen && (
+              <div className="space-y-4 border-t border-navy/10 p-3">
+                <p className="text-[10.5px] font-bold leading-5 text-mist">هر تغییر برآورد هزینه را دوباره حساب می‌کند. مدل‌های «پیشنهادی» برای کارهای متنی سبک ارزان و مناسب‌اند؛ جست‌وجوی فروشگاه مدلی با وب‌سرچ می‌خواهد.</p>
+                <ModelField label="جست‌وجوی فروشگاه (با وب‌سرچ)" hint={canConfigure ? "تا ۵ مدل؛ هرکدام جدا جست‌وجو می‌کند و هزینهٔ خودش را دارد." : "فقط مدیر می‌تواند مدل‌های جست‌وجو را عوض کند."}>
+                  <ModelPicker value={plan.searchModels ?? []} disabled={!canConfigure} onChange={(v) => void change({ search: v })} />
+                </ModelField>
+                <ModelField label="ساخت عبارت‌ها و سوال‌ها">
+                  <ModelPicker single suggest={suggestedForPrep} value={plan.models?.query ? [plan.models.query] : []} onChange={(v) => void change({ query: v[0] ?? null })} />
+                </ModelField>
+                <ModelField label="امتیازدهی هوشمند کاندیدها">
+                  <ModelPicker single suggest={suggestedForPrep} value={plan.models?.scoring ? [plan.models.scoring] : []} onChange={(v) => void change({ scoring: v[0] ?? null })} />
+                </ModelField>
+                <ModelField label="تحقیق دربارهٔ شرکت‌های برتر">
+                  <ModelPicker single suggest={suggestedForPrep} value={plan.models?.profile ? [plan.models.profile] : []} onChange={(v) => void change({ profile: v[0] ?? null })} />
+                </ModelField>
+              </div>
+            )}
+          </div>
         </>
       )}
       {skippedAll && <p className="rounded-xl bg-gold/12 px-3 py-2 text-[11px] font-bold text-gold-deep">بدون پاسخ به سوال‌ها اجرا می‌شود؛ نتیجه ممکن است کلی‌تر باشد.</p>}
@@ -149,6 +189,16 @@ function CostStep({ plan, starting, skippedAll, onClose, onStart }: { plan: Disc
           {starting ? <><Loader2 size={13} className="animate-spin" /> در حال شروع…</> : free ? "شروع کشف" : "ادامه و شروع کشف"}
         </button>
       </FormActions>
+    </div>
+  );
+}
+
+function ModelField({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
+  return (
+    <div className="space-y-1.5">
+      <h5 className="text-[11.5px] font-extrabold text-navy">{label}</h5>
+      {children}
+      {hint && <p className="text-[10.5px] font-bold text-mist">{hint}</p>}
     </div>
   );
 }

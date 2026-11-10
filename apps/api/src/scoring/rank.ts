@@ -95,7 +95,7 @@ const cleanAnswer = (a: { value: number; note?: string }) => ({ value: Math.max(
  * معیارهای هوشمند (ai) با مدل زبانی سرور. همهٔ کاندیدها (تا ۱۲۰، به ترتیب بهترین) در دسته‌های ۲۰تایی و با ۳ دستهٔ هم‌زمان پرسیده می‌شوند؛
  * شکست یک دسته بقیه را نمی‌اندازد. اگر مدل تنظیم نباشد، معیار در محاسبه نمی‌آید.
  */
-export async function attachAiAnswers(deps: AppDeps, cfg: ScoringConfig, need: NeedContext, raws: RawCandidate[], log: (m: string) => void, requestId?: number, extra: { jobId?: number; signal?: AbortSignal } = {}): Promise<boolean> {
+export async function attachAiAnswers(deps: AppDeps, cfg: ScoringConfig, need: NeedContext, raws: RawCandidate[], log: (m: string) => void, requestId?: number, extra: { jobId?: number; signal?: AbortSignal; model?: string } = {}): Promise<boolean> {
   const crit = aiCriteria(cfg);
   if (!crit.length || !raws.length) return false;
   if (!(await aiConfig(deps))) { log("معیار هوشمند تعریف شده ولی مدل زبانی تنظیم نیست؛ این معیار در امتیاز نیامد"); return false; }
@@ -112,7 +112,7 @@ export async function attachAiAnswers(deps: AppDeps, cfg: ScoringConfig, need: N
       const b = batches[next++];
       if (extra.signal?.aborted) return;
       try {
-        const r = await askAi(deps, "discovery_score", need, questions, b.items, { requestId, jobId: extra.jobId, signal: extra.signal });
+        const r = await askAi(deps, "discovery_score", need, questions, b.items, { requestId, jobId: extra.jobId, signal: extra.signal, model: extra.model });
         if (r.siteOmitted) siteOmitted = true;
         for (const it of (r.reply as AiReply).items ?? []) {
           const raw = b.items[it.id];

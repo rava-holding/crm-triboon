@@ -89,7 +89,7 @@ const SYSTEM = `You write a short company profile for an Iranian barter sales te
 {"name":"brand name","summary":"one Persian paragraph of 3 to 5 sentences: what the company is, what it sells, who it serves, how long it has been active and its scale, only as far as the text shows","activity":"short Persian phrase for the field of work","foundedYear":number or null (Gregorian or Jalali year exactly as stated),"addresses":[{"label":"دفتر مرکزی / شعبه / کارخانه / نمایندگی","text":"full address copied from the text"}]}
 List every address, branch and office in the text. If the text says nothing about something, use null or an empty list and do not mention it in the summary.`;
 
-async function research(deps: AppDeps, domain: string, name: string, requestId?: number) {
+async function research(deps: AppDeps, domain: string, name: string, requestId?: number, model?: string) {
   const all: ExtractedContacts = { phones: [], emails: [], socials: [], subpages: [] };
   const pages: { url: string; text: string }[] = [];
   const queue = [`https://${domain}/`];
@@ -121,7 +121,7 @@ async function research(deps: AppDeps, domain: string, name: string, requestId?:
 
   let ai: { name?: unknown; summary?: unknown; activity?: unknown; foundedYear?: unknown; addresses?: unknown } = {};
   if (await aiConfig(deps)) {
-    const { reply } = await chatJsonDetailed(deps, "company_profile", SYSTEM, JSON.stringify({ domain, nameSeen: name, sitePages: pages, otherSources: outside.slice(0, 5) }), { requestId, timeoutMs: 60_000 });
+    const { reply } = await chatJsonDetailed(deps, "company_profile", SYSTEM, JSON.stringify({ domain, nameSeen: name, sitePages: pages, otherSources: outside.slice(0, 5) }), { requestId, timeoutMs: 60_000, model });
     ai = reply as typeof ai;
   }
   const str = (v: unknown, max: number) => (typeof v === "string" && v.trim() ? v.trim().slice(0, max) : null);
@@ -135,9 +135,9 @@ async function research(deps: AppDeps, domain: string, name: string, requestId?:
 }
 
 /** تحقیق یک شرکت؛ شکست فقط روی همان پروفایل ثبت می‌شود و کشف را نگه نمی‌دارد. */
-export async function enrichDomain(deps: AppDeps, domain: string, name: string, requestId?: number) {
+export async function enrichDomain(deps: AppDeps, domain: string, name: string, requestId?: number, model?: string) {
   try {
-    const row = await research(deps, domain, name, requestId);
+    const row = await research(deps, domain, name, requestId, model);
     await deps.db.update(companyProfiles).set(row).where(eq(companyProfiles.domain, domain));
     await syncProfileContacts(deps, domain);
     // پروفایل تازه ← پیشنهاد محصول برای تأمین‌کنندهٔ هم‌دامنه؛ هر خطایی فقط همین کار را رد می‌کند
@@ -149,7 +149,7 @@ export async function enrichDomain(deps: AppDeps, domain: string, name: string, 
 }
 
 /** پروفایل‌های تازه را رد می‌کند و بقیه را با هم‌زمانی کم در پس‌زمینه می‌سازد. */
-export async function enrichMany(deps: AppDeps, items: { domain: string; name: string }[], opts: { requestId?: number; force?: boolean } = {}) {
+export async function enrichMany(deps: AppDeps, items: { domain: string; name: string }[], opts: { requestId?: number; force?: boolean; model?: string } = {}) {
   if (!items.length) return 0;
   const domains = items.map((i) => i.domain);
   const stale = new Date(Date.now() - FRESH_MS);
@@ -160,13 +160,13 @@ export async function enrichMany(deps: AppDeps, items: { domain: string; name: s
   await deps.db.insert(companyProfiles).values(todo.map((t) => ({ domain: t.domain, name: t.name, status: "pending" })))
     .onConflictDoUpdate({ target: companyProfiles.domain, set: { status: "pending", error: null, updatedAt: new Date() } });
   void (async () => {
-    for (let i = 0; i < todo.length; i += CONCURRENCY) await Promise.all(todo.slice(i, i + CONCURRENCY).map((t) => enrichDomain(deps, t.domain, t.name, opts.requestId)));
+    for (let i = 0; i < todo.length; i += CONCURRENCY) await Promise.all(todo.slice(i, i + CONCURRENCY).map((t) => enrichDomain(deps, t.domain, t.name, opts.requestId, opts.model)));
   })().catch((e) => console.error("ساخت پروفایل شرکت ناموفق:", e));
   return todo.length;
 }
 
 /** بعد از هر کشف: کاندیدهای برتر تا سقف تنظیم‌شده. */
-export async function enrichTopCandidates(deps: AppDeps, ranked: { domain: string; name: string }[], requestId: number) {
+export async function enrichTopCandidates(deps: AppDeps, ranked: { domain: string; name: string }[], requestId: number, model?: string) {
   const top = Number(await readSetting(deps.db, "discovery.enrichTop"));
-  return top > 0 ? enrichMany(deps, ranked.slice(0, top), { requestId }) : 0;
+  return top > 0 ? enrichMany(deps, ranked.slice(0, top), { requestId, model }) : 0;
 }
