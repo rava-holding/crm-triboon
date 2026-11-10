@@ -26,6 +26,8 @@ export function useEffectiveConfig(profileId: number | null, overrides: ScoringO
 
 /** منبع‌هایی که فعلاً غیرفعال و «به‌زودی»اند (در مودال و تنظیمات روشن نمی‌شوند). */
 export const COMING_SOON: readonly string[] = ["torob", "emalls"];
+/** کانال‌هایی که هنوز پشتیبانی نمی‌شوند و فقط «به‌زودی» نشان داده می‌شوند (کاندید بعداً فقط وب نیست). */
+export const SOON_CHANNELS = [["instagram", "اینستاگرام", "پیدا کردن فروشنده‌های پیج‌محور در اینستاگرام"], ["telegram", "تلگرام", "پیدا کردن کانال‌ها و گروه‌های فروش در تلگرام"]] as const;
 
 const SOURCE_DEFS = [
   ["ai", "جست‌وجوی هوش مصنوعی", "یک یا چند مدل هوش مصنوعی هرکدام جدا با وب‌سرچ دنبال فروشگاه می‌گردند؛ مدل‌ها را خودتان انتخاب می‌کنید"],
@@ -161,6 +163,11 @@ export function ScoringRunPanel({ profileId, onProfile, overrides, onOverrides }
                     </button>
                   );
                 })}
+                {SOON_CHANNELS.map(([k, label, tip]) => (
+                  <span key={k} aria-disabled="true" title={`${tip}: به‌زودی فعال می‌شود`} className="inline-flex cursor-not-allowed items-center gap-1.5 rounded-full border border-dashed border-navy/15 px-3 py-1 text-[11px] font-extrabold text-mist/70">
+                    {label}<span className="rounded-full bg-gold/15 px-1.5 py-0.5 text-[9px] font-extrabold text-gold-deep">به‌زودی</span>
+                  </span>
+                ))}
               </div>
               {src.ai && available.ai && (
                 <div className="mt-3 rounded-2xl border border-vio/20 bg-vio/5 p-3">

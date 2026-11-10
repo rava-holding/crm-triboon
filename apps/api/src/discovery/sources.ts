@@ -5,7 +5,17 @@ import { safeFetch } from "../lib/safe-fetch";
 export interface FoundShop { name: string; city: string | null; domain: string; source: string; evidence: string; rank?: number }
 
 const UA = "Mozilla/5.0 (compatible; TriboonBarter/1.0)";
-const get = (url: string, ms = 15_000) => fetch(url, { headers: { "user-agent": UA, accept: "application/json,text/html" }, signal: AbortSignal.timeout(ms) });
+const get = (url: string, ms = 15_000, signal?: AbortSignal) => fetch(url, { headers: { "user-agent": UA, accept: "application/json,text/html" }, signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(ms)]) : AbortSignal.timeout(ms) });
+
+/** کارها را با حداکثر n هم‌زمانی اجرا می‌کند و نتیجه‌ها را به همان ترتیب برمی‌گرداند. */
+async function mapLimit<T, R>(items: readonly T[], n: number, fn: (x: T) => Promise<R>): Promise<R[]> {
+  const out: R[] = new Array(items.length);
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => {
+    while (next < items.length) { const i = next++; out[i] = await fn(items[i]); }
+  }));
+  return out;
+}
 
 /** بازارچه‌ها فروشگاه مستقل نیستند؛ از کاندیدها حذف می‌شوند. */
 export const MARKETPLACES = ["basalam.com", "digikala.com", "torob.com", "emalls.ir", "snappshop.ir", "divar.ir", "sheypoor.com", "amazon.com", "aliexpress.com"];
@@ -28,9 +38,9 @@ function unwrap(u: string): string {
  * ریدایرکت‌ها به سایت فروشگاه (ناشناس) می‌رسند، پس با محافظ SSRF و سقف حجم خوانده می‌شود؛
  * اگر ریدایرکت HTTP به بیرون از بازار رسید، همان دامنهٔ نهایی ملاک است، وگرنه از HTML صفحه.
  */
-export async function resolveShopDomain(url: string, market: string): Promise<string | null> {
+export async function resolveShopDomain(url: string, market: string, signal?: AbortSignal): Promise<string | null> {
   try {
-    const res = await safeFetch(url, { timeoutMs: 10_000, maxBytes: 400_000 });
+    const res = await safeFetch(url, { timeoutMs: 10_000, maxBytes: 400_000, signal });
     const final = normalizeDomain(res.url);
     if (final && !final.endsWith(market)) return final;
     return res.status >= 200 && res.status < 300 ? shopDomainFromRedirectPage(res.text) : null;
@@ -54,32 +64,36 @@ interface TorobShop { shop_name: string; shop_name2?: string; shop_id: number; p
 /** شناسهٔ دسته در بازارها عددی است (ترب: category، ایمالز: ~Category~)؛ مقدار نامعتبر نادیده گرفته می‌شود. */
 const marketRef = (v: string | null | undefined) => (v && /^\d{1,9}$/.test(v.trim()) ? v.trim() : null);
 
-export async function searchTorob(query: string, opts: { products: number; shopsPerProduct: number; category?: string | null }, log: (m: string) => void): Promise<FoundShop[]> {
+export async function searchTorob(query: string, opts: { products: number; shopsPerProduct: number; category?: string | null; signal?: AbortSignal }, log: (m: string) => void): Promise<FoundShop[]> {
   const cat = marketRef(opts.category);
   const find = async (category: string | null) => {
-    const res = await get(`https://api.torob.com/v4/base-product/search/?q=${encodeURIComponent(query)}&page=0&size=24${category ? `&category=${category}` : ""}`);
+    const res = await get(`https://api.torob.com/v4/base-product/search/?q=${encodeURIComponent(query)}&page=0&size=24${category ? `&category=${category}` : ""}`, 15_000, opts.signal);
     if (!res.ok) throw new Error(`ترب پاسخ ${res.status} داد`);
     const search = (await res.json()) as { results?: TorobProduct[] };
     return (search.results ?? []).filter((p) => !p.is_adv && p.more_info_url).slice(0, opts.products);
   };
   // محدودکردن به دسته؛ اگر نتیجه‌ای نبود یک بار بدون دسته تکرار می‌شود
-  let products = cat ? await find(cat).catch(() => []) : [];
+  let products = cat ? await find(cat).catch((e) => { if (opts.signal?.aborted) throw e; return []; }) : [];
   if (cat && products.length) log(`ترب: محدود به دستهٔ ${cat}`);
   else if (cat) log("ترب: در دستهٔ تعیین‌شده نتیجه‌ای نبود؛ بدون دسته تکرار شد");
   if (!products.length) products = await find(null);
   log(`ترب: ${faNum(products.length)} محصول برای «${query}»`);
+  // صفحهٔ فروشندگان هر محصول با هم‌زمانی ۳؛ ترتیب نتیجه همان ترتیب محصول‌هاست
+  const details = await mapLimit(products, 3, async (p) => {
+    const dr = await get(p.more_info_url, 15_000, opts.signal).catch(() => null);
+    if (!dr?.ok) return { p, shops: [] as TorobShop[] };
+    const d = (await dr.json().catch(() => null)) as { products_info?: { result?: TorobShop[] } } | null;
+    return { p, shops: d?.products_info?.result ?? [] };
+  });
   const out: FoundShop[] = [];
   const seenShop = new Set<number>();
-  for (const p of products) {
-    const dr = await get(p.more_info_url).catch(() => null);
-    if (!dr?.ok) continue;
-    const details = (await dr.json()) as { products_info?: { result?: TorobShop[] } };
-    const shops = (details.products_info?.result ?? []).filter((s) => !seenShop.has(s.shop_id)).slice(0, opts.shopsPerProduct);
+  for (const { p, shops: all } of details) {
+    const shops = all.filter((s) => !seenShop.has(s.shop_id)).slice(0, opts.shopsPerProduct);
     // تبدیل لینک ترب به دامنهٔ فروشگاه؛ هم‌زمانی کم و مؤدبانه
     for (let i = 0; i < shops.length; i += 4) {
       await Promise.all(shops.slice(i, i + 4).map(async (s) => {
         seenShop.add(s.shop_id);
-        const domain = await resolveShopDomain(s.page_url, "torob.com");
+        const domain = await resolveShopDomain(s.page_url, "torob.com", opts.signal);
         if (domain) out.push({ name: s.shop_name, city: s.shop_name2 ?? null, domain, source: "torob", evidence: p.name1 });
       }));
     }
@@ -88,10 +102,10 @@ export async function searchTorob(query: string, opts: { products: number; shops
 }
 
 /** منبع عمومی: صفحهٔ نتایج هر وب‌سایت (مثل ایمالز) را می‌گیرد و دامنه‌های بیرونی لینک‌ها را برمی‌گرداند. */
-export async function searchGenericPage(urlTemplate: string, query: string, source: string, log: (m: string) => void): Promise<FoundShop[]> {
+export async function searchGenericPage(urlTemplate: string, query: string, source: string, log: (m: string) => void, signal?: AbortSignal): Promise<FoundShop[]> {
   const url = urlTemplate.replace("{q}", encodeURIComponent(query));
   const own = normalizeDomain(url);
-  const res = await get(url);
+  const res = await get(url, 15_000, signal);
   if (!res.ok) throw new Error(`${source} پاسخ ${res.status} داد`);
   const html = await res.text();
   const found = new Map<string, FoundShop>();
@@ -129,27 +143,27 @@ export function parseEmallsShops(html: string): EmallsShopRow[] {
   return out;
 }
 
-export async function searchEmalls(query: string, opts: { products: number; shopsPerProduct: number; category?: string | null }, log: (m: string) => void): Promise<FoundShop[]> {
+export async function searchEmalls(query: string, opts: { products: number; shopsPerProduct: number; category?: string | null; signal?: AbortSignal }, log: (m: string) => void): Promise<FoundShop[]> {
   const cat = marketRef(opts.category);
   const find = async (category: string | null) => {
-    const res = await get(`https://emalls.ir/%D9%84%DB%8C%D8%B3%D8%AA-%D9%82%DB%8C%D9%85%D8%AA${category ? `~Category~${category}` : ""}~skey~${encodeURIComponent(query)}`);
+    const res = await get(`https://emalls.ir/%D9%84%DB%8C%D8%B3%D8%AA-%D9%82%DB%8C%D9%85%D8%AA${category ? `~Category~${category}` : ""}~skey~${encodeURIComponent(query)}`, 15_000, opts.signal);
     if (!res.ok) throw new Error(`ایمالز پاسخ ${res.status} داد`);
     return parseEmallsProducts(await res.text()).slice(0, opts.products);
   };
-  let products = cat ? await find(cat).catch(() => []) : [];
+  let products = cat ? await find(cat).catch((e) => { if (opts.signal?.aborted) throw e; return []; }) : [];
   if (cat && products.length) log(`ایمالز: محدود به دستهٔ ${cat}`);
   else if (cat) log("ایمالز: در دستهٔ تعیین‌شده نتیجه‌ای نبود؛ بدون دسته تکرار شد");
   if (!products.length) products = await find(null);
   log(`ایمالز: ${faNum(products.length)} محصول برای «${query}»`);
+  const pages = await mapLimit(products, 3, async (p) => ({ p, page: await get(`https://emalls.ir${encodeURI(p.path)}`, 15_000, opts.signal).then((r) => (r.ok ? r.text() : "")).catch(() => "") }));
   const out: FoundShop[] = [];
   const seen = new Set<string>();
-  for (const p of products) {
-    const page = await get(`https://emalls.ir${encodeURI(p.path)}`).then((r) => (r.ok ? r.text() : "")).catch(() => "");
+  for (const { p, page } of pages) {
     const shops = parseEmallsShops(page).filter((s) => !seen.has(s.name)).slice(0, opts.shopsPerProduct);
     for (let i = 0; i < shops.length; i += 4) {
       await Promise.all(shops.slice(i, i + 4).map(async (s) => {
         seen.add(s.name);
-        const domain = await resolveShopDomain(s.clickUrl, "emalls.ir");
+        const domain = await resolveShopDomain(s.clickUrl, "emalls.ir", opts.signal);
         if (domain) out.push({ name: s.name.trim(), city: s.city?.trim() ?? null, domain, source: "emalls", evidence: p.name });
       }));
     }

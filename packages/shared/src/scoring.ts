@@ -7,7 +7,7 @@ import { normalizeFa, normalizeDomain, type CallOutcome } from "./normalize";
 
 export const CRITERION_KINDS = [
   "product_match", "answer_rate", "cooperation", "deal_history", "active_list", "partner", "recency", "contact_ready", "city",
-  "multi_source", "source_rank", "source_trust", "site_signal", "keyword", "ai",
+  "multi_source", "source_rank", "source_trust", "site_signal", "keyword", "ai", "crm_history",
 ] as const;
 export type CriterionKind = (typeof CRITERION_KINDS)[number];
 /** معیارهای کنارگذاشته: در پروفایل‌های قدیمی هنگام خواندن حذف می‌شوند و در ویرایشگر پیشنهاد نمی‌شوند. */
@@ -113,6 +113,8 @@ export interface CandidateFacts {
   dealAges?: (number | null)[] | null;
   partner?: boolean | null; inActiveList?: boolean | null;
   daysSinceLastCall?: number | null; hasPhone?: boolean | null;
+  /** در CRM تریبون مشتری/سابقه‌دار است؟ undefined = بررسی نشد یا CRM در دسترس نیست */
+  crmCustomer?: boolean | null;
   /** مقدار معیارهای هوشمند (مدل زبانی یا ایجنت کاربر) */
   external?: Record<string, { value: number; note?: string }>;
 }
@@ -169,7 +171,7 @@ export const CRITERION_KIND_LABELS: Record<CriterionKind, string> = {
   product_match: "تطابق محصول", answer_rate: "نرخ پاسخ در تماس‌های قبلی", cooperation: "تمایل به همکاری", deal_history: "سابقهٔ توافق", active_list: "حضور در لیست تهاتر فعال",
   partner: "پارتنر ثبت‌شده", recency: "فاصله از آخرین تماس", contact_ready: "داشتن شمارهٔ تماس", city: "شهر مطلوب",
   multi_source: "یافت‌شدن در چند منبع", source_rank: "رتبه در نتایج گوگل", source_trust: "اعتبار منبع", site_signal: "نشانه در سایت",
-  keyword: "کلیدواژه", ai: "پرسش هوشمند",
+  keyword: "کلیدواژه", ai: "پرسش هوشمند", crm_history: "سابقه در CRM تریبون",
 };
 
 export const CRITERION_KIND_HINTS: Record<CriterionKind, string> = {
@@ -188,6 +190,7 @@ export const CRITERION_KIND_HINTS: Record<CriterionKind, string> = {
   site_signal: "یک نشانهٔ مشخص (مثل اینماد یا گارانتی) در صفحهٔ اصلی سایتش دیده می‌شود یا نه. برای کار کردن باید «خواندن صفحهٔ اصلی سایت‌ها» روشن باشد.",
   keyword: "کلمه‌ای که شما مهم می‌دانید در نام، دامنه یا متن سایتش هست یا نه.",
   ai: "یک سؤال آزاد دربارهٔ فروشگاه از مدل هوش مصنوعی؛ جوابش عددی بین صفر و یک است. مدل علاوه بر نام و سایت، عنوان و توضیح نیاز، محصولات و کلیدواژه‌هایش، مسیر دسته، توضیح فعالیت شرکت و محصولات ثبت‌شدهٔ تأمین‌کننده را هم می‌بیند و معنای کلی را می‌سنجد (مثلاً «لوازم تحریر» با «فروشگاه خودکار و دفتر»). به مدل زبانی تنظیم‌شده یا ایجنت (MCP) نیاز دارد.",
+  crm_history: "این فروشگاه در CRM تریبون مشتری یا سابقه‌دار است؟ اگر باشد امتیاز کامل می‌گیرد؛ اگر نباشد یا CRM در دسترس نباشد، این معیار در محاسبه نمی‌آید (امتیاز دیگران را کم نمی‌کند). فقط برای ۱۵ کاندید برتر کشف بررسی می‌شود.",
 };
 
 /* تازگی تماس‌ها: اثر هر تماس بعد از «نیمه‌عمر» نصف می‌شود؛ تاریخ نامعلوم مثل یک سال پیش. */
@@ -310,6 +313,9 @@ export function evalCriterion(c: Criterion, f: CandidateFacts): EvalResult {
       if (mode === "all") return { value: found.length === words.length ? 1 : 0, note };
       return { value: clamp01(found.length / Math.max(1, Math.min(p.target ?? words.length, words.length))), note: `${found.length} از ${words.length} کلمه` };
     }
+    case "crm_history":
+      // فقط وقتی مشتری باشد می‌آید؛ «نبودن» یا نامعلوم‌بودن نباید امتیاز دیگران را رقیق کند
+      return f.crmCustomer ? { value: 1, note: "سابقه در CRM تریبون" } : NA("در CRM سابقه‌ای نبود یا بررسی نشد");
     case "ai": {
       const e = f.external?.[c.id];
       if (!e || !Number.isFinite(e.value)) return NA("پاسخ هوشمند نیامده");
@@ -416,6 +422,7 @@ export function makeCriterion(kind: CriterionKind, over: Partial<Criterion> = {}
     site_signal: { weight: 10, unknownAs: 0.3, params: { signal: "enamad" } },
     keyword: { weight: 15, unknownAs: 0.2, params: { keywords: [], scopes: ["name", "evidence", "site"], match: "any" } },
     ai: { weight: 20, unknownAs: 0.3, params: { prompt: "" } },
+    crm_history: { weight: 15, unknownAs: 0 },
   };
   const d = defaults[kind];
   return {
@@ -435,6 +442,7 @@ export function defaultScoringConfig(): ScoringConfig {
       makeCriterion("multi_source", { id: "multi_source", weight: 10, enabled: true }),
       makeCriterion("source_rank", { id: "source_rank", weight: 10 }),
       makeCriterion("ai", { id: "ai_relevance", label: "ارتباط با نیاز (هوشمند)", weight: 25, params: { prompt: "چقدر محتمل است این فروشگاه کالا یا خدمت مورد نیاز را بفروشد؟" } }),
+      makeCriterion("crm_history", { id: "crm_history", weight: 15 }),
     ],
     minScore: 0, maxResults: 60, excludeDomains: [], excludeKeywords: [],
     // فقط جست‌وجوی هوش مصنوعی پیش‌فرض روشن است (یک مدل ارزان با وب‌سرچ گوگل)؛ بقیه‌ی منبع‌ها را مدیر هر پروفایل خودش روشن می‌کند

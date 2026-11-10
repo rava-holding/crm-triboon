@@ -11,7 +11,8 @@ import { useApp } from "../lib/store";
 import { barsFrom, useProfiles, useScoringCatalog, type DomainPreview, type PreviewCandidate, type ScoringCatalog } from "../lib/scoring";
 import { Chip, Combobox, EmptyHint, Field, Modal, ScoreRing, Select } from "../components/ui";
 import { RangeField, Switch, TagInput } from "../components/controls";
-import { COMING_SOON } from "../components/ScoringRunPanel";
+import { COMING_SOON, SOON_CHANNELS } from "../components/ScoringRunPanel";
+import { DiscoveryStats } from "../components/DiscoveryStats";
 import { ScoreBreakdown } from "../components/ScoreBreakdown";
 import { ModelPicker } from "../components/ModelPicker";
 import { useConfirm } from "../components/ConfirmDialog";
@@ -203,6 +204,12 @@ function ProfileEditor({ profile, catalog, canEdit, onSaved }: { profile: Scorin
                 <Switch on={COMING_SOON.includes(k) ? false : cfg.sources[k]} disabled={!canEdit || COMING_SOON.includes(k)} label={SOURCE_LABELS[k]} onChange={(v) => patch({ sources: { ...cfg.sources, [k]: v } })} />
               </div>
             ))}
+            {SOON_CHANNELS.map(([k, label]) => (
+              <div key={k} className="flex items-center justify-between gap-3 text-[12.5px] font-extrabold text-mist/80">
+                <span>{label}<span className="ms-2 rounded-full bg-gold/15 px-1.5 py-0.5 text-[9px] font-extrabold text-gold-deep">به‌زودی</span></span>
+                <Switch on={false} disabled label={label} onChange={() => undefined} />
+              </div>
+            ))}
           </div>
           {cfg.sources.ai && (
             <div className="rounded-2xl border border-vio/20 bg-vio/5 p-3">
@@ -236,6 +243,8 @@ function ProfileEditor({ profile, catalog, canEdit, onSaved }: { profile: Scorin
           <p className="text-[10.5px] font-bold leading-5 text-mist">بازارچه‌ها (دیجی‌کالا، باسلام، دیوار…) همیشه کنار گذاشته می‌شوند.</p>
         </section>
       </div>
+
+      <DiscoveryStats />
 
       <Lab cfg={cfg} />
 

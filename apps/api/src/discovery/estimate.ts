@@ -1,0 +1,105 @@
+import { desc, eq, gte, sql } from "drizzle-orm";
+import { aiCriteria, type ScoringConfig } from "@triboon/shared";
+import type { AppDeps } from "../context";
+import { aiConfig, spentTodayUsd } from "../ai/llm";
+import { aiUsage, discoveryCandidates, discoveryJobs } from "../db/schema";
+import { readSetting } from "../routes/settings";
+import { AI_BATCH } from "../scoring/rank";
+import { listAiModels } from "./aisearch";
+
+/**
+ * برآورد هزینهٔ دلاریِ یک کشف پیش از شروع. هر مرحلهٔ پولی جدا حساب می‌شود:
+ * اگر برای همان «کار + مدل» دست‌کم چند ردیف مصرف واقعی در ai_usage باشد، میانگین واقعی؛ وگرنه از قیمت مدل در OpenRouter و تعداد توکن تقریبی.
+ * عدد «احتمالی» است، نه تعهد؛ بعد از کشف هزینهٔ واقعی کنارش نوشته می‌شود.
+ */
+export interface EstimateItem { step: string; label: string; model: string; calls: number; usd: number; basis: "history" | "price" | "default" }
+export interface Estimate {
+  usdMin: number; usdTypical: number; usdMax: number;
+  /** history = دست‌کم یک مرحله از مصرف واقعی؛ price = فقط از قیمت مدل */
+  basis: "history" | "price";
+  items: EstimateItem[];
+}
+
+/** حداقل ردیف مصرف واقعی برای اعتماد به میانگین تاریخی */
+const MIN_HISTORY = 5;
+/** قیمت وقتی مدل در فهرست OpenRouter نبود (دلار برای هر یک میلیون توکن) */
+const FALLBACK_PRICE = { prompt: 0.3, completion: 2.5 };
+/**
+ * افزونهٔ وب‌سرچ OpenRouter هر نتیجه را جدا حساب می‌کند. این عدد از حافظه است و باید با قیمت‌گذاری فعلی OpenRouter
+ * تطبیق داده شود؛ مصرف واقعی ai_usage (که هزینهٔ افزونه را هم دارد) بعد از ۵ کشف جای آن را می‌گیرد.
+ */
+export const WEB_PLUGIN_USD_PER_RESULT = 0.004;
+const WEB_RESULTS = 8;
+/** تعداد کاندیدی که اگر سابقه نباشد انتظار می‌رود */
+const DEFAULT_CANDIDATES = 60;
+
+const round = (n: number) => Math.round(n * 1e4) / 1e4;
+
+export async function estimateDiscovery(deps: AppDeps, _requestId: number, cfg: ScoringConfig, opts: { generateQueries?: boolean } = {}): Promise<Estimate> {
+  const { db } = deps;
+  const ai = await aiConfig(deps);
+  if (!ai) return { usdMin: 0, usdTypical: 0, usdMax: 0, basis: "price", items: [] };
+  const models = new Map((await listAiModels(deps)).map((m) => [m.id, m]));
+  const price = (model: string) => { const m = models.get(model); return m && m.promptPerM != null && m.completionPerM != null ? { prompt: m.promptPerM, completion: m.completionPerM } : FALLBACK_PRICE; };
+  const byTokens = (model: string, promptTokens: number, completionTokens: number) => { const p = price(model); return (promptTokens * p.prompt + completionTokens * p.completion) / 1e6; };
+
+  // میانگین مصرف واقعی هر «کار + مدل» در ۹۰ روز گذشته
+  const since = new Date(Date.now() - 90 * 86_400_000);
+  const rows = await db.select({ purpose: aiUsage.purpose, model: aiUsage.model, n: sql<number>`count(*)::int`, avg: sql<string>`avg(${aiUsage.costUsd})::text` })
+    .from(aiUsage).where(gte(aiUsage.at, since)).groupBy(aiUsage.purpose, aiUsage.model);
+  const history = (purpose: string, model: string) => {
+    const r = rows.find((x) => x.purpose === purpose && x.model === model);
+    return r && r.n >= MIN_HISTORY && Number(r.avg) > 0 ? Number(r.avg) : null;
+  };
+
+  const items: EstimateItem[] = [];
+  const add = (step: string, label: string, model: string, calls: number, perCallHistory: number | null, perCallPrice: number) => {
+    if (calls <= 0) return;
+    const per = perCallHistory ?? perCallPrice;
+    items.push({ step, label, model, calls, usd: round(per * calls), basis: perCallHistory != null ? "history" : "price" });
+  };
+
+  // ساخت عبارت‌ها (اگر عبارت ذخیره‌شده‌ای نباشد)
+  if (opts.generateQueries) add("query_gen", "ساخت عبارت‌های جست‌وجو", ai.model, 1, history("query_gen", ai.model), byTokens(ai.model, 700, 200));
+
+  // جست‌وجوی هوش مصنوعی: هر مدل یک بار (همراه وب‌سرچ)
+  if (cfg.sources.ai && cfg.sources.aiModels.length) {
+    for (const m of cfg.sources.aiModels) {
+      // مدل‌ها با نام خودشان در ai_usage می‌نشینند (گاهی با پسوند نسخه)؛ پیشوند را هم قبول می‌کنیم
+      const hist = history("ai_search", m) ?? (() => { const r = rows.find((x) => x.purpose === "ai_search" && x.model.startsWith(m) && x.n >= MIN_HISTORY && Number(x.avg) > 0); return r ? Number(r.avg) : null; })();
+      add(`ai_search:${m}`, `جست‌وجوی هوش مصنوعی «${m}»`, m, 1, hist, byTokens(m, 6000, 1500) + WEB_PLUGIN_USD_PER_RESULT * WEB_RESULTS);
+    }
+  }
+
+  // امتیازدهی هوشمند: همهٔ کاندیدها در دسته‌های ۲۰تایی
+  const crit = aiCriteria(cfg);
+  if (crit.length) {
+    const lastJobs = await db.select({ id: discoveryJobs.id }).from(discoveryJobs).where(eq(discoveryJobs.kind, "builtin")).orderBy(desc(discoveryJobs.id)).limit(20);
+    let expected = DEFAULT_CANDIDATES;
+    if (lastJobs.length >= 3) {
+      const [r] = await db.select({ n: sql<number>`count(*)::int` }).from(discoveryCandidates).where(sql`${discoveryCandidates.jobId} in (${sql.join(lastJobs.map((j) => sql`${j.id}`), sql`, `)})`);
+      expected = Math.max(10, Math.round((r?.n ?? 0) / lastJobs.length));
+    }
+    expected = Math.min(expected, 120);
+    const batches = Math.ceil(expected / AI_BATCH);
+    const perBatch = byTokens(ai.model, 500 + AI_BATCH * (180 + (cfg.fetchSites ? 150 : 0)), AI_BATCH * crit.length * 45);
+    add("discovery_score", "امتیازدهی هوشمند کاندیدها", ai.model, batches, history("discovery_score", ai.model), perBatch);
+  }
+
+  // تحقیق دربارهٔ شرکت‌های برتر (پس از کشف، در پس‌زمینه)
+  const top = Number(await readSetting(db, "discovery.enrichTop"));
+  if (top > 0) add("company_profile", "تحقیق دربارهٔ شرکت‌های برتر", ai.model, Math.round(top * 0.7), history("company_profile", ai.model), byTokens(ai.model, 3500, 450));
+
+  const typical = round(items.reduce((s, i) => s + i.usd, 0));
+  const fromHistory = items.some((i) => i.basis === "history");
+  // تاریخچه دقیق‌تر است و بازه را باریک‌تر می‌کند
+  const [lo, hi] = fromHistory ? [0.7, 1.6] : [0.5, 2];
+  return { usdMin: round(typical * lo), usdTypical: typical, usdMax: round(typical * hi), basis: fromHistory ? "history" : "price", items };
+}
+
+/** باقی‌ماندهٔ سقف هزینهٔ روزانهٔ هوش مصنوعی؛ null یعنی سقفی تنظیم نشده. */
+export async function dailyCapRemainingUsd(deps: AppDeps): Promise<number | null> {
+  const ai = await aiConfig(deps);
+  if (!ai || !(ai.capUsd > 0)) return null;
+  return Math.max(0, round(ai.capUsd - (await spentTodayUsd(deps.db))));
+}

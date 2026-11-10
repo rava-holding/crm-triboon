@@ -98,8 +98,9 @@ function safeLookup(hostname: string, options: object, cb: LookupCb) {
 
 export interface SafeResponse { status: number; url: string; contentType: string; text: string; location: string | null }
 
-function once(u: URL, opts: { timeoutMs: number; maxBytes: number; accept: string }): Promise<SafeResponse> {
+function once(u: URL, opts: { timeoutMs: number; maxBytes: number; accept: string; signal?: AbortSignal }): Promise<SafeResponse> {
   return new Promise((resolve, reject) => {
+    if (opts.signal?.aborted) return reject(opts.signal.reason ?? new Error("aborted"));
     const req = (u.protocol === "https:" ? httpsRequest : httpRequest)(u, {
       method: "GET", lookup: safeLookup as never, timeout: opts.timeoutMs,
       headers: { "user-agent": "Mozilla/5.0 (compatible; TriboonBarter/1.0)", accept: opts.accept, "accept-encoding": "gzip, deflate, br" },
@@ -119,11 +120,13 @@ function once(u: URL, opts: { timeoutMs: number; maxBytes: number; accept: strin
     });
     req.on("timeout", () => req.destroy(new Error("timeout")));
     req.on("error", reject);
+    // لغو کشف: اتصال واقعاً قطع می‌شود، نه فقط منتظر پایان می‌ماند
+    opts.signal?.addEventListener("abort", () => req.destroy(opts.signal?.reason instanceof Error ? opts.signal.reason : new Error("aborted")), { once: true });
     req.end();
   });
 }
 
-type Transport = (u: URL, o: { timeoutMs: number; maxBytes: number; accept: string }) => Promise<SafeResponse>;
+type Transport = (u: URL, o: { timeoutMs: number; maxBytes: number; accept: string; signal?: AbortSignal }) => Promise<SafeResponse>;
 let transport: Transport = once;
 
 /** فقط برای تست: به‌جای اتصال مستقیم، از fetch سراسری (که تست جایگزینش می‌کند) و بررسی DNS پیش از درخواست استفاده می‌شود. */
@@ -134,16 +137,16 @@ export function useFetchTransportForTests(opts: { trustHost?: (host: string) => 
       const addrs = await dnsLookupAsync(host, { all: true }).catch(() => []);
       if (!addrs.length || addrs.some((a) => isPrivateIp(a.address))) throw new UnsafeUrlError("دامنه به آدرس داخلی اشاره می‌کند");
     }
-    const res = await fetch(u, { redirect: "manual", signal: AbortSignal.timeout(o.timeoutMs), headers: { accept: o.accept } });
+    const res = await fetch(u, { redirect: "manual", signal: o.signal ? AbortSignal.any([o.signal, AbortSignal.timeout(o.timeoutMs)]) : AbortSignal.timeout(o.timeoutMs), headers: { accept: o.accept } });
     const text = res.status >= 300 && res.status < 400 ? "" : (await res.text()).slice(0, o.maxBytes);
     return { status: res.status, url: u.toString(), contentType: res.headers.get("content-type") ?? "", text, location: res.headers.get("location") };
   };
 }
 
 /** دریافت با محافظ SSRF، ریدایرکت دستی (هر مرحله دوباره بررسی می‌شود) و سقف حجم. */
-export async function safeFetch(raw: string, opts: { timeoutMs?: number; maxBytes?: number; accept?: string; maxRedirects?: number } = {}): Promise<SafeResponse> {
+export async function safeFetch(raw: string, opts: { timeoutMs?: number; maxBytes?: number; accept?: string; maxRedirects?: number; signal?: AbortSignal } = {}): Promise<SafeResponse> {
   let cur = parsePublicUrl(raw);
-  const o = { timeoutMs: opts.timeoutMs ?? 10_000, maxBytes: opts.maxBytes ?? 1_500_000, accept: opts.accept ?? "text/html,application/json;q=0.9,*/*;q=0.5" };
+  const o = { timeoutMs: opts.timeoutMs ?? 10_000, maxBytes: opts.maxBytes ?? 1_500_000, accept: opts.accept ?? "text/html,application/json;q=0.9,*/*;q=0.5", signal: opts.signal };
   for (let hop = 0; hop <= (opts.maxRedirects ?? 4); hop++) {
     const res = await transport(cur, o);
     if (res.status >= 300 && res.status < 400 && res.location) { cur = parsePublicUrl(new URL(res.location, cur).toString()); continue; }

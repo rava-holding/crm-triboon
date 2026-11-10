@@ -1,0 +1,154 @@
+import { useEffect, useState } from "react";
+import { ArrowLeft, Check, CircleDollarSign, Loader2, Sparkles } from "lucide-react";
+import { faNum } from "@triboon/shared";
+import { FormActions, Modal } from "./ui";
+import { shortModel } from "../lib/scoring";
+
+/** خروجی `POST /discovery/:id/plan`: آیا نیاز مبهم است (سوال‌های چندگزینه‌ای) و کشف چند دلار خرج دارد. */
+export interface PlanEstimate {
+  usdMin: number; usdTypical: number; usdMax: number; basis: "history" | "price";
+  items: { step: string; label: string; model: string; calls: number; usd: number; basis: "history" | "price" | "default" }[];
+}
+export interface ClarifyQuestionDto { id: string; question: string; options: { id: string; label: string }[] }
+export interface DiscoveryPlanDto {
+  mode: "builtin" | "agent"; vague: boolean; reason: string | null;
+  questions: ClarifyQuestionDto[]; questionsSource?: "ai" | "template" | null;
+  queries?: string[]; estimate: PlanEstimate | null; dailyCapRemainingUsd: number | null; needsConfirm: boolean;
+}
+export interface BriefAnswerDto { question: string; answer: string }
+
+/** دلار با دو رقم اعشار و ارقام فارسی؛ زیر یک سنت «کمتر از…». */
+export const fmtUsd = (n: number) => (n > 0 && n < 0.01 ? "کمتر از $۰٫۰۱" : `$${faNum(n.toFixed(2)).replace(".", "٫")}`);
+
+const OTHER = "__other__";
+
+/**
+ * مودال پیش از کشف هوشمند: اگر نیاز مبهم است ۲ تا ۳ سوال چندگزینه‌ای (یکی‌یکی)، بعد برآورد هزینهٔ دلاری و تصمیم کاربر برای ادامه.
+ * پاسخ‌ها را والد روی نیاز ذخیره می‌کند و برنامهٔ تازه (با برآورد تازه) برمی‌گرداند.
+ */
+export function DiscoveryPlanModal({ plan, starting, onClose, onSubmitAnswers, onStart }: {
+  plan: DiscoveryPlanDto | null; starting: boolean; onClose: () => void;
+  onSubmitAnswers: (answers: BriefAnswerDto[]) => Promise<DiscoveryPlanDto>;
+  onStart: (opts: { acceptedUsd: number | null; force: boolean }) => void;
+}) {
+  const [p, setP] = useState<DiscoveryPlanDto | null>(plan);
+  const [step, setStep] = useState<"questions" | "cost">("cost");
+  const [i, setI] = useState(0);
+  const [picked, setPicked] = useState<Record<string, string>>({});
+  const [other, setOther] = useState<Record<string, string>>({});
+  const [skippedAll, setSkippedAll] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  // هر بار که مودال برای برنامهٔ تازه‌ای باز می‌شود از اول شروع می‌کنیم
+  useEffect(() => {
+    setP(plan); setStep(plan?.vague && plan.questions.length ? "questions" : "cost");
+    setI(0); setPicked({}); setOther({}); setSkippedAll(false); setSaving(false); setError(null);
+  }, [plan]);
+
+  if (!p) return <Modal open={false} onClose={onClose}>{null}</Modal>;
+  const q = p.questions[i];
+  const answerOf = (id: string) => (picked[id] === OTHER ? other[id]?.trim() : p.questions.find((x) => x.id === id)?.options.find((o) => o.id === picked[id])?.label) ?? "";
+  const answered = p.questions.filter((x) => answerOf(x.id));
+  const canNext = !!q && !!answerOf(q.id);
+  const last = i === p.questions.length - 1;
+
+  async function submit() {
+    setSaving(true); setError(null);
+    try {
+      const next = await onSubmitAnswers(answered.map((x) => ({ question: x.question, answer: answerOf(x.id) })));
+      setP(next); setStep("cost");
+    } catch (e) { setError(e instanceof Error ? e.message : "ذخیرهٔ پاسخ‌ها ناموفق بود"); }
+    finally { setSaving(false); }
+  }
+  const skipAll = () => { setSkippedAll(true); setStep("cost"); };
+
+  return (
+    <Modal open={!!plan} onClose={onClose} label="آماده‌سازی کشف هوشمند">
+      {step === "questions" && q ? (
+        <div className="space-y-4">
+          <header className="space-y-1 ps-10">
+            <p className="flex items-center gap-1.5 text-[10.5px] font-black text-vio"><Sparkles size={12} /> برای اینکه دقیق‌تر بگردم، چند سوال کوتاه</p>
+            <h3 className="text-[15px] font-black leading-7 text-navy-deep">{q.question}</h3>
+            {p.reason && i === 0 && <p className="text-[11px] font-bold leading-5 text-mist">{p.reason}</p>}
+          </header>
+          <div role="radiogroup" aria-label={q.question} className="space-y-2">
+            {[...q.options, { id: OTHER, label: "سایر…" }].map((o) => {
+              const on = picked[q.id] === o.id;
+              return (
+                <button key={o.id} type="button" role="radio" aria-checked={on} onClick={() => setPicked((s) => ({ ...s, [q.id]: o.id }))}
+                  className={`flex w-full items-center gap-3 rounded-2xl border px-4 py-3 text-start text-[12.5px] font-extrabold transition motion-reduce:transition-none ${on ? "border-vio bg-vio/10 text-navy-deep ring-1 ring-vio/40" : "border-navy/12 bg-surface/40 text-navy hover:border-navy/25"}`}>
+                  <span className={`grid size-5 shrink-0 place-items-center rounded-full border ${on ? "border-vio bg-vio text-ink" : "border-navy/25"}`}>{on && <Check size={12} />}</span>
+                  {o.label}
+                </button>
+              );
+            })}
+            {picked[q.id] === OTHER && (
+              <input autoFocus className="field text-[12.5px]" maxLength={300} placeholder="جواب خودتان را بنویسید" aria-label="جواب دلخواه" value={other[q.id] ?? ""} onChange={(e) => setOther((s) => ({ ...s, [q.id]: e.target.value }))} />
+            )}
+          </div>
+          {error && <p className="rounded-xl bg-rose-soft/10 px-3 py-2 text-[11.5px] font-bold text-rose-deep">{error}</p>}
+          <FormActions>
+            <span className="self-center text-[10.5px] font-bold text-mist">{faNum(i + 1)} از {faNum(p.questions.length)}</span>
+            <button type="button" onClick={skipAll} className="btn-ghost ms-auto px-3 py-2 text-[11.5px]">بدون جواب ادامه بده</button>
+            {i > 0 && <button type="button" onClick={() => setI(i - 1)} className="btn-ghost px-3 py-2 text-[11.5px]">قبلی</button>}
+            {last
+              ? <button type="button" onClick={() => void submit()} disabled={!answered.length || saving} className="btn-triboon px-5 py-2 text-[12px] disabled:opacity-60">{saving ? <><Loader2 size={13} className="animate-spin" /> ثبت…</> : "ثبت و ادامه"}</button>
+              : <button type="button" onClick={() => setI(i + 1)} disabled={!canNext && !answered.length} className="btn-triboon px-5 py-2 text-[12px] disabled:opacity-60">{canNext ? "بعدی" : "رد کردن"} <ArrowLeft size={13} /></button>}
+          </FormActions>
+        </div>
+      ) : (
+        <CostStep plan={p} starting={starting} skippedAll={skippedAll} onClose={onClose} onStart={(acceptedUsd) => onStart({ acceptedUsd, force: skippedAll })} />
+      )}
+    </Modal>
+  );
+}
+
+function CostStep({ plan, starting, skippedAll, onClose, onStart }: { plan: DiscoveryPlanDto; starting: boolean; skippedAll: boolean; onClose: () => void; onStart: (acceptedUsd: number | null) => void }) {
+  const e = plan.estimate;
+  const free = !e || e.usdTypical <= 0;
+  const overCap = !free && plan.dailyCapRemainingUsd != null && e.usdMax > plan.dailyCapRemainingUsd;
+  return (
+    <div className="space-y-4">
+      <header className="flex items-start gap-3 ps-10">
+        <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-vio/10 text-vio"><CircleDollarSign size={17} /></span>
+        <div className="min-w-0">
+          <h3 className="text-[15px] font-black text-navy-deep">{free ? "کشف آماده است" : "هزینهٔ احتمالی این کشف"}</h3>
+          <p className="text-[11px] font-bold leading-5 text-mist">{free ? "این اجرا هزینهٔ هوش مصنوعی ندارد." : "این مبلغ فقط برآورد است؛ هزینهٔ واقعی بعد از پایان کشف همین‌جا نوشته می‌شود."}</p>
+        </div>
+      </header>
+
+      {!free && e && (
+        <>
+          <div className="rounded-2xl bg-surface/60 p-4 text-center">
+            <p className="text-[28px] font-black leading-none text-navy-deep" dir="ltr">≈ {fmtUsd(e.usdTypical)}</p>
+            <p className="mt-2 text-[11px] font-bold text-mist">معمولاً بین <b dir="ltr">{fmtUsd(e.usdMin)}</b> تا <b dir="ltr">{fmtUsd(e.usdMax)}</b></p>
+            <p className="mt-1 text-[10px] font-bold text-mist/80">{e.basis === "history" ? "بر اساس مصرف واقعی کشف‌های قبلی" : "بر اساس قیمت مدل‌ها؛ بعد از چند کشف دقیق‌تر می‌شود"}</p>
+          </div>
+          <ul className="divide-y divide-navy/8 rounded-2xl border border-navy/10 text-[11.5px] font-bold">
+            {e.items.map((it) => (
+              <li key={it.step} className="flex items-center gap-2 px-3 py-2">
+                <span className="min-w-0 flex-1 truncate text-navy">{it.label}{it.step.startsWith("ai_search:") ? "" : <span className="ms-1 text-mist">· {shortModel(it.model)}</span>}</span>
+                {it.calls > 1 && <span className="text-[10px] text-mist">{faNum(it.calls)} بار</span>}
+                <span className="shrink-0 text-navy-deep" dir="ltr">{fmtUsd(it.usd)}</span>
+              </li>
+            ))}
+          </ul>
+          {plan.dailyCapRemainingUsd != null && (
+            <p className={`rounded-xl px-3 py-2 text-[11px] font-bold ${overCap ? "bg-gold/12 text-gold-deep" : "bg-surface/60 text-mist"}`}>
+              {overCap ? "ممکن است به سقف هزینهٔ امروز برسد و بعضی مرحله‌ها اجرا نشوند. " : ""}باقی‌ماندهٔ سقف روزانهٔ هوش مصنوعی: <b dir="ltr">{fmtUsd(plan.dailyCapRemainingUsd)}</b>
+            </p>
+          )}
+        </>
+      )}
+      {skippedAll && <p className="rounded-xl bg-gold/12 px-3 py-2 text-[11px] font-bold text-gold-deep">بدون پاسخ به سوال‌ها اجرا می‌شود؛ نتیجه ممکن است کلی‌تر باشد.</p>}
+
+      <FormActions>
+        <button type="button" onClick={onClose} disabled={starting} className="btn-ghost px-4 py-2 text-[12px]">لغو</button>
+        <button type="button" onClick={() => onStart(free || !e ? null : e.usdTypical)} disabled={starting} className="btn-triboon ms-auto px-5 py-2 text-[12px] disabled:opacity-60">
+          {starting ? <><Loader2 size={13} className="animate-spin" /> در حال شروع…</> : free ? "شروع کشف" : "ادامه و شروع کشف"}
+        </button>
+      </FormActions>
+    </div>
+  );
+}

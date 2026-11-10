@@ -1,152 +1,269 @@
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import type { AppDeps } from "../context";
-import { companyProfiles, discoveryCandidates, discoveryJobs, leads, suppliers } from "../db/schema";
+import { aiUsage, companyProfiles, discoveryCandidates, discoveryJobs, discoverySourceRuns, leads, suppliers } from "../db/schema";
 import { getCrmAdapter } from "../integrations/crm";
 import { readSetting } from "../routes/settings";
 import { searchWeb, hitsToShops } from "./websearch";
 import { reachSearch } from "../integrations/reach";
 import { isForeignDomain, isMarketplace, searchEmalls, searchGenericPage, searchTorob, type FoundShop } from "./sources";
-import { applyOverrides, sanitizeConfig, type ScoringConfig, type ScoringOverrides, faNum } from "@triboon/shared";
+import { applyOverrides, sanitizeConfig, type ScoringOverrides, faNum } from "@triboon/shared";
 import { loadProfile } from "../scoring/profiles";
 import { aiConfig } from "../ai/llm";
 import { searchWithAiModel } from "./aisearch";
-import { MARKETPLACE_QUERIES, loadRequestForQuery, resolveQueries, type RequestForQuery } from "./queries";
+import { MARKETPLACE_QUERIES, loadRequestForQuery, resolveQueries } from "./queries";
 import { loadNeed } from "../scoring/need";
 import { enrichTopCandidates } from "./enrich";
 import { attachAiAnswers, attachSiteText, buildFacts, rankAll, type RawCandidate } from "../scoring/rank";
+import { heartbeatMs, claimNextJob, enqueueJob, reclaimStaleJobs, type DiscoveryJob } from "./queue";
+
+export { JobConflict } from "./queue";
 
 /** حداکثر زمان یک کشف خودکار؛ بعد از آن کار متوقف و «ناموفق» می‌شود تا دکمهٔ کشف قفل نماند. */
 export const JOB_DEADLINE_MS = 8 * 60_000;
-class JobStopped extends Error { constructor(message: string, readonly cancelled: boolean) { super(message); } }
-const running = new Map<number, AbortController>();
+/** مهلت هر منبع؛ منبع کند فقط خودش قطع می‌شود و بقیه ادامه می‌دهند */
+// در تست با DISCOVERY_SOURCE_MS کوتاه می‌شود
+const sourceDeadlineMs = () => Number(process.env.DISCOVERY_SOURCE_MS ?? 3 * 60_000);
+const aiSourceDeadlineMs = () => Number(process.env.DISCOVERY_SOURCE_MS ?? 4 * 60_000);
+/** هر نمونهٔ سرور حداکثر این‌قدر کشف را هم‌زمان اجرا می‌کند */
+const MAX_LOCAL_JOBS = 2;
+/** بودجهٔ سخت: اگر هزینهٔ واقعی از این ضریبِ سقف برآورد گذشت، مرحله‌های هوشمند باقی‌مانده اجرا نمی‌شوند */
+const BUDGET_FACTOR = 1.5;
 
-/** لغو کشف خودکارِ در حال اجرا (همین فرایند)؛ false یعنی کاری در حال اجرا با این شناسه نیست. */
-export function cancelRunningJob(jobId: number): boolean {
-  const ctrl = running.get(jobId);
+class JobStopped extends Error { constructor(message: string, readonly cancelled: boolean) { super(message); } }
+/** کارهایی که همین فرایند دارد؛ فقط برای لغوِ فوری (لغو بین نمونه‌ها از راه ستون cancel_requested می‌رسد) */
+const owned = new Map<number, AbortController>();
+
+/** لغو فوریِ کشفی که در همین فرایند اجرا می‌شود؛ false یعنی کار اینجا نیست (نمونهٔ دیگری آن را دارد یا تمام شده). */
+export function cancelOwnedJob(jobId: number): boolean {
+  const ctrl = owned.get(jobId);
   if (!ctrl) return false;
   ctrl.abort(new JobStopped("کشف لغو شد", true));
   return true;
 }
 
-/** هنگام بالا آمدن سرور: کارهایی که «در حال اجرا» مانده‌اند (ری‌استارت/خرابی) بسته و پروفایل‌های نیمه‌کاره دوباره قابل تحقیق می‌شوند. */
+/** هنگام بالا آمدن سرور: پروفایل‌های شرکتِ نیمه‌کاره دوباره قابل تحقیق می‌شوند. خودِ کشف‌ها را صف (reclaimStaleJobs) پس می‌گیرد. */
 export async function sweepOrphanJobs(db: AppDeps["db"]) {
-  await db.update(discoveryJobs).set({ status: "failed", finishedAt: new Date(), log: sql`${discoveryJobs.log} || ${JSON.stringify(["کشف با ری‌استارت سرور متوقف شد؛ دوباره اجرا کنید"])}::jsonb` }).where(eq(discoveryJobs.status, "running"));
   await db.update(companyProfiles).set({ status: "failed", error: "ری‌استارت سرور", updatedAt: new Date() }).where(eq(companyProfiles.status, "pending"));
+  await reclaimStaleJobs(db);
 }
 
-/** جست‌وجوی وب برای یک نیاز؛ کار در پس‌زمینه اجرا می‌شود و پیشرفت در discovery_jobs می‌نشیند. امتیاز با پروفایل انتخابی (و تغییرات همین اجرا) محاسبه می‌شود. */
-export async function startDiscovery(deps: AppDeps, requestId: number, userId: string, opts: { profileId?: number | null; overrides?: ScoringOverrides | null } = {}): Promise<number> {
+/** ورودی‌های `startDiscovery`: پروفایل/تغییرات همین اجرا و برآورد هزینه‌ای که کاربر دیده است. */
+export interface StartOpts { profileId?: number | null; overrides?: ScoringOverrides | null; estimate?: Record<string, unknown> | null }
+
+/** کشف خودکار یک نیاز را در صف می‌گذارد؛ یک کارگر (همین یا نمونهٔ دیگر) آن را برمی‌دارد و پیشرفت در discovery_jobs می‌نشیند. */
+export async function startDiscovery(deps: AppDeps, requestId: number, userId: string, opts: StartOpts = {}): Promise<number> {
   const req = await loadRequestForQuery(deps, requestId);
   if (!req) throw new Error("نیاز پیدا نشد");
   const queries = resolveQueries(req);
-  const query = queries[0] ?? req.title;
   const profile = await loadProfile(deps.db, opts.profileId);
   const cfg = applyOverrides(sanitizeConfig(profile.config), opts.overrides);
-  // اگر کار فعال دیگری برای همین نیاز هست، اجرای دوم ساخته نمی‌شود
-  const [job] = await deps.db.insert(discoveryJobs).values({ requestId, query, startedBy: userId, profileId: profile.id, profileSnapshot: cfg }).onConflictDoNothing().returning({ id: discoveryJobs.id });
-  if (!job) throw new JobConflict();
-  const ctrl = new AbortController();
-  running.set(job.id, ctrl);
-  const timer = setTimeout(() => ctrl.abort(new JobStopped("زمان کشف تمام شد (بیش از ۸ دقیقه)؛ منبع‌ها یا تعداد محصول را کمتر کنید", false)), JOB_DEADLINE_MS);
-  void runJob(deps, job.id, requestId, queries, req, cfg, ctrl.signal).catch(async (e) => {
-    const stop = e instanceof JobStopped ? e : null;
-    try {
-      await deps.db.update(discoveryJobs).set({ status: stop?.cancelled ? "cancelled" : "failed", finishedAt: new Date(), log: sql`${discoveryJobs.log} || ${JSON.stringify([stop ? stop.message : `خطا: ${e instanceof Error ? e.message : String(e)}`])}::jsonb` })
-        .where(and(eq(discoveryJobs.id, job.id), eq(discoveryJobs.status, "running")));
-    } catch (err) { console.error("ثبت پایان کشف ناموفق بود:", err); }
-  }).finally(() => { clearTimeout(timer); running.delete(job.id); });
-  return job.id;
+  // ایندکس یکتای جزئی اجازه نمی‌دهد دو کار فعال برای یک نیاز بسازیم
+  const id = await enqueueJob(deps.db, { requestId, query: queries[0] ?? req.title, startedBy: userId, profileId: profile.id, profileSnapshot: cfg, estimate: opts.estimate ?? null });
+  // برداشتن کار (نه اجرایش) را صبر می‌کنیم تا وقتی ظرفیت هست، پاسخ شروع بگوید «در حال اجرا» و نه «در صف»
+  await kickWorker(deps);
+  return id;
 }
 
 const fillQuery = (tpl: string, product: string) => tpl.replace(/\{product\}/g, product).trim();
 
-/** کشف دیگری برای همین نیاز در حال اجراست. */
-export class JobConflict extends Error { constructor() { super("کشف این نیاز هم‌اکنون در حال اجراست"); } }
+/* ---------- کارگر ---------- */
 
-async function runJob(deps: AppDeps, jobId: number, requestId: number, queries: string[], req: RequestForQuery, cfg: ScoringConfig, signal: AbortSignal) {
-  const title = req.title;
+/** صف را یک بار خالی می‌کند (تا سقف هم‌زمانیِ همین فرایند). */
+async function workOnce(deps: AppDeps) {
+  while (owned.size < MAX_LOCAL_JOBS) {
+    const job = await claimNextJob(deps.db);
+    if (!job) return;
+    void processJob(deps, job);
+  }
+}
+
+/** بعد از ثبت کار تازه صدا زده می‌شود تا نیازی به منتظر ماندن برای دور بعدیِ کارگر نباشد. */
+export function kickWorker(deps: AppDeps): Promise<void> {
+  return workOnce(deps).catch((e) => console.error("کارگر کشف:", e));
+}
+
+/** حلقهٔ کارگر: رهاشده‌ها را پس می‌گیرد و کار تازه برمی‌دارد. با DISCOVERY_WORKER=0 خاموش می‌شود. تابع بازگشتی آن را متوقف می‌کند. */
+export function startDiscoveryWorker(deps: AppDeps, pollMs = 5_000): () => void {
+  if (process.env.DISCOVERY_WORKER === "0") return () => undefined;
+  const timer = setInterval(() => {
+    void reclaimStaleJobs(deps.db).then(() => workOnce(deps)).catch((e) => console.error("کارگر کشف:", e));
+  }, pollMs);
+  timer.unref?.();
+  return () => clearInterval(timer);
+}
+
+/** فقط برای تست‌ها: کارهای در صف را اجرا می‌کند و تا پایان همهٔ کارهای این فرایند منتظر می‌ماند. */
+export async function drainQueue(deps: AppDeps, timeoutMs = 30_000) {
+  const until = Date.now() + timeoutMs;
+  for (;;) {
+    await workOnce(deps);
+    if (!owned.size) {
+      const [q] = await deps.db.select({ id: discoveryJobs.id }).from(discoveryJobs).where(and(eq(discoveryJobs.status, "queued"), eq(discoveryJobs.kind, "builtin"))).limit(1);
+      if (!q) return;
+    }
+    if (Date.now() > until) throw new Error("drainQueue: مهلت تمام شد");
+    await new Promise((r) => setTimeout(r, 25));
+  }
+}
+
+async function processJob(deps: AppDeps, job: DiscoveryJob) {
   const { db } = deps;
-  const lines: string[] = [];
+  const ctrl = new AbortController();
+  owned.set(job.id, ctrl);
+  // «attempts» نقش نشانهٔ حصار را دارد: اگر کار رهاشده و به کارگر دیگری داده شده باشد، نوشتن‌های این کارگر اثری ندارد
+  const mine = and(eq(discoveryJobs.id, job.id), eq(discoveryJobs.attempts, job.attempts), eq(discoveryJobs.status, "running"));
+  const deadline = setTimeout(() => ctrl.abort(new JobStopped("زمان کشف تمام شد (بیش از ۸ دقیقه)", false)), JOB_DEADLINE_MS);
+  const beat = setInterval(() => {
+    void (async () => {
+      const [row] = await db.update(discoveryJobs).set({ heartbeatAt: new Date() }).where(mine).returning({ cancel: discoveryJobs.cancelRequested });
+      if (!row) ctrl.abort(new JobStopped("کشف به کارگر دیگری رسید یا بسته شد", true));
+      else if (row.cancel) ctrl.abort(new JobStopped("کشف لغو شد", true));
+    })().catch(() => undefined);
+  }, heartbeatMs());
+  try {
+    await runJob(deps, job, ctrl.signal);
+  } catch (e) {
+    const stop = e instanceof JobStopped ? e : null;
+    try {
+      await db.update(discoveryJobs).set({ status: stop?.cancelled ? "cancelled" : "failed", finishedAt: new Date(), log: sql`${discoveryJobs.log} || ${JSON.stringify([stop ? stop.message : `خطا: ${e instanceof Error ? e.message : String(e)}`])}::jsonb` }).where(mine);
+    } catch (err) { console.error("ثبت پایان کشف ناموفق بود:", err); }
+  } finally {
+    clearTimeout(deadline); clearInterval(beat); owned.delete(job.id);
+    void kickWorker(deps);
+  }
+}
+
+/** مجموع هزینهٔ دلاریِ پرسش‌های هوش مصنوعی این کشف. */
+export async function jobSpendUsd(db: AppDeps["db"], jobId: number): Promise<number> {
+  const [r] = await db.select({ t: sql<string>`coalesce(sum(${aiUsage.costUsd}), 0)::text` }).from(aiUsage).where(eq(aiUsage.jobId, jobId));
+  return Number(r?.t ?? 0);
+}
+
+/** یک سیگنال لغو را به وعده تبدیل می‌کند تا کار بدون پشتیبانی از signal (مثل CLI) هم با لغو/مهلت رها شود. */
+function raceAbort<T>(signal: AbortSignal, p: Promise<T>): Promise<T> {
+  if (signal.aborted) return Promise.reject(signal.reason);
+  return new Promise<T>((resolve, reject) => {
+    const on = () => reject(signal.reason);
+    signal.addEventListener("abort", on, { once: true });
+    p.then(resolve, reject).finally(() => signal.removeEventListener("abort", on));
+  });
+}
+
+interface SourceTask { key: string; group: string; label: string; timeoutMs: number; run: (signal: AbortSignal, onCost: (usd: number) => void) => Promise<FoundShop[]> }
+type Checkpoint = { sources?: Record<string, { found: FoundShop[]; ms: number }> };
+
+async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
+  const { db } = deps;
+  const jobId = job.id, requestId = job.requestId;
+  const req = await loadRequestForQuery(deps, requestId);
+  if (!req) throw new Error("نیاز پیدا نشد");
+  const queries = resolveQueries(req);
+  const cfg = sanitizeConfig(job.profileSnapshot);
+  const title = req.title;
+  const mine = and(eq(discoveryJobs.id, jobId), eq(discoveryJobs.attempts, job.attempts), eq(discoveryJobs.status, "running"));
+
+  const lines: string[] = [...job.log];
   // لاگ حین اجرا ذخیره می‌شود تا کاربر پیشرفت را ببیند و با خرابی سرور از بین نرود
   let writing: Promise<unknown> = Promise.resolve();
   const log = (m: string) => {
     lines.push(m);
     const snapshot = [...lines];
-    writing = writing.then(() => db.update(discoveryJobs).set({ log: snapshot }).where(and(eq(discoveryJobs.id, jobId), eq(discoveryJobs.status, "running")))).catch(() => undefined);
+    writing = writing.then(() => db.update(discoveryJobs).set({ log: snapshot }).where(mine)).catch(() => undefined);
   };
   const checkpoint = () => { if (signal.aborted) throw signal.reason; };
-  const found: FoundShop[] = [];
-  const searchedSet = new Set<string>();
   const src = cfg.sources;
   const query = queries[0] ?? title;
+  const budgetUsd = Number((job.estimate as { usdMax?: number } | null)?.usdMax ?? 0) * BUDGET_FACTOR;
+  /** بودجهٔ هوش مصنوعی تمام شده؟ (فقط وقتی کاربر برآورد را دیده و پذیرفته است) */
+  const overBudget = async () => budgetUsd > 0 && (await jobSpendUsd(db, jobId)) > budgetUsd;
+  if (job.attempts > 1) log(`ادامهٔ کشف (تلاش ${faNum(job.attempts)})`);
   log(`عبارت‌های جست‌وجو: ${queries.join("، ")}`);
 
   const products = src.products ?? Number(await readSetting(db, "discovery.torobProducts"));
   const shopsPerProduct = src.shopsPerProduct ?? Number(await readSetting(db, "discovery.shopsPerProduct"));
-  if (src.torob) {
-    searchedSet.add("torob");
-    for (const q of queries.slice(0, MARKETPLACE_QUERIES)) {
-      try { found.push(...await searchTorob(q, { products, shopsPerProduct, category: req.torobRef }, log)); }
-      catch (e) { log(`ترب: ${e instanceof Error ? e.message : "خطا"}`); }
-    }
-  }
-  checkpoint();
-  if (src.emalls && (await readSetting(db, "discovery.emallsEnabled"))) {
-    searchedSet.add("emalls");
-    for (const q of queries.slice(0, MARKETPLACE_QUERIES)) {
-      try { found.push(...await searchEmalls(q, { products, shopsPerProduct, category: req.emallsRef }, log)); }
-      catch (e) { log(`ایمالز: ${e instanceof Error ? e.message : "خطا"}`); }
-    }
-  }
   // عبارت‌های جست‌وجوی وب: خود نیاز + عبارت‌های اضافهٔ پروفایل (مثلاً «عمده {product}»)
   const webQueries = [...queries, ...cfg.extraQueries.map((t) => fillQuery(t, query)).filter(Boolean)];
-  checkpoint();
-  if (src.google) {
-    searchedSet.add("google");
-    for (const q of webQueries) {
-      try { const hits = await searchWeb(deps, q, log); hits.forEach((x, i) => { x.rank = i; }); found.push(...hits); }
-      catch (e) { log(`گوگل «${q}»: ${e instanceof Error ? e.message : "خطا"}`); }
+  const extra = String(await readSetting(db, "discovery.extraSearchUrl") ?? "").trim();
+
+  /* ---- منبع‌ها: هر کدام یک کار مستقل با مهلت خودش ---- */
+  const tasks: SourceTask[] = [];
+  if (src.torob) tasks.push({ key: "torob", group: "torob", label: "ترب", timeoutMs: sourceDeadlineMs(), run: async (sig) => {
+    const out: FoundShop[] = [];
+    for (const q of queries.slice(0, MARKETPLACE_QUERIES)) {
+      try { out.push(...await searchTorob(q, { products, shopsPerProduct, category: req.torobRef, signal: sig }, log)); }
+      catch (e) { if (sig.aborted) throw sig.reason; log(`ترب: ${e instanceof Error ? e.message : "خطا"}`); }
     }
-  }
-  checkpoint();
-  if (src.web && (await readSetting(db, "reach.enabled"))) {
-    searchedSet.add("web");
+    return out;
+  } });
+  if (src.emalls && (await readSetting(db, "discovery.emallsEnabled"))) tasks.push({ key: "emalls", group: "emalls", label: "ایمالز", timeoutMs: sourceDeadlineMs(), run: async (sig) => {
+    const out: FoundShop[] = [];
+    for (const q of queries.slice(0, MARKETPLACE_QUERIES)) {
+      try { out.push(...await searchEmalls(q, { products, shopsPerProduct, category: req.emallsRef, signal: sig }, log)); }
+      catch (e) { if (sig.aborted) throw sig.reason; log(`ایمالز: ${e instanceof Error ? e.message : "خطا"}`); }
+    }
+    return out;
+  } });
+  if (src.google) tasks.push({ key: "google", group: "google", label: "گوگل", timeoutMs: sourceDeadlineMs(), run: async (sig) => {
+    const out: FoundShop[] = [];
+    for (const q of webQueries) {
+      try { const hits = await searchWeb(deps, q, log, sig); hits.forEach((x, i) => { x.rank = i; }); out.push(...hits); }
+      catch (e) { if (sig.aborted) throw sig.reason; log(`گوگل «${q}»: ${e instanceof Error ? e.message : "خطا"}`); }
+    }
+    return out;
+  } });
+  if (src.web && (await readSetting(db, "reach.enabled"))) tasks.push({ key: "web", group: "web", label: "جست‌وجوی وب", timeoutMs: sourceDeadlineMs(), run: async (sig) => {
+    const out: FoundShop[] = [];
     for (const q of webQueries) {
       try {
-        const hits = (await Promise.all([reachSearch(`خرید ${q}`, 8), reachSearch(`فروشگاه اینترنتی ${q}`, 8)])).flat().filter((h) => h.url).map((h) => ({ link: h.url!, title: h.title ?? "" }));
+        const hits = (await raceAbort(sig, Promise.all([reachSearch(`خرید ${q}`, 8), reachSearch(`فروشگاه اینترنتی ${q}`, 8)]))).flat().filter((h) => h.url).map((h) => ({ link: h.url!, title: h.title ?? "" }));
         const shops = hitsToShops(hits, "web", q);
         log(`جست‌وجوی وب (Exa) «${q}»: ${faNum(shops.length)} دامنه`);
-        found.push(...shops);
-      } catch (e) { log(`جست‌وجوی وب: ${e instanceof Error ? e.message : "خطا"}`); }
+        out.push(...shops);
+      } catch (e) { if (sig.aborted) throw sig.reason; log(`جست‌وجوی وب: ${e instanceof Error ? e.message : "خطا"}`); }
     }
-  }
-  checkpoint();
-  const extra = String(await readSetting(db, "discovery.extraSearchUrl") ?? "").trim();
-  if (extra && src.custom) {
-    searchedSet.add("custom");
-    try { found.push(...await searchGenericPage(extra, query, "custom", log)); }
-    catch (e) { log(`منبع سفارشی: ${e instanceof Error ? e.message : "خطا"}`); }
-  }
-
-  checkpoint();
+    return out;
+  } });
+  if (extra && src.custom) tasks.push({ key: "custom", group: "custom", label: "منبع سفارشی", timeoutMs: sourceDeadlineMs(), run: async (sig) => {
+    try { return await searchGenericPage(extra, query, "custom", log, sig); }
+    catch (e) { if (sig.aborted) throw sig.reason; log(`منبع سفارشی: ${e instanceof Error ? e.message : "خطا"}`); return []; }
+  } });
   if (src.ai) {
-    const models = src.aiModels;
-    if (!models.length) log("جست‌وجوی هوش مصنوعی روشن است ولی مدلی انتخاب نشده");
+    if (!src.aiModels.length) log("جست‌وجوی هوش مصنوعی روشن است ولی مدلی انتخاب نشده");
     else if (!(await aiConfig(deps))) log("جست‌وجوی هوش مصنوعی: کلید یا مدل هوش مصنوعی در تنظیمات وارد نشده است");
+    else if (await overBudget()) log("جست‌وجوی هوش مصنوعی: بودجهٔ هزینهٔ این کشف تمام شده است");
     else {
-      searchedSet.add("ai");
-      const need = await loadRequestForQuery(deps, requestId);
-      // هر مدل جدا و هم‌زمان؛ خطای یکی بقیه را متوقف نمی‌کند
-      const runs = await Promise.allSettled(models.map((m) => searchWithAiModel(deps, m, need ?? { title, product: null, category: null, description: null, searchQueries: queries }, queries, requestId, log)));
-      runs.forEach((r, i) => {
-        if (r.status === "fulfilled") found.push(...r.value);
-        else log(`هوش مصنوعی «${models[i]}»: ${r.reason instanceof Error ? r.reason.message : "خطا"}`);
-      });
+      const need = (await loadRequestForQuery(deps, requestId)) ?? { title, product: null, category: null, description: null, searchQueries: queries };
+      for (const m of src.aiModels) tasks.push({ key: `ai:${m}`, group: "ai", label: `هوش مصنوعی «${m}»`, timeoutMs: aiSourceDeadlineMs(), run: (sig, onCost) => searchWithAiModel(deps, m, need, queries, requestId, log, { signal: sig, jobId, onCost }) });
     }
   }
+  // «یافت‌شدن در چند منبع» فقط وقتی معنا دارد که دست‌کم دو منبع جست‌وجو شده باشد؛ همهٔ مدل‌های هوش مصنوعی یک منبع حساب می‌شوند
+  const searched = new Set(tasks.map((t) => t.group)).size;
 
+  const checkpointed = ((job.checkpoint ?? {}) as Checkpoint).sources ?? {};
+  const runTask = async (t: SourceTask): Promise<FoundShop[]> => {
+    const saved = checkpointed[t.key];
+    if (saved) { log(`${t.label}: نتیجهٔ اجرای قبلی استفاده شد (${faNum(saved.found.length)} فروشگاه)`); return saved.found; }
+    const t0 = Date.now();
+    const sig = AbortSignal.any([signal, AbortSignal.timeout(t.timeoutMs)]);
+    let found: FoundShop[] = [], error: string | null = null, cost = 0;
+    try { found = await raceAbort(sig, t.run(sig, (usd) => { cost += usd; })); }
+    catch (e) {
+      if (signal.aborted) throw signal.reason; // لغو یا مهلت کلِ کشف
+      error = sig.aborted ? `مهلت منبع تمام شد (${faNum(Math.round(t.timeoutMs / 60_000))} دقیقه)` : e instanceof Error ? e.message : "خطا";
+      log(`${t.label}: ${error}`);
+    }
+    const ms = Date.now() - t0;
+    await db.insert(discoverySourceRuns).values({ jobId, source: t.key, found: found.length, ms, error, costUsd: String(cost) }).catch(() => undefined);
+    // فقط منبع سالم ذخیره می‌شود؛ منبعی که خطا داد در تلاش بعدی دوباره امتحان می‌شود
+    if (!error) await db.update(discoveryJobs).set({ checkpoint: sql`jsonb_set(coalesce(${discoveryJobs.checkpoint}, '{"sources":{}}'::jsonb), ARRAY['sources', ${t.key}]::text[], ${JSON.stringify({ found, ms })}::jsonb, true)` }).where(mine).catch(() => undefined);
+    return found;
+  };
+  const settled = await Promise.allSettled(tasks.map(runTask));
   checkpoint();
-  // یکتاسازی بر اساس دامنه؛ منبع‌ها و رتبه‌ها ادغام می‌شوند تا «یافت‌شدن در چند منبع» قابل‌سنجش باشد
+  const found: FoundShop[] = [];
+  for (const r of settled) if (r.status === "fulfilled") found.push(...r.value);
+
+  /* ---- یکتاسازی بر اساس دامنه؛ منبع‌ها و رتبه‌ها ادغام می‌شوند ---- */
   const byDomain = new Map<string, RawCandidate>();
   let marketplaces = 0, foreign = 0;
   for (const s of found) {
@@ -163,8 +280,6 @@ async function runJob(deps: AppDeps, jobId: number, requestId: number, queries: 
       if (!cur.city && s.city) cur.city = s.city;
     }
   }
-  // «یافت‌شدن در چند منبع» فقط وقتی معنا دارد که دست‌کم دو منبع جست‌وجو شده باشد
-  const searched = searchedSet.size;
   for (const c of byDomain.values()) c.searchedSources = searched;
   if (marketplaces) log(`${faNum(marketplaces)} نتیجه از بازارچه‌ها (باسلام، دیجی‌کالا…) کنار گذاشته شد`);
   if (foreign) log(`${faNum(foreign)} نتیجه از سایت‌های خارجی کنار گذاشته شد`);
@@ -185,25 +300,35 @@ async function runJob(deps: AppDeps, jobId: number, requestId: number, queries: 
   const seenBefore = [...byDomain.keys()].filter((d) => known.has(d)).length;
   log(`${faNum(fresh.length)} فروشگاه تازه (از ${faNum(byDomain.size)} یافت‌شده${seenBefore ? `؛ ${faNum(seenBefore)} مورد قبلاً برای این نیاز پیشنهاد شده بود` : ""})`);
 
-  // امتیازدهی با پروفایل: سایت‌ها و پاسخ هوشمند فقط وقتی معیارش هست
-  await attachSiteText(cfg, fresh, log);
-  // پرسش هوشمند فقط ۶۰ فروشگاه را می‌بیند؛ اگر بیشتر بود، ۶۰ تای بهتر (امتیاز بدون هوش مصنوعی) اول بروند نه ۶۰ تای اولِ یافته‌ها
-  if (fresh.length > 60) {
-    const pre = rankAll(cfg, fresh, await buildFacts(deps, requestId, fresh));
-    const order = new Map(pre.map((t, i) => [t.raw, i]));
+  /* ---- امتیازدهی ---- */
+  // پیش‌رتبه‌بندی با داده‌ای که همین حالا داریم؛ سایت‌خوانی و پرسش هوشمند (کند/گران) اول سراغ بهترین‌ها می‌رود، نه اولین‌های یافته‌شده
+  const wantsDeep = fresh.length > 1;
+  if (wantsDeep) {
+    const pre = rankAll(cfg, fresh, await buildFacts(deps, requestId, fresh), { keepExcluded: true });
+    const order = new Map(pre.map((t, i) => [t.raw, t.excluded ? i + 1e6 : i]));
     fresh.sort((a, b) => (order.get(a) ?? Infinity) - (order.get(b) ?? Infinity));
   }
-  const aiScored = await attachAiAnswers(deps, cfg, await loadNeed(db, requestId), fresh, log, requestId);
+  checkpoint();
+  await attachSiteText(cfg, fresh, log);
+  checkpoint();
+  let aiScored = false;
+  if (await overBudget()) log("بودجهٔ هزینهٔ این کشف تمام شده است؛ امتیازدهی هوشمند انجام نشد");
+  else aiScored = await attachAiAnswers(deps, cfg, await loadNeed(db, requestId), fresh, log, requestId, { jobId, signal });
+  checkpoint();
   const facts = await buildFacts(deps, requestId, fresh);
 
-  const crm = await getCrmAdapter(deps);
-  const ranked = rankAll(cfg, fresh, facts);
-  if (crm.enabled) {
-    for (const t of ranked.slice(0, 15)) {
-      try { const c = await crm.findCustomer({ domain: t.raw.domain, name: t.raw.name }); if (c) { t.score = Math.min(100, t.score + 10); t.reason = [t.reason, "سابقه در CRM تریبون"].filter(Boolean).join(" · "); } } catch { /* CRM در دسترس نیست */ }
+  // سابقه در CRM تریبون فقط برای ۱۵ کاندید برتر پرسیده می‌شود (هر کدام یک تماس شبکه)؛ نتیجه معیار عادی پروفایل است و در ریز امتیاز می‌آید
+  if (cfg.criteria.some((c) => c.enabled && c.kind === "crm_history")) {
+    const crm = await getCrmAdapter(deps);
+    if (crm.enabled) {
+      const top = rankAll(cfg, fresh, facts, { keepExcluded: true }).filter((t) => !t.excluded).slice(0, 15);
+      await Promise.all(top.map(async (t) => {
+        const i = fresh.indexOf(t.raw);
+        try { facts[i].crmCustomer = !!(await crm.findCustomer({ domain: t.raw.domain, name: t.raw.name })); } catch { /* CRM در دسترس نیست */ }
+      }));
     }
-    ranked.sort((a, b) => b.score - a.score);
   }
+  const ranked = rankAll(cfg, fresh, facts);
   const dropped = fresh.length - ranked.length;
   if (dropped > 0) log(`${faNum(dropped)} کاندید طبق فیلترهای پروفایل (حداقل امتیاز ${faNum(cfg.minScore)}، شرط‌های الزامی، فهرست حذف) کنار گذاشته شد`);
 
@@ -220,8 +345,13 @@ async function runJob(deps: AppDeps, jobId: number, requestId: number, queries: 
   const researching = await enrichTopCandidates(deps, ranked.map((r) => ({ domain: r.raw.domain, name: r.raw.name })), requestId);
   if (researching) log(`تحقیق دربارهٔ ${faNum(researching)} شرکت در پس‌زمینه شروع شد`);
   checkpoint();
+
+  // هزینهٔ واقعی در برابر برآوردی که کاربر دید (تحقیق شرکت در پس‌زمینه ادامه دارد و در این عدد نیست)
+  const spent = await jobSpendUsd(db, jobId);
+  const estimated = (job.estimate as { usdTypical?: number } | null)?.usdTypical;
+  if (spent > 0 || estimated) log(`هزینهٔ هوش مصنوعی این کشف $${spent.toFixed(3)}${estimated ? ` (برآورد پیش از شروع ≈ $${estimated.toFixed(2)})` : ""}`);
   await writing;
-  await db.update(discoveryJobs).set({ status: "done", finishedAt: new Date(), log: lines, aiScored }).where(and(eq(discoveryJobs.id, jobId), eq(discoveryJobs.status, "running")));
+  await db.update(discoveryJobs).set({ status: "done", finishedAt: new Date(), log: lines, aiScored, costUsd: String(spent) }).where(mine);
 }
 
 export const latestJob = (db: AppDeps["db"], requestId: number) =>

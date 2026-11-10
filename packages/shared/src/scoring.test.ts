@@ -189,3 +189,27 @@ describe("AI search source", () => {
     expect(mixed.value!).toBeGreaterThan(0.5);
   });
 });
+
+describe("crm_history criterion", () => {
+  const web = { name: "فروشگاه", domain: "shop.ir", sources: ["google"], searchedSources: 2, rank: 0, textMatch: 0.5 } as CandidateFacts;
+  const crm = (f: CandidateFacts) => scoreCandidate(defaultScoringConfig(), f).breakdown.find((b) => b.kind === "crm_history")!;
+
+  it("is part of the default profile and shows in the breakdown", () => {
+    expect(defaultScoringConfig().criteria.some((c) => c.kind === "crm_history")).toBe(true);
+    expect(crm({ ...web, crmCustomer: true }).value).toBe(1);
+  });
+
+  it("does not dilute shops that are not in the CRM or were not checked", () => {
+    const base = scoreCandidate(defaultScoringConfig(), web).score;
+    expect(crm(web).skipped).toBe(true);
+    expect(crm({ ...web, crmCustomer: false }).skipped).toBe(true);
+    expect(scoreCandidate(defaultScoringConfig(), { ...web, crmCustomer: false }).score).toBe(base);
+    expect(scoreCandidate(defaultScoringConfig(), { ...web, crmCustomer: true }).score).toBeGreaterThan(base);
+  });
+
+  it("survives sanitizeConfig", () => {
+    const cfg = sanitizeConfig({ criteria: [makeCriterion("crm_history", { id: "crm_history", weight: 30 })] });
+    expect(cfg.criteria).toHaveLength(1);
+    expect(cfg.criteria[0]).toMatchObject({ kind: "crm_history", weight: 30 });
+  });
+});

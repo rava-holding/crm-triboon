@@ -6,7 +6,7 @@ import { runMigrations } from "./db/migrate";
 import { isProduction, requireEnv } from "./env";
 import { parseMasterKey } from "./lib/secrets";
 import { seed } from "./db/seed";
-import { sweepOrphanJobs } from "./discovery/runner";
+import { startDiscoveryWorker, sweepOrphanJobs } from "./discovery/runner";
 
 const { db } = createDb(requireEnv("DATABASE_URL"));
 // در استقرار، مایگریشن و ساخت مدیر اولیه با هر بالا آمدن اجرا می‌شود (idempotent)
@@ -17,14 +17,13 @@ if (process.env.AUTO_MIGRATE === "1") {
   }
 }
 
-// کشف‌هایی که با ری‌استارت قبلی نیمه‌کاره ماندند بسته می‌شوند (کار کشف در همین فرایند اجرا می‌شود)
-await sweepOrphanJobs(db).catch((e) => console.error("بستن کشف‌های نیمه‌کاره ناموفق بود:", e));
+// پروفایل‌های شرکتِ نیمه‌کاره دوباره قابل تحقیق می‌شوند؛ کشف‌های نیمه‌کاره را صف (ضربان کارگر) پس می‌گیرد
+await sweepOrphanJobs(db).catch((e) => console.error("پاک‌سازی کارهای نیمه‌کاره ناموفق بود:", e));
 
-const { app } = createServer({
-  db,
-  secretKey: parseMasterKey(requireEnv("APP_SECRET_KEY")),
-  secureCookies: isProduction(),
-});
+const deps = { db, secretKey: parseMasterKey(requireEnv("APP_SECRET_KEY")), secureCookies: isProduction() };
+const { app } = createServer(deps);
+// کارگر صف کشف (DISCOVERY_WORKER=0 خاموشش می‌کند؛ بعداً می‌شود در فرایند جدا اجرا کرد)
+startDiscoveryWorker(deps);
 
 // با WEB_DIST (پوشهٔ build فرانت)، همین سرور فرانت را هم می‌دهد: فایل‌های ثابت + بازگشت به index.html برای مسیرهای SPA
 if (process.env.WEB_DIST) {

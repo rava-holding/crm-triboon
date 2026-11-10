@@ -253,6 +253,20 @@
       "when": 1794217530279,
       "tag": "0035_leads_new_to_queued",
       "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1794296778822,
+      "tag": "0036_discovery_queued_status",
+      "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1794297267535,
+      "tag": "0037_discovery_queue_and_brief",
+      "breakpoints": true
     }
   ]
 }
