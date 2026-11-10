@@ -6,6 +6,8 @@ import { readSecret, readSetting } from "../routes/settings";
 
 export class AiError extends Error {
   /** درخواست پیش از رسیدن به مدل رد شد (دیوار آتش جلوی سرویس، معمولاً به‌خاطر محتوای متن) */
+  /** خطای گذرا (پاسخ خالی، ۵۰۲/۵۰۳/۵۰۴): تکرار همان پرسش معمولاً جواب می‌دهد */
+  retryable = false;
   constructor(message: string, public blocked = false, public status?: number) { super(message); }
 }
 export const DEFAULT_BASE = "https://openrouter.ai/api/v1";
@@ -75,6 +77,17 @@ export interface ChatUsage { model: string; promptTokens: number; completionToke
 
 /** یک پرسش با پاسخ JSON؛ مصرف و هزینه در ai_usage ثبت و سقف روزانه رعایت می‌شود. با opts.model مدل همین پرسش عوض می‌شود (مقایسهٔ مدل‌ها). */
 export async function chatJsonDetailed(deps: AppDeps, purpose: string, system: string, user: string, opts: ChatOpts = {}): Promise<{ reply: unknown; usage: ChatUsage; citations: Citation[] }> {
+  // پاسخ خالی یا قطعی گذرای ارائه‌دهنده (که هزینه‌ای هم ندارد) تا ۲ بار با تأخیر تکرار می‌شود
+  for (let attempt = 0; ; attempt++) {
+    try { return await chatJsonOnce(deps, purpose, system, user, opts); }
+    catch (e) {
+      if (attempt >= 2 || !(e instanceof AiError && e.retryable) || opts.signal?.aborted) throw e;
+      await new Promise((r) => setTimeout(r, (process.env.NODE_ENV === "test" ? 5 : 1200) * (attempt + 1)));
+    }
+  }
+}
+
+async function chatJsonOnce(deps: AppDeps, purpose: string, system: string, user: string, opts: ChatOpts = {}): Promise<{ reply: unknown; usage: ChatUsage; citations: Citation[] }> {
   const cfg = await aiConfig(deps);
   if (!cfg) throw new AiError("کلید یا مدل هوش مصنوعی در تنظیمات وارد نشده است");
   if (cfg.capUsd > 0 && (await spentTodayUsd(deps.db)) >= cfg.capUsd) throw new AiError("سقف هزینهٔ روزانهٔ هوش مصنوعی پر شده است");
@@ -102,12 +115,21 @@ export async function chatJsonDetailed(deps: AppDeps, purpose: string, system: s
   } | null;
   if (!res.ok) {
     const detail = data?.error?.message ?? raw.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim().slice(0, 160);
-    throw new AiError(friendlyAiError(res.status, model, detail), res.status === 403 && !data?.error?.message, res.status);
+    const err = new AiError(friendlyAiError(res.status, model, detail), res.status === 403 && !data?.error?.message, res.status);
+    err.retryable = res.status === 502 || res.status === 503 || res.status === 504;
+    throw err;
   }
   const usage: ChatUsage = { model: data?.model ?? model, promptTokens: data?.usage?.prompt_tokens ?? 0, completionTokens: data?.usage?.completion_tokens ?? 0, costUsd: Number(data?.usage?.cost ?? 0), ms: Date.now() - started };
   await deps.db.insert(aiUsage).values({ purpose, model: usage.model, promptTokens: usage.promptTokens, completionTokens: usage.completionTokens, costUsd: String(usage.costUsd), requestId: opts.requestId ?? null, jobId: opts.jobId ?? null });
   const text = data?.choices?.[0]?.message?.content;
-  if (!text) throw new AiError("پاسخ خالی از مدل");
+  if (!text) {
+    // دلیل را ثبت می‌کنیم تا از لاگ و پیام خطا معلوم شود مشکل از مدل، ارائه‌دهنده یا رله است
+    const finish = (data?.choices?.[0] as { finish_reason?: string } | undefined)?.finish_reason;
+    const why = data?.error?.message ?? (finish ? `finish_reason=${finish}` : raw.trim() ? raw.replace(/\s+/g, " ").slice(0, 120) : "بدنهٔ پاسخ خالی");
+    const err = new AiError(`پاسخ خالی از مدل «${model}» (${why})`);
+    err.retryable = true;
+    throw err;
+  }
   const citations = (data?.choices?.[0]?.message?.annotations ?? [])
     .filter((a) => a.type === "url_citation" && a.url_citation?.url)
     .map((a) => ({ url: a.url_citation!.url!, ...(a.url_citation!.title ? { title: a.url_citation!.title } : {}) }));

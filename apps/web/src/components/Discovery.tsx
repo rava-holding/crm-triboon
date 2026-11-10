@@ -56,7 +56,7 @@ export default function Discovery() {
     queryKey: ["discovery", requestId],
     queryFn: () => api<WebState>(`/discovery/${requestId}`),
     enabled: !!requestId,
-    refetchInterval: (query) => { const d = query.state.data; return d?.job?.status === "running" || d?.job?.status === "queued" ? 1000 : d?.job?.status === "waiting_agent" || d?.candidates.some((c) => c.profile?.status === "pending") ? 5000 : false; },
+    refetchInterval: (query) => { const d = query.state.data; return d?.job?.status === "running" || d?.job?.status === "queued" ? 1000 : d?.candidates.some((c) => c.profile?.status === "pending") ? 2500 : d?.job?.status === "waiting_agent" ? 5000 : false; },
   });
   const items = useMemo<ListItem[]>(() => {
     const internal: ListItem[] = (cands.data ?? []).map((c) => ({ key: `i:${c.supplierId}`, kind: "internal", score: c.score, domain: c.domain, c }));
@@ -238,6 +238,7 @@ export default function Discovery() {
                             <Chip key={src} tone="vio"><span className="inline-flex items-center gap-1"><SourceLogo source={src === "serpapi" ? "google" : src} size={13} />{sourceLabel(src)}</span></Chip>
                           ))}
                           {it.c.existing && <Chip tone="gold">قبلاً در سیستم</Chip>}
+                          {it.c.profile?.status === "pending" && <span className="inline-flex items-center gap-1 text-[10px] font-extrabold text-vio" aria-live="polite"><Loader2 size={10} className="animate-spin motion-reduce:animate-none" /> در حال تحقیق</span>}
                           <span className="truncate text-[10px] font-bold text-mist">{it.c.name}{it.c.city ? ` · ${it.c.city}` : ""}</span>
                         </div>
                       </>
@@ -427,6 +428,29 @@ function JobLog({ log }: { log: string[] }) {
   );
 }
 
+/**
+ * تحقیق دربارهٔ شرکت‌های برتر بعد از پایان کشف در پس‌زمینه ادامه دارد؛ تا تمام نشده یک نوار زنده نشان می‌دهیم
+ * (شمارش از پروفایل کاندیدها: pending ← در حال انجام، done/failed ← تمام).
+ */
+function ResearchBanner({ candidates }: { candidates: { profile: { status: string } | null }[] }) {
+  const all = candidates.filter((c) => c.profile);
+  const pending = all.filter((c) => c.profile!.status === "pending").length;
+  if (!pending) return null;
+  const done = all.length - pending;
+  return (
+    <div role="status" aria-live="polite" className="rounded-2xl border border-vio/25 bg-vio/8 px-4 py-3">
+      <div className="flex items-center gap-2 text-[12px] font-extrabold text-navy">
+        <Loader2 size={14} className="shrink-0 animate-spin text-vio motion-reduce:animate-none" />
+        <span className="min-w-0 flex-1">در حال تحقیق دربارهٔ شرکت‌ها؛ نتیجه‌ها کم‌کم در کارت‌ها می‌آید</span>
+        <span className="shrink-0 text-[11px] font-black text-vio" dir="ltr">{faNum(done)} / {faNum(all.length)}</span>
+      </div>
+      <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-navy/10" aria-hidden>
+        <div className="h-full rounded-full bg-vio transition-[width] duration-300 motion-reduce:transition-none" style={{ width: `${Math.round((done / all.length) * 100)}%` }} />
+      </div>
+    </div>
+  );
+}
+
 function WebDiscovery({ requestId, profileId, overrides, q }: { requestId: number; profileId: number | null; overrides: ScoringOverrides; q: UseQueryResult<WebState> }) {
   const qc = useQueryClient();
   const { toast } = useApp();
@@ -593,6 +617,7 @@ function WebDiscovery({ requestId, profileId, overrides, q }: { requestId: numbe
         </p>
       )}
       {(demoJob || job?.progress) && <DiscoveryStage job={(demoJob ?? job) as never} onCancel={demoJob ? undefined : () => cancelTask.mutate()} cancelling={cancelTask.isPending} />}
+      <ResearchBanner candidates={q.data?.candidates ?? []} />
       {job && !job.progress && job.log.length > 0 && <SourceChips job={job} />}
       {job && job.log.length > 0 && !running && (
         <>
