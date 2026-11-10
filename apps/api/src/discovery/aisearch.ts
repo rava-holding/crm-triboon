@@ -66,7 +66,13 @@ export async function searchWithAiModel(deps: AppDeps, model: string, need: Requ
       const mine = phrases[next.i++];
       try {
         const out = await raceAbort(sig, searchOnce(deps, model, need, mine, requestId, log, { ...extra, signal: sig, webResults }));
-        for (const h of out) if (!merged.has(h.domain)) merged.set(h.domain, h);
+        for (const h of out) {
+          const tagged = mine[0] ? `«${mine[0]}»: ${h.evidence}` : h.evidence;
+          const had = merged.get(h.domain);
+          // فروشگاهی که با چند عبارت پیدا شد، شاهد هر عبارت را نگه می‌دارد تا مدل امتیازدهی بداند چه چیزهایی دارد
+          if (!had) merged.set(h.domain, { ...h, evidence: tagged });
+          else if (!had.evidence.includes(tagged)) had.evidence = `${had.evidence} | ${tagged}`.slice(0, 700);
+        }
       } catch (e) {
         if (extra.signal?.aborted) throw e;
         failed++; firstError ??= e;

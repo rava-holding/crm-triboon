@@ -116,7 +116,7 @@ export default function Discovery() {
     if (await confirm.yes({ title: `${faNum(ids.length)} فروشگاه رد شود؟`, message: "برای این نیاز دوباره پیشنهاد نمی‌شوند.", confirmLabel: "بله، رد شود", danger: true })) reject.mutate(ids);
   };
   const rescore = useMutation({
-    mutationFn: () => api<{ rescored: number; hidden: number; profile: string }>(`/discovery/${requestId}/rescore`, { method: "POST", body: { profileId: eff.profile?.id ?? null, ...(hasOverrides(overrides) ? { overrides } : {}) } }),
+    mutationFn: () => api<{ rescored: number; hidden: number; profile: string }>(`/discovery/${requestId}/rescore`, { method: "POST", body: { profileId: eff.profile?.id ?? null, refreshAi: true, ...(hasOverrides(overrides) ? { overrides } : {}) } }),
     onSuccess: (r) => { qc.invalidateQueries({ queryKey: ["discovery", requestId] }); toast(`${faNum(r.rescored)} نتیجهٔ وب با «${r.profile}» دوباره امتیاز گرفت${r.hidden ? ` · ${faNum(r.hidden)} مورد زیر حد یا رد‌شده` : ""}`, "success"); },
     onError: (e) => toast(e instanceof ApiError ? e.message : "امتیازدهی دوباره انجام نشد", "danger"),
   });

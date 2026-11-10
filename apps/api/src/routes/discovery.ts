@@ -356,7 +356,7 @@ export function discoveryRoutes(deps: AppDeps) {
     .post("/:requestId/rescore", async (c) => {
       const requestId = intParam(c.req.param("requestId"));
       if (!requestId) fail(404, "نیاز پیدا نشد");
-      const { profileId, overrides } = await parseBody(c, z.object({ profileId: z.number().int().positive().nullable().optional(), overrides: OverridesSchema.optional() }));
+      const { profileId, overrides, refreshAi } = await parseBody(c, z.object({ profileId: z.number().int().positive().nullable().optional(), overrides: OverridesSchema.optional(), /** پاسخ هوشمند همهٔ کاندیدها از نو پرسیده شود (نه فقط بی‌پاسخ‌ها) */ refreshAi: z.boolean().optional() }));
       const [req] = await db.select({ title: barterRequests.title }).from(barterRequests).where(eq(barterRequests.id, requestId));
       if (!req) fail(404, "نیاز پیدا نشد");
       const profile = await loadProfile(db, profileId);
@@ -370,7 +370,7 @@ export function discoveryRoutes(deps: AppDeps) {
       await attachSiteText(cfg, raws, () => undefined, 40);
       // کاندیدی که پاسخ هوشمند ندارد (مثلاً امتیازدهی همان کشف شکست خورده بود) الان از مدل پرسیده می‌شود؛ بدون آن فقط یک معیار می‌ماند
       const aiIds = aiCriteria(cfg).map((x) => x.id);
-      const noAnswer = aiIds.length ? raws.filter((r) => !aiIds.some((id) => r.external?.[id])) : [];
+      const noAnswer = aiIds.length ? (refreshAi ? raws : raws.filter((r) => !aiIds.some((id) => r.external?.[id]))) : [];
       if (noAnswer.length) await attachAiAnswers(deps, cfg, await loadNeed(db, requestId), noAnswer, () => undefined, requestId).catch(() => false);
       const facts = await buildFacts(deps, requestId, raws);
       const ranked = rankAll(cfg, raws, facts, { keepExcluded: true });
