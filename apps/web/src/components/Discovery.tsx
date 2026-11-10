@@ -15,6 +15,8 @@ import { CompanyProfile } from "./CompanyProfile";
 import { PhraseEditor, type PhrasesCtl } from "./PhraseEditor";
 import { DiscoveryPlanModal, fmtUsd, type BriefAnswerDto, type DiscoveryPlanDto, type ModelsPatch } from "./DiscoveryPlan";
 import { barsFrom, sourceLabel } from "../lib/scoring";
+import { readModelPrefs, writeModelPrefs, type ModelPrefs } from "../lib/modelPrefs";
+import { useMe } from "../lib/auth";
 import { DiscoveryStage, useDemoJob } from "./DiscoveryStage";
 
 type WebCand = WebState["candidates"][number];
@@ -191,7 +193,7 @@ export default function Discovery() {
       {req.data?.archivedAt && <p className="rounded-xl bg-surface px-3 py-2 text-[11.5px] font-bold text-mist">این نیاز آرشیو شده است؛ برای کشف و افزودن سرنخ ابتدا از آرشیو درش بیاورید.</p>}
       {req.data && !req.data.archivedAt && <NeedMoreInfo r={req.data} />}
 
-      {requestId && <WebDiscovery requestId={requestId} profileId={eff.profile?.id ?? null} overrides={overrides} onOverrides={setOverrides} q={web} />}
+      {requestId && <WebDiscovery requestId={requestId} profileId={eff.profile?.id ?? null} overrides={overrides} q={web} />}
 
       {/* فهرست واحد: تأمین‌کنندهٔ داخلی و نتیجهٔ کشف از وب با یک کارت و یک دکمهٔ «افزودن به پایپ‌لاین» */}
       {(cands.isPending && !items.length) ? <ListSkeleton rows={4} /> : items.length === 0 ? (
@@ -425,7 +427,7 @@ function JobLog({ log }: { log: string[] }) {
   );
 }
 
-function WebDiscovery({ requestId, profileId, overrides, onOverrides, q }: { requestId: number; profileId: number | null; overrides: ScoringOverrides; onOverrides: (o: ScoringOverrides) => void; q: UseQueryResult<WebState> }) {
+function WebDiscovery({ requestId, profileId, overrides, q }: { requestId: number; profileId: number | null; overrides: ScoringOverrides; q: UseQueryResult<WebState> }) {
   const qc = useQueryClient();
   const { toast } = useApp();
   const [runMode, setRunMode] = useState<"builtin" | "agent" | null>(null);
@@ -439,11 +441,17 @@ function WebDiscovery({ requestId, profileId, overrides, onOverrides, q }: { req
   const savedQueries = (q.data?.searchQueries ?? []).join("\n");
   useEffect(() => { setQueryText(savedQueries); setVague(null); }, [requestId, savedQueries]);
   const [plan, setPlan] = useState<DiscoveryPlanDto | null>(null);
-  // مدل امتیازدهی هوشمند و تحقیق شرکت فقط برای همین اجرا (مودال هزینه)؛ خالی = مدل اصلی
-  const [runModels, setRunModels] = useState<{ scoring?: string; profile?: string }>({});
-  const modelsBody = (m = runModels) => (m.scoring || m.profile ? { models: m } : {});
-  const planBody = (o: { overrides?: ScoringOverrides; query?: string | null; models?: { scoring?: string; profile?: string } } = {}) => {
-    const ov = o.overrides ?? overrides, qm = o.query === undefined ? queryModel : o.query;
+  // مدل‌هایی که کاربر در کارت هزینه برای خودش انتخاب کرده از دفعهٔ بعد پیش‌فرض خودش است (ذخیره‌شده در مرورگر، به‌ازای کاربر)
+  const me = useMe();
+  const [prefs, setPrefsState] = useState<ModelPrefs>(() => readModelPrefs(me.id));
+  const setPrefs = (p: ModelPrefs) => { setPrefsState(p); writeModelPrefs(me.id, p); };
+  const queryModel = prefs.query ?? null;
+  const runModels = { ...(prefs.scoring ? { scoring: prefs.scoring } : {}), ...(prefs.profile ? { profile: prefs.profile } : {}) };
+  const modelsBody = (m: { scoring?: string; profile?: string } = runModels) => (m.scoring || m.profile ? { models: m } : {});
+  /** مدل‌های جست‌وجوی ذخیرهٔ کاربر، مگر در همین اجرا چیز دیگری در «سفارشی‌سازی» انتخاب شده باشد */
+  const withSearch = (ov: ScoringOverrides, search = prefs.search): ScoringOverrides => (search?.length && !ov.sources?.aiModels ? { ...ov, sources: { ...(ov.sources ?? {}), ai: true, aiModels: search } } : ov);
+  const planBody = (o: { overrides?: ScoringOverrides; query?: string | null; models?: { scoring?: string; profile?: string }; search?: string[] } = {}) => {
+    const ov = withSearch(o.overrides ?? overrides, o.search), qm = o.query === undefined ? queryModel : o.query;
     return { profileId, ...(qm ? { queryModel: qm } : {}), ...modelsBody(o.models), ...(runMode ? { mode: runMode } : {}), ...(hasOverrides(ov) ? { overrides: ov } : {}) };
   };
   /** عبارت‌های تغییرکرده اول ذخیره می‌شوند تا همین اجرا و اجراهای بعد با آن‌ها باشد */
@@ -451,7 +459,7 @@ function WebDiscovery({ requestId, profileId, overrides, onOverrides, q }: { req
   const start = useMutation({
     mutationFn: async (o: { force: boolean; acceptedUsd?: number | null }) => {
       await saveQueries();
-      return api("/discovery/start", { method: "POST", body: { requestId, profileId, force: o.force, ...(queryModel ? { queryModel } : {}), ...modelsBody(), ...(o.acceptedUsd != null ? { acceptedUsd: o.acceptedUsd } : {}), ...(runMode ? { mode: runMode } : {}), ...(hasOverrides(overrides) ? { overrides } : {}) } });
+      return api("/discovery/start", { method: "POST", body: { requestId, profileId, force: o.force, ...(queryModel ? { queryModel } : {}), ...modelsBody(), ...(o.acceptedUsd != null ? { acceptedUsd: o.acceptedUsd } : {}), ...(runMode ? { mode: runMode } : {}), ...(hasOverrides(withSearch(overrides)) ? { overrides: withSearch(overrides) } : {}) } });
     },
     onSuccess: () => { setVague(null); setPlan(null); setFixModels(false); return qc.invalidateQueries({ queryKey: ["discovery", requestId] }); },
     onError: (e) => {
@@ -476,13 +484,13 @@ function WebDiscovery({ requestId, profileId, overrides, onOverrides, q }: { req
   /** جواب سوال‌ها روی نیاز ذخیره می‌شود و برنامهٔ تازه (با عبارت‌ها و برآورد تازه) برمی‌گردد. */
   /** تغییر مدل هر مرحله در مودال هزینه: وضعیت نگه داشته می‌شود و برآورد تازه برمی‌گردد. */
   const changeModels = async (patch: ModelsPatch) => {
-    const models = { ...runModels };
-    for (const k of ["scoring", "profile"] as const) if (patch[k] !== undefined) { if (patch[k]) models[k] = patch[k]!; else delete models[k]; }
-    let ov = overrides;
-    if (patch.search) { ov = { ...overrides, sources: { ...(overrides.sources ?? {}), ai: true, aiModels: patch.search } }; onOverrides(ov); }
-    if (patch.query !== undefined) setQueryModel(patch.query);
-    setRunModels(models);
-    return api<DiscoveryPlanDto>(`/discovery/${requestId}/plan`, { method: "POST", body: planBody({ overrides: ov, query: patch.query === undefined ? queryModel : patch.query, models }) });
+    // انتخاب کاربر برای دفعه‌های بعد هم می‌ماند؛ null یعنی بازگشت همان مرحله به پیش‌فرض سیستم و reset یعنی همه
+    const next: ModelPrefs = patch.reset ? {} : { ...prefs };
+    for (const k of ["query", "scoring", "profile"] as const) if (patch[k] !== undefined) { if (patch[k]) next[k] = patch[k]!; else delete next[k]; }
+    if (patch.search) { if (patch.search.length) next.search = patch.search; else delete next.search; }
+    setPrefs(next);
+    const models = { ...(next.scoring ? { scoring: next.scoring } : {}), ...(next.profile ? { profile: next.profile } : {}) };
+    return api<DiscoveryPlanDto>(`/discovery/${requestId}/plan`, { method: "POST", body: planBody({ query: next.query ?? null, models, search: next.search ?? [] }) });
   };
   const saveBrief = async (answers: BriefAnswerDto[]) => {
     await api(`/discovery/${requestId}/brief`, { method: "PUT", body: { answers, ...(queryModel ? { queryModel } : {}) } });
@@ -502,9 +510,8 @@ function WebDiscovery({ requestId, profileId, overrides, onOverrides, q }: { req
     onSuccess: async () => { await qc.invalidateQueries({ queryKey: ["discovery", requestId] }); setEditOpen(false); toast("عبارت‌های جست‌وجو ذخیره شد", "success"); },
     onError: (e) => toast(e instanceof ApiError ? e.message : "ذخیره نشد", "danger"),
   });
-  // مدل ساخت عبارت‌ها: انتخاب کاربر (به یاد می‌ماند)؛ خالی = تنظیمات سیستم
-  const [queryModel, setQueryModelState] = useState<string | null>(() => { try { return localStorage.getItem("discovery.queryModel") || null; } catch { return null; } });
-  const setQueryModel = (m: string | null) => { setQueryModelState(m); try { if (m) localStorage.setItem("discovery.queryModel", m); else localStorage.removeItem("discovery.queryModel"); } catch { /* ذخیره‌سازی در دسترس نیست */ } };
+  // مدل ساخت عبارت‌ها (ویرایشگر عبارت‌ها): همان انتخاب ذخیرهٔ کاربر؛ خالی = تنظیمات سیستم
+  const setQueryModel = (m: string | null) => { const n = { ...prefs }; if (m) n.query = m; else delete n.query; setPrefs(n); };
   const [usedModel, setUsedModel] = useState<string | null>(null);
   const suggest = useMutation({
     mutationFn: () => api<{ queries: string[]; specific: boolean; reason: string | null; source?: string; model?: string }>(`/discovery/${requestId}/suggest-queries`, { method: "POST", body: queryModel ? { model: queryModel } : {} }),

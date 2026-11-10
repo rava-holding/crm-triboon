@@ -68,7 +68,7 @@ describe.skipIf(!url)("discovery queue, parallel sources, ranking, clarification
       if (kind === "clarify") return chat({ questions: [{ question: "چه نوع فروشنده‌ای؟", options: ["تولیدکننده", "عمده‌فروش", "خرده‌فروش"] }, { question: "چه حجمی؟", options: ["کم", "زیاد"] }] });
       return chat({});
     }
-    if (u.endsWith("/models")) return Response.json({ data: [{ id: "a/model-a", name: "A", pricing: { prompt: "0.000001", completion: "0.000004" } }, { id: "b/model-b", name: "B", pricing: { prompt: "0.000002", completion: "0.00001" } }] });
+    if (u.endsWith("/models")) return Response.json({ data: [{ id: "a/model-a", name: "A", pricing: { prompt: "0.000001", completion: "0.000004" } }, { id: "b/model-b", name: "B", pricing: { prompt: "0.000002", completion: "0.00001" } }, { id: "b/model-b:batch", name: "B batch", pricing: {} }] });
     if (u.startsWith("https://crm.test/customers")) {
       const domain = new URL(u).searchParams.get("domain") ?? "";
       return crmKnown.has(domain) ? Response.json({ id: "c1", name: "مشتری" }) : new Response(null, { status: 404 });
@@ -326,6 +326,7 @@ describe.skipIf(!url)("discovery queue, parallel sources, ranking, clarification
     await setKey("ai.openrouterApiKey", null);
     const list = await json(await req("/api/scoring/ai-models", { cookie: admin }));
     expect(list.map((m: any) => m.id).sort()).toEqual(["a/model-a", "b/model-b"]);
+    expect(list.some((m: any) => m.id.endsWith(":batch"))).toBe(false); // نسخهٔ batch با جست‌وجوی زنده کار نمی‌کند
     await setKey("ai.openrouterApiKey", "sk-or-test");
   });
   it("applies the picked preparation model to questions, estimate, auto queries and brief, but not to search or scoring", async () => {

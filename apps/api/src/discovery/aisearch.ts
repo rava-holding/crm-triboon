@@ -45,7 +45,7 @@ export async function searchWithAiModel(deps: AppDeps, model: string, need: Requ
     model, requestId, jobId: extra.jobId, signal: extra.signal, timeoutMs: 150_000, jsonMode: false, plugins: [{ id: "web", max_results: WEB_RESULTS }],
   });
   extra.onCost?.(usage.costUsd);
-  if (citations.length === 0) throw new AiError("بدون وب‌سرچ پاسخ داد (منبعی ارائه نشد)");
+  if (citations.length === 0) throw new AiError(`بدون وب‌سرچ پاسخ داد (منبعی ارائه نشد${usage.costUsd ? `؛ هزینهٔ همین پرسش $${usage.costUsd.toFixed(3)} شد` : ""}). مدل دیگری برای جست‌وجوی فروشگاه انتخاب کنید`);
 
   const raw = (reply as { shops?: unknown })?.shops;
   const items = Array.isArray(raw) ? raw : [];
@@ -90,7 +90,8 @@ export async function listAiModels(deps: AppDeps): Promise<AiModelOption[]> {
     if (!res.ok) return modelCache?.list ?? [];
     const data = (await res.json()) as { data?: { id?: string; name?: string; context_length?: number; pricing?: { prompt?: string; completion?: string } }[] };
     const perM = (v?: string) => { const n = Number(v); return Number.isFinite(n) && n >= 0 ? Math.round(n * 1e6 * 100) / 100 : null; };
-    const list = (data.data ?? []).filter((m): m is { id: string; name?: string; context_length?: number; pricing?: { prompt?: string; completion?: string } } => typeof m.id === "string")
+    // نسخه‌های «:batch» ناهم‌زمان‌اند و با chat/completions کار نمی‌کنند (OpenRouter: «cannot be used with the chat/completions endpoint»)
+    const list = (data.data ?? []).filter((m) => !/:batch$/.test(m.id ?? "")).filter((m): m is { id: string; name?: string; context_length?: number; pricing?: { prompt?: string; completion?: string } } => typeof m.id === "string")
       .map((m) => ({ id: m.id, name: m.name ?? m.id, contextLength: m.context_length ?? null, promptPerM: perM(m.pricing?.prompt), completionPerM: perM(m.pricing?.completion) }))
       .sort((a, b) => a.name.localeCompare(b.name));
     modelCache = { at: Date.now(), list };

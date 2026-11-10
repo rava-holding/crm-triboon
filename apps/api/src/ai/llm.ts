@@ -34,7 +34,9 @@ export function friendlyAiError(status: number, model: string, detail: string): 
     case 401: return `کلید OpenRouter معتبر نیست؛ آن را در تنظیمات هوش مصنوعی بررسی کنید${tail}`;
     case 402: return `اعتبار حساب OpenRouter تمام شده؛ حساب را شارژ کنید${tail}`;
     case 403: return `مدل «${model}» از این سرور در دسترس نیست (۴۰۳: محدودیت منطقه یا سیاست امنیتی). مدل دیگری انتخاب کنید (مثلاً از OpenAI) یا رلهٔ خارج از ایران را در تنظیمات هوش مصنوعی بگذارید${tail}`;
-    case 404: return `مدل «${model}» پیدا نشد؛ شناسه را بررسی کنید یا مدل دیگری انتخاب کنید${tail}`;
+    case 404: return /batch|chat\/completions/i.test(detail)
+      ? `مدل «${model}» نسخهٔ ناهم‌زمان (batch) است و برای جست‌وجوی زنده کار نمی‌کند؛ همان مدل را بدون «:batch» انتخاب کنید${tail}`
+      : `مدل «${model}» پیدا نشد؛ شناسه را بررسی کنید یا مدل دیگری انتخاب کنید${tail}`;
     case 429: return `تعداد درخواست‌ها به سقف رسید؛ کمی بعد دوباره تلاش کنید${tail}`;
     default: return `خطای سرویس هوش مصنوعی ${status} برای مدل «${model}»${tail}`;
   }
