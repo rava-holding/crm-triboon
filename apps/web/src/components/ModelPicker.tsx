@@ -13,7 +13,7 @@ const providerRank = (id: string) => { const i = PROVIDERS.indexOf(id.split("/")
  * و بدون نوع تصویر/صدا/جاسازی و بدون نسخهٔ batch (که ناهم‌زمان است و برای کار تعاملی مناسب نیست). فقط یک راهنمایی است، نه محدودیت.
  */
 export const suggestedForPrep = (m: AiModelOption) =>
-  providerRank(m.id) < 4 && m.promptPerM != null && m.completionPerM != null && m.promptPerM <= 1 && m.completionPerM <= 4 && !/image|audio|tts|embed|moderation|vision|:free|:batch/i.test(m.id);
+  !m.blocked && providerRank(m.id) < 4 && m.promptPerM != null && m.completionPerM != null && m.promptPerM <= 1 && m.completionPerM <= 4 && !/image|audio|tts|embed|moderation|vision|:free|:batch/i.test(m.id);
 const price = (m: AiModelOption) => (m.promptPerM == null ? null : `$${m.promptPerM} ورودی · $${m.completionPerM ?? "؟"} خروجی در هر میلیون توکن`);
 
 /**
@@ -40,7 +40,7 @@ export function ModelPicker({ value, onChange, disabled, single = false, suggest
       {value.length > 0 && (
         <ul className="flex flex-wrap gap-1.5">
           {value.map((id) => (
-            <li key={id} className="flex items-center gap-1.5 rounded-full bg-vio/10 py-1 ps-2.5 pe-1.5 text-[11.5px] font-extrabold text-vio" title={id}>
+            <li key={id} className={`flex items-center gap-1.5 rounded-full py-1 ps-2.5 pe-1.5 text-[11.5px] font-extrabold ${byId.get(id)?.blocked ? "bg-rose-soft/15 text-rose-deep" : "bg-vio/10 text-vio"}`} title={byId.get(id)?.blocked ? `${id} — آخرین جست‌وجو با این مدل از این سرور ۴۰۳ گرفت` : id}>
               <Sparkles size={11} />
               <span dir="ltr">{byId.get(id)?.name ?? shortModel(id)}</span>
               {!disabled && removable && <button type="button" aria-label={`حذف ${id}`} onClick={() => onChange(value.filter((x) => x !== id))} className="grid size-4 place-items-center rounded-full hover:bg-vio/15"><X size={11} /></button>}
@@ -66,7 +66,7 @@ export function ModelPicker({ value, onChange, disabled, single = false, suggest
             <li key={m.id}>
               <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => add(m.id)} className="flex w-full items-start justify-between gap-3 rounded-xl px-3 py-2 text-start hover:bg-mint/10">
                 <span className="min-w-0">
-                  <span className="flex items-center gap-1.5 truncate text-[12px] font-extrabold text-navy-deep"><span dir="ltr" className="truncate">{m.name}</span>{suggest?.(m) && <span className="shrink-0 rounded-full bg-growth/15 px-1.5 py-0.5 text-[9px] font-extrabold text-growth-deep">پیشنهادی</span>}</span>
+                  <span className="flex items-center gap-1.5 truncate text-[12px] font-extrabold text-navy-deep"><span dir="ltr" className="truncate">{m.name}</span>{m.blocked ? <span title="آخرین جست‌وجو با این مدل از این سرور ۴۰۳ گرفت" className="shrink-0 rounded-full bg-rose-soft/15 px-1.5 py-0.5 text-[9px] font-extrabold text-rose-deep">مسدود بود</span> : suggest?.(m) && <span className="shrink-0 rounded-full bg-growth/15 px-1.5 py-0.5 text-[9px] font-extrabold text-growth-deep">پیشنهادی</span>}</span>
                   <span className="block truncate text-[10.5px] font-bold text-mist" dir="ltr">{m.id}</span>
                 </span>
                 <span className="shrink-0 text-[10px] font-bold text-mist">{price(m) ?? ""}</span>

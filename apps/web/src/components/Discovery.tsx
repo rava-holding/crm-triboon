@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { useNavigate, useSearchParams, Link } from "react-router";
-import { ArrowLeftRight, ChevronDown, Pencil, Bookmark, CalendarClock, Check, CheckCheck, ClipboardList, ExternalLink, Globe, ListPlus, Loader2, Package, Radar, RefreshCw, Search, Sparkles, Users, Wallet, X } from "lucide-react";
-import { PRIORITY_LABELS, faNum, requestInfoGap, fmtShort, formatJalali, isoToJalali, type BreakdownItem, type CandidateDto, type CompanyProfileDto, type RequestDetailDto, type RequestItemDto, type ScoringOverrides } from "@triboon/shared";
+import { ArrowLeftRight, ChevronDown, CircleAlert, Pencil, Bookmark, CalendarClock, Check, CheckCheck, ClipboardList, ExternalLink, Globe, ListPlus, Loader2, Package, Radar, RefreshCw, Search, Sparkles, Users, Wallet, X } from "lucide-react";
+import { PRIORITY_LABELS, faNum, requestInfoGap, fmtShort, formatJalali, isoToJalali, type BreakdownItem, type JobProgress, type CandidateDto, type CompanyProfileDto, type RequestDetailDto, type RequestItemDto, type ScoringOverrides } from "@triboon/shared";
 import { api, ApiError } from "../lib/api";
 import { useConfirm } from "./ConfirmDialog";
 import { useApp } from "../lib/store";
@@ -14,11 +14,8 @@ import { ScoreBreakdown } from "./ScoreBreakdown";
 import { CompanyProfile } from "./CompanyProfile";
 import { PhraseEditor, type PhrasesCtl } from "./PhraseEditor";
 import { DiscoveryPlanModal, fmtUsd, type BriefAnswerDto, type DiscoveryPlanDto, type ModelsPatch } from "./DiscoveryPlan";
-import { barsFrom, shortModel } from "../lib/scoring";
-
-/** برچسب فارسی منبع یک کاندید؛ `ai:<model>` مدل را هم نشان می‌دهد. */
-const SOURCE_NAMES: Record<string, string> = { torob: "ترب", emalls: "ایمالز", google: "گوگل", serpapi: "گوگل", web: "جست‌وجوی هوشمند", custom: "سفارشی", manual: "دستی" };
-const sourceLabel = (src: string) => SOURCE_NAMES[src] ?? (src.startsWith("agent:") ? `ایجنت ${src.slice(6)}` : src.startsWith("ai:") ? `هوش مصنوعی · ${shortModel(src.slice(3))}` : src);
+import { barsFrom, sourceLabel } from "../lib/scoring";
+import { DiscoveryStage, useDemoJob } from "./DiscoveryStage";
 
 type WebCand = WebState["candidates"][number];
 type ListItem = { key: string; kind: "internal"; score: number; domain: string | null; c: CandidateDto } | { key: string; kind: "web"; score: number; domain: string | null; c: WebCand };
@@ -57,7 +54,7 @@ export default function Discovery() {
     queryKey: ["discovery", requestId],
     queryFn: () => api<WebState>(`/discovery/${requestId}`),
     enabled: !!requestId,
-    refetchInterval: (query) => { const d = query.state.data; return d?.job?.status === "running" || d?.job?.status === "queued" ? 2000 : d?.job?.status === "waiting_agent" || d?.candidates.some((c) => c.profile?.status === "pending") ? 5000 : false; },
+    refetchInterval: (query) => { const d = query.state.data; return d?.job?.status === "running" || d?.job?.status === "queued" ? 1000 : d?.job?.status === "waiting_agent" || d?.candidates.some((c) => c.profile?.status === "pending") ? 5000 : false; },
   });
   const items = useMemo<ListItem[]>(() => {
     const internal: ListItem[] = (cands.data ?? []).map((c) => ({ key: `i:${c.supplierId}`, kind: "internal", score: c.score, domain: c.domain, c }));
@@ -352,8 +349,61 @@ interface WebState {
   defaultQueryModel: string | null;
   searchQueries: string[];
   effectiveQueries: string[];
-  job: { id: number; kind: string; status: "queued" | "running" | "done" | "failed" | "waiting_agent" | "cancelled"; query: string; log: string[]; aiScored: boolean; profileName: string | null; estimate: { usdTypical?: number } | null; costUsd: number | null } | null;
+  job: { id: number; kind: string; status: "queued" | "running" | "done" | "failed" | "waiting_agent" | "cancelled"; query: string; log: string[]; aiScored: boolean; profileName: string | null; estimate: { usdTypical?: number } | null; costUsd: number | null; runs?: { source: string; found: number; error: string | null }[]; planned?: string[]; progress?: JobProgress | null; startedAt: string; finishedAt: string | null } | null;
   candidates: { id: number; name: string; domain: string; city: string | null; source: string; evidence: string | null; score: number; aiReason: string | null; agentLog: AgentLog | null; existing: boolean; breakdown: BreakdownItem[] | null; profile: CompanyProfileDto | null }[];
+}
+
+/** وضعیت زندهٔ هر منبع: در حال اجرا، موفق (با تعداد یافته‌ها) یا خطا؛ جایگزین خواندن لاگ متنی. */
+function SourceChips({ job }: { job: NonNullable<WebState["job"]> }) {
+  const runs = new Map((job.runs ?? []).map((r) => [r.source, r]));
+  const keys = [...new Set([...(job.planned ?? []), ...runs.keys()])];
+  if (!keys.length) return null;
+  const active = job.status === "queued" || job.status === "running";
+  return (
+    <ul className="flex flex-wrap gap-1.5" aria-label="وضعیت منبع‌ها" aria-live="polite">
+      {keys.map((k) => {
+        const r = runs.get(k);
+        const state = r ? (r.error ? "fail" : "ok") : active ? "run" : "skip";
+        const tone = state === "ok" ? "border-growth/30 bg-growth/10 text-growth-deep" : state === "fail" ? "border-rose-soft/30 bg-rose-soft/10 text-rose-deep" : state === "run" ? "border-vio/30 bg-vio/10 text-vio" : "border-navy/12 text-mist";
+        return (
+          <li key={k} title={r?.error ?? undefined} className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-extrabold ${tone}`}>
+            {state === "ok" ? <Check size={12} /> : state === "fail" ? <X size={12} /> : state === "run" ? <Loader2 size={12} className="animate-spin" /> : null}
+            <span dir="auto">{sourceLabel(k)}</span>
+            {state === "ok" && <span className="font-black">{faNum(r!.found)}</span>}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+const failReason = (e: string) =>
+  /403|۴۰۳/.test(e) ? "از این سرور مسدود است (محدودیت منطقه)" : /401|کلید/.test(e) ? "کلید نامعتبر است" : /402|اعتبار/.test(e) ? "اعتبار حساب تمام شده" : /مهلت/.test(e) ? "مهلت تمام شد" : /بدون وب‌سرچ/.test(e) ? "وب‌سرچ نکرد" : e.slice(0, 90);
+
+/** پایان کشف با خطا یا بی‌نتیجه: علت به زبان ساده و دکمهٔ رفع، به‌جای دفن‌شدن در لاگ. */
+function FailureCard({ job, onFix, onEditPhrases }: { job: NonNullable<WebState["job"]>; onFix: () => void; onEditPhrases: () => void }) {
+  if (job.status !== "done" && job.status !== "failed") return null;
+  const runs = job.runs ?? [];
+  const failed = runs.filter((r) => r.error);
+  const found = runs.reduce((n, r) => n + r.found, 0);
+  if (!failed.length && (found > 0 || !runs.length)) return null;
+  const aiFailed = failed.some((r) => r.source.startsWith("ai:"));
+  const all = failed.length === runs.length;
+  return (
+    <div role="alert" className="space-y-2 rounded-2xl border border-rose-soft/25 bg-rose-soft/8 px-4 py-3">
+      <p className="flex items-center gap-2 text-[12.5px] font-black text-rose-deep"><CircleAlert size={15} className="shrink-0" />
+        {!failed.length ? "هیچ فروشگاهی پیدا نشد" : all ? "کشف نتیجه‌ای نداشت؛ همهٔ منبع‌های جست‌وجو خطا دادند" : "بعضی منبع‌ها خطا دادند"}</p>
+      {failed.length > 0 ? (
+        <ul className="space-y-1 text-[11.5px] font-bold leading-5 text-navy">
+          {failed.map((r) => <li key={r.source}>• <b>{sourceLabel(r.source)}</b>: {failReason(r.error!)}</li>)}
+        </ul>
+      ) : <p className="text-[11.5px] font-bold leading-5 text-navy">منبع‌ها جواب دادند ولی فروشگاهی نیاوردند؛ عبارت‌های جست‌وجو را دقیق‌تر یا متنوع‌تر کنید.</p>}
+      <div className="flex flex-wrap items-center gap-2 pt-1">
+        {aiFailed && <button type="button" onClick={onFix} className="btn-triboon px-4 py-2 text-[12px]">انتخاب مدل دیگر و اجرای دوباره</button>}
+        {!failed.length && <button type="button" onClick={onEditPhrases} className="btn-triboon px-4 py-2 text-[12px]"><Pencil size={13} /> ویرایش عبارت‌ها</button>}
+      </div>
+    </div>
+  );
 }
 
 /** لاگ کشف به‌صورت یک خط خلاصه (نتیجه + شمار هشدارها)؛ جزئیات با کلیک باز می‌شود تا صفحه شلوغ نشود. */
@@ -384,6 +434,8 @@ function WebDiscovery({ requestId, profileId, overrides, onOverrides, q }: { req
   /** دلیل مبهم‌بودن نیاز از آخرین پیشنهاد ("" = بدون دلیل، null = مبهم نیست) */
   const [vagueReason, setVagueReason] = useState<string | null>(null);
   const [editOpen, setEditOpen] = useState(false);
+  /** از کارت خطا: مودال هزینه مستقیم روی بخش مدل‌ها باز می‌شود */
+  const [fixModels, setFixModels] = useState(false);
   const savedQueries = (q.data?.searchQueries ?? []).join("\n");
   useEffect(() => { setQueryText(savedQueries); setVague(null); }, [requestId, savedQueries]);
   const [plan, setPlan] = useState<DiscoveryPlanDto | null>(null);
@@ -401,7 +453,7 @@ function WebDiscovery({ requestId, profileId, overrides, onOverrides, q }: { req
       await saveQueries();
       return api("/discovery/start", { method: "POST", body: { requestId, profileId, force: o.force, ...(queryModel ? { queryModel } : {}), ...modelsBody(), ...(o.acceptedUsd != null ? { acceptedUsd: o.acceptedUsd } : {}), ...(runMode ? { mode: runMode } : {}), ...(hasOverrides(overrides) ? { overrides } : {}) } });
     },
-    onSuccess: () => { setVague(null); setPlan(null); return qc.invalidateQueries({ queryKey: ["discovery", requestId] }); },
+    onSuccess: () => { setVague(null); setPlan(null); setFixModels(false); return qc.invalidateQueries({ queryKey: ["discovery", requestId] }); },
     onError: (e) => {
       // بین دیدن برآورد و شروع، هزینه خیلی بالا رفته: برآورد تازه را دوباره نشان می‌دهیم
       if (e instanceof ApiError && e.body?.needsConfirm && plan) { setPlan({ ...plan, vague: false, questions: [], needsConfirm: true, estimate: e.body.estimate as DiscoveryPlanDto["estimate"] }); toast("هزینهٔ احتمالی تغییر کرده؛ دوباره تأیید کنید", "info"); return; }
@@ -464,6 +516,8 @@ function WebDiscovery({ requestId, profileId, overrides, onOverrides, q }: { req
     onError: (e) => toast(e instanceof ApiError ? e.message : "پیشنهاد ساخته نشد", "danger"),
   });
   const job = q.data?.job;
+  // فقط توسعه: ?demo=1 یک کشف ساختگی را برای دیدن انیمیشن نشان می‌دهد
+  const demoJob = useDemoJob(import.meta.env.DEV && new URLSearchParams(window.location.search).get("demo") === "1");
   const queued = job?.status === "queued";
   const running = job?.status === "running" || queued;
   const waiting = job?.status === "waiting_agent";
@@ -510,7 +564,7 @@ function WebDiscovery({ requestId, profileId, overrides, onOverrides, q }: { req
         <p className="min-w-0 basis-full text-[10.5px] font-bold leading-5 text-mist sm:basis-auto sm:flex-1">
           {agentMode ? "دستیار هوش مصنوعی خودتان (Claude، ChatGPT یا Gemini) جست‌وجو را انجام می‌دهد." : "سیستم خودش از منبع‌های فعال (در «سفارشی‌سازی» دیده می‌شوند) می‌گردد و نتیجه چند دقیقه بعد در صف تأیید است."}
         </p>
-        {(waiting || running) && <button onClick={() => cancelTask.mutate()} disabled={cancelTask.isPending} className="px-3 py-2 text-[11.5px] font-black text-rose-deep">{waiting ? "لغو وظیفه" : "لغو کشف"}</button>}
+        {(waiting || (running && !job?.progress)) && <button onClick={() => cancelTask.mutate()} disabled={cancelTask.isPending} className="px-3 py-2 text-[11.5px] font-black text-rose-deep">{waiting ? "لغو وظیفه" : "لغو کشف"}</button>}
         <button onClick={() => (agentMode ? start.mutate({ force: false }) : prepare.mutate())} disabled={running || waiting || start.isPending || prepare.isPending} className="btn-triboon px-5 py-2.5 text-[12.5px] disabled:opacity-60">
           {prepare.isPending ? <><Loader2 size={14} className="animate-spin" /> بررسی نیاز…</>
             : queued ? <><Loader2 size={14} className="animate-spin" /> در صف کشف…</>
@@ -525,15 +579,20 @@ function WebDiscovery({ requestId, profileId, overrides, onOverrides, q }: { req
           حالت «ایجنت کاربر» فعال است: بعد از زدن دکمه، در Claude/ChatGPT/Gemini خودتان (که به MCP وصل است) بگویید «وظایف کشف باز را انجام بده» یا پرامپت <b dir="ltr">discover_suppliers</b> را اجرا کنید. نتیجه و شرح روش کار همین‌جا در صف تأیید می‌آید.
         </p>
       )}
-      {job && job.log.length > 0 && (
-        <JobLog log={job.log} />
+      {(demoJob || job?.progress) && <DiscoveryStage job={(demoJob ?? job) as never} onCancel={demoJob ? undefined : () => cancelTask.mutate()} cancelling={cancelTask.isPending} />}
+      {job && !job.progress && job.log.length > 0 && <SourceChips job={job} />}
+      {job && job.log.length > 0 && !running && (
+        <>
+          <FailureCard job={job} onFix={() => { setFixModels(true); prepare.mutate(); }} onEditPhrases={() => setEditOpen(true)} />
+          <JobLog log={job.log} />
+        </>
       )}
       {job?.status === "done" && job.costUsd != null && job.costUsd > 0 && (
         <p className="text-[10.5px] font-bold text-mist">هزینهٔ هوش مصنوعی این کشف <b dir="ltr">{fmtUsd(job.costUsd)}</b>{job.estimate?.usdTypical ? <> (برآورد پیش از شروع <span dir="ltr">≈ {fmtUsd(job.estimate.usdTypical)}</span>)</> : null}</p>
       )}
       {job?.status === "failed" && <p className="rounded-xl bg-rose-soft/10 px-3 py-2 text-[11.5px] font-bold text-rose-deep">کشف ناموفق بود{job.log.length ? "؛ دلیلش بالاست" : ""}.</p>}
       {job?.status === "cancelled" && <p className="rounded-xl bg-surface px-3 py-2 text-[11.5px] font-bold text-mist">کشف لغو شد.</p>}
-      <DiscoveryPlanModal plan={plan} starting={start.isPending} phrases={phrases} onSavePhrases={savePhrasesAndReplan} onClose={() => { if (!start.isPending) setPlan(null); }} onSubmitAnswers={saveBrief} onChangeModels={changeModels} onStart={({ acceptedUsd, force }) => start.mutate({ force, acceptedUsd })} />
+      <DiscoveryPlanModal plan={plan} focusModels={fixModels} starting={start.isPending} phrases={phrases} onSavePhrases={savePhrasesAndReplan} onClose={() => { if (!start.isPending) { setPlan(null); setFixModels(false); } }} onSubmitAnswers={saveBrief} onChangeModels={changeModels} onStart={({ acceptedUsd, force }) => start.mutate({ force, acceptedUsd })} />
 
       <Modal open={editOpen} onClose={() => setEditOpen(false)} label="ویرایش عبارت‌های جست‌وجو">
         <div className="space-y-4">

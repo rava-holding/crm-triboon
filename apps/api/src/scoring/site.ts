@@ -148,10 +148,11 @@ export async function fetchSiteText(domain: string, opts: { timeoutMs?: number }
 export const clearSiteTextCache = () => { textCache.clear(); nextSlot.clear(); };
 
 /** چند سایت را با هم‌زمانی کم می‌خواند؛ نتیجه Map دامنه → متن. */
-export async function fetchSites(domains: string[], concurrency = 4): Promise<Map<string, string>> {
+export async function fetchSites(domains: string[], concurrency = 4, onProgress?: (done: number, total: number) => void): Promise<Map<string, string>> {
   const out = new Map<string, string>();
   for (let i = 0; i < domains.length; i += concurrency) {
     await Promise.all(domains.slice(i, i + concurrency).map(async (d) => { const t = await fetchSiteText(d); if (t) out.set(d, t); }));
+    onProgress?.(Math.min(i + concurrency, domains.length), domains.length);
   }
   return out;
 }

@@ -36,6 +36,8 @@ describe.skipIf(!url)("discovery queue, parallel sources, ranking, clarification
   let searches: Record<string, Search> = {};
   /** مدل‌هایی که هیچ‌وقت جواب نمی‌دهند (تا لغو یا مهلت) */
   let hang = new Set<string>();
+  /** مدل‌هایی که ۴۰۳ می‌دهند (مسدود از این سرور) */
+  let forbidden = new Set<string>();
   let gate: Promise<void> | null = null;
   let calls: { kind: string; model: string; at: number }[] = [];
   let queryGen: (userJson: any) => unknown = () => ({ queries: ["هیتر برقی"], specific: true });
@@ -49,16 +51,19 @@ describe.skipIf(!url)("discovery queue, parallel sources, ranking, clarification
     if (u.endsWith("/chat/completions")) {
       const body = JSON.parse(String(init?.body));
       const system: string = body.messages[0].content;
-      const user = JSON.parse(body.messages[1].content);
+      const user = (() => { try { return JSON.parse(body.messages[1].content); } catch { return {}; } })(); // «ping» JSON نیست
       const kind = system.includes("sourcing researcher") ? "search" : system.includes("rate Iranian online stores") ? "score" : system.includes("turn a barter team") ? "query_gen" : system.includes("multiple-choice") ? "clarify" : "other";
       calls.push({ kind, model: body.model, at: Date.now() });
       if (kind === "search") {
         if (gate) await gate;
         if (hang.has(body.model)) return new Promise<Response>(() => undefined);
+        if (forbidden.has(body.model)) return new Response(JSON.stringify({ success: false, error: "Access denied by security policy" }), { status: 403 });
         const s = searches[body.model];
         return s ? chat({ shops: s.shops }, s.cite) : chat({ shops: [] }, ["https://x.ir/"]);
       }
       if (kind === "score") return chat({ items: user.stores.map((st: { id: number }) => ({ id: st.id, answers: Object.fromEntries(user.criteria.map((c: { id: string }) => [c.id, { value: 0.8, note: "مرتبط" }])) })) });
+      if (kind === "other" && forbidden.has(body.model)) return new Response(JSON.stringify({ success: false, error: "Access denied by security policy" }), { status: 403 });
+      if (kind === "other" && body.messages[1].content === "ping") return chat({ ok: true });
       if (kind === "query_gen") return chat(queryGen(user));
       if (kind === "clarify") return chat({ questions: [{ question: "چه نوع فروشنده‌ای؟", options: ["تولیدکننده", "عمده‌فروش", "خرده‌فروش"] }, { question: "چه حجمی؟", options: ["کم", "زیاد"] }] });
       return chat({});
@@ -101,7 +106,7 @@ describe.skipIf(!url)("discovery queue, parallel sources, ranking, clarification
     await setKey("ai.model", "x/default");
   });
   afterEach(async () => {
-    vi.unstubAllGlobals(); searches = {}; hang = new Set(); gate = null; calls = []; crmKnown = new Set(); resetAiModelCache();
+    vi.unstubAllGlobals(); searches = {}; hang = new Set(); forbidden = new Set(); gate = null; calls = []; crmKnown = new Set(); resetAiModelCache();
     queryGen = () => ({ queries: ["هیتر برقی"], specific: true });
     delete process.env.DISCOVERY_SOURCE_MS;
     await drainQueue(deps).catch(() => undefined);
@@ -377,5 +382,140 @@ describe.skipIf(!url)("discovery queue, parallel sources, ranking, clarification
     for (const stmt of sqlText.split("--> statement-breakpoint")) if (stmt.replace(/--.*$/gm, "").trim()) await db.execute(sql.raw(stmt));
     expect(await nameOf("nm-1.ir")).toBe("فروشگاه شقایق");
     expect(await nameOf("manual-shop.ir")).toBe("نام دستی");
+  });
+  it("remembers a model that was blocked with 403 and tells the user before the next run", async () => {
+    mockNetwork();
+    forbidden = new Set(["a/model-a"]);
+    searches["b/model-b"] = { cite: ["https://ok-b.ir/"], shops: [{ name: "ب", domain: "ok-b.ir" }] };
+    const id = await newRequest("هیتر تابشی برقی دیواری");
+    expect((await start(id, {}, { ai: true, aiModels: ["a/model-a", "b/model-b"] })).status).toBe(202);
+    const d = await finished(id);
+    // نتیجهٔ هر منبع در پاسخ می‌آید: الف با ۴۰۳، ب موفق
+    const runs = Object.fromEntries(d.job.runs.map((r: any) => [r.source, r]));
+    expect(runs["ai:a/model-a"].error).toContain("۴۰۳");
+    expect(runs["ai:a/model-a"].error).toContain("a/model-a");
+    expect(runs["ai:b/model-b"].error).toBeNull();
+    expect(d.job.runs.find((r: any) => r.source === "ai:b/model-b").found).toBe(1);
+
+    // مدل مسدود در فهرست انتخابگر علامت می‌خورد و در /plan هشدار می‌آید
+    const models = await json(await req("/api/scoring/ai-models", { cookie: admin }));
+    expect(models.find((m: any) => m.id === "a/model-a").blocked).toBe(true);
+    expect(models.find((m: any) => m.id === "b/model-b").blocked).toBeUndefined();
+    const plan = await json(await req(`/api/discovery/${id}/plan`, { method: "POST", cookie: admin, body: { overrides: { sources: sourcesOnly({ ai: true, aiModels: ["a/model-a", "b/model-b"] }) } } }));
+    expect(plan.blockedModels).toEqual(["a/model-a"]);
+
+    // بعد از یک اجرای موفق با همان مدل، دیگر مسدود نیست
+    forbidden = new Set();
+    searches["a/model-a"] = { cite: ["https://ok-a.ir/"], shops: [{ name: "الف", domain: "ok-a.ir" }] };
+    expect((await start(id, {}, { ai: true, aiModels: ["a/model-a"] })).status).toBe(202);
+    await finished(id);
+    const after = await json(await req("/api/scoring/ai-models", { cookie: admin }));
+    expect(after.find((m: any) => m.id === "a/model-a").blocked).toBeUndefined();
+  });
+  it("falls back to the light model when every search model is blocked, and logs it", async () => {
+    mockNetwork();
+    await setKey("ai.queryModel", "openai/gpt-5.6-luna"); // مدل سبک (پیش‌فرض خود تنظیم؛ تست‌های قبلی ممکن است خالی‌اش کرده باشند)
+    forbidden = new Set(["a/model-a"]);
+    searches["openai/gpt-5.6-luna"] = { cite: ["https://fb-shop.ir/"], shops: [{ name: "جایگزین", domain: "fb-shop.ir" }] };
+    const id = await newRequest("هیتر تابشی برقی دیواری");
+    expect((await start(id, {}, { ai: true, aiModels: ["a/model-a"] })).status).toBe(202);
+    const d = await finished(id);
+    expect(d.job.status).toBe("done");
+    expect(d.candidates.map((c: any) => c.domain)).toEqual(["fb-shop.ir"]);
+    expect(d.job.log.join(" ")).toContain("«openai/gpt-5.6-luna» دوباره جست‌وجو می‌شود");
+    const runs = Object.fromEntries(d.job.runs.map((r: any) => [r.source, r]));
+    expect(runs["ai:a/model-a"].error).toContain("۴۰۳");
+    expect(runs["ai:openai/gpt-5.6-luna"].error).toBeNull();
+    // منبع‌های برنامه‌ریزی‌شده (برای چیپ‌های زنده) شامل مدل جایگزین هم هست
+    expect(d.job.planned).toEqual(["ai:a/model-a", "ai:openai/gpt-5.6-luna"]);
+  });
+
+  it("does not fall back when another search model already worked", async () => {
+    mockNetwork();
+    forbidden = new Set(["a/model-a"]);
+    searches["b/model-b"] = { cite: ["https://only-b.ir/"], shops: [{ name: "ب", domain: "only-b.ir" }] };
+    const id = await newRequest("هیتر تابشی برقی دیواری");
+    expect((await start(id, {}, { ai: true, aiModels: ["a/model-a", "b/model-b"] })).status).toBe(202);
+    const d = await finished(id);
+    expect(d.job.log.join(" ")).not.toContain("دوباره جست‌وجو می‌شود");
+    expect(calls.filter((c) => c.kind === "search").map((c) => c.model).sort()).toEqual(["a/model-a", "b/model-b"]);
+  });
+
+  it("shows model health with roles and tests one model with a status", async () => {
+    mockNetwork();
+    forbidden = new Set(["a/model-a"]);
+    await setKey("ai.model", "x/default");
+    await setKey("ai.queryModel", "openai/gpt-5.6-luna");
+    const health = await json(await req("/api/integrations/ai/models-health", { cookie: admin }));
+    expect(health.configured).toBe(true);
+    const roles = Object.fromEntries(health.models.map((m: any) => [m.id, m.roles]));
+    expect(roles["x/default"]).toContain("اصلی");
+    expect(roles["openai/gpt-5.6-luna"]).toContain("کارهای سبک");
+    const ok = await json(await req("/api/integrations/ai/test", { method: "POST", cookie: admin, body: { model: "b/model-b" } }));
+    expect(ok).toMatchObject({ ok: true, status: "ok" });
+    const blocked = await json(await req("/api/integrations/ai/test", { method: "POST", cookie: admin, body: { model: "a/model-a" } }));
+    expect(blocked).toMatchObject({ ok: false, status: "blocked" });
+    expect(blocked.message).toContain("«a/model-a»");
+    expect((await req("/api/integrations/ai/test", { method: "POST", cookie: admin, body: { model: "bad model!" } })).status).toBe(400);
+  });
+  it("publishes structured progress for every stage, with counts, ticker and top results", async () => {
+    mockNetwork();
+    searches["a/model-a"] = { cite: ["https://pg-1.ir/"], shops: [{ name: "پیشرفت یک", domain: "pg-1.ir" }, { name: "پیشرفت دو", domain: "pg-2.ir" }] };
+    const id = await newRequest("هیتر تابشی برقی دیواری");
+    expect((await start(id)).status).toBe(202);
+    const d = await finished(id);
+    const p = d.job.progress;
+    expect(p).toBeTruthy();
+    expect(Object.keys(p.stages).sort()).toEqual(["enrich", "merge", "save", "score", "search", "sites"]); // ترتیب نمایش با DISCOVERY_STAGES است (jsonb ترتیب کلیدها را نگه نمی‌دارد)
+    expect(p.stages.search.state).toBe("done");
+    expect(p.stages.merge.state).toBe("done");
+    expect(p.stages.sites.state).toBe("skipped"); // خواندن سایت‌ها در پروفایل پیش‌فرض خاموش است
+    expect(p.stages.score.state).toBe("done");
+    expect(p.stages.save.state).toBe("done");
+    expect(p.stages.enrich.state).toMatch(/done|skipped/);
+    // هر مرحله زمان شروع و پایان دارد و به ترتیب می‌آید
+    expect(p.stages.search.endedAt).toBeLessThanOrEqual(p.stages.merge.startedAt + 5);
+    expect(p.stages.search.total).toBe(1);
+    expect(p.counts).toMatchObject({ found: 2, fresh: 2 });
+    expect(p.counts.ranked).toBeGreaterThanOrEqual(1);
+    expect(p.recent.map((x: any) => x.domain).sort()).toEqual(["pg-1.ir", "pg-2.ir"]);
+    expect(p.recent[0].source).toBe("ai:a/model-a");
+    expect(p.top.length).toBeGreaterThanOrEqual(1);
+    expect(p.top[0]).toMatchObject({ domain: expect.stringMatching(/pg-/), score: expect.any(Number) });
+    expect(p.costUsd).toBeGreaterThan(0);
+    // پیام‌های هر مرحله برای مرور بعد از پایان نگه داشته می‌شود
+    expect(p.stages.merge.notes.join(" ")).toContain("فروشگاه تازه");
+  });
+
+  it("marks search as failed and skips the rest when every source errors", async () => {
+    mockNetwork();
+    forbidden = new Set(["a/model-a"]);
+    await setKey("ai.queryModel", ""); await setKey("ai.model", "");
+    const id = await newRequest("هیتر تابشی برقی دیواری");
+    await setKey("ai.model", "x/default");
+    // مدل جایگزین هم مسدود: هیچ منبعی جواب نمی‌دهد
+    forbidden = new Set(["a/model-a", "x/default"]);
+    expect((await start(id)).status).toBe(202);
+    const d = await finished(id);
+    const p = d.job.progress;
+    expect(p.stages.search.state).toBe("failed");
+    expect(p.stages.merge.state).toBe("done");
+    expect(p.counts).toMatchObject({ found: 0, fresh: 0 });
+    for (const k of ["sites", "score", "save", "enrich"]) expect(p.stages[k].state).toBe("skipped");
+  });
+
+  it("coalesces rapid progress updates into few database writes", async () => {
+    let writes = 0;
+    const fakeDb = { update: () => ({ set: () => ({ where: async () => { writes++; } }) }) };
+    const { ProgressTracker } = await import("./discovery/progress");
+    const t = new ProgressTracker(fakeDb as never, 1, undefined);
+    t.start("search");
+    for (let i = 0; i < 50; i++) t.step("search", i, 50);
+    await sleep(700);
+    expect(writes).toBeLessThanOrEqual(2);
+    t.finish("search", "تمام");
+    await t.flush();
+    expect(writes).toBeGreaterThanOrEqual(2);
+    expect(t.p.stages.search).toMatchObject({ state: "done", detail: "تمام" });
   });
 });

@@ -281,6 +281,13 @@
       "when": 1794311214141,
       "tag": "0039_supplier_names_from_discovery",
       "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "7",
+      "when": 1794315703411,
+      "tag": "0040_discovery_progress",
+      "breakpoints": true
     }
   ]
 }

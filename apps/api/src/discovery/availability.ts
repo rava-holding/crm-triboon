@@ -1,4 +1,6 @@
+import { sql } from "drizzle-orm";
 import type { ScoringConfig } from "@triboon/shared";
+import type { Db } from "../db/client";
 import type { AppDeps } from "../context";
 import { aiConfig } from "../ai/llm";
 import { readSecret, readSetting } from "../routes/settings";
@@ -22,4 +24,19 @@ export async function sourcesAvailable(deps: AppDeps): Promise<Record<SourceKey,
 export function usableSources(cfg: ScoringConfig, available: Record<SourceKey, boolean>): SourceKey[] {
   const s = cfg.sources;
   return (["ai", "torob", "emalls", "google", "web", "custom"] as const).filter((k) => s[k] && available[k] && (k !== "ai" || s.aiModels.length > 0));
+}
+
+/**
+ * مدل‌های جست‌وجویی که آخرین اجرایشان در ۳۰ روز گذشته ۴۰۳ (مسدود از این سرور) گرفته است.
+ * اجرای موفق بعدی مدل را از این فهرست درمی‌آورد؛ برای هشدار پیش از کشف و نشان در انتخابگر مدل.
+ */
+export async function blockedSearchModels(db: Db): Promise<Set<string>> {
+  const rows = await db.execute<{ source: string }>(sql`
+    select source from (
+      select distinct on (r.source) r.source, r.error
+      from discovery_source_runs r join discovery_jobs j on j.id = r.job_id
+      where r.source like 'ai:%' and j.started_at > now() - interval '30 days'
+      order by r.source, r.id desc) x
+    where x.error ~ '(403|۴۰۳)'`);
+  return new Set(rows.map((r) => r.source.slice(3)));
 }

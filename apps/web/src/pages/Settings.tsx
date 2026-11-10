@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Boxes, Calculator, FileSpreadsheet, Tags, Radar, KeyRound, Percent, Plug, Pencil, Plus, Search, ShieldCheck, SlidersHorizontal, Users } from "lucide-react";
+import { Boxes, Calculator, Check, CircleAlert, Loader2, FileSpreadsheet, Tags, Radar, KeyRound, Percent, Plug, Pencil, Plus, Search, ShieldCheck, SlidersHorizontal, Users } from "lucide-react";
 import { NavLink, Navigate, Route, Routes, useLocation } from "react-router";
 import {
   ROLE_LABELS, ROLES, SETTING_SECTIONS, faNum, fmtDate, fmtTime,
@@ -430,11 +430,56 @@ function TestConnection({ kind, editable }: { kind: "ai" | "crm"; editable: bool
         <button onClick={() => test.mutate()} disabled={!editable || test.isPending} className="btn-ghost px-4 py-2 text-[11.5px] disabled:opacity-50">{test.isPending ? "در حال تست…" : "تست اتصال"}</button>
         {test.data && <span className={`text-[11.5px] font-extrabold ${test.data.ok ? "text-growth-deep" : "text-rose-soft"}`}>{test.data.message}{test.data.ms ? ` · ${faNum(test.data.ms)} میلی‌ثانیه` : ""}</span>}
       </div>
+      {kind === "ai" && <ModelHealth editable={editable} />}
       {kind === "ai" && usage.data && (
         <p className="mt-2 text-[10.5px] font-bold text-mist">
           {usage.data.configured ? `مدل ${usage.data.model}` : "هنوز کلید یا مدل تنظیم نشده؛ کشف از وب بدون امتیاز هوش مصنوعی کار می‌کند."} · هزینهٔ امروز ${usage.data.spentTodayUsd.toFixed(2)}{usage.data.capUsd ? ` از سقف $${usage.data.capUsd}` : ""}
         </p>
       )}
+    </div>
+  );
+}
+
+type ModelTest = { ok: boolean; status: "ok" | "blocked" | "key" | "credit" | "notfound" | "error"; message: string; ms?: number };
+const HEALTH_LABEL: Record<ModelTest["status"], string> = { ok: "کار می‌کند", blocked: "از این سرور مسدود است", key: "کلید نامعتبر", credit: "اعتبار تمام شده", notfound: "مدل پیدا نشد", error: "خطا" };
+
+/** وضعیت مدل‌ها: هر مدلی که سیستم به آن تکیه دارد با نقش‌هایش؛ تست زندهٔ هر مدل جدا یا همه با هم. */
+function ModelHealth({ editable }: { editable: boolean }) {
+  const q = useQuery({ queryKey: ["ai-models-health"], queryFn: () => api<{ configured: boolean; models: { id: string; roles: string[]; blocked: boolean }[] }>("/integrations/ai/models-health") });
+  const [results, setResults] = useState<Record<string, ModelTest>>({});
+  const [busy, setBusy] = useState<Set<string>>(new Set());
+  const testOne = async (id: string) => {
+    setBusy((b) => new Set(b).add(id));
+    try { const r = await api<ModelTest>("/integrations/ai/test", { method: "POST", body: { model: id } }); setResults((x) => ({ ...x, [id]: r })); }
+    catch (e) { setResults((x) => ({ ...x, [id]: { ok: false, status: "error", message: e instanceof ApiError ? e.message : "تست انجام نشد" } })); }
+    finally { setBusy((b) => { const n = new Set(b); n.delete(id); return n; }); }
+  };
+  const testAll = async () => { for (const m of q.data?.models ?? []) await testOne(m.id); };
+  if (!q.data?.configured || !q.data.models.length) return null;
+  return (
+    <div className="mt-3 border-t border-navy/10 pt-3">
+      <div className="mb-2 flex items-center gap-2">
+        <h4 className="text-[12px] font-black text-navy-deep">وضعیت مدل‌ها</h4>
+        <button type="button" onClick={() => void testAll()} disabled={!editable || busy.size > 0} className="btn-ghost ms-auto px-3 py-1 text-[11px] disabled:opacity-50">تست همه</button>
+      </div>
+      <ul className="divide-y divide-navy/8 text-[11.5px] font-bold">
+        {q.data.models.map((m) => {
+          const r = results[m.id];
+          const pending = busy.has(m.id);
+          const tone = r ? (r.ok ? "text-growth-deep" : "text-rose-deep") : m.blocked ? "text-gold-deep" : "text-mist";
+          return (
+            <li key={m.id} className="flex flex-wrap items-center gap-2 py-2">
+              <span dir="ltr" className="min-w-0 truncate font-extrabold text-navy">{m.id}</span>
+              {m.roles.map((role) => <span key={role} className="rounded-full bg-navy/6 px-2 py-0.5 text-[10px] font-extrabold text-mist">{role}</span>)}
+              <span className={`ms-auto flex items-center gap-1 ${tone}`} title={r?.message}>
+                {pending ? <Loader2 size={12} className="animate-spin" /> : r ? (r.ok ? <Check size={12} /> : <CircleAlert size={12} />) : m.blocked ? <CircleAlert size={12} /> : null}
+                {pending ? "در حال تست…" : r ? `${HEALTH_LABEL[r.status]}${r.ms ? ` · ${faNum(r.ms)} میلی‌ثانیه` : ""}` : m.blocked ? "آخرین جست‌وجو ۴۰۳ گرفت" : "تست نشده"}
+              </span>
+              <button type="button" onClick={() => void testOne(m.id)} disabled={!editable || pending} className="btn-ghost px-3 py-1 text-[11px] disabled:opacity-50">{r ? "تست دوباره" : "تست"}</button>
+            </li>
+          );
+        })}
+      </ul>
     </div>
   );
 }

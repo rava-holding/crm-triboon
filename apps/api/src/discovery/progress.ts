@@ -1,0 +1,93 @@
+import { eq, sql, type SQL } from "drizzle-orm";
+import { emptyJobProgress, type DiscoveryStage, type JobProgress, type ProgressShop, type StageStateName } from "@triboon/shared";
+import type { Db } from "../db/client";
+import { discoveryJobs } from "../db/schema";
+
+const FLUSH_MS = 400;
+const MAX_NOTES = 8;
+const MAX_RECENT = 8;
+
+/**
+ * پیشرفت زندهٔ یک کشف: مرحله‌ها، شمارنده‌ها و تیکر فروشگاه‌ها. نوشتن در دیتابیس throttle می‌شود
+ * (چند تغییر پشت‌سرهم یک نوشتن می‌شوند) و با همان حصار runner انجام می‌شود تا کارگر رهاشده چیزی خراب نکند.
+ */
+export class ProgressTracker {
+  readonly p: JobProgress = emptyJobProgress();
+  private timer: ReturnType<typeof setTimeout> | null = null;
+  private writing: Promise<unknown> = Promise.resolve();
+  /** مرحلهٔ فعال فعلی؛ لاگ‌های بی‌مرحله به یادداشت‌های همین مرحله اضافه می‌شوند */
+  current: DiscoveryStage | null = null;
+
+  constructor(private db: Db, private jobId: number, private fence: SQL | undefined) {}
+
+  private touch() {
+    this.p.updatedAt = Date.now();
+    if (this.timer) return;
+    this.timer = setTimeout(() => { this.timer = null; void this.write(); }, FLUSH_MS);
+    this.timer.unref?.();
+  }
+
+  private write() {
+    const snapshot = JSON.stringify(this.p);
+    this.writing = this.writing.then(() => this.db.update(discoveryJobs).set({ progress: sql`${snapshot}::jsonb` }).where(this.fence ?? eq(discoveryJobs.id, this.jobId))).catch(() => undefined);
+    return this.writing;
+  }
+
+  /** نوشتن فوری و صبر برای پایان (در مرزهای مهم و پایان کار). */
+  async flush() {
+    if (this.timer) { clearTimeout(this.timer); this.timer = null; }
+    this.p.updatedAt = Date.now();
+    await this.write();
+  }
+
+  start(stage: DiscoveryStage, detail?: string) {
+    const s = this.p.stages[stage];
+    s.state = "active"; s.startedAt = Date.now(); s.endedAt = undefined; s.detail = detail; s.done = undefined; s.total = undefined;
+    this.current = stage;
+    this.touch();
+  }
+
+  private end(stage: DiscoveryStage, state: StageStateName, detail?: string) {
+    const s = this.p.stages[stage];
+    s.state = state; s.endedAt = Date.now(); s.startedAt ??= s.endedAt;
+    if (detail !== undefined) s.detail = detail;
+    if (this.current === stage) this.current = null;
+    this.touch();
+  }
+  finish(stage: DiscoveryStage, detail?: string) { this.end(stage, "done", detail); }
+  skip(stage: DiscoveryStage, detail?: string) { this.end(stage, "skipped", detail); }
+  fail(stage: DiscoveryStage, detail?: string) { this.end(stage, "failed", detail); }
+
+  /** پیشرفت شمارشی مرحله (مثلاً ۱۲ از ۴۰). */
+  step(stage: DiscoveryStage, done: number, total: number, detail?: string) {
+    const s = this.p.stages[stage];
+    s.done = done; s.total = total; if (detail !== undefined) s.detail = detail;
+    this.touch();
+  }
+
+  /** پیام برای مرور بعد از پایان؛ بدون مرحله، به مرحلهٔ فعال اضافه می‌شود. */
+  note(text: string, stage: DiscoveryStage | null = this.current) {
+    if (!stage) return;
+    const notes = this.p.stages[stage].notes;
+    if (notes.length < MAX_NOTES) notes.push(text);
+    this.touch();
+  }
+
+  counts(patch: Partial<JobProgress["counts"]>) { Object.assign(this.p.counts, patch); this.touch(); }
+  cost(usd: number) { this.p.costUsd = Math.round(usd * 1e6) / 1e6; this.touch(); }
+
+  /** فروشگاه‌های تازه‌یافت‌شده را به تیکر اضافه می‌کند (بدون تکرار دامنه). */
+  recent(shops: ProgressShop[]) {
+    const have = new Set(this.p.recent.map((x) => x.domain));
+    for (const s of shops) if (!have.has(s.domain)) { this.p.recent.push(s); have.add(s.domain); }
+    this.p.recent = this.p.recent.slice(-MAX_RECENT);
+    this.touch();
+  }
+  top(list: JobProgress["top"]) { this.p.top = list.slice(0, 3); this.touch(); }
+
+  /** پایان غیرعادی: مرحلهٔ فعال خطا می‌خورد (لغو شدن خطا حساب نمی‌شود). */
+  async abort(failed: boolean, detail?: string) {
+    if (failed && this.current) this.fail(this.current, detail);
+    await this.flush();
+  }
+}

@@ -2,7 +2,7 @@ import { sql } from "drizzle-orm";
 import {
   type AnyPgColumn, bigint, bigserial, boolean, customType, date, index, integer, jsonb, numeric, pgEnum, pgTable, primaryKey, real, serial, text, timestamp, uniqueIndex, uuid,
 } from "drizzle-orm/pg-core";
-import { ACK_STATES, ASSET_KINDS, CALL_OUTCOMES, ENTRY_TYPES, FACILITY_BASES, FACILITY_DIRECTIONS, FACILITY_STATUSES, LINE_TYPES, ROLES, type PayScheme, type RuleConditions, type ScoringConfig } from "@triboon/shared";
+import { ACK_STATES, ASSET_KINDS, CALL_OUTCOMES, ENTRY_TYPES, FACILITY_BASES, FACILITY_DIRECTIONS, FACILITY_STATUSES, LINE_TYPES, ROLES, type JobProgress, type PayScheme, type RuleConditions, type ScoringConfig } from "@triboon/shared";
 
 export interface PartnerInfo {
   category: string | null;
@@ -600,6 +600,8 @@ export const discoveryJobs = pgTable("discovery_jobs", {
   costUsd: numeric("cost_usd", { precision: 12, scale: 6 }),
   /** مدل‌هایی که کاربر فقط برای همین اجرا انتخاب کرده: امتیازدهی هوشمند و تحقیق شرکت (خالی = مدل اصلی) */
   runModels: jsonb("run_models").$type<{ scoring?: string; profile?: string } | null>(),
+  /** پیشرفت ساختارمند مرحله‌ها و شمارنده‌ها برای «صحنهٔ کشف زنده» */
+  progress: jsonb("progress").$type<JobProgress | null>(),
 }, (t) => [
   index("discovery_jobs_request_idx").on(t.requestId, t.id),
   uniqueIndex("discovery_jobs_active_uq").on(t.requestId).where(sql`active`),

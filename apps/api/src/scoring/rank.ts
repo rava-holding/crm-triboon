@@ -56,11 +56,11 @@ export async function buildFacts(deps: AppDeps, requestId: number, raws: RawCand
 }
 
 /** برای معیارهای «متن سایت»، صفحهٔ اصلی چند کاندید برتر خوانده می‌شود (حداکثر ۴۰ سایت). */
-export async function attachSiteText(cfg: ScoringConfig, raws: RawCandidate[], log: (m: string) => void, limit = 40): Promise<void> {
+export async function attachSiteText(cfg: ScoringConfig, raws: RawCandidate[], log: (m: string) => void, limit = 40, onProgress?: (done: number, total: number) => void): Promise<void> {
   if (!needsSiteText(cfg)) return;
   const need = raws.filter((r) => !r.siteText).slice(0, limit);
   if (!need.length) return;
-  const got = await fetchSites(need.map((r) => r.domain));
+  const got = await fetchSites(need.map((r) => r.domain), 4, onProgress);
   for (const r of need) r.siteText = got.get(r.domain) ?? null;
   log(`متن صفحهٔ اصلی ${got.size} از ${need.length} سایت خوانده شد`);
 }
@@ -95,7 +95,7 @@ const cleanAnswer = (a: { value: number; note?: string }) => ({ value: Math.max(
  * معیارهای هوشمند (ai) با مدل زبانی سرور. همهٔ کاندیدها (تا ۱۲۰، به ترتیب بهترین) در دسته‌های ۲۰تایی و با ۳ دستهٔ هم‌زمان پرسیده می‌شوند؛
  * شکست یک دسته بقیه را نمی‌اندازد. اگر مدل تنظیم نباشد، معیار در محاسبه نمی‌آید.
  */
-export async function attachAiAnswers(deps: AppDeps, cfg: ScoringConfig, need: NeedContext, raws: RawCandidate[], log: (m: string) => void, requestId?: number, extra: { jobId?: number; signal?: AbortSignal; model?: string } = {}): Promise<boolean> {
+export async function attachAiAnswers(deps: AppDeps, cfg: ScoringConfig, need: NeedContext, raws: RawCandidate[], log: (m: string) => void, requestId?: number, extra: { jobId?: number; signal?: AbortSignal; model?: string; onProgress?: (done: number, total: number) => void } = {}): Promise<boolean> {
   const crit = aiCriteria(cfg);
   if (!crit.length || !raws.length) return false;
   if (!(await aiConfig(deps))) { log("معیار هوشمند تعریف شده ولی مدل زبانی تنظیم نیست؛ این معیار در امتیاز نیامد"); return false; }
@@ -105,7 +105,7 @@ export async function attachAiAnswers(deps: AppDeps, cfg: ScoringConfig, need: N
   const batches: { offset: number; items: RawCandidate[] }[] = [];
   for (let i = 0; i < scope.length; i += AI_BATCH) batches.push({ offset: i, items: scope.slice(i, i + AI_BATCH) });
   const questions = crit.map((c) => ({ id: c.id, question: c.params.prompt || c.label }));
-  let applied = 0, failed = 0, siteOmitted = false, lastError = "";
+  let applied = 0, failed = 0, siteOmitted = false, lastError = "", batchesDone = 0;
   let next = 0;
   await Promise.all(Array.from({ length: Math.min(AI_PARALLEL, batches.length) }, async () => {
     while (next < batches.length) {
@@ -124,6 +124,7 @@ export async function attachAiAnswers(deps: AppDeps, cfg: ScoringConfig, need: N
         if (extra.signal?.aborted) throw extra.signal.reason;
         failed++; lastError = e instanceof Error ? e.message : "خطا";
       }
+      extra.onProgress?.(++batchesDone, batches.length);
     }
   }));
   if (siteOmitted) log("متن سایت‌ها به مدل نرسید (محدودیت سرویس)؛ امتیاز هوشمند برای بعضی دسته‌ها فقط با نام و نشانه‌ها داده شد");

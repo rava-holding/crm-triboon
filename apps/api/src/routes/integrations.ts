@@ -1,6 +1,8 @@
 import { Hono } from "hono";
 import { z } from "zod";
-import { AiError, aiConfig, chatJson, spentTodayUsd } from "../ai/llm";
+import { AiError, aiConfig, chatJson, queryModelOverride, spentTodayUsd } from "../ai/llm";
+import { blockedSearchModels } from "../discovery/availability";
+import { readSetting } from "./settings";
 import { and, desc, eq, sql } from "drizzle-orm";
 import { aiUsage, barterRequests, discoveryCandidates, discoveryJobs } from "../db/schema";
 import { aiCriteria, sanitizeConfig } from "@triboon/shared";
@@ -60,13 +62,36 @@ export function integrationRoutes(deps: AppDeps) {
     })
 
     /** تست اتصال: یک پرسش کوتاه؛ نتیجه (و هزینه) در ai_usage ثبت می‌شود. */
+    /**
+     * وضعیت مدل‌ها: هر مدلی که سیستم به آن تکیه دارد (اصلی، سبک، پشتیبان، جست‌وجوی فروشگاه پروفایل پیش‌فرض) با نقش‌هایش.
+     * `blocked` یعنی آخرین جست‌وجو با آن از این سرور ۴۰۳ گرفت؛ نتیجهٔ تست زنده را `POST /ai/test` می‌دهد.
+     */
+    .get("/ai/models-health", requirePerm("settings.view"), async (c) => {
+      const cfg = await aiConfig(deps);
+      const roles = new Map<string, string[]>();
+      const add = (m: string | null | undefined, role: string) => { if (m?.trim()) roles.set(m.trim(), [...(roles.get(m.trim()) ?? []), role]); };
+      add(cfg?.model, "اصلی");
+      add(await queryModelOverride(deps), "کارهای سبک");
+      add(String(await readSetting(deps.db, "ai.fallbackModel") ?? ""), "پشتیبان");
+      const profile = await loadProfile(deps.db, null);
+      const search = sanitizeConfig(profile.config).sources;
+      if (search.ai) for (const m of search.aiModels) add(m, "جست‌وجوی فروشگاه");
+      const blocked = await blockedSearchModels(deps.db);
+      return c.json({ configured: !!cfg, models: [...roles].map(([id, r]) => ({ id, roles: r, blocked: blocked.has(id) })) });
+    })
+
+    /** تست یک پرسش کوتاه (هزینهٔ ناچیز)؛ با `model` همان مدل را می‌سنجد، بدون آن مدل اصلی را. `status` برای نمایش وضعیت است. */
     .post("/ai/test", requirePerm("settings.manage"), async (c) => {
       const started = Date.now();
+      const body = z.object({ model: z.string().trim().regex(/^[\w.\-:/@]{3,100}$/).optional() }).safeParse(await c.req.json().catch(() => ({})));
+      if (!body.success) fail(400, "شناسهٔ مدل نامعتبر است");
       try {
-        const reply = await chatJson(deps, "test", "Reply with JSON only: {\"ok\":true}", "ping", { timeoutMs: 30_000 }) as { ok?: boolean };
-        return c.json({ ok: reply.ok === true, message: reply.ok === true ? "اتصال برقرار است" : "پاسخ غیرمنتظره", ms: Date.now() - started });
+        const reply = await chatJson(deps, "test", "Reply with JSON only: {\"ok\":true}", "ping", { timeoutMs: 30_000, model: body.data.model }) as { ok?: boolean };
+        return c.json({ ok: reply.ok === true, status: reply.ok === true ? "ok" : "error", message: reply.ok === true ? "اتصال برقرار است" : "پاسخ غیرمنتظره", ms: Date.now() - started });
       } catch (e) {
-        return c.json({ ok: false, message: e instanceof AiError ? e.message : "خطای نامشخص", ms: Date.now() - started });
+        const st = e instanceof AiError ? e.status : undefined;
+        const status = st === 403 ? "blocked" : st === 401 ? "key" : st === 402 ? "credit" : st === 404 ? "notfound" : "error";
+        return c.json({ ok: false, status, message: e instanceof AiError ? e.message : "خطای نامشخص", ms: Date.now() - started });
       }
     })
 
