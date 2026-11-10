@@ -1,8 +1,9 @@
 import { normalizeDomain, faNum } from "@triboon/shared";
 import type { AppDeps } from "../context";
-import { AiError, aiConfig, chatJsonDetailed } from "../ai/llm";
+import { AiError, DEFAULT_BASE, aiConfig, chatJsonDetailed } from "../ai/llm";
 import type { RequestForQuery } from "./queries";
 import { safeFetch } from "../lib/safe-fetch";
+import { readSetting } from "../routes/settings";
 import { isForeignDomain, isMarketplace, type FoundShop } from "./sources";
 
 /** حداکثر نتیجه‌ای که از هر مدل می‌خواهیم و حداکثر نتیجهٔ وب‌سرچ که OpenRouter به مدل می‌دهد. */
@@ -80,10 +81,12 @@ const MODEL_TTL_MS = 60 * 60_000;
 /** فهرست زندهٔ مدل‌های OpenRouter (کش یک‌ساعته)؛ اگر در دسترس نبود لیست خالی و ورود دستی شناسه کافی است. */
 export async function listAiModels(deps: AppDeps): Promise<AiModelOption[]> {
   if (modelCache && Date.now() - modelCache.at < MODEL_TTL_MS) return modelCache.list;
+  // فهرست مدل‌های OpenRouter عمومی است و کلید لازم ندارد؛ پس برای انتخاب مدل حتی پیش از وارد کردن کلید هم کار می‌کند (از رلهٔ تنظیم‌شده هم عبور می‌کند)
   const cfg = await aiConfig(deps);
-  if (!cfg) return [];
+  const relay = String(await readSetting(deps.db, "ai.relayUrl") ?? "").trim().replace(/\/+$/, "");
+  const baseUrl = cfg?.baseUrl ?? (relay || DEFAULT_BASE);
   try {
-    const res = await fetch(`${cfg.baseUrl}/models`, { headers: { authorization: `Bearer ${cfg.key}` }, signal: AbortSignal.timeout(15_000) });
+    const res = await fetch(`${baseUrl}/models`, { headers: cfg ? { authorization: `Bearer ${cfg.key}` } : {}, signal: AbortSignal.timeout(15_000) });
     if (!res.ok) return modelCache?.list ?? [];
     const data = (await res.json()) as { data?: { id?: string; name?: string; context_length?: number; pricing?: { prompt?: string; completion?: string } }[] };
     const perM = (v?: string) => { const n = Number(v); return Number.isFinite(n) && n >= 0 ? Math.round(n * 1e6 * 100) / 100 : null; };

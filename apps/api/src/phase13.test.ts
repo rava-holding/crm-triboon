@@ -300,4 +300,62 @@ describe.skipIf(!url)("discovery queue, parallel sources, ranking, clarification
     expect(row.runs).toBeGreaterThanOrEqual(1);
     expect(row.costUsd).toBeGreaterThan(0);
   });
+  it("builds query suggestions with the picked model, then the ai.queryModel setting, then the main model", async () => {
+    mockNetwork();
+    const id = await newRequest("هیتر تابشی برقی");
+    const suggest = async (body: unknown = {}) => json(await req(`/api/discovery/${id}/suggest-queries`, { method: "POST", cookie: admin, body }));
+    const used = () => calls.filter((c) => c.kind === "query_gen").map((c) => c.model);
+    expect((await suggest()).model).toBe("openai/gpt-5.6-luna"); // پیش‌فرض خود تنظیم
+    expect((await suggest({ model: "b/model-b" })).model).toBe("b/model-b");
+    await setKey("ai.queryModel", "");
+    expect((await suggest()).model).toBe("x/default"); // تنظیم خالی ← مدل اصلی
+    await setKey("ai.queryModel", "a/model-a");
+    expect((await suggest()).model).toBe("a/model-a");
+    expect((await suggest({ model: "b/model-b" })).model).toBe("b/model-b"); // انتخاب کنار دکمه از تنظیمات قوی‌تر است
+    expect(used()).toEqual(["openai/gpt-5.6-luna", "b/model-b", "x/default", "a/model-a", "b/model-b"]);
+    expect((await req(`/api/discovery/${id}/suggest-queries`, { method: "POST", cookie: admin, body: { model: "bad model!" } })).status).toBe(400);
+    await setKey("ai.queryModel", "");
+  });
+  it("lists OpenRouter models for the picker even before an API key is set", async () => {
+    mockNetwork();
+    await setKey("ai.openrouterApiKey", null);
+    const list = await json(await req("/api/scoring/ai-models", { cookie: admin }));
+    expect(list.map((m: any) => m.id).sort()).toEqual(["a/model-a", "b/model-b"]);
+    await setKey("ai.openrouterApiKey", "sk-or-test");
+  });
+  it("applies the picked preparation model to questions, estimate, auto queries and brief, but not to search or scoring", async () => {
+    mockNetwork();
+    queryGen = (user) => (user.brief ? { queries: ["بخاری برقی"], specific: true } : { queries: [], specific: false, reason: "مبهم" });
+    const sources = sourcesOnly({ ai: true, aiModels: ["a/model-a"] });
+    const models = (kind: string) => calls.filter((c) => c.kind === kind).map((c) => c.model);
+
+    // ۱) /plan روی نیاز مبهم: سوال‌ها و ساخت عبارت و آیتم برآورد هر سه با مدل انتخاب‌شده
+    const vague = await newRequest("وسایل گرمایشی");
+    const plan = await json(await req(`/api/discovery/${vague}/plan`, { method: "POST", cookie: admin, body: { queryModel: "b/model-b", overrides: { sources } } }));
+    expect(plan.vague).toBe(true);
+    expect(models("query_gen")).toEqual(["b/model-b"]);
+    expect(models("clarify")).toEqual(["b/model-b"]);
+    expect(plan.estimate.items.find((i: any) => i.step === "query_gen").model).toBe("b/model-b");
+
+    // ۲) /brief: ساخت دوبارهٔ عبارت‌ها با همان مدل
+    await req(`/api/discovery/${vague}/brief`, { method: "PUT", cookie: admin, body: { queryModel: "b/model-b", answers: [{ question: "q", answer: "تولیدکننده" }] } });
+    expect(models("query_gen")).toEqual(["b/model-b", "b/model-b"]);
+
+    // ۳) /start با کادر عبارت‌های خالی: عبارت‌ها با مدل انتخاب‌شده، ولی جست‌وجوی فروشگاه با مدل پروفایل
+    calls = [];
+    searches["a/model-a"] = { cite: ["https://pm-shop.ir/"], shops: [{ name: "الف", domain: "pm-shop.ir" }] };
+    queryGen = () => ({ queries: ["هیتر برقی"], specific: true });
+    const clear = await newRequest("هیتر تابشی برقی دیواری");
+    expect((await req("/api/discovery/start", { method: "POST", cookie: admin, body: { requestId: clear, queryModel: "b/model-b", overrides: { sources } } })).status).toBe(202);
+    await finished(clear);
+    expect(models("query_gen")).toEqual(["b/model-b"]);
+    expect(models("search")).toEqual(["a/model-a"]);
+    expect(models("score").every((m) => m === "x/default")).toBe(true);
+
+    // ۴) مقدار نامعتبر
+    for (const [path, method] of [[`/api/discovery/${clear}/plan`, "POST"], ["/api/discovery/start", "POST"], [`/api/discovery/${clear}/brief`, "PUT"]] as const) {
+      const body = path.endsWith("start") ? { requestId: clear, queryModel: "bad model!" } : { queryModel: "bad model!", answers: [{ question: "q", answer: "a" }] };
+      expect((await req(path, { method, cookie: admin, body })).status).toBe(400);
+    }
+  });
 });

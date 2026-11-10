@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { useNavigate, useSearchParams, Link } from "react-router";
-import { ArrowLeftRight, Bookmark, CalendarClock, Check, CheckCheck, ClipboardList, ExternalLink, Globe, ListPlus, Loader2, Package, Radar, RefreshCw, Search, Sparkles, Users, Wallet, X } from "lucide-react";
+import { ArrowLeftRight, Cpu, Bookmark, CalendarClock, Check, CheckCheck, ClipboardList, ExternalLink, Globe, ListPlus, Loader2, Package, Radar, RefreshCw, Search, Sparkles, Users, Wallet, X } from "lucide-react";
 import { PRIORITY_LABELS, faNum, requestInfoGap, fmtShort, formatJalali, isoToJalali, type BreakdownItem, type CandidateDto, type CompanyProfileDto, type RequestDetailDto, type RequestItemDto, type ScoringOverrides } from "@triboon/shared";
 import { api, ApiError } from "../lib/api";
 import { useConfirm } from "./ConfirmDialog";
@@ -12,6 +12,7 @@ import { Chip, Combobox, PRIORITY_TONE, DetailModeToggle, Drawer, EmptyHint, Hov
 import { ScoringRunPanel, emptyOverrides, hasOverrides, useEffectiveConfig } from "./ScoringRunPanel";
 import { ScoreBreakdown } from "./ScoreBreakdown";
 import { CompanyProfile } from "./CompanyProfile";
+import { ModelPicker, suggestedForPrep } from "./ModelPicker";
 import { DiscoveryPlanModal, fmtUsd, type BriefAnswerDto, type DiscoveryPlanDto } from "./DiscoveryPlan";
 import { barsFrom, shortModel } from "../lib/scoring";
 
@@ -348,6 +349,7 @@ export default function Discovery() {
 interface AgentLog { client: string | null; queries: string[]; sourcesVisited: string[]; steps: string[]; evidenceUrls: string[]; reason: string | null }
 interface WebState {
   mode: "builtin" | "agent";
+  defaultQueryModel: string | null;
   searchQueries: string[];
   effectiveQueries: string[];
   job: { id: number; kind: string; status: "queued" | "running" | "done" | "failed" | "waiting_agent" | "cancelled"; query: string; log: string[]; aiScored: boolean; profileName: string | null; estimate: { usdTypical?: number } | null; costUsd: number | null } | null;
@@ -363,13 +365,13 @@ function WebDiscovery({ requestId, profileId, overrides, q }: { requestId: numbe
   const savedQueries = (q.data?.searchQueries ?? []).join("\n");
   useEffect(() => { setQueryText(savedQueries); setVague(null); }, [requestId, savedQueries]);
   const [plan, setPlan] = useState<DiscoveryPlanDto | null>(null);
-  const planBody = () => ({ profileId, ...(runMode ? { mode: runMode } : {}), ...(hasOverrides(overrides) ? { overrides } : {}) });
+  const planBody = () => ({ profileId, ...(queryModel ? { queryModel } : {}), ...(runMode ? { mode: runMode } : {}), ...(hasOverrides(overrides) ? { overrides } : {}) });
   /** عبارت‌های تغییرکرده اول ذخیره می‌شوند تا همین اجرا و اجراهای بعد با آن‌ها باشد */
   const saveQueries = async () => { if (queryText.trim() !== savedQueries) await api(`/discovery/${requestId}/queries`, { method: "PUT", body: { queries: queryText.split("\n") } }); };
   const start = useMutation({
     mutationFn: async (o: { force: boolean; acceptedUsd?: number | null }) => {
       await saveQueries();
-      return api("/discovery/start", { method: "POST", body: { requestId, profileId, force: o.force, ...(o.acceptedUsd != null ? { acceptedUsd: o.acceptedUsd } : {}), ...(runMode ? { mode: runMode } : {}), ...(hasOverrides(overrides) ? { overrides } : {}) } });
+      return api("/discovery/start", { method: "POST", body: { requestId, profileId, force: o.force, ...(queryModel ? { queryModel } : {}), ...(o.acceptedUsd != null ? { acceptedUsd: o.acceptedUsd } : {}), ...(runMode ? { mode: runMode } : {}), ...(hasOverrides(overrides) ? { overrides } : {}) } });
     },
     onSuccess: () => { setVague(null); setPlan(null); return qc.invalidateQueries({ queryKey: ["discovery", requestId] }); },
     onError: (e) => {
@@ -388,13 +390,19 @@ function WebDiscovery({ requestId, profileId, overrides, q }: { requestId: numbe
   });
   /** جواب سوال‌ها روی نیاز ذخیره می‌شود و برنامهٔ تازه (با عبارت‌ها و برآورد تازه) برمی‌گردد. */
   const saveBrief = async (answers: BriefAnswerDto[]) => {
-    await api(`/discovery/${requestId}/brief`, { method: "PUT", body: { answers } });
+    await api(`/discovery/${requestId}/brief`, { method: "PUT", body: { answers, ...(queryModel ? { queryModel } : {}) } });
     await qc.invalidateQueries({ queryKey: ["discovery", requestId] });
     return api<DiscoveryPlanDto>(`/discovery/${requestId}/plan`, { method: "POST", body: planBody() });
   };
+  // مدل ساخت عبارت‌ها: انتخاب کاربر (به یاد می‌ماند)؛ خالی = تنظیمات سیستم
+  const [queryModel, setQueryModelState] = useState<string | null>(() => { try { return localStorage.getItem("discovery.queryModel") || null; } catch { return null; } });
+  const setQueryModel = (m: string | null) => { setQueryModelState(m); try { if (m) localStorage.setItem("discovery.queryModel", m); else localStorage.removeItem("discovery.queryModel"); } catch { /* ذخیره‌سازی در دسترس نیست */ } };
+  const [modelOpen, setModelOpen] = useState(false);
+  const [usedModel, setUsedModel] = useState<string | null>(null);
   const suggest = useMutation({
-    mutationFn: () => api<{ queries: string[]; specific: boolean; reason: string | null; source?: string }>(`/discovery/${requestId}/suggest-queries`, { method: "POST", body: {} }),
+    mutationFn: () => api<{ queries: string[]; specific: boolean; reason: string | null; source?: string; model?: string }>(`/discovery/${requestId}/suggest-queries`, { method: "POST", body: queryModel ? { model: queryModel } : {} }),
     onSuccess: (r) => {
+      setUsedModel(r.source === "ai" ? r.model ?? null : null);
       setQueryText(r.queries.join("\n")); setVague(r.specific ? null : `این نیاز برای جست‌وجو مبهم است${r.reason ? `: ${r.reason}` : ""}`);
       if (r.source === "rule") toast("مدل هوش مصنوعی در دسترس نیست؛ عبارت‌ها از روی عنوان و محصول نیاز ساخته شد", "info");
     },
@@ -425,8 +433,17 @@ function WebDiscovery({ requestId, profileId, overrides, q }: { requestId: numbe
         <div className="mb-1.5 flex flex-wrap items-center gap-2">
           <label htmlFor="search-queries" className="text-[11.5px] font-black text-navy-deep">عبارت‌های جست‌وجو</label>
           <span className="text-[10.5px] font-bold text-mist">هر خط یک عبارت، حداکثر ۴ تا. خالی بماند، خودکار ساخته می‌شود.</span>
-          <span className="ms-auto"><HoverTip text="عنوان و توضیحات نیاز را به مدل هوش مصنوعی می‌دهد و ۲ تا ۴ عبارت جست‌وجوی دقیق برای ترب و گوگل می‌سازد و در کادر زیر می‌گذارد. ذخیره نمی‌کند؛ می‌توانید ویرایش کنید و بعد «شروع کشف» را بزنید. اگر مدل تنظیم نباشد، از روی عنوان و محصول نیاز ساخته می‌شود."><button type="button" onClick={() => suggest.mutate()} disabled={suggest.isPending} className="btn-ghost px-3 py-1 text-[11px] disabled:opacity-60"><Sparkles size={12} /> {suggest.isPending ? "در حال ساخت…" : "پیشنهاد با هوش مصنوعی"}</button></HoverTip></span>
+          <span className="ms-auto"><HoverTip text="عنوان و توضیحات نیاز را به مدل هوش مصنوعی می‌دهد و ۲ تا ۴ عبارت جست‌وجوی دقیق برای ترب و گوگل می‌سازد و در کادر زیر می‌گذارد. ذخیره نمی‌کند؛ می‌توانید ویرایش کنید و بعد «شروع کشف» را بزنید. اگر مدل تنظیم نباشد، از روی عنوان و محصول نیاز ساخته می‌شود."><button type="button" onClick={() => suggest.mutate()} disabled={suggest.isPending} className="btn-ghost px-3 py-1 text-[11px] disabled:opacity-60"><Sparkles size={12} /> {suggest.isPending ? "در حال ساخت…" : "پیشنهاد با هوش مصنوعی"}</button></HoverTip>
+            <button type="button" onClick={() => setModelOpen((o) => !o)} aria-expanded={modelOpen} aria-label={`مدل ساخت عبارت‌ها: ${queryModel ?? q.data?.defaultQueryModel ?? "پیش‌فرض سیستم"}`} title={`مدل ساخت عبارت‌ها: ${queryModel ?? q.data?.defaultQueryModel ?? "پیش‌فرض سیستم"}`} className={`btn-ghost ms-1.5 grid size-[26.5px] place-items-center !p-0 ${queryModel ? "!border-vio/50 text-vio" : ""}`}><Cpu size={13} /></button></span>
         </div>
+        {modelOpen && (
+          <div className="mb-2 space-y-2 rounded-xl border border-vio/20 bg-vio/5 p-3">
+            <p className="text-[10.5px] font-bold leading-5 text-mist">مدل مرحلهٔ آماده‌سازی: ساخت عبارت‌های جست‌وجو (با دکمه یا هنگام شروع کشف) و سوال‌های روشن‌ساز و برآورد آن‌ها. جست‌وجوی فروشگاه و امتیازدهی با مدل‌های «سفارشی‌سازی» انجام می‌شود، نه این مدل. پیش‌فرض را مدیر در تنظیمات هوش مصنوعی می‌گذارد. وب‌سرچ لازم نیست؛ یک مدل ارزان کافی است.</p>
+            <ModelPicker single removable={!!queryModel} suggest={suggestedForPrep} value={queryModel ? [queryModel] : q.data?.defaultQueryModel ? [q.data.defaultQueryModel] : []} onChange={(v) => { setQueryModel(v[0] ?? null); if (v.length) setModelOpen(false); }} />
+            {queryModel && queryModel !== q.data?.defaultQueryModel && <button type="button" onClick={() => { setQueryModel(null); setModelOpen(false); }} className="text-[11px] font-black text-mist underline">برگرد به مدل پیش‌فرض سیستم</button>}
+          </div>
+        )}
+        {usedModel && <p className="mb-1.5 text-[10.5px] font-bold text-mist">آخرین پیشنهاد با مدل <span dir="ltr" className="font-extrabold text-navy">{usedModel}</span> ساخته شد.</p>}
         <textarea id="search-queries" rows={3} value={queryText} onChange={(e) => setQueryText(e.target.value)} className="field text-[12px]" placeholder={(q.data?.effectiveQueries ?? []).length ? `خودکار، مثلاً:\n${(q.data?.effectiveQueries ?? []).join("\n")}` : "هر خط یک عبارت"} />
         {vague && (
           <div className="mt-2 flex flex-wrap items-center gap-2 rounded-xl bg-gold/12 px-3 py-2 text-[11.5px] font-bold text-gold-deep">

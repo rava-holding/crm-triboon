@@ -8,7 +8,7 @@ export class AiError extends Error {
   /** درخواست پیش از رسیدن به مدل رد شد (دیوار آتش جلوی سرویس، معمولاً به‌خاطر محتوای متن) */
   constructor(message: string, public blocked = false) { super(message); }
 }
-const DEFAULT_BASE = "https://openrouter.ai/api/v1";
+export const DEFAULT_BASE = "https://openrouter.ai/api/v1";
 
 export interface AiConfig { key: string; model: string; fallbackModel: string; baseUrl: string; capUsd: number }
 
@@ -20,6 +20,11 @@ export async function aiConfig(deps: AppDeps): Promise<AiConfig | null> {
   const relay = String(await readSetting(deps.db, "ai.relayUrl") ?? "").trim().replace(/\/+$/, "");
   const fallbackModel = String(await readSetting(deps.db, "ai.fallbackModel") ?? "").trim();
   return { key, model, fallbackModel: fallbackModel === model ? "" : fallbackModel, baseUrl: relay || DEFAULT_BASE, capUsd: Number(await readSetting(deps.db, "ai.dailyCostCapUsd")) };
+}
+
+/** مدل مخصوص ساخت عبارت‌ها و سوال‌های روشن‌ساز (ai.queryModel)؛ undefined یعنی همان مدل اصلی. */
+export async function queryModelOverride(deps: AppDeps): Promise<string | undefined> {
+  return String(await readSetting(deps.db, "ai.queryModel") ?? "").trim() || undefined;
 }
 
 export async function spentTodayUsd(db: Db): Promise<number> {

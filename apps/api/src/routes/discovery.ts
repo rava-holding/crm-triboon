@@ -28,7 +28,11 @@ import { cleanQueries, loadRequestForQuery, prepareQueries, resolveQueries, sugg
 import { OverridesSchema } from "../scoring/schema";
 import { estimateDiscovery, dailyCapRemainingUsd } from "../discovery/estimate";
 import { generateQuestions } from "../discovery/clarify";
+import { aiConfig, queryModelOverride } from "../ai/llm";
 import type { ScoringConfig } from "@triboon/shared";
+
+/** مدل مرحلهٔ آماده‌سازی (عبارت‌ها و سوال‌های روشن‌ساز) که کاربر کنار دکمهٔ پیشنهاد انتخاب کرده؛ خالی = تنظیمات سیستم. روی جست‌وجوی فروشگاه و امتیازدهی اثری ندارد. */
+const QueryModel = z.string().trim().regex(/^[\w.\-:/@]{3,100}$/).optional();
 
 /** اگر هیچ منبع روشن و آماده‌ای نیست، کشف بی‌صدا خالی تمام می‌شد؛ همین‌جا دلیلش را می‌گوییم. */
 async function assertUsableSources(deps: AppDeps, cfg: ScoringConfig) {
@@ -52,7 +56,7 @@ export function discoveryRoutes(deps: AppDeps) {
     .use(requireAuth(deps), requirePerm("pipeline.work"))
 
     .post("/start", async (c) => {
-      const { requestId, profileId, overrides: rawOverrides, mode, force, acceptedUsd } = await parseBody(c, z.object({ requestId: z.number().int().positive(), profileId: z.number().int().positive().nullable().optional(), overrides: OverridesSchema.optional(), mode: z.enum(["builtin", "agent"]).optional(), force: z.boolean().optional(), acceptedUsd: z.number().min(0).max(1000).optional() }));
+      const { requestId, profileId, overrides: rawOverrides, mode, force, acceptedUsd, queryModel } = await parseBody(c, z.object({ requestId: z.number().int().positive(), profileId: z.number().int().positive().nullable().optional(), overrides: OverridesSchema.optional(), mode: z.enum(["builtin", "agent"]).optional(), force: z.boolean().optional(), acceptedUsd: z.number().min(0).max(1000).optional(), queryModel: QueryModel }));
       // منبع‌ها، مدل‌ها و تعداد محصول هزینه می‌سازند؛ فقط کسی که تنظیم کشف را دارد می‌تواند برای یک اجرا عوضشان کند
       const overrides = rawOverrides && !can(c.var.user.role, "discovery.configure") ? { ...rawOverrides, sources: undefined } : rawOverrides;
       // کار رهاشده را صف (ضربان کارگر) پس می‌گیرد؛ اینجا فقط وجود کار فعال را می‌بینیم
@@ -62,7 +66,7 @@ export function discoveryRoutes(deps: AppDeps) {
       if (!forQuery) fail(404, "نیاز پیدا نشد");
       await assertOpenRequest(deps, requestId);
       // نیاز مبهم قبل از خرج شدن زمان و هزینه متوقف می‌شود؛ کاربر عبارت می‌دهد یا با force ادامه می‌دهد
-      const plan = await prepareQueries(deps, requestId, forQuery, force);
+      const plan = await prepareQueries(deps, requestId, forQuery, force, { model: queryModel });
       if (!plan.specific) throw new HTTPException(409, { res: Response.json({ error: plan.reason ? `این نیاز برای جست‌وجو مبهم است: ${plan.reason}` : "این نیاز برای جست‌وجو مبهم است", needsDetail: true, reason: plan.reason, queries: plan.queries }, { status: 409 }) });
       if ((mode ?? (await readSetting(db, "discovery.mode"))) === "agent") {
         // کشف با ایجنت کاربر: فقط یک وظیفه ساخته می‌شود؛ ایجنت از طریق MCP آن را انجام می‌دهد
@@ -101,7 +105,7 @@ export function discoveryRoutes(deps: AppDeps) {
     .post("/:requestId/plan", async (c) => {
       const requestId = intParam(c.req.param("requestId"));
       if (!requestId) fail(404, "نیاز پیدا نشد");
-      const { profileId, overrides: rawOverrides, mode } = await parseBody(c, z.object({ profileId: z.number().int().positive().nullable().optional(), overrides: OverridesSchema.optional(), mode: z.enum(["builtin", "agent"]).optional() }));
+      const { profileId, overrides: rawOverrides, mode, queryModel } = await parseBody(c, z.object({ profileId: z.number().int().positive().nullable().optional(), overrides: OverridesSchema.optional(), mode: z.enum(["builtin", "agent"]).optional(), queryModel: QueryModel }));
       const overrides = rawOverrides && !can(c.var.user.role, "discovery.configure") ? { ...rawOverrides, sources: undefined } : rawOverrides;
       await assertOpenRequest(deps, requestId);
       // کشف با ایجنت کاربر هزینهٔ سرور ندارد و ایجنت خودش سوال می‌کند
@@ -110,9 +114,9 @@ export function discoveryRoutes(deps: AppDeps) {
       if (!forQuery) fail(404, "نیاز پیدا نشد");
       const cfg = applyOverrides(sanitizeConfig((await loadProfile(db, profileId)).config), overrides as ScoringOverrides | undefined);
       await assertUsableSources(deps, cfg);
-      const plan = await prepareQueries(deps, requestId, forQuery);
-      const questions = plan.specific ? null : await generateQuestions(deps, requestId, forQuery, plan.reason);
-      const estimate = await estimateDiscovery(deps, requestId, cfg, { generateQueries: !plan.specific });
+      const plan = await prepareQueries(deps, requestId, forQuery, false, { model: queryModel });
+      const questions = plan.specific ? null : await generateQuestions(deps, requestId, forQuery, plan.reason, { model: queryModel });
+      const estimate = await estimateDiscovery(deps, requestId, cfg, { generateQueries: !plan.specific, queryModel });
       return c.json({
         mode: "builtin", vague: !plan.specific, reason: plan.reason, questions: questions?.questions ?? [], questionsSource: questions?.source ?? null,
         queries: plan.queries, estimate, dailyCapRemainingUsd: await dailyCapRemainingUsd(deps), needsConfirm: estimate.usdTypical > 0,
@@ -123,14 +127,14 @@ export function discoveryRoutes(deps: AppDeps) {
     .put("/:requestId/brief", async (c) => {
       const requestId = intParam(c.req.param("requestId"));
       if (!requestId) fail(404, "نیاز پیدا نشد");
-      const body = await parseBody(c, z.object({ answers: z.array(z.object({ question: z.string().trim().min(1).max(300), answer: z.string().trim().min(1).max(300) })).min(1).max(5) }));
+      const body = await parseBody(c, z.object({ answers: z.array(z.object({ question: z.string().trim().min(1).max(300), answer: z.string().trim().min(1).max(300) })).min(1).max(5), queryModel: QueryModel }));
       await assertOpenRequest(deps, requestId);
       await db.update(barterRequests).set({ discoveryBrief: { answers: body.answers, at: new Date().toISOString(), by: c.var.user.id } }).where(eq(barterRequests.id, requestId));
       await audit(db, { actorId: c.var.user.id, action: "discovery_brief", entity: "request", entityId: String(requestId), after: { answers: body.answers } });
       // عبارت‌ها دوباره و این‌بار با پاسخ‌ها ساخته می‌شوند؛ عبارت‌های دستی قبلی کاربر دست نمی‌خورد
       const forQuery = await loadRequestForQuery(deps, requestId);
       if (!forQuery) fail(404, "نیاز پیدا نشد");
-      const plan = forQuery.searchQueries.length ? { queries: forQuery.searchQueries, specific: true, reason: null } : await prepareQueries(deps, requestId, forQuery);
+      const plan = forQuery.searchQueries.length ? { queries: forQuery.searchQueries, specific: true, reason: null } : await prepareQueries(deps, requestId, forQuery, false, { model: body.queryModel });
       return c.json({ searchQueries: plan.queries, specific: plan.specific, reason: plan.reason });
     })
 
@@ -157,7 +161,9 @@ export function discoveryRoutes(deps: AppDeps) {
       if (!requestId) fail(404, "نیاز پیدا نشد");
       const r = await loadRequestForQuery(deps, requestId);
       if (!r) fail(404, "نیاز پیدا نشد");
-      return c.json(await suggestQueries(deps, requestId, r));
+      // مدل همین بار را کاربر کنار دکمه انتخاب می‌کند؛ خالی = تنظیمات (ai.queryModel یا مدل اصلی)
+      const { model } = await parseBody(c, z.object({ model: z.string().trim().regex(/^[\w.\-:/@]{3,100}$/).optional() }));
+      return c.json(await suggestQueries(deps, requestId, r, { model }));
     })
 
     /** ثبت عبارت‌های جست‌وجو؛ کارشناس لازم نیست مسئول نیاز باشد چون این فقط ورودی کشف است. */
@@ -377,6 +383,8 @@ export function discoveryRoutes(deps: AppDeps) {
       const profiles = await loadProfiles(deps, candidates.map((x) => x.domain));
       return c.json({
         mode: String(await readSetting(db, "discovery.mode")),
+        // مدلی که اگر کاربر چیزی انتخاب نکند عبارت‌ها و سوال‌ها با آن ساخته می‌شود
+        defaultQueryModel: (await queryModelOverride(deps)) ?? (await aiConfig(deps))?.model ?? null,
         searchQueries: forQuery?.searchQueries ?? [],
         effectiveQueries: forQuery ? resolveQueries(forQuery) : [],
         job: job ? { id: job.id, kind: job.kind, status: job.status, query: job.query, log: job.log, aiScored: job.aiScored, profileId: job.profileId, profileName: profileName, estimate: job.estimate ?? null, costUsd: job.costUsd != null ? Number(job.costUsd) : null, extras: job.profileSnapshot ? { extraQueries: sanitizeConfig(job.profileSnapshot).extraQueries, fetchSites: sanitizeConfig(job.profileSnapshot).fetchSites } : null, startedAt: job.startedAt.toISOString(), finishedAt: job.finishedAt?.toISOString() ?? null } : null,
