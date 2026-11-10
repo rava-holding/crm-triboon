@@ -40,6 +40,8 @@ describe.skipIf(!url)("discovery queue, parallel sources, ranking, clarification
   let forbidden = new Set<string>();
   /** مدل‌هایی که اولین پاسخ جست‌وجویشان خالی است (خرابی گذرای ارائه‌دهنده) */
   let flaky = new Set<string>();
+  /** عبارت‌هایی که پرسششان هیچ‌وقت جواب نمی‌دهد */
+  let hangPhrases = new Set<string>();
   let gate: Promise<void> | null = null;
   let calls: { kind: string; model: string; at: number; webResults?: number; phrases?: string[] }[] = [];
   let queryGen: (userJson: any) => unknown = () => ({ queries: ["هیتر برقی"], specific: true });
@@ -59,6 +61,7 @@ describe.skipIf(!url)("discovery queue, parallel sources, ranking, clarification
       if (kind === "search") {
         if (gate) await gate;
         if (hang.has(body.model)) return new Promise<Response>(() => undefined);
+        if (hangPhrases.has(user.searchPhrases?.[0])) return new Promise<Response>(() => undefined);
         if (flaky.delete(body.model)) return Response.json({ choices: [{ message: { content: "" } }] });
         if (forbidden.has(body.model)) return new Response(JSON.stringify({ success: false, error: "Access denied by security policy" }), { status: 403 });
         const s = searches[body.model];
@@ -258,6 +261,22 @@ describe.skipIf(!url)("discovery queue, parallel sources, ranking, clarification
     expect(d.job.status).toBe("done");
     expect(calls.filter((c) => c.kind === "search")).toHaveLength(2); // یک پاسخ خالی + یک تکرار موفق
     expect(d.candidates.map((c: any) => c.domain)).toEqual(["rt-1.ir"]);
+  });
+
+  it("keeps finished phrases when one phrase never answers (per-model time budget)", async () => {
+    mockNetwork();
+    process.env.DISCOVERY_AI_BUDGET_MS = "400";
+    try {
+      searches["a/model-a"] = { cite: ["https://hp-1.ir/"], shops: [{ name: "الف", domain: "hp-1.ir" }] };
+      hangPhrases = new Set(["مداد"]);
+      const id = await newRequest("لوازم تحریر");
+      await req(`/api/discovery/${id}/queries`, { method: "PUT", cookie: admin, body: { queries: ["خودکار", "مداد", "دفترچه"] } });
+      expect((await start(id)).status).toBe(202);
+      const d = await finished(id);
+      expect(d.job.status).toBe("done");
+      expect(d.candidates.map((c: any) => c.domain)).toEqual(["hp-1.ir"]);
+      expect(d.job.log.join(" ")).toContain("مهلت زمانی تمام شد");
+    } finally { delete process.env.DISCOVERY_AI_BUDGET_MS; hangPhrases = new Set(); }
   });
 
   it("keeps the good phrases when one search fails, and fails only when all do", async () => {

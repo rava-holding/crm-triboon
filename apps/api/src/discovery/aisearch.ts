@@ -10,6 +10,14 @@ import { isForeignDomain, isMarketplace, type FoundShop } from "./sources";
 export const maxShopsFor = (webResults: number) => Math.min(60, Math.max(15, Math.round(webResults * 3)));
 /** حداکثر پرسش هم‌زمان به یک مدل (یک پرسش برای هر عبارت) */
 const PHRASE_PARALLEL = 4;
+/** بودجهٔ زمانی کل جست‌وجوی یک مدل؛ عبارتی که تا آن موقع جواب نداد رها می‌شود و نتیجهٔ بقیه می‌ماند */
+const aiBudgetMs = () => Number(process.env.DISCOVERY_AI_BUDGET_MS ?? 90_000);
+const raceAbort = <T,>(signal: AbortSignal, p: Promise<T>) => new Promise<T>((resolve, reject) => {
+  if (signal.aborted) return reject(signal.reason);
+  const on = () => reject(signal.reason);
+  signal.addEventListener("abort", on, { once: true });
+  p.then(resolve, reject).finally(() => signal.removeEventListener("abort", on));
+});
 const VERIFY_TIMEOUT_MS = 8_000;
 const VERIFY_PARALLEL = 5;
 
@@ -50,11 +58,14 @@ export async function searchWithAiModel(deps: AppDeps, model: string, need: Requ
   const merged = new Map<string, Hit>();
   let firstError: unknown = null, failed = 0;
   const next = { i: 0 };
+  const budget = new AbortController();
+  const timer = setTimeout(() => budget.abort(new AiError("مهلت جست‌وجوی این عبارت تمام شد")), aiBudgetMs());
+  const sig = extra.signal ? AbortSignal.any([extra.signal, budget.signal]) : budget.signal;
   const worker = async () => {
     while (next.i < phrases.length) {
       const mine = phrases[next.i++];
       try {
-        const out = await searchOnce(deps, model, need, mine, requestId, log, { ...extra, webResults });
+        const out = await raceAbort(sig, searchOnce(deps, model, need, mine, requestId, log, { ...extra, signal: sig, webResults }));
         for (const h of out) if (!merged.has(h.domain)) merged.set(h.domain, h);
       } catch (e) {
         if (extra.signal?.aborted) throw e;
@@ -63,7 +74,8 @@ export async function searchWithAiModel(deps: AppDeps, model: string, need: Requ
       }
     }
   };
-  await Promise.all(Array.from({ length: Math.min(PHRASE_PARALLEL, phrases.length) }, worker));
+  try { await Promise.all(Array.from({ length: Math.min(PHRASE_PARALLEL, phrases.length) }, worker)); } finally { clearTimeout(timer); }
+  if (budget.signal.aborted && merged.size) log(`هوش مصنوعی «${model}»: مهلت زمانی تمام شد؛ نتیجهٔ عبارت‌های تمام‌شده (${faNum(merged.size)} دامنه) نگه داشته شد`);
   if (failed === phrases.length) throw firstError instanceof Error ? firstError : new AiError("جست‌وجو ناموفق بود");
   if (phrases.length > 1) log(`هوش مصنوعی «${model}»: جمعاً ${faNum(merged.size)} دامنهٔ یکتا از ${faNum(phrases.length - failed)} جست‌وجوی جدا (${faNum(webResults)} نتیجهٔ وب برای هر کدام)`);
   return [...merged.values()];
@@ -73,7 +85,7 @@ async function searchOnce(deps: AppDeps, model: string, need: RequestForQuery, q
   const maxShops = maxShopsFor(extra.webResults);
   const user = JSON.stringify({ need: need.title, description: need.description, brief: need.brief?.length ? need.brief : undefined, product: need.product, category: need.category, searchPhrases: queries });
   const { reply, citations, usage } = await chatJsonDetailed(deps, "ai_search", systemFor(maxShops), user, {
-    model, requestId, jobId: extra.jobId, signal: extra.signal, timeoutMs: 150_000, jsonMode: false, plugins: [{ id: "web", max_results: extra.webResults }],
+    model, requestId, jobId: extra.jobId, signal: extra.signal, timeoutMs: 75_000, jsonMode: false, plugins: [{ id: "web", max_results: extra.webResults }],
   });
   extra.onCost?.(usage.costUsd);
   if (citations.length === 0) throw new AiError(`بدون وب‌سرچ پاسخ داد (منبعی ارائه نشد${usage.costUsd ? `؛ هزینهٔ همین پرسش $${usage.costUsd.toFixed(3)} شد` : ""}). مدل دیگری برای جست‌وجوی فروشگاه انتخاب کنید`);
