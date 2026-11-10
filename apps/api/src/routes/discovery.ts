@@ -367,7 +367,8 @@ export function discoveryRoutes(deps: AppDeps) {
         const f = (r.facts ?? {}) as { sources?: string[]; searchedSources?: number; rank?: number | null; evidence?: string[]; siteText?: string | null; external?: RawCandidate["external"] };
         return { name: r.name, domain: r.domain, city: r.city, sources: f.sources ?? r.source.split("+"), searchedSources: f.searchedSources, rank: f.rank ?? null, evidence: f.evidence ?? (r.evidence ? [r.evidence] : []), existingSupplierId: r.existingSupplierId, siteText: f.siteText ?? null, external: f.external };
       });
-      await attachSiteText(cfg, raws, () => undefined, 40);
+      // درخواست HTTP منتظر می‌ماند، پس خواندن سایت‌ها فقط تا ۴۰ ثانیه؛ سایت‌های ناتمام در پس‌زمینه کش می‌شوند و دفعهٔ بعد آماده‌اند
+      await attachSiteText(cfg, raws, () => undefined, 40, undefined, 40_000);
       // کاندیدی که پاسخ هوشمند ندارد (مثلاً امتیازدهی همان کشف شکست خورده بود) الان از مدل پرسیده می‌شود؛ بدون آن فقط یک معیار می‌ماند
       const aiIds = aiCriteria(cfg).map((x) => x.id);
       const noAnswer = aiIds.length ? (refreshAi ? raws : raws.filter((r) => !aiIds.some((id) => r.external?.[id]))) : [];
