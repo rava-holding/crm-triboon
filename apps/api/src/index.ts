@@ -28,8 +28,11 @@ startDiscoveryWorker(deps);
 // با WEB_DIST (پوشهٔ build فرانت)، همین سرور فرانت را هم می‌دهد: فایل‌های ثابت + بازگشت به index.html برای مسیرهای SPA
 if (process.env.WEB_DIST) {
   const root = process.env.WEB_DIST;
-  app.use("/*", serveStatic({ root }));
-  app.get("*", serveStatic({ root, path: "index.html" }));
+  // فایل‌های hash‌دار assets/ برای همیشه کش می‌شوند؛ index.html (و هر چیز دیگر) باید هر بار اعتبارسنجی شود،
+  // وگرنه بعد از دیپلوی مرورگر ساعت‌ها باندل قدیمی را نشان می‌دهد
+  const cacheHeader = (path: string, c: { header: (k: string, v: string) => void }) => c.header("Cache-Control", /(^|\/)assets\//.test(path) ? "public, max-age=31536000, immutable" : "no-cache");
+  app.use("/*", serveStatic({ root, onFound: cacheHeader }));
+  app.get("*", serveStatic({ root, path: "index.html", onFound: cacheHeader }));
 }
 
 const port = Number(process.env.API_PORT ?? 8787);
