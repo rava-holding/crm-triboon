@@ -42,6 +42,8 @@ describe.skipIf(!url)("discovery queue, parallel sources, ranking, clarification
   let flaky = new Set<string>();
   /** عبارت‌هایی که پرسششان هیچ‌وقت جواب نمی‌دهد */
   let hangPhrases = new Set<string>();
+  /** مدل‌هایی که امتیازدهی‌شان همیشه پاسخ خالی می‌دهد */
+  let emptyScore = new Set<string>();
   let gate: Promise<void> | null = null;
   let calls: { kind: string; model: string; at: number; webResults?: number; phrases?: string[] }[] = [];
   let queryGen: (userJson: any) => unknown = () => ({ queries: ["هیتر برقی"], specific: true });
@@ -67,6 +69,7 @@ describe.skipIf(!url)("discovery queue, parallel sources, ranking, clarification
         const s = searches[body.model];
         return s ? chat({ shops: s.shops }, s.cite) : chat({ shops: [] }, ["https://x.ir/"]);
       }
+      if (kind === "score" && emptyScore.has(body.model)) return Response.json({ choices: [{ message: { content: "" } }] });
       if (kind === "score") return chat({ items: user.stores.map((st: { id: number }) => ({ id: st.id, answers: Object.fromEntries(user.criteria.map((c: { id: string }) => [c.id, { value: 0.8, note: "مرتبط" }])) })) });
       if (kind === "other" && forbidden.has(body.model)) return new Response(JSON.stringify({ success: false, error: "Access denied by security policy" }), { status: 403 });
       if (kind === "other" && body.messages[1].content === "ping") return chat({ ok: true });
@@ -198,7 +201,7 @@ describe.skipIf(!url)("discovery queue, parallel sources, ranking, clarification
     expect(d.job.log.join(" ")).toContain("نتیجهٔ اجرای قبلی");
   });
 
-  it("asks all candidates in batches of 20 and ranks sites with a CRM history criterion", async () => {
+  it("asks all candidates in batches of 10 and ranks sites with a CRM history criterion", async () => {
     mockNetwork();
     await setKey("crm.enabled", true); await setKey("crm.baseUrl", "https://crm.test"); await setKey("crm.apiToken", "tok");
     crmKnown = new Set(["shop-1.ir"]);
@@ -210,7 +213,7 @@ describe.skipIf(!url)("discovery queue, parallel sources, ranking, clarification
     const d = await finished(id);
     expect(d.job.status).toBe("done");
     expect(d.candidates).toHaveLength(30);
-    expect(calls.filter((c) => c.kind === "score")).toHaveLength(2); // ۳۰ کاندید = دستهٔ ۲۰ + دستهٔ ۱۰
+    expect(calls.filter((c) => c.kind === "score")).toHaveLength(3); // ۳۰ کاندید = سه دستهٔ ۱۰تایی
     const crm = (domain: string) => d.candidates.find((c: any) => c.domain === domain).breakdown.find((b: any) => b.kind === "crm_history");
     expect(crm("shop-1.ir").skipped).toBeUndefined();
     expect(crm("shop-1.ir").value).toBe(1);
@@ -277,6 +280,23 @@ describe.skipIf(!url)("discovery queue, parallel sources, ranking, clarification
       expect(d.candidates.map((c: any) => c.domain)).toEqual(["hp-1.ir"]);
       expect(d.job.log.join(" ")).toContain("مهلت زمانی تمام شد");
     } finally { delete process.env.DISCOVERY_AI_BUDGET_MS; hangPhrases = new Set(); }
+  });
+
+  it("falls back to another model when the scoring model keeps returning empty replies", async () => {
+    mockNetwork();
+    await setKey("ai.queryModel", "light/model");
+    emptyScore = new Set(["x/default"]);
+    try {
+      searches["a/model-a"] = { cite: ["https://fb-9.ir/"], shops: [{ name: "الف", domain: "fb-9.ir" }] };
+      const id = await newRequest("هیتر تابشی برقی");
+      calls = [];
+      expect((await start(id)).status).toBe(202);
+      const d = await finished(id);
+      expect(d.job.status).toBe("done");
+      expect(d.job.log.join(" ")).toContain("با «light/model» امتیاز گرفت");
+      expect(calls.filter((c) => c.kind === "score").map((c) => c.model)).toContain("light/model");
+      expect(d.candidates[0].breakdown.find((b: any) => b.kind === "ai").skipped).toBeUndefined(); // پاسخ هوشمند گرفت
+    } finally { emptyScore = new Set(); await setKey("ai.queryModel", "openai/gpt-5.6-luna"); }
   });
 
   it("keeps the good phrases when one search fails, and fails only when all do", async () => {
