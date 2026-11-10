@@ -11,7 +11,7 @@ const WEB_RESULTS = 8;
 const VERIFY_TIMEOUT_MS = 8_000;
 const VERIFY_PARALLEL = 5;
 
-const SYSTEM = `You are a sourcing researcher for an Iranian barter team. Use web search to find ONLINE SHOPS or SUPPLIERS in Iran that sell the needed product. Rules: only independent shops or manufacturers with their own website (no marketplaces such as Digikala, Basalam, Torob, Divar), Persian-language Iranian businesses preferred, never invent a domain: every domain must come from a page you actually found. Reply with JSON only: {"shops":[{"name":"shop name","domain":"example.ir","city":"city or null","reason":"one short Persian sentence on why it fits"}]} with at most ${MAX_SHOPS} shops.`;
+const SYSTEM = `You are a sourcing researcher for an Iranian barter team. Use web search to find ONLINE SHOPS or SUPPLIERS in Iran that sell the needed product. Rules: only independent shops or manufacturers with their own website (no marketplaces such as Digikala, Basalam, Torob, Divar), Persian-language Iranian businesses preferred, never invent a domain: every domain must come from a page you actually found. If "brief" is present it holds the answers the requester gave to clarifying questions; honour them. Reply with JSON only: {"shops":[{"name":"shop name","domain":"example.ir","city":"city or null","reason":"one short Persian sentence on why it fits"}]} with at most ${MAX_SHOPS} shops.`;
 
 const hostOf = (url: string) => { try { return normalizeDomain(new URL(url).hostname) ?? null; } catch { return null; } };
 
@@ -20,15 +20,15 @@ const hostOf = (url: string) => { try { return normalizeDomain(new URL(url).host
  * دامنه را مدل می‌دهد و ممکن است از صفحهٔ وب تزریق شده باشد، پس مثل بقیهٔ خواندن‌های بیرونی
  * با محافظ SSRF (آدرس داخلی/خصوصی رد) و بررسی دوبارهٔ هر ریدایرکت انجام می‌شود.
  */
-async function reachable(domain: string): Promise<boolean> {
-  try { await safeFetch(`https://${domain}`, { timeoutMs: VERIFY_TIMEOUT_MS, maxBytes: 4096 }); return true; } catch { return false; }
+async function reachable(domain: string, signal?: AbortSignal): Promise<boolean> {
+  try { await safeFetch(`https://${domain}`, { timeoutMs: VERIFY_TIMEOUT_MS, maxBytes: 4096, signal }); return true; } catch { return false; }
 }
 
-async function verifyAll(domains: string[]): Promise<Set<string>> {
+async function verifyAll(domains: string[], signal?: AbortSignal): Promise<Set<string>> {
   const ok = new Set<string>();
   for (let i = 0; i < domains.length; i += VERIFY_PARALLEL) {
     const batch = domains.slice(i, i + VERIFY_PARALLEL);
-    (await Promise.all(batch.map(reachable))).forEach((good, j) => { if (good) ok.add(batch[j]); });
+    (await Promise.all(batch.map((d) => reachable(d, signal)))).forEach((good, j) => { if (good) ok.add(batch[j]); });
   }
   return ok;
 }
@@ -38,11 +38,12 @@ async function verifyAll(domains: string[]): Promise<Set<string>> {
  * مدلی که بدون استناد به منبع وب جواب بدهد رد می‌شود (یعنی وب‌سرچ واقعاً اجرا نشده)؛
  * دامنه‌ای که نه در منبع‌های وب بود و نه از سایتش پاسخ آمد حذف می‌شود.
  */
-export async function searchWithAiModel(deps: AppDeps, model: string, need: RequestForQuery, queries: string[], requestId: number, log: (m: string) => void): Promise<FoundShop[]> {
-  const user = JSON.stringify({ need: need.title, description: need.description, product: need.product, category: need.category, searchPhrases: queries });
+export async function searchWithAiModel(deps: AppDeps, model: string, need: RequestForQuery, queries: string[], requestId: number, log: (m: string) => void, extra: { signal?: AbortSignal; jobId?: number; onCost?: (usd: number) => void } = {}): Promise<FoundShop[]> {
+  const user = JSON.stringify({ need: need.title, description: need.description, brief: need.brief?.length ? need.brief : undefined, product: need.product, category: need.category, searchPhrases: queries });
   const { reply, citations, usage } = await chatJsonDetailed(deps, "ai_search", SYSTEM, user, {
-    model, requestId, timeoutMs: 150_000, jsonMode: false, plugins: [{ id: "web", max_results: WEB_RESULTS }],
+    model, requestId, jobId: extra.jobId, signal: extra.signal, timeoutMs: 150_000, jsonMode: false, plugins: [{ id: "web", max_results: WEB_RESULTS }],
   });
+  extra.onCost?.(usage.costUsd);
   if (citations.length === 0) throw new AiError("بدون وب‌سرچ پاسخ داد (منبعی ارائه نشد)");
 
   const raw = (reply as { shops?: unknown })?.shops;
@@ -64,7 +65,7 @@ export async function searchWithAiModel(deps: AppDeps, model: string, need: Requ
   }
 
   const toCheck = picked.filter((p) => !cited.has(p.domain)).map((p) => p.domain);
-  const alive = await verifyAll(toCheck);
+  const alive = await verifyAll(toCheck, extra.signal);
   const shops = picked.filter((p) => cited.has(p.domain) || alive.has(p.domain));
   const dropped = picked.length - shops.length;
   const evidenceUrl = (domain: string) => citations.find((c) => hostOf(c.url) === domain)?.url ?? citations[0].url;

@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { and, desc, eq, inArray, isNotNull, lt, or, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { applyOverrides, can, sanitizeConfig, squashKey, type ScoringOverrides } from "@triboon/shared";
 import { barterRequests, discoveryCandidates, discoveryJobs, leads, products, suppliers } from "../db/schema";
@@ -8,7 +8,8 @@ import { audit } from "../lib/audit";
 import { intParam } from "../lib/validate";
 import { requireAuth, requirePerm } from "../auth/middleware";
 import { recordLeadEvents } from "../lib/lead-events";
-import { JobConflict, cancelRunningJob, startDiscovery } from "../discovery/runner";
+import { JobConflict, cancelOwnedJob, startDiscovery } from "../discovery/runner";
+import { requestCancel } from "../discovery/queue";
 import { sourcesAvailable, usableSources } from "../discovery/availability";
 import { isForeignDomain, isMarketplace } from "../discovery/sources";
 import { readSetting } from "./settings";
@@ -25,8 +26,25 @@ import { enrichMany, enrichTopCandidates, loadProfiles, syncProfileContacts } fr
 import { suggestSupplierProducts } from "../catalog/tagging";
 import { cleanQueries, loadRequestForQuery, prepareQueries, resolveQueries, suggestQueries } from "../discovery/queries";
 import { OverridesSchema } from "../scoring/schema";
+import { estimateDiscovery, dailyCapRemainingUsd } from "../discovery/estimate";
+import { generateQuestions } from "../discovery/clarify";
+import type { ScoringConfig } from "@triboon/shared";
 
-const STALE_MS = 10 * 60_000;
+/** اگر هیچ منبع روشن و آماده‌ای نیست، کشف بی‌صدا خالی تمام می‌شد؛ همین‌جا دلیلش را می‌گوییم. */
+async function assertUsableSources(deps: AppDeps, cfg: ScoringConfig) {
+  if (usableSources(cfg, await sourcesAvailable(deps)).length > 0) return;
+  fail(409, cfg.sources.ai && !cfg.sources.aiModels.length
+    ? "جست‌وجوی هوش مصنوعی روشن است ولی مدلی انتخاب نشده؛ در «سفارشی‌سازی» مدل انتخاب کنید"
+    : "هیچ منبع آماده‌ای برای کشف نیست؛ کلید و مدل هوش مصنوعی را در تنظیمات وارد کنید یا یک منبع دیگر را روشن کنید");
+}
+
+/** نیاز بسته یا آرشیوشده کشف نمی‌خواهد. */
+async function assertOpenRequest(deps: AppDeps, requestId: number) {
+  const [st] = await deps.db.select({ status: barterRequests.status, archivedAt: barterRequests.archivedAt }).from(barterRequests).where(eq(barterRequests.id, requestId));
+  if (!st) fail(404, "نیاز پیدا نشد");
+  if (st.archivedAt) fail(409, ARCHIVED_MSG);
+  if (st.status === "done" || st.status === "cancelled") fail(409, "این نیاز بسته شده است؛ کشف برایش اجرا نمی‌شود");
+}
 
 export function discoveryRoutes(deps: AppDeps) {
   const { db } = deps;
@@ -34,19 +52,15 @@ export function discoveryRoutes(deps: AppDeps) {
     .use(requireAuth(deps), requirePerm("pipeline.work"))
 
     .post("/start", async (c) => {
-      const { requestId, profileId, overrides: rawOverrides, mode, force } = await parseBody(c, z.object({ requestId: z.number().int().positive(), profileId: z.number().int().positive().nullable().optional(), overrides: OverridesSchema.optional(), mode: z.enum(["builtin", "agent"]).optional(), force: z.boolean().optional() }));
+      const { requestId, profileId, overrides: rawOverrides, mode, force, acceptedUsd } = await parseBody(c, z.object({ requestId: z.number().int().positive(), profileId: z.number().int().positive().nullable().optional(), overrides: OverridesSchema.optional(), mode: z.enum(["builtin", "agent"]).optional(), force: z.boolean().optional(), acceptedUsd: z.number().min(0).max(1000).optional() }));
       // منبع‌ها، مدل‌ها و تعداد محصول هزینه می‌سازند؛ فقط کسی که تنظیم کشف را دارد می‌تواند برای یک اجرا عوضشان کند
       const overrides = rawOverrides && !can(c.var.user.role, "discovery.configure") ? { ...rawOverrides, sources: undefined } : rawOverrides;
-      // کار «در حال اجرا»ی قدیمی‌تر از مهلت (سرور قطع شده) بسته می‌شود تا ایندکس یکتا راه را باز کند
-      await db.update(discoveryJobs).set({ status: "failed", finishedAt: new Date(), log: sql`${discoveryJobs.log} || ${JSON.stringify(["کشف بیش از حد طول کشید و بسته شد"])}::jsonb` })
-        .where(and(eq(discoveryJobs.requestId, requestId), eq(discoveryJobs.status, "running"), lt(discoveryJobs.startedAt, new Date(Date.now() - STALE_MS))));
-      const [running] = await db.select({ id: discoveryJobs.id }).from(discoveryJobs).where(and(eq(discoveryJobs.requestId, requestId), eq(discoveryJobs.status, "running"))).limit(1);
+      // کار رهاشده را صف (ضربان کارگر) پس می‌گیرد؛ اینجا فقط وجود کار فعال را می‌بینیم
+      const [running] = await db.select({ id: discoveryJobs.id }).from(discoveryJobs).where(and(eq(discoveryJobs.requestId, requestId), inArray(discoveryJobs.status, ["queued", "running"]))).limit(1);
       if (running) fail(409, "کشف این نیاز هم‌اکنون در حال اجراست");
       const forQuery = await loadRequestForQuery(deps, requestId);
       if (!forQuery) fail(404, "نیاز پیدا نشد");
-      const [st] = await db.select({ status: barterRequests.status, archivedAt: barterRequests.archivedAt }).from(barterRequests).where(eq(barterRequests.id, requestId));
-      if (st?.archivedAt) fail(409, ARCHIVED_MSG);
-      if (st && (st.status === "done" || st.status === "cancelled")) fail(409, "این نیاز بسته شده است؛ کشف برایش اجرا نمی‌شود");
+      await assertOpenRequest(deps, requestId);
       // نیاز مبهم قبل از خرج شدن زمان و هزینه متوقف می‌شود؛ کاربر عبارت می‌دهد یا با force ادامه می‌دهد
       const plan = await prepareQueries(deps, requestId, forQuery, force);
       if (!plan.specific) throw new HTTPException(409, { res: Response.json({ error: plan.reason ? `این نیاز برای جست‌وجو مبهم است: ${plan.reason}` : "این نیاز برای جست‌وجو مبهم است", needsDetail: true, reason: plan.reason, queries: plan.queries }, { status: 409 }) });
@@ -61,20 +75,63 @@ export function discoveryRoutes(deps: AppDeps) {
         const [job] = await db.insert(discoveryJobs).values({ requestId, query: req.title, kind: "agent", status: "waiting_agent", startedBy: c.var.user.id, profileId: profile.id, profileSnapshot: cfg, log: ["وظیفه برای ایجنت ایجاد شد؛ منتظر انجام از طریق MCP"] }).returning({ id: discoveryJobs.id });
         return c.json({ jobId: job.id, mode: "agent" }, 202);
       }
-      // اگر هیچ منبع روشن و آماده‌ای نیست، کشف بی‌صدا خالی تمام می‌شد؛ همین‌جا دلیلش را می‌گوییم
       const runCfg = applyOverrides(sanitizeConfig((await loadProfile(db, profileId)).config), overrides as ScoringOverrides | undefined);
-      if (usableSources(runCfg, await sourcesAvailable(deps)).length === 0) {
-        fail(409, runCfg.sources.ai && !runCfg.sources.aiModels.length
-          ? "جست‌وجوی هوش مصنوعی روشن است ولی مدلی انتخاب نشده؛ در «سفارشی‌سازی» مدل انتخاب کنید"
-          : "هیچ منبع آماده‌ای برای کشف نیست؛ کلید و مدل هوش مصنوعی را در تنظیمات وارد کنید یا یک منبع دیگر را روشن کنید");
+      await assertUsableSources(deps, runCfg);
+      // کاربر برآورد هزینه را دیده و پذیرفته (acceptedUsd): اگر هزینهٔ فعلی خیلی بالاتر از آن شده، دوباره تأیید می‌گیریم؛ وگرنه برآورد با کشف ذخیره می‌شود و بودجهٔ سخت می‌سازد
+      let estimate: Awaited<ReturnType<typeof estimateDiscovery>> | null = null;
+      if (acceptedUsd !== undefined) {
+        estimate = await estimateDiscovery(deps, requestId, runCfg);
+        if (estimate.usdTypical > acceptedUsd * 1.5 + 0.01) {
+          throw new HTTPException(409, { res: Response.json({ error: "هزینهٔ احتمالی کشف از مقداری که تأیید کردید بیشتر شده؛ دوباره تأیید کنید", needsConfirm: true, estimate }, { status: 409 }) });
+        }
       }
       try {
-        const jobId = await startDiscovery(deps, requestId, c.var.user.id, { profileId, overrides: overrides as ScoringOverrides | undefined });
+        const jobId = await startDiscovery(deps, requestId, c.var.user.id, { profileId, overrides: overrides as ScoringOverrides | undefined, estimate: estimate as unknown as Record<string, unknown> | null });
         return c.json({ jobId }, 202);
       } catch (e) {
         if (e instanceof JobConflict) fail(409, e.message);
         fail(409, `کشف شروع نشد: ${e instanceof Error ? e.message : "خطای ناشناخته"}`);
       }
+    })
+
+    /**
+     * پیش از کشف: آیا نیاز مبهم است (آن‌وقت سوال‌های چندگزینه‌ای می‌آید) و کشف تقریباً چند دلار خرج دارد.
+     * فقط می‌خواند و برآورد می‌کند؛ کشف را شروع نمی‌کند. ممکن است یک پرسش ارزان برای ساخت عبارت‌ها بزند (همان کاری که /start می‌کرد).
+     */
+    .post("/:requestId/plan", async (c) => {
+      const requestId = intParam(c.req.param("requestId"));
+      if (!requestId) fail(404, "نیاز پیدا نشد");
+      const { profileId, overrides: rawOverrides, mode } = await parseBody(c, z.object({ profileId: z.number().int().positive().nullable().optional(), overrides: OverridesSchema.optional(), mode: z.enum(["builtin", "agent"]).optional() }));
+      const overrides = rawOverrides && !can(c.var.user.role, "discovery.configure") ? { ...rawOverrides, sources: undefined } : rawOverrides;
+      await assertOpenRequest(deps, requestId);
+      // کشف با ایجنت کاربر هزینهٔ سرور ندارد و ایجنت خودش سوال می‌کند
+      if ((mode ?? (await readSetting(db, "discovery.mode"))) === "agent") return c.json({ mode: "agent", vague: false, reason: null, questions: [], estimate: null, dailyCapRemainingUsd: null, needsConfirm: false });
+      const forQuery = await loadRequestForQuery(deps, requestId);
+      if (!forQuery) fail(404, "نیاز پیدا نشد");
+      const cfg = applyOverrides(sanitizeConfig((await loadProfile(db, profileId)).config), overrides as ScoringOverrides | undefined);
+      await assertUsableSources(deps, cfg);
+      const plan = await prepareQueries(deps, requestId, forQuery);
+      const questions = plan.specific ? null : await generateQuestions(deps, requestId, forQuery, plan.reason);
+      const estimate = await estimateDiscovery(deps, requestId, cfg, { generateQueries: !plan.specific });
+      return c.json({
+        mode: "builtin", vague: !plan.specific, reason: plan.reason, questions: questions?.questions ?? [], questionsSource: questions?.source ?? null,
+        queries: plan.queries, estimate, dailyCapRemainingUsd: await dailyCapRemainingUsd(deps), needsConfirm: estimate.usdTypical > 0,
+      });
+    })
+
+    /** پاسخ سوال‌های روشن‌ساز روی نیاز ذخیره می‌شود و عبارت‌های جست‌وجو (و امتیازدهی هوشمند و جست‌وجوی AI) از آن استفاده می‌کنند. */
+    .put("/:requestId/brief", async (c) => {
+      const requestId = intParam(c.req.param("requestId"));
+      if (!requestId) fail(404, "نیاز پیدا نشد");
+      const body = await parseBody(c, z.object({ answers: z.array(z.object({ question: z.string().trim().min(1).max(300), answer: z.string().trim().min(1).max(300) })).min(1).max(5) }));
+      await assertOpenRequest(deps, requestId);
+      await db.update(barterRequests).set({ discoveryBrief: { answers: body.answers, at: new Date().toISOString(), by: c.var.user.id } }).where(eq(barterRequests.id, requestId));
+      await audit(db, { actorId: c.var.user.id, action: "discovery_brief", entity: "request", entityId: String(requestId), after: { answers: body.answers } });
+      // عبارت‌ها دوباره و این‌بار با پاسخ‌ها ساخته می‌شوند؛ عبارت‌های دستی قبلی کاربر دست نمی‌خورد
+      const forQuery = await loadRequestForQuery(deps, requestId);
+      if (!forQuery) fail(404, "نیاز پیدا نشد");
+      const plan = forQuery.searchQueries.length ? { queries: forQuery.searchQueries, specific: true, reason: null } : await prepareQueries(deps, requestId, forQuery);
+      return c.json({ searchQueries: plan.queries, specific: plan.specific, reason: plan.reason });
     })
 
     /** معرفی ذخیره‌شدهٔ یک شرکت؛ null یعنی هنوز تحقیق نشده. */
@@ -126,17 +183,50 @@ export function discoveryRoutes(deps: AppDeps) {
       return c.json({ cancelled: id });
     })
 
-    /** لغو کشف خودکارِ در حال اجرا؛ اگر در این فرایند نبود (سرور ری‌استارت شده)، فقط بسته می‌شود. */
+    /** لغو کشف خودکارِ در صف یا در حال اجرا؛ از هر نمونهٔ سرور کار می‌کند (کارگرِ دارندهٔ کار علامت را می‌بیند). */
     .post("/jobs/:id/cancel", async (c) => {
       const id = intParam(c.req.param("id"));
       if (!id) fail(404, "کشف پیدا نشد");
       const [job] = await db.select({ id: discoveryJobs.id, status: discoveryJobs.status, requestId: discoveryJobs.requestId }).from(discoveryJobs).where(eq(discoveryJobs.id, id));
-      if (!job || job.status !== "running") fail(404, "کشف در حال اجرایی با این شناسه نیست");
-      if (!cancelRunningJob(id)) {
-        await db.update(discoveryJobs).set({ status: "cancelled", finishedAt: new Date(), log: sql`${discoveryJobs.log} || ${JSON.stringify(["کشف لغو شد"])}::jsonb` }).where(and(eq(discoveryJobs.id, id), eq(discoveryJobs.status, "running")));
-      }
+      if (!job || (job.status !== "running" && job.status !== "queued")) fail(404, "کشف در حال اجرایی با این شناسه نیست");
+      if ((await requestCancel(db, id)) === null) fail(404, "کشف در حال اجرایی با این شناسه نیست");
+      cancelOwnedJob(id); // اگر کار همین‌جاست فوراً قطع شود، وگرنه کارگر دارنده ظرف چند ثانیه می‌بیند
       await audit(db, { actorId: c.var.user.id, action: "discovery_cancel", entity: "discovery", entityId: String(job.requestId), after: { jobId: id } });
       return c.json({ cancelled: id });
+    })
+
+    /**
+     * بازخورد کشف: هر منبع/مدل چه پیشنهاد داده و کارشناسان با آن‌ها چه کرده‌اند (تأیید، رد، ذخیره، معامله‌شده) + سرعت، خطا و هزینه.
+     * فقط گزارش است؛ تغییر خودکار وزن‌ها در گام بعد.
+     */
+    .get("/stats", async (c) => {
+      const days = Math.min(365, Math.max(7, Number(c.req.query("days") ?? 180) || 180));
+      const since = new Date(Date.now() - days * 86_400_000).toISOString();
+      const outcomes = await db.execute<{ src: string; suggested: number; approved: number; rejected: number; saved: number; pending: number; won: number; avg_score: number | null }>(sql`
+        with c as (
+          select unnest(string_to_array(dc.source, '+')) src, dc.status, dc.score, dc.request_id, dc.existing_supplier_id sid
+          from discovery_candidates dc where dc.created_at >= ${since}::timestamptz)
+        select src, count(*)::int suggested,
+          count(*) filter (where status = 'approved')::int approved, count(*) filter (where status = 'rejected')::int rejected,
+          count(*) filter (where status = 'saved')::int saved, count(*) filter (where status = 'pending')::int pending,
+          count(*) filter (where exists (select 1 from leads l where l.request_id = c.request_id and l.supplier_id = c.sid and l.stage = 'won'))::int won,
+          round(avg(score))::int avg_score
+        from c group by src`);
+      const runs = await db.execute<{ source: string; runs: number; found: number; avg_ms: number; errors: number; cost: string }>(sql`
+        select r.source, count(*)::int runs, coalesce(sum(r.found), 0)::int found, coalesce(round(avg(r.ms)), 0)::int avg_ms,
+          count(*) filter (where r.error is not null)::int errors, coalesce(sum(r.cost_usd), 0)::text cost
+        from discovery_source_runs r join discovery_jobs j on j.id = r.job_id where j.started_at >= ${since}::timestamptz group by r.source`);
+      const keys = new Set([...outcomes.map((o) => o.src), ...runs.map((r) => r.source)]);
+      const rows = [...keys].map((source) => {
+        const o = outcomes.find((x) => x.src === source), r = runs.find((x) => x.source === source);
+        const decided = (o?.approved ?? 0) + (o?.rejected ?? 0);
+        return {
+          source, suggested: o?.suggested ?? 0, approved: o?.approved ?? 0, rejected: o?.rejected ?? 0, saved: o?.saved ?? 0, pending: o?.pending ?? 0, won: o?.won ?? 0,
+          approveRate: decided ? Math.round(((o?.approved ?? 0) / decided) * 100) : null, avgScore: o?.avg_score ?? null,
+          runs: r?.runs ?? 0, found: r?.found ?? 0, avgMs: r?.avg_ms ?? null, errors: r?.errors ?? 0, costUsd: r ? Number(r.cost) : 0,
+        };
+      }).sort((a, b) => b.suggested - a.suggested);
+      return c.json({ days, rows });
     })
 
     /** تاریخچهٔ اجراهای کشف یک نیاز (تازه‌ترین اول). */
@@ -279,11 +369,7 @@ export function discoveryRoutes(deps: AppDeps) {
     .get("/:requestId", async (c) => {
       const requestId = intParam(c.req.param("requestId"));
       if (!requestId) fail(404, "نیاز پیدا نشد");
-      let [job] = await db.select().from(discoveryJobs).where(eq(discoveryJobs.requestId, requestId)).orderBy(desc(discoveryJobs.id)).limit(1);
-      if (job?.status === "running" && Date.now() - job.startedAt.getTime() > STALE_MS) {
-        await db.update(discoveryJobs).set({ status: "failed", finishedAt: new Date() }).where(eq(discoveryJobs.id, job.id));
-        job = { ...job, status: "failed" };
-      }
+      const [job] = await db.select().from(discoveryJobs).where(eq(discoveryJobs.requestId, requestId)).orderBy(desc(discoveryJobs.id)).limit(1);
       const profileName = job?.profileId ? (await db.select({ n: scoringProfilesT.name }).from(scoringProfilesT).where(eq(scoringProfilesT.id, job.profileId)))[0]?.n ?? null : null;
       const candidates = await db.select().from(discoveryCandidates).where(and(eq(discoveryCandidates.requestId, requestId), eq(discoveryCandidates.status, "pending")))
         .orderBy(desc(discoveryCandidates.score), discoveryCandidates.id);
@@ -293,7 +379,7 @@ export function discoveryRoutes(deps: AppDeps) {
         mode: String(await readSetting(db, "discovery.mode")),
         searchQueries: forQuery?.searchQueries ?? [],
         effectiveQueries: forQuery ? resolveQueries(forQuery) : [],
-        job: job ? { id: job.id, kind: job.kind, status: job.status, query: job.query, log: job.log, aiScored: job.aiScored, profileId: job.profileId, profileName: profileName, extras: job.profileSnapshot ? { extraQueries: sanitizeConfig(job.profileSnapshot).extraQueries, fetchSites: sanitizeConfig(job.profileSnapshot).fetchSites } : null, startedAt: job.startedAt.toISOString(), finishedAt: job.finishedAt?.toISOString() ?? null } : null,
+        job: job ? { id: job.id, kind: job.kind, status: job.status, query: job.query, log: job.log, aiScored: job.aiScored, profileId: job.profileId, profileName: profileName, estimate: job.estimate ?? null, costUsd: job.costUsd != null ? Number(job.costUsd) : null, extras: job.profileSnapshot ? { extraQueries: sanitizeConfig(job.profileSnapshot).extraQueries, fetchSites: sanitizeConfig(job.profileSnapshot).fetchSites } : null, startedAt: job.startedAt.toISOString(), finishedAt: job.finishedAt?.toISOString() ?? null } : null,
         candidates: candidates.map((x) => ({ id: x.id, name: x.name, domain: x.domain, city: x.city, source: x.source, evidence: x.evidence, score: x.score, aiReason: x.aiReason, agentLog: x.agentLog, existing: !!x.existingSupplierId, breakdown: x.breakdown ?? null, profile: profiles.get(x.domain) ?? null })),
       });
     })

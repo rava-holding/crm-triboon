@@ -22,7 +22,7 @@ export function hitsToShops(hits: WebHit[], source: string, _query?: string): Fo
  * جست‌وجوی وب با API رسمی (Google Programmable Search یا SerpAPI)؛ اسکرپ مستقیم گوگل نداریم.
  * برای نیاز «میکروفون»، عبارت «خرید میکروفون» را می‌پرسد تا فروشگاه‌ها بالا بیایند.
  */
-export async function searchWeb(deps: AppDeps, query: string, log: (m: string) => void): Promise<FoundShop[]> {
+export async function searchWeb(deps: AppDeps, query: string, log: (m: string) => void, signal?: AbortSignal): Promise<FoundShop[]> {
   const provider = String(await readSetting(deps.db, "discovery.webSearchProvider"));
   if (provider === "none") return [];
   const key = await readSecret(deps, "discovery.webSearchKey");
@@ -34,14 +34,14 @@ export async function searchWeb(deps: AppDeps, query: string, log: (m: string) =
     if (!cx) throw new Error("شناسهٔ موتور جست‌وجو (cx) وارد نشده است");
     const url = new URL("https://www.googleapis.com/customsearch/v1");
     Object.entries({ key, cx, q, num: "10", gl: "ir", lr: "lang_fa" }).forEach(([k, v]) => url.searchParams.set(k, v));
-    const res = await fetch(url, { signal: AbortSignal.timeout(15_000) });
+    const res = await fetch(url, { signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(15_000)]) : AbortSignal.timeout(15_000) });
     const data = (await res.json().catch(() => null)) as { items?: { link: string; title: string }[]; error?: { message?: string } } | null;
     if (!res.ok) throw new Error(`گوگل ${res.status}${data?.error?.message ? `: ${data.error.message}` : ""}`);
     hits = data?.items ?? [];
   } else {
     const url = new URL("https://serpapi.com/search.json");
     Object.entries({ engine: "google", q, api_key: key, hl: "fa", gl: "ir", num: "20" }).forEach(([k, v]) => url.searchParams.set(k, v));
-    const res = await fetch(url, { signal: AbortSignal.timeout(20_000) });
+    const res = await fetch(url, { signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(20_000)]) : AbortSignal.timeout(20_000) });
     const data = (await res.json().catch(() => null)) as { organic_results?: { link: string; title: string }[]; error?: string } | null;
     if (!res.ok) throw new Error(`SerpAPI ${res.status}${data?.error ? `: ${data.error}` : ""}`);
     hits = data?.organic_results ?? [];

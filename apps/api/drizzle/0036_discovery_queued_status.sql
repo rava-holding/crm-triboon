@@ -1,0 +1,1 @@
+ALTER TYPE "public"."discovery_status" ADD VALUE 'queued';

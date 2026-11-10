@@ -41,6 +41,10 @@ export function parseJsonReply(text: string): unknown {
 export interface Citation { url: string; title?: string }
 export interface ChatOpts {
   timeoutMs?: number; model?: string; requestId?: number;
+  /** کشفی که این پرسش برایش است (برای هزینهٔ واقعی هر کشف) */
+  jobId?: number;
+  /** لغو از بیرون (لغو کشف) */
+  signal?: AbortSignal;
   /** افزونه‌های OpenRouter، مثلاً [{ id: "web", max_results: 8 }] برای وب‌سرچ */
   plugins?: unknown[];
   /** false: response_format فرستاده نمی‌شود (بعضی مدل‌ها با وب‌سرچ سازگار نیستند) و فقط متن پاسخ پارس می‌شود */
@@ -67,7 +71,7 @@ export async function chatJsonDetailed(deps: AppDeps, purpose: string, system: s
         model, ...fallback, temperature: 0.2, usage: { include: true }, ...(opts.jsonMode === false ? {} : { response_format: { type: "json_object" } }), ...(opts.plugins?.length ? { plugins: opts.plugins } : {}),
         messages: [{ role: "system", content: system }, { role: "user", content: user }],
       }),
-      signal: AbortSignal.timeout(opts.timeoutMs ?? 60_000),
+      signal: opts.signal ? AbortSignal.any([opts.signal, AbortSignal.timeout(opts.timeoutMs ?? 60_000)]) : AbortSignal.timeout(opts.timeoutMs ?? 60_000),
     });
   } catch (e) {
     throw new AiError(`اتصال به سرویس هوش مصنوعی برقرار نشد (${e instanceof Error ? e.message : "خطا"})`);
@@ -81,7 +85,7 @@ export async function chatJsonDetailed(deps: AppDeps, purpose: string, system: s
     throw new AiError(`خطای سرویس هوش مصنوعی ${res.status}${detail ? `: ${detail}` : ""}`, res.status === 403 && !data?.error?.message);
   }
   const usage: ChatUsage = { model: data?.model ?? model, promptTokens: data?.usage?.prompt_tokens ?? 0, completionTokens: data?.usage?.completion_tokens ?? 0, costUsd: Number(data?.usage?.cost ?? 0), ms: Date.now() - started };
-  await deps.db.insert(aiUsage).values({ purpose, model: usage.model, promptTokens: usage.promptTokens, completionTokens: usage.completionTokens, costUsd: String(usage.costUsd), requestId: opts.requestId ?? null });
+  await deps.db.insert(aiUsage).values({ purpose, model: usage.model, promptTokens: usage.promptTokens, completionTokens: usage.completionTokens, costUsd: String(usage.costUsd), requestId: opts.requestId ?? null, jobId: opts.jobId ?? null });
   const text = data?.choices?.[0]?.message?.content;
   if (!text) throw new AiError("پاسخ خالی از مدل");
   const citations = (data?.choices?.[0]?.message?.annotations ?? [])

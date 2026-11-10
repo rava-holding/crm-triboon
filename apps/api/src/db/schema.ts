@@ -209,6 +209,8 @@ export const barterRequests = pgTable("barter_requests", {
   links: jsonb("links").$type<{ url: string; title: string | null }[]>().notNull().default(sql`'[]'::jsonb`),
   /** عبارت‌های دقیق جست‌وجو برای کشف؛ محصول فقط دسته‌بندی است و برای جست‌وجو معمولاً کلی است */
   searchQueries: text("search_queries").array().notNull().default(sql`'{}'::text[]`),
+  /** پاسخ سوال‌های روشن‌ساز پیش از کشف هوشمند */
+  discoveryBrief: jsonb("discovery_brief").$type<{ answers: { question: string; answer: string }[]; at: string; by: string | null } | null>(),
   source: sourceEnum("source").notNull().default("manual"),
   /** مسئول نیاز؛ سرنخ‌های تازه به‌صورت پیش‌فرض به او می‌رسند */
   assigneeId: uuid("assignee_id").references(() => users.id),
@@ -516,7 +518,7 @@ export const settlementLines = pgTable("settlement_lines", {
 }, (t) => [index("lines_settlement_idx").on(t.settlementId)]);
 
 /* ---------- فاز ۴: کشف از وب و هوش مصنوعی ---------- */
-export const discoveryStatusEnum = pgEnum("discovery_status", ["running", "done", "failed", "waiting_agent", "cancelled"]);
+export const discoveryStatusEnum = pgEnum("discovery_status", ["running", "done", "failed", "waiting_agent", "cancelled", "queued"]);
 export const candidateStatusEnum = pgEnum("candidate_status", ["pending", "approved", "rejected", "saved"]);
 
 export const aiUsage = pgTable("ai_usage", {
@@ -529,7 +531,9 @@ export const aiUsage = pgTable("ai_usage", {
   costUsd: numeric("cost_usd", { precision: 12, scale: 6 }).notNull().default("0"),
   /** نیازی که این مصرف برایش بوده (اگر مصرف به یک نیاز مربوط باشد) */
   requestId: integer("request_id").references(() => barterRequests.id, { onDelete: "set null" }),
-}, (t) => [index("ai_usage_at_idx").on(t.at)]);
+  /** کشفی که این مصرف برایش بوده (هزینهٔ واقعی هر کشف) */
+  jobId: integer("job_id"),
+}, (t) => [index("ai_usage_at_idx").on(t.at), index("ai_usage_job_idx").on(t.jobId)]);
 
 /** معرفی شرکت از روی سایت و وب، به‌ازای دامنه تا برای نیازهای بعدی هم بماند؛ حتی پیش از ساخته‌شدن تأمین‌کننده. */
 export const companyProfiles = pgTable("company_profiles", {
@@ -581,9 +585,35 @@ export const discoveryJobs = pgTable("discovery_jobs", {
   startedBy: uuid("started_by").references(() => users.id),
   startedAt: timestamp("started_at", { withTimezone: true }).notNull().defaultNow(),
   finishedAt: timestamp("finished_at", { withTimezone: true }),
+  /** ضربان کارگر؛ کار «در حال اجرا»یی که ضربانش قدیمی شده دوباره به صف برمی‌گردد */
+  heartbeatAt: timestamp("heartbeat_at", { withTimezone: true }),
+  attempts: integer("attempts").notNull().default(0),
+  /** «کار فعال» (در صف/در حال اجرا/منتظر ایجنت)؛ تریگر از روی status پرش می‌کند و ایندکس یکتا روی آن است (مقدار تازهٔ enum را نمی‌شود در همان تراکنشِ مایگریشن در ایندکس آورد) */
+  active: boolean("active").notNull().default(true),
+  /** لغو از هر نمونهٔ سرور؛ کارگری که کار را دارد آن را می‌خواند */
+  cancelRequested: boolean("cancel_requested").notNull().default(false),
+  /** نتیجهٔ منبع‌های تمام‌شده، تا بعد از ری‌استارت از همان‌جا ادامه یابد */
+  checkpoint: jsonb("checkpoint").$type<Record<string, unknown> | null>(),
+  /** برآورد هزینهٔ دلاری که کاربر دید و پذیرفت */
+  estimate: jsonb("estimate").$type<Record<string, unknown> | null>(),
+  /** هزینهٔ واقعی هوش مصنوعی این کشف */
+  costUsd: numeric("cost_usd", { precision: 12, scale: 6 }),
 }, (t) => [
   index("discovery_jobs_request_idx").on(t.requestId, t.id),
+  uniqueIndex("discovery_jobs_active_uq").on(t.requestId).where(sql`active`),
+  index("discovery_jobs_queue_idx").on(t.status, t.id),
 ]);
+
+/** آمار هر منبع در هر کشف: چه یافت، چقدر طول کشید، چه خطایی داشت و چقدر هزینه شد. */
+export const discoverySourceRuns = pgTable("discovery_source_runs", {
+  id: serial("id").primaryKey(),
+  jobId: integer("job_id").notNull().references(() => discoveryJobs.id, { onDelete: "cascade" }),
+  source: text("source").notNull(),
+  found: integer("found").notNull().default(0),
+  ms: integer("ms").notNull().default(0),
+  error: text("error"),
+  costUsd: numeric("cost_usd", { precision: 12, scale: 6 }).notNull().default("0"),
+}, (t) => [index("discovery_source_runs_job_idx").on(t.jobId)]);
 
 export const discoveryCandidates = pgTable("discovery_candidates", {
   id: serial("id").primaryKey(),
@@ -603,6 +633,8 @@ export const discoveryCandidates = pgTable("discovery_candidates", {
   /** چگونگی پیدا شدن (پرسش‌ها، منبع‌ها، گام‌ها، لینک‌های شاهد) برای کاندیدهای ایجنت */
   agentLog: jsonb("agent_log").$type<{ client: string | null; queries: string[]; sourcesVisited: string[]; steps: string[]; evidenceUrls: string[]; reason: string | null } | null>(),
   existingSupplierId: uuid("existing_supplier_id").references(() => suppliers.id, { onDelete: "set null" }),
+  /** web | (به‌زودی) instagram | telegram */
+  channel: text("channel").notNull().default("web"),
   status: candidateStatusEnum("status").notNull().default("pending"),
   decidedBy: uuid("decided_by").references(() => users.id),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),

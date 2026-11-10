@@ -12,6 +12,7 @@ import { Chip, Combobox, PRIORITY_TONE, DetailModeToggle, Drawer, EmptyHint, Hov
 import { ScoringRunPanel, emptyOverrides, hasOverrides, useEffectiveConfig } from "./ScoringRunPanel";
 import { ScoreBreakdown } from "./ScoreBreakdown";
 import { CompanyProfile } from "./CompanyProfile";
+import { DiscoveryPlanModal, fmtUsd, type BriefAnswerDto, type DiscoveryPlanDto } from "./DiscoveryPlan";
 import { barsFrom, shortModel } from "../lib/scoring";
 
 /** برچسب فارسی منبع یک کاندید؛ `ai:<model>` مدل را هم نشان می‌دهد. */
@@ -55,7 +56,7 @@ export default function Discovery() {
     queryKey: ["discovery", requestId],
     queryFn: () => api<WebState>(`/discovery/${requestId}`),
     enabled: !!requestId,
-    refetchInterval: (query) => { const d = query.state.data; return d?.job?.status === "running" ? 2000 : d?.job?.status === "waiting_agent" || d?.candidates.some((c) => c.profile?.status === "pending") ? 5000 : false; },
+    refetchInterval: (query) => { const d = query.state.data; return d?.job?.status === "running" || d?.job?.status === "queued" ? 2000 : d?.job?.status === "waiting_agent" || d?.candidates.some((c) => c.profile?.status === "pending") ? 5000 : false; },
   });
   const items = useMemo<ListItem[]>(() => {
     const internal: ListItem[] = (cands.data ?? []).map((c) => ({ key: `i:${c.supplierId}`, kind: "internal", score: c.score, domain: c.domain, c }));
@@ -349,7 +350,7 @@ interface WebState {
   mode: "builtin" | "agent";
   searchQueries: string[];
   effectiveQueries: string[];
-  job: { id: number; kind: string; status: "running" | "done" | "failed" | "waiting_agent" | "cancelled"; query: string; log: string[]; aiScored: boolean; profileName: string | null } | null;
+  job: { id: number; kind: string; status: "queued" | "running" | "done" | "failed" | "waiting_agent" | "cancelled"; query: string; log: string[]; aiScored: boolean; profileName: string | null; estimate: { usdTypical?: number } | null; costUsd: number | null } | null;
   candidates: { id: number; name: string; domain: string; city: string | null; source: string; evidence: string | null; score: number; aiReason: string | null; agentLog: AgentLog | null; existing: boolean; breakdown: BreakdownItem[] | null; profile: CompanyProfileDto | null }[];
 }
 
@@ -361,18 +362,36 @@ function WebDiscovery({ requestId, profileId, overrides, q }: { requestId: numbe
   const [vague, setVague] = useState<string | null>(null);
   const savedQueries = (q.data?.searchQueries ?? []).join("\n");
   useEffect(() => { setQueryText(savedQueries); setVague(null); }, [requestId, savedQueries]);
+  const [plan, setPlan] = useState<DiscoveryPlanDto | null>(null);
+  const planBody = () => ({ profileId, ...(runMode ? { mode: runMode } : {}), ...(hasOverrides(overrides) ? { overrides } : {}) });
+  /** عبارت‌های تغییرکرده اول ذخیره می‌شوند تا همین اجرا و اجراهای بعد با آن‌ها باشد */
+  const saveQueries = async () => { if (queryText.trim() !== savedQueries) await api(`/discovery/${requestId}/queries`, { method: "PUT", body: { queries: queryText.split("\n") } }); };
   const start = useMutation({
-    mutationFn: async (force: boolean) => {
-      // عبارت‌های تغییرکرده اول ذخیره می‌شوند تا همین اجرا و اجراهای بعد با آن‌ها باشد
-      if (queryText.trim() !== savedQueries) await api(`/discovery/${requestId}/queries`, { method: "PUT", body: { queries: queryText.split("\n") } });
-      return api("/discovery/start", { method: "POST", body: { requestId, profileId, force, ...(runMode ? { mode: runMode } : {}), ...(hasOverrides(overrides) ? { overrides } : {}) } });
+    mutationFn: async (o: { force: boolean; acceptedUsd?: number | null }) => {
+      await saveQueries();
+      return api("/discovery/start", { method: "POST", body: { requestId, profileId, force: o.force, ...(o.acceptedUsd != null ? { acceptedUsd: o.acceptedUsd } : {}), ...(runMode ? { mode: runMode } : {}), ...(hasOverrides(overrides) ? { overrides } : {}) } });
     },
-    onSuccess: () => { setVague(null); return qc.invalidateQueries({ queryKey: ["discovery", requestId] }); },
+    onSuccess: () => { setVague(null); setPlan(null); return qc.invalidateQueries({ queryKey: ["discovery", requestId] }); },
     onError: (e) => {
+      // بین دیدن برآورد و شروع، هزینه خیلی بالا رفته: برآورد تازه را دوباره نشان می‌دهیم
+      if (e instanceof ApiError && e.body?.needsConfirm && plan) { setPlan({ ...plan, vague: false, questions: [], needsConfirm: true, estimate: e.body.estimate as DiscoveryPlanDto["estimate"] }); toast("هزینهٔ احتمالی تغییر کرده؛ دوباره تأیید کنید", "info"); return; }
+      setPlan(null);
       if (e instanceof ApiError && e.body?.needsDetail) { setVague(e.message); return; }
       toast(e instanceof ApiError ? e.message : "شروع نشد", "danger");
     },
   });
+  /** پیش از کشف: اگر نیاز مبهم است سوال می‌پرسد و اگر هزینه دارد برآورد دلاری نشان می‌دهد؛ وگرنه مستقیم شروع می‌شود. */
+  const prepare = useMutation({
+    mutationFn: async () => { await saveQueries(); return api<DiscoveryPlanDto>(`/discovery/${requestId}/plan`, { method: "POST", body: planBody() }); },
+    onSuccess: (p) => { if (!p.vague && !p.needsConfirm) start.mutate({ force: false }); else setPlan(p); },
+    onError: (e) => toast(e instanceof ApiError ? e.message : "آماده‌سازی کشف ناموفق بود", "danger"),
+  });
+  /** جواب سوال‌ها روی نیاز ذخیره می‌شود و برنامهٔ تازه (با عبارت‌ها و برآورد تازه) برمی‌گردد. */
+  const saveBrief = async (answers: BriefAnswerDto[]) => {
+    await api(`/discovery/${requestId}/brief`, { method: "PUT", body: { answers } });
+    await qc.invalidateQueries({ queryKey: ["discovery", requestId] });
+    return api<DiscoveryPlanDto>(`/discovery/${requestId}/plan`, { method: "POST", body: planBody() });
+  };
   const suggest = useMutation({
     mutationFn: () => api<{ queries: string[]; specific: boolean; reason: string | null; source?: string }>(`/discovery/${requestId}/suggest-queries`, { method: "POST", body: {} }),
     onSuccess: (r) => {
@@ -382,11 +401,12 @@ function WebDiscovery({ requestId, profileId, overrides, q }: { requestId: numbe
     onError: (e) => toast(e instanceof ApiError ? e.message : "پیشنهاد ساخته نشد", "danger"),
   });
   const job = q.data?.job;
-  const running = job?.status === "running";
+  const queued = job?.status === "queued";
+  const running = job?.status === "running" || queued;
   const waiting = job?.status === "waiting_agent";
   const agentMode = (runMode ?? q.data?.mode) === "agent";
   const cancelTask = useMutation({
-    mutationFn: () => api(job!.status === "running" ? `/discovery/jobs/${job!.id}/cancel` : `/discovery/tasks/${job!.id}/cancel`, { method: "POST", body: {} }),
+    mutationFn: () => api(job!.status === "running" || job!.status === "queued" ? `/discovery/jobs/${job!.id}/cancel` : `/discovery/tasks/${job!.id}/cancel`, { method: "POST", body: {} }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["discovery", requestId] }),
     onError: (e) => toast(e instanceof ApiError ? e.message : "لغو نشد", "danger"),
   });
@@ -411,7 +431,7 @@ function WebDiscovery({ requestId, profileId, overrides, q }: { requestId: numbe
         {vague && (
           <div className="mt-2 flex flex-wrap items-center gap-2 rounded-xl bg-gold/12 px-3 py-2 text-[11.5px] font-bold text-gold-deep">
             <span className="min-w-0 flex-1">{vague}. عبارت دقیق بنویسید.</span>
-            <button type="button" onClick={() => start.mutate(true)} disabled={start.isPending} className="font-black underline">اجرا با همین عبارت</button>
+            <button type="button" onClick={() => start.mutate({ force: true })} disabled={start.isPending} className="font-black underline">اجرا با همین عبارت</button>
           </div>
         )}
       </div>
@@ -426,8 +446,10 @@ function WebDiscovery({ requestId, profileId, overrides, q }: { requestId: numbe
           {agentMode ? "دستیار هوش مصنوعی خودتان (Claude، ChatGPT یا Gemini) جست‌وجو را انجام می‌دهد." : "سیستم خودش از منبع‌های فعال (در «سفارشی‌سازی» دیده می‌شوند) می‌گردد و نتیجه چند دقیقه بعد در صف تأیید است."}
         </p>
         {(waiting || running) && <button onClick={() => cancelTask.mutate()} disabled={cancelTask.isPending} className="px-3 py-2 text-[11.5px] font-black text-rose-deep">{waiting ? "لغو وظیفه" : "لغو کشف"}</button>}
-        <button onClick={() => start.mutate(false)} disabled={running || waiting || start.isPending} className="btn-triboon px-5 py-2.5 text-[12.5px] disabled:opacity-60">
-          {running ? <><Loader2 size={14} className="animate-spin" /> در حال کشف…</>
+        <button onClick={() => (agentMode ? start.mutate({ force: false }) : prepare.mutate())} disabled={running || waiting || start.isPending || prepare.isPending} className="btn-triboon px-5 py-2.5 text-[12.5px] disabled:opacity-60">
+          {prepare.isPending ? <><Loader2 size={14} className="animate-spin" /> بررسی نیاز…</>
+            : queued ? <><Loader2 size={14} className="animate-spin" /> در صف کشف…</>
+            : running ? <><Loader2 size={14} className="animate-spin" /> در حال کشف…</>
             : waiting ? <><Loader2 size={14} className="animate-spin" /> منتظر ایجنت…</>
             : <><Radar size={14} /> {agentMode ? "درخواست کشف از ایجنت" : job ? "کشف دوباره" : "شروع کشف"}</>}
         </button>
@@ -441,8 +463,12 @@ function WebDiscovery({ requestId, profileId, overrides, q }: { requestId: numbe
       {job && job.log.length > 0 && (
         <ul className="space-y-0.5 text-[10.5px] font-bold text-mist">{job.log.map((l, i) => <li key={i}>• {l}</li>)}</ul>
       )}
+      {job?.status === "done" && job.costUsd != null && job.costUsd > 0 && (
+        <p className="text-[10.5px] font-bold text-mist">هزینهٔ هوش مصنوعی این کشف <b dir="ltr">{fmtUsd(job.costUsd)}</b>{job.estimate?.usdTypical ? <> (برآورد پیش از شروع <span dir="ltr">≈ {fmtUsd(job.estimate.usdTypical)}</span>)</> : null}</p>
+      )}
       {job?.status === "failed" && <p className="rounded-xl bg-rose-soft/10 px-3 py-2 text-[11.5px] font-bold text-rose-deep">کشف ناموفق بود{job.log.length ? "؛ دلیلش بالاست" : ""}.</p>}
       {job?.status === "cancelled" && <p className="rounded-xl bg-surface px-3 py-2 text-[11.5px] font-bold text-mist">کشف لغو شد.</p>}
+      <DiscoveryPlanModal plan={plan} starting={start.isPending} onClose={() => { if (!start.isPending) setPlan(null); }} onSubmitAnswers={saveBrief} onStart={({ acceptedUsd, force }) => start.mutate({ force, acceptedUsd })} />
 
     </section>
   );

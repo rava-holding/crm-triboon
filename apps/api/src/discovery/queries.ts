@@ -3,7 +3,7 @@ import { squashKey } from "@triboon/shared";
 import type { AppDeps } from "../context";
 import { aiConfig, chatJsonDetailed } from "../ai/llm";
 import { barterRequests, products } from "../db/schema";
-import { loadNeed } from "../scoring/need";
+import { loadNeed, type BriefAnswer } from "../scoring/need";
 
 export const MAX_QUERIES = 4;
 /** چند عبارت اول در ترب و ایمالز زده می‌شود؛ هر عبارت چند درخواست می‌سازد و کشف نباید از سقف زمانی رد شود */
@@ -16,6 +16,8 @@ export interface RequestForQuery {
   title: string; product: string | null; category: string | null; description: string | null; searchQueries: string[];
   /** همهٔ محصولات نیاز با کلیدواژه‌هایشان و کلیدواژهٔ دسته؛ ورودی عبارت‌های کشف */
   products?: { name: string; keywords: string[] }[]; categoryKeywords?: string[];
+  /** پاسخ سوال‌های روشن‌ساز؛ با وجود آن نیاز «مبهم» حساب نمی‌شود */
+  brief?: BriefAnswer[];
   /** شناسهٔ دسته در بازارها (از خود دسته یا والدش) */
   torobRef?: string | null; emallsRef?: string | null;
 }
@@ -38,14 +40,17 @@ export async function loadRequestForQuery(deps: AppDeps, requestId: number): Pro
     product: need.products[0]?.name ?? null, category: need.category?.name ?? null,
     products: need.products.map((p) => ({ name: p.name, keywords: p.keywords })), categoryKeywords: need.category?.keywords ?? [],
     torobRef: need.category?.torobRef ?? null, emallsRef: need.category?.emallsRef ?? null,
+    brief: need.brief,
   };
 }
 
 /** قاعدهٔ بدون AI: کالا نیست، یا عنوان همان محصول کلی است که چند نیاز باز دارد. */
 async function ruleVagueReason(deps: AppDeps, r: RequestForQuery): Promise<string | null> {
   const title = squashKey(r.title);
+  // کاربر خودش سوال‌های روشن‌ساز را جواب داده؛ دیگر مبهم نیست (مگر نیاز اصلاً کالا نباشد)
+  const answered = !!r.brief?.length;
   if (NOT_SEARCHABLE.has(title) || (r.product && NOT_SEARCHABLE.has(squashKey(r.product)))) return "این نیاز کالای مشخصی ندارد";
-  if (!r.product || squashKey(r.product) !== title) return null;
+  if (answered || !r.product || squashKey(r.product) !== title) return null;
   const [row] = await deps.db.select({ n: sql<number>`count(*)::int` }).from(barterRequests)
     .innerJoin(products, eq(products.id, barterRequests.productId))
     .where(and(eq(products.name, r.product), inArray(barterRequests.status, ["open", "in_progress"]), isNull(barterRequests.archivedAt)));
@@ -58,8 +63,8 @@ export async function suggestQueries(deps: AppDeps, requestId: number, r: Reques
   if (await aiConfig(deps)) {
     try {
       const { reply } = await chatJsonDetailed(deps, "query_gen",
-        'You turn a barter team\'s purchase need into web and price-comparison search phrases for Iranian online stores. Reply with JSON only: {"queries":["..."],"specific":true|false,"reason":"short Persian sentence"}. Give 2 to 4 concrete product phrases, mostly Persian, one English only if it is common in the Iranian market. Never add words like "buy" or "خرید" or "فروشگاه". Base them on the title and description; the products, keywords and category are context for synonyms and variants, not search phrases by themselves. Set specific=false when the need names no concrete sellable item (for example "food products", "unknown", cash), and then explain what is missing.',
-        JSON.stringify({ title: r.title, description: r.description, product: r.product, category: r.category, products: r.products?.map((p) => ({ name: p.name, keywords: p.keywords.slice(0, 8) })), categoryKeywords: r.categoryKeywords?.slice(0, 8) }), { requestId, timeoutMs: 30_000 });
+        'You turn a barter team\'s purchase need into web and price-comparison search phrases for Iranian online stores. Reply with JSON only: {"queries":["..."],"specific":true|false,"reason":"short Persian sentence"}. Give 2 to 4 concrete product phrases, mostly Persian, one English only if it is common in the Iranian market. Never add words like "buy" or "خرید" or "فروشگاه". Base them on the title and description; the products, keywords and category are context for synonyms and variants, not search phrases by themselves. When a "brief" is given, it holds the answers the requester gave to clarifying questions: honour it (seller type, scale, specs, region) in the phrases. Set specific=false when the need names no concrete sellable item (for example "food products", "unknown", cash), and then explain what is missing.',
+        JSON.stringify({ title: r.title, description: r.description, brief: r.brief?.length ? r.brief : undefined, product: r.product, category: r.category, products: r.products?.map((p) => ({ name: p.name, keywords: p.keywords.slice(0, 8) })), categoryKeywords: r.categoryKeywords?.slice(0, 8) }), { requestId, timeoutMs: 30_000 });
       const out = reply as { queries?: unknown; specific?: unknown; reason?: unknown };
       const queries = cleanQueries(Array.isArray(out.queries) ? out.queries.filter((q): q is string => typeof q === "string") : []);
       const specific = out.specific !== false && !NOT_SEARCHABLE.has(squashKey(r.title));

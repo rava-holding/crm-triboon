@@ -1,0 +1,303 @@
+import { randomBytes } from "node:crypto";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { sql } from "drizzle-orm";
+import { defaultScoringConfig } from "@triboon/shared";
+import { createServer } from "./server";
+import { createDb } from "./db/client";
+import { runMigrations } from "./db/migrate";
+import { seed } from "./db/seed";
+import { resetAiModelCache } from "./discovery/aisearch";
+import { drainQueue } from "./discovery/runner";
+import { reclaimStaleJobs, requestCancel } from "./discovery/queue";
+import { useFetchTransportForTests } from "./lib/safe-fetch";
+useFetchTransportForTests();
+
+const url = process.env.TEST_DATABASE_URL;
+vi.mock("node:dns/promises", async (orig) => ({
+  ...(await orig<typeof import("node:dns/promises")>()),
+  lookup: async () => [{ address: "93.184.216.34", family: 4 }],
+}));
+
+type Search = { shops: { name: string; domain: string; city?: string; reason?: string }[]; cite: string[] };
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const deferred = () => { let resolve!: () => void; const promise = new Promise<void>((r) => { resolve = r; }); return { promise, resolve }; };
+
+describe.skipIf(!url)("discovery queue, parallel sources, ranking, clarification and cost estimate", () => {
+  const { db, close } = createDb(url!);
+  const secretKey = randomBytes(32);
+  const deps = { db, secretKey, secureCookies: false };
+  const { app } = createServer(deps);
+  const req = (path: string, init: { method?: string; body?: unknown; cookie?: string } = {}) =>
+    app.request(path, { method: init.method ?? "GET", headers: { ...(init.body !== undefined ? { "content-type": "application/json" } : {}), ...(init.cookie ? { cookie: init.cookie } : {}) }, body: init.body !== undefined ? JSON.stringify(init.body) : undefined });
+  const json = async (r: Response) => (await r.json()) as any;
+  let admin: string;
+
+  // ---- شبکهٔ ساختگی: هر نوع پرسش مدل با متن system شناخته می‌شود ----
+  let searches: Record<string, Search> = {};
+  /** مدل‌هایی که هیچ‌وقت جواب نمی‌دهند (تا لغو یا مهلت) */
+  let hang = new Set<string>();
+  let gate: Promise<void> | null = null;
+  let calls: { kind: string; model: string; at: number }[] = [];
+  let queryGen: (userJson: any) => unknown = () => ({ queries: ["هیتر برقی"], specific: true });
+  let crmKnown = new Set<string>();
+  const chat = (content: unknown, citations: string[] = [], cost = 0.01) => Response.json({
+    model: "x/m", choices: [{ message: { content: JSON.stringify(content), annotations: citations.map((c) => ({ type: "url_citation", url_citation: { url: c, title: "t" } })) } }],
+    usage: { prompt_tokens: 100, completion_tokens: 50, cost },
+  });
+  const mockNetwork = () => vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
+    const u = String(input);
+    if (u.endsWith("/chat/completions")) {
+      const body = JSON.parse(String(init?.body));
+      const system: string = body.messages[0].content;
+      const user = JSON.parse(body.messages[1].content);
+      const kind = system.includes("sourcing researcher") ? "search" : system.includes("rate Iranian online stores") ? "score" : system.includes("turn a barter team") ? "query_gen" : system.includes("multiple-choice") ? "clarify" : "other";
+      calls.push({ kind, model: body.model, at: Date.now() });
+      if (kind === "search") {
+        if (gate) await gate;
+        if (hang.has(body.model)) return new Promise<Response>(() => undefined);
+        const s = searches[body.model];
+        return s ? chat({ shops: s.shops }, s.cite) : chat({ shops: [] }, ["https://x.ir/"]);
+      }
+      if (kind === "score") return chat({ items: user.stores.map((st: { id: number }) => ({ id: st.id, answers: Object.fromEntries(user.criteria.map((c: { id: string }) => [c.id, { value: 0.8, note: "مرتبط" }])) })) });
+      if (kind === "query_gen") return chat(queryGen(user));
+      if (kind === "clarify") return chat({ questions: [{ question: "چه نوع فروشنده‌ای؟", options: ["تولیدکننده", "عمده‌فروش", "خرده‌فروش"] }, { question: "چه حجمی؟", options: ["کم", "زیاد"] }] });
+      return chat({});
+    }
+    if (u.endsWith("/models")) return Response.json({ data: [{ id: "a/model-a", name: "A", pricing: { prompt: "0.000001", completion: "0.000004" } }, { id: "b/model-b", name: "B", pricing: { prompt: "0.000002", completion: "0.00001" } }] });
+    if (u.startsWith("https://crm.test/customers")) {
+      const domain = new URL(u).searchParams.get("domain") ?? "";
+      return crmKnown.has(domain) ? Response.json({ id: "c1", name: "مشتری" }) : new Response(null, { status: 404 });
+    }
+    const host = (() => { try { return new URL(u).hostname; } catch { return ""; } })();
+    if (host.endsWith(".ir") || host.endsWith(".com")) return new Response("<html>ok</html>");
+    throw new Error(`unexpected fetch ${u}`);
+  });
+
+  const setKey = (key: string, value: unknown) => req(`/api/settings/${key}`, { method: "PUT", cookie: admin, body: { value } });
+  const newRequest = async (title: string) => (await json(await req("/api/requests", { method: "POST", cookie: admin, body: { title } }))).id as number;
+  const sourcesOnly = (extra: Record<string, unknown>) => ({ torob: false, emalls: false, google: false, web: false, custom: false, ...extra });
+  const start = (requestId: number, extra: Record<string, unknown> = {}, sources: Record<string, unknown> = { ai: true, aiModels: ["a/model-a"] }) =>
+    req("/api/discovery/start", { method: "POST", cookie: admin, body: { requestId, overrides: { sources: sourcesOnly(sources) }, ...extra } });
+  const state = async (requestId: number) => json(await req(`/api/discovery/${requestId}`, { cookie: admin }));
+  const waitStatus = async (requestId: number, until: (s: string) => boolean, ms = 8000) => {
+    for (let t = 0; t < ms; t += 25) { const d = await state(requestId); if (d.job && until(d.job.status)) return d; await sleep(25); }
+    throw new Error(`وضعیت کشف به مقصد نرسید: ${JSON.stringify((await state(requestId)).job?.status)}`);
+  };
+  const finished = (requestId: number) => waitStatus(requestId, (s) => s !== "running" && s !== "queued");
+  const stubJob = async (requestId: number, over: Record<string, unknown>) => {
+    const cfg = { ...defaultScoringConfig(), sources: { ...defaultScoringConfig().sources, ...sourcesOnly({ ai: true, aiModels: ["a/model-a"] }) } };
+    const [row] = await db.execute<{ id: number }>(sql`insert into discovery_jobs (request_id, status, query, kind, profile_snapshot) values (${requestId}, 'queued', 'q', 'builtin', ${JSON.stringify(cfg)}::jsonb) returning id`);
+    for (const [k, v] of Object.entries(over)) await db.execute(sql`update discovery_jobs set ${sql.raw(k)} = ${typeof v === "object" ? JSON.stringify(v) : v as never}${typeof v === "object" ? sql.raw("::jsonb") : sql.raw("")} where id = ${row.id}`);
+    return row.id;
+  };
+
+  beforeAll(async () => {
+    process.env.DISCOVERY_HEARTBEAT_MS = "100";
+    await db.execute(sql`drop schema if exists public cascade; drop schema if exists drizzle cascade; create schema public;`);
+    await runMigrations(db);
+    await seed(db, { username: "admin", password: "admin-pass-123", name: "مدیر" });
+    admin = (await req("/api/auth/login", { method: "POST", body: { username: "admin", password: "admin-pass-123" } })).headers.get("set-cookie")!.split(";")[0];
+    await setKey("ai.openrouterApiKey", "sk-or-test");
+    await setKey("ai.model", "x/default");
+  });
+  afterEach(async () => {
+    vi.unstubAllGlobals(); searches = {}; hang = new Set(); gate = null; calls = []; crmKnown = new Set(); resetAiModelCache();
+    queryGen = () => ({ queries: ["هیتر برقی"], specific: true });
+    delete process.env.DISCOVERY_SOURCE_MS;
+    await drainQueue(deps).catch(() => undefined);
+  });
+  afterAll(async () => { delete process.env.DISCOVERY_HEARTBEAT_MS; await close(); });
+
+  it("allows only one active discovery per request, even when two starts race", async () => {
+    mockNetwork();
+    const hold = deferred(); gate = hold.promise;
+    searches["a/model-a"] = { cite: ["https://s1.ir/"], shops: [{ name: "یک", domain: "s1.ir" }] };
+    const id = await newRequest("هیتر تابشی برقی");
+    const [r1, r2] = await Promise.all([start(id), start(id)]);
+    expect([r1.status, r2.status].sort()).toEqual([202, 409]);
+    const active = await db.execute<{ n: number }>(sql`select count(*)::int n from discovery_jobs where request_id = ${id} and active`);
+    expect(active[0].n).toBe(1);
+    hold.resolve();
+    expect((await finished(id)).job.status).toBe("done");
+    // بعد از پایان دوباره قابل‌شروع است
+    expect((await start(id)).status).toBe(202);
+    await finished(id);
+  });
+
+  it("reclaims abandoned jobs: retry, give up, or finish a pending cancel; leaves live ones alone", async () => {
+    const ids = [await newRequest("الف الف"), await newRequest("ب ب"), await newRequest("ج ج"), await newRequest("د د")];
+    const mk = async (rid: number, attempts: number, extra = "") => (await db.execute<{ id: number }>(sql`insert into discovery_jobs (request_id, status, query, attempts, heartbeat_at, cancel_requested) values (${rid}, 'running', 'q', ${attempts}, now() - interval '5 minutes', ${extra === "cancel"}) returning id`))[0].id;
+    const retry = await mk(ids[0], 1), giveUp = await mk(ids[1], 3), cancelled = await mk(ids[2], 1, "cancel");
+    const live = (await db.execute<{ id: number }>(sql`insert into discovery_jobs (request_id, status, query, attempts, heartbeat_at) values (${ids[3]}, 'running', 'q', 1, now()) returning id`))[0].id;
+    await reclaimStaleJobs(db);
+    const st = async (id: number) => (await db.execute<{ status: string }>(sql`select status from discovery_jobs where id = ${id}`))[0].status;
+    expect(await st(retry)).toBe("queued");
+    expect(await st(giveUp)).toBe("failed");
+    expect(await st(cancelled)).toBe("cancelled");
+    expect(await st(live)).toBe("running");
+    // کار بسته‌شده از شمار «فعال» بیرون می‌رود و درخواست تازه ممکن است
+    await db.execute(sql`update discovery_jobs set status = 'done' where id = ${live}`);
+    expect((await db.execute<{ active: boolean }>(sql`select active from discovery_jobs where id = ${live}`))[0].active).toBe(false);
+    await db.execute(sql`update discovery_jobs set status = 'cancelled' where id in (${retry})`);
+  });
+
+  it("cancels a running discovery that is held by another worker via the cancel flag", async () => {
+    mockNetwork();
+    hang = new Set(["a/model-a"]);
+    const id = await newRequest("هیتر تابشی برقی");
+    expect((await start(id)).status).toBe(202);
+    await waitStatus(id, (s) => s === "running");
+    const jobId = (await state(id)).job.id as number;
+    // به‌جای مسیر API (که کارگر همین فرایند را فوری قطع می‌کند)، فقط پرچم را می‌گذاریم، مثل نمونهٔ دیگر سرور
+    expect(await requestCancel(db, jobId)).toBe("requested");
+    const d = await waitStatus(id, (s) => s === "cancelled");
+    expect(d.job.log.join(" ")).toContain("لغو");
+  });
+
+  it("runs sources in parallel and times out only the slow one", async () => {
+    mockNetwork();
+    process.env.DISCOVERY_SOURCE_MS = "700";
+    hang = new Set(["b/model-b"]);
+    searches["a/model-a"] = { cite: ["https://fast-shop.ir/"], shops: [{ name: "سریع", domain: "fast-shop.ir" }] };
+    // مدل الف تا وقتی درخواست مدل ب نرسیده جواب نمی‌دهد؛ اگر سریالی بودند هیچ‌وقت به ب نمی‌رسیدیم
+    const bSeen = deferred(); const origGate = gate;
+    gate = (async () => { await origGate; await Promise.race([bSeen.promise, sleep(600)]); })();
+    const watch = setInterval(() => { if (calls.some((c) => c.kind === "search" && c.model === "b/model-b")) bSeen.resolve(); }, 10);
+    const id = await newRequest("هیتر تابشی برقی");
+    expect((await start(id, {}, { ai: true, aiModels: ["a/model-a", "b/model-b"] })).status).toBe(202);
+    const d = await finished(id);
+    clearInterval(watch);
+    expect(d.job.status).toBe("done");
+    expect(d.candidates.map((c: any) => c.domain)).toEqual(["fast-shop.ir"]);
+    expect(d.job.log.join(" ")).toMatch(/b\/model-b.*مهلت منبع تمام شد/);
+    const runs = await db.execute<{ source: string; error: string | null }>(sql`select source, error from discovery_source_runs where job_id = ${d.job.id} order by source`);
+    expect(runs.find((r) => r.source === "ai:a/model-a")?.error).toBeNull();
+    expect(runs.find((r) => r.source === "ai:b/model-b")?.error).toContain("مهلت");
+  });
+
+  it("resumes from the checkpoint and does not search a finished source again", async () => {
+    mockNetwork();
+    const id = await newRequest("هیتر تابشی برقی");
+    await stubJob(id, { attempts: 1, checkpoint: { sources: { "ai:a/model-a": { ms: 5, found: [{ name: "ذخیره‌شده", city: null, domain: "saved-shop.ir", source: "ai:a/model-a", evidence: "از اجرای قبل" }] } } } });
+    await drainQueue(deps);
+    const d = await state(id);
+    expect(d.job.status).toBe("done");
+    expect(calls.filter((c) => c.kind === "search")).toHaveLength(0);
+    expect(d.candidates.map((c: any) => c.domain)).toEqual(["saved-shop.ir"]);
+    expect(d.job.log.join(" ")).toContain("نتیجهٔ اجرای قبلی");
+  });
+
+  it("asks all candidates in batches of 20 and ranks sites with a CRM history criterion", async () => {
+    mockNetwork();
+    await setKey("crm.enabled", true); await setKey("crm.baseUrl", "https://crm.test"); await setKey("crm.apiToken", "tok");
+    crmKnown = new Set(["shop-1.ir"]);
+    const mkShops = (p: string) => Array.from({ length: 15 }, (_, i) => ({ name: `${p}${i}`, domain: `${p.toLowerCase()}-${i + 1}.ir` }));
+    searches["a/model-a"] = { cite: ["https://shop-1.ir/"], shops: mkShops("Shop") };
+    searches["b/model-b"] = { cite: ["https://other-1.ir/"], shops: mkShops("Other") };
+    const id = await newRequest("هیتر تابشی برقی");
+    expect((await start(id, {}, { ai: true, aiModels: ["a/model-a", "b/model-b"] })).status).toBe(202);
+    const d = await finished(id);
+    expect(d.job.status).toBe("done");
+    expect(d.candidates).toHaveLength(30);
+    expect(calls.filter((c) => c.kind === "score")).toHaveLength(2); // ۳۰ کاندید = دستهٔ ۲۰ + دستهٔ ۱۰
+    const crm = (domain: string) => d.candidates.find((c: any) => c.domain === domain).breakdown.find((b: any) => b.kind === "crm_history");
+    expect(crm("shop-1.ir").skipped).toBeUndefined();
+    expect(crm("shop-1.ir").value).toBe(1);
+    expect(crm("shop-2.ir").skipped).toBe(true); // مشتری نبود: امتیاز دیگران رقیق نمی‌شود
+    const a = d.candidates.find((c: any) => c.domain === "shop-1.ir").score, b = d.candidates.find((c: any) => c.domain === "shop-2.ir").score;
+    expect(a).toBeGreaterThan(b);
+    await setKey("crm.enabled", false);
+  });
+
+  it("stops the smart steps once the confirmed budget is spent", async () => {
+    mockNetwork();
+    searches["a/model-a"] = { cite: ["https://s9.ir/"], shops: [{ name: "نه", domain: "s9.ir" }] };
+    const id = await newRequest("هیتر تابشی برقی");
+    await stubJob(id, { estimate: { usdMin: 0, usdTypical: 0.00001, usdMax: 0.00001, basis: "price", items: [] } });
+    await drainQueue(deps);
+    const d = await state(id);
+    expect(d.job.status).toBe("done");
+    expect(calls.filter((c) => c.kind === "score")).toHaveLength(0);
+    expect(d.job.log.join(" ")).toContain("بودجهٔ هزینهٔ این کشف تمام شده");
+    expect(d.job.costUsd).toBeGreaterThan(0);
+  });
+
+  it("asks clarifying questions only for a vague need, then folds the answers into the queries", async () => {
+    mockNetwork();
+    queryGen = (user) => (user.brief ? { queries: ["بخاری برقی تولیدی"], specific: true } : { queries: [], specific: false, reason: "نوع و مشخصات کالا معلوم نیست" });
+    const id = await newRequest("وسایل گرمایشی");
+    const plan = async () => json(await req(`/api/discovery/${id}/plan`, { method: "POST", cookie: admin, body: { overrides: { sources: sourcesOnly({ ai: true, aiModels: ["a/model-a"] }) } } }));
+    const p1 = await plan();
+    expect(p1.vague).toBe(true);
+    expect(p1.questions.length).toBeGreaterThanOrEqual(2);
+    expect(p1.questions[0].options.length).toBeGreaterThanOrEqual(2);
+    expect(p1.estimate.items.map((i: any) => i.step)).toEqual(expect.arrayContaining(["query_gen", "ai_search:a/model-a"]));
+    expect(p1.needsConfirm).toBe(true);
+
+    const saved = await json(await req(`/api/discovery/${id}/brief`, { method: "PUT", cookie: admin, body: { answers: [{ question: p1.questions[0].question, answer: "تولیدکننده" }] } }));
+    expect(saved.specific).toBe(true);
+    expect(saved.searchQueries).toEqual(["بخاری برقی تولیدی"]);
+    const p2 = await plan();
+    expect(p2.vague).toBe(false);
+    expect(p2.questions).toEqual([]);
+    expect(p2.estimate.items.some((i: any) => i.step === "query_gen")).toBe(false);
+
+    // نیاز مشخص از اول سوال نمی‌پرسد
+    queryGen = () => ({ queries: ["هیتر برقی"], specific: true });
+    const clear = await newRequest("هیتر تابشی برقی دیواری");
+    const p3 = await json(await req(`/api/discovery/${clear}/plan`, { method: "POST", cookie: admin, body: { overrides: { sources: sourcesOnly({ ai: true, aiModels: ["a/model-a"] }) } } }));
+    expect(p3.vague).toBe(false);
+    expect(p3.questions).toEqual([]);
+  });
+
+  it("estimates in dollars from model prices, then from real usage, and asks again when the cost grew", async () => {
+    mockNetwork();
+    const id = await newRequest("هیتر تابشی برقی");
+    const body = { overrides: { sources: sourcesOnly({ ai: true, aiModels: ["a/model-a", "b/model-b"] }) } };
+    const p = await json(await req(`/api/discovery/${id}/plan`, { method: "POST", cookie: admin, body }));
+    expect(p.estimate.basis).toBe("price");
+    const steps = p.estimate.items.map((i: any) => i.step);
+    expect(steps).toEqual(expect.arrayContaining(["ai_search:a/model-a", "ai_search:b/model-b", "discovery_score"]));
+    expect(p.estimate.usdMin).toBeLessThan(p.estimate.usdTypical);
+    expect(p.estimate.usdTypical).toBeLessThan(p.estimate.usdMax);
+    // مدل گران‌تر برآورد بالاتری دارد
+    const cost = (m: string) => p.estimate.items.find((i: any) => i.step === `ai_search:${m}`).usd;
+    expect(cost("b/model-b")).toBeGreaterThan(cost("a/model-a"));
+
+    // کاربر مبلغ خیلی کمی را پذیرفته بود ← باید دوباره تأیید بدهد
+    const low = await start(id, { acceptedUsd: 0.0001 }, { ai: true, aiModels: ["a/model-a", "b/model-b"] });
+    expect(low.status).toBe(409);
+    const lowBody = await json(low);
+    expect(lowBody.needsConfirm).toBe(true);
+    expect(lowBody.estimate.usdTypical).toBeGreaterThan(0);
+
+    // مبلغ پذیرفته‌شده ذخیره می‌شود و کشف شروع می‌شود
+    const ok = await start(id, { acceptedUsd: p.estimate.usdTypical }, { ai: true, aiModels: ["a/model-a", "b/model-b"] });
+    expect(ok.status).toBe(202);
+    const d = await finished(id);
+    expect(d.job.estimate.usdTypical).toBeGreaterThan(0);
+    expect(d.job.costUsd).toBeGreaterThan(0);
+
+    // حالا مصرف واقعی ثبت شده؛ بعد از چند اجرا برآورد از تاریخچه می‌آید
+    for (let i = 0; i < 5; i++) await db.execute(sql`insert into ai_usage (purpose, model, prompt_tokens, completion_tokens, cost_usd) values ('ai_search', 'a/model-a', 1, 1, '0.05')`);
+    const p2 = await json(await req(`/api/discovery/${id}/plan`, { method: "POST", cookie: admin, body: { overrides: { sources: sourcesOnly({ ai: true, aiModels: ["a/model-a"] }) } } }));
+    expect(p2.estimate.basis).toBe("history");
+    expect(p2.estimate.items.find((i: any) => i.step === "ai_search:a/model-a").usd).toBeCloseTo(0.05, 3);
+  });
+
+  it("reports per-source feedback: suggestions, decisions, speed and cost", async () => {
+    mockNetwork();
+    searches["a/model-a"] = { cite: ["https://fb-1.ir/"], shops: [{ name: "الف", domain: "fb-1.ir" }, { name: "ب", domain: "fb-2.ir" }] };
+    const id = await newRequest("هیتر تابشی برقی");
+    expect((await start(id)).status).toBe(202);
+    const d = await finished(id);
+    const first = d.candidates[0].id as number;
+    await req("/api/discovery/decide", { method: "POST", cookie: admin, body: { ids: [first], action: "reject" } });
+    const stats = await json(await req("/api/discovery/stats", { cookie: admin }));
+    const row = stats.rows.find((r: any) => r.source === "ai:a/model-a");
+    expect(row.suggested).toBeGreaterThanOrEqual(2);
+    expect(row.rejected).toBeGreaterThanOrEqual(1);
+    expect(row.runs).toBeGreaterThanOrEqual(1);
+    expect(row.costUsd).toBeGreaterThan(0);
+  });
+});
