@@ -95,7 +95,7 @@ describe("scoring engine", () => {
     const needs = [["لوازم تحریر"], ["نوشت‌افزار", "خودکار", "مداد رنگی"]];
     expect(bestTextMatch(needs, "فروشگاه خودکار پارس")).toBe(1);
     expect(bestTextMatch(needs, "فروش آچار و پیچ")).toBe(0);
-    expect(bestTextMatch([["لوازم تحریر"]], "عمده لوازم")).toBe(0.5);
+    expect(bestTextMatch([["لوازم تحریر"]], "عمده لوازم")).toBe(0); // «لوازم» عمومی است و تنهایی تطابق نیست
     expect(bestTextMatch([], "x")).toBe(0);
   });
 });
@@ -237,5 +237,24 @@ describe("product match gate", () => {
     expect(scoreCandidate(cfg, { name: "فروشگاه", domain: "s.ir", sources: ["ai:x"], searchedSources: 2, textMatch: 0 }).excluded).toBe(false); // فروشگاه تازهٔ وب برچسب محصول ندارد
     expect(scoreCandidate(cfg, noMatch({ external: { ai_relevance: { value: 0.8 } } })).excluded).toBe(false);
     expect(scoreCandidate(cfg, noMatch({ external: { ai_relevance: { value: 0.2 } } })).excluded).toBe(true);
+  });
+});
+
+describe("generic words in text similarity", () => {
+  it("does not match two different categories that only share a generic word", () => {
+    expect(textMatchScore("لوازم تحریر", "عطر و لوازم آرایشی")).toBe(0);
+    expect(textMatchScore("لوازم تحریر", "فروشگاه لوازم خانگی")).toBe(0);
+  });
+
+  it("still matches on the specific word, and falls back when the need is only generic", () => {
+    expect(textMatchScore("لوازم تحریر", "دفتر و لوازم تحریر اداری")).toBe(1);
+    expect(textMatchScore("لوازم تحریر", "خودکار و تحریر")).toBe(1);
+    expect(textMatchScore("لوازم", "عطر و لوازم آرایشی")).toBe(1); // نیاز فقط کلمهٔ عمومی دارد
+  });
+
+  it("a registered supplier of cosmetics is gated out of a stationery need", () => {
+    const f: CandidateFacts = { name: "شقایق", domain: "shaghayegh2.ir", exactProduct: false, sameCategory: false, sameGroup: false, calls: 4, answered: 3, deals: 2, textMatch: bestTextMatch([["لوازم تحریر"]], "شقایق", "shaghayegh2.ir", "عطر و لوازم آرایشی") };
+    expect(f.textMatch).toBe(0);
+    expect(scoreCandidate(defaultScoringConfig(), f).excluded).toBe(true);
   });
 });

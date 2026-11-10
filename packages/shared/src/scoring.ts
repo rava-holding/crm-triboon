@@ -393,8 +393,16 @@ export function weightShares(cfg: ScoringConfig): Record<string, number> {
 }
 
 /** تطبیق ساده بین متن نیاز و متن کاندید (برای کاندیدهای وب که در سیستم نیستند). */
+/**
+ * کلمه‌های عمومی که در نام ده‌ها دستهٔ بی‌ربط می‌آیند («لوازم تحریر» و «لوازم آرایشی» هر دو «لوازم» دارند)؛
+ * فقط همین کلمه‌ها شباهت حساب نمی‌شود. اگر همهٔ کلمه‌های نیاز عمومی باشند، همان‌ها به‌کار می‌روند.
+ */
+const GENERIC_WORDS = new Set(["لوازم", "وسایل", "وسیله", "محصولات", "محصول", "کالا", "کالاها", "تجهیزات", "خدمات", "انواع", "فروشگاه", "شرکت", "خرید", "فروش", "عمده", "اصل"].map((w) => norm(w)));
+
 export function textMatchScore(need: string, ...texts: (string | null | undefined)[]): number {
-  const words = norm(need).split(/[\s,،\-–—/()]+/).filter((w) => w.length >= 3);
+  const all = norm(need).split(/[\s,،\-–—/()]+/).filter((w) => w.length >= 3);
+  const specific = all.filter((w) => !GENERIC_WORDS.has(w));
+  const words = specific.length ? specific : all;
   if (!words.length) return 0;
   const hay = norm(texts.filter(Boolean).join(" "));
   if (!hay) return 0;
