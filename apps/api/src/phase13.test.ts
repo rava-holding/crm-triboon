@@ -38,6 +38,8 @@ describe.skipIf(!url)("discovery queue, parallel sources, ranking, clarification
   let hang = new Set<string>();
   /** مدل‌هایی که ۴۰۳ می‌دهند (مسدود از این سرور) */
   let forbidden = new Set<string>();
+  /** مدل‌هایی که اولین پاسخ جست‌وجویشان خالی است (خرابی گذرای ارائه‌دهنده) */
+  let flaky = new Set<string>();
   let gate: Promise<void> | null = null;
   let calls: { kind: string; model: string; at: number; webResults?: number; phrases?: string[] }[] = [];
   let queryGen: (userJson: any) => unknown = () => ({ queries: ["هیتر برقی"], specific: true });
@@ -57,6 +59,7 @@ describe.skipIf(!url)("discovery queue, parallel sources, ranking, clarification
       if (kind === "search") {
         if (gate) await gate;
         if (hang.has(body.model)) return new Promise<Response>(() => undefined);
+        if (flaky.delete(body.model)) return Response.json({ choices: [{ message: { content: "" } }] });
         if (forbidden.has(body.model)) return new Response(JSON.stringify({ success: false, error: "Access denied by security policy" }), { status: 403 });
         const s = searches[body.model];
         return s ? chat({ shops: s.shops }, s.cite) : chat({ shops: [] }, ["https://x.ir/"]);
@@ -243,6 +246,20 @@ describe.skipIf(!url)("discovery queue, parallel sources, ranking, clarification
     expect((await start(id, {}, { ai: true, aiModels: ["a/model-a"], webResults: 99 })).status).toBe(400);
   });
 
+  it("retries an empty model reply instead of losing the whole source", async () => {
+    mockNetwork();
+    searches["a/model-a"] = { cite: ["https://rt-1.ir/"], shops: [{ name: "الف", domain: "rt-1.ir" }] };
+    flaky = new Set(["a/model-a"]);
+    const id = await newRequest("لوازم تحریر");
+    await req(`/api/discovery/${id}/queries`, { method: "PUT", cookie: admin, body: { queries: ["خودکار"] } });
+    calls = [];
+    expect((await start(id)).status).toBe(202);
+    const d = await finished(id);
+    expect(d.job.status).toBe("done");
+    expect(calls.filter((c) => c.kind === "search")).toHaveLength(2); // یک پاسخ خالی + یک تکرار موفق
+    expect(d.candidates.map((c: any) => c.domain)).toEqual(["rt-1.ir"]);
+  });
+
   it("keeps the good phrases when one search fails, and fails only when all do", async () => {
     mockNetwork();
     const id = await newRequest("لوازم تحریر");
@@ -330,6 +347,7 @@ describe.skipIf(!url)("discovery queue, parallel sources, ranking, clarification
     expect(d.job.costUsd).toBeGreaterThan(0);
 
     // حالا مصرف واقعی ثبت شده؛ بعد از چند اجرا برآورد از تاریخچه می‌آید
+    await db.execute(sql`delete from ai_usage where purpose = 'ai_search' and model = 'a/model-a'`); // تست‌های دیگر هم مصرف ثبت می‌کنند
     for (let i = 0; i < 5; i++) await db.execute(sql`insert into ai_usage (purpose, model, prompt_tokens, completion_tokens, cost_usd) values ('ai_search', 'a/model-a', 1, 1, '0.05')`);
     const p2 = await json(await req(`/api/discovery/${id}/plan`, { method: "POST", cookie: admin, body: { overrides: { sources: sourcesOnly({ ai: true, aiModels: ["a/model-a"] }) } } }));
     expect(p2.estimate.basis).toBe("history");

@@ -28,7 +28,7 @@ const FALLBACK_PRICE = { prompt: 0.3, completion: 2.5 };
  * افزونهٔ وب‌سرچ OpenRouter هر نتیجه را جدا حساب می‌کند. این عدد از حافظه است و باید با قیمت‌گذاری فعلی OpenRouter
  * تطبیق داده شود؛ مصرف واقعی ai_usage (که هزینهٔ افزونه را هم دارد) بعد از ۵ کشف جای آن را می‌گیرد.
  */
-export const WEB_PLUGIN_USD_PER_RESULT = 0.004;
+export const WEB_PLUGIN_USD_PER_RESULT = 0.001;
 /** تعداد کاندیدی که اگر سابقه نباشد انتظار می‌رود */
 const DEFAULT_CANDIDATES = 60;
 
