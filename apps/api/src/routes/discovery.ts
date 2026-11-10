@@ -36,6 +36,15 @@ const QueryModel = z.string().trim().regex(/^[\w.\-:/@]{3,100}$/).optional();
 /** مدل امتیازدهی هوشمند و تحقیق شرکت فقط برای همین اجرا؛ خالی = مدل اصلی. */
 const RunModels = z.object({ scoring: QueryModel, profile: QueryModel }).optional();
 
+/**
+ * نام تأمین‌کننده‌ای که از کشف ساخته می‌شود: نام فروشگاه، اگر منبعش معتبر است (ترب، ایمالز، ایجنت یا مدل هوش مصنوعی که نام را از صفحه می‌آورد)؛
+ * وگرنه دامنه. نتیجهٔ گوگل و جست‌وجوی وب عنوان صفحه است و نام برند نیست.
+ */
+const shopName = (source: string, name: string, domain: string) => {
+  const n = name.trim();
+  return /(^|\+)(torob|emalls|agent:|ai:)/.test(source) && n && n.toLowerCase() !== domain ? n.slice(0, 120) : domain;
+};
+
 /** اگر هیچ منبع روشن و آماده‌ای نیست، کشف بی‌صدا خالی تمام می‌شد؛ همین‌جا دلیلش را می‌گوییم. */
 async function assertUsableSources(deps: AppDeps, cfg: ScoringConfig) {
   if (usableSources(cfg, await sourcesAvailable(deps)).length > 0) return;
@@ -123,7 +132,7 @@ export function discoveryRoutes(deps: AppDeps) {
         mode: "builtin", vague: !plan.specific, reason: plan.reason, questions: questions?.questions ?? [], questionsSource: questions?.source ?? null,
         queries: plan.queries, estimate, dailyCapRemainingUsd: await dailyCapRemainingUsd(deps), needsConfirm: estimate.usdTypical > 0,
         // مدل مؤثر هر مرحله (برای نمایش در انتخابگرها) و مدل‌های جست‌وجوی این اجرا
-        models: { query: queryModel ?? (await queryModelOverride(deps)) ?? (await aiConfig(deps))?.model ?? null, scoring: models?.scoring ?? (await aiConfig(deps))?.model ?? null, profile: models?.profile ?? (await aiConfig(deps))?.model ?? null },
+        models: { query: queryModel ?? (await queryModelOverride(deps)) ?? (await aiConfig(deps))?.model ?? null, scoring: models?.scoring ?? (await aiConfig(deps))?.model ?? null, profile: models?.profile ?? (await queryModelOverride(deps)) ?? (await aiConfig(deps))?.model ?? null },
         searchModels: cfg.sources.ai ? cfg.sources.aiModels : [],
       });
     })
@@ -413,7 +422,7 @@ export function discoveryRoutes(deps: AppDeps) {
           let [ex] = await tx.select({ id: suppliers.id, dnc: suppliers.doNotContact }).from(suppliers).where(eq(suppliers.domain, r.domain));
           if (ex?.dnc) { skippedDnc++; continue; }
           if (!ex) {
-            const [made] = await tx.insert(suppliers).values({ name: (/torob|emalls|agent:/.test(r.source) && r.name.trim()) || r.domain, nameKey: squashKey(r.domain), domain: r.domain, city: r.city, source: "ai", notes: `ذخیره‌شده از کشف (${r.source}): ${r.name}` }).onConflictDoNothing().returning({ id: suppliers.id });
+            const [made] = await tx.insert(suppliers).values({ name: shopName(r.source, r.name, r.domain), nameKey: squashKey(r.domain), domain: r.domain, city: r.city, source: "ai", notes: `ذخیره‌شده از کشف (${r.source}): ${r.name}` }).onConflictDoNothing().returning({ id: suppliers.id });
             ex = made ? { id: made.id, dnc: false } : (await tx.select({ id: suppliers.id, dnc: suppliers.doNotContact }).from(suppliers).where(eq(suppliers.domain, r.domain)))[0];
           }
           if (!ex) continue;
@@ -453,7 +462,7 @@ export function discoveryRoutes(deps: AppDeps) {
             if (ex?.dnc) { skippedDnc++; await tx.update(discoveryCandidates).set({ status: "rejected" }).where(eq(discoveryCandidates.id, r.id)); continue; }
             supplierId = ex?.id ?? null;
             if (!supplierId) {
-              const [made] = await tx.insert(suppliers).values({ name: (/torob|emalls|agent:/.test(r.source) && r.name.trim()) || r.domain, nameKey: squashKey(r.domain), domain: r.domain, city: r.city, source: "ai", notes: `کشف‌شده از ${r.source}: ${r.name}` }).onConflictDoNothing().returning({ id: suppliers.id });
+              const [made] = await tx.insert(suppliers).values({ name: shopName(r.source, r.name, r.domain), nameKey: squashKey(r.domain), domain: r.domain, city: r.city, source: "ai", notes: `کشف‌شده از ${r.source}: ${r.name}` }).onConflictDoNothing().returning({ id: suppliers.id });
               supplierId = made?.id ?? (await tx.select({ id: suppliers.id }).from(suppliers).where(eq(suppliers.domain, r.domain)))[0]?.id ?? null;
             }
           } else {

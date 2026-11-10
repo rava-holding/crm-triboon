@@ -90,7 +90,7 @@ export async function estimateDiscovery(deps: AppDeps, _requestId: number, cfg: 
 
   // تحقیق دربارهٔ شرکت‌های برتر (پس از کشف، در پس‌زمینه)
   const top = Number(await readSetting(db, "discovery.enrichTop"));
-  const pModel = opts.profileModel ?? ai.model;
+  const pModel = opts.profileModel ?? (await queryModelOverride(deps)) ?? ai.model;
   if (top > 0) add("company_profile", "تحقیق دربارهٔ شرکت‌های برتر", pModel, Math.round(top * 0.7), history("company_profile", pModel), byTokens(pModel, 3500, 450));
 
   const typical = round(items.reduce((s, i) => s + i.usd, 0));
