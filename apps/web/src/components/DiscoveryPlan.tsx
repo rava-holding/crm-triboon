@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { ArrowLeft, Check, ChevronDown, CircleAlert, CircleDollarSign, Loader2, Sparkles } from "lucide-react";
-import { faNum } from "@triboon/shared";
+import { faNum, WEB_RESULTS_DEFAULT, WEB_RESULTS_MAX, WEB_RESULTS_MIN } from "@triboon/shared";
 import { FormActions, HoverTip, Modal } from "./ui";
 import { shortModel } from "../lib/scoring";
 import { useCan } from "../lib/auth";
@@ -18,12 +18,12 @@ export interface DiscoveryPlanDto {
   questions: ClarifyQuestionDto[]; questionsSource?: "ai" | "template" | null;
   queries?: string[]; estimate: PlanEstimate | null; dailyCapRemainingUsd: number | null; needsConfirm: boolean;
   /** مدل مؤثر هر مرحله و مدل‌های جست‌وجوی همین اجرا */
-  models?: { query: string | null; scoring: string | null; profile: string | null }; searchModels?: string[];
+  models?: { query: string | null; scoring: string | null; profile: string | null }; searchModels?: string[]; /** نتایج وب برای هر جست‌وجو در همین اجرا */ webResults?: number;
   /** مدل‌های جست‌وجوی این اجرا که دفعهٔ قبل از این سرور ۴۰۳ گرفتند */
   blockedModels?: string[];
 }
 /** تغییر مدل برای همین اجرا؛ null = برگشت به پیش‌فرض */
-export interface ModelsPatch { query?: string | null; scoring?: string | null; profile?: string | null; search?: string[]; /** همهٔ انتخاب‌های ذخیره‌شدهٔ کاربر پاک شود */ reset?: boolean }
+export interface ModelsPatch { query?: string | null; scoring?: string | null; profile?: string | null; search?: string[]; webResults?: number | null; /** همهٔ انتخاب‌های ذخیره‌شدهٔ کاربر پاک شود */ reset?: boolean }
 export interface BriefAnswerDto { question: string; answer: string }
 
 /** دلار با دو رقم اعشار و ارقام فارسی؛ زیر یک سنت «کمتر از…». */
@@ -204,6 +204,11 @@ function CostStep({ plan, focusModels, starting, skippedAll, onClose, onChangeMo
                   names={plan.searchModels ?? []} open={editing === "search"} onToggle={() => setEditing(editing === "search" ? null : "search")} disabled={!canConfigure}>
                   <ModelPicker hideNote value={plan.searchModels ?? []} onChange={(v) => void change({ search: v })} />
                 </ModelRow>
+                <li className="flex items-center gap-2 px-3 py-2">
+                  <span className="min-w-0 flex-1 truncate text-[11.5px] font-extrabold text-navy">نتایج وب هر جست‌وجو</span>
+                  <Tip text={`تعداد صفحه‌هایی که وب‌سرچ برای هر عبارت به مدل می‌دهد (${faNum(WEB_RESULTS_MIN)} تا ${faNum(WEB_RESULTS_MAX)}، پیش‌فرض ${faNum(WEB_RESULTS_DEFAULT)}). بیشتر یعنی فروشگاه‌های بیشتر و هزینهٔ بیشتر؛ هر عبارت جدا جست‌وجو می‌شود.${canConfigure ? "" : " فقط مدیر می‌تواند آن را عوض کند."}`} />
+                  <Stepper value={plan.webResults ?? WEB_RESULTS_DEFAULT} min={WEB_RESULTS_MIN} max={WEB_RESULTS_MAX} disabled={!canConfigure} onChange={(n) => void change({ webResults: n === WEB_RESULTS_DEFAULT ? null : n })} />
+                </li>
                 <ModelRow label="ساخت عبارت‌ها و سوال‌ها" tip="عبارت‌های جست‌وجو و سوال‌های روشن‌ساز؛ وب‌سرچ لازم نیست و یک مدل ارزان کافی است."
                   names={plan.models?.query ? [plan.models.query] : []} open={editing === "query"} onToggle={() => setEditing(editing === "query" ? null : "query")}>
                   <ModelPicker single suggest={suggestedForPrep} value={plan.models?.query ? [plan.models.query] : []} onChange={(v) => { void change({ query: v[0] ?? null }); if (v.length) setEditing(null); }} />
@@ -244,6 +249,17 @@ function Tip({ text }: { text: string }) {
 }
 
 /** یک ردیف فشردهٔ مدل: برچسب، نام مدل فعلی؛ با کلیک انتخابگر زیرش باز می‌شود. */
+function Stepper({ value, min, max, disabled, onChange }: { value: number; min: number; max: number; disabled?: boolean; onChange: (n: number) => void }) {
+  const btn = "grid size-7 place-items-center rounded-full border border-navy/12 text-[14px] font-black text-navy transition hover:border-navy/25 disabled:opacity-40 motion-reduce:transition-none";
+  return (
+    <div className="flex items-center gap-1.5" role="group" aria-label="تعداد نتایج وب">
+      <button type="button" className={btn} aria-label="کمتر" disabled={disabled || value <= min} onClick={() => onChange(Math.max(min, value - 1))}>−</button>
+      <span className="min-w-6 text-center text-[12px] font-black text-navy-deep" aria-live="polite">{faNum(value)}</span>
+      <button type="button" className={btn} aria-label="بیشتر" disabled={disabled || value >= max} onClick={() => onChange(Math.min(max, value + 1))}>+</button>
+    </div>
+  );
+}
+
 function ModelRow({ label, tip, names, open, onToggle, disabled, children }: { label: string; tip: string; names: string[]; open: boolean; onToggle: () => void; disabled?: boolean; children: ReactNode }) {
   const shown = names.length ? `${shortModel(names[0])}${names.length > 1 ? ` +${faNum(names.length - 1)}` : ""}` : "پیش‌فرض";
   return (

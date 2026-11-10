@@ -197,7 +197,7 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   /* ---- منبع‌ها: هر کدام یک کار مستقل با مهلت خودش ---- */
   const tasks: SourceTask[] = [];
   let aiNeed: Awaited<ReturnType<typeof loadRequestForQuery>> = null;
-  const aiTask = (m: string): SourceTask => ({ key: `ai:${m}`, group: "ai", label: `هوش مصنوعی «${m}»`, timeoutMs: aiSourceDeadlineMs(), run: (sig, onCost) => searchWithAiModel(deps, m, aiNeed!, queries, requestId, log, { signal: sig, jobId, onCost }) });
+  const aiTask = (m: string): SourceTask => ({ key: `ai:${m}`, group: "ai", label: `هوش مصنوعی «${m}»`, timeoutMs: aiSourceDeadlineMs(), run: (sig, onCost) => searchWithAiModel(deps, m, aiNeed!, queries, requestId, log, { signal: sig, jobId, onCost, webResults: src.webResults }) });
   if (src.torob) tasks.push({ key: "torob", group: "torob", label: "ترب", timeoutMs: sourceDeadlineMs(), run: async (sig) => {
     const out: FoundShop[] = [];
     for (const q of queries.slice(0, MARKETPLACE_QUERIES)) {

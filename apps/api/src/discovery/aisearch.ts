@@ -1,4 +1,4 @@
-import { normalizeDomain, faNum } from "@triboon/shared";
+import { normalizeDomain, faNum, WEB_RESULTS_DEFAULT, WEB_RESULTS_MAX, WEB_RESULTS_MIN } from "@triboon/shared";
 import type { AppDeps } from "../context";
 import { AiError, DEFAULT_BASE, aiConfig, chatJsonDetailed } from "../ai/llm";
 import type { RequestForQuery } from "./queries";
@@ -6,13 +6,14 @@ import { safeFetch } from "../lib/safe-fetch";
 import { readSetting } from "../routes/settings";
 import { isForeignDomain, isMarketplace, type FoundShop } from "./sources";
 
-/** حداکثر نتیجه‌ای که از هر مدل می‌خواهیم و حداکثر نتیجهٔ وب‌سرچ که OpenRouter به مدل می‌دهد. */
-const MAX_SHOPS = 15;
-const WEB_RESULTS = 8;
+/** سقف خروجی هر پرسش از روی تعداد نتایج وب: مدل معمولاً چند برابر منبع‌ها دامنه می‌دهد ولی نه بی‌نهایت. */
+export const maxShopsFor = (webResults: number) => Math.min(60, Math.max(15, Math.round(webResults * 3)));
+/** حداکثر پرسش هم‌زمان به یک مدل (یک پرسش برای هر عبارت) */
+const PHRASE_PARALLEL = 4;
 const VERIFY_TIMEOUT_MS = 8_000;
 const VERIFY_PARALLEL = 5;
 
-const SYSTEM = `You are a sourcing researcher for an Iranian barter team. Use web search to find ONLINE SHOPS or SUPPLIERS in Iran that sell the needed product. Rules: only independent shops or manufacturers with their own website (no marketplaces such as Digikala, Basalam, Torob, Divar), Persian-language Iranian businesses preferred, never invent a domain: every domain must come from a page you actually found. If "brief" is present it holds the answers the requester gave to clarifying questions; honour them. Reply with JSON only: {"shops":[{"name":"shop name","domain":"example.ir","city":"city or null","reason":"one short Persian sentence on why it fits"}]} with at most ${MAX_SHOPS} shops.`;
+const systemFor = (maxShops: number) => `You are a sourcing researcher for an Iranian barter team. Use web search to find ONLINE SHOPS or SUPPLIERS in Iran that sell the needed product. Rules: only independent shops or manufacturers with their own website (no marketplaces such as Digikala, Basalam, Torob, Divar), Persian-language Iranian businesses preferred, never invent a domain: every domain must come from a page you actually found. If "brief" is present it holds the answers the requester gave to clarifying questions; honour them. Reply with JSON only: {"shops":[{"name":"shop name","domain":"example.ir","city":"city or null","reason":"one short Persian sentence on why it fits"}]} with at most ${maxShops} shops.`;
 
 const hostOf = (url: string) => { try { return normalizeDomain(new URL(url).hostname) ?? null; } catch { return null; } };
 
@@ -34,15 +35,45 @@ async function verifyAll(domains: string[], signal?: AbortSignal): Promise<Set<s
   return ok;
 }
 
+type Hit = { name: string; city: string | null; domain: string; source: string; evidence: string };
+
 /**
  * یک مدل OpenRouter را با افزونهٔ وب‌سرچ اجرا می‌کند و فروشگاه‌های پیشنهادی را برمی‌گرداند.
+ * برای هر عبارت جست‌وجو یک پرسش جدا (حداکثر ۴ هم‌زمان) می‌فرستد تا هر عبارت سهم کامل نتایج وب را داشته باشد،
+ * و نتیجه‌ها بر اساس دامنه ادغام می‌شوند. اگر فقط بعضی پرسش‌ها شکست بخورند بقیه می‌مانند؛ اگر همه شکست بخورند خطای اول می‌آید.
  * مدلی که بدون استناد به منبع وب جواب بدهد رد می‌شود (یعنی وب‌سرچ واقعاً اجرا نشده)؛
  * دامنه‌ای که نه در منبع‌های وب بود و نه از سایتش پاسخ آمد حذف می‌شود.
  */
-export async function searchWithAiModel(deps: AppDeps, model: string, need: RequestForQuery, queries: string[], requestId: number, log: (m: string) => void, extra: { signal?: AbortSignal; jobId?: number; onCost?: (usd: number) => void } = {}): Promise<FoundShop[]> {
+export async function searchWithAiModel(deps: AppDeps, model: string, need: RequestForQuery, queries: string[], requestId: number, log: (m: string) => void, extra: { signal?: AbortSignal; jobId?: number; onCost?: (usd: number) => void; webResults?: number } = {}): Promise<FoundShop[]> {
+  const webResults = Math.min(WEB_RESULTS_MAX, Math.max(WEB_RESULTS_MIN, Math.round(extra.webResults ?? WEB_RESULTS_DEFAULT)));
+  const phrases = queries.length ? queries.slice(0, PHRASE_PARALLEL).map((q) => [q]) : [[]];
+  const merged = new Map<string, Hit>();
+  let firstError: unknown = null, failed = 0;
+  const next = { i: 0 };
+  const worker = async () => {
+    while (next.i < phrases.length) {
+      const mine = phrases[next.i++];
+      try {
+        const out = await searchOnce(deps, model, need, mine, requestId, log, { ...extra, webResults });
+        for (const h of out) if (!merged.has(h.domain)) merged.set(h.domain, h);
+      } catch (e) {
+        if (extra.signal?.aborted) throw e;
+        failed++; firstError ??= e;
+        if (phrases.length > 1) log(`هوش مصنوعی «${model}»${mine[0] ? ` برای «${mine[0]}»` : ""}: ${e instanceof Error ? e.message : "خطا"}`);
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(PHRASE_PARALLEL, phrases.length) }, worker));
+  if (failed === phrases.length) throw firstError instanceof Error ? firstError : new AiError("جست‌وجو ناموفق بود");
+  if (phrases.length > 1) log(`هوش مصنوعی «${model}»: جمعاً ${faNum(merged.size)} دامنهٔ یکتا از ${faNum(phrases.length - failed)} جست‌وجوی جدا (${faNum(webResults)} نتیجهٔ وب برای هر کدام)`);
+  return [...merged.values()];
+}
+
+async function searchOnce(deps: AppDeps, model: string, need: RequestForQuery, queries: string[], requestId: number, log: (m: string) => void, extra: { signal?: AbortSignal; jobId?: number; onCost?: (usd: number) => void; webResults: number }): Promise<Hit[]> {
+  const maxShops = maxShopsFor(extra.webResults);
   const user = JSON.stringify({ need: need.title, description: need.description, brief: need.brief?.length ? need.brief : undefined, product: need.product, category: need.category, searchPhrases: queries });
-  const { reply, citations, usage } = await chatJsonDetailed(deps, "ai_search", SYSTEM, user, {
-    model, requestId, jobId: extra.jobId, signal: extra.signal, timeoutMs: 150_000, jsonMode: false, plugins: [{ id: "web", max_results: WEB_RESULTS }],
+  const { reply, citations, usage } = await chatJsonDetailed(deps, "ai_search", systemFor(maxShops), user, {
+    model, requestId, jobId: extra.jobId, signal: extra.signal, timeoutMs: 150_000, jsonMode: false, plugins: [{ id: "web", max_results: extra.webResults }],
   });
   extra.onCost?.(usage.costUsd);
   if (citations.length === 0) throw new AiError(`بدون وب‌سرچ پاسخ داد (منبعی ارائه نشد${usage.costUsd ? `؛ هزینهٔ همین پرسش $${usage.costUsd.toFixed(3)} شد` : ""}). مدل دیگری برای جست‌وجوی فروشگاه انتخاب کنید`);
@@ -62,7 +93,7 @@ export async function searchWithAiModel(deps: AppDeps, model: string, need: Requ
       city: typeof o.city === "string" && o.city.trim() && o.city !== "null" ? o.city.trim().slice(0, 60) : null,
       reason: typeof o.reason === "string" ? o.reason.trim().slice(0, 300) : "",
     });
-    if (picked.length >= MAX_SHOPS) break;
+    if (picked.length >= maxShops) break;
   }
 
   const toCheck = picked.filter((p) => !cited.has(p.domain)).map((p) => p.domain);
@@ -70,7 +101,7 @@ export async function searchWithAiModel(deps: AppDeps, model: string, need: Requ
   const shops = picked.filter((p) => cited.has(p.domain) || alive.has(p.domain));
   const dropped = picked.length - shops.length;
   const evidenceUrl = (domain: string) => citations.find((c) => hostOf(c.url) === domain)?.url ?? citations[0].url;
-  log(`هوش مصنوعی «${model}»: ${faNum(shops.length)} دامنه از ${faNum(citations.length)} منبع وب${dropped ? ` (${faNum(dropped)} دامنهٔ تأییدنشده حذف شد)` : ""}${usage.costUsd ? ` · هزینه ${usage.costUsd.toFixed(3)} دلار` : ""}`);
+  log(`هوش مصنوعی «${model}»${queries[0] ? ` · «${queries[0]}»` : ""}: ${faNum(shops.length)} دامنه از ${faNum(citations.length)} منبع وب${dropped ? ` (${faNum(dropped)} دامنهٔ تأییدنشده حذف شد)` : ""}${usage.costUsd ? ` · هزینه ${usage.costUsd.toFixed(3)} دلار` : ""}`);
   return shops.map((s) => ({ name: s.name, city: s.city, domain: s.domain, source: `ai:${model}`, evidence: [s.reason, evidenceUrl(s.domain)].filter(Boolean).join(" · ") }));
 }
 

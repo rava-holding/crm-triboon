@@ -39,7 +39,7 @@ describe.skipIf(!url)("discovery queue, parallel sources, ranking, clarification
   /** مدل‌هایی که ۴۰۳ می‌دهند (مسدود از این سرور) */
   let forbidden = new Set<string>();
   let gate: Promise<void> | null = null;
-  let calls: { kind: string; model: string; at: number }[] = [];
+  let calls: { kind: string; model: string; at: number; webResults?: number; phrases?: string[] }[] = [];
   let queryGen: (userJson: any) => unknown = () => ({ queries: ["هیتر برقی"], specific: true });
   let crmKnown = new Set<string>();
   const chat = (content: unknown, citations: string[] = [], cost = 0.01) => Response.json({
@@ -53,7 +53,7 @@ describe.skipIf(!url)("discovery queue, parallel sources, ranking, clarification
       const system: string = body.messages[0].content;
       const user = (() => { try { return JSON.parse(body.messages[1].content); } catch { return {}; } })(); // «ping» JSON نیست
       const kind = system.includes("sourcing researcher") ? "search" : system.includes("rate Iranian online stores") ? "score" : system.includes("turn a barter team") ? "query_gen" : system.includes("multiple-choice") ? "clarify" : "other";
-      calls.push({ kind, model: body.model, at: Date.now() });
+      calls.push({ kind, model: body.model, at: Date.now(), webResults: body.plugins?.[0]?.max_results, phrases: user.searchPhrases });
       if (kind === "search") {
         if (gate) await gate;
         if (hang.has(body.model)) return new Promise<Response>(() => undefined);
@@ -212,6 +212,52 @@ describe.skipIf(!url)("discovery queue, parallel sources, ranking, clarification
     const a = d.candidates.find((c: any) => c.domain === "shop-1.ir").score, b = d.candidates.find((c: any) => c.domain === "shop-2.ir").score;
     expect(a).toBeGreaterThan(b);
     await setKey("crm.enabled", false);
+  });
+
+  it("searches each phrase separately, merges by domain and honours the web-results setting", async () => {
+    mockNetwork();
+    searches["a/model-a"] = { cite: ["https://wr-1.ir/", "https://wr-2.ir/"], shops: [{ name: "الف", domain: "wr-1.ir" }, { name: "ب", domain: "wr-2.ir" }] };
+    const id = await newRequest("لوازم تحریر");
+    await req(`/api/discovery/${id}/queries`, { method: "PUT", cookie: admin, body: { queries: ["خودکار", "دفترچه", "مداد"] } });
+
+    // برآورد: هر عبارت یک پرسش و نتایج وب بیشتر یعنی هزینهٔ بیشتر
+    const planWith = async (webResults?: number) => json(await req(`/api/discovery/${id}/plan`, { method: "POST", cookie: admin, body: { overrides: { sources: sourcesOnly({ ai: true, aiModels: ["a/model-a"], ...(webResults ? { webResults } : {}) }) } } }));
+    const base = await planWith(), more = await planWith(25);
+    const item = (p: any) => p.estimate.items.find((i: any) => i.step === "ai_search:a/model-a");
+    expect(base.webResults).toBe(8);
+    expect(more.webResults).toBe(25);
+    expect(item(base).calls).toBe(3);
+    expect(item(more).usd).toBeGreaterThan(item(base).usd);
+
+    calls = [];
+    expect((await start(id, {}, { ai: true, aiModels: ["a/model-a"], webResults: 12 })).status).toBe(202);
+    const d = await finished(id);
+    expect(d.job.status).toBe("done");
+    const searchCalls = calls.filter((c) => c.kind === "search");
+    expect(searchCalls).toHaveLength(3);
+    expect(searchCalls.map((c) => (c.phrases ?? []).join("|")).sort()).toEqual(["دفترچه", "مداد", "خودکار"].sort());
+    expect(searchCalls.every((c) => c.webResults === 12)).toBe(true);
+    expect(d.candidates.map((c: any) => c.domain).sort()).toEqual(["wr-1.ir", "wr-2.ir"]); // تکراری‌ها ادغام شدند
+
+    // خارج از بازه رد می‌شود
+    expect((await start(id, {}, { ai: true, aiModels: ["a/model-a"], webResults: 99 })).status).toBe(400);
+  });
+
+  it("keeps the good phrases when one search fails, and fails only when all do", async () => {
+    mockNetwork();
+    const id = await newRequest("لوازم تحریر");
+    await req(`/api/discovery/${id}/queries`, { method: "PUT", cookie: admin, body: { queries: ["خودکار", "دفترچه"] } });
+    searches["a/model-a"] = { cite: ["https://pf-1.ir/"], shops: [{ name: "الف", domain: "pf-1.ir" }] };
+    let n = 0;
+    const real = globalThis.fetch;
+    vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
+      if (String(input).endsWith("/chat/completions") && String(JSON.parse(String(init?.body)).messages[0].content).includes("sourcing researcher") && n++ === 0) return new Response("{}", { status: 500 });
+      return real(input, init);
+    });
+    expect((await start(id)).status).toBe(202);
+    const d = await finished(id);
+    expect(d.job.status).toBe("done");
+    expect(d.candidates.map((c: any) => c.domain)).toEqual(["pf-1.ir"]);
   });
 
   it("stops the smart steps once the confirmed budget is spent", async () => {

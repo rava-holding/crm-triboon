@@ -449,9 +449,14 @@ function WebDiscovery({ requestId, profileId, overrides, q }: { requestId: numbe
   const runModels = { ...(prefs.scoring ? { scoring: prefs.scoring } : {}), ...(prefs.profile ? { profile: prefs.profile } : {}) };
   const modelsBody = (m: { scoring?: string; profile?: string } = runModels) => (m.scoring || m.profile ? { models: m } : {});
   /** مدل‌های جست‌وجوی ذخیرهٔ کاربر، مگر در همین اجرا چیز دیگری در «سفارشی‌سازی» انتخاب شده باشد */
-  const withSearch = (ov: ScoringOverrides, search = prefs.search): ScoringOverrides => (search?.length && !ov.sources?.aiModels ? { ...ov, sources: { ...(ov.sources ?? {}), ai: true, aiModels: search } } : ov);
-  const planBody = (o: { overrides?: ScoringOverrides; query?: string | null; models?: { scoring?: string; profile?: string }; search?: string[] } = {}) => {
-    const ov = withSearch(o.overrides ?? overrides, o.search), qm = o.query === undefined ? queryModel : o.query;
+  const withSearch = (ov: ScoringOverrides, search = prefs.search, webResults = prefs.webResults): ScoringOverrides => {
+    let out = ov;
+    if (search?.length && !out.sources?.aiModels) out = { ...out, sources: { ...(out.sources ?? {}), ai: true, aiModels: search } };
+    if (webResults && out.sources?.webResults == null) out = { ...out, sources: { ...(out.sources ?? {}), webResults } };
+    return out;
+  };
+  const planBody = (o: { overrides?: ScoringOverrides; query?: string | null; models?: { scoring?: string; profile?: string }; search?: string[]; webResults?: number } = {}) => {
+    const ov = withSearch(o.overrides ?? overrides, o.search, o.webResults), qm = o.query === undefined ? queryModel : o.query;
     return { profileId, ...(qm ? { queryModel: qm } : {}), ...modelsBody(o.models), ...(runMode ? { mode: runMode } : {}), ...(hasOverrides(ov) ? { overrides: ov } : {}) };
   };
   /** عبارت‌های تغییرکرده اول ذخیره می‌شوند تا همین اجرا و اجراهای بعد با آن‌ها باشد */
@@ -488,9 +493,10 @@ function WebDiscovery({ requestId, profileId, overrides, q }: { requestId: numbe
     const next: ModelPrefs = patch.reset ? {} : { ...prefs };
     for (const k of ["query", "scoring", "profile"] as const) if (patch[k] !== undefined) { if (patch[k]) next[k] = patch[k]!; else delete next[k]; }
     if (patch.search) { if (patch.search.length) next.search = patch.search; else delete next.search; }
+    if (patch.webResults !== undefined) { if (patch.webResults) next.webResults = patch.webResults; else delete next.webResults; }
     setPrefs(next);
     const models = { ...(next.scoring ? { scoring: next.scoring } : {}), ...(next.profile ? { profile: next.profile } : {}) };
-    return api<DiscoveryPlanDto>(`/discovery/${requestId}/plan`, { method: "POST", body: planBody({ query: next.query ?? null, models, search: next.search ?? [] }) });
+    return api<DiscoveryPlanDto>(`/discovery/${requestId}/plan`, { method: "POST", body: planBody({ query: next.query ?? null, models, search: next.search ?? [], webResults: next.webResults ?? 0 }) });
   };
   const saveBrief = async (answers: BriefAnswerDto[]) => {
     await api(`/discovery/${requestId}/brief`, { method: "PUT", body: { answers, ...(queryModel ? { queryModel } : {}) } });

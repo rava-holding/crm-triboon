@@ -65,7 +65,13 @@ export interface SourceConfig {
   ai: boolean; aiModels: string[];
   /** تعداد محصول ترب/ایمالز و فروشگاه از هر محصول؛ خالی = تنظیم عمومی */
   products?: number; shopsPerProduct?: number;
+  /** تعداد نتایج وب‌سرچ که به مدل داده می‌شود (به‌ازای هر عبارت)؛ خالی = ۸ */
+  webResults?: number;
 }
+
+export const WEB_RESULTS_DEFAULT = 8;
+export const WEB_RESULTS_MIN = 5;
+export const WEB_RESULTS_MAX = 30;
 
 export interface ScoringConfig {
   criteria: Criterion[];
@@ -521,6 +527,7 @@ export function sanitizeConfig(raw: unknown): ScoringConfig {
       ai: s.ai === true, aiModels: sanitizeModelIds(s.aiModels),
       ...(s.products != null ? { products: Math.round(num(s.products, 1, 20, 3)) } : {}),
       ...(s.shopsPerProduct != null ? { shopsPerProduct: Math.round(num(s.shopsPerProduct, 1, 40, 12)) } : {}),
+      ...(s.webResults != null ? { webResults: Math.round(num(s.webResults, WEB_RESULTS_MIN, WEB_RESULTS_MAX, WEB_RESULTS_DEFAULT)) } : {}),
     },
     extraQueries: strs(r.extraQueries, 10, 120), fetchSites: r.fetchSites === true, requireProductMatch: r.requireProductMatch !== false,
   };
