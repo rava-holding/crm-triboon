@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import type { Criterion, CriterionKind, ScoringConfig, ScoringProfile } from "@triboon/shared";
+import { CONFIDENCE_FULL_COVERAGE } from "@triboon/shared";
 import { api } from "./api";
 
 export interface ScoringCatalog {
@@ -36,14 +37,35 @@ export interface DomainPreview {
 
 import type { BreakdownItem } from "@triboon/shared";
 
-export interface Bar { label: string; value: number; max: number; note?: string; negative?: boolean; skipped?: boolean; mode?: string }
+export interface Bar {
+  label: string; value: number; max: number; note?: string; negative?: boolean; skipped?: boolean; mode?: string;
+  /** نمرهٔ خود معیار روی مقیاس ۰ تا ۱۰۰ (۵۰٪ تطابق = ۵۰) */
+  pct?: number;
+  /** وزن معیار از کل (٪) بعد از کنار گذاشتن معیارهای بدون داده */
+  share?: number;
+}
 
 /** ریز محاسبهٔ ذخیره‌شدهٔ کاندید وب را به نوارهای «امتیاز از سهم» تبدیل می‌کند. */
 export function barsFrom(items: BreakdownItem[]): Bar[] {
   const used = items.filter((b) => b.mode === "bonus" && !b.skipped);
   const total = used.reduce((n, b) => n + b.weight, 0);
-  return items.map((b) => ({
-    label: b.label, mode: b.mode, skipped: b.skipped, note: b.note, negative: b.mode === "penalty" && b.points < 0,
-    value: Math.round(Math.abs(b.points)), max: b.mode === "bonus" && !b.skipped && total ? Math.round((b.weight / total) * 100) : Math.round(b.weight),
-  }));
+  return items.map((b) => {
+    const share = b.mode === "bonus" && !b.skipped && total ? (b.weight / total) * 100 : 0;
+    // نمرهٔ خود معیار: مقدار ۰ تا ۱ × ۱۰۰؛ اگر داده نبود (امتیاز خنثی) از سهم گرفته‌شده به دست می‌آید
+    const pct = b.mode === "bonus" && !b.skipped ? Math.round(b.value != null ? b.value * 100 : share ? (b.points / share) * 100 : 0) : undefined;
+    return {
+      label: b.label, mode: b.mode, skipped: b.skipped, note: b.note, negative: b.mode === "penalty" && b.points < 0,
+      value: Math.round(Math.abs(b.points)), max: b.mode === "bonus" && !b.skipped && total ? Math.round((b.weight / total) * 100) : Math.round(b.weight),
+      ...(pct != null ? { pct, share: Math.round(share) } : {}),
+    };
+  });
+}
+
+/** اعتماد به امتیاز (۰٫۵ تا ۱): همان فرمول موتور امتیازدهی؛ ۱ یعنی داده برای معیارهای کافی بوده. */
+export function confidenceFrom(items: BreakdownItem[]): { confidence: number; coverage: number } {
+  const bonus = items.filter((b) => b.mode === "bonus" && b.weight > 0);
+  const all = bonus.reduce((n, b) => n + b.weight, 0);
+  const used = bonus.filter((b) => !b.skipped).reduce((n, b) => n + b.weight, 0);
+  const coverage = all ? used / all : 1;
+  return { coverage, confidence: Math.round((0.5 + 0.5 * Math.min(1, coverage / CONFIDENCE_FULL_COVERAGE)) * 100) / 100 };
 }

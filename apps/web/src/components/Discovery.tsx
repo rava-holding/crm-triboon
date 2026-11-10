@@ -10,8 +10,8 @@ import { SourceLogo } from "./SourceLogos";
 import { NeedMoreInfo } from "./RequestExtras";
 import { Chip, Combobox, PRIORITY_TONE, DetailModeToggle, Drawer, EmptyHint, FormActions, HoverTip, ListSkeleton, Modal, ScoreRing } from "./ui";
 import { ScoringRunPanel, emptyOverrides, hasOverrides, useEffectiveConfig } from "./ScoringRunPanel";
-import { ScoreBreakdown } from "./ScoreBreakdown";
-import { CompanyProfile } from "./CompanyProfile";
+import { ScoreBreakdown, ScoreSummary } from "./ScoreBreakdown";
+import { CompanyProfile, StartResearch } from "./CompanyProfile";
 import { PhraseEditor, type PhrasesCtl } from "./PhraseEditor";
 import { DiscoveryPlanModal, fmtUsd, type BriefAnswerDto, type DiscoveryPlanDto, type ModelsPatch } from "./DiscoveryPlan";
 import { barsFrom, sourceLabel } from "../lib/scoring";
@@ -296,10 +296,17 @@ export default function Discovery() {
             </header>
             <div className="scroll-thin flex-1 space-y-4 overflow-y-auto p-5">
               {detail.kind === "web" && detail.c.aiReason && <p className="flex items-start gap-1.5 text-[11.5px] font-bold leading-6 text-navy/80"><Sparkles size={12} className="mt-1 shrink-0 text-mint" /> {detail.c.aiReason}</p>}
+              {detail.kind === "web" && (
+                <div>
+                  <h4 className="mb-2 text-[10.5px] font-black tracking-wide text-mist">معرفی شرکت</h4>
+                  {detail.c.profile ? <CompanyProfile profile={detail.c.profile} requestId={requestId} /> : <StartResearch domain={detail.c.domain} name={detail.c.name} requestId={requestId} />}
+                </div>
+              )}
               {((detail.kind === "internal" && detail.c.breakdown.length > 0) || (detail.kind === "web" && detail.c.breakdown && detail.c.breakdown.length > 0)) && (
                 <div>
                   <h4 className="mb-2 text-[10.5px] font-black tracking-wide text-mist">چرا این امتیاز؟</h4>
                   <ScoreBreakdown bars={detail.kind === "internal" ? detail.c.breakdown : barsFrom(detail.c.breakdown!)} />
+                  {detail.kind === "web" && <ScoreSummary items={detail.c.breakdown!} score={detail.score} />}
                 </div>
               )}
               {detail.kind === "internal" && detail.c.products.length > 0 && (
@@ -318,12 +325,6 @@ export default function Discovery() {
                     <ol className="list-decimal ps-4">{detail.c.agentLog.steps.map((st, i) => <li key={i}>{st}</li>)}</ol>
                     {detail.c.agentLog.evidenceUrls.map((u) => <a key={u} href={u} target="_blank" rel="noopener noreferrer" dir="ltr" className="block truncate text-vio hover:underline">{u}</a>)}
                   </div>
-                </div>
-              )}
-              {detail.kind === "web" && detail.c.profile && (
-                <div>
-                  <h4 className="mb-2 text-[10.5px] font-black tracking-wide text-mist">معرفی شرکت</h4>
-                  <CompanyProfile profile={detail.c.profile} requestId={requestId} />
                 </div>
               )}
             </div>
