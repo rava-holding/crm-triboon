@@ -1,4 +1,4 @@
-import { ExternalLink, Loader2, Mail, MapPin, Phone, RotateCw } from "lucide-react";
+import { ExternalLink, FlaskConical, Loader2, Mail, MapPin, Phone, RotateCw } from "lucide-react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError } from "../lib/api";
 import { formatPhone, type CompanyProfileDto } from "@triboon/shared";
@@ -59,6 +59,34 @@ function FailedResearch({ profile, requestId }: { profile: CompanyProfileDto; re
         {retry.isPending ? <Loader2 size={12} className="animate-spin motion-reduce:animate-none" /> : <RotateCw size={12} />} تلاش دوباره
       </button>
       {retry.isError && <p className="text-[10.5px] font-bold text-rose-deep">{retry.error instanceof ApiError ? retry.error.message : "شروع نشد"}</p>}
+    </div>
+  );
+}
+
+/**
+ * شرکتی که هنوز پروفایل ندارد: بعد از هر کشف فقط چند کاندید برتر (تنظیم «تعداد کاندید برای تحقیق») خودکار تحقیق می‌شوند؛
+ * برای بقیه این کارت دیده می‌شود. با کلیک، تحقیق در پس‌زمینه شروع می‌شود و همین‌جا به «در حال تحقیق…» و بعد نتیجه تبدیل می‌شود.
+ */
+export function StartResearch({ domain, name, requestId }: { domain: string; name?: string | null; requestId?: number }) {
+  const qc = useQueryClient();
+  const start = useMutation({
+    mutationFn: () => api("/discovery/profile", { method: "POST", body: { domain, ...(name ? { name } : {}), ...(requestId ? { requestId } : {}) } }),
+    onSuccess: () => Promise.all([qc.invalidateQueries({ queryKey: ["discovery"] }), qc.invalidateQueries({ queryKey: ["suppliers"] })]),
+  });
+  const busy = start.isPending || start.isSuccess;
+  return (
+    <div className="flex items-start gap-3 rounded-2xl border border-dashed border-vio/30 bg-vio/5 p-3.5">
+      <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-vio/10 text-vio"><FlaskConical size={17} /></span>
+      <div className="min-w-0 flex-1 space-y-2">
+        <div>
+          <p className="text-[12px] font-black text-navy-deep">هنوز دربارهٔ این شرکت تحقیق نشده</p>
+          <p className="mt-0.5 text-[11px] font-bold leading-5 text-mist">معرفی برند، تلفن و ایمیل، شبکه‌های اجتماعی و آدرس را از سایت و وب درمی‌آورد. چند ده ثانیه طول می‌کشد و هزینه‌اش ناچیز است.</p>
+        </div>
+        <button type="button" onClick={() => start.mutate()} disabled={busy} className="btn-triboon inline-flex items-center gap-1.5 px-4 py-1.5 text-[11.5px] disabled:opacity-70">
+          {busy ? <><Loader2 size={13} className="animate-spin motion-reduce:animate-none" /> در حال شروع…</> : <><FlaskConical size={13} /> تحقیق دربارهٔ این شرکت</>}
+        </button>
+        {start.isError && <p className="text-[10.5px] font-bold text-rose-deep">{start.error instanceof ApiError ? start.error.message : "شروع نشد"}</p>}
+      </div>
     </div>
   );
 }
