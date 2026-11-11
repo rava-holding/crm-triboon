@@ -55,7 +55,10 @@ export async function suggestForRequest(deps: AppDeps, input: { title: string; k
     : (products.find((p) => p.categoryId != null)?.categoryId ?? null);
   // پیشنهاد ساخت محصول تازه فقط وقتی هیچ محصول کاتالوگی نخورد و نامش واقعاً تازه است؛ ساخت فقط با تأیید کاربر انجام می‌شود
   let proposal: CatalogProposal | null = null;
-  const np = r.newProduct;
+  // اگر مدل پیشنهاد نداد (مدل‌های سبک گاهی فیلد را جا می‌اندازند)، از خود عنوان نام کلی می‌سازیم: کلمه‌های دارای عدد و واحد حذف می‌شوند
+  const fromTitle = input.title.split(/\s+/).filter((w) => w.length >= 2 && !/[0-9۰-۹٠-٩]/.test(w)).slice(0, 4).join(" ");
+  const np = r.newProduct && typeof r.newProduct.name === "string" && r.newProduct.name.trim()
+    ? r.newProduct : (!products.length && fromTitle ? { name: fromTitle, categoryId: categoryId } : null);
   if (!products.length && np && typeof np.name === "string") {
     const name = np.name.replace(/\s+/g, " ").trim().slice(0, 80);
     const key = squashKey(name);

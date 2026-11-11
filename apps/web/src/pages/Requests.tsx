@@ -410,6 +410,8 @@ function NewRequestForm({ onDirty, onCancel }: { onDirty: (d: boolean) => void; 
   const [aiNote, setAiNote] = useState<string | null>(null);
   // محصولی که در کاتالوگ نبود و هوش مصنوعی ساختنش را پیشنهاد داده؛ فقط با تأیید کاربر ساخته می‌شود
   const [proposal, setProposal] = useState<{ name: string; categoryId: number | null; categoryName: string | null } | null>(null);
+  const [propName, setPropName] = useState("");
+  useEffect(() => { setPropName(proposal?.name ?? ""); }, [proposal]);
   const addProposal = useMutation({
     mutationFn: (p: { name: string; categoryId: number | null }) => api<ProductLite>("/catalog/products", { method: "POST", body: { name: p.name, categoryId: p.categoryId } }),
     onSuccess: (prod) => {
@@ -562,10 +564,12 @@ function NewRequestForm({ onDirty, onCancel }: { onDirty: (d: boolean) => void; 
           {proposal && (
             <div role="group" aria-label="پیشنهاد محصول تازه" className="mt-2 rounded-2xl border border-gold/30 bg-gold/10 px-3.5 py-3">
               <p className="text-[11.5px] font-bold leading-6 text-navy">
-                چنین محصولی در کاتالوگ نیست. «<b className="font-black text-navy-deep">{proposal.name}</b>» {proposal.categoryName ? <>در دستهٔ «<b className="font-black text-navy-deep">{proposal.categoryName}</b>» </> : null}ساخته شود؟
+                چنین محصولی در کاتالوگ نیست. «<b className="font-black text-navy-deep">{propName}</b>» {proposal.categoryName ? <>در دستهٔ «<b className="font-black text-navy-deep">{proposal.categoryName}</b>» </> : null}ساخته شود؟
               </p>
+              <input value={propName} onChange={(e) => setPropName(e.target.value)} aria-label="نام محصول تازه" maxLength={80}
+                className="field mt-2 w-full py-1.5 text-[12px]" placeholder="نام محصول" />
               <div className="mt-2 flex flex-wrap items-center gap-2">
-                <button type="button" onClick={() => addProposal.mutate({ name: proposal.name, categoryId: proposal.categoryId })} disabled={addProposal.isPending}
+                <button type="button" onClick={() => addProposal.mutate({ name: propName.trim(), categoryId: proposal.categoryId })} disabled={propName.trim().length < 2 || addProposal.isPending} 
                   className="inline-flex items-center gap-1.5 rounded-full bg-gold px-3.5 py-1.5 text-[11.5px] font-extrabold text-slate-900 transition hover:brightness-110 disabled:opacity-60">
                   {addProposal.isPending ? <Loader2 size={12} className="animate-spin" /> : <Plus size={12} />} بله، بساز و انتخاب کن
                 </button>
