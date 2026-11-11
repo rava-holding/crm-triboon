@@ -16,6 +16,7 @@ import { MARKETPLACE_QUERIES, loadRequestForQuery, resolveQueries } from "./quer
 import { loadNeed } from "../scoring/need";
 import { enrichTopCandidates } from "./enrich";
 import { runHistoryStage } from "./history";
+import { attachSeoFacts } from "../scoring/seo";
 import { attachAiAnswers, attachSiteText, buildFacts, rankAll, type RawCandidate } from "../scoring/rank";
 import { heartbeatMs, claimNextJob, enqueueJob, reclaimStaleJobs, type DiscoveryJob } from "./queue";
 
@@ -402,6 +403,11 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
         try { facts[i].crmCustomer = !!(await crm.findCustomer({ domain: t.raw.domain, name: t.raw.name })); } catch { /* CRM در دسترس نیست */ }
       }));
     }
+  }
+  // بک‌لینک/رپورتاژ: چند جست‌وجو و خواندن صفحه برای هر کاندید؛ فقط برای برترین‌ها (seo.checkTop) و فقط اگر معیارش در پروفایل روشن است
+  if (cfg.criteria.some((c) => c.enabled && c.kind === "seo_activity") && !signal?.aborted) {
+    const top = rankAll(cfg, fresh, facts, { keepExcluded: true }).filter((t) => !t.excluded);
+    await attachSeoFacts(deps, top.map((t) => ({ domain: t.raw.domain, name: t.raw.name, set: (s) => { t.raw.seo = s; facts[fresh.indexOf(t.raw)].seo = s; } })), signal);
   }
   const ranked = rankAll(cfg, fresh, facts);
   if (fresh.length) {
