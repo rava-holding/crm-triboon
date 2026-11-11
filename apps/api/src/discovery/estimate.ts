@@ -6,6 +6,7 @@ import { aiUsage, discoveryCandidates, discoveryJobs } from "../db/schema";
 import { readSetting } from "../routes/settings";
 import { AI_BATCH } from "../scoring/rank";
 import { listAiModels } from "./aisearch";
+import { collectInternalCandidates } from "./history";
 
 /**
  * برآورد هزینهٔ دلاریِ یک کشف پیش از شروع. هر مرحلهٔ پولی جدا حساب می‌شود:
@@ -34,7 +35,7 @@ const DEFAULT_CANDIDATES = 60;
 
 const round = (n: number) => Math.round(n * 1e4) / 1e4;
 
-export async function estimateDiscovery(deps: AppDeps, _requestId: number, cfg: ScoringConfig, opts: { phrases?: number; generateQueries?: boolean; queryModel?: string; scoringModel?: string; profileModel?: string } = {}): Promise<Estimate> {
+export async function estimateDiscovery(deps: AppDeps, requestId: number, cfg: ScoringConfig, opts: { phrases?: number; generateQueries?: boolean; queryModel?: string; scoringModel?: string; profileModel?: string } = {}): Promise<Estimate> {
   const { db } = deps;
   const ai = await aiConfig(deps);
   if (!ai) return { usdMin: 0, usdTypical: 0, usdMax: 0, basis: "price", items: [] };
@@ -79,9 +80,11 @@ export async function estimateDiscovery(deps: AppDeps, _requestId: number, cfg: 
     const lastJobs = await db.select({ id: discoveryJobs.id }).from(discoveryJobs).where(eq(discoveryJobs.kind, "builtin")).orderBy(desc(discoveryJobs.id)).limit(20);
     let expected = DEFAULT_CANDIDATES;
     if (lastJobs.length >= 3) {
-      const [r] = await db.select({ n: sql<number>`count(*)::int` }).from(discoveryCandidates).where(sql`${discoveryCandidates.jobId} in (${sql.join(lastJobs.map((j) => sql`${j.id}`), sql`, `)})`);
+      // فقط نتیجه‌های وب؛ تأمین‌کننده‌های داخلی جدا و با شمار واقعی همین نیاز اضافه می‌شوند
+      const [r] = await db.select({ n: sql<number>`count(*)::int` }).from(discoveryCandidates).where(sql`${discoveryCandidates.jobId} in (${sql.join(lastJobs.map((j) => sql`${j.id}`), sql`, `)}) and ${discoveryCandidates.source} !~ '(^|[+])(history|internal)([+]|$)'`);
       expected = Math.max(10, Math.round((r?.n ?? 0) / lastJobs.length));
     }
+    try { expected += (await collectInternalCandidates(deps, { requestId, cfg })).raws.length; } catch { /* برآورد بدون داخلی‌ها */ }
     expected = Math.min(expected, 120);
     const batches = Math.ceil(expected / AI_BATCH);
     const sModel = opts.scoringModel ?? ai.model;

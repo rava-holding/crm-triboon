@@ -831,10 +831,10 @@ export function MultiChips({ value, onChange, options, ariaLabel }: { value: str
  * در یک portal با موقعیت ثابت رسم می‌شود تا زیر پنجره‌های شناور (Modal/Drawer با overflow) نرود و بریده نشود؛
  * اگر پایین جا نبود به بالای دکمه می‌رود و از لبه‌های صفحه بیرون نمی‌زند. `align` فقط برای سازگاری با کدهای قبلی است.
  */
-export function HoverTip({ text, children }: { text: string; children: ReactElement<{ "aria-describedby"?: string }>; align?: "center" | "start" | "end" }) {
+export function HoverTip({ text, children, side, arrow }: { text: string; children: ReactElement<{ "aria-describedby"?: string }>; align?: "center" | "start" | "end"; /** top: همیشه بالای عنصر؛ پیش‌فرض خودکار */ side?: "top"; /** پیکان کوچک از کادر به سمت عنصر */ arrow?: boolean }) {
   const id = useId();
   const host = useRef<HTMLSpanElement>(null);
-  const [tip, setTip] = useState<{ x: number; y: number; up: boolean } | null>(null);
+  const [tip, setTip] = useState<{ x: number; y: number; up: boolean; ax: number } | null>(null);
   const long = text.length > 36;
   const show = () => {
     const el = host.current;
@@ -843,8 +843,11 @@ export function HoverTip({ text, children }: { text: string; children: ReactElem
     const half = long ? 128 : Math.min(text.length * 3.4 + 14, 128);
     const lines = long ? Math.ceil((text.length * 5.8) / 228) : 1;
     const height = lines * 24 + 16;
-    const up = r.bottom + height + 14 > window.innerHeight;
-    setTip({ x: Math.min(Math.max(r.left + r.width / 2, half + 8), window.innerWidth - half - 8), y: up ? r.top - 8 : r.bottom + 8, up });
+    const gap = arrow ? 12 : 8; // با پیکان کمی فاصلهٔ بیشتر تا نوک پیکان به عنصر برسد
+    const up = side === "top" ? r.top - height - gap > 8 : r.bottom + height + 14 > window.innerHeight;
+    const cx = r.left + r.width / 2;
+    const x = Math.min(Math.max(cx, half + 8), window.innerWidth - half - 8);
+    setTip({ x, y: up ? r.top - gap : r.bottom + gap, up, ax: cx - x });
   };
   const hide = () => setTip(null);
   useEffect(() => {
@@ -861,6 +864,10 @@ export function HoverTip({ text, children }: { text: string; children: ReactElem
         <span role="tooltip" id={id} style={{ left: tip.x, top: tip.y, transform: `translate(-50%, ${tip.up ? "-100%" : "0"})` }}
           className={`popover pointer-events-none fixed z-[200] ${long ? "w-64" : "w-max"} max-w-[80vw] rounded-xl px-3 py-2 text-start text-[11px] font-bold leading-6 text-navy`}>
           {text}
+          {arrow && (
+            <span aria-hidden="true" style={{ left: `calc(50% + ${tip.ax}px)` }}
+              className={`absolute size-2.5 -translate-x-1/2 rotate-45 bg-inherit ${tip.up ? "-bottom-[5px] border-b border-e" : "-top-[5px] border-t border-s"} border-[inherit]`} />
+          )}
         </span>,
         document.body,
       )}

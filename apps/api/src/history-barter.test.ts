@@ -1,13 +1,16 @@
 import { randomBytes } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { eq, sql } from "drizzle-orm";
+import { sql } from "drizzle-orm";
+import { vi } from "vitest";
 import { defaultScoringConfig, normalizeProgress, emptyJobProgress } from "@triboon/shared";
 import { createApp } from "./app";
 import { createDb } from "./db/client";
 import { runMigrations } from "./db/migrate";
 import { seed } from "./db/seed";
 import { discoveryCandidates, discoveryJobs } from "./db/schema";
-import { runHistoryStage } from "./discovery/history";
+import { collectInternalCandidates } from "./discovery/history";
+import { checkSeoActivity, clearSeoCache } from "./scoring/seo";
+import { seoChecks } from "./db/schema";
 
 const url = process.env.TEST_DATABASE_URL;
 
@@ -57,22 +60,49 @@ describe.skipIf(!url)("barter history (integration)", () => {
     expect((await call("/discovery/profile", { method: "PUT", cookie: admin, body: { domain: "x.ir", summary: "کوتاه" } })).status).toBe(400);
   });
 
-  it("history stage scores past barter vendors that fit the need and saves them as candidates once", async () => {
+  it("collects internal suppliers close to the need (barter ones tagged), skips unrelated, group-only and already-pipelined ones", async () => {
     const prod = await json(await call("/catalog/products", { method: "POST", cookie: admin, body: { name: "ناهار شرکتی" } }));
     const sup = await json(await call("/suppliers", { method: "POST", cookie: admin, body: { name: "ناهار سبز", domain: "nahar-sabz.ir", yektanetBarter: true, productIds: [prod.id] } }));
     const other = await json(await call("/suppliers", { method: "POST", cookie: admin, body: { name: "بدون سابقه", domain: "no-history.ir", productIds: [prod.id] } }));
+    const unrelatedProd = await json(await call("/catalog/products", { method: "POST", cookie: admin, body: { name: "دستگاه ذوب طلا" } }));
+    const unrelated = await json(await call("/suppliers", { method: "POST", cookie: admin, body: { name: "طلاسازی", domain: "tala-saz.ir", productIds: [unrelatedProd.id] } }));
     const req = await json(await call("/requests", { method: "POST", cookie: admin, body: { title: "ناهار همکاران", productIds: [prod.id] } }));
-    const [job] = await db.insert(discoveryJobs).values({ requestId: req.id, query: "ناهار", status: "done" }).returning({ id: discoveryJobs.id });
     const logs: string[] = [];
-    const first = await runHistoryStage(deps, { jobId: job.id, requestId: req.id, cfg: defaultScoringConfig(), log: (m) => logs.push(m), skipAi: true });
-    expect(first.considered).toBeGreaterThanOrEqual(1);
-    const rows = await db.select().from(discoveryCandidates).where(eq(discoveryCandidates.requestId, req.id));
-    const mine = rows.find((r) => r.domain === "nahar-sabz.ir");
-    expect(mine).toMatchObject({ source: "history", existingSupplierId: sup.id });
-    expect(mine!.score).toBeGreaterThan(0);
-    expect(rows.some((r) => r.existingSupplierId === other.id)).toBe(false); // بدون سابقهٔ تهاتر
-    const again = await runHistoryStage(deps, { jobId: job.id, requestId: req.id, cfg: defaultScoringConfig(), log: () => undefined, skipAi: true });
-    expect(again.considered).toBe(0); // قبلاً کاندید شده‌اند
+    const first = await collectInternalCandidates(deps, { requestId: req.id, cfg: defaultScoringConfig(), log: (m) => logs.push(m) });
+    const byId = new Map(first.raws.map((r) => [r.existingSupplierId, r]));
+    expect(byId.get(sup.id)?.sources).toEqual(["history"]); // سابقهٔ تهاتر یکتانت
+    expect(byId.get(other.id)?.sources).toEqual(["internal"]); // هم‌محصول ولی بدون سابقه، حالا هم وارد می‌شود
+    expect(byId.has(unrelated.id)).toBe(false); // نامرتبط
+    expect(first.barter).toBeGreaterThanOrEqual(1);
+    // کاندید همین نیاز دوباره جمع نمی‌شود، سرنخ‌دار هم نه
+    const [job] = await db.insert(discoveryJobs).values({ requestId: req.id, query: "ناهار", status: "done" }).returning({ id: discoveryJobs.id });
+    await db.insert(discoveryCandidates).values({ jobId: job.id, requestId: req.id, name: "ناهار سبز", domain: "nahar-sabz.ir", source: "history", score: 50, existingSupplierId: sup.id });
+    await call(`/requests/${req.id}/leads`, { method: "POST", cookie: admin, body: { supplierIds: [other.id] } });
+    const second = await collectInternalCandidates(deps, { requestId: req.id, cfg: defaultScoringConfig() });
+    expect(second.raws.some((r) => r.existingSupplierId === sup.id)).toBe(false);
+    expect(second.raws.some((r) => r.existingSupplierId === other.id)).toBe(false);
+  });
+
+  it("backlink check is cached in the database for 30 days: no second lookup, but a stale row is checked again", async () => {
+    await call("/settings/seo.openPageRankKey", { method: "PUT", cookie: admin, body: { value: "opr-test-key" } });
+    let lookups = 0;
+    vi.stubGlobal("fetch", async (input: string | URL | Request) => {
+      if (String(input).includes("openpagerank.com")) { lookups++; return Response.json({ response: [{ status_code: 200, page_rank_decimal: 4.2 }] }); }
+      throw new Error("ENOTFOUND");
+    });
+    try {
+      const first = await checkSeoActivity(deps, "cache-me.ir", "کش‌می");
+      expect(first?.opr).toBe(4.2);
+      expect(lookups).toBe(1);
+      clearSeoCache(); // مثل ری‌استارت سرور: فقط کش دیتابیس می‌ماند
+      expect((await checkSeoActivity(deps, "cache-me.ir", "کش‌می"))?.opr).toBe(4.2);
+      expect(lookups).toBe(1);
+      // یک ماه (و یک روز) بعد دوباره بررسی می‌شود
+      await db.update(seoChecks).set({ checkedAt: new Date(Date.now() - 31 * 86_400_000) }).where(sql`domain = 'cache-me.ir'`);
+      clearSeoCache();
+      await checkSeoActivity(deps, "cache-me.ir", "کش‌می");
+      expect(lookups).toBe(2);
+    } finally { vi.unstubAllGlobals(); }
   });
 
   it("old progress without the history stage is normalised", () => {

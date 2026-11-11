@@ -4,12 +4,16 @@ import { readSecret, readSetting } from "../routes/settings";
 import { rawWebSearch, type WebHit } from "../discovery/websearch";
 import { reachSearch } from "../integrations/reach";
 import { htmlAnchors, safeFetch } from "../lib/safe-fetch";
+import { eq } from "drizzle-orm";
+import { seoChecks } from "../db/schema";
 
 /* ---------- بررسی بک‌لینک / رپورتاژ یک دامنه ----------
  * وب‌سرچ برای صفحه‌هایی که از دامنه حرف می‌زنند → خواندن صفحه و تأیید لینک واقعی (href) به دامنه → تشخیص رپورتاژ.
- * Open PageRank (اختیاری، رایگان) اعتبار دامنه را می‌دهد. نتیجه ۷ روز در حافظه کش می‌شود. */
+ * Open PageRank (اختیاری، رایگان) اعتبار دامنه را می‌دهد. نتیجه در دیتابیس ۳۰ روز (و در حافظه هم‌زمان) کش می‌شود تا کشف‌های بعدی و ری‌استارت دوباره نگردند. */
 
-const TTL = 7 * 86_400_000;
+const TTL = 30 * 86_400_000;
+/** بررسی‌نشدنی (تنظیم جست‌وجو نبود) زود دوباره امتحان می‌شود تا با تنظیم‌شدن جست‌وجو معیار کار کند */
+const TTL_EMPTY = 3 * 86_400_000;
 const MAX_PAGES = 8;
 const cache = new Map<string, { at: number; facts: SeoFacts | null }>();
 export const clearSeoCache = () => cache.clear();
@@ -53,7 +57,15 @@ export async function checkSeoActivity(deps: AppDeps, rawDomain: string | null, 
   const domain = rawDomain ? normalizeDomain(rawDomain) : null;
   if (!domain) return null;
   const hit = cache.get(domain);
-  if (hit && Date.now() - hit.at < TTL) return hit.facts;
+  if (hit && Date.now() - hit.at < (hit.facts ? TTL : TTL_EMPTY)) return hit.facts;
+  // کش ماندگار: بررسی کمتر از ۳۰ روز پیش (یا ۳ روز برای بی‌نتیجه) دوباره انجام نمی‌شود
+  try {
+    const [row] = await deps.db.select().from(seoChecks).where(eq(seoChecks.domain, domain)).limit(1);
+    if (row && Date.now() - row.checkedAt.getTime() < (row.facts ? TTL : TTL_EMPTY)) {
+      cache.set(domain, { at: row.checkedAt.getTime(), facts: row.facts ?? null });
+      return row.facts ?? null;
+    }
+  } catch { /* کش اختیاری است */ }
 
   const name = brand.replace(/["']/g, "").trim().slice(0, 60);
   const queries = [`"${domain}" رپورتاژ`, `"${domain}" -site:${domain}`, ...(name && name !== domain ? [`"${name}" رپورتاژ آگهی`] : [])];
@@ -87,6 +99,10 @@ export async function checkSeoActivity(deps: AppDeps, rawDomain: string | null, 
     facts = { referringHosts: referring, reportageHosts: reportage, opr, samples };
   }
   cache.set(domain, { at: Date.now(), facts });
+  try {
+    await deps.db.insert(seoChecks).values({ domain, facts, checkedAt: new Date() })
+      .onConflictDoUpdate({ target: seoChecks.domain, set: { facts, checkedAt: new Date() } });
+  } catch { /* کش اختیاری است */ }
   if (cache.size > 500) cache.delete(cache.keys().next().value!);
   return facts;
 }
