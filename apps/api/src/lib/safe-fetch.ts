@@ -205,3 +205,61 @@ export function* htmlAnchors(html: string): Generator<[string, string]> {
     if (href) yield [href, label];
   }
 }
+
+/** همهٔ بلاک‌های `<tag …>…</tag>` حذف می‌شوند (پیمایش خطی، بدون regex پرهزینه روی HTML بزرگ). بلاک بی‌پایان تا انتها بریده می‌شود. */
+function removeBlocks(html: string, tags: string[]): string {
+  let out = html;
+  for (const tag of tags) {
+    let lower = out.toLowerCase();
+    let from = 0;
+    const open = `<${tag}`, close = `</${tag}`;
+    const pieces: string[] = [];
+    for (let guard = 0; guard < 500; guard++) {
+      const at = lower.indexOf(open, from);
+      const next = at === -1 ? "" : lower[at + open.length];
+      if (at === -1) { pieces.push(out.slice(from)); break; }
+      if (next && !/[\s>/]/.test(next)) { pieces.push(out.slice(from, at + open.length)); from = at + open.length; continue; }
+      pieces.push(out.slice(from, at));
+      const end = lower.indexOf(close, at);
+      if (end === -1) break;
+      const gt = lower.indexOf(">", end);
+      from = gt === -1 ? out.length : gt + 1;
+    }
+    out = pieces.join("");
+    lower = "";
+  }
+  return out;
+}
+
+/** فقط محتوای اصلی صفحه: منو، سربرگ، فوتر، سایدبار و اسکریپت/استایل حذف می‌شوند تا لینک‌های فوتر و بلاگ‌رول شمرده نشوند. */
+export function mainContentHtml(html: string): string {
+  return removeBlocks(html, ["script", "style", "noscript", "nav", "footer", "header", "aside"]);
+}
+
+export interface HtmlLink { href: string; label: string; rel: string | null }
+/** مثل htmlAnchors ولی با rel هر لینک. */
+export function* htmlLinks(html: string): Generator<HtmlLink> {
+  const lower = html.toLowerCase();
+  let i = 0, n = 0;
+  while (n < 2000) {
+    const at = lower.indexOf("<a", i);
+    if (at === -1) return;
+    const gt = lower.indexOf(">", at);
+    if (gt === -1 || gt - at > 2000) { i = at + 2; continue; }
+    const ch = lower[at + 2];
+    if (ch !== " " && ch !== "\n" && ch !== "\t") { i = at + 2; continue; }
+    const tag = html.slice(at, gt);
+    const href = tag.match(/href\s*=\s*["']([^"']{1,1000})["']/i)?.[1];
+    const rel = tag.match(/rel\s*=\s*["']([^"']{0,100})["']/i)?.[1] ?? null;
+    const close = lower.indexOf("</a", gt);
+    const label = close === -1 ? "" : html.slice(gt + 1, Math.min(close, gt + 201));
+    i = gt + 1; n++;
+    if (href) yield { href, label, rel };
+  }
+}
+
+/** عنوان صفحه و اولین تیتر (h1) برای تشخیص رپورتاژ. */
+export function pageHeadings(html: string): { title: string | null; heading: string | null } {
+  const grab = (re: RegExp) => html.slice(0, 200_000).match(re)?.[1]?.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim().slice(0, 300) || null;
+  return { title: grab(/<title[^>]*>([\s\S]{0,400}?)<\/title>/i), heading: grab(/<h1[^>]*>([\s\S]{0,600}?)<\/h1>/i) };
+}

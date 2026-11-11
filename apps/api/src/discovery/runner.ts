@@ -447,8 +447,16 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   else {
     tracker.start("seo", "جست‌وجوی رپورتاژ و بک‌لینک");
     const top = rankAll(cfg, fresh, facts, { keepExcluded: true }).filter((t) => !t.excluded);
-    const found = await attachSeoFacts(deps, top.map((t) => ({ domain: t.raw.domain, name: t.raw.name, set: (s) => { t.raw.seo = s; facts[fresh.indexOf(t.raw)].seo = s; } })), signal, (done, total) => tracker.step("seo", done, total, "جست‌وجوی رپورتاژ و بک‌لینک"));
-    tracker.finish("seo", `برای ${faNum(found)} فروشگاه نشانهٔ رپورتاژ یا بک‌لینک بررسی شد`);
+    const r = await attachSeoFacts(deps, top.map((t) => ({
+      domain: t.raw.domain, name: t.raw.name,
+      set: (s) => { t.raw.seo = s; facts[fresh.indexOf(t.raw)].seo = s; },
+      fail: (why) => { facts[fresh.indexOf(t.raw)].seoNote = why; },
+    })), signal, (done, total) => tracker.step("seo", done, total, "جست‌وجوی رپورتاژ و بک‌لینک"));
+    const why = [...new Set(r.failed.map((f) => f.reason))].join("؛ ");
+    if (r.noSearch) tracker.skip("seo", "جست‌وجوی وب در تنظیمات فعال نیست؛ رپورتاژ بررسی نشد");
+    else if (r.total && !r.ok) tracker.fail("seo", `هیچ‌کدام از ${faNum(r.total)} فروشگاه بررسی نشد: ${why}`);
+    else tracker.finish("seo", `از ${faNum(r.total)} فروشگاه، ${faNum(r.ok)} بررسی شد (${faNum(r.withSignal)} با نشانهٔ لینک یا رپورتاژ)${r.failed.length ? `؛ ${faNum(r.failed.length)} ناموفق: ${why}` : ""}`);
+    if (r.failed.length) log(`بک‌لینک و رپورتاژ: ${faNum(r.failed.length)} از ${faNum(r.total)} فروشگاه بررسی نشد (${why}); کشف بعدی دوباره امتحان می‌کند`);
   }
   const ranked = rankAll(cfg, fresh, facts);
   if (fresh.length) {

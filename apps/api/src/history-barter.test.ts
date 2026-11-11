@@ -98,25 +98,43 @@ describe.skipIf(!url)("barter history (integration)", () => {
     expect(ids).not.toContain(giftShop.id); // فقط یک کلمهٔ مشترک
   });
 
-  it("backlink check is cached in the database for 30 days: no second lookup, but a stale row is checked again", async () => {
+  it("backlink check: a failed or unconfigured search is never cached; a good result is cached 30 days in the database", async () => {
     await call("/settings/seo.openPageRankKey", { method: "PUT", cookie: admin, body: { value: "opr-test-key" } });
-    let lookups = 0;
+    // جست‌وجو تنظیم نیست: معیار بررسی نمی‌شود و چیزی ماندگار نمی‌شود
+    clearSeoCache();
+    const none = await checkSeoActivity(deps, "cache-me.ir", "کش‌می");
+    expect(none).toMatchObject({ facts: null, status: "no_search" });
+    expect(await db.select().from(seoChecks).where(sql`domain = 'cache-me.ir'`)).toHaveLength(0);
+
+    for (const [k, v] of [["discovery.webSearchProvider", "google_cse"], ["discovery.webSearchKey", "k"], ["discovery.googleCx", "cx"]]) await call(`/settings/${k}`, { method: "PUT", cookie: admin, body: { value: v } });
+    let searches = 0, oprCalls = 0, searchFails = true;
     vi.stubGlobal("fetch", async (input: string | URL | Request) => {
-      if (String(input).includes("openpagerank.com")) { lookups++; return Response.json({ response: [{ status_code: 200, page_rank_decimal: 4.2 }] }); }
+      const u = String(input);
+      if (u.includes("googleapis.com")) { searches++; return searchFails ? new Response("{}", { status: 500 }) : Response.json({ items: [{ link: "https://cache-me.ir/about", title: "درباره" }] }); }
+      if (u.includes("openpagerank.com")) { oprCalls++; return Response.json({ response: [{ status_code: 200, domain: "cache-me.ir", page_rank_decimal: 4.2 }] }); }
       throw new Error("ENOTFOUND");
     });
     try {
-      const first = await checkSeoActivity(deps, "cache-me.ir", "کش‌می");
-      expect(first?.opr).toBe(4.2);
-      expect(lookups).toBe(1);
+      // جست‌وجو خطا می‌دهد (هر پرسش یک بار دوباره امتحان می‌شود): شکست است و کش نمی‌شود
+      const failed = await checkSeoActivity(deps, "cache-me.ir", "کش‌می");
+      expect(failed).toMatchObject({ facts: null, status: "error" });
+      expect(searches).toBe(6); // ۳ عبارت × ۲ تلاش
+      expect(await db.select().from(seoChecks).where(sql`domain = 'cache-me.ir'`)).toHaveLength(0);
+
+      searchFails = false; searches = 0;
+      const ok = await checkSeoActivity(deps, "cache-me.ir", "کش‌می");
+      expect(ok.status).toBe("ok");
+      expect(ok.facts).toMatchObject({ referringHosts: 0, reportageHosts: 0, opr: 4.2 });
+      expect(searches).toBe(3);
       clearSeoCache(); // مثل ری‌استارت سرور: فقط کش دیتابیس می‌ماند
-      expect((await checkSeoActivity(deps, "cache-me.ir", "کش‌می"))?.opr).toBe(4.2);
-      expect(lookups).toBe(1);
+      expect((await checkSeoActivity(deps, "cache-me.ir", "کش‌می")).facts?.opr).toBe(4.2);
+      expect(searches).toBe(3); // جست‌وجوی تازه‌ای نشد
       // یک ماه (و یک روز) بعد دوباره بررسی می‌شود
       await db.update(seoChecks).set({ checkedAt: new Date(Date.now() - 31 * 86_400_000) }).where(sql`domain = 'cache-me.ir'`);
       clearSeoCache();
       await checkSeoActivity(deps, "cache-me.ir", "کش‌می");
-      expect(lookups).toBe(2);
+      expect(searches).toBe(6);
+      expect(oprCalls).toBe(2);
     } finally { vi.unstubAllGlobals(); }
   });
 
