@@ -6,6 +6,8 @@ import { barterRequests, categories, organizations, productAliases, products, re
 import { fail, parseBody, type AppDeps, type AppEnv } from "../context";
 import { audit } from "../lib/audit";
 import { requireAuth, requirePerm } from "../auth/middleware";
+import { suggestForRequest } from "../catalog/suggest";
+import { REQUEST_KINDS } from "@triboon/shared";
 
 /** کلیدواژه‌ها: فاصله‌های اضافه حذف، ۲ تا ۴۰ کاراکتر، یکتا با squashKey و حداکثر ۲۰ مورد. */
 export const cleanKeywords = (list: readonly string[]) =>
@@ -36,6 +38,16 @@ export function catalogRoutes(deps: AppDeps) {
     .get("/products", requirePerm("requests.create"), async (c) => {
       const rows = await db.select({ id: products.id, name: products.name, categoryId: products.categoryId }).from(products).orderBy(products.name);
       return c.json(rows);
+    })
+
+    /** پیشنهاد هوشمند محصول و دسته برای فرم نیاز (فقط از کاتالوگ؛ چیزی ذخیره نمی‌شود). */
+    .post("/suggest", requirePerm("requests.create"), async (c) => {
+      const body = await parseBody(c, z.object({ title: z.string().trim().min(2).max(200), kind: z.enum(REQUEST_KINDS).nullable().optional() }));
+      let out: Awaited<ReturnType<typeof suggestForRequest>>;
+      try { out = await suggestForRequest(deps, body); }
+      catch (e) { fail(409, e instanceof Error ? e.message : "پیشنهاد هوش مصنوعی ناموفق بود"); }
+      if (!out) fail(409, "مدل هوش مصنوعی در تنظیمات انتخاب نشده است");
+      return c.json(out);
     })
 
     .post("/products", requirePerm("requests.create"), async (c) => {

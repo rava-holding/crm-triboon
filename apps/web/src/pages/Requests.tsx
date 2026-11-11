@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Archive, ArchiveRestore, ChevronDown, ChevronLeft, ChevronRight, ClipboardList, Inbox, Plus, Radar, Search, SquarePen, UserRoundPlus, Users, X, ListFilter, ArrowUp, ArrowDown, ArrowUpDown } from "lucide-react";
+import { Archive, ArchiveRestore, ChevronDown, ChevronLeft, ChevronRight, ClipboardList, Inbox, Plus, Radar, Search, SquarePen, UserRoundPlus, Users, X, ListFilter, ArrowUp, ArrowDown, ArrowUpDown, Sparkles, Loader2 } from "lucide-react";
 import {
   REQUEST_STATUSES, tehranIsoDate, REQUEST_STATUS_LABELS, faNum, fmtDate, fmtInput, fmtShort, parseToman,
   type NewRequestBody, type Priority, type Purpose, type PurposeDto, type RequestKind, PRIORITIES, PRIORITY_LABELS, REQUEST_KINDS, REQUEST_KIND_LABELS, type RequestItemDto, type RequestPageDto, type RequestStatus, type SupplierFiltersDto,
@@ -407,6 +407,22 @@ function NewRequestForm({ onDirty, onCancel }: { onDirty: (d: boolean) => void; 
   const [files, setFiles] = useState<File[]>([]);
   const [dup, setDup] = useState<{ id: number; code: string; title: string } | null>(null);
   const [lastPickedName, setLastPickedName] = useState("");
+  const [aiNote, setAiNote] = useState<string | null>(null);
+
+  /** پیشنهاد هوشمند: فقط جاهای خالی پر می‌شود و انتخاب‌های خود کاربر عوض نمی‌شود. */
+  const suggest = useMutation({
+    mutationFn: () => api<{ products: ProductLite[]; categoryId: number | null; reason: string | null }>("/catalog/suggest", { method: "POST", body: { title: title.trim(), kind: kind || null } }),
+    onSuccess: (r) => {
+      const have = new Set(picked.map((p) => p.id));
+      const fresh = r.products.filter((p) => !have.has(p.id));
+      if (fresh.length) setPicked([...picked, ...fresh]);
+      const setCat = ops && !categoryId && r.categoryId != null;
+      if (setCat) setCategoryId(String(r.categoryId));
+      if (!fresh.length && !setCat) { setAiNote(null); toast(r.products.length || r.categoryId != null ? "چیز تازه‌ای برای افزودن نبود" : "محصول مناسبی در کاتالوگ پیدا نشد؛ خودتان انتخاب کنید", "info"); return; }
+      setAiNote(r.reason ?? "پیشنهاد هوش مصنوعی از روی عنوان و نوع نیاز");
+    },
+    onError: (e) => toast(e instanceof ApiError ? e.message : "پیشنهاد گرفته نشد", "danger"),
+  });
 
   const dirty = !!(title.trim() || picked.length || categoryId || qty.trim() || value || orgId || description.trim() || links.length || files.length);
   useEffect(() => onDirty(dirty), [dirty, onDirty]);
@@ -520,6 +536,15 @@ function NewRequestForm({ onDirty, onCancel }: { onDirty: (d: boolean) => void; 
         <Field label="محصولات" hint="اختیاری · چند محصول هم می‌شود">
           <ProductPicker value={picked} onChange={pickProducts} />
           <ProductCategoryPick productId={picked.at(-1)?.id ?? null} />
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            <button type="button" onClick={() => suggest.mutate()} disabled={suggest.isPending || title.trim().length < 4}
+              title={title.trim().length < 4 ? "اول عنوان نیاز را بنویسید" : "محصول و دسته را از روی عنوان و نوع نیاز پیشنهاد می‌دهد"}
+              className="inline-flex items-center gap-1.5 rounded-full border border-mint/40 bg-mint/10 px-3 py-1 text-[11.5px] font-extrabold text-mint-deep transition hover:bg-mint/20 disabled:cursor-not-allowed disabled:opacity-50">
+              {suggest.isPending ? <Loader2 size={12} className="animate-spin" /> : <Sparkles size={12} />}
+              پیشنهاد هوشمند
+            </button>
+            {aiNote && <span className="min-w-0 text-[10.5px] font-bold leading-5 text-mist">{aiNote}</span>}
+          </div>
         </Field>
         {ops && (
           <Field label="شرکت درخواست‌دهنده" hint="اختیاری">

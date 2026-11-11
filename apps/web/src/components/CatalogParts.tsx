@@ -48,6 +48,8 @@ export function ProductPicker({ value, onChange, ariaLabel = "محصولات" }:
   };
   return (
     <div className="space-y-2">
+      <Combobox value="" onChange={add} placeholder={value.length ? "افزودن محصول دیگر" : "انتخاب یا جست‌وجوی محصول"} createNoun="محصول" ariaLabel={ariaLabel}
+        options={(products.data ?? []).filter((p) => !taken.has(p.id)).map((p) => ({ value: String(p.id), label: p.name }))} onCreate={create} />
       {value.length > 0 && (
         <ul className="flex flex-wrap gap-1.5" aria-label={ariaLabel}>
           {value.map((p) => (
@@ -59,8 +61,6 @@ export function ProductPicker({ value, onChange, ariaLabel = "محصولات" }:
           ))}
         </ul>
       )}
-      <Combobox value="" onChange={add} placeholder={value.length ? "افزودن محصول دیگر" : "انتخاب یا جست‌وجوی محصول"} createNoun="محصول" ariaLabel={ariaLabel}
-        options={(products.data ?? []).filter((p) => !taken.has(p.id)).map((p) => ({ value: String(p.id), label: p.name }))} onCreate={create} />
     </div>
   );
 }
