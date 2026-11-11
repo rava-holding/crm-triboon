@@ -91,6 +91,22 @@ function registerPrompts(server: McpServer) {
 const unauthorized = (c: Context, msg: string, publicUrl: string) =>
   c.json({ error: msg }, 401, { "www-authenticate": `Bearer resource_metadata="${publicUrl}/.well-known/oauth-protected-resource"` });
 
+/** جریان SSE که یک بار «فهرست ابزارها عوض شد» می‌فرستد و بعد با ضربان نگه داشته می‌شود تا کلاینت قطع نشود. */
+function toolListChangedStream(signal: AbortSignal): Response {
+  const enc = new TextEncoder();
+  let timer: ReturnType<typeof setInterval> | undefined;
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(enc.encode(`event: message\ndata: ${JSON.stringify({ jsonrpc: "2.0", method: "notifications/tools/list_changed" })}\n\n`));
+      timer = setInterval(() => { try { controller.enqueue(enc.encode(": ping\n\n")); } catch { clearInterval(timer); } }, 20_000);
+      timer.unref?.();
+      signal.addEventListener("abort", () => { clearInterval(timer); try { controller.close(); } catch { /* بسته شده */ } }, { once: true });
+    },
+    cancel() { clearInterval(timer); },
+  });
+  return new Response(stream, { headers: { "content-type": "text/event-stream", "cache-control": "no-cache, no-transform", connection: "keep-alive", "x-accel-buffering": "no" } });
+}
+
 export function mcpHandler(deps: AppDeps, api: Hono<any>, authenticate: (bearer: string) => Promise<{ user: SessionUser; scope: "read" | "write"; limitKey: string } | null>, publicUrl: () => Promise<string>) {
   return async (c: Context) => {
     if (!(await mcpEnabled(deps.db))) return c.json({ error: "MCP در تنظیمات فعال نیست" }, 404);
@@ -102,6 +118,10 @@ export function mcpHandler(deps: AppDeps, api: Hono<any>, authenticate: (bearer:
     const a = await authenticate(bearer);
     if (!a) return urlToken ? c.json({ error: "پیدا نشد" }, 404) : unauthorized(c, "توکن نامعتبر یا منقضی است", await publicUrl());
     if (tokenRateLimited(`mcp:${a.limitKey}`, 300)) return c.json({ error: "تعداد درخواست‌ها بیش از حد مجاز است" }, 429);
+    // سرور بدون وضعیت است (هر درخواست یک نمونهٔ تازه)، پس بعد از هر دیپلوی نمی‌تواند به کلاینت بگوید فهرست ابزارها عوض شده.
+    // کلاینت‌های MCP کانال GET/SSE را باز می‌کنند؛ همین‌جا به‌محض باز شدن یک «list_changed» می‌فرستیم تا فهرست ابزارها
+    // بعد از هر اتصال دوباره (مثلاً پس از ری‌استارت دیپلوی) خودکار تازه شود و نیازی به Reconnect دستی نباشد.
+    if (c.req.method === "GET" && c.req.header("accept")?.includes("text/event-stream")) return toolListChangedStream(c.req.raw.signal);
     const server = buildMcpServer(deps, api, { user: a.user, scope: a.scope, bearer });
     const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     await server.connect(transport);
