@@ -23,7 +23,7 @@ import { DiscoveryStage, useDemoJob } from "./DiscoveryStage";
 
 type WebCand = WebState["candidates"][number];
 type AddedCand = WebState["added"][number];
-type ListItem = { key: string; kind: "internal"; score: number; domain: string | null; c: CandidateDto } | { key: string; kind: "web"; score: number; domain: string | null; c: WebCand } | { key: string; kind: "added"; score: number; domain: string | null; c: AddedCand } | { key: string; kind: "rejected"; score: number; domain: string | null; c: AddedCand };
+type ListItem = { key: string; kind: "internal"; score: number; domain: string | null; c: CandidateDto } | { key: string; kind: "web"; score: number; domain: string | null; c: WebCand } | { key: string; kind: "added"; score: number; domain: string | null; c: AddedCand } | { key: string; kind: "rejected"; score: number; domain: string | null; c: Omit<AddedCand, "leadId"> };
 /** مرحلهٔ پایپ‌لاین اگر این ردیف قبلاً به پایپ‌لاین اضافه شده؛ وگرنه null */
 const pipelineStage = (it: ListItem): string | null => (it.kind === "internal" ? (it.c.leadStage ? stageById(it.c.leadStage).title : null) : it.kind === "added" ? "" : null);
 /** ردیف رد شده‌ای که با دکمهٔ «بازگردانی» به صف برمی‌گردد */
@@ -33,7 +33,7 @@ export default function Discovery() {
   const [params, setParams] = useSearchParams();
   const qc = useQueryClient();
   const navigate = useNavigate();
-  const { toast } = useApp();
+  const { toast, setOpenLead } = useApp();
   const [q, setQ] = useState("");
   const [debounced, setDebounced] = useState("");
   // کلید هر ردیف: «i:<supplierId>» برای داخلی و «w:<candidateId>» برای نتیجهٔ وب
@@ -148,6 +148,8 @@ export default function Discovery() {
     onError: (e) => toast(e instanceof ApiError ? e.message : "امتیازدهی دوباره انجام نشد", "danger"),
   });
 
+  // «در پایپ‌لاین» → صفحهٔ پایپ‌لاین همین نیاز و کارت همان تأمین‌کننده باز می‌شود
+  const openInPipeline = (leadId: string | null | undefined) => { navigate(`/pipeline?request=${requestId}`); if (leadId) setOpenLead(leadId); };
   const toggle = (key: string) => setPicked((s) => { const n = new Set(s); if (n.has(key)) n.delete(key); else n.add(key); return n; });
   const r = req.data;
 
@@ -257,7 +259,7 @@ export default function Discovery() {
                       <Check size={14} />
                     </button>
                   )}
-                  <button onClick={() => it.kind !== "added" && it.kind !== "rejected" && setDetail(it)} className="min-w-0 flex-1 text-start">
+                  <button onClick={() => (inPipe !== null ? openInPipeline("leadId" in it.c ? it.c.leadId : null) : it.kind !== "rejected" && setDetail(it))} title={inPipe !== null ? "باز کردن کارت در پایپ‌لاین" : undefined} className="min-w-0 flex-1 text-start">
                     {it.kind === "rejected" ? (
                       <>
                         <div className="truncate text-[13px] font-black text-navy-deep" dir="ltr">{it.c.domain}</div>
@@ -270,7 +272,7 @@ export default function Discovery() {
                       <>
                         <div className="truncate text-[13px] font-black text-navy-deep" dir="ltr">{it.c.domain}</div>
                         <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                          <Chip tone="growth">در پایپ‌لاین</Chip>
+                          <Chip tone="growth">در پایپ‌لاین ↗</Chip>
                           <span className="truncate text-[10px] font-bold text-mist">{it.c.name}{it.c.city ? ` · ${it.c.city}` : ""}</span>
                         </div>
                       </>
@@ -278,22 +280,24 @@ export default function Discovery() {
                       <>
                         <div className="truncate text-[13px] font-black text-navy-deep">{it.c.name}</div>
                         <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                          {inPipe ? <Chip tone="growth">در پایپ‌لاین · {inPipe}</Chip> : <Chip tone="mist">داخلی</Chip>}
+                          {inPipe ? <Chip tone="growth">در پایپ‌لاین · {inPipe} ↗</Chip> : <Chip tone="mist">داخلی</Chip>}
                           {it.c.deals > 0 && <Chip tone="gold">{faNum(it.c.deals)} توافق قبلی</Chip>}
                           <span className="text-[10px] font-bold text-mist">{it.c.calls ? `${faNum(it.c.answered)} از ${faNum(it.c.calls)} تماس پاسخ داده` : "بدون سابقهٔ تماس"}</span>
                         </div>
                       </>
                     ) : (
                       <>
-                        <div className="truncate text-[13px] font-black text-navy-deep" dir="ltr">{it.c.domain}</div>
-                        <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                          {it.c.source.split("+").map((src) => (
-                            <Chip key={src} tone="vio"><span className="inline-flex items-center gap-1"><SourceLogo source={src === "serpapi" ? "google" : src} size={13} />{sourceLabel(src)}</span></Chip>
-                          ))}
+                        <div className="flex items-baseline gap-2">
+                          <span className="truncate text-[13px] font-black text-navy-deep" dir="ltr">{it.c.domain}</span>
+                          {it.c.profile?.status === "pending" && <span className="inline-flex shrink-0 items-center gap-1 text-[10px] font-extrabold text-vio" aria-live="polite"><Loader2 size={10} className="animate-spin motion-reduce:animate-none" /> در حال تحقیق</span>}
+                        </div>
+                        {(it.c.name !== it.c.domain || it.c.city) && <div className="mt-0.5 truncate text-[11px] font-bold text-mist">{it.c.name !== it.c.domain ? it.c.name : ""}{it.c.name !== it.c.domain && it.c.city ? " · " : ""}{it.c.city}</div>}
+                        <div className="mt-1.5 flex flex-wrap items-center gap-1">
                           {it.c.existing && (it.c.barterWith.length ? <BarterBadges barterWith={it.c.barterWith} compact /> : <Chip tone="gold">قبلاً در سیستم</Chip>)}
+                          {it.c.source.split("+").map((src) => (
+                            <span key={src} className="inline-flex max-w-full items-center gap-1 rounded-md bg-surface/70 px-1.5 py-0.5 text-[10px] font-bold text-mist"><SourceLogo source={src === "serpapi" ? "google" : src} size={11} /><span className="truncate">{sourceLabel(src)}</span></span>
+                          ))}
                           {it.score === 0 && <span className="truncate text-[10px] font-extrabold text-rose-deep" title={it.c.aiReason ?? undefined}>{it.c.aiReason?.startsWith("رد شد") || it.c.aiReason?.startsWith("زیر حداقل") ? it.c.aiReason : "داده کافی برای امتیاز نبود"}</span>}
-                          {it.c.profile?.status === "pending" && <span className="inline-flex items-center gap-1 text-[10px] font-extrabold text-vio" aria-live="polite"><Loader2 size={10} className="animate-spin motion-reduce:animate-none" /> در حال تحقیق</span>}
-                          <span className="truncate text-[10px] font-bold text-mist">{it.c.name}{it.c.city ? ` · ${it.c.city}` : ""}</span>
                         </div>
                       </>
                     )}
@@ -418,7 +422,7 @@ interface WebState {
   effectiveQueries: string[];
   job: { id: number; kind: string; status: "queued" | "running" | "done" | "failed" | "waiting_agent" | "cancelled"; query: string; log: string[]; aiScored: boolean; profileName: string | null; estimate: { usdTypical?: number } | null; costUsd: number | null; runs?: { source: string; found: number; error: string | null }[]; planned?: string[]; progress?: JobProgress | null; startedAt: string; finishedAt: string | null } | null;
   rejected: { id: number; name: string; domain: string; city: string | null; score: number }[];
-  added: { id: number; name: string; domain: string; city: string | null; score: number }[];
+  added: { id: number; name: string; domain: string; city: string | null; score: number; leadId: string | null }[];
   candidates: { id: number; name: string; domain: string; city: string | null; source: string; evidence: string | null; score: number; aiReason: string | null; agentLog: AgentLog | null; existing: boolean; barterWith: BarterOrg[]; breakdown: BreakdownItem[] | null; profile: CompanyProfileDto | null }[];
 }
 

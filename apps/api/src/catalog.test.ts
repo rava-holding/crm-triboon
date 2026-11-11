@@ -90,7 +90,7 @@ describe.skipIf(!url)("catalog (integration)", () => {
     expect((await call(`/catalog/products/${cam.id}`, { method: "DELETE", cookie: sara, body: {} })).status).toBe(200);
     expect((await call(`/catalog/categories/${sub2.id}`, { method: "DELETE", cookie: sara, body: {} })).status).toBe(200);
 
-    // امتیاز: هم‌محصول ۱، هم‌گروه (زیردستهٔ خواهر) ۰٫۳
+    // امتیاز: هم‌محصول ۱، هم‌دسته ۰٫۶؛ تأمین‌کنندهٔ فقط هم‌گروه (زیردستهٔ خواهر) تطابق حساب نمی‌شود و در فهرست نمی‌آید
     const sib = await json(await post("/catalog/products", sara, { name: "پروژکتور", categoryId: (await json(await post("/catalog/categories", sara, { name: "نمایشگر", parentId: top.id }))).id }));
     const s2 = await json(await post("/suppliers", sara, { name: "فروشگاه نمایش", domain: "namayesh.ir", productNames: ["پروژکتور"] }));
     const s3 = await json(await post("/suppliers", sara, { name: "فروشگاه بلندگو", domain: "boolandgoo.ir", productIds: [speaker.id] }));
@@ -99,7 +99,7 @@ describe.skipIf(!url)("catalog (integration)", () => {
     const note = (id: string) => byId.get(id)?.breakdown.find((b: any) => b.label === "تطابق محصول")?.note;
     expect(note(s1.id)).toBe("تطابق دقیق محصول");
     expect(note(s3.id)).toBe("هم‌دسته");
-    expect(note(s2.id)).toBe("هم‌گروه");
+    expect(byId.has(s2.id)).toBe(false);
     expect(sib.id).toBeGreaterThan(0);
   });
 

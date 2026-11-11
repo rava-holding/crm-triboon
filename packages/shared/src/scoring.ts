@@ -413,7 +413,9 @@ export function scoreCandidate(cfg: ScoringConfig, f: CandidateFacts): ScoreResu
     const taggedNoMatch = f.exactProduct === false || f.sameCategory === false;
     const pm = taggedNoMatch ? breakdown.find((b) => b.kind === "product_match" && b.mode === "bonus" && !b.skipped) : undefined;
     const aiVouches = cfg.criteria.some((c) => c.enabled && c.kind === "ai" && (f.external?.[c.id]?.value ?? 0) >= 0.5);
-    if (pm && pm.value === 0 && !aiVouches) { excluded = true; excludedReason = "تطابق محصول ندارد"; }
+    // فقط هم‌گروه بودن (همان دستهٔ سطح‌اول، نه محصول و نه زیردسته) تطابق نیست: «فر کامبی» و «دستگاه طلا» هر دو «تجهیزات صنعتی»‌اند
+    const groupOnly = f.sameGroup === true && !f.sameCategory && !f.exactProduct;
+    if (pm && (pm.value === 0 || groupOnly) && !aiVouches) { excluded = true; excludedReason = "تطابق محصول ندارد"; }
   }
   // سهم هر معیار bonus از ۱۰۰ بعد از نرمال‌سازی وزن‌ها
   for (const b of breakdown) {
