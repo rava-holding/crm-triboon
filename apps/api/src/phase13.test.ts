@@ -6,6 +6,7 @@ import { createServer } from "./server";
 import { createDb } from "./db/client";
 import { runMigrations } from "./db/migrate";
 import { seed } from "./db/seed";
+import { ensureDefaultProfile } from "./scoring/profiles";
 import { resetAiModelCache } from "./discovery/aisearch";
 import { drainQueue } from "./discovery/runner";
 import { reclaimStaleJobs, requestCancel } from "./discovery/queue";
@@ -110,6 +111,9 @@ describe.skipIf(!url)("discovery queue, parallel sources, ranking, clarification
     await db.execute(sql`drop schema if exists public cascade; drop schema if exists drizzle cascade; create schema public;`);
     await runMigrations(db);
     await seed(db, { username: "admin", password: "admin-pass-123", name: "مدیر" });
+    // این تست‌ها خواندن سایت را نمی‌سنجند و شبکه ساختگی است؛ پروفایل پیش‌فرض بی‌خواندن سایت می‌ماند
+    await ensureDefaultProfile(db);
+    await db.execute(sql`update scoring_profiles set config = jsonb_set(config, '{fetchSites}', 'false'::jsonb) where is_default`);
     admin = (await req("/api/auth/login", { method: "POST", body: { username: "admin", password: "admin-pass-123" } })).headers.get("set-cookie")!.split(";")[0];
     await setKey("ai.openrouterApiKey", "sk-or-test");
     await setKey("ai.model", "x/default");

@@ -68,6 +68,8 @@ export const SETTINGS: SettingDef[] = [
   },
   { key: "discovery.extraSearchUrl", section: "discovery", label: "منبع سفارشی (اختیاری)", type: "url", default: "", hint: "آدرس صفحهٔ نتایج هر سایت با {q}؛ دامنه‌های بیرونی لینک‌ها کاندید می‌شوند. خالی = غیرفعال." },
   { key: "discovery.enrichTop", section: "discovery", label: "تعداد کاندید برای تحقیق دربارهٔ شرکت", type: "number", default: 20, min: 0, hint: "بعد از هر کشف، این تعداد کاندید برتر در پس‌زمینه تحقیق می‌شوند: معرفی برند، تماس‌ها، شبکه‌های اجتماعی و آدرس‌ها. ۰ = خاموش." },
+  { key: "seo.openPageRankKey", section: "discovery", label: "کلید Open PageRank (اختیاری)", type: "secret", default: null, hint: "برای معیار «بک‌لینک و رپورتاژ»؛ نمرهٔ اعتبار دامنه را رایگان می‌دهد. بدون کلید فقط لینک‌های پیداشده از وب شمرده می‌شود." },
+  { key: "seo.checkTop", section: "discovery", label: "تعداد کاندید برای بررسی بک‌لینک/رپورتاژ", type: "number", default: 10, min: 0, hint: "برای هر کاندید چند جست‌وجوی وب و خواندن چند صفحه انجام می‌شود؛ ۰ = خاموش. نیاز به جست‌وجوی گوگل یا agent-reach دارد." },
   { key: "ai.openrouterApiKey", section: "ai", label: "کلید API اوپن‌روتر", type: "secret", default: null, hint: "حساب را تریبون شارژ می‌کند." },
   { key: "ai.model", section: "ai", label: "مدل", type: "string", default: "", hint: "شناسهٔ مدل در OpenRouter؛ بدون مدل و کلید، امتیاز هوش مصنوعی خاموش است." },
   { key: "ai.fallbackModel", section: "ai", label: "مدل پشتیبان", type: "string", default: "", hint: "اگر مدل اصلی خطا بدهد یا در دسترس نباشد، OpenRouter خودش این مدل را امتحان می‌کند. خالی = بدون پشتیبان." },

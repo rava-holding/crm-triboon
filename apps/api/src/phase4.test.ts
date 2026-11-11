@@ -5,6 +5,7 @@ import { createApp } from "./app";
 import { createDb } from "./db/client";
 import { runMigrations } from "./db/migrate";
 import { seed } from "./db/seed";
+import { ensureDefaultProfile } from "./scoring/profiles";
 import { users } from "./db/schema";
 import { hashPassword } from "./lib/password";
 import { parseJsonReply } from "./ai/llm";
@@ -106,6 +107,9 @@ describe.skipIf(!url)("web discovery with AI scoring", () => {
     await db.execute(sql`drop schema if exists public cascade; drop schema if exists drizzle cascade; create schema public;`);
     await runMigrations(db);
     await seed(db, { username: "admin", password: "admin-pass-123", name: "مدیر" });
+    // این تست‌ها خواندن سایت را نمی‌سنجند و شبکه ساختگی است؛ پروفایل پیش‌فرض بی‌خواندن سایت می‌ماند
+    await ensureDefaultProfile(db);
+    await db.execute(sql`update scoring_profiles set config = jsonb_set(config, '{fetchSites}', 'false'::jsonb) where is_default`);
     await db.insert(users).values({ username: "sara", name: "سارا", role: "specialist", passwordHash: await hashPassword("sara-pass-123") });
     [admin, sara] = await Promise.all([login("admin", "admin-pass-123"), login("sara", "sara-pass-123")]);
     reqId = (await json(await call("/requests", { method: "POST", cookie: sara, body: { title: "میکروفون" } }))).id;
