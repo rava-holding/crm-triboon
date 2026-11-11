@@ -74,6 +74,7 @@ export const SETTINGS: SettingDef[] = [
   { key: "ai.model", section: "ai", label: "مدل", type: "string", default: "", hint: "شناسهٔ مدل در OpenRouter؛ بدون مدل و کلید، امتیاز هوش مصنوعی خاموش است." },
   { key: "ai.fallbackModel", section: "ai", label: "مدل پشتیبان", type: "string", default: "", hint: "اگر مدل اصلی خطا بدهد یا در دسترس نباشد، OpenRouter خودش این مدل را امتحان می‌کند. خالی = بدون پشتیبان." },
   { key: "ai.queryModel", section: "ai", label: "مدل کارهای سبک", type: "string", default: "openai/gpt-5.6-luna", hint: "مدل کارهای متنی سبک: عبارت‌های جست‌وجو و سوال‌های روشن‌ساز کشف، پیشنهاد محصول برای تأمین‌کننده و تحقیق دربارهٔ شرکت. خالی کردنش یعنی همان «مدل» اصلی. جست‌وجوی فروشگاه و امتیازدهی هوشمند مدل‌های جدای خودشان را دارند (سفارشی‌سازی کشف و «مدل» اصلی)." },
+  { key: "ai.suggestModel", section: "ai", label: "مدل پیشنهاد هوشمند نیاز", type: "string", default: "deepseek/deepseek-v4.1-flash", hint: "مدل ارزان و سریع برای دکمهٔ «پیشنهاد هوشمند» در فرم ثبت نیاز (انتخاب محصول و دسته از کاتالوگ). خالی کردنش یعنی «مدل کارهای سبک»." },
   { key: "ai.relayUrl", section: "ai", label: "آدرس رلهٔ خارج از ایران", type: "url", default: "", hint: "خالی یعنی اتصال مستقیم" },
   { key: "ai.dailyCostCapUsd", section: "ai", label: "سقف هزینهٔ روزانه (دلار)", type: "number", default: 5, min: 0 },
   { key: "mcp.enabled", section: "mcp", label: "اتصال MCP و توکن‌های API فعال باشد", type: "boolean", default: false, hint: "تا وقتی خاموش است، هیچ توکنی پذیرفته نمی‌شود." },
