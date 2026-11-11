@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { Check, ChevronDown, Globe, GitMerge, History, Inbox, FlaskConical, Loader2, Minus, Radar, Sparkles, X } from "lucide-react";
 import { DISCOVERY_STAGES, DISCOVERY_STAGE_LABELS, faNum, normalizeProgress, type DiscoveryStage, type JobProgress, type StageProgress } from "@triboon/shared";
-import { CountUp, ScoreRing, colorFor } from "./ui";
+import { CountUp, HoverTip, ScoreRing, colorFor } from "./ui";
 import { sourceLabel } from "../lib/scoring";
 
 /** آنچه صحنه از یک کشف لازم دارد (زیرمجموعهٔ پاسخ GET /discovery/:id). */
@@ -38,11 +38,23 @@ function nodeHint(st: StageProgress): string | null {
   return null;
 }
 
+/** توضیح ساده و غیرفنی هر مرحله، برای تولتیپ هنگام هاور */
+const STAGE_HELP: Record<DiscoveryStage, string> = {
+  history: "اول سراغ تأمین‌کننده‌هایی می‌رویم که قبلاً با آن‌ها کار یا تهاتر کرده‌اید و به این نیاز می‌خورند.",
+  search: "در سایت‌ها و فروشگاه‌های اینترنتی دنبال فروشندگان این محصول می‌گردیم.",
+  merge: "نتیجه‌های تکراری یکی می‌شوند و کسانی که قبلاً داخل سیستم بوده‌اند یا رد شده‌اند کنار می‌روند.",
+  sites: "صفحهٔ سایت هر فروشنده را می‌خوانیم تا معلوم شود واقعاً این محصول را دارد یا نه.",
+  score: "به هر فروشنده نمره می‌دهیم که چقدر به نیاز شما می‌خورد؛ هرچه نمره بالاتر، مناسب‌تر.",
+  save: "فروشنده‌های مناسب در صف تأیید می‌روند تا شما انتخاب کنید کدام وارد پایپ‌لاین شوند.",
+  enrich: "برای بهترین‌ها دربارهٔ شرکت، تماس و شبکه‌های اجتماعی‌شان اطلاعات جمع می‌کنیم.",
+};
+
 function Node({ stage, st, selected, onSelect, reduce, index }: { stage: DiscoveryStage; st: StageProgress; selected: boolean; onSelect: () => void; reduce: boolean; index: number }) {
   const Icon = ICONS[stage];
   const hint = nodeHint(st);
   const tone = st.state === "done" ? "border-growth bg-growth/15 text-growth-deep" : st.state === "failed" ? "border-rose-soft bg-rose-soft/15 text-rose-deep" : st.state === "active" ? "border-vio bg-vio/10 text-vio" : st.state === "skipped" ? "border-dashed border-navy/20 text-mist/70" : "border-navy/15 text-mist/60";
   return (
+    <HoverTip text={STAGE_HELP[stage]}>
     <button type="button" onClick={onSelect} aria-pressed={selected} aria-label={`${DISCOVERY_STAGE_LABELS[stage]}: ${st.detail ?? st.state}`} className="group relative z-10 flex w-full min-w-0 flex-col items-center gap-1 outline-none">
       <motion.span
         animate={st.state === "failed" && !reduce ? { x: [0, -4, 4, -3, 3, 0], opacity: 1, scale: 1 } : { x: 0, opacity: 1, scale: 1 }} transition={{ duration: 0.45, delay: st.state === "failed" ? 0 : index * 0.05 }}
@@ -70,6 +82,7 @@ function Node({ stage, st, selected, onSelect, reduce, index }: { stage: Discove
           className={`text-[9.5px] font-bold tabular-nums ${st.state === "failed" ? "text-rose-deep" : st.state === "active" ? "text-vio" : "text-mist/80"}`}>{hint}</motion.span>}
       </AnimatePresence>
     </button>
+    </HoverTip>
   );
 }
 

@@ -435,8 +435,11 @@ export function discoveryRoutes(deps: AppDeps) {
       const candidates = await db.select().from(discoveryCandidates).where(and(eq(discoveryCandidates.requestId, requestId), eq(discoveryCandidates.status, "pending")))
         .orderBy(desc(discoveryCandidates.score), discoveryCandidates.id);
       // نتیجه‌هایی که قبلاً به پایپ‌لاین رفته‌اند حذف نمی‌شوند؛ با برچسب «اضافه شد» در فهرست می‌مانند
-      const added = await db.select({ id: discoveryCandidates.id, name: discoveryCandidates.name, domain: discoveryCandidates.domain, city: discoveryCandidates.city, score: discoveryCandidates.score })
-        .from(discoveryCandidates).where(and(eq(discoveryCandidates.requestId, requestId), eq(discoveryCandidates.status, "approved"))).orderBy(desc(discoveryCandidates.score));
+      const added = (await db.execute<{ id: number; name: string; domain: string; city: string | null; score: number; lead_id: string | null }>(sql`
+        select dc.id, dc.name, dc.domain, dc.city, dc.score,
+          (select l.id from leads l join suppliers s on s.id = l.supplier_id where l.request_id = dc.request_id and s.domain = dc.domain limit 1) lead_id
+        from discovery_candidates dc where dc.request_id = ${requestId} and dc.status = 'approved' order by dc.score desc`))
+        .map((x) => ({ id: x.id, name: x.name, domain: x.domain, city: x.city, score: x.score, leadId: x.lead_id }));
       const rejected = await db.select({ id: discoveryCandidates.id, name: discoveryCandidates.name, domain: discoveryCandidates.domain, city: discoveryCandidates.city, score: discoveryCandidates.score })
         .from(discoveryCandidates).where(and(eq(discoveryCandidates.requestId, requestId), eq(discoveryCandidates.status, "rejected"))).orderBy(desc(discoveryCandidates.score));
       const forQuery = await loadRequestForQuery(deps, requestId);

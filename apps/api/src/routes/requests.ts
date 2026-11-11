@@ -182,8 +182,8 @@ export async function internalCandidates(deps: AppDeps, id: number, cfg: Scoring
     limit 600`);
   const facts = await supplierFacts(db, id, ids.map((r) => r.id));
   // سرنخ همین نیاز: «در پایپ‌لاین» بودنِ تأمین‌کننده با مرحله‌اش (فقط وقتی withPipeline روشن است چیزی برمی‌گردد)
-  const leadStage = new Map<string, string>();
-  if (withPipeline && ids.length) for (const l of await db.execute<{ supplier_id: string; stage: string }>(sql`select supplier_id, stage from leads where request_id = ${id}`)) leadStage.set(l.supplier_id, l.stage);
+  const leadStage = new Map<string, { id: string; stage: string }>();
+  if (withPipeline && ids.length) for (const l of await db.execute<{ id: string; supplier_id: string; stage: string }>(sql`select id, supplier_id, stage from leads where request_id = ${id}`)) leadStage.set(l.supplier_id, { id: l.id, stage: l.stage });
   const need = await loadNeed(db, id);
   const list = [...facts.entries()].map(([supplierId, f]) => ({ supplierId, f: withTextMatch(f, need) }));
   const scored = list.map(({ supplierId, f }) => ({ supplierId, f, r: scoreCandidate(cfg, f) }))
@@ -195,7 +195,7 @@ export async function internalCandidates(deps: AppDeps, id: number, cfg: Scoring
     const totalW = used.reduce((n, b) => n + b.weight, 0);
     const shareOf = (b: { weight: number }) => (totalW ? (b.weight / totalW) * 100 : 0);
     return {
-    supplierId, name: f.name, domain: f.domain, score: r.score, ...(leadStage.has(supplierId) ? { leadStage: leadStage.get(supplierId)! } : {}), calls: f.calls ?? 0, answered: f.answered ?? 0, deals: f.deals ?? 0, inList: !!f.inActiveList, products: f.evidence ?? [],
+    supplierId, name: f.name, domain: f.domain, score: r.score, ...(leadStage.has(supplierId) ? { leadStage: leadStage.get(supplierId)!.stage, leadId: leadStage.get(supplierId)!.id } : {}), calls: f.calls ?? 0, answered: f.answered ?? 0, deals: f.deals ?? 0, inList: !!f.inActiveList, products: f.evidence ?? [],
     breakdown: r.breakdown.filter((b) => !b.skipped).map((b) => ({ label: b.label, value: Math.round(Math.abs(b.points)), max: b.mode === "bonus" ? Math.round(shareOf(b)) : Math.round(b.weight), note: b.note, mode: b.mode, negative: b.mode === "penalty" && b.points < 0 })),
   };
   });

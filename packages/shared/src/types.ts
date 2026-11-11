@@ -256,6 +256,8 @@ export interface CandidateDto {
   calls: number; answered: number; deals: number; inList: boolean; products: string[];
   /** مرحلهٔ سرنخ این تأمین‌کننده در همین نیاز؛ یعنی قبلاً به پایپ‌لاین اضافه شده */
   leadStage?: string;
+  /** شناسهٔ همان سرنخ، برای باز کردن کارتش در پایپ‌لاین */
+  leadId?: string;
 }
 export interface TimelineItemDto {
   at: string; kind: "event" | "call"; text: string; by: string | null; via: string | null; leadId: string | null; supplier: string | null;
