@@ -130,12 +130,64 @@ export const CATALOG: Tree = {
   },
 };
 
+/**
+ * محصولاتِ موجود که مستقیم زیر یک دستهٔ اصلی نشسته‌اند (مثلاً «فر کامبی» و «طلا» هر دو زیر «تجهیزات صنعتی») به زیردستهٔ دقیق می‌روند
+ * تا «هم‌دسته» معنا داشته باشد. فقط محصولِ بی‌زیردسته جابه‌جا می‌شود؛ هرچه قبلاً زیر زیردسته باشد دست نمی‌خورد. کلید = نام محصول، مقدار = نام زیردسته.
+ */
+const group = (sub: string, names: string) => Object.fromEntries(names.split("،").map((n) => [n.trim(), sub]));
+export const MOVES: Record<string, string> = {
+  ...group("ماشین‌آلات", "تجهیزات صنعتی، دستگاه خرد کن، دستگاه سیل لیوان، دستگاه صنعتی لیزر و CNC، دستگاه فایبر مارکینگ، راه اندازی کارگاه"),
+  ...group("ابزار", "ابزار آلات"),
+  ...group("تجهیزات غذایی", "فر کامبی، خمیرگیر، همزن خمیر، دستگاه آبمیوه گیری صنعتی و همزن خمیر"),
+  ...group("طلا و جواهر", "طلا، تجهیزات طلا، چرم طلا، دستگاه جوش اتومات طلا، دستگاه کوره ذوب القایی، دستگاه نورد برقی، دستگاه های صنعتی طلاجات"),
+  ...group("آموزش", "آموزش طلا"),
+  ...group("سازه و فضای باز", "آبنمای سنگی، تجهیزات فضای باز، دکوراسیون، عرشه، شیشه های عرشه، کانکس، کانکس نگهبانی، محصولات چوبی"),
+  ...group("تأسیسات", "تصفیه آب، شیرآلات، شیرآلات و تجهیزات ساختمانی، پمپ آب، کولر گازی، کولر گازی و دستگاه تصفیه هوا"),
+  ...group("درب و پنجره", "درب ضد سرقت، پنجره دو جداره، سقف شیشه ای"),
+  ...group("نازک‌کاری", "سرامیک، ماربل شیت و کفپوش، کناف، لوازم ساختمانی"),
+  ...group("خشکبار و آجیل", "آجیل، گردو"),
+  ...group("شیرینی و شکلات", "باقلوا آجیل، شوکوبیسکوئیت، کلوچه و نقد و نبات، محصولات تک ماکارون"),
+  ...group("نوشیدنی", "قهوه، قهوه ریو، نسکافه، کاپوچینو"),
+  ...group("پروتئینی و لبنی", "سوسیس کالباس، گوشت، گوشت پروسس شده"),
+  ...group("خواربار", "ادویه جات، برنج و روغن، روغن، روغن زیتون، محصولات سوپرمارکتی، سوپرمارکتی، مواد خوراکی، خوراکی، خوراکی سالم، نبات و زعفران، زعفران و دستمال و پلاستیک"),
+  ...group("غذای آماده", "پیتزا، فینگر فود"),
+  ...group("لوازم برقی", "اسپرسوساز، فر گازی، مایکروویو، یخچال و کولرگازی، لوازم خانگی، گرم خانه 200 نفره، تجهیزات صنعتی آشپزخانه"),
+  ...group("ظروف و آشپزخانه", "لوازم آشپزخانه"),
+  ...group("نظافت و بهداشتی", "کیسه زباله، دستمال کاغذی"),
+  ...group("خواب و دکور", "تشک"),
+  ...group("موبایل و تبلت", "موبایل، ساعت، لوازم جانبی و گجت، گجت"),
+  ...group("کامپیوتر و لپ‌تاپ", "کامپیوتر، لپ تاپ سرفیس، مک بوک، مینی کیس، کارت گرافیک، لوازم کامپیوتری، ماینر"),
+  ...group("شبکه و امنیت", "تجهیزات شبکه، سامانه هشدار"),
+  ...group("اکانت و اعتبار", "اکانت هوش مصنوعی، پرداخت، پرداخت دلاری، پنل اس ام اس"),
+  ...group("گیم", "گیم، پلی استیشن"),
+  ...group("چاپ و اسکن", "اسکنر، پرینتر، لیبل زن و اسکنر"),
+  ...group("مبلمان", "صندلی، مبل، مبل و تخت، مبلمان، مبلمان اداری، میز و صندلی، میز کار استیل، پارتیشن شیشه ای، موکت"),
+  ...group("چاپ", "چاپ، چاپ لیوان، موارد چاپی، پاکت و سربرگ"),
+  ...group("بسته‌بندی", "ساشه، لیوان، لیوان تریبون، ظروف پلاستیکی"),
+  ...group("کیف و هدیه", "کیف و کوله، پک هدیه، کارت هدیه اعتباری"),
+  ...group("آرایشی و بهداشتی", "عطر و لوازم آرایشی، لوازم آرایشی، لوازم آرایشی بهداشتی"),
+  ...group("پزشکی و درمان", "دارو"),
+  ...group("سلامت و ورزش", "ماساژ، پت شاپ"),
+  ...group("اقامت", "هتل، اعتبار هتل عباسی، تور و هتل"),
+  ...group("تور", "تور، تور داخلی، تور خارجی"),
+  ...group("انرژی", "موتور برق"),
+  ...group("تجهیزات صدا", "میکروفون، هدست، جی بی ال، کارت صدا"),
+  ...group("تجهیزات تصویر", "دوربین"),
+  ...group("تولید و نورپردازی", "کیت نور و دوربین"),
+  ...group("پوشاک", "پوشاک"),
+  ...group("قطعات", "قطعات خودرو، قطعات یدکی خودرو، لوازم یدکی، لاستیک، لنت سراتو، کابین پراید وانت"),
+  ...group("مالی", "وجه نقد، اعتبار کالین و انبارپنیر"),
+  ...group("حقوقی", "وکیل"),
+  ...group("کشاورزی", "گل و گیاه"),
+  ...group("فرهنگی و هنری", "صنایع دستی"),
+};
+
 const splitItems = (s: string) => s.split(/[،,]/).map((x) => x.trim()).filter(Boolean);
 
-export type SeedCatalogResult = { categories: number; products: number; categorized: number; aliases: number };
+export type SeedCatalogResult = { categories: number; products: number; categorized: number; aliases: number; moved: number };
 
-export async function seedCatalog(db: Db, tree: Tree = CATALOG): Promise<SeedCatalogResult> {
-  const res: SeedCatalogResult = { categories: 0, products: 0, categorized: 0, aliases: 0 };
+export async function seedCatalog(db: Db, tree: Tree = CATALOG, moves: Record<string, string> = MOVES): Promise<SeedCatalogResult> {
+  const res: SeedCatalogResult = { categories: 0, products: 0, categorized: 0, aliases: 0, moved: 0 };
   await db.transaction(async (tx) => {
     const cats = new Map((await tx.select({ id: categories.id, name: categories.name }).from(categories)).map((c) => [squashKey(c.name), c.id]));
     const prods = new Map((await tx.select({ id: products.id, name: products.name, categoryId: products.categoryId }).from(products)).map((p) => [squashKey(p.name), p]));
@@ -186,6 +238,18 @@ export async function seedCatalog(db: Db, tree: Tree = CATALOG): Promise<SeedCat
         }
       }
     }
+
+    // محصولِ موجودِ زیر دستهٔ اصلی ← زیردستهٔ دقیق
+    const catRows = await tx.select({ id: categories.id, parentId: categories.parentId }).from(categories);
+    const isTop = new Map(catRows.map((c) => [c.id, c.parentId == null]));
+    for (const [name, sub] of Object.entries(moves)) {
+      const p = prods.get(squashKey(name));
+      const subId = cats.get(squashKey(sub));
+      if (!p || !subId || p.categoryId == null || !isTop.get(p.categoryId) || p.categoryId === subId) continue;
+      await tx.update(products).set({ categoryId: subId }).where(eq(products.id, p.id));
+      p.categoryId = subId;
+      res.moved++;
+    }
   });
   return res;
 }
@@ -194,5 +258,5 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const { db, close } = createDb(requireEnv("DATABASE_URL"));
   const res = await seedCatalog(db);
   await close();
-  console.log(`seed-catalog: ${res.categories} دستهٔ تازه، ${res.products} محصول تازه، ${res.categorized} محصول بی‌دسته دسته گرفت، ${res.aliases} مترادف`);
+  console.log(`seed-catalog: ${res.categories} دستهٔ تازه، ${res.products} محصول تازه، ${res.categorized} محصول بی‌دسته دسته گرفت، ${res.aliases} مترادف، ${res.moved} محصول به زیردستهٔ دقیق رفت`);
 }

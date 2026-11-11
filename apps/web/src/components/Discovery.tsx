@@ -1,3 +1,4 @@
+import { AnimatePresence, motion } from "framer-motion";
 import { BarterBadges } from "./BarterBadges";
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
@@ -63,11 +64,13 @@ export default function Discovery() {
     const internal: ListItem[] = (cands.data ?? []).map((c) => ({ key: `i:${c.supplierId}`, kind: "internal", score: c.score, domain: c.domain, c }));
     const have = new Set(internal.map((i) => i.domain).filter(Boolean));
     const needle = debounced.toLowerCase();
-    const external: ListItem[] = (web.data?.candidates ?? [])
+    // کشف خودکار که در حال اجراست هر ثانیه نتیجه می‌دهد؛ تا تمام نشود وارد فهرست نمی‌شوند تا ردیف‌ها زیر دست کاربر نپرند
+    const settling = web.data?.job?.status === "running" || web.data?.job?.status === "queued";
+    const external: ListItem[] = (settling ? [] : web.data?.candidates ?? [])
       .filter((c) => !have.has(c.domain) && (!needle || c.domain.includes(needle) || c.name.toLowerCase().includes(needle)))
       .map((c) => ({ key: `w:${c.id}`, kind: "web", score: c.score, domain: c.domain, c }));
     return [...internal, ...external].sort((a, b) => b.score - a.score);
-  }, [cands.data, web.data?.candidates, debounced]);
+  }, [cands.data, web.data?.candidates, web.data?.job?.status, debounced]);
 
   // با تغییر نیاز، همه‌چیز مربوط به نیاز قبلی ریست می‌شود
   useEffect(() => { setPicked(new Set()); setDetail(null); setQ(""); setOverrides(emptyOverrides); }, [requestId]);
@@ -601,7 +604,10 @@ function WebDiscovery({ requestId, profileId, overrides, q }: { requestId: numbe
         </div>
       )}
 
-      <div className="flex flex-wrap items-center gap-3">
+      {/* وقتی صحنهٔ زندهٔ کشف دارد کار می‌کند، دکمهٔ شروع و انتخاب روش لازم نیست (لغو در خود صحنه است) */}
+      <AnimatePresence initial={false}>
+      {!(running && job?.progress) && (
+      <motion.div key="controls" initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} exit={{ opacity: 0, height: 0 }} transition={{ duration: 0.25 }} className="flex flex-wrap items-center gap-3 overflow-hidden">
         <div className="flex rounded-xl bg-navy/5 p-0.5 text-[11px] font-black" role="group" aria-label="روش کشف">
           {([["builtin", "خودکار", "سیستم خودش از منبع‌های فعال پروفایل می‌گردد و امتیاز می‌دهد. نتیجه چند دقیقه بعد در صف تأیید است."], ["agent", "دستیار من", "دستیار هوش مصنوعی خودتان (Claude، ChatGPT یا Gemini که به MCP وصل است) جست‌وجو را انجام می‌دهد. بعد از زدن دکمه در همان دستیار بگویید «وظایف کشف باز را انجام بده». نتیجه و شرح روش کارش در صف تأیید می‌آید."]] as const).map(([m, label, tip]) => (
             <HoverTip key={m} text={tip}><button type="button" aria-pressed={(runMode ?? q.data?.mode) === m} onClick={() => setRunMode(m)} className={`rounded-lg px-3 py-1.5 transition ${(runMode ?? q.data?.mode) === m ? "bg-panel text-navy-deep shadow-sm ring-1 ring-navy/10" : "text-mist hover:text-navy"}`}>{label}</button></HoverTip>
@@ -618,7 +624,9 @@ function WebDiscovery({ requestId, profileId, overrides, q }: { requestId: numbe
             : waiting ? <><Loader2 size={14} className="animate-spin" /> منتظر ایجنت…</>
             : <><Radar size={14} /> {agentMode ? "درخواست کشف از ایجنت" : job ? "کشف دوباره" : "شروع کشف"}</>}
         </button>
-      </div>
+      </motion.div>
+      )}
+      </AnimatePresence>
 
       {agentMode && (waiting || !job) && (
         <p className="rounded-2xl bg-vio/8 px-4 py-3 text-[11.5px] font-bold leading-6 text-navy">

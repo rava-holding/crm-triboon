@@ -11,7 +11,7 @@ describe("scoring engine", () => {
   it("default profile scores internal suppliers on product, answers and deals", () => {
     const cfg = defaultScoringConfig();
     expect(scoreCandidate(cfg, internal()).score).toBe(92); // (40 + ۳/۴×30 + 20) از ۹۰؛ همکاری بدون تاریخچه حساب نمی‌شود
-    expect(scoreCandidate(cfg, internal({ exactProduct: false, sameCategory: true, calls: 0, answered: 0, deals: 0, partner: false, inActiveList: false })).score).toBe(40); // هم‌دسته ۶۰٪ از ۴۰؛ بی‌تماس ← نرخ پاسخ حساب نمی‌شود: ۲۴ از ۶۰
+    expect(scoreCandidate(cfg, internal({ exactProduct: false, sameCategory: true, calls: 0, answered: 0, deals: 0, partner: false, inActiveList: false })).score).toBe(39); // (با معیار بک‌لینک که برای داخلی‌ها بدون داده است، پوشش داده کمی کمتر از ۳۵٪ می‌شود) هم‌دسته ۶۰٪ از ۴۰؛ بی‌تماس ← نرخ پاسخ حساب نمی‌شود: ۲۴ از ۶۰
     expect(scoreCandidate(cfg, internal({ exactProduct: false, sameCategory: false, sameGroup: true, calls: 0, answered: 0, deals: 0, partner: false, inActiveList: false })).score).toBe(20); // هم‌گروه ۳۰٪ از ۴۰؛ ۱۲ از ۶۰
     expect(scoreCandidate(cfg, internal({ deals: 1, partner: false })).breakdown.find((b) => b.id === "deal_history")!.points).toBeCloseTo(15.6, 0); // ۰٫۷ × ۲۰ از ۹۰
   });
@@ -225,6 +225,35 @@ describe("crm_history criterion", () => {
     const cfg = sanitizeConfig({ criteria: [makeCriterion("crm_history", { id: "crm_history", weight: 30 })] });
     expect(cfg.criteria).toHaveLength(1);
     expect(cfg.criteria[0]).toMatchObject({ kind: "crm_history", weight: 30 });
+  });
+});
+
+describe("seo_activity criterion", () => {
+  const web = { name: "فروشگاه", domain: "shop.ir", sources: ["google"], searchedSources: 2, rank: 0, textMatch: 0.5 } as CandidateFacts;
+  const cfg = (): ScoringConfig => { const c = defaultScoringConfig(); c.criteria.push(makeCriterion("seo_activity", { id: "seo_activity" })); return c; };
+  const seo = (f: CandidateFacts) => scoreCandidate(cfg(), f).breakdown.find((b) => b.kind === "seo_activity")!;
+
+  it("is skipped (no dilution) when not checked", () => {
+    expect(seo(web).skipped).toBe(true);
+    expect(seo({ ...web, seo: null }).skipped).toBe(true);
+  });
+
+  it("scores links, reportage and OPR; zero when checked and nothing found", () => {
+    expect(seo({ ...web, seo: { referringHosts: 0, reportageHosts: 0, opr: null } }).value).toBe(0);
+    expect(seo({ ...web, seo: { referringHosts: 5, reportageHosts: 2, opr: 10 } }).value).toBe(1);
+    const mid = seo({ ...web, seo: { referringHosts: 2, reportageHosts: 1, opr: 4, samples: [{ host: "a.ir", url: "https://a.ir/x", type: "reportage" }] } });
+    expect(mid.value).toBeCloseTo(0.5 * 0.4 + 0.3 * 0.5 + 0.2 * 0.4, 5);
+    expect(mid.note).toContain("a.ir");
+  });
+
+  it("a vendor with reportage outscores one without", () => {
+    const withSeo = scoreCandidate(cfg(), { ...web, seo: { referringHosts: 4, reportageHosts: 2 } }).score;
+    const without = scoreCandidate(cfg(), { ...web, seo: { referringHosts: 0, reportageHosts: 0 } }).score;
+    expect(withSeo).toBeGreaterThan(without);
+  });
+
+  it("survives sanitizeConfig", () => {
+    expect(sanitizeConfig({ criteria: [makeCriterion("seo_activity", { id: "seo_activity" })] }).criteria[0]).toMatchObject({ kind: "seo_activity", weight: 12 });
   });
 });
 

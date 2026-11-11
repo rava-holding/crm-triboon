@@ -51,8 +51,16 @@ describe.skipIf(!url)("catalog seed + request suggestions (integration)", () => 
     expect(first.products).toBeGreaterThan(200);
     expect(first.categorized).toBeGreaterThanOrEqual(1);
 
+    // «میکروفون» مستقیم زیر یک دستهٔ اصلی بود؛ به زیردستهٔ دقیقش می‌رود (حتی از دستهٔ اصلیِ دیگر)
     const [mic] = await db.select().from(products).where(eq(products.name, "میکروفون"));
-    expect(mic.categoryId).toBe(other.id);
+    const [sound] = await db.select().from(categories).where(eq(categories.name, "تجهیزات صدا"));
+    expect(mic.categoryId).toBe(sound.id);
+    expect(first.moved).toBeGreaterThanOrEqual(1);
+    // محصولی که قبلاً زیر زیردسته است دست نمی‌خورد
+    const [mine] = await db.insert(categories).values({ name: "دستهٔ دستی من", parentId: top.id }).returning();
+    await db.update(products).set({ categoryId: mine.id }).where(eq(products.name, "دستگاه خرد کن"));
+    await seedCatalog(db);
+    expect((await db.select().from(products).where(eq(products.name, "دستگاه خرد کن")))[0].categoryId).toBe(mine.id);
     const [stat] = await db.select().from(products).where(eq(products.name, "لوازم تحریر"));
     expect(stat.categoryId).not.toBeNull();
     const [reused] = await db.select().from(categories).where(eq(categories.name, "صوتی و تصویری"));
@@ -60,7 +68,7 @@ describe.skipIf(!url)("catalog seed + request suggestions (integration)", () => 
     expect(reused.parentId).toBeNull();
 
     const second = await seedCatalog(db);
-    expect(second).toEqual({ categories: 0, products: 0, categorized: 0, aliases: 0 });
+    expect(second).toEqual({ categories: 0, products: 0, categorized: 0, aliases: 0, moved: 0 });
     // دو سطح: هیچ دسته‌ای والدِ والد ندارد
     const all = await db.select().from(categories);
     const byId = new Map(all.map((c) => [c.id, c]));

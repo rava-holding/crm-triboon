@@ -18,6 +18,7 @@ import { loadProfile } from "../scoring/profiles";
 import { scoringProfiles as scoringProfilesT } from "../db/schema";
 import { loadNeed } from "../scoring/need";
 import { suggestFromLeads } from "../catalog/tagging";
+import { attachSeoFacts } from "../scoring/seo";
 import { attachAiAnswers, attachSiteText, buildFacts, rankAll, type RawCandidate } from "../scoring/rank";
 import { asc } from "drizzle-orm";
 import { ARCHIVED_MSG } from "./requests";
@@ -388,8 +389,8 @@ export function discoveryRoutes(deps: AppDeps) {
       const rows = await db.select().from(discoveryCandidates).where(and(eq(discoveryCandidates.requestId, requestId), eq(discoveryCandidates.status, "pending"))).orderBy(asc(discoveryCandidates.id));
       if (!rows.length) return c.json({ rescored: 0, hidden: 0, profile: profile.name });
       const raws: RawCandidate[] = rows.map((r) => {
-        const f = (r.facts ?? {}) as { sources?: string[]; searchedSources?: number; rank?: number | null; evidence?: string[]; siteText?: string | null; external?: RawCandidate["external"] };
-        return { name: r.name, domain: r.domain, city: r.city, sources: f.sources ?? r.source.split("+"), searchedSources: f.searchedSources, rank: f.rank ?? null, evidence: f.evidence ?? (r.evidence ? [r.evidence] : []), existingSupplierId: r.existingSupplierId, siteText: f.siteText ?? null, external: f.external };
+        const f = (r.facts ?? {}) as { sources?: string[]; searchedSources?: number; rank?: number | null; evidence?: string[]; siteText?: string | null; external?: RawCandidate["external"]; seo?: RawCandidate["seo"] };
+        return { name: r.name, domain: r.domain, city: r.city, sources: f.sources ?? r.source.split("+"), searchedSources: f.searchedSources, rank: f.rank ?? null, evidence: f.evidence ?? (r.evidence ? [r.evidence] : []), existingSupplierId: r.existingSupplierId, siteText: f.siteText ?? null, external: f.external, seo: f.seo };
       });
       // درخواست HTTP منتظر می‌ماند، پس خواندن سایت‌ها فقط تا ۴۰ ثانیه؛ سایت‌های ناتمام در پس‌زمینه کش می‌شوند و دفعهٔ بعد آماده‌اند
       await attachSiteText(cfg, raws, () => undefined, 40, undefined, 40_000);
@@ -397,6 +398,11 @@ export function discoveryRoutes(deps: AppDeps) {
       const aiIds = aiCriteria(cfg).map((x) => x.id);
       const noAnswer = aiIds.length ? (refreshAi ? raws : raws.filter((r) => !aiIds.some((id) => r.external?.[id]))) : [];
       if (noAnswer.length) await attachAiAnswers(deps, cfg, await loadNeed(db, requestId), noAnswer, () => undefined, requestId).catch(() => false);
+      if (cfg.criteria.some((x) => x.enabled && x.kind === "seo_activity")) {
+        // فقط برای کاندیدهای برتر فعلی و فقط آن‌هایی که هنوز بررسی نشده‌اند (نتیجه ۷ روز کش است)
+        const order = rankAll(cfg, raws, await buildFacts(deps, requestId, raws), { keepExcluded: true }).filter((t) => !t.excluded && !t.raw.seo);
+        await attachSeoFacts(deps, order.map((t) => ({ domain: t.raw.domain, name: t.raw.name, set: (s) => { t.raw.seo = s; } })));
+      }
       const facts = await buildFacts(deps, requestId, raws);
       const ranked = rankAll(cfg, raws, facts, { keepExcluded: true });
       const byDomain = new Map(ranked.map((r) => [r.raw.domain, r]));

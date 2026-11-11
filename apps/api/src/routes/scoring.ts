@@ -1,3 +1,4 @@
+import { checkSeoActivity } from "../scoring/seo";
 import { Hono } from "hono";
 import { and, asc, eq, ne } from "drizzle-orm";
 import { z } from "zod";
@@ -139,6 +140,10 @@ export function scoringRoutes(deps: AppDeps) {
       await attachSiteText(body.config, [raw], (m) => notes.push(m));
       if (!raw.siteText && body.config.fetchSites) raw.siteText = await fetchSiteText(domain);
       const facts = await buildFacts(deps, body.requestId, [raw]);
+      if (body.config.criteria.some((x) => x.enabled && x.kind === "seo_activity")) {
+        const seo = await checkSeoActivity(deps, domain, raw.name);
+        if (seo) facts[0].seo = seo;
+      }
       const [r] = rankAll(body.config, [raw], facts, { keepExcluded: true });
       return c.json({ domain, existing: !!ex, siteRead: !!raw.siteText, score: r.score, excluded: r.excluded, excludedReason: r.excludedReason, breakdown: r.breakdown, notes });
     });

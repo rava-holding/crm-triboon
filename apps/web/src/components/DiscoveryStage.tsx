@@ -29,14 +29,25 @@ function useElapsed(startedAt: string, finishedAt: string | null, live: boolean)
 }
 
 /* ---------- گرهٔ یک مرحله ---------- */
-function Node({ stage, st, selected, onSelect, reduce }: { stage: DiscoveryStage; st: StageProgress; selected: boolean; onSelect: () => void; reduce: boolean }) {
+/** زیرنویس گره: مدت مرحله وقتی تمام شده، یا وضعیتش. */
+function nodeHint(st: StageProgress): string | null {
+  if (st.state === "done") return st.startedAt && st.endedAt ? `${faNum((Math.max(0, st.endedAt - st.startedAt) / 1000).toFixed(1)).replace(".", "٫")} ث` : "انجام شد";
+  if (st.state === "active") return st.total ? `${faNum(st.done ?? 0)} از ${faNum(st.total)}` : "در حال انجام";
+  if (st.state === "failed") return "خطا";
+  if (st.state === "skipped") return "رد شد";
+  return null;
+}
+
+function Node({ stage, st, selected, onSelect, reduce, index }: { stage: DiscoveryStage; st: StageProgress; selected: boolean; onSelect: () => void; reduce: boolean; index: number }) {
   const Icon = ICONS[stage];
+  const hint = nodeHint(st);
   const tone = st.state === "done" ? "border-growth bg-growth/15 text-growth-deep" : st.state === "failed" ? "border-rose-soft bg-rose-soft/15 text-rose-deep" : st.state === "active" ? "border-vio bg-vio/10 text-vio" : st.state === "skipped" ? "border-dashed border-navy/20 text-mist/70" : "border-navy/15 text-mist/60";
   return (
-    <button type="button" onClick={onSelect} aria-pressed={selected} aria-label={`${DISCOVERY_STAGE_LABELS[stage]}: ${st.detail ?? st.state}`} className="group relative z-10 flex w-full min-w-0 flex-col items-center gap-1.5 outline-none">
+    <button type="button" onClick={onSelect} aria-pressed={selected} aria-label={`${DISCOVERY_STAGE_LABELS[stage]}: ${st.detail ?? st.state}`} className="group relative z-10 flex w-full min-w-0 flex-col items-center gap-1 outline-none">
       <motion.span
-        animate={st.state === "failed" && !reduce ? { x: [0, -4, 4, -3, 3, 0] } : { x: 0 }} transition={{ duration: 0.45 }}
-        className={`relative grid size-11 place-items-center rounded-full border-2 bg-panel transition-colors duration-300 ${tone} ${selected ? "ring-2 ring-vio/30 ring-offset-2 ring-offset-transparent" : ""}`}>
+        animate={st.state === "failed" && !reduce ? { x: [0, -4, 4, -3, 3, 0], opacity: 1, scale: 1 } : { x: 0, opacity: 1, scale: 1 }} transition={{ duration: 0.45, delay: st.state === "failed" ? 0 : index * 0.05 }}
+        initial={reduce ? false : { opacity: 0, scale: 0.6 }} whileHover={reduce ? undefined : { scale: 1.08 }} whileTap={reduce ? undefined : { scale: 0.95 }}
+        className={`relative grid size-11 place-items-center rounded-full border-2 bg-panel transition-[color,border-color,box-shadow] duration-300 ${tone} ${st.state === "done" ? "shadow-[0_0_18px_-4px_var(--color-growth)]" : st.state === "active" ? "shadow-[0_0_22px_-3px_var(--color-vio)]" : ""} ${selected ? "ring-2 ring-vio/30 ring-offset-2 ring-offset-transparent" : ""}`}>
         {st.state === "active" && !reduce && <span className="absolute inset-0 rounded-full border-2 border-vio" style={{ animation: "pulse-ring 1.8s ease-out infinite" }} />}
         <AnimatePresence mode="popLayout" initial={false}>
           {st.state === "done" ? (
@@ -54,7 +65,21 @@ function Node({ stage, st, selected, onSelect, reduce }: { stage: DiscoveryStage
         </AnimatePresence>
       </motion.span>
       <span className={`max-w-full truncate text-[10.5px] font-extrabold transition-colors ${st.state === "active" ? "text-navy-deep" : st.state === "pending" || st.state === "skipped" ? "text-mist" : "text-navy"}`}>{DISCOVERY_STAGE_LABELS[stage]}</span>
+      <AnimatePresence mode="wait" initial={false}>
+        {hint && <motion.span key={hint} initial={reduce ? false : { opacity: 0, y: 3 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.2 }}
+          className={`text-[9.5px] font-bold tabular-nums ${st.state === "failed" ? "text-rose-deep" : st.state === "active" ? "text-vio" : "text-mist/80"}`}>{hint}</motion.span>}
+      </AnimatePresence>
     </button>
+  );
+}
+
+/** جشن کوچک پایان: چند ذرهٔ رنگی از نشان موفقیت پخش می‌شود و محو می‌شود. */
+function Burst() {
+  const dots = Array.from({ length: 10 }, (_, i) => { const a = (Math.PI * 2 * i) / 10; return { x: Math.cos(a) * 26, y: Math.sin(a) * 26, c: i % 3 === 0 ? "bg-vio" : i % 3 === 1 ? "bg-growth" : "bg-gold" }; });
+  return (
+    <span className="pointer-events-none absolute inset-0 grid place-items-center" aria-hidden>
+      {dots.map((d, i) => <motion.span key={i} className={`absolute size-1.5 rounded-full ${d.c}`} initial={{ x: 0, y: 0, opacity: 1, scale: 1 }} animate={{ x: d.x, y: d.y, opacity: 0, scale: 0.3 }} transition={{ duration: 0.8, ease: EASE, delay: 0.05 }} />)}
+    </span>
   );
 }
 
@@ -69,7 +94,7 @@ function Radar3({ keys, runs, found, live, reduce }: { keys: string[]; runs: Map
       )}
       {live && !reduce && [0, 1].map((i) => <span key={i} className="absolute rounded-full border border-vio/40" style={{ inset: 56, animation: `pulse-ring 2.6s ease-out ${i * 1.3}s infinite` }} />)}
       <div className="absolute inset-0 grid place-items-center">
-        <div className="grid size-[78px] place-items-center rounded-full border border-vio/25 bg-panel text-center shadow-lg">
+        <div className={`grid size-[78px] place-items-center rounded-full border border-vio/25 bg-panel text-center shadow-lg transition-shadow duration-500 ${live ? "shadow-[0_0_34px_-6px_var(--color-vio)]" : "shadow-[0_0_28px_-8px_var(--color-growth)]"}`}>
           <motion.div key={found} initial={reduce ? false : { scale: 1.18 }} animate={{ scale: 1 }} transition={{ duration: 0.35, ease: EASE }} className="leading-tight">
             <div className="text-[22px] font-black text-navy-deep"><CountUp value={found} /></div>
             <div className="text-[9.5px] font-extrabold text-mist">یافت‌شده</div>
@@ -187,20 +212,29 @@ export function DiscoveryStage({ job, onCancel, cancelling }: { job: StageJob; o
   const active = DISCOVERY_STAGES.find((s) => p.stages[s].state === "active");
   const lastTouched = [...DISCOVERY_STAGES].reverse().find((s) => p.stages[s].state !== "pending");
   const shown = pinned ?? active ?? lastTouched ?? "search";
-  const doneCount = DISCOVERY_STAGES.filter((s) => p.stages[s].state === "done" || p.stages[s].state === "skipped").length;
+  // مرحله‌ای که رد شد (مثلاً خواندن سایت‌ها وقتی خاموش است) در قطار نمی‌آید؛ گره‌ای که کاری نکرده فقط شلوغی است
+  const visible = DISCOVERY_STAGES.filter((s) => p.stages[s].state !== "skipped");
+  const doneCount = visible.filter((s) => p.stages[s].state === "done").length;
   const stopped = job.status === "failed" || job.status === "cancelled";
+
+  // پیشرفت کلی: مرحله‌های تمام‌شده + بخشی از مرحلهٔ فعال
+  const activeFrac = active && p.stages[active].total ? (p.stages[active].done ?? 0) / p.stages[active].total! : 0;
+  const overall = job.status === "done" ? 1 : Math.min(1, (doneCount + (active ? Math.max(0.15, activeFrac) : 0)) / Math.max(1, visible.length));
+  const justFinished = wasLive.current && !live && job.status === "done";
 
   /* خلاصهٔ جمع‌شده */
   if (!open && !live) {
     return (
-      <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-navy/10 bg-surface/40 px-4 py-2.5 text-[11.5px] font-bold text-navy">
+      <motion.div initial={reduce ? false : { opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.3, ease: EASE }}
+        className="flex flex-wrap items-center gap-3 rounded-2xl border border-navy/10 bg-surface/40 px-4 py-2.5 text-[11.5px] font-bold text-navy">
         <span className="flex items-center gap-1" aria-hidden>
-          {DISCOVERY_STAGES.map((s) => <span key={s} className={`size-2 rounded-full ${p.stages[s].state === "done" ? "bg-growth" : p.stages[s].state === "failed" ? "bg-rose-soft" : p.stages[s].state === "skipped" ? "bg-navy/20" : "bg-navy/10"}`} />)}
+          {DISCOVERY_STAGES.map((s, i) => <motion.span key={s} initial={reduce ? false : { scale: 0 }} animate={{ scale: 1 }} transition={{ delay: i * 0.04, type: "spring", stiffness: 400, damping: 18 }} title={`${DISCOVERY_STAGE_LABELS[s]}: ${nodeHint(p.stages[s]) ?? "در انتظار"}`}
+            className={`size-2 rounded-full ${p.stages[s].state === "done" ? "bg-growth" : p.stages[s].state === "failed" ? "bg-rose-soft" : p.stages[s].state === "skipped" ? "bg-navy/20" : "bg-navy/10"}`} />)}
         </span>
         <span>{job.status === "cancelled" ? "کشف لغو شد" : job.status === "failed" ? "کشف ناموفق بود" : DISCOVERY_STAGES.some((k) => p.stages[k].state === "failed") ? `کشف با خطا تمام شد · ${faNum(p.counts.fresh)} فروشگاه تازه` : `کشف تمام شد · ${faNum(p.counts.fresh)} فروشگاه تازه`}</span>
         <span className="text-mist">{clock(elapsed)}{p.costUsd > 0 ? ` · ${usd(p.costUsd)}` : ""}</span>
         <button type="button" onClick={() => setOpen(true)} className="ms-auto flex items-center gap-1 text-[11px] font-black text-vio">مشاهدهٔ مراحل <ChevronDown size={13} /></button>
-      </div>
+      </motion.div>
     );
   }
 
@@ -209,7 +243,12 @@ export function DiscoveryStage({ job, onCancel, cancelling }: { job: StageJob; o
       className="relative space-y-4 overflow-hidden rounded-3xl border border-vio/20 bg-gradient-to-b from-vio/[0.06] to-transparent p-4 sm:p-5">
       <header className="flex flex-wrap items-center gap-3">
         <h3 className="flex items-center gap-2 text-[13px] font-black text-navy-deep">
-          {live ? <Loader2 size={14} className="animate-spin text-vio" /> : stopped ? <X size={14} className="text-rose-deep" /> : <Check size={14} className="text-growth-deep" />}
+          {live ? <Loader2 size={14} className="animate-spin text-vio" /> : stopped ? <X size={14} className="text-rose-deep" /> : (
+            <span className="relative grid size-5 place-items-center rounded-full bg-growth/15">
+              <motion.span initial={reduce ? false : { scale: 0, rotate: -45 }} animate={{ scale: 1, rotate: 0 }} transition={{ type: "spring", stiffness: 420, damping: 16 }}><Check size={12} strokeWidth={3} className="text-growth-deep" /></motion.span>
+              {justFinished && !reduce && <Burst />}
+            </span>
+          )}
           {job.status === "queued" ? "در صف کشف…" : live ? "کشف در حال انجام است" : job.status === "cancelled" ? "کشف لغو شد" : job.status === "failed" ? "کشف ناموفق بود" : "کشف تمام شد"}
         </h3>
         <span className="rounded-full bg-navy/6 px-2.5 py-0.5 text-[10.5px] font-extrabold tabular-nums text-navy" dir="ltr">{clock(elapsed)}</span>
@@ -220,19 +259,27 @@ export function DiscoveryStage({ job, onCancel, cancelling }: { job: StageJob; o
         </span>
       </header>
 
+      {/* نوار پیشرفت کلی */}
+      <div className="h-1 overflow-hidden rounded-full bg-navy/8" role="progressbar" aria-label="پیشرفت کلی کشف" aria-valuenow={Math.round(overall * 100)} aria-valuemin={0} aria-valuemax={100}>
+        <motion.div className={`relative h-full rounded-full ${stopped ? "bg-rose-soft" : "bg-gradient-to-l from-growth to-vio"}`} initial={false} animate={{ width: `${Math.max(3, overall * 100)}%` }} transition={{ duration: 0.7, ease: EASE }}>
+          {live && !reduce && <span className="absolute inset-y-0 end-0 w-8 rounded-full bg-white/40 blur-[2px]" style={{ animation: "pulse-ring 1.6s ease-out infinite" }} />}
+        </motion.div>
+      </div>
+
       {/* قطار مرحله‌ها */}
       <div className="relative">
-        <ol className="grid grid-cols-3 gap-y-3 sm:grid-cols-6">
-          {DISCOVERY_STAGES.map((s, i) => {
-            const done = p.stages[s].state === "done" || p.stages[s].state === "skipped";
+        <ol className="grid grid-cols-4 gap-y-4 sm:[grid-template-columns:repeat(var(--n),minmax(0,1fr))]" style={{ "--n": visible.length } as React.CSSProperties}>
+          {visible.map((s, i) => {
+            const done = p.stages[s].state === "done";
             return (
               <li key={s} className="relative flex justify-center">
-                {i < DISCOVERY_STAGES.length - 1 && (
-                  <span className="absolute start-1/2 top-[22px] hidden h-0.5 w-full overflow-hidden rounded-full bg-navy/10 sm:block" aria-hidden>
-                    <motion.span className="absolute inset-y-0 start-0 bg-growth" initial={false} animate={{ width: done ? "100%" : p.stages[s].state === "active" && p.stages[s].total ? `${Math.round(((p.stages[s].done ?? 0) / p.stages[s].total!) * 100)}%` : "0%" }} transition={{ duration: 0.5, ease: EASE }} />
+                {i < visible.length - 1 && (
+                  <span className="absolute start-[calc(50%+30px)] top-[22px] hidden h-0.5 w-[calc(100%-60px)] overflow-hidden rounded-full bg-navy/10 sm:block" aria-hidden>
+                    <motion.span className="absolute inset-y-0 start-0 bg-gradient-to-l from-growth to-growth/60" initial={false} animate={{ width: done ? "100%" : p.stages[s].state === "active" && p.stages[s].total ? `${Math.round(((p.stages[s].done ?? 0) / p.stages[s].total!) * 100)}%` : "0%" }} transition={{ duration: 0.6, ease: EASE }} />
+                    {p.stages[s].state === "active" && !reduce && <span className="absolute inset-y-0 w-1/3 rounded-full bg-vio/60" style={{ animation: "indeterminate 1.4s ease-in-out infinite" }} />}
                   </span>
                 )}
-                <Node stage={s} st={p.stages[s]} selected={shown === s} reduce={reduce} onSelect={() => setPinned(pinned === s ? null : s)} />
+                <Node stage={s} index={i} st={p.stages[s]} selected={shown === s} reduce={reduce} onSelect={() => setPinned(pinned === s ? null : s)} />
               </li>
             );
           })}
@@ -250,7 +297,7 @@ export function DiscoveryStage({ job, onCancel, cancelling }: { job: StageJob; o
         {live ? <Loader2 size={12} className="animate-spin text-vio" /> : null}
         <AnimatePresence mode="wait" initial={false}>
           <motion.span key={`${shown}-${p.stages[shown].detail ?? ""}`} initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.18 }}>
-            {live && active ? `${DISCOVERY_STAGE_LABELS[active]}: ${p.stages[active].detail ?? "در حال انجام"}` : `${faNum(doneCount)} از ${faNum(DISCOVERY_STAGES.length)} مرحله انجام شد`}
+            {live && active ? `${DISCOVERY_STAGE_LABELS[active]}: ${p.stages[active].detail ?? "در حال انجام"}` : `${faNum(doneCount)} از ${faNum(visible.length)} مرحله انجام شد`}
           </motion.span>
         </AnimatePresence>
       </p>

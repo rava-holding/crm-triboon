@@ -7,7 +7,7 @@ import { normalizeFa, normalizeDomain, type CallOutcome } from "./normalize";
 
 export const CRITERION_KINDS = [
   "product_match", "answer_rate", "cooperation", "deal_history", "active_list", "partner", "recency", "contact_ready", "city",
-  "multi_source", "source_rank", "source_trust", "site_signal", "keyword", "ai", "crm_history",
+  "multi_source", "source_rank", "source_trust", "site_signal", "keyword", "ai", "crm_history", "seo_activity",
 ] as const;
 export type CriterionKind = (typeof CRITERION_KINDS)[number];
 /** معیارهای کنارگذاشته: در پروفایل‌های قدیمی هنگام خواندن حذف می‌شوند و در ویرایشگر پیشنهاد نمی‌شوند. */
@@ -130,6 +130,26 @@ export interface CandidateFacts {
   crmCustomer?: boolean | null;
   /** مقدار معیارهای هوشمند (مدل زبانی یا ایجنت کاربر) */
   external?: Record<string, { value: number; note?: string }>;
+  /** فعالیت سئو: لینک‌ها و رپورتاژهای پیداشده از وب. undefined = بررسی نشد */
+  seo?: SeoFacts | null;
+}
+
+/** نتیجهٔ بررسی بک‌لینک/رپورتاژ یک دامنه (از وب‌سرچ + خواندن صفحه‌ها + Open PageRank) */
+export interface SeoFacts {
+  /** تعداد سایت‌های خارجی متمایزی که صفحه‌شان به دامنه لینک واقعی دارد */
+  referringHosts: number;
+  /** از این‌ها، چندتا رپورتاژ/محتوای حمایت‌شده بودند */
+  reportageHosts: number;
+  /** نمرهٔ Open PageRank از ۰ تا ۱۰؛ null = نامعلوم */
+  opr?: number | null;
+  /** نمونه‌ها به‌عنوان شاهد */
+  samples?: { host: string; url: string; type: "reportage" | "link" }[];
+}
+
+/** مقدار ۰ تا ۱ فعالیت سئو از روی شمارش‌ها */
+export function seoValue(s: SeoFacts): number {
+  const opr = s.opr != null ? clamp01(s.opr / 10) : 0;
+  return clamp01(0.5 * clamp01(s.referringHosts / 5) + 0.3 * clamp01(s.reportageHosts / 2) + 0.2 * opr);
 }
 
 export interface BreakdownItem {
@@ -186,7 +206,7 @@ export const CRITERION_KIND_LABELS: Record<CriterionKind, string> = {
   product_match: "تطابق محصول", answer_rate: "نرخ پاسخ در تماس‌های قبلی", cooperation: "تمایل به همکاری", deal_history: "سابقهٔ توافق", active_list: "حضور در لیست تهاتر فعال",
   partner: "پارتنر ثبت‌شده", recency: "فاصله از آخرین تماس", contact_ready: "داشتن شمارهٔ تماس", city: "شهر مطلوب",
   multi_source: "یافت‌شدن در چند منبع", source_rank: "رتبه در نتایج گوگل", source_trust: "اعتبار منبع", site_signal: "نشانه در سایت",
-  keyword: "کلیدواژه", ai: "پرسش هوشمند", crm_history: "سابقه در CRM تریبون",
+  keyword: "کلیدواژه", ai: "پرسش هوشمند", crm_history: "سابقه در CRM تریبون", seo_activity: "بک‌لینک و رپورتاژ",
 };
 
 export const CRITERION_KIND_HINTS: Record<CriterionKind, string> = {
@@ -206,6 +226,7 @@ export const CRITERION_KIND_HINTS: Record<CriterionKind, string> = {
   keyword: "کلمه‌ای که شما مهم می‌دانید در نام، دامنه یا متن سایتش هست یا نه.",
   ai: "یک سؤال آزاد دربارهٔ فروشگاه از مدل هوش مصنوعی؛ جوابش عددی بین صفر و یک است. مدل علاوه بر نام و سایت، عنوان و توضیح نیاز، محصولات و کلیدواژه‌هایش، مسیر دسته، توضیح فعالیت شرکت و محصولات ثبت‌شدهٔ تأمین‌کننده را هم می‌بیند و معنای کلی را می‌سنجد (مثلاً «لوازم تحریر» با «فروشگاه خودکار و دفتر»). به مدل زبانی تنظیم‌شده یا ایجنت (MCP) نیاز دارد.",
   crm_history: "این فروشگاه در CRM تریبون مشتری یا سابقه‌دار است؟ اگر باشد امتیاز کامل می‌گیرد؛ اگر نباشد یا CRM در دسترس نباشد، این معیار در محاسبه نمی‌آید (امتیاز دیگران را کم نمی‌کند). فقط برای ۱۵ کاندید برتر کشف بررسی می‌شود.",
+  seo_activity: "این فروشگاه در رسانه‌های دیگر رپورتاژ یا بک‌لینک دارد؟ نشانهٔ بودجهٔ تبلیغاتی و فعالیت سئو (مشتری مناسب تهاتر رسانه‌ای). از وب‌سرچ و خواندن صفحه‌های نتیجه و نمرهٔ Open PageRank محاسبه می‌شود؛ فقط برای کاندیدهای برتر بررسی می‌شود و اگر بررسی نشود در محاسبه نمی‌آید.",
 };
 
 /* تازگی تماس‌ها: اثر هر تماس بعد از «نیمه‌عمر» نصف می‌شود؛ تاریخ نامعلوم مثل یک سال پیش. */
@@ -331,6 +352,14 @@ export function evalCriterion(c: Criterion, f: CandidateFacts): EvalResult {
     case "crm_history":
       // فقط وقتی مشتری باشد می‌آید؛ «نبودن» یا نامعلوم‌بودن نباید امتیاز دیگران را رقیق کند
       return f.crmCustomer ? { value: 1, note: "سابقه در CRM تریبون" } : NA("در CRM سابقه‌ای نبود یا بررسی نشد");
+    case "seo_activity": {
+      if (!f.seo) return NA("بررسی نشد");
+      const v = seoValue(f.seo);
+      const { referringHosts: n, reportageHosts: r } = f.seo;
+      if (!n && !r && f.seo.opr == null) return { value: 0, note: "لینک یا رپورتاژی پیدا نشد" };
+      const ex = (f.seo.samples ?? []).slice(0, 3).map((x) => x.host).join("، ");
+      return { value: v, note: `${n} سایت لینک‌دهنده${r ? `، ${r} رپورتاژ` : ""}${f.seo.opr != null ? `، OPR ${f.seo.opr}` : ""}${ex ? ` (${ex})` : ""}` };
+    }
     case "ai": {
       const e = f.external?.[c.id];
       if (!e || !Number.isFinite(e.value)) return NA("پاسخ هوشمند نیامده");
@@ -463,6 +492,7 @@ export function makeCriterion(kind: CriterionKind, over: Partial<Criterion> = {}
     keyword: { weight: 15, unknownAs: 0.2, params: { keywords: [], scopes: ["name", "evidence", "site"], match: "any" } },
     ai: { weight: 20, unknownAs: 0.3, params: { prompt: "" } },
     crm_history: { weight: 15, unknownAs: 0 },
+    seo_activity: { weight: 12, unknownAs: 0 },
   };
   const d = defaults[kind];
   return {
@@ -483,11 +513,12 @@ export function defaultScoringConfig(): ScoringConfig {
       makeCriterion("source_rank", { id: "source_rank", weight: 10 }),
       makeCriterion("ai", { id: "ai_relevance", label: "ارتباط با نیاز (هوشمند)", weight: 25, params: { prompt: "چقدر محتمل است این فروشگاه کالا یا خدمت مورد نیاز را بفروشد؟" } }),
       makeCriterion("crm_history", { id: "crm_history", weight: 15 }),
+      makeCriterion("seo_activity", { id: "seo_activity", weight: 12 }),
     ],
     minScore: 0, maxResults: 60, excludeDomains: [], excludeKeywords: [],
     // فقط جست‌وجوی هوش مصنوعی پیش‌فرض روشن است (یک مدل ارزان با وب‌سرچ گوگل)؛ بقیه‌ی منبع‌ها را مدیر هر پروفایل خودش روشن می‌کند
     sources: { torob: false, emalls: false, google: false, web: false, custom: false, ai: true, aiModels: [DEFAULT_AI_SEARCH_MODEL] },
-    extraQueries: [], fetchSites: false, requireProductMatch: true,
+    extraQueries: [], fetchSites: true, requireProductMatch: true,
   };
 }
 
@@ -595,6 +626,7 @@ export function applyOverrides(cfg: ScoringConfig, o: ScoringOverrides | null | 
 /** نمونه‌های آمادهٔ معیار برای افزودن سریع در ویرایشگر. */
 export const CRITERION_PRESETS: { key: string; title: string; build: () => Criterion }[] = [
   ...SITE_SIGNALS.map((s) => ({ key: `signal_${s}`, title: `سایت: ${SITE_SIGNAL_LABELS[s]}`, build: () => makeCriterion("site_signal", { label: SITE_SIGNAL_LABELS[s], params: { signal: s } }) })),
+  { key: "seo_activity", title: "بک‌لینک و رپورتاژ", build: () => makeCriterion("seo_activity", { id: "seo_activity" }) },
   { key: "kw_wholesale", title: "کلیدواژه: عمده‌فروشی", build: () => makeCriterion("keyword", { label: "عمده‌فروش", params: { keywords: ["عمده", "عمده فروشی", "همکار"], scopes: ["name", "evidence", "site"], match: "any" } }) },
   { key: "kw_brand", title: "کلیدواژه: برند / اصالت کالا", build: () => makeCriterion("keyword", { label: "اصالت کالا", params: { keywords: ["اورجینال", "اصل", "نمایندگی رسمی"], scopes: ["name", "evidence", "site"], match: "any" } }) },
   { key: "city_tehran", title: "شهر: تهران و البرز", build: () => makeCriterion("city", { label: "شهر مطلوب", params: { cities: ["تهران", "کرج"] } }) },

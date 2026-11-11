@@ -22,12 +22,12 @@ export function hitsToShops(hits: WebHit[], source: string, _query?: string): Fo
  * جست‌وجوی وب با API رسمی (Google Programmable Search یا SerpAPI)؛ اسکرپ مستقیم گوگل نداریم.
  * برای نیاز «میکروفون»، عبارت «خرید میکروفون» را می‌پرسد تا فروشگاه‌ها بالا بیایند.
  */
-export async function searchWeb(deps: AppDeps, query: string, log: (m: string) => void, signal?: AbortSignal): Promise<FoundShop[]> {
+/** جست‌وجوی خام (بدون پیشوند «خرید») با API رسمی؛ خروجی لینک و عنوان. */
+export async function rawWebSearch(deps: AppDeps, q: string, signal?: AbortSignal): Promise<{ provider: string; hits: WebHit[] }> {
   const provider = String(await readSetting(deps.db, "discovery.webSearchProvider"));
-  if (provider === "none") return [];
+  if (provider === "none") return { provider, hits: [] };
   const key = await readSecret(deps, "discovery.webSearchKey");
   if (!key) throw new Error("کلید جست‌وجوی گوگل در تنظیمات وارد نشده است");
-  const q = `خرید ${query}`;
   let hits: WebHit[] = [];
   if (provider === "google_cse") {
     const cx = String(await readSetting(deps.db, "discovery.googleCx")).trim();
@@ -46,6 +46,12 @@ export async function searchWeb(deps: AppDeps, query: string, log: (m: string) =
     if (!res.ok) throw new Error(`SerpAPI ${res.status}${data?.error ? `: ${data.error}` : ""}`);
     hits = data?.organic_results ?? [];
   }
+  return { provider, hits };
+}
+
+export async function searchWeb(deps: AppDeps, query: string, log: (m: string) => void, signal?: AbortSignal): Promise<FoundShop[]> {
+  const { provider, hits } = await rawWebSearch(deps, `خرید ${query}`, signal);
+  if (provider === "none") return [];
   const shops = hitsToShops(hits, provider === "google_cse" ? "google" : "serpapi", query);
   log(`گوگل: ${faNum(shops.length)} دامنه از ${faNum(hits.length)} نتیجه`);
   return shops;
