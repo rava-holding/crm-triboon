@@ -124,7 +124,7 @@ async function searchOnce(deps: AppDeps, model: string, need: RequestForQuery, q
   return shops.map((s) => ({ name: s.name, city: s.city, domain: s.domain, source: `ai:${model}`, evidence: [s.reason, evidenceUrl(s.domain)].filter(Boolean).join(" · ") }));
 }
 
-export interface AiModelOption { id: string; name: string; contextLength: number | null; promptPerM: number | null; completionPerM: number | null }
+export interface AiModelOption { id: string; name: string; contextLength: number | null; promptPerM: number | null; completionPerM: number | null; created: number | null }
 let modelCache: { at: number; list: AiModelOption[] } | null = null;
 const MODEL_TTL_MS = 60 * 60_000;
 
@@ -138,12 +138,12 @@ export async function listAiModels(deps: AppDeps): Promise<AiModelOption[]> {
   try {
     const res = await fetch(`${baseUrl}/models`, { headers: cfg ? { authorization: `Bearer ${cfg.key}` } : {}, signal: AbortSignal.timeout(15_000) });
     if (!res.ok) return modelCache?.list ?? [];
-    const data = (await res.json()) as { data?: { id?: string; name?: string; context_length?: number; pricing?: { prompt?: string; completion?: string } }[] };
+    const data = (await res.json()) as { data?: { id?: string; name?: string; created?: number; context_length?: number; pricing?: { prompt?: string; completion?: string } }[] };
     const perM = (v?: string) => { const n = Number(v); return Number.isFinite(n) && n >= 0 ? Math.round(n * 1e6 * 100) / 100 : null; };
     // نسخه‌های «:batch» ناهم‌زمان‌اند و با chat/completions کار نمی‌کنند (OpenRouter: «cannot be used with the chat/completions endpoint»)
-    const list = (data.data ?? []).filter((m) => !/:batch$/.test(m.id ?? "")).filter((m): m is { id: string; name?: string; context_length?: number; pricing?: { prompt?: string; completion?: string } } => typeof m.id === "string")
-      .map((m) => ({ id: m.id, name: m.name ?? m.id, contextLength: m.context_length ?? null, promptPerM: perM(m.pricing?.prompt), completionPerM: perM(m.pricing?.completion) }))
-      .sort((a, b) => a.name.localeCompare(b.name));
+    const list = (data.data ?? []).filter((m) => !/:batch$/.test(m.id ?? "")).filter((m): m is { id: string; name?: string; created?: number; context_length?: number; pricing?: { prompt?: string; completion?: string } } => typeof m.id === "string")
+      .map((m) => ({ id: m.id, name: m.name ?? m.id, contextLength: m.context_length ?? null, created: typeof m.created === "number" ? m.created : null, promptPerM: perM(m.pricing?.prompt), completionPerM: perM(m.pricing?.completion) }))
+      .sort((a, b) => (b.created ?? 0) - (a.created ?? 0) || a.name.localeCompare(b.name));
     modelCache = { at: Date.now(), list };
     return list;
   } catch { return modelCache?.list ?? []; }
