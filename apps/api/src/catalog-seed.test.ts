@@ -109,7 +109,8 @@ describe.skipIf(!url)("catalog seed + request suggestions (integration)", () => 
     aiReply = { products: [], categoryId: 424242 };
     mockAi();
     const none = await json(await call("/catalog/suggest", { method: "POST", cookie: admin, body: { title: "چیز عجیب", kind: null } }));
-    expect(none).toEqual({ proposal: null, products: [], categoryId: null, reason: null });
+    // مدل چیزی نخورد و پیشنهادی هم نداد: نام کلی از خود عنوان ساخته می‌شود (کلمه‌های دارای عدد حذف)
+    expect(none).toEqual({ proposal: { name: "چیز عجیب", categoryId: null, categoryName: null }, products: [], categoryId: null, reason: null });
 
     // هیچ محصولی نخورد: پیشنهاد ساخت محصول تازه (با دستهٔ معتبر)؛ نام تکراری پیشنهاد نمی‌شود و نامعتبر نادیده می‌گیریم
     aiReply = { products: [], categoryId: sub.id, newProduct: { name: "  داکت   اسپلیت  ", categoryId: sub.id } };
