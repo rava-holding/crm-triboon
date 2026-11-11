@@ -2,6 +2,7 @@ import { sql } from "drizzle-orm";
 import { bestTextMatch, type RequestKind } from "@triboon/shared";
 import type { AppDeps } from "../context";
 import { aiConfig, chatJsonDetailed, queryModelOverride } from "../ai/llm";
+import { readSetting } from "../routes/settings";
 
 const MIN_CONFIDENCE = 0.4;
 const CATALOG_LIMIT = 150;
@@ -26,7 +27,7 @@ export async function suggestForRequest(deps: AppDeps, input: { title: string; k
     request: { title: input.title.slice(0, 200), kind: input.kind ? KIND_TEXT[input.kind] : undefined },
     categories: cats.map((c) => ({ categoryId: c.id, name: c.name, parentId: c.parent_id ?? undefined })),
     catalog: picked.map((p) => ({ productId: p.id, name: p.name, categoryId: p.category_id ?? undefined, keywords: p.keywords.slice(0, 6) })),
-  }), { timeoutMs: 45_000, model: await queryModelOverride(deps) });
+  }), { timeoutMs: 45_000, model: (String(await readSetting(db, "ai.suggestModel") ?? "").trim() || await queryModelOverride(deps)) });
   const r = reply as { products?: { productId?: unknown; confidence?: unknown }[]; categoryId?: unknown; reason?: unknown };
   const chosen = [...new Map((r.products ?? [])
     .filter((x): x is { productId: number; confidence: number } => Number.isInteger(x.productId) && validProducts.has(x.productId as number) && typeof x.confidence === "number" && x.confidence >= MIN_CONFIDENCE)

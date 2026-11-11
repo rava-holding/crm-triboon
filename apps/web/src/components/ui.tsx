@@ -187,7 +187,7 @@ function ToastItem({ id, text, tone }: { id: string; text: string; tone: ToastTo
 export function Toasts() {
   const { toasts } = useApp();
   return (
-    <div className="pointer-events-none fixed bottom-20 left-4 right-4 z-[80] flex flex-col items-center gap-2 sm:bottom-6 sm:left-6 sm:right-auto sm:w-[360px] sm:items-stretch">
+    <div className="pointer-events-none fixed bottom-20 left-4 right-4 z-[300] flex flex-col items-center gap-2 sm:bottom-6 sm:left-6 sm:right-auto sm:w-[360px] sm:items-stretch">
       <AnimatePresence>
         {toasts.map((t) => <ToastItem key={t.id} {...t} />)}
       </AnimatePresence>
