@@ -1,8 +1,8 @@
 import { Hono } from "hono";
 import { and, desc, eq, inArray, isNotNull, or, sql } from "drizzle-orm";
 import { z } from "zod";
-import { aiCriteria, applyOverrides, can, sanitizeConfig, squashKey, type ScoringOverrides } from "@triboon/shared";
-import { barterRequests, discoveryCandidates, discoveryJobs, discoverySourceRuns, leads, products, suppliers } from "../db/schema";
+import { aiCriteria, applyOverrides, can, sanitizeConfig, squashKey, type BarterOrg, type ScoringOverrides } from "@triboon/shared";
+import { barterRequests, companyProfiles, discoveryCandidates, discoveryJobs, discoverySourceRuns, leads, products, suppliers } from "../db/schema";
 import { fail, parseBody, type AppDeps, type AppEnv } from "../context";
 import { audit } from "../lib/audit";
 import { intParam } from "../lib/validate";
@@ -161,6 +161,30 @@ export function discoveryRoutes(deps: AppDeps) {
       const domain = normalizeDomain(c.req.param("domain"));
       if (!domain) fail(400, "دامنه نامعتبر است");
       return c.json((await loadProfiles(deps, [domain])).get(domain) ?? null);
+    })
+
+    /** ثبت دستیِ معرفی شرکت (مثلاً تحقیق انجام‌شده توسط ایجنت)؛ بدون مدل زبانی، همان ساختار تحقیق خودکار را پر می‌کند. */
+    .put("/profile", async (c) => {
+      const t = (max: number) => z.string().trim().max(max);
+      const body = await parseBody(c, z.object({
+        domain: t(300).min(3), name: t(120).nullish(), summary: t(1500).min(10), activity: t(200).nullish(),
+        foundedYear: z.number().int().min(1300).max(1500).nullish(),
+        phones: z.array(t(40)).max(20).optional(), emails: z.array(t(120)).max(20).optional(),
+        socials: z.array(z.object({ platform: t(30), url: t(300) })).max(15).optional(),
+        addresses: z.array(z.object({ label: t(40).nullish().transform((v) => v || null), text: t(400).min(2) })).max(30).optional(),
+        sources: z.array(t(300)).max(15).optional(),
+      }));
+      const domain = normalizeDomain(body.domain);
+      if (!domain) fail(400, "دامنه نامعتبر است");
+      const row = {
+        status: "done", name: body.name || null, summary: body.summary, activity: body.activity || null, foundedYear: body.foundedYear ?? null,
+        phones: body.phones ?? [], emails: body.emails ?? [], socials: body.socials ?? [], addresses: body.addresses ?? [], sources: body.sources ?? [],
+        error: null, updatedAt: new Date(),
+      };
+      await db.insert(companyProfiles).values({ domain, ...row }).onConflictDoUpdate({ target: companyProfiles.domain, set: row });
+      await syncProfileContacts(deps, domain);
+      await audit(db, { actorId: c.var.user.id, action: "company_profile_save", entity: "discovery", entityId: domain });
+      return c.json({ domain, status: "done" });
     })
 
     /** تحقیق دربارهٔ یک شرکت در پس‌زمینه؛ برای تأمین‌کننده‌های قدیمی یا به‌روزرسانی دستی. */
@@ -406,6 +430,16 @@ export function discoveryRoutes(deps: AppDeps) {
         .orderBy(desc(discoveryCandidates.score), discoveryCandidates.id);
       const forQuery = await loadRequestForQuery(deps, requestId);
       const profiles = await loadProfiles(deps, candidates.map((x) => x.domain));
+      // سابقهٔ تهاتر تأمین‌کننده‌های موجود (برای نشان تریبون / یکتانت / هر دو)
+      const exIds = candidates.map((x) => x.existingSupplierId).filter((x): x is string => !!x);
+      const barter = new Map<string, BarterOrg[]>();
+      if (exIds.length) {
+        const bw = await db.execute<{ id: string; tri: boolean; yek: boolean }>(sql`
+          select s.id, exists (select 1 from deals d where d.supplier_id = s.id) tri,
+            (s.partner_info is not null or s.yektanet_advertiser_id is not null or s.yektanet_barter) yek
+          from suppliers s where s.id in (${sql.join(exIds.map((i) => sql`${i}::uuid`), sql`, `)})`);
+        for (const r of bw) barter.set(r.id, [...(r.tri ? ["triboon" as const] : []), ...(r.yek ? ["yektanet" as const] : [])]);
+      }
       return c.json({
         mode: String(await readSetting(db, "discovery.mode")),
         // مدلی که اگر کاربر چیزی انتخاب نکند عبارت‌ها و سوال‌ها با آن ساخته می‌شود
@@ -413,7 +447,7 @@ export function discoveryRoutes(deps: AppDeps) {
         searchQueries: forQuery?.searchQueries ?? [],
         effectiveQueries: forQuery ? resolveQueries(forQuery) : [],
         job: job ? { id: job.id, kind: job.kind, status: job.status, query: job.query, log: job.log, aiScored: job.aiScored, profileId: job.profileId, profileName: profileName, runs, progress: job.progress ?? null, planned: ((job.checkpoint as { planned?: string[] } | null)?.planned ?? []), estimate: job.estimate ?? null, costUsd: job.costUsd != null ? Number(job.costUsd) : null, extras: job.profileSnapshot ? { extraQueries: sanitizeConfig(job.profileSnapshot).extraQueries, fetchSites: sanitizeConfig(job.profileSnapshot).fetchSites } : null, startedAt: job.startedAt.toISOString(), finishedAt: job.finishedAt?.toISOString() ?? null } : null,
-        candidates: candidates.map((x) => ({ id: x.id, name: x.name, domain: x.domain, city: x.city, source: x.source, evidence: x.evidence, score: x.score, aiReason: x.aiReason, agentLog: x.agentLog, existing: !!x.existingSupplierId, breakdown: x.breakdown ?? null, profile: profiles.get(x.domain) ?? null })),
+        candidates: candidates.map((x) => ({ id: x.id, name: x.name, domain: x.domain, city: x.city, source: x.source, evidence: x.evidence, score: x.score, aiReason: x.aiReason, agentLog: x.agentLog, existing: !!x.existingSupplierId, barterWith: x.existingSupplierId ? barter.get(x.existingSupplierId) ?? [] : [], breakdown: x.breakdown ?? null, profile: profiles.get(x.domain) ?? null })),
       });
     })
 

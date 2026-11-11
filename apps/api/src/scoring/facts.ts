@@ -35,7 +35,7 @@ export async function supplierFacts(db: Db, requestId: number, supplierIds: stri
         where cl.supplier_id = s.id order by cl.called_at desc nulls last limit 50) h) call_history,
       (select jsonb_agg(floor(extract(epoch from (now() - dl.deal_date::timestamptz)) / 86400)::int) from deals dl where dl.supplier_id = s.id) deal_ages,
       (select count(*)::int from deals d where d.supplier_id = s.id) deals,
-      (s.partner_info is not null) partner,
+      (s.partner_info is not null or s.yektanet_advertiser_id is not null or s.yektanet_barter) partner,
       (s.domain is not null and exists (select 1 from active_items a where a.domain = s.domain)) in_list,
       exists (select 1 from supplier_products sp where sp.supplier_id = s.id and sp.product_id in (select product_id from req_products)) exact,
       exists (select 1 from supplier_products sp join products p on p.id = sp.product_id where sp.supplier_id = s.id and p.category_id in (select id from req_cats)) cat,

@@ -2,11 +2,11 @@
  * پیشرفت ساختارمند یک کشف خودکار؛ runner آن را می‌نویسد و «صحنهٔ کشف زنده» در صفحه می‌خواند.
  * همهٔ عددها از کار واقعی می‌آیند (نه نمایشی).
  */
-export const DISCOVERY_STAGES = ["search", "merge", "sites", "score", "save", "enrich"] as const;
+export const DISCOVERY_STAGES = ["history", "search", "merge", "sites", "score", "save", "enrich"] as const;
 export type DiscoveryStage = (typeof DISCOVERY_STAGES)[number];
 
 export const DISCOVERY_STAGE_LABELS: Record<DiscoveryStage, string> = {
-  search: "جست‌وجو", merge: "ادغام و پاکسازی", sites: "خواندن سایت‌ها", score: "امتیازدهی", save: "ذخیره در صف", enrich: "تحقیق شرکت‌ها",
+  history: "تأمین‌کننده‌های قبلی", search: "جست‌وجو", merge: "ادغام و پاکسازی", sites: "خواندن سایت‌ها", score: "امتیازدهی", save: "ذخیره در صف", enrich: "تحقیق شرکت‌ها",
 };
 
 export type StageStateName = "pending" | "active" | "done" | "skipped" | "failed";
@@ -36,6 +36,11 @@ export interface JobProgress {
   costUsd: number;
   startedAt: number; updatedAt: number;
 }
+
+/** کشف‌های قدیمی مرحلهٔ «قبلی‌ها» را ندارند؛ برای نمایش، مرحله‌های جاافتاده «رد شده» پر می‌شوند. */
+export const normalizeProgress = (p: JobProgress): JobProgress => ({
+  ...p, stages: Object.fromEntries(DISCOVERY_STAGES.map((k) => [k, p.stages[k] ?? { state: "skipped", notes: [] } satisfies StageProgress])) as unknown as Record<DiscoveryStage, StageProgress>,
+});
 
 export const emptyJobProgress = (now = Date.now()): JobProgress => ({
   stages: Object.fromEntries(DISCOVERY_STAGES.map((k) => [k, { state: "pending", notes: [] } satisfies StageProgress])) as unknown as Record<DiscoveryStage, StageProgress>,

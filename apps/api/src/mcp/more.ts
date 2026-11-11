@@ -98,6 +98,15 @@ export const moreTools: ToolDef[] = [
   { name: "suggest_search_queries", title: "پیشنهاد عبارت جست‌وجو", description: "از روی عنوان و توضیحات نیاز، عبارت‌های دقیق جست‌وجو پیشنهاد می‌دهد و می‌گوید نیاز مشخص است یا مبهم؛ ذخیره نمی‌کند.", shape: { requestId: z.number().int() }, perm: "pipeline.work", method: "POST", path: (a) => `/api/discovery/${a.requestId}/suggest-queries`, body: () => ({}) },
   { name: "set_search_queries", title: "ثبت عبارت جست‌وجو", description: "عبارت‌های جست‌وجوی کشف را برای یک نیاز ثبت می‌کند (تا ۴ عبارت؛ کل فهرست جایگزین می‌شود، [] یعنی ساخت خودکار).", shape: { requestId: z.number().int(), queries: z.array(z.string().max(120)).max(4) }, perm: "pipeline.work", method: "PUT", path: (a) => `/api/discovery/${a.requestId}/queries`, body: (a) => ({ queries: a.queries }) },
   { name: "get_company_profile", title: "معرفی شرکت", description: "معرفی برند، سال و حوزهٔ فعالیت، همهٔ شماره‌ها و ایمیل‌ها، شبکه‌های اجتماعی، آدرس‌ها و منبع‌ها برای یک دامنه؛ null یعنی هنوز تحقیق نشده.", shape: { domain: z.string() }, ...READ, perm: "pipeline.work", method: "GET", path: (a) => `/api/discovery/profile/${encodeURIComponent(a.domain)}` },
+  {
+    name: "save_company_profile", title: "ثبت معرفی شرکت", description: "معرفی شرکت را که خودتان از سایت و وب تحقیق کرده‌اید (بدون مدل زبانی سرور) ذخیره می‌کند؛ جایگزین پروفایل قبلی همان دامنه می‌شود و شماره‌ها به مخاطبان افزوده می‌شوند. فقط واقعیت‌هایی که در منبع دیده‌اید.",
+    shape: {
+      domain: z.string(), name: z.string().optional(), summary: z.string().min(10).max(1500).describe("درباره شرکت: چه می‌کند و چه محصول/خدمتی دارد، فارسی و کوتاه"), activity: z.string().max(200).optional().describe("حوزهٔ فعالیت در یک عبارت"),
+      foundedYear: z.number().int().optional().describe("سال شمسی تأسیس"), phones: z.array(z.string()).optional(), emails: z.array(z.string()).optional(),
+      socials: z.array(z.object({ platform: z.string(), url: z.string() })).optional(), addresses: z.array(z.object({ label: z.string().optional(), text: z.string() })).optional(), sources: z.array(z.string()).optional(),
+    },
+    perm: "pipeline.work", method: "PUT", path: () => "/api/discovery/profile", body: (a) => a,
+  },
   { name: "research_company", title: "تحقیق دربارهٔ شرکت", description: "تحقیق در پس‌زمینه از سایت و وب؛ چند دقیقه بعد نتیجه را با get_company_profile بخوانید. شماره‌ها به مخاطبان تأمین‌کننده هم اضافه می‌شوند.", shape: { domain: z.string(), name: z.string().optional() }, perm: "pipeline.work", method: "POST", path: () => "/api/discovery/profile", body: (a) => a },
   { name: "cancel_discovery_task", title: "لغو وظیفهٔ کشف ایجنت", description: "وظیفهٔ منتظر ایجنت را می‌بندد تا دکمهٔ کشف آزاد شود (taskId از list_discovery_tasks).", shape: { taskId: z.number().int() }, perm: "pipeline.work", method: "POST", path: (a) => `/api/discovery/tasks/${a.taskId}/cancel`, body: () => ({}) },
   { name: "list_discovery_jobs", title: "تاریخچهٔ اجراهای کشف", description: "اجراهای کشف یک نیاز (خودکار و ایجنت) با وضعیت و لاگ.", shape: { requestId: z.number().int() }, ...READ, perm: "pipeline.work", method: "GET", path: (a) => `/api/discovery/${a.requestId}/jobs` },

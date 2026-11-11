@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { and, asc, desc, eq, inArray, sql, type SQL } from "drizzle-orm";
 import { z } from "zod";
-import { formatPhone, normalizeDomain, normalizePhone, squashKey, type ProductLinkSource, type ProductSuggestionDto } from "@triboon/shared";
+import { formatPhone, normalizeDomain, normalizePhone, squashKey, type BarterOrg, type ProductLinkSource, type ProductSuggestionDto } from "@triboon/shared";
 import { decideSuggestion, suggestSupplierProducts } from "../catalog/tagging";
 import { barterRequests, callLogs, categories, contacts, leads, organizations, productAliases, products, supplierProductSuggestions, supplierProducts, suppliers, users } from "../db/schema";
 import { fail, parseBody, type AppDeps, type AppEnv } from "../context";
@@ -20,12 +20,18 @@ const ProductsField = {
   productNames: z.array(z.string().trim().min(2).max(80)).max(30).optional(),
 };
 
+/** سابقهٔ تهاتر: یکتانت = فایل پارتنر، شناسهٔ تبلیغ‌کنندهٔ یکتانت یا گزارش یکتانت؛ تریبون = توافق ثبت‌شده. */
+const YEK = sql.raw("(s.partner_info is not null or s.yektanet_advertiser_id is not null or s.yektanet_barter)");
+const TRI = sql.raw("exists (select 1 from deals dd where dd.supplier_id = s.id)");
+const barterWith = (tri: boolean, yek: boolean): BarterOrg[] => [...(tri ? ["triboon" as const] : []), ...(yek ? ["yektanet" as const] : [])];
+
 const PatchBody = z.object({
   name: z.string().trim().min(2, "نام را وارد کنید").max(200).optional(),
   domain: z.string().trim().max(200).nullable().optional(),
   city: z.string().trim().max(80).nullable().optional(),
   notes: z.string().trim().max(2000).nullable().optional(),
   doNotContact: z.boolean().optional(),
+  yektanetBarter: z.boolean().optional(),
   ...ProductsField,
 });
 
@@ -44,6 +50,7 @@ const CreateBody = z.object({
   domain: z.string().trim().max(200).optional(),
   city: z.string().trim().max(80).optional(),
   notes: z.string().trim().max(2000).optional(),
+  yektanetBarter: z.boolean().optional(),
   /** برای سازگاری با MCP و فرم قدیمی: یک مخاطب */
   contactName: z.string().trim().max(120).optional(),
   phone: z.string().trim().max(40).optional(),
@@ -117,6 +124,12 @@ export function supplierRoutes(deps: AppDeps) {
       else if (categoryId) where.push(sql`exists (select 1 from supplier_products sp join products p on p.id = sp.product_id where sp.supplier_id = s.id and (p.category_id = ${categoryId} or p.category_id in (select id from categories where parent_id = ${categoryId})))`);
       if (orgId) where.push(sql`exists (select 1 from leads l join barter_requests r on r.id = l.request_id where l.supplier_id = s.id and r.organization_id = ${orgId})`);
       if (c.req.query("partner") === "1") where.push(sql`s.partner_info is not null`);
+      // تهاتر قبلی: با یکتانت (فایل پارتنر یا گزارش یکتانت)، با تریبون (توافق ثبت‌شده) یا هرکدام
+      const barter = c.req.query("barter");
+      if (barter === "yektanet") where.push(sql`${YEK}`);
+      else if (barter === "triboon") where.push(sql`${TRI}`);
+      else if (barter === "any") where.push(sql`(${YEK} or ${TRI})`);
+      else if (barter === "both") where.push(sql`(${YEK} and ${TRI})`);
       if (c.req.query("dnc") === "1") where.push(sql`s.do_not_contact`);
       // فیلتر وضعیت تماس: هرگز تماس نگرفته‌ایم / بیش از ۳۰ روز از آخرین تماس گذشته / با شمارهٔ معتبر
       const contact = c.req.query("contact");
@@ -129,10 +142,10 @@ export function supplierRoutes(deps: AppDeps) {
 
       const [{ total }] = await db.execute<{ total: number }>(sql`select count(*)::int total from suppliers s ${cond}`);
       const rows = await db.execute<{
-        id: string; name: string; domain: string | null; do_not_contact: boolean; is_partner: boolean;
+        id: string; name: string; domain: string | null; do_not_contact: boolean; is_partner: boolean; yek: boolean; tri: boolean;
         calls: number; answered: number; last_at: string | null; products: string[]; phone: string | null; contacts: number; deals: number;
       }>(sql`
-        select s.id, s.name, s.domain, s.do_not_contact, (s.partner_info is not null) is_partner,
+        select s.id, s.name, s.domain, s.do_not_contact, (s.partner_info is not null) is_partner, ${YEK} yek, ${TRI} tri,
                coalesce(k.calls, 0) calls, coalesce(k.answered, 0) answered, k.last_at,
                array(select p.name from supplier_products sp join products p on p.id = sp.product_id
                      where sp.supplier_id = s.id order by p.name limit 3) products,
@@ -151,7 +164,7 @@ export function supplierRoutes(deps: AppDeps) {
       return c.json({
         total, page, pageSize: PAGE_SIZE,
         items: rows.map((r) => ({
-          id: r.id, name: r.name, domain: r.domain, doNotContact: r.do_not_contact, isPartner: r.is_partner,
+          id: r.id, name: r.name, domain: r.domain, doNotContact: r.do_not_contact, isPartner: r.is_partner, barterWith: barterWith(r.tri, r.yek),
           calls: r.calls, answered: r.answered, lastCallAt: toIso(r.last_at),
           products: r.products, phone: r.phone ? formatPhone(r.phone) : null, phoneRaw: r.phone, contacts: r.contacts, deals: r.deals,
         })),
@@ -186,11 +199,13 @@ export function supplierRoutes(deps: AppDeps) {
         db.execute<{ product_id: number; name: string; source: "lead" | "ai"; confidence: number | null; reason: string | null }>(sql`select sg.product_id, p.name, sg.source, sg.confidence, sg.reason from supplier_product_suggestions sg join products p on p.id = sg.product_id where sg.supplier_id = ${id} and sg.status = 'pending' order by sg.confidence desc nulls last, p.name`),
       ]);
 
+      const [{ deals: dealCount }] = await db.execute<{ deals: number }>(sql`select count(*)::int deals from deals where supplier_id = ${id}`);
       const profile = s.domain ? (await loadProfiles(deps, [s.domain])).get(s.domain) ?? null : null;
       return c.json({
         profile,
         id: s.id, name: s.name, domain: s.domain, city: s.city, notes: s.notes, source: s.source,
-        doNotContact: s.doNotContact, yektanetAdvertiserId: s.yektanetAdvertiserId, partnerInfo: s.partnerInfo,
+        doNotContact: s.doNotContact, yektanetAdvertiserId: s.yektanetAdvertiserId, yektanetBarter: s.yektanetBarter, partnerInfo: s.partnerInfo,
+        barterWith: barterWith(dealCount > 0, !!s.partnerInfo || !!s.yektanetAdvertiserId || s.yektanetBarter),
         products: prods.map((p) => p.name),
         productItems: prods.map((p) => ({ id: p.id, name: p.name, categoryId: p.category_id, source: p.source })),
         productSuggestions: sugg.map((x): ProductSuggestionDto => ({ productId: x.product_id, name: x.name, source: x.source, confidence: x.confidence, reason: x.reason })),
@@ -225,7 +240,7 @@ export function supplierRoutes(deps: AppDeps) {
       });
       const id = await db.transaction(async (tx) => {
         const productIds = await resolveProductIds(tx, body, c.var.user.id);
-        const [s] = await tx.insert(suppliers).values({ name: body.name, nameKey: squashKey(body.name), domain, city: body.city ?? null, notes: body.notes || null, source: "manual" }).returning({ id: suppliers.id });
+        const [s] = await tx.insert(suppliers).values({ name: body.name, nameKey: squashKey(body.name), domain, city: body.city ?? null, notes: body.notes || null, yektanetBarter: body.yektanetBarter ?? false, source: "manual" }).returning({ id: suppliers.id });
         if (rows.length) await tx.insert(contacts).values(rows.map((r) => ({ supplierId: s.id, ...r })));
         if (productIds?.length) await setSupplierProducts(tx, s.id, productIds);
         const { productNames: _pn, ...logged } = body;
