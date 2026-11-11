@@ -92,10 +92,15 @@ export async function checkSeoActivity(deps: AppDeps, rawDomain: string | null, 
 }
 
 /** برای N کاندید برتر اجرا می‌شود و facts.seo را پر می‌کند (تنظیم seo.checkTop؛ ۰ = خاموش). */
-export async function attachSeoFacts(deps: AppDeps, items: { domain: string | null; name: string; set: (s: SeoFacts) => void }[], signal?: AbortSignal) {
+export async function attachSeoFacts(deps: AppDeps, items: { domain: string | null; name: string; set: (s: SeoFacts) => void }[], signal?: AbortSignal, onProgress?: (done: number, total: number) => void): Promise<number> {
   const top = Number(await readSetting(deps.db, "seo.checkTop")) || 0;
-  await Promise.all(items.slice(0, top).map(async (it) => {
+  const scope = items.slice(0, top);
+  let done = 0, found = 0;
+  onProgress?.(0, scope.length);
+  await Promise.all(scope.map(async (it) => {
     const s = await checkSeoActivity(deps, it.domain, it.name, signal);
-    if (s) it.set(s);
+    if (s) { it.set(s); found++; }
+    onProgress?.(++done, scope.length);
   }));
+  return found;
 }

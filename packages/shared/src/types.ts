@@ -252,7 +252,7 @@ export interface RequestDetailDto extends RequestItemDto {
 }
 export interface CandidateDto {
   supplierId: string; name: string; domain: string | null; score: number;
-  breakdown: { label: string; value: number; max: number; note?: string; mode?: string; negative?: boolean }[];
+  breakdown: { label: string; value: number; max: number; note?: string; mode?: string; negative?: boolean; pct?: number; share?: number }[];
   calls: number; answered: number; deals: number; inList: boolean; products: string[];
   /** مرحلهٔ سرنخ این تأمین‌کننده در همین نیاز؛ یعنی قبلاً به پایپ‌لاین اضافه شده */
   leadStage?: string;

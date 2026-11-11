@@ -52,7 +52,7 @@ type Hit = { name: string; city: string | null; domain: string; source: string; 
  * مدلی که بدون استناد به منبع وب جواب بدهد رد می‌شود (یعنی وب‌سرچ واقعاً اجرا نشده)؛
  * دامنه‌ای که نه در منبع‌های وب بود و نه از سایتش پاسخ آمد حذف می‌شود.
  */
-export async function searchWithAiModel(deps: AppDeps, model: string, need: RequestForQuery, queries: string[], requestId: number, log: (m: string) => void, extra: { signal?: AbortSignal; jobId?: number; onCost?: (usd: number) => void; webResults?: number } = {}): Promise<FoundShop[]> {
+export async function searchWithAiModel(deps: AppDeps, model: string, need: RequestForQuery, queries: string[], requestId: number, log: (m: string) => void, extra: { signal?: AbortSignal; jobId?: number; onCost?: (usd: number) => void; webResults?: number; /** هر عبارت که تمام شد، فروشگاه‌هایش همان لحظه برای نمایش زنده می‌آید */ onShops?: (shops: Hit[]) => void } = {}): Promise<FoundShop[]> {
   const webResults = Math.min(WEB_RESULTS_MAX, Math.max(WEB_RESULTS_MIN, Math.round(extra.webResults ?? WEB_RESULTS_DEFAULT)));
   const phrases = queries.length ? queries.slice(0, PHRASE_PARALLEL).map((q) => [q]) : [[]];
   const merged = new Map<string, Hit>();
@@ -66,6 +66,7 @@ export async function searchWithAiModel(deps: AppDeps, model: string, need: Requ
       const mine = phrases[next.i++];
       try {
         const out = await raceAbort(sig, searchOnce(deps, model, need, mine, requestId, log, { ...extra, signal: sig, webResults }));
+        try { extra.onShops?.(out); } catch { /* نمایش زنده نباید جست‌وجو را بشکند */ }
         for (const h of out) {
           const tagged = mine[0] ? `«${mine[0]}»: ${h.evidence}` : h.evidence;
           const had = merged.get(h.domain);

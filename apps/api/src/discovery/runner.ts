@@ -6,7 +6,7 @@ import { readSetting } from "../routes/settings";
 import { searchWeb, hitsToShops } from "./websearch";
 import { reachSearch } from "../integrations/reach";
 import { isForeignDomain, isMarketplace, searchEmalls, searchGenericPage, searchTorob, type FoundShop } from "./sources";
-import { applyOverrides, needsSiteText, sanitizeConfig, type ScoringOverrides, faNum } from "@triboon/shared";
+import { aiCriteria, applyOverrides, needsSiteText, sanitizeConfig, type ScoringOverrides, faNum } from "@triboon/shared";
 import { loadProfile } from "../scoring/profiles";
 import { aiConfig, queryModelOverride } from "../ai/llm";
 import { searchWithAiModel } from "./aisearch";
@@ -190,9 +190,12 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   log(`عبارت‌های جست‌وجو: ${queries.join("، ")}`);
 
   /* ---- مرحلهٔ اول: تأمین‌کننده‌های قبلی (تهاتر با ما یا یکتانت) پیش از هر جست‌وجوی بیرونی ---- */
+  // متن پرسشی که از مدل می‌شود (همان معیار هوشمند پروفایل)، تا کاربر ببیند دقیقاً چه پرسیده می‌شود
+  const aiQuestion = aiCriteria(cfg)[0];
+  const askLabel = aiQuestion ? `از مدل می‌پرسیم: «${(aiQuestion.params.prompt || aiQuestion.label).slice(0, 140)}» (هر دسته تا ۲۰ فروشگاه)` : "پرسش هوشمند از مدل";
   tracker.start("history", "بررسی تأمین‌کننده‌های قبلی");
   try {
-    const h = await runHistoryStage(deps, { jobId, requestId, cfg, model: job.runModels?.scoring, signal, log, skipAi: await overBudget(), onProgress: (done, total) => tracker.step("history", done, total, "پرسش هوشمند از مدل") });
+    const h = await runHistoryStage(deps, { jobId, requestId, cfg, model: job.runModels?.scoring, signal, log, skipAi: await overBudget(), onProgress: (done, total) => tracker.step("history", done, total, askLabel) });
     if (h.considered) tracker.finish("history", `${faNum(h.saved)} از ${faNum(h.considered)} تأمین‌کنندهٔ قبلی به نیاز می‌خورد`);
     else tracker.skip("history", "تأمین‌کنندهٔ قبلیِ تازه‌ای برای بررسی نبود");
   } catch (e) {
@@ -212,7 +215,7 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   /* ---- منبع‌ها: هر کدام یک کار مستقل با مهلت خودش ---- */
   const tasks: SourceTask[] = [];
   let aiNeed: Awaited<ReturnType<typeof loadRequestForQuery>> = null;
-  const aiTask = (m: string): SourceTask => ({ key: `ai:${m}`, group: "ai", label: `هوش مصنوعی «${m}»`, timeoutMs: aiSourceDeadlineMs(), run: (sig, onCost) => searchWithAiModel(deps, m, aiNeed!, queries, requestId, log, { signal: sig, jobId, onCost, webResults: src.webResults }) });
+  const aiTask = (m: string): SourceTask => ({ key: `ai:${m}`, group: "ai", label: `هوش مصنوعی «${m}»`, timeoutMs: aiSourceDeadlineMs(), run: (sig, onCost) => searchWithAiModel(deps, m, aiNeed!, queries, requestId, log, { signal: sig, jobId, onCost, webResults: src.webResults, onShops: (shops) => showLive(shops, `ai:${m}`) }) });
   if (src.torob) tasks.push({ key: "torob", group: "torob", label: "ترب", timeoutMs: sourceDeadlineMs(), run: async (sig) => {
     const out: FoundShop[] = [];
     for (const q of queries.slice(0, MARKETPLACE_QUERIES)) {
@@ -267,10 +270,18 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   tracker.step("search", 0, tasks.length, `${faNum(tasks.length)} منبع در حال جست‌وجو`);
   let searchDone = 0;
   /** پس از پایان هر منبع: پیشرفت، شمار یافته‌ها و چند فروشگاه برای تیکر زنده */
+  const liveSeen = new Set<string>();
+  /** فروشگاه‌هایی که تازه رسیده‌اند: هم به شمارنده و هم به تیکر زنده؛ هر دامنه فقط یک بار شمرده می‌شود */
+  const showLive = (shops: FoundShop[], key: string) => {
+    const fresh = shops.filter((s) => !liveSeen.has(s.domain));
+    for (const s of fresh) liveSeen.add(s.domain);
+    if (!fresh.length) return;
+    tracker.counts({ found: tracker.p.counts.found + fresh.length });
+    tracker.recent(fresh.filter((s) => !isMarketplace(s.domain) && !isForeignDomain(s.domain)).slice(0, 4).map((s) => ({ name: s.name, domain: s.domain, source: key })));
+  };
   const tick = async (t: SourceTask, shops: FoundShop[]) => {
     tracker.step("search", ++searchDone, Math.max(tasks.length, searchDone));
-    tracker.counts({ found: tracker.p.counts.found + shops.length });
-    tracker.recent(shops.filter((s) => !isMarketplace(s.domain) && !isForeignDomain(s.domain)).slice(0, 4).map((s) => ({ name: s.name, domain: s.domain, source: t.key })));
+    showLive(shops, t.key);
     tracker.cost(await jobSpendUsd(db, jobId));
   };
 
@@ -389,7 +400,7 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   else tracker.skip("score", "فروشگاهی برای امتیازدهی نبود");
   let aiScored = false;
   if (await overBudget()) log("بودجهٔ هزینهٔ این کشف تمام شده است؛ امتیازدهی هوشمند انجام نشد");
-  else aiScored = await attachAiAnswers(deps, cfg, await loadNeed(db, requestId), fresh, log, requestId, { jobId, signal, model: job.runModels?.scoring, onProgress: (done, total) => tracker.step("score", done, total, "پرسش هوشمند از مدل") });
+  else aiScored = await attachAiAnswers(deps, cfg, await loadNeed(db, requestId), fresh, log, requestId, { jobId, signal, model: job.runModels?.scoring, onProgress: (done, total) => tracker.step("score", done, total, askLabel) });
   checkpoint();
   const facts = await buildFacts(deps, requestId, fresh);
 
@@ -404,17 +415,24 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
       }));
     }
   }
+  // نمرهٔ مرحلهٔ «امتیازدهی» اینجا تمام می‌شود؛ بک‌لینک و رپورتاژ مرحلهٔ جدا و پیدای خودش را دارد
+  if (fresh.length) tracker.finish("score", `${faNum(rankAll(cfg, fresh, facts).length)} کاندید با امتیاز`);
   // بک‌لینک/رپورتاژ: چند جست‌وجو و خواندن صفحه برای هر کاندید؛ فقط برای برترین‌ها (seo.checkTop) و فقط اگر معیارش در پروفایل روشن است
-  if (cfg.criteria.some((c) => c.enabled && c.kind === "seo_activity") && !signal?.aborted) {
+  if (!fresh.length) tracker.skip("seo", "فروشگاهی برای بررسی نبود");
+  else if (!cfg.criteria.some((c) => c.enabled && c.kind === "seo_activity")) tracker.skip("seo", "این معیار در پروفایل امتیازدهی خاموش است");
+  else if (signal?.aborted) tracker.skip("seo", "کشف لغو شد");
+  else if (!(Number(await readSetting(db, "seo.checkTop")) > 0)) tracker.skip("seo", "تعداد کاندید برای بررسی صفر است (تنظیمات)");
+  else {
+    tracker.start("seo", "جست‌وجوی رپورتاژ و بک‌لینک");
     const top = rankAll(cfg, fresh, facts, { keepExcluded: true }).filter((t) => !t.excluded);
-    await attachSeoFacts(deps, top.map((t) => ({ domain: t.raw.domain, name: t.raw.name, set: (s) => { t.raw.seo = s; facts[fresh.indexOf(t.raw)].seo = s; } })), signal);
+    const found = await attachSeoFacts(deps, top.map((t) => ({ domain: t.raw.domain, name: t.raw.name, set: (s) => { t.raw.seo = s; facts[fresh.indexOf(t.raw)].seo = s; } })), signal, (done, total) => tracker.step("seo", done, total, "جست‌وجوی رپورتاژ و بک‌لینک"));
+    tracker.finish("seo", `برای ${faNum(found)} فروشگاه نشانهٔ رپورتاژ یا بک‌لینک بررسی شد`);
   }
   const ranked = rankAll(cfg, fresh, facts);
   if (fresh.length) {
     tracker.counts({ ranked: ranked.length });
     tracker.top(ranked.slice(0, 3).map((r) => ({ name: r.raw.name, domain: r.raw.domain, score: r.score })));
     tracker.cost(await jobSpendUsd(db, jobId));
-    tracker.finish("score", `${faNum(ranked.length)} کاندید با امتیاز`);
   }
   const dropped = fresh.length - ranked.length;
   if (dropped > 0) log(`${faNum(dropped)} کاندید طبق فیلترهای پروفایل (حداقل امتیاز ${faNum(cfg.minScore)}، شرط‌های الزامی، فهرست حذف) کنار گذاشته شد`);

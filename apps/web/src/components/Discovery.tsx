@@ -66,7 +66,9 @@ export default function Discovery() {
     refetchInterval: (query) => { const d = query.state.data; return d?.job?.status === "running" || d?.job?.status === "queued" ? 1000 : d?.candidates.some((c) => c.profile?.status === "pending") ? 2500 : d?.job?.status === "waiting_agent" ? 5000 : false; },
   });
   const items = useMemo<ListItem[]>(() => {
-    const internal: ListItem[] = (cands.data ?? []).map((c) => ({ key: `i:${c.supplierId}`, kind: "internal", score: c.score, domain: c.domain, c }));
+    // تأمین‌کننده‌های داخلی تا وقتی کشفی برای این نیاز شروع نشده نشان داده نمی‌شوند؛ اول «شروع کشف» (که مرحلهٔ «تأمین‌کننده‌های قبلی» را هم دارد)
+    const started = !!web.data?.job;
+    const internal: ListItem[] = (started ? cands.data ?? [] : []).map((c) => ({ key: `i:${c.supplierId}`, kind: "internal", score: c.score, domain: c.domain, c }));
     const have = new Set(internal.map((i) => i.domain).filter(Boolean));
     const needle = debounced.toLowerCase();
     // کشف خودکار که در حال اجراست هر ثانیه نتیجه می‌دهد؛ تا تمام نشود وارد فهرست نمی‌شوند تا ردیف‌ها زیر دست کاربر نپرند
@@ -83,7 +85,7 @@ export default function Discovery() {
       .map((c) => ({ key: `r:${c.id}`, kind: "rejected", score: c.score, domain: c.domain, c }));
     // ردشده‌ها همیشه ته فهرست می‌آیند تا بالای فهرست پر از موردهای ردشده نشود
     return [...[...internal, ...external, ...addedWeb].sort((a, b) => b.score - a.score), ...rejectedWeb.sort((a, b) => b.score - a.score)];
-  }, [cands.data, web.data?.candidates, web.data?.added, web.data?.rejected, web.data?.job?.status, debounced]);
+  }, [cands.data, web.data?.job, web.data?.candidates, web.data?.added, web.data?.rejected, web.data?.job?.status, debounced]);
 
   // ردیف‌های اضافه‌شده به پایپ‌لاین قابل انتخاب نیستند
   const selectable = useMemo(() => items.filter((x) => pipelineStage(x) === null && !isRejected(x)), [items]);
@@ -225,8 +227,8 @@ export default function Discovery() {
       {requestId && <WebDiscovery requestId={requestId} profileId={eff.profile?.id ?? null} overrides={overrides} q={web} />}
 
       {/* فهرست واحد: تأمین‌کنندهٔ داخلی و نتیجهٔ کشف از وب با یک کارت و یک دکمهٔ «افزودن به پایپ‌لاین» */}
-      {(cands.isPending && !items.length) ? <ListSkeleton rows={4} /> : items.length === 0 ? (
-        <EmptyHint icon={<Radar size={22} />} text={debounced ? "با این جست‌وجو چیزی پیدا نشد." : "هنوز پیشنهادی نیست؛ «شروع کشف» را بزنید یا محصول نیاز را تکمیل کنید."} />
+      {((cands.isPending || web.isPending) && !items.length) ? <ListSkeleton rows={4} /> : items.length === 0 ? (
+        <EmptyHint icon={<Radar size={22} />} text={debounced ? "با این جست‌وجو چیزی پیدا نشد." : "هنوز کشفی انجام نشده؛ «شروع کشف» را بزنید تا تأمین‌کننده‌های قبلی و فروشگاه‌های وب پیشنهاد شوند."} />
       ) : (
         <>
           <div className="flex items-center gap-2 text-[11px] font-extrabold text-mist">
