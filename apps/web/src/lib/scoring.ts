@@ -21,7 +21,7 @@ export const shortModel = (id: string) => (id.split("/").pop() ?? id).replace(/:
 
 /** برچسب فارسی منبع یک کاندید یا اجرای کشف؛ `ai:<model>` مدل را هم نشان می‌دهد. */
 const SOURCE_NAMES: Record<string, string> = { torob: "ترب", emalls: "ایمالز", google: "گوگل", serpapi: "گوگل", web: "جست‌وجوی هوشمند", custom: "سفارشی", manual: "دستی", history: "تأمین‌کنندهٔ قبلی" };
-export const sourceLabel = (src: string) => SOURCE_NAMES[src] ?? (src.startsWith("agent:") ? `ایجنت ${src.slice(6)}` : src.startsWith("ai:") ? `هوش مصنوعی · ${shortModel(src.slice(3))}` : src);
+export const sourceLabel = (src: string) => SOURCE_NAMES[src] ?? (src.startsWith("agent:") ? `ایجنت ${src.slice(6)}` : src.startsWith("ai:") ? shortModel(src.slice(3)) : src);
 
 export const useScoringCatalog = () => useQuery({ queryKey: ["scoring", "catalog"], queryFn: () => api<ScoringCatalog>("/scoring/catalog"), staleTime: 10 * 60_000 });
 

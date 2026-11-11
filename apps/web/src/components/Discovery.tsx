@@ -3,8 +3,8 @@ import { BarterBadges } from "./BarterBadges";
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { useNavigate, useSearchParams, Link } from "react-router";
-import { ArrowLeftRight, ChevronDown, CircleAlert, Pencil, Bookmark, CalendarClock, Check, CheckCheck, ClipboardList, ExternalLink, Globe, ListPlus, Loader2, Package, Radar, RefreshCw, Search, Sparkles, Users, Wallet, X } from "lucide-react";
-import { PRIORITY_LABELS, faNum, requestInfoGap, fmtShort, formatJalali, isoToJalali, type BarterOrg, type BreakdownItem, type JobProgress, type CandidateDto, type CompanyProfileDto, type RequestDetailDto, type RequestItemDto, type ScoringOverrides } from "@triboon/shared";
+import { ArrowLeftRight, ChevronDown, CircleAlert, Pencil, Bookmark, CalendarClock, Check, CheckCheck, ClipboardList, ExternalLink, Globe, ListChecks, ListPlus, Loader2, Package, Radar, RefreshCw, Search, Sparkles, Users, Wallet, X } from "lucide-react";
+import { PRIORITY_LABELS, stageById, faNum, requestInfoGap, fmtShort, formatJalali, isoToJalali, type BarterOrg, type BreakdownItem, type JobProgress, type CandidateDto, type CompanyProfileDto, type RequestDetailDto, type RequestItemDto, type ScoringOverrides } from "@triboon/shared";
 import { api, ApiError } from "../lib/api";
 import { useConfirm } from "./ConfirmDialog";
 import { useApp } from "../lib/store";
@@ -22,7 +22,10 @@ import { useMe } from "../lib/auth";
 import { DiscoveryStage, useDemoJob } from "./DiscoveryStage";
 
 type WebCand = WebState["candidates"][number];
-type ListItem = { key: string; kind: "internal"; score: number; domain: string | null; c: CandidateDto } | { key: string; kind: "web"; score: number; domain: string | null; c: WebCand };
+type AddedCand = WebState["added"][number];
+type ListItem = { key: string; kind: "internal"; score: number; domain: string | null; c: CandidateDto } | { key: string; kind: "web"; score: number; domain: string | null; c: WebCand } | { key: string; kind: "added"; score: number; domain: string | null; c: AddedCand };
+/** مرحلهٔ پایپ‌لاین اگر این ردیف قبلاً به پایپ‌لاین اضافه شده؛ وگرنه null */
+const pipelineStage = (it: ListItem): string | null => (it.kind === "internal" ? (it.c.leadStage ? stageById(it.c.leadStage).title : null) : it.kind === "added" ? "" : null);
 
 export default function Discovery() {
   const [params, setParams] = useSearchParams();
@@ -69,8 +72,16 @@ export default function Discovery() {
     const external: ListItem[] = (settling ? [] : web.data?.candidates ?? [])
       .filter((c) => !have.has(c.domain) && (!needle || c.domain.includes(needle) || c.name.toLowerCase().includes(needle)))
       .map((c) => ({ key: `w:${c.id}`, kind: "web", score: c.score, domain: c.domain, c }));
-    return [...internal, ...external].sort((a, b) => b.score - a.score);
-  }, [cands.data, web.data?.candidates, web.data?.job?.status, debounced]);
+    // نتیجهٔ وبی که به پایپ‌لاین رفته و هنوز در فهرست داخلی نیست (مثلاً زیر حداقل امتیاز یا هم‌محصول نیست)
+    const addedWeb: ListItem[] = (web.data?.added ?? [])
+      .filter((c) => !have.has(c.domain) && (!needle || c.domain.includes(needle) || c.name.toLowerCase().includes(needle)))
+      .map((c) => ({ key: `a:${c.id}`, kind: "added", score: c.score, domain: c.domain, c }));
+    return [...internal, ...external, ...addedWeb].sort((a, b) => b.score - a.score);
+  }, [cands.data, web.data?.candidates, web.data?.added, web.data?.job?.status, debounced]);
+
+  // ردیف‌های اضافه‌شده به پایپ‌لاین قابل انتخاب نیستند
+  const selectable = useMemo(() => items.filter((x) => pipelineStage(x) === null), [items]);
+  const addedCount = items.length - selectable.length;
 
   // با تغییر نیاز، همه‌چیز مربوط به نیاز قبلی ریست می‌شود
   useEffect(() => { setPicked(new Set()); setDetail(null); setQ(""); setOverrides(emptyOverrides); }, [requestId]);
@@ -205,10 +216,10 @@ export default function Discovery() {
       ) : (
         <>
           <div className="flex items-center gap-2 text-[11px] font-extrabold text-mist">
-            <HoverTip text={picked.size === items.length ? "لغو انتخاب همه" : "انتخاب همه"}>
-              <button type="button" aria-label="انتخاب همه" onClick={() => setPicked(picked.size === items.length ? new Set() : new Set(items.map((x) => x.key)))} className="grid size-8 place-items-center rounded-full bg-surface text-mist transition hover:text-navy"><CheckCheck size={15} /></button>
+            <HoverTip text={picked.size === selectable.length ? "لغو انتخاب همه" : "انتخاب همه"}>
+              <button type="button" aria-label="انتخاب همه" onClick={() => setPicked(picked.size === selectable.length ? new Set() : new Set(selectable.map((x) => x.key)))} className="grid size-8 place-items-center rounded-full bg-surface text-mist transition hover:text-navy"><CheckCheck size={15} /></button>
             </HoverTip>
-            <span>{faNum(items.length)} پیشنهاد</span>
+            <span>{faNum(items.length)} پیشنهاد{addedCount > 0 && ` · ${faNum(addedCount)} در پایپ‌لاین`}</span>
             {(web.data?.candidates.length ?? 0) > 0 && (
               <HoverTip text="امتیازدهی دوبارهٔ نتایج وب با تنظیم فعلی (بدون جست‌وجوی تازه)">
                 <button type="button" aria-label="امتیازدهی دوباره" onClick={() => rescore.mutate()} disabled={rescore.isPending} className="grid size-8 place-items-center rounded-full bg-surface text-mist transition hover:text-navy disabled:opacity-50"><RefreshCw size={14} className={rescore.isPending ? "animate-spin" : ""} /></button>
@@ -218,18 +229,31 @@ export default function Discovery() {
           <div className="grid gap-2.5 md:grid-cols-2 xl:grid-cols-3">
             {items.map((it) => {
               const on = picked.has(it.key);
+              const inPipe = pipelineStage(it);
               return (
-                <article key={it.key} className={`glass flex items-center gap-3 rounded-2xl p-3.5 transition ${on ? "ring-2 ring-mint/50" : ""}`}>
-                  <button onClick={() => toggle(it.key)} aria-label="انتخاب" aria-pressed={on}
-                    className={`grid size-6 shrink-0 place-items-center rounded-lg border-2 transition ${on ? "border-mint bg-mint text-white" : "border-navy/25 bg-panel text-transparent hover:border-mint"}`}>
-                    <Check size={14} />
-                  </button>
-                  <button onClick={() => setDetail(it)} className="min-w-0 flex-1 text-start">
-                    {it.kind === "internal" ? (
+                <article key={it.key} className={`glass flex items-center gap-3 rounded-2xl p-3.5 transition ${inPipe !== null ? "bg-growth/[0.08] ring-1 ring-growth/35" : on ? "ring-2 ring-mint/50" : ""}`}>
+                  {inPipe !== null ? (
+                    <span title="به پایپ‌لاین اضافه شده" className="grid size-6 shrink-0 place-items-center rounded-lg bg-growth/20 text-growth-deep"><ListChecks size={14} /></span>
+                  ) : (
+                    <button onClick={() => toggle(it.key)} aria-label="انتخاب" aria-pressed={on}
+                      className={`grid size-6 shrink-0 place-items-center rounded-lg border-2 transition ${on ? "border-mint bg-mint text-white" : "border-navy/25 bg-panel text-transparent hover:border-mint"}`}>
+                      <Check size={14} />
+                    </button>
+                  )}
+                  <button onClick={() => it.kind !== "added" && setDetail(it)} className="min-w-0 flex-1 text-start">
+                    {it.kind === "added" ? (
+                      <>
+                        <div className="truncate text-[13px] font-black text-navy-deep" dir="ltr">{it.c.domain}</div>
+                        <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                          <Chip tone="growth">در پایپ‌لاین</Chip>
+                          <span className="truncate text-[10px] font-bold text-mist">{it.c.name}{it.c.city ? ` · ${it.c.city}` : ""}</span>
+                        </div>
+                      </>
+                    ) : it.kind === "internal" ? (
                       <>
                         <div className="truncate text-[13px] font-black text-navy-deep">{it.c.name}</div>
                         <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                          <Chip tone="mist">داخلی</Chip>
+                          {inPipe ? <Chip tone="growth">در پایپ‌لاین · {inPipe}</Chip> : <Chip tone="mist">داخلی</Chip>}
                           {it.c.deals > 0 && <Chip tone="gold">{faNum(it.c.deals)} توافق قبلی</Chip>}
                           <span className="text-[10px] font-bold text-mist">{it.c.calls ? `${faNum(it.c.answered)} از ${faNum(it.c.calls)} تماس پاسخ داده` : "بدون سابقهٔ تماس"}</span>
                         </div>
@@ -365,6 +389,7 @@ interface WebState {
   searchQueries: string[];
   effectiveQueries: string[];
   job: { id: number; kind: string; status: "queued" | "running" | "done" | "failed" | "waiting_agent" | "cancelled"; query: string; log: string[]; aiScored: boolean; profileName: string | null; estimate: { usdTypical?: number } | null; costUsd: number | null; runs?: { source: string; found: number; error: string | null }[]; planned?: string[]; progress?: JobProgress | null; startedAt: string; finishedAt: string | null } | null;
+  added: { id: number; name: string; domain: string; city: string | null; score: number }[];
   candidates: { id: number; name: string; domain: string; city: string | null; source: string; evidence: string | null; score: number; aiReason: string | null; agentLog: AgentLog | null; existing: boolean; barterWith: BarterOrg[]; breakdown: BreakdownItem[] | null; profile: CompanyProfileDto | null }[];
 }
 
