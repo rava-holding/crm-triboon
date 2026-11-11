@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
-import { Check, ChevronDown, Globe, GitMerge, History, Inbox, FlaskConical, Loader2, Minus, Radar, Sparkles, X } from "lucide-react";
+import { Check, ChevronDown, Globe, GitMerge, History, Inbox, FlaskConical, Link2, Loader2, Minus, Radar, Sparkles, X } from "lucide-react";
 import { DISCOVERY_STAGES, DISCOVERY_STAGE_LABELS, faNum, normalizeProgress, type DiscoveryStage, type JobProgress, type StageProgress } from "@triboon/shared";
 import { CountUp, HoverTip, ScoreRing, colorFor } from "./ui";
 import { sourceLabel } from "../lib/scoring";
@@ -14,7 +14,7 @@ export interface StageJob {
   planned?: string[];
 }
 
-const ICONS: Record<DiscoveryStage, typeof Radar> = { history: History, search: Radar, merge: GitMerge, sites: Globe, score: Sparkles, save: Inbox, enrich: FlaskConical };
+const ICONS: Record<DiscoveryStage, typeof Radar> = { history: History, search: Radar, merge: GitMerge, sites: Globe, score: Sparkles, seo: Link2, save: Inbox, enrich: FlaskConical };
 const EASE = [0.22, 1, 0.36, 1] as const;
 
 const clock = (ms: number) => { const s = Math.max(0, Math.round(ms / 1000)); return `${faNum(String(Math.floor(s / 60)).padStart(2, "0"))}:${faNum(String(s % 60).padStart(2, "0"))}`; };
@@ -45,6 +45,7 @@ const STAGE_HELP: Record<DiscoveryStage, string> = {
   merge: "نتیجه‌های تکراری یکی می‌شوند و کسانی که قبلاً داخل سیستم بوده‌اند یا رد شده‌اند کنار می‌روند.",
   sites: "صفحهٔ سایت هر فروشنده را می‌خوانیم تا معلوم شود واقعاً این محصول را دارد یا نه.",
   score: "به هر فروشنده نمره می‌دهیم که چقدر به نیاز شما می‌خورد؛ هرچه نمره بالاتر، مناسب‌تر.",
+  seo: "برای بهترین‌ها در اینترنت می‌گردیم ببینیم در رسانه‌های دیگر رپورتاژ یا لینک دارند؛ نشانهٔ بودجهٔ تبلیغاتی و مشتری مناسب تهاتر رسانه‌ای.",
   save: "فروشنده‌های مناسب در صف تأیید می‌روند تا شما انتخاب کنید کدام وارد پایپ‌لاین شوند.",
   enrich: "برای بهترین‌ها دربارهٔ شرکت، تماس و شبکه‌های اجتماعی‌شان اطلاعات جمع می‌کنیم.",
 };
@@ -342,7 +343,7 @@ export function useDemoJob(enabled: boolean): StageJob | null {
     const found = Math.min(shops.length * 3, Math.max(0, (t - 1) * 2));
     const recent = shops.slice(0, Math.min(shops.length, Math.floor(found / 2))).map(([name, domain], i) => ({ name, domain, source: i % 2 ? "ai:openai/gpt-5.6-luna" : "google" }));
     const progress: JobProgress = {
-      stages: { history: st("history", 0, 1, "بررسی تأمین‌کننده‌های قبلی"), search: st("search", 1, 14, "۳ منبع در حال جست‌وجو", 3), merge: st("merge", 14, 19, "یکتاسازی بر اساس دامنه"), sites: st("sites", 19, 19, "", undefined, true), score: st("score", 19, 36, "پرسش هوشمند از مدل", 4), save: st("save", 36, 40, "ذخیره در صف تأیید"), enrich: st("enrich", 40, 44, "تحقیق دربارهٔ شرکت‌های برتر") },
+      stages: { history: st("history", 0, 1, "بررسی تأمین‌کننده‌های قبلی"), search: st("search", 1, 14, "۳ منبع در حال جست‌وجو", 3), merge: st("merge", 14, 19, "یکتاسازی بر اساس دامنه"), sites: st("sites", 19, 19, "", undefined, true), score: st("score", 19, 34, "پرسش هوشمند از مدل", 4), seo: st("seo", 34, 37, "جست‌وجوی رپورتاژ و بک‌لینک", 3), save: st("save", 37, 40, "ذخیره در صف تأیید"), enrich: st("enrich", 40, 44, "تحقیق دربارهٔ شرکت‌های برتر") },
       counts: { found, fresh: t >= 19 ? found : 0, ranked: t >= 36 ? shops.length : 0 }, recent,
       top: t >= 36 ? shops.slice(0, 3).map(([name, domain], i) => ({ name, domain, score: 82 - i * 9 })) : [], costUsd: t > 3 ? 0.012 * t : 0, startedAt: now - t * 700, updatedAt: now,
     };

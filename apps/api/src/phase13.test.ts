@@ -577,7 +577,7 @@ describe.skipIf(!url)("discovery queue, parallel sources, ranking, clarification
     const d = await finished(id);
     const p = d.job.progress;
     expect(p).toBeTruthy();
-    expect(Object.keys(p.stages).sort()).toEqual(["enrich", "history", "merge", "save", "score", "search", "sites"]); // ترتیب نمایش با DISCOVERY_STAGES است (jsonb ترتیب کلیدها را نگه نمی‌دارد)
+    expect(Object.keys(p.stages).sort()).toEqual(["enrich", "history", "merge", "save", "score", "search", "seo", "sites"]); // ترتیب نمایش با DISCOVERY_STAGES است (jsonb ترتیب کلیدها را نگه نمی‌دارد)
     expect(p.stages.history.state).toBe("skipped"); // تأمین‌کنندهٔ قبلیِ دارای سابقهٔ تهاتر نیست
     expect(p.stages.search.state).toBe("done");
     expect(p.stages.merge.state).toBe("done");
