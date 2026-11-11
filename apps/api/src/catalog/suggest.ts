@@ -1,4 +1,5 @@
-import { sql } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
+import { barterRequests, requestProducts } from "../db/schema";
 import { squashKey, textMatchScore, type RequestKind } from "@triboon/shared";
 import type { AppDeps } from "../context";
 import { aiConfig, chatJsonDetailed, queryModelOverride } from "../ai/llm";
@@ -13,7 +14,7 @@ export type CatalogProposal = { name: string; categoryId: number | null; categor
 export type CatalogSuggestion = { proposal?: CatalogProposal | null; products: { id: number; name: string; categoryId: number | null }[]; categoryId: number | null; reason: string | null };
 
 /** مرحلهٔ محلی: محصولی که همهٔ کلمه‌های نامش در عنوان آمده؛ هرچه نام اختصاصی‌تر (کلمهٔ بیشتر)، جلوتر. */
-function exactNameMatches<T extends { name: string }>(prods: T[], title: string): T[] {
+export function exactNameMatches<T extends { name: string }>(prods: T[], title: string): T[] {
   return prods
     .filter((p) => textMatchScore(p.name, title) >= 1)
     .sort((a, b) => b.name.length - a.name.length)
@@ -68,4 +69,23 @@ export async function suggestForRequest(deps: AppDeps, input: { title: string; k
     else if (dup) products.push({ id: dup.id, name: dup.name, categoryId: dup.category_id });
   }
   return { proposal, products, categoryId: products.find((p) => p.categoryId != null)?.categoryId ?? categoryId, reason: typeof r.reason === "string" && r.reason.trim() ? r.reason.trim().slice(0, 200) : null };
+}
+
+/**
+ * نیازی که هیچ محصولی ندارد (کاربر انتخاب نکرده) از روی عنوان محصول کاتالوگ می‌گیرد: محصولی که همهٔ کلمه‌های نامش در عنوان آمده
+ * («کارت گرافیک AMD Radeon …» ← «کارت گرافیک»). بدون این، کشف فقط با شباهت جزئی کلمه‌ها می‌گردد و «کارت هدیه» هم «کارت» حساب می‌شد.
+ * محصول و دستهٔ نیاز پر می‌شود (در صفحهٔ نیاز دیده و قابل ویرایش است). برمی‌گرداند نام محصول‌های اضافه‌شده.
+ */
+export async function inferRequestProducts(deps: AppDeps, requestId: number): Promise<string[]> {
+  const { db } = deps;
+  const [req] = await db.select({ title: barterRequests.title, productId: barterRequests.productId, categoryId: barterRequests.categoryId }).from(barterRequests).where(eq(barterRequests.id, requestId));
+  if (!req || req.productId != null) return [];
+  const have = await db.select({ id: requestProducts.productId }).from(requestProducts).where(eq(requestProducts.requestId, requestId)).limit(1);
+  if (have.length) return [];
+  const prods = await db.execute<{ id: number; name: string; category_id: number | null }>(sql`select id, name, category_id from products`);
+  const hits = exactNameMatches(prods, req.title);
+  if (!hits.length) return [];
+  await db.insert(requestProducts).values(hits.map((p) => ({ requestId, productId: p.id }))).onConflictDoNothing();
+  await db.update(barterRequests).set({ productId: hits[0].id, ...(req.categoryId == null && hits[0].category_id != null ? { categoryId: hits[0].category_id } : {}) }).where(eq(barterRequests.id, requestId));
+  return hits.map((p) => p.name);
 }

@@ -83,6 +83,21 @@ describe.skipIf(!url)("barter history (integration)", () => {
     expect(second.raws.some((r) => r.existingSupplierId === other.id)).toBe(false);
   });
 
+  it("a request without a product takes the catalog product named in its title, so a shared generic word (کارت) no longer pulls in unrelated suppliers", async () => {
+    const gpu = await json(await call("/catalog/products", { method: "POST", cookie: admin, body: { name: "کارت گرافیک" } }));
+    const gift = await json(await call("/catalog/products", { method: "POST", cookie: admin, body: { name: "کارت هدیه" } }));
+    const gpuShop = await json(await call("/suppliers", { method: "POST", cookie: admin, body: { name: "گرافیک شاپ", domain: "gpu-shop.ir", productIds: [gpu.id] } }));
+    const giftShop = await json(await call("/suppliers", { method: "POST", cookie: admin, body: { name: "کادومون", domain: "kadomoon-t.ir", yektanetBarter: true, productIds: [gift.id] } }));
+    const req = await json(await call("/requests", { method: "POST", cookie: admin, body: { title: "کارت گرافیک AMD Radeon RX 9070 GRE" } }));
+    const { inferRequestProducts } = await import("./catalog/suggest");
+    expect(await inferRequestProducts(deps, req.id)).toEqual(["کارت گرافیک"]);
+    expect(await inferRequestProducts(deps, req.id)).toEqual([]); // دوباره چیزی اضافه نمی‌شود
+    const got = await collectInternalCandidates(deps, { requestId: req.id, cfg: defaultScoringConfig() });
+    const ids = got.raws.map((r) => r.existingSupplierId);
+    expect(ids).toContain(gpuShop.id);
+    expect(ids).not.toContain(giftShop.id); // فقط یک کلمهٔ مشترک
+  });
+
   it("backlink check is cached in the database for 30 days: no second lookup, but a stale row is checked again", async () => {
     await call("/settings/seo.openPageRankKey", { method: "PUT", cookie: admin, body: { value: "opr-test-key" } });
     let lookups = 0;
