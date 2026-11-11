@@ -9,7 +9,7 @@ import { audit } from "../lib/audit";
 import { toIso } from "../lib/time";
 import { loadProfiles } from "../discovery/enrich";
 import { requireAuth, requirePerm } from "../auth/middleware";
-import { mergeSuppliers, MergeError } from "../suppliers/merge";
+import { deleteSupplier, mergeSuppliers, MergeError } from "../suppliers/merge";
 
 const PAGE_SIZE = 40;
 const isUuid = (s: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s);
@@ -338,6 +338,14 @@ export function supplierRoutes(deps: AppDeps) {
       if (!isUuid(id)) fail(404, "تأمین‌کننده پیدا نشد");
       const { intoId } = await parseBody(c, z.object({ intoId: z.string().uuid() }));
       try { return c.json(await mergeSuppliers(db, id, intoId, c.var.user.id)); }
+      catch (e) { if (e instanceof MergeError) fail(e.status, e.message); throw e; }
+    })
+
+    /** حذف تأمین‌کننده‌ای که هیچ سابقه‌ای ندارد (برگشت‌ناپذیر). */
+    .delete("/:id", requirePerm("accounts.admin"), async (c) => {
+      const id = c.req.param("id");
+      if (!isUuid(id)) fail(404, "تأمین‌کننده پیدا نشد");
+      try { return c.json(await deleteSupplier(db, id, c.var.user.id)); }
       catch (e) { if (e instanceof MergeError) fail(e.status, e.message); throw e; }
     })
 

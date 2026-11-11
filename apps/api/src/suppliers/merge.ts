@@ -74,3 +74,32 @@ export async function mergeSuppliers(db: Db, sourceId: string, targetId: string,
     return { id: targetId, name, moved };
   });
 }
+
+const REF_LABELS: Record<string, string> = {
+  leads: "سرنخ", call_logs: "تماس", lead_notes: "یادداشت", deals: "توافق", credit_ledger: "ردیف اعتبار", account_facilities: "تعهد حساب",
+  account_entries: "ردیف حساب", account_comments: "پیام حساب", account_share_links: "لینک اشتراک حساب",
+};
+
+/**
+ * حذف تأمین‌کننده فقط وقتی مجاز است که هیچ سابقه‌ای (سرنخ، تماس، توافق، حساب…) نداشته باشد؛
+ * مخاطب‌ها، برچسب محصول و پیشنهادها همراهش حذف می‌شوند و پروفایل شرکت (بر اساس دامنه) می‌ماند.
+ */
+export async function deleteSupplier(db: Db, id: string, actorId: string) {
+  return db.transaction(async (tx) => {
+    const [s] = await tx.execute<{ id: string; name: string; domain: string | null }>(sql`select id, name, domain from suppliers where id = ${id}::uuid for update`);
+    if (!s) throw new MergeError(404, "تأمین‌کننده پیدا نشد");
+    const fks = await tx.execute<{ tbl: string; col: string }>(sql`select c.conrelid::regclass::text tbl, a.attname col from pg_constraint c
+      join pg_attribute a on a.attrelid = c.conrelid and a.attnum = any(c.conkey) where c.contype = 'f' and c.confrelid = 'suppliers'::regclass`);
+    const used: string[] = [];
+    for (const fk of fks) {
+      const tbl = fk.tbl.replace(/"/g, "");
+      if (["contacts", "supplier_products", "supplier_product_suggestions", "discovery_candidates"].includes(tbl)) continue;
+      const [{ n }] = await tx.execute<{ n: number }>(sql`select count(*)::int n from ${sql.raw(fk.tbl)} where ${sql.identifier(fk.col)} = ${id}::uuid`);
+      if (n > 0) used.push(`${n} ${REF_LABELS[tbl] ?? tbl}`);
+    }
+    if (used.length) throw new MergeError(409, `«${s.name}» سابقه دارد (${used.join("، ")}) و حذف نمی‌شود؛ اگر تکراری است در رکورد دیگر ادغامش کنید`);
+    await tx.execute(sql`delete from suppliers where id = ${id}::uuid`);
+    await audit(tx, { actorId, action: "delete", entity: "supplier", entityId: id, before: { name: s.name, domain: s.domain } });
+    return { id, name: s.name };
+  });
+}
