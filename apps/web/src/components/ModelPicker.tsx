@@ -52,6 +52,12 @@ export function ModelPicker({ value, onChange, disabled, single = false, suggest
           ))}
         </ul>
       )}
+      {value.filter((id) => byId.get(id)?.blocked).map((id) => (
+        <p key={id} role="alert" className="flex items-start gap-1.5 rounded-xl bg-rose-soft/10 px-3 py-2 text-[11px] font-extrabold leading-5 text-rose-deep">
+          <span aria-hidden="true">⚠</span>
+          <span><b dir="ltr">{byId.get(id)?.name ?? shortModel(id)}</b>: {byId.get(id)?.problem ?? "آخرین جست‌وجو با این مدل از این سرور ۴۰۳ گرفت"}. مدل دیگری انتخاب کنید.</span>
+        </p>
+      ))}
       {!disabled && (
         <div className="relative">
           <Search size={13} className="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 text-mist/70" />
@@ -73,7 +79,7 @@ export function ModelPicker({ value, onChange, disabled, single = false, suggest
                 <span className="flex items-start justify-between gap-2">
                   <span dir="ltr" className="min-w-0 break-words text-left text-[12px] font-extrabold leading-5 text-navy-deep">{m.name}</span>
                   <span className="flex shrink-0 items-center gap-1">
-                    {m.blocked ? <span title="آخرین جست‌وجو با این مدل از این سرور ۴۰۳ گرفت" className="rounded-full bg-rose-soft/15 px-1.5 py-0.5 text-[9px] font-extrabold text-rose-deep">مسدود بود</span> : suggest?.(m) && <span className="rounded-full bg-growth/15 px-1.5 py-0.5 text-[9px] font-extrabold text-growth-deep">پیشنهادی</span>}
+                    {m.blocked ? <span title={m.problem ?? "آخرین جست‌وجو با این مدل از این سرور ۴۰۳ گرفت"} className="rounded-full bg-rose-soft/15 px-1.5 py-0.5 text-[9px] font-extrabold text-rose-deep">مناسب نیست</span> : suggest?.(m) && <span className="rounded-full bg-growth/15 px-1.5 py-0.5 text-[9px] font-extrabold text-growth-deep">پیشنهادی</span>}
                     {isNew(m) && <span className="rounded-full bg-vio/15 px-1.5 py-0.5 text-[9px] font-extrabold text-vio">جدید</span>}
                   </span>
                 </span>
@@ -81,6 +87,7 @@ export function ModelPicker({ value, onChange, disabled, single = false, suggest
                   <span dir="ltr" className="min-w-0 break-all text-left">{m.id}</span>
                   {price(m) && <span dir="ltr" title="قیمت هر میلیون توکن: ورودی / خروجی" className="shrink-0 tabular-nums">{price(m)}</span>}
                 </span>
+                {m.blocked && <span className="text-[10.5px] font-extrabold leading-5 text-rose-deep">⚠ {m.problem ?? "آخرین جست‌وجو با این مدل از این سرور ۴۰۳ گرفت"}</span>}
               </button>
             </li>
           ))}

@@ -10,7 +10,7 @@ import { requireAuth, requirePerm } from "../auth/middleware";
 import { recordLeadEvents } from "../lib/lead-events";
 import { JobConflict, cancelOwnedJob, startDiscovery } from "../discovery/runner";
 import { requestCancel } from "../discovery/queue";
-import { blockedSearchModels, sourcesAvailable, usableSources } from "../discovery/availability";
+import { searchModelProblems, sourcesAvailable, usableSources } from "../discovery/availability";
 import { isForeignDomain, isMarketplace } from "../discovery/sources";
 import { readSetting } from "./settings";
 import { normalizeDomain, WEB_RESULTS_DEFAULT } from "@triboon/shared";
@@ -126,7 +126,7 @@ export function discoveryRoutes(deps: AppDeps) {
       if (!forQuery) fail(404, "نیاز پیدا نشد");
       const cfg = applyOverrides(sanitizeConfig((await loadProfile(db, profileId)).config), overrides as ScoringOverrides | undefined);
       await assertUsableSources(deps, cfg);
-      const blocked = await blockedSearchModels(db);
+      const problems = await searchModelProblems(db);
       const plan = await prepareQueries(deps, requestId, forQuery, false, { model: queryModel });
       const questions = plan.specific ? null : await generateQuestions(deps, requestId, forQuery, plan.reason, { model: queryModel });
       const estimate = await estimateDiscovery(deps, requestId, cfg, { phrases: plan.queries.length || undefined, generateQueries: !plan.specific, queryModel, scoringModel: models?.scoring, profileModel: models?.profile });
@@ -138,7 +138,8 @@ export function discoveryRoutes(deps: AppDeps) {
         searchModels: cfg.sources.ai ? cfg.sources.aiModels : [],
         webResults: cfg.sources.webResults ?? WEB_RESULTS_DEFAULT,
         // مدل‌های جست‌وجوی این اجرا که دفعهٔ قبل از این سرور ۴۰۳ گرفتند
-        blockedModels: cfg.sources.ai ? cfg.sources.aiModels.filter((m) => blocked.has(m)) : [],
+        blockedModels: cfg.sources.ai ? cfg.sources.aiModels.filter((m) => problems.has(m)) : [],
+        modelProblems: Object.fromEntries(cfg.sources.ai ? cfg.sources.aiModels.filter((m) => problems.has(m)).map((m) => [m, problems.get(m)!]) : []),
       });
     })
 

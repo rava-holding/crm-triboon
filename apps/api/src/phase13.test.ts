@@ -78,7 +78,7 @@ describe.skipIf(!url)("discovery queue, parallel sources, ranking, clarification
       if (kind === "clarify") return chat({ questions: [{ question: "چه نوع فروشنده‌ای؟", options: ["تولیدکننده", "عمده‌فروش", "خرده‌فروش"] }, { question: "چه حجمی؟", options: ["کم", "زیاد"] }] });
       return chat({});
     }
-    if (u.endsWith("/models")) return Response.json({ data: [{ id: "a/model-a", name: "A", pricing: { prompt: "0.000001", completion: "0.000004" } }, { id: "b/model-b", name: "B", pricing: { prompt: "0.000002", completion: "0.00001" } }, { id: "b/model-b:batch", name: "B batch", pricing: {} }] });
+    if (u.endsWith("/models")) return Response.json({ data: [{ id: "a/model-a", name: "A", pricing: { prompt: "0.000001", completion: "0.000004" } }, { id: "b/model-b", name: "B", pricing: { prompt: "0.000002", completion: "0.00001" } }, { id: "b/model-b:batch", name: "B batch", pricing: {} }, { id: "c/model-c", name: "C", pricing: { prompt: "0.000001", completion: "0.000004" } }, { id: "d/model-d", name: "D", pricing: { prompt: "0.000001", completion: "0.000004" } }] });
     if (u.startsWith("https://crm.test/customers")) {
       const domain = new URL(u).searchParams.get("domain") ?? "";
       return crmKnown.has(domain) ? Response.json({ id: "c1", name: "مشتری" }) : new Response(null, { status: 404 });
@@ -435,7 +435,7 @@ describe.skipIf(!url)("discovery queue, parallel sources, ranking, clarification
     mockNetwork();
     await setKey("ai.openrouterApiKey", null);
     const list = await json(await req("/api/scoring/ai-models", { cookie: admin }));
-    expect(list.map((m: any) => m.id).sort()).toEqual(["a/model-a", "b/model-b"]);
+    expect(list.map((m: any) => m.id).sort()).toEqual(["a/model-a", "b/model-b", "c/model-c", "d/model-d"]);
     expect(list.some((m: any) => m.id.endsWith(":batch"))).toBe(false); // نسخهٔ batch با جست‌وجوی زنده کار نمی‌کند
     await setKey("ai.openrouterApiKey", "sk-or-test");
   });
@@ -522,6 +522,25 @@ describe.skipIf(!url)("discovery queue, parallel sources, ranking, clarification
     await finished(id);
     const after = await json(await req("/api/scoring/ai-models", { cookie: admin }));
     expect(after.find((m: any) => m.id === "a/model-a").blocked).toBeUndefined();
+  });
+  it("flags a search model that answers without web sources (e.g. no citations) with a clear reason", async () => {
+    mockNetwork();
+    forbidden = new Set();
+    searches["c/model-c"] = { cite: [], shops: [{ name: "ساختگی", domain: "fake-shop.ir" }] };
+    searches["d/model-d"] = { cite: ["https://real-d.ir/"], shops: [{ name: "واقعی", domain: "real-d.ir" }] };
+    const id = await newRequest("هیتر تابشی برقی دیواری");
+    expect((await start(id, {}, { ai: true, aiModels: ["c/model-c", "d/model-d"] })).status).toBe(202);
+    const d = await finished(id);
+    const runs = Object.fromEntries(d.job.runs.map((r: any) => [r.source, r]));
+    expect(runs["ai:c/model-c"].error).toMatch(/بدون وب.?سرچ/);
+    const models = await json(await req("/api/scoring/ai-models", { cookie: admin }));
+    const bad = models.find((m: any) => m.id === "c/model-c");
+    expect(bad.blocked).toBe(true);
+    expect(bad.problem).toContain("بدون منبع وب");
+    expect(models.find((m: any) => m.id === "d/model-d")?.blocked).toBeUndefined();
+    const plan = await json(await req(`/api/discovery/${id}/plan`, { method: "POST", cookie: admin, body: { overrides: { sources: sourcesOnly({ ai: true, aiModels: ["c/model-c", "d/model-d"] }) } } }));
+    expect(plan.blockedModels).toEqual(["c/model-c"]);
+    expect(plan.modelProblems["c/model-c"]).toContain("بدون منبع وب");
   });
   it("falls back to the light model when every search model is blocked, and logs it", async () => {
     mockNetwork();

@@ -21,6 +21,8 @@ export interface DiscoveryPlanDto {
   models?: { query: string | null; scoring: string | null; profile: string | null }; searchModels?: string[]; /** نتایج وب برای هر جست‌وجو در همین اجرا */ webResults?: number;
   /** مدل‌های جست‌وجوی این اجرا که دفعهٔ قبل از این سرور ۴۰۳ گرفتند */
   blockedModels?: string[];
+  /** دلیل نامناسب بودن هر مدل جست‌وجو (از اجرای قبلی) */
+  modelProblems?: Record<string, string>;
 }
 /** تغییر مدل برای همین اجرا؛ null = برگشت به پیش‌فرض */
 export interface ModelsPatch { query?: string | null; scoring?: string | null; profile?: string | null; search?: string[]; webResults?: number | null; /** همهٔ انتخاب‌های ذخیره‌شدهٔ کاربر پاک شود */ reset?: boolean }
@@ -162,7 +164,10 @@ function CostStep({ plan, focusModels, starting, skippedAll, onClose, onChangeMo
       {!!plan.blockedModels?.length && (
         <p className="flex items-start gap-2 rounded-xl bg-rose-soft/10 px-3 py-2 text-[11.5px] font-bold leading-5 text-rose-deep">
           <CircleAlert size={14} className="mt-0.5 shrink-0" />
-          <span>آخرین جست‌وجو با {plan.blockedModels.map((m) => shortModel(m)).join("، ")} از این سرور ۴۰۳ گرفت و احتمالاً نتیجه‌ای نمی‌دهد. در «تغییر مدل‌ها» مدل دیگری برای جست‌وجوی فروشگاه انتخاب کنید.</span>
+          <span>
+            {plan.blockedModels.map((m) => <span key={m} className="block"><b dir="ltr">{shortModel(m)}</b>: {plan.modelProblems?.[m] ?? "دفعهٔ قبل در جست‌وجو شکست خورد"}.</span>)}
+            با این مدل احتمالاً نتیجه‌ای نمی‌گیرید و هزینه‌اش را می‌دهید. در «تغییر مدل‌ها» مدل دیگری برای جست‌وجوی فروشگاه انتخاب کنید (مثلاً <span dir="ltr">gemini-2.5-flash</span>).
+          </span>
         </p>
       )}
       {!free && e && (

@@ -13,7 +13,7 @@ export interface ScoringCatalog {
 }
 
 export const useProfiles = () => useQuery({ queryKey: ["scoring", "profiles"], queryFn: () => api<ScoringProfile[]>("/scoring/profiles"), staleTime: 60_000 });
-export interface AiModelOption { id: string; name: string; contextLength: number | null; promptPerM: number | null; completionPerM: number | null; created?: number | null; /** آخرین جست‌وجویش از این سرور ۴۰۳ گرفت */ blocked?: boolean }
+export interface AiModelOption { id: string; name: string; contextLength: number | null; promptPerM: number | null; completionPerM: number | null; created?: number | null; /** آخرین جست‌وجویش از این سرور ۴۰۳ گرفت */ blocked?: boolean; /** چرا برای جست‌وجوی وب مناسب نیست */ problem?: string }
 /** فهرست زندهٔ مدل‌های OpenRouter؛ فقط وقتی کاربر منبع هوش مصنوعی را روشن کرده لازم است. */
 export const useAiModels = (enabled = true) => useQuery({ queryKey: ["scoring", "ai-models"], queryFn: () => api<AiModelOption[]>("/scoring/ai-models"), staleTime: 60 * 60_000, enabled });
 /** `openai/gpt-4o:online` → `gpt-4o` */

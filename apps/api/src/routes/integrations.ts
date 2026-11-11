@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import { AiError, aiConfig, chatJson, queryModelOverride, spentTodayUsd } from "../ai/llm";
-import { blockedSearchModels } from "../discovery/availability";
+import { searchModelProblems } from "../discovery/availability";
 import { readSetting } from "./settings";
 import { and, desc, eq, sql } from "drizzle-orm";
 import { aiUsage, barterRequests, discoveryCandidates, discoveryJobs } from "../db/schema";
@@ -76,7 +76,7 @@ export function integrationRoutes(deps: AppDeps) {
       const profile = await loadProfile(deps.db, null);
       const search = sanitizeConfig(profile.config).sources;
       if (search.ai) for (const m of search.aiModels) add(m, "جست‌وجوی فروشگاه");
-      const blocked = await blockedSearchModels(deps.db);
+      const blocked = await searchModelProblems(deps.db);
       return c.json({ configured: !!cfg, models: [...roles].map(([id, r]) => ({ id, roles: r, blocked: blocked.has(id) })) });
     })
 

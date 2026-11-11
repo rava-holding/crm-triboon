@@ -40,3 +40,19 @@ export async function blockedSearchModels(db: Db): Promise<Set<string>> {
     where x.error ~ '(403|۴۰۳)'`);
   return new Set(rows.map((r) => r.source.slice(3)));
 }
+
+/**
+ * مدل‌های جست‌وجویی که آخرین اجرایشان (در ۳۰ روز گذشته) نشان می‌دهد برای جست‌وجوی وب مناسب نیستند، با دلیل به فارسی:
+ * ۴۰۳ (مسدود از این سرور) یا «بدون منبع وب جواب داد» (وب‌سرچ اجرا نکرد، جوابش ساختگی است و رد می‌شود ولی هزینه دارد).
+ * اجرای موفق بعدی مدل را از فهرست درمی‌آورد. برای هشدار پیش از کشف و نشان در انتخابگر مدل.
+ */
+export async function searchModelProblems(db: Db): Promise<Map<string, string>> {
+  const rows = await db.execute<{ source: string; error: string | null }>(sql`
+    select source, error from (
+      select distinct on (r.source) r.source, r.error
+      from discovery_source_runs r join discovery_jobs j on j.id = r.job_id
+      where r.source like 'ai:%' and j.started_at > now() - interval '30 days'
+      order by r.source, r.id desc) x
+    where x.error ~ '(403|۴۰۳)' or x.error ~ 'بدون وب.?سرچ'`);
+  return new Map(rows.map((r) => [r.source.slice(3), /(403|۴۰۳)/.test(r.error ?? "") ? "از این سرور مسدود است (۴۰۳)" : "بدون منبع وب جواب داد؛ برای جست‌وجوی وب مناسب نیست و هزینه می‌گیرد"]));
+}
