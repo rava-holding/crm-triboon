@@ -61,6 +61,20 @@ describe.skipIf(!url)("personal tokens and the MCP server", () => {
   });
   afterAll(() => close());
 
+  it("opens a GET/SSE channel that immediately announces a changed tool list, so clients refresh tools after a deploy", async () => {
+    await req("/api/settings/mcp.enabled", { method: "PUT", cookie: admin, body: { value: true } });
+    const t = await makeToken(sara, "write");
+    const ac = new AbortController();
+    const res = await app.request("/mcp", { method: "GET", headers: { authorization: `Bearer ${t}`, accept: "text/event-stream" }, signal: ac.signal });
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toContain("text/event-stream");
+    const chunk = new TextDecoder().decode((await res.body!.getReader().read()).value);
+    expect(chunk).toContain("notifications/tools/list_changed");
+    ac.abort();
+    expect((await app.request("/mcp", { method: "GET", headers: { accept: "text/event-stream" } })).status).toBe(401);
+    await req("/api/settings/mcp.enabled", { method: "PUT", cookie: admin, body: { value: false } }); // بقیهٔ آزمون‌ها از حالت خاموش شروع می‌کنند
+  });
+
   it("keeps tokens and MCP off until enabled, then accepts only valid bearer tokens", async () => {
     const t = await makeToken(sara, "write");
     expect(t).toMatch(/^tb_pat_/);
