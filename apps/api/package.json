@@ -12,6 +12,7 @@
     "db:migrate": "tsx --env-file-if-exists=../../.env src/db/migrate.ts",
     "db:seed": "tsx --env-file-if-exists=../../.env src/db/seed.ts",
     "db:seed-mock": "tsx --env-file-if-exists=../../.env src/db/seed-mock.ts",
+    "db:seed-catalog": "tsx --env-file-if-exists=../../.env src/db/seed-catalog.ts",
     "etl": "tsx --env-file-if-exists=../../.env src/etl/cli.ts"
   },
   "devDependencies": {
