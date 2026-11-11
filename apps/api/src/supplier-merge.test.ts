@@ -61,4 +61,19 @@ describe.skipIf(!url)("supplier merge (integration)", () => {
     expect((await call(`/suppliers/${b.id}`, { cookie: admin })).status).toBe(200);
     expect((await call(`/suppliers/${a.id}/merge`, { method: "POST", cookie: admin, body: { intoId: a.id } })).status).toBe(400);
   });
+
+  it("deletes a supplier with no history (with its contacts and product tags) but refuses one that has leads", async () => {
+    const prod = await json(await call("/catalog/products", { method: "POST", cookie: admin, body: { name: "محصول حذف" } }));
+    const clean = await json(await call("/suppliers", { method: "POST", cookie: admin, body: { name: "بدون سابقه", domain: "clean-one.ir", phone: "09121110000", productIds: [prod.id] } }));
+    const busy = await json(await call("/suppliers", { method: "POST", cookie: admin, body: { name: "پرسابقه", domain: "busy-one.ir" } }));
+    const r = await json(await call("/requests", { method: "POST", cookie: admin, body: { title: "نیاز حذف" } }));
+    await call(`/requests/${r.id}/leads`, { method: "POST", cookie: admin, body: { supplierIds: [busy.id] } });
+    const refused = await call(`/suppliers/${busy.id}`, { method: "DELETE", cookie: admin, body: {} });
+    expect(refused.status).toBe(409);
+    expect((await json(refused)).error).toContain("سرنخ");
+    expect((await call(`/suppliers/${busy.id}`, { cookie: admin })).status).toBe(200);
+    expect((await call(`/suppliers/${clean.id}`, { method: "DELETE", cookie: admin, body: {} })).status).toBe(200);
+    expect((await call(`/suppliers/${clean.id}`, { cookie: admin })).status).toBe(404);
+    expect((await call(`/suppliers/${clean.id}`, { method: "DELETE", cookie: admin, body: {} })).status).toBe(404);
+  });
 });

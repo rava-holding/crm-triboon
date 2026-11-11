@@ -26,6 +26,12 @@ export const moreTools: ToolDef[] = [
     perm: "pipeline.work", method: "PATCH", path: (a) => `/api/suppliers/${a.supplierId}/contacts/${a.contactId}`, body: rest(["supplierId", "contactId"]),
   },
   {
+    name: "delete_supplier", title: "حذف تأمین‌کننده", description: "تأمین‌کننده‌ای را که هیچ سابقه‌ای ندارد (بدون سرنخ، تماس، توافق و حساب) حذف می‌کند؛ مخاطب‌ها و برچسب محصولش هم می‌روند. اگر سابقه دارد ۴۰۹ می‌دهد (برای تکراری‌ها merge_suppliers). برگشت‌ناپذیر و پرریسک.",
+    shape: { supplierId: uuid("تأمین‌کننده"), ...confirm },
+    perm: "accounts.admin", destructive: true, method: "DELETE", path: (a) => `/api/suppliers/${a.supplierId}`,
+    risk: async (a, call) => `حذف دائمی تأمین‌کنندهٔ «${await nameOf(call, `/api/suppliers/${a.supplierId}`, (d) => d.name)}» (${a.supplierId}) با مخاطب‌ها و برچسب‌هایش؛ برگشت‌ناپذیر`,
+  },
+  {
     name: "merge_suppliers", title: "ادغام تأمین‌کنندهٔ تکراری", description: "رکورد تکراری (sourceId) را در رکورد اصلی (intoId) ادغام می‌کند: مخاطب، سرنخ، تماس، توافق، حساب، محصول، سابقهٔ پارتنر و پرچم‌ها به intoId می‌روند و sourceId حذف می‌شود. intoId را رکوردی بگیرید که تاریخچهٔ بیشتر دارد. اگر هر دو برای یک نیاز سرنخ دارند ۴۰۹ می‌دهد. برگشت‌ناپذیر و پرریسک.",
     shape: { sourceId: uuid("رکورد تکراری (حذف می‌شود)"), intoId: uuid("رکورد اصلی (می‌ماند)"), ...confirm },
     perm: "accounts.admin", destructive: true, method: "POST", path: (a) => `/api/suppliers/${a.sourceId}/merge`, body: (a) => ({ intoId: a.intoId }),

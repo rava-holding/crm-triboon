@@ -199,6 +199,11 @@ export function SupplierDetailPage() {
   const [contactForm, setContactForm] = useState<{ edit?: SupplierDetailDto["contacts"][number] } | null>(null);
   const { setOpenLead } = useApp();
   const confirm = useConfirm();
+  const removeSupplier = useMutation({
+    mutationFn: () => api(`/suppliers/${id}`, { method: "DELETE" }),
+    onSuccess: async () => { await qc.invalidateQueries({ queryKey: ["suppliers"] }); toast("تأمین‌کننده حذف شد", "success"); navigate("/suppliers"); },
+    onError: (e) => toast(e instanceof ApiError ? e.message : "حذف نشد", "danger"),
+  });
   const removeContact = useMutation({
     mutationFn: (cid: string) => api(`/suppliers/${id}/contacts/${cid}`, { method: "DELETE" }),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ["suppliers"] }); toast("مخاطب حذف شد", "success"); },
@@ -267,6 +272,11 @@ export function SupplierDetailPage() {
           )}
           {can("accounts.admin") && (
             <HoverTip text="این رکورد در رکورد دیگری ادغام و حذف می‌شود"><button onClick={() => setMerging(true)} className="btn-ghost px-4 py-2 text-[11.5px]"><Merge size={13} /> ادغام در رکورد دیگر</button></HoverTip>
+          )}
+          {can("accounts.admin") && (
+            <HoverTip text="فقط وقتی سابقه (سرنخ، تماس، توافق، حساب) ندارد حذف می‌شود"><button disabled={removeSupplier.isPending}
+              onClick={async () => { if (await confirm.yes({ title: `«${s.name}» حذف شود؟`, message: "مخاطب‌ها و برچسب‌های محصولش هم حذف می‌شوند. این کار برگشت ندارد. اگر سابقه داشته باشد حذف نمی‌شود.", confirmLabel: "حذف", danger: true })) removeSupplier.mutate(); }}
+              className="btn-ghost px-4 py-2 text-[11.5px] text-rose-soft"><Trash2 size={13} /> حذف</button></HoverTip>
           )}
           <button onClick={() => patch.mutate({ doNotContact: !s.doNotContact })} disabled={patch.isPending}
             className={`btn-ghost px-4 py-2 text-[11.5px] ${s.doNotContact ? "" : "text-rose-soft"}`}>
