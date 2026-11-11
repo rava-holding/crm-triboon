@@ -10,3 +10,4 @@ export * from "./scoring";
 export * from "./accounts";
 export * from "./request-quality";
 export * from "./progress";
+export * from "./seo";

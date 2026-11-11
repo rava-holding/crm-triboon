@@ -142,7 +142,7 @@ export function scoringRoutes(deps: AppDeps) {
       const facts = await buildFacts(deps, body.requestId, [raw]);
       if (body.config.criteria.some((x) => x.enabled && x.kind === "seo_activity")) {
         const seo = await checkSeoActivity(deps, domain, raw.name);
-        if (seo) facts[0].seo = seo;
+        if (seo.facts) facts[0].seo = seo.facts; else facts[0].seoNote = seo.reason ?? null;
       }
       const [r] = rankAll(body.config, [raw], facts, { keepExcluded: true });
       return c.json({ domain, existing: !!ex, siteRead: !!raw.siteText, score: r.score, excluded: r.excluded, excludedReason: r.excludedReason, breakdown: r.breakdown, notes });

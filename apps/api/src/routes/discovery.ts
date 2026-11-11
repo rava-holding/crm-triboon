@@ -402,7 +402,7 @@ export function discoveryRoutes(deps: AppDeps) {
       if (cfg.criteria.some((x) => x.enabled && x.kind === "seo_activity")) {
         // فقط برای کاندیدهای برتر فعلی و فقط آن‌هایی که هنوز بررسی نشده‌اند (نتیجه ۷ روز کش است)
         const order = rankAll(cfg, raws, await buildFacts(deps, requestId, raws), { keepExcluded: true }).filter((t) => !t.excluded && !t.raw.seo);
-        await attachSeoFacts(deps, order.map((t) => ({ domain: t.raw.domain, name: t.raw.name, set: (s) => { t.raw.seo = s; } })));
+        await attachSeoFacts(deps, order.map((t) => ({ domain: t.raw.domain, name: t.raw.name, set: (s) => { t.raw.seo = s; }, fail: (why) => { t.raw.seoNote = why; } })));
       }
       const facts = await buildFacts(deps, requestId, raws);
       const ranked = rankAll(cfg, raws, facts, { keepExcluded: true });
