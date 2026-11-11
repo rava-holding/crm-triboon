@@ -16,6 +16,7 @@ import { MARKETPLACE_QUERIES, loadRequestForQuery, resolveQueries } from "./quer
 import { loadNeed } from "../scoring/need";
 import { enrichTopCandidates } from "./enrich";
 import { collectInternalCandidates, INTERNAL_MAX } from "./history";
+import { inferRequestProducts } from "../catalog/suggest";
 import { attachSeoFacts } from "../scoring/seo";
 import { attachAiAnswers, attachSiteText, buildFacts, rankAll, type RawCandidate } from "../scoring/rank";
 import { heartbeatMs, claimNextJob, enqueueJob, reclaimStaleJobs, type DiscoveryJob } from "./queue";
@@ -193,6 +194,11 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   // متن پرسشی که از مدل می‌شود (همان معیار هوشمند پروفایل)، تا کاربر ببیند دقیقاً چه پرسیده می‌شود
   const aiQuestion = aiCriteria(cfg)[0];
   const askLabel = aiQuestion ? `از مدل می‌پرسیم: «${(aiQuestion.params.prompt || aiQuestion.label).slice(0, 140)}» (هر دسته تا ۲۰ فروشگاه)` : "پرسش هوشمند از مدل";
+  // نیاز بی‌محصول: محصول را از روی عنوان کاتالوگ بگیر تا تطابق دقیق شود
+  try {
+    const inferred = await inferRequestProducts(deps, requestId);
+    if (inferred.length) log(`محصول نیاز از روی عنوان تشخیص داده شد: ${inferred.join("، ")}`);
+  } catch { /* تشخیص محصول اختیاری است */ }
   tracker.start("history", "بررسی تأمین‌کننده‌های داخلی");
   let internalRaws: RawCandidate[] = [];
   try {
