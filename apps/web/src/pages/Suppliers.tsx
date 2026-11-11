@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { UserPlus, ArrowRight, Ban, Sparkles, ChevronDown, X, ExternalLink, Handshake, Pencil, Phone, PhoneCall, Plus, Search, Trash2, Wallet } from "lucide-react";
+import { UserPlus, ArrowRight, Ban, Sparkles, ChevronDown, X, ExternalLink, Handshake, Merge, Pencil, Phone, PhoneCall, Plus, Search, Trash2, Wallet } from "lucide-react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import {
   CREDIT_LABELS, faNum, normalizeDomain, fmtDate, fmtInput, fmtShort, fmtToman, fmtTime, formatJalali, isoToJalali, parseToman, periodLabel, fmtAgo, fmtFollowUp, stageById,
@@ -195,6 +195,7 @@ export function SupplierDetailPage() {
   const [logTarget, setLogTarget] = useState<LogCallTarget | null>(null);
   const [notes, setNotes] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
+  const [merging, setMerging] = useState(false);
   const [contactForm, setContactForm] = useState<{ edit?: SupplierDetailDto["contacts"][number] } | null>(null);
   const { setOpenLead } = useApp();
   const confirm = useConfirm();
@@ -263,6 +264,9 @@ export function SupplierDetailPage() {
           <button onClick={() => setEditing(true)} className="btn-ghost px-4 py-2 text-[11.5px]"><Pencil size={13} /> ویرایش مشخصات</button>
           {can("deals.manage") && (
             <button onClick={() => setDealForm({ supplier: { id: s.id, name: s.name } })} className="btn-triboon px-4 py-2 text-[11.5px]"><Plus size={13} /> ثبت توافق</button>
+          )}
+          {can("accounts.admin") && (
+            <HoverTip text="این رکورد در رکورد دیگری ادغام و حذف می‌شود"><button onClick={() => setMerging(true)} className="btn-ghost px-4 py-2 text-[11.5px]"><Merge size={13} /> ادغام در رکورد دیگر</button></HoverTip>
           )}
           <button onClick={() => patch.mutate({ doNotContact: !s.doNotContact })} disabled={patch.isPending}
             className={`btn-ghost px-4 py-2 text-[11.5px] ${s.doNotContact ? "" : "text-rose-soft"}`}>
@@ -423,6 +427,7 @@ export function SupplierDetailPage() {
       </section>
 
       <LogCallModal target={logTarget} onClose={() => setLogTarget(null)} />
+      <Modal open={merging} onClose={() => setMerging(false)}>{merging && <MergeDialog from={{ id: s.id, name: s.name }} onDone={(into) => { setMerging(false); navigate(`/suppliers/${into}`); }} />}</Modal>
       <DealFormModal target={dealForm} onClose={() => setDealForm(null)} />
       <Modal open={editing} onClose={() => setEditing(false)} label="ویرایش تأمین‌کننده">
         {editing && <SupplierEditForm s={s} onDone={() => setEditing(false)} />}
@@ -649,5 +654,47 @@ export function AddSupplierForm({ onDone, initialRequestId }: { onDone: (id: str
         <button disabled={save.isPending || f.name.trim().length < 2 || !!existing} className="btn-triboon flex-1 justify-center py-3 text-[13px] disabled:opacity-50">{save.isPending ? "در حال ثبت…" : "ثبت تأمین‌کننده"}</button>
       </FormActions>
     </form>
+  );
+}
+
+
+/** ادغام یک رکورد تکراری در رکورد اصلی: رکورد اصلی را جست‌وجو و انتخاب کنید؛ همه‌چیز این رکورد به آن می‌رود و این رکورد حذف می‌شود. */
+function MergeDialog({ from, onDone }: { from: { id: string; name: string }; onDone: (intoId: string) => void }) {
+  const qc = useQueryClient();
+  const { toast } = useApp();
+  const confirm = useConfirm();
+  const [q, setQ] = useState("");
+  const [dq, setDq] = useState("");
+  useEffect(() => { const t = setTimeout(() => setDq(q.trim()), 250); return () => clearTimeout(t); }, [q]);
+  const found = useQuery({ queryKey: ["suppliers", "merge-search", dq], queryFn: () => api<SupplierListDto>(`/suppliers?q=${encodeURIComponent(dq)}`), enabled: dq.length >= 2 });
+  const merge = useMutation({
+    mutationFn: (intoId: string) => api<{ id: string; name: string }>(`/suppliers/${from.id}/merge`, { method: "POST", body: { intoId } }),
+    onSuccess: async (r) => { await qc.invalidateQueries({ queryKey: ["suppliers"] }); toast(`ادغام شد؛ حالا «${r.name}» همهٔ سابقه را دارد`, "success"); onDone(r.id); },
+    onError: (e) => toast(e instanceof ApiError ? e.message : "ادغام نشد", "danger"),
+  });
+  const items = (found.data?.items ?? []).filter((x) => x.id !== from.id);
+  return (
+    <div className="space-y-3 p-1">
+      <h3 className="text-[15px] font-black text-navy-deep">ادغام «{from.name}» در رکورد دیگر</h3>
+      <p className="text-[11.5px] font-bold leading-6 text-mist">رکوردی را که تاریخچهٔ بیشتری دارد (توافق، تماس) انتخاب کنید. مخاطب‌ها، سرنخ‌ها، تماس‌ها، توافق‌ها، محصولات و سابقهٔ یکتانت به آن می‌روند و «{from.name}» حذف می‌شود. برگشت ندارد.</p>
+      <div className="relative">
+        <Search size={14} className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-mist/60" />
+        <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="نام یا دامنهٔ رکورد اصلی…" className="field pr-9!" aria-label="جست‌وجوی رکورد اصلی" />
+      </div>
+      <ul className="max-h-64 space-y-1.5 overflow-y-auto">
+        {dq.length < 2 && <li className="py-3 text-center text-[11px] font-bold text-mist">حداقل دو حرف بنویسید</li>}
+        {dq.length >= 2 && !found.isFetching && items.length === 0 && <li className="py-3 text-center text-[11px] font-bold text-mist">چیزی پیدا نشد</li>}
+        {items.map((x) => (
+          <li key={x.id}>
+            <button type="button" disabled={merge.isPending}
+              onClick={async () => { if (await confirm.yes({ title: "ادغام برگشت‌ناپذیر است", message: `«${from.name}» در «${x.name}» ادغام و حذف شود؟`, confirmLabel: "ادغام کن", danger: true })) merge.mutate(x.id); }}
+              className="flex w-full items-center gap-3 rounded-xl border border-navy/10 bg-surface/50 px-3 py-2 text-start transition hover:border-mint/40 hover:bg-mint/[0.05] disabled:opacity-50">
+              <span className="min-w-0 flex-1"><span className="block truncate text-[12.5px] font-extrabold text-navy-deep">{x.name}</span><span className="block truncate text-[10.5px] font-bold text-mist" dir="ltr">{x.domain ?? "بدون دامنه"}</span></span>
+              <span className="shrink-0 text-[10.5px] font-bold text-mist">{faNum(x.deals)} توافق · {faNum(x.calls)} تماس</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
