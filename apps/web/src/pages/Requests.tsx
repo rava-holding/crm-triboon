@@ -408,17 +408,31 @@ function NewRequestForm({ onDirty, onCancel }: { onDirty: (d: boolean) => void; 
   const [dup, setDup] = useState<{ id: number; code: string; title: string } | null>(null);
   const [lastPickedName, setLastPickedName] = useState("");
   const [aiNote, setAiNote] = useState<string | null>(null);
+  // محصولی که در کاتالوگ نبود و هوش مصنوعی ساختنش را پیشنهاد داده؛ فقط با تأیید کاربر ساخته می‌شود
+  const [proposal, setProposal] = useState<{ name: string; categoryId: number | null; categoryName: string | null } | null>(null);
+  const addProposal = useMutation({
+    mutationFn: (p: { name: string; categoryId: number | null }) => api<ProductLite>("/catalog/products", { method: "POST", body: { name: p.name, categoryId: p.categoryId } }),
+    onSuccess: (prod) => {
+      setPicked((cur) => (cur.some((x) => x.id === prod.id) ? cur : [...cur, prod]));
+      if (ops && !categoryId && prod.categoryId != null) setCategoryId(String(prod.categoryId));
+      setProposal(null);
+      setAiNote(null);
+      toast(`«${prod.name}» به کاتالوگ اضافه و انتخاب شد`, "success");
+    },
+    onError: (e) => toast(e instanceof ApiError ? e.message : "محصول ساخته نشد", "danger"),
+  });
 
   /** پیشنهاد هوشمند: فقط جاهای خالی پر می‌شود و انتخاب‌های خود کاربر عوض نمی‌شود. */
   const suggest = useMutation({
-    mutationFn: () => api<{ products: ProductLite[]; categoryId: number | null; reason: string | null }>("/catalog/suggest", { method: "POST", body: { title: title.trim(), kind: kind || null } }),
+    mutationFn: () => api<{ products: ProductLite[]; categoryId: number | null; reason: string | null; proposal?: { name: string; categoryId: number | null; categoryName: string | null } | null }>("/catalog/suggest", { method: "POST", body: { title: title.trim(), kind: kind || null } }),
     onSuccess: (r) => {
+      setProposal(r.proposal ?? null);
       const have = new Set(picked.map((p) => p.id));
       const fresh = r.products.filter((p) => !have.has(p.id));
       if (fresh.length) setPicked([...picked, ...fresh]);
       const setCat = ops && !categoryId && r.categoryId != null;
       if (setCat) setCategoryId(String(r.categoryId));
-      if (!fresh.length && !setCat) { setAiNote(null); toast(r.products.length || r.categoryId != null ? "چیز تازه‌ای برای افزودن نبود" : "محصول مناسبی در کاتالوگ پیدا نشد؛ خودتان انتخاب کنید", "info"); return; }
+      if (!fresh.length && !setCat) { setAiNote(null); if (!r.proposal) toast(r.products.length || r.categoryId != null ? "چیز تازه‌ای برای افزودن نبود" : "محصول مناسبی در کاتالوگ پیدا نشد؛ خودتان انتخاب کنید", "info"); return; }
       setAiNote(r.reason ?? "پیشنهاد هوش مصنوعی از روی عنوان و نوع نیاز");
     },
     onError: (e) => toast(e instanceof ApiError ? e.message : "پیشنهاد گرفته نشد", "danger"),
@@ -545,6 +559,20 @@ function NewRequestForm({ onDirty, onCancel }: { onDirty: (d: boolean) => void; 
             </button>
             {aiNote && <span className="min-w-0 text-[10.5px] font-bold leading-5 text-mist">{aiNote}</span>}
           </div>
+          {proposal && (
+            <div role="group" aria-label="پیشنهاد محصول تازه" className="mt-2 rounded-2xl border border-gold/30 bg-gold/10 px-3.5 py-3">
+              <p className="text-[11.5px] font-bold leading-6 text-navy">
+                چنین محصولی در کاتالوگ نیست. «<b className="font-black text-navy-deep">{proposal.name}</b>» {proposal.categoryName ? <>در دستهٔ «<b className="font-black text-navy-deep">{proposal.categoryName}</b>» </> : null}ساخته شود؟
+              </p>
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                <button type="button" onClick={() => addProposal.mutate({ name: proposal.name, categoryId: proposal.categoryId })} disabled={addProposal.isPending}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-gold px-3.5 py-1.5 text-[11.5px] font-extrabold text-slate-900 transition hover:brightness-110 disabled:opacity-60">
+                  {addProposal.isPending ? <Loader2 size={12} className="animate-spin" /> : <Plus size={12} />} بله، بساز و انتخاب کن
+                </button>
+                <button type="button" onClick={() => setProposal(null)} className="rounded-full px-3 py-1.5 text-[11.5px] font-extrabold text-mist transition hover:text-navy">نه، خودم انتخاب می‌کنم</button>
+              </div>
+            </div>
+          )}
         </Field>
         {ops && (
           <Field label="شرکت درخواست‌دهنده" hint="اختیاری">

@@ -109,6 +109,18 @@ describe.skipIf(!url)("catalog seed + request suggestions (integration)", () => 
     aiReply = { products: [], categoryId: 424242 };
     mockAi();
     const none = await json(await call("/catalog/suggest", { method: "POST", cookie: admin, body: { title: "چیز عجیب", kind: null } }));
-    expect(none).toEqual({ products: [], categoryId: null, reason: null });
+    expect(none).toEqual({ proposal: null, products: [], categoryId: null, reason: null });
+
+    // هیچ محصولی نخورد: پیشنهاد ساخت محصول تازه (با دستهٔ معتبر)؛ نام تکراری پیشنهاد نمی‌شود و نامعتبر نادیده می‌گیریم
+    aiReply = { products: [], categoryId: sub.id, newProduct: { name: "  داکت   اسپلیت  ", categoryId: sub.id } };
+    mockAi();
+    const prop = await json(await call("/catalog/suggest", { method: "POST", cookie: org, body: { title: "داکت اسپلیت 36000 گرین", kind: "goods" } }));
+    expect(prop.products).toEqual([]);
+    expect(prop.proposal).toEqual({ name: "داکت اسپلیت", categoryId: sub.id, categoryName: "تجهیزات صدا" });
+    aiReply = { products: [], categoryId: null, newProduct: { name: "میکروفون", categoryId: 999999 } };
+    mockAi();
+    const dupProp = await json(await call("/catalog/suggest", { method: "POST", cookie: org, body: { title: "دستگاه ضبط عجیب", kind: "goods" } }));
+    expect(dupProp.proposal).toBeNull(); // همین محصول در کاتالوگ هست
+    expect(dupProp.products.map((p: { id: number }) => p.id)).toEqual([mic.id]);
   });
 });
