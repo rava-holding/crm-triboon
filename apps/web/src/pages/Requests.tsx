@@ -573,16 +573,12 @@ function NewRequestForm({ onDirty, onCancel }: { onDirty: (d: boolean) => void; 
         </Field>
         <div>
           <span className="mb-1.5 block text-[12px] font-extrabold text-navy">میان‌بر</span>
-          <div className="flex flex-wrap gap-1.5">
-            {[["تا یک هفته", 7], ["تا دو هفته", 14], ["تا یک ماه", 30]].map(([l, n]) => (
-              <button key={l} type="button" onClick={() => setDueDate(tehranIsoDate(new Date(Date.now() + Number(n) * 86_400_000)))}
-                className="rounded-full border border-navy/12 bg-panel px-3.5 py-2 text-[11.5px] font-extrabold text-navy/80 transition hover:text-navy">{l}</button>
-            ))}
-            {dueDate && (
-              <button type="button" onClick={() => setDueDate("")} aria-label="پاک‌کردن تاریخ" title="پاک‌کردن تاریخ"
-                className="grid size-[34px] place-items-center rounded-full border border-navy/12 bg-panel text-mist transition hover:border-rose-soft/50 hover:text-rose-soft"><X size={14} /></button>
-            )}
-          </div>
+          {(() => {
+            const opts = [["7", "تا یک هفته"], ["14", "تا دو هفته"], ["30", "تا یک ماه"]].map(([n, label]) => ({ value: n, label, date: tehranIsoDate(new Date(Date.now() + Number(n) * 86_400_000)) }));
+            const cur = opts.find((o) => o.date === dueDate)?.value ?? "";
+            return <ChipChoice ariaLabel="میان‌بر تاریخ تحویل" allowClear value={cur} options={opts}
+              onChange={(v) => setDueDate(opts.find((o) => o.value === v)?.date ?? "")} />;
+          })()}
         </div>
       </div>
 
