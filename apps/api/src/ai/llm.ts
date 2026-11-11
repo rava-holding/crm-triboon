@@ -73,6 +73,8 @@ export interface ChatOpts {
   plugins?: unknown[];
   /** false: response_format فرستاده نمی‌شود (بعضی مدل‌ها با وب‌سرچ سازگار نیستند) و فقط متن پاسخ پارس می‌شود */
   jsonMode?: boolean;
+  /** تنظیم «تفکر» مدل‌های استدلالی در OpenRouter؛ برای کارهای ساده {enabled:false} تا پاسخ سریع و بدون توکن تفکر بیاید */
+  reasoning?: { enabled?: boolean; effort?: "low" | "medium" | "high" };
 }
 
 export interface ChatUsage { model: string; promptTokens: number; completionTokens: number; costUsd: number; ms: number }
@@ -103,7 +105,7 @@ async function chatJsonOnce(deps: AppDeps, purpose: string, system: string, user
       method: "POST",
       headers: { "content-type": "application/json", authorization: `Bearer ${cfg.key}` },
       body: JSON.stringify({
-        model, ...fallback, temperature: 0.2, usage: { include: true }, ...(opts.jsonMode === false ? {} : { response_format: { type: "json_object" } }), ...(opts.plugins?.length ? { plugins: opts.plugins } : {}),
+        model, ...fallback, temperature: 0.2, usage: { include: true }, ...(opts.jsonMode === false ? {} : { response_format: { type: "json_object" } }), ...(opts.plugins?.length ? { plugins: opts.plugins } : {}), ...(opts.reasoning ? { reasoning: opts.reasoning } : {}),
         messages: [{ role: "system", content: system }, { role: "user", content: user }],
       }),
       signal: opts.signal ? AbortSignal.any([opts.signal, AbortSignal.timeout(opts.timeoutMs ?? 60_000)]) : AbortSignal.timeout(opts.timeoutMs ?? 60_000),
