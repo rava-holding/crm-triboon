@@ -157,14 +157,14 @@ export async function assertAssignable(db: AppDeps["db"], userId: string) {
 }
 
 /** تأمین‌کننده‌های داخلی مرتبط با یک نیاز، امتیازدار با یک پیکربندی (پروفایل ذخیره‌شده یا پیش‌نمایش). */
-export async function internalCandidates(deps: AppDeps, id: number, cfg: ScoringConfig, q?: string): Promise<CandidateDto[]> {
+export async function internalCandidates(deps: AppDeps, id: number, cfg: ScoringConfig, q?: string, withPipeline = false): Promise<CandidateDto[]> {
   const { db } = deps;
   const like = q ? `%${q.replace(/[%_\\\\]/g, "\\$&")}%` : null;
   const ids = await db.execute<{ id: string }>(sql`
     with ${reqCte(id)}
     select s.id from suppliers s
     where not s.do_not_contact
-      and not exists (select 1 from leads l where l.request_id = ${id} and l.supplier_id = s.id)
+      ${withPipeline ? sql`` : sql`and not exists (select 1 from leads l where l.request_id = ${id} and l.supplier_id = s.id)`}
       ${like ? sql`and (s.name ilike ${like} or s.domain ilike ${like})` : sql``}
       -- جست‌وجو فقط روی همین مجموعهٔ هم‌محصول/هم‌دسته می‌گردد، نه کل تأمین‌کننده‌ها
       and (exists (select 1 from supplier_products sp where sp.supplier_id = s.id and sp.product_id in (select product_id from req_products))
@@ -181,6 +181,9 @@ export async function internalCandidates(deps: AppDeps, id: number, cfg: Scoring
       (select count(*) from call_logs cl where cl.supplier_id = s.id) desc, s.id
     limit 600`);
   const facts = await supplierFacts(db, id, ids.map((r) => r.id));
+  // سرنخ همین نیاز: «در پایپ‌لاین» بودنِ تأمین‌کننده با مرحله‌اش (فقط وقتی withPipeline روشن است چیزی برمی‌گردد)
+  const leadStage = new Map<string, string>();
+  if (withPipeline && ids.length) for (const l of await db.execute<{ supplier_id: string; stage: string }>(sql`select supplier_id, stage from leads where request_id = ${id}`)) leadStage.set(l.supplier_id, l.stage);
   const need = await loadNeed(db, id);
   const list = [...facts.entries()].map(([supplierId, f]) => ({ supplierId, f: withTextMatch(f, need) }));
   const scored = list.map(({ supplierId, f }) => ({ supplierId, f, r: scoreCandidate(cfg, f) }))
@@ -192,7 +195,7 @@ export async function internalCandidates(deps: AppDeps, id: number, cfg: Scoring
     const totalW = used.reduce((n, b) => n + b.weight, 0);
     const shareOf = (b: { weight: number }) => (totalW ? (b.weight / totalW) * 100 : 0);
     return {
-    supplierId, name: f.name, domain: f.domain, score: r.score, calls: f.calls ?? 0, answered: f.answered ?? 0, deals: f.deals ?? 0, inList: !!f.inActiveList, products: f.evidence ?? [],
+    supplierId, name: f.name, domain: f.domain, score: r.score, ...(leadStage.has(supplierId) ? { leadStage: leadStage.get(supplierId)! } : {}), calls: f.calls ?? 0, answered: f.answered ?? 0, deals: f.deals ?? 0, inList: !!f.inActiveList, products: f.evidence ?? [],
     breakdown: r.breakdown.filter((b) => !b.skipped).map((b) => ({ label: b.label, value: Math.round(Math.abs(b.points)), max: b.mode === "bonus" ? Math.round(shareOf(b)) : Math.round(b.weight), note: b.note, mode: b.mode, negative: b.mode === "penalty" && b.points < 0 })),
   };
   });

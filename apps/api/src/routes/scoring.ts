@@ -123,7 +123,7 @@ export function scoringRoutes(deps: AppDeps) {
       const body = await parseBody(c, z.object({ requestId: z.number().int().positive(), config: ConfigIn, q: z.string().trim().max(80).optional() }));
       const [req] = await db.select({ id: barterRequests.id }).from(barterRequests).where(eq(barterRequests.id, body.requestId));
       if (!req) fail(404, "نیاز پیدا نشد");
-      return c.json(await internalCandidates(deps, body.requestId, body.config, body.q));
+      return c.json(await internalCandidates(deps, body.requestId, body.config, body.q, true));
     })
 
     /** آزمایشگاه: یک دامنه را زنده بررسی می‌کند (در صورت نیاز متن سایت را می‌خواند) و ریز امتیازش را نشان می‌دهد. */
