@@ -437,6 +437,8 @@ export function discoveryRoutes(deps: AppDeps) {
       // نتیجه‌هایی که قبلاً به پایپ‌لاین رفته‌اند حذف نمی‌شوند؛ با برچسب «اضافه شد» در فهرست می‌مانند
       const added = await db.select({ id: discoveryCandidates.id, name: discoveryCandidates.name, domain: discoveryCandidates.domain, city: discoveryCandidates.city, score: discoveryCandidates.score })
         .from(discoveryCandidates).where(and(eq(discoveryCandidates.requestId, requestId), eq(discoveryCandidates.status, "approved"))).orderBy(desc(discoveryCandidates.score));
+      const rejected = await db.select({ id: discoveryCandidates.id, name: discoveryCandidates.name, domain: discoveryCandidates.domain, city: discoveryCandidates.city, score: discoveryCandidates.score })
+        .from(discoveryCandidates).where(and(eq(discoveryCandidates.requestId, requestId), eq(discoveryCandidates.status, "rejected"))).orderBy(desc(discoveryCandidates.score));
       const forQuery = await loadRequestForQuery(deps, requestId);
       const profiles = await loadProfiles(deps, candidates.map((x) => x.domain));
       // سابقهٔ تهاتر تأمین‌کننده‌های موجود (برای نشان تریبون / یکتانت / هر دو)
@@ -456,7 +458,7 @@ export function discoveryRoutes(deps: AppDeps) {
         searchQueries: forQuery?.searchQueries ?? [],
         effectiveQueries: forQuery ? resolveQueries(forQuery) : [],
         job: job ? { id: job.id, kind: job.kind, status: job.status, query: job.query, log: job.log, aiScored: job.aiScored, profileId: job.profileId, profileName: profileName, runs, progress: job.progress ?? null, planned: ((job.checkpoint as { planned?: string[] } | null)?.planned ?? []), estimate: job.estimate ?? null, costUsd: job.costUsd != null ? Number(job.costUsd) : null, extras: job.profileSnapshot ? { extraQueries: sanitizeConfig(job.profileSnapshot).extraQueries, fetchSites: sanitizeConfig(job.profileSnapshot).fetchSites } : null, startedAt: job.startedAt.toISOString(), finishedAt: job.finishedAt?.toISOString() ?? null } : null,
-        added,
+        added, rejected,
         candidates: candidates.map((x) => ({ id: x.id, name: x.name, domain: x.domain, city: x.city, source: x.source, evidence: x.evidence, score: x.score, aiReason: x.aiReason, agentLog: x.agentLog, existing: !!x.existingSupplierId, barterWith: x.existingSupplierId ? barter.get(x.existingSupplierId) ?? [] : [], breakdown: x.breakdown ?? null, profile: profiles.get(x.domain) ?? null })),
       });
     })
@@ -493,6 +495,15 @@ export function discoveryRoutes(deps: AppDeps) {
       })();
       await Promise.all(saved.map((x) => syncProfileContacts(deps, x.domain).catch(() => undefined)));
       return c.json({ saved: saved.length, skippedDnc });
+    })
+
+    /** بازگرداندن نتیجه‌های ردشده به صف تأیید (اشتباه رد شده‌اند). */
+    .post("/restore", async (c) => {
+      const body = await parseBody(c, z.object({ ids: z.array(z.number().int().positive()).min(1).max(100) }));
+      const rows = await db.update(discoveryCandidates).set({ status: "pending", decidedBy: null })
+        .where(and(inArray(discoveryCandidates.id, body.ids), eq(discoveryCandidates.status, "rejected"))).returning({ id: discoveryCandidates.id, requestId: discoveryCandidates.requestId });
+      if (rows.length) await audit(db, { actorId: c.var.user.id, action: "restore_candidates", entity: "discovery", entityId: String(rows[0].requestId), after: { ids: rows.map((r) => r.id) } });
+      return c.json({ restored: rows.length });
     })
 
     /** تأیید دسته‌ای = ساخت تأمین‌کننده (اگر نبود) + سرنخ در مرحلهٔ «جدید» برای کاربر جاری. رد = حذف از صف. */
