@@ -1,0 +1,1 @@
+ALTER TABLE "suppliers" ADD COLUMN "yektanet_barter" boolean DEFAULT false NOT NULL;

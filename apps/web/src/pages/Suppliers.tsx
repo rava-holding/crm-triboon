@@ -9,6 +9,7 @@ import {
 import { api, ApiError } from "../lib/api";
 import { OUTCOME_TONE, outcomeLabel } from "../lib/outcomes";
 import { useApp, usePageTitle } from "../lib/store";
+import { BarterBadges } from "../components/BarterBadges";
 import { LogCallModal, type LogCallTarget } from "../components/LogCallModal";
 import { DealFormModal, type DealFormTarget } from "../components/DealForm";
 import { DealLinesSummary } from "./Deals";
@@ -46,12 +47,13 @@ export function SuppliersPage() {
   const [adding, setAdding] = useState(false);
   const navigate = useNavigate();
 
-  const segment = get("partner") === "1" ? "partner" : get("dnc") === "1" ? "dnc" : get("contact") === "never" ? "never" : get("contact") === "stale" ? "stale" : get("hasPhone") === "1" ? "phone" : "all";
+  const segment = get("barter") === "yektanet" ? "yektanet" : get("barter") === "triboon" ? "triboon" : get("partner") === "1" ? "partner" : get("dnc") === "1" ? "dnc" : get("contact") === "never" ? "never" : get("contact") === "stale" ? "stale" : get("hasPhone") === "1" ? "phone" : "all";
   const pickSegment = (id: string) =>
     setParams((p) => {
       const n = new URLSearchParams(p);
-      for (const k of ["partner", "dnc", "contact", "hasPhone", "page"]) n.delete(k);
+      for (const k of ["partner", "barter", "dnc", "contact", "hasPhone", "page"]) n.delete(k);
       if (id === "partner") n.set("partner", "1");
+      else if (id === "yektanet" || id === "triboon") n.set("barter", id);
       else if (id === "dnc") n.set("dnc", "1");
       else if (id === "never") n.set("contact", "never");
       else if (id === "stale") n.set("contact", "stale");
@@ -78,7 +80,7 @@ export function SuppliersPage() {
           <button onClick={() => setAdding(true)} className="btn-triboon ms-auto px-4 py-2.5 text-[12px]"><UserPlus size={14} /> افزودن تأمین‌کننده</button>
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
-          {([["all", "همه"], ["partner", "پارتنر"], ["never", "هرگز تماس نگرفته‌ایم"], ["stale", "بیش از ۳۰ روز بی‌تماس"], ["phone", "دارای شماره"], ["dnc", "تماس نگیرید"]] as const).map(([id, label]) => (
+          {([["all", "همه"], ["yektanet", "تهاتر با یکتانت"], ["triboon", "تهاتر با تریبون"], ["never", "هرگز تماس نگرفته‌ایم"], ["stale", "بیش از ۳۰ روز بی‌تماس"], ["phone", "دارای شماره"], ["dnc", "تماس نگیرید"]] as const).map(([id, label]) => (
             <button key={id} onClick={() => pickSegment(id)} aria-pressed={segment === id}
               className={`rounded-full px-3.5 py-1.5 text-[11.5px] font-extrabold transition ${segment === id ? "bg-navy-deep text-ink" : "bg-surface/70 text-navy/80 hover:bg-surface"}`}>{label}</button>
           ))}
@@ -128,7 +130,7 @@ export function SuppliersPage() {
                       <div className="min-w-0">
                         <div className="flex min-w-0 items-center gap-1.5">
                           <span className="truncate text-[13px] font-black text-navy-deep" dir="ltr">{s.name}</span>
-                          {s.isPartner && <span title="پارتنر یکتانت" className="shrink-0 text-growth"><Handshake size={13} /></span>}
+                          <BarterBadges barterWith={s.barterWith} compact />
                           {s.doNotContact && <Chip tone="rose" className="shrink-0"><Ban size={10} /> تماس نگیرید</Chip>}
                         </div>
                         <p className="truncate text-[10.5px] font-bold text-mist" dir="ltr">{s.domain && s.domain !== s.name ? s.domain : `${faNum(s.contacts)} مخاطب`}{s.deals > 0 ? ` · ${faNum(s.deals)} توافق` : ""}</p>
@@ -248,7 +250,7 @@ export function SupplierDetailPage() {
                   {s.domain} <ExternalLink size={12} />
                 </a>
               )}
-              {s.partnerInfo && <Chip tone="growth"><Handshake size={11} /> پارتنر یکتانت</Chip>}
+              <BarterBadges barterWith={s.barterWith} />
               {s.doNotContact && <Chip tone="rose"><Ban size={11} /> تماس نگیرید</Chip>}
               {s.productItems.map((p) => <HoverTip key={p.id} text={LINK_SOURCE_LABEL[p.source] ?? "ثبت دستی"}><span><Chip tone="mist">{p.name}</Chip></span></HoverTip>)}
               {s.productSuggestions.map((sg) => <SuggestionChip key={sg.productId} supplierId={s.id} sg={sg} />)}

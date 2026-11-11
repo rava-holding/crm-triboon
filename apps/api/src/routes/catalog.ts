@@ -7,6 +7,7 @@ import { fail, parseBody, type AppDeps, type AppEnv } from "../context";
 import { audit } from "../lib/audit";
 import { requireAuth, requirePerm } from "../auth/middleware";
 import { suggestForRequest } from "../catalog/suggest";
+import { seedCatalog } from "../db/seed-catalog";
 import { REQUEST_KINDS } from "@triboon/shared";
 
 /** کلیدواژه‌ها: فاصله‌های اضافه حذف، ۲ تا ۴۰ کاراکتر، یکتا با squashKey و حداکثر ۲۰ مورد. */
@@ -48,6 +49,13 @@ export function catalogRoutes(deps: AppDeps) {
       catch (e) { fail(409, e instanceof Error ? e.message : "پیشنهاد هوش مصنوعی ناموفق بود"); }
       if (!out) fail(409, "مدل هوش مصنوعی در تنظیمات انتخاب نشده است");
       return c.json(out);
+    })
+
+    /** کاتالوگ پایه (دسته، زیردسته و محصول) را افزایشی اضافه می‌کند؛ موجودها دست‌نخورده می‌مانند. */
+    .post("/seed-defaults", requirePerm("catalog.manage"), async (c) => {
+      const res = await seedCatalog(db);
+      await audit(db, { actorId: c.var.user.id, action: "seed_catalog", entity: "catalog", entityId: "defaults", after: res });
+      return c.json(res);
     })
 
     .post("/products", requirePerm("requests.create"), async (c) => {

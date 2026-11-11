@@ -15,6 +15,7 @@ import { ProgressTracker } from "./progress";
 import { MARKETPLACE_QUERIES, loadRequestForQuery, resolveQueries } from "./queries";
 import { loadNeed } from "../scoring/need";
 import { enrichTopCandidates } from "./enrich";
+import { runHistoryStage } from "./history";
 import { attachAiAnswers, attachSiteText, buildFacts, rankAll, type RawCandidate } from "../scoring/rank";
 import { heartbeatMs, claimNextJob, enqueueJob, reclaimStaleJobs, type DiscoveryJob } from "./queue";
 
@@ -186,6 +187,19 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   const overBudget = async () => budgetUsd > 0 && (await jobSpendUsd(db, jobId)) > budgetUsd;
   if (job.attempts > 1) log(`ادامهٔ کشف (تلاش ${faNum(job.attempts)})`);
   log(`عبارت‌های جست‌وجو: ${queries.join("، ")}`);
+
+  /* ---- مرحلهٔ اول: تأمین‌کننده‌های قبلی (تهاتر با ما یا یکتانت) پیش از هر جست‌وجوی بیرونی ---- */
+  tracker.start("history", "بررسی تأمین‌کننده‌های قبلی");
+  try {
+    const h = await runHistoryStage(deps, { jobId, requestId, cfg, model: job.runModels?.scoring, signal, log, skipAi: await overBudget(), onProgress: (done, total) => tracker.step("history", done, total, "پرسش هوشمند از مدل") });
+    if (h.considered) tracker.finish("history", `${faNum(h.saved)} از ${faNum(h.considered)} تأمین‌کنندهٔ قبلی به نیاز می‌خورد`);
+    else tracker.skip("history", "تأمین‌کنندهٔ قبلیِ تازه‌ای برای بررسی نبود");
+  } catch (e) {
+    if (signal.aborted) throw signal.reason;
+    log(`تأمین‌کننده‌های قبلی: ${e instanceof Error ? e.message : "خطا"}`);
+    tracker.fail("history", "بررسی تأمین‌کننده‌های قبلی خطا داد؛ کشف ادامه دارد");
+  }
+  checkpoint();
   tracker.start("search", "آماده‌سازی منبع‌ها");
 
   const products = src.products ?? Number(await readSetting(db, "discovery.torobProducts"));

@@ -34,12 +34,18 @@ export interface ApiErrorBody { error: string; fields?: Record<string, string> }
 import type { CallOutcome } from "./normalize";
 import type { ActiveStageId, MeetingStatus, StageId } from "./stages";
 
+/** سازمانی که با این تأمین‌کننده تهاتر کرده است */
+export type BarterOrg = "triboon" | "yektanet";
+export const BARTER_ORG_LABELS: Record<BarterOrg, string> = { triboon: "تریبون", yektanet: "یکتانت" };
+
 export interface SupplierListItem {
   id: string;
   name: string;
   domain: string | null;
   doNotContact: boolean;
   isPartner: boolean;
+  /** قبلاً با کدام سازمان‌ها تهاتر شده (خالی = سابقه ندارد) */
+  barterWith: BarterOrg[];
   calls: number;
   answered: number;
   lastCallAt: string | null;
@@ -91,6 +97,8 @@ export interface SupplierDetailDto {
   source: string;
   doNotContact: boolean;
   yektanetAdvertiserId: string | null;
+  yektanetBarter: boolean;
+  barterWith: BarterOrg[];
   partnerInfo: PartnerInfoDto | null;
   products: string[];
   productItems: { id: number; name: string; categoryId: number | null; source: ProductLinkSource }[];

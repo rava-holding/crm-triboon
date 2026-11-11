@@ -140,6 +140,8 @@ export const suppliers = pgTable("suppliers", {
   source: sourceEnum("source").notNull().default("manual"),
   doNotContact: boolean("do_not_contact").notNull().default(false),
   yektanetAdvertiserId: text("yektanet_advertiser_id"),
+  /** در گزارش «ارزش تهاتر برای یکتانت» آمده؛ یعنی یکتانت با این شرکت تهاتر کرده (بدون مبلغ) */
+  yektanetBarter: boolean("yektanet_barter").notNull().default(false),
   crmExternalId: text("crm_external_id"),
   /** سابقهٔ پارتنر تهاتری از فایل «مشتریان تهاتری»: دسته، مبلغ کل/خالص (تومان)، اولین/آخرین همکاری، درخواست‌دهندگان */
   partnerInfo: jsonb("partner_info").$type<PartnerInfo | null>(),

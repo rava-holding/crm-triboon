@@ -104,19 +104,19 @@ export const TOOLS: ToolDef[] = [
   /* ---------- تأمین‌کننده ---------- */
   {
     name: "search_suppliers", title: "جست‌وجوی تأمین‌کننده", description: "جست‌وجو با نام/دامنه/مخاطب/تلفن و فیلتر دسته، محصول، سازمان، پارتنر یکتانت یا «تماس نگیرید». ۴۰ مورد در هر صفحه.",
-    shape: { q: z.string().optional(), categoryId: z.number().int().optional(), productId: z.number().int().optional(), orgId: z.number().int().optional(), partner: z.boolean().optional(), doNotContact: z.boolean().optional(), page },
+    shape: { q: z.string().optional(), categoryId: z.number().int().optional(), productId: z.number().int().optional(), orgId: z.number().int().optional(), partner: z.boolean().optional(), barter: z.enum(["yektanet", "triboon", "any", "both"]).optional().describe("سابقهٔ تهاتر: با یکتانت، با تریبون، هرکدام یا هر دو"), doNotContact: z.boolean().optional(), page },
     ...READ, perm: "pipeline.work", method: "GET", path: () => "/api/suppliers",
-    query: (a) => ({ q: a.q, categoryId: a.categoryId, productId: a.productId, orgId: a.orgId, partner: a.partner ? "1" : undefined, dnc: a.doNotContact ? "1" : undefined, page: a.page }),
+    query: (a) => ({ q: a.q, categoryId: a.categoryId, productId: a.productId, orgId: a.orgId, partner: a.partner ? "1" : undefined, barter: a.barter, dnc: a.doNotContact ? "1" : undefined, page: a.page }),
   },
   { name: "get_supplier", title: "جزئیات تأمین‌کننده", description: "مخاطب‌ها، سرنخ‌ها، تاریخچهٔ تماس و سابقهٔ پارتنر.", shape: { supplierId: uuid("تأمین‌کننده") }, ...READ, perm: "pipeline.work", method: "GET", path: (a) => `/api/suppliers/${a.supplierId}` },
   {
     name: "create_supplier", title: "ساخت تأمین‌کننده", description: "تأمین‌کنندهٔ دستی؛ دامنهٔ تکراری ۴۰۹ می‌دهد و شناسهٔ موجود را برمی‌گرداند.",
-    shape: { name: z.string().min(2), domain: z.string().optional(), city: z.string().optional(), contactName: z.string().optional(), phone: z.string().optional(), products: z.array(z.string()).optional().describe("نام محصولات؛ محصول ناموجود ساخته می‌شود") },
+    shape: { name: z.string().min(2), domain: z.string().optional(), city: z.string().optional(), yektanetBarter: z.boolean().optional().describe("یکتانت با این شرکت تهاتر کرده است"), contactName: z.string().optional(), phone: z.string().optional(), products: z.array(z.string()).optional().describe("نام محصولات؛ محصول ناموجود ساخته می‌شود") },
     perm: "pipeline.work", method: "POST", path: () => "/api/suppliers", body: ({ products, ...rest }) => ({ ...rest, ...(products ? { productNames: products } : {}) }),
   },
   {
-    name: "update_supplier", title: "ویرایش تأمین‌کننده", description: "نام، شهر، یادداشت، پرچم «تماس نگیرید» یا فهرست محصولات (products جایگزین کل فهرست قبلی می‌شود).",
-    shape: { supplierId: uuid("تأمین‌کننده"), name: z.string().optional(), city: z.string().nullable().optional(), notes: z.string().nullable().optional(), doNotContact: z.boolean().optional(), products: z.array(z.string()).optional().describe("نام محصولات؛ جایگزین کل فهرست") },
+    name: "update_supplier", title: "ویرایش تأمین‌کننده", description: "نام، دامنه، شهر، یادداشت، پرچم «تماس نگیرید»، پرچم «تهاتر با یکتانت» یا فهرست محصولات (products جایگزین کل فهرست قبلی می‌شود).",
+    shape: { supplierId: uuid("تأمین‌کننده"), name: z.string().optional(), domain: z.string().nullable().optional(), yektanetBarter: z.boolean().optional(), city: z.string().nullable().optional(), notes: z.string().nullable().optional(), doNotContact: z.boolean().optional(), products: z.array(z.string()).optional().describe("نام محصولات؛ جایگزین کل فهرست") },
     perm: "pipeline.work", method: "PATCH", path: (a) => `/api/suppliers/${a.supplierId}`, body: ({ supplierId: _s, products, ...rest }) => ({ ...rest, ...(products ? { productNames: products } : {}) }),
   },
 
@@ -156,6 +156,7 @@ export const TOOLS: ToolDef[] = [
     },
     perm: "requests.create", method: "PUT", path: (a) => `/api/requests/${a.requestId}/details`, body: ({ requestId: _r, products, ...rest }) => ({ ...rest, ...(products ? { productNames: products } : {}) }),
   },
+  { name: "seed_catalog", title: "افزودن کاتالوگ پایه", description: "دسته‌ها، زیردسته‌ها و محصولات پایهٔ حوزه‌های مختلف را افزایشی اضافه می‌کند؛ هیچ دسته یا محصول موجودی عوض یا ادغام نمی‌شود (فقط محصول بی‌دسته دسته می‌گیرد). idempotent.", shape: {}, perm: "catalog.manage", method: "POST", path: () => "/api/catalog/seed-defaults", body: () => ({}) },
   { name: "create_product", title: "افزودن محصول", description: "اگر محصولی در فهرست نیست بسازید؛ نام‌های مشابه (فاصله، نیم‌فاصله، املا) تکراری ساخته نمی‌شود و همان قبلی برمی‌گردد (existing=true).", shape: { name: z.string().min(2).max(80), categoryId: z.number().int().optional() }, perm: "requests.create", method: "POST", path: () => "/api/catalog/products", body: (a) => a },
   {
     name: "review_product_suggestions", title: "پیشنهادهای برچسب محصول", description: "پیشنهاد محصول برای تأمین‌کننده‌ها (از سرنخ نیازها یا هوش مصنوعی روی پروفایل شرکت). action=list بدون supplierId همهٔ پیشنهادهای در انتظار کاتالوگ و با supplierId پیشنهادهای همان تأمین‌کننده را می‌دهد؛ accept برچسب را می‌سازد؛ reject ردش می‌کند و دوباره پیشنهاد نمی‌شود؛ suggest_ai پیشنهاد تازه از پروفایل شرکت می‌گیرد (مدل زبانی لازم است).",
