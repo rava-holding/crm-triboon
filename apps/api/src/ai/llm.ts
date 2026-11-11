@@ -86,7 +86,7 @@ export async function chatJsonDetailed(deps: AppDeps, purpose: string, system: s
     try { return await chatJsonOnce(deps, purpose, system, user, opts); }
     catch (e) {
       if (attempt >= (e instanceof AiError && e.timedOut ? 1 : 2) || !(e instanceof AiError && e.retryable) || opts.signal?.aborted) throw e;
-      await new Promise((r) => setTimeout(r, (process.env.NODE_ENV === "test" ? 5 : 1200) * (attempt + 1)));
+      await new Promise((r) => setTimeout(r, (process.env.NODE_ENV === "test" ? 5 : e instanceof AiError && !e.timedOut && !e.status ? 3000 : 1200) * (attempt + 1)));
     }
   }
 }
@@ -111,9 +111,14 @@ async function chatJsonOnce(deps: AppDeps, purpose: string, system: string, user
       signal: opts.signal ? AbortSignal.any([opts.signal, AbortSignal.timeout(opts.timeoutMs ?? 60_000)]) : AbortSignal.timeout(opts.timeoutMs ?? 60_000),
     });
   } catch (e) {
-    const err = new AiError(`اتصال به سرویس هوش مصنوعی برقرار نشد (${e instanceof Error ? e.message : "خطا"})`);
+    // «fetch failed» تنها دلیل واقعی را در cause دارد (ECONNRESET، ENOTFOUND، …)؛ هم در پیام می‌آید هم برای تشخیص گذرا بودن
+    const cause = e instanceof Error && e.cause instanceof Error ? ((e.cause as NodeJS.ErrnoException).code ?? e.cause.message) : "";
+    const err = new AiError(`اتصال به سرویس هوش مصنوعی برقرار نشد (${e instanceof Error ? e.message : "خطا"}${cause ? `: ${cause}` : ""})`);
+    const aborted = !!opts.signal?.aborted;
     // مهلت خودِ پرسش (نه لغو کشف) تمام شده: یک بار دیگر امتحان می‌کنیم
-    err.timedOut = err.retryable = !opts.signal?.aborted && e instanceof Error && /timeout|timed out/i.test(`${e.name} ${e.message}`);
+    err.timedOut = !aborted && e instanceof Error && /timeout|timed out/i.test(`${e.name} ${e.message}`);
+    // قطعی گذرای شبکه (ری‌استارت سرور، رلهٔ لحظه‌ای در دسترس نبود): چند بار با تأخیر تکرار می‌شود
+    err.retryable = err.timedOut || (!aborted && /fetch failed|ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|UND_ERR|socket|network/i.test(`${e instanceof Error ? e.message : ""} ${cause}`));
     throw err;
   }
   const raw = await res.text().catch(() => "");
