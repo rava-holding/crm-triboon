@@ -468,6 +468,8 @@ function NewRequestForm({ onDirty, onCancel }: { onDirty: (d: boolean) => void; 
     // عنوان فقط وقتی خالی است یا خودمان قبلاً پرش کرده‌ایم، با اولین محصول پر می‌شود
     const first = list[0];
     if (first && (!title.trim() || title === lastPickedName)) { setTitle(first.name); setLastPickedName(first.name); }
+    const cat = list.find((p) => p.categoryId != null)?.categoryId;
+    if (cat != null && !categoryId) setCategoryId(String(cat));
   };
 
   const submit = (e: React.FormEvent, allowDuplicate = false) => {
@@ -527,7 +529,7 @@ function NewRequestForm({ onDirty, onCancel }: { onDirty: (d: boolean) => void; 
         )}
       </div>
       {ops && (
-        <Field label="دسته" hint="اختیاری · برای تطابق هم‌دسته">
+        <Field label="دستهٔ نیاز" hint="اختیاری · با محصول انتخابی پر می‌شود؛ برای تطابق هم‌دسته">
           <Select value={categoryId} onChange={setCategoryId} ariaLabel="دستهٔ نیاز" placeholder="— بدون دسته —" options={[{ value: "", label: "— بدون دسته —" }, ...categoryOptions(filters.data?.categories ?? [])]} />
         </Field>
       )}
