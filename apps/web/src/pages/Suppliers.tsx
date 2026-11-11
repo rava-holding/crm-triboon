@@ -14,6 +14,7 @@ import { LogCallModal, type LogCallTarget } from "../components/LogCallModal";
 import { DealFormModal, type DealFormTarget } from "../components/DealForm";
 import { DealLinesSummary } from "./Deals";
 import { useCan, useMe } from "../lib/auth";
+import { SuppliersTabs } from "../components/SuppliersTabs";
 import { clearDraft, readDraft, useDraftSave } from "../lib/draft";
 import { AccountMiniCard } from "./Accounts";
 import { useConfirm } from "../components/ConfirmDialog";
@@ -69,6 +70,7 @@ export function SuppliersPage() {
 
   return (
     <div className="space-y-4">
+      <SuppliersTabs current="suppliers" />
       <section className="glass space-y-3 rounded-3xl p-3 sm:p-4">
         <div className="flex flex-wrap items-center gap-2.5">
           <div className="relative min-w-[220px] flex-1">
