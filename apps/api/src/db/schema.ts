@@ -2,7 +2,7 @@ import { sql } from "drizzle-orm";
 import {
   type AnyPgColumn, bigint, bigserial, boolean, customType, date, index, integer, jsonb, numeric, pgEnum, pgTable, primaryKey, real, serial, text, timestamp, uniqueIndex, uuid,
 } from "drizzle-orm/pg-core";
-import { ACK_STATES, ASSET_KINDS, CALL_OUTCOMES, ENTRY_TYPES, FACILITY_BASES, FACILITY_DIRECTIONS, FACILITY_STATUSES, LINE_TYPES, ROLES, type JobProgress, type PayScheme, type RuleConditions, type ScoringConfig } from "@triboon/shared";
+import { ACK_STATES, ASSET_KINDS, CALL_OUTCOMES, ENTRY_TYPES, FACILITY_BASES, FACILITY_DIRECTIONS, FACILITY_STATUSES, LINE_TYPES, ROLES, type JobProgress, type PayScheme, type RuleConditions, type ScoringConfig, type SeoFacts } from "@triboon/shared";
 
 export interface PartnerInfo {
   category: string | null;
@@ -817,4 +817,11 @@ export const siteTexts = pgTable("site_texts", {
   text: text("text"),
   pages: integer("pages").notNull().default(0),
   fetchedAt: timestamp("fetched_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** کش ماندگار بررسی بک‌لینک/رپورتاژ هر دامنه؛ facts تهی یعنی بررسی ممکن نبود. */
+export const seoChecks = pgTable("seo_checks", {
+  domain: text("domain").primaryKey(),
+  facts: jsonb("facts").$type<SeoFacts | null>(),
+  checkedAt: timestamp("checked_at", { withTimezone: true }).notNull().defaultNow(),
 });

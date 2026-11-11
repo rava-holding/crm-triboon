@@ -302,6 +302,13 @@
       "when": 1794473464458,
       "tag": "0042_seo_activity_criterion",
       "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "7",
+      "when": 1794559864458,
+      "tag": "0043_seo_checks",
+      "breakpoints": true
     }
   ]
 }

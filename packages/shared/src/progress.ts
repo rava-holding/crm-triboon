@@ -6,7 +6,7 @@ export const DISCOVERY_STAGES = ["history", "search", "merge", "sites", "score",
 export type DiscoveryStage = (typeof DISCOVERY_STAGES)[number];
 
 export const DISCOVERY_STAGE_LABELS: Record<DiscoveryStage, string> = {
-  history: "تأمین‌کننده‌های قبلی", search: "جست‌وجو", merge: "ادغام و پاکسازی", sites: "خواندن سایت‌ها", score: "امتیازدهی", seo: "بک‌لینک و رپورتاژ", save: "ذخیره در صف", enrich: "تحقیق شرکت‌ها",
+  history: "تأمین‌کننده‌های داخلی", search: "جست‌وجو", merge: "ادغام و پاکسازی", sites: "خواندن سایت‌ها", score: "امتیازدهی", seo: "بک‌لینک و رپورتاژ", save: "ذخیره در صف", enrich: "تحقیق شرکت‌ها",
 };
 
 export type StageStateName = "pending" | "active" | "done" | "skipped" | "failed";

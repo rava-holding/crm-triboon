@@ -23,7 +23,8 @@ import { DiscoveryStage, useDemoJob } from "./DiscoveryStage";
 
 type WebCand = WebState["candidates"][number];
 type AddedCand = WebState["added"][number];
-type ListItem = { key: string; kind: "internal"; score: number; domain: string | null; c: CandidateDto } | { key: string; kind: "web"; score: number; domain: string | null; c: WebCand } | { key: string; kind: "added"; score: number; domain: string | null; c: AddedCand } | { key: string; kind: "rejected"; score: number; domain: string | null; c: Omit<AddedCand, "leadId"> };
+type RejectedCand = WebState["rejected"][number];
+type ListItem = { key: string; kind: "internal"; score: number; domain: string | null; c: CandidateDto } | { key: string; kind: "web"; score: number; domain: string | null; c: WebCand } | { key: string; kind: "added"; score: number; domain: string | null; c: AddedCand } | { key: string; kind: "rejected"; score: number; domain: string | null; c: RejectedCand };
 /** مرحلهٔ پایپ‌لاین اگر این ردیف قبلاً به پایپ‌لاین اضافه شده؛ وگرنه null */
 const pipelineStage = (it: ListItem): string | null => (it.kind === "internal" ? (it.c.leadStage ? stageById(it.c.leadStage).title : null) : it.kind === "added" ? "" : null);
 /** ردیف رد شده‌ای که با دکمهٔ «بازگردانی» به صف برمی‌گردد */
@@ -55,7 +56,7 @@ export default function Discovery() {
     queryKey: ["requests", requestId, "candidates", debounced, eff.profile?.id, eff.profile?.version, JSON.stringify(overrides)],
     queryFn: () => api<CandidateDto[]>("/scoring/preview", { method: "POST", body: { requestId, config: eff.config, ...(debounced ? { q: debounced } : {}) } }),
     // نتیجهٔ قبلی فقط برای همان نیاز نگه داشته می‌شود؛ با تغییر نیاز، کارت‌های نیاز قبلی نمایش داده یا اضافه نمی‌شوند
-    enabled: !!requestId && !!eff.config, placeholderData: (prev, prevQuery) => (prevQuery?.queryKey[1] === requestId ? prev : undefined),
+    enabled: false, placeholderData: (prev, prevQuery) => (prevQuery?.queryKey[1] === requestId ? prev : undefined),
   });
 
   // صف نتایج «کشف از وب» همین‌جا خوانده می‌شود تا با تأمین‌کننده‌های داخلی در یک فهرست بیاید
@@ -66,9 +67,8 @@ export default function Discovery() {
     refetchInterval: (query) => { const d = query.state.data; return d?.job?.status === "running" || d?.job?.status === "queued" ? 1000 : d?.candidates.some((c) => c.profile?.status === "pending") ? 2500 : d?.job?.status === "waiting_agent" ? 5000 : false; },
   });
   const items = useMemo<ListItem[]>(() => {
-    // تأمین‌کننده‌های داخلی تا وقتی کشفی برای این نیاز شروع نشده نشان داده نمی‌شوند؛ اول «شروع کشف» (که مرحلهٔ «تأمین‌کننده‌های قبلی» را هم دارد)
-    const started = !!web.data?.job;
-    const internal: ListItem[] = (started ? cands.data ?? [] : []).map((c) => ({ key: `i:${c.supplierId}`, kind: "internal", score: c.score, domain: c.domain, c }));
+    // تأمین‌کننده‌های داخلی حالا جزو خود کشف‌اند (مرحلهٔ اول)؛ با سایت‌خوانی و امتیاز هوشمند مثل نتیجه‌های وب ذخیره می‌شوند و از همان فهرست می‌آیند
+    const internal: ListItem[] = [];
     const have = new Set(internal.map((i) => i.domain).filter(Boolean));
     const needle = debounced.toLowerCase();
     // کشف خودکار که در حال اجراست هر ثانیه نتیجه می‌دهد؛ تا تمام نشود وارد فهرست نمی‌شوند تا ردیف‌ها زیر دست کاربر نپرند
@@ -227,7 +227,7 @@ export default function Discovery() {
       {requestId && <WebDiscovery requestId={requestId} profileId={eff.profile?.id ?? null} overrides={overrides} q={web} />}
 
       {/* فهرست واحد: تأمین‌کنندهٔ داخلی و نتیجهٔ کشف از وب با یک کارت و یک دکمهٔ «افزودن به پایپ‌لاین» */}
-      {((cands.isPending || web.isPending) && !items.length) ? <ListSkeleton rows={4} /> : items.length === 0 ? (
+      {(web.isPending && !items.length) ? <ListSkeleton rows={4} /> : items.length === 0 ? (
         <EmptyHint icon={<Radar size={22} />} text={debounced ? "با این جست‌وجو چیزی پیدا نشد." : "هنوز کشفی انجام نشده؛ «شروع کشف» را بزنید تا تأمین‌کننده‌های قبلی و فروشگاه‌های وب پیشنهاد شوند."} />
       ) : (
         <>
@@ -295,8 +295,8 @@ export default function Discovery() {
                         </div>
                         {(it.c.name !== it.c.domain || it.c.city) && <div className="mt-0.5 truncate text-[11px] font-bold text-mist">{it.c.name !== it.c.domain ? it.c.name : ""}{it.c.name !== it.c.domain && it.c.city ? " · " : ""}{it.c.city}</div>}
                         <div className="mt-1.5 flex flex-wrap items-center gap-1">
-                          {it.c.existing && (it.c.barterWith.length ? <BarterBadges barterWith={it.c.barterWith} compact /> : <Chip tone="gold">قبلاً در سیستم</Chip>)}
-                          {it.c.source.split("+").map((src) => (
+                          {it.c.existing && (it.c.barterWith.length ? <BarterBadges barterWith={it.c.barterWith} compact /> : <Chip tone="mist">داخلی</Chip>)}
+                          {it.c.source.split("+").filter((src) => src !== "internal" && src !== "history").map((src) => (
                             <span key={src} className="inline-flex max-w-full items-center gap-1 rounded-md bg-surface/70 px-1.5 py-0.5 text-[10px] font-bold text-mist"><SourceLogo source={src === "serpapi" ? "google" : src} size={11} /><span className="truncate">{sourceLabel(src)}</span></span>
                           ))}
                           {it.score === 0 && <span className="truncate text-[10px] font-extrabold text-rose-deep" title={it.c.aiReason ?? undefined}>{it.c.aiReason?.startsWith("رد شد") || it.c.aiReason?.startsWith("زیر حداقل") ? it.c.aiReason : "داده کافی برای امتیاز نبود"}</span>}
@@ -424,7 +424,7 @@ interface WebState {
   effectiveQueries: string[];
   job: { id: number; kind: string; status: "queued" | "running" | "done" | "failed" | "waiting_agent" | "cancelled"; query: string; log: string[]; aiScored: boolean; profileName: string | null; estimate: { usdTypical?: number } | null; costUsd: number | null; runs?: { source: string; found: number; error: string | null }[]; planned?: string[]; progress?: JobProgress | null; startedAt: string; finishedAt: string | null } | null;
   rejected: { id: number; name: string; domain: string; city: string | null; score: number }[];
-  added: { id: number; name: string; domain: string; city: string | null; score: number; leadId: string | null }[];
+  added: { id: string; name: string; domain: string; city: string | null; score: number; leadId: string | null }[];
   candidates: { id: number; name: string; domain: string; city: string | null; source: string; evidence: string | null; score: number; aiReason: string | null; agentLog: AgentLog | null; existing: boolean; barterWith: BarterOrg[]; breakdown: BreakdownItem[] | null; profile: CompanyProfileDto | null }[];
 }
 

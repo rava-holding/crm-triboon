@@ -15,7 +15,7 @@ import { ProgressTracker } from "./progress";
 import { MARKETPLACE_QUERIES, loadRequestForQuery, resolveQueries } from "./queries";
 import { loadNeed } from "../scoring/need";
 import { enrichTopCandidates } from "./enrich";
-import { runHistoryStage } from "./history";
+import { collectInternalCandidates, INTERNAL_MAX } from "./history";
 import { attachSeoFacts } from "../scoring/seo";
 import { attachAiAnswers, attachSiteText, buildFacts, rankAll, type RawCandidate } from "../scoring/rank";
 import { heartbeatMs, claimNextJob, enqueueJob, reclaimStaleJobs, type DiscoveryJob } from "./queue";
@@ -193,15 +193,17 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   // متن پرسشی که از مدل می‌شود (همان معیار هوشمند پروفایل)، تا کاربر ببیند دقیقاً چه پرسیده می‌شود
   const aiQuestion = aiCriteria(cfg)[0];
   const askLabel = aiQuestion ? `از مدل می‌پرسیم: «${(aiQuestion.params.prompt || aiQuestion.label).slice(0, 140)}» (هر دسته تا ۲۰ فروشگاه)` : "پرسش هوشمند از مدل";
-  tracker.start("history", "بررسی تأمین‌کننده‌های قبلی");
+  tracker.start("history", "بررسی تأمین‌کننده‌های داخلی");
+  let internalRaws: RawCandidate[] = [];
   try {
-    const h = await runHistoryStage(deps, { jobId, requestId, cfg, model: job.runModels?.scoring, signal, log, skipAi: await overBudget(), onProgress: (done, total) => tracker.step("history", done, total, askLabel) });
-    if (h.considered) tracker.finish("history", `${faNum(h.saved)} از ${faNum(h.considered)} تأمین‌کنندهٔ قبلی به نیاز می‌خورد`);
-    else tracker.skip("history", "تأمین‌کنندهٔ قبلیِ تازه‌ای برای بررسی نبود");
+    const h = await collectInternalCandidates(deps, { requestId, cfg, log });
+    internalRaws = h.raws;
+    if (h.raws.length) tracker.finish("history", `${faNum(h.raws.length)} تأمین‌کنندهٔ داخلی به نیاز نزدیک است${h.barter ? ` (${faNum(h.barter)} با سابقهٔ تهاتر)` : ""}`);
+    else tracker.skip("history", "تأمین‌کنندهٔ داخلیِ نزدیک به نیاز و بررسی‌نشده‌ای نبود");
   } catch (e) {
     if (signal.aborted) throw signal.reason;
-    log(`تأمین‌کننده‌های قبلی: ${e instanceof Error ? e.message : "خطا"}`);
-    tracker.fail("history", "بررسی تأمین‌کننده‌های قبلی خطا داد؛ کشف ادامه دارد");
+    log(`تأمین‌کننده‌های داخلی: ${e instanceof Error ? e.message : "خطا"}`);
+    tracker.fail("history", "بررسی تأمین‌کننده‌های داخلی خطا داد؛ کشف ادامه دارد");
   }
   checkpoint();
   tracker.start("search", "آماده‌سازی منبع‌ها");
@@ -370,12 +372,24 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
     : []);
   // دامنه‌ای که برای همین نیاز قبلاً پیشنهاد شده (در صف، تأییدشده یا ردشده) دوباره امتیاز/سایت‌خوانی نمی‌شود
   const known = byDomain.size ? new Set((await db.select({ d: discoveryCandidates.domain }).from(discoveryCandidates).where(and(eq(discoveryCandidates.requestId, requestId), inArray(discoveryCandidates.domain, [...byDomain.keys()])))).map((x) => x.d)) : new Set<string>();
-  const fresh = [...byDomain.values()].filter((s) => {
+  const webFresh = [...byDomain.values()].filter((s) => {
     if (known.has(s.domain)) return false;
     const ex = existingBy.get(s.domain);
     return !ex || (!ex.dnc && !alreadyLead.has(ex.id));
   });
-  for (const r of fresh) r.existingSupplierId = existingBy.get(r.domain)?.id ?? null;
+  for (const r of webFresh) r.existingSupplierId = existingBy.get(r.domain)?.id ?? null;
+  // تأمین‌کنندهٔ داخلی که در جست‌وجوی وب هم پیدا شد یکی می‌شود (منبع‌ها و شاهدها جمع می‌شوند)؛ داخلی‌ها از همین‌جا مثل نتیجه‌های وب مراحل بعد را می‌گذرانند
+  const internalBy = new Map(internalRaws.map((r) => [r.domain, r]));
+  for (const w of webFresh) {
+    const i = internalBy.get(w.domain);
+    if (!i) continue;
+    for (const src of w.sources) if (!i.sources.includes(src)) i.sources.push(src);
+    for (const e of w.evidence) if (!i.evidence.includes(e)) i.evidence.push(e);
+    if (w.rank != null) i.rank = Math.min(i.rank ?? w.rank, w.rank);
+    i.city ||= w.city;
+    i.searchedSources = w.searchedSources;
+  }
+  const fresh = [...internalRaws, ...webFresh.filter((w) => !internalBy.has(w.domain))];
   const seenBefore = [...byDomain.keys()].filter((d) => known.has(d)).length;
   log(`${faNum(fresh.length)} فروشگاه تازه (از ${faNum(byDomain.size)} یافت‌شده${seenBefore ? `؛ ${faNum(seenBefore)} مورد قبلاً برای این نیاز پیشنهاد شده بود` : ""})`);
 
@@ -392,7 +406,7 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   checkpoint();
   if (fresh.length && needsSiteText(cfg)) {
     tracker.start("sites", "خواندن صفحهٔ اصلی سایت‌ها");
-    await attachSiteText(cfg, fresh, log, 40, (done, total) => tracker.step("sites", done, total));
+    await attachSiteText(cfg, fresh, log, INTERNAL_MAX + 40, (done, total) => tracker.step("sites", done, total));
     tracker.finish("sites");
   } else tracker.skip("sites", fresh.length ? "خواندن سایت‌ها در این پروفایل خاموش است" : "فروشگاهی برای ادامه نبود");
   checkpoint();
