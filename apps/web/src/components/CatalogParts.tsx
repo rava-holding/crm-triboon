@@ -83,8 +83,9 @@ export function ProductCategoryPick({ productId }: { productId: number | null })
     } catch (e) { toast(e instanceof ApiError ? e.message : "ذخیره نشد", "danger"); }
   };
   return (
-    <div className="mt-2">
-      <Select value="" onChange={set} ariaLabel="دستهٔ محصول" placeholder="دستهٔ این محصول؟ (برای تطابق هم‌دسته)" options={categoryOptions(tree.data.categories)} />
+    <div className="mt-2 space-y-1 rounded-xl border border-dashed border-gold/40 bg-gold/5 p-2">
+      <p className="text-[11px] font-bold leading-5 text-gold-deep">«{prod.name}» هنوز دسته ندارد؛ دسته‌اش را در کاتالوگ ثبت کنید.</p>
+      <Select value="" onChange={set} ariaLabel={`دستهٔ محصول ${prod.name}`} placeholder="انتخاب دستهٔ محصول" options={categoryOptions(tree.data.categories)} />
     </div>
   );
 }
