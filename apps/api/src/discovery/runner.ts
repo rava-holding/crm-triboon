@@ -342,6 +342,8 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   else if (!okSources) tracker.fail("search", "همهٔ منبع‌ها خطا دادند");
   else tracker.finish("search", `${faNum(okSources)} از ${faNum(tasks.length)} منبع پاسخ داد`);
   await tracker.flush();
+  // مهم‌ترین مرحله شکست خورد (همهٔ منبع‌ها خطا دادند): ادامه دادن فقط هزینه می‌کند و نتیجهٔ نصفه می‌دهد؛ کشف همین‌جا متوقف می‌شود
+  if (tasks.length && !okSources) throw new Error("جست‌وجوی وب در همهٔ منبع‌ها خطا داد؛ کشف متوقف شد تا هزینهٔ بیهوده نشود. دلیل هر منبع بالاتر در گزارش هست؛ مدل یا اتصال را درست کنید و «کشف دوباره» بزنید");
 
   /* ---- یکتاسازی بر اساس دامنه؛ منبع‌ها و رتبه‌ها ادغام می‌شوند ---- */
   tracker.start("merge", "یکتاسازی بر اساس دامنه");

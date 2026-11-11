@@ -618,7 +618,7 @@ describe.skipIf(!url)("discovery queue, parallel sources, ranking, clarification
     expect(p.stages.merge.notes.join(" ")).toContain("فروشگاه تازه");
   });
 
-  it("marks search as failed and skips the rest when every source errors", async () => {
+  it("stops the whole job when every search source errors instead of spending on later stages", async () => {
     mockNetwork();
     forbidden = new Set(["a/model-a"]);
     await setKey("ai.queryModel", ""); await setKey("ai.model", "");
@@ -628,11 +628,11 @@ describe.skipIf(!url)("discovery queue, parallel sources, ranking, clarification
     forbidden = new Set(["a/model-a", "x/default"]);
     expect((await start(id)).status).toBe(202);
     const d = await finished(id);
-    const p = d.job.progress;
-    expect(p.stages.search.state).toBe("failed");
-    expect(p.stages.merge.state).toBe("done");
-    expect(p.counts).toMatchObject({ found: 0, fresh: 0 });
-    for (const k of ["sites", "score", "save", "enrich"]) expect(p.stages[k].state).toBe("skipped");
+    expect(d.job.status).toBe("failed");
+    expect(d.job.log.join(" ")).toContain("کشف متوقف شد");
+    expect(d.job.progress.stages.search.state).toBe("failed");
+    for (const k of ["merge", "sites", "score", "seo", "save", "enrich"]) expect(["pending", "skipped", "failed"]).toContain(d.job.progress.stages[k].state);
+    expect(d.candidates).toEqual([]);
   });
 
   it("coalesces rapid progress updates into few database writes", async () => {
