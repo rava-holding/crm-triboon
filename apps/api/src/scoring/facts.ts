@@ -11,9 +11,11 @@ export const reqCte = (requestId: number) => sql`
     req_products as (
       select product_id from request_products where request_id = ${requestId}
       union select product_id from barter_requests where id = ${requestId} and product_id is not null),
+    -- نیازی که محصول مشخص دارد فقط با دستهٔ همان محصول‌ها سنجیده می‌شود؛ دستهٔ خود نیاز اغلب سطح‌اول و درشت است
+    -- («تجهیزات صنعتی») و همهٔ زیردسته‌ها، از طلا تا ابزار، را هم‌دسته نشان می‌داد.
     req_base as (
-      select category_id id from barter_requests where id = ${requestId} and category_id is not null
-      union select p.category_id from products p join req_products rp on rp.product_id = p.id where p.category_id is not null),
+      select p.category_id id from products p join req_products rp on rp.product_id = p.id where p.category_id is not null
+      union select category_id from barter_requests where id = ${requestId} and category_id is not null and not exists (select 1 from req_products)),
     req_cats as (select c.id from categories c where c.id in (select id from req_base) or c.parent_id in (select id from req_base)),
     req_groups as (select distinct coalesce(c.parent_id, c.id) id from categories c where c.id in (select id from req_base))`;
 
