@@ -26,6 +26,12 @@ export const moreTools: ToolDef[] = [
     perm: "pipeline.work", method: "PATCH", path: (a) => `/api/suppliers/${a.supplierId}/contacts/${a.contactId}`, body: rest(["supplierId", "contactId"]),
   },
   {
+    name: "merge_suppliers", title: "ادغام تأمین‌کنندهٔ تکراری", description: "رکورد تکراری (sourceId) را در رکورد اصلی (intoId) ادغام می‌کند: مخاطب، سرنخ، تماس، توافق، حساب، محصول، سابقهٔ پارتنر و پرچم‌ها به intoId می‌روند و sourceId حذف می‌شود. intoId را رکوردی بگیرید که تاریخچهٔ بیشتر دارد. اگر هر دو برای یک نیاز سرنخ دارند ۴۰۹ می‌دهد. برگشت‌ناپذیر و پرریسک.",
+    shape: { sourceId: uuid("رکورد تکراری (حذف می‌شود)"), intoId: uuid("رکورد اصلی (می‌ماند)"), ...confirm },
+    perm: "accounts.admin", destructive: true, method: "POST", path: (a) => `/api/suppliers/${a.sourceId}/merge`, body: (a) => ({ intoId: a.intoId }),
+    risk: async (a, call) => `ادغام «${await nameOf(call, `/api/suppliers/${a.sourceId}`, (d) => d.name)}» (${a.sourceId}) در «${await nameOf(call, `/api/suppliers/${a.intoId}`, (d) => d.name)}» (${a.intoId}) و حذف رکورد اول؛ برگشت‌ناپذیر`,
+  },
+  {
     name: "delete_supplier_contact", title: "حذف مخاطب", description: "مخاطب حذف می‌شود. پرریسک.", shape: { supplierId: uuid("تأمین‌کننده"), contactId: uuid("مخاطب"), ...confirm },
     perm: "pipeline.work", destructive: true, method: "DELETE", path: (a) => `/api/suppliers/${a.supplierId}/contacts/${a.contactId}`,
     risk: async (a, call) => `حذف مخاطب «${await nameOf(call, `/api/suppliers/${a.supplierId}`, (d) => d.contacts?.find((x: any) => x.id === a.contactId)?.name ?? d.contacts?.find((x: any) => x.id === a.contactId)?.phone)}» از «${await nameOf(call, `/api/suppliers/${a.supplierId}`, (d) => d.name)}»`,
