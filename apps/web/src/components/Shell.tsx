@@ -2,13 +2,13 @@ import { useEffect, useRef, useState, type FocusEvent, type MouseEvent, type Rea
 import { AnimatePresence, motion } from "framer-motion";
 import {
   PanelRightClose, PanelRightOpen, LayoutDashboard, Radar, SquareKanban, BarChart3, Bell, Search, Handshake, PhoneCall, Clock,
-  Building2, Inbox, Settings, LogOut, Factory, Camera, Scale, ClipboardList, Plus, Ellipsis, Target, Contact,
+  Building2, Inbox, Settings, LogOut, Factory, Camera, Scale, ClipboardList, Plus, Ellipsis, Contact,
 } from "lucide-react";
 import { Link, useLocation, useNavigate } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 import {
-  REQUEST_STATUS_LABELS, ROLE_LABELS, faNum, fmtFollowUp, fmtShort, followUpTone,
-  type DashboardDto, type Permission, type QueueDto, type RequestCountsDto, type RequestItemDto, type SupplierListDto,
+  REQUEST_STATUS_LABELS, ROLE_LABELS, faNum, fmtFollowUp, followUpTone,
+  type Permission, type QueueDto, type RequestCountsDto, type RequestItemDto, type SupplierListDto,
 } from "@triboon/shared";
 import { api } from "../lib/api";
 import { useApp, useDetailTitle, VIEW_PATHS, type ViewId } from "../lib/store";
@@ -36,11 +36,11 @@ const PAGES: Record<ViewId, Page> = {
 /** منو به ترتیب جریان کار: کار امروز ← از نیاز تا سرنخ ← توافق، حساب و تسویه. تنظیمات پایین منو می‌ماند. */
 const GROUPS: { label: string; items: ViewId[] }[] = [
   { label: "کار امروز", items: ["dashboard", "calls"] },
-  { label: "فروش و تأمین", items: ["request", "discovery", "pipeline", "suppliers", "contacts"] },
+  { label: "فروش و تأمین", items: ["request", "discovery", "pipeline", "suppliers"] },
   { label: "توافق و مالی", items: ["deals", "accounts", "reports"] },
 ];
 /** نوار پایین موبایل: چهار صفحهٔ پرکاربرد هر نقش؛ بقیه در «بیشتر». */
-const MOBILE_ORDER: ViewId[] = ["dashboard", "calls", "pipeline", "request", "deals", "accounts", "reports", "suppliers", "contacts", "discovery"];
+const MOBILE_ORDER: ViewId[] = ["dashboard", "calls", "pipeline", "request", "deals", "accounts", "reports", "suppliers", "discovery"];
 
 /** نمای جاری؛ برای آدرس ناشناخته null تا منو چیزی را فعال نشان ندهد و عنوان «پیدا نشد» شود. */
 function useCurrentView(): ViewId | null {
@@ -213,7 +213,7 @@ function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => 
                 : <p className="px-3 pb-1.5 text-[10.5px] font-extrabold text-mist">{g.label}</p>)}
               <ul className="space-y-0.5">
                 {g.items.map((id) => (
-                  <li key={id}><NavRow id={id} active={view === id} collapsed={collapsed} badge={badges[id]} tip={tipProps} /></li>
+                  <li key={id}><NavRow id={id} active={view === id || (id === "suppliers" && view === "contacts")} collapsed={collapsed} badge={badges[id]} tip={tipProps} /></li>
                 ))}
               </ul>
             </div>
@@ -223,7 +223,6 @@ function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => 
       </div>
 
       <div className="shrink-0 space-y-2 border-t border-navy/8 px-3 pb-3 pt-2">
-        {!collapsed && can("dashboard.view") && <GoalCard />}
         {can(PAGES.settings.perm) && <NavRow id="settings" active={view === "settings"} collapsed={collapsed} tip={tipProps} />}
         <UserCard collapsed={collapsed} />
       </div>
@@ -290,26 +289,6 @@ function MyRequests() {
         })}
       </ul>
     </section>
-  );
-}
-
-function GoalCard() {
-  const dash = useQuery({ queryKey: ["dashboard"], queryFn: () => api<DashboardDto>("/dashboard") });
-  const won = dash.data?.kpis.monthDeals ?? 0;
-  const target = dash.data?.monthlyTarget ?? 0;
-  const pct = target ? Math.min(100, (won / target) * 100) : 0;
-  return (
-    <Link to="/reports" title="گزارش عملکرد تیم" className="light-inset block rounded-2xl px-3.5 py-3 transition hover:ring-1 hover:ring-mint/25 [@media(max-height:760px)]:hidden">
-      <div className="flex items-center gap-1.5 text-[11px] font-extrabold text-navy">
-        <Target size={13} className="shrink-0 text-mint" /> هدف توافق این ماه
-        <span className="ms-auto text-mint-deep tabular-nums">{faNum(won)} از {faNum(target)}</span>
-      </div>
-      <div role="progressbar" aria-label="پیشرفت هدف توافق این ماه" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(pct)}
-        className="mt-2 h-1.5 overflow-hidden rounded-full bg-surface">
-        <motion.div className="h-full rounded-full bg-gradient-to-l from-mint to-mint-deep" initial={{ width: 0 }} animate={{ width: `${pct}%` }} transition={{ duration: 1.2, ease: [0.22, 1, 0.36, 1] }} />
-      </div>
-      <p className="mt-1.5 text-[10.5px] font-bold text-mist">ارزش توافق‌ها: <b className="text-growth-deep">{fmtShort(dash.data?.kpis.monthDealsValue ?? 0)}</b></p>
-    </Link>
   );
 }
 

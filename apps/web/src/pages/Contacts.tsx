@@ -5,6 +5,7 @@ import { Link, useSearchParams } from "react-router";
 import { faNum, fmtAgo, type ContactListDto, type ContactListItem, type SupplierListDto } from "@triboon/shared";
 import { api } from "../lib/api";
 import { ContactForm } from "./Suppliers";
+import { SuppliersTabs } from "../components/SuppliersTabs";
 import { Avatar, colorFor, EmptyHint, Modal, PhoneActions } from "../components/ui";
 
 const PAGE = 40;
@@ -37,6 +38,7 @@ export function ContactsPage() {
 
   return (
     <div className="space-y-4">
+      <SuppliersTabs current="contacts" />
       <section className="glass space-y-3 rounded-3xl px-5 py-4">
         <div className="flex flex-wrap items-center gap-3">
           <div className="relative min-w-0 basis-full sm:flex-1 sm:basis-auto sm:max-w-sm">
