@@ -31,22 +31,28 @@ const hostOf = (u: string) => normalizeDomain(u);
 const isSame = (host: string, domain: string) => host === domain || host.endsWith(`.${domain}`) || domain.endsWith(`.${host}`);
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-/** جست‌وجو با یک تلاش دوباره؛ `ok` = چند جست‌وجو واقعاً پاسخ دادند. */
+/**
+ * جست‌وجو با زنجیرهٔ پشتیبان: اول جست‌وجوی رسمی (SerpAPI/گوگل) اگر کلیدش تنظیم است، بعد agent-reach (Exa).
+ * اگر یکی خطا داد یا متوقف بود (مثلاً «exa is temporarily paused») همان پرسش با بعدی امتحان می‌شود؛ هر پرسش یک بار دوباره هم تلاش می‌کند.
+ * `ok` = چند پرسش واقعاً پاسخ دادند.
+ */
 async function searchHits(deps: AppDeps, queries: string[], signal?: AbortSignal): Promise<{ hits: WebHit[]; ok: number } | "no_search"> {
   const provider = String(await readSetting(deps.db, "discovery.webSearchProvider"));
   const reach = (await readSetting(deps.db, "reach.enabled")) === true;
-  if (provider === "none" && !reach) return "no_search";
+  const hasKey = provider !== "none" && !!(await readSecret(deps, "discovery.webSearchKey"));
+  if (!hasKey && !reach) return "no_search";
+  const engines: ((q: string) => Promise<WebHit[]>)[] = [];
+  if (hasKey) engines.push(async (q) => (await rawWebSearch(deps, q, signal)).hits);
+  if (reach) engines.push(async (q) => (await reachSearch(q, SEARCH_LIMIT)).filter((i) => i.url).map((i) => ({ link: i.url!, title: i.title ?? "" })));
   const out: WebHit[] = [];
   let ok = 0;
-  const one = async (q: string) => {
-    if (provider !== "none") return (await rawWebSearch(deps, q, signal)).hits;
-    return (await reachSearch(q, SEARCH_LIMIT)).filter((i) => i.url).map((i) => ({ link: i.url!, title: i.title ?? "" }));
-  };
   await Promise.all(queries.map(async (q) => {
     for (let attempt = 0; attempt < 2; attempt++) {
-      if (signal?.aborted) return;
-      try { out.push(...(await one(q))); ok++; return; }
-      catch { if (attempt === 0) await sleep(RETRY_DELAY_MS); /* بار دوم هم خطا: این جست‌وجو حساب نمی‌شود */ }
+      for (const engine of engines) {
+        if (signal?.aborted) return;
+        try { out.push(...(await engine(q))); ok++; return; } catch { /* موتور بعدی */ }
+      }
+      if (attempt === 0) await sleep(RETRY_DELAY_MS);
     }
   }));
   return { hits: out, ok };
