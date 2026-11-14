@@ -161,6 +161,29 @@ describe.skipIf(!url)("barter history (integration)", () => {
     }
   });
 
+  it("search connection test reports the provider state: missing choice, bad key, success", async () => {
+    const test = async () => json(await call("/integrations/search/test", { method: "POST", cookie: admin, body: {} }));
+    await call("/settings/discovery.webSearchProvider", { method: "PUT", cookie: admin, body: { value: "none" } });
+    const none = await test();
+    expect(none.ok).toBe(false);
+    expect(none.engines[0].message).toContain("ارائه‌دهنده‌ای ذخیره نشده");
+    for (const [k, v] of [["discovery.webSearchProvider", "serper"], ["discovery.webSearchKey", "k-test"]]) await call(`/settings/${k}`, { method: "PUT", cookie: admin, body: { value: v } });
+    let status = 401;
+    vi.stubGlobal("fetch", async () => status === 200 ? Response.json({ organic: [{ link: "https://a.ir", title: "الف" }] }) : Response.json({ message: "Unauthorized" }, { status }));
+    try {
+      const bad = await test();
+      expect(bad.ok).toBe(false);
+      expect(bad.engines[0].message).toContain("کلید نامعتبر");
+      status = 200;
+      const good = await test();
+      expect(good).toMatchObject({ ok: true, message: "جست‌وجوی وب کار می‌کند" });
+      expect(good.engines[0]).toMatchObject({ label: "Serper.dev", ok: true, results: 1 });
+    } finally {
+      vi.unstubAllGlobals();
+      await call("/settings/discovery.webSearchProvider", { method: "PUT", cookie: admin, body: { value: "none" } });
+    }
+  });
+
   it("old progress without the history stage is normalised", () => {
     const old = emptyJobProgress();
     delete (old.stages as Record<string, unknown>).history;

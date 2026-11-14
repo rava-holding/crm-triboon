@@ -322,6 +322,9 @@ function GeneralTab({ query = "", quiet = false }: { query?: string; quiet?: boo
               <SettingRow key={s.def.key} setting={s} editable={editable} />
             ))}
             {!nq && (sec === "ai" || sec === "crm") && <TestConnection kind={sec} editable={editable} />}
+            {!nq && sec === "discovery" && (
+              <SearchTest editable={editable} provider={String(q.data.find((x) => x.def.key === "discovery.webSearchProvider")?.value ?? "none")} keySet={!!q.data.find((x) => x.def.key === "discovery.webSearchKey")?.isSet} />
+            )}
             {!nq && sec === "ai" && <AiUsageReport />}
           </div>
         </section>
@@ -413,6 +416,43 @@ function AiUsageReport() {
           )}
         </div>
       )}
+    </div>
+  );
+}
+
+type SearchTestResult = { ok: boolean; message: string; engines: { name: string; label: string; ok: boolean; message: string; ms?: number }[] };
+/**
+ * تست اتصال جست‌وجوی وب (موتور رسمی و agent-reach جدا). با ذخیرهٔ کلید یا ارائه‌دهنده خودکار هم اجرا می‌شود
+ * تا لازم نباشد کاربر حدس بزند کلید درست است یا نه. هر تست یک جست‌وجو برای هر موتور خرج دارد.
+ */
+function SearchTest({ editable, provider, keySet }: { editable: boolean; provider: string; keySet: boolean }) {
+  const test = useMutation({ mutationFn: () => api<SearchTestResult>("/integrations/search/test", { method: "POST" }) });
+  const sig = `${provider}|${keySet}`;
+  const first = useRef(true);
+  useEffect(() => {
+    if (first.current) { first.current = false; return; }
+    if (editable && provider !== "none" && keySet) test.mutate();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sig]);
+  const err = test.error instanceof ApiError ? test.error.message : undefined;
+  return (
+    <div className="rounded-2xl bg-surface/50 p-3" aria-live="polite">
+      <div className="flex flex-wrap items-center gap-3">
+        <button onClick={() => test.mutate()} disabled={!editable || test.isPending} className="btn-ghost px-4 py-2 text-[11.5px] disabled:opacity-50">{test.isPending ? "در حال تست…" : "تست اتصال جست‌وجو"}</button>
+        {test.data && <span className={`text-[11.5px] font-extrabold ${test.data.ok ? "text-growth-deep" : "text-rose-soft"}`}>{test.data.message}</span>}
+        {err && <span className="text-[11.5px] font-extrabold text-rose-soft">{err}</span>}
+      </div>
+      {test.data && (
+        <ul className="mt-2 space-y-1">
+          {test.data.engines.map((e) => (
+            <li key={e.name} className="flex items-start gap-1.5 text-[11px] font-bold">
+              <span className={e.ok ? "text-growth-deep" : "text-rose-soft"} aria-hidden="true">{e.ok ? "✓" : "✕"}</span>
+              <span className="text-navy"><b className="font-extrabold">{e.label}:</b> {e.message}{e.ms ? ` · ${faNum(e.ms)} میلی‌ثانیه` : ""}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      <p className="mt-2 text-[10.5px] font-bold text-mist">با ذخیرهٔ کلید یا ارائه‌دهنده، تست خودکار اجرا می‌شود. هر تست یک جست‌وجو (چند ده تومان) برای هر موتور مصرف می‌کند.</p>
     </div>
   );
 }
