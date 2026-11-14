@@ -54,6 +54,7 @@ export const SETTINGS: SettingDef[] = [
     ],
   },
   { key: "discovery.webSearchKey", section: "discovery", label: "کلید جست‌وجوی گوگل (API key)", type: "secret", default: null },
+  { key: "discovery.searchRelayUrl", section: "discovery", label: "آدرس رلهٔ جست‌وجو (Cloudflare)", type: "url", default: "", hint: "اگر Serper یا SerpAPI از IP سرور مسدود است، Worker رله را اینجا بگذارید: https://…workers.dev/<PREFIX>. خالی = اتصال مستقیم. راهنما: infra/search-relay." },
   { key: "discovery.googleCx", section: "discovery", label: "شناسهٔ موتور جست‌وجو (cx)", type: "string", default: "", hint: "فقط برای Google Programmable Search؛ موتور را روی «کل وب» تنظیم کنید." },
   {
     key: "discovery.mode", section: "discovery", label: "روش کشف از وب", type: "select", default: "builtin",

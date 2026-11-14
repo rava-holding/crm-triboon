@@ -153,6 +153,11 @@ describe.skipIf(!url)("barter history (integration)", () => {
       expect(r.hits.map((h) => h.link)).toEqual(["https://a.ir/x", "https://b.ir/y"]);
       expect(seen).toMatchObject({ url: "https://google.serper.dev/search", key: "serper-test-key" });
       expect(JSON.parse(seen!.body)).toMatchObject({ q: "کانکس نگهبانی", gl: "ir", hl: "fa" });
+      // با رلهٔ Cloudflare، درخواست به آدرس رله می‌رود (برای IPهای مسدود)
+      await call("/settings/discovery.searchRelayUrl", { method: "PUT", cookie: admin, body: { value: "https://relay.example.workers.dev/p3fix/" } });
+      await rawWebSearch(deps, "از طریق رله");
+      expect(seen!.url).toBe("https://relay.example.workers.dev/p3fix/serper/search");
+      await call("/settings/discovery.searchRelayUrl", { method: "PUT", cookie: admin, body: { value: "" } });
       fail = true;
       await expect(rawWebSearch(deps, "x")).rejects.toThrow(/Serper 400.*Not enough credits/);
     } finally {
