@@ -138,6 +138,29 @@ describe.skipIf(!url)("barter history (integration)", () => {
     } finally { vi.unstubAllGlobals(); }
   });
 
+  it("Serper.dev is a supported search provider (organic results become hits; HTTP errors surface)", async () => {
+    const { rawWebSearch } = await import("./discovery/websearch");
+    for (const [k, v] of [["discovery.webSearchProvider", "serper"], ["discovery.webSearchKey", "serper-test-key"]]) expect((await call(`/settings/${k}`, { method: "PUT", cookie: admin, body: { value: v } })).status).toBe(200);
+    let seen: { url: string; key: string | null; body: string } | null = null;
+    let fail = false;
+    vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
+      seen = { url: String(input), key: new Headers(init?.headers).get("x-api-key"), body: String(init?.body) };
+      return fail ? Response.json({ message: "Not enough credits" }, { status: 400 }) : Response.json({ organic: [{ link: "https://a.ir/x", title: "الف" }, { link: "https://b.ir/y", title: "ب" }] });
+    });
+    try {
+      const r = await rawWebSearch(deps, "کانکس نگهبانی");
+      expect(r.provider).toBe("serper");
+      expect(r.hits.map((h) => h.link)).toEqual(["https://a.ir/x", "https://b.ir/y"]);
+      expect(seen).toMatchObject({ url: "https://google.serper.dev/search", key: "serper-test-key" });
+      expect(JSON.parse(seen!.body)).toMatchObject({ q: "کانکس نگهبانی", gl: "ir", hl: "fa" });
+      fail = true;
+      await expect(rawWebSearch(deps, "x")).rejects.toThrow(/Serper 400.*Not enough credits/);
+    } finally {
+      vi.unstubAllGlobals();
+      for (const [k, v] of [["discovery.webSearchProvider", "none"]]) await call(`/settings/${k}`, { method: "PUT", cookie: admin, body: { value: v } });
+    }
+  });
+
   it("old progress without the history stage is normalised", () => {
     const old = emptyJobProgress();
     delete (old.stages as Record<string, unknown>).history;
