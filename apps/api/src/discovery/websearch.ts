@@ -38,6 +38,14 @@ export async function rawWebSearch(deps: AppDeps, q: string, signal?: AbortSigna
     const data = (await res.json().catch(() => null)) as { items?: { link: string; title: string }[]; error?: { message?: string } } | null;
     if (!res.ok) throw new Error(`گوگل ${res.status}${data?.error?.message ? `: ${data.error.message}` : ""}`);
     hits = data?.items ?? [];
+  } else if (provider === "serper") {
+    const res = await fetch("https://google.serper.dev/search", {
+      method: "POST", headers: { "X-API-KEY": key, "content-type": "application/json" }, body: JSON.stringify({ q, gl: "ir", hl: "fa", num: 10 }),
+      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(20_000)]) : AbortSignal.timeout(20_000),
+    });
+    const data = (await res.json().catch(() => null)) as { organic?: { link: string; title: string }[]; message?: string } | null;
+    if (!res.ok) throw new Error(`Serper ${res.status}${data?.message ? `: ${data.message}` : ""}`);
+    hits = data?.organic ?? [];
   } else {
     const url = new URL("https://serpapi.com/search.json");
     Object.entries({ engine: "google", q, api_key: key, hl: "fa", gl: "ir", num: "20" }).forEach(([k, v]) => url.searchParams.set(k, v));
@@ -52,7 +60,7 @@ export async function rawWebSearch(deps: AppDeps, q: string, signal?: AbortSigna
 export async function searchWeb(deps: AppDeps, query: string, log: (m: string) => void, signal?: AbortSignal): Promise<FoundShop[]> {
   const { provider, hits } = await rawWebSearch(deps, `خرید ${query}`, signal);
   if (provider === "none") return [];
-  const shops = hitsToShops(hits, provider === "google_cse" ? "google" : "serpapi", query);
+  const shops = hitsToShops(hits, provider === "google_cse" ? "google" : provider === "serper" ? "google" : "serpapi", query);
   log(`گوگل: ${faNum(shops.length)} دامنه از ${faNum(hits.length)} نتیجه`);
   return shops;
 }

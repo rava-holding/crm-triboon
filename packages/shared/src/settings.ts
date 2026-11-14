@@ -50,6 +50,7 @@ export const SETTINGS: SettingDef[] = [
       { value: "none", label: "خاموش", description: "منبع گوگل در کشف اجرا نمی‌شود. بدون کلید API هم همین حالت را نگه دارید." },
       { value: "google_cse", label: "Google Programmable Search", description: "API رسمی خود گوگل (کلید API و cx). از ژانویهٔ ۲۰۲۶ برای مشتری جدید بسته شده و فقط پروژه‌هایی که قبلاً داشته‌اند تا ۱ ژانویهٔ ۲۰۲۷ کار می‌کنند. برای راه‌اندازی تازه SerpAPI را انتخاب کنید." },
       { value: "serpapi", label: "SerpAPI", description: "سرویس واسطی که نتیجهٔ گوگل را برمی‌گرداند. فقط کلید API می‌خواهد (cx لازم نیست). پلن رایگان ۲۵۰ جست‌وجو در ماه دارد؛ بیشتر از آن پولی است." },
+      { value: "serper", label: "Serper.dev", description: "سرویس واسطی که نتیجهٔ گوگل را برمی‌گرداند؛ فقط کلید API می‌خواهد (cx لازم نیست). با ثبت‌نام اعتبار اولیهٔ رایگان می‌دهد و بعد از آن بسیار ارزان است." },
     ],
   },
   { key: "discovery.webSearchKey", section: "discovery", label: "کلید جست‌وجوی گوگل (API key)", type: "secret", default: null },
