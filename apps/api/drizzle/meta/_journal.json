@@ -323,6 +323,13 @@
       "when": 1794732664458,
       "tag": "0045_seo_checks_purge_old_format",
       "breakpoints": true
+    },
+    {
+      "idx": 46,
+      "version": "7",
+      "when": 1794818664458,
+      "tag": "0046_seo_checks_purge_all",
+      "breakpoints": true
     }
   ]
 }
