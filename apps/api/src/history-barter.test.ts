@@ -181,7 +181,7 @@ describe.skipIf(!url)("barter history (integration)", () => {
       expect(bad.engines[0].message).toContain("کلید نامعتبر");
       status = 200;
       const good = await test();
-      expect(good).toMatchObject({ ok: true, message: "جست‌وجوی وب کار می‌کند" });
+      expect(good).toMatchObject({ ok: true, message: expect.stringContaining("جست‌وجوی وب کار می‌کند") });
       expect(good.engines[0]).toMatchObject({ label: "Serper.dev", ok: true, results: 1 });
     } finally {
       vi.unstubAllGlobals();

@@ -2,6 +2,7 @@ import { normalizeDomain, faNum } from "@triboon/shared";
 import type { AppDeps } from "../context";
 import { readSecret, readSetting } from "../routes/settings";
 import type { FoundShop } from "./sources";
+import { assertSearchBudget, recordSearch } from "./search-usage";
 
 const SOCIAL = /(^|\.)(instagram|facebook|twitter|x|linkedin|youtube|aparat|telegram|t|wikipedia|pinterest|tiktok|google|bing)\.(com|org|ir|me|net)$/i;
 
@@ -23,9 +24,24 @@ export function hitsToShops(hits: WebHit[], source: string, _query?: string): Fo
  * برای نیاز «میکروفون»، عبارت «خرید میکروفون» را می‌پرسد تا فروشگاه‌ها بالا بیایند.
  */
 /** جست‌وجوی خام (بدون پیشوند «خرید») با API رسمی؛ خروجی لینک و عنوان. */
-export async function rawWebSearch(deps: AppDeps, q: string, signal?: AbortSignal): Promise<{ provider: string; hits: WebHit[] }> {
+export interface SearchMeta { purpose?: "seo" | "discovery" | "test"; requestId?: number | null; jobId?: number | null }
+
+/** جست‌وجوی خام با ثبت مصرف و سقف اعتبار؛ هر فراخوانی (موفق یا ناموفق) یک ردیف در search_usage می‌گیرد. */
+export async function rawWebSearch(deps: AppDeps, q: string, signal?: AbortSignal, meta: SearchMeta = {}): Promise<{ provider: string; hits: WebHit[] }> {
   const provider = String(await readSetting(deps.db, "discovery.webSearchProvider"));
   if (provider === "none") return { provider, hits: [] };
+  await assertSearchBudget(deps);
+  try {
+    const r = await providerSearch(deps, provider, q, signal);
+    await recordSearch(deps.db, { provider, purpose: meta.purpose ?? "discovery", query: q, ok: true, requestId: meta.requestId, jobId: meta.jobId });
+    return r;
+  } catch (e) {
+    await recordSearch(deps.db, { provider, purpose: meta.purpose ?? "discovery", query: q, ok: false, requestId: meta.requestId, jobId: meta.jobId });
+    throw e;
+  }
+}
+
+async function providerSearch(deps: AppDeps, provider: string, q: string, signal?: AbortSignal): Promise<{ provider: string; hits: WebHit[] }> {
   const key = await readSecret(deps, "discovery.webSearchKey");
   if (!key) throw new Error("کلید جست‌وجوی گوگل در تنظیمات وارد نشده است");
   let hits: WebHit[] = [];
@@ -60,8 +76,8 @@ export async function rawWebSearch(deps: AppDeps, q: string, signal?: AbortSigna
   return { provider, hits };
 }
 
-export async function searchWeb(deps: AppDeps, query: string, log: (m: string) => void, signal?: AbortSignal): Promise<FoundShop[]> {
-  const { provider, hits } = await rawWebSearch(deps, `خرید ${query}`, signal);
+export async function searchWeb(deps: AppDeps, query: string, log: (m: string) => void, signal?: AbortSignal, meta?: SearchMeta): Promise<FoundShop[]> {
+  const { provider, hits } = await rawWebSearch(deps, `خرید ${query}`, signal, { purpose: "discovery", ...meta });
   if (provider === "none") return [];
   const shops = hitsToShops(hits, provider === "google_cse" ? "google" : provider === "serper" ? "google" : "serpapi", query);
   log(`گوگل: ${faNum(shops.length)} دامنه از ${faNum(hits.length)} نتیجه`);

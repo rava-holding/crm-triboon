@@ -17,6 +17,7 @@ export interface DiscoveryPlanDto {
   mode: "builtin" | "agent"; vague: boolean; reason: string | null;
   questions: ClarifyQuestionDto[]; questionsSource?: "ai" | "template" | null;
   queries?: string[]; estimate: PlanEstimate | null; dailyCapRemainingUsd: number | null; needsConfirm: boolean;
+  searchCredits?: { estimate: number; remaining: number | null; provider: string } | null;
   /** مدل مؤثر هر مرحله و مدل‌های جست‌وجوی همین اجرا */
   models?: { query: string | null; scoring: string | null; profile: string | null }; searchModels?: string[]; /** نتایج وب برای هر جست‌وجو در همین اجرا */ webResults?: number;
   /** مدل‌های جست‌وجوی این اجرا که دفعهٔ قبل از این سرور ۴۰۳ گرفتند */
@@ -168,6 +169,12 @@ function CostStep({ plan, focusModels, starting, skippedAll, onClose, onChangeMo
             {plan.blockedModels.map((m) => <span key={m} className="block"><b dir="ltr">{shortModel(m)}</b>: {plan.modelProblems?.[m] ?? "دفعهٔ قبل در جست‌وجو شکست خورد"}.</span>)}
             با این مدل احتمالاً نتیجه‌ای نمی‌گیرید و هزینه‌اش را می‌دهید. در «تغییر مدل‌ها» مدل دیگری برای جست‌وجوی فروشگاه انتخاب کنید (مثلاً <span dir="ltr">gemini-2.5-flash</span>).
           </span>
+        </p>
+      )}
+      {plan.searchCredits && (
+        <p className={`rounded-xl px-3 py-2 text-[11.5px] font-bold leading-5 ${plan.searchCredits.remaining != null && plan.searchCredits.estimate > plan.searchCredits.remaining ? "bg-rose-soft/10 text-rose-deep" : "bg-surface/60 text-navy"}`}>
+          جست‌وجوی وب ≈ <b>{faNum(plan.searchCredits.estimate)}</b> اعتبار
+          {plan.searchCredits.remaining != null && <> از <b>{faNum(plan.searchCredits.remaining)}</b> اعتبار باقی‌ماندهٔ سقف{plan.searchCredits.estimate > plan.searchCredits.remaining ? " — به سقف می‌رسد و بخشی از بررسی‌ها اجرا نمی‌شود" : ""}</>}
         </p>
       )}
       {!free && e && (

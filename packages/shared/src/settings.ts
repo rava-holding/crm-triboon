@@ -55,6 +55,8 @@ export const SETTINGS: SettingDef[] = [
   },
   { key: "discovery.webSearchKey", section: "discovery", label: "کلید جست‌وجوی گوگل (API key)", type: "secret", default: null },
   { key: "discovery.searchRelayUrl", section: "discovery", label: "آدرس رلهٔ جست‌وجو (Cloudflare)", type: "url", default: "", hint: "اگر Serper یا SerpAPI از IP سرور مسدود است، Worker رله را اینجا بگذارید: https://…workers.dev/<PREFIX>. خالی = اتصال مستقیم. راهنما: infra/search-relay." },
+  { key: "discovery.searchCreditCap", section: "discovery", label: "سقف اعتبار جست‌وجوی وب", type: "number", default: 2000, min: 0, hint: "جمع جست‌وجوهای پولی (Serper/SerpAPI/گوگل) از «شروع شمارش» به بعد؛ وقتی پر شود جست‌وجوی پولی متوقف می‌شود. ۰ = بدون سقف. اعتبار رایگان Serper یک‌باره ۲٬۵۰۰ است." },
+  { key: "discovery.searchCreditsFrom", section: "discovery", label: "شروع شمارش اعتبار جست‌وجو (تاریخ)", type: "string", default: "", hint: "بعد از شارژ یا شروع ماه پلن، با دکمهٔ «شمارش از نو» در کارت مصرف روی امروز می‌رود. خالی = از ابتدا." },
   { key: "discovery.googleCx", section: "discovery", label: "شناسهٔ موتور جست‌وجو (cx)", type: "string", default: "", hint: "فقط برای Google Programmable Search؛ موتور را روی «کل وب» تنظیم کنید." },
   {
     key: "discovery.mode", section: "discovery", label: "روش کشف از وب", type: "select", default: "builtin",
