@@ -825,3 +825,17 @@ export const seoChecks = pgTable("seo_checks", {
   facts: jsonb("facts").$type<SeoFacts | null>(),
   checkedAt: timestamp("checked_at", { withTimezone: true }).notNull().defaultNow(),
 });
+
+/** مصرف جست‌وجوی وب پولی؛ هر فراخوانی یک ردیف (credits ۰ برای شکست). */
+export const searchUsage = pgTable("search_usage", {
+  id: bigserial("id", { mode: "number" }).primaryKey(),
+  at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
+  provider: text("provider").notNull(),
+  /** seo | discovery | test */
+  purpose: text("purpose").notNull(),
+  query: text("query").notNull(),
+  credits: integer("credits").notNull().default(0),
+  ok: boolean("ok").notNull().default(true),
+  requestId: integer("request_id").references(() => barterRequests.id, { onDelete: "set null" }),
+  jobId: integer("job_id"),
+}, (t) => [index("search_usage_at_idx").on(t.at)]);

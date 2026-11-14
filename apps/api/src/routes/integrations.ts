@@ -4,6 +4,7 @@ import { AiError, aiConfig, chatJson, queryModelOverride, spentTodayUsd } from "
 import { searchModelProblems } from "../discovery/availability";
 import { readSecret, readSetting } from "./settings";
 import { rawWebSearch } from "../discovery/websearch";
+import { searchUsageSummary, serperBalance, resetSerperBalanceCache } from "../discovery/search-usage";
 import { reachSearch } from "../integrations/reach";
 import { and, desc, eq, sql } from "drizzle-orm";
 import { aiUsage, barterRequests, discoveryCandidates, discoveryJobs } from "../db/schema";
@@ -87,7 +88,15 @@ export function integrationRoutes(deps: AppDeps) {
      * تست اتصال جست‌وجوی وب: موتور رسمی انتخاب‌شده (گوگل CSE/SerpAPI/Serper) و agent-reach (Exa) جدا امتحان می‌شوند
      * تا معلوم شود کلید درست است، اعتبار مانده، و کدام موتور خراب است. هزینه: یک جست‌وجو برای هر موتور.
      */
+    .get("/search/usage", requirePerm("settings.view"), async (c) => {
+      const provider = String(await readSetting(deps.db, "discovery.webSearchProvider"));
+      const summary = await searchUsageSummary(deps);
+      const balance = provider === "serper" ? await serperBalance(deps) : null;
+      return c.json({ ...summary, provider, balance });
+    })
+
     .post("/search/test", requirePerm("settings.manage"), async (c) => {
+      resetSerperBalanceCache();
       type Engine = { name: string; label: string; ok: boolean; message: string; ms?: number; results?: number };
       const engines: Engine[] = [];
       const provider = String(await readSetting(deps.db, "discovery.webSearchProvider"));
@@ -98,7 +107,7 @@ export function integrationRoutes(deps: AppDeps) {
       else {
         const t0 = Date.now();
         try {
-          const r = await rawWebSearch(deps, "فروشگاه اینترنتی لوازم تحریر");
+          const r = await rawWebSearch(deps, "فروشگاه اینترنتی لوازم تحریر", undefined, { purpose: "test" });
           engines.push({ name: "provider", label: LABEL[provider] ?? provider, ok: r.hits.length > 0, message: r.hits.length ? `${r.hits.length} نتیجه برگشت` : "پاسخ آمد ولی بدون نتیجه", ms: Date.now() - t0, results: r.hits.length });
         } catch (e) {
           const m = e instanceof Error ? e.message : "خطا";
@@ -117,7 +126,9 @@ export function integrationRoutes(deps: AppDeps) {
         }
       }
       const ok = engines.some((e) => e.ok);
-      return c.json({ ok, engines, message: ok ? "جست‌وجوی وب کار می‌کند" : "هیچ موتور جست‌وجویی جواب نداد" });
+      const u = await searchUsageSummary(deps);
+      const usage = u.cap ? `مصرف: ${u.used} از ${u.cap} اعتبار` : `مصرف: ${u.used} اعتبار`;
+      return c.json({ ok, engines, message: `${ok ? "جست‌وجوی وب کار می‌کند" : "هیچ موتور جست‌وجویی جواب نداد"} — ${usage}` });
     })
 
     .post("/ai/test", requirePerm("settings.manage"), async (c) => {

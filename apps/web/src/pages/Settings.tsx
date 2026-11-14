@@ -323,7 +323,10 @@ function GeneralTab({ query = "", quiet = false }: { query?: string; quiet?: boo
             ))}
             {!nq && (sec === "ai" || sec === "crm") && <TestConnection kind={sec} editable={editable} />}
             {!nq && sec === "discovery" && (
+              <>
               <SearchTest editable={editable} provider={String(q.data.find((x) => x.def.key === "discovery.webSearchProvider")?.value ?? "none")} keySet={!!q.data.find((x) => x.def.key === "discovery.webSearchKey")?.isSet} />
+              <SearchUsageReport editable={editable} />
+              </>
             )}
             {!nq && sec === "ai" && <AiUsageReport />}
           </div>
@@ -412,6 +415,68 @@ function AiUsageReport() {
                   ))}
                 </div>
               </div>
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+type SearchUsageDto = {
+  used: number; cap: number; from: string | null; pct: number | null; today: number; month: number; provider: string; balance: number | null;
+  byPurpose: { purpose: string; searches: number; credits: number }[];
+  recent: { at: string; purpose: string; provider: string; query: string; ok: boolean; credits: number; requestId: number | null }[];
+};
+const SEARCH_PURPOSE_FA: Record<string, string> = { seo: "بررسی بک‌لینک", discovery: "کشف", test: "تست اتصال" };
+/** مصرف اعتبار جست‌وجوی وب (Serper/SerpAPI): شمارش داخلی، سقف قابل تغییر و موجودی خود سرویس اگر در دسترس باشد. */
+function SearchUsageReport({ editable }: { editable: boolean }) {
+  const [open, setOpen] = useState(false);
+  const qc = useQueryClient();
+  const q = useQuery({ queryKey: ["search-usage"], queryFn: () => api<SearchUsageDto>("/integrations/search/usage"), enabled: open });
+  const reset = useMutation({
+    mutationFn: () => api("/settings/discovery.searchCreditsFrom", { method: "PUT", body: { value: new Date().toISOString() } }),
+    onSuccess: () => { void qc.invalidateQueries({ queryKey: ["search-usage"] }); void qc.invalidateQueries({ queryKey: ["settings"] }); },
+  });
+  const r = q.data;
+  return (
+    <div className="rounded-2xl bg-surface/50 p-3">
+      <button onClick={() => setOpen(!open)} aria-expanded={open} className="text-[12px] font-extrabold text-navy-deep">{open ? "بستن مصرف جست‌وجوی وب" : "مصرف جست‌وجوی وب"}</button>
+      {open && (
+        <div className="mt-3 space-y-3">
+          {q.isLoading && <p className="text-[11px] font-bold text-mist">در حال بارگذاری…</p>}
+          {r && (
+            <>
+              <p className="text-[11.5px] font-bold text-navy">
+                {faNum(r.used)}{r.cap ? ` از ${faNum(r.cap)}` : ""} اعتبار مصرف شده{r.from ? ` (از ${fmtDate(new Date(r.from))})` : ""} · امروز {faNum(r.today)} · این ماه {faNum(r.month)}
+                {r.balance != null && <> · باقی‌ماندهٔ خود سرویس: <b>{faNum(r.balance)}</b></>}
+              </p>
+              {r.pct != null && (
+                <div className="h-2 overflow-hidden rounded-full bg-navy/10" role="progressbar" aria-valuenow={r.pct} aria-valuemin={0} aria-valuemax={100}>
+                  <div className={`h-full ${r.pct >= 80 ? "bg-rose-soft" : "bg-mint"}`} style={{ width: `${r.pct}%` }} />
+                </div>
+              )}
+              {r.pct != null && r.pct >= 80 && <p className="text-[11px] font-extrabold text-rose-soft">{r.pct >= 100 ? "سقف پر شده؛ جست‌وجوی جدید انجام نمی‌شود." : "بیش از ۸۰٪ سقف اعتبار مصرف شده."}</p>}
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div><div className="mb-1 text-[10.5px] font-black text-mist">به تفکیک کاربرد</div>{r.byPurpose.length === 0 && <p className="text-[11px] font-bold text-mist">هنوز مصرفی ثبت نشده.</p>}{r.byPurpose.map((m) => <div key={m.purpose} className="flex justify-between gap-2 text-[11px] font-bold text-navy"><span>{SEARCH_PURPOSE_FA[m.purpose] ?? m.purpose}</span><span>{faNum(m.searches)} جست‌وجو · {faNum(m.credits)} اعتبار</span></div>)}</div>
+                <div className="space-y-1.5 text-[11px] font-bold text-navy">
+                  <div className="text-[10.5px] font-black text-mist">سقف و شمارش</div>
+                  <p>سقف را در بخش تنظیمات «سقف اعتبار جست‌وجوی وب» عوض کنید (۰ = بدون سقف).</p>
+                  <button onClick={() => reset.mutate()} disabled={!editable || reset.isPending} className="btn-ghost px-3 py-1.5 text-[11px] disabled:opacity-50">{reset.isPending ? "…" : "شمارش از نو (از همین امروز)"}</button>
+                </div>
+              </div>
+              {r.recent.length > 0 && (
+                <div className="scroll-thin max-h-64 overflow-auto">
+                  {r.recent.map((x, i) => (
+                    <div key={i} className="flex flex-wrap items-center gap-x-3 gap-y-0.5 border-t border-navy/8 py-1.5 text-[10.5px] font-bold text-navy">
+                      <span className="text-mist">{fmtDate(new Date(x.at))} {fmtTime(new Date(x.at))}</span>
+                      <span>{SEARCH_PURPOSE_FA[x.purpose] ?? x.purpose}</span>
+                      <span className="truncate">{x.query}</span>
+                      <span className={`ms-auto ${x.ok ? "" : "text-rose-soft"}`}>{x.ok ? `${faNum(x.credits)} اعتبار` : "ناموفق"}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
             </>
           )}
         </div>

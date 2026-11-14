@@ -1,3 +1,4 @@
+import { searchCreditsEstimate } from "../discovery/search-usage";
 import { Hono } from "hono";
 import { and, desc, eq, inArray, isNotNull, or, sql } from "drizzle-orm";
 import { z } from "zod";
@@ -133,6 +134,7 @@ export function discoveryRoutes(deps: AppDeps) {
       return c.json({
         mode: "builtin", vague: !plan.specific, reason: plan.reason, questions: questions?.questions ?? [], questionsSource: questions?.source ?? null,
         queries: plan.queries, estimate, dailyCapRemainingUsd: await dailyCapRemainingUsd(deps), needsConfirm: estimate.usdTypical > 0,
+        searchCredits: await searchCreditsEstimate(deps, cfg, plan.queries.length),
         // مدل مؤثر هر مرحله (برای نمایش در انتخابگرها) و مدل‌های جست‌وجوی این اجرا
         models: { query: queryModel ?? (await queryModelOverride(deps)) ?? (await aiConfig(deps))?.model ?? null, scoring: models?.scoring ?? (await aiConfig(deps))?.model ?? null, profile: models?.profile ?? (await queryModelOverride(deps)) ?? (await aiConfig(deps))?.model ?? null },
         searchModels: cfg.sources.ai ? cfg.sources.aiModels : [],

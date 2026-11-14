@@ -42,7 +42,7 @@ async function searchHits(deps: AppDeps, queries: string[], signal?: AbortSignal
   const hasKey = provider !== "none" && !!(await readSecret(deps, "discovery.webSearchKey"));
   if (!hasKey && !reach) return "no_search";
   const engines: ((q: string) => Promise<WebHit[]>)[] = [];
-  if (hasKey) engines.push(async (q) => (await rawWebSearch(deps, q, signal)).hits);
+  if (hasKey) engines.push(async (q) => (await rawWebSearch(deps, q, signal, { purpose: "seo" })).hits);
   if (reach) engines.push(async (q) => (await reachSearch(q, SEARCH_LIMIT)).filter((i) => i.url).map((i) => ({ link: i.url!, title: i.title ?? "" })));
   const out: WebHit[] = [];
   let ok = 0;

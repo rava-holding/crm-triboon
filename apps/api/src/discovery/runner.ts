@@ -243,7 +243,7 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   if (src.google) tasks.push({ key: "google", group: "google", label: "گوگل", timeoutMs: sourceDeadlineMs(), run: async (sig) => {
     const out: FoundShop[] = [];
     for (const q of webQueries) {
-      try { const hits = await searchWeb(deps, q, log, sig); hits.forEach((x, i) => { x.rank = i; }); out.push(...hits); }
+      try { const hits = await searchWeb(deps, q, log, sig, { requestId, jobId }); hits.forEach((x, i) => { x.rank = i; }); out.push(...hits); }
       catch (e) { if (sig.aborted) throw sig.reason; log(`گوگل «${q}»: ${e instanceof Error ? e.message : "خطا"}`); }
     }
     return out;
