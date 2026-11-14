@@ -2,7 +2,9 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { AiError, aiConfig, chatJson, queryModelOverride, spentTodayUsd } from "../ai/llm";
 import { searchModelProblems } from "../discovery/availability";
-import { readSetting } from "./settings";
+import { readSecret, readSetting } from "./settings";
+import { rawWebSearch } from "../discovery/websearch";
+import { reachSearch } from "../integrations/reach";
 import { and, desc, eq, sql } from "drizzle-orm";
 import { aiUsage, barterRequests, discoveryCandidates, discoveryJobs } from "../db/schema";
 import { aiCriteria, sanitizeConfig } from "@triboon/shared";
@@ -81,6 +83,43 @@ export function integrationRoutes(deps: AppDeps) {
     })
 
     /** تست یک پرسش کوتاه (هزینهٔ ناچیز)؛ با `model` همان مدل را می‌سنجد، بدون آن مدل اصلی را. `status` برای نمایش وضعیت است. */
+    /**
+     * تست اتصال جست‌وجوی وب: موتور رسمی انتخاب‌شده (گوگل CSE/SerpAPI/Serper) و agent-reach (Exa) جدا امتحان می‌شوند
+     * تا معلوم شود کلید درست است، اعتبار مانده، و کدام موتور خراب است. هزینه: یک جست‌وجو برای هر موتور.
+     */
+    .post("/search/test", requirePerm("settings.manage"), async (c) => {
+      type Engine = { name: string; label: string; ok: boolean; message: string; ms?: number; results?: number };
+      const engines: Engine[] = [];
+      const provider = String(await readSetting(deps.db, "discovery.webSearchProvider"));
+      const hasKey = !!(await readSecret(deps, "discovery.webSearchKey"));
+      const LABEL: Record<string, string> = { google_cse: "Google Programmable Search", serpapi: "SerpAPI", serper: "Serper.dev" };
+      if (provider === "none") engines.push({ name: "provider", label: "جست‌وجوی گوگل", ok: false, message: "ارائه‌دهنده‌ای ذخیره نشده؛ گزینه را انتخاب و «ذخیره» را بزنید" });
+      else if (!hasKey) engines.push({ name: "provider", label: LABEL[provider] ?? provider, ok: false, message: "کلید API ذخیره نشده" });
+      else {
+        const t0 = Date.now();
+        try {
+          const r = await rawWebSearch(deps, "فروشگاه اینترنتی لوازم تحریر");
+          engines.push({ name: "provider", label: LABEL[provider] ?? provider, ok: r.hits.length > 0, message: r.hits.length ? `${r.hits.length} نتیجه برگشت` : "پاسخ آمد ولی بدون نتیجه", ms: Date.now() - t0, results: r.hits.length });
+        } catch (e) {
+          const m = e instanceof Error ? e.message : "خطا";
+          const why = /\b(401|403)\b/.test(m) ? "کلید نامعتبر است یا اجازه ندارد" : /credit|quota|limit|402|429/i.test(m) ? "اعتبار یا سهمیه تمام شده" : m;
+          engines.push({ name: "provider", label: LABEL[provider] ?? provider, ok: false, message: why, ms: Date.now() - t0 });
+        }
+      }
+      if ((await readSetting(deps.db, "reach.enabled")) === true) {
+        const t0 = Date.now();
+        try {
+          const r = await reachSearch("فروشگاه اینترنتی لوازم تحریر", 2);
+          engines.push({ name: "reach", label: "agent-reach (Exa)", ok: r.length > 0, message: r.length ? `${r.length} نتیجه برگشت` : "پاسخ آمد ولی بدون نتیجه", ms: Date.now() - t0, results: r.length });
+        } catch (e) {
+          const m = e instanceof Error ? e.message : "خطا";
+          engines.push({ name: "reach", label: "agent-reach (Exa)", ok: false, message: /paused/i.test(m) ? "موقتاً متوقف شده (سرویس بیرونی خراب است؛ خودش برمی‌گردد)" : m.slice(0, 160), ms: Date.now() - t0 });
+        }
+      }
+      const ok = engines.some((e) => e.ok);
+      return c.json({ ok, engines, message: ok ? "جست‌وجوی وب کار می‌کند" : "هیچ موتور جست‌وجویی جواب نداد" });
+    })
+
     .post("/ai/test", requirePerm("settings.manage"), async (c) => {
       const started = Date.now();
       const body = z.object({ model: z.string().trim().regex(/^[\w.\-:/@]{3,100}$/).optional() }).safeParse(await c.req.json().catch(() => ({})));
