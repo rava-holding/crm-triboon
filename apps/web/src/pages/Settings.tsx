@@ -303,6 +303,8 @@ function GeneralTab({ query = "", quiet = false }: { query?: string; quiet?: boo
   // اگر عنوان بخش بخورد، همهٔ تنظیم‌های همان بخش نشان داده می‌شود
   const rows = (sec: SettingSection) => q.data.filter((s) => s.def.section === sec && (!nq || norm(SETTING_SECTIONS[sec]).includes(nq) || matches(s)));
   const sections = (Object.keys(SETTING_SECTIONS) as SettingSection[]).filter((sec) => !nq || rows(sec).length > 0);
+  // کارت‌های تست و گزارش وقتی جست‌وجو فعال است هم می‌آیند، به شرط آنکه عنوان بخش یا کلیدواژهٔ کارت بخورد
+  const showCards = (sec: SettingSection, kw: string) => !nq || norm(`${SETTING_SECTIONS[sec]} ${kw}`).includes(nq);
   const showMail = !nq || norm("ایمیل نامه smtp ارسال آزمایشی").includes(nq);
   return (
     <div className="grid gap-4 xl:grid-cols-2">
@@ -321,14 +323,14 @@ function GeneralTab({ query = "", quiet = false }: { query?: string; quiet?: boo
             {rows(sec).map((s) => (
               <SettingRow key={s.def.key} setting={s} editable={editable} />
             ))}
-            {!nq && (sec === "ai" || sec === "crm") && <TestConnection kind={sec} editable={editable} />}
-            {!nq && sec === "discovery" && (
+            {(sec === "ai" || sec === "crm") && showCards(sec, "تست اتصال مصرف") && <TestConnection kind={sec} editable={editable} />}
+            {sec === "discovery" && showCards(sec, "تست اتصال جست‌وجو مصرف اعتبار سقف سرپر serper") && (
               <>
               <SearchTest editable={editable} provider={String(q.data.find((x) => x.def.key === "discovery.webSearchProvider")?.value ?? "none")} keySet={!!q.data.find((x) => x.def.key === "discovery.webSearchKey")?.isSet} />
               <SearchUsageReport editable={editable} />
               </>
             )}
-            {!nq && sec === "ai" && <AiUsageReport />}
+            {sec === "ai" && showCards(sec, "گزارش مصرف هزینه توکن") && <AiUsageReport />}
           </div>
         </section>
       ))}
