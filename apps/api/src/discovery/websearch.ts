@@ -29,6 +29,9 @@ export async function rawWebSearch(deps: AppDeps, q: string, signal?: AbortSigna
   const key = await readSecret(deps, "discovery.webSearchKey");
   if (!key) throw new Error("کلید جست‌وجوی گوگل در تنظیمات وارد نشده است");
   let hits: WebHit[] = [];
+  // رلهٔ Cloudflare برای میزبان‌هایی که IP سرور را مسدود می‌کنند (Serper، SerpAPI): /serper/… و /serpapi/…
+  const relay = String(await readSetting(deps.db, "discovery.searchRelayUrl") ?? "").trim().replace(/\/+$/, "");
+  const viaRelay = (service: "serper" | "serpapi", direct: string) => (relay ? `${relay}/${service}${direct.slice(direct.indexOf("/", 8))}` : direct);
   if (provider === "google_cse") {
     const cx = String(await readSetting(deps.db, "discovery.googleCx")).trim();
     if (!cx) throw new Error("شناسهٔ موتور جست‌وجو (cx) وارد نشده است");
@@ -39,7 +42,7 @@ export async function rawWebSearch(deps: AppDeps, q: string, signal?: AbortSigna
     if (!res.ok) throw new Error(`گوگل ${res.status}${data?.error?.message ? `: ${data.error.message}` : ""}`);
     hits = data?.items ?? [];
   } else if (provider === "serper") {
-    const res = await fetch("https://google.serper.dev/search", {
+    const res = await fetch(viaRelay("serper", "https://google.serper.dev/search"), {
       method: "POST", headers: { "X-API-KEY": key, "content-type": "application/json" }, body: JSON.stringify({ q, gl: "ir", hl: "fa", num: 10 }),
       signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(20_000)]) : AbortSignal.timeout(20_000),
     });
@@ -47,7 +50,7 @@ export async function rawWebSearch(deps: AppDeps, q: string, signal?: AbortSigna
     if (!res.ok) throw new Error(`Serper ${res.status}${data?.message ? `: ${data.message}` : ""}`);
     hits = data?.organic ?? [];
   } else {
-    const url = new URL("https://serpapi.com/search.json");
+    const url = new URL(viaRelay("serpapi", "https://serpapi.com/search.json"));
     Object.entries({ engine: "google", q, api_key: key, hl: "fa", gl: "ir", num: "20" }).forEach(([k, v]) => url.searchParams.set(k, v));
     const res = await fetch(url, { signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(20_000)]) : AbortSignal.timeout(20_000) });
     const data = (await res.json().catch(() => null)) as { organic_results?: { link: string; title: string }[]; error?: string } | null;

@@ -514,7 +514,14 @@ function NotifBell() {
   const items = due.slice(0, 6);
   const later = queue.data?.later ?? [];
   // نشان زنگ = کارهای «الان» که هنوز انجام نشده‌اند (نه پیام خوانده‌نشده)؛ تا کار انجام یا به تعویق نیفتد باقی می‌ماند
-  const unread = due.length + fresh.length;
+  const dueKey = (i: (typeof due)[number]) => `${i.leadId}|${i.nextFollowUpAt ?? ""}`;
+  const [seenDue, setSeenDue] = useState<string[]>(() => { try { return JSON.parse(localStorage.getItem("tb_seen_due") ?? "[]"); } catch { return []; } });
+  const unseenDue = due.filter((i) => !seenDue.includes(dueKey(i)));
+  /** اعلان‌های تازهٔ اساین‌شده که با بازشدن زنگ «دیده» شدند ولی تا بسته‌شدن پنجره در همان پنجره می‌مانند */
+  const [snap, setSnap] = useState<typeof fresh>([]);
+  const unread = unseenDue.length + fresh.length;
+  /** کارهای منتظر (برای عنوان پنجره)؛ بعد از دیده‌شدن هم باقی می‌مانند تا انجام یا به تعویق بیفتند */
+  const pending = due.length + snap.length + fresh.length;
   const [perm, setPerm] = useState<NotificationPermission | "unsupported">(typeof Notification === "undefined" ? "unsupported" : Notification.permission);
 
   // وقتی پیگیری‌ای «الان» می‌شود (مثلاً یک ساعت گذشته)، اعلان بده؛ اولین بارگذاری فقط مبناست و اعلان نمی‌دهد
@@ -539,8 +546,13 @@ function NotifBell() {
   return (
     <div ref={box} className="relative">
       <button onClick={() => {
+          // با بازکردن زنگ، همهٔ اعلان‌های فعلی «دیده» می‌شوند و نشان صفر می‌شود؛ اعلان تازه دوباره نشان را بالا می‌برد
+          if (!open) {
+            setSnap(fresh);
+            if (fresh.length) { const next = [...new Set([...seenIds, ...fresh.map((r) => r.id)])].slice(-200); setSeenIds(next); try { localStorage.setItem("tb_seen_assign", JSON.stringify(next)); } catch { /* بدون ذخیره‌سازی */ } }
+            if (unseenDue.length) { const next = [...new Set([...seenDue, ...due.map(dueKey)])].slice(-300); setSeenDue(next); try { localStorage.setItem("tb_seen_due", JSON.stringify(next)); } catch { /* بدون ذخیره‌سازی */ } }
+          }
           setOpen((o) => !o);
-          if (fresh.length) { const next = [...new Set([...seenIds, ...fresh.map((r) => r.id)])].slice(-200); setSeenIds(next); try { localStorage.setItem("tb_seen_assign", JSON.stringify(next)); } catch { /* بدون ذخیره‌سازی */ } }
         }}
         aria-haspopup="dialog" aria-expanded={open} aria-label={unread ? `اعلان‌ها — ${faNum(unread)} کار منتظر` : "اعلان‌ها"}
         className="relative grid size-9.5 place-items-center rounded-full border border-navy/10 bg-panel/80 text-navy transition hover:border-mint/40 hover:text-mint-deep">
@@ -553,17 +565,17 @@ function NotifBell() {
             className="popover absolute left-0 top-full z-50 mt-2.5 flex max-h-[min(30rem,calc(100dvh-5rem))] w-[330px] max-w-[calc(100vw-2rem)] origin-top-left flex-col overflow-hidden rounded-2xl">
             <div className="flex items-center justify-between border-b border-navy/8 px-4 py-3">
               <p className="text-[12.5px] font-black text-navy-deep">اعلان‌ها</p>
-              {unread > 0 && <span className="rounded-full bg-mint/12 px-2 py-0.5 text-[10.5px] font-black text-mint-deep">{faNum(unread)} کار منتظر</span>}
+              {pending > 0 && <span className="rounded-full bg-mint/12 px-2 py-0.5 text-[10.5px] font-black text-mint-deep">{faNum(pending)} کار منتظر</span>}
             </div>
             <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
             <p className="px-3 pb-1 pt-2 text-[10.5px] font-black text-mist">پیگیری‌های سررسیده</p>
-            {fresh.map((r) => (
+            {[...snap, ...fresh].map((r) => (
               <button key={`as-${r.id}`} onClick={() => { navigate(`/request/${r.id}`); setOpen(false); }} className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-start transition hover:bg-mint/8">
                 <span className="grid size-7 shrink-0 place-items-center rounded-full bg-vio/10 text-vio"><Inbox size={14} /></span>
                 <span className="min-w-0 flex-1"><span className="block truncate text-[11.5px] font-extrabold text-navy-deep">نیاز تازه به شما اساین شد</span><span className="block truncate text-[10.5px] font-bold text-mist">{r.title}</span></span>
               </button>
             ))}
-            {items.length === 0 && fresh.length === 0 && <p className="px-3 py-4 text-center text-[11px] font-bold text-mist">پیگیری سررسیده‌ای نیست</p>}
+            {items.length === 0 && snap.length + fresh.length === 0 && <p className="px-3 py-4 text-center text-[11px] font-bold text-mist">پیگیری سررسیده‌ای نیست</p>}
             {due.length > items.length && <button onClick={() => { navigate("/calls"); setOpen(false); }} className="w-full px-3 py-1.5 text-start text-[10.5px] font-extrabold text-mint-deep hover:underline">+ {faNum(due.length - items.length)} پیگیری دیگر در صف تماس</button>}
             {items.map((i) => {
               const at = i.nextFollowUpAt ? new Date(i.nextFollowUpAt) : null;
