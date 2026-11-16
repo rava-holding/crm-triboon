@@ -99,11 +99,11 @@ export const REQUEST_SELECT = sql`
          (select coalesce(jsonb_agg(jsonb_build_object('id', x.id, 'name', x.name) order by (x.id = r.product_id) desc, x.name), '[]'::jsonb) from products x
             where x.id in (select rp.product_id from request_products rp where rp.request_id = r.id union select r.product_id where r.product_id is not null)) products,
          r.quantity, r.estimated_value::text, r.created_at, r.priority, r.kind, r.due_date::text,
-         (select count(*)::int from leads l where l.request_id = r.id) total,
-         (select count(*)::int from leads l where l.request_id = r.id and l.stage not in ('won','lost')) active,
+         (select count(*)::int from leads l where l.request_id = r.id and l.archived_at is null) total,
+         (select count(*)::int from leads l where l.request_id = r.id and l.stage not in ('won','lost') and l.archived_at is null) active,
          (select count(*)::int from leads l where l.request_id = r.id and l.stage = 'won') won,
          (select count(*)::int from leads l where l.request_id = r.id and l.stage = 'lost') lost,
-         (select jsonb_object_agg(x.stage, x.n) from (select l.stage, count(*)::int n from leads l where l.request_id = r.id group by l.stage) x) stages
+         (select jsonb_object_agg(x.stage, x.n) from (select l.stage, count(*)::int n from leads l where l.request_id = r.id and l.archived_at is null group by l.stage) x) stages
   from barter_requests r
   left join organizations o on o.id = r.organization_id
   left join users ua on ua.id = r.assignee_id

@@ -28,3 +28,12 @@ describe("fmtAgo", () => {
     expect(fmtAgo("not a date", now)).toBeNull();
   });
 });
+
+import { suggestAmounts as _suggest } from "./format";
+import { expect as _expect, it as _it } from "vitest";
+_it("suggestAmounts scales the typed number like Divar", () => {
+  _expect(_suggest(10)).toEqual([1e6, 1e7, 1e8, 1e9, 1e10, 1e11]);
+  _expect(_suggest(5)).toEqual([5e6, 5e7, 5e8, 5e9, 5e10]);
+  _expect(_suggest(0)).toEqual([]);
+  _expect(_suggest(2_000_000_000_000)).toEqual([]);
+});

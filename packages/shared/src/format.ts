@@ -26,6 +26,13 @@ export const fmtInput = (s: string) =>
   faNum(
     toEnDigits(s).replace(/[^0-9]/g, "").replace(/\B(?=(\d{3})+(?!\d))/g, ",")
   ).replace(/,/g, "٬");
+/** پیشنهاد مبلغ حین تایپ (مثل دیوار): عدد تایپ‌شده × ۱۰^k در بازهٔ ۱ میلیون تا ۱۰۰ میلیارد تومان؛ مثلاً «۱۰» → ۱م، ۱۰م، ۱۰۰م، ۱م‌م، … */
+export const suggestAmounts = (n: number, max = 6): number[] => {
+  if (!Number.isFinite(n) || n <= 0) return [];
+  const out: number[] = [];
+  for (let v = n; v <= 100_000_000_000 && out.length < max; v *= 10) if (v >= 1_000_000) out.push(v);
+  return out;
+};
 /** خواندن مبلغ تایپ‌شده (فارسی یا لاتین، با جداکننده) به عدد تومان. */
 export const parseToman = (s: string) => {
   const digits = toEnDigits(s).replace(/[^0-9]/g, "");

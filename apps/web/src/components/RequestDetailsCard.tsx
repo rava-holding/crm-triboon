@@ -156,7 +156,7 @@ export function RequestDetailsCard({ r }: { r: RequestDetailDto }) {
           )}
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label="مقدار / حجم"><input value={qty} onChange={(e) => setQty(e.target.value)} className="field" /></Field>
-            <Field label="ارزش برآوردی"><MoneyInput value={value} onChange={(e) => setValue(fmtInput(e.target.value))}  /></Field>
+            <Field label="ارزش برآوردی"><MoneyInput value={value} onChange={(e) => setValue(fmtInput(e.target.value))} onPick={(d) => setValue(fmtInput(d))} /></Field>
           </div>
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label="نوع" hint="اختیاری">

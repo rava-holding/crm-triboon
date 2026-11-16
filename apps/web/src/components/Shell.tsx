@@ -22,7 +22,7 @@ interface Page { label: string; short?: string; sub: string; icon: typeof Radar;
 const PAGES: Record<ViewId, Page> = {
   dashboard: { label: "داشبورد", sub: "نمای زندهٔ عملیات تهاتر", icon: LayoutDashboard, perm: "dashboard.view" },
   calls: { label: "صف تماس امروز", short: "صف تماس", sub: "پیگیری‌های رسیده و سرنخ‌های تازه", icon: PhoneCall, perm: "pipeline.work" },
-  request: { label: "نیازها", sub: "ثبت نیاز تهاتر و پیگیری وضعیت هر نیاز", icon: ClipboardList, perm: "requests.create" },
+  request: { label: "مدیریت نیازها", sub: "ثبت نیاز تهاتر و پیگیری وضعیت هر نیاز", icon: ClipboardList, perm: "requests.create" },
   discovery: { label: "کشف تأمین‌کننده", short: "کشف", sub: "یافتن و امتیازدهی تأمین‌کننده برای هر نیاز", icon: Radar, perm: "pipeline.work" },
   pipeline: { label: "پایپ‌لاین", sub: "پیگیری سرنخ‌ها از اولین تماس تا توافق", icon: SquareKanban, perm: "pipeline.work" },
   suppliers: { label: "تأمین‌کننده‌ها", short: "تأمین‌کننده", sub: "همهٔ تأمین‌کننده‌ها با تاریخچهٔ تماس", icon: Factory, perm: "pipeline.work" },

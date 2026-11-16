@@ -19,9 +19,9 @@ export function dashboardRoutes(deps: AppDeps) {
       const own = seeAll ? sql`true` : sql`(l.owner_id is null or l.owner_id = ${me.id})`;
 
       const [k] = await db.execute<{ active: number; talk: number; due: number; deals: number; value: string }>(sql`
-        select (select count(*)::int from leads l where l.stage not in ('won','lost') and ${own}) active,
-               (select count(*)::int from leads l where l.stage in ('negotiating','meeting','draft') and ${own}) talk,
-               (select count(*)::int from leads l join suppliers s on s.id = l.supplier_id where l.stage not in ('won','lost') and not s.do_not_contact
+        select (select count(*)::int from leads l where l.stage not in ('won','lost') and l.archived_at is null and ${own}) active,
+               (select count(*)::int from leads l where l.stage in ('negotiating','meeting','draft') and l.archived_at is null and ${own}) talk,
+               (select count(*)::int from leads l join suppliers s on s.id = l.supplier_id where l.stage not in ('won','lost') and l.archived_at is null and not s.do_not_contact
                   and l.next_follow_up_at <= now() and ${own}) due,
                (select count(*)::int from deals where period = ${period}) deals,
                (select coalesce(sum(dl.amount), 0)::text from deal_lines dl join deals d on d.id = dl.deal_id where d.period = ${period}) value`);
@@ -34,7 +34,7 @@ export function dashboardRoutes(deps: AppDeps) {
 
       const followUps = ops
         ? (await db.execute<LeadRow>(sql`${LEAD_SELECT} join suppliers sx on sx.id = l.supplier_id
-            where l.stage not in ('won','lost') and l.next_follow_up_at is not null and not sx.do_not_contact and ${own}
+            where l.stage not in ('won','lost') and l.archived_at is null and l.next_follow_up_at is not null and not sx.do_not_contact and ${own}
             order by l.next_follow_up_at asc limit 6`)).map(toLeadCard)
         : [];
       const requests = ops ? (await db.execute<ReqRow>(sql`${REQUEST_SELECT} order by r.id desc limit 5`)).map(toRequestItem) : [];

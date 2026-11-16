@@ -595,7 +595,7 @@ function NewRequestForm({ onDirty, onCancel }: { onDirty: (d: boolean) => void; 
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label="مقدار / حجم" hint="اختیاری"><input value={qty} onChange={(e) => setQty(e.target.value)} className="field" placeholder="مثلاً ۱۲ عدد" /></Field>
         <Field label="ارزش برآوردی" hint="اختیاری" error={err?.fields?.estimatedValue}>
-          <MoneyInput value={value} onChange={(e) => setValue(fmtInput(e.target.value))} placeholder="۴۵۰٬۰۰۰٬۰۰۰" />
+          <MoneyInput value={value} onChange={(e) => setValue(fmtInput(e.target.value))} onPick={(d) => setValue(fmtInput(d))} placeholder="۴۵۰٬۰۰۰٬۰۰۰" />
         </Field>
       </div>
 
