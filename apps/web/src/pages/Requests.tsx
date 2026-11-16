@@ -533,7 +533,7 @@ function NewRequestForm({ onDirty, onCancel }: { onDirty: (d: boolean) => void; 
           <button type="button" onClick={resetAll} className="ms-auto underline">پاک‌کردن و شروع از نو</button>
         </div>
       )}
-      <Field label="عنوان نیاز" required error={err?.fields?.title} hint={title.trim().length > 0 && title.trim().length < 4 && !picked.length && !description.trim() ? "عنوان دقیق‌تر یا محصول را مشخص کنید تا کشف بهتر کار کند" : undefined}>
+      <Field label="نام کالا یا خدمت" required error={err?.fields?.title} hint={title.trim().length > 0 && title.trim().length < 4 && !picked.length && !description.trim() ? "عنوان دقیق‌تر یا محصول را مشخص کنید تا کشف بهتر کار کند" : undefined}>
         <input value={title} onChange={(e) => setTitle(e.target.value)} className="field" placeholder="مثلاً: میکروفون برای استودیو" autoFocus />
       </Field>
 
@@ -549,7 +549,7 @@ function NewRequestForm({ onDirty, onCancel }: { onDirty: (d: boolean) => void; 
       </div>
 
       <div className={`grid gap-3 ${ops ? "sm:grid-cols-2" : ""}`}>
-        <Field label="محصولات" hint="اختیاری · چند محصول هم می‌شود">
+        <Field label="محصولات" tip="از کاتالوگ انتخاب کنید تا تأمین‌کننده‌های مرتبط دقیق‌تر پیدا شوند." hint="اختیاری · چند محصول هم می‌شود">
           <ProductPicker value={picked} onChange={pickProducts} />
           <ProductCategoryPick productId={picked.at(-1)?.id ?? null} />
           <div className="mt-2 flex flex-wrap items-center gap-2">
@@ -586,7 +586,7 @@ function NewRequestForm({ onDirty, onCancel }: { onDirty: (d: boolean) => void; 
         )}
       </div>
       {ops && (
-        <Field label="دستهٔ نیاز" hint="اختیاری · با محصول انتخابی پر می‌شود؛ برای تطابق هم‌دسته">
+        <Field label="دستهٔ نیاز" tip="با انتخاب محصول خودکار پر می‌شود و تأمین‌کننده‌های هم‌دسته را پیشنهاد می‌دهد." hint="اختیاری · با محصول انتخابی پر می‌شود؛ برای تطابق هم‌دسته">
           <Select value={categoryId} onChange={setCategoryId} ariaLabel="دستهٔ نیاز" placeholder="— بدون دسته —" options={[{ value: "", label: "— بدون دسته —" }, ...categoryOptions(filters.data?.categories ?? [])]} />
         </Field>
       )}
