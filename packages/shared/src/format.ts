@@ -26,12 +26,25 @@ export const fmtInput = (s: string) =>
   faNum(
     toEnDigits(s).replace(/[^0-9]/g, "").replace(/\B(?=(\d{3})+(?!\d))/g, ",")
   ).replace(/,/g, "٬");
-/** پیشنهاد مبلغ حین تایپ (مثل دیوار): عدد تایپ‌شده × ۱۰^k در بازهٔ ۱ میلیون تا ۱۰۰ میلیارد تومان؛ مثلاً «۱۰» → ۱م، ۱۰م، ۱۰۰م، ۱م‌م، … */
-export const suggestAmounts = (n: number, max = 6): number[] => {
+/**
+ * پیشنهاد مبلغ حین تایپ (الگوی دیوار): صفرهای آخر عدد تایپ‌شده کنار می‌رود و رقم‌های بامعنی در ۱۰^k ضرب می‌شود؛
+ * پس «۱۵» و «۱۵۰۰۰۰۰» پیشنهاد یکسان دارند. فقط از ۱ هزار تا ۴۰۰ میلیارد تومان (چون ارزش نیاز کوچک‌تر از آن معنی ندارد).
+ */
+export const suggestAmounts = (n: number): number[] => {
   if (!Number.isFinite(n) || n <= 0) return [];
+  const sig = Number(String(Math.round(n)).replace(/0+$/, "") || "0");
+  if (!sig) return [];
   const out: number[] = [];
-  for (let v = n; v <= 100_000_000_000 && out.length < max; v *= 10) if (v >= 1_000_000) out.push(v);
+  for (let v = sig; v <= 400_000_000_000; v *= 10) if (v >= 1_000) out.push(v);
   return out;
+};
+/** مبلغ به حروف کوتاه با حداکثر دو رقم اعشار: ۱٫۲ میلیون تومان، ۲۵ هزار تومان. */
+export const fmtAmountWords = (n: number): string => {
+  const units: [number, string][] = [[1e9, "میلیارد"], [1e6, "میلیون"], [1e3, "هزار"]];
+  for (const [u, w] of units) {
+    if (n >= u) return `${faNum((Math.round((n / u) * 100) / 100).toString().replace(".", "٫"))} ${w} تومان`;
+  }
+  return fmtToman(n);
 };
 /** خواندن مبلغ تایپ‌شده (فارسی یا لاتین، با جداکننده) به عدد تومان. */
 export const parseToman = (s: string) => {

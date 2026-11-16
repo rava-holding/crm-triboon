@@ -4,7 +4,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import { X, CheckCircle2, AlertTriangle, Info, Sparkles, Moon, Sun, ChevronDown, Check, PanelRight, Maximize2, Plus, Search as SearchIcon, Loader2, Phone } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../lib/api";
-import { faNum, fmtShort, fmtToman, isMobilePhone, parseToman, suggestAmounts, squashKey, telegramLink, whatsappLink } from "@triboon/shared";
+import { faNum, fmtAmountWords, isMobilePhone, parseToman, suggestAmounts, squashKey, telegramLink, whatsappLink } from "@triboon/shared";
 import { useApp, type ToastTone } from "../lib/store";
 
 /* ---------- برند ---------- */
@@ -408,12 +408,12 @@ export function MoneyInput({ className = "", suffix = "تومان", onPick, ...r
       </div>
       {onPick && options.length > 0 && (
         <div className="mt-2" aria-label="مبلغ‌های پیشنهادی">
-          <p className="mb-1.5 text-[10.5px] font-extrabold text-mist">{typed >= 1_000_000 ? "" : `${fmtToman(typed)} — یکی را انتخاب کنید`}</p>
-          <div className="flex flex-wrap gap-1.5">
+          <p className="mb-1.5 text-[10.5px] font-extrabold text-mist">از {fmtAmountWords(typed)} — یا یکی از این‌ها را انتخاب کنید</p>
+          <div className="-mx-1 flex gap-1.5 overflow-x-auto px-1 pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             {options.map((v) => (
               <button key={v} type="button" onClick={() => onPick(String(v))}
-                className="rounded-full border border-navy/10 bg-surface/70 px-3 py-1 text-[11px] font-extrabold text-navy hover:bg-mint/10 hover:text-mint-deep">
-                {fmtShort(v)}
+                className="shrink-0 whitespace-nowrap rounded-full border border-navy/10 bg-surface/70 px-3 py-1 text-[11px] font-extrabold text-navy hover:bg-mint/10 hover:text-mint-deep">
+                {fmtAmountWords(v)}
               </button>
             ))}
           </div>
