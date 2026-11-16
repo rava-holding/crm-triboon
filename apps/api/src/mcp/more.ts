@@ -106,6 +106,14 @@ export const moreTools: ToolDef[] = [
     },
   },
 
+  {
+    name: "archive_stale_leads", title: "بایگانی سرنخ‌های قدیمی", description: "سرنخ‌های فعالِ قدیمی (ساخته‌شده پیش از days روز و بدون تماس، یادداشت، رویداد یا جلسه در این مدت) را از پایپ‌لاین، داشبورد و صف تماس بیرون می‌برد و پیگیری‌شان را پاک می‌کند؛ خود سرنخ و تأمین‌کننده می‌مانند. فقط ادمین. پیش‌فرض dryRun=true فقط می‌شمارد؛ اجرای واقعی (dryRun=false) تأیید می‌گیرد. leadIds سرنخ‌های مشخص را بدون شرط فعالیت بایگانی می‌کند.",
+    shape: { dryRun: z.boolean().optional().describe("پیش‌فرض true: فقط شمارش"), days: z.number().int().min(1).max(365).optional().describe("پیش‌فرض ۷"), leadIds: z.array(z.string().uuid()).max(200).optional(), ...confirm },
+    perm: "settings.manage", method: "POST", path: () => "/api/leads/archive-stale",
+    body: (a) => ({ dryRun: a.dryRun ?? true, days: a.days, leadIds: a.leadIds }),
+    risk: (a) => (a.dryRun === false ? `بایگانی واقعی سرنخ‌های فعال${a.leadIds?.length ? ` (${a.leadIds.length} سرنخ مشخص)` : ` قدیمی‌تر از ${a.days ?? 7} روز و بدون فعالیت اخیر`}؛ از پایپ‌لاین و داشبورد بیرون می‌روند و پیگیری‌شان پاک می‌شود` : null),
+  },
+
   /* ---------- کشف ---------- */
   { name: "suggest_search_queries", title: "پیشنهاد عبارت جست‌وجو", description: "از روی عنوان و توضیحات نیاز، عبارت‌های دقیق جست‌وجو پیشنهاد می‌دهد و می‌گوید نیاز مشخص است یا مبهم؛ ذخیره نمی‌کند.", shape: { requestId: z.number().int() }, perm: "pipeline.work", method: "POST", path: (a) => `/api/discovery/${a.requestId}/suggest-queries`, body: () => ({}) },
   { name: "set_search_queries", title: "ثبت عبارت جست‌وجو", description: "عبارت‌های جست‌وجوی کشف را برای یک نیاز ثبت می‌کند (تا ۴ عبارت؛ کل فهرست جایگزین می‌شود، [] یعنی ساخت خودکار).", shape: { requestId: z.number().int(), queries: z.array(z.string().max(120)).max(4) }, perm: "pipeline.work", method: "PUT", path: (a) => `/api/discovery/${a.requestId}/queries`, body: (a) => ({ queries: a.queries }) },
