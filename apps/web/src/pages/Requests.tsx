@@ -600,7 +600,7 @@ function NewRequestForm({ onDirty, onCancel }: { onDirty: (d: boolean) => void; 
       </div>
 
       <div className="grid gap-3 sm:grid-cols-2">
-        <Field label="تاریخ تحویل مدنظر" hint="اختیاری" error={err?.fields?.dueDate}>
+        <Field label="مهلت تحویل" hint="اختیاری" error={err?.fields?.dueDate}>
           <JalaliDateInput value={dueDate} onChange={setDueDate} showPeriod={false} />
         </Field>
         <div>
@@ -608,7 +608,7 @@ function NewRequestForm({ onDirty, onCancel }: { onDirty: (d: boolean) => void; 
           {(() => {
             const opts = [["7", "تا یک هفته"], ["14", "تا دو هفته"], ["30", "تا یک ماه"]].map(([n, label]) => ({ value: n, label, date: tehranIsoDate(new Date(Date.now() + Number(n) * 86_400_000)) }));
             const cur = opts.find((o) => o.date === dueDate)?.value ?? "";
-            return <ChipChoice ariaLabel="میان‌بر تاریخ تحویل" allowClear value={cur} options={opts}
+            return <ChipChoice ariaLabel="میان‌بر مهلت تحویل" allowClear value={cur} options={opts}
               onChange={(v) => setDueDate(opts.find((o) => o.value === v)?.date ?? "")} />;
           })()}
         </div>
@@ -664,7 +664,7 @@ function NewRequestForm({ onDirty, onCancel }: { onDirty: (d: boolean) => void; 
         <textarea value={description} onChange={(e) => setDescription(e.target.value)} rows={3} maxLength={4000} className="field resize-y text-[12.5px]" placeholder="مشخصات، برند مدنظر، شرایط تحویل و هر چیزی که تیم تهاتر باید بداند" />
       </Field>
       <div className="grid items-start gap-4 sm:grid-cols-2">
-        <Field label="لینک‌های مرجع" hint="اختیاری">
+        <Field label="لینک کالا در سایت نمونه" tip="لینک همین کالا یا خدمت را از یک سایت یا فروشگاه نمونه بگذارید تا تیم دقیقاً بداند چه چیزی مدنظر است (مدل، مشخصات و قیمت تقریبی)." hint="اختیاری">
           <LinksEditor links={links} onChange={setLinks} />
         </Field>
         <Field label="عکس و فایل" hint="اختیاری">

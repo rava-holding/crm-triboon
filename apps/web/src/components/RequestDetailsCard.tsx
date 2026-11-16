@@ -106,7 +106,7 @@ export function RequestDetailsCard({ r }: { r: RequestDetailDto }) {
           <dl className="flex flex-wrap gap-x-6 gap-y-2 text-[12px] font-bold">
             <div className="flex items-center gap-1.5"><dt className="text-mist">اولویت:</dt><dd><Chip tone={PRIORITY_TONE[r.priority]}>{PRIORITY_LABELS[r.priority]}</Chip></dd></div>
             <div className="flex items-center gap-1.5"><dt className="text-mist">نوع:</dt><dd className="text-navy">{r.kind ? REQUEST_KIND_LABELS[r.kind] : "—"}</dd></div>
-            <div className="flex items-center gap-1.5"><dt className="text-mist">تاریخ تحویل مدنظر:</dt><dd className="text-navy">{r.dueDate ? faNum(formatJalali(isoToJalali(r.dueDate))) : "—"}</dd></div>
+            <div className="flex items-center gap-1.5"><dt className="text-mist">مهلت تحویل:</dt><dd className="text-navy">{r.dueDate ? faNum(formatJalali(isoToJalali(r.dueDate))) : "—"}</dd></div>
           </dl>
           <div>
             <div className="mb-1 text-[11px] font-black text-mist">توضیحات</div>
@@ -114,7 +114,7 @@ export function RequestDetailsCard({ r }: { r: RequestDetailDto }) {
           </div>
           {r.links.length > 0 && (
             <div>
-              <div className="mb-1.5 text-[11px] font-black text-mist">لینک‌های مرجع</div>
+              <div className="mb-1.5 text-[11px] font-black text-mist">لینک کالا در سایت نمونه</div>
               <ul className="space-y-1.5">
               {r.links.map((l) => (
                 <li key={l.url} className="flex items-center gap-2 text-[12px] font-bold">
@@ -162,7 +162,7 @@ export function RequestDetailsCard({ r }: { r: RequestDetailDto }) {
             <Field label="نوع" hint="اختیاری">
               <ChipChoice value={kind} onChange={(v) => setKind(v as RequestKind | "")} ariaLabel="نوع نیاز" allowClear options={REQUEST_KINDS.map((k) => ({ value: k, label: REQUEST_KIND_LABELS[k] }))} />
             </Field>
-            <Field label="تاریخ تحویل مدنظر" hint="اختیاری" error={err?.fields?.dueDate}><JalaliDateInput value={dueDate} onChange={setDueDate} showPeriod={false} /></Field>
+            <Field label="مهلت تحویل" hint="اختیاری" error={err?.fields?.dueDate}><JalaliDateInput value={dueDate} onChange={setDueDate} showPeriod={false} /></Field>
           </div>
           <Field label="اولویت">
             <ChipChoice value={priority} onChange={(v) => setPriority(v as Priority)} ariaLabel="اولویت نیاز" tone="priority" options={PRIORITIES.map((p) => ({ value: p, label: PRIORITY_LABELS[p] }))} />
@@ -170,7 +170,7 @@ export function RequestDetailsCard({ r }: { r: RequestDetailDto }) {
           <Field label="توضیحات بیشتر" error={err?.fields?.description}>
             <textarea value={description} onChange={(e) => setDescription(e.target.value)} rows={4} maxLength={4000} className="field resize-y text-[12.5px]" />
           </Field>
-          <Field label="لینک‌های مرجع"><LinksEditor links={links} onChange={setLinks} /></Field>
+          <Field label="لینک کالا در سایت نمونه" tip="لینک همین کالا یا خدمت را از یک سایت یا فروشگاه نمونه بگذارید تا تیم دقیقاً بداند چه چیزی مدنظر است (مدل، مشخصات و قیمت تقریبی)."><LinksEditor links={links} onChange={setLinks} /></Field>
           <Field label="پیوست‌ها">
             <AttachmentGrid items={r.attachments} canDelete onDelete={removeFile} />
             <FilePicker files={[...files, ...Array(r.attachments.length) as File[]]} onAdd={(f) => setFiles((x) => [...x, ...f])} busy={save.isPending} />

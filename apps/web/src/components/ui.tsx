@@ -367,7 +367,7 @@ export function EmptyHint({ icon, text }: { icon: ReactNode; text: string }) {
 }
 
 /** برچسب فیلد: `required` ستارهٔ قرمز می‌گذارد، «اختیاری» کنار برچسب می‌آید و `hint` راهنمای کوتاه زیر فیلد است (کنار برچسب نمی‌شکند و ردیف‌ها را ناهم‌تراز نمی‌کند). */
-export function Field({ label, error, hint, required, optional, children }: { label: string; error?: string; hint?: string; required?: boolean; optional?: boolean; children: ReactNode }) {
+export function Field({ label, error, hint, tip, required, optional, children }: { label: string; error?: string; hint?: string; tip?: string; required?: boolean; optional?: boolean; children: ReactNode }) {
   const isOptional = !required && (optional || hint === "اختیاری");
   const helper = hint && hint !== "اختیاری" ? hint : null;
   // کلیک روی متن برچسب نباید اولین دکمهٔ داخل فیلد را بزند (مثلاً اولین گزینهٔ ChipChoice)
@@ -378,7 +378,7 @@ export function Field({ label, error, hint, required, optional, children }: { la
   return (
     <label className="block" onClick={swallowLabelClick}>
       <span className="mb-1.5 block text-[12px] font-extrabold text-navy">
-        {label}
+        {tip ? <span title={tip} className="cursor-help underline decoration-dotted decoration-mist/60 underline-offset-4">{label}</span> : label}
         {required && <span className="ms-1 text-rose-soft" aria-hidden="true" title="الزامی">*</span>}
         {isOptional && <span className="ms-1 text-[10.5px] font-bold text-mist">(اختیاری)</span>}
       </span>
