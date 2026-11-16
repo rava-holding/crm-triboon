@@ -408,7 +408,7 @@ export function MoneyInput({ className = "", suffix = "تومان", onPick, ...r
       </div>
       {onPick && options.length > 0 && (
         <div className="mt-2" aria-label="مبلغ‌های پیشنهادی">
-          <p className="mb-1.5 text-[10.5px] font-extrabold text-mist">از {fmtAmountWords(typed)} — یا یکی از این‌ها را انتخاب کنید</p>
+          <p className="mb-1.5 text-[10.5px] font-extrabold text-mist">مبلغ را انتخاب کنید</p>
           <div className="-mx-1 flex gap-1.5 overflow-x-auto px-1 pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             {options.map((v) => (
               <button key={v} type="button" onClick={() => onPick(String(v))}
