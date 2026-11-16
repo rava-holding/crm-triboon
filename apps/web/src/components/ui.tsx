@@ -519,7 +519,7 @@ function popLeft(r: DOMRect, width: number) {
 
 export type SelectOption = { value: string; label: string; description?: string; avatar?: string };
 
-export function Select({ value, onChange, options, placeholder = "انتخاب کنید", disabled, ariaLabel, pill = false, className = "", iconTrigger }: {
+export function Select({ value, onChange, options, placeholder = "انتخاب کنید", disabled, ariaLabel, pill = false, className = "", iconTrigger, openOnHover = true }: {
   value: string;
   onChange: (v: string) => void;
   options: SelectOption[];
@@ -531,9 +531,22 @@ export function Select({ value, onChange, options, placeholder = "انتخاب �
   className?: string;
   /** به‌جای فیلد، فقط یک دکمهٔ گردِ آیکونی نشان می‌دهد که لیست را باز می‌کند (title همان گزینهٔ انتخاب‌شده است). */
   iconTrigger?: React.ReactNode;
+  /** با رفتن ماوس روی فیلد لیست باز و با خروج ماوس بسته می‌شود (فقط ماوس؛ پیش‌فرض روشن). */
+  openOnHover?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(-1);
+  const hoverTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const hoverIn = (e: React.PointerEvent) => {
+    if (!openOnHover || e.pointerType !== "mouse" || disabled) return;
+    clearTimeout(hoverTimer.current);
+    hoverTimer.current = setTimeout(() => { if (!open) openList(); }, 120);
+  };
+  const hoverOut = (e: React.PointerEvent) => {
+    if (!openOnHover || e.pointerType !== "mouse") return;
+    clearTimeout(hoverTimer.current);
+    hoverTimer.current = setTimeout(() => setOpen(false), 220);
+  };
   const [pos, setPos] = useState<{ top: number; left: number; width: number; up: boolean } | null>(null);
   const btn = useRef<HTMLButtonElement>(null);
   const list = useRef<HTMLUListElement>(null);
@@ -591,7 +604,7 @@ export function Select({ value, onChange, options, placeholder = "انتخاب �
   return (
     <>
       <button
-        ref={btn} type="button" disabled={disabled} onClick={() => (open ? setOpen(false) : openList())} onKeyDown={onKey}
+        ref={btn} type="button" disabled={disabled} onClick={(e) => (open && (!openOnHover || e.detail === 0) ? setOpen(false) : openList())} onPointerEnter={hoverIn} onPointerLeave={hoverOut} onKeyDown={onKey}
         role="combobox" aria-expanded={open} aria-haspopup="listbox" aria-controls={id} aria-label={ariaLabel ?? (current?.label || placeholder)}
         className={iconTrigger
           ? `grid size-8 shrink-0 place-items-center rounded-full bg-surface text-mist transition hover:bg-vio hover:text-ink disabled:cursor-not-allowed disabled:opacity-60 ${open ? "ring-2 ring-mint/55" : ""} ${className}`
@@ -605,7 +618,7 @@ export function Select({ value, onChange, options, placeholder = "انتخاب �
       </button>
       {open && pos && createPortal(
         <ul
-          ref={list} id={id} role="listbox"
+          ref={list} id={id} role="listbox" onPointerEnter={hoverIn} onPointerLeave={hoverOut}
           style={{ position: "fixed", left: pos.left, width: pos.width, ...(pos.up ? { bottom: window.innerHeight - pos.top } : { top: pos.top }), zIndex: 200 }}
           className="scroll-thin max-h-80 overflow-y-auto rounded-2xl border border-navy/12 bg-panel p-1.5 shadow-[0_18px_50px_-12px_rgba(0,0,0,0.45)]"
         >
@@ -677,14 +690,27 @@ export function Popover({ open, onClose, anchor, children, width = 400, label }:
 }
 
 /** انتخاب‌گر قابل‌جست‌وجو؛ اگر گزینه‌ای با این نام نبود، با onCreate می‌شود همان لحظه ساخت (مثلاً محصول یا شرکت تازه). */
-export function Combobox({ value, onChange, options, onCreate, createNoun = "مورد", emptyLabel, placeholder = "انتخاب کنید", ariaLabel, disabled, iconTrigger }: {
+export function Combobox({ value, onChange, options, onCreate, createNoun = "مورد", emptyLabel, placeholder = "انتخاب کنید", ariaLabel, disabled, iconTrigger, openOnHover = true }: {
   value: string; onChange: (v: string, label?: string) => void; options: SelectOption[];
   onCreate?: (name: string) => Promise<SelectOption>;
   createNoun?: string; emptyLabel?: string; placeholder?: string; ariaLabel?: string; disabled?: boolean;
   /** به‌جای فیلد، فقط یک دکمهٔ گرد آیکونی نشان می‌دهد که همین لیست جست‌وجوپذیر را باز می‌کند. */
   iconTrigger?: ReactNode;
+  /** با رفتن ماوس روی فیلد، لیست باز می‌شود و با خروج ماوس (اگر چیزی تایپ نشده) بسته می‌شود. فقط برای ماوس، نه لمس. */
+  openOnHover?: boolean;
 }) {
   const [open, setOpen] = useState(false);
+  const hoverTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const hoverIn = (e: React.PointerEvent) => {
+    if (!openOnHover || e.pointerType !== "mouse" || disabled) return;
+    clearTimeout(hoverTimer.current);
+    hoverTimer.current = setTimeout(() => setOpen(true), 120);
+  };
+  const hoverOut = (e: React.PointerEvent) => {
+    if (!openOnHover || e.pointerType !== "mouse") return;
+    clearTimeout(hoverTimer.current);
+    hoverTimer.current = setTimeout(() => { if (!input.current?.value) setOpen(false); }, 220);
+  };
   const [q, setQ] = useState("");
   const [active, setActive] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -747,7 +773,7 @@ export function Combobox({ value, onChange, options, onCreate, createNoun = "م�
 
   return (
     <>
-      <button ref={btn} type="button" disabled={disabled} onClick={() => setOpen((o) => !o)}
+      <button ref={btn} type="button" disabled={disabled} onClick={(e) => setOpen((o) => (openOnHover && e.detail !== 0 ? true : !o))} onPointerEnter={hoverIn} onPointerLeave={hoverOut}
         role="combobox" aria-expanded={open} aria-haspopup="listbox" aria-controls={id} aria-label={ariaLabel}
         className={iconTrigger
           ? `grid size-9 shrink-0 place-items-center rounded-full bg-surface text-mist transition hover:bg-vio hover:text-ink disabled:opacity-60 ${open ? "ring-2 ring-mint/55" : ""}`
@@ -758,7 +784,7 @@ export function Combobox({ value, onChange, options, onCreate, createNoun = "م�
         </>)}
       </button>
       {open && pos && createPortal(
-        <div ref={box} onKeyDown={onKey}
+        <div ref={box} onKeyDown={onKey} onPointerEnter={hoverIn} onPointerLeave={hoverOut}
           style={{ position: "fixed", left: pos.left, width: pos.width, ...(pos.up ? { bottom: window.innerHeight - pos.top } : { top: pos.top }), zIndex: 200 }}
           className="overflow-hidden rounded-2xl border border-navy/12 bg-panel shadow-[0_18px_50px_-12px_rgba(0,0,0,0.45)]">
           <div className="relative border-b border-navy/8 p-2">

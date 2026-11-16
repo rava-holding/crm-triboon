@@ -138,10 +138,10 @@ export function RequestDetailsCard({ r }: { r: RequestDetailDto }) {
       <Modal open={editing} onClose={() => void closeEdit()} wide label="ویرایش مشخصات نیاز">
         <h3 className="mb-4 text-[15px] font-black text-navy-deep">ویرایش مشخصات نیاز</h3>
         <form onSubmit={(e) => { e.preventDefault(); if (!save.isPending && title.trim().length >= 2) save.mutate(); }} className="space-y-3.5">
-          <Field label="عنوان نیاز" error={err?.fields?.title}><input value={title} onChange={(e) => setTitle(e.target.value)} className="field" /></Field>
+          <Field label="نام کالا یا خدمت" error={err?.fields?.title}><input value={title} onChange={(e) => setTitle(e.target.value)} className="field" /></Field>
           {ops && (
             <div className="grid gap-3 sm:grid-cols-2">
-              <Field label="محصولات">
+              <Field label="محصولات" tip="از کاتالوگ انتخاب کنید تا تأمین‌کننده‌های مرتبط دقیق‌تر پیدا شوند.">
                 <ProductPicker value={picked} onChange={setPicked} />
                 <ProductCategoryPick productId={picked.at(-1)?.id ?? null} />
               </Field>
