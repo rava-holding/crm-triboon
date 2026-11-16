@@ -31,12 +31,12 @@ describe("fmtAgo", () => {
 
 import { suggestAmounts as _suggest, fmtAmountWords as _words } from "./format";
 import { expect as _expect, it as _it } from "vitest";
-_it("suggestAmounts follows Divar: trailing zeros ignored, scaled by powers of ten", () => {
-  _expect(_suggest(10)).toEqual([1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11]);
-  _expect(_suggest(1_500_000)).toEqual(_suggest(15));
-  _expect(_suggest(12)).toEqual([1.2e3, 1.2e4, 1.2e5, 1.2e6, 1.2e7, 1.2e8, 1.2e9, 1.2e10, 1.2e11]);
+_it("suggestAmounts reads the typed number as millions and scales by ten", () => {
+  _expect(_suggest(100)).toEqual([1e8, 1e9, 1e10, 1e11]);
+  _expect(_suggest(12)).toEqual([1.2e7, 1.2e8, 1.2e9, 1.2e10, 1.2e11]);
   _expect(_suggest(5).at(-1)).toBe(5e10);
   _expect(_suggest(0)).toEqual([]);
+  _expect(_suggest(2_000_000)).toEqual([]);
 });
 _it("fmtAmountWords keeps decimals", () => {
   _expect(_words(1_200_000)).toBe("۱٫۲ میلیون تومان");
