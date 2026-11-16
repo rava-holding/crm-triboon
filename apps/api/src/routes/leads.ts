@@ -47,7 +47,7 @@ export function leadRoutes(deps: AppDeps) {
       if (stage && !STAGE_IDS.includes(stage as ActiveStageId)) fail(400, "مرحلهٔ نامعتبر");
       if (ownerId && !isUuid(ownerId)) fail(400, "شناسهٔ کارشناس نامعتبر است");
       const like = q ? `%${q.replace(/[%_\\]/g, "\\$&")}%` : null;
-      const where = sql`${stage ? sql`l.stage = ${stage}` : sql`true`} and ${ownerId ? sql`l.owner_id = ${ownerId}` : sql`true`} and ${requestId ? sql`l.request_id = ${requestId}` : sql`true`}
+      const where = sql`l.archived_at is null and ${stage ? sql`l.stage = ${stage}` : sql`true`} and ${ownerId ? sql`l.owner_id = ${ownerId}` : sql`true`} and ${requestId ? sql`l.request_id = ${requestId}` : sql`true`}
         and ${c.req.query("overdue") === "1" ? sql`l.next_follow_up_at < now() and l.stage not in ('won','lost')` : sql`true`}
         and ${like ? sql`(s.name ilike ${like} or s.domain ilike ${like})` : sql`true`}`;
       const [total] = await db.execute<{ n: number }>(sql`select count(*)::int n from leads l join suppliers s on s.id = l.supplier_id where ${where}`);
@@ -62,7 +62,7 @@ export function leadRoutes(deps: AppDeps) {
       if (ownerId && !isUuid(ownerId)) fail(400, "شناسهٔ کارشناس نامعتبر است");
       // نمای لیست همهٔ کارت‌ها را می‌خواهد؛ تخته فقط چند کارت اول هر ستون را
       const per = Math.min(1000, Math.max(1, intParam(c.req.query("limit")) ?? CARDS_PER_STAGE));
-      const where = sql`${ownerId ? sql`l.owner_id = ${ownerId}` : sql`true`} and ${requestId ? sql`l.request_id = ${requestId}` : sql`true`}`;
+      const where = sql`l.archived_at is null and ${ownerId ? sql`l.owner_id = ${ownerId}` : sql`true`} and ${requestId ? sql`l.request_id = ${requestId}` : sql`true`}`;
       const totals = await db.execute<{ stage: StageId; n: number; value: string }>(sql`
         select l.stage, count(*)::int n, coalesce(sum(r.estimated_value), 0)::text value
         from leads l join barter_requests r on r.id = l.request_id where ${where} group by l.stage`);
@@ -262,6 +262,40 @@ export function leadRoutes(deps: AppDeps) {
       await audit(tx, { actorId: c.var.user.id, action: "update", entity: "lead", entityId: id, before: { stage: lead.stage, ownerId: lead.ownerId }, after: body });
       });
       return c.json({ ok: true });
+    })
+
+    /**
+     * بایگانی سرنخ‌های فعالِ قدیمی (فقط ادمین): سرنخی که در `days` روز اخیر ساخته نشده و هیچ تماس، یادداشت، رویداد یا جلسه‌ای هم نداشته
+     * از پایپ‌لاین، داشبورد و صف تماس بیرون می‌رود و پیگیری‌اش پاک می‌شود. خود سرنخ و تأمین‌کننده حذف نمی‌شوند. پیش‌فرض dryRun است.
+     * `leadIds` سرنخ‌های مشخص را بدون شرط فعالیت هم بایگانی می‌کند.
+     */
+    .post("/archive-stale", async (c) => {
+      if (!can(c.var.user.role, "settings.manage")) fail(403, "فقط ادمین می‌تواند سرنخ‌ها را بایگانی کند");
+      const body = await parseBody(c, z.object({
+        dryRun: z.boolean().default(true),
+        days: z.number().int().min(1).max(365).default(7),
+        leadIds: z.array(z.string().refine(isUuid)).max(200).optional(),
+      }));
+      const since = new Date(Date.now() - body.days * 86_400_000).toISOString();
+      const forced = body.leadIds?.length ? sql`l.id in (${sql.join(body.leadIds.map((x) => sql`${x}::uuid`), sql`, `)})` : sql`false`;
+      const stale = sql`l.archived_at is null and l.stage not in ('won','lost') and (
+        ${forced} or (
+          l.created_at < ${since}::timestamptz
+          and not exists (select 1 from call_logs x where x.lead_id = l.id and x.called_at >= ${since}::timestamptz)
+          and not exists (select 1 from lead_notes x where x.lead_id = l.id and x.created_at >= ${since}::timestamptz)
+          and not exists (select 1 from lead_events x where x.lead_id = l.id and x.at >= ${since}::timestamptz)
+          and not exists (select 1 from lead_meetings x where x.lead_id = l.id and x.updated_at >= ${since}::timestamptz)))`;
+      const [cnt] = await db.execute<{ archive: number; keep: number; due_keep: number }>(sql`
+        select count(*) filter (where ${stale})::int archive,
+               count(*) filter (where l.archived_at is null and l.stage not in ('won','lost') and not (${stale}))::int keep,
+               count(*) filter (where l.archived_at is null and l.stage not in ('won','lost') and not (${stale}) and l.next_follow_up_at <= now())::int due_keep
+        from leads l`);
+      if (body.dryRun) return c.json({ dryRun: true, ...cnt });
+      await db.transaction(async (tx) => {
+        await tx.execute(sql`update leads l set archived_at = now(), next_follow_up_at = null where ${stale}`);
+        await audit(tx, { actorId: c.var.user.id, action: "archive_stale", entity: "lead", after: { days: body.days, count: cnt.archive, forced: body.leadIds?.length ?? 0 } });
+      });
+      return c.json({ dryRun: false, ...cnt });
     })
 
     /** تغییر مسئول چند سرنخ با هم (فقط مدیر). */

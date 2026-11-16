@@ -4,7 +4,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import { X, CheckCircle2, AlertTriangle, Info, Sparkles, Moon, Sun, ChevronDown, Check, PanelRight, Maximize2, Plus, Search as SearchIcon, Loader2, Phone } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../lib/api";
-import { faNum, isMobilePhone, squashKey, telegramLink, whatsappLink } from "@triboon/shared";
+import { faNum, fmtShort, fmtToman, isMobilePhone, parseToman, suggestAmounts, squashKey, telegramLink, whatsappLink } from "@triboon/shared";
 import { useApp, type ToastTone } from "../lib/store";
 
 /* ---------- برند ---------- */
@@ -396,12 +396,29 @@ export function Field({ label, error, hint, required, optional, children }: { la
   );
 }
 
-/** فیلد مبلغ: واحد داخل کادر است نه در برچسب. */
-export function MoneyInput({ className = "", suffix = "تومان", ...rest }: InputHTMLAttributes<HTMLInputElement> & { suffix?: string }) {
+/** فیلد مبلغ: واحد داخل کادر است نه در برچسب. با onPick، حین تایپ مبلغ‌های پیشنهادی (عدد × ۱۰^k) مثل دیوار نشان داده می‌شود. */
+export function MoneyInput({ className = "", suffix = "تومان", onPick, ...rest }: InputHTMLAttributes<HTMLInputElement> & { suffix?: string; onPick?: (digits: string) => void }) {
+  const typed = onPick ? parseToman(String(rest.value ?? "")) : 0;
+  const options = onPick ? suggestAmounts(typed) : [];
   return (
-    <div className="relative">
-      <input inputMode="numeric" dir="ltr" {...rest} className={`field pr-16 text-left ${className}`} />
-      <span className="pointer-events-none absolute inset-y-0 right-4 flex items-center text-[11.5px] font-extrabold text-mist">{suffix}</span>
+    <div>
+      <div className="relative">
+        <input inputMode="numeric" dir="ltr" {...rest} className={`field pr-16 text-left ${className}`} />
+        <span className="pointer-events-none absolute inset-y-0 right-4 flex items-center text-[11.5px] font-extrabold text-mist">{suffix}</span>
+      </div>
+      {onPick && options.length > 0 && (
+        <div className="mt-2" aria-label="مبلغ‌های پیشنهادی">
+          <p className="mb-1.5 text-[10.5px] font-extrabold text-mist">{typed >= 1_000_000 ? "" : `${fmtToman(typed)} — یکی را انتخاب کنید`}</p>
+          <div className="flex flex-wrap gap-1.5">
+            {options.map((v) => (
+              <button key={v} type="button" onClick={() => onPick(String(v))}
+                className="rounded-full border border-navy/10 bg-surface/70 px-3 py-1 text-[11px] font-extrabold text-navy hover:bg-mint/10 hover:text-mint-deep">
+                {fmtShort(v)}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

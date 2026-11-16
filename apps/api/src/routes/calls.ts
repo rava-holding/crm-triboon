@@ -68,7 +68,7 @@ export function callRoutes(deps: AppDeps) {
                            order by cl.called_at desc nulls last, cl.id desc limit 1) lc on true
         left join lateral (select id, name, phone, channel from contacts where supplier_id = s.id
                            order by (phone is not null) desc, id limit 1) ct on true
-        where not s.do_not_contact and l.stage not in ('won','lost')
+        where not s.do_not_contact and l.stage not in ('won','lost') and l.archived_at is null
           and ${ownerCond}`;
       type Row = {
         lead_id: string; stage: string; next_follow_up_at: string | null; supplier_id: string; supplier: string; domain: string | null;
@@ -160,9 +160,9 @@ export function callRoutes(deps: AppDeps) {
                (select count(*) from call_logs where called_at >= ${tsParam(since)} and ${ANSWERED_SQL})::int answered30,
                (select count(*) from call_logs where called_at >= ${tsParam(since)})::int total30,
                (select count(*) from leads l join suppliers s on s.id = l.supplier_id
-                 where l.next_follow_up_at <= now() and l.stage not in ('won','lost') and not s.do_not_contact
+                 where l.next_follow_up_at <= now() and l.stage not in ('won','lost') and l.archived_at is null and not s.do_not_contact
                    and (l.owner_id is null or l.owner_id = ${me}))::int due`);
-      const stages = await db.execute<{ stage: string; n: number }>(sql`select stage, count(*)::int n from leads group by stage`);
+      const stages = await db.execute<{ stage: string; n: number }>(sql`select stage, count(*)::int n from leads where archived_at is null group by stage`);
       return c.json({
         callsToday: { mine: row.mine, everyone: row.everyone },
         target: Number(await readSetting(db, "calls.dailyTarget")),

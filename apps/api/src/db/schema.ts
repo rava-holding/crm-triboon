@@ -255,6 +255,8 @@ export const leads = pgTable("leads", {
   ownerId: uuid("owner_id").references(() => users.id),
   stage: stageEnum("stage").notNull().default("queued"),
   nextFollowUpAt: timestamp("next_follow_up_at", { withTimezone: true }),
+  /** بایگانی: سرنخ از پایپ‌لاین، داشبورد و صف تماس بیرون می‌رود ولی مرحله و تاریخچه‌اش می‌ماند. */
+  archivedAt: timestamp("archived_at", { withTimezone: true }),
   loseReason: text("lose_reason"),
   loseNote: text("lose_note"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
