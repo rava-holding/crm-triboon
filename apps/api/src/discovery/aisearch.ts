@@ -27,7 +27,7 @@ const raceAbort = <T,>(signal: AbortSignal, p: Promise<T>) => new Promise<T>((re
 const VERIFY_TIMEOUT_MS = 8_000;
 const VERIFY_PARALLEL = 5;
 
-const systemFor = (maxShops: number, withUrl = false) => `You are a sourcing researcher for an Iranian barter team. Use web search to find ONLINE SHOPS or SUPPLIERS in Iran that sell the needed product. Rules: only independent shops or manufacturers with their own website (no marketplaces such as Digikala, Basalam, Torob, Divar), Persian-language Iranian businesses preferred, never invent a domain: every domain must come from a page you actually found. If "brief" is present it holds the answers the requester gave to clarifying questions; honour them. Reply with JSON only: {"shops":[{"name":"shop name","domain":"example.ir","city":"city or null","reason":"one short Persian sentence on why it fits"${withUrl ? ',"url":"full https URL of the page where you found it"' : ""}}]} with at most ${maxShops} shops.`;
+const systemFor = (maxShops: number, withUrl = false, withKnown = false) => `You are a sourcing researcher for an Iranian barter team. Use web search to find ONLINE SHOPS or SUPPLIERS in Iran that sell the needed product. Rules: only independent shops or manufacturers with their own website (no marketplaces such as Digikala, Basalam, Torob, Divar), Persian-language Iranian businesses preferred, never invent a domain: every domain must come from a page you actually found. If "brief" is present it holds the answers the requester gave to clarifying questions; honour them. Reply with JSON only: {"shops":[{"name":"shop name","domain":"example.ir","city":"city or null","reason":"one short Persian sentence on why it fits"${withUrl ? ',"url":"full https URL of the page where you found it"' : ""}}]} with at most ${maxShops} shops.${withKnown ? ' "alreadyKnownDomains" lists shops we already have: never return any of them; find different shops.' : ""}`;
 
 const hostOf = (url: string) => { try { return normalizeDomain(new URL(url).hostname) ?? null; } catch { return null; } };
 
@@ -58,7 +58,7 @@ type Hit = { name: string; city: string | null; domain: string; source: string; 
  * مدلی که بدون استناد به منبع وب جواب بدهد رد می‌شود (یعنی وب‌سرچ واقعاً اجرا نشده)؛
  * دامنه‌ای که نه در منبع‌های وب بود و نه از سایتش پاسخ آمد حذف می‌شود.
  */
-export async function searchWithAiModel(deps: AppDeps, model: string, need: RequestForQuery, queries: string[], requestId: number, log: (m: string) => void, extra: { signal?: AbortSignal; jobId?: number; onCost?: (usd: number) => void; webResults?: number; /** هر عبارت که تمام شد، فروشگاه‌هایش همان لحظه برای نمایش زنده می‌آید */ onShops?: (shops: Hit[]) => void } = {}): Promise<FoundShop[]> {
+export async function searchWithAiModel(deps: AppDeps, model: string, need: RequestForQuery, queries: string[], requestId: number, log: (m: string) => void, extra: { signal?: AbortSignal; jobId?: number; onCost?: (usd: number) => void; webResults?: number; /** سقف نتایج نهایی کشف؛ اندازهٔ هر جست‌وجو را کوچک می‌کند */ resultTarget?: number; /** دامنه‌هایی که برای این نیاز قبلاً دیده شده‌اند؛ از مدل خواسته می‌شود برنگرداند */ knownDomains?: string[]; /** هر عبارت که تمام شد، فروشگاه‌هایش همان لحظه برای نمایش زنده می‌آید */ onShops?: (shops: Hit[]) => void } = {}): Promise<FoundShop[]> {
   const webResults = Math.min(WEB_RESULTS_MAX, Math.max(WEB_RESULTS_MIN, Math.round(extra.webResults ?? WEB_RESULTS_DEFAULT)));
   const phrases = queries.length ? queries.slice(0, AI_MAX_PHRASES).map((q) => [q]) : [[]];
   const merged = new Map<string, Hit>();
@@ -72,7 +72,7 @@ export async function searchWithAiModel(deps: AppDeps, model: string, need: Requ
     while (next.i < phrases.length) {
       const mine = phrases[next.i++];
       try {
-        const out = await raceAbort(sig, searchOnce(deps, model, need, mine, requestId, log, { ...extra, signal: sig, webResults, viaProvider }));
+        const out = await raceAbort(sig, searchOnce(deps, model, need, mine, requestId, log, { ...extra, signal: sig, webResults, viaProvider, resultTarget: extra.resultTarget, knownDomains: extra.knownDomains }));
         try { extra.onShops?.(out); } catch { /* نمایش زنده نباید جست‌وجو را بشکند */ }
         for (const h of out) {
           const tagged = mine[0] ? `«${mine[0]}»: ${h.evidence}` : h.evidence;
@@ -98,10 +98,12 @@ export async function searchWithAiModel(deps: AppDeps, model: string, need: Requ
   return [...merged.values()];
 }
 
-async function searchOnce(deps: AppDeps, model: string, need: RequestForQuery, queries: string[], requestId: number, log: (m: string) => void, extra: { signal?: AbortSignal; jobId?: number; onCost?: (usd: number) => void; webResults: number; viaProvider?: boolean }): Promise<Hit[]> {
-  const maxShops = maxShopsFor(extra.webResults);
-  const user = JSON.stringify({ need: need.title, description: need.description, brief: need.brief?.length ? need.brief : undefined, product: need.product, category: need.category, searchPhrases: queries });
-  const { reply, citations, usage } = await chatJsonDetailed(deps, "ai_search", systemFor(maxShops, !!extra.viaProvider), user, {
+async function searchOnce(deps: AppDeps, model: string, need: RequestForQuery, queries: string[], requestId: number, log: (m: string) => void, extra: { signal?: AbortSignal; jobId?: number; onCost?: (usd: number) => void; webResults: number; viaProvider?: boolean; resultTarget?: number; knownDomains?: string[] }): Promise<Hit[]> {
+  // با هدف N نتیجه، هر پرسش بیش از ~۱٫۵N فروشگاه نمی‌خواهد (۶۰ فروشگاه برای ۲۰ نتیجه هزینهٔ بی‌دلیل است)
+  const maxShops = extra.resultTarget ? Math.min(maxShopsFor(extra.webResults), Math.max(8, Math.ceil(extra.resultTarget * 1.5))) : maxShopsFor(extra.webResults);
+  const known = [...new Set((extra.knownDomains ?? []).filter(Boolean))].slice(0, 200);
+  const user = JSON.stringify({ need: need.title, description: need.description, brief: need.brief?.length ? need.brief : undefined, product: need.product, category: need.category, searchPhrases: queries, alreadyKnownDomains: known.length ? known : undefined });
+  const { reply, citations, usage } = await chatJsonDetailed(deps, "ai_search", systemFor(maxShops, !!extra.viaProvider, known.length > 0), user, {
     model, requestId, jobId: extra.jobId, signal: extra.signal, timeoutMs: extra.viaProvider ? PROVIDER_CALL_MS : 75_000, jsonMode: false, plugins: [{ id: "web", max_results: extra.webResults }],
   });
   extra.onCost?.(usage.costUsd);

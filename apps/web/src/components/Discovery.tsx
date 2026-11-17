@@ -15,7 +15,7 @@ import { ScoringRunPanel, emptyOverrides, hasOverrides, useEffectiveConfig } fro
 import { ScoreBreakdown, ScoreSummary } from "./ScoreBreakdown";
 import { CompanyProfile, StartResearch } from "./CompanyProfile";
 import { PhraseEditor, type PhrasesCtl } from "./PhraseEditor";
-import { DiscoveryPlanModal, fmtUsd, type BriefAnswerDto, type DiscoveryPlanDto, type ModelsPatch } from "./DiscoveryPlan";
+import { RESULT_COUNT_DEFAULT, DiscoveryPlanModal, fmtUsd, type BriefAnswerDto, type DiscoveryPlanDto, type ModelsPatch } from "./DiscoveryPlan";
 import { barsFrom, sourceLabel } from "../lib/scoring";
 import { readModelPrefs, writeModelPrefs, type ModelPrefs } from "../lib/modelPrefs";
 import { useMe } from "../lib/auth";
@@ -562,6 +562,8 @@ function WebDiscovery({ requestId, profileId, overrides, q }: { requestId: numbe
   const queryModel = prefs.query ?? null;
   const runModels = { ...(prefs.scoring ? { scoring: prefs.scoring } : {}), ...(prefs.profile ? { profile: prefs.profile } : {}) };
   const modelsBody = (m: { scoring?: string; profile?: string } = runModels) => (m.scoring || m.profile ? { models: m } : {});
+  /** تعداد نتیجهٔ همین اجرا (مودال هزینه)؛ ذخیره نمی‌شود و هر بار به ۲۰ برمی‌گردد */
+  const [resultCount, setResultCount] = useState(RESULT_COUNT_DEFAULT);
   /** مدل‌های جست‌وجوی ذخیرهٔ کاربر، مگر در همین اجرا چیز دیگری در «سفارشی‌سازی» انتخاب شده باشد */
   const withSearch = (ov: ScoringOverrides, search = prefs.search, webResults = prefs.webResults): ScoringOverrides => {
     let out = ov;
@@ -569,16 +571,16 @@ function WebDiscovery({ requestId, profileId, overrides, q }: { requestId: numbe
     if (webResults && out.sources?.webResults == null) out = { ...out, sources: { ...(out.sources ?? {}), webResults } };
     return out;
   };
-  const planBody = (o: { overrides?: ScoringOverrides; query?: string | null; models?: { scoring?: string; profile?: string }; search?: string[]; webResults?: number } = {}) => {
-    const ov = withSearch(o.overrides ?? overrides, o.search, o.webResults), qm = o.query === undefined ? queryModel : o.query;
-    return { profileId, ...(qm ? { queryModel: qm } : {}), ...modelsBody(o.models), ...(runMode ? { mode: runMode } : {}), ...(hasOverrides(ov) ? { overrides: ov } : {}) };
+  const planBody = (o: { overrides?: ScoringOverrides; query?: string | null; models?: { scoring?: string; profile?: string }; search?: string[]; webResults?: number; resultCount?: number } = {}) => {
+    const ov = { ...withSearch(o.overrides ?? overrides, o.search, o.webResults), maxResults: o.resultCount ?? resultCount }, qm = o.query === undefined ? queryModel : o.query;
+    return { profileId, ...(qm ? { queryModel: qm } : {}), ...modelsBody(o.models), ...(runMode ? { mode: runMode } : {}), overrides: ov };
   };
   /** عبارت‌های تغییرکرده اول ذخیره می‌شوند تا همین اجرا و اجراهای بعد با آن‌ها باشد */
   const saveQueries = async () => { if (queryText.trim() !== savedQueries) await api(`/discovery/${requestId}/queries`, { method: "PUT", body: { queries: queryText.split("\n") } }); };
   const start = useMutation({
     mutationFn: async (o: { force: boolean; acceptedUsd?: number | null }) => {
       await saveQueries();
-      return api("/discovery/start", { method: "POST", body: { requestId, profileId, force: o.force, ...(queryModel ? { queryModel } : {}), ...modelsBody(), ...(o.acceptedUsd != null ? { acceptedUsd: o.acceptedUsd } : {}), ...(runMode ? { mode: runMode } : {}), ...(hasOverrides(withSearch(overrides)) ? { overrides: withSearch(overrides) } : {}) } });
+      return api("/discovery/start", { method: "POST", body: { requestId, profileId, force: o.force, ...(queryModel ? { queryModel } : {}), ...modelsBody(), ...(o.acceptedUsd != null ? { acceptedUsd: o.acceptedUsd } : {}), ...(runMode ? { mode: runMode } : {}), overrides: { ...withSearch(overrides), maxResults: resultCount } } });
     },
     onSuccess: () => { setVague(null); setPlan(null); setFixModels(false); return qc.invalidateQueries({ queryKey: ["discovery", requestId] }); },
     onError: (e) => {
@@ -591,7 +593,7 @@ function WebDiscovery({ requestId, profileId, overrides, q }: { requestId: numbe
   });
   /** پیش از کشف: اگر نیاز مبهم است سوال می‌پرسد و اگر هزینه دارد برآورد دلاری نشان می‌دهد؛ وگرنه مستقیم شروع می‌شود. */
   const prepare = useMutation({
-    mutationFn: async () => { await saveQueries(); return api<DiscoveryPlanDto>(`/discovery/${requestId}/plan`, { method: "POST", body: planBody() }); },
+    mutationFn: async () => { setResultCount(RESULT_COUNT_DEFAULT); await saveQueries(); return api<DiscoveryPlanDto>(`/discovery/${requestId}/plan`, { method: "POST", body: planBody({ resultCount: RESULT_COUNT_DEFAULT }) }); },
     onSuccess: (p) => {
       // عبارت‌هایی که سرور همین حالا ساخته و ذخیره کرده در مرحلهٔ عبارت‌های مودال پیش‌فرض‌اند
       if (p.queries?.length) setQueryText(p.queries.join("\n"));
@@ -609,8 +611,11 @@ function WebDiscovery({ requestId, profileId, overrides, q }: { requestId: numbe
     if (patch.search) { if (patch.search.length) next.search = patch.search; else delete next.search; }
     if (patch.webResults !== undefined) { if (patch.webResults) next.webResults = patch.webResults; else delete next.webResults; }
     setPrefs(next);
+    // تعداد نتیجه فقط برای همین اجراست و در ترجیحات ذخیره نمی‌شود
+    const count = patch.resultCount ?? resultCount;
+    if (patch.resultCount !== undefined) setResultCount(patch.resultCount);
     const models = { ...(next.scoring ? { scoring: next.scoring } : {}), ...(next.profile ? { profile: next.profile } : {}) };
-    return api<DiscoveryPlanDto>(`/discovery/${requestId}/plan`, { method: "POST", body: planBody({ query: next.query ?? null, models, search: next.search ?? [], webResults: next.webResults ?? 0 }) });
+    return api<DiscoveryPlanDto>(`/discovery/${requestId}/plan`, { method: "POST", body: planBody({ query: next.query ?? null, models, search: next.search ?? [], webResults: next.webResults ?? 0, resultCount: count }) });
   };
   const saveBrief = async (answers: BriefAnswerDto[]) => {
     await api(`/discovery/${requestId}/brief`, { method: "PUT", body: { answers, ...(queryModel ? { queryModel } : {}) } });

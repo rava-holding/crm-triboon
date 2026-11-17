@@ -137,8 +137,10 @@ export function discoveryRoutes(deps: AppDeps) {
       const pvModel = (purpose: string) => providerModel(pv!, roleForPurpose(purpose));
       return c.json({
         provider: pv?.name ?? null,
+        /** تعداد نتیجهٔ مؤثر این اجرا (برای مودال) */
+        resultCount: cfg.maxResults,
         mode: "builtin", vague: !plan.specific, reason: plan.reason, questions: questions?.questions ?? [], questionsSource: questions?.source ?? null,
-        queries: plan.queries, estimate, dailyCapRemainingUsd: await dailyCapRemainingUsd(deps), needsConfirm: estimate.usdTypical > 0,
+        queries: plan.queries, estimate, dailyCapRemainingUsd: await dailyCapRemainingUsd(deps), needsConfirm: true,
         searchCredits: await searchCreditsEstimate(deps, cfg, plan.queries.length),
         // مدل مؤثر هر مرحله (برای نمایش در انتخابگرها) و مدل‌های جست‌وجوی این اجرا
         models: pv ? { query: pvModel("query_gen"), scoring: pvModel("discovery_score"), profile: pvModel("company_profile") } : { query: queryModel ?? (await queryModelOverride(deps)) ?? (await aiConfig(deps))?.model ?? null, scoring: models?.scoring ?? (await aiConfig(deps))?.model ?? null, profile: models?.profile ?? (await queryModelOverride(deps)) ?? (await aiConfig(deps))?.model ?? null },

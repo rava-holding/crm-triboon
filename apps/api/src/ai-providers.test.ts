@@ -8,7 +8,7 @@ import { seed } from "./db/seed";
 import { citationsFromText, resetMultiplierCache } from "./ai/providers";
 import { friendlyAiError } from "./ai/llm";
 import { estimateDiscovery } from "./discovery/estimate";
-import { DISCOVERY_STAGES, sanitizeConfig } from "@triboon/shared";
+import { DISCOVERY_STAGES, applyOverrides, sanitizeConfig } from "@triboon/shared";
 
 const url = process.env.TEST_DATABASE_URL;
 const PROVIDER_KEY = "sk-star-test-key-123";
@@ -19,6 +19,15 @@ describe("citationsFromText", () => {
     expect(c).toEqual([{ url: "https://apnews.com/a?x=1", title: "AP" }, { url: "https://example.ir/p" }]);
   });
   it("returns nothing when the reply has no links", () => { expect(citationsFromText("بدون لینک")).toEqual([]); });
+});
+
+describe("per-run result cap", () => {
+  it("applyOverrides sets maxResults within 1..200", () => {
+    const base = sanitizeConfig({});
+    expect(applyOverrides(base, { maxResults: 20 }).maxResults).toBe(20);
+    expect(applyOverrides(base, { maxResults: 999 }).maxResults).toBe(200);
+    expect(applyOverrides(base, {}).maxResults).toBe(base.maxResults);
+  });
 });
 
 describe("discovery stage order", () => {

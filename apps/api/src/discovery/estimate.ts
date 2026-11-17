@@ -83,6 +83,9 @@ export async function estimateDiscovery(deps: AppDeps, requestId: number, cfg: S
   }
 
   // امتیازدهی هوشمند: همهٔ کاندیدها در دسته‌های ۲۰تایی
+  /** کاندیدهای مراحل سنگین (بک‌لینک، تحقیق، امتیازدهی) از تعداد نتیجهٔ خواسته‌شده می‌آید، مثل runner */
+  const deepCap = Math.min(40, Math.max(10, Math.ceil(cfg.maxResults * 1.5)));
+  let deepCount = Math.min(DEFAULT_CANDIDATES, deepCap);
   const crit = aiCriteria(cfg);
   if (crit.length) {
     const lastJobs = await db.select({ id: discoveryJobs.id }).from(discoveryJobs).where(eq(discoveryJobs.kind, "builtin")).orderBy(desc(discoveryJobs.id)).limit(20);
@@ -93,17 +96,18 @@ export async function estimateDiscovery(deps: AppDeps, requestId: number, cfg: S
       expected = Math.max(10, Math.round((r?.n ?? 0) / lastJobs.length));
     }
     try { expected += (await collectInternalCandidates(deps, { requestId, cfg })).raws.length; } catch { /* برآورد بدون داخلی‌ها */ }
-    expected = Math.min(expected, 120);
+    expected = Math.min(expected, 120, deepCap);
+    deepCount = expected;
     const batches = Math.ceil(expected / AI_BATCH);
     const sModel = opts.scoringModel ?? ai.model;
     const perBatch = byTokens(sModel, 500 + AI_BATCH * (180 + (cfg.fetchSites ? 150 : 0)), AI_BATCH * crit.length * 45);
     add("discovery_score", "امتیازدهی هوشمند کاندیدها", sModel, batches, history("discovery_score", sModel), perBatch, 500 + AI_BATCH * (180 + (cfg.fetchSites ? 150 : 0)) + AI_BATCH * crit.length * 45);
   }
 
-  // تحقیق دربارهٔ شرکت‌های برتر (پس از کشف، در پس‌زمینه)
+  // تحقیق دربارهٔ شرکت‌ها: حالا پیش از امتیازدهی و برای همهٔ کاندیدهای مرحلهٔ سنگین (نه فقط چند برتر)
   const top = Number(await readSetting(db, "discovery.enrichTop"));
   const pModel = opts.profileModel ?? (await queryModelOverride(deps)) ?? ai.model;
-  if (top > 0) add("company_profile", "تحقیق دربارهٔ شرکت‌های برتر", pModel, Math.round(top * 0.7), history("company_profile", pModel), byTokens(pModel, 3500, 450), 3950);
+  if (top > 0) add("company_profile", "تحقیق دربارهٔ شرکت‌ها", pModel, deepCount, history("company_profile", pModel), byTokens(pModel, 3500, 450), 3950);
 
   // ارائه‌دهندهٔ سفارشی فعال است: اجرا با مدل‌های نقش او انجام می‌شود (نه شناسه‌های OpenRouter)
   // و هزینه = میانگین واقعی همان «کار + مدل» یا (توکن × ضریب مدل × قیمت هر واحد)؛ بدون قیمت صفر
