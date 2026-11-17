@@ -7,7 +7,7 @@ import { aiProviders } from "../db/schema";
 import { audit } from "../lib/audit";
 import { encryptSecret } from "../lib/secrets";
 import { requireAuth, requirePerm } from "../auth/middleware";
-import { fetchProviderBalance, providerModel, type AiProviderRoute } from "../ai/providers";
+import { providerModel, refreshProviderBalance, type AiProviderRoute } from "../ai/providers";
 import { decryptSecret } from "../lib/secrets";
 
 type Row = typeof aiProviders.$inferSelect;
@@ -18,6 +18,7 @@ const toDto = (r: Row): AiProviderDto => ({
   status: r.status === "active" ? "active" : r.status === "exhausted" ? "exhausted" : "inactive",
   statusReason: r.statusReason, statusAt: r.statusAt?.toISOString() ?? null,
   lastBalance: r.lastBalance === null ? null : Number(r.lastBalance), lastBalanceAt: r.lastBalanceAt?.toISOString() ?? null,
+  usdPerMillion: r.usdPerMillion === null ? null : Number(r.usdPerMillion), balancePeak: r.balancePeak === null ? null : Number(r.balancePeak),
 });
 
 /** آدرس پایه: فقط https و نه آدرس داخلی شبکه (SSRF)؛ در تست و توسعه localhost هم مجاز است */
@@ -42,15 +43,16 @@ const Create = z.object({
   models: Models.refine((m) => !!m.main, "مدل اصلی را وارد کنید"),
   webSearch: z.enum(["tools", "none"]).default("tools"),
   balancePath: z.string().trim().max(100).regex(/^[\w\-./]*$/, "مسیر نامعتبر است").optional(),
+  usdPerMillion: z.number().positive("قیمت باید بیشتر از صفر باشد").max(100_000).nullable().optional(),
 });
 const Patch = z.object({
   name: Create.shape.name.optional(), baseUrl: Create.shape.baseUrl.optional(),
   apiKey: ApiKey.or(z.literal("")).optional(), models: Models.optional(),
-  webSearch: z.enum(["tools", "none"]).optional(), balancePath: z.string().trim().max(100).regex(/^[\w\-./]*$/).nullable().optional(),
+  webSearch: z.enum(["tools", "none"]).optional(), balancePath: z.string().trim().max(100).regex(/^[\w\-./]*$/).nullable().optional(), usdPerMillion: z.number().positive("قیمت باید بیشتر از صفر باشد").max(100_000).nullable().optional(),
 });
 
 function route(deps: AppDeps, r: Row): AiProviderRoute {
-  return { id: r.id, name: r.name, baseUrl: r.baseUrl, key: r.secretCiphertext ? decryptSecret(r.secretCiphertext, deps.secretKey) : "", models: r.models, webSearch: r.webSearch === "none" ? "none" : "tools", balancePath: r.balancePath };
+  return { id: r.id, name: r.name, baseUrl: r.baseUrl, key: r.secretCiphertext ? decryptSecret(r.secretCiphertext, deps.secretKey) : "", models: r.models, webSearch: r.webSearch === "none" ? "none" : "tools", balancePath: r.balancePath, usdPerMillion: r.usdPerMillion === null ? null : Number(r.usdPerMillion) };
 }
 
 export function aiProviderRoutes(deps: AppDeps) {
@@ -76,7 +78,7 @@ export function aiProviderRoutes(deps: AppDeps) {
       const baseUrl = validateBaseUrl(b.baseUrl);
       const [row] = await db.insert(aiProviders).values({
         name: b.name, baseUrl, secretCiphertext: encryptSecret(b.apiKey, deps.secretKey), models: b.models as Record<string, string>,
-        webSearch: b.webSearch, balancePath: b.balancePath || null, updatedBy: c.var.user.id,
+        webSearch: b.webSearch, balancePath: b.balancePath || null, usdPerMillion: b.usdPerMillion == null ? null : String(b.usdPerMillion), updatedBy: c.var.user.id,
       }).returning();
       await audit(db, { actorId: c.var.user.id, action: "create", entity: "ai_provider", entityId: String(row.id), after: { name: b.name, baseUrl, models: b.models } });
       return c.json(toDto(row), 201);
@@ -97,6 +99,7 @@ export function aiProviderRoutes(deps: AppDeps) {
       }
       if (b.webSearch !== undefined) set.webSearch = b.webSearch;
       if (b.balancePath !== undefined) set.balancePath = b.balancePath || null;
+      if (b.usdPerMillion !== undefined) set.usdPerMillion = b.usdPerMillion === null ? null : String(b.usdPerMillion);
       // کلید یا آدرس عوض شد و ارائه‌دهنده «اعتبار تمام شد» بود: دوباره غیرفعال معمولی (کاربر خودش فعال می‌کند)
       if ((b.apiKey || b.baseUrl) && before.status === "exhausted") { set.status = "inactive"; set.statusReason = null; set.statusAt = null; }
       const [row] = await db.update(aiProviders).set(set).where(eq(aiProviders.id, before.id)).returning();
@@ -146,8 +149,7 @@ export function aiProviderRoutes(deps: AppDeps) {
           signal: AbortSignal.timeout(30_000),
         });
         if (res.ok) {
-          const bal = await fetchProviderBalance(p);
-          if (bal !== null) await db.update(aiProviders).set({ lastBalance: String(bal), lastBalanceAt: new Date() }).where(eq(aiProviders.id, row.id));
+          await refreshProviderBalance(deps, p);
           return done("ok", "اتصال برقرار است", true);
         }
         const raw = await res.text().catch(() => "");
@@ -170,8 +172,7 @@ export function aiProviderRoutes(deps: AppDeps) {
 
     .get("/:id/balance", requirePerm("settings.view"), async (c) => {
       const row = await get(c.req.param("id"));
-      const bal = await fetchProviderBalance(route(deps, row));
-      if (bal !== null) await db.update(aiProviders).set({ lastBalance: String(bal), lastBalanceAt: new Date() }).where(eq(aiProviders.id, row.id));
+      const bal = await refreshProviderBalance(deps, route(deps, row));
       return c.json({ balance: bal });
     });
 }

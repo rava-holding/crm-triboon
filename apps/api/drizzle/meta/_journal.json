@@ -351,6 +351,13 @@
       "when": 1795077864458,
       "tag": "0049_ai_providers",
       "breakpoints": true
+    },
+    {
+      "idx": 50,
+      "version": "7",
+      "when": 1795164264458,
+      "tag": "0050_ai_provider_pricing",
+      "breakpoints": true
     }
   ]
 }

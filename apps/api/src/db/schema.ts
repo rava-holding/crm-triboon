@@ -542,6 +542,10 @@ export const aiProviders = pgTable("ai_providers", {
   statusAt: timestamp("status_at", { withTimezone: true }),
   lastBalance: numeric("last_balance", { precision: 20, scale: 2 }),
   lastBalanceAt: timestamp("last_balance_at", { withTimezone: true }),
+  /** قیمت دلاری هر ۱ میلیون واحد اعتبار؛ خالی = نامعلوم (هزینه صفر ثبت می‌شود) */
+  usdPerMillion: numeric("usd_per_million", { precision: 12, scale: 6 }),
+  /** بیشترین موجودی دیده‌شده؛ مخرج نوار پیشرفت موجودی */
+  balancePeak: numeric("balance_peak", { precision: 20, scale: 2 }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedBy: uuid("updated_by").references(() => users.id),
 }, (t) => [uniqueIndex("ai_providers_one_active_idx").on(t.status).where(sql`${t.status} = 'active'`)]);

@@ -5,8 +5,10 @@ import { createServer } from "./server";
 import { createDb } from "./db/client";
 import { runMigrations } from "./db/migrate";
 import { seed } from "./db/seed";
-import { citationsFromText } from "./ai/providers";
+import { citationsFromText, resetMultiplierCache } from "./ai/providers";
 import { friendlyAiError } from "./ai/llm";
+import { estimateDiscovery } from "./discovery/estimate";
+import { sanitizeConfig } from "@triboon/shared";
 
 const url = process.env.TEST_DATABASE_URL;
 const PROVIDER_KEY = "sk-star-test-key-123";
@@ -27,7 +29,8 @@ describe("friendlyAiError service name", () => {
 
 describe.skipIf(!url)("custom AI provider with automatic fallback", () => {
   const { db, close } = createDb(url!);
-  const { app } = createServer({ db, secretKey: randomBytes(32), secureCookies: false });
+  const secretKey = randomBytes(32);
+  const { app } = createServer({ db, secretKey, secureCookies: false });
   const req = (path: string, init: { method?: string; body?: unknown; cookie?: string } = {}) =>
     app.request(path, { method: init.method ?? "GET", headers: { ...(init.body !== undefined ? { "content-type": "application/json" } : {}), ...(init.cookie ? { cookie: init.cookie } : {}) }, body: init.body !== undefined ? JSON.stringify(init.body) : undefined });
   const json = async (r: Response) => (await r.json()) as any;
@@ -110,6 +113,54 @@ describe.skipIf(!url)("custom AI provider with automatic fallback", () => {
     expect(h.models.every((m: any) => m.blocked === false)).toBe(true);
     expect((await req("/api/integrations/ai/test", { method: "POST", cookie: admin, body: { model: "google/gemini-2.5-flash" } })).status).toBe(400);
     expect((await req("/api/integrations/ai/compare", { method: "POST", cookie: admin, body: { requestId: 1, models: ["a/bbb"] } })).status).toBe(400);
+  });
+
+  it("prices usage as tokens × model multiplier × price per unit, outside the OpenRouter daily cap, and tracks balance peak", async () => {
+    const patch = await req(`/api/integrations/ai/providers/${providerId}`, { method: "PATCH", cookie: admin, body: { usdPerMillion: 0.15, balancePath: "balance" } });
+    expect(patch.status).toBe(200);
+    expect((await json(patch)).usdPerMillion).toBe(0.15);
+    resetMultiplierCache();
+    let balance = 1000;
+    vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
+      const u = String(input);
+      if (u.endsWith("/models")) return Response.json({ data: [{ id: "gpt-6-luna", multiplier: 0.3 }, { id: "other", multiplier: 8 }] });
+      if (u.endsWith("/balance")) return Response.json({ token_balance: balance });
+      if (u.endsWith("/chat/completions")) return Response.json({ model: JSON.parse(String(init?.body)).model, choices: [{ message: { content: '{"ok":true}' } }], usage: { prompt_tokens: 600_000, completion_tokens: 400_000 } });
+      throw new Error(`unexpected fetch ${u}`);
+    });
+    expect((await aiTest()).ok).toBe(true);
+    const [u] = await db.execute<{ cost_usd: string }>(sql`select cost_usd::text from ai_usage where provider_id is not null order by id desc limit 1`);
+    expect(Number(u.cost_usd)).toBeCloseTo(0.045, 6);
+    // سقف روزانه فقط مصرف OpenRouter را می‌شمارد
+    const [orSum] = await db.execute<{ t: string }>(sql`select coalesce(sum(cost_usd),0)::text t from ai_usage where provider_id is null and at >= date_trunc('day', now() at time zone 'UTC')`);
+    const usage = await json(await req("/api/integrations/ai/usage", { cookie: admin }));
+    expect(usage.spentTodayUsd).toBeCloseTo(Number(orSum.t), 6);
+    // بیشترین موجودی با شارژ بالا می‌رود و با مصرف پایین نمی‌آید
+    const bal = async () => { await req(`/api/integrations/ai/providers/${providerId}/balance`, { cookie: admin }); const [r] = await providers(); return r; };
+    expect((await bal()).balancePeak).toBe(1000);
+    balance = 800;
+    expect(await bal()).toMatchObject({ lastBalance: 800, balancePeak: 1000 });
+    balance = 1500;
+    expect(await bal()).toMatchObject({ lastBalance: 1500, balancePeak: 1500 });
+  });
+
+  it("discovery estimate with an active provider prices by multiplier and reports the balance bar", async () => {
+    resetMultiplierCache();
+    vi.stubGlobal("fetch", async (input: string | URL | Request) => {
+      const u = String(input);
+      if (u.includes("openrouter.ai") && u.endsWith("/models")) return Response.json({ data: [] });
+      if (u.endsWith("/models")) return Response.json({ data: [{ id: "gpt-6-luna", multiplier: 0.3 }, { id: "gpt-6-sol", multiplier: 2 }] });
+      if (u.endsWith("/balance")) return Response.json({ token_balance: 750 });
+      throw new Error(`unexpected fetch ${u}`);
+    });
+    await db.execute(sql`update ai_providers set last_balance_at = null, balance_peak = 1000 where id = ${providerId}`);
+    const cfg = sanitizeConfig({});
+    cfg.sources.ai = true; cfg.sources.aiModels = ["x/y"];
+    const e = await estimateDiscovery({ db, secretKey, secureCookies: false }, 1, cfg, { phrases: 4 });
+    expect(e.usdTypical).toBeGreaterThan(0);
+    expect(e.items.find((i) => i.step.startsWith("ai_search"))?.model).toBe("gpt-6-sol");
+    expect(e.provider).toMatchObject({ balance: 750, balancePeak: 1000, balancePct: 75, priced: true });
+    expect(e.provider!.unitsEstimate).toBeGreaterThan(0);
   });
 
   it("falls back to OpenRouter for one request on a transient error without deactivating", async () => {
