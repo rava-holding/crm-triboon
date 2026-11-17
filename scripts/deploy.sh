@@ -73,7 +73,10 @@ if [ "$backup" = 1 ]; then
     echo '== بکاپ دیتابیس =='; sudo -n $compose exec -T db pg_dump -U triboon -d triboon -Fc > \$f; ls -lh \$f
     ls -1t ~/backups/pre-deploy-*.dump | tail -n +$((KEEP_BACKUPS + 1)) | xargs -r rm -f"
 fi
-remote+="; echo '== build و راه‌اندازی =='; sudo -n $compose up -d --build 2>&1 | grep -E 'Built|Recreate|Started|Running|rror' || true"
+# اگر build شکست بخورد (مثلاً Docker Hub از سرور در دسترس نباشد) باید دیپلوی همان‌جا خطا بدهد؛ وگرنه کانتینر قدیمی سالم می‌ماند و «سلامت: 200» کاذب می‌گیریم.
+remote+="; echo '== build و راه‌اندازی =='; rc=0; out=\$(sudo -n $compose up -d --build 2>&1) || rc=\$?
+    echo \"\$out\" | grep -iE 'Built|Recreate|Started|Running|error|failed' | head -20 || true
+    if [ \$rc -ne 0 ]; then echo 'خطا: build یا راه‌اندازی کانتینر شکست خورد؛ نسخهٔ قبلی هنوز در حال اجراست' >&2; exit 1; fi"
 "${ssh_cmd[@]}" "$remote"
 
 echo "== انتظار برای سلامت =="
