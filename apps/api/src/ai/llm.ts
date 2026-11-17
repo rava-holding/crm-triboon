@@ -92,10 +92,14 @@ export interface ChatUsage { model: string; promptTokens: number; completionToke
 /** یک پرسش با پاسخ JSON؛ مصرف و هزینه در ai_usage ثبت و سقف روزانه رعایت می‌شود. با opts.model مدل همین پرسش عوض می‌شود (مقایسهٔ مدل‌ها). */
 type ChatResult = { reply: unknown; usage: ChatUsage; citations: Citation[] };
 
+/** مهلت پیش‌فرض یک پرسش به ارائه‌دهندهٔ سفارشی (سرچ وب مهلت خودش را می‌دهد) */
+const PROVIDER_DEFAULT_MS = 45_000;
 export async function chatJsonDetailed(deps: AppDeps, purpose: string, system: string, user: string, opts: ChatOpts = {}): Promise<ChatResult> {
   const provider = await activeProvider(deps);
   if (!provider) return withRetries(() => chatJsonOnce(deps, purpose, system, user, opts), opts);
-  try { return await withRetries(() => chatJsonCompatible(deps, provider, purpose, system, user, opts), opts); }
+  // با OpenRouter در دسترس، کندی یا قطعی ارائه‌دهنده دوباره روی خودش امتحان نمی‌شود (هر تلاش ۴۰ تا ۶۰ ثانیه می‌سوزاند)؛ همان‌جا به OpenRouter می‌رویم
+  const hasBackup = !!(await openRouterConfig(deps));
+  try { return await (hasBackup ? chatJsonCompatible(deps, provider, purpose, system, user, opts) : withRetries(() => chatJsonCompatible(deps, provider, purpose, system, user, opts), opts)); }
   catch (e) {
     if (!(e instanceof AiError) || opts.signal?.aborted) throw e;
     // بدون OpenRouter جایی برای برگشت نیست؛ خطای خود ارائه‌دهنده را می‌بینیم
@@ -103,7 +107,9 @@ export async function chatJsonDetailed(deps: AppDeps, purpose: string, system: s
     // اعتبار یا کلید ارائه‌دهنده تمام شده: غیرفعالش می‌کنیم تا درخواست‌های بعدی مستقیم سراغ OpenRouter بروند
     if (e.status === 401 || e.status === 402 || (e.status === 403 && /credit|quota|balance|insufficient|اعتبار/i.test(e.message))) await markProviderExhausted(deps, provider.id, e.message);
     // همین درخواست بدون وقفه با OpenRouter تکرار می‌شود (opts.model اگر باشد شناسهٔ OpenRouter است)
-    return withRetries(() => chatJsonOnce(deps, purpose, system, user, opts), opts);
+    // opts.model اگر شناسهٔ خود ارائه‌دهنده است (مثل gpt-6-luna) روی OpenRouter وجود ندارد؛ در این حالت مدل پیش‌فرض OpenRouter استفاده می‌شود
+    const fb = opts.model && Object.values(provider.models).includes(opts.model) ? { ...opts, model: undefined } : opts;
+    return withRetries(() => chatJsonOnce(deps, purpose, system, user, fb), fb);
   }
 }
 
@@ -137,7 +143,7 @@ async function chatJsonCompatible(deps: AppDeps, p: AiProviderRoute, purpose: st
         ...(wantsWeb ? { tools: [{ type: "web_search" }] } : {}),
         messages: [{ role: "system", content: system }, { role: "user", content: user }],
       }),
-      signal: opts.signal ? AbortSignal.any([opts.signal, AbortSignal.timeout(opts.timeoutMs ?? 60_000)]) : AbortSignal.timeout(opts.timeoutMs ?? 60_000),
+      signal: opts.signal ? AbortSignal.any([opts.signal, AbortSignal.timeout(opts.timeoutMs ?? PROVIDER_DEFAULT_MS)]) : AbortSignal.timeout(opts.timeoutMs ?? PROVIDER_DEFAULT_MS),
     });
   } catch (e) {
     const cause = e instanceof Error && e.cause instanceof Error ? ((e.cause as NodeJS.ErrnoException).code ?? e.cause.message) : "";
