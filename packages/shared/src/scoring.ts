@@ -109,6 +109,8 @@ export interface CandidateFacts {
   /** رتبهٔ نتیجه در منبع (از صفر) */
   rank?: number | null;
   evidence?: string[];
+  /** با کدام منبع و عبارتِ جست‌وجو پیدا شد؛ فقط برای نمایش در کشو، در امتیاز اثری ندارد */
+  foundBy?: { source: string; query: string }[];
   /** کلیدواژهٔ محصولات و توضیح فعالیت شرکت (پروفایل)؛ فقط در شباهت متنی به‌کار می‌رود */
   contextText?: string | null;
   /** متن صفحهٔ اصلی سایت (خلاصه) */

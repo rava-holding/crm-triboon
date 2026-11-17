@@ -7,6 +7,7 @@ import { readSetting } from "../routes/settings";
 import { AI_BATCH } from "../scoring/rank";
 import { listAiModels } from "./aisearch";
 import { collectInternalCandidates } from "./history";
+import { AI_MAX_PHRASES } from "./aisearch";
 
 /**
  * برآورد هزینهٔ دلاریِ یک کشف پیش از شروع. هر مرحلهٔ پولی جدا حساب می‌شود:
@@ -70,7 +71,7 @@ export async function estimateDiscovery(deps: AppDeps, requestId: number, cfg: S
       const hist = history("ai_search", m) ?? (() => { const r = rows.find((x) => x.purpose === "ai_search" && x.model.startsWith(m) && x.n >= MIN_HISTORY && Number(x.avg) > 0); return r ? Number(r.avg) : null; })();
       // هر عبارت یک پرسش جداست؛ سابقهٔ ai_search میانگین هر پرسش با ۸ نتیجهٔ وب است و برای تعداد دیگر معتبر نیست
       const webResults = cfg.sources.webResults ?? WEB_RESULTS_DEFAULT;
-      add(`ai_search:${m}`, `جست‌وجوی هوش مصنوعی «${m}»`, m, Math.max(1, Math.min(4, opts.phrases ?? 4)), webResults === WEB_RESULTS_DEFAULT ? hist : null, byTokens(m, 6000, 1500) + WEB_PLUGIN_USD_PER_RESULT * webResults);
+      add(`ai_search:${m}`, `جست‌وجوی هوش مصنوعی «${m}»`, m, Math.max(1, Math.min(AI_MAX_PHRASES, opts.phrases ?? 4)), webResults === WEB_RESULTS_DEFAULT ? hist : null, byTokens(m, 6000, 1500) + WEB_PLUGIN_USD_PER_RESULT * webResults);
     }
   }
 

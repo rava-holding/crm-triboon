@@ -140,6 +140,23 @@ describe.skipIf(!url)("AI search discovery source", () => {
     for (const bad of ["metadata.google.internal", "printer.local", "internal-intranet.ir", "169.254.169.254"]) expect(fetchedHosts).not.toContain(bad);
   });
 
+  it("searches at most 8 phrases per model and records which phrase found each shop", async () => {
+    mockNetwork();
+    aliveSites.add("shop-a.ir");
+    replies["a/model-a"] = { cite: ["https://shop-a.ir/p/1"], shops: [{ name: "الف", domain: "shop-a.ir", reason: "ابزار می‌فروشد" }] };
+    const id = await newRequest("کارت گرافیک");
+    const phrases = Array.from({ length: 10 }, (_, i) => `عبارت شماره ${i + 1}`);
+    expect((await req(`/api/discovery/${id}/queries`, { method: "PUT", cookie: admin, body: { queries: phrases } })).status).toBe(200);
+    const d = await run(id, { ai: true, aiModels: ["a/model-a"] });
+
+    const searchCalls = chatBodies.filter((b) => b.plugins);
+    expect(searchCalls).toHaveLength(8);
+    const c = d.candidates.find((x: any) => x.domain === "shop-a.ir");
+    const queries = (c.foundBy as { source: string; query: string }[]).map((f) => f.query).sort();
+    expect(queries).toEqual(phrases.slice(0, 8).sort());
+    expect(new Set((c.foundBy as { source: string }[]).map((f) => f.source))).toEqual(new Set(["ai:a/model-a"]));
+  });
+
   it("refuses to start when no enabled source can run, and says why", async () => {
     mockNetwork();
     const id = await newRequest("هیتر تابشی برقی");

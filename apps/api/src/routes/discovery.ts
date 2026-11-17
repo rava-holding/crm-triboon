@@ -392,8 +392,8 @@ export function discoveryRoutes(deps: AppDeps) {
       const rows = await db.select().from(discoveryCandidates).where(and(eq(discoveryCandidates.requestId, requestId), eq(discoveryCandidates.status, "pending"))).orderBy(asc(discoveryCandidates.id));
       if (!rows.length) return c.json({ rescored: 0, hidden: 0, profile: profile.name });
       const raws: RawCandidate[] = rows.map((r) => {
-        const f = (r.facts ?? {}) as { sources?: string[]; searchedSources?: number; rank?: number | null; evidence?: string[]; siteText?: string | null; external?: RawCandidate["external"]; seo?: RawCandidate["seo"] };
-        return { name: r.name, domain: r.domain, city: r.city, sources: f.sources ?? r.source.split("+"), searchedSources: f.searchedSources, rank: f.rank ?? null, evidence: f.evidence ?? (r.evidence ? [r.evidence] : []), existingSupplierId: r.existingSupplierId, siteText: f.siteText ?? null, external: f.external, seo: f.seo };
+        const f = (r.facts ?? {}) as { foundBy?: RawCandidate["foundBy"]; sources?: string[]; searchedSources?: number; rank?: number | null; evidence?: string[]; siteText?: string | null; external?: RawCandidate["external"]; seo?: RawCandidate["seo"] };
+        return { name: r.name, domain: r.domain, city: r.city, foundBy: f.foundBy, sources: f.sources ?? r.source.split("+"), searchedSources: f.searchedSources, rank: f.rank ?? null, evidence: f.evidence ?? (r.evidence ? [r.evidence] : []), existingSupplierId: r.existingSupplierId, siteText: f.siteText ?? null, external: f.external, seo: f.seo };
       });
       // درخواست HTTP منتظر می‌ماند، پس خواندن سایت‌ها فقط تا ۴۰ ثانیه؛ سایت‌های ناتمام در پس‌زمینه کش می‌شوند و دفعهٔ بعد آماده‌اند
       await attachSiteText(cfg, raws, () => undefined, 40, undefined, 40_000);
@@ -473,7 +473,7 @@ export function discoveryRoutes(deps: AppDeps) {
         effectiveQueries: forQuery ? resolveQueries(forQuery) : [],
         job: job ? { id: job.id, kind: job.kind, status: job.status, query: job.query, log: job.log, aiScored: job.aiScored, profileId: job.profileId, profileName: profileName, runs, progress: job.progress ?? null, planned: ((job.checkpoint as { planned?: string[] } | null)?.planned ?? []), estimate: job.estimate ?? null, costUsd: job.costUsd != null ? Number(job.costUsd) : null, extras: job.profileSnapshot ? { extraQueries: sanitizeConfig(job.profileSnapshot).extraQueries, fetchSites: sanitizeConfig(job.profileSnapshot).fetchSites } : null, startedAt: job.startedAt.toISOString(), finishedAt: job.finishedAt?.toISOString() ?? null } : null,
         added, rejected,
-        candidates: candidates.map((x) => ({ id: x.id, name: x.name, domain: x.domain, city: x.city, source: x.source, evidence: x.evidence, score: x.score, aiReason: x.aiReason, agentLog: x.agentLog, existing: !!x.existingSupplierId, barterWith: x.existingSupplierId ? barter.get(x.existingSupplierId) ?? [] : [], breakdown: x.breakdown ?? null, profile: profiles.get(x.domain) ?? null })),
+        candidates: candidates.map((x) => ({ id: x.id, name: x.name, domain: x.domain, city: x.city, source: x.source, evidence: x.evidence, score: x.score, aiReason: x.aiReason, agentLog: x.agentLog, foundBy: ((x.facts ?? {}) as { foundBy?: { source: string; query: string }[] }).foundBy ?? [], existing: !!x.existingSupplierId, barterWith: x.existingSupplierId ? barter.get(x.existingSupplierId) ?? [] : [], breakdown: x.breakdown ?? null, profile: profiles.get(x.domain) ?? null })),
       });
     })
 

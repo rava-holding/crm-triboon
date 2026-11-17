@@ -358,6 +358,24 @@ export default function Discovery() {
             </header>
             <div className="scroll-thin flex-1 space-y-4 overflow-y-auto p-5">
               {detail.kind === "web" && detail.c.aiReason && <p className="flex items-start gap-1.5 text-[11.5px] font-bold leading-6 text-navy/80"><Sparkles size={12} className="mt-1 shrink-0 text-mint" /> {detail.c.aiReason}</p>}
+              {detail.kind === "web" && (detail.c.foundBy?.length ?? 0) > 0 && (() => {
+                // هر عبارت یک ردیف؛ کنارش منبع‌هایی که با همان عبارت این فروشگاه را آوردند
+                const byQuery = new Map<string, string[]>();
+                for (const f of detail.c.foundBy!) byQuery.set(f.query, [...new Set([...(byQuery.get(f.query) ?? []), f.source])]);
+                return (
+                  <div>
+                    <h4 className="mb-2 text-[10.5px] font-black tracking-wide text-mist">با کدام جست‌وجو پیدا شد؟</h4>
+                    <ul className="space-y-1.5">
+                      {[...byQuery].map(([q, srcs]) => (
+                        <li key={q} className="flex flex-wrap items-center gap-1.5">
+                          <Chip tone="mist">{q}</Chip>
+                          {srcs.map((src) => <span key={src} className="text-[10px] font-bold text-mist">{sourceLabel(src)}</span>)}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                );
+              })()}
               {detail.kind === "web" && (
                 <div>
                   <h4 className="mb-2 text-[10.5px] font-black tracking-wide text-mist">معرفی شرکت</h4>
@@ -425,7 +443,7 @@ interface WebState {
   job: { id: number; kind: string; status: "queued" | "running" | "done" | "failed" | "waiting_agent" | "cancelled"; query: string; log: string[]; aiScored: boolean; profileName: string | null; estimate: { usdTypical?: number } | null; costUsd: number | null; runs?: { source: string; found: number; error: string | null }[]; planned?: string[]; progress?: JobProgress | null; startedAt: string; finishedAt: string | null } | null;
   rejected: { id: number; name: string; domain: string; city: string | null; score: number }[];
   added: { id: string; name: string; domain: string; city: string | null; score: number; leadId: string | null }[];
-  candidates: { id: number; name: string; domain: string; city: string | null; source: string; evidence: string | null; score: number; aiReason: string | null; agentLog: AgentLog | null; existing: boolean; barterWith: BarterOrg[]; breakdown: BreakdownItem[] | null; profile: CompanyProfileDto | null }[];
+  candidates: { id: number; name: string; domain: string; city: string | null; source: string; evidence: string | null; score: number; aiReason: string | null; agentLog: AgentLog | null; existing: boolean; barterWith: BarterOrg[]; breakdown: BreakdownItem[] | null; profile: CompanyProfileDto | null; foundBy?: { source: string; query: string }[] }[];
 }
 
 /** وضعیت زندهٔ هر منبع: در حال اجرا، موفق (با تعداد یافته‌ها) یا خطا؛ جایگزین خواندن لاگ متنی. */

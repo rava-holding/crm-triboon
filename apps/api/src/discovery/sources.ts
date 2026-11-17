@@ -2,7 +2,8 @@ import { normalizeDomain, faNum } from "@triboon/shared";
 import { safeFetch } from "../lib/safe-fetch";
 
 /** rank: جایگاه در نتایج همان عبارت (از صفر)؛ فقط برای گوگل پر می‌شود. */
-export interface FoundShop { name: string; city: string | null; domain: string; source: string; evidence: string; rank?: number }
+export interface FoundShop { name: string; city: string | null; domain: string; source: string; evidence: string; rank?: number;
+  /** عبارت(های) جست‌وجویی که این فروشگاه را آورد (برای «با کدام جست‌وجو پیدا شد؟») */ queries?: string[] }
 
 const UA = "Mozilla/5.0 (compatible; TriboonBarter/1.0)";
 const get = (url: string, ms = 15_000, signal?: AbortSignal) => fetch(url, { headers: { "user-agent": UA, accept: "application/json,text/html" }, signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(ms)]) : AbortSignal.timeout(ms) });
