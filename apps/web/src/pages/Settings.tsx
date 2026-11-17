@@ -50,7 +50,7 @@ export default function SettingsPage() {
         <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="جست‌وجو در همهٔ تنظیمات"
           placeholder="جست‌وجو در همهٔ تنظیمات؛ مثلاً گوگل، کمیسیون، کاربر، ایمیل…" className="field rounded-full! py-2.5! pr-11! text-[12.5px]" />
       </div>
-      <div className="grid gap-5 lg:grid-cols-[232px_minmax(0,1fr)] lg:items-start">
+      <div className="grid gap-5 lg:grid-cols-[188px_minmax(0,1fr)] lg:items-start">
       <nav ref={navRef} aria-label="بخش‌های تنظیمات"
         className="relative flex gap-1.5 overflow-x-auto scroll-smooth [scrollbar-width:none] lg:sticky lg:top-24 lg:flex-col lg:gap-0.5 lg:overflow-visible lg:rounded-3xl lg:border lg:border-navy/8 lg:bg-panel/60 lg:p-2 [&::-webkit-scrollbar]:hidden">
         {tabs.map((t) => (
