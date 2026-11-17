@@ -4,6 +4,7 @@ import type { AppDeps } from "../context";
 import { aiConfig, queryModelOverride, spentTodayUsd } from "../ai/llm";
 import { aiUsage, discoveryCandidates, discoveryJobs } from "../db/schema";
 import { readSetting } from "../routes/settings";
+import { providerModel, roleForPurpose } from "../ai/providers";
 import { AI_BATCH } from "../scoring/rank";
 import { listAiModels } from "./aisearch";
 import { collectInternalCandidates } from "./history";
@@ -98,6 +99,19 @@ export async function estimateDiscovery(deps: AppDeps, requestId: number, cfg: S
   const pModel = opts.profileModel ?? (await queryModelOverride(deps)) ?? ai.model;
   if (top > 0) add("company_profile", "تحقیق دربارهٔ شرکت‌های برتر", pModel, Math.round(top * 0.7), history("company_profile", pModel), byTokens(pModel, 3500, 450));
 
+  // ارائه‌دهندهٔ سفارشی فعال است: اجرا با مدل‌های نقش او انجام می‌شود (نه شناسه‌های OpenRouter) و هزینهٔ دلاری ندارد
+  if (ai.provider) {
+    const p = ai.provider;
+    const seenSearch = items.findIndex((i) => i.step.startsWith("ai_search"));
+    for (let k = items.length - 1; k >= 0; k--) {
+      const it = items[k];
+      const purpose = it.step.startsWith("ai_search") ? "ai_search" : it.step;
+      // فقط یک جست‌وجوی هوش مصنوعی اجرا می‌شود (runner فقط مدل اول را می‌گیرد)
+      if (purpose === "ai_search" && k !== seenSearch) { items.splice(k, 1); continue; }
+      const model = providerModel(p, roleForPurpose(purpose));
+      items[k] = { ...it, model, usd: 0, basis: "price", ...(purpose === "ai_search" ? { step: `ai_search:${model}`, label: `جست‌وجوی هوش مصنوعی «${model}»` } : {}) };
+    }
+  }
   const typical = round(items.reduce((s, i) => s + i.usd, 0));
   const fromHistory = items.some((i) => i.basis === "history");
   // تاریخچه دقیق‌تر است و بازه را باریک‌تر می‌کند

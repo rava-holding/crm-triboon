@@ -31,6 +31,7 @@ import { OverridesSchema } from "../scoring/schema";
 import { estimateDiscovery, dailyCapRemainingUsd } from "../discovery/estimate";
 import { generateQuestions } from "../discovery/clarify";
 import { aiConfig, queryModelOverride } from "../ai/llm";
+import { providerModel, roleForPurpose } from "../ai/providers";
 import type { ScoringConfig } from "@triboon/shared";
 
 /** مدل مرحلهٔ آماده‌سازی (عبارت‌ها و سوال‌های روشن‌ساز) که کاربر کنار دکمهٔ پیشنهاد انتخاب کرده؛ خالی = تنظیمات سیستم. روی جست‌وجوی فروشگاه و امتیازدهی اثری ندارد. */
@@ -131,17 +132,21 @@ export function discoveryRoutes(deps: AppDeps) {
       const plan = await prepareQueries(deps, requestId, forQuery, false, { model: queryModel });
       const questions = plan.specific ? null : await generateQuestions(deps, requestId, forQuery, plan.reason, { model: queryModel });
       const estimate = await estimateDiscovery(deps, requestId, cfg, { phrases: plan.queries.length || undefined, generateQueries: !plan.specific, queryModel, scoringModel: models?.scoring, profileModel: models?.profile });
+      // با ارائه‌دهندهٔ سفارشی فعال، مدل هر مرحله را نقش‌های او تعیین می‌کند و انتخاب کاربر اثری ندارد
+      const pv = (await aiConfig(deps))?.provider ?? null;
+      const pvModel = (purpose: string) => providerModel(pv!, roleForPurpose(purpose));
       return c.json({
+        provider: pv?.name ?? null,
         mode: "builtin", vague: !plan.specific, reason: plan.reason, questions: questions?.questions ?? [], questionsSource: questions?.source ?? null,
         queries: plan.queries, estimate, dailyCapRemainingUsd: await dailyCapRemainingUsd(deps), needsConfirm: estimate.usdTypical > 0,
         searchCredits: await searchCreditsEstimate(deps, cfg, plan.queries.length),
         // مدل مؤثر هر مرحله (برای نمایش در انتخابگرها) و مدل‌های جست‌وجوی این اجرا
-        models: { query: queryModel ?? (await queryModelOverride(deps)) ?? (await aiConfig(deps))?.model ?? null, scoring: models?.scoring ?? (await aiConfig(deps))?.model ?? null, profile: models?.profile ?? (await queryModelOverride(deps)) ?? (await aiConfig(deps))?.model ?? null },
-        searchModels: cfg.sources.ai ? cfg.sources.aiModels : [],
+        models: pv ? { query: pvModel("query_gen"), scoring: pvModel("discovery_score"), profile: pvModel("company_profile") } : { query: queryModel ?? (await queryModelOverride(deps)) ?? (await aiConfig(deps))?.model ?? null, scoring: models?.scoring ?? (await aiConfig(deps))?.model ?? null, profile: models?.profile ?? (await queryModelOverride(deps)) ?? (await aiConfig(deps))?.model ?? null },
+        searchModels: pv ? (cfg.sources.ai ? [pvModel("ai_search")] : []) : cfg.sources.ai ? cfg.sources.aiModels : [],
         webResults: cfg.sources.webResults ?? WEB_RESULTS_DEFAULT,
         // مدل‌های جست‌وجوی این اجرا که دفعهٔ قبل از این سرور ۴۰۳ گرفتند
-        blockedModels: cfg.sources.ai ? cfg.sources.aiModels.filter((m) => problems.has(m)) : [],
-        modelProblems: Object.fromEntries(cfg.sources.ai ? cfg.sources.aiModels.filter((m) => problems.has(m)).map((m) => [m, problems.get(m)!]) : []),
+        blockedModels: pv ? [] : cfg.sources.ai ? cfg.sources.aiModels.filter((m) => problems.has(m)) : [],
+        modelProblems: Object.fromEntries(!pv && cfg.sources.ai ? cfg.sources.aiModels.filter((m) => problems.has(m)).map((m) => [m, problems.get(m)!]) : []),
       });
     })
 
@@ -468,7 +473,8 @@ export function discoveryRoutes(deps: AppDeps) {
       return c.json({
         mode: String(await readSetting(db, "discovery.mode")),
         // مدلی که اگر کاربر چیزی انتخاب نکند عبارت‌ها و سوال‌ها با آن ساخته می‌شود
-        defaultQueryModel: (await queryModelOverride(deps)) ?? (await aiConfig(deps))?.model ?? null,
+        defaultQueryModel: (await aiConfig(deps))?.provider ? providerModel((await aiConfig(deps))!.provider!, "light") : (await queryModelOverride(deps)) ?? (await aiConfig(deps))?.model ?? null,
+        provider: (await aiConfig(deps))?.provider?.name ?? null,
         searchQueries: forQuery?.searchQueries ?? [],
         effectiveQueries: forQuery ? resolveQueries(forQuery) : [],
         job: job ? { id: job.id, kind: job.kind, status: job.status, query: job.query, log: job.log, aiScored: job.aiScored, profileId: job.profileId, profileName: profileName, runs, progress: job.progress ?? null, planned: ((job.checkpoint as { planned?: string[] } | null)?.planned ?? []), estimate: job.estimate ?? null, costUsd: job.costUsd != null ? Number(job.costUsd) : null, extras: job.profileSnapshot ? { extraQueries: sanitizeConfig(job.profileSnapshot).extraQueries, fetchSites: sanitizeConfig(job.profileSnapshot).fetchSites } : null, startedAt: job.startedAt.toISOString(), finishedAt: job.finishedAt?.toISOString() ?? null } : null,

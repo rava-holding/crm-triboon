@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import { AiError, aiConfig, chatJson, queryModelOverride, spentTodayUsd } from "../ai/llm";
+import { PROVIDER_ROLES, providerModel } from "../ai/providers";
 import { searchModelProblems } from "../discovery/availability";
 import { readSecret, readSetting } from "./settings";
 import { rawWebSearch } from "../discovery/websearch";
@@ -73,6 +74,12 @@ export function integrationRoutes(deps: AppDeps) {
       const cfg = await aiConfig(deps);
       const roles = new Map<string, string[]>();
       const add = (m: string | null | undefined, role: string) => { if (m?.trim()) roles.set(m.trim(), [...(roles.get(m.trim()) ?? []), role]); };
+      // ارائه‌دهندهٔ سفارشی فعال: فقط مدل‌های نقش‌های او استفاده می‌شوند و سابقهٔ ۴۰۳ مدل‌های OpenRouter بی‌ربط است
+      if (cfg?.provider) {
+        const label: Record<string, string> = { main: "اصلی", light: "کارهای سبک", suggest: "پیشنهاد هوشمند", search: "جست‌وجوی وب" };
+        for (const r of PROVIDER_ROLES) add(providerModel(cfg.provider, r), label[r]);
+        return c.json({ configured: true, provider: cfg.provider.name, models: [...roles].map(([id, r]) => ({ id, roles: r, blocked: false })) });
+      }
       add(cfg?.model, "اصلی");
       add(await queryModelOverride(deps), "کارهای سبک");
       add(String(await readSetting(deps.db, "ai.fallbackModel") ?? ""), "پشتیبان");
@@ -135,6 +142,7 @@ export function integrationRoutes(deps: AppDeps) {
       const started = Date.now();
       const body = z.object({ model: z.string().trim().regex(/^[\w.\-:/@]{3,100}$/).optional() }).safeParse(await c.req.json().catch(() => ({})));
       if (!body.success) fail(400, "شناسهٔ مدل نامعتبر است");
+      if (body.data.model && (await aiConfig(deps))?.provider) fail(400, "با ارائه‌دهندهٔ سفارشی فعال، تست مدل مشخص ممکن نیست؛ مدل‌ها را در تب هوش مصنوعی تنظیم کنید یا ارائه‌دهنده را غیرفعال کنید");
       try {
         const reply = await chatJson(deps, "test", "Reply with JSON only: {\"ok\":true}", "ping", { timeoutMs: 30_000, model: body.data.model }) as { ok?: boolean };
         return c.json({ ok: reply.ok === true, status: reply.ok === true ? "ok" : "error", message: reply.ok === true ? "اتصال برقرار است" : "پاسخ غیرمنتظره", ms: Date.now() - started });
@@ -152,6 +160,7 @@ export function integrationRoutes(deps: AppDeps) {
     .post("/ai/compare", requirePerm("settings.manage"), async (c) => {
       const body = await parseBody(c, z.object({ requestId: z.number().int().positive(), models: z.array(z.string().trim().min(3).max(100)).min(1).max(5), limit: z.number().int().min(3).max(40).optional() }));
       if (!(await aiConfig(deps))) fail(400, "اول کلید OpenRouter و یک مدل پیش‌فرض را در تنظیمات وارد کنید");
+      if ((await aiConfig(deps))?.provider) fail(400, "مقایسهٔ مدل‌ها فقط روی OpenRouter ممکن است؛ اول ارائه‌دهندهٔ سفارشی را غیرفعال کنید");
       const { db } = deps;
       const [req] = await db.select({ title: barterRequests.title }).from(barterRequests).where(eq(barterRequests.id, body.requestId));
       if (!req) fail(404, "نیاز پیدا نشد");
