@@ -46,14 +46,15 @@ export default function SettingsPage() {
 
   return (
     <div className="space-y-5">
-      <div className="relative">
-        <Search size={15} className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 text-mist/70" />
-        <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="جست‌وجو در همهٔ تنظیمات"
-          placeholder="جست‌وجو در همهٔ تنظیمات؛ مثلاً گوگل، کمیسیون، کاربر، ایمیل…" className="field rounded-full! py-2.5! pr-11! text-[12.5px]" />
-      </div>
       <div className="grid gap-5 lg:grid-cols-[188px_minmax(0,1fr)] lg:items-start">
+      <aside className="space-y-3 lg:sticky lg:top-24 lg:space-y-2 lg:rounded-3xl lg:border lg:border-navy/8 lg:bg-panel/60 lg:p-2">
+        <div className="relative">
+          <Search size={14} className="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 text-mist/70" />
+          <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="جست‌وجو در همهٔ تنظیمات"
+            placeholder="جست‌وجو" title="جست‌وجو در همهٔ تنظیمات؛ مثلاً گوگل، کمیسیون، کاربر، ایمیل" className="field rounded-full! py-2.5! pr-10! text-[12.5px] lg:rounded-xl! lg:py-2! lg:text-[12px]" />
+        </div>
       <nav ref={navRef} aria-label="بخش‌های تنظیمات"
-        className="relative flex gap-1.5 overflow-x-auto scroll-smooth [scrollbar-width:none] lg:sticky lg:top-24 lg:flex-col lg:gap-0.5 lg:overflow-visible lg:rounded-3xl lg:border lg:border-navy/8 lg:bg-panel/60 lg:p-2 [&::-webkit-scrollbar]:hidden">
+        className="relative flex gap-1.5 overflow-x-auto scroll-smooth [scrollbar-width:none] lg:flex-col lg:gap-0.5 lg:overflow-visible [&::-webkit-scrollbar]:hidden">
         {tabs.map((t) => (
           <NavLink key={t.to} to={t.to}
             className={({ isActive }) => `group relative flex shrink-0 items-center gap-2.5 rounded-full px-4 py-2 text-[12px] font-extrabold transition lg:gap-3 lg:rounded-xl lg:px-3 lg:py-2.5 lg:text-[12.5px] ${
@@ -66,12 +67,13 @@ export default function SettingsPage() {
           </NavLink>
         ))}
       </nav>
+      </aside>
       <div className="min-w-0">
       {nq ? (
         <div className="space-y-4">
           {tabHits.length > 0 && (
             <section className="glass rounded-3xl p-4 sm:p-5">
-              <h2 className="mb-3 text-[13.5px] font-black text-navy-deep">بخش‌های تنظیمات</h2>
+              <h2 className="mb-3 text-[14px] font-black text-navy-deep">بخش‌های تنظیمات</h2>
               <div className="flex flex-wrap gap-2">
                 {tabHits.map((t) => (
                   <NavLink key={t.to} to={t.to} onClick={() => setQuery("")} className="flex items-center gap-2 rounded-full bg-surface px-4 py-2 text-[12px] font-extrabold text-navy hover:bg-mint/10 hover:text-mint-deep">
@@ -124,7 +126,7 @@ function PurposesTab() {
   return (
     <section className="glass rounded-3xl space-y-4 p-5">
       <div>
-        <h2 className="text-[15px] font-black text-navy-deep">هدف‌های نیاز</h2>
+        <h2 className="text-[14px] font-black text-navy-deep">هدف‌های نیاز</h2>
         <p className="mt-1 text-[11.5px] font-bold leading-6 text-mist">هدف فقط یک برچسب روی نیاز است و در محاسبه‌ها اثری ندارد. هدف غیرفعال در فرم ثبت نیاز دیده نمی‌شود، ولی نیازهای قبلی‌اش دست‌نخورده می‌مانند.</p>
       </div>
       <form onSubmit={(e) => { e.preventDefault(); if (label.trim().length >= 2) add.mutate(); }} className="flex gap-2">
@@ -328,7 +330,7 @@ function GeneralTab({ query = "", quiet = false }: { query?: string; quiet?: boo
       )}
       {sections.map((sec) => (
         <section key={sec} className="glass rounded-3xl p-4 sm:p-5">
-          <h2 className="mb-3 text-[13.5px] font-black text-navy-deep">{SETTING_SECTIONS[sec]}</h2>
+          <h2 className="mb-3 text-[14px] font-black text-navy-deep">{SETTING_SECTIONS[sec]}</h2>
           <div className="space-y-4">
             {rows(sec).map((s) => (
               <SettingRow key={s.def.key} setting={s} editable={editable} />
@@ -360,7 +362,7 @@ function MailPanel({ editable }: { editable: boolean }) {
   const err = test.error instanceof ApiError ? test.error.message : undefined;
   return (
     <section className="glass rounded-3xl p-4 sm:p-5">
-      <h2 className="mb-3 text-[13.5px] font-black text-navy-deep">ایمیل (SMTP)</h2>
+      <h2 className="mb-3 text-[14px] font-black text-navy-deep">ایمیل (SMTP)</h2>
       <div className="space-y-3 rounded-2xl bg-surface/50 p-3">
         <p className="text-[11.5px] font-bold text-mist">
           {status.data?.configured ? `متصل به ${status.data.host} · فرستنده ${status.data.from}` : "SMTP روی سرور تنظیم نشده است (متغیرهای SMTP_* در .env.production)."}
@@ -421,6 +423,7 @@ function AiUsageReport() {
                     <div key={x.id} className="flex flex-wrap items-center gap-x-3 gap-y-0.5 border-t border-navy/8 py-1.5 text-[10.5px] font-bold text-navy">
                       <span className="text-mist">{fmtDate(new Date(x.at))} {fmtTime(new Date(x.at))}</span>
                       <span>{PURPOSE_FA[x.purpose] ?? x.purpose}</span>
+                      {x.provider && <Chip tone="sky">{x.provider}</Chip>}
                       {x.requestCode && <Chip tone="vio">{x.requestCode}</Chip>}
                       <span dir="ltr" className="text-mist">{x.model}</span>
                       <span className="ms-auto" dir="ltr">{faNum(x.promptTokens)}+{faNum(x.completionTokens)} tok · {usd(x.costUsd)}</span>
