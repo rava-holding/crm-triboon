@@ -361,8 +361,10 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
     // «رتبه در نتایج» فقط از گوگل؛ ترتیب فروشگاه‌ها در ترب/ایمالز/هوش مصنوعی رتبهٔ جست‌وجو نیست
     const rank: number | null = (s.source === "google" || s.source === "serpapi") && s.rank != null ? s.rank : null;
     const cur = byDomain.get(s.domain);
-    if (!cur) byDomain.set(s.domain, { name: s.name, domain: s.domain, city: s.city, sources: [s.source], rank, evidence: s.evidence ? [s.evidence] : [] });
+    const by = (s.queries ?? []).map((query) => ({ source: s.source, query }));
+    if (!cur) byDomain.set(s.domain, { name: s.name, domain: s.domain, city: s.city, sources: [s.source], rank, evidence: s.evidence ? [s.evidence] : [], foundBy: by });
     else {
+      for (const b of by) if (!(cur.foundBy ??= []).some((x) => x.source === b.source && x.query === b.query)) cur.foundBy.push(b);
       if (!cur.sources.includes(s.source)) cur.sources.push(s.source);
       if (rank != null) cur.rank = Math.min(cur.rank ?? rank, rank);
       if (s.evidence && !cur.evidence.includes(s.evidence)) cur.evidence.push(s.evidence);

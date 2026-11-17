@@ -9,3 +9,12 @@ describe("search phrase cap", () => {
     expect(cleanQueries(["کارت گرافیک", "کارت  گرافیک", "x"])).toEqual(["کارت گرافیک"]);
   });
 });
+
+import { hitsToShops } from "./discovery/websearch";
+describe("found-by tracking for web sources", () => {
+  it("tags each shop with the phrase that found it", () => {
+    const shops = hitsToShops([{ link: "https://shop.ir/p", title: "فروشگاه الف - کارت گرافیک" }], "google", "RX 9070 GRE");
+    expect(shops[0].queries).toEqual(["RX 9070 GRE"]);
+    expect(hitsToShops([{ link: "https://shop.ir/p", title: "x" }], "google")[0].queries).toBeUndefined();
+  });
+});

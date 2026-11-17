@@ -10,6 +10,8 @@ import { isForeignDomain, isMarketplace, type FoundShop } from "./sources";
 export const maxShopsFor = (webResults: number) => Math.min(60, Math.max(15, Math.round(webResults * 3)));
 /** حداکثر پرسش هم‌زمان به یک مدل (یک پرسش برای هر عبارت) */
 const PHRASE_PARALLEL = 4;
+/** سقف عبارت‌هایی که هر مدل جست‌وجو می‌کند؛ هر عبارت یک پرسش جدا با وب‌سرچ (هزینهٔ دلاری) است. */
+export const AI_MAX_PHRASES = 8;
 /** بودجهٔ زمانی کل جست‌وجوی یک مدل؛ عبارتی که تا آن موقع جواب نداد رها می‌شود و نتیجهٔ بقیه می‌ماند */
 const aiBudgetMs = () => Number(process.env.DISCOVERY_AI_BUDGET_MS ?? 90_000);
 const raceAbort = <T,>(signal: AbortSignal, p: Promise<T>) => new Promise<T>((resolve, reject) => {
@@ -43,7 +45,7 @@ async function verifyAll(domains: string[], signal?: AbortSignal): Promise<Set<s
   return ok;
 }
 
-type Hit = { name: string; city: string | null; domain: string; source: string; evidence: string };
+type Hit = { name: string; city: string | null; domain: string; source: string; evidence: string; queries?: string[] };
 
 /**
  * یک مدل OpenRouter را با افزونهٔ وب‌سرچ اجرا می‌کند و فروشگاه‌های پیشنهادی را برمی‌گرداند.
@@ -54,7 +56,7 @@ type Hit = { name: string; city: string | null; domain: string; source: string; 
  */
 export async function searchWithAiModel(deps: AppDeps, model: string, need: RequestForQuery, queries: string[], requestId: number, log: (m: string) => void, extra: { signal?: AbortSignal; jobId?: number; onCost?: (usd: number) => void; webResults?: number; /** هر عبارت که تمام شد، فروشگاه‌هایش همان لحظه برای نمایش زنده می‌آید */ onShops?: (shops: Hit[]) => void } = {}): Promise<FoundShop[]> {
   const webResults = Math.min(WEB_RESULTS_MAX, Math.max(WEB_RESULTS_MIN, Math.round(extra.webResults ?? WEB_RESULTS_DEFAULT)));
-  const phrases = queries.length ? queries.slice(0, PHRASE_PARALLEL).map((q) => [q]) : [[]];
+  const phrases = queries.length ? queries.slice(0, AI_MAX_PHRASES).map((q) => [q]) : [[]];
   const merged = new Map<string, Hit>();
   let firstError: unknown = null, failed = 0;
   const next = { i: 0 };
@@ -71,8 +73,11 @@ export async function searchWithAiModel(deps: AppDeps, model: string, need: Requ
           const tagged = mine[0] ? `«${mine[0]}»: ${h.evidence}` : h.evidence;
           const had = merged.get(h.domain);
           // فروشگاهی که با چند عبارت پیدا شد، شاهد هر عبارت را نگه می‌دارد تا مدل امتیازدهی بداند چه چیزهایی دارد
-          if (!had) merged.set(h.domain, { ...h, evidence: tagged });
-          else if (!had.evidence.includes(tagged)) had.evidence = `${had.evidence} | ${tagged}`.slice(0, 700);
+          if (!had) merged.set(h.domain, { ...h, evidence: tagged, queries: mine[0] ? [mine[0]] : undefined });
+          else {
+            if (!had.evidence.includes(tagged)) had.evidence = `${had.evidence} | ${tagged}`.slice(0, 700);
+            if (mine[0] && !had.queries?.includes(mine[0])) had.queries = [...(had.queries ?? []), mine[0]];
+          }
         }
       } catch (e) {
         if (extra.signal?.aborted) throw e;

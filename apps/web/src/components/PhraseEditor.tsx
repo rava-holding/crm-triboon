@@ -82,6 +82,7 @@ export function PhraseEditor({ ctl, autoFocus = false }: { ctl: PhrasesCtl; auto
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[10.5px] font-bold text-mist">
         {ctl.usedModel && <span>آخرین پیشنهاد با مدل <span dir="ltr" className="font-extrabold text-navy">{ctl.usedModel}</span> ساخته شد.</span>}
         {lines.length > 0 && <span>{faCount(lines.length)} عبارت</span>}
+        {lines.length > 8 && <span className="text-gold-deep">هوش مصنوعی ۸ عبارت اول را می‌خواند؛ گوگل و Exa همه را.</span>}
         {!lines.length && <span>خالی بماند، خودکار از عنوان نیاز ساخته می‌شود.</span>}
       </div>
       {ctl.vagueReason !== null && <p className="rounded-xl bg-gold/12 px-3 py-2 text-[11px] font-bold leading-5 text-gold-deep">این نیاز برای جست‌وجو مبهم است{ctl.vagueReason ? `: ${ctl.vagueReason}` : ""}. عبارت دقیق‌تر بنویسید.</p>}

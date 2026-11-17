@@ -9,12 +9,12 @@ const SOCIAL = /(^|\.)(instagram|facebook|twitter|x|linkedin|youtube|aparat|tele
 export interface WebHit { link: string; title: string }
 
 /** نتایج جست‌وجو → فروشگاه‌های کاندید (دامنهٔ یکتا، بدون شبکه‌های اجتماعی؛ بازارچه‌ها در runner حذف می‌شوند). */
-export function hitsToShops(hits: WebHit[], source: string, _query?: string): FoundShop[] {
+export function hitsToShops(hits: WebHit[], source: string, query?: string): FoundShop[] {
   const out = new Map<string, FoundShop>();
   for (const h of hits) {
     const domain = normalizeDomain(h.link);
     if (!domain || SOCIAL.test(domain) || out.has(domain)) continue;
-    out.set(domain, { name: h.title.replace(/\s+[-|–].*$/, "").trim().slice(0, 120) || domain, city: null, domain, source, evidence: h.title.slice(0, 200) });
+    out.set(domain, { name: h.title.replace(/\s+[-|–].*$/, "").trim().slice(0, 120) || domain, city: null, domain, source, evidence: h.title.slice(0, 200), ...(query ? { queries: [query] } : {}) });
   }
   return [...out.values()];
 }

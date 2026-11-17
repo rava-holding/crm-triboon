@@ -11,6 +11,8 @@ import { fetchSites } from "./site";
 export interface RawCandidate {
   name: string; domain: string; city?: string | null;
   sources: string[]; rank: number | null; evidence: string[];
+  /** با کدام منبع و عبارت پیدا شد (فقط برای نمایش در کشو) */
+  foundBy?: { source: string; query: string }[];
   /** چند منبع در این کشف جست‌وجو شد */
   searchedSources?: number;
   existingSupplierId?: string | null;
@@ -51,7 +53,7 @@ export async function buildFacts(deps: AppDeps, requestId: number, raws: RawCand
   const need = await loadNeed(deps.db, requestId);
   await attachCatalogContext(deps, raws);
   return raws.map((r) => {
-    const base: CandidateFacts = { name: r.name, domain: r.domain, city: r.city ?? null, sources: r.sources, searchedSources: r.searchedSources, rank: r.rank, evidence: r.evidence, siteText: r.siteText ?? null, external: r.external, seo: r.seo ?? undefined, seoNote: r.seoNote ?? null, contextText: r.profileText ?? null };
+    const base: CandidateFacts = { name: r.name, domain: r.domain, city: r.city ?? null, sources: r.sources, searchedSources: r.searchedSources, rank: r.rank, evidence: r.evidence, foundBy: r.foundBy, siteText: r.siteText ?? null, external: r.external, seo: r.seo ?? undefined, seoNote: r.seoNote ?? null, contextText: r.profileText ?? null };
     const inn = r.existingSupplierId ? internal.get(r.existingSupplierId) : undefined;
     // برای تأمین‌کنندهٔ موجود، شاهد وب با محصولات ثبت‌شده‌اش ترکیب می‌شود
     const merged: CandidateFacts = inn ? { ...inn, ...base, name: r.name, evidence: [...r.evidence, ...(inn.evidence ?? [])], contextText: [inn.contextText, r.profileText].filter(Boolean).join(" ") || null } : base;
