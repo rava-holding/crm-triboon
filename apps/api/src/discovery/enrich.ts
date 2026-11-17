@@ -12,6 +12,8 @@ import { htmlAnchors } from "../lib/safe-fetch";
 const FRESH_MS = 30 * 86_400_000;
 const CONCURRENCY = 3;
 const MAX_PAGES = 4;
+/** بیشترین زمانی که یک کشف برای تحقیق شرکت‌ها صبر می‌کند */
+const NOW_BUDGET_MS = 150_000;
 
 const FA_DIGITS = "۰۱۲۳۴۵۶۷۸۹", AR_DIGITS = "٠١٢٣٤٥٦٧٨٩";
 const latinDigits = (s: string) => s.replace(/[۰-۹٠-٩]/g, (d) => String(FA_DIGITS.includes(d) ? FA_DIGITS.indexOf(d) : AR_DIGITS.indexOf(d)));
@@ -165,6 +167,33 @@ export async function enrichMany(deps: AppDeps, items: { domain: string; name: s
     for (let i = 0; i < todo.length; i += CONCURRENCY) await Promise.all(todo.slice(i, i + CONCURRENCY).map((t) => enrichDomain(deps, t.domain, t.name, opts.requestId, opts.model)));
   })().catch((e) => console.error("ساخت پروفایل شرکت ناموفق:", e));
   return todo.length;
+}
+
+/** مثل enrichMany ولی تا پایان تحقیق صبر می‌کند (برای مرحلهٔ پیش از امتیازدهی کشف)؛ تعداد شرکت‌های تازه‌تحقیق‌شده را برمی‌گرداند. */
+export async function enrichManyNow(deps: AppDeps, items: { domain: string; name: string }[], opts: { requestId?: number; model?: string; signal?: AbortSignal; onProgress?: (done: number, total: number) => void } = {}) {
+  if (!items.length) return 0;
+  const domains = items.map((i) => i.domain);
+  const stale = new Date(Date.now() - FRESH_MS);
+  const known = await deps.db.select({ domain: companyProfiles.domain, status: companyProfiles.status, updatedAt: companyProfiles.updatedAt }).from(companyProfiles).where(inArray(companyProfiles.domain, domains));
+  const fresh = new Set(known.filter((p) => p.status === "pending" || (p.status === "done" && p.updatedAt > stale)).map((p) => p.domain));
+  const todo = items.filter((i) => !fresh.has(i.domain));
+  if (!todo.length) return 0;
+  await deps.db.insert(companyProfiles).values(todo.map((t) => ({ domain: t.domain, name: t.name, status: "pending" })))
+    .onConflictDoUpdate({ target: companyProfiles.domain, set: { status: "pending", error: null, updatedAt: new Date() } });
+  let done = 0, i = 0;
+  const deadline = Date.now() + NOW_BUDGET_MS;
+  for (; i < todo.length; i += CONCURRENCY) {
+    if (opts.signal?.aborted || Date.now() > deadline) break;
+    await Promise.all(todo.slice(i, i + CONCURRENCY).map(async (t) => { await enrichDomain(deps, t.domain, t.name, opts.requestId, opts.model); opts.onProgress?.(++done, todo.length); }));
+  }
+  // بودجهٔ زمانی تمام شد (سایت‌های کند): بقیه مثل قبل در پس‌زمینه ادامه می‌دهند تا کشف بیش از این معطل نماند؛ لغو کشف آن‌ها را رها می‌کند
+  if (i < todo.length && !opts.signal?.aborted) {
+    const rest = todo.slice(i);
+    void (async () => { for (let k = 0; k < rest.length; k += CONCURRENCY) await Promise.all(rest.slice(k, k + CONCURRENCY).map((t) => enrichDomain(deps, t.domain, t.name, opts.requestId, opts.model))); })().catch((e) => console.error("ساخت پروفایل شرکت ناموفق:", e));
+  } else if (opts.signal?.aborted) {
+    await deps.db.update(companyProfiles).set({ status: "failed", error: "کشف لغو شد", updatedAt: new Date() }).where(and(inArray(companyProfiles.domain, todo.slice(i).map((t) => t.domain)), eq(companyProfiles.status, "pending")));
+  }
+  return done;
 }
 
 /** بعد از هر کشف: کاندیدهای برتر تا سقف تنظیم‌شده. */

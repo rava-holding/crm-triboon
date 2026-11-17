@@ -112,6 +112,8 @@ describe.skipIf(!url)("web discovery with AI scoring", () => {
     await db.execute(sql`update scoring_profiles set config = jsonb_set(config, '{fetchSites}', 'false'::jsonb) where is_default`);
     await db.insert(users).values({ username: "sara", name: "سارا", role: "specialist", passwordHash: await hashPassword("sara-pass-123") });
     [admin, sara] = await Promise.all([login("admin", "admin-pass-123"), login("sara", "sara-pass-123")]);
+    // این تست‌ها تحقیق شرکت‌ها را نمی‌سنجند (شبکهٔ ساختگی است و تحقیق اکنون پیش از امتیازدهی صبر می‌شود)
+    await call("/settings/discovery.enrichTop", { method: "PUT", cookie: admin, body: { value: 0 } });
     reqId = (await json(await call("/requests", { method: "POST", cookie: sara, body: { title: "میکروفون" } }))).id;
   });
   afterAll(() => close());

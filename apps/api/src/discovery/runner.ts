@@ -9,12 +9,13 @@ import { isForeignDomain, isMarketplace, searchEmalls, searchGenericPage, search
 import { aiCriteria, applyOverrides, needsSiteText, sanitizeConfig, type ScoringOverrides, faNum } from "@triboon/shared";
 import { loadProfile } from "../scoring/profiles";
 import { aiConfig, queryModelOverride } from "../ai/llm";
+import { providerModel } from "../ai/providers";
 import { searchWithAiModel } from "./aisearch";
 import { blockedSearchModels } from "./availability";
 import { ProgressTracker } from "./progress";
 import { MARKETPLACE_QUERIES, loadRequestForQuery, resolveQueries } from "./queries";
 import { loadNeed } from "../scoring/need";
-import { enrichTopCandidates } from "./enrich";
+import { enrichManyNow } from "./enrich";
 import { collectInternalCandidates, INTERNAL_MAX } from "./history";
 import { inferRequestProducts } from "../catalog/suggest";
 import { attachSeoFacts } from "../scoring/seo";
@@ -271,7 +272,9 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
     else {
       aiNeed = (await loadRequestForQuery(deps, requestId)) ?? { title, product: null, category: null, description: null, searchQueries: queries };
       // با ارائه‌دهندهٔ سفارشی فعال همهٔ مدل‌ها به یک مدل جست‌وجوی او می‌رسند؛ چند اجرای یکسان فقط هزینه است
-      const models = (await aiConfig(deps))?.provider ? src.aiModels.slice(0, 1) : src.aiModels;
+      // و نام منبع (که روی کارت‌ها و کشو دیده می‌شود) همان مدل واقعی جست‌وجوی ارائه‌دهنده است، نه شناسهٔ OpenRouter پروفایل
+      const pv = (await aiConfig(deps))?.provider;
+      const models = pv ? [providerModel(pv, "search")] : src.aiModels;
       for (const m of models) tasks.push(aiTask(m));
     }
   }
@@ -422,6 +425,39 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
     tracker.finish("sites");
   } else tracker.skip("sites", fresh.length ? "خواندن سایت‌ها در این پروفایل خاموش است" : "فروشگاهی برای ادامه نبود");
   checkpoint();
+  // ترتیب تازه: اول همهٔ داده‌ها جمع می‌شود (بک‌لینک و رپورتاژ، تحقیق شرکت‌ها) و امتیازدهی آخرین مرحلهٔ تحلیل است.
+  // کاندیدهای حذف‌شدهٔ قطعی (فهرست حذف و شرط‌های الزامی) رتبهٔ اولیهٔ بدون پرسش هوشمند دارند و بررسی نمی‌شوند؛ سقف ۴۰ کاندید برای هزینه و زمان
+  const MAX_PRE = 40;
+  const pre = fresh.length ? rankAll(cfg, fresh, await buildFacts(deps, requestId, fresh), { keepExcluded: true }).filter((t) => !t.excluded).slice(0, MAX_PRE) : [];
+  // بک‌لینک/رپورتاژ: چند جست‌وجو و خواندن صفحه برای هر کاندید؛ حالا قبل از امتیازدهی و برای همهٔ کاندیدها (تا سقف)؛ فقط اگر معیارش در پروفایل روشن است
+  if (!fresh.length) tracker.skip("seo", "فروشگاهی برای بررسی نبود");
+  else if (!cfg.criteria.some((c) => c.enabled && c.kind === "seo_activity")) tracker.skip("seo", "این معیار در پروفایل امتیازدهی خاموش است");
+  else if (signal?.aborted) tracker.skip("seo", "کشف لغو شد");
+  else if (!(Number(await readSetting(db, "seo.checkTop")) > 0)) tracker.skip("seo", "تعداد کاندید برای بررسی صفر است (تنظیمات)");
+  else {
+    tracker.start("seo", "جست‌وجوی رپورتاژ و بک‌لینک");
+    const r = await attachSeoFacts(deps, pre.map((t) => ({
+      domain: t.raw.domain, name: t.raw.name,
+      set: (s) => { t.raw.seo = s; },
+      fail: (why) => { t.raw.seoNote = why; },
+    })), signal, (done, total) => tracker.step("seo", done, total, "جست‌وجوی رپورتاژ و بک‌لینک"));
+    const why = [...new Set(r.failed.map((f) => f.reason))].join("؛ ");
+    if (r.noSearch) tracker.skip("seo", "جست‌وجوی وب در تنظیمات فعال نیست؛ رپورتاژ بررسی نشد");
+    else if (r.total && !r.ok) tracker.fail("seo", `هیچ‌کدام از ${faNum(r.total)} فروشگاه بررسی نشد: ${why}`);
+    else tracker.finish("seo", `از ${faNum(r.total)} فروشگاه، ${faNum(r.ok)} بررسی شد (${faNum(r.withSignal)} با نشانهٔ لینک یا رپورتاژ)${r.failed.length ? `؛ ${faNum(r.failed.length)} ناموفق: ${why}` : ""}`);
+    if (r.failed.length) log(`بک‌لینک و رپورتاژ: ${faNum(r.failed.length)} از ${faNum(r.total)} فروشگاه بررسی نشد (${why}); کشف بعدی دوباره امتحان می‌کند`);
+  }
+  // تحقیق دربارهٔ شرکت‌ها (پروفایل: فعالیت، تماس، شبکه‌های اجتماعی) پیش از امتیازدهی تمام می‌شود تا توضیح فعالیت شرکت در پرسش امتیازدهی بیاید
+  if (!fresh.length) tracker.skip("enrich", "شرکتی برای تحقیق نبود");
+  else if (signal?.aborted) tracker.skip("enrich", "کشف لغو شد");
+  else if (!(Number(await readSetting(db, "discovery.enrichTop")) > 0)) tracker.skip("enrich", "تحقیق شرکت‌ها در تنظیمات خاموش است");
+  else {
+    tracker.start("enrich", "تحقیق دربارهٔ شرکت‌ها");
+    const done = await enrichManyNow(deps, pre.map((t) => ({ domain: t.raw.domain, name: t.raw.name })), { requestId, model: job.runModels?.profile, signal, onProgress: (d, t) => tracker.step("enrich", d, t) });
+    log(done ? `تحقیق دربارهٔ ${faNum(done)} شرکت انجام شد` : "پروفایل همهٔ شرکت‌ها از قبل تازه بود");
+    tracker.finish("enrich", done ? `${faNum(done)} شرکت تحقیق شد` : "همه قبلاً تحقیق شده بودند");
+  }
+  checkpoint();
   if (fresh.length) tracker.start("score", "امتیازدهی هوشمند");
   else tracker.skip("score", "فروشگاهی برای امتیازدهی نبود");
   let aiScored = false;
@@ -443,25 +479,6 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   }
   // نمرهٔ مرحلهٔ «امتیازدهی» اینجا تمام می‌شود؛ بک‌لینک و رپورتاژ مرحلهٔ جدا و پیدای خودش را دارد
   if (fresh.length) tracker.finish("score", `${faNum(rankAll(cfg, fresh, facts).length)} کاندید با امتیاز`);
-  // بک‌لینک/رپورتاژ: چند جست‌وجو و خواندن صفحه برای هر کاندید؛ فقط برای برترین‌ها (seo.checkTop) و فقط اگر معیارش در پروفایل روشن است
-  if (!fresh.length) tracker.skip("seo", "فروشگاهی برای بررسی نبود");
-  else if (!cfg.criteria.some((c) => c.enabled && c.kind === "seo_activity")) tracker.skip("seo", "این معیار در پروفایل امتیازدهی خاموش است");
-  else if (signal?.aborted) tracker.skip("seo", "کشف لغو شد");
-  else if (!(Number(await readSetting(db, "seo.checkTop")) > 0)) tracker.skip("seo", "تعداد کاندید برای بررسی صفر است (تنظیمات)");
-  else {
-    tracker.start("seo", "جست‌وجوی رپورتاژ و بک‌لینک");
-    const top = rankAll(cfg, fresh, facts, { keepExcluded: true }).filter((t) => !t.excluded);
-    const r = await attachSeoFacts(deps, top.map((t) => ({
-      domain: t.raw.domain, name: t.raw.name,
-      set: (s) => { t.raw.seo = s; facts[fresh.indexOf(t.raw)].seo = s; },
-      fail: (why) => { facts[fresh.indexOf(t.raw)].seoNote = why; },
-    })), signal, (done, total) => tracker.step("seo", done, total, "جست‌وجوی رپورتاژ و بک‌لینک"));
-    const why = [...new Set(r.failed.map((f) => f.reason))].join("؛ ");
-    if (r.noSearch) tracker.skip("seo", "جست‌وجوی وب در تنظیمات فعال نیست؛ رپورتاژ بررسی نشد");
-    else if (r.total && !r.ok) tracker.fail("seo", `هیچ‌کدام از ${faNum(r.total)} فروشگاه بررسی نشد: ${why}`);
-    else tracker.finish("seo", `از ${faNum(r.total)} فروشگاه، ${faNum(r.ok)} بررسی شد (${faNum(r.withSignal)} با نشانهٔ لینک یا رپورتاژ)${r.failed.length ? `؛ ${faNum(r.failed.length)} ناموفق: ${why}` : ""}`);
-    if (r.failed.length) log(`بک‌لینک و رپورتاژ: ${faNum(r.failed.length)} از ${faNum(r.total)} فروشگاه بررسی نشد (${why}); کشف بعدی دوباره امتحان می‌کند`);
-  }
   const ranked = rankAll(cfg, fresh, facts);
   if (fresh.length) {
     tracker.counts({ ranked: ranked.length });
@@ -484,10 +501,6 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
     }))).onConflictDoNothing();
   }
   if (ranked.length) tracker.finish("save", `${faNum(ranked.length)} کاندید در صف تأیید`);
-  if (ranked.length) tracker.start("enrich", "تحقیق دربارهٔ شرکت‌های برتر");
-  const researching = await enrichTopCandidates(deps, ranked.map((r) => ({ domain: r.raw.domain, name: r.raw.name })), requestId, job.runModels?.profile);
-  if (researching) { log(`تحقیق دربارهٔ ${faNum(researching)} شرکت در پس‌زمینه شروع شد`); tracker.finish("enrich", `${faNum(researching)} شرکت در پس‌زمینه ادامه دارد`); }
-  else tracker.skip("enrich", ranked.length ? "تحقیق شرکت‌ها خاموش است یا همه قبلاً تحقیق شده‌اند" : "شرکتی برای تحقیق نبود");
   checkpoint();
 
   // هزینهٔ واقعی در برابر برآوردی که کاربر دید (تحقیق شرکت در پس‌زمینه ادامه دارد و در این عدد نیست)
