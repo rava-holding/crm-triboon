@@ -50,15 +50,22 @@ export default function SettingsPage() {
         <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="جست‌وجو در همهٔ تنظیمات"
           placeholder="جست‌وجو در همهٔ تنظیمات؛ مثلاً گوگل، کمیسیون، کاربر، ایمیل…" className="field rounded-full! py-2.5! pr-11! text-[12.5px]" />
       </div>
-      <nav ref={navRef} aria-label="بخش‌های تنظیمات" className="relative flex gap-1.5 overflow-x-auto scroll-smooth [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+      <div className="grid gap-5 lg:grid-cols-[232px_minmax(0,1fr)] lg:items-start">
+      <nav ref={navRef} aria-label="بخش‌های تنظیمات"
+        className="relative flex gap-1.5 overflow-x-auto scroll-smooth [scrollbar-width:none] lg:sticky lg:top-24 lg:flex-col lg:gap-0.5 lg:overflow-visible lg:rounded-3xl lg:border lg:border-navy/8 lg:bg-panel/60 lg:p-2 [&::-webkit-scrollbar]:hidden">
         {tabs.map((t) => (
           <NavLink key={t.to} to={t.to}
-            className={({ isActive }) => `flex shrink-0 items-center gap-2 rounded-full px-4 py-2 text-[12px] font-extrabold transition ${
-              isActive ? "bg-mint/10 text-mint-deep" : "text-navy/75 hover:bg-surface/70"}`}>
-            <t.icon size={15} /> {t.label}
+            className={({ isActive }) => `group relative flex shrink-0 items-center gap-2.5 rounded-full px-4 py-2 text-[12px] font-extrabold transition lg:gap-3 lg:rounded-xl lg:px-3 lg:py-2.5 lg:text-[12.5px] ${
+              isActive ? "bg-mint/10 text-mint-deep" : "text-navy/75 hover:bg-surface/70 hover:text-navy-deep"}`}>
+            {({ isActive }) => (<>
+              {isActive && <span aria-hidden="true" className="absolute inset-y-2 right-0 hidden w-[3px] rounded-full bg-mint lg:block" />}
+              <t.icon size={16} className={`shrink-0 ${isActive ? "text-mint" : "text-mist group-hover:text-navy"}`} />
+              <span className="min-w-0 flex-1 lg:truncate">{t.label}</span>
+            </>)}
           </NavLink>
         ))}
       </nav>
+      <div className="min-w-0">
       {nq ? (
         <div className="space-y-4">
           {tabHits.length > 0 && (
@@ -90,6 +97,8 @@ export default function SettingsPage() {
         <Route path="*" element={<Navigate to={tabs[0].to} replace />} />
       </Routes>
       )}
+      </div>
+      </div>
     </div>
   );
 }
