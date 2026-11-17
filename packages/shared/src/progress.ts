@@ -2,7 +2,7 @@
  * پیشرفت ساختارمند یک کشف خودکار؛ runner آن را می‌نویسد و «صحنهٔ کشف زنده» در صفحه می‌خواند.
  * همهٔ عددها از کار واقعی می‌آیند (نه نمایشی).
  */
-export const DISCOVERY_STAGES = ["history", "search", "merge", "sites", "score", "seo", "save", "enrich"] as const;
+export const DISCOVERY_STAGES = ["history", "search", "merge", "sites", "seo", "enrich", "score", "save"] as const;
 export type DiscoveryStage = (typeof DISCOVERY_STAGES)[number];
 
 export const DISCOVERY_STAGE_LABELS: Record<DiscoveryStage, string> = {

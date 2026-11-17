@@ -8,7 +8,7 @@ import { seed } from "./db/seed";
 import { citationsFromText, resetMultiplierCache } from "./ai/providers";
 import { friendlyAiError } from "./ai/llm";
 import { estimateDiscovery } from "./discovery/estimate";
-import { sanitizeConfig } from "@triboon/shared";
+import { DISCOVERY_STAGES, sanitizeConfig } from "@triboon/shared";
 
 const url = process.env.TEST_DATABASE_URL;
 const PROVIDER_KEY = "sk-star-test-key-123";
@@ -19,6 +19,12 @@ describe("citationsFromText", () => {
     expect(c).toEqual([{ url: "https://apnews.com/a?x=1", title: "AP" }, { url: "https://example.ir/p" }]);
   });
   it("returns nothing when the reply has no links", () => { expect(citationsFromText("بدون لینک")).toEqual([]); });
+});
+
+describe("discovery stage order", () => {
+  it("collects all data (backlinks, company research) before scoring, which is the last analysis step", () => {
+    expect([...DISCOVERY_STAGES]).toEqual(["history", "search", "merge", "sites", "seo", "enrich", "score", "save"]);
+  });
 });
 
 describe("friendlyAiError service name", () => {
