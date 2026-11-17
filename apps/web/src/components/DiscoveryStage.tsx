@@ -18,6 +18,14 @@ const ICONS: Record<DiscoveryStage, typeof Radar> = { history: History, search: 
 const EASE = [0.22, 1, 0.36, 1] as const;
 
 const clock = (ms: number) => { const s = Math.max(0, Math.round(ms / 1000)); return `${faNum(String(Math.floor(s / 60)).padStart(2, "0"))}:${faNum(String(s % 60).padStart(2, "0"))}`; };
+/** مدت مرحله: بدون اعشار (جداکنندهٔ «٫» در فونت شبیه «/» است و «۱۵۸٫۱ ث» مثل کسر دیده می‌شد)؛ بالای یک دقیقه «دقیقه و ثانیه» */
+const fmtDur = (ms: number, long = false) => {
+  const s = Math.max(0, ms) / 1000, u = long ? { m: "دقیقه", s: "ثانیه" } : { m: "د", s: "ث" };
+  if (s < 1) return long ? "کمتر از ۱ ثانیه" : "کمتر از ۱ ث";
+  if (s < 60) return `${faNum(Math.round(s))} ${u.s}`;
+  const m = Math.floor(s / 60), r = Math.round(s % 60);
+  return r === 60 ? `${faNum(m + 1)} ${u.m}` : r ? `${faNum(m)} ${u.m} و ${faNum(r)} ${u.s}` : `${faNum(m)} ${u.m}`;
+};
 const usd = (n: number) => (n > 0 && n < 0.01 ? "کمتر از $۰٫۰۱" : `$${faNum(n.toFixed(2)).replace(".", "٫")}`);
 
 /** ثانیه‌شمار؛ فقط تا وقتی کشف در حال اجراست می‌تپد. */
@@ -31,7 +39,7 @@ function useElapsed(startedAt: string, finishedAt: string | null, live: boolean)
 /* ---------- گرهٔ یک مرحله ---------- */
 /** زیرنویس گره: مدت مرحله وقتی تمام شده، یا وضعیتش. */
 function nodeHint(st: StageProgress): string | null {
-  if (st.state === "done") return st.startedAt && st.endedAt ? `${faNum((Math.max(0, st.endedAt - st.startedAt) / 1000).toFixed(1)).replace(".", "٫")} ث` : "انجام شد";
+  if (st.state === "done") return st.startedAt && st.endedAt ? fmtDur(st.endedAt - st.startedAt) : "انجام شد";
   if (st.state === "active") return st.total ? `${faNum(st.done ?? 0)} از ${faNum(st.total)}` : "در حال انجام";
   if (st.state === "failed") return "خطا";
   if (st.state === "skipped") return "رد شد";
@@ -174,7 +182,7 @@ function Ticker({ p }: { p: JobProgress }) {
 
 /* ---------- پنل جزئیات یک مرحله ---------- */
 function Detail({ stage, st, children }: { stage: DiscoveryStage; st: StageProgress; children?: ReactNode }) {
-  const secs = st.startedAt && st.endedAt ? Math.max(0, Math.round((st.endedAt - st.startedAt) / 100) / 10) : null;
+  const took = st.startedAt && st.endedAt ? st.endedAt - st.startedAt : null;
   const pct = st.total ? Math.round(((st.done ?? 0) / st.total) * 100) : null;
   const badge = { pending: "در انتظار", active: "در حال انجام", done: "انجام شد", skipped: "رد شد", failed: "خطا" }[st.state];
   return (
@@ -182,7 +190,7 @@ function Detail({ stage, st, children }: { stage: DiscoveryStage; st: StageProgr
       <div className="flex flex-wrap items-center gap-2">
         <h5 className="text-[12px] font-black text-navy-deep">{DISCOVERY_STAGE_LABELS[stage]}</h5>
         <span className={`rounded-full px-2 py-0.5 text-[9.5px] font-extrabold ${st.state === "done" ? "bg-growth/15 text-growth-deep" : st.state === "failed" ? "bg-rose-soft/15 text-rose-deep" : st.state === "active" ? "bg-vio/10 text-vio" : "bg-navy/6 text-mist"}`}>{badge}</span>
-        {secs != null && <span className="ms-auto text-[10.5px] font-bold text-mist">{faNum(secs.toFixed(1)).replace(".", "٫")} ثانیه</span>}
+        {took != null && <span className="ms-auto text-[10.5px] font-bold text-mist">{fmtDur(took, true)}</span>}
       </div>
       {st.detail && <p className="text-[11.5px] font-bold leading-5 text-navy">{st.detail}</p>}
       {st.state === "active" && (

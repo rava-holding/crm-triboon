@@ -224,9 +224,10 @@ body {
   to { transform: rotate(360deg); }
 }
 @keyframes indeterminate {
-  0% { inset-inline-start: -35%; right: 100%; }
-  60% { inset-inline-start: 100%; right: -90%; }
-  100% { inset-inline-start: 100%; right: -90%; }
+  /* فقط ویژگی منطقی: در RTL از راست به چپ می‌رود (right فیزیکی آن را برعکس چپ‌به‌راست می‌کرد) */
+  0% { inset-inline-start: -35%; }
+  60% { inset-inline-start: 100%; }
+  100% { inset-inline-start: 100%; }
 }
 @keyframes orbit {
   to { transform: rotate(360deg); }
