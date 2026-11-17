@@ -40,6 +40,8 @@ export interface AiProviderDto {
   lastBalanceAt: string | null;
   /** قیمت دلاری هر ۱ میلیون واحد اعتبار؛ null = نامعلوم */
   usdPerMillion: number | null;
+  /** سطح استدلال؛ null = پیش‌فرض سرویس */
+  reasoningEffort: "low" | "medium" | "high" | null;
   /** بیشترین موجودی دیده‌شده (مخرج نوار پیشرفت) */
   balancePeak: number | null;
 }

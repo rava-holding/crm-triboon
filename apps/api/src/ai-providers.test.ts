@@ -163,6 +163,20 @@ describe.skipIf(!url)("custom AI provider with automatic fallback", () => {
     expect(e.provider!.unitsEstimate).toBeGreaterThan(0);
   });
 
+  it("sends reasoning_effort only when the provider has one set", async () => {
+    mockNetwork();
+    await aiTest();
+    expect(calls.at(-1)!.body.reasoning_effort).toBeUndefined();
+    const p = await req(`/api/integrations/ai/providers/${providerId}`, { method: "PATCH", cookie: admin, body: { reasoningEffort: "high" } });
+    expect((await json(p)).reasoningEffort).toBe("high");
+    await aiTest();
+    expect(calls.at(-1)!.body.reasoning_effort).toBe("high");
+    expect((await req(`/api/integrations/ai/providers/${providerId}`, { method: "PATCH", cookie: admin, body: { reasoningEffort: "ultra" } })).status).toBe(400);
+    await req(`/api/integrations/ai/providers/${providerId}`, { method: "PATCH", cookie: admin, body: { reasoningEffort: null } });
+    await aiTest();
+    expect(calls.at(-1)!.body.reasoning_effort).toBeUndefined();
+  });
+
   it("falls back to OpenRouter for one request on a transient error without deactivating", async () => {
     providerStatus = 503;
     mockNetwork();

@@ -27,7 +27,7 @@ const raceAbort = <T,>(signal: AbortSignal, p: Promise<T>) => new Promise<T>((re
 const VERIFY_TIMEOUT_MS = 8_000;
 const VERIFY_PARALLEL = 5;
 
-const systemFor = (maxShops: number) => `You are a sourcing researcher for an Iranian barter team. Use web search to find ONLINE SHOPS or SUPPLIERS in Iran that sell the needed product. Rules: only independent shops or manufacturers with their own website (no marketplaces such as Digikala, Basalam, Torob, Divar), Persian-language Iranian businesses preferred, never invent a domain: every domain must come from a page you actually found. If "brief" is present it holds the answers the requester gave to clarifying questions; honour them. Reply with JSON only: {"shops":[{"name":"shop name","domain":"example.ir","city":"city or null","reason":"one short Persian sentence on why it fits"}]} with at most ${maxShops} shops.`;
+const systemFor = (maxShops: number, withUrl = false) => `You are a sourcing researcher for an Iranian barter team. Use web search to find ONLINE SHOPS or SUPPLIERS in Iran that sell the needed product. Rules: only independent shops or manufacturers with their own website (no marketplaces such as Digikala, Basalam, Torob, Divar), Persian-language Iranian businesses preferred, never invent a domain: every domain must come from a page you actually found. If "brief" is present it holds the answers the requester gave to clarifying questions; honour them. Reply with JSON only: {"shops":[{"name":"shop name","domain":"example.ir","city":"city or null","reason":"one short Persian sentence on why it fits"${withUrl ? ',"url":"full https URL of the page where you found it"' : ""}}]} with at most ${maxShops} shops.`;
 
 const hostOf = (url: string) => { try { return normalizeDomain(new URL(url).hostname) ?? null; } catch { return null; } };
 
@@ -101,11 +101,13 @@ export async function searchWithAiModel(deps: AppDeps, model: string, need: Requ
 async function searchOnce(deps: AppDeps, model: string, need: RequestForQuery, queries: string[], requestId: number, log: (m: string) => void, extra: { signal?: AbortSignal; jobId?: number; onCost?: (usd: number) => void; webResults: number; viaProvider?: boolean }): Promise<Hit[]> {
   const maxShops = maxShopsFor(extra.webResults);
   const user = JSON.stringify({ need: need.title, description: need.description, brief: need.brief?.length ? need.brief : undefined, product: need.product, category: need.category, searchPhrases: queries });
-  const { reply, citations, usage } = await chatJsonDetailed(deps, "ai_search", systemFor(maxShops), user, {
+  const { reply, citations, usage } = await chatJsonDetailed(deps, "ai_search", systemFor(maxShops, !!extra.viaProvider), user, {
     model, requestId, jobId: extra.jobId, signal: extra.signal, timeoutMs: extra.viaProvider ? PROVIDER_CALL_MS : 75_000, jsonMode: false, plugins: [{ id: "web", max_results: extra.webResults }],
   });
   extra.onCost?.(usage.costUsd);
-  if (citations.length === 0) throw new AiError(`بدون وب‌سرچ پاسخ داد (منبعی ارائه نشد${usage.costUsd ? `؛ هزینهٔ همین پرسش $${usage.costUsd.toFixed(3)} شد` : ""}). مدل دیگری برای جست‌وجوی فروشگاه انتخاب کنید`);
+  // سرویس‌های سازگار با OpenAI معمولاً annotations نمی‌دهند و مدل ممکن است لینک نیاورد؛ ولی حجم زیاد توکن ورودی یعنی نتایج وب واقعاً خوانده شده (دامنه‌ها بعداً با دسترسی‌پذیری بررسی می‌شوند)
+  const searchRan = !!extra.viaProvider && usage.promptTokens >= 4000;
+  if (citations.length === 0 && !searchRan) throw new AiError(`بدون وب‌سرچ پاسخ داد (منبعی ارائه نشد${usage.costUsd ? `؛ هزینهٔ همین پرسش $${usage.costUsd.toFixed(3)} شد` : ""}). مدل دیگری برای جست‌وجوی فروشگاه انتخاب کنید`);
 
   const raw = (reply as { shops?: unknown })?.shops;
   const items = Array.isArray(raw) ? raw : [];

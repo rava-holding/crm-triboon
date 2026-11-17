@@ -151,7 +151,7 @@ export function Shell({ children }: { children: ReactNode }) {
       </div>
       <div className="noise" />
       <Sidebar collapsed={collapsed} onToggle={toggle} />
-      <div id="app-scroll" className={`flex min-h-dvh flex-col transition-[padding] duration-300 lg:h-dvh lg:overflow-y-auto lg:overflow-x-hidden ${collapsed ? "lg:pr-[84px]" : "lg:pr-[268px]"}`}>
+      <div id="app-scroll" className={`flex min-h-dvh flex-col transition-[padding] duration-300 lg:h-dvh lg:overflow-y-auto lg:overflow-x-hidden ${collapsed ? "lg:pr-[84px]" : "lg:pr-[216px]"}`}>
         <Topbar />
         <main id="main" tabIndex={-1} className="mx-auto w-full max-w-[1440px] flex-1 px-4 pb-28 pt-5 outline-none sm:px-6 lg:px-8 lg:pb-12">
           {children}
@@ -185,7 +185,7 @@ function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => 
   useEffect(() => setTip(null), [collapsed, view]);
 
   return (
-    <aside aria-label="منوی کناری" className={`fixed inset-y-0 right-0 z-40 hidden flex-col border-l border-navy/8 bg-panel/80 backdrop-blur-xl transition-[width] duration-300 lg:flex ${collapsed ? "w-[84px]" : "w-[268px]"}`}>
+    <aside aria-label="منوی کناری" className={`fixed inset-y-0 right-0 z-40 hidden flex-col border-l border-navy/8 bg-panel/80 backdrop-blur-xl transition-[width] duration-300 lg:flex ${collapsed ? "w-[84px]" : "w-[216px]"}`}>
       <div className={`flex shrink-0 items-center pt-5 [@media(max-height:760px)]:pt-3 ${collapsed ? "flex-col gap-3 px-3 pb-3" : "justify-between px-5 pb-4 [@media(max-height:760px)]:pb-2.5"}`}>
         <Link to="/" aria-label="تریبون — صفحهٔ اصلی" className="rounded-xl">{collapsed ? <TriboonMark size={36} /> : <TriboonLockup />}</Link>
         <button onClick={onToggle} title={collapsed ? "باز کردن منو" : "جمع کردن منو"} aria-label={collapsed ? "باز کردن منو" : "جمع کردن منو"} aria-expanded={!collapsed}

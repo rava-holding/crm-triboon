@@ -15,6 +15,7 @@ export interface AiProviderRoute {
   balancePath: string | null;
   /** قیمت دلاری هر ۱ میلیون واحد اعتبار؛ null = نامعلوم */
   usdPerMillion: number | null;
+  reasoningEffort: "low" | "medium" | "high" | null;
 }
 
 /** هر کار هوش مصنوعی از کدام نقش مدل استفاده می‌کند */
@@ -37,6 +38,7 @@ export async function activeProvider(deps: AppDeps): Promise<AiProviderRoute | n
     id: row.id, name: row.name, baseUrl: row.baseUrl.replace(/\/+$/, ""), key: decryptSecret(row.secretCiphertext, deps.secretKey),
     models: row.models, webSearch: row.webSearch === "none" ? "none" : "tools", balancePath: row.balancePath,
     usdPerMillion: row.usdPerMillion === null ? null : Number(row.usdPerMillion),
+    reasoningEffort: row.reasoningEffort === "low" || row.reasoningEffort === "medium" || row.reasoningEffort === "high" ? row.reasoningEffort : null,
   };
   return providerModel(route, "main") ? route : null;
 }
