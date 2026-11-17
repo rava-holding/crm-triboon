@@ -103,6 +103,15 @@ describe.skipIf(!url)("custom AI provider with automatic fallback", () => {
     expect(Number(u.cost_usd)).toBe(0);
   });
 
+  it("while a provider is active: models-health lists its roles, and per-model test/compare are refused", async () => {
+    const h = await json(await req("/api/integrations/ai/models-health", { cookie: admin }));
+    expect(h.provider).toBeTruthy();
+    expect(h.models.map((m: any) => m.id)).toContain("gpt-6-luna");
+    expect(h.models.every((m: any) => m.blocked === false)).toBe(true);
+    expect((await req("/api/integrations/ai/test", { method: "POST", cookie: admin, body: { model: "google/gemini-2.5-flash" } })).status).toBe(400);
+    expect((await req("/api/integrations/ai/compare", { method: "POST", cookie: admin, body: { requestId: 1, models: ["a/bbb"] } })).status).toBe(400);
+  });
+
   it("falls back to OpenRouter for one request on a transient error without deactivating", async () => {
     providerStatus = 503;
     mockNetwork();

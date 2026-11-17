@@ -15,6 +15,8 @@ export interface PlanEstimate {
 export interface ClarifyQuestionDto { id: string; question: string; options: { id: string; label: string }[] }
 export interface DiscoveryPlanDto {
   mode: "builtin" | "agent"; vague: boolean; reason: string | null;
+  /** نام ارائه‌دهندهٔ سفارشی فعال؛ مدل هر مرحله را او تعیین می‌کند */
+  provider?: string | null;
   questions: ClarifyQuestionDto[]; questionsSource?: "ai" | "template" | null;
   queries?: string[]; estimate: PlanEstimate | null; dailyCapRemainingUsd: number | null; needsConfirm: boolean;
   searchCredits?: { estimate: number; remaining: number | null; provider: string } | null;
@@ -201,6 +203,11 @@ function CostStep({ plan, focusModels, starting, skippedAll, onClose, onChangeMo
           )}
           </div>
 
+          {plan.provider ? (
+            <p className="rounded-2xl border border-navy/10 px-3 py-2.5 text-[11.5px] font-bold leading-6 text-navy">
+              <Sparkles size={13} className="me-1.5 inline text-vio" />با «{plan.provider}» اجرا می‌شود؛ مدل‌ها: جست‌وجو «{(plan.searchModels ?? [])[0] ?? "—"}»، امتیازدهی «{plan.models?.scoring ?? "—"}». مدل هر نقش در تب «هوش مصنوعی» تنظیم می‌شود.
+            </p>
+          ) : (
           <div className="rounded-2xl border border-navy/10">
             <div className="flex items-center gap-2 px-3 py-2.5">
               <button type="button" onClick={() => setModelsOpen((o) => !o)} aria-expanded={modelsOpen} className="flex min-w-0 flex-1 items-center gap-2 text-start text-[12px] font-extrabold text-navy">
@@ -237,6 +244,7 @@ function CostStep({ plan, focusModels, starting, skippedAll, onClose, onChangeMo
               </ul>
             )}
           </div>
+          )}
         </>
       )}
       {skippedAll && <p className="rounded-xl bg-gold/12 px-3 py-2 text-[11px] font-bold text-gold-deep">بدون پاسخ به سوال‌ها اجرا می‌شود؛ نتیجه ممکن است کلی‌تر باشد.</p>}
