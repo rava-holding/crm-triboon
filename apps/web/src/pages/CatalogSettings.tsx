@@ -58,8 +58,9 @@ function Explainer() {
     <section className="flex items-start gap-3 rounded-3xl border border-mint/25 bg-mint/5 p-4">
       <Info size={17} className="mt-0.5 shrink-0 text-mint-deep" />
       <div className="min-w-0 flex-1 space-y-1.5 text-[12px] font-bold leading-6 text-navy/85">
-        <p><b className="text-navy-deep">دسته مثل قفسهٔ فروشگاه است:</b> گروهی از کالاها، مثلاً «لوازم اداری» و زیر آن «نوشت‌افزار». کارش گروه‌بندی و پیدا کردن تأمین‌کنندهٔ هم‌دسته است.</p>
-        <p><b className="text-navy-deep">محصول خود کالاست:</b> مثلاً «لوازم تحریر» یا «میکروفون». هر محصول در یک دسته قرار می‌گیرد؛ نیازها و تأمین‌کننده‌ها با محصول برچسب می‌خورند و کشف تأمین‌کننده با نام و کلیدواژهٔ محصول جست‌وجو می‌کند.</p>
+        <p><b className="text-navy-deep">دسته مثل قفسهٔ فروشگاه است</b> و دو سطح دارد: مثلاً «صوتی و تصویری» و زیر آن «تجهیزات صدا».</p>
+        <p><b className="text-navy-deep">محصول خود کالاست</b> و داخل یک دسته می‌نشیند: مثلاً «میکروفون» و «اسپیکر» در «تجهیزات صدا».</p>
+        <p>نیازها و تأمین‌کننده‌ها با <b className="text-navy-deep">محصول</b> برچسب می‌خورند. در کشف، تأمین‌کننده‌ای که همان محصول را دارد «تطابق دقیق» است، آن‌که محصولی از همان دسته دارد «هم‌دسته» و آن‌که از همان گروه سطح‌اول دارد «هم‌گروه» حساب می‌شود. نام و کلیدواژهٔ محصول هم عبارت‌های جست‌وجو را می‌سازند.</p>
         <p className="text-mist">برای دیدن محصولات یک دسته، روی آن دسته در ستون کناری بزنید.</p>
       </div>
       <button type="button" onClick={close} aria-label="بستن توضیح" title="بستن" className="grid size-7 shrink-0 place-items-center rounded-full text-mist transition hover:bg-vio hover:text-ink"><X size={14} /></button>
