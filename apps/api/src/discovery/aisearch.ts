@@ -133,7 +133,7 @@ async function searchOnce(deps: AppDeps, model: string, need: RequestForQuery, q
   const alive = await verifyAll(toCheck, extra.signal);
   const shops = picked.filter((p) => cited.has(p.domain) || alive.has(p.domain));
   const dropped = picked.length - shops.length;
-  const evidenceUrl = (domain: string) => citations.find((c) => hostOf(c.url) === domain)?.url ?? citations[0].url;
+  const evidenceUrl = (domain: string) => citations.find((c) => hostOf(c.url) === domain)?.url ?? citations[0]?.url;
   log(`هوش مصنوعی «${model}»${queries[0] ? ` · «${queries[0]}»` : ""}: ${faNum(shops.length)} دامنه از ${faNum(citations.length)} منبع وب${dropped ? ` (${faNum(dropped)} دامنهٔ تأییدنشده حذف شد)` : ""}${usage.costUsd ? ` · هزینه ${usage.costUsd.toFixed(3)} دلار` : ""}`);
   return shops.map((s) => ({ name: s.name, city: s.city, domain: s.domain, source: `ai:${model}`, evidence: [s.reason, evidenceUrl(s.domain)].filter(Boolean).join(" · ") }));
 }
