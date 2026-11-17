@@ -1,6 +1,6 @@
 import { normalizeDomain, faNum, WEB_RESULTS_DEFAULT, WEB_RESULTS_MAX, WEB_RESULTS_MIN } from "@triboon/shared";
 import type { AppDeps } from "../context";
-import { AiError, DEFAULT_BASE, aiConfig, chatJsonDetailed } from "../ai/llm";
+import { AiError, DEFAULT_BASE, chatJsonDetailed, openRouterConfig } from "../ai/llm";
 import type { RequestForQuery } from "./queries";
 import { safeFetch } from "../lib/safe-fetch";
 import { readSetting } from "../routes/settings";
@@ -137,7 +137,7 @@ const MODEL_TTL_MS = 60 * 60_000;
 export async function listAiModels(deps: AppDeps): Promise<AiModelOption[]> {
   if (modelCache && Date.now() - modelCache.at < MODEL_TTL_MS) return modelCache.list;
   // فهرست مدل‌های OpenRouter عمومی است و کلید لازم ندارد؛ پس برای انتخاب مدل حتی پیش از وارد کردن کلید هم کار می‌کند (از رلهٔ تنظیم‌شده هم عبور می‌کند)
-  const cfg = await aiConfig(deps);
+  const cfg = await openRouterConfig(deps);
   const relay = String(await readSetting(deps.db, "ai.relayUrl") ?? "").trim().replace(/\/+$/, "");
   const baseUrl = cfg?.baseUrl ?? (relay || DEFAULT_BASE);
   try {

@@ -270,7 +270,9 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
     else if (await overBudget()) log("جست‌وجوی هوش مصنوعی: بودجهٔ هزینهٔ این کشف تمام شده است");
     else {
       aiNeed = (await loadRequestForQuery(deps, requestId)) ?? { title, product: null, category: null, description: null, searchQueries: queries };
-      for (const m of src.aiModels) tasks.push(aiTask(m));
+      // با ارائه‌دهندهٔ سفارشی فعال همهٔ مدل‌ها به یک مدل جست‌وجوی او می‌رسند؛ چند اجرای یکسان فقط هزینه است
+      const models = (await aiConfig(deps))?.provider ? src.aiModels.slice(0, 1) : src.aiModels;
+      for (const m of models) tasks.push(aiTask(m));
     }
   }
   // «یافت‌شدن در چند منبع» فقط وقتی معنا دارد که دست‌کم دو منبع جست‌وجو شده باشد؛ همهٔ مدل‌های هوش مصنوعی یک منبع حساب می‌شوند
