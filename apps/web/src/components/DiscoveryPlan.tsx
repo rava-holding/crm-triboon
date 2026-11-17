@@ -19,6 +19,8 @@ export interface DiscoveryPlanDto {
   mode: "builtin" | "agent"; vague: boolean; reason: string | null;
   /** نام ارائه‌دهندهٔ سفارشی فعال؛ مدل هر مرحله را او تعیین می‌کند */
   provider?: string | null;
+  /** تعداد نتیجهٔ مؤثر این اجرا */
+  resultCount?: number;
   questions: ClarifyQuestionDto[]; questionsSource?: "ai" | "template" | null;
   queries?: string[]; estimate: PlanEstimate | null; dailyCapRemainingUsd: number | null; needsConfirm: boolean;
   searchCredits?: { estimate: number; remaining: number | null; provider: string } | null;
@@ -30,7 +32,9 @@ export interface DiscoveryPlanDto {
   modelProblems?: Record<string, string>;
 }
 /** تغییر مدل برای همین اجرا؛ null = برگشت به پیش‌فرض */
-export interface ModelsPatch { query?: string | null; scoring?: string | null; profile?: string | null; search?: string[]; webResults?: number | null; /** همهٔ انتخاب‌های ذخیره‌شدهٔ کاربر پاک شود */ reset?: boolean }
+export const RESULT_COUNT_DEFAULT = 20;
+const RESULT_MIN = 5, RESULT_MAX = 200;
+export interface ModelsPatch { /** تعداد نتیجهٔ همین اجرا؛ ذخیره نمی‌شود */ resultCount?: number; query?: string | null; scoring?: string | null; profile?: string | null; search?: string[]; webResults?: number | null; /** همهٔ انتخاب‌های ذخیره‌شدهٔ کاربر پاک شود */ reset?: boolean }
 export interface BriefAnswerDto { question: string; answer: string }
 
 /** دلار با دو رقم اعشار و ارقام فارسی؛ زیر یک سنت «کمتر از…». */
@@ -200,6 +204,11 @@ function CostStep({ plan, focusModels, starting, skippedAll, onClose, onChangeMo
           {plan.searchCredits.remaining != null && <> از <b>{faNum(plan.searchCredits.remaining)}</b> اعتبار باقی‌ماندهٔ سقف{plan.searchCredits.estimate > plan.searchCredits.remaining ? " — به سقف می‌رسد و بخشی از بررسی‌ها اجرا نمی‌شود" : ""}</>}
         </p>
       )}
+      <div className="flex items-center gap-3 rounded-xl bg-surface/60 px-3 py-2.5">
+        <span className="min-w-0 flex-1 text-[12px] font-extrabold text-navy">تعداد نتیجه</span>
+        <Tip text={`حداکثر چند کاندید برتر در صف تأیید بیاید (${faNum(RESULT_MIN)} تا ${faNum(RESULT_MAX)}). عدد کمتر یعنی جست‌وجو و بررسی کوچک‌تر و ارزان‌تر؛ هر بار به ${faNum(RESULT_COUNT_DEFAULT)} برمی‌گردد.`} />
+        <Stepper value={plan.resultCount ?? RESULT_COUNT_DEFAULT} min={RESULT_MIN} max={RESULT_MAX} step={5} label="تعداد نتیجه" disabled={recalc || starting} onChange={(n) => void change({ resultCount: n })} />
+      </div>
       {e?.provider && <CreditBar p={e.provider} />}
       {!free && e && (
         <>
@@ -273,7 +282,7 @@ function CostStep({ plan, focusModels, starting, skippedAll, onClose, onChangeMo
 
       <FormActions>
         <button type="button" onClick={onClose} disabled={starting} className="btn-ghost px-4 py-2 text-[12px]">لغو</button>
-        <button type="button" onClick={() => onStart(free || !e ? null : e.usdTypical)} disabled={starting} className="btn-triboon ms-auto px-5 py-2 text-[12px] disabled:opacity-60">
+        <button type="button" onClick={() => onStart(free || !e ? null : e.usdTypical)} disabled={starting || recalc} className="btn-triboon ms-auto px-5 py-2 text-[12px] disabled:opacity-60">
           {starting ? <><Loader2 size={13} className="animate-spin" /> در حال شروع…</> : free ? "شروع کشف" : "ادامه و شروع کشف"}
         </button>
       </FormActions>
@@ -291,13 +300,13 @@ function Tip({ text }: { text: string }) {
 }
 
 /** یک ردیف فشردهٔ مدل: برچسب، نام مدل فعلی؛ با کلیک انتخابگر زیرش باز می‌شود. */
-function Stepper({ value, min, max, disabled, onChange }: { value: number; min: number; max: number; disabled?: boolean; onChange: (n: number) => void }) {
+function Stepper({ value, min, max, step = 1, label = "تعداد نتایج وب", disabled, onChange }: { value: number; min: number; max: number; step?: number; label?: string; disabled?: boolean; onChange: (n: number) => void }) {
   const btn = "grid size-7 place-items-center rounded-full border border-navy/12 text-[14px] font-black text-navy transition hover:border-navy/25 disabled:opacity-40 motion-reduce:transition-none";
   return (
-    <div className="flex items-center gap-1.5" role="group" aria-label="تعداد نتایج وب">
-      <button type="button" className={btn} aria-label="کمتر" disabled={disabled || value <= min} onClick={() => onChange(Math.max(min, value - 1))}>−</button>
+    <div className="flex items-center gap-1.5" role="group" aria-label={label}>
+      <button type="button" className={btn} aria-label="کمتر" disabled={disabled || value <= min} onClick={() => onChange(Math.max(min, value - step))}>−</button>
       <span className="min-w-6 text-center text-[12px] font-black text-navy-deep" aria-live="polite">{faNum(value)}</span>
-      <button type="button" className={btn} aria-label="بیشتر" disabled={disabled || value >= max} onClick={() => onChange(Math.min(max, value + 1))}>+</button>
+      <button type="button" className={btn} aria-label="بیشتر" disabled={disabled || value >= max} onClick={() => onChange(Math.min(max, value + step))}>+</button>
     </div>
   );
 }

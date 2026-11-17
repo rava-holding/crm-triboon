@@ -117,12 +117,12 @@ const cleanAnswer = (a: { value: number; note?: string }) => ({ value: Math.max(
  * معیارهای هوشمند (ai) با مدل زبانی سرور. همهٔ کاندیدها (تا ۱۲۰، به ترتیب بهترین) در دسته‌های ۲۰تایی و با ۳ دستهٔ هم‌زمان پرسیده می‌شوند؛
  * شکست یک دسته بقیه را نمی‌اندازد. اگر مدل تنظیم نباشد، معیار در محاسبه نمی‌آید.
  */
-export async function attachAiAnswers(deps: AppDeps, cfg: ScoringConfig, need: NeedContext, raws: RawCandidate[], log: (m: string) => void, requestId?: number, extra: { jobId?: number; signal?: AbortSignal; model?: string; onProgress?: (done: number, total: number) => void } = {}): Promise<boolean> {
+export async function attachAiAnswers(deps: AppDeps, cfg: ScoringConfig, need: NeedContext, raws: RawCandidate[], log: (m: string) => void, requestId?: number, extra: { jobId?: number; signal?: AbortSignal; model?: string; /** سقف تعداد کاندیدی که از مدل پرسیده می‌شود (از تعداد نتیجهٔ خواسته‌شده) */ maxStores?: number; onProgress?: (done: number, total: number) => void } = {}): Promise<boolean> {
   const crit = aiCriteria(cfg);
   if (!crit.length || !raws.length) return false;
   if (!(await aiConfig(deps))) { log("معیار هوشمند تعریف شده ولی مدل زبانی تنظیم نیست؛ این معیار در امتیاز نیامد"); return false; }
   await attachCatalogContext(deps, raws);
-  const scope = raws.slice(0, AI_MAX_STORES);
+  const scope = raws.slice(0, Math.min(AI_MAX_STORES, extra.maxStores ?? AI_MAX_STORES));
   if (raws.length > scope.length) log(`پرسش هوشمند فقط برای ${faNum(scope.length)} کاندید برتر از ${faNum(raws.length)} انجام شد`);
   const batches: { offset: number; items: RawCandidate[] }[] = [];
   for (let i = 0; i < scope.length; i += AI_BATCH) batches.push({ offset: i, items: scope.slice(i, i + AI_BATCH) });

@@ -11,6 +11,7 @@ import { hashPassword } from "./lib/password";
 import { parseJsonReply } from "./ai/llm";
 import { isMarketplace, parseEmallsProducts, parseEmallsShops, shopDomainFromRedirectPage } from "./discovery/sources";
 import { hitsToShops } from "./discovery/websearch";
+import { searchWithAiModel } from "./discovery/aisearch";
 import { offCrmAdapter } from "./integrations/crm";
 import { useFetchTransportForTests } from "./lib/safe-fetch";
 // شبکه در این تست ساختگی است (fetch جایگزین شده)؛ DNS واقعی لازم نیست
@@ -64,7 +65,8 @@ const url = process.env.TEST_DATABASE_URL;
 
 describe.skipIf(!url)("web discovery with AI scoring", () => {
   const { db, close } = createDb(url!);
-  const app = createApp({ db, secretKey: randomBytes(32), secureCookies: false });
+  const secretKey = randomBytes(32);
+  const app = createApp({ db, secretKey, secureCookies: false });
   const realFetch = globalThis.fetch;
   const call = (path: string, init: { method?: string; body?: unknown; cookie?: string } = {}) =>
     app.request(`/api${path}`, {
@@ -225,4 +227,33 @@ describe.skipIf(!url)("web discovery with AI scoring", () => {
     // دوباره ذخیره‌کردن همان ردیف بی‌اثر است
     expect(await json(await call("/discovery/save", { method: "POST", cookie: sara, body: { ids: [cand.id] } }))).toMatchObject({ saved: 0 });
   });
+  it("caps the final results by the per-run maxResults override", async () => {
+    mockNetwork();
+    reqId = (await json(await call("/requests", { method: "POST", cookie: sara, body: { title: "میکروفون سقف" } }))).id;
+    expect((await call("/discovery/start", { method: "POST", cookie: admin, body: { requestId: reqId, overrides: { maxResults: 1, sources: { torob: true, emalls: true, google: true, web: true, custom: true, ai: false } } } })).status).toBe(202);
+    const r = await waitDone();
+    expect(r.job.status).toBe("done");
+    expect(r.candidates).toHaveLength(1);
+  });
+
+  it("asks the AI search to skip already known domains and sizes it by the result target", async () => {
+    await call("/settings/ai.openrouterApiKey", { method: "PUT", cookie: admin, body: { value: "sk-test" } });
+    await call("/settings/ai.model", { method: "PUT", cookie: admin, body: { value: "test/model" } });
+    await call("/settings/ai.dailyCostCapUsd", { method: "PUT", cookie: admin, body: { value: 0 } });
+    const realFetch2 = globalThis.fetch;
+    let body: any;
+    vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
+      if (String(input).includes("openrouter.ai/api/v1/chat/completions")) {
+        body = JSON.parse(String(init?.body));
+        return Response.json({ model: "test/model", choices: [{ message: { content: '{"shops":[]}', annotations: [{ type: "url_citation", url_citation: { url: "https://a.ir/x" } }] } }], usage: { prompt_tokens: 1, completion_tokens: 1 } });
+      }
+      return realFetch2(input, init);
+    });
+    await searchWithAiModel({ db, secretKey, secureCookies: false }, "test/model", { title: "میکروفون", product: null, category: null, description: null, searchQueries: [] }, ["خرید میکروفون"], reqId, () => {}, { resultTarget: 5, knownDomains: ["old-shop.ir", "old-shop.ir"] });
+    const user = JSON.parse(body.messages[1].content);
+    expect(user.alreadyKnownDomains).toEqual(["old-shop.ir"]);
+    expect(body.messages[0].content).toContain("alreadyKnownDomains");
+    expect(body.messages[0].content).toContain("at most 8 shops");
+  });
+
 });

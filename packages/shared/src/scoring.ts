@@ -614,6 +614,8 @@ export interface ScoringOverrides {
   minScore?: number;
   excludeDomains?: string[];
   fetchSites?: boolean;
+  /** سقف نتایج نهایی همین اجرا (جای maxResults پروفایل) */
+  maxResults?: number;
 }
 
 export function applyOverrides(cfg: ScoringConfig, o: ScoringOverrides | null | undefined): ScoringConfig {
@@ -634,6 +636,7 @@ export function applyOverrides(cfg: ScoringConfig, o: ScoringOverrides | null | 
   if (o.minScore != null) out.minScore = num(o.minScore, 0, 100, out.minScore);
   if (o.excludeDomains) out.excludeDomains = [...new Set([...out.excludeDomains, ...strs(o.excludeDomains, 100, 100).map((d) => normalizeDomain(d) ?? d)])];
   if (o.fetchSites != null) out.fetchSites = o.fetchSites;
+  if (o.maxResults != null) out.maxResults = Math.round(num(o.maxResults, 1, 200, out.maxResults));
   return sanitizeConfig(out);
 }
 

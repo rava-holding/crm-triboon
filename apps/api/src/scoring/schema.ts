@@ -14,4 +14,5 @@ export const OverridesSchema = z.object({
   minScore: z.number().min(0).max(100).optional(),
   excludeDomains: z.array(z.string().max(100)).max(100).optional(),
   fetchSites: z.boolean().optional(),
+  maxResults: z.number().int().min(1).max(200).optional(),
 });

@@ -183,8 +183,8 @@ export interface SeoRunResult {
  * شکست‌ها شمرده و با دلیل برگردانده می‌شوند تا مرحله صادقانه گزارش بدهد.
  */
 export async function attachSeoFacts(deps: AppDeps, items: { domain: string | null; name: string; set: (s: SeoFacts) => void; /** دلیل بررسی‌نشدن برای یادداشت امتیاز */ fail?: (reason: string) => void }[], signal?: AbortSignal, onProgress?: (done: number, total: number) => void): Promise<SeoRunResult> {
-  const top = Number(await readSetting(deps.db, "seo.checkTop")) || 0;
-  const scope = items.slice(0, top);
+  // سقف تعداد را فراخوان تعیین می‌کند؛ seo.checkTop فقط روشن/خاموش بودن بررسی را در runner مشخص می‌کند
+  const scope = items;
   const res: SeoRunResult = { total: scope.length, ok: 0, withSignal: 0, failed: [], noSearch: false };
   const budget = AbortSignal.timeout(STAGE_BUDGET_MS);
   const sig = signal ? AbortSignal.any([signal, budget]) : budget;

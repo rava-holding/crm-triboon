@@ -1,6 +1,6 @@
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import type { AppDeps } from "../context";
-import { aiUsage, companyProfiles, discoveryCandidates, discoveryJobs, discoverySourceRuns, leads, suppliers } from "../db/schema";
+import { aiUsage, companyProfiles, discoveryCandidates, discoveryJobs, discoverySourceRuns, leads, seoChecks, siteTexts, suppliers } from "../db/schema";
 import { getCrmAdapter } from "../integrations/crm";
 import { readSetting } from "../routes/settings";
 import { searchWeb, hitsToShops } from "./websearch";
@@ -224,7 +224,12 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   /* ---- منبع‌ها: هر کدام یک کار مستقل با مهلت خودش ---- */
   const tasks: SourceTask[] = [];
   let aiNeed: Awaited<ReturnType<typeof loadRequestForQuery>> = null;
-  const aiTask = (m: string): SourceTask => ({ key: `ai:${m}`, group: "ai", label: `هوش مصنوعی «${m}»`, timeoutMs: aiSourceDeadlineMs(), run: (sig, onCost) => searchWithAiModel(deps, m, aiNeed!, queries, requestId, log, { signal: sig, jobId, onCost, webResults: src.webResults, onShops: (shops) => showLive(shops, `ai:${m}`) }) });
+  // دامنه‌هایی که برای همین نیاز پیشنهاد یا لید شده‌اند به جست‌وجوی هوش مصنوعی داده می‌شود تا دوباره همان‌ها را برنگرداند و هزینه نسوزاند
+  const knownDomains = [...new Set([
+    ...(await db.select({ d: discoveryCandidates.domain }).from(discoveryCandidates).where(eq(discoveryCandidates.requestId, requestId))).map((r) => r.d),
+    ...(await db.select({ d: suppliers.domain }).from(leads).innerJoin(suppliers, eq(suppliers.id, leads.supplierId)).where(eq(leads.requestId, requestId))).map((r) => r.d),
+  ].filter((d): d is string => !!d))];
+  const aiTask = (m: string): SourceTask => ({ key: `ai:${m}`, group: "ai", label: `هوش مصنوعی «${m}»`, timeoutMs: aiSourceDeadlineMs(), run: (sig, onCost) => searchWithAiModel(deps, m, aiNeed!, queries, requestId, log, { signal: sig, jobId, onCost, webResults: src.webResults, resultTarget: cfg.maxResults, knownDomains, onShops: (shops) => showLive(shops, `ai:${m}`) }) });
   if (src.torob) tasks.push({ key: "torob", group: "torob", label: "ترب", timeoutMs: sourceDeadlineMs(), run: async (sig) => {
     const out: FoundShop[] = [];
     for (const q of queries.slice(0, MARKETPLACE_QUERIES)) {
@@ -427,8 +432,18 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   checkpoint();
   // ترتیب تازه: اول همهٔ داده‌ها جمع می‌شود (بک‌لینک و رپورتاژ، تحقیق شرکت‌ها) و امتیازدهی آخرین مرحلهٔ تحلیل است.
   // کاندیدهای حذف‌شدهٔ قطعی (فهرست حذف و شرط‌های الزامی) رتبهٔ اولیهٔ بدون پرسش هوشمند دارند و بررسی نمی‌شوند؛ سقف ۴۰ کاندید برای هزینه و زمان
-  const MAX_PRE = 40;
+  const MAX_PRE = Math.min(40, Math.max(10, Math.ceil(cfg.maxResults * 1.5)));
   const pre = fresh.length ? rankAll(cfg, fresh, await buildFacts(deps, requestId, fresh), { keepExcluded: true }).filter((t) => !t.excluded).slice(0, MAX_PRE) : [];
+  if (pre.length) {
+    // چه مقدار از کار سنگین از کش ۳۰روزهٔ دامنه (حتی از کشف‌ها و نیازهای دیگر) می‌آید و دوباره خرج نمی‌شود
+    const ds = pre.map((t) => t.raw.domain), cut = new Date(Date.now() - 30 * 86_400_000);
+    const [st, sk, cp] = await Promise.all([
+      db.select({ n: sql<number>`count(*)::int` }).from(siteTexts).where(and(inArray(siteTexts.domain, ds), sql`${siteTexts.fetchedAt} > ${cut}`)),
+      db.select({ n: sql<number>`count(*)::int` }).from(seoChecks).where(and(inArray(seoChecks.domain, ds), sql`${seoChecks.checkedAt} > ${cut}`)),
+      db.select({ n: sql<number>`count(*)::int` }).from(companyProfiles).where(and(inArray(companyProfiles.domain, ds), eq(companyProfiles.status, "done"), sql`${companyProfiles.updatedAt} > ${cut}`)),
+    ]).catch(() => [[{ n: 0 }], [{ n: 0 }], [{ n: 0 }]] as { n: number }[][]);
+    log(`از حافظهٔ ۳۰روزهٔ کشف‌های قبلی: متن سایت ${faNum(st[0].n)}، بک‌لینک ${faNum(sk[0].n)}، پروفایل شرکت ${faNum(cp[0].n)} از ${faNum(pre.length)} کاندید (دوباره گرفته نمی‌شود)`);
+  }
   // بک‌لینک/رپورتاژ: چند جست‌وجو و خواندن صفحه برای هر کاندید؛ حالا قبل از امتیازدهی و برای همهٔ کاندیدها (تا سقف)؛ فقط اگر معیارش در پروفایل روشن است
   if (!fresh.length) tracker.skip("seo", "فروشگاهی برای بررسی نبود");
   else if (!cfg.criteria.some((c) => c.enabled && c.kind === "seo_activity")) tracker.skip("seo", "این معیار در پروفایل امتیازدهی خاموش است");
@@ -462,7 +477,7 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   else tracker.skip("score", "فروشگاهی برای امتیازدهی نبود");
   let aiScored = false;
   if (await overBudget()) log("بودجهٔ هزینهٔ این کشف تمام شده است؛ امتیازدهی هوشمند انجام نشد");
-  else aiScored = await attachAiAnswers(deps, cfg, await loadNeed(db, requestId), fresh, log, requestId, { jobId, signal, model: job.runModels?.scoring, onProgress: (done, total) => tracker.step("score", done, total, askLabel) });
+  else aiScored = await attachAiAnswers(deps, cfg, await loadNeed(db, requestId), fresh, log, requestId, { jobId, signal, model: job.runModels?.scoring, maxStores: MAX_PRE, onProgress: (done, total) => tracker.step("score", done, total, askLabel) });
   checkpoint();
   const facts = await buildFacts(deps, requestId, fresh);
 
