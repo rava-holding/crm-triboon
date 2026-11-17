@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Boxes, Calculator, Check, CircleAlert, Loader2, FileSpreadsheet, Tags, Radar, KeyRound, Percent, Plug, Pencil, Plus, Search, ShieldCheck, SlidersHorizontal, Users } from "lucide-react";
+import { Boxes, Calculator, Check, CircleAlert, Loader2, FileSpreadsheet, Tags, Radar, KeyRound, Percent, Plug, Pencil, Plus, Search, ShieldCheck, SlidersHorizontal, Sparkles, Users } from "lucide-react";
 import { NavLink, Navigate, Route, Routes, useLocation } from "react-router";
 import {
   ROLE_LABELS, ROLES, SETTING_SECTIONS, faNum, fmtDate, fmtTime,
@@ -38,8 +38,9 @@ export default function SettingsPage() {
     can("commissions.config") && { to: "/settings/rules", label: "قواعد کمیسیون", icon: Percent, keywords: "کمیسیون قاعده درصد پورسانت" },
     can("commissions.config") && { to: "/settings/schemes", label: "طرح‌های پرداخت", icon: Calculator, keywords: "طرح پرداخت حقوق پورسانت تسویه" },
     can("pipeline.work") && { to: "/settings/scoring", label: "کشف و امتیازدهی", icon: Radar, keywords: "کشف امتیاز پروفایل معیار وزن منبع ترب ایمالز گوگل" },
-    can("mcp.use") && { to: "/settings/mcp", label: "MCP و توکن‌ها", icon: Plug, keywords: "mcp توکن ایجنت دستیار هوش مصنوعی اتصال" },
-    can("settings.view") && { to: "/settings/general", label: "پیکربندی", icon: SlidersHorizontal, keywords: "پیکربندی تنظیمات عمومی هدف هوش مصنوعی ایمیل smtp" },
+    can("mcp.use") && { to: "/settings/mcp", label: "MCP و توکن‌ها", icon: Plug, keywords: "mcp توکن ایجنت دستیار claude اتصال" },
+    can("settings.view") && { to: "/settings/ai", label: "هوش مصنوعی", icon: Sparkles, keywords: "هوش مصنوعی مدل openrouter ارائه‌دهنده کلید api starimg لونا مصرف هزینه توکن" },
+    can("settings.view") && { to: "/settings/general", label: "پیکربندی", icon: SlidersHorizontal, keywords: "پیکربندی تنظیمات عمومی تماس پول تسویه کشف وب ایمیل smtp crm" },
   ].filter(Boolean) as { to: string; label: string; icon: typeof Users; keywords: string }[];
   const nq = norm(query);
   const tabHits = nq ? tabs.filter((t) => norm(`${t.label} ${t.keywords}`).includes(nq)) : [];
@@ -51,7 +52,7 @@ export default function SettingsPage() {
         <div className="relative">
           <Search size={14} className="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 text-mist/70" />
           <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="جست‌وجو در همهٔ تنظیمات"
-            placeholder="جست‌وجو" title="جست‌وجو در همهٔ تنظیمات؛ مثلاً گوگل، کمیسیون، کاربر، ایمیل" className="field rounded-full! py-2.5! pr-10! text-[12.5px] lg:rounded-xl! lg:py-2! lg:text-[12px]" />
+            placeholder="جست‌وجو" className="field rounded-full! py-2.5! pr-10! text-[12.5px] lg:rounded-xl! lg:py-2! lg:text-[12px]" />
         </div>
       <nav ref={navRef} aria-label="بخش‌های تنظیمات"
         className="relative flex gap-1.5 overflow-x-auto scroll-smooth [scrollbar-width:none] lg:flex-col lg:gap-0.5 lg:overflow-visible [&::-webkit-scrollbar]:hidden">
@@ -96,7 +97,8 @@ export default function SettingsPage() {
         {can("settings.manage") && <Route path="purposes" element={<PurposesTab />} />}
         {can("catalog.manage") && <Route path="catalog" element={<CatalogTab />} />}
         {can("deals.view") && <Route path="lists" element={<ListsTab />} />}
-        {can("settings.view") && <Route path="general" element={<GeneralTab />} />}
+        {can("settings.view") && <Route path="ai" element={<GeneralTab only={["ai"]} />} />}
+        {can("settings.view") && <Route path="general" element={<GeneralTab skip={["ai"]} />} />}
         <Route path="*" element={<Navigate to={tabs[0].to} replace />} />
       </Routes>
       )}
@@ -302,7 +304,7 @@ function UserForm({ user, orgs, self, onDone }: { user: UserDto | null; orgs: Or
 /** برای جست‌وجو: ی/ک عربی، نیم‌فاصله و بزرگی حروف نادیده گرفته می‌شود. */
 const norm = (t: string) => t.toLowerCase().replace(/ي/g, "ی").replace(/ك/g, "ک").replace(/[\u200c\s]+/g, "");
 
-function GeneralTab({ query = "", quiet = false }: { query?: string; quiet?: boolean }) {
+function GeneralTab({ query = "", quiet = false, only, skip }: { query?: string; quiet?: boolean; only?: SettingSection[]; skip?: SettingSection[] }) {
   const can = useCan();
   const q = useQuery({ queryKey: ["settings"], queryFn: () => api<SettingDto[]>("/settings") });
   const editable = can("settings.manage");
@@ -314,10 +316,10 @@ function GeneralTab({ query = "", quiet = false }: { query?: string; quiet?: boo
   const matches = (s: SettingDto) => !nq || norm(`${s.def.label} ${s.def.hint ?? ""} ${s.def.key}`).includes(nq);
   // اگر عنوان بخش بخورد، همهٔ تنظیم‌های همان بخش نشان داده می‌شود
   const rows = (sec: SettingSection) => q.data.filter((s) => s.def.section === sec && (!nq || norm(SETTING_SECTIONS[sec]).includes(nq) || matches(s)));
-  const sections = (Object.keys(SETTING_SECTIONS) as SettingSection[]).filter((sec) => !nq || rows(sec).length > 0);
+  const sections = (Object.keys(SETTING_SECTIONS) as SettingSection[]).filter((sec) => (!only || only.includes(sec)) && !skip?.includes(sec) && (!nq || rows(sec).length > 0));
   // کارت‌های تست و گزارش وقتی جست‌وجو فعال است هم می‌آیند، به شرط آنکه عنوان بخش یا کلیدواژهٔ کارت بخورد
   const showCards = (sec: SettingSection, kw: string) => !nq || norm(`${SETTING_SECTIONS[sec]} ${kw}`).includes(nq);
-  const showMail = !nq || norm("ایمیل نامه smtp ارسال آزمایشی").includes(nq);
+  const showMail = !only && (!nq || norm("ایمیل نامه smtp ارسال آزمایشی").includes(nq));
   return (
     <div className="grid gap-4 xl:grid-cols-2">
       {nq && !quiet && sections.length === 0 && !showMail && (
