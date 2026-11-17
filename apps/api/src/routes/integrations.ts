@@ -49,9 +49,9 @@ export function integrationRoutes(deps: AppDeps) {
         deps.db.execute<{ k: string; calls: number; cost: string }>(sql`select to_char(at at time zone 'Asia/Tehran','YYYY-MM-DD') k, count(*)::int calls, coalesce(sum(cost_usd),0)::text cost from ai_usage where ${where} group by 1 order by 1 desc limit 60`),
         group(sql.raw("model")), group(sql.raw("purpose")),
       ]);
-      const rows = await deps.db.execute<{ id: string; at: string; purpose: string; model: string; prompt_tokens: number; completion_tokens: number; cost_usd: string; request_id: number | null; code: string | null }>(sql`
-        select ai_usage.id::text id, ai_usage.at, ai_usage.purpose, ai_usage.model, ai_usage.prompt_tokens, ai_usage.completion_tokens, ai_usage.cost_usd::text cost_usd, ai_usage.request_id, r.code
-        from ai_usage left join barter_requests r on r.id = ai_usage.request_id where ${where}
+      const rows = await deps.db.execute<{ id: string; at: string; purpose: string; model: string; prompt_tokens: number; completion_tokens: number; cost_usd: string; request_id: number | null; code: string | null; provider: string | null }>(sql`
+        select ai_usage.id::text id, ai_usage.at, ai_usage.purpose, ai_usage.model, ai_usage.prompt_tokens, ai_usage.completion_tokens, ai_usage.cost_usd::text cost_usd, ai_usage.request_id, r.code, ap.name provider
+        from ai_usage left join barter_requests r on r.id = ai_usage.request_id left join ai_providers ap on ap.id = ai_usage.provider_id where ${where}
         order by ai_usage.at desc limit 50 offset ${(page - 1) * 50}`);
       const cfg = await aiConfig(deps);
       return c.json({
@@ -60,7 +60,7 @@ export function integrationRoutes(deps: AppDeps) {
         byDay: byDay.map((r) => ({ day: r.k, calls: r.calls, costUsd: Number(r.cost) })),
         byModel: byModel.map((r) => ({ model: r.k, calls: r.calls, costUsd: Number(r.cost) })),
         byPurpose: byPurpose.map((r) => ({ purpose: r.k, calls: r.calls, costUsd: Number(r.cost) })),
-        rows: rows.map((r) => ({ id: r.id, at: new Date(r.at).toISOString(), purpose: r.purpose, model: r.model, promptTokens: r.prompt_tokens, completionTokens: r.completion_tokens, costUsd: Number(r.cost_usd), requestId: r.request_id, requestCode: r.code })),
+        rows: rows.map((r) => ({ id: r.id, at: new Date(r.at).toISOString(), purpose: r.purpose, model: r.model, promptTokens: r.prompt_tokens, completionTokens: r.completion_tokens, costUsd: Number(r.cost_usd), requestId: r.request_id, requestCode: r.code, provider: r.provider })),
       });
     })
 

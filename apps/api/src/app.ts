@@ -19,6 +19,7 @@ import { commissionRoutes } from "./routes/commissions";
 import { settlementRoutes } from "./routes/settlements";
 import { discoveryRoutes } from "./routes/discovery";
 import { integrationRoutes } from "./routes/integrations";
+import { aiProviderRoutes } from "./routes/ai-providers";
 import { auditRoutes } from "./routes/audit";
 import { oauthApiRoutes } from "./routes/oauth";
 import { tokenRoutes } from "./routes/tokens";
@@ -73,6 +74,7 @@ export function createApp(deps: AppDeps) {
   app.route("/oauth", oauthApiRoutes(deps));
   app.route("/audit", auditRoutes(deps));
   app.route("/discovery", discoveryRoutes(deps));
+  app.route("/integrations/ai/providers", aiProviderRoutes(deps));
   app.route("/integrations", integrationRoutes(deps));
   app.route("/commissions", commissionRoutes(deps));
   app.route("/settlements", settlementRoutes(deps));

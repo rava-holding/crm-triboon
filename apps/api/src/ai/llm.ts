@@ -3,6 +3,7 @@ import type { Db } from "../db/client";
 import { aiUsage } from "../db/schema";
 import type { AppDeps } from "../context";
 import { readSecret, readSetting } from "../routes/settings";
+import { activeProvider, citationsFromText, markProviderExhausted, providerModel, roleForPurpose, type AiProviderRoute } from "./providers";
 
 export class AiError extends Error {
   /** درخواست پیش از رسیدن به مدل رد شد (دیوار آتش جلوی سرویس، معمولاً به‌خاطر محتوای متن) */
@@ -14,10 +15,18 @@ export class AiError extends Error {
 }
 export const DEFAULT_BASE = "https://openrouter.ai/api/v1";
 
-export interface AiConfig { key: string; model: string; fallbackModel: string; baseUrl: string; capUsd: number }
+export interface AiConfig { key: string; model: string; fallbackModel: string; baseUrl: string; capUsd: number; /** پر است وقتی ارائه‌دهندهٔ سفارشی فعال است */ provider?: AiProviderRoute }
 
-/** تنظیمات هوش مصنوعی؛ null یعنی هنوز کلید یا مدل تنظیم نشده و ویژگی‌های AI خاموش‌اند. */
+/** تنظیمات هوش مصنوعی؛ null یعنی هنوز کلید یا مدل تنظیم نشده و ویژگی‌های AI خاموش‌اند. با ارائه‌دهندهٔ سفارشی فعال، مدل اصلی و آدرس او برمی‌گردد. */
 export async function aiConfig(deps: AppDeps): Promise<AiConfig | null> {
+  const or = await openRouterConfig(deps);
+  const provider = await activeProvider(deps);
+  if (!provider) return or;
+  return { key: provider.key, model: providerModel(provider, "main"), fallbackModel: "", baseUrl: provider.baseUrl, capUsd: or?.capUsd ?? Number(await readSetting(deps.db, "ai.dailyCostCapUsd")), provider };
+}
+
+/** تنظیمات خود OpenRouter (پشتیبانِ ارائه‌دهندهٔ سفارشی و منبع فهرست مدل‌ها) */
+export async function openRouterConfig(deps: AppDeps): Promise<AiConfig | null> {
   const key = await readSecret(deps, "ai.openrouterApiKey");
   const model = String(await readSetting(deps.db, "ai.model") ?? "").trim();
   if (!key || !model) return null;
@@ -32,11 +41,11 @@ export async function queryModelOverride(deps: AppDeps): Promise<string | undefi
 }
 
 /** خطای سرویس هوش مصنوعی را به پیام فارسیِ قابل‌اقدام تبدیل می‌کند؛ متن فنی ته پیام می‌ماند. */
-export function friendlyAiError(status: number, model: string, detail: string): string {
+export function friendlyAiError(status: number, model: string, detail: string, service = "OpenRouter"): string {
   const tail = detail ? ` (${detail})` : "";
   switch (status) {
-    case 401: return `کلید OpenRouter معتبر نیست؛ آن را در تنظیمات هوش مصنوعی بررسی کنید${tail}`;
-    case 402: return `اعتبار حساب OpenRouter تمام شده؛ حساب را شارژ کنید${tail}`;
+    case 401: return `کلید ${service} معتبر نیست؛ آن را در تنظیمات هوش مصنوعی بررسی کنید${tail}`;
+    case 402: return `اعتبار حساب ${service} تمام شده؛ حساب را شارژ کنید${tail}`;
     case 403: return `مدل «${model}» از این سرور در دسترس نیست (۴۰۳: محدودیت منطقه یا سیاست امنیتی). مدل دیگری انتخاب کنید (مثلاً از OpenAI) یا رلهٔ خارج از ایران را در تنظیمات هوش مصنوعی بگذارید${tail}`;
     case 404: return /batch|chat\/completions/i.test(detail)
       ? `مدل «${model}» نسخهٔ ناهم‌زمان (batch) است و برای جست‌وجوی زنده کار نمی‌کند؛ همان مدل را بدون «:batch» انتخاب کنید${tail}`
@@ -80,10 +89,27 @@ export interface ChatOpts {
 export interface ChatUsage { model: string; promptTokens: number; completionTokens: number; costUsd: number; ms: number }
 
 /** یک پرسش با پاسخ JSON؛ مصرف و هزینه در ai_usage ثبت و سقف روزانه رعایت می‌شود. با opts.model مدل همین پرسش عوض می‌شود (مقایسهٔ مدل‌ها). */
-export async function chatJsonDetailed(deps: AppDeps, purpose: string, system: string, user: string, opts: ChatOpts = {}): Promise<{ reply: unknown; usage: ChatUsage; citations: Citation[] }> {
-  // پاسخ خالی یا قطعی گذرای ارائه‌دهنده (که هزینه‌ای هم ندارد) تا ۲ بار با تأخیر تکرار می‌شود
+type ChatResult = { reply: unknown; usage: ChatUsage; citations: Citation[] };
+
+export async function chatJsonDetailed(deps: AppDeps, purpose: string, system: string, user: string, opts: ChatOpts = {}): Promise<ChatResult> {
+  const provider = await activeProvider(deps);
+  if (!provider) return withRetries(() => chatJsonOnce(deps, purpose, system, user, opts), opts);
+  try { return await withRetries(() => chatJsonCompatible(deps, provider, purpose, system, user, opts), opts); }
+  catch (e) {
+    if (!(e instanceof AiError) || opts.signal?.aborted) throw e;
+    // بدون OpenRouter جایی برای برگشت نیست؛ خطای خود ارائه‌دهنده را می‌بینیم
+    if (!(await openRouterConfig(deps))) throw e;
+    // اعتبار یا کلید ارائه‌دهنده تمام شده: غیرفعالش می‌کنیم تا درخواست‌های بعدی مستقیم سراغ OpenRouter بروند
+    if (e.status === 401 || e.status === 402 || (e.status === 403 && /credit|quota|balance|insufficient|اعتبار/i.test(e.message))) await markProviderExhausted(deps, provider.id, e.message);
+    // همین درخواست بدون وقفه با OpenRouter تکرار می‌شود (opts.model اگر باشد شناسهٔ OpenRouter است)
+    return withRetries(() => chatJsonOnce(deps, purpose, system, user, opts), opts);
+  }
+}
+
+/** پاسخ خالی یا قطعی گذرای ارائه‌دهنده (که هزینه‌ای هم ندارد) تا ۲ بار با تأخیر تکرار می‌شود */
+async function withRetries(call: () => Promise<ChatResult>, opts: ChatOpts): Promise<ChatResult> {
   for (let attempt = 0; ; attempt++) {
-    try { return await chatJsonOnce(deps, purpose, system, user, opts); }
+    try { return await call(); }
     catch (e) {
       if (attempt >= (e instanceof AiError && e.timedOut ? 1 : 2) || !(e instanceof AiError && e.retryable) || opts.signal?.aborted) throw e;
       await new Promise((r) => setTimeout(r, (process.env.NODE_ENV === "test" ? 5 : e instanceof AiError && !e.timedOut && !e.status ? 3000 : 1200) * (attempt + 1)));
@@ -91,8 +117,62 @@ export async function chatJsonDetailed(deps: AppDeps, purpose: string, system: s
   }
 }
 
-async function chatJsonOnce(deps: AppDeps, purpose: string, system: string, user: string, opts: ChatOpts = {}): Promise<{ reply: unknown; usage: ChatUsage; citations: Citation[] }> {
-  const cfg = await aiConfig(deps);
+/** یک پرسش روی ارائه‌دهندهٔ سفارشی (سازگار با OpenAI): فقط پارامترهای استاندارد؛ بدون plugins/reasoning/usage مخصوص OpenRouter و بدون هزینهٔ دلاری */
+async function chatJsonCompatible(deps: AppDeps, p: AiProviderRoute, purpose: string, system: string, user: string, opts: ChatOpts): Promise<ChatResult> {
+  const wantsWeb = !!opts.plugins?.length;
+  if (wantsWeb && p.webSearch === "none") throw new AiError(`«${p.name}» جست‌وجوی وب ندارد`);
+  const model = providerModel(p, roleForPurpose(purpose));
+  const started = Date.now();
+  let res: Response;
+  try {
+    res = await fetch(`${p.baseUrl}/chat/completions`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${p.key}` },
+      body: JSON.stringify({
+        model, temperature: 0.2,
+        ...(opts.jsonMode === false || wantsWeb ? {} : { response_format: { type: "json_object" } }),
+        ...(wantsWeb ? { tools: [{ type: "web_search" }] } : {}),
+        messages: [{ role: "system", content: system }, { role: "user", content: user }],
+      }),
+      signal: opts.signal ? AbortSignal.any([opts.signal, AbortSignal.timeout(opts.timeoutMs ?? 60_000)]) : AbortSignal.timeout(opts.timeoutMs ?? 60_000),
+    });
+  } catch (e) {
+    const cause = e instanceof Error && e.cause instanceof Error ? ((e.cause as NodeJS.ErrnoException).code ?? e.cause.message) : "";
+    const err = new AiError(`اتصال به «${p.name}» برقرار نشد (${e instanceof Error ? e.message : "خطا"}${cause ? `: ${cause}` : ""})`);
+    const aborted = !!opts.signal?.aborted;
+    err.timedOut = !aborted && e instanceof Error && /timeout|timed out/i.test(`${e.name} ${e.message}`);
+    err.retryable = err.timedOut || (!aborted && /fetch failed|ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|UND_ERR|socket|network/i.test(`${e instanceof Error ? e.message : ""} ${cause}`));
+    throw err;
+  }
+  const raw = await res.text().catch(() => "");
+  const data = (() => { try { return JSON.parse(raw); } catch { return null; } })() as {
+    model?: string; choices?: { finish_reason?: string; message?: { content?: string; annotations?: { type?: string; url_citation?: { url?: string; title?: string } }[] } }[]; usage?: { prompt_tokens?: number; completion_tokens?: number }; error?: { message?: string } | string;
+  } | null;
+  const errMsg = typeof data?.error === "string" ? data.error : data?.error?.message;
+  if (!res.ok) {
+    const detail = errMsg ?? raw.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim().slice(0, 160);
+    const err = new AiError(friendlyAiError(res.status, model, detail, p.name), false, res.status);
+    err.retryable = res.status === 502 || res.status === 503 || res.status === 504;
+    throw err;
+  }
+  const usage: ChatUsage = { model: data?.model ?? model, promptTokens: data?.usage?.prompt_tokens ?? 0, completionTokens: data?.usage?.completion_tokens ?? 0, costUsd: 0, ms: Date.now() - started };
+  await deps.db.insert(aiUsage).values({ purpose, model: usage.model, promptTokens: usage.promptTokens, completionTokens: usage.completionTokens, costUsd: "0", requestId: opts.requestId ?? null, jobId: opts.jobId ?? null, providerId: p.id });
+  const text = data?.choices?.[0]?.message?.content;
+  if (!text) {
+    const finish = data?.choices?.[0]?.finish_reason;
+    const err = new AiError(`پاسخ خالی از مدل «${model}» (${errMsg ?? (finish ? `finish_reason=${finish}` : "بدنهٔ پاسخ خالی")})`);
+    err.retryable = true;
+    throw err;
+  }
+  const annotated = (data?.choices?.[0]?.message?.annotations ?? [])
+    .filter((a) => a.type === "url_citation" && a.url_citation?.url)
+    .map((a) => ({ url: a.url_citation!.url!, ...(a.url_citation!.title ? { title: a.url_citation!.title } : {}) }));
+  const citations = wantsWeb ? (annotated.length ? annotated : citationsFromText(text)) : annotated;
+  return { reply: parseJsonReply(text), usage, citations };
+}
+
+async function chatJsonOnce(deps: AppDeps, purpose: string, system: string, user: string, opts: ChatOpts = {}): Promise<ChatResult> {
+  const cfg = await openRouterConfig(deps);
   if (!cfg) throw new AiError("کلید یا مدل هوش مصنوعی در تنظیمات وارد نشده است");
   if (cfg.capUsd > 0 && (await spentTodayUsd(deps.db)) >= cfg.capUsd) throw new AiError("سقف هزینهٔ روزانهٔ هوش مصنوعی پر شده است");
   const model = opts.model ?? cfg.model;

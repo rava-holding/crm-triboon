@@ -12,6 +12,7 @@ import { useApp } from "../lib/store";
 import { ListsTab } from "./ListsTab";
 import { RulesTab, SchemesTab } from "./CommissionSettings";
 import { McpTab } from "./McpSettings";
+import { AiProviders } from "../components/AiProviders";
 import { ScoringTab } from "./ScoringSettings";
 import { CatalogTab } from "./CatalogSettings";
 import { Avatar, Chip, EmptyHint, Field, Modal, Select, colorFor, ListSkeleton } from "../components/ui";
@@ -121,7 +122,7 @@ function PurposesTab() {
     onSuccess: done, onError: (e) => { fail(e); done(); },
   });
   return (
-    <section className="glass space-y-4 p-5">
+    <section className="glass rounded-3xl space-y-4 p-5">
       <div>
         <h2 className="text-[15px] font-black text-navy-deep">هدف‌های نیاز</h2>
         <p className="mt-1 text-[11.5px] font-bold leading-6 text-mist">هدف فقط یک برچسب روی نیاز است و در محاسبه‌ها اثری ندارد. هدف غیرفعال در فرم ثبت نیاز دیده نمی‌شود، ولی نیازهای قبلی‌اش دست‌نخورده می‌مانند.</p>
@@ -333,6 +334,7 @@ function GeneralTab({ query = "", quiet = false }: { query?: string; quiet?: boo
               <SettingRow key={s.def.key} setting={s} editable={editable} />
             ))}
             {(sec === "ai" || sec === "crm") && showCards(sec, "تست اتصال مصرف") && <TestConnection kind={sec} editable={editable} />}
+            {sec === "ai" && showCards(sec, "ارائه‌دهنده سفارشی api openai starimg کلید فعال") && <AiProviders editable={editable} />}
             {sec === "discovery" && showCards(sec, "تست اتصال جست‌وجو مصرف اعتبار سقف سرپر serper") && (
               <>
               <SearchTest editable={editable} provider={String(q.data.find((x) => x.def.key === "discovery.webSearchProvider")?.value ?? "none")} keySet={!!q.data.find((x) => x.def.key === "discovery.webSearchKey")?.isSet} />
@@ -380,7 +382,7 @@ interface UsageReport {
   days: number; spentTodayUsd: number; capUsd: number | null;
   totals: { calls: number; promptTokens: number; completionTokens: number; costUsd: number };
   byDay: { day: string; calls: number; costUsd: number }[]; byModel: { model: string; calls: number; costUsd: number }[]; byPurpose: { purpose: string; calls: number; costUsd: number }[];
-  rows: { id: string; at: string; purpose: string; model: string; promptTokens: number; completionTokens: number; costUsd: number; requestId: number | null; requestCode: string | null }[];
+  rows: { id: string; at: string; purpose: string; model: string; promptTokens: number; completionTokens: number; costUsd: number; requestId: number | null; requestCode: string | null; provider?: string | null }[];
 }
 const PURPOSE_FA: Record<string, string> = { discovery_score: "امتیازدهی کشف", model_compare: "مقایسهٔ مدل", test: "تست اتصال" };
 const usd = (n: number) => `$${n < 0.01 && n > 0 ? n.toFixed(5) : n.toFixed(4)}`;

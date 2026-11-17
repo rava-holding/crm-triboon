@@ -525,6 +525,27 @@ export const settlementLines = pgTable("settlement_lines", {
 export const discoveryStatusEnum = pgEnum("discovery_status", ["running", "done", "failed", "waiting_agent", "cancelled", "queued"]);
 export const candidateStatusEnum = pgEnum("candidate_status", ["pending", "approved", "rejected", "saved"]);
 
+/** ارائهدهندهٔ هوش مصنوعی سفارشی (سازگار با OpenAI)؛ فقط یکی active است و با اتمام اعتبار exhausted می‌شود */
+export const aiProviders = pgTable("ai_providers", {
+  id: serial("id").primaryKey(),
+  name: text("name").notNull(),
+  baseUrl: text("base_url").notNull(),
+  secretCiphertext: text("secret_ciphertext"),
+  /** نگاشت نقش به شناسهٔ مدل همین ارائه‌دهنده: main | light | suggest | search */
+  models: jsonb("models").$type<Record<string, string>>().notNull().default({}),
+  /** tools: سرچ وب با tools:[{type:"web_search"}]؛ none: پشتیبانی نمی‌شود */
+  webSearch: text("web_search").notNull().default("tools"),
+  balancePath: text("balance_path"),
+  /** inactive | active | exhausted */
+  status: text("status").notNull().default("inactive"),
+  statusReason: text("status_reason"),
+  statusAt: timestamp("status_at", { withTimezone: true }),
+  lastBalance: numeric("last_balance", { precision: 20, scale: 2 }),
+  lastBalanceAt: timestamp("last_balance_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedBy: uuid("updated_by").references(() => users.id),
+}, (t) => [uniqueIndex("ai_providers_one_active_idx").on(t.status).where(sql`${t.status} = 'active'`)]);
+
 export const aiUsage = pgTable("ai_usage", {
   id: bigserial("id", { mode: "number" }).primaryKey(),
   at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
@@ -537,6 +558,8 @@ export const aiUsage = pgTable("ai_usage", {
   requestId: integer("request_id").references(() => barterRequests.id, { onDelete: "set null" }),
   /** کشفی که این مصرف برایش بوده (هزینهٔ واقعی هر کشف) */
   jobId: integer("job_id"),
+  /** ارائه‌دهندهٔ سفارشی که این پرسش را جواب داده؛ null یعنی OpenRouter */
+  providerId: integer("provider_id").references(() => aiProviders.id, { onDelete: "set null" }),
 }, (t) => [index("ai_usage_at_idx").on(t.at), index("ai_usage_job_idx").on(t.jobId)]);
 
 /** معرفی شرکت از روی سایت و وب، به‌ازای دامنه تا برای نیازهای بعدی هم بماند؛ حتی پیش از ساخته‌شدن تأمین‌کننده. */

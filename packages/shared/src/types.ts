@@ -19,6 +19,27 @@ export interface UserDto {
 export interface DevPanelStatusDto { enabled: boolean; impersonating: boolean; actorName: string | null }
 export interface DevPanelUserDto { id: string; username: string; name: string; role: Role; organizationName: string | null }
 
+/** نقش‌های مدل در ارائه‌دهندهٔ هوش مصنوعی سفارشی؛ نقش خالی به main برمی‌گردد */
+export const AI_PROVIDER_ROLES = ["main", "light", "suggest", "search"] as const;
+export type AiProviderRole = (typeof AI_PROVIDER_ROLES)[number];
+export const AI_PROVIDER_ROLE_LABELS: Record<AiProviderRole, string> = {
+  main: "مدل اصلی (امتیازدهی)", light: "مدل کارهای سبک", suggest: "مدل پیشنهاد هوشمند", search: "مدل جست‌وجوی وب",
+};
+export type AiProviderStatus = "inactive" | "active" | "exhausted";
+
+/** ارائه‌دهندهٔ هوش مصنوعی سفارشی (سازگار با OpenAI)؛ کلید هرگز برنمی‌گردد */
+export interface AiProviderDto {
+  id: number; name: string; baseUrl: string; isKeySet: boolean;
+  models: Partial<Record<AiProviderRole, string>>;
+  webSearch: "tools" | "none";
+  balancePath: string | null;
+  status: AiProviderStatus;
+  statusReason: string | null;
+  statusAt: string | null;
+  lastBalance: number | null;
+  lastBalanceAt: string | null;
+}
+
 export interface SettingDto {
   def: SettingDef;
   /** برای کلیدهای secret همیشه null است. */
