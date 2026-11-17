@@ -76,7 +76,7 @@ function RulesEditor({ payer, data, orgCodes }: { payer: Payer; data: RulesDto; 
   return (
     <div className="space-y-3">
       {rules.map((r, i) => (
-        <article key={i} className="glass rounded-2xl p-4">
+        <article key={i} className="glass rounded-3xl p-4">
           <div className="flex flex-wrap items-center gap-2">
             <span className="grid size-6 place-items-center rounded-full bg-vio/10 text-[10.5px] font-black text-vio">{faNum(i + 1)}</span>
             <input value={r.label} onChange={(e) => set(i, { label: e.target.value })} className="field min-w-[200px] flex-1 py-2! text-[12.5px] font-extrabold" placeholder="عنوان قاعده" />
@@ -114,7 +114,7 @@ function RulesEditor({ payer, data, orgCodes }: { payer: Payer; data: RulesDto; 
       ))}
       <button onClick={() => setRules((rs) => [...rs, { priority: 0, label: "قاعدهٔ تازه", conditions: {}, ratePct: "0", fixedAmount: null }])} className="btn-ghost px-4 py-2 text-[12px]"><Plus size={14} /> قاعدهٔ تازه</button>
 
-      <section className="glass space-y-3 rounded-2xl p-4">
+      <section className="glass space-y-3 rounded-3xl p-4">
         <h4 className="text-[13px] font-black text-navy-deep">پیش‌نمایش روی توافق‌های یک ماه</h4>
         <div className="flex flex-wrap items-center gap-2">
           <Select pill value={previewPeriod} onChange={setPreviewPeriod} options={periods.map((p) => ({ value: p, label: periodLabel(p) }))} />
@@ -128,7 +128,7 @@ function RulesEditor({ payer, data, orgCodes }: { payer: Payer; data: RulesDto; 
         )}
       </section>
 
-      <section className="glass space-y-3 rounded-2xl p-4">
+      <section className="glass space-y-3 rounded-3xl p-4">
         <h4 className="text-[13px] font-black text-navy-deep">ذخیره به‌عنوان نسخهٔ تازه</h4>
         <p className="text-[11px] font-bold leading-6 text-mist">قواعد فقط از «تاریخ اجرا» به بعد اثر می‌کنند و ماه بسته‌شده هرگز تغییر نمی‌کند.</p>
         <div className="grid gap-3 sm:grid-cols-2">
