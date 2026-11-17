@@ -69,7 +69,7 @@ export function AiProviders({ editable }: { editable: boolean }) {
                   </div>
                   <p className="mt-1 text-[10.5px] font-bold text-mist">
                     مدل اصلی: <span dir="ltr">{p.models.main ?? "—"}</span>
-                    {p.lastBalance !== null && <> · موجودی: {faNum(Math.round(p.lastBalance))}{p.lastBalanceAt ? ` (${fmtDate(new Date(p.lastBalanceAt))} ${fmtTime(new Date(p.lastBalanceAt))})` : ""}</>}
+                    {p.lastBalance !== null && <> · موجودی: {faNum(Math.round(p.lastBalance))}{p.balancePeak ? ` (${faNum(Math.round((p.lastBalance / p.balancePeak) * 100))}٪ باقی‌مانده)` : ""}{p.lastBalanceAt ? ` (${fmtDate(new Date(p.lastBalanceAt))} ${fmtTime(new Date(p.lastBalanceAt))})` : ""}</>}
                   </p>
                   {p.status === "exhausted" && <p className="mt-1 text-[10.5px] font-bold text-gold-deep">اعتبار یا کلید مشکل داشت و سیستم به OpenRouter برگشت{p.statusReason ? ` (${p.statusReason})` : ""}. بعد از شارژ دوباره فعالش کنید.</p>}
                   {r && <p className={`mt-1 text-[11px] font-extrabold ${r.ok ? "text-growth-deep" : "text-rose-soft"}`}>{r.message}{r.ms ? ` · ${faNum(r.ms)} میلی‌ثانیه` : ""}</p>}
@@ -96,7 +96,7 @@ export function AiProviders({ editable }: { editable: boolean }) {
   );
 }
 
-interface Draft { name: string; baseUrl: string; models: Partial<Record<AiProviderRole, string>>; webSearch: boolean; balancePath: string }
+interface Draft { name: string; baseUrl: string; models: Partial<Record<AiProviderRole, string>>; webSearch: boolean; balancePath: string; usdPerMillion: string }
 
 function ProviderForm({ provider, onDone, onSaved }: { provider: AiProviderDto | null; onDone: () => void; onSaved: () => void }) {
   const { toast } = useApp();
@@ -108,6 +108,7 @@ function ProviderForm({ provider, onDone, onSaved }: { provider: AiProviderDto |
     models: saved?.models ?? provider?.models ?? {},
     webSearch: saved?.webSearch ?? (provider ? provider.webSearch === "tools" : true),
     balancePath: saved?.balancePath ?? provider?.balancePath ?? "",
+    usdPerMillion: saved?.usdPerMillion ?? (provider?.usdPerMillion != null ? String(provider.usdPerMillion) : ""),
   });
   // کلید هرگز در پیش‌نویس (localStorage) ذخیره نمی‌شود
   const [apiKey, setApiKey] = useState("");
@@ -125,6 +126,7 @@ function ProviderForm({ provider, onDone, onSaved }: { provider: AiProviderDto |
       const body = {
         name: form.name, baseUrl: form.baseUrl, models: Object.fromEntries(AI_PROVIDER_ROLES.map((r) => [r, form.models[r]?.trim() ?? ""])),
         webSearch: form.webSearch ? "tools" : "none", balancePath: form.balancePath.trim() || (provider ? null : undefined),
+        usdPerMillion: form.usdPerMillion.trim() ? Number(form.usdPerMillion.replace(/[^\d.]/g, "")) : (provider ? null : undefined),
         ...(apiKey ? { apiKey } : {}),
       };
       return provider
@@ -152,6 +154,9 @@ function ProviderForm({ provider, onDone, onSaved }: { provider: AiProviderDto |
         </Field>
         <Field label="مسیر موجودی" hint="اختیاری" error={err?.fields?.balancePath}>
           <input value={form.balancePath} onChange={(e) => set("balancePath", e.target.value)} dir="ltr" className="field text-left" placeholder="balance" />
+        </Field>
+        <Field label="قیمت هر ۱ میلیون واحد اعتبار (دلار)" hint="اختیاری؛ مثلاً ۰٫۱۵ برای ۱۰ میلیون واحد = ۱٫۵ دلار" error={err?.fields?.usdPerMillion}>
+          <input value={form.usdPerMillion} onChange={(e) => set("usdPerMillion", e.target.value)} dir="ltr" inputMode="decimal" className="field text-left" placeholder="0.15" />
         </Field>
       </div>
 

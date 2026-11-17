@@ -1,9 +1,9 @@
-import { and, gte, sql } from "drizzle-orm";
+import { and, gte, isNull, sql } from "drizzle-orm";
 import type { Db } from "../db/client";
 import { aiUsage } from "../db/schema";
 import type { AppDeps } from "../context";
 import { readSecret, readSetting } from "../routes/settings";
-import { activeProvider, citationsFromText, markProviderExhausted, providerModel, roleForPurpose, type AiProviderRoute } from "./providers";
+import { activeProvider, citationsFromText, markProviderExhausted, providerCostUsd, providerModel, roleForPurpose, type AiProviderRoute } from "./providers";
 
 export class AiError extends Error {
   /** درخواست پیش از رسیدن به مدل رد شد (دیوار آتش جلوی سرویس، معمولاً به‌خاطر محتوای متن) */
@@ -57,7 +57,8 @@ export function friendlyAiError(status: number, model: string, detail: string, s
 
 export async function spentTodayUsd(db: Db): Promise<number> {
   const start = new Date(); start.setUTCHours(0, 0, 0, 0);
-  const [r] = await db.select({ total: sql<string>`coalesce(sum(${aiUsage.costUsd}), 0)::text` }).from(aiUsage).where(and(gte(aiUsage.at, start)));
+  // سقف روزانه مخصوص OpenRouter است؛ مصرف ارائه‌دهندهٔ سفارشی (موجودی خودش را دارد) در آن حساب نمی‌شود
+  const [r] = await db.select({ total: sql<string>`coalesce(sum(${aiUsage.costUsd}), 0)::text` }).from(aiUsage).where(and(gte(aiUsage.at, start), isNull(aiUsage.providerId)));
   return Number(r.total);
 }
 
@@ -155,8 +156,11 @@ async function chatJsonCompatible(deps: AppDeps, p: AiProviderRoute, purpose: st
     err.retryable = res.status === 502 || res.status === 503 || res.status === 504;
     throw err;
   }
-  const usage: ChatUsage = { model: data?.model ?? model, promptTokens: data?.usage?.prompt_tokens ?? 0, completionTokens: data?.usage?.completion_tokens ?? 0, costUsd: 0, ms: Date.now() - started };
-  await deps.db.insert(aiUsage).values({ purpose, model: usage.model, promptTokens: usage.promptTokens, completionTokens: usage.completionTokens, costUsd: "0", requestId: opts.requestId ?? null, jobId: opts.jobId ?? null, providerId: p.id });
+  const promptTokens = data?.usage?.prompt_tokens ?? 0, completionTokens = data?.usage?.completion_tokens ?? 0;
+  // هزینهٔ دلاری = توکن × ضریب مدل (از /models) × قیمت هر واحد که در تنظیمات ارائه‌دهنده است؛ بدون قیمت صفر
+  const costUsd = await providerCostUsd(p, model, promptTokens + completionTokens);
+  const usage: ChatUsage = { model: data?.model ?? model, promptTokens, completionTokens, costUsd, ms: Date.now() - started };
+  await deps.db.insert(aiUsage).values({ purpose, model: usage.model, promptTokens: usage.promptTokens, completionTokens: usage.completionTokens, costUsd: costUsd.toFixed(6), requestId: opts.requestId ?? null, jobId: opts.jobId ?? null, providerId: p.id });
   const text = data?.choices?.[0]?.message?.content;
   if (!text) {
     const finish = data?.choices?.[0]?.finish_reason;

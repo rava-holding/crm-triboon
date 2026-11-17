@@ -4,7 +4,8 @@ import type { AppDeps } from "../context";
 import { aiConfig, queryModelOverride, spentTodayUsd } from "../ai/llm";
 import { aiUsage, discoveryCandidates, discoveryJobs } from "../db/schema";
 import { readSetting } from "../routes/settings";
-import { providerModel, roleForPurpose } from "../ai/providers";
+import { creditUnits, modelMultiplier, providerModel, refreshProviderBalance, roleForPurpose, unitsToUsd } from "../ai/providers";
+import { aiProviders } from "../db/schema";
 import { AI_BATCH } from "../scoring/rank";
 import { listAiModels } from "./aisearch";
 import { collectInternalCandidates } from "./history";
@@ -21,6 +22,8 @@ export interface Estimate {
   /** history = دست‌کم یک مرحله از مصرف واقعی؛ price = فقط از قیمت مدل */
   basis: "history" | "price";
   items: EstimateItem[];
+  /** پر است وقتی ارائه‌دهندهٔ سفارشی فعال است: موجودی و مصرف تقریبی این کشف برای نوار پیشرفت */
+  provider?: { name: string; balance: number | null; balancePeak: number | null; balancePct: number | null; unitsEstimate: number; priced: boolean };
 }
 
 /** حداقل ردیف مصرف واقعی برای اعتماد به میانگین تاریخی */
@@ -55,15 +58,18 @@ export async function estimateDiscovery(deps: AppDeps, requestId: number, cfg: S
   };
 
   const items: EstimateItem[] = [];
-  const add = (step: string, label: string, model: string, calls: number, perCallHistory: number | null, perCallPrice: number) => {
+  /** توکن تقریبی هر فراخوانی هر مرحله؛ فقط برای برآورد ارائه‌دهندهٔ سفارشی (توکن × ضریب = واحد اعتبار) */
+  const tokensOf = new Map<string, number>();
+  const add = (step: string, label: string, model: string, calls: number, perCallHistory: number | null, perCallPrice: number, tokens = 0) => {
     if (calls <= 0) return;
+    tokensOf.set(step, tokens);
     const per = perCallHistory ?? perCallPrice;
     items.push({ step, label, model, calls, usd: round(per * calls), basis: perCallHistory != null ? "history" : "price" });
   };
 
   // ساخت عبارت‌ها (اگر عبارت ذخیره‌شده‌ای نباشد)
   const qModel = opts.queryModel ?? (await queryModelOverride(deps)) ?? ai.model;
-  if (opts.generateQueries) add("query_gen", "ساخت عبارت‌های جست‌وجو", qModel, 1, history("query_gen", qModel), byTokens(qModel, 700, 200));
+  if (opts.generateQueries) add("query_gen", "ساخت عبارت‌های جست‌وجو", qModel, 1, history("query_gen", qModel), byTokens(qModel, 700, 200), 900);
 
   // جست‌وجوی هوش مصنوعی: هر مدل یک بار (همراه وب‌سرچ)
   if (cfg.sources.ai && cfg.sources.aiModels.length) {
@@ -72,7 +78,7 @@ export async function estimateDiscovery(deps: AppDeps, requestId: number, cfg: S
       const hist = history("ai_search", m) ?? (() => { const r = rows.find((x) => x.purpose === "ai_search" && x.model.startsWith(m) && x.n >= MIN_HISTORY && Number(x.avg) > 0); return r ? Number(r.avg) : null; })();
       // هر عبارت یک پرسش جداست؛ سابقهٔ ai_search میانگین هر پرسش با ۸ نتیجهٔ وب است و برای تعداد دیگر معتبر نیست
       const webResults = cfg.sources.webResults ?? WEB_RESULTS_DEFAULT;
-      add(`ai_search:${m}`, `جست‌وجوی هوش مصنوعی «${m}»`, m, Math.max(1, Math.min(AI_MAX_PHRASES, opts.phrases ?? 4)), webResults === WEB_RESULTS_DEFAULT ? hist : null, byTokens(m, 6000, 1500) + WEB_PLUGIN_USD_PER_RESULT * webResults);
+      add(`ai_search:${m}`, `جست‌وجوی هوش مصنوعی «${m}»`, m, Math.max(1, Math.min(AI_MAX_PHRASES, opts.phrases ?? 4)), webResults === WEB_RESULTS_DEFAULT ? hist : null, byTokens(m, 6000, 1500) + WEB_PLUGIN_USD_PER_RESULT * webResults, 6000 + 1500 + 700 * webResults);
     }
   }
 
@@ -91,32 +97,47 @@ export async function estimateDiscovery(deps: AppDeps, requestId: number, cfg: S
     const batches = Math.ceil(expected / AI_BATCH);
     const sModel = opts.scoringModel ?? ai.model;
     const perBatch = byTokens(sModel, 500 + AI_BATCH * (180 + (cfg.fetchSites ? 150 : 0)), AI_BATCH * crit.length * 45);
-    add("discovery_score", "امتیازدهی هوشمند کاندیدها", sModel, batches, history("discovery_score", sModel), perBatch);
+    add("discovery_score", "امتیازدهی هوشمند کاندیدها", sModel, batches, history("discovery_score", sModel), perBatch, 500 + AI_BATCH * (180 + (cfg.fetchSites ? 150 : 0)) + AI_BATCH * crit.length * 45);
   }
 
   // تحقیق دربارهٔ شرکت‌های برتر (پس از کشف، در پس‌زمینه)
   const top = Number(await readSetting(db, "discovery.enrichTop"));
   const pModel = opts.profileModel ?? (await queryModelOverride(deps)) ?? ai.model;
-  if (top > 0) add("company_profile", "تحقیق دربارهٔ شرکت‌های برتر", pModel, Math.round(top * 0.7), history("company_profile", pModel), byTokens(pModel, 3500, 450));
+  if (top > 0) add("company_profile", "تحقیق دربارهٔ شرکت‌های برتر", pModel, Math.round(top * 0.7), history("company_profile", pModel), byTokens(pModel, 3500, 450), 3950);
 
-  // ارائه‌دهندهٔ سفارشی فعال است: اجرا با مدل‌های نقش او انجام می‌شود (نه شناسه‌های OpenRouter) و هزینهٔ دلاری ندارد
+  // ارائه‌دهندهٔ سفارشی فعال است: اجرا با مدل‌های نقش او انجام می‌شود (نه شناسه‌های OpenRouter)
+  // و هزینه = میانگین واقعی همان «کار + مدل» یا (توکن × ضریب مدل × قیمت هر واحد)؛ بدون قیمت صفر
+  let provider: Estimate["provider"];
   if (ai.provider) {
     const p = ai.provider;
     const seenSearch = items.findIndex((i) => i.step.startsWith("ai_search"));
+    let units = 0;
     for (let k = items.length - 1; k >= 0; k--) {
       const it = items[k];
       const purpose = it.step.startsWith("ai_search") ? "ai_search" : it.step;
       // فقط یک جست‌وجوی هوش مصنوعی اجرا می‌شود (runner فقط مدل اول را می‌گیرد)
       if (purpose === "ai_search" && k !== seenSearch) { items.splice(k, 1); continue; }
       const model = providerModel(p, roleForPurpose(purpose));
-      items[k] = { ...it, model, usd: 0, basis: "price", ...(purpose === "ai_search" ? { step: `ai_search:${model}`, label: `جست‌وجوی هوش مصنوعی «${model}»` } : {}) };
+      const mult = await modelMultiplier(p, model);
+      const itUnits = creditUnits((tokensOf.get(it.step) ?? 0) * it.calls, mult);
+      units += itUnits;
+      const hist = history(purpose, model);
+      const usd = hist != null ? hist * it.calls : unitsToUsd(p, itUnits);
+      items[k] = { ...it, model, usd: round(usd), basis: hist != null ? "history" : "price", ...(purpose === "ai_search" ? { step: `ai_search:${model}`, label: `جست‌وجوی هوش مصنوعی «${model}»` } : {}) };
     }
+    // موجودی تازه (کش ۶۰ ثانیه، مهلت ۳ ثانیه)؛ در خطا همان مقدار ذخیره‌شده
+    let [row] = await db.select({ balance: aiProviders.lastBalance, peak: aiProviders.balancePeak, at: aiProviders.lastBalanceAt }).from(aiProviders).where(eq(aiProviders.id, p.id));
+    if (p.balancePath && (!row?.at || Date.now() - row.at.getTime() > 60_000)) {
+      if ((await refreshProviderBalance(deps, p, 3_000)) !== null) [row] = await db.select({ balance: aiProviders.lastBalance, peak: aiProviders.balancePeak, at: aiProviders.lastBalanceAt }).from(aiProviders).where(eq(aiProviders.id, p.id));
+    }
+    const balance = row?.balance == null ? null : Number(row.balance), peak = row?.peak == null ? null : Number(row.peak);
+    provider = { name: p.name, balance, balancePeak: peak, balancePct: balance != null && peak ? Math.max(0, Math.min(100, Math.round((balance / peak) * 100))) : null, unitsEstimate: Math.round(units), priced: !!p.usdPerMillion };
   }
   const typical = round(items.reduce((s, i) => s + i.usd, 0));
   const fromHistory = items.some((i) => i.basis === "history");
   // تاریخچه دقیق‌تر است و بازه را باریک‌تر می‌کند
   const [lo, hi] = fromHistory ? [0.7, 1.6] : [0.5, 2];
-  return { usdMin: round(typical * lo), usdTypical: typical, usdMax: round(typical * hi), basis: fromHistory ? "history" : "price", items };
+  return { usdMin: round(typical * lo), usdTypical: typical, usdMax: round(typical * hi), basis: fromHistory ? "history" : "price", items, ...(provider ? { provider } : {}) };
 }
 
 /** باقی‌ماندهٔ سقف هزینهٔ روزانهٔ هوش مصنوعی؛ null یعنی سقفی تنظیم نشده. */

@@ -11,6 +11,8 @@ import { PhraseEditor, type PhrasesCtl } from "./PhraseEditor";
 export interface PlanEstimate {
   usdMin: number; usdTypical: number; usdMax: number; basis: "history" | "price";
   items: { step: string; label: string; model: string; calls: number; usd: number; basis: "history" | "price" | "default" }[];
+  /** وقتی ارائه‌دهندهٔ سفارشی فعال است: موجودی و مصرف تقریبی این کشف */
+  provider?: { name: string; balance: number | null; balancePeak: number | null; balancePct: number | null; unitsEstimate: number; priced: boolean };
 }
 export interface ClarifyQuestionDto { id: string; question: string; options: { id: string; label: string }[] }
 export interface DiscoveryPlanDto {
@@ -144,6 +146,25 @@ export function DiscoveryPlanModal({ plan, starting, phrases, focusModels = fals
   );
 }
 
+/** نوار موجودی باقی‌ماندهٔ ارائه‌دهندهٔ سفارشی نسبت به بیشترین موجودی دیده‌شده (۵۰٪ مصرف شده = نوار روی ۵۰٪) */
+function CreditBar({ p }: { p: NonNullable<PlanEstimate["provider"]> }) {
+  const pct = p.balancePct;
+  const tone = pct == null ? "bg-mist/40" : pct >= 30 ? "bg-growth" : pct >= 10 ? "bg-gold" : "bg-rose-soft";
+  return (
+    <div className="space-y-1.5 rounded-xl bg-surface/60 px-3 py-2.5">
+      <div className="flex items-center justify-between gap-2 text-[11.5px] font-bold text-navy">
+        <span>موجودی «{p.name}»{pct != null ? <> · <b>{faNum(pct)}٪</b> باقی‌مانده</> : " · نامشخص"}</span>
+        {p.unitsEstimate > 0 && <span className="shrink-0 text-[10.5px] text-mist">این کشف ≈ {faNum(p.unitsEstimate)} واحد</span>}
+      </div>
+      <div role="progressbar" aria-label={`موجودی ${p.name}`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct ?? undefined}
+        className="h-2 overflow-hidden rounded-full bg-navy/10">
+        <div className={`h-full rounded-full ${tone}`} style={{ width: `${pct ?? 0}%` }} />
+      </div>
+      {p.balance != null && <p className="text-[10.5px] font-bold text-mist">{faNum(Math.round(p.balance))}{p.balancePeak ? ` از ${faNum(Math.round(p.balancePeak))}` : ""} واحد اعتبار{p.priced ? "" : " · قیمت دلاری در تنظیمات ارائه‌دهنده وارد نشده است"}</p>}
+    </div>
+  );
+}
+
 function CostStep({ plan, focusModels, starting, skippedAll, onClose, onChangeModels, onStart }: { plan: DiscoveryPlanDto; focusModels: boolean; starting: boolean; skippedAll: boolean; onClose: () => void; onChangeModels: (patch: ModelsPatch) => Promise<void>; onStart: (acceptedUsd: number | null) => void }) {
   const e = plan.estimate;
   const canConfigure = useCan()("discovery.configure");
@@ -179,6 +200,7 @@ function CostStep({ plan, focusModels, starting, skippedAll, onClose, onChangeMo
           {plan.searchCredits.remaining != null && <> از <b>{faNum(plan.searchCredits.remaining)}</b> اعتبار باقی‌ماندهٔ سقف{plan.searchCredits.estimate > plan.searchCredits.remaining ? " — به سقف می‌رسد و بخشی از بررسی‌ها اجرا نمی‌شود" : ""}</>}
         </p>
       )}
+      {e?.provider && <CreditBar p={e.provider} />}
       {!free && e && (
         <>
           <div className={`space-y-4 transition-opacity motion-reduce:transition-none ${recalc ? "pointer-events-none opacity-50" : ""}`}>
