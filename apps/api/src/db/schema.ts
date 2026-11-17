@@ -546,6 +546,8 @@ export const aiProviders = pgTable("ai_providers", {
   usdPerMillion: numeric("usd_per_million", { precision: 12, scale: 6 }),
   /** بیشترین موجودی دیده‌شده؛ مخرج نوار پیشرفت موجودی */
   balancePeak: numeric("balance_peak", { precision: 20, scale: 2 }),
+  /** سطح استدلال که با هر پرسش فرستاده می‌شود: low | medium | high؛ خالی = پیش‌فرض سرویس */
+  reasoningEffort: text("reasoning_effort"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedBy: uuid("updated_by").references(() => users.id),
 }, (t) => [uniqueIndex("ai_providers_one_active_idx").on(t.status).where(sql`${t.status} = 'active'`)]);

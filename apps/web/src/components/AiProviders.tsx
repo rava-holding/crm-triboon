@@ -96,7 +96,7 @@ export function AiProviders({ editable }: { editable: boolean }) {
   );
 }
 
-interface Draft { name: string; baseUrl: string; models: Partial<Record<AiProviderRole, string>>; webSearch: boolean; balancePath: string; usdPerMillion: string }
+interface Draft { name: string; baseUrl: string; models: Partial<Record<AiProviderRole, string>>; webSearch: boolean; balancePath: string; usdPerMillion: string; reasoningEffort: "" | "low" | "medium" | "high" }
 
 function ProviderForm({ provider, onDone, onSaved }: { provider: AiProviderDto | null; onDone: () => void; onSaved: () => void }) {
   const { toast } = useApp();
@@ -109,6 +109,7 @@ function ProviderForm({ provider, onDone, onSaved }: { provider: AiProviderDto |
     webSearch: saved?.webSearch ?? (provider ? provider.webSearch === "tools" : true),
     balancePath: saved?.balancePath ?? provider?.balancePath ?? "",
     usdPerMillion: saved?.usdPerMillion ?? (provider?.usdPerMillion != null ? String(provider.usdPerMillion) : ""),
+    reasoningEffort: saved?.reasoningEffort ?? provider?.reasoningEffort ?? "",
   });
   // کلید هرگز در پیش‌نویس (localStorage) ذخیره نمی‌شود
   const [apiKey, setApiKey] = useState("");
@@ -126,6 +127,7 @@ function ProviderForm({ provider, onDone, onSaved }: { provider: AiProviderDto |
       const body = {
         name: form.name, baseUrl: form.baseUrl, models: Object.fromEntries(AI_PROVIDER_ROLES.map((r) => [r, form.models[r]?.trim() ?? ""])),
         webSearch: form.webSearch ? "tools" : "none", balancePath: form.balancePath.trim() || (provider ? null : undefined),
+        reasoningEffort: form.reasoningEffort || (provider ? null : undefined),
         usdPerMillion: form.usdPerMillion.trim() ? Number(form.usdPerMillion.replace(/[^\d.]/g, "")) : (provider ? null : undefined),
         ...(apiKey ? { apiKey } : {}),
       };
@@ -154,6 +156,11 @@ function ProviderForm({ provider, onDone, onSaved }: { provider: AiProviderDto |
         </Field>
         <Field label="مسیر موجودی" hint="اختیاری" error={err?.fields?.balancePath}>
           <input value={form.balancePath} onChange={(e) => set("balancePath", e.target.value)} dir="ltr" className="field text-left" placeholder="balance" />
+        </Field>
+        <Field label="سطح استدلال (effort)" hint="خالی = پیش‌فرض خود سرویس؛ بالاتر دقیق‌تر ولی کندتر و پرمصرف‌تر">
+          <select value={form.reasoningEffort} onChange={(e) => set("reasoningEffort", e.target.value as Draft["reasoningEffort"])} className="field">
+            <option value="">پیش‌فرض سرویس</option><option value="low">کم (low)</option><option value="medium">متوسط (medium)</option><option value="high">زیاد (high)</option>
+          </select>
         </Field>
         <Field label="قیمت هر ۱ میلیون واحد اعتبار (دلار)" hint="اختیاری؛ مثلاً ۰٫۱۵ برای ۱۰ میلیون واحد = ۱٫۵ دلار" error={err?.fields?.usdPerMillion}>
           <input value={form.usdPerMillion} onChange={(e) => set("usdPerMillion", e.target.value)} dir="ltr" inputMode="decimal" className="field text-left" placeholder="0.15" />

@@ -18,7 +18,7 @@ const toDto = (r: Row): AiProviderDto => ({
   status: r.status === "active" ? "active" : r.status === "exhausted" ? "exhausted" : "inactive",
   statusReason: r.statusReason, statusAt: r.statusAt?.toISOString() ?? null,
   lastBalance: r.lastBalance === null ? null : Number(r.lastBalance), lastBalanceAt: r.lastBalanceAt?.toISOString() ?? null,
-  usdPerMillion: r.usdPerMillion === null ? null : Number(r.usdPerMillion), balancePeak: r.balancePeak === null ? null : Number(r.balancePeak),
+  usdPerMillion: r.usdPerMillion === null ? null : Number(r.usdPerMillion), reasoningEffort: r.reasoningEffort === "low" || r.reasoningEffort === "medium" || r.reasoningEffort === "high" ? r.reasoningEffort : null, balancePeak: r.balancePeak === null ? null : Number(r.balancePeak),
 });
 
 /** آدرس پایه: فقط https و نه آدرس داخلی شبکه (SSRF)؛ در تست و توسعه localhost هم مجاز است */
@@ -44,15 +44,16 @@ const Create = z.object({
   webSearch: z.enum(["tools", "none"]).default("tools"),
   balancePath: z.string().trim().max(100).regex(/^[\w\-./]*$/, "مسیر نامعتبر است").optional(),
   usdPerMillion: z.number().positive("قیمت باید بیشتر از صفر باشد").max(100_000).nullable().optional(),
+  reasoningEffort: z.enum(["low", "medium", "high"]).nullable().optional(),
 });
 const Patch = z.object({
   name: Create.shape.name.optional(), baseUrl: Create.shape.baseUrl.optional(),
   apiKey: ApiKey.or(z.literal("")).optional(), models: Models.optional(),
-  webSearch: z.enum(["tools", "none"]).optional(), balancePath: z.string().trim().max(100).regex(/^[\w\-./]*$/).nullable().optional(), usdPerMillion: z.number().positive("قیمت باید بیشتر از صفر باشد").max(100_000).nullable().optional(),
+  webSearch: z.enum(["tools", "none"]).optional(), reasoningEffort: z.enum(["low", "medium", "high"]).nullable().optional(), balancePath: z.string().trim().max(100).regex(/^[\w\-./]*$/).nullable().optional(), usdPerMillion: z.number().positive("قیمت باید بیشتر از صفر باشد").max(100_000).nullable().optional(),
 });
 
 function route(deps: AppDeps, r: Row): AiProviderRoute {
-  return { id: r.id, name: r.name, baseUrl: r.baseUrl, key: r.secretCiphertext ? decryptSecret(r.secretCiphertext, deps.secretKey) : "", models: r.models, webSearch: r.webSearch === "none" ? "none" : "tools", balancePath: r.balancePath, usdPerMillion: r.usdPerMillion === null ? null : Number(r.usdPerMillion) };
+  return { id: r.id, name: r.name, baseUrl: r.baseUrl, key: r.secretCiphertext ? decryptSecret(r.secretCiphertext, deps.secretKey) : "", models: r.models, webSearch: r.webSearch === "none" ? "none" : "tools", balancePath: r.balancePath, usdPerMillion: r.usdPerMillion === null ? null : Number(r.usdPerMillion), reasoningEffort: r.reasoningEffort === "low" || r.reasoningEffort === "medium" || r.reasoningEffort === "high" ? r.reasoningEffort : null };
 }
 
 export function aiProviderRoutes(deps: AppDeps) {
@@ -78,7 +79,7 @@ export function aiProviderRoutes(deps: AppDeps) {
       const baseUrl = validateBaseUrl(b.baseUrl);
       const [row] = await db.insert(aiProviders).values({
         name: b.name, baseUrl, secretCiphertext: encryptSecret(b.apiKey, deps.secretKey), models: b.models as Record<string, string>,
-        webSearch: b.webSearch, balancePath: b.balancePath || null, usdPerMillion: b.usdPerMillion == null ? null : String(b.usdPerMillion), updatedBy: c.var.user.id,
+        webSearch: b.webSearch, balancePath: b.balancePath || null, usdPerMillion: b.usdPerMillion == null ? null : String(b.usdPerMillion), reasoningEffort: b.reasoningEffort ?? null, updatedBy: c.var.user.id,
       }).returning();
       await audit(db, { actorId: c.var.user.id, action: "create", entity: "ai_provider", entityId: String(row.id), after: { name: b.name, baseUrl, models: b.models } });
       return c.json(toDto(row), 201);
@@ -99,6 +100,7 @@ export function aiProviderRoutes(deps: AppDeps) {
       }
       if (b.webSearch !== undefined) set.webSearch = b.webSearch;
       if (b.balancePath !== undefined) set.balancePath = b.balancePath || null;
+      if (b.reasoningEffort !== undefined) set.reasoningEffort = b.reasoningEffort;
       if (b.usdPerMillion !== undefined) set.usdPerMillion = b.usdPerMillion === null ? null : String(b.usdPerMillion);
       // کلید یا آدرس عوض شد و ارائه‌دهنده «اعتبار تمام شد» بود: دوباره غیرفعال معمولی (کاربر خودش فعال می‌کند)
       if ((b.apiKey || b.baseUrl) && before.status === "exhausted") { set.status = "inactive"; set.statusReason = null; set.statusAt = null; }

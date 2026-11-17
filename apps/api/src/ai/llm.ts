@@ -131,6 +131,8 @@ async function chatJsonCompatible(deps: AppDeps, p: AiProviderRoute, purpose: st
       headers: { "content-type": "application/json", authorization: `Bearer ${p.key}` },
       body: JSON.stringify({
         model, temperature: 0.2,
+        // سطح استدلال را خود ارائه‌دهنده تعیین می‌کند (تنظیم فرم)؛ خالی = پیش‌فرض سرویس
+        ...(p.reasoningEffort ? { reasoning_effort: p.reasoningEffort } : {}),
         ...(opts.jsonMode === false || wantsWeb ? {} : { response_format: { type: "json_object" } }),
         ...(wantsWeb ? { tools: [{ type: "web_search" }] } : {}),
         messages: [{ role: "system", content: system }, { role: "user", content: user }],
