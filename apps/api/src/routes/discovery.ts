@@ -24,7 +24,7 @@ import { attachAiAnswers, attachSiteText, buildFacts, rankAll, type RawCandidate
 import { asc } from "drizzle-orm";
 import { ARCHIVED_MSG } from "./requests";
 import { HTTPException } from "hono/http-exception";
-import { enrichMany, enrichTopCandidates, loadProfiles, syncProfileContacts } from "../discovery/enrich";
+import { enrichMany, enrichTopCandidates, loadProfileNames, loadProfiles, syncProfileContacts } from "../discovery/enrich";
 import { suggestSupplierProducts } from "../catalog/tagging";
 import { cleanQueries, loadRequestForQuery, prepareQueries, resolveQueries, suggestQueries } from "../discovery/queries";
 import { OverridesSchema } from "../scoring/schema";
@@ -43,7 +43,8 @@ const RunModels = z.object({ scoring: QueryModel, profile: QueryModel }).optiona
  * نام تأمین‌کننده‌ای که از کشف ساخته می‌شود: نام فروشگاه، اگر منبعش معتبر است (ترب، ایمالز، ایجنت یا مدل هوش مصنوعی که نام را از صفحه می‌آورد)؛
  * وگرنه دامنه. نتیجهٔ گوگل و جست‌وجوی وب عنوان صفحه است و نام برند نیست.
  */
-const shopName = (source: string, name: string, domain: string) => {
+const shopName = (source: string, name: string, domain: string, verifiedName?: string) => {
+  if (verifiedName) return verifiedName.slice(0, 120);
   const n = name.trim();
   return /(^|\+)(torob|emalls|agent:|ai:)/.test(source) && n && n.toLowerCase() !== domain ? n.slice(0, 120) : domain;
 };
@@ -446,7 +447,7 @@ export function discoveryRoutes(deps: AppDeps) {
         .orderBy(desc(discoveryCandidates.score), discoveryCandidates.id);
       // نتیجه‌هایی که قبلاً به پایپ‌لاین رفته‌اند حذف نمی‌شوند؛ با برچسب «اضافه شد» در فهرست می‌مانند
       // «در پایپ‌لاین»: نتیجه‌های تأییدشدهٔ کشف و هر تأمین‌کنندهٔ دارای سرنخ برای همین نیاز (حتی اگر از کشف نیامده باشد)
-      const added = (await db.execute<{ id: string; name: string; domain: string; city: string | null; score: number; lead_id: string | null }>(sql`
+      const addedRows = await db.execute<{ id: string; name: string; domain: string; city: string | null; score: number; lead_id: string | null }>(sql`
         with appr as (
           select ('c' || dc.id) id, dc.name, dc.domain, dc.city, dc.score,
             (select l.id::text from leads l join suppliers s on s.id = l.supplier_id where l.request_id = dc.request_id and s.domain = dc.domain limit 1) lead_id
@@ -456,12 +457,15 @@ export function discoveryRoutes(deps: AppDeps) {
         select ('l' || l.id), s.name, s.domain, s.city, 0, l.id::text
         from leads l join suppliers s on s.id = l.supplier_id
         where l.request_id = ${requestId} and s.domain is not null and s.domain not in (select domain from appr)
-        order by 5 desc`))
-        .map((x) => ({ id: x.id, name: x.name, domain: x.domain, city: x.city, score: x.score, leadId: x.lead_id }));
+        order by 5 desc`);
       const rejected = await db.select({ id: discoveryCandidates.id, name: discoveryCandidates.name, domain: discoveryCandidates.domain, city: discoveryCandidates.city, score: discoveryCandidates.score })
         .from(discoveryCandidates).where(and(eq(discoveryCandidates.requestId, requestId), eq(discoveryCandidates.status, "rejected"))).orderBy(desc(discoveryCandidates.score));
       const forQuery = await loadRequestForQuery(deps, requestId);
-      const profiles = await loadProfiles(deps, candidates.map((x) => x.domain));
+      const allDomains = [...new Set([...candidates, ...addedRows, ...rejected].map((x) => x.domain))];
+      const profiles = await loadProfiles(deps, allDomains);
+      const verifiedNames = await loadProfileNames(deps, allDomains);
+      const shownName = (domain: string, fallback: string) => verifiedNames.get(domain) ?? fallback;
+      const added = addedRows.map((x) => ({ id: x.id, name: shownName(x.domain, x.name), domain: x.domain, city: x.city, score: x.score, leadId: x.lead_id }));
       // سابقهٔ تهاتر تأمین‌کننده‌های موجود (برای نشان تریبون / یکتانت / هر دو)
       const exIds = candidates.map((x) => x.existingSupplierId).filter((x): x is string => !!x);
       const barter = new Map<string, BarterOrg[]>();
@@ -480,8 +484,8 @@ export function discoveryRoutes(deps: AppDeps) {
         searchQueries: forQuery?.searchQueries ?? [],
         effectiveQueries: forQuery ? resolveQueries(forQuery) : [],
         job: job ? { id: job.id, kind: job.kind, status: job.status, query: job.query, log: job.log, aiScored: job.aiScored, profileId: job.profileId, profileName: profileName, runs, progress: job.progress ?? null, planned: ((job.checkpoint as { planned?: string[] } | null)?.planned ?? []), estimate: job.estimate ?? null, costUsd: job.costUsd != null ? Number(job.costUsd) : null, extras: job.profileSnapshot ? { extraQueries: sanitizeConfig(job.profileSnapshot).extraQueries, fetchSites: sanitizeConfig(job.profileSnapshot).fetchSites } : null, startedAt: job.startedAt.toISOString(), finishedAt: job.finishedAt?.toISOString() ?? null } : null,
-        added, rejected,
-        candidates: candidates.map((x) => ({ id: x.id, name: x.name, domain: x.domain, city: x.city, source: x.source, evidence: x.evidence, score: x.score, aiReason: x.aiReason, agentLog: x.agentLog, foundBy: ((x.facts ?? {}) as { foundBy?: { source: string; query: string }[] }).foundBy ?? [], existing: !!x.existingSupplierId, barterWith: x.existingSupplierId ? barter.get(x.existingSupplierId) ?? [] : [], breakdown: x.breakdown ?? null, profile: profiles.get(x.domain) ?? null })),
+        added, rejected: rejected.map((x) => ({ ...x, name: shownName(x.domain, x.name) })),
+        candidates: candidates.map((x) => ({ id: x.id, name: shownName(x.domain, x.name), domain: x.domain, city: x.city, source: x.source, evidence: x.evidence, score: x.score, aiReason: x.aiReason, agentLog: x.agentLog, foundBy: ((x.facts ?? {}) as { foundBy?: { source: string; query: string }[] }).foundBy ?? [], existing: !!x.existingSupplierId, barterWith: x.existingSupplierId ? barter.get(x.existingSupplierId) ?? [] : [], breakdown: x.breakdown ?? null, profile: profiles.get(x.domain) ?? null })),
       });
     })
 
@@ -492,21 +496,24 @@ export function discoveryRoutes(deps: AppDeps) {
     .post("/save", async (c) => {
       const body = await parseBody(c, z.object({ ids: z.array(z.number().int().positive()).min(1).max(100) }));
       const rows = await db.select().from(discoveryCandidates).where(and(inArray(discoveryCandidates.id, body.ids), eq(discoveryCandidates.status, "pending")));
+      const verifiedNames = await loadProfileNames(deps, rows.map((r) => r.domain));
       const saved: { supplierId: string; domain: string; name: string }[] = [];
       let skippedDnc = 0;
       await db.transaction(async (tx) => {
         for (const r of rows) {
-          const [claim] = await tx.update(discoveryCandidates).set({ status: "saved", decidedBy: c.var.user.id }).where(and(eq(discoveryCandidates.id, r.id), eq(discoveryCandidates.status, "pending"))).returning({ id: discoveryCandidates.id });
+          const verifiedName = verifiedNames.get(r.domain);
+          const canonicalName = verifiedName ?? r.name;
+          const [claim] = await tx.update(discoveryCandidates).set({ status: "saved", decidedBy: c.var.user.id, name: canonicalName }).where(and(eq(discoveryCandidates.id, r.id), eq(discoveryCandidates.status, "pending"))).returning({ id: discoveryCandidates.id });
           if (!claim) continue;
           let [ex] = await tx.select({ id: suppliers.id, dnc: suppliers.doNotContact }).from(suppliers).where(eq(suppliers.domain, r.domain));
           if (ex?.dnc) { skippedDnc++; continue; }
           if (!ex) {
-            const [made] = await tx.insert(suppliers).values({ name: shopName(r.source, r.name, r.domain), nameKey: squashKey(r.domain), domain: r.domain, city: r.city, source: "ai", notes: `ذخیره‌شده از کشف (${r.source}): ${r.name}` }).onConflictDoNothing().returning({ id: suppliers.id });
+            const [made] = await tx.insert(suppliers).values({ name: shopName(r.source, canonicalName, r.domain, verifiedName), nameKey: squashKey(r.domain), domain: r.domain, city: r.city, source: "ai", notes: `ذخیره‌شده از کشف (${r.source}): ${canonicalName}` }).onConflictDoNothing().returning({ id: suppliers.id });
             ex = made ? { id: made.id, dnc: false } : (await tx.select({ id: suppliers.id, dnc: suppliers.doNotContact }).from(suppliers).where(eq(suppliers.domain, r.domain)))[0];
           }
           if (!ex) continue;
           await tx.update(discoveryCandidates).set({ existingSupplierId: ex.id }).where(eq(discoveryCandidates.id, r.id));
-          saved.push({ supplierId: ex.id, domain: r.domain, name: r.name });
+          saved.push({ supplierId: ex.id, domain: r.domain, name: canonicalName });
         }
         await audit(tx, { actorId: c.var.user.id, action: "discovery_save", entity: "discovery", after: { ids: rows.map((r) => r.id), saved: saved.length, skippedDnc } });
       });
@@ -532,6 +539,7 @@ export function discoveryRoutes(deps: AppDeps) {
     .post("/decide", async (c) => {
       const body = await parseBody(c, z.object({ ids: z.array(z.number().int().positive()).min(1).max(100), action: z.enum(["approve", "reject"]) }));
       const rows = await db.select().from(discoveryCandidates).where(and(inArray(discoveryCandidates.id, body.ids), eq(discoveryCandidates.status, "pending")));
+      const verifiedNames = await loadProfileNames(deps, rows.map((r) => r.domain));
       const reqIds = [...new Set(rows.map((r) => r.requestId))];
       if (body.action === "approve" && reqIds.length) {
         const closed = await db.select({ id: barterRequests.id }).from(barterRequests).where(and(inArray(barterRequests.id, reqIds), or(inArray(barterRequests.status, ["done", "cancelled"]), isNotNull(barterRequests.archivedAt))));
@@ -540,8 +548,10 @@ export function discoveryRoutes(deps: AppDeps) {
       let leadsCreated = 0, skippedDnc = 0, claimedRows: typeof rows = [];
       await db.transaction(async (tx) => {
         for (const r of rows) {
+          const verifiedName = verifiedNames.get(r.domain);
+          const canonicalName = verifiedName ?? r.name;
           // هر کاندید فقط یک بار «گرفته» می‌شود؛ دو کارشناسِ هم‌زمان نمی‌توانند هر دو تأیید کنند
-          const [claim] = await tx.update(discoveryCandidates).set({ status: body.action === "approve" ? "approved" : "rejected", decidedBy: c.var.user.id }).where(and(eq(discoveryCandidates.id, r.id), eq(discoveryCandidates.status, "pending"))).returning({ id: discoveryCandidates.id });
+          const [claim] = await tx.update(discoveryCandidates).set({ status: body.action === "approve" ? "approved" : "rejected", decidedBy: c.var.user.id, name: canonicalName }).where(and(eq(discoveryCandidates.id, r.id), eq(discoveryCandidates.status, "pending"))).returning({ id: discoveryCandidates.id });
           if (!claim) continue;
           if (body.action === "reject") { claimedRows.push(r); continue; }
           let supplierId = r.existingSupplierId;
@@ -550,7 +560,7 @@ export function discoveryRoutes(deps: AppDeps) {
             if (ex?.dnc) { skippedDnc++; await tx.update(discoveryCandidates).set({ status: "rejected" }).where(eq(discoveryCandidates.id, r.id)); continue; }
             supplierId = ex?.id ?? null;
             if (!supplierId) {
-              const [made] = await tx.insert(suppliers).values({ name: shopName(r.source, r.name, r.domain), nameKey: squashKey(r.domain), domain: r.domain, city: r.city, source: "ai", notes: `کشف‌شده از ${r.source}: ${r.name}` }).onConflictDoNothing().returning({ id: suppliers.id });
+              const [made] = await tx.insert(suppliers).values({ name: shopName(r.source, canonicalName, r.domain, verifiedName), nameKey: squashKey(r.domain), domain: r.domain, city: r.city, source: "ai", notes: `کشف‌شده از ${r.source}: ${canonicalName}` }).onConflictDoNothing().returning({ id: suppliers.id });
               supplierId = made?.id ?? (await tx.select({ id: suppliers.id }).from(suppliers).where(eq(suppliers.domain, r.domain)))[0]?.id ?? null;
             }
           } else {

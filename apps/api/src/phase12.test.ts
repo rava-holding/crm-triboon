@@ -5,7 +5,7 @@ import { createServer } from "./server";
 import { createDb } from "./db/client";
 import { runMigrations } from "./db/migrate";
 import { seed } from "./db/seed";
-import { extractContacts } from "./discovery/enrich";
+import { extractContacts, groundedProfileName } from "./discovery/enrich";
 import { useFetchTransportForTests } from "./lib/safe-fetch";
 useFetchTransportForTests();
 
@@ -27,6 +27,12 @@ describe("extractContacts", () => {
     expect(c.emails.sort()).toEqual(["info@shop.ir", "sales@shop.ir"]);
     expect(c.socials.map((s) => s.platform).sort()).toEqual(["instagram", "linkedin", "telegram"]);
     expect(c.subpages.sort()).toEqual(["https://www.shop.ir/about", "https://www.shop.ir/contact-us"]);
+  });
+
+  it("accepts a company name only when the same-domain pages contain it", () => {
+    const pages = ["فروشگاه اینترنتی تکنولایف؛ خرید موبایل، لپ‌تاپ و کالای دیجیتال"];
+    expect(groundedProfileName("تکنولایف", "شهر تکنولوژی فافا", "technolife.com", pages)).toBe("تکنولایف");
+    expect(groundedProfileName("شهر تکنولوژی فافا", "نام اشتباه", "technolife.com", pages)).toBe("technolife.com");
   });
 });
 
@@ -74,7 +80,7 @@ describe.skipIf(!url)("company profiles", () => {
     mockNetwork();
     const id = (await json(await req("/api/requests", { method: "POST", cookie: admin, body: { title: "کیف چرم مردانه" } }))).id;
     await req(`/api/discovery/${id}/queries`, { method: "PUT", cookie: admin, body: { queries: ["کیف چرم مردانه"] } });
-    const sub = await json(await req(`/api/discovery/${id}/submit`, { method: "POST", cookie: admin, body: { candidates: [{ name: "شاپ", domain: "shop.ir" }], method: { queries: ["q"], sourcesVisited: [], steps: ["s"] } } }));
+    const sub = await json(await req(`/api/discovery/${id}/submit`, { method: "POST", cookie: admin, body: { candidates: [{ name: "نام فروشگاه دیگری", domain: "shop.ir" }], method: { queries: ["q"], sourcesVisited: [], steps: ["s"] } } }));
     expect(sub.accepted).toBe(1);
 
     const p = await waitProfile("shop.ir");
@@ -87,11 +93,13 @@ describe.skipIf(!url)("company profiles", () => {
     expect(usage.rows[0].requestId).toBe(id);
 
     const queue = await json(await req(`/api/discovery/${id}`, { cookie: admin }));
+    expect(queue.candidates[0].name).toBe("شاپ");
     expect(queue.candidates[0].profile.summary).toContain("شاپ");
 
     await req("/api/discovery/decide", { method: "POST", cookie: admin, body: { ids: [queue.candidates[0].id], action: "approve" } });
     const [{ id: supplierId }] = await db.execute<{ id: string }>(sql`select id from suppliers where domain = 'shop.ir'`);
     const s = await json(await req(`/api/suppliers/${supplierId}`, { cookie: admin }));
+    expect(s.name).toBe("شاپ");
     expect(s.profile.status).toBe("done");
     expect(s.contacts.map((c: any) => c.phone)).toEqual(expect.arrayContaining(["02188776655", "09121234567"]));
     expect(s.contacts.every((c: any) => c.role === "از سایت")).toBe(true);
