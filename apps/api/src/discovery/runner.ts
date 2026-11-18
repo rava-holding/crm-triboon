@@ -15,7 +15,7 @@ import { blockedSearchModels } from "./availability";
 import { ProgressTracker } from "./progress";
 import { MARKETPLACE_QUERIES, loadRequestForQuery, resolveQueries } from "./queries";
 import { loadNeed } from "../scoring/need";
-import { enrichManyNow } from "./enrich";
+import { enrichManyNow, loadProfileNames } from "./enrich";
 import { collectInternalCandidates, INTERNAL_MAX } from "./history";
 import { inferRequestProducts } from "../catalog/suggest";
 import { attachSeoFacts } from "../scoring/seo";
@@ -472,6 +472,10 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
     log(done ? `تحقیق دربارهٔ ${faNum(done)} شرکت انجام شد` : "پروفایل همهٔ شرکت‌ها از قبل تازه بود");
     tracker.finish("enrich", done ? `${faNum(done)} شرکت تحقیق شد` : "همه قبلاً تحقیق شده بودند");
   }
+  // نام مرحلهٔ جست‌وجو ممکن است بین دو فروشگاه جابه‌جا یا ساخته شده باشد؛ نام پروفایلِ
+  // استخراج‌شده از خود سایت، هم برای پروفایل تازه و هم کش ۳۰روزه، مرجع ذخیره و نمایش است.
+  const profileNames = await loadProfileNames(deps, fresh.map((r) => r.domain));
+  for (const r of fresh) r.name = profileNames.get(r.domain) ?? r.name;
   checkpoint();
   if (fresh.length) tracker.start("score", "امتیازدهی هوشمند");
   else tracker.skip("score", "فروشگاهی برای امتیازدهی نبود");
