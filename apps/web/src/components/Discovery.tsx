@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { useNavigate, useSearchParams, Link } from "react-router";
 import { ArrowLeftRight, ChevronDown, CircleAlert, Pencil, Bookmark, CalendarClock, Check, CheckCheck, ClipboardList, ExternalLink, Globe, Ban, ListChecks, ListPlus, Loader2, Package, Radar, RefreshCw, Search, Sparkles, Undo2, Users, Wallet, X } from "lucide-react";
-import { PRIORITY_LABELS, stageById, faNum, requestInfoGap, fmtShort, formatJalali, isoToJalali, type BarterOrg, type BreakdownItem, type JobProgress, type CandidateDto, type CompanyProfileDto, type RequestDetailDto, type RequestItemDto, type ScoringOverrides } from "@triboon/shared";
+import { PRIORITY_LABELS, stageById, faNum, requestInfoGap, fmtShort, formatJalali, isoToJalali, type BarterOrg, type BreakdownItem, type JobProgress, type CandidateDto, type CompanyProfileDto, type RequestDetailDto, type RequestItemDto, type ScoringOverrides, type SeoFacts } from "@triboon/shared";
 import { api, ApiError } from "../lib/api";
 import { useConfirm } from "./ConfirmDialog";
 import { useApp } from "../lib/store";
@@ -365,6 +365,36 @@ export default function Discovery() {
                   <div className="flex flex-wrap gap-1.5">{detail.c.dataSources!.filter((d) => d.present).map((d) => <Chip key={d.id} tone={d.id === "ai_scoring" ? "vio" : "mist"}>{d.label}</Chip>)}</div>
                 </div>
               )}
+              {detail.kind === "web" && (detail.c.seoNote || detail.c.seoFacts) && (
+                <div>
+                  <h4 className="mb-2 text-[10.5px] font-black tracking-wide text-mist">بک‌لینک و رپورتاژ</h4>
+                  {detail.c.seoNote && !detail.c.seoFacts && (
+                    <p className="text-[11px] font-bold text-gold-deep">{detail.c.seoNote.includes("موقتاً") ? detail.c.seoNote : `بررسی نشد: ${detail.c.seoNote}`}</p>
+                  )}
+                  {(detail.c.seoFacts?.samples ?? []).length > 0 && (
+                    <ul className="mt-2 space-y-2 text-[10.5px] font-bold leading-5 text-navy/85">
+                      {detail.c.seoFacts!.samples!.map((s) => (
+                        <li key={`${s.host}:${s.url}`}>
+                          <span className="text-navy-deep">{s.host}</span>
+                          {s.mediaType && s.mediaType !== "unknown" && <span className="text-mist"> · رسانه: {({ news: "خبری", blog: "وبلاگ", magazine: "مجله", directory: "فهرست" } as const)[s.mediaType] ?? s.mediaType}</span>}
+                          {s.activity && <span className="text-mist"> · {s.activity === "reportage" ? "رپورتاژ تأییدشده" : "بک‌لینک (نه رپورتاژ قطعی)"}</span>}
+                          <a href={s.url} target="_blank" rel="noopener noreferrer" dir="ltr" className="mt-0.5 block truncate text-vio hover:underline">{s.url}</a>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  {detail.c.seoFacts?.seoEvidence?.documentedNotes?.length ? (
+                    <ul className="mt-2 space-y-1 text-[10.5px] font-bold leading-5 text-navy/85">
+                      {detail.c.seoFacts.seoEvidence.documentedNotes.map((n) => <li key={n}>• {n}</li>)}
+                    </ul>
+                  ) : null}
+                  {detail.c.seoFacts?.seoEvidence?.inferredNotes?.length ? (
+                    <ul className="mt-2 space-y-1 text-[10.5px] font-bold leading-5 text-vio/90">
+                      {detail.c.seoFacts.seoEvidence.inferredNotes.map((n) => <li key={n}>↪ {n} <span className="text-mist">(استنباط)</span></li>)}
+                    </ul>
+                  ) : null}
+                </div>
+              )}
               {detail.kind === "web" && detail.c.evidenceReview && (
                 <div>
                   <h4 className="mb-2 text-[10.5px] font-black tracking-wide text-mist">اعتبارسنجی شواهد</h4>
@@ -468,7 +498,7 @@ interface WebState {
   job: { id: number; kind: string; status: "queued" | "running" | "done" | "failed" | "waiting_agent" | "cancelled"; query: string; log: string[]; aiScored: boolean; profileName: string | null; estimate: { usdTypical?: number } | null; costUsd: number | null; runs?: { source: string; found: number; error: string | null }[]; planned?: string[]; progress?: JobProgress | null; partialRun?: boolean; partialReason?: string | null; startedAt: string; finishedAt: string | null } | null;
   rejected: { id: number; name: string; domain: string; city: string | null; score: number }[];
   added: { id: string; name: string; domain: string; city: string | null; score: number; leadId: string | null }[];
-  candidates: { id: number; name: string; domain: string; city: string | null; source: string; evidence: string | null; score: number; aiReason: string | null; agentLog: AgentLog | null; existing: boolean; barterWith: BarterOrg[]; breakdown: BreakdownItem[] | null; profile: CompanyProfileDto | null; foundBy?: { source: string; query: string }[]; dataSources?: { id: string; label: string; present: boolean }[]; evidenceReview?: { status: "strong" | "partial" | "needs_review"; documentedNotes: string[]; inferredNotes: string[] } }[];
+  candidates: { id: number; name: string; domain: string; city: string | null; source: string; evidence: string | null; score: number; aiReason: string | null; agentLog: AgentLog | null; existing: boolean; barterWith: BarterOrg[]; breakdown: BreakdownItem[] | null; profile: CompanyProfileDto | null; foundBy?: { source: string; query: string }[]; dataSources?: { id: string; label: string; present: boolean }[]; evidenceReview?: { status: "strong" | "partial" | "needs_review"; documentedNotes: string[]; inferredNotes: string[] }; seoFacts?: SeoFacts | null; seoNote?: string | null }[];
 }
 
 /** وضعیت زندهٔ هر منبع: در حال اجرا، موفق (با تعداد یافته‌ها) یا خطا؛ جایگزین خواندن لاگ متنی. */

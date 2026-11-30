@@ -48,3 +48,22 @@ export function hasReportageSignal(parts: { title?: string | null; heading?: str
   try { path = parts.url ? decodeURIComponent(new URL(parts.url).pathname) : ""; } catch { path = parts.url ?? ""; }
   return [parts.title, parts.heading, path, (parts.articleText ?? "").slice(0, 3000)].some((s) => !!s && STRONG_REPORTAGE.test(s));
 }
+
+export type SeoMediaType = "news" | "blog" | "magazine" | "directory" | "unknown";
+
+/** نوع رسانهٔ لینک‌دهنده از مسیر و عنوان (بدون شبکه؛ فقط برای نمایش/شواهد). */
+export function inferMediaType(url: string, pageTitle = ""): SeoMediaType {
+  let path = "";
+  try { path = decodeURIComponent(new URL(url).pathname).toLowerCase(); } catch { path = url.toLowerCase(); }
+  const blob = `${path} ${pageTitle}`.toLowerCase();
+  if (/\/(tag|tags|category|cat|archive|search|page)\b|list|فهرست|دایرکتوری/.test(blob)) return "directory";
+  if (/\/blog\b|weblog|وبلاگ|blog\./.test(blob)) return "blog";
+  if (/\/mag\b|magazine|مجله/.test(blob)) return "magazine";
+  if (/\/(news|akhbar|khabar)\b|خبر|khabar|news\./.test(blob)) return "news";
+  return "unknown";
+}
+
+/** خطاهای موقت جست‌وجوی وب (Serper/SerpAPI) که نباید به‌عنوان «بدون لینک» کش شوند. */
+export function isTransientSearchError(message: string): boolean {
+  return /serper\s*(429|5\d\d)|serpapi\s*(429|5\d\d)|\b429\b|\b502\b|\b503\b|\b504\b|timeout|timed?\s*out|fetch failed|network|econnreset|socket hang up/i.test(message);
+}

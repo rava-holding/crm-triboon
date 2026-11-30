@@ -1,4 +1,4 @@
-import { classifyRel, hasReportageSignal, isNonEditorialHost, normalizeDomain, registrableDomain, type SeoFacts } from "@triboon/shared";
+import { classifyRel, hasReportageSignal, inferMediaType, isNonEditorialHost, isTransientSearchError, normalizeDomain, registrableDomain, type SeoFacts } from "@triboon/shared";
 import { eq } from "drizzle-orm";
 import type { AppDeps } from "../context";
 import { readSecret, readSetting } from "../routes/settings";
@@ -14,18 +14,26 @@ import { seoChecks } from "../db/schema";
  * فقط نتیجهٔ موفق در دیتابیس ۳۰ روز کش می‌شود؛ شکست (جست‌وجو خطا داد) هرگز کش نمی‌شود تا دفعهٔ بعد دوباره امتحان شود. */
 
 const TTL = 30 * 86_400_000;
+/** کش حافظه برای خطای موقت جست‌وجو (فاز ۵)؛ در DB ذخیره نمی‌شود */
+const ERROR_TTL = 60 * 60 * 1000;
+const QUERY_HIT_TTL = 10 * 60 * 1000;
 const MAX_PAGES = 8;
 const SEARCH_LIMIT = 10;
 const RETRY_DELAY_MS = process.env.NODE_ENV === "test" ? 5 : 1500;
 const CONCURRENCY = 3;
+const CONCURRENCY_PHASE5 = 2;
 /** بودجهٔ زمانی کل مرحلهٔ رپورتاژ در یک کشف؛ دامنه‌ای که نرسید «بررسی نشد» می‌ماند و کش نمی‌شود */
 const STAGE_BUDGET_MS = 90_000;
 
 export type SeoStatus = "ok" | "no_search" | "error";
-export interface SeoCheck { facts: SeoFacts | null; status: SeoStatus; /** دلیل فارسی وقتی status ok نیست */ reason?: string }
+export interface SeoCheck { facts: SeoFacts | null; status: SeoStatus; /** دلیل فارسی وقتی status ok نیست */ reason?: string; /** خطای موقت شبکه/Serper؛ به DB کش نمی‌شود */ transient?: boolean }
+
+export type AnalyzeLinkOpts = { serpTitle?: string; strictPageSignals?: boolean };
 
 const cache = new Map<string, { at: number; check: SeoCheck }>();
-export const clearSeoCache = () => cache.clear();
+const errorCache = new Map<string, { at: number; reason: string }>();
+const queryHitCache = new Map<string, { at: number; hits: WebHit[] }>();
+export const clearSeoCache = () => { cache.clear(); errorCache.clear(); queryHitCache.clear(); };
 
 const hostOf = (u: string) => normalizeDomain(u);
 const isSame = (host: string, domain: string) => host === domain || host.endsWith(`.${domain}`) || domain.endsWith(`.${host}`);
@@ -36,7 +44,9 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
  * اگر یکی خطا داد یا متوقف بود (مثلاً «exa is temporarily paused») همان پرسش با بعدی امتحان می‌شود؛ هر پرسش یک بار دوباره هم تلاش می‌کند.
  * `ok` = چند پرسش واقعاً پاسخ دادند.
  */
-async function searchHits(deps: AppDeps, queries: string[], signal?: AbortSignal): Promise<{ hits: WebHit[]; ok: number } | "no_search"> {
+type SearchResult = { hits: WebHit[]; ok: number; lastError?: string };
+
+async function searchHits(deps: AppDeps, queries: string[], signal?: AbortSignal, phase5 = false): Promise<SearchResult | "no_search"> {
   const provider = String(await readSetting(deps.db, "discovery.webSearchProvider"));
   const reach = (await readSetting(deps.db, "reach.enabled")) === true;
   const hasKey = provider !== "none" && !!(await readSecret(deps, "discovery.webSearchKey"));
@@ -46,16 +56,35 @@ async function searchHits(deps: AppDeps, queries: string[], signal?: AbortSignal
   if (reach) engines.push(async (q) => (await reachSearch(q, SEARCH_LIMIT)).filter((i) => i.url).map((i) => ({ link: i.url!, title: i.title ?? "" })));
   const out: WebHit[] = [];
   let ok = 0;
-  await Promise.all(queries.map(async (q) => {
+  let lastError = "";
+  const runQuery = async (q: string) => {
+    if (phase5) {
+      const cached = queryHitCache.get(q);
+      if (cached && Date.now() - cached.at < QUERY_HIT_TTL) { out.push(...cached.hits); if (cached.hits.length) ok++; return; }
+    }
     for (let attempt = 0; attempt < 2; attempt++) {
       for (const engine of engines) {
         if (signal?.aborted) return;
-        try { out.push(...(await engine(q))); ok++; return; } catch { /* موتور بعدی */ }
+        try {
+          const hits = await engine(q);
+          out.push(...hits);
+          if (phase5) queryHitCache.set(q, { at: Date.now(), hits });
+          if (queryHitCache.size > 200) queryHitCache.delete(queryHitCache.keys().next().value!);
+          ok++;
+          return;
+        } catch (e) {
+          lastError = e instanceof Error ? e.message : String(e);
+        }
       }
       if (attempt === 0) await sleep(RETRY_DELAY_MS);
     }
-  }));
-  return { hits: out, ok };
+  };
+  if (phase5) {
+    for (const q of queries) { if (signal?.aborted) break; await runQuery(q); }
+  } else {
+    await Promise.all(queries.map(runQuery));
+  }
+  return { hits: out, ok, lastError: lastError || undefined };
 }
 
 /** نمرهٔ Open PageRank چند دامنه در یک درخواست (تا ۱۰۰)؛ بدون کلید یا با خطا، نقشهٔ خالی. */
@@ -75,7 +104,14 @@ async function openPageRank(deps: AppDeps, domains: string[], signal?: AbortSign
 }
 
 /** تحلیل یک صفحهٔ لینک‌دهنده (خالص: برای تست جدا از شبکه): آیا در متن اصلی به دامنه لینک دارد؟ با چه rel؟ رپورتاژ است؟ */
-export function analyzeLinkingPage(html: string, pageUrl: string, domain: string, title: string): { linked: boolean; rel: ReturnType<typeof classifyRel>; reportage: boolean } {
+export function analyzeLinkingPage(
+  html: string, pageUrl: string, domain: string,
+  serpTitleOrOpts: string | AnalyzeLinkOpts = "",
+): { linked: boolean; rel: ReturnType<typeof classifyRel>; reportage: boolean; backlink: boolean } {
+  let serpTitle = "";
+  let strict = false;
+  if (typeof serpTitleOrOpts === "string") serpTitle = serpTitleOrOpts;
+  else { serpTitle = serpTitleOrOpts.serpTitle ?? ""; strict = !!serpTitleOrOpts.strictPageSignals; }
   const main = mainContentHtml(html);
   let best: ReturnType<typeof classifyRel> | null = null;
   const rank = { followed: 0, ugc: 1, nofollow: 2, sponsored: 3 } as const;
@@ -84,23 +120,47 @@ export function analyzeLinkingPage(html: string, pageUrl: string, domain: string
     try { target = hostOf(new URL(l.href, pageUrl).href); } catch { /* لینک نامعتبر */ }
     if (!target || !isSame(target, domain)) continue;
     const kind = classifyRel(l.rel);
-    // اگر چند لینک هست، «بهترین» برای سایت (دنبال‌شونده) ملاک است، مگر sponsored که همیشه نشانه است
     if (kind === "sponsored") { best = "sponsored"; break; }
     if (best === null || rank[kind] < rank[best]) best = kind;
   }
-  if (best === null) return { linked: false, rel: "followed", reportage: false };
+  if (best === null) return { linked: false, rel: "followed", reportage: false, backlink: false };
   const { title: t, heading } = pageHeadings(html);
-  const reportage = best === "sponsored" || hasReportageSignal({ title: title || t, heading, url: pageUrl, articleText: htmlToPlainText(main, { max: 3000 }) });
-  return { linked: true, rel: best, reportage };
+  const articleText = htmlToPlainText(main, { max: 3000 });
+  const reportage = best === "sponsored" || hasReportageSignal({
+    title: strict ? t : (serpTitle || t),
+    heading,
+    url: pageUrl,
+    articleText,
+  });
+  const backlink = !reportage;
+  return { linked: true, rel: best, reportage, backlink };
+}
+
+function buildSeoEvidence(samples: NonNullable<SeoFacts["samples"]>, inferred: string[]): SeoFacts["seoEvidence"] {
+  const documentedNotes = samples.filter((s) => s.documented).map((s) => {
+    const act = s.activity === "reportage" ? "رپورتاژ تأییدشده" : "بک‌لینک";
+    const media = s.mediaType && s.mediaType !== "unknown" ? ` (${s.mediaType})` : "";
+    return `${s.host}${media}: ${act} — ${s.url}`;
+  });
+  const inferredNotes = inferred.filter(Boolean);
+  if (!documentedNotes.length && !inferredNotes.length) return undefined;
+  return { documentedNotes, inferredNotes };
 }
 
 /**
  * بررسی یک دامنه. `ok` فقط وقتی که واقعاً چند جست‌وجو پاسخ دادند؛ در غیر این‌صورت `error` (کش نمی‌شود) یا `no_search`.
  * facts تهی همراه status غیر ok است؛ معیار در امتیاز نمی‌آید و دلیلش در `reason` هست.
  */
-export async function checkSeoActivity(deps: AppDeps, rawDomain: string | null, brand: string, signal?: AbortSignal): Promise<SeoCheck> {
+export async function checkSeoActivity(deps: AppDeps, rawDomain: string | null, brand: string, signal?: AbortSignal, phase5 = false): Promise<SeoCheck> {
   const domain = rawDomain ? normalizeDomain(rawDomain) : null;
   if (!domain) return { facts: null, status: "error", reason: "دامنه نامعتبر است" };
+  if (phase5) {
+    const err = errorCache.get(domain);
+    if (err && Date.now() - err.at < ERROR_TTL) {
+      return { facts: null, status: "error", reason: "جست‌وجوی وب موقتاً در دسترس نبود (کش کوتاه‌مدت)", transient: true };
+    }
+    if (err) errorCache.delete(domain);
+  }
   const hit = cache.get(domain);
   if (hit && Date.now() - hit.at < TTL) return hit.check;
   if (hit) cache.delete(domain);
@@ -117,15 +177,21 @@ export async function checkSeoActivity(deps: AppDeps, rawDomain: string | null, 
   const name = brand.replace(/["']/g, "").trim().slice(0, 60);
   const label = domain.split(".")[0];
   const queries = [`"${domain}" رپورتاژ`, `"${domain}" معرفی بک‌لینک`, name && name !== domain ? `"${name}" رپورتاژ آگهی` : `"${label}" رپورتاژ آگهی`];
-  const found = await searchHits(deps, queries, signal);
+  const found = await searchHits(deps, queries, signal, phase5);
   if (found === "no_search") {
-    // کش نمی‌شود: با فعال‌شدن جست‌وجو معیار باید فوراً کار کند
     return { facts: null, status: "no_search", reason: "جست‌وجوی وب در تنظیمات فعال نیست" };
   }
-  // هیچ جست‌وجویی پاسخ نداد، یا همه بی‌نتیجه بودند (دامنه همیشه دست‌کم صفحهٔ خودش را دارد): شکست است نه «لینکی نبود»
-  if (!found.ok || !found.hits.length) return { facts: null, status: "error", reason: !found.ok ? "جست‌وجو خطا داد" : "جست‌وجو نتیجه‌ای نداد" };
+  if (!found.ok || !found.hits.length) {
+    const base = !found.ok ? "جست‌وجو خطا داد" : "جست‌وجو نتیجه‌ای نداد";
+    const transient = phase5 && !!found.lastError && isTransientSearchError(found.lastError);
+    if (transient) {
+      errorCache.set(domain, { at: Date.now(), reason: found.lastError! });
+      if (errorCache.size > 300) errorCache.delete(errorCache.keys().next().value!);
+      return { facts: null, status: "error", reason: "جست‌وجوی وب موقتاً در دسترس نبود", transient: true };
+    }
+    return { facts: null, status: "error", reason: base };
+  }
 
-  // یکتاسازی بر اساس دامنهٔ ثبت‌شده؛ خود سایت و تجمیع‌گرها/پلتفرم‌ها کنار می‌روند
   const byHost = new Map<string, WebHit>();
   for (const h of found.hits) {
     const host = hostOf(h.link);
@@ -135,25 +201,56 @@ export async function checkSeoActivity(deps: AppDeps, rawDomain: string | null, 
   }
   const samples: NonNullable<SeoFacts["samples"]> = [];
   const followedHosts: string[] = [];
+  const inferred: string[] = [];
   let referring = 0, reportage = 0, followed = 0;
-  await Promise.all([...byHost.entries()].slice(0, MAX_PAGES).map(async ([host, h]) => {
+  const pageEntries = [...byHost.entries()].slice(0, MAX_PAGES);
+  for (const [host, h] of pageEntries) {
+    if (signal?.aborted) break;
     try {
       const page = await safeFetch(h.link, { timeoutMs: 8000, maxBytes: 600_000, accept: "text/html", signal });
-      if (page.status >= 400) return;
-      const a = analyzeLinkingPage(page.text, page.url, domain, h.title);
-      if (!a.linked) return;
+      if (page.status >= 400) {
+        if (phase5) inferred.push(`صفحهٔ ${host} پاسخ ${page.status} داد؛ در نتایج جست‌وجو بود`);
+        continue;
+      }
+      const a = phase5
+        ? analyzeLinkingPage(page.text, page.url, domain, { serpTitle: h.title, strictPageSignals: true })
+        : analyzeLinkingPage(page.text, page.url, domain, h.title);
+      if (!a.linked) {
+        if (phase5) inferred.push(`در ${host} لینک به دامنه در متن اصلی تأیید نشد (عنوان جست‌وجو: ${h.title.slice(0, 80)})`);
+        continue;
+      }
       referring++;
       if (a.rel === "followed") { followed++; followedHosts.push(host); }
       if (a.reportage) reportage++;
-      if (samples.length < 5) samples.push({ host, url: h.link, type: a.reportage ? "reportage" : "link", rel: a.rel });
-    } catch { /* صفحه خوانده نشد */ }
-  }));
+      if (samples.length < 5) {
+        const { title: pageTitle } = pageHeadings(page.text);
+        const row: NonNullable<SeoFacts["samples"]>[0] = {
+          host, url: page.url, type: a.reportage ? "reportage" : "link", rel: a.rel,
+        };
+        if (phase5) {
+          row.mediaType = inferMediaType(page.url, pageTitle ?? "");
+          row.activity = a.reportage ? "reportage" : "backlink";
+          row.documented = true;
+        }
+        samples.push(row);
+      }
+    } catch {
+      if (phase5) inferred.push(`خواندن صفحهٔ ${host} ناموفق بود`);
+    }
+  }
+  if (phase5 && !pageEntries.length && found.hits.length) {
+    inferred.push("نتیجهٔ جست‌وجو بود ولی میزبان ویرایشی معتبر برای بررسی نماند");
+  }
   const opr = await openPageRank(deps, [domain, ...followedHosts], signal);
   const linkOprs = followedHosts.map((x) => opr.get(x)).filter((x): x is number => x != null);
+  const domainOpr = opr.get(domain);
+  if (phase5 && domainOpr != null) inferred.push(`OPR دامنه (تخمین اعتبار): ${domainOpr}`);
+  if (phase5 && linkOprs.length) inferred.push(`میانگین OPR لینک‌دهنده‌های دنبال‌شونده: ${Math.round((linkOprs.reduce((x, y) => x + y, 0) / linkOprs.length) * 10) / 10}`);
   const facts: SeoFacts = {
-    referringHosts: referring, reportageHosts: reportage, followedHosts: followed, opr: opr.get(domain) ?? null,
+    referringHosts: referring, reportageHosts: reportage, followedHosts: followed, opr: domainOpr ?? null,
     ...(linkOprs.length ? { linkingOpr: Math.round((linkOprs.reduce((a, b) => a + b, 0) / linkOprs.length) * 10) / 10 } : {}),
     samples,
+    ...(phase5 ? { seoEvidence: buildSeoEvidence(samples, inferred) } : {}),
   };
   const check: SeoCheck = { facts, status: "ok" };
   cache.set(domain, { at: Date.now(), check });
@@ -183,12 +280,13 @@ export interface SeoRunResult {
  * شکست‌ها شمرده و با دلیل برگردانده می‌شوند تا مرحله صادقانه گزارش بدهد.
  */
 export async function attachSeoFacts(deps: AppDeps, items: { domain: string | null; name: string; set: (s: SeoFacts) => void; /** دلیل بررسی‌نشدن برای یادداشت امتیاز */ fail?: (reason: string) => void }[], signal?: AbortSignal, onProgress?: (done: number, total: number) => void): Promise<SeoRunResult> {
-  // سقف تعداد را فراخوان تعیین می‌کند؛ seo.checkTop فقط روشن/خاموش بودن بررسی را در runner مشخص می‌کند
   const scope = items;
+  const phase5 = (await readSetting(deps.db, "discovery.seoPhase5")) === true;
   const res: SeoRunResult = { total: scope.length, ok: 0, withSignal: 0, failed: [], noSearch: false };
   const budget = AbortSignal.timeout(STAGE_BUDGET_MS);
   const sig = signal ? AbortSignal.any([signal, budget]) : budget;
   let next = 0, done = 0;
+  const workers = phase5 ? CONCURRENCY_PHASE5 : CONCURRENCY;
   onProgress?.(0, scope.length);
   const worker = async () => {
     while (next < scope.length) {
@@ -196,14 +294,17 @@ export async function attachSeoFacts(deps: AppDeps, items: { domain: string | nu
       const label = it.domain ?? it.name;
       if (budget.aborted) { res.failed.push({ domain: label, reason: "بودجهٔ زمانی مرحله تمام شد" }); it.fail?.("بودجهٔ زمانی مرحله تمام شد؛ در کشف بعدی بررسی می‌شود"); }
       else {
-        const r = await checkSeoActivity(deps, it.domain, it.name, sig);
+        const r = await checkSeoActivity(deps, it.domain, it.name, sig, phase5);
         if (r.status === "ok" && r.facts) { it.set(r.facts); res.ok++; if (r.facts.referringHosts || r.facts.reportageHosts) res.withSignal++; }
         else if (r.status === "no_search") { res.noSearch = true; it.fail?.(r.reason ?? "جست‌وجوی وب فعال نیست"); }
-        else { res.failed.push({ domain: label, reason: r.reason ?? "بررسی ناموفق بود" }); it.fail?.(`${r.reason ?? "ناموفق"}؛ دفعهٔ بعد دوباره امتحان می‌شود`); }
+        else {
+          res.failed.push({ domain: label, reason: r.reason ?? "بررسی ناموفق بود" });
+          it.fail?.(r.transient ? (r.reason ?? "جست‌وجوی وب موقتاً در دسترس نبود") : `${r.reason ?? "ناموفق"}؛ دفعهٔ بعد دوباره امتحان می‌شود`);
+        }
       }
       onProgress?.(++done, scope.length);
     }
   };
-  await Promise.all(Array.from({ length: Math.min(CONCURRENCY, scope.length) }, worker));
+  await Promise.all(Array.from({ length: Math.min(workers, scope.length) }, worker));
   return res;
 }

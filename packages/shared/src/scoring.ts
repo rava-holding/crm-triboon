@@ -178,7 +178,15 @@ export interface SeoFacts {
   /** میانگین Open PageRank لینک‌دهنده‌های دنبال‌شونده (فقط با کلید OPR) */
   linkingOpr?: number | null;
   /** نمونه‌ها به‌عنوان شاهد */
-  samples?: { host: string; url: string; type: "reportage" | "link"; rel?: "followed" | "nofollow" | "sponsored" | "ugc" }[];
+  samples?: {
+    host: string; url: string; type: "reportage" | "link"; rel?: "followed" | "nofollow" | "sponsored" | "ugc";
+    /** فاز ۵: نوع رسانه، نوع فعالیت (بک‌لینک ≠ رپورتاژ قطعی)، تأیید خواندن صفحه */
+    mediaType?: "news" | "blog" | "magazine" | "directory" | "unknown";
+    activity?: "reportage" | "backlink";
+    documented?: boolean;
+  }[];
+  /** فاز ۵: شواهد مستند (لینک تأییدشده) در برابر استنباط (OPR، نتیجهٔ جست‌وجو بدون تأیید صفحه) */
+  seoEvidence?: { documentedNotes: string[]; inferredNotes: string[] };
 }
 
 /** مقدار ۰ تا ۱ فعالیت سئو از روی شمارش‌ها: لینک دنبال‌شونده تمام‌وزن، nofollow نصف؛ رپورتاژ تأییدشده جدا؛ اعتبار دامنه (و لینک‌دهنده‌ها) در صورت وجود. */

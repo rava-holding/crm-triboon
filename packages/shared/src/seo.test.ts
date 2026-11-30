@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { classifyRel, hasReportageSignal, isNonEditorialHost, registrableDomain, seoValue } from "./index";
+import { classifyRel, hasReportageSignal, inferMediaType, isNonEditorialHost, isTransientSearchError, registrableDomain, seoValue } from "./index";
 
 describe("seo helpers", () => {
   it("registrableDomain merges subdomains and handles co.ir style", () => {
@@ -24,6 +24,15 @@ describe("seo helpers", () => {
     expect(hasReportageSignal({ articleText: "این یک پست مهمان است" })).toBe(true);
     expect(hasReportageSignal({ title: "مقایسهٔ قیمت", articleText: "نتایج حمایت شده و اسپانسر در منو" })).toBe(false);
     expect(hasReportageSignal({ title: "Sponsored" })).toBe(false);
+  });
+  it("classifies transient Serper/network errors", () => {
+    expect(isTransientSearchError("Serper 429: Too Many Requests")).toBe(true);
+    expect(isTransientSearchError("Serper 503: unavailable")).toBe(true);
+    expect(isTransientSearchError("دامنه نامعتبر")).toBe(false);
+  });
+  it("infers media type from path heuristics", () => {
+    expect(inferMediaType("https://khabaronline.ir/news/123", "")).toBe("news");
+    expect(inferMediaType("https://x.ir/blog/post", "")).toBe("blog");
   });
   it("seoValue weights followed links over nofollow and handles old data", () => {
     const followed = seoValue({ referringHosts: 4, reportageHosts: 0, followedHosts: 4 });
