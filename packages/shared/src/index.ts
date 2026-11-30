@@ -12,3 +12,4 @@ export * from "./request-quality";
 export * from "./progress";
 export * from "./money";
 export * from "./seo";
+export * from "./discovery-display";

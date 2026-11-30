@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { useNavigate, useSearchParams, Link } from "react-router";
 import { ArrowLeftRight, ChevronDown, CircleAlert, Pencil, Bookmark, CalendarClock, Check, CheckCheck, ClipboardList, ExternalLink, Globe, Ban, ListChecks, ListPlus, Loader2, Package, Radar, RefreshCw, Search, Sparkles, Undo2, Users, Wallet, X } from "lucide-react";
-import { PRIORITY_LABELS, stageById, faNum, fmtUsdExact, requestInfoGap, fmtShort, formatJalali, isoToJalali, type BarterOrg, type BreakdownItem, type CandidateOrigin, type JobCostDetail, type JobProgress, type CandidateDto, type CompanyProfileDto, type RequestDetailDto, type RequestItemDto, type ScoringOverrides, type SeoFacts } from "@triboon/shared";
+import { PRIORITY_LABELS, stageById, faNum, fmtUsdExact, requestInfoGap, fmtShort, formatJalali, isoToJalali, compareDiscoveryListItems, DISCOVERY_ORIGIN_CARD_LABEL, DISCOVERY_ORIGIN_FILTER_LABEL, hasDiscoveryNeedEvidence, type BarterOrg, type BreakdownItem, type CandidateOrigin, type JobCostDetail, type JobProgress, type CandidateDto, type CompanyProfileDto, type RequestDetailDto, type RequestItemDto, type ScoringOverrides, type SeoFacts } from "@triboon/shared";
 import { api, ApiError } from "../lib/api";
 import { useConfirm } from "./ConfirmDialog";
 import { useApp } from "../lib/store";
@@ -67,30 +67,42 @@ export default function Discovery() {
     enabled: !!requestId,
     refetchInterval: (query) => { const d = query.state.data; return d?.job?.status === "running" || d?.job?.status === "queued" ? 1000 : d?.candidates.some((c) => c.profile?.status === "pending") ? 2500 : d?.job?.status === "waiting_agent" ? 5000 : false; },
   });
-  const items = useMemo<ListItem[]>(() => {
-    // تأمین‌کننده‌های داخلی حالا جزو خود کشف‌اند (مرحلهٔ اول)؛ با سایت‌خوانی و امتیاز هوشمند مثل نتیجه‌های وب ذخیره می‌شوند و از همان فهرست می‌آیند
-    const internal: ListItem[] = [];
-    const have = new Set(internal.map((i) => i.domain).filter(Boolean));
+  const { items, displayCounts } = useMemo(() => {
+    const have = new Set<string>();
     const needle = debounced.toLowerCase();
-    // کشف خودکار که در حال اجراست هر ثانیه نتیجه می‌دهد؛ تا تمام نشود وارد فهرست نمی‌شوند تا ردیف‌ها زیر دست کاربر نپرند
+    const matchesSearch = (domain: string, name: string) => !needle || domain.includes(needle) || name.toLowerCase().includes(needle);
     const settling = web.data?.job?.status === "running" || web.data?.job?.status === "queued";
-    const matchOrigin = (o?: CandidateOrigin) => originFilter === "all" || o === originFilter;
-    const internalHints: ListItem[] = (web.data?.internals ?? [])
-      .filter((c) => !have.has(c.domain) && matchOrigin("internal") && (!needle || c.domain.includes(needle) || c.name.toLowerCase().includes(needle)))
-      .map((c, i) => ({ key: `h:${c.domain}:${i}`, kind: "internal" as const, score: 0, domain: c.domain, c: { supplierId: `hint:${c.domain}`, name: c.name, domain: c.domain, calls: 0, answered: 0, deals: 0, hasPhone: false, productExact: false, productNear: false, score: 0, breakdown: [], inList: false, products: [] } as CandidateDto }));
-    const external: ListItem[] = (settling ? [] : web.data?.candidates ?? [])
-      .filter((c) => !have.has(c.domain) && matchOrigin(c.origin) && (!needle || c.domain.includes(needle) || c.name.toLowerCase().includes(needle)))
-      .map((c) => ({ key: `w:${c.id}`, kind: "web", score: c.score, domain: c.domain, c }));
-    // نتیجهٔ وبی که به پایپ‌لاین رفته و هنوز در فهرست داخلی نیست (مثلاً زیر حداقل امتیاز یا هم‌محصول نیست)
+    const pending: ListItem[] = [];
+    for (const c of settling ? [] : web.data?.candidates ?? []) {
+      if (have.has(c.domain) || !matchesSearch(c.domain, c.name)) continue;
+      if (!hasDiscoveryNeedEvidence({ score: c.score, breakdown: c.breakdown, profile: c.profile, evidenceReview: c.evidenceReview })) continue;
+      have.add(c.domain);
+      pending.push({ key: `w:${c.id}`, kind: "web", score: c.score, domain: c.domain, c });
+    }
     const addedWeb: ListItem[] = (web.data?.added ?? [])
-      .filter((c) => !have.has(c.domain) && (!needle || c.domain.includes(needle) || c.name.toLowerCase().includes(needle)))
+      .filter((c) => !have.has(c.domain) && matchesSearch(c.domain, c.name))
       .map((c) => ({ key: `a:${c.id}`, kind: "added", score: c.score, domain: c.domain, c }));
     const rejectedWeb: ListItem[] = (web.data?.rejected ?? [])
-      .filter((c) => !have.has(c.domain) && (!needle || c.domain.includes(needle) || c.name.toLowerCase().includes(needle)))
+      .filter((c) => !have.has(c.domain) && matchesSearch(c.domain, c.name))
       .map((c) => ({ key: `r:${c.id}`, kind: "rejected", score: c.score, domain: c.domain, c }));
-    // ردشده‌ها همیشه ته فهرست می‌آیند تا بالای فهرست پر از موردهای ردشده نشود
-    return [...[...internal, ...internalHints, ...external, ...addedWeb].sort((a, b) => b.score - a.score), ...rejectedWeb.sort((a, b) => b.score - a.score)];
-  }, [cands.data, web.data?.job, web.data?.candidates, web.data?.internals, web.data?.added, web.data?.rejected, web.data?.job?.status, debounced, originFilter]);
+    const countPending = (filter: "all" | CandidateOrigin) =>
+      pending.filter((it) => filter === "all" || (it.kind === "web" && it.c.origin === filter)).length;
+    const displayCounts = {
+      all: countPending("all"),
+      thisRun: countPending("this_run_web"),
+      priorRun: countPending("prior_run"),
+      internal: countPending("internal"),
+    };
+    const matchOrigin = (o?: CandidateOrigin) => originFilter === "all" || o === originFilter;
+    const visiblePending = pending.filter((it) => it.kind === "web" && matchOrigin(it.c.origin));
+    const sortable = [...visiblePending, ...addedWeb].sort((a, b) =>
+      compareDiscoveryListItems(
+        { kind: a.kind, score: a.score, origin: a.kind === "web" ? a.c.origin : undefined },
+        { kind: b.kind, score: b.score, origin: b.kind === "web" ? b.c.origin : undefined },
+      ));
+    const sortedRejected = [...rejectedWeb].sort((a, b) => b.score - a.score);
+    return { items: [...sortable, ...sortedRejected], displayCounts };
+  }, [web.data?.job?.status, web.data?.candidates, web.data?.added, web.data?.rejected, debounced, originFilter]);
 
   // ردیف‌های اضافه‌شده به پایپ‌لاین قابل انتخاب نیستند
   const selectable = useMemo(() => items.filter((x) => pipelineStage(x) === null && !isRejected(x)), [items]);
@@ -99,11 +111,6 @@ export default function Discovery() {
 
   // با تغییر نیاز، همه‌چیز مربوط به نیاز قبلی ریست می‌شود
   useEffect(() => { setPicked(new Set()); setDetail(null); setQ(""); setOverrides(emptyOverrides); setOriginFilter("all"); }, [requestId]);
-  useEffect(() => {
-    const st = web.data?.job?.status;
-    if (st === "done") setOriginFilter("this_run_web");
-    else if (st === "running" || st === "queued") setOriginFilter("all");
-  }, [web.data?.job?.id, web.data?.job?.status]);
   // نیاز پیش‌فرض در آدرس نوشته می‌شود تا با تغییر فهرست نیازها صفحه بی‌صدا به نیاز دیگری نپرد
   useEffect(() => { if (!params.get("request") && requests.data?.[0]) setParams({ request: String(requests.data[0].id) }, { replace: true }); }, [params, requests.data, setParams]);
   // انتخاب‌هایی که دیگر در فهرست دیده نمی‌شوند (جست‌وجو/حداقل امتیاز) از انتخاب خارج می‌شوند
@@ -246,19 +253,16 @@ export default function Discovery() {
               <button type="button" aria-label="انتخاب همه" onClick={() => setPicked(picked.size === selectable.length ? new Set() : new Set(selectable.map((x) => x.key)))} className="grid size-8 place-items-center rounded-full bg-surface text-mist transition hover:text-navy"><CheckCheck size={15} /></button>
             </HoverTip>
             <span>{faNum(items.length)} پیشنهاد{addedCount > 0 && ` · ${faNum(addedCount)} در پایپ‌لاین`}{rejectedCount > 0 && ` · ${faNum(rejectedCount)} ردشده`}</span>
-            {web.data?.groupCounts && (() => {
-              const gc = web.data.groupCounts;
-              return (
+            {web.data && (
               <span className="flex flex-wrap gap-1">
                 {(["this_run_web", "prior_run", "internal", "all"] as const).map((k) => (
                   <button key={k} type="button" onClick={() => setOriginFilter(k === "all" ? "all" : k)}
                     className={`rounded-full px-2 py-0.5 text-[10px] font-black transition ${originFilter === k || (k === "all" && originFilter === "all") ? "bg-vio text-ink" : "bg-surface text-mist hover:text-navy"}`}>
-                    {k === "all" ? `همه (${faNum(gc.allPending)})` : `${ORIGIN_LABEL[k]} (${faNum(k === "this_run_web" ? gc.thisRun : k === "prior_run" ? gc.priorRun : gc.internal)})`}
+                    {k === "all" ? `همه (${faNum(displayCounts.all)})` : `${DISCOVERY_ORIGIN_FILTER_LABEL[k]} (${faNum(k === "this_run_web" ? displayCounts.thisRun : k === "prior_run" ? displayCounts.priorRun : displayCounts.internal)})`}
                   </button>
                 ))}
               </span>
-              );
-            })()}
+            )}
             {(web.data?.candidates.length ?? 0) > 0 && (
               <HoverTip text="امتیازدهی دوبارهٔ نتایج وب با تنظیم فعلی (بدون جست‌وجوی تازه)">
                 <button type="button" aria-label="امتیازدهی دوباره" onClick={() => rescore.mutate()} disabled={rescore.isPending} className="grid size-8 place-items-center rounded-full bg-surface text-mist transition hover:text-navy disabled:opacity-50"><RefreshCw size={14} className={rescore.isPending ? "animate-spin" : ""} /></button>
@@ -272,8 +276,9 @@ export default function Discovery() {
             {items.map((it) => {
               const on = picked.has(it.key);
               const inPipe = pipelineStage(it);
+              const freshRun = it.kind === "web" && it.c.origin === "this_run_web" && inPipe === null;
               return (
-                <article key={it.key} className={`glass flex items-center gap-3 rounded-2xl p-3.5 transition ${it.kind === "rejected" ? "bg-rose-soft/[0.07] opacity-80 ring-1 ring-rose-soft/30" : inPipe !== null ? "bg-growth/[0.08] ring-1 ring-growth/35" : on ? "ring-2 ring-mint/50" : ""}`}>
+                <article key={it.key} className={`glass flex items-center gap-3 rounded-2xl p-3.5 transition ${it.kind === "rejected" ? "bg-rose-soft/[0.07] opacity-80 ring-1 ring-rose-soft/30" : inPipe !== null ? "bg-growth/[0.08] ring-1 ring-growth/35" : freshRun ? "bg-mint/[0.09] ring-1 ring-mint/45 dark:bg-mint/[0.12] dark:ring-mint/35" : on ? "ring-2 ring-mint/50" : ""}`}>
                   {it.kind === "rejected" ? (
                     <span title="رد شده" className="grid size-6 shrink-0 place-items-center rounded-lg bg-rose-soft/20 text-rose-deep"><Ban size={14} /></span>
                   ) : inPipe !== null ? (
@@ -318,8 +323,8 @@ export default function Discovery() {
                         </div>
                         {(it.c.name !== it.c.domain || it.c.city) && <div className="mt-0.5 truncate text-[11px] font-bold text-mist">{it.c.name !== it.c.domain ? it.c.name : ""}{it.c.name !== it.c.domain && it.c.city ? " · " : ""}{it.c.city}</div>}
                         <div className="mt-1.5 flex flex-wrap items-center gap-1">
-                          {"origin" in it.c && it.c.origin && <Chip tone={it.c.origin === "this_run_web" ? "vio" : it.c.origin === "prior_run" ? "gold" : "mist"}>{ORIGIN_LABEL[it.c.origin]}</Chip>}
-                          {it.c.existing && (it.c.barterWith.length ? <BarterBadges barterWith={it.c.barterWith} compact /> : <Chip tone="mist">داخلی</Chip>)}
+                          {"origin" in it.c && it.c.origin && <Chip tone={it.c.origin === "this_run_web" ? "mint" : it.c.origin === "prior_run" ? "gold" : "mist"}>{DISCOVERY_ORIGIN_CARD_LABEL[it.c.origin]}</Chip>}
+                          {it.c.existing && it.c.origin !== "internal" && (it.c.barterWith.length ? <BarterBadges barterWith={it.c.barterWith} compact /> : <Chip tone="mist">داخلی</Chip>)}
                           {it.c.source.split("+").filter((src) => src !== "internal" && src !== "history").map((src) => (
                             <span key={src} className="inline-flex max-w-full items-center gap-1 rounded-md bg-surface/70 px-1.5 py-0.5 text-[10px] font-bold text-mist"><SourceLogo source={src === "serpapi" ? "google" : src} size={11} /><span className="truncate">{sourceLabel(src)}</span></span>
                           ))}
@@ -526,8 +531,6 @@ interface WebState {
   added: { id: string; name: string; domain: string; city: string | null; score: number; leadId: string | null }[];
   candidates: { id: number; jobId: number; origin?: CandidateOrigin; name: string; domain: string; city: string | null; source: string; evidence: string | null; score: number; aiReason: string | null; agentLog: AgentLog | null; existing: boolean; barterWith: BarterOrg[]; breakdown: BreakdownItem[] | null; profile: CompanyProfileDto | null; foundBy?: { source: string; query: string }[]; dataSources?: { id: string; label: string; present: boolean }[]; evidenceReview?: { status: "strong" | "partial" | "needs_review"; documentedNotes: string[]; inferredNotes: string[] }; seoFacts?: SeoFacts | null; seoNote?: string | null }[];
 }
-
-const ORIGIN_LABEL: Record<CandidateOrigin, string> = { this_run_web: "این اجرا", prior_run: "اجرای قبلی", internal: "داخلی CRM" };
 
 /** وضعیت زندهٔ هر منبع: در حال اجرا، موفق (با تعداد یافته‌ها) یا خطا؛ جایگزین خواندن لاگ متنی. */
 function SourceChips({ job }: { job: NonNullable<WebState["job"]> }) {
