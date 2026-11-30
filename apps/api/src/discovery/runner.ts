@@ -15,6 +15,7 @@ import { blockedSearchModels } from "./availability";
 import { ProgressTracker } from "./progress";
 import { MARKETPLACE_QUERIES, cleanQueries, loadRequestForQuery, resolveQueries } from "./queries";
 import { maybeExpandSavedBuyQueries } from "./expand-queries";
+import { augmentQueriesForProfile, inferNeedSearchProfile } from "./need-strategy";
 import { discoveryUserMessage } from "./discovery-errors";
 import { loadNeed } from "../scoring/need";
 import { enrichManyNow, loadProfileNames } from "./enrich";
@@ -176,6 +177,15 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
     const expanded = maybeExpandSavedBuyQueries(cleanQueries(req.searchQueries), req);
     if (expanded.length > queries.length) queries = expanded;
   }
+  let needAwareNote: string | null = null;
+  if ((await readSetting(db, "discovery.needAwareQueries")) === true) {
+    const profile = inferNeedSearchProfile(req, req.purpose);
+    const augmented = augmentQueriesForProfile(req, queries, profile);
+    if (augmented.length > queries.length) {
+      needAwareNote = `نوع نیاز: ${profile} — ${faNum(augmented.length - queries.length)} عبارت مکمل به جست‌وجو اضافه شد (عبارت‌های کاربر بدون تغییر).`;
+      queries = augmented;
+    }
+  }
   let rankedSnapshot: ReturnType<typeof rankAll> | null = null;
   let snapshotAiScored = false;
   const cfg = sanitizeConfig(job.profileSnapshot);
@@ -200,6 +210,7 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   /** بودجهٔ هوش مصنوعی تمام شده؟ (فقط وقتی کاربر برآورد را دیده و پذیرفته است) */
   const overBudget = async () => budgetUsd > 0 && (await jobSpendUsd(db, jobId)) > budgetUsd;
   if (job.attempts > 1) log(`ادامهٔ کشف (تلاش ${faNum(job.attempts)})`);
+  if (needAwareNote) log(needAwareNote);
   log(`عبارت‌های جست‌وجو: ${queries.join("، ")}`);
 
   try {

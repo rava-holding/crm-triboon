@@ -6,6 +6,8 @@ import { safeFetch } from "../lib/safe-fetch";
 import { readSetting } from "../routes/settings";
 import { isForeignDomain, isMarketplace, type FoundShop } from "./sources";
 import { evidenceForDomain, normalizeCitations } from "./citations";
+import { enhancedAiSearchSystem, legacyAiSearchSystem } from "./ai-search-prompts";
+import { inferNeedSearchProfile, strategyHintForPrompt } from "./need-strategy";
 
 /** سقف خروجی هر پرسش از روی تعداد نتایج وب: مدل معمولاً چند برابر منبع‌ها دامنه می‌دهد ولی نه بی‌نهایت. */
 export const maxShopsFor = (webResults: number) => Math.min(60, Math.max(15, Math.round(webResults * 3)));
@@ -27,8 +29,6 @@ const raceAbort = <T,>(signal: AbortSignal, p: Promise<T>) => new Promise<T>((re
 });
 const VERIFY_TIMEOUT_MS = 8_000;
 const VERIFY_PARALLEL = 5;
-
-const systemFor = (maxShops: number, withUrl = false, withKnown = false) => `You are a sourcing researcher for an Iranian barter team. Use web search to find ONLINE SHOPS or SUPPLIERS in Iran that sell the needed product. Rules: only independent shops or manufacturers with their own website (no marketplaces such as Digikala, Basalam, Torob, Divar), Persian-language Iranian businesses preferred, never invent a domain: every domain must come from a page you actually found. If "brief" is present it holds the answers the requester gave to clarifying questions; honour them. Reply with JSON only: {"shops":[{"name":"shop name","domain":"example.ir","city":"city or null","reason":"one short Persian sentence on why it fits"${withUrl ? ',"url":"full https URL of the page where you found it"' : ""}}]} with at most ${maxShops} shops.${withKnown ? ' "alreadyKnownDomains" lists shops we already have: never return any of them; find different shops.' : ""}`;
 
 const hostOf = (url: string) => { try { return normalizeDomain(new URL(url).hostname) ?? null; } catch { return null; } };
 
@@ -103,8 +103,17 @@ async function searchOnce(deps: AppDeps, model: string, need: RequestForQuery, q
   // با هدف N نتیجه، هر پرسش بیش از ~۱٫۵N فروشگاه نمی‌خواهد (۶۰ فروشگاه برای ۲۰ نتیجه هزینهٔ بی‌دلیل است)
   const maxShops = extra.resultTarget ? Math.min(maxShopsFor(extra.webResults), Math.max(8, Math.ceil(extra.resultTarget * 1.5))) : maxShopsFor(extra.webResults);
   const known = [...new Set((extra.knownDomains ?? []).filter(Boolean))].slice(0, 200);
-  const user = JSON.stringify({ need: need.title, description: need.description, brief: need.brief?.length ? need.brief : undefined, product: need.product, category: need.category, searchPhrases: queries, alreadyKnownDomains: known.length ? known : undefined });
-  const { reply, citations: rawCitations, usage } = await chatJsonDetailed(deps, "ai_search", systemFor(maxShops, !!extra.viaProvider, known.length > 0), user, {
+  const enhanced = (await readSetting(deps.db, "discovery.enhancedAiSearchPrompt")) === true;
+  const profile = inferNeedSearchProfile(need, need.purpose);
+  const system = enhanced
+    ? enhancedAiSearchSystem(maxShops, profile, !!extra.viaProvider, known.length > 0)
+    : legacyAiSearchSystem(maxShops, !!extra.viaProvider, known.length > 0);
+  const user = JSON.stringify({
+    need: need.title, description: need.description, brief: need.brief?.length ? need.brief : undefined, product: need.product, category: need.category, searchPhrases: queries,
+    alreadyKnownDomains: known.length ? known : undefined,
+    ...(enhanced ? { searchProfile: profile, strategyHint: strategyHintForPrompt(profile) } : {}),
+  });
+  const { reply, citations: rawCitations, usage } = await chatJsonDetailed(deps, "ai_search", system, user, {
     model, requestId, jobId: extra.jobId, signal: extra.signal, timeoutMs: extra.viaProvider ? PROVIDER_CALL_MS : 75_000, jsonMode: false, plugins: [{ id: "web", max_results: extra.webResults }],
   });
   const citations = normalizeCitations(rawCitations);

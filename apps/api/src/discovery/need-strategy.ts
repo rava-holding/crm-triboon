@@ -1,0 +1,83 @@
+import { squashKey } from "@triboon/shared";
+import type { RequestForQuery } from "./queries";
+
+/** نمای فوق‌العاده برای تنظیم پرامپت و عبارات مکمل؛ بدون تغییر امتیازدهی. */
+export type NeedSearchProfile =
+  | "goods"
+  | "service"
+  | "organizational"
+  | "wholesale"
+  | "manufacturer"
+  | "specialized"
+  | "general";
+
+const SERVICE = /خدمات?|نصب|تعمیر|پشتیبانی|مشاور|آموزش|طراحی|اجرا|پیمانکاری|سرویس/u;
+const WHOLESALE = /عمده|توزیع|بالک|b2b|پخش\s|عمده‌فروش|توزیع‌کننده/u;
+const ORG = /سازمان|سازمانی|اداری|دفتری|شرکت|سازمان‌|B2B/u;
+const MFG = /تولید|کارخانه|سازنده|تولیدکننده|ساخت/u;
+const SPECIAL = /گواهینامه|استاندارد|فنی|تخصصی|پزشکی|صنعتی|خاص/u;
+
+function corpus(req: RequestForQuery, purpose?: string | null): string {
+  const bits = [
+    req.title, req.description, req.product, req.category, purpose,
+    ...(req.brief?.map((b) => `${b.question} ${b.answer}`) ?? []),
+    ...(req.products ?? []).flatMap((p) => [p.name, ...p.keywords.slice(0, 4)]),
+  ].filter((x): x is string => typeof x === "string" && !!x.trim());
+  return squashKey(bits.join(" "));
+}
+
+/** نوع نیاز را از متن و brief حدس می‌زند (قاعده‌محور، بدون مدل). */
+export function inferNeedSearchProfile(req: RequestForQuery, purpose?: string | null): NeedSearchProfile {
+  const t = corpus(req, purpose);
+  if (MFG.test(t)) return "manufacturer";
+  if (WHOLESALE.test(t) || ORG.test(t)) return /سازمان|سازمانی|اداری|شرکت/u.test(t) ? "organizational" : "wholesale";
+  if (SERVICE.test(t)) return "service";
+  if (SPECIAL.test(t) || (req.title.length > 45 && /\d/u.test(req.title))) return "specialized";
+  if (req.product || (req.products?.length ?? 0) > 0) return "goods";
+  return "general";
+}
+
+/** راهنمای کوتاه برای system prompt (انگلیسی تا مدل پایدار بماند). */
+export function strategyHintForPrompt(profile: NeedSearchProfile): string {
+  switch (profile) {
+    case "manufacturer": return "Prioritize manufacturers or brand owners with their own site; wholesale-only marketplaces are out.";
+    case "wholesale": return "Prefer wholesalers, distributors, or B2B suppliers that can fulfil volume orders.";
+    case "organizational": return "Prefer vendors used to organisational or corporate orders (invoice, volume, repeat supply).";
+    case "service": return "Find service providers or installers with a clear service scope matching the need (not product shops).";
+    case "specialized": return "Match technical specs, brand, model, and constraints from the title and brief exactly.";
+    case "goods": return "Find independent online shops selling the concrete product; match model/brand when stated.";
+    default: return "Find independent Iranian-facing suppliers; match title, brief, and search phrases closely.";
+  }
+}
+
+/** عبارات مکمل بدون دست‌کاری عبارت‌های کاربر (فقط افزودن در انتها). */
+export function augmentQueriesForProfile(req: RequestForQuery, queries: string[], profile: NeedSearchProfile): string[] {
+  if (!queries.length) return queries;
+  const have = new Set(queries.map(squashKey));
+  const extras: string[] = [];
+  const add = (q: string) => {
+    const k = squashKey(q);
+    if (k.length < 2 || have.has(k)) return;
+    have.add(k);
+    extras.push(q.slice(0, 120));
+  };
+  const base = req.product?.trim() || req.title.trim();
+  switch (profile) {
+    case "manufacturer":
+      if (base) add(`تولیدکننده ${base}`);
+      break;
+    case "wholesale":
+      if (base) add(`عمده ${base}`);
+      break;
+    case "organizational":
+      if (base) add(`${base} سازمانی`);
+      break;
+    case "service":
+      if (base) add(`${base} خدمات`);
+      break;
+    default:
+      break;
+  }
+  if (!extras.length) return queries;
+  return [...queries, ...extras].slice(0, 8);
+}

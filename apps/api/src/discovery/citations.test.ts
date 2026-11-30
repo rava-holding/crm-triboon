@@ -15,7 +15,9 @@ describe("normalizeCitations", () => {
 
   it("builds evidence without throwing when citations are empty", () => {
     expect(evidenceForDomain([], "shop.ir", "دلیل")).toBe("دلیل");
-    expect(evidenceForDomain(normalizeCitations([{ url: "https://shop.ir/x" }]), "shop.ir", "دلیل")).toContain("https://shop.ir/x");
+    const ev = evidenceForDomain(normalizeCitations([{ url: "https://shop.ir/x", title: "صفحه" }]), "shop.ir", "دلیل");
+    expect(ev).toContain("https://shop.ir/x");
+    expect(ev).toContain("صفحه");
   });
 
   it("handles partial annotation objects (job 55 class)", () => {

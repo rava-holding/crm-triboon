@@ -21,7 +21,11 @@ const hostOf = (url: string) => { try { return normalizeDomain(new URL(url).href
 
 /** شواهد متنی برای لاگ/کاندید؛ بدون crash اگر استنادی نباشد. */
 export function evidenceForDomain(citations: Citation[], domain: string, reason: string): string {
-  const pick = citations.find((c) => hostOf(c.url) === domain) ?? citations[0];
+  const dom = normalizeDomain(domain) ?? domain;
+  const onDomain = citations.filter((c) => hostOf(c.url) === dom);
+  const pick = onDomain[0] ?? citations.find((c) => hostOf(c.url) === dom);
   const url = pick?.url?.trim();
-  return [reason, url].filter((x): x is string => !!x && x.length > 0).join(" · ");
+  const title = pick?.title?.trim();
+  const parts = [reason, title, url].filter((x): x is string => !!x && x.length > 0);
+  return parts.join(" · ").slice(0, 320);
 }
