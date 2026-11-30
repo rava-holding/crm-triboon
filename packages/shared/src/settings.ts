@@ -72,6 +72,8 @@ export const SETTINGS: SettingDef[] = [
   },
   { key: "discovery.extraSearchUrl", section: "discovery", label: "منبع سفارشی (اختیاری)", type: "url", default: "", hint: "آدرس صفحهٔ نتایج هر سایت با {q}؛ دامنه‌های بیرونی لینک‌ها کاندید می‌شوند. خالی = غیرفعال." },
   { key: "discovery.enrichTop", section: "discovery", label: "تعداد کاندید برای تحقیق دربارهٔ شرکت", type: "number", default: 20, min: 0, hint: "بعد از هر کشف، این تعداد کاندید برتر در پس‌زمینه تحقیق می‌شوند: معرفی برند، تماس‌ها، شبکه‌های اجتماعی و آدرس‌ها. ۰ = خاموش." },
+  { key: "discovery.savePartialOnDeadline", section: "discovery", label: "ذخیرهٔ نتایج هنگام اتمام زمان کشف", type: "boolean", default: false, hint: "اگر کشف به مهلت ۸ دقیقه خورد ولی کاندیدهای امتیازدار آماده بودند، همان‌ها ذخیره می‌شوند (با هشدار در لاگ)." },
+  { key: "discovery.expandSavedBuyQuery", section: "discovery", label: "تنوع عبارت وقتی فقط «خرید …» ذخیره شده", type: "boolean", default: false, hint: "بدون تغییر مدل ساخت عبارت: عبارات مکمل از عنوان/محصول به همان عبارت اصلی اضافه می‌شوند." },
   { key: "seo.openPageRankKey", section: "discovery", label: "کلید Open PageRank (اختیاری)", type: "secret", default: null, hint: "برای معیار «بک‌لینک و رپورتاژ»؛ نمرهٔ اعتبار دامنه را رایگان می‌دهد. بدون کلید فقط لینک‌های پیداشده از وب شمرده می‌شود." },
   { key: "seo.checkTop", section: "discovery", label: "تعداد کاندید برای بررسی بک‌لینک/رپورتاژ", type: "number", default: 10, min: 0, hint: "برای هر کاندید چند جست‌وجوی وب و خواندن چند صفحه انجام می‌شود؛ ۰ = خاموش. نیاز به جست‌وجوی گوگل یا agent-reach دارد." },
   { key: "ai.openrouterApiKey", section: "ai", label: "کلید API اوپن‌روتر", type: "secret", default: null, hint: "حساب را تریبون شارژ می‌کند." },

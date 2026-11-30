@@ -1,0 +1,26 @@
+{
+  "version": "phase0-2026-11-30",
+  "method": "readonly-production-snapshot-anonymized",
+  "profile": "استاندارد — ai:google/gemini-2.5-flash فقط",
+  "note": "شناسه‌های نیاز production حذف شده‌اند؛ فقط برچسب سناریو B1–B8 و آمار job باقی است.",
+  "scenarios": [
+    { "id": "B1", "title": "کیبورد", "jobsOk": 4, "jobsFail": 6, "relevanceAt5": null, "relevanceAt10": null, "notes": "عبارت ذخیره «خرید کیبورد»؛ شکست‌های ۴۰۳/timeout/بدون وب" },
+    { "id": "B2", "title": "داکت اسپلیت 36000 گرین", "jobsOk": 1, "jobsFail": 2, "relevanceAt5": null, "relevanceAt10": null, "notes": "شکست ۴۰۳ gemini" },
+    { "id": "B3", "title": "لوازم تحریر", "jobsOk": 12, "jobsFail": 0, "relevanceAt5": null, "relevanceAt10": null, "notes": "پایدار" },
+    { "id": "B4", "title": "هیتر تابشی برقی (کافه/رستوران)", "jobsOk": 4, "jobsFail": 0, "relevanceAt5": null, "relevanceAt10": null },
+    { "id": "B5", "title": "کانکس نگهبانی", "jobsOk": 2, "jobsFail": 0, "relevanceAt5": null, "relevanceAt10": null },
+    { "id": "B6", "title": "لوازم خانگی", "jobsOk": 2, "jobsFail": 0, "relevanceAt5": null, "relevanceAt10": null },
+    { "id": "B7", "title": "بازی کنسول", "jobsOk": 1, "jobsFail": 0, "relevanceAt5": null, "relevanceAt10": null },
+    { "id": "B8", "title": "پنل اس ام اس", "jobsOk": 3, "jobsFail": 0, "relevanceAt5": null, "relevanceAt10": null }
+  ],
+  "liveRerun": {
+    "status": "deferred_server_isolated",
+    "note": "مقایسه @5/@10 روی سرور عملیاتی و محیط ایزوله؛ بدون کلید جدا در لوکال",
+    "compareFlags": {
+      "baseline": { "discovery.savePartialOnDeadline": false, "discovery.expandSavedBuyQuery": false },
+      "phase1Optional": { "discovery.savePartialOnDeadline": true, "discovery.expandSavedBuyQuery": "فقط در صورت بهبود @5/@10" }
+    },
+    "budgetUsdMax": 5,
+    "relevanceAt5At10": null
+  }
+}

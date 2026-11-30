@@ -5,6 +5,7 @@ import type { RequestForQuery } from "./queries";
 import { safeFetch } from "../lib/safe-fetch";
 import { readSetting } from "../routes/settings";
 import { isForeignDomain, isMarketplace, type FoundShop } from "./sources";
+import { evidenceForDomain, normalizeCitations } from "./citations";
 
 /** سقف خروجی هر پرسش از روی تعداد نتایج وب: مدل معمولاً چند برابر منبع‌ها دامنه می‌دهد ولی نه بی‌نهایت. */
 export const maxShopsFor = (webResults: number) => Math.min(60, Math.max(15, Math.round(webResults * 3)));
@@ -103,9 +104,10 @@ async function searchOnce(deps: AppDeps, model: string, need: RequestForQuery, q
   const maxShops = extra.resultTarget ? Math.min(maxShopsFor(extra.webResults), Math.max(8, Math.ceil(extra.resultTarget * 1.5))) : maxShopsFor(extra.webResults);
   const known = [...new Set((extra.knownDomains ?? []).filter(Boolean))].slice(0, 200);
   const user = JSON.stringify({ need: need.title, description: need.description, brief: need.brief?.length ? need.brief : undefined, product: need.product, category: need.category, searchPhrases: queries, alreadyKnownDomains: known.length ? known : undefined });
-  const { reply, citations, usage } = await chatJsonDetailed(deps, "ai_search", systemFor(maxShops, !!extra.viaProvider, known.length > 0), user, {
+  const { reply, citations: rawCitations, usage } = await chatJsonDetailed(deps, "ai_search", systemFor(maxShops, !!extra.viaProvider, known.length > 0), user, {
     model, requestId, jobId: extra.jobId, signal: extra.signal, timeoutMs: extra.viaProvider ? PROVIDER_CALL_MS : 75_000, jsonMode: false, plugins: [{ id: "web", max_results: extra.webResults }],
   });
+  const citations = normalizeCitations(rawCitations);
   extra.onCost?.(usage.costUsd);
   // سرویس‌های سازگار با OpenAI معمولاً annotations نمی‌دهند و مدل ممکن است لینک نیاورد؛ ولی حجم زیاد توکن ورودی یعنی نتایج وب واقعاً خوانده شده (دامنه‌ها بعداً با دسترسی‌پذیری بررسی می‌شوند)
   const searchRan = !!extra.viaProvider && usage.promptTokens >= 4000;
@@ -133,9 +135,8 @@ async function searchOnce(deps: AppDeps, model: string, need: RequestForQuery, q
   const alive = await verifyAll(toCheck, extra.signal);
   const shops = picked.filter((p) => cited.has(p.domain) || alive.has(p.domain));
   const dropped = picked.length - shops.length;
-  const evidenceUrl = (domain: string) => citations.find((c) => hostOf(c.url) === domain)?.url ?? citations[0]?.url;
   log(`هوش مصنوعی «${model}»${queries[0] ? ` · «${queries[0]}»` : ""}: ${faNum(shops.length)} دامنه از ${faNum(citations.length)} منبع وب${dropped ? ` (${faNum(dropped)} دامنهٔ تأییدنشده حذف شد)` : ""}${usage.costUsd ? ` · هزینه ${usage.costUsd.toFixed(3)} دلار` : ""}`);
-  return shops.map((s) => ({ name: s.name, city: s.city, domain: s.domain, source: `ai:${model}`, evidence: [s.reason, evidenceUrl(s.domain)].filter(Boolean).join(" · ") }));
+  return shops.map((s) => ({ name: s.name, city: s.city, domain: s.domain, source: `ai:${model}`, evidence: evidenceForDomain(citations, s.domain, s.reason) }));
 }
 
 export interface AiModelOption { id: string; name: string; contextLength: number | null; promptPerM: number | null; completionPerM: number | null; created: number | null }

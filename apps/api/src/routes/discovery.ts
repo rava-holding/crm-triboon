@@ -483,7 +483,15 @@ export function discoveryRoutes(deps: AppDeps) {
         provider: (await aiConfig(deps))?.provider?.name ?? null,
         searchQueries: forQuery?.searchQueries ?? [],
         effectiveQueries: forQuery ? resolveQueries(forQuery) : [],
-        job: job ? { id: job.id, kind: job.kind, status: job.status, query: job.query, log: job.log, aiScored: job.aiScored, profileId: job.profileId, profileName: profileName, runs, progress: job.progress ?? null, planned: ((job.checkpoint as { planned?: string[] } | null)?.planned ?? []), estimate: job.estimate ?? null, costUsd: job.costUsd != null ? Number(job.costUsd) : null, extras: job.profileSnapshot ? { extraQueries: sanitizeConfig(job.profileSnapshot).extraQueries, fetchSites: sanitizeConfig(job.profileSnapshot).fetchSites } : null, startedAt: job.startedAt.toISOString(), finishedAt: job.finishedAt?.toISOString() ?? null } : null,
+        job: job ? {
+          id: job.id, kind: job.kind, status: job.status, query: job.query, log: job.log, aiScored: job.aiScored, profileId: job.profileId, profileName: profileName, runs, progress: job.progress ?? null,
+          planned: ((job.checkpoint as { planned?: string[] } | null)?.planned ?? []),
+          partialRun: !!((job.checkpoint as { partial?: boolean } | null)?.partial),
+          partialReason: ((job.checkpoint as { partialReason?: string } | null)?.partialReason ?? null),
+          estimate: job.estimate ?? null, costUsd: job.costUsd != null ? Number(job.costUsd) : null,
+          extras: job.profileSnapshot ? { extraQueries: sanitizeConfig(job.profileSnapshot).extraQueries, fetchSites: sanitizeConfig(job.profileSnapshot).fetchSites } : null,
+          startedAt: job.startedAt.toISOString(), finishedAt: job.finishedAt?.toISOString() ?? null,
+        } : null,
         added, rejected: rejected.map((x) => ({ ...x, name: shownName(x.domain, x.name) })),
         candidates: candidates.map((x) => ({ id: x.id, name: shownName(x.domain, x.name), domain: x.domain, city: x.city, source: x.source, evidence: x.evidence, score: x.score, aiReason: x.aiReason, agentLog: x.agentLog, foundBy: ((x.facts ?? {}) as { foundBy?: { source: string; query: string }[] }).foundBy ?? [], existing: !!x.existingSupplierId, barterWith: x.existingSupplierId ? barter.get(x.existingSupplierId) ?? [] : [], breakdown: x.breakdown ?? null, profile: profiles.get(x.domain) ?? null })),
       });

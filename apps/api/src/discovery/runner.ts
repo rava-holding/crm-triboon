@@ -13,7 +13,9 @@ import { providerModel } from "../ai/providers";
 import { searchWithAiModel } from "./aisearch";
 import { blockedSearchModels } from "./availability";
 import { ProgressTracker } from "./progress";
-import { MARKETPLACE_QUERIES, loadRequestForQuery, resolveQueries } from "./queries";
+import { MARKETPLACE_QUERIES, cleanQueries, loadRequestForQuery, resolveQueries } from "./queries";
+import { maybeExpandSavedBuyQueries } from "./expand-queries";
+import { discoveryUserMessage } from "./discovery-errors";
 import { loadNeed } from "../scoring/need";
 import { enrichManyNow, loadProfileNames } from "./enrich";
 import { collectInternalCandidates, INTERNAL_MAX } from "./history";
@@ -26,6 +28,7 @@ export { JobConflict } from "./queue";
 
 /** حداکثر زمان یک کشف خودکار؛ بعد از آن کار متوقف و «ناموفق» می‌شود تا دکمهٔ کشف قفل نماند. */
 export const JOB_DEADLINE_MS = 8 * 60_000;
+export const jobDeadlineMs = () => Number(process.env.JOB_DEADLINE_MS ?? JOB_DEADLINE_MS);
 /** مهلت هر منبع؛ منبع کند فقط خودش قطع می‌شود و بقیه ادامه می‌دهند */
 // در تست با DISCOVERY_SOURCE_MS کوتاه می‌شود
 const sourceDeadlineMs = () => Number(process.env.DISCOVERY_SOURCE_MS ?? 3 * 60_000);
@@ -35,7 +38,7 @@ const MAX_LOCAL_JOBS = 2;
 /** بودجهٔ سخت: اگر هزینهٔ واقعی از این ضریبِ سقف برآورد گذشت، مرحله‌های هوشمند باقی‌مانده اجرا نمی‌شوند */
 const BUDGET_FACTOR = 1.5;
 
-class JobStopped extends Error { constructor(message: string, readonly cancelled: boolean) { super(message); } }
+export class JobStopped extends Error { constructor(message: string, readonly cancelled: boolean) { super(message); } }
 /** کارهایی که همین فرایند دارد؛ فقط برای لغوِ فوری (لغو بین نمونه‌ها از راه ستون cancel_requested می‌رسد) */
 const owned = new Map<number, AbortController>();
 /** پیشرفت زندهٔ کشف‌های در حال اجرای همین فرایند؛ برای ثبت شکست مرحله هنگام خطا */
@@ -120,7 +123,7 @@ async function processJob(deps: AppDeps, job: DiscoveryJob) {
   owned.set(job.id, ctrl);
   // «attempts» نقش نشانهٔ حصار را دارد: اگر کار رهاشده و به کارگر دیگری داده شده باشد، نوشتن‌های این کارگر اثری ندارد
   const mine = and(eq(discoveryJobs.id, job.id), eq(discoveryJobs.attempts, job.attempts), eq(discoveryJobs.status, "running"));
-  const deadline = setTimeout(() => ctrl.abort(new JobStopped("زمان کشف تمام شد (بیش از ۸ دقیقه)", false)), JOB_DEADLINE_MS);
+  const deadline = setTimeout(() => ctrl.abort(new JobStopped("زمان کشف تمام شد (بیش از ۸ دقیقه)", false)), jobDeadlineMs());
   const beat = setInterval(() => {
     void (async () => {
       const [row] = await db.update(discoveryJobs).set({ heartbeatAt: new Date() }).where(mine).returning({ cancel: discoveryJobs.cancelRequested });
@@ -134,7 +137,9 @@ async function processJob(deps: AppDeps, job: DiscoveryJob) {
     const stop = e instanceof JobStopped ? e : null;
     await trackers.get(job.id)?.abort(!stop, e instanceof Error ? e.message.slice(0, 160) : undefined).catch(() => undefined);
     try {
-      await db.update(discoveryJobs).set({ status: stop?.cancelled ? "cancelled" : "failed", finishedAt: new Date(), log: sql`${discoveryJobs.log} || ${JSON.stringify([stop ? stop.message : `خطا: ${e instanceof Error ? e.message : String(e)}`])}::jsonb` }).where(mine);
+      const detail = stop ? stop.message : `خطا: ${e instanceof Error ? e.message : String(e)}`;
+      const userLine = discoveryUserMessage(e, { cancelled: stop?.cancelled });
+      await db.update(discoveryJobs).set({ status: stop?.cancelled ? "cancelled" : "failed", finishedAt: new Date(), log: sql`${discoveryJobs.log} || ${JSON.stringify([detail, userLine])}::jsonb` }).where(mine);
     } catch (err) { console.error("ثبت پایان کشف ناموفق بود:", err); }
   } finally {
     clearTimeout(deadline); clearInterval(beat); owned.delete(job.id); trackers.delete(job.id);
@@ -166,7 +171,13 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   const jobId = job.id, requestId = job.requestId;
   const req = await loadRequestForQuery(deps, requestId);
   if (!req) throw new Error("نیاز پیدا نشد");
-  const queries = resolveQueries(req);
+  let queries = resolveQueries(req);
+  if ((await readSetting(db, "discovery.expandSavedBuyQuery")) === true && req.searchQueries.length) {
+    const expanded = maybeExpandSavedBuyQueries(cleanQueries(req.searchQueries), req);
+    if (expanded.length > queries.length) queries = expanded;
+  }
+  let rankedSnapshot: ReturnType<typeof rankAll> | null = null;
+  let snapshotAiScored = false;
   const cfg = sanitizeConfig(job.profileSnapshot);
   const title = req.title;
   const mine = and(eq(discoveryJobs.id, jobId), eq(discoveryJobs.attempts, job.attempts), eq(discoveryJobs.status, "running"));
@@ -191,6 +202,7 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   if (job.attempts > 1) log(`ادامهٔ کشف (تلاش ${faNum(job.attempts)})`);
   log(`عبارت‌های جست‌وجو: ${queries.join("، ")}`);
 
+  try {
   /* ---- مرحلهٔ اول: تأمین‌کننده‌های قبلی (تهاتر با ما یا یکتانت) پیش از هر جست‌وجوی بیرونی ---- */
   // متن پرسشی که از مدل می‌شود (همان معیار هوشمند پروفایل)، تا کاربر ببیند دقیقاً چه پرسیده می‌شود
   const aiQuestion = aiCriteria(cfg)[0];
@@ -359,7 +371,10 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   else tracker.finish("search", `${faNum(okSources)} از ${faNum(tasks.length)} منبع پاسخ داد`);
   await tracker.flush();
   // مهم‌ترین مرحله شکست خورد (همهٔ منبع‌ها خطا دادند): ادامه دادن فقط هزینه می‌کند و نتیجهٔ نصفه می‌دهد؛ کشف همین‌جا متوقف می‌شود
-  if (tasks.length && !okSources) throw new Error("جست‌وجوی وب در همهٔ منبع‌ها خطا داد؛ کشف متوقف شد تا هزینهٔ بیهوده نشود. دلیل هر منبع بالاتر در گزارش هست؛ مدل یا اتصال را درست کنید و «کشف دوباره» بزنید");
+  if (tasks.length && !okSources) {
+    log("جست‌وجوی گوگل (هوشمند) برای همهٔ عبارت‌ها ناموفق بود؛ جزئیات فنی در گزارش همین منبع است.");
+    throw new Error("جست‌وجوی وب در همهٔ منبع‌ها خطا داد؛ کشف متوقف شد.");
+  }
 
   /* ---- یکتاسازی بر اساس دامنه؛ منبع‌ها و رتبه‌ها ادغام می‌شوند ---- */
   tracker.start("merge", "یکتاسازی بر اساس دامنه");
@@ -499,6 +514,8 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   // نمرهٔ مرحلهٔ «امتیازدهی» اینجا تمام می‌شود؛ بک‌لینک و رپورتاژ مرحلهٔ جدا و پیدای خودش را دارد
   if (fresh.length) tracker.finish("score", `${faNum(rankAll(cfg, fresh, facts).length)} کاندید با امتیاز`);
   const ranked = rankAll(cfg, fresh, facts);
+  rankedSnapshot = ranked;
+  snapshotAiScored = aiScored;
   if (fresh.length) {
     tracker.counts({ ranked: ranked.length });
     tracker.top(ranked.slice(0, 3).map((r) => ({ name: r.raw.name, domain: r.raw.domain, score: r.score })));
@@ -530,6 +547,44 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   await tracker.flush();
   await writing;
   await db.update(discoveryJobs).set({ status: "done", finishedAt: new Date(), log: lines, aiScored, costUsd: String(spent) }).where(mine);
+  } catch (e) {
+    if (await savePartialOnDeadline(deps, { e, signal, jobId, requestId, mine, ranked: rankedSnapshot, aiScored: snapshotAiScored, cfg, lines, log, tracker, writing })) return;
+    throw e;
+  }
+}
+
+/** ذخیرهٔ کاندیدهای امتیازدار وقتی مهلت کل کشف تمام شده (نه لغو). */
+export async function savePartialOnDeadline(
+  deps: AppDeps,
+  ctx: {
+    e: unknown; signal: AbortSignal; jobId: number; requestId: number; mine: ReturnType<typeof and>;
+    ranked: ReturnType<typeof rankAll> | null; aiScored: boolean; cfg: ReturnType<typeof sanitizeConfig>;
+    lines: string[]; log: (m: string) => void; tracker: ProgressTracker; writing: Promise<unknown>;
+  },
+): Promise<boolean> {
+  const { db } = deps;
+  if (!(ctx.e instanceof JobStopped) || ctx.e.cancelled || !/زمان کشف تمام شد/.test(ctx.e.message)) return false;
+  if ((await readSetting(db, "discovery.savePartialOnDeadline")) !== true) return false;
+  if (!ctx.ranked?.length) return false;
+  const ranked = ctx.ranked.filter((t) => !t.excluded && t.score >= ctx.cfg.minScore);
+  if (!ranked.length) return false;
+  ctx.log("زمان کشف تمام شد؛ کاندیدهای آمادهٔ این مرحله ذخیره می‌شوند (اجرای جزئی).");
+  ctx.log(discoveryUserMessage(ctx.e, { partialSaved: true }));
+  await db.insert(discoveryCandidates).values(ranked.map(({ raw, score, reason, breakdown, facts: f }) => ({
+    jobId: ctx.jobId, requestId: ctx.requestId, name: raw.name.slice(0, 200), domain: raw.domain, city: raw.city ?? null, source: raw.sources.join("+"), evidence: raw.evidence[0]?.slice(0, 300) ?? null,
+    score, aiReason: reason, breakdown, facts: { ...f, siteText: f.siteText ? f.siteText.slice(0, 12000) : null, partialRun: true } as unknown as Record<string, unknown>,
+    existingSupplierId: raw.existingSupplierId ?? null,
+  }))).onConflictDoNothing();
+  const spent = await jobSpendUsd(db, ctx.jobId);
+  ctx.tracker.cost(spent);
+  await ctx.tracker.flush();
+  await ctx.writing;
+  await db.update(discoveryJobs).set({
+    status: "done", finishedAt: new Date(), log: ctx.lines, aiScored: ctx.aiScored,
+    costUsd: String(spent),
+    checkpoint: sql`coalesce(${discoveryJobs.checkpoint}, '{}'::jsonb) || '{"partial":true,"partialReason":"deadline"}'::jsonb`,
+  }).where(ctx.mine);
+  return true;
 }
 
 export const latestJob = (db: AppDeps["db"], requestId: number) =>

@@ -440,7 +440,7 @@ interface WebState {
   defaultQueryModel: string | null;
   searchQueries: string[];
   effectiveQueries: string[];
-  job: { id: number; kind: string; status: "queued" | "running" | "done" | "failed" | "waiting_agent" | "cancelled"; query: string; log: string[]; aiScored: boolean; profileName: string | null; estimate: { usdTypical?: number } | null; costUsd: number | null; runs?: { source: string; found: number; error: string | null }[]; planned?: string[]; progress?: JobProgress | null; startedAt: string; finishedAt: string | null } | null;
+  job: { id: number; kind: string; status: "queued" | "running" | "done" | "failed" | "waiting_agent" | "cancelled"; query: string; log: string[]; aiScored: boolean; profileName: string | null; estimate: { usdTypical?: number } | null; costUsd: number | null; runs?: { source: string; found: number; error: string | null }[]; planned?: string[]; progress?: JobProgress | null; partialRun?: boolean; partialReason?: string | null; startedAt: string; finishedAt: string | null } | null;
   rejected: { id: number; name: string; domain: string; city: string | null; score: number }[];
   added: { id: string; name: string; domain: string; city: string | null; score: number; leadId: string | null }[];
   candidates: { id: number; name: string; domain: string; city: string | null; source: string; evidence: string | null; score: number; aiReason: string | null; agentLog: AgentLog | null; existing: boolean; barterWith: BarterOrg[]; breakdown: BreakdownItem[] | null; profile: CompanyProfileDto | null; foundBy?: { source: string; query: string }[] }[];
@@ -472,6 +472,22 @@ function SourceChips({ job }: { job: NonNullable<WebState["job"]> }) {
 
 const failReason = (e: string) =>
   /403|۴۰۳/.test(e) ? "از این سرور مسدود است (محدودیت منطقه)" : /401|کلید/.test(e) ? "کلید نامعتبر است" : /402|اعتبار/.test(e) ? "اعتبار حساب تمام شده" : /مهلت/.test(e) ? "مهلت تمام شد" : /بدون وب‌سرچ/.test(e) ? "وب‌سرچ نکرد" : e.slice(0, 90);
+
+/** کشف با مهلت تمام‌شده: کاندید آماده ذخیره شده ولی همهٔ مراحل تمام نشده‌اند. */
+function PartialRunNotice({ job }: { job: NonNullable<WebState["job"]> }) {
+  if (job.status !== "done" || !job.partialRun) return null;
+  return (
+    <motion.div role="status" initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} className="space-y-1 rounded-2xl border-2 border-gold/35 bg-gold/12 px-4 py-3">
+      <p className="flex items-center gap-2 text-[12.5px] font-black text-gold-deep">
+        <CircleAlert size={15} className="shrink-0" aria-hidden />
+        کشف ناقص — به‌خاطر محدودیت زمان (۸ دقیقه) همهٔ مراحل تمام نشد
+      </p>
+      <p className="text-[11.5px] font-bold leading-6 text-navy">
+        فقط نتایج آمادهٔ این مرحله در صف تأیید ذخیره شدند. این را با کشف کامل اشتباه نگیرید؛ برای ادامهٔ جست‌وجو «کشف دوباره» بزنید.
+      </p>
+    </motion.div>
+  );
+}
 
 /** پایان کشف با خطا یا بی‌نتیجه: علت به زبان ساده و دکمهٔ رفع، به‌جای دفن‌شدن در لاگ. */
 function FailureCard({ job, onFix, onEditPhrases }: { job: NonNullable<WebState["job"]>; onFix: () => void; onEditPhrases: () => void }) {
@@ -717,6 +733,7 @@ function WebDiscovery({ requestId, profileId, overrides, q }: { requestId: numbe
         </p>
       )}
       {(demoJob || job?.progress) && <DiscoveryStage job={(demoJob ?? job) as never} onCancel={demoJob ? undefined : () => cancelTask.mutate()} cancelling={cancelTask.isPending} />}
+      {job && <PartialRunNotice job={job} />}
       <ResearchBanner candidates={q.data?.candidates ?? []} />
       {job && !job.progress && job.log.length > 0 && <SourceChips job={job} />}
       {job && job.log.length > 0 && !running && (

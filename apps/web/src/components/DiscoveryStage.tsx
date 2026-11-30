@@ -12,6 +12,7 @@ export interface StageJob {
   progress: JobProgress | null;
   runs?: { source: string; found: number; error: string | null }[];
   planned?: string[];
+  partialRun?: boolean;
 }
 
 const ICONS: Record<DiscoveryStage, typeof Radar> = { history: History, search: Radar, merge: GitMerge, sites: Globe, score: Sparkles, seo: Link2, save: Inbox, enrich: FlaskConical };
@@ -253,7 +254,7 @@ export function DiscoveryStage({ job, onCancel, cancelling }: { job: StageJob; o
           {DISCOVERY_STAGES.map((s, i) => <motion.span key={s} initial={reduce ? false : { scale: 0 }} animate={{ scale: 1 }} transition={{ delay: i * 0.04, type: "spring", stiffness: 400, damping: 18 }} title={`${DISCOVERY_STAGE_LABELS[s]}: ${nodeHint(p.stages[s]) ?? "در انتظار"}`}
             className={`size-2 rounded-full ${p.stages[s].state === "done" ? "bg-growth" : p.stages[s].state === "failed" ? "bg-rose-soft" : p.stages[s].state === "skipped" ? "bg-navy/20" : "bg-navy/10"}`} />)}
         </span>
-        <span>{job.status === "cancelled" ? "کشف لغو شد" : job.status === "failed" ? "کشف ناموفق بود" : DISCOVERY_STAGES.some((k) => p.stages[k].state === "failed") ? `کشف با خطا تمام شد · ${faNum(p.counts.fresh)} فروشگاه تازه` : `کشف تمام شد · ${faNum(p.counts.fresh)} فروشگاه تازه`}</span>
+        <span>{job.status === "cancelled" ? "کشف لغو شد" : job.status === "failed" ? "کشف ناموفق بود" : job.partialRun ? `کشف ناقص · ${faNum(p.counts.fresh)} فروشگاه ذخیره‌شده` : DISCOVERY_STAGES.some((k) => p.stages[k].state === "failed") ? `کشف با خطا تمام شد · ${faNum(p.counts.fresh)} فروشگاه تازه` : `کشف تمام شد · ${faNum(p.counts.fresh)} فروشگاه تازه`}</span>
         <span className="text-mist">{clock(elapsed)}{p.costUsd > 0 ? ` · ${usd(p.costUsd)}` : ""}</span>
         <button type="button" onClick={() => setOpen(true)} className="ms-auto flex items-center gap-1 text-[11px] font-black text-vio">مشاهدهٔ مراحل <ChevronDown size={13} /></button>
       </motion.div>
@@ -271,7 +272,7 @@ export function DiscoveryStage({ job, onCancel, cancelling }: { job: StageJob; o
               {justFinished && !reduce && <Burst />}
             </span>
           )}
-          {job.status === "queued" ? "در صف کشف…" : live ? "کشف در حال انجام است" : job.status === "cancelled" ? "کشف لغو شد" : job.status === "failed" ? "کشف ناموفق بود" : "کشف تمام شد"}
+          {job.status === "queued" ? "در صف کشف…" : live ? "کشف در حال انجام است" : job.status === "cancelled" ? "کشف لغو شد" : job.status === "failed" ? "کشف ناموفق بود" : job.partialRun ? "کشف ناقص (مهلت زمانی)" : "کشف تمام شد"}
         </h3>
         <span className="rounded-full bg-navy/6 px-2.5 py-0.5 text-[10.5px] font-extrabold tabular-nums text-navy" dir="ltr">{clock(elapsed)}</span>
         {p.costUsd > 0 && <span className="text-[10.5px] font-bold text-mist">هزینه تا اینجا <b dir="ltr" className="text-navy">{usd(p.costUsd)}</b></span>}

@@ -11,6 +11,8 @@ export class AiError extends Error {
   retryable = false;
   /** مهلت پرسش تمام شد (نه لغو از بیرون)؛ فقط یک بار تکرار می‌شود چون هر تلاش مهلت کامل می‌خورد */
   timedOut = false;
+  /** ثانیه‌های پیشنهادی Retry-After برای ۴۲۹ */
+  retryAfterMs?: number;
   constructor(message: string, public blocked = false, public status?: number) { super(message); }
 }
 export const DEFAULT_BASE = "https://openrouter.ai/api/v1";
@@ -115,11 +117,16 @@ export async function chatJsonDetailed(deps: AppDeps, purpose: string, system: s
 
 /** پاسخ خالی یا قطعی گذرای ارائه‌دهنده (که هزینه‌ای هم ندارد) تا ۲ بار با تأخیر تکرار می‌شود */
 async function withRetries(call: () => Promise<ChatResult>, opts: ChatOpts): Promise<ChatResult> {
+  const maxAttempts = 2;
   for (let attempt = 0; ; attempt++) {
     try { return await call(); }
     catch (e) {
-      if (attempt >= (e instanceof AiError && e.timedOut ? 1 : 2) || !(e instanceof AiError && e.retryable) || opts.signal?.aborted) throw e;
-      await new Promise((r) => setTimeout(r, (process.env.NODE_ENV === "test" ? 5 : e instanceof AiError && !e.timedOut && !e.status ? 3000 : 1200) * (attempt + 1)));
+      const cap = e instanceof AiError && e.timedOut ? 1 : maxAttempts;
+      if (attempt >= cap - 1 || !(e instanceof AiError && e.retryable) || opts.signal?.aborted) throw e;
+      const delay = e instanceof AiError && e.status === 429 && e.retryAfterMs
+        ? Math.min(e.retryAfterMs, process.env.NODE_ENV === "test" ? 10 : 30_000)
+        : (process.env.NODE_ENV === "test" ? 5 : e instanceof AiError && !e.timedOut && !e.status ? 3000 : 1200) * (attempt + 1);
+      await new Promise((r) => setTimeout(r, delay));
     }
   }
 }
@@ -161,7 +168,11 @@ async function chatJsonCompatible(deps: AppDeps, p: AiProviderRoute, purpose: st
   if (!res.ok) {
     const detail = errMsg ?? raw.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim().slice(0, 160);
     const err = new AiError(friendlyAiError(res.status, model, detail, p.name), false, res.status);
-    err.retryable = res.status === 502 || res.status === 503 || res.status === 504;
+    err.retryable = res.status === 502 || res.status === 503 || res.status === 504 || res.status === 429;
+    if (res.status === 429) {
+      const ra = Number(res.headers.get("retry-after"));
+      if (Number.isFinite(ra) && ra > 0) err.retryAfterMs = ra * 1000;
+    }
     throw err;
   }
   const promptTokens = data?.usage?.prompt_tokens ?? 0, completionTokens = data?.usage?.completion_tokens ?? 0;
@@ -220,7 +231,11 @@ async function chatJsonOnce(deps: AppDeps, purpose: string, system: string, user
   if (!res.ok) {
     const detail = data?.error?.message ?? raw.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim().slice(0, 160);
     const err = new AiError(friendlyAiError(res.status, model, detail), res.status === 403 && !data?.error?.message, res.status);
-    err.retryable = res.status === 502 || res.status === 503 || res.status === 504;
+    err.retryable = res.status === 502 || res.status === 503 || res.status === 504 || res.status === 429;
+    if (res.status === 429) {
+      const ra = Number(res.headers.get("retry-after"));
+      if (Number.isFinite(ra) && ra > 0) err.retryAfterMs = ra * 1000;
+    }
     throw err;
   }
   const usage: ChatUsage = { model: data?.model ?? model, promptTokens: data?.usage?.prompt_tokens ?? 0, completionTokens: data?.usage?.completion_tokens ?? 0, costUsd: Number(data?.usage?.cost ?? 0), ms: Date.now() - started };
