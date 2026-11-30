@@ -40,11 +40,12 @@ describe("score UI fixture (pardispcp 96)", () => {
     const { readFile } = await import("node:fs/promises");
     const { resolve } = await import("node:path");
     const root = resolve(import.meta.dirname, "../../../apps/web/src/components");
-    const card = await readFile(resolve(root, "ScoreCardMeta.tsx"), "utf8");
+    const discovery = await readFile(resolve(root, "Discovery.tsx"), "utf8");
     const explain = await readFile(resolve(root, "ScoreExplain.tsx"), "utf8");
-    expect(card).toMatch(/text-gold-deep/);
-    expect(card).toMatch(/text-mist/);
-    expect(explain).toMatch(/dark:bg-panel/);
+    expect(discovery).toMatch(/BarChart3/);
+    expect(discovery).not.toMatch(/ScoreCardMeta/);
+    expect(explain).toMatch(/ScoreOverview/);
+    expect(explain).toMatch(/dark:from-panel/);
     expect(explain).toMatch(/bg-growth\/10|text-growth-deep/);
   });
 });

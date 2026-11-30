@@ -51,12 +51,18 @@ export function ScoreExplain({ score, breakdown, dataSources, seoNote, compact }
   const penalties = breakdown.filter((b) => b.mode === "penalty");
   const skipped = breakdown.filter((b) => b.skipped);
 
+  const weightPct = Math.round(cov.weightCoverage * 100);
+
   return (
     <div className={compact ? "space-y-3" : "space-y-4"}>
-      <p className="text-[10.5px] font-bold leading-5 text-mist">
-        {faNum(cov.computedBonusCount)} از {faNum(cov.activeBonusCount)} معیار در میانگین · پوشش وزنی {faNum(Math.round(cov.weightCoverage * 100))}٪
-        {cov.lowData && <span className="text-gold-deep"> · ارزیابی با داده محدود</span>}
-      </p>
+      <ScoreOverview
+        score={score}
+        computedCount={cov.computedBonusCount}
+        activeCount={cov.activeBonusCount}
+        weightPct={weightPct}
+        lowData={cov.lowData}
+        compact={compact}
+      />
 
       {calc.reconstructionOk ? <CalcSummary calc={calc} /> : calc.reconstructionNote ? <p className="rounded-xl bg-surface/60 px-3 py-2 text-[10.5px] font-bold text-mist">{calc.reconstructionNote}</p> : null}
 
@@ -77,6 +83,59 @@ export function ScoreExplain({ score, breakdown, dataSources, seoNote, compact }
         </section>
       )}
     </div>
+  );
+}
+
+function ScoreOverview({
+  score,
+  computedCount,
+  activeCount,
+  weightPct,
+  lowData,
+  compact,
+}: {
+  score: number;
+  computedCount: number;
+  activeCount: number;
+  weightPct: number;
+  lowData: boolean;
+  compact?: boolean;
+}) {
+  return (
+    <section
+      className={`rounded-2xl border border-navy/10 bg-gradient-to-b from-panel to-surface/40 p-4 dark:border-navy/20 dark:from-panel dark:to-surface/25 ${compact ? "p-3" : ""}`}
+    >
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <p className="text-[10px] font-extrabold tracking-wide text-mist">امتیاز نهایی</p>
+          <p className="mt-0.5 tabular-nums text-[28px] font-black leading-none text-navy-deep sm:text-[32px]">
+            {faNum(score)}
+            <span className="ms-1 text-[13px] font-bold text-mist">از ۱۰۰</span>
+          </p>
+        </div>
+        {lowData && (
+          <span className="rounded-full border border-gold/30 bg-gold/15 px-2.5 py-1 text-[10px] font-extrabold text-gold-deep">
+            ارزیابی با داده محدود
+          </span>
+        )}
+      </div>
+      <dl className={`mt-4 grid gap-2 sm:grid-cols-2 ${compact ? "mt-3" : ""}`}>
+        <div className="rounded-xl bg-surface/70 px-3 py-2.5 dark:bg-surface/50">
+          <dt className="text-[9.5px] font-extrabold text-mist">معیار در میانگین</dt>
+          <dd className="mt-0.5 text-[15px] font-black tabular-nums text-navy-deep">
+            {faNum(computedCount)}
+            <span className="text-[12px] font-bold text-mist"> از {faNum(activeCount)} فعال</span>
+          </dd>
+        </div>
+        <div className="rounded-xl bg-surface/70 px-3 py-2.5 dark:bg-surface/50">
+          <dt className="text-[9.5px] font-extrabold text-mist">پوشش وزنی</dt>
+          <dd className="mt-0.5 text-[15px] font-black tabular-nums text-navy-deep">
+            {faNum(weightPct)}
+            <span className="text-[12px] font-bold text-mist">٪</span>
+          </dd>
+        </div>
+      </dl>
+    </section>
   );
 }
 

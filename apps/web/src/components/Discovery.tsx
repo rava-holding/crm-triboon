@@ -3,7 +3,7 @@ import { BarterBadges } from "./BarterBadges";
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { useNavigate, useSearchParams, Link } from "react-router";
-import { ArrowLeftRight, ChevronDown, CircleAlert, Pencil, Bookmark, CalendarClock, Check, CheckCheck, ClipboardList, ExternalLink, Globe, Ban, ListChecks, ListPlus, Loader2, Package, Radar, RefreshCw, Search, Sparkles, Undo2, Users, Wallet, X } from "lucide-react";
+import { ArrowLeftRight, BarChart3, ChevronDown, CircleAlert, Pencil, Bookmark, CalendarClock, Check, CheckCheck, ClipboardList, ExternalLink, Globe, Ban, ListChecks, ListPlus, Loader2, Package, Radar, RefreshCw, Search, Sparkles, Undo2, Users, Wallet, X } from "lucide-react";
 import { PRIORITY_LABELS, stageById, faNum, fmtUsdExact, requestInfoGap, fmtShort, formatJalali, isoToJalali, aiCriteria, compareDiscoveryListItems, defaultScoringConfig, DISCOVERY_ORIGIN_CARD_LABEL, DISCOVERY_ORIGIN_FILTER_LABEL, hasDiscoveryNeedEvidence, type BarterOrg, type BreakdownItem, type CandidateOrigin, type JobCostDetail, type JobProgress, type CandidateDto, type CompanyProfileDto, type RequestDetailDto, type RequestItemDto, type ScoringOverrides, type SeoFacts } from "@triboon/shared";
 import { api, ApiError } from "../lib/api";
 import { useConfirm } from "./ConfirmDialog";
@@ -12,7 +12,6 @@ import { SourceLogo } from "./SourceLogos";
 import { NeedMoreInfo } from "./RequestExtras";
 import { Chip, Combobox, PRIORITY_TONE, DetailModeToggle, Drawer, EmptyHint, FormActions, HoverTip, ListSkeleton, Modal, ScoreRing } from "./ui";
 import { ScoringRunPanel, emptyOverrides, hasOverrides, useEffectiveConfig } from "./ScoringRunPanel";
-import { ScoreCardMeta } from "./ScoreCardMeta";
 import { ScoreExplain } from "./ScoreExplain";
 import { historicalBreakdown } from "../lib/scoring";
 import { CompanyProfile, StartResearch } from "./CompanyProfile";
@@ -27,6 +26,9 @@ type WebCand = WebState["candidates"][number];
 type AddedCand = WebState["added"][number];
 type RejectedCand = WebState["rejected"][number];
 type ListItem = { key: string; kind: "internal"; score: number; domain: string | null; c: CandidateDto } | { key: string; kind: "web"; score: number; domain: string | null; c: WebCand } | { key: string; kind: "added"; score: number; domain: string | null; c: AddedCand } | { key: string; kind: "rejected"; score: number; domain: string | null; c: RejectedCand };
+
+const hasStoredScoreBreakdown = (it: ListItem) =>
+  (it.kind === "web" && (it.c.breakdown?.length ?? 0) > 0) || (it.kind === "internal" && (it.c.scoreBreakdown?.length ?? 0) > 0);
 /** مرحلهٔ پایپ‌لاین اگر این ردیف قبلاً به پایپ‌لاین اضافه شده؛ وگرنه null */
 const pipelineStage = (it: ListItem): string | null => (it.kind === "internal" ? (it.c.leadStage ? stageById(it.c.leadStage).title : null) : it.kind === "added" ? "" : null);
 /** ردیف رد شده‌ای که با دکمهٔ «بازگردانی» به صف برمی‌گردد */
@@ -378,11 +380,20 @@ export default function Discovery() {
                   {it.kind === "rejected" && (
                     <button type="button" onClick={() => restore.mutate([Number(it.key.slice(2))])} disabled={restore.isPending} className="inline-flex shrink-0 items-center gap-1 rounded-full bg-surface px-3 py-1.5 text-[11px] font-extrabold text-navy transition hover:text-mint-deep disabled:opacity-50"><Undo2 size={12} /> بازگردانی</button>
                   )}
-                  <div className="flex shrink-0 flex-col items-center gap-0.5">
+                  <div className="flex shrink-0 flex-col items-center gap-1">
                     <ScoreRing score={it.score} size={44} stroke={4} />
-                    {(it.kind === "web" && it.c.breakdown) || (it.kind === "internal" && it.c.scoreBreakdown) ? (
-                      <ScoreCardMeta breakdown={it.kind === "web" ? it.c.breakdown! : it.c.scoreBreakdown!} className="max-w-[88px] text-center" />
-                    ) : null}
+                    {hasStoredScoreBreakdown(it) && it.kind !== "rejected" && it.kind !== "added" && (
+                      <HoverTip text="جزئیات امتیاز و معیارها">
+                        <button
+                          type="button"
+                          aria-label="جزئیات امتیاز"
+                          onClick={(e) => { e.stopPropagation(); setDetail(it); }}
+                          className="grid size-7 place-items-center rounded-full text-mist/80 transition hover:bg-surface hover:text-vio"
+                        >
+                          <BarChart3 size={13} strokeWidth={2.25} />
+                        </button>
+                      </HoverTip>
+                    )}
                   </div>
                 </article>
               );
@@ -433,6 +444,26 @@ export default function Discovery() {
               </div>
             </header>
             <div className="scroll-thin flex-1 space-y-4 overflow-y-auto p-5">
+              {(() => {
+                const bd =
+                  detail.kind === "web"
+                    ? historicalBreakdown(detail.c.breakdown)
+                    : detail.kind === "internal"
+                      ? historicalBreakdown(null, detail.c.scoreBreakdown)
+                      : null;
+                if (!bd?.length) return null;
+                return (
+                  <div>
+                    <h4 className="mb-2.5 text-[11px] font-black text-navy-deep">چرا این امتیاز؟</h4>
+                    <ScoreExplain
+                      score={detail.score}
+                      breakdown={bd}
+                      dataSources={detail.kind === "web" ? detail.c.dataSources as import("@triboon/shared").SupplierDataSource[] | undefined : undefined}
+                      seoNote={detail.kind === "web" ? detail.c.seoNote : undefined}
+                    />
+                  </div>
+                );
+              })()}
               {detail.kind === "web" && detail.c.aiReason && <p className="flex items-start gap-1.5 text-[11.5px] font-bold leading-6 text-navy/80"><Sparkles size={12} className="mt-1 shrink-0 text-mint" /> {detail.c.aiReason}</p>}
               {detail.kind === "web" && (detail.c.dataSources?.filter((d) => d.present).length ?? 0) > 0 && (
                 <div>
@@ -512,26 +543,6 @@ export default function Discovery() {
                   {detail.c.profile ? <CompanyProfile profile={detail.c.profile} requestId={requestId} /> : <StartResearch domain={detail.c.domain} name={detail.c.name} requestId={requestId} />}
                 </div>
               )}
-              {(() => {
-                const bd =
-                  detail.kind === "web"
-                    ? historicalBreakdown(detail.c.breakdown)
-                    : detail.kind === "internal"
-                      ? historicalBreakdown(null, detail.c.scoreBreakdown)
-                      : null;
-                if (!bd?.length) return null;
-                return (
-                  <div>
-                    <h4 className="mb-2 text-[10.5px] font-black tracking-wide text-mist">چرا این امتیاز؟</h4>
-                    <ScoreExplain
-                      score={detail.score}
-                      breakdown={bd}
-                      dataSources={detail.kind === "web" ? detail.c.dataSources as import("@triboon/shared").SupplierDataSource[] | undefined : undefined}
-                      seoNote={detail.kind === "web" ? detail.c.seoNote : undefined}
-                    />
-                  </div>
-                );
-              })()}
               {detail.kind === "internal" && detail.c.products.length > 0 && (
                 <div>
                   <h4 className="mb-2 text-[10.5px] font-black tracking-wide text-mist">محصولات</h4>
