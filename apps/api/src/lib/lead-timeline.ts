@@ -1,8 +1,9 @@
 import { and, desc, eq, inArray, isNull, lt, or, sql } from "drizzle-orm";
-import { OUTCOME_LABELS, stageById, type CallOutcome, type LeadTimelineFilter, type LeadTimelineItemDto } from "@triboon/shared";
-import { leadComments, leadReactions, users } from "../db/schema";
+import { OUTCOME_LABELS, UNANSWERED, stageById, type CallOutcome, type LeadTimelineCallCardDto, type LeadTimelineFilter, type LeadTimelineItemDto } from "@triboon/shared";
+import { callLogs, leadComments, leadNotes, leadReactions, users } from "../db/schema";
 import type { Db } from "../db/client";
 import { toIso } from "./time";
+import { parseCallEventTag, stripCallEventTag } from "./lead-call-tag";
 
 type Raw = { at: Date; key: string; src: "system" | "comment"; type: string; title: string; detail: string | null; actorId: string | null; fromStage: string | null; toStage: string | null; meta: Record<string, unknown> };
 
@@ -24,6 +25,95 @@ function eventTitle(r: { type: string; from_stage: string | null; to_stage: stri
     case "contact": return { title: "افزودن مخاطب", detail: r.note ?? null };
     default: return { title: r.type, detail: r.note };
   }
+}
+
+const BUNDLE_TYPES = new Set(["stage", "follow_up", "owner"]);
+
+/** فقط رویدادهای دارای callLogId=<همان تماس> ادغام می‌شوند؛ سوابق قدیمی بدون تگ جدا می‌مانند. */
+function bundleCallTimeline(raw: Raw[]): void {
+  const calls = raw.filter((r) => r.type === "call");
+  if (!calls.length) return;
+  const absorbed = new Set<string>();
+  for (const call of calls) {
+    const callLogId = call.key.split(":")[1];
+    for (const r of raw) {
+      if (r.key === call.key || r.src !== "system" || !BUNDLE_TYPES.has(r.type)) continue;
+      const tag = parseCallEventTag(r.meta.eventNote as string | undefined);
+      if (tag.callLogId !== callLogId) continue;
+      absorbed.add(r.key);
+      if (r.type === "stage") {
+        call.fromStage = r.fromStage ?? call.fromStage;
+        call.toStage = r.toStage ?? call.toStage;
+      }
+      if (r.type === "follow_up") call.meta.nextFollowUpAt = tag.at ?? stripCallEventTag(r.meta.eventNote as string) ?? r.detail;
+    }
+    const outcome = String(call.meta.outcome ?? "");
+    const fs = stageTitle(call.fromStage);
+    const ts = stageTitle(call.toStage);
+    const card: LeadTimelineCallCardDto = {
+      outcome,
+      outcomeLabel: OUTCOME_LABELS[outcome as CallOutcome] ?? outcome,
+      contactName: (call.meta.contact as string | undefined) ?? null,
+      answered: outcome ? !UNANSWERED.includes(outcome as CallOutcome) : true,
+      note: (call.meta.note as string | null | undefined) ?? null,
+      nextFollowUpAt: (call.meta.nextFollowUpAt as string) ?? null,
+      stageChange: call.fromStage && call.toStage && call.fromStage !== call.toStage ? `${fs ?? "—"} ← ${ts ?? "—"}` : null,
+    };
+    call.meta.callCard = card;
+    call.detail = null;
+  }
+  for (let i = raw.length - 1; i >= 0; i--) if (absorbed.has(raw[i]!.key)) raw.splice(i, 1);
+}
+
+async function resolveReplyPreviews(db: Db, leadId: string, refs: { type: string; id: string }[]) {
+  const map = new Map<string, { preview: string | null; missing: boolean }>();
+  if (!refs.length) return map;
+  const byType = new Map<string, string[]>();
+  for (const r of refs) {
+    const list = byType.get(r.type) ?? [];
+    list.push(r.id);
+    byType.set(r.type, list);
+  }
+  const put = (type: string, id: string, preview: string | null, missing = false) => map.set(`${type}:${id}`, { preview, missing });
+
+  const commentIds = (byType.get("comment") ?? []).map(Number).filter((n) => n > 0);
+  if (commentIds.length) {
+    const rows = await db.select({ id: leadComments.id, body: leadComments.body, deletedAt: leadComments.deletedAt })
+      .from(leadComments).where(and(eq(leadComments.leadId, leadId), inArray(leadComments.id, commentIds)));
+    for (const id of commentIds) {
+      const row = rows.find((r) => r.id === id);
+      put("comment", String(id), row && !row.deletedAt ? row.body.slice(0, 140) : null, !row || !!row.deletedAt);
+    }
+  }
+  const callIds = (byType.get("call") ?? []).map(Number).filter((n) => n > 0);
+  if (callIds.length) {
+    const rows = await db.select({ id: callLogs.id, outcome: callLogs.outcome, note: callLogs.note })
+      .from(callLogs).where(and(eq(callLogs.leadId, leadId), inArray(callLogs.id, callIds)));
+    for (const id of callIds) {
+      const row = rows.find((r) => r.id === id);
+      put("call", String(id), row ? `${OUTCOME_LABELS[row.outcome as CallOutcome] ?? row.outcome}${row.note ? ` — ${row.note.slice(0, 80)}` : ""}` : null, !row);
+    }
+  }
+  const noteIds = (byType.get("note") ?? []).map(Number).filter((n) => n > 0);
+  if (noteIds.length) {
+    const rows = await db.select({ id: leadNotes.id, body: leadNotes.body }).from(leadNotes)
+      .where(and(eq(leadNotes.leadId, leadId), inArray(leadNotes.id, noteIds)));
+    for (const id of noteIds) {
+      const row = rows.find((r) => r.id === id);
+      put("note", String(id), row ? row.body.slice(0, 140) : null, !row);
+    }
+  }
+  const eventIds = byType.get("event") ?? [];
+  if (eventIds.length) {
+    const rows = await db.execute<{ id: string; type: string; note: string | null }>(sql`
+      select id::text id, type, note from lead_events where lead_id = ${leadId}::uuid
+        and id::text in (${sql.join(eventIds.map((i) => sql`${i}`), sql`, `)})`);
+    for (const id of eventIds) {
+      const row = rows.find((r) => r.id === id);
+      put("event", id, row ? (row.note ?? row.type) : null, !row);
+    }
+  }
+  return map;
 }
 
 const matchesFilter = (type: string, src: "system" | "comment", filter: LeadTimelineFilter) => {
@@ -87,12 +177,12 @@ export async function fetchLeadTimeline(
 
   const raw: Raw[] = [];
   for (const e of eventRows) {
-    const lostNote = e.type === "stage" && e.to_stage === "lost" ? e.note : null;
-    const t = eventTitle({ ...e, note: lostNote ?? e.note });
+    const lostNote = e.type === "stage" && e.to_stage === "lost" ? stripCallEventTag(e.note) : null;
+    const t = eventTitle({ ...e, note: lostNote ?? stripCallEventTag(e.note) });
     if (e.type === "stage" && e.to_stage === "lost") t.title = "ثبت شکست";
     raw.push({
       at: new Date(e.at), key: `event:${e.id}`, src: "system", type: e.type,
-      title: t.title, detail: t.detail, actorId: e.actor_id, fromStage: e.from_stage, toStage: e.to_stage, meta: {},
+      title: t.title, detail: t.detail, actorId: e.actor_id, fromStage: e.from_stage, toStage: e.to_stage, meta: { eventNote: e.note },
     });
   }
   for (const c of calls) {
@@ -100,8 +190,8 @@ export async function fetchLeadTimeline(
     if (!at) continue;
     raw.push({
       at, key: `call:${c.id}`, src: "system", type: "call",
-      title: "ثبت تماس", detail: `${OUTCOME_LABELS[c.outcome as CallOutcome] ?? c.outcome}${c.note ? ` — ${c.note}` : ""}${c.contact ? ` · با ${c.contact}` : ""}`,
-      actorId: c.actor_id, fromStage: null, toStage: null, meta: { outcome: c.outcome },
+      title: "ثبت تماس", detail: null,
+      actorId: c.actor_id, fromStage: null, toStage: null, meta: { outcome: c.outcome, note: c.note, contact: c.contact },
     });
   }
   for (const n of notes) {
@@ -121,6 +211,7 @@ export async function fetchLeadTimeline(
     });
   }
 
+  bundleCallTimeline(raw);
   raw.sort((a, b) => b.at.getTime() - a.at.getTime() || b.key.localeCompare(a.key));
   const filtered = raw.filter((r) => matchesFilter(r.type, r.src, opts.filter));
   const slice = filtered.slice(0, limit + 1);
@@ -155,9 +246,17 @@ export async function fetchLeadTimeline(
     reactMap.set(k, cur);
   }
 
+  const replyRefs = page.flatMap((p) => {
+    if (!p.meta.replyToType || !p.meta.replyToId) return [];
+    return [{ type: String(p.meta.replyToType), id: String(p.meta.replyToId) }];
+  });
+  const previews = await resolveReplyPreviews(db, leadId, replyRefs);
+
   const items: LeadTimelineItemDto[] = page.map((p) => {
     const [targetType, targetId] = p.key.split(":");
     const actor = p.actorId ? avatars.get(p.actorId) : null;
+    const replyKey = p.meta.replyToType && p.meta.replyToId ? `${p.meta.replyToType}:${p.meta.replyToId}` : null;
+    const rp = replyKey ? previews.get(replyKey) : undefined;
     return {
       id: p.key,
       at: toIso(p.at)!,
@@ -172,7 +271,8 @@ export async function fetchLeadTimeline(
       fromStage: p.fromStage,
       toStage: p.toStage,
       edited: p.src === "comment" && !!p.meta.edited,
-      replyTo: p.meta.replyToType && p.meta.replyToId ? { type: String(p.meta.replyToType), id: String(p.meta.replyToId), preview: null } : undefined,
+      replyTo: replyKey ? { type: String(p.meta.replyToType), id: String(p.meta.replyToId), preview: rp?.preview ?? null, missing: rp?.missing } : undefined,
+      callCard: p.meta.callCard as LeadTimelineCallCardDto | undefined,
       reactions: reactMap.get(`${targetType}:${targetId}`) ?? { like: 0, dislike: 0, mine: null, users: [] },
     };
   });

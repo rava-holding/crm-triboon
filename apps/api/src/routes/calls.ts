@@ -7,6 +7,7 @@ import { fail, parseBody, type AppDeps, type AppEnv } from "../context";
 import { requireAuth, requirePerm } from "../auth/middleware";
 import { toIso, tsParam } from "../lib/time";
 import { recordLeadEvents } from "../lib/lead-events";
+import { tagCallEvent } from "../lib/lead-call-tag";
 import { readSetting } from "./settings";
 
 const DAY = 86_400_000;
@@ -141,9 +142,14 @@ export function callRoutes(deps: AppDeps) {
           ...(stage ? { stage, loseReason: stage === "lost" ? body.loseReason! : null, loseNote: stage === "lost" ? body.note || null : null } : {}),
         }).where(eq(leads.id, cur.id));
         const events = [];
-        if (stage && stage !== cur.stage) events.push({ leadId: cur.id, requestId: cur.requestId, type: "stage" as const, fromStage: cur.stage, toStage: stage, actorId: me.id, note: stage === "lost" ? body.loseReason ?? null : null });
-        if (!cur.ownerId) events.push({ leadId: cur.id, requestId: cur.requestId, type: "owner" as const, toOwner: me.id, actorId: me.id });
-        if (nextFollowUpAt) events.push({ leadId: cur.id, requestId: cur.requestId, type: "follow_up" as const, actorId: me.id, note: nextFollowUpAt.toISOString() });
+        if (stage && stage !== cur.stage) {
+          events.push({
+            leadId: cur.id, requestId: cur.requestId, type: "stage" as const, fromStage: cur.stage, toStage: stage, actorId: me.id,
+            note: stage === "lost" ? tagCallEvent(row.id, { loseReason: body.loseReason! }) : tagCallEvent(row.id),
+          });
+        }
+        if (!cur.ownerId) events.push({ leadId: cur.id, requestId: cur.requestId, type: "owner" as const, toOwner: me.id, actorId: me.id, note: tagCallEvent(row.id) });
+        if (nextFollowUpAt) events.push({ leadId: cur.id, requestId: cur.requestId, type: "follow_up" as const, actorId: me.id, note: tagCallEvent(row.id, { at: nextFollowUpAt.toISOString() }) });
         await recordLeadEvents(tx, events);
         return { id: row.id, stage: (stage ?? cur.stage) as string, duplicate: false };
       });

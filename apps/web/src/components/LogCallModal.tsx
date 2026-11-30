@@ -18,6 +18,7 @@ export function useLogCall() {
     mutationFn: (body: LogCallBody) => api<{ id: number; stage: string; nextFollowUpAt: string | null }>("/calls", { method: "POST", body }),
     onSuccess: (_d, vars) => {
       for (const key of [["calls"], ["suppliers"], ["leads"], ["dashboard"], ["requests"], ["discovery"], ["leads", "timeline", vars.leadId]]) qc.invalidateQueries({ queryKey: key });
+      window.dispatchEvent(new CustomEvent("triboon-timeline-bump", { detail: { leadId: vars.leadId } }));
       toast("تماس ثبت شد", "success");
     },
     onError: (e) => toast(e instanceof ApiError ? e.message : "ثبت تماس انجام نشد", "danger"),

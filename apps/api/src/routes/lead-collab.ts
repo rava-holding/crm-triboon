@@ -5,6 +5,7 @@ import { leadComments, leadReactions } from "../db/schema";
 import { fail, parseBody, type AppDeps, type AppEnv } from "../context";
 import { isUuid, intParam } from "../lib/validate";
 import { assertCanWorkLead } from "../lib/lead-access";
+import { assertReplyTarget } from "../lib/lead-reply";
 import { fetchLeadTimeline } from "../lib/lead-timeline";
 import { audit } from "../lib/audit";
 import type { LeadTimelineFilter } from "@triboon/shared";
@@ -50,6 +51,7 @@ export function mountLeadCollab(r: Hono<AppEnv>, deps: AppDeps) {
     if (!isUuid(id)) fail(404, "سرنخ پیدا نشد");
     await assertCanWorkLead(db, c.var.user, id);
     const body = await parseBody(c, CommentBody);
+    if (body.replyToType && body.replyToId) await assertReplyTarget(db, id, body.replyToType, body.replyToId);
     const [row] = await db.insert(leadComments).values({
       leadId: id, userId: c.var.user.id, body: body.body,
       parentId: body.parentId ?? null, replyToType: body.replyToType ?? null, replyToId: body.replyToId ?? null,

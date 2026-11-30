@@ -296,6 +296,16 @@ export interface TimelineItemDto {
 
 export type LeadTimelineFilter = "all" | "system" | "team" | "call" | "message" | "note" | "meeting" | "stage";
 
+export interface LeadTimelineCallCardDto {
+  outcome: string;
+  outcomeLabel: string;
+  contactName: string | null;
+  answered: boolean;
+  note: string | null;
+  nextFollowUpAt: string | null;
+  stageChange: string | null;
+}
+
 export interface LeadTimelineItemDto {
   id: string;
   at: string;
@@ -310,7 +320,8 @@ export interface LeadTimelineItemDto {
   fromStage: string | null;
   toStage: string | null;
   edited?: boolean;
-  replyTo?: { type: string; id: string; preview: string | null };
+  replyTo?: { type: string; id: string; preview: string | null; missing?: boolean };
+  callCard?: LeadTimelineCallCardDto;
   reactions: { like: number; dislike: number; mine: "like" | "dislike" | null; users: { id: string; name: string; kind: string }[] };
 }
 export interface NewRequestBody {
