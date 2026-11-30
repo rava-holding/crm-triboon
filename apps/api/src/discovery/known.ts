@@ -1,0 +1,19 @@
+import { eq, sql } from "drizzle-orm";
+import type { AppDeps } from "../context";
+import { discoveryCandidates } from "../db/schema";
+
+/** همهٔ دامنه‌های قبلاً کشف‌شده برای همین نیاز (هر وضعیت تأیید). */
+export async function loadKnownDomainsForRequest(db: AppDeps["db"], requestId: number): Promise<string[]> {
+  const cand = await db.select({ d: discoveryCandidates.domain }).from(discoveryCandidates).where(eq(discoveryCandidates.requestId, requestId));
+  const leadDom = await db.execute<{ d: string }>(sql`
+    select distinct s.domain d from leads l join suppliers s on s.id = l.supplier_id
+    where l.request_id = ${requestId} and s.domain is not null`);
+  return [...new Set([...cand.map((r) => r.d), ...leadDom.map((r) => r.d)].filter(Boolean))];
+}
+
+/** عبارت جست‌وجو با حذف سایت‌های شناخته‌شده (حداکثر ۱۲ تا برای طول معقول). */
+export function withSearchExcludes(query: string, domains: string[], max = 12): string {
+  const slice = domains.filter(Boolean).slice(0, max);
+  if (!slice.length) return query;
+  return `${query} ${slice.map((d) => `-site:${d}`).join(" ")}`.trim();
+}

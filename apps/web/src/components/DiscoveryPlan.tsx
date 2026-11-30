@@ -37,8 +37,8 @@ const RESULT_MIN = 5, RESULT_MAX = 200;
 export interface ModelsPatch { /** تعداد نتیجهٔ همین اجرا؛ ذخیره نمی‌شود */ resultCount?: number; query?: string | null; scoring?: string | null; profile?: string | null; search?: string[]; webResults?: number | null; /** همهٔ انتخاب‌های ذخیره‌شدهٔ کاربر پاک شود */ reset?: boolean }
 export interface BriefAnswerDto { question: string; answer: string }
 
-/** دلار با دو رقم اعشار و ارقام فارسی؛ زیر یک سنت «کمتر از…». */
-export const fmtUsd = (n: number) => (n > 0 && n < 0.01 ? "کمتر از $۰٫۰۱" : `$${faNum(n.toFixed(2)).replace(".", "٫")}`);
+import { fmtUsdExact } from "@triboon/shared";
+export const fmtUsd = fmtUsdExact;
 
 const OTHER = "__other__";
 

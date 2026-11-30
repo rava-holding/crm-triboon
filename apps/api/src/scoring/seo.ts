@@ -2,7 +2,7 @@ import { classifyRel, hasReportageSignal, inferMediaType, isNonEditorialHost, is
 import { eq } from "drizzle-orm";
 import type { AppDeps } from "../context";
 import { readSecret, readSetting } from "../routes/settings";
-import { rawWebSearch, type WebHit } from "../discovery/websearch";
+import { rawWebSearch, type SearchMeta, type WebHit } from "../discovery/websearch";
 import { reachSearch } from "../integrations/reach";
 import { htmlLinks, htmlToPlainText, mainContentHtml, pageHeadings, safeFetch } from "../lib/safe-fetch";
 import { seoChecks } from "../db/schema";
@@ -46,13 +46,13 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
  */
 type SearchResult = { hits: WebHit[]; ok: number; lastError?: string };
 
-async function searchHits(deps: AppDeps, queries: string[], signal?: AbortSignal, phase5 = false): Promise<SearchResult | "no_search"> {
+async function searchHits(deps: AppDeps, queries: string[], signal?: AbortSignal, phase5 = false, meta: Pick<SearchMeta, "jobId" | "requestId"> = {}): Promise<SearchResult | "no_search"> {
   const provider = String(await readSetting(deps.db, "discovery.webSearchProvider"));
   const reach = (await readSetting(deps.db, "reach.enabled")) === true;
   const hasKey = provider !== "none" && !!(await readSecret(deps, "discovery.webSearchKey"));
   if (!hasKey && !reach) return "no_search";
   const engines: ((q: string) => Promise<WebHit[]>)[] = [];
-  if (hasKey) engines.push(async (q) => (await rawWebSearch(deps, q, signal, { purpose: "seo" })).hits);
+  if (hasKey) engines.push(async (q) => (await rawWebSearch(deps, q, signal, { purpose: "seo", jobId: meta.jobId, requestId: meta.requestId })).hits);
   if (reach) engines.push(async (q) => (await reachSearch(q, SEARCH_LIMIT)).filter((i) => i.url).map((i) => ({ link: i.url!, title: i.title ?? "" })));
   const out: WebHit[] = [];
   let ok = 0;
@@ -151,7 +151,7 @@ function buildSeoEvidence(samples: NonNullable<SeoFacts["samples"]>, inferred: s
  * بررسی یک دامنه. `ok` فقط وقتی که واقعاً چند جست‌وجو پاسخ دادند؛ در غیر این‌صورت `error` (کش نمی‌شود) یا `no_search`.
  * facts تهی همراه status غیر ok است؛ معیار در امتیاز نمی‌آید و دلیلش در `reason` هست.
  */
-export async function checkSeoActivity(deps: AppDeps, rawDomain: string | null, brand: string, signal?: AbortSignal, phase5 = false): Promise<SeoCheck> {
+export async function checkSeoActivity(deps: AppDeps, rawDomain: string | null, brand: string, signal?: AbortSignal, phase5 = false, meta: Pick<SearchMeta, "jobId" | "requestId"> = {}): Promise<SeoCheck> {
   const domain = rawDomain ? normalizeDomain(rawDomain) : null;
   if (!domain) return { facts: null, status: "error", reason: "دامنه نامعتبر است" };
   if (phase5) {
@@ -177,7 +177,7 @@ export async function checkSeoActivity(deps: AppDeps, rawDomain: string | null, 
   const name = brand.replace(/["']/g, "").trim().slice(0, 60);
   const label = domain.split(".")[0];
   const queries = [`"${domain}" رپورتاژ`, `"${domain}" معرفی بک‌لینک`, name && name !== domain ? `"${name}" رپورتاژ آگهی` : `"${label}" رپورتاژ آگهی`];
-  const found = await searchHits(deps, queries, signal, phase5);
+  const found = await searchHits(deps, queries, signal, phase5, meta);
   if (found === "no_search") {
     return { facts: null, status: "no_search", reason: "جست‌وجوی وب در تنظیمات فعال نیست" };
   }
@@ -279,7 +279,7 @@ export interface SeoRunResult {
  * برای N کاندید برتر (تنظیم seo.checkTop؛ ۰ = خاموش) با حداکثر ۳ بررسی هم‌زمان و بودجهٔ زمانی کل مرحله اجرا می‌شود و facts.seo را پر می‌کند.
  * شکست‌ها شمرده و با دلیل برگردانده می‌شوند تا مرحله صادقانه گزارش بدهد.
  */
-export async function attachSeoFacts(deps: AppDeps, items: { domain: string | null; name: string; set: (s: SeoFacts) => void; /** دلیل بررسی‌نشدن برای یادداشت امتیاز */ fail?: (reason: string) => void }[], signal?: AbortSignal, onProgress?: (done: number, total: number) => void): Promise<SeoRunResult> {
+export async function attachSeoFacts(deps: AppDeps, items: { domain: string | null; name: string; set: (s: SeoFacts) => void; /** دلیل بررسی‌نشدن برای یادداشت امتیاز */ fail?: (reason: string) => void }[], signal?: AbortSignal, onProgress?: (done: number, total: number) => void, meta: Pick<SearchMeta, "jobId" | "requestId"> = {}): Promise<SeoRunResult> {
   const scope = items;
   const phase5 = (await readSetting(deps.db, "discovery.seoPhase5")) === true;
   const res: SeoRunResult = { total: scope.length, ok: 0, withSignal: 0, failed: [], noSearch: false };
@@ -294,7 +294,7 @@ export async function attachSeoFacts(deps: AppDeps, items: { domain: string | nu
       const label = it.domain ?? it.name;
       if (budget.aborted) { res.failed.push({ domain: label, reason: "بودجهٔ زمانی مرحله تمام شد" }); it.fail?.("بودجهٔ زمانی مرحله تمام شد؛ در کشف بعدی بررسی می‌شود"); }
       else {
-        const r = await checkSeoActivity(deps, it.domain, it.name, sig, phase5);
+        const r = await checkSeoActivity(deps, it.domain, it.name, sig, phase5, meta);
         if (r.status === "ok" && r.facts) { it.set(r.facts); res.ok++; if (r.facts.referringHosts || r.facts.reportageHosts) res.withSignal++; }
         else if (r.status === "no_search") { res.noSearch = true; it.fail?.(r.reason ?? "جست‌وجوی وب فعال نیست"); }
         else {

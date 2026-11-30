@@ -1,6 +1,6 @@
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import type { AppDeps } from "../context";
-import { aiUsage, companyProfiles, discoveryCandidates, discoveryJobs, discoverySourceRuns, leads, seoChecks, siteTexts, suppliers } from "../db/schema";
+import { companyProfiles, discoveryCandidates, discoveryJobs, discoverySourceRuns, leads, seoChecks, siteTexts, suppliers } from "../db/schema";
 import { getCrmAdapter } from "../integrations/crm";
 import { readSetting } from "../routes/settings";
 import { searchWeb, hitsToShops } from "./websearch";
@@ -25,6 +25,9 @@ import { attachSeoFacts } from "../scoring/seo";
 import { attachAiAnswers, attachSiteText, buildFacts, rankAll, type RawCandidate } from "../scoring/rank";
 import { applyPhase3Facts, sortByWeakEvidence } from "./supplier-evidence";
 import { heartbeatMs, claimNextJob, enqueueJob, reclaimStaleJobs, type DiscoveryJob } from "./queue";
+export { enqueueJob, requestCancel } from "./queue";
+import { jobCostBreakdown, jobSpendUsd } from "./job-cost";
+import { loadKnownDomainsForRequest } from "./known";
 
 export { JobConflict } from "./queue";
 
@@ -95,6 +98,8 @@ export function kickWorker(deps: AppDeps): Promise<void> {
   return workOnce(deps).catch((e) => console.error("کارگر کشف:", e));
 }
 
+export type { DiscoveryJob };
+
 /** حلقهٔ کارگر: رهاشده‌ها را پس می‌گیرد و کار تازه برمی‌دارد. با DISCOVERY_WORKER=0 خاموش می‌شود. تابع بازگشتی آن را متوقف می‌کند. */
 export function startDiscoveryWorker(deps: AppDeps, pollMs = 5_000): () => void {
   if (process.env.DISCOVERY_WORKER === "0") return () => undefined;
@@ -149,11 +154,7 @@ async function processJob(deps: AppDeps, job: DiscoveryJob) {
   }
 }
 
-/** مجموع هزینهٔ دلاریِ پرسش‌های هوش مصنوعی این کشف. */
-export async function jobSpendUsd(db: AppDeps["db"], jobId: number): Promise<number> {
-  const [r] = await db.select({ t: sql<string>`coalesce(sum(${aiUsage.costUsd}), 0)::text` }).from(aiUsage).where(eq(aiUsage.jobId, jobId));
-  return Number(r?.t ?? 0);
-}
+export { jobSpendUsd } from "./job-cost";
 
 /** یک سیگنال لغو را به وعده تبدیل می‌کند تا کار بدون پشتیبانی از signal (مثل CLI) هم با لغو/مهلت رها شود. */
 function raceAbort<T>(signal: AbortSignal, p: Promise<T>): Promise<T> {
@@ -167,6 +168,63 @@ function raceAbort<T>(signal: AbortSignal, p: Promise<T>): Promise<T> {
 
 interface SourceTask { key: string; group: string; label: string; timeoutMs: number; run: (signal: AbortSignal, onCost: (usd: number) => void) => Promise<FoundShop[]> }
 type Checkpoint = { sources?: Record<string, { found: FoundShop[]; ms: number }> };
+
+/** همان مراحل کیفیتِ پایپ‌لاین اصلی برای یک دستهٔ وب (سایت، seo، enrich، امتیازدهی). */
+async function qualifyWebBatch(
+  deps: AppDeps,
+  args: {
+    raws: RawCandidate[];
+    cfg: ReturnType<typeof sanitizeConfig>;
+    requestId: number;
+    jobId: number;
+    job: DiscoveryJob;
+    signal: AbortSignal;
+    log: (m: string) => void;
+    buildOpts: { includeRelevantSiteInTextMatch: boolean };
+    rankOpts: { tieBreakers: boolean };
+    phase3Labels: boolean;
+    phase3Check: boolean;
+    phase3WeakFirst: boolean;
+    overBudget: () => Promise<boolean>;
+    maxPre: number;
+  },
+): Promise<ReturnType<typeof rankAll>> {
+  const { raws, cfg, requestId, jobId, job, signal, log, buildOpts, rankOpts, phase3Labels, phase3Check, phase3WeakFirst, overBudget, maxPre } = args;
+  if (!raws.length) return [];
+  if (raws.length > 1) {
+    const preSort = rankAll(cfg, raws, await buildFacts(deps, requestId, raws), { keepExcluded: true });
+    const order = new Map(preSort.map((t, i) => [t.raw, t.excluded ? i + 1e6 : i]));
+    raws.sort((a, b) => (order.get(a) ?? Infinity) - (order.get(b) ?? Infinity));
+  }
+  if (needsSiteText(cfg)) await attachSiteText(cfg, raws, log, Math.min(40, raws.length), () => undefined);
+  const pre = rankAll(cfg, raws, await buildFacts(deps, requestId, raws, buildOpts), { keepExcluded: true }).filter((t) => !t.excluded).slice(0, maxPre);
+  if (cfg.criteria.some((c) => c.enabled && c.kind === "seo_activity") && !signal.aborted && Number(await readSetting(deps.db, "seo.checkTop")) > 0) {
+    await attachSeoFacts(deps, pre.map((t) => ({
+      domain: t.raw.domain, name: t.raw.name,
+      set: (s) => { t.raw.seo = s; },
+      fail: (why) => { t.raw.seoNote = why; },
+    })), signal, undefined, { jobId, requestId });
+  }
+  if (!signal.aborted && Number(await readSetting(deps.db, "discovery.enrichTop")) > 0) {
+    const enrichOrder = phase3WeakFirst ? sortByWeakEvidence(pre, (t) => t.raw) : pre;
+    await enrichManyNow(deps, enrichOrder.map((t) => ({ domain: t.raw.domain, name: t.raw.name })), { requestId, model: job.runModels?.profile, signal, onProgress: () => undefined });
+  }
+  const profileNames = await loadProfileNames(deps, raws.map((r) => r.domain));
+  for (const r of raws) r.name = profileNames.get(r.domain) ?? r.name;
+  if (!(await overBudget())) {
+    const preRaw = new Set(pre.map((t) => t.raw));
+    const aiOrder = pre.length ? [...pre.map((t) => t.raw), ...raws.filter((r) => !preRaw.has(r))] : raws;
+    await attachAiAnswers(deps, cfg, await loadNeed(deps.db, requestId), aiOrder, log, requestId, { jobId, signal, model: job.runModels?.scoring, maxStores: maxPre, onProgress: () => undefined });
+  }
+  const facts = await buildFacts(deps, requestId, raws, buildOpts);
+  if (phase3Labels || phase3Check) {
+    const needCtx = await loadNeed(deps.db, requestId);
+    raws.forEach((raw, i) => applyPhase3Facts(raw, facts[i], needCtx, { labels: phase3Labels, check: phase3Check }));
+  }
+  let ranked = rankAll(cfg, raws, facts, rankOpts);
+  if (phase3Check) ranked = ranked.filter((t) => !facts[raws.indexOf(t.raw)]?.evidenceReview?.hardReject);
+  return ranked.filter((t) => !t.excluded && t.score >= cfg.minScore);
+}
 
 async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   const { db } = deps;
@@ -209,6 +267,11 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   const query = queries[0] ?? title;
   const budgetUsd = Number((job.estimate as { usdMax?: number } | null)?.usdMax ?? 0) * BUDGET_FACTOR;
   /** بودجهٔ هوش مصنوعی تمام شده؟ (فقط وقتی کاربر برآورد را دیده و پذیرفته است) */
+  const syncCost = async () => {
+    const b = await jobCostBreakdown(deps, jobId);
+    tracker.cost(b.displayUsd, b);
+    return b;
+  };
   const overBudget = async () => budgetUsd > 0 && (await jobSpendUsd(db, jobId)) > budgetUsd;
   if (job.attempts > 1) log(`ادامهٔ کشف (تلاش ${faNum(job.attempts)})`);
   if (needAwareNote) log(needAwareNote);
@@ -248,11 +311,7 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   /* ---- منبع‌ها: هر کدام یک کار مستقل با مهلت خودش ---- */
   const tasks: SourceTask[] = [];
   let aiNeed: Awaited<ReturnType<typeof loadRequestForQuery>> = null;
-  // دامنه‌هایی که برای همین نیاز پیشنهاد یا لید شده‌اند به جست‌وجوی هوش مصنوعی داده می‌شود تا دوباره همان‌ها را برنگرداند و هزینه نسوزاند
-  const knownDomains = [...new Set([
-    ...(await db.select({ d: discoveryCandidates.domain }).from(discoveryCandidates).where(eq(discoveryCandidates.requestId, requestId))).map((r) => r.d),
-    ...(await db.select({ d: suppliers.domain }).from(leads).innerJoin(suppliers, eq(suppliers.id, leads.supplierId)).where(eq(leads.requestId, requestId))).map((r) => r.d),
-  ].filter((d): d is string => !!d))];
+  const knownDomains = await loadKnownDomainsForRequest(db, requestId);
   const aiTask = (m: string): SourceTask => ({ key: `ai:${m}`, group: "ai", label: `هوش مصنوعی «${m}»`, timeoutMs: aiSourceDeadlineMs(), run: (sig, onCost) => searchWithAiModel(deps, m, aiNeed!, queries, requestId, log, { signal: sig, jobId, onCost, webResults: src.webResults, resultTarget: cfg.maxResults, knownDomains, onShops: (shops) => showLive(shops, `ai:${m}`) }) });
   if (src.torob) tasks.push({ key: "torob", group: "torob", label: "ترب", timeoutMs: sourceDeadlineMs(), run: async (sig) => {
     const out: FoundShop[] = [];
@@ -273,7 +332,7 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   if (src.google) tasks.push({ key: "google", group: "google", label: "گوگل", timeoutMs: sourceDeadlineMs(), run: async (sig) => {
     const out: FoundShop[] = [];
     for (const q of webQueries) {
-      try { const hits = await searchWeb(deps, q, log, sig, { requestId, jobId }); hits.forEach((x, i) => { x.rank = i; }); out.push(...hits); }
+      try { const hits = await searchWeb(deps, q, log, sig, { requestId, jobId, excludeDomains: knownDomains }); hits.forEach((x, i) => { x.rank = i; }); out.push(...hits); }
       catch (e) { if (sig.aborted) throw sig.reason; log(`گوگل «${q}»: ${e instanceof Error ? e.message : "خطا"}`); }
     }
     return out;
@@ -324,7 +383,7 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   const tick = async (t: SourceTask, shops: FoundShop[]) => {
     tracker.step("search", ++searchDone, Math.max(tasks.length, searchDone));
     showLive(shops, t.key);
-    tracker.cost(await jobSpendUsd(db, jobId));
+    await syncCost();
   };
 
   /** منبع‌های برنامه‌ریزی‌شدهٔ این کشف؛ صفحه از روی آن‌ها چیپ «در حال اجرا» می‌سازد */
@@ -425,20 +484,16 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
     return !ex || (!ex.dnc && !alreadyLead.has(ex.id));
   });
   for (const r of webFresh) r.existingSupplierId = existingBy.get(r.domain)?.id ?? null;
-  // تأمین‌کنندهٔ داخلی که در جست‌وجوی وب هم پیدا شد یکی می‌شود (منبع‌ها و شاهدها جمع می‌شوند)؛ داخلی‌ها از همین‌جا مثل نتیجه‌های وب مراحل بعد را می‌گذرانند
-  const internalBy = new Map(internalRaws.map((r) => [r.domain, r]));
-  for (const w of webFresh) {
-    const i = internalBy.get(w.domain);
-    if (!i) continue;
-    for (const src of w.sources) if (!i.sources.includes(src)) i.sources.push(src);
-    for (const e of w.evidence) if (!i.evidence.includes(e)) i.evidence.push(e);
-    if (w.rank != null) i.rank = Math.min(i.rank ?? w.rank, w.rank);
-    i.city ||= w.city;
-    i.searchedSources = w.searchedSources;
-  }
-  const fresh = [...internalRaws, ...webFresh.filter((w) => !internalBy.has(w.domain))];
+  const internalOnly = internalRaws.filter((i) => !byDomain.has(i.domain));
+  const fresh = [...webFresh];
   const seenBefore = [...byDomain.keys()].filter((d) => known.has(d)).length;
-  log(`${faNum(fresh.length)} فروشگاه تازه (از ${faNum(byDomain.size)} یافت‌شده${seenBefore ? `؛ ${faNum(seenBefore)} مورد قبلاً برای این نیاز پیشنهاد شده بود` : ""})`);
+  log(`${faNum(fresh.length)} فروشگاه وب تازه (از ${faNum(byDomain.size)} یافت‌شده${seenBefore ? `؛ ${faNum(seenBefore)} مورد قبلاً برای این نیاز پیشنهاد شده بود` : ""})`);
+  if (internalOnly.length) log(`${faNum(internalOnly.length)} تأمین‌کنندهٔ داخلی جدا از سهمیهٔ ${faNum(cfg.maxResults)} نتیجهٔ وب`);
+  if (internalOnly.length) {
+    await db.update(discoveryJobs).set({
+      checkpoint: sql`coalesce(${discoveryJobs.checkpoint}, '{}'::jsonb) || ${JSON.stringify({ internals: internalOnly.map((r) => ({ name: r.name, domain: r.domain, city: r.city ?? null })) })}::jsonb`,
+    }).where(mine).catch(() => undefined);
+  }
 
   /* ---- امتیازدهی ---- */
   // پیش‌رتبه‌بندی با داده‌ای که همین حالا داریم؛ سایت‌خوانی و پرسش هوشمند (کند/گران) اول سراغ بهترین‌ها می‌رود، نه اولین‌های یافته‌شده
@@ -448,8 +503,8 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
     const order = new Map(pre.map((t, i) => [t.raw, t.excluded ? i + 1e6 : i]));
     fresh.sort((a, b) => (order.get(a) ?? Infinity) - (order.get(b) ?? Infinity));
   }
-  tracker.counts({ found: byDomain.size, fresh: fresh.length });
-  tracker.finish("merge", `${faNum(fresh.length)} فروشگاه تازه از ${faNum(byDomain.size)} یافت‌شده`);
+  tracker.counts({ found: byDomain.size, fresh: fresh.length, internal: internalOnly.length, requested: cfg.maxResults });
+  tracker.finish("merge", `${faNum(fresh.length)} فروشگاه وب تازه از ${faNum(byDomain.size)} یافت‌شده`);
   checkpoint();
   const phase3Labels = !!(await readSetting(db, "discovery.supplierDataLabels"));
   const phase3Check = !!(await readSetting(db, "discovery.supplierEvidenceCheck"));
@@ -489,7 +544,7 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
       domain: t.raw.domain, name: t.raw.name,
       set: (s) => { t.raw.seo = s; },
       fail: (why) => { t.raw.seoNote = why; },
-    })), signal, (done, total) => tracker.step("seo", done, total, "جست‌وجوی رپورتاژ و بک‌لینک"));
+    })), signal, (done, total) => tracker.step("seo", done, total, "جست‌وجوی رپورتاژ و بک‌لینک"), { jobId, requestId });
     const why = [...new Set(r.failed.map((f) => f.reason))].join("؛ ");
     if (r.noSearch) tracker.skip("seo", "جست‌وجوی وب در تنظیمات فعال نیست؛ رپورتاژ بررسی نشد");
     else if (r.total && !r.ok) tracker.fail("seo", `هیچ‌کدام از ${faNum(r.total)} فروشگاه بررسی نشد: ${why}`);
@@ -554,34 +609,102 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   if (fresh.length) {
     tracker.counts({ ranked: ranked.length });
     tracker.top(ranked.slice(0, 3).map((r) => ({ name: r.raw.name, domain: r.raw.domain, score: r.score })));
-    tracker.cost(await jobSpendUsd(db, jobId));
+    await syncCost();
   }
   const dropped = fresh.length - ranked.length;
   if (dropped > 0) log(`${faNum(dropped)} کاندید طبق فیلترهای پروفایل (حداقل امتیاز ${faNum(cfg.minScore)}، شرط‌های الزامی، فهرست حذف) کنار گذاشته شد`);
 
-  if (ranked.length < 3) log("نتیجهٔ کم؛ عبارت‌های جست‌وجو را دقیق‌تر یا متنوع‌تر کنید و دوباره کشف بزنید");
+  const insertRanked = async (list: typeof ranked, cap: number) => {
+    const slice = list.slice(0, cap);
+    if (!slice.length) return 0;
+    const rows = await db.insert(discoveryCandidates).values(slice.map(({ raw, score, reason, breakdown, facts: f }) => ({
+      jobId, requestId, name: raw.name.slice(0, 200), domain: raw.domain, city: raw.city ?? null, source: raw.sources.join("+"), evidence: raw.evidence[0]?.slice(0, 300) ?? null,
+      score, aiReason: reason, breakdown, facts: { ...f, siteText: f.siteText ? f.siteText.slice(0, 12000) : null } as unknown as Record<string, unknown>,
+      existingSupplierId: raw.existingSupplierId ?? null,
+    }))).onConflictDoNothing().returning({ id: discoveryCandidates.id });
+    return rows.length;
+  };
 
   checkpoint();
   if (ranked.length) tracker.start("save", "ذخیره در صف تأیید");
   else tracker.skip("save", "کاندیدی برای ذخیره نبود");
-  if (ranked.length) {
-    await db.insert(discoveryCandidates).values(ranked.map(({ raw, score, reason, breakdown, facts: f }) => ({
-      jobId, requestId, name: raw.name.slice(0, 200), domain: raw.domain, city: raw.city ?? null, source: raw.sources.join("+"), evidence: raw.evidence[0]?.slice(0, 300) ?? null,
-      score, aiReason: reason, breakdown, facts: { ...f, siteText: f.siteText ? f.siteText.slice(0, 12000) : null } as unknown as Record<string, unknown>,
-      existingSupplierId: raw.existingSupplierId ?? null,
-    }))).onConflictDoNothing();
+  let savedCount = ranked.length ? await insertRanked(ranked, cfg.maxResults) : 0;
+
+  /* جست‌وجوی تکمیلی: حداکثر ۲ دور، فقط دامنهٔ تازه، در چارچوب بودجه و مهلت */
+  const knownLive = new Set([...knownDomains, ...fresh.map((r) => r.domain)]);
+  let supplementRound = 0;
+  while (savedCount < cfg.maxResults && supplementRound < 2 && !signal.aborted && !(await overBudget())) {
+    supplementRound++;
+    const q = webQueries[(queries.length + supplementRound) % Math.max(1, webQueries.length)];
+    log(`جست‌وجوی تکمیلی (${faNum(supplementRound)} از ۲) برای رسیدن به ${faNum(cfg.maxResults)} نتیجهٔ وب · «${q}»`);
+    const extraFound: FoundShop[] = [];
+    if (src.google) {
+      try { extraFound.push(...await searchWeb(deps, q, log, signal, { requestId, jobId, excludeDomains: [...knownLive] })); } catch (e) {
+        if (signal.aborted) throw signal.reason;
+        log(`تکمیلی گوگل: ${e instanceof Error ? e.message : "خطا"}`);
+      }
+    }
+    if (src.ai && aiNeed && !(await overBudget())) {
+      try {
+        const pv = (await aiConfig(deps))?.provider;
+        const models = pv ? [providerModel(pv, "search")] : src.aiModels;
+        const m = models[supplementRound % models.length];
+        if (m) extraFound.push(...await searchWithAiModel(deps, m, aiNeed, [q], requestId, log, { signal, jobId, webResults: src.webResults, resultTarget: cfg.maxResults - savedCount, knownDomains: [...knownLive] }));
+      } catch (e) {
+        if (signal.aborted) throw signal.reason;
+        log(`تکمیلی هوش مصنوعی: ${e instanceof Error ? e.message : "خطا"}`);
+      }
+    }
+  const extraBy = new Map<string, RawCandidate>();
+    for (const s of extraFound) {
+      if (isMarketplace(s.domain) || isForeignDomain(s.domain) || knownLive.has(s.domain)) continue;
+      const rank: number | null = (s.source === "google" || s.source === "serpapi") && s.rank != null ? s.rank : null;
+      const cur = extraBy.get(s.domain);
+      const by = (s.queries ?? []).map((query) => ({ source: s.source, query }));
+      if (!cur) extraBy.set(s.domain, { name: s.name, domain: s.domain, city: s.city, sources: [s.source], rank, evidence: s.evidence ? [s.evidence] : [], foundBy: by });
+      else {
+        for (const b of by) if (!(cur.foundBy ??= []).some((x) => x.source === b.source && x.query === b.query)) cur.foundBy.push(b);
+        if (!cur.sources.includes(s.source)) cur.sources.push(s.source);
+      }
+    }
+    const supplementRaws = [...extraBy.values()].filter((r) => !knownLive.has(r.domain));
+    if (!supplementRaws.length) { log("جست‌وجوی تکمیلی دامنهٔ تازه‌ای نیاورد"); break; }
+    for (const d of supplementRaws) knownLive.add(d.domain);
+    const supRanked = await qualifyWebBatch(deps, {
+      raws: supplementRaws, cfg, requestId, jobId, job, signal, log, buildOpts, rankOpts,
+      phase3Labels, phase3Check, phase3WeakFirst, overBudget, maxPre: Math.min(MAX_PRE, supplementRaws.length),
+    });
+    if (!supRanked.length) break;
+    const added = await insertRanked(supRanked, cfg.maxResults - savedCount);
+    savedCount += added;
+    log(`تکمیلی: ${faNum(added)} کاندید تازه ذخیره شد (جمع این اجرا ${faNum(savedCount)} از ${faNum(cfg.maxResults)})`);
+    if (added === 0) break;
   }
-  if (ranked.length) tracker.finish("save", `${faNum(ranked.length)} کاندید در صف تأیید`);
+
+  let shortageReason: string | null = null;
+  if (savedCount < cfg.maxResults) {
+    if (ranked.length === 0 && supplementRound === 0) shortageReason = "جست‌وجو نتیجهٔ وب واجد شرایط نیاورد";
+    else if (dropped > 0) shortageReason = `پس از فیلتر پروفایل فقط ${faNum(savedCount)} مورد مانده (حداقل امتیاز ${faNum(cfg.minScore)})`;
+    else shortageReason = "با جست‌وجوی اصلی و تکمیلی به تعداد درخواستی نرسیدیم";
+    log(`سهمیهٔ وب: ${faNum(savedCount)} از ${faNum(cfg.maxResults)} ذخیره شد — ${shortageReason}`);
+  } else if (ranked.length < 3) log("نتیجهٔ وب کم بود؛ برای دامنه‌های بیشتر دوباره کشف بزنید");
+
+  if (savedCount > 0) tracker.finish("save", `${faNum(savedCount)} کاندید وب در صف تأیید`);
+  else if (ranked.length) tracker.finish("save", "همهٔ کاندیدها از قبل در صف بودند یا تکراری بودند");
+  tracker.counts({ saved: savedCount, ranked: Math.max(ranked.length, savedCount) });
+  tracker.outcome({ requested: cfg.maxResults, saved: savedCount, shortageReason });
   checkpoint();
 
-  // هزینهٔ واقعی در برابر برآوردی که کاربر دید (تحقیق شرکت در پس‌زمینه ادامه دارد و در این عدد نیست)
-  const spent = await jobSpendUsd(db, jobId);
+  const cost = await syncCost();
   const estimated = (job.estimate as { usdTypical?: number } | null)?.usdTypical;
-  if (spent > 0 || estimated) log(`هزینهٔ هوش مصنوعی این کشف $${spent.toFixed(3)}${estimated ? ` (برآورد پیش از شروع ≈ $${estimated.toFixed(2)})` : ""}`);
-  tracker.cost(spent);
+  const detail = cost.aiUnknownTokens ? ` · ${faNum(cost.aiUnknownTokens)} توکن بدون قیمت دلاری` : "";
+  const searchNote = cost.searchCredits ? ` · جست‌وجوی وب: ${faNum(cost.searchCredits)} اعتبار` : "";
+  if (cost.displayUsd > 0 || cost.aiUnknownTokens || estimated) {
+    log(`هزینهٔ هوش مصنوعی این کشف $${cost.displayUsd.toFixed(4)}${estimated ? ` (برآورد ≈ $${estimated.toFixed(2)})` : ""}${searchNote}${detail}`);
+  }
   await tracker.flush();
   await writing;
-  await db.update(discoveryJobs).set({ status: "done", finishedAt: new Date(), log: lines, aiScored, costUsd: String(spent) }).where(mine);
+  await db.update(discoveryJobs).set({ status: "done", finishedAt: new Date(), log: lines, aiScored, costUsd: String(cost.budgetAiUsd || cost.displayUsd) }).where(mine);
   } catch (e) {
     if (await savePartialOnDeadline(deps, { e, signal, jobId, requestId, mine, ranked: rankedSnapshot, aiScored: snapshotAiScored, cfg, lines, log, tracker, writing })) return;
     throw e;
@@ -610,13 +733,13 @@ export async function savePartialOnDeadline(
     score, aiReason: reason, breakdown, facts: { ...f, siteText: f.siteText ? f.siteText.slice(0, 12000) : null, partialRun: true } as unknown as Record<string, unknown>,
     existingSupplierId: raw.existingSupplierId ?? null,
   }))).onConflictDoNothing();
-  const spent = await jobSpendUsd(db, ctx.jobId);
-  ctx.tracker.cost(spent);
+  const cost = await jobCostBreakdown(deps, ctx.jobId);
+  ctx.tracker.cost(cost.displayUsd, cost);
   await ctx.tracker.flush();
   await ctx.writing;
   await db.update(discoveryJobs).set({
     status: "done", finishedAt: new Date(), log: ctx.lines, aiScored: ctx.aiScored,
-    costUsd: String(spent),
+    costUsd: String(cost.budgetAiUsd || cost.displayUsd),
     checkpoint: sql`coalesce(${discoveryJobs.checkpoint}, '{}'::jsonb) || '{"partial":true,"partialReason":"deadline"}'::jsonb`,
   }).where(ctx.mine);
   return true;

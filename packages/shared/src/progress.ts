@@ -26,15 +26,69 @@ export interface StageProgress {
 export interface ProgressShop { name: string; domain: string; source: string }
 export interface ProgressTop { name: string; domain: string; score: number }
 
+export interface JobCostDetail {
+  /** هزینهٔ ثبت‌شده در ai_usage با cost_usd > 0 (OpenRouter cost یا ارائه‌دهنده با قیمت) */
+  aiKnownUsd: number;
+  /** توکن مصرف‌شده بدون قیمت دلاری معتبر در ثبت */
+  aiUnknownUsd: number;
+  aiUnknownTokens: number;
+  /** برآورد کاربر پیش از شروع (typical) */
+  aiEstimatedUsd: number | null;
+  searchCredits: number;
+  /** جست‌وجوی discovery/seo همین نیاز در بازهٔ job بدون job_id (نامشخص؛ صفر قطعی نیست) */
+  searchUnattributedCredits?: number;
+  searchProvider: string | null;
+  /** تفکیک cost_usd>0 به‌ازای purpose برای همان job */
+  aiByPurpose?: Record<string, number>;
+}
+
+export interface JobOutcome {
+  requested: number;
+  saved: number;
+  shortageReason: string | null;
+}
+
+export interface JobProgressCounts {
+  /** دامنهٔ یکتای جست‌وجوی وب (بدون داخلی) */
+  found: number;
+  /** کاندید وب تازه برای پردازش این اجرا */
+  fresh: number;
+  ranked: number;
+  /** تعداد واقعاً درج‌شده در صف در این اجرا */
+  saved?: number;
+  requested?: number;
+  internal?: number;
+}
+
 export interface JobProgress {
   stages: Record<DiscoveryStage, StageProgress>;
-  counts: { found: number; fresh: number; ranked: number };
+  counts: JobProgressCounts;
   /** آخرین فروشگاه‌های یافت‌شده، برای تیکر زنده */
   recent: ProgressShop[];
   /** سه کاندید برتر بعد از امتیازدهی */
   top: ProgressTop[];
+  /** جمع aiKnownUsd + aiUnknownUsd برای نمایش زنده (بودجه بر aiKnownUsd است) */
   costUsd: number;
+  costDetail?: JobCostDetail;
+  outcome?: JobOutcome;
   startedAt: number; updatedAt: number;
+}
+
+export type CandidateOrigin = "this_run_web" | "prior_run" | "internal";
+
+export function isInternalDiscoverySource(source: string): boolean {
+  return /(^|[+])(history|internal)([+]|$)/.test(source);
+}
+
+export function classifyCandidateOrigin(
+  jobId: number | null | undefined,
+  latestJobId: number | null,
+  source: string,
+  _existingSupplierId: string | null | undefined,
+): CandidateOrigin {
+  if (isInternalDiscoverySource(source)) return "internal";
+  if (jobId != null && latestJobId != null && jobId === latestJobId) return "this_run_web";
+  return "prior_run";
 }
 
 /** کشف‌های قدیمی مرحلهٔ «قبلی‌ها» را ندارند؛ برای نمایش، مرحله‌های جاافتاده «رد شده» پر می‌شوند. */

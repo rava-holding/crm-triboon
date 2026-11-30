@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { Check, ChevronDown, Globe, GitMerge, History, Inbox, FlaskConical, Link2, Loader2, Minus, Radar, Sparkles, X } from "lucide-react";
-import { DISCOVERY_STAGES, DISCOVERY_STAGE_LABELS, faNum, normalizeProgress, type DiscoveryStage, type JobProgress, type StageProgress } from "@triboon/shared";
+import { DISCOVERY_STAGES, DISCOVERY_STAGE_LABELS, faNum, fmtUsdExact, normalizeProgress, type DiscoveryStage, type JobProgress, type StageProgress } from "@triboon/shared";
 import { CountUp, HoverTip, ScoreRing, colorFor } from "./ui";
 import { sourceLabel } from "../lib/scoring";
 
@@ -27,7 +27,14 @@ const fmtDur = (ms: number, long = false) => {
   const m = Math.floor(s / 60), r = Math.round(s % 60);
   return r === 60 ? `${faNum(m + 1)} ${u.m}` : r ? `${faNum(m)} ${u.m} و ${faNum(r)} ${u.s}` : `${faNum(m)} ${u.m}`;
 };
-const usd = (n: number) => (n > 0 && n < 0.01 ? "کمتر از $۰٫۰۱" : `$${faNum(n.toFixed(2)).replace(".", "٫")}`);
+const usd = (n: number, detail?: JobProgress["costDetail"]) => {
+  if (!detail) return fmtUsdExact(n);
+  const parts = [fmtUsdExact(n)];
+  if (detail.aiUnknownTokens > 0) parts.push(`نامشخص: ${faNum(detail.aiUnknownTokens)} توکن`);
+  if (detail.searchCredits > 0) parts.push(`جست‌وجو: ${faNum(detail.searchCredits)} اعتبار`);
+  if (detail.searchUnattributedCredits && detail.searchUnattributedCredits > 0) parts.push(`جست‌وجوی نامشخص: ${faNum(detail.searchUnattributedCredits)} اعتبار`);
+  return parts.join(" · ");
+};
 
 /** ثانیه‌شمار؛ فقط تا وقتی کشف در حال اجراست می‌تپد. */
 function useElapsed(startedAt: string, finishedAt: string | null, live: boolean) {
@@ -107,7 +114,7 @@ function Burst() {
 }
 
 /* ---------- رادار مرکزی با قمرهای منبع ---------- */
-function Radar3({ keys, runs, found, live, reduce }: { keys: string[]; runs: Map<string, { found: number; error: string | null }>; found: number; live: boolean; reduce: boolean }) {
+function Radar3({ keys, runs, found, live, reduce, label = "یافت‌شده" }: { keys: string[]; runs: Map<string, { found: number; error: string | null }>; found: number; live: boolean; reduce: boolean; label?: string }) {
   const R = 66;
   return (
     <div className="relative mx-auto size-[168px] shrink-0" aria-hidden={false}>
@@ -120,7 +127,7 @@ function Radar3({ keys, runs, found, live, reduce }: { keys: string[]; runs: Map
         <div className={`grid size-[78px] place-items-center rounded-full border border-vio/25 bg-panel text-center shadow-lg transition-shadow duration-500 ${live ? "shadow-[0_0_34px_-6px_var(--color-vio)]" : "shadow-[0_0_28px_-8px_var(--color-growth)]"}`}>
           <motion.div key={found} initial={reduce ? false : { scale: 1.18 }} animate={{ scale: 1 }} transition={{ duration: 0.35, ease: EASE }} className="leading-tight">
             <div className="text-[22px] font-black text-navy-deep"><CountUp value={found} /></div>
-            <div className="text-[9.5px] font-extrabold text-mist">یافت‌شده</div>
+            <div className="text-[9.5px] font-extrabold text-mist">{label}</div>
           </motion.div>
         </div>
       </div>
@@ -254,8 +261,8 @@ export function DiscoveryStage({ job, onCancel, cancelling }: { job: StageJob; o
           {DISCOVERY_STAGES.map((s, i) => <motion.span key={s} initial={reduce ? false : { scale: 0 }} animate={{ scale: 1 }} transition={{ delay: i * 0.04, type: "spring", stiffness: 400, damping: 18 }} title={`${DISCOVERY_STAGE_LABELS[s]}: ${nodeHint(p.stages[s]) ?? "در انتظار"}`}
             className={`size-2 rounded-full ${p.stages[s].state === "done" ? "bg-growth" : p.stages[s].state === "failed" ? "bg-rose-soft" : p.stages[s].state === "skipped" ? "bg-navy/20" : "bg-navy/10"}`} />)}
         </span>
-        <span>{job.status === "cancelled" ? "کشف لغو شد" : job.status === "failed" ? "کشف ناموفق بود" : job.partialRun ? `کشف ناقص · ${faNum(p.counts.fresh)} فروشگاه ذخیره‌شده` : DISCOVERY_STAGES.some((k) => p.stages[k].state === "failed") ? `کشف با خطا تمام شد · ${faNum(p.counts.fresh)} فروشگاه تازه` : `کشف تمام شد · ${faNum(p.counts.fresh)} فروشگاه تازه`}</span>
-        <span className="text-mist">{clock(elapsed)}{p.costUsd > 0 ? ` · ${usd(p.costUsd)}` : ""}</span>
+        <span>{job.status === "cancelled" ? "کشف لغو شد" : job.status === "failed" ? "کشف ناموفق بود" : job.partialRun ? `کشف ناقص · ${faNum(p.counts.saved ?? p.counts.fresh)} ذخیره‌شده` : DISCOVERY_STAGES.some((k) => p.stages[k].state === "failed") ? `کشف با خطا تمام شد · ${faNum(p.counts.saved ?? p.counts.fresh)} ذخیره‌شده` : `کشف تمام شد · ${faNum(p.counts.saved ?? p.counts.fresh)} از ${faNum(p.outcome?.requested ?? p.counts.requested ?? "؟")} وب ذخیره شد`}</span>
+        <span className="text-mist">{clock(elapsed)}{p.costUsd > 0 || p.costDetail ? ` · ${usd(p.costUsd, p.costDetail)}` : ""}</span>
         <button type="button" onClick={() => setOpen(true)} className="ms-auto flex items-center gap-1 text-[11px] font-black text-vio">مشاهدهٔ مراحل <ChevronDown size={13} /></button>
       </motion.div>
     );
@@ -275,7 +282,7 @@ export function DiscoveryStage({ job, onCancel, cancelling }: { job: StageJob; o
           {job.status === "queued" ? "در صف کشف…" : live ? "کشف در حال انجام است" : job.status === "cancelled" ? "کشف لغو شد" : job.status === "failed" ? "کشف ناموفق بود" : job.partialRun ? "کشف ناقص (مهلت زمانی)" : "کشف تمام شد"}
         </h3>
         <span className="rounded-full bg-navy/6 px-2.5 py-0.5 text-[10.5px] font-extrabold tabular-nums text-navy" dir="ltr">{clock(elapsed)}</span>
-        {p.costUsd > 0 && <span className="text-[10.5px] font-bold text-mist">هزینه تا اینجا <b dir="ltr" className="text-navy">{usd(p.costUsd)}</b></span>}
+        {(p.costUsd > 0 || p.costDetail) && <span className="text-[10.5px] font-bold text-mist">هزینه تا اینجا <b dir="ltr" className="text-navy">{usd(p.costUsd, p.costDetail)}</b></span>}
         <span className="ms-auto flex items-center gap-2">
           {live && onCancel && <button type="button" onClick={onCancel} disabled={cancelling} className="text-[11.5px] font-black text-rose-deep disabled:opacity-50">لغو کشف</button>}
           {!live && <button type="button" onClick={() => setOpen(false)} className="text-[11px] font-black text-mist hover:text-navy">جمع کردن</button>}
@@ -311,7 +318,7 @@ export function DiscoveryStage({ job, onCancel, cancelling }: { job: StageJob; o
 
       {/* رادار + تیکر */}
       <div className="flex flex-col items-stretch gap-4 sm:flex-row sm:items-center">
-        <Radar3 keys={keys} runs={runs} found={p.counts.found} live={live} reduce={reduce} />
+        <Radar3 keys={keys} runs={runs} found={p.counts.saved ?? p.counts.fresh ?? p.counts.found} live={live} reduce={reduce} label={p.counts.saved != null ? "ذخیره‌شده" : "یافت‌شده"} />
         <Ticker p={p} />
       </div>
 

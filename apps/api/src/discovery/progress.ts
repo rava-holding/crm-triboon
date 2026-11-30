@@ -1,5 +1,5 @@
 import { eq, sql, type SQL } from "drizzle-orm";
-import { emptyJobProgress, type DiscoveryStage, type JobProgress, type ProgressShop, type StageStateName } from "@triboon/shared";
+import { emptyJobProgress, type DiscoveryStage, type JobCostDetail, type JobOutcome, type JobProgress, type ProgressShop, type StageStateName } from "@triboon/shared";
 import type { Db } from "../db/client";
 import { discoveryJobs } from "../db/schema";
 
@@ -74,7 +74,12 @@ export class ProgressTracker {
   }
 
   counts(patch: Partial<JobProgress["counts"]>) { Object.assign(this.p.counts, patch); this.touch(); }
-  cost(usd: number) { this.p.costUsd = Math.round(usd * 1e6) / 1e6; this.touch(); }
+  cost(usd: number, detail?: JobCostDetail) {
+    this.p.costUsd = Math.round(usd * 1e6) / 1e6;
+    if (detail) this.p.costDetail = detail;
+    this.touch();
+  }
+  outcome(o: JobOutcome) { this.p.outcome = o; this.touch(); }
 
   /** فروشگاه‌های تازه‌یافت‌شده را به تیکر اضافه می‌کند (بدون تکرار دامنه). */
   recent(shops: ProgressShop[]) {

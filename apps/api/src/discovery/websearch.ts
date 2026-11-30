@@ -3,6 +3,7 @@ import type { AppDeps } from "../context";
 import { readSecret, readSetting } from "../routes/settings";
 import type { FoundShop } from "./sources";
 import { assertSearchBudget, recordSearch } from "./search-usage";
+import { withSearchExcludes } from "./known";
 
 const SOCIAL = /(^|\.)(instagram|facebook|twitter|x|linkedin|youtube|aparat|telegram|t|wikipedia|pinterest|tiktok|google|bing)\.(com|org|ir|me|net)$/i;
 
@@ -24,7 +25,7 @@ export function hitsToShops(hits: WebHit[], source: string, query?: string): Fou
  * برای نیاز «میکروفون»، عبارت «خرید میکروفون» را می‌پرسد تا فروشگاه‌ها بالا بیایند.
  */
 /** جست‌وجوی خام (بدون پیشوند «خرید») با API رسمی؛ خروجی لینک و عنوان. */
-export interface SearchMeta { purpose?: "seo" | "discovery" | "test"; requestId?: number | null; jobId?: number | null }
+export interface SearchMeta { purpose?: "seo" | "discovery" | "test"; requestId?: number | null; jobId?: number | null; /** دامنه‌های قبلاً دیده‌شده — در پرس‌وجو حذف می‌شوند */ excludeDomains?: string[] }
 
 /** جست‌وجوی خام با ثبت مصرف و سقف اعتبار؛ هر فراخوانی (موفق یا ناموفق) یک ردیف در search_usage می‌گیرد. */
 export async function rawWebSearch(deps: AppDeps, q: string, signal?: AbortSignal, meta: SearchMeta = {}): Promise<{ provider: string; hits: WebHit[] }> {
@@ -77,7 +78,8 @@ async function providerSearch(deps: AppDeps, provider: string, q: string, signal
 }
 
 export async function searchWeb(deps: AppDeps, query: string, log: (m: string) => void, signal?: AbortSignal, meta?: SearchMeta): Promise<FoundShop[]> {
-  const { provider, hits } = await rawWebSearch(deps, `خرید ${query}`, signal, { purpose: "discovery", ...meta });
+  const q = withSearchExcludes(`خرید ${query}`, meta?.excludeDomains ?? []);
+  const { provider, hits } = await rawWebSearch(deps, q, signal, { purpose: "discovery", ...meta });
   if (provider === "none") return [];
   const shops = hitsToShops(hits, provider === "google_cse" ? "google" : provider === "serper" ? "google" : "serpapi", query);
   log(`گوگل: ${faNum(shops.length)} دامنه از ${faNum(hits.length)} نتیجه`);

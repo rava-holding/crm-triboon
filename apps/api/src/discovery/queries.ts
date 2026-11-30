@@ -25,7 +25,7 @@ export interface RequestForQuery {
   /** شناسهٔ دسته در بازارها (از خود دسته یا والدش) */
   torobRef?: string | null; emallsRef?: string | null;
 }
-export interface QueryPlan { queries: string[]; specific: boolean; reason: string | null; source: "saved" | "ai" | "rule"; /** مدلی که عبارت‌ها را ساخت (فقط source=ai) */ model?: string }
+export interface QueryPlan { queries: string[]; specific: boolean; reason: string | null; source: "saved" | "ai" | "rule"; /** مدلی که عبارت‌ها را ساخت (فقط source=ai) */ model?: string; /** ردیف‌های ai_usage همین فراخوانی برای اتصال به job */ usageRecordIds?: number[] }
 
 export const cleanQueries = (list: readonly string[]) =>
   [...new Map(list.map((q) => q.replace(/\s+/g, " ").trim()).filter((q) => q.length >= 2).map((q) => [squashKey(q), q.slice(0, 120)])).values()].slice(0, MAX_QUERIES);
@@ -68,7 +68,7 @@ const QUERY_GEN_ENHANCED =
   `${QUERY_GEN_LEGACY} Classify the need mentally as goods, service, wholesale, organisational, or manufacturer-led and phrase accordingly (for example service: installation/repair terms; wholesale: volume supply). Always keep brand, model number, city or region, and specs from the title and brief in at least one phrase. Never drop or rewrite user-stated constraints.`;
 
 /** عبارت‌های خرید را از روی مشخصات نیاز می‌سازد و می‌گوید نیاز آن‌قدر مشخص هست که جست‌وجو معنا داشته باشد یا نه. ذخیره نمی‌کند. */
-export async function suggestQueries(deps: AppDeps, requestId: number, r: RequestForQuery, opts: { model?: string } = {}): Promise<QueryPlan> {
+export async function suggestQueries(deps: AppDeps, requestId: number, r: RequestForQuery, opts: { model?: string; jobId?: number } = {}): Promise<QueryPlan> {
   const vague = await ruleVagueReason(deps, r);
   const cfg = await aiConfig(deps);
   if (cfg) {
@@ -76,20 +76,21 @@ export async function suggestQueries(deps: AppDeps, requestId: number, r: Reques
     const enhancedQ = (await readSetting(deps.db, "discovery.enhancedQueryGen")) === true;
     const profile = inferNeedSearchProfile(r, r.purpose);
     try {
-      const { reply } = await chatJsonDetailed(deps, "query_gen",
+      const { reply, usage } = await chatJsonDetailed(deps, "query_gen",
         enhancedQ ? QUERY_GEN_ENHANCED : QUERY_GEN_LEGACY,
-        JSON.stringify({ title: r.title, description: r.description, brief: r.brief?.length ? r.brief : undefined, product: r.product, category: r.category, products: r.products?.map((p) => ({ name: p.name, keywords: p.keywords.slice(0, 8) })), categoryKeywords: r.categoryKeywords?.slice(0, 8), ...(enhancedQ ? { searchProfile: profile } : {}) }), { requestId, timeoutMs: 30_000, model });
+        JSON.stringify({ title: r.title, description: r.description, brief: r.brief?.length ? r.brief : undefined, product: r.product, category: r.category, products: r.products?.map((p) => ({ name: p.name, keywords: p.keywords.slice(0, 8) })), categoryKeywords: r.categoryKeywords?.slice(0, 8), ...(enhancedQ ? { searchProfile: profile } : {}) }), { requestId, jobId: opts.jobId, timeoutMs: 30_000, model });
       const out = reply as { queries?: unknown; specific?: unknown; reason?: unknown };
       const queries = cleanQueries(Array.isArray(out.queries) ? out.queries.filter((q): q is string => typeof q === "string") : []);
       const specific = out.specific !== false && !NOT_SEARCHABLE.has(squashKey(r.title));
-      if (queries.length || !specific) return { queries: queries.length ? queries : resolveQueries(r), specific, reason: typeof out.reason === "string" ? out.reason.slice(0, 300) : null, source: "ai", model };
+      const usageRecordIds = usage.recordId ? [usage.recordId] : undefined;
+      if (queries.length || !specific) return { queries: queries.length ? queries : resolveQueries(r), specific, reason: typeof out.reason === "string" ? out.reason.slice(0, 300) : null, source: "ai", model, usageRecordIds };
     } catch { /* AI در دسترس نیست؛ قاعدهٔ ساده کافی است */ }
   }
   return { queries: resolveQueries(r), specific: !vague, reason: vague, source: "rule" };
 }
 
 /** برنامهٔ جست‌وجوی یک اجرا: عبارت ذخیره‌شده بدون پرسش از AI؛ در غیر این صورت می‌سازد و اگر مشخص بود برای اجراهای بعد ذخیره می‌کند. */
-export async function prepareQueries(deps: AppDeps, requestId: number, r: RequestForQuery, force = false, opts: { model?: string } = {}): Promise<QueryPlan> {
+export async function prepareQueries(deps: AppDeps, requestId: number, r: RequestForQuery, force = false, opts: { model?: string; jobId?: number } = {}): Promise<QueryPlan> {
   if (r.searchQueries.length) return { queries: cleanQueries(r.searchQueries), specific: true, reason: null, source: "saved" };
   const plan = await suggestQueries(deps, requestId, r, opts);
   if (plan.source === "ai" && plan.specific) await deps.db.update(barterRequests).set({ searchQueries: plan.queries }).where(eq(barterRequests.id, requestId));

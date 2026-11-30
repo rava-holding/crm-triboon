@@ -9,8 +9,10 @@ import { audit } from "../lib/audit";
 import { intParam } from "../lib/validate";
 import { requireAuth, requirePerm } from "../auth/middleware";
 import { recordLeadEvents } from "../lib/lead-events";
-import { JobConflict, cancelOwnedJob, startDiscovery } from "../discovery/runner";
+import { JobConflict, cancelOwnedJob, enqueueJob, kickWorker } from "../discovery/runner";
 import { requestCancel } from "../discovery/queue";
+import { attachPreJobAiUsage, jobCostBreakdown } from "../discovery/job-cost";
+import { classifyCandidateOrigin } from "@triboon/shared";
 import { searchModelProblems, sourcesAvailable, usableSources } from "../discovery/availability";
 import { isForeignDomain, isMarketplace } from "../discovery/sources";
 import { readSetting } from "./settings";
@@ -80,9 +82,6 @@ export function discoveryRoutes(deps: AppDeps) {
       const forQuery = await loadRequestForQuery(deps, requestId);
       if (!forQuery) fail(404, "نیاز پیدا نشد");
       await assertOpenRequest(deps, requestId);
-      // نیاز مبهم قبل از خرج شدن زمان و هزینه متوقف می‌شود؛ کاربر عبارت می‌دهد یا با force ادامه می‌دهد
-      const plan = await prepareQueries(deps, requestId, forQuery, force, { model: queryModel });
-      if (!plan.specific) throw new HTTPException(409, { res: Response.json({ error: plan.reason ? `این نیاز برای جست‌وجو مبهم است: ${plan.reason}` : "این نیاز برای جست‌وجو مبهم است", needsDetail: true, reason: plan.reason, queries: plan.queries }, { status: 409 }) });
       if ((mode ?? (await readSetting(db, "discovery.mode"))) === "agent") {
         // کشف با ایجنت کاربر: فقط یک وظیفه ساخته می‌شود؛ ایجنت از طریق MCP آن را انجام می‌دهد
         const [req] = await db.select({ title: barterRequests.title }).from(barterRequests).where(eq(barterRequests.id, requestId));
@@ -94,23 +93,37 @@ export function discoveryRoutes(deps: AppDeps) {
         const [job] = await db.insert(discoveryJobs).values({ requestId, query: req.title, kind: "agent", status: "waiting_agent", startedBy: c.var.user.id, profileId: profile.id, profileSnapshot: cfg, log: ["وظیفه برای ایجنت ایجاد شد؛ منتظر انجام از طریق MCP"] }).returning({ id: discoveryJobs.id });
         return c.json({ jobId: job.id, mode: "agent" }, 202);
       }
-      const runCfg = applyOverrides(sanitizeConfig((await loadProfile(db, profileId)).config), overrides as ScoringOverrides | undefined);
+      const profile = await loadProfile(db, profileId);
+      const runCfg = applyOverrides(sanitizeConfig(profile.config), overrides as ScoringOverrides | undefined);
       await assertUsableSources(deps, runCfg);
-      // کاربر برآورد هزینه را دیده و پذیرفته (acceptedUsd): اگر هزینهٔ فعلی خیلی بالاتر از آن شده، دوباره تأیید می‌گیریم؛ وگرنه برآورد با کشف ذخیره می‌شود و بودجهٔ سخت می‌سازد
+      const seedQueries = resolveQueries(forQuery);
+      let jobId: number;
+      try {
+        jobId = await enqueueJob(db, {
+          requestId, query: seedQueries[0] ?? forQuery.title, startedBy: c.var.user.id, profileId: profile.id, profileSnapshot: runCfg,
+          runModels: models?.scoring || models?.profile ? { scoring: models.scoring, profile: models.profile } : null,
+        });
+      } catch (e) {
+        if (e instanceof JobConflict) fail(409, e.message);
+        throw e;
+      }
+      const plan = await prepareQueries(deps, requestId, forQuery, force, { model: queryModel, jobId });
+      if (!plan.specific) {
+        await requestCancel(db, jobId);
+        throw new HTTPException(409, { res: Response.json({ error: plan.reason ? `این نیاز برای جست‌وجو مبهم است: ${plan.reason}` : "این نیاز برای جست‌وجو مبهم است", needsDetail: true, reason: plan.reason, queries: plan.queries }, { status: 409 }) });
+      }
+      await attachPreJobAiUsage(deps, jobId, requestId, plan.usageRecordIds);
       let estimate: Awaited<ReturnType<typeof estimateDiscovery>> | null = null;
       if (acceptedUsd !== undefined) {
         estimate = await estimateDiscovery(deps, requestId, runCfg, { phrases: plan.queries.length, queryModel, scoringModel: models?.scoring, profileModel: models?.profile });
         if (estimate.usdTypical > acceptedUsd * 1.5 + 0.01) {
+          await requestCancel(db, jobId);
           throw new HTTPException(409, { res: Response.json({ error: "هزینهٔ احتمالی کشف از مقداری که تأیید کردید بیشتر شده؛ دوباره تأیید کنید", needsConfirm: true, estimate }, { status: 409 }) });
         }
       }
-      try {
-        const jobId = await startDiscovery(deps, requestId, c.var.user.id, { profileId, overrides: overrides as ScoringOverrides | undefined, estimate: estimate as unknown as Record<string, unknown> | null, models: models?.scoring || models?.profile ? { scoring: models.scoring, profile: models.profile } : null });
-        return c.json({ jobId }, 202);
-      } catch (e) {
-        if (e instanceof JobConflict) fail(409, e.message);
-        fail(409, `کشف شروع نشد: ${e instanceof Error ? e.message : "خطای ناشناخته"}`);
-      }
+      if (estimate) await db.update(discoveryJobs).set({ estimate: estimate as unknown as Record<string, unknown> }).where(eq(discoveryJobs.id, jobId));
+      await kickWorker(deps);
+      return c.json({ jobId }, 202);
     })
 
     /**
@@ -479,26 +492,37 @@ export function discoveryRoutes(deps: AppDeps) {
           from suppliers s where s.id in (${sql.join(exIds.map((i) => sql`${i}::uuid`), sql`, `)})`);
         for (const r of bw) barter.set(r.id, [...(r.tri ? ["triboon" as const] : []), ...(r.yek ? ["yektanet" as const] : [])]);
       }
+      const latestJobId = job?.id ?? null;
+      const costDetail = job ? await jobCostBreakdown(deps, job.id) : null;
+      const internals = ((job?.checkpoint as { internals?: { name: string; domain: string; city: string | null }[] } | null)?.internals) ?? [];
+      const originOf = (jobId: number, source: string, existingId: string | null) => classifyCandidateOrigin(jobId, latestJobId, source, existingId);
+      const pendingThis = candidates.filter((x) => originOf(x.jobId, x.source, x.existingSupplierId) === "this_run_web");
+      const pendingPrior = candidates.filter((x) => originOf(x.jobId, x.source, x.existingSupplierId) === "prior_run");
+      const pendingInternal = candidates.filter((x) => originOf(x.jobId, x.source, x.existingSupplierId) === "internal");
       return c.json({
         mode: String(await readSetting(db, "discovery.mode")),
-        // مدلی که اگر کاربر چیزی انتخاب نکند عبارت‌ها و سوال‌ها با آن ساخته می‌شود
         defaultQueryModel: (await aiConfig(deps))?.provider ? providerModel((await aiConfig(deps))!.provider!, "light") : (await queryModelOverride(deps)) ?? (await aiConfig(deps))?.model ?? null,
         provider: (await aiConfig(deps))?.provider?.name ?? null,
         searchQueries: forQuery?.searchQueries ?? [],
         effectiveQueries: forQuery ? resolveQueries(forQuery) : [],
+        groupCounts: { thisRun: pendingThis.length, priorRun: pendingPrior.length, internal: pendingInternal.length + internals.length, allPending: candidates.length },
+        internals,
         job: job ? {
           id: job.id, kind: job.kind, status: job.status, query: job.query, log: job.log, aiScored: job.aiScored, profileId: job.profileId, profileName: profileName, runs, progress: job.progress ?? null,
           planned: ((job.checkpoint as { planned?: string[] } | null)?.planned ?? []),
           partialRun: !!((job.checkpoint as { partial?: boolean } | null)?.partial),
           partialReason: ((job.checkpoint as { partialReason?: string } | null)?.partialReason ?? null),
-          estimate: job.estimate ?? null, costUsd: job.costUsd != null ? Number(job.costUsd) : null,
+          estimate: job.estimate ?? null,
+          costUsd: costDetail?.displayUsd ?? (job.costUsd != null ? Number(job.costUsd) : null),
+          cost: costDetail,
           extras: job.profileSnapshot ? { extraQueries: sanitizeConfig(job.profileSnapshot).extraQueries, fetchSites: sanitizeConfig(job.profileSnapshot).fetchSites } : null,
           startedAt: job.startedAt.toISOString(), finishedAt: job.finishedAt?.toISOString() ?? null,
         } : null,
         added, rejected: rejected.map((x) => ({ ...x, name: shownName(x.domain, x.name) })),
         candidates: candidates.map((x) => {
           const f = (x.facts ?? {}) as { foundBy?: { source: string; query: string }[]; dataSources?: SupplierDataSource[]; evidenceReview?: SupplierEvidenceReview; seo?: SeoFacts; seoNote?: string | null };
-          return { id: x.id, name: shownName(x.domain, x.name), domain: x.domain, city: x.city, source: x.source, evidence: x.evidence, score: x.score, aiReason: x.aiReason, agentLog: x.agentLog, foundBy: f.foundBy ?? [], dataSources: f.dataSources, evidenceReview: f.evidenceReview, seoFacts: f.seo ?? null, seoNote: f.seoNote ?? null, existing: !!x.existingSupplierId, barterWith: x.existingSupplierId ? barter.get(x.existingSupplierId) ?? [] : [], breakdown: x.breakdown ?? null, profile: profiles.get(x.domain) ?? null };
+          const origin = originOf(x.jobId, x.source, x.existingSupplierId);
+          return { id: x.id, jobId: x.jobId, origin, name: shownName(x.domain, x.name), domain: x.domain, city: x.city, source: x.source, evidence: x.evidence, score: x.score, aiReason: x.aiReason, agentLog: x.agentLog, foundBy: f.foundBy ?? [], dataSources: f.dataSources, evidenceReview: f.evidenceReview, seoFacts: f.seo ?? null, seoNote: f.seoNote ?? null, existing: !!x.existingSupplierId, barterWith: x.existingSupplierId ? barter.get(x.existingSupplierId) ?? [] : [], breakdown: x.breakdown ?? null, profile: profiles.get(x.domain) ?? null };
         }),
       });
     })

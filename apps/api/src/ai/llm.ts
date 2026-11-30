@@ -89,7 +89,7 @@ export interface ChatOpts {
   reasoning?: { enabled?: boolean; effort?: "low" | "medium" | "high" };
 }
 
-export interface ChatUsage { model: string; promptTokens: number; completionTokens: number; costUsd: number; ms: number }
+export interface ChatUsage { model: string; promptTokens: number; completionTokens: number; costUsd: number; ms: number; /** شناسهٔ ردیف ai_usage برای اتصال دقیق به job */ recordId?: number }
 
 /** یک پرسش با پاسخ JSON؛ مصرف و هزینه در ai_usage ثبت و سقف روزانه رعایت می‌شود. با opts.model مدل همین پرسش عوض می‌شود (مقایسهٔ مدل‌ها). */
 type ChatResult = { reply: unknown; usage: ChatUsage; citations: Citation[] };
@@ -179,7 +179,8 @@ async function chatJsonCompatible(deps: AppDeps, p: AiProviderRoute, purpose: st
   // هزینهٔ دلاری = توکن × ضریب مدل (از /models) × قیمت هر واحد که در تنظیمات ارائه‌دهنده است؛ بدون قیمت صفر
   const costUsd = await providerCostUsd(p, model, promptTokens + completionTokens);
   const usage: ChatUsage = { model: data?.model ?? model, promptTokens, completionTokens, costUsd, ms: Date.now() - started };
-  await deps.db.insert(aiUsage).values({ purpose, model: usage.model, promptTokens: usage.promptTokens, completionTokens: usage.completionTokens, costUsd: costUsd.toFixed(6), requestId: opts.requestId ?? null, jobId: opts.jobId ?? null, providerId: p.id });
+  const [ins] = await deps.db.insert(aiUsage).values({ purpose, model: usage.model, promptTokens: usage.promptTokens, completionTokens: usage.completionTokens, costUsd: costUsd.toFixed(6), requestId: opts.requestId ?? null, jobId: opts.jobId ?? null, providerId: p.id }).returning({ id: aiUsage.id });
+  usage.recordId = ins?.id;
   const text = data?.choices?.[0]?.message?.content;
   if (!text) {
     const finish = data?.choices?.[0]?.finish_reason;
@@ -239,7 +240,8 @@ async function chatJsonOnce(deps: AppDeps, purpose: string, system: string, user
     throw err;
   }
   const usage: ChatUsage = { model: data?.model ?? model, promptTokens: data?.usage?.prompt_tokens ?? 0, completionTokens: data?.usage?.completion_tokens ?? 0, costUsd: Number(data?.usage?.cost ?? 0), ms: Date.now() - started };
-  await deps.db.insert(aiUsage).values({ purpose, model: usage.model, promptTokens: usage.promptTokens, completionTokens: usage.completionTokens, costUsd: String(usage.costUsd), requestId: opts.requestId ?? null, jobId: opts.jobId ?? null });
+  const [ins] = await deps.db.insert(aiUsage).values({ purpose, model: usage.model, promptTokens: usage.promptTokens, completionTokens: usage.completionTokens, costUsd: String(usage.costUsd), requestId: opts.requestId ?? null, jobId: opts.jobId ?? null }).returning({ id: aiUsage.id });
+  usage.recordId = ins?.id;
   const text = data?.choices?.[0]?.message?.content;
   if (!text) {
     // دلیل را ثبت می‌کنیم تا از لاگ و پیام خطا معلوم شود مشکل از مدل، ارائه‌دهنده یا رله است
