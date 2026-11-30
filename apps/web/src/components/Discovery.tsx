@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { useNavigate, useSearchParams, Link } from "react-router";
 import { ArrowLeftRight, ChevronDown, CircleAlert, Pencil, Bookmark, CalendarClock, Check, CheckCheck, ClipboardList, ExternalLink, Globe, Ban, ListChecks, ListPlus, Loader2, Package, Radar, RefreshCw, Search, Sparkles, Undo2, Users, Wallet, X } from "lucide-react";
-import { PRIORITY_LABELS, stageById, faNum, fmtUsdExact, requestInfoGap, fmtShort, formatJalali, isoToJalali, compareDiscoveryListItems, DISCOVERY_ORIGIN_CARD_LABEL, DISCOVERY_ORIGIN_FILTER_LABEL, hasDiscoveryNeedEvidence, type BarterOrg, type BreakdownItem, type CandidateOrigin, type JobCostDetail, type JobProgress, type CandidateDto, type CompanyProfileDto, type RequestDetailDto, type RequestItemDto, type ScoringOverrides, type SeoFacts } from "@triboon/shared";
+import { PRIORITY_LABELS, stageById, faNum, fmtUsdExact, requestInfoGap, fmtShort, formatJalali, isoToJalali, aiCriteria, compareDiscoveryListItems, defaultScoringConfig, DISCOVERY_ORIGIN_CARD_LABEL, DISCOVERY_ORIGIN_FILTER_LABEL, hasDiscoveryNeedEvidence, type BarterOrg, type BreakdownItem, type CandidateOrigin, type JobCostDetail, type JobProgress, type CandidateDto, type CompanyProfileDto, type RequestDetailDto, type RequestItemDto, type ScoringOverrides, type SeoFacts } from "@triboon/shared";
 import { api, ApiError } from "../lib/api";
 import { useConfirm } from "./ConfirmDialog";
 import { useApp } from "../lib/store";
@@ -166,6 +166,41 @@ export default function Discovery() {
     onSuccess: (r) => { qc.invalidateQueries({ queryKey: ["discovery", requestId] }); toast(`${faNum(r.rescored)} نتیجهٔ وب با «${r.profile}» دوباره امتیاز گرفت${r.hidden ? ` · ${faNum(r.hidden)} مورد زیر حد یا رد‌شده` : ""}`, "success"); },
     onError: (e) => toast(e instanceof ApiError ? e.message : "امتیازدهی دوباره انجام نشد", "danger"),
   });
+  const askRescore = async () => {
+    if (rescore.isPending) return;
+    const cfg = eff.config ?? defaultScoringConfig();
+    const hasAi = aiCriteria(cfg).length > 0;
+    const hasSeo = cfg.criteria.some((c) => c.enabled && c.kind === "seo_activity");
+    const pending = web.data?.candidates ?? [];
+    const missingAi = hasAi ? pending.filter((c) => {
+      const row = c.dataSources?.find((d) => d.id === "ai_scoring");
+      return row ? !row.present : true;
+    }).length : 0;
+    const aiDataIncomplete = hasAi && pending.length > 0 && pending.some((c) => !c.dataSources?.length);
+    const mayCharge = hasAi || hasSeo;
+    const message = (
+      <div className="space-y-2">
+        <p>نتایج وب با پروفایل و تنظیم فعلی دوباره امتیازدهی می‌شوند؛ جست‌وجوی تازه در منبع‌های کشف (ترب، گوگل و …) انجام نمی‌شود.</p>
+        {hasAi && (
+          <p>
+            پروفایل فعلی معیار <b>هوشمند</b> دارد؛ برای کاندیدهایی که هنوز پاسخ مدل ندارند از <b>اعتبار هوش مصنوعی</b> مصرف می‌شود یا ممکن است مصرف شود.
+            {missingAi > 0 ? <> بر اساس دادهٔ فعلی: <b>{faNum(missingAi)}</b> مورد بدون پاسخ مدل.</> : pending.length ? " هنوز هیچ کاندیدی مشخص بدون پاسخ مدل گزارش نشده؛ با این حال احتمال مصرف را در نظر بگیرید." : null}
+            {aiDataIncomplete ? " برای بعضی نتایج وضعیت پاسخ مدل کامل نیست؛ ممکن است فراخوانی مدل انجام شود." : null}
+          </p>
+        )}
+        {hasSeo && <p>معیار <b>فعالیت سئو</b> فعال است؛ بررسی مجدد می‌تواند از <b>اعتبار سرویس جست‌وجو</b> مصرف کند یا مصرف کند.</p>}
+        {mayCharge && (
+          <p className="rounded-lg bg-gold/12 px-2.5 py-2 text-[11.5px] leading-6 text-gold-deep">
+            این عملیات ممکن است از اعتبار هوش مصنوعی{hasAi && hasSeo ? " و سرویس جست‌وجو" : hasSeo ? " سرویس جست‌وجو" : ""} استفاده کند؛ برآورد دلاری جداگانه در دسترس نیست.
+          </p>
+        )}
+        {!mayCharge && (
+          <p>در پروفایل فعلی معیار هوشمند و سئو فعال نیست؛ معمولاً هزینهٔ جداگانهٔ هوش مصنوعی یا جست‌وجو ندارید (فقط امتیاز با دادهٔ موجود).</p>
+        )}
+      </div>
+    );
+    if (await confirm.yes({ title: "امتیازدهی دوباره تأمین‌کنندگان", message, confirmLabel: "تأیید و امتیازدهی دوباره" })) rescore.mutate();
+  };
 
   // «در پایپ‌لاین» → صفحهٔ پایپ‌لاین همین نیاز و کارت همان تأمین‌کننده باز می‌شود
   const openInPipeline = (leadId: string | null | undefined) => { navigate(`/pipeline?request=${requestId}`); if (leadId) setOpenLead(leadId); };
@@ -255,7 +290,7 @@ export default function Discovery() {
             <span>{faNum(items.length)} پیشنهاد{addedCount > 0 && ` · ${faNum(addedCount)} در پایپ‌لاین`}{rejectedCount > 0 && ` · ${faNum(rejectedCount)} ردشده`}</span>
             {web.data && (
               <span className="flex flex-wrap gap-1">
-                {(["this_run_web", "prior_run", "internal", "all"] as const).map((k) => (
+                {(["all", "this_run_web", "prior_run", "internal"] as const).map((k) => (
                   <button key={k} type="button" onClick={() => setOriginFilter(k === "all" ? "all" : k)}
                     className={`rounded-full px-2 py-0.5 text-[10px] font-black transition ${originFilter === k || (k === "all" && originFilter === "all") ? "bg-vio text-ink" : "bg-surface text-mist hover:text-navy"}`}>
                     {k === "all" ? `همه (${faNum(displayCounts.all)})` : `${DISCOVERY_ORIGIN_FILTER_LABEL[k]} (${faNum(k === "this_run_web" ? displayCounts.thisRun : k === "prior_run" ? displayCounts.priorRun : displayCounts.internal)})`}
@@ -264,8 +299,8 @@ export default function Discovery() {
               </span>
             )}
             {(web.data?.candidates.length ?? 0) > 0 && (
-              <HoverTip text="امتیازدهی دوبارهٔ نتایج وب با تنظیم فعلی (بدون جست‌وجوی تازه)">
-                <button type="button" aria-label="امتیازدهی دوباره" onClick={() => rescore.mutate()} disabled={rescore.isPending} className="grid size-8 place-items-center rounded-full bg-surface text-mist transition hover:text-navy disabled:opacity-50"><RefreshCw size={14} className={rescore.isPending ? "animate-spin" : ""} /></button>
+              <HoverTip text="امتیازدهی دوباره">
+                <button type="button" aria-label="امتیازدهی دوباره" onClick={() => void askRescore()} disabled={rescore.isPending} className="grid size-8 place-items-center rounded-full bg-surface text-mist transition hover:text-navy disabled:opacity-50"><RefreshCw size={14} className={rescore.isPending ? "animate-spin" : ""} /></button>
               </HoverTip>
             )}
             {rescore.isPending && (
@@ -646,7 +681,6 @@ function ResearchBanner({ candidates }: { candidates: { profile: { status: strin
 function WebDiscovery({ requestId, profileId, overrides, q }: { requestId: number; profileId: number | null; overrides: ScoringOverrides; q: UseQueryResult<WebState> }) {
   const qc = useQueryClient();
   const { toast } = useApp();
-  const [runMode, setRunMode] = useState<"builtin" | "agent" | null>(null);
   const [queryText, setQueryText] = useState("");
   const [vague, setVague] = useState<string | null>(null);
   /** دلیل مبهم‌بودن نیاز از آخرین پیشنهاد ("" = بدون دلیل، null = مبهم نیست) */
@@ -675,14 +709,14 @@ function WebDiscovery({ requestId, profileId, overrides, q }: { requestId: numbe
   };
   const planBody = (o: { overrides?: ScoringOverrides; query?: string | null; models?: { scoring?: string; profile?: string }; search?: string[]; webResults?: number; resultCount?: number } = {}) => {
     const ov = { ...withSearch(o.overrides ?? overrides, o.search, o.webResults), maxResults: o.resultCount ?? resultCount }, qm = o.query === undefined ? queryModel : o.query;
-    return { profileId, ...(qm ? { queryModel: qm } : {}), ...modelsBody(o.models), ...(runMode ? { mode: runMode } : {}), overrides: ov };
+    return { profileId, ...(qm ? { queryModel: qm } : {}), ...modelsBody(o.models), overrides: ov };
   };
   /** عبارت‌های تغییرکرده اول ذخیره می‌شوند تا همین اجرا و اجراهای بعد با آن‌ها باشد */
   const saveQueries = async () => { if (queryText.trim() !== savedQueries) await api(`/discovery/${requestId}/queries`, { method: "PUT", body: { queries: queryText.split("\n") } }); };
   const start = useMutation({
     mutationFn: async (o: { force: boolean; acceptedUsd?: number | null }) => {
       await saveQueries();
-      return api("/discovery/start", { method: "POST", body: { requestId, profileId, force: o.force, ...(queryModel ? { queryModel } : {}), ...modelsBody(), ...(o.acceptedUsd != null ? { acceptedUsd: o.acceptedUsd } : {}), ...(runMode ? { mode: runMode } : {}), overrides: { ...withSearch(overrides), maxResults: resultCount } } });
+      return api("/discovery/start", { method: "POST", body: { requestId, profileId, force: o.force, ...(queryModel ? { queryModel } : {}), ...modelsBody(), ...(o.acceptedUsd != null ? { acceptedUsd: o.acceptedUsd } : {}), overrides: { ...withSearch(overrides), maxResults: resultCount } } });
     },
     onSuccess: () => { setVague(null); setPlan(null); setFixModels(false); return qc.invalidateQueries({ queryKey: ["discovery", requestId] }); },
     onError: (e) => {
@@ -755,7 +789,7 @@ function WebDiscovery({ requestId, profileId, overrides, q }: { requestId: numbe
   const queued = job?.status === "queued";
   const running = job?.status === "running" || queued;
   const waiting = job?.status === "waiting_agent";
-  const agentMode = (runMode ?? q.data?.mode) === "agent";
+  const agentMode = q.data?.mode === "agent";
   const cancelTask = useMutation({
     mutationFn: () => api(job!.status === "running" || job!.status === "queued" ? `/discovery/jobs/${job!.id}/cancel` : `/discovery/tasks/${job!.id}/cancel`, { method: "POST", body: {} }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["discovery", requestId] }),
@@ -793,16 +827,8 @@ function WebDiscovery({ requestId, profileId, overrides, q }: { requestId: numbe
       <AnimatePresence initial={false}>
       {!(running && job?.progress) && (
       <motion.div key="controls" initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} exit={{ opacity: 0, height: 0 }} transition={{ duration: 0.25 }} className="flex flex-wrap items-center gap-3 overflow-hidden">
-        <div className="flex rounded-xl bg-navy/5 p-0.5 text-[11px] font-black" role="group" aria-label="روش کشف">
-          {([["builtin", "خودکار", "سیستم خودش از منبع‌های فعال پروفایل می‌گردد و امتیاز می‌دهد. نتیجه چند دقیقه بعد در صف تأیید است."], ["agent", "دستیار من", "دستیار هوش مصنوعی خودتان (Claude، ChatGPT یا Gemini که به MCP وصل است) جست‌وجو را انجام می‌دهد. بعد از زدن دکمه در همان دستیار بگویید «وظایف کشف باز را انجام بده». نتیجه و شرح روش کارش در صف تأیید می‌آید."]] as const).map(([m, label, tip]) => (
-            <HoverTip key={m} text={tip}><button type="button" aria-pressed={(runMode ?? q.data?.mode) === m} onClick={() => setRunMode(m)} className={`rounded-lg px-3 py-1.5 transition ${(runMode ?? q.data?.mode) === m ? "bg-panel text-navy-deep shadow-sm ring-1 ring-navy/10" : "text-mist hover:text-navy"}`}>{label}</button></HoverTip>
-          ))}
-        </div>
-        <p className="min-w-0 basis-full text-[10.5px] font-bold leading-5 text-mist sm:basis-auto sm:flex-1">
-          {agentMode ? "دستیار هوش مصنوعی خودتان (Claude، ChatGPT یا Gemini) جست‌وجو را انجام می‌دهد." : "سیستم خودش از منبع‌های فعال (در «سفارشی‌سازی» دیده می‌شوند) می‌گردد و نتیجه چند دقیقه بعد در صف تأیید است."}
-        </p>
         {(waiting || (running && !job?.progress)) && <button onClick={() => cancelTask.mutate()} disabled={cancelTask.isPending} className="px-3 py-2 text-[11.5px] font-black text-rose-deep">{waiting ? "لغو وظیفه" : "لغو کشف"}</button>}
-        <button onClick={() => (agentMode ? start.mutate({ force: false }) : prepare.mutate())} disabled={running || waiting || start.isPending || prepare.isPending} className="btn-triboon px-5 py-2.5 text-[12.5px] disabled:opacity-60">
+        <button onClick={() => (agentMode ? start.mutate({ force: false }) : prepare.mutate())} disabled={running || waiting || start.isPending || prepare.isPending} className="btn-triboon ms-auto px-5 py-2.5 text-[12.5px] disabled:opacity-60">
           {prepare.isPending ? <><Loader2 size={14} className="animate-spin" /> بررسی نیاز…</>
             : queued ? <><Loader2 size={14} className="animate-spin" /> در صف کشف…</>
             : running ? <><Loader2 size={14} className="animate-spin" /> در حال کشف…</>
