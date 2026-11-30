@@ -8,6 +8,7 @@ import { auditLog, barterRequests, categories, leads, organizations, requestAtta
 import { fail, parseBody, type AppDeps, type AppEnv } from "../context";
 import { audit } from "../lib/audit";
 import { recordLeadEvents } from "../lib/lead-events";
+import { ensureActiveLead } from "../lib/lead-pipeline";
 import { intParam, isUuid } from "../lib/validate";
 import { toIso } from "../lib/time";
 import { requireAuth, requirePerm } from "../auth/middleware";
@@ -183,7 +184,7 @@ export async function internalCandidates(deps: AppDeps, id: number, cfg: Scoring
   const facts = await supplierFacts(db, id, ids.map((r) => r.id));
   // سرنخ همین نیاز: «در پایپ‌لاین» بودنِ تأمین‌کننده با مرحله‌اش (فقط وقتی withPipeline روشن است چیزی برمی‌گردد)
   const leadStage = new Map<string, { id: string; stage: string }>();
-  if (withPipeline && ids.length) for (const l of await db.execute<{ id: string; supplier_id: string; stage: string }>(sql`select id, supplier_id, stage from leads where request_id = ${id}`)) leadStage.set(l.supplier_id, { id: l.id, stage: l.stage });
+  if (withPipeline && ids.length) for (const l of await db.execute<{ id: string; supplier_id: string; stage: string }>(sql`select id, supplier_id, stage from leads where request_id = ${id} and archived_at is null`)) leadStage.set(l.supplier_id, { id: l.id, stage: l.stage });
   const need = await loadNeed(db, id);
   const list = [...facts.entries()].map(([supplierId, f]) => ({ supplierId, f: withTextMatch(f, need) }));
   const scored = list.map(({ supplierId, f }) => ({ supplierId, f, r: scoreCandidate(cfg, f) }))
@@ -642,11 +643,16 @@ export function requestRoutes(deps: AppDeps) {
       if (!body.supplierIds.length) return c.json({ added: 0, skipped: blocked.size }, 201);
       // سرنخ تازه به مسئول نیاز می‌رسد؛ اگر نیاز اساین نشده، به کسی که اضافه می‌کند
       const ownerId = reqRow?.assigneeId ?? c.var.user.id;
-      const added = await db.insert(leads).values(body.supplierIds.map((supplierId) => ({
-        requestId: id, supplierId, ownerId, stage: "queued" as const,
-      }))).onConflictDoNothing().returning({ id: leads.id, supplierId: leads.supplierId });
+      const outcomes = await db.transaction(async (tx) => {
+        const out: { id: string; supplierId: string; created: boolean; reactivated: boolean }[] = [];
+        for (const supplierId of body.supplierIds) {
+          const r = await ensureActiveLead(tx, { requestId: id, supplierId, ownerId, actorId: c.var.user.id });
+          out.push({ ...r, supplierId, created: r.created });
+        }
+        return out;
+      });
+      const added = outcomes.filter((o) => o.created || o.reactivated);
       await suggestFromLeads(db, added.map((l) => l.supplierId), id);
-      await recordLeadEvents(db, added.map((l) => ({ leadId: l.id, requestId: id, type: "created" as const, toStage: "queued", toOwner: ownerId, actorId: c.var.user.id })));
       if (added.length && reqRow?.status === "open") await db.update(barterRequests).set({ status: "in_progress" }).where(eq(barterRequests.id, id));
       // همین فروشگاه اگر در صف کشف از وب هم منتظر تأیید بود، دیگر پیشنهاد تکراری نمی‌ماند
       if (added.length) {
@@ -654,7 +660,8 @@ export function requestRoutes(deps: AppDeps) {
           from suppliers s where s.id in ${added.map((l) => l.supplierId)} and dc.request_id = ${id} and dc.status = 'pending' and (dc.existing_supplier_id = s.id or dc.domain = s.domain)`);
       }
       await audit(db, { actorId: c.var.user.id, action: "add_leads", entity: "request", entityId: String(id), after: { count: added.length } });
-      return c.json({ added: added.length, skipped: body.supplierIds.length - added.length + blocked.size }, 201);
+      const skippedActive = outcomes.filter((o) => !o.created && !o.reactivated).length;
+      return c.json({ added: added.length, skipped: skippedActive + blocked.size, reactivated: outcomes.filter((o) => o.reactivated).length }, 201);
     });
 }
 

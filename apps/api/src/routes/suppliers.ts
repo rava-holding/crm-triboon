@@ -10,6 +10,7 @@ import { toIso } from "../lib/time";
 import { loadProfiles } from "../discovery/enrich";
 import { requireAuth, requirePerm } from "../auth/middleware";
 import { deleteSupplier, mergeSuppliers, MergeError } from "../suppliers/merge";
+import { recordLeadEvents } from "../lib/lead-events";
 
 const PAGE_SIZE = 40;
 const isUuid = (s: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s);
@@ -36,7 +37,10 @@ const PatchBody = z.object({
   ...ProductsField,
 });
 
-const ContactBody = z.object({ name: z.string().trim().max(80).nullable().optional(), phone: z.string().trim().max(40).nullable().optional(), role: z.string().trim().max(60).nullable().optional() });
+const ContactBody = z.object({
+  name: z.string().trim().max(80).nullable().optional(), phone: z.string().trim().max(40).nullable().optional(), role: z.string().trim().max(60).nullable().optional(),
+  leadId: z.string().refine(isUuid, "شناسهٔ سرنخ نامعتبر است").optional(),
+});
 
 const NewContact = z.object({
   name: z.string().trim().max(80).nullish().transform((v) => v || null),
@@ -266,6 +270,13 @@ export function supplierRoutes(deps: AppDeps) {
         if (dup) return c.json({ id: dup.id, name: dup.name, phone: dup.phone, phoneDisplay: formatPhone(dup.phone!), existing: true });
       }
       const [row] = await db.insert(contacts).values({ supplierId: id, name: body.name || null, role: body.role || null, phone: phone?.phone ?? null, phoneRaw: phone?.raw ?? null, channel: phone?.channel ?? "tel" }).returning();
+      if (body.leadId) {
+        const [lead] = await db.select({ id: leads.id, requestId: leads.requestId, supplierId: leads.supplierId }).from(leads).where(eq(leads.id, body.leadId));
+        if (lead?.supplierId === id) {
+          const label = [row.name, row.phone ? formatPhone(row.phone) : null].filter(Boolean).join(" — ") || "مخاطب";
+          await recordLeadEvents(db, [{ leadId: lead.id, requestId: lead.requestId, type: "contact", actorId: c.var.user.id, note: label }]);
+        }
+      }
       await audit(db, { actorId: c.var.user.id, action: "create", entity: "contact", entityId: row.id, after: { supplierId: id, name: row.name, phone: row.phone } });
       return c.json({ id: row.id, name: row.name, phone: row.phone, phoneDisplay: row.phone ? formatPhone(row.phone) : null, existing: false }, 201);
     })

@@ -317,6 +317,34 @@ export const leadNotes = pgTable("lead_notes", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [index("lead_notes_lead_idx").on(t.leadId, t.createdAt)]);
 
+/** گفتگوی تیمی روی یک فرصت فروش؛ جدا از یادداشت تماسی lead_notes. */
+export const leadComments = pgTable("lead_comments", {
+  id: serial("id").primaryKey(),
+  leadId: uuid("lead_id").notNull().references(() => leads.id, { onDelete: "cascade" }),
+  userId: uuid("user_id").notNull().references(() => users.id),
+  parentId: integer("parent_id").references((): AnyPgColumn => leadComments.id, { onDelete: "set null" }),
+  replyToType: text("reply_to_type"),
+  replyToId: text("reply_to_id"),
+  body: text("body").notNull(),
+  editedAt: timestamp("edited_at", { withTimezone: true }),
+  deletedAt: timestamp("deleted_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [index("lead_comments_lead_idx").on(t.leadId, t.createdAt)]);
+
+/** لایک/دیسلایک روی پیام یا رویداد تاریخچهٔ همان سرنخ. */
+export const leadReactions = pgTable("lead_reactions", {
+  id: serial("id").primaryKey(),
+  leadId: uuid("lead_id").notNull().references(() => leads.id, { onDelete: "cascade" }),
+  targetType: text("target_type").notNull(),
+  targetId: text("target_id").notNull(),
+  userId: uuid("user_id").notNull().references(() => users.id),
+  kind: text("kind").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  uniqueIndex("lead_reactions_user_target_uq").on(t.targetType, t.targetId, t.userId),
+  index("lead_reactions_lead_idx").on(t.leadId),
+]);
+
 /* ---------- فاز ۲: لیست تهاتر، توافق، دفتر اعتبار ---------- */
 export const listKindEnum = pgEnum("barter_list_kind", ["reportage", "backlink"]);
 export const dealLineKindEnum = pgEnum("deal_line_kind", ["list_media", "yektanet_panel", "cash_received", "other"]);

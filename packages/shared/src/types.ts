@@ -293,6 +293,26 @@ export interface TimelineItemDto {
   /** false = رویداد جزئی (یادداشت، پیام، ویرایش مشخصات، پیوست…) که پیش‌فرض مخفی است */
   important: boolean;
 }
+
+export type LeadTimelineFilter = "all" | "system" | "team" | "call" | "message" | "note" | "meeting" | "stage";
+
+export interface LeadTimelineItemDto {
+  id: string;
+  at: string;
+  source: "system" | "comment";
+  type: string;
+  title: string;
+  detail: string | null;
+  actorId: string | null;
+  actorName: string | null;
+  actorPick: number | null;
+  actorPhoto: boolean;
+  fromStage: string | null;
+  toStage: string | null;
+  edited?: boolean;
+  replyTo?: { type: string; id: string; preview: string | null };
+  reactions: { like: number; dislike: number; mine: "like" | "dislike" | null; users: { id: string; name: string; kind: string }[] };
+}
 export interface NewRequestBody {
   title: string; purpose?: Purpose; priority?: Priority; kind?: RequestKind | null; dueDate?: string | null; productId?: number | null; productIds?: number[]; categoryId?: number | null; searchQueries?: string[];
   quantity?: string | null; estimatedValue?: number | null; organizationId?: number | null;

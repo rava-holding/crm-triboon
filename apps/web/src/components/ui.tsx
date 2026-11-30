@@ -289,7 +289,7 @@ export function DetailModeToggle() {
 }
 
 /* ---------- کشو (Drawer) — بسته به ترجیح کاربر مودال هم می‌شود ---------- */
-export function Drawer({ open, onClose, children }: { open: boolean; onClose: () => void; children: ReactNode }) {
+export function Drawer({ open, onClose, children, wide = false }: { open: boolean; onClose: () => void; children: ReactNode; wide?: boolean }) {
   const mode = useDetailMode();
   useLayer(open, onClose);
   if (mode === "modal") {
@@ -304,7 +304,7 @@ export function Drawer({ open, onClose, children }: { open: boolean; onClose: ()
             <motion.div
               initial={{ opacity: 0, y: 40, scale: 0.97 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 30, scale: 0.97 }}
               transition={{ type: "spring", stiffness: 340, damping: 32 }}
-              className="flex max-h-[90dvh] w-full flex-col overflow-hidden rounded-t-3xl bg-ink shadow-2xl sm:max-w-2xl sm:rounded-3xl sm:border sm:border-navy/10"
+              className={`flex max-h-[90dvh] w-full flex-col overflow-hidden rounded-t-3xl bg-ink shadow-2xl sm:rounded-3xl sm:border sm:border-navy/10 ${wide ? "sm:max-w-[min(1120px,95vw)]" : "sm:max-w-2xl"}`}
             >
               {children}
             </motion.div>

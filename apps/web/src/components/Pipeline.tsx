@@ -7,7 +7,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router";
 import {
-  ArrowLeft, CalendarClock, CircleAlert, Clock, Coins, MessageSquare, StickyNote, ExternalLink, GitMerge, GripVertical, MoreVertical, UserPlus, PhoneCall, Trophy, UserRound, X, XCircle,
+  ArrowLeft, CalendarClock, CircleAlert, Clock, Coins, MessageSquare, ExternalLink, GitMerge, GripVertical, MoreVertical, UserPlus, PhoneCall, Trophy, UserRound, X, XCircle,
 } from "lucide-react";
 import {
   LOST_REASONS, OUTCOME_LABELS, STAGES, faNum, fmtDate, addDaysIso, fmtFollowUp, fmtShort, fmtTime, fmtToman, followUpTone, fmtAgo, tehranIsoDate, stageById,
@@ -23,11 +23,13 @@ import { LogCallModal, NoteModal, type LogCallTarget } from "./LogCallModal";
 import { DealLinesSummary } from "../pages/Deals";
 import { AddSupplierForm, ContactForm } from "../pages/Suppliers";
 import { assigneeSelectOptions, useAssignees } from "../lib/assignees";
-import { Avatar, Chip, colorFor, DetailModeToggle, Drawer, EmptyHint, HoverTip, Modal, PhoneActions, Select, initialOf } from "./ui";
+import { Avatar, Chip, colorFor, DetailModeToggle, Drawer, EmptyHint, HoverTip, Modal, PhoneActions, Select, initialOf, useDetailMode } from "./ui";
+import { LeadCollaborationPanel } from "./LeadCollaboration";
 
 const dateOf = (iso: string | null) => (iso ? new Date(iso) : null);
-const invalidate = (qc: ReturnType<typeof useQueryClient>) => {
-  for (const k of ["leads", "dashboard", "requests", "calls"]) qc.invalidateQueries({ queryKey: [k] });
+const invalidate = (qc: ReturnType<typeof useQueryClient>, leadId?: string) => {
+  for (const k of ["leads", "dashboard", "requests", "calls", "discovery"]) qc.invalidateQueries({ queryKey: [k] });
+  if (leadId) qc.invalidateQueries({ queryKey: ["leads", "timeline", leadId] });
 };
 
 /* ---------- حرکت بین مرحله‌ها (مشترک بین تخته و کشو) ---------- */
@@ -292,7 +294,7 @@ function LeadCard({ lead: d, stageColor, dragging, menuOpen, onMenuToggle, onMen
 export function LeadLayer() {
   const { openLeadId, setOpenLead } = useApp();
   return (
-    <Drawer open={!!openLeadId} onClose={() => setOpenLead(null)}>
+    <Drawer open={!!openLeadId} onClose={() => setOpenLead(null)} wide>
       {openLeadId && <LeadDrawer leadId={openLeadId} />}
     </Drawer>
   );
@@ -309,6 +311,9 @@ interface LeadDetail extends LeadCardDto {
 function LeadDrawer({ leadId }: { leadId: string }) {
   const { setOpenLead } = useApp();
   const can = useCan();
+  const detailMode = useDetailMode();
+  const splitNarrow = detailMode === "drawer";
+  const [mobileTab, setMobileTab] = useState<"actions" | "chat">("actions");
   const { request, layer } = useStageMove();
   const [call, setCall] = useState<LogCallTarget | null>(null);
   const [addContact, setAddContact] = useState(false);
@@ -317,14 +322,15 @@ function LeadDrawer({ leadId }: { leadId: string }) {
   const qcDrawer = useQueryClient();
   const { toast } = useApp();
   const assignees = useAssignees();
+  const inv = () => invalidate(qcDrawer, leadId);
   const snooze = useMutation({
     mutationFn: (a: { minutes?: number; at?: string }) => api(`/leads/${leadId}/snooze`, { method: "POST", body: a }),
-    onSuccess: () => { invalidate(qcDrawer); qcDrawer.invalidateQueries({ queryKey: ["calls"] }); toast("پیگیری به تعویق افتاد", "success"); },
+    onSuccess: () => { inv(); qcDrawer.invalidateQueries({ queryKey: ["calls"] }); toast("پیگیری به تعویق افتاد", "success"); },
     onError: (e) => toast(e instanceof ApiError ? e.message : "انجام نشد", "danger"),
   });
   const reassign = useMutation({
     mutationFn: (ownerId: string) => api(`/leads/${leadId}`, { method: "PATCH", body: { ownerId } }),
-    onSuccess: () => { invalidate(qcDrawer); toast("کارشناس سرنخ عوض شد", "success"); },
+    onSuccess: () => { inv(); toast("کارشناس سرنخ عوض شد", "success"); },
     onError: (e) => toast(e instanceof ApiError ? e.message : "انجام نشد", "danger"),
   });
   const q = useQuery({ queryKey: ["leads", "detail", leadId], queryFn: () => api<LeadDetail>(`/leads/${leadId}`) });
@@ -359,7 +365,25 @@ function LeadDrawer({ leadId }: { leadId: string }) {
         </div>
       </header>
 
-      <div className="scroll-thin flex-1 space-y-4 overflow-y-auto p-5">
+      {(splitNarrow || typeof window !== "undefined") && (
+        <div className="flex shrink-0 gap-1 border-b border-navy/8 bg-panel px-3 py-2 sm:hidden">
+          {([["actions", "اقدامات"], ["chat", "گفتگو"]] as const).map(([k, l]) => (
+            <button key={k} type="button" onClick={() => setMobileTab(k)} aria-pressed={mobileTab === k}
+              className={`flex-1 rounded-full py-2 text-[11px] font-extrabold ${mobileTab === k ? "bg-vio text-ink" : "bg-surface text-mist"}`}>{l}</button>
+          ))}
+        </div>
+      )}
+      {splitNarrow && (
+        <div className="flex shrink-0 gap-1 border-b border-navy/8 bg-panel px-3 py-2 max-sm:hidden">
+          {([["actions", "اقدامات"], ["chat", "گفتگو"]] as const).map(([k, l]) => (
+            <button key={k} type="button" onClick={() => setMobileTab(k)} aria-pressed={mobileTab === k}
+              className={`flex-1 rounded-full py-2 text-[11px] font-extrabold ${mobileTab === k ? "bg-vio text-ink" : "bg-surface text-mist"}`}>{l}</button>
+          ))}
+        </div>
+      )}
+      <div className="flex min-h-0 flex-1 flex-col sm:flex-row-reverse">
+        <div className={`${splitNarrow || mobileTab === "actions" ? "flex" : "hidden"} ${!splitNarrow ? "sm:flex" : ""} min-h-0 min-w-0 flex-1 flex-col sm:max-w-[55%] sm:flex-[55]`}>
+      <div className="scroll-thin min-h-0 flex-1 space-y-4 overflow-y-auto p-5">
         {/* ۱) وضعیت: آخرین اقدام و موعد پیگیری، تا فروشنده بداند کار کجا مانده */}
         <section aria-label="وضعیت" className="space-y-2.5">
           {(() => {
@@ -459,30 +483,10 @@ function LeadDrawer({ leadId }: { leadId: string }) {
           </div>
         )}
 
-        <div>
-          <h4 className="mb-3 flex items-center gap-1.5 text-[11px] font-black text-navy"><GitMerge size={13} className="text-mint" /> تاریخچه</h4>
-          {d.activity.length === 0 && <p className="text-[11px] font-bold text-mist">اقدامی ثبت نشده</p>}
-          <ol className="relative space-y-3 before:absolute before:inset-y-1 before:right-[9px] before:w-px before:bg-navy/10">
-            {d.activity.map((a) => (
-              <li key={a.id} className="relative pr-7">
-                <span className="absolute right-0 top-0.5 grid size-[19px] place-items-center rounded-full border border-vio/25 bg-panel">
-                  {a.kind === "call" ? <PhoneCall size={10} className="text-vio" /> : a.kind === "message" ? <MessageSquare size={10} className="text-growth-deep" /> : <StickyNote size={10} className="text-gold-deep" />}
-                </span>
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {a.kind === "call" && a.outcome ? <Chip tone={OUTCOME_TONE[a.outcome]}>{OUTCOME_LABELS[a.outcome]}</Chip>
-                    : <Chip tone={a.kind === "message" ? "growth" : "gold"}>{a.kind === "message" ? `پیام ${({ whatsapp: "واتساپ", telegram: "تلگرام", sms: "پیامک", email: "ایمیل" } as Record<string, string>)[a.channel ?? ""] ?? ""} ${a.direction === "in" ? "دریافتی" : "ارسالی"}` : "یادداشت"}</Chip>}
-                  {a.contact && <span className="text-[10px] font-bold text-mist">با {a.contact}</span>}
-                </div>
-                {a.text && <p className="mt-1 text-[11px] font-bold leading-5 text-navy">{a.text}</p>}
-                <p className="mt-0.5 text-[9px] font-bold text-mist">{a.at ? `${fmtDate(new Date(a.at))} · ${fmtTime(new Date(a.at))}` : "تاریخ نامشخص"}{a.by ? ` · ${a.by}` : ""}</p>
-              </li>
-            ))}
-          </ol>
-        </div>
       </div>
 
       {!closed && can("pipeline.work") && (
-        <footer className="space-y-2 border-t border-navy/8 bg-panel p-4">
+        <footer className="shrink-0 space-y-2 border-t border-navy/8 bg-panel p-4">
           <button onClick={() => setCall({ leadId: d.id, supplierId: d.supplierId, title: `${d.supplierName} — ${d.requestTitle}`, contacts: contactOptions })} className="btn-triboon w-full justify-center py-3.5 text-[14px]">
             <PhoneCall size={16} /> ثبت تماس
           </button>
@@ -498,6 +502,11 @@ function LeadDrawer({ leadId }: { leadId: string }) {
           )}
         </footer>
       )}
+        </div>
+        <div className={`${splitNarrow || mobileTab === "chat" ? "flex" : "hidden"} ${!splitNarrow ? "sm:flex" : ""} min-h-0 min-w-0 flex-1 sm:max-w-[45%] sm:flex-[45]`}>
+          <LeadCollaborationPanel leadId={leadId} enabled />
+        </div>
+      </div>
       <LogCallModal target={call} onClose={() => setCall(null)} />
       <NoteModal target={noteTarget} onClose={() => setNote(null)} />
       <Modal open={addContact} onClose={() => setAddContact(false)} label="افزودن مخاطب">

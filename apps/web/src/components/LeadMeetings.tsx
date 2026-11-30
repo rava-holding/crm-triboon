@@ -25,7 +25,7 @@ export function LeadMeetings({ leadId, closed }: { leadId: string; closed: boole
   const [time, setTime] = useState("10:00");
   const [text, setText] = useState("");
 
-  const refresh = () => { for (const k of ["leads", "requests", "dashboard"]) qc.invalidateQueries({ queryKey: [k] }); };
+  const refresh = () => { for (const k of ["leads", "requests", "dashboard"]) qc.invalidateQueries({ queryKey: [k] }); qc.invalidateQueries({ queryKey: ["leads", "timeline", leadId] }); };
   const onError = (e: unknown) => toast(e instanceof ApiError ? e.message : "انجام نشد", "danger");
   const close = () => { setForm(null); setDay(""); setTime("10:00"); setText(""); };
   const when = () => (day ? atTehran(day, time || "10:00") : null);

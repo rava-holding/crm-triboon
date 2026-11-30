@@ -3,7 +3,7 @@ import { BarterBadges } from "./BarterBadges";
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { useNavigate, useSearchParams, Link } from "react-router";
-import { ArrowLeftRight, BarChart3, ChevronDown, CircleAlert, Pencil, Bookmark, CalendarClock, Check, CheckCheck, ClipboardList, ExternalLink, Globe, Ban, ListChecks, ListPlus, Loader2, Package, Radar, RefreshCw, Search, Sparkles, Undo2, Users, Wallet, X } from "lucide-react";
+import { ArrowLeftRight, BarChart3, ChevronDown, CircleAlert, Pencil, Bookmark, CalendarClock, Check, CheckCheck, ClipboardList, ExternalLink, Globe, Ban, ListChecks, ListPlus, Loader2, LogOut, Package, Radar, RefreshCw, Search, Sparkles, Undo2, Users, Wallet, X } from "lucide-react";
 import { PRIORITY_LABELS, stageById, faNum, fmtUsdExact, requestInfoGap, fmtShort, formatJalali, isoToJalali, aiCriteria, compareDiscoveryListItems, defaultScoringConfig, DISCOVERY_ORIGIN_CARD_LABEL, DISCOVERY_ORIGIN_FILTER_LABEL, hasDiscoveryNeedEvidence, type BarterOrg, type BreakdownItem, type CandidateOrigin, type JobCostDetail, type JobProgress, type CandidateDto, type CompanyProfileDto, type RequestDetailDto, type RequestItemDto, type ScoringOverrides, type SeoFacts } from "@triboon/shared";
 import { api, ApiError } from "../lib/api";
 import { useConfirm } from "./ConfirmDialog";
@@ -30,9 +30,14 @@ type ListItem = { key: string; kind: "internal"; score: number; domain: string |
 const hasStoredScoreBreakdown = (it: ListItem) =>
   (it.kind === "web" && (it.c.breakdown?.length ?? 0) > 0) || (it.kind === "internal" && (it.c.scoreBreakdown?.length ?? 0) > 0);
 /** مرحلهٔ پایپ‌لاین اگر این ردیف قبلاً به پایپ‌لاین اضافه شده؛ وگرنه null */
-const pipelineStage = (it: ListItem): string | null => (it.kind === "internal" ? (it.c.leadStage ? stageById(it.c.leadStage).title : null) : it.kind === "added" ? "" : null);
+const pipelineStage = (it: ListItem): string | null => {
+  if (it.kind === "internal") return it.c.leadStage ? stageById(it.c.leadStage).title : null;
+  if (it.kind === "added") return it.c.leadId ? "" : null;
+  return null;
+};
 /** ردیف رد شده‌ای که با دکمهٔ «بازگردانی» به صف برمی‌گردد */
 const isRejected = (it: ListItem) => it.kind === "rejected";
+const leadIdOf = (it: ListItem) => ("leadId" in it.c ? it.c.leadId ?? null : null);
 
 export default function Discovery() {
   const [params, setParams] = useSearchParams();
@@ -126,6 +131,15 @@ export default function Discovery() {
 
   const confirm = useConfirm();
   const done = () => { for (const k of ["requests", "leads", "dashboard", "discovery", "calls"]) qc.invalidateQueries({ queryKey: [k] }); };
+  const unpipe = useMutation({
+    mutationFn: (leadId: string) => api(`/leads/${leadId}/unpipeline`, { method: "POST" }),
+    onSuccess: () => { done(); toast("از پایپ‌لاین خارج شد؛ سوابق حفظ شده و دوباره قابل افزودن است", "success"); },
+    onError: (e) => toast(e instanceof ApiError ? e.message : "انجام نشد", "danger"),
+  });
+  const askUnpipe = async (name: string, title: string, leadId: string | null | undefined) => {
+    if (!leadId) return;
+    if (await confirm.yes({ title: "خارج کردن از پایپ‌لاین", message: `${name} از نیاز «${title}» خارج می‌شود. تماس‌ها، مخاطبان، یادداشت‌ها و گفتگوها حفظ می‌مانند و می‌توانید دوباره به پایپ‌لاین اضافه کنید.`, confirmLabel: "خارج کردن", danger: true })) unpipe.mutate(leadId);
+  };
   // افزودن به پایپ‌لاین: داخلی‌ها مستقیم سرنخ می‌شوند، نتیجه‌های وب با همان «تأیید» صف کشف
   const approve = useMutation({
     mutationFn: async (keys: string[]) => {
@@ -331,6 +345,15 @@ export default function Discovery() {
                       className={`grid size-6 shrink-0 place-items-center rounded-lg border-2 transition ${on ? "border-mint bg-mint text-white" : "border-navy/25 bg-panel text-transparent hover:border-mint"}`}>
                       <Check size={14} />
                     </button>
+                  )}
+                  {inPipe !== null && leadIdOf(it) && (
+                    <HoverTip text="خارج کردن از پایپ‌لاین">
+                      <button type="button" aria-label="خارج کردن از پایپ‌لاین" disabled={unpipe.isPending}
+                        onClick={(e) => { e.stopPropagation(); void askUnpipe(("name" in it.c ? it.c.name : null) ?? it.domain ?? "تأمین‌کننده", req.data?.title ?? "نیاز", leadIdOf(it)); }}
+                        className="grid size-8 shrink-0 place-items-center rounded-full border border-navy/12 bg-panel text-mist transition hover:border-rose-soft/40 hover:text-rose-deep disabled:opacity-50">
+                        <LogOut size={14} />
+                      </button>
+                    </HoverTip>
                   )}
                   <button onClick={() => (inPipe !== null ? openInPipeline("leadId" in it.c ? it.c.leadId : null) : it.kind !== "rejected" && setDetail(it))} title={inPipe !== null ? "باز کردن کارت در پایپ‌لاین" : undefined} className="min-w-0 flex-1 text-start">
                     {it.kind === "rejected" ? (

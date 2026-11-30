@@ -16,8 +16,8 @@ export function useLogCall() {
   const { toast } = useApp();
   return useMutation({
     mutationFn: (body: LogCallBody) => api<{ id: number; stage: string; nextFollowUpAt: string | null }>("/calls", { method: "POST", body }),
-    onSuccess: () => {
-      for (const key of [["calls"], ["suppliers"], ["leads"], ["dashboard"], ["requests"]]) qc.invalidateQueries({ queryKey: key });
+    onSuccess: (_d, vars) => {
+      for (const key of [["calls"], ["suppliers"], ["leads"], ["dashboard"], ["requests"], ["discovery"], ["leads", "timeline", vars.leadId]]) qc.invalidateQueries({ queryKey: key });
       toast("تماس ثبت شد", "success");
     },
     onError: (e) => toast(e instanceof ApiError ? e.message : "ثبت تماس انجام نشد", "danger"),
@@ -56,7 +56,7 @@ function LogCallForm({ target, onClose }: { target: LogCallTarget; onClose: () =
 
   /** مخاطب تازه را به تأمین‌کننده اضافه و همین‌جا انتخاب می‌کند. */
   const addContact = async (name: string | null, phone: string | null) => {
-    const r = await api<{ id: string; name: string | null; phoneDisplay: string | null; existing: boolean }>(`/suppliers/${target.supplierId}/contacts`, { method: "POST", body: { name, phone } });
+    const r = await api<{ id: string; name: string | null; phoneDisplay: string | null; existing: boolean }>(`/suppliers/${target.supplierId}/contacts`, { method: "POST", body: { name, phone, leadId: target.leadId } });
     const label = [r.name, r.phoneDisplay].filter(Boolean).join(" — ") || "بدون نام";
     setContacts((c) => (c.some((x) => x.id === r.id) ? c : [...c, { id: r.id, label }]));
     setContactId(r.id);
@@ -152,7 +152,10 @@ function NoteForm({ target, onClose }: { target: LogCallTarget; onClose: () => v
       kind, body: body.trim(), contactId: contactId || null,
       ...(kind === "message" ? { channel, direction } : {}), ...(follow.k === "days" || follow.k === "at" ? followBody(follow) : {}),
     } }),
-    onSuccess: () => { for (const k of [["leads"], ["calls"], ["dashboard"], ["requests"]]) qc.invalidateQueries({ queryKey: k }); toast(kind === "message" ? "پیام ثبت شد" : "یادداشت ثبت شد", "success"); clearBody(); onClose(); },
+    onSuccess: () => {
+      for (const k of [["leads"], ["calls"], ["dashboard"], ["requests"], ["discovery"], ["leads", "timeline", target.leadId]]) qc.invalidateQueries({ queryKey: k });
+      toast(kind === "message" ? "پیام ثبت شد" : "یادداشت ثبت شد", "success"); clearBody(); onClose();
+    },
     onError: (e) => toast(e instanceof ApiError ? e.message : "ثبت نشد", "danger"),
   });
   return (

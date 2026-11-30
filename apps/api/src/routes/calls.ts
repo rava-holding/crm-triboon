@@ -143,6 +143,7 @@ export function callRoutes(deps: AppDeps) {
         const events = [];
         if (stage && stage !== cur.stage) events.push({ leadId: cur.id, requestId: cur.requestId, type: "stage" as const, fromStage: cur.stage, toStage: stage, actorId: me.id, note: stage === "lost" ? body.loseReason ?? null : null });
         if (!cur.ownerId) events.push({ leadId: cur.id, requestId: cur.requestId, type: "owner" as const, toOwner: me.id, actorId: me.id });
+        if (nextFollowUpAt) events.push({ leadId: cur.id, requestId: cur.requestId, type: "follow_up" as const, actorId: me.id, note: nextFollowUpAt.toISOString() });
         await recordLeadEvents(tx, events);
         return { id: row.id, stage: (stage ?? cur.stage) as string, duplicate: false };
       });

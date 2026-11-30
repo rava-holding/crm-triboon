@@ -8,7 +8,7 @@ import { fail, parseBody, type AppDeps, type AppEnv } from "../context";
 import { audit } from "../lib/audit";
 import { intParam } from "../lib/validate";
 import { requireAuth, requirePerm } from "../auth/middleware";
-import { recordLeadEvents } from "../lib/lead-events";
+import { ensureActiveLead } from "../lib/lead-pipeline";
 import { JobConflict, cancelOwnedJob, enqueueJob, kickWorker } from "../discovery/runner";
 import { requestCancel } from "../discovery/queue";
 import { attachPreJobAiUsage, jobCostBreakdown } from "../discovery/job-cost";
@@ -466,13 +466,13 @@ export function discoveryRoutes(deps: AppDeps) {
       const addedRows = await db.execute<{ id: string; name: string; domain: string; city: string | null; score: number; lead_id: string | null }>(sql`
         with appr as (
           select ('c' || dc.id) id, dc.name, dc.domain, dc.city, dc.score,
-            (select l.id::text from leads l join suppliers s on s.id = l.supplier_id where l.request_id = dc.request_id and s.domain = dc.domain limit 1) lead_id
+            (select l.id::text from leads l join suppliers s on s.id = l.supplier_id where l.request_id = dc.request_id and s.domain = dc.domain and l.archived_at is null limit 1) lead_id
           from discovery_candidates dc where dc.request_id = ${requestId} and dc.status = 'approved')
         select * from appr
         union all
         select ('l' || l.id), s.name, s.domain, s.city, 0, l.id::text
         from leads l join suppliers s on s.id = l.supplier_id
-        where l.request_id = ${requestId} and s.domain is not null and s.domain not in (select domain from appr)
+        where l.request_id = ${requestId} and l.archived_at is null and s.domain is not null and s.domain not in (select domain from appr)
         order by 5 desc`);
       const rejected = await db.select({ id: discoveryCandidates.id, name: discoveryCandidates.name, domain: discoveryCandidates.domain, city: discoveryCandidates.city, score: discoveryCandidates.score })
         .from(discoveryCandidates).where(and(eq(discoveryCandidates.requestId, requestId), eq(discoveryCandidates.status, "rejected"))).orderBy(desc(discoveryCandidates.score));
@@ -608,10 +608,9 @@ export function discoveryRoutes(deps: AppDeps) {
           if (!supplierId) continue;
           const [rq] = await tx.select({ assigneeId: barterRequests.assigneeId, status: barterRequests.status }).from(barterRequests).where(eq(barterRequests.id, r.requestId));
           const ownerId = rq?.assigneeId ?? c.var.user.id;
-          const added = await tx.insert(leads).values({ requestId: r.requestId, supplierId, ownerId, stage: "queued" }).onConflictDoNothing().returning({ id: leads.id });
-          await recordLeadEvents(tx, added.map((l) => ({ leadId: l.id, requestId: r.requestId, type: "created" as const, toStage: "queued", toOwner: ownerId, actorId: c.var.user.id })));
-          leadsCreated += added.length;
-          if (added.length) {
+          const added = await ensureActiveLead(tx, { requestId: r.requestId, supplierId, ownerId, actorId: c.var.user.id });
+          if (added.created || added.reactivated) leadsCreated++;
+          if (added.created || added.reactivated) {
             await suggestFromLeads(tx, [supplierId], r.requestId);
             if (rq?.status === "open") await tx.update(barterRequests).set({ status: "in_progress" }).where(eq(barterRequests.id, r.requestId));
           }

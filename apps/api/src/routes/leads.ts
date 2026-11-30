@@ -12,6 +12,9 @@ import { requireAuth, requirePerm } from "../auth/middleware";
 import { LEAD_SELECT, assertAssignable, toLeadCard, type LeadRow } from "./requests";
 import { loadDeals } from "./deals";
 import { validFollowUp } from "./calls";
+import { assertCanUnpipeline } from "../lib/lead-access";
+import { unpipelineLead } from "../lib/lead-pipeline";
+import { mountLeadCollab } from "./lead-collab";
 
 const CARDS_PER_STAGE = 60;
 const STAGE_IDS = STAGES.map((s) => s.id) as [ActiveStageId, ...ActiveStageId[]];
@@ -33,7 +36,7 @@ const MeetingPatch = z.object({
 
 export function leadRoutes(deps: AppDeps) {
   const { db } = deps;
-  return new Hono<AppEnv>()
+  const app = new Hono<AppEnv>()
     .use(requireAuth(deps), requirePerm("pipeline.work"))
 
     /** جست‌وجوی سرنخ‌ها با فیلتر (برای ایجنت و گزارش): مرحله، مالک، نیاز، عقب‌افتاده و نام/دامنهٔ تأمین‌کننده. ۵۰ مورد در هر صفحه. */
@@ -95,7 +98,7 @@ export function leadRoutes(deps: AppDeps) {
         db.execute<{ id: string; called_at: string | null; outcome: string; note: string | null; by: string | null; contact: string | null }>(sql`
           select cl.id, cl.called_at, cl.outcome, cl.note, u.name by, ct.name contact from call_logs cl
           left join users u on u.id = cl.user_id left join contacts ct on ct.id = cl.contact_id
-          where cl.supplier_id = ${row.supplier_id} order by cl.called_at desc nulls last, cl.id desc limit 30`),
+          where cl.lead_id = ${id} order by cl.called_at desc nulls last, cl.id desc limit 30`),
         db.select({ n: leads.loseNote }).from(leads).where(eq(leads.id, id)),
         db.execute<{ id: number; created_at: string; kind: string; channel: string | null; direction: string | null; body: string; by: string | null; contact: string | null }>(sql`
           select n.id, n.created_at, n.kind, n.channel, n.direction, n.body, u.name by, ct.name contact from lead_notes n
@@ -127,6 +130,7 @@ export function leadRoutes(deps: AppDeps) {
       const now = new Date();
       const at = body.at ? validFollowUp(body.at, now) : new Date(now.getTime() + body.minutes! * 60_000);
       await db.update(leads).set({ nextFollowUpAt: at }).where(eq(leads.id, id));
+      await recordLeadEvents(db, [{ leadId: id, requestId: lead.requestId, type: "snooze", actorId: c.var.user.id, note: at.toISOString() }]);
       await audit(db, { actorId: c.var.user.id, action: "snooze", entity: "lead", entityId: id, before: { at: lead.nextFollowUpAt }, after: { at } });
       return c.json({ nextFollowUpAt: at.toISOString() });
     })
@@ -153,12 +157,17 @@ export function leadRoutes(deps: AppDeps) {
           channel: body.kind === "message" ? body.channel ?? "other" : null, direction: body.kind === "message" ? body.direction ?? "out" : null, body: body.body,
         }).returning({ id: leadNotes.id });
         if (lead.stage !== "won" && lead.stage !== "lost") {
-          if (body.followUpAt) await tx.update(leads).set({ nextFollowUpAt: validFollowUp(body.followUpAt, new Date()) }).where(eq(leads.id, id));
-          else if (body.followUpDays !== undefined && body.followUpDays !== null) {
-            const d = new Date(Date.now() + body.followUpDays * 86_400_000);
-            d.setUTCHours(6, 30, 0, 0); // ۱۰ صبح تهران
-            await tx.update(leads).set({ nextFollowUpAt: d }).where(eq(leads.id, id));
-          }
+          let followAt: Date | null = null;
+        if (body.followUpAt) {
+          followAt = validFollowUp(body.followUpAt, new Date());
+          await tx.update(leads).set({ nextFollowUpAt: followAt }).where(eq(leads.id, id));
+        } else if (body.followUpDays !== undefined && body.followUpDays !== null) {
+          const d = new Date(Date.now() + body.followUpDays * 86_400_000);
+          d.setUTCHours(6, 30, 0, 0);
+          followAt = d;
+          await tx.update(leads).set({ nextFollowUpAt: d }).where(eq(leads.id, id));
+        }
+        if (followAt) await recordLeadEvents(tx, [{ leadId: id, requestId: lead.requestId, type: "follow_up", actorId: me.id, note: followAt.toISOString() }]);
         }
         await audit(tx, { actorId: me.id, action: body.kind === "message" ? "message" : "note", entity: "lead", entityId: id, after: { channel: body.channel, direction: body.direction, followUpDays: body.followUpDays } });
         return n;
@@ -313,5 +322,17 @@ export function leadRoutes(deps: AppDeps) {
         await audit(tx, { actorId: c.var.user.id, action: "assign_bulk", entity: "lead", after: { ownerId: body.ownerId, count: changing.length } });
       });
       return c.json({ moved: changing.length, unchanged: rows.length - changing.length });
+    })
+
+    /** خارج کردن از پایپ‌لاین بدون حذف سابقه (بایگانی نرم). */
+    .post("/:id/unpipeline", async (c) => {
+      const id = c.req.param("id");
+      if (!isUuid(id)) fail(404, "سرنخ پیدا نشد");
+      await assertCanUnpipeline(db, c.var.user, id);
+      await db.transaction(async (tx) => { await unpipelineLead(tx, id, c.var.user.id); });
+      return c.json({ ok: true });
     });
+
+  mountLeadCollab(app, deps);
+  return app;
 }
