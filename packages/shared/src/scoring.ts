@@ -161,6 +161,8 @@ export interface CandidateFacts {
   dataSources?: SupplierDataSource[];
   /** اعتبارسنجی نرم ارتباط با نیاز (فاز ۳) */
   evidenceReview?: SupplierEvidenceReview;
+  /** پوشش داده هنگام امتیازدهی (۰٫۵ تا ۱)؛ در facts ذخیره برای دیباگ/rescore */
+  scoreConfidence?: number;
 }
 
 /** نتیجهٔ بررسی بک‌لینک/رپورتاژ یک دامنه (از وب‌سرچ + خواندن صفحه‌ها + Open PageRank) */

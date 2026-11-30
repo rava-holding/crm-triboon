@@ -41,7 +41,7 @@ describe.skipIf(!url)("deadline partial save API integrity", () => {
     const mine = eq(discoveryJobs.id, job.id);
     const ranked = [{
       raw: { name: "فروش", domain: "partial-api.ir", city: null, sources: ["ai:google/gemini-2.5-flash"], evidence: ["ok"], rank: null, existingSupplierId: null },
-      facts: { name: "فروش", domain: "partial-api.ir" }, score: 72, breakdown: [], excluded: false, excludedReason: null, reason: "مناسب",
+      facts: { name: "فروش", domain: "partial-api.ir" }, score: 72, confidence: 1, breakdown: [], excluded: false, excludedReason: null, reason: "مناسب",
     }];
     const lines: string[] = [];
     expect(await savePartialOnDeadline(deps, {

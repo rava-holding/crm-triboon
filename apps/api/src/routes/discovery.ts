@@ -414,8 +414,11 @@ export function discoveryRoutes(deps: AppDeps) {
         const order = rankAll(cfg, raws, await buildFacts(deps, requestId, raws), { keepExcluded: true }).filter((t) => !t.excluded && !t.raw.seo);
         await attachSeoFacts(deps, order.map((t) => ({ domain: t.raw.domain, name: t.raw.name, set: (s) => { t.raw.seo = s; }, fail: (why) => { t.raw.seoNote = why; } })));
       }
-      const facts = await buildFacts(deps, requestId, raws);
-      const ranked = rankAll(cfg, raws, facts, { keepExcluded: true });
+      const phase4SiteTextMatch = (await readSetting(db, "discovery.rankIncludeSiteInTextMatch")) === true;
+      const phase4TieBreak = (await readSetting(db, "discovery.rankTieBreakers")) === true;
+      const buildOpts = { includeRelevantSiteInTextMatch: phase4SiteTextMatch };
+      const facts = await buildFacts(deps, requestId, raws, buildOpts);
+      const ranked = rankAll(cfg, raws, facts, { keepExcluded: true, tieBreakers: phase4TieBreak });
       const byDomain = new Map(ranked.map((r) => [r.raw.domain, r]));
       let hidden = 0;
       await db.transaction(async (tx) => {

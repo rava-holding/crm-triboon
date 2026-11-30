@@ -36,7 +36,7 @@ describe.skipIf(!url)("savePartialOnDeadline", () => {
     const tracker = new ProgressTracker(db, job.id, mine);
     const ranked = [{
       raw: { name: "فروش", domain: "shop.ir", city: null, sources: ["ai:google/gemini-2.5-flash"], evidence: ["ok"], rank: null, existingSupplierId: null },
-      facts: { name: "فروش", domain: "shop.ir" }, score: 70, breakdown: [], excluded: false, excludedReason: null, reason: "مناسب",
+      facts: { name: "فروش", domain: "shop.ir" }, score: 70, confidence: 1, breakdown: [], excluded: false, excludedReason: null, reason: "مناسب",
     }];
     const ok = await savePartialOnDeadline(deps, {
       e: new JobStopped("زمان کشف تمام شد (بیش از ۸ دقیقه)", false),
@@ -87,8 +87,8 @@ describe.skipIf(!url)("savePartialOnDeadline", () => {
     const mine = eq(discoveryJobs.id, job.id);
     const cfg = { ...defaultScoringConfig(), minScore: 50 };
     const ranked = [
-      { raw: { name: "ضعیف", domain: "weak.ir", city: null, sources: ["ai:x"], evidence: ["x"], rank: null, existingSupplierId: null }, facts: { name: "ضعیف", domain: "weak.ir" }, score: 10, breakdown: [], excluded: false, excludedReason: null, reason: "x" },
-      { raw: { name: "رد", domain: "rej.ir", city: null, sources: ["ai:x"], evidence: ["x"], rank: null, existingSupplierId: null }, facts: { name: "رد", domain: "rej.ir" }, score: 90, breakdown: [], excluded: true, excludedReason: "test", reason: "x" },
+      { raw: { name: "ضعیف", domain: "weak.ir", city: null, sources: ["ai:x"], evidence: ["x"], rank: null, existingSupplierId: null }, facts: { name: "ضعیف", domain: "weak.ir" }, score: 10, confidence: 0.5, breakdown: [], excluded: false, excludedReason: null, reason: "x" },
+      { raw: { name: "رد", domain: "rej.ir", city: null, sources: ["ai:x"], evidence: ["x"], rank: null, existingSupplierId: null }, facts: { name: "رد", domain: "rej.ir" }, score: 90, confidence: 1, breakdown: [], excluded: true, excludedReason: "test", reason: "x" },
     ] as const;
     const ok = await savePartialOnDeadline(deps, {
       e: new JobStopped("زمان کشف تمام شد (بیش از ۸ دقیقه)", false),
@@ -114,7 +114,7 @@ describe.skipIf(!url)("savePartialOnDeadline", () => {
     const mine = eq(discoveryJobs.id, job.id);
     const ranked = [{
       raw: { name: "فروش", domain: "shop.ir", city: null, sources: ["ai:x"], evidence: ["ok"], rank: null, existingSupplierId: null },
-      facts: { name: "فروش", domain: "shop.ir" }, score: 70, breakdown: [], excluded: false, excludedReason: null, reason: "مناسب",
+      facts: { name: "فروش", domain: "shop.ir" }, score: 70, confidence: 1, breakdown: [], excluded: false, excludedReason: null, reason: "مناسب",
     }];
     const ok = await savePartialOnDeadline(deps, {
       e: new JobStopped("زمان کشف تمام شد (بیش از ۸ دقیقه)", false),

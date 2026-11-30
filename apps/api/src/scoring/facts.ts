@@ -1,7 +1,37 @@
 import { sql } from "drizzle-orm";
-import { bestTextMatch, type CallOutcome, type CandidateFacts } from "@triboon/shared";
+import { bestTextMatch, normalizeFa, type CallOutcome, type CandidateFacts } from "@triboon/shared";
 import type { Db } from "../db/client";
 import type { NeedContext } from "./need";
+
+export interface BuildFactsOptions {
+  /** فاز ۴: فقط اگر کلیدواژهٔ نیاز در متن سایت دیده شود در textMatch می‌آید */
+  includeRelevantSiteInTextMatch?: boolean;
+}
+
+const norm = (s: string) => normalizeFa(s).toLowerCase();
+
+function needTerms(need: NeedContext): string[] {
+  const terms = new Set<string>();
+  for (const g of need.groups) for (const t of g) {
+    const w = norm(t).trim();
+    if (w.length >= 2) terms.add(w);
+    for (const p of w.split(/\s+/).filter((x) => x.length >= 3)) terms.add(p);
+  }
+  return [...terms];
+}
+
+function keywordHitsIn(h: string, terms: string[]): boolean {
+  const n = norm(h);
+  return terms.some((t) => n.includes(t));
+}
+
+/** متن سایت فقط وقتی در textMatch می‌آید که حداقل یک کلیدواژهٔ نیاز در آن دیده شود (جلوگیری از امتیاز کاذب با متن عمومی). */
+export function siteTextForTextMatch(siteText: string | null | undefined, need: NeedContext): string | null {
+  if (!siteText || siteText.length < 40) return null;
+  const terms = needTerms(need);
+  if (!terms.length) return null;
+  return keywordHitsIn(siteText, terms) ? siteText : null;
+}
 
 /**
  * محصول‌ها، دسته‌ها و گروه‌های (دستهٔ سطح‌اول) یک نیاز:
@@ -59,6 +89,10 @@ export async function supplierFacts(db: Db, requestId: number, supplierIds: stri
 }
 
 /** شباهت متنی نیاز (عنوان، محصولات و دستهٔ نیاز با کلیدواژه‌هایشان) با نام، شواهد، محصولات و توضیح فعالیت کاندید. */
-export const withTextMatch = (f: CandidateFacts, need: NeedContext): CandidateFacts => ({
-  ...f, textMatch: bestTextMatch(need.groups, f.name, f.domain, ...(f.evidence ?? []), f.contextText),
-});
+export const withTextMatch = (f: CandidateFacts, need: NeedContext, includeRelevantSite = false): CandidateFacts => {
+  const site = includeRelevantSite ? siteTextForTextMatch(f.siteText, need) : null;
+  return {
+    ...f,
+    textMatch: bestTextMatch(need.groups, f.name, f.domain, ...(f.evidence ?? []), f.contextText, site),
+  };
+};

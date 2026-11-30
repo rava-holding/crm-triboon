@@ -3,7 +3,8 @@ import { aiCriteria, faNum, needsSiteText, scoreCandidate, type BreakdownItem, t
 import type { AppDeps } from "../context";
 import { AiError, aiConfig, chatJsonDetailed, queryModelOverride, type ChatUsage } from "../ai/llm";
 import { companyProfiles, products, supplierProducts, suppliers } from "../db/schema";
-import { supplierFacts, withTextMatch } from "./facts";
+import { supplierFacts, withTextMatch, type BuildFactsOptions } from "./facts";
+import { sortRanked } from "./ranking";
 import { loadNeed, needForAi, type NeedContext } from "./need";
 import { fetchSites } from "./site";
 
@@ -27,8 +28,10 @@ export interface RawCandidate {
 }
 
 export interface Ranked {
-  raw: RawCandidate; facts: CandidateFacts; score: number; breakdown: BreakdownItem[]; excluded: boolean; excludedReason: string | null; reason: string | null;
+  raw: RawCandidate; facts: CandidateFacts; score: number; confidence: number; breakdown: BreakdownItem[]; excluded: boolean; excludedReason: string | null; reason: string | null;
 }
+
+export type { BuildFactsOptions };
 
 /** برای هر کاندید، توضیح فعالیت شرکت (پروفایل ذخیره‌شده) و محصولات کاتالوگی تأمین‌کنندهٔ هم‌دامنه را می‌آورد. */
 export async function attachCatalogContext(deps: AppDeps, raws: RawCandidate[]): Promise<void> {
@@ -47,17 +50,18 @@ export async function attachCatalogContext(deps: AppDeps, raws: RawCandidate[]):
 }
 
 /** دادهٔ داخلی (برای تأمین‌کنندهٔ موجود) + شباهت متن نیاز (عنوان، محصولات و دسته با کلیدواژه‌ها) به کاندید را اضافه می‌کند. */
-export async function buildFacts(deps: AppDeps, requestId: number, raws: RawCandidate[]): Promise<CandidateFacts[]> {
+export async function buildFacts(deps: AppDeps, requestId: number, raws: RawCandidate[], opts: BuildFactsOptions = {}): Promise<CandidateFacts[]> {
   const ids = raws.map((r) => r.existingSupplierId).filter((x): x is string => !!x);
   const internal = await supplierFacts(deps.db, requestId, ids);
   const need = await loadNeed(deps.db, requestId);
   await attachCatalogContext(deps, raws);
+  const siteMatch = opts.includeRelevantSiteInTextMatch === true;
   return raws.map((r) => {
     const base: CandidateFacts = { name: r.name, domain: r.domain, city: r.city ?? null, sources: r.sources, searchedSources: r.searchedSources, rank: r.rank, evidence: r.evidence, foundBy: r.foundBy, siteText: r.siteText ?? null, external: r.external, seo: r.seo ?? undefined, seoNote: r.seoNote ?? null, contextText: r.profileText ?? null };
     const inn = r.existingSupplierId ? internal.get(r.existingSupplierId) : undefined;
     // برای تأمین‌کنندهٔ موجود، شاهد وب با محصولات ثبت‌شده‌اش ترکیب می‌شود
     const merged: CandidateFacts = inn ? { ...inn, ...base, name: r.name, evidence: [...r.evidence, ...(inn.evidence ?? [])], contextText: [inn.contextText, r.profileText].filter(Boolean).join(" ") || null } : base;
-    return withTextMatch(merged, need);
+    return withTextMatch(merged, need, siteMatch);
   });
 }
 
@@ -179,13 +183,17 @@ const reasonOf = (b: BreakdownItem[]) => {
 };
 
 /** امتیاز، حذف طبق فیلترها و مرتب‌سازی. */
-export function rankAll(cfg: ScoringConfig, raws: RawCandidate[], facts: CandidateFacts[], opts: { keepExcluded?: boolean } = {}): Ranked[] {
+export function rankAll(cfg: ScoringConfig, raws: RawCandidate[], facts: CandidateFacts[], opts: { keepExcluded?: boolean; tieBreakers?: boolean } = {}): Ranked[] {
   const all = raws.map((raw, i): Ranked => {
     const r = scoreCandidate(cfg, facts[i]);
-    return { raw, facts: facts[i], score: r.score, breakdown: r.breakdown, excluded: r.excluded, excludedReason: r.excludedReason, reason: reasonOf(r.breakdown) };
+    const conf = r.confidence ?? 1;
+    return {
+      raw, facts: { ...facts[i], scoreConfidence: conf }, score: r.score, confidence: conf,
+      breakdown: r.breakdown, excluded: r.excluded, excludedReason: r.excludedReason, reason: reasonOf(r.breakdown),
+    };
   });
   const kept = opts.keepExcluded ? all : all.filter((x) => !x.excluded && x.score >= cfg.minScore);
-  const sorted = kept.sort((a, b) => b.score - a.score);
+  const sorted = sortRanked(kept, opts.tieBreakers === true);
   // امتیازدهی دوباره با keepExcluded همهٔ ردیف‌ها را نگه می‌دارد؛ سقف فقط برای نتایج تازه است
   return opts.keepExcluded ? sorted : sorted.slice(0, cfg.maxResults);
 }

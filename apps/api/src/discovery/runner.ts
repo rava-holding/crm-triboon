@@ -454,17 +454,20 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   const phase3Labels = !!(await readSetting(db, "discovery.supplierDataLabels"));
   const phase3Check = !!(await readSetting(db, "discovery.supplierEvidenceCheck"));
   const phase3WeakFirst = !!(await readSetting(db, "discovery.prioritizeEnrichWeak"));
-  if (phase3WeakFirst && fresh.length > 1) fresh.splice(0, fresh.length, ...sortByWeakEvidence(fresh, (r) => r));
+  const phase4SiteTextMatch = (await readSetting(db, "discovery.rankIncludeSiteInTextMatch")) === true;
+  const phase4TieBreak = (await readSetting(db, "discovery.rankTieBreakers")) === true;
+  const buildOpts = { includeRelevantSiteInTextMatch: phase4SiteTextMatch };
   if (fresh.length && needsSiteText(cfg)) {
     tracker.start("sites", "خواندن صفحهٔ اصلی سایت‌ها");
-    await attachSiteText(cfg, fresh, log, INTERNAL_MAX + 40, (done, total) => tracker.step("sites", done, total));
+    const siteOrder = phase3WeakFirst && fresh.length > 1 ? sortByWeakEvidence(fresh, (r) => r) : fresh;
+    await attachSiteText(cfg, siteOrder, log, INTERNAL_MAX + 40, (done, total) => tracker.step("sites", done, total));
     tracker.finish("sites");
   } else tracker.skip("sites", fresh.length ? "خواندن سایت‌ها در این پروفایل خاموش است" : "فروشگاهی برای ادامه نبود");
   checkpoint();
   // ترتیب تازه: اول همهٔ داده‌ها جمع می‌شود (بک‌لینک و رپورتاژ، تحقیق شرکت‌ها) و امتیازدهی آخرین مرحلهٔ تحلیل است.
   // کاندیدهای حذف‌شدهٔ قطعی (فهرست حذف و شرط‌های الزامی) رتبهٔ اولیهٔ بدون پرسش هوشمند دارند و بررسی نمی‌شوند؛ سقف ۴۰ کاندید برای هزینه و زمان
   const MAX_PRE = Math.min(40, Math.max(10, Math.ceil(cfg.maxResults * 1.5)));
-  const pre = fresh.length ? rankAll(cfg, fresh, await buildFacts(deps, requestId, fresh), { keepExcluded: true }).filter((t) => !t.excluded).slice(0, MAX_PRE) : [];
+  const pre = fresh.length ? rankAll(cfg, fresh, await buildFacts(deps, requestId, fresh, buildOpts), { keepExcluded: true }).filter((t) => !t.excluded).slice(0, MAX_PRE) : [];
   if (pre.length) {
     // چه مقدار از کار سنگین از کش ۳۰روزهٔ دامنه (حتی از کشف‌ها و نیازهای دیگر) می‌آید و دوباره خرج نمی‌شود
     const ds = pre.map((t) => t.raw.domain), cut = new Date(Date.now() - 30 * 86_400_000);
@@ -513,9 +516,13 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   else tracker.skip("score", "فروشگاهی برای امتیازدهی نبود");
   let aiScored = false;
   if (await overBudget()) log("بودجهٔ هزینهٔ این کشف تمام شده است؛ امتیازدهی هوشمند انجام نشد");
-  else aiScored = await attachAiAnswers(deps, cfg, await loadNeed(db, requestId), fresh, log, requestId, { jobId, signal, model: job.runModels?.scoring, maxStores: MAX_PRE, onProgress: (done, total) => tracker.step("score", done, total, askLabel) });
+  else {
+    const preRaw = new Set(pre.map((t) => t.raw));
+    const aiOrder = pre.length ? [...pre.map((t) => t.raw), ...fresh.filter((r) => !preRaw.has(r))] : fresh;
+    aiScored = await attachAiAnswers(deps, cfg, await loadNeed(db, requestId), aiOrder, log, requestId, { jobId, signal, model: job.runModels?.scoring, maxStores: MAX_PRE, onProgress: (done, total) => tracker.step("score", done, total, askLabel) });
+  }
   checkpoint();
-  const facts = await buildFacts(deps, requestId, fresh);
+  const facts = await buildFacts(deps, requestId, fresh, buildOpts);
   if (phase3Labels || phase3Check) {
     const needCtx = await loadNeed(db, requestId);
     fresh.forEach((raw, i) => applyPhase3Facts(raw, facts[i], needCtx, { labels: phase3Labels, check: phase3Check }));
@@ -525,7 +532,7 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   if (cfg.criteria.some((c) => c.enabled && c.kind === "crm_history")) {
     const crm = await getCrmAdapter(deps);
     if (crm.enabled) {
-      const top = rankAll(cfg, fresh, facts, { keepExcluded: true }).filter((t) => !t.excluded).slice(0, 15);
+      const top = rankAll(cfg, fresh, facts, { keepExcluded: true, tieBreakers: phase4TieBreak }).filter((t) => !t.excluded).slice(0, 15);
       await Promise.all(top.map(async (t) => {
         const i = fresh.indexOf(t.raw);
         try { facts[i].crmCustomer = !!(await crm.findCustomer({ domain: t.raw.domain, name: t.raw.name })); } catch { /* CRM در دسترس نیست */ }
@@ -533,8 +540,9 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
     }
   }
   // نمرهٔ مرحلهٔ «امتیازدهی» اینجا تمام می‌شود؛ بک‌لینک و رپورتاژ مرحلهٔ جدا و پیدای خودش را دارد
-  if (fresh.length) tracker.finish("score", `${faNum(rankAll(cfg, fresh, facts).length)} کاندید با امتیاز`);
-  let ranked = rankAll(cfg, fresh, facts);
+  const rankOpts = { tieBreakers: phase4TieBreak };
+  if (fresh.length) tracker.finish("score", `${faNum(rankAll(cfg, fresh, facts, rankOpts).length)} کاندید با امتیاز`);
+  let ranked = rankAll(cfg, fresh, facts, rankOpts);
   if (phase3Check) {
     const before = ranked.length;
     ranked = ranked.filter((t) => !facts[fresh.indexOf(t.raw)]?.evidenceReview?.hardReject);
