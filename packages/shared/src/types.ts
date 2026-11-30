@@ -279,6 +279,8 @@ export interface RequestDetailDto extends RequestItemDto {
 }
 export interface CandidateDto {
   supplierId: string; name: string; domain: string | null; score: number;
+  /** ریز کامل همان لحظهٔ امتیاز (شامل معیارهای حذف‌شده از میانگین) */
+  scoreBreakdown?: import("./scoring").BreakdownItem[];
   breakdown: { label: string; value: number; max: number; note?: string; mode?: string; negative?: boolean; pct?: number; share?: number }[];
   calls: number; answered: number; deals: number; inList: boolean; products: string[];
   /** مرحلهٔ سرنخ این تأمین‌کننده در همین نیاز؛ یعنی قبلاً به پایپ‌لاین اضافه شده */

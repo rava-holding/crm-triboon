@@ -125,7 +125,7 @@ export function ScoringRunPanel({ profileId, onProfile, overrides, onOverrides }
         </form>
         <div className="mt-4 space-y-5 border-t border-navy/8 pt-4">
           <div className="space-y-4">
-            <div><h4 className="text-[12.5px] font-black text-navy-deep">اهمیت معیارها</h4><p className="mt-0.5 text-[10.5px] font-bold text-mist">با لغزنده بگویید هر معیار چقدر مهم باشد؛ «سهم» نسبت آن به مجموع است.</p></div>
+            <div><h4 className="text-[12.5px] font-black text-navy-deep">اهمیت معیارها</h4><p className="mt-0.5 text-[10.5px] font-bold text-mist">«سهم» = وزن در کل پروفایل. در هر امتیاز واقعی فقط معیارهای دارای داده در میانگین می‌آیند (سهم مؤثر جداست).</p></div>
             {base.criteria.filter((c) => c.mode === "bonus").map((c) => {
               const off = overrides.disable?.includes(c.id);
               const w = overrides.weights?.[c.id] ?? c.weight;

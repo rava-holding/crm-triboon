@@ -549,7 +549,7 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
     if (r.noSearch) tracker.skip("seo", "جست‌وجوی وب در تنظیمات فعال نیست؛ رپورتاژ بررسی نشد");
     else if (r.total && !r.ok) tracker.fail("seo", `هیچ‌کدام از ${faNum(r.total)} فروشگاه بررسی نشد: ${why}`);
     else tracker.finish("seo", `از ${faNum(r.total)} فروشگاه، ${faNum(r.ok)} بررسی شد (${faNum(r.withSignal)} با نشانهٔ لینک یا رپورتاژ)${r.failed.length ? `؛ ${faNum(r.failed.length)} ناموفق: ${why}` : ""}`);
-    if (r.failed.length) log(`بک‌لینک و رپورتاژ: ${faNum(r.failed.length)} از ${faNum(r.total)} فروشگاه بررسی نشد (${why}); کشف بعدی دوباره امتحان می‌کند`);
+    if (r.failed.length) log(`بک‌لینک و رپورتاژ: ${faNum(r.failed.length)} از ${faNum(r.total)} فروشگاه بررسی نشد (${why}); امتیازدهی دوباره یا کشف برای نیاز دیگر دوباره امتحان می‌کند (همان نیاز و همان صف، بدون کشف تازه، خودکار تکمیل نمی‌شود)`);
   }
   // تحقیق دربارهٔ شرکت‌ها (پروفایل: فعالیت، تماس، شبکه‌های اجتماعی) پیش از امتیازدهی تمام می‌شود تا توضیح فعالیت شرکت در پرسش امتیازدهی بیاید
   if (!fresh.length) tracker.skip("enrich", "شرکتی برای تحقیق نبود");

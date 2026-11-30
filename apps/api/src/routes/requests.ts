@@ -196,6 +196,7 @@ export async function internalCandidates(deps: AppDeps, id: number, cfg: Scoring
     const shareOf = (b: { weight: number }) => (totalW ? (b.weight / totalW) * 100 : 0);
     return {
     supplierId, name: f.name, domain: f.domain, score: r.score, ...(leadStage.has(supplierId) ? { leadStage: leadStage.get(supplierId)!.stage, leadId: leadStage.get(supplierId)!.id } : {}), calls: f.calls ?? 0, answered: f.answered ?? 0, deals: f.deals ?? 0, inList: !!f.inActiveList, products: f.evidence ?? [],
+    scoreBreakdown: r.breakdown,
     breakdown: r.breakdown.filter((b) => !b.skipped).map((b) => ({ label: b.label, value: Math.round(Math.abs(b.points)), max: b.mode === "bonus" ? Math.round(shareOf(b)) : Math.round(b.weight), note: b.note, mode: b.mode, negative: b.mode === "penalty" && b.points < 0,
       // نمرهٔ خود معیار روی ۰ تا ۱۰۰ و وزنش؛ «۴۴ از ۴۴» سهم از ۱۰۰ است نه نمرهٔ معیار
       ...(b.mode === "bonus" ? { pct: Math.round(b.value != null ? b.value * 100 : shareOf(b) ? (b.points / shareOf(b)) * 100 : 0), share: Math.round(shareOf(b)) } : {}) })),

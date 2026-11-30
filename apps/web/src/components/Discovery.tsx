@@ -12,11 +12,13 @@ import { SourceLogo } from "./SourceLogos";
 import { NeedMoreInfo } from "./RequestExtras";
 import { Chip, Combobox, PRIORITY_TONE, DetailModeToggle, Drawer, EmptyHint, FormActions, HoverTip, ListSkeleton, Modal, ScoreRing } from "./ui";
 import { ScoringRunPanel, emptyOverrides, hasOverrides, useEffectiveConfig } from "./ScoringRunPanel";
-import { ScoreBreakdown, ScoreSummary } from "./ScoreBreakdown";
+import { ScoreCardMeta } from "./ScoreCardMeta";
+import { ScoreExplain } from "./ScoreExplain";
+import { historicalBreakdown } from "../lib/scoring";
 import { CompanyProfile, StartResearch } from "./CompanyProfile";
 import { PhraseEditor, type PhrasesCtl } from "./PhraseEditor";
 import { RESULT_COUNT_DEFAULT, DiscoveryPlanModal, type BriefAnswerDto, type DiscoveryPlanDto, type ModelsPatch } from "./DiscoveryPlan";
-import { barsFrom, sourceLabel } from "../lib/scoring";
+import { sourceLabel } from "../lib/scoring";
 import { readModelPrefs, writeModelPrefs, type ModelPrefs } from "../lib/modelPrefs";
 import { useMe } from "../lib/auth";
 import { DiscoveryStage, useDemoJob } from "./DiscoveryStage";
@@ -188,7 +190,11 @@ export default function Discovery() {
             {aiDataIncomplete ? " برای بعضی نتایج وضعیت پاسخ مدل کامل نیست؛ ممکن است فراخوانی مدل انجام شود." : null}
           </p>
         )}
-        {hasSeo && <p>معیار <b>فعالیت سئو</b> فعال است؛ بررسی مجدد می‌تواند از <b>اعتبار سرویس جست‌وجو</b> مصرف کند یا مصرف کند.</p>}
+        {hasSeo && (
+          <p>
+            معیار <b>بک‌لینک/رپورتاژ</b> فقط برای کاندیدهای <b>بدون نتیجهٔ ذخیره‌شده</b> دوباره بررسی می‌شود (پس از تأیید شما). کشف تازه برای همان فروشگاه در همین نیاز، وقتی در صف است، خودکار تکمیل نمی‌کند — ممکن است از <b>اعتبار جست‌وجو</b> مصرف شود.
+          </p>
+        )}
         {mayCharge && (
           <p className="rounded-lg bg-gold/12 px-2.5 py-2 text-[11.5px] leading-6 text-gold-deep">
             این عملیات ممکن است از اعتبار هوش مصنوعی{hasAi && hasSeo ? " و سرویس جست‌وجو" : hasSeo ? " سرویس جست‌وجو" : ""} استفاده کند؛ برآورد دلاری جداگانه در دسترس نیست.
@@ -372,7 +378,12 @@ export default function Discovery() {
                   {it.kind === "rejected" && (
                     <button type="button" onClick={() => restore.mutate([Number(it.key.slice(2))])} disabled={restore.isPending} className="inline-flex shrink-0 items-center gap-1 rounded-full bg-surface px-3 py-1.5 text-[11px] font-extrabold text-navy transition hover:text-mint-deep disabled:opacity-50"><Undo2 size={12} /> بازگردانی</button>
                   )}
-                  <ScoreRing score={it.score} size={44} stroke={4} />
+                  <div className="flex shrink-0 flex-col items-center gap-0.5">
+                    <ScoreRing score={it.score} size={44} stroke={4} />
+                    {(it.kind === "web" && it.c.breakdown) || (it.kind === "internal" && it.c.scoreBreakdown) ? (
+                      <ScoreCardMeta breakdown={it.kind === "web" ? it.c.breakdown! : it.c.scoreBreakdown!} className="max-w-[88px] text-center" />
+                    ) : null}
+                  </div>
                 </article>
               );
             })}
@@ -501,13 +512,26 @@ export default function Discovery() {
                   {detail.c.profile ? <CompanyProfile profile={detail.c.profile} requestId={requestId} /> : <StartResearch domain={detail.c.domain} name={detail.c.name} requestId={requestId} />}
                 </div>
               )}
-              {((detail.kind === "internal" && detail.c.breakdown.length > 0) || (detail.kind === "web" && detail.c.breakdown && detail.c.breakdown.length > 0)) && (
-                <div>
-                  <h4 className="mb-2 text-[10.5px] font-black tracking-wide text-mist">چرا این امتیاز؟</h4>
-                  <ScoreBreakdown bars={detail.kind === "internal" ? detail.c.breakdown : barsFrom(detail.c.breakdown!)} />
-                  {detail.kind === "web" && <ScoreSummary items={detail.c.breakdown!} score={detail.score} />}
-                </div>
-              )}
+              {(() => {
+                const bd =
+                  detail.kind === "web"
+                    ? historicalBreakdown(detail.c.breakdown)
+                    : detail.kind === "internal"
+                      ? historicalBreakdown(null, detail.c.scoreBreakdown)
+                      : null;
+                if (!bd?.length) return null;
+                return (
+                  <div>
+                    <h4 className="mb-2 text-[10.5px] font-black tracking-wide text-mist">چرا این امتیاز؟</h4>
+                    <ScoreExplain
+                      score={detail.score}
+                      breakdown={bd}
+                      dataSources={detail.kind === "web" ? detail.c.dataSources as import("@triboon/shared").SupplierDataSource[] | undefined : undefined}
+                      seoNote={detail.kind === "web" ? detail.c.seoNote : undefined}
+                    />
+                  </div>
+                );
+              })()}
               {detail.kind === "internal" && detail.c.products.length > 0 && (
                 <div>
                   <h4 className="mb-2 text-[10.5px] font-black tracking-wide text-mist">محصولات</h4>

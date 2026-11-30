@@ -27,6 +27,7 @@ export const useScoringCatalog = () => useQuery({ queryKey: ["scoring", "catalog
 
 export interface PreviewCandidate {
   supplierId: string; name: string; domain: string | null; score: number; calls: number; answered: number; deals: number; inList: boolean; products: string[];
+  scoreBreakdown?: BreakdownItem[];
   breakdown: { label: string; value: number; max: number; note?: string; mode?: string; negative?: boolean }[];
 }
 
@@ -61,7 +62,17 @@ export function barsFrom(items: BreakdownItem[]): Bar[] {
   });
 }
 
-/** اعتماد به امتیاز (۰٫۵ تا ۱): همان فرمول موتور امتیازدهی؛ ۱ یعنی داده برای معیارهای کافی بوده. */
+/** breakdown ذخیره‌شدهٔ همان ارزیابی؛ نه پروفایل زنده. */
+export function historicalBreakdown(
+  full: BreakdownItem[] | null | undefined,
+  scoreBreakdown?: BreakdownItem[] | null,
+): BreakdownItem[] | null {
+  if (scoreBreakdown?.length) return scoreBreakdown;
+  if (full?.length) return full;
+  return null;
+}
+
+/** پوشش وزنی (۰٫۵ تا ۱): ضریب تعدیل فرمول — نه اطمینان مدل. */
 export function confidenceFrom(items: BreakdownItem[]): { confidence: number; coverage: number } {
   const bonus = items.filter((b) => b.mode === "bonus" && b.weight > 0);
   const all = bonus.reduce((n, b) => n + b.weight, 0);

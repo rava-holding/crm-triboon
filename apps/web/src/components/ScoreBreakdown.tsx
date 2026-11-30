@@ -56,7 +56,7 @@ export function ScoreSummary({ items, score }: { items: BreakdownItem[]; score: 
         <span className="font-extrabold">امتیاز نهایی (میانگین وزنی معیارها)</span>
         <span className="tabular-nums"><b className="text-[12px] font-black text-navy-deep">{faNum(score)}</b> از ۱۰۰</span>
       </div>
-      {confidence < 1 && <p className="mt-1">داده فقط برای {faNum(Math.round(coverage * 100))}٪ وزن معیارها بود، پس امتیاز در ضریب {faNum(confidence)} ضرب شد تا یک معیارِ تنها نتواند ۱۰۰ بدهد.</p>}
+      {confidence < 1 && <p className="mt-1">فقط {faNum(Math.round(coverage * 100))}٪ وزن معیارهای فعال داده داشت؛ ضریب تعدیل {faNum(confidence)} روی میانگین اعمال شد (نه اطمینان هوش مصنوعی).</p>}
     </div>
   );
 }

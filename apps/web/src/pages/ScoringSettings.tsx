@@ -2,18 +2,29 @@ import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronDown, Copy, FlaskConical, Globe, Layers, Lock, Plus, Save, Star, Trash2, Undo2 } from "lucide-react";
 import {
-  CRITERION_KIND_LABELS, HALF_LIFE_DAYS, KEYWORD_SCOPES, SITE_SIGNALS, SITE_SIGNAL_LABELS, faNum, makeCriterion, weightShares,
+  CRITERION_EDITOR_META,
+  CRITERION_KIND_HINTS,
+  CRITERION_KIND_LABELS,
+  HALF_LIFE_DAYS,
+  KEYWORD_SCOPES,
+  SITE_SIGNALS,
+  SITE_SIGNAL_LABELS,
+  UNKNOWN_AS_EDITOR_HINT,
+  criterionDataSourceText,
+  faNum,
+  makeCriterion,
+  weightShares,
   type Criterion, type CriterionKind, type CriterionMode, type KeywordScope, type RequestItemDto, type ScoringConfig, type ScoringProfile,
 } from "@triboon/shared";
 import { api, ApiError } from "../lib/api";
 import { useCan } from "../lib/auth";
 import { useApp } from "../lib/store";
-import { barsFrom, useProfiles, useScoringCatalog, type DomainPreview, type PreviewCandidate, type ScoringCatalog } from "../lib/scoring";
+import { useProfiles, useScoringCatalog, type DomainPreview, type PreviewCandidate, type ScoringCatalog } from "../lib/scoring";
 import { Chip, Combobox, EmptyHint, Field, Modal, ScoreRing, Select } from "../components/ui";
 import { RangeField, Switch, TagInput } from "../components/controls";
 import { COMING_SOON, SOON_CHANNELS } from "../components/ScoringRunPanel";
 import { DiscoveryStats } from "../components/DiscoveryStats";
-import { ScoreBreakdown } from "../components/ScoreBreakdown";
+import { ScoreExplain } from "../components/ScoreExplain";
 import { ModelPicker } from "../components/ModelPicker";
 import { useConfirm } from "../components/ConfirmDialog";
 
@@ -298,10 +309,24 @@ function CriterionRow({ c, color, share, readOnly, onChange, onRemove, onMove }:
       <div className="mt-2.5 flex items-center gap-3">
         <span className="w-9 shrink-0 text-[10px] font-black text-mist">وزن</span>
         <div className="min-w-0 flex-1"><RangeField label={`وزن ${c.label}`} value={c.weight} onChange={(v) => onChange({ weight: v })} disabled={readOnly || !c.enabled} /></div>
-        <span className="w-16 shrink-0 text-end text-[10.5px] font-black text-mist">{c.mode === "bonus" && c.enabled ? `${faNum(share ?? 0)}٪ سهم` : c.mode === "penalty" ? "کسر از امتیاز" : c.mode === "required" ? "شرط" : ""}</span>
+        <span className="w-16 shrink-0 text-end text-[10.5px] font-black text-mist" title="سهم وزن در کل پروفایل؛ سهم مؤثر در هر امتیاز فقط بین معیارهای دارای داده است">
+          {c.mode === "bonus" && c.enabled ? `${faNum(share ?? 0)}٪ پروفایل` : c.mode === "penalty" ? "کسر از امتیاز" : c.mode === "required" ? "شرط" : ""}
+        </span>
       </div>
       {open && (
         <div className="mt-3 space-y-3 border-t border-navy/8 pt-3">
+          <div className="rounded-xl bg-surface/50 px-3 py-2 text-[10.5px] font-bold leading-5 text-mist">
+            <p>{CRITERION_KIND_HINTS[c.kind]}</p>
+            {CRITERION_EDITOR_META[c.kind] && (
+              <ul className="mt-2 list-disc space-y-1 ps-4 text-[10px]">
+                <li>منبع داده: {criterionDataSourceText(c.kind)}</li>
+                <li>بدون داده: {CRITERION_EDITOR_META[c.kind]!.noData}</li>
+                <li>تأثیر وزن: {CRITERION_EDITOR_META[c.kind]!.weightHint}</li>
+                <li>هزینه احتمالی: {CRITERION_EDITOR_META[c.kind]!.cost}</li>
+                {CRITERION_EDITOR_META[c.kind]!.overlapNote && <li>{CRITERION_EDITOR_META[c.kind]!.overlapNote}</li>}
+              </ul>
+            )}
+          </div>
           {c.kind === "keyword" && (
             <>
               <Field label="کلمه‌ها" hint="با Enter یا ویرگول جدا کنید؛ حروف عربی/فارسی یکسان فرض می‌شوند"><TagInput tags={p.keywords ?? []} disabled={readOnly} onChange={(t) => setP({ keywords: t })} placeholder="مثلاً: عمده، گارانتی" /></Field>
@@ -332,7 +357,7 @@ function CriterionRow({ c, color, share, readOnly, onChange, onRemove, onMove }:
           {c.kind === "source_rank" && <Field label="تا چه رتبه‌ای ارزش دارد"><RangeField label="رتبه" value={p.span ?? 20} min={3} max={100} onChange={(v) => setP({ span: v })} disabled={readOnly} /></Field>}
           {c.kind === "multi_source" && <Field label="در چند منبع باشد تا امتیاز کامل بگیرد"><RangeField label="منبع" value={p.target ?? 3} min={2} max={6} onChange={(v) => setP({ target: v })} disabled={readOnly} /></Field>}
           {c.kind === "ai" && <Field label="پرسش" hint="پاسخ ۰ تا ۱ را مدل زبانی سرور یا ایجنت شما (از طریق MCP) می‌دهد"><textarea rows={2} value={p.prompt ?? ""} disabled={readOnly} onChange={(e) => setP({ prompt: e.target.value })} className="field resize-y text-[12.5px]" placeholder="مثلاً: آیا مستقیماً به مشتری نهایی می‌فروشد؟" /></Field>}
-          <Field label="وقتی دادهٔ این معیار نیست" hint="چه کسری از وزن حساب شود؟ ۰ = بی‌امتیاز، ۵۰٪ = خنثی">
+          <Field label="وقتی دادهٔ این معیار نیست" hint={UNKNOWN_AS_EDITOR_HINT}>
             <RangeField label="دادهٔ ناموجود" value={Math.round(c.unknownAs * 100)} onChange={(v) => onChange({ unknownAs: v / 100 })} suffix="٪" disabled={readOnly} />
           </Field>
         </div>
@@ -389,7 +414,7 @@ function Lab({ cfg }: { cfg: ScoringConfig }) {
             <div><div className="text-[13px] font-black text-navy-deep" dir="ltr">{one.domain}</div>
               <p className="text-[10.5px] font-bold text-mist">{one.existing ? "در سیستم موجود است" : "تأمین‌کنندهٔ تازه"} · {one.siteRead ? "متن سایت خوانده شد" : "متن سایت خوانده نشد"}{one.excluded ? ` · رد می‌شود: ${one.excludedReason}` : ""}</p></div>
           </div>
-          <ScoreBreakdown bars={barsFrom(one.breakdown as never)} compact />
+          <ScoreExplain score={one.score} breakdown={one.breakdown as never} compact />
         </div>
       )}
 
@@ -403,7 +428,11 @@ function Lab({ cfg }: { cfg: ScoringConfig }) {
                   <span className="min-w-0 flex-1"><span className="block truncate text-[12.5px] font-black text-navy-deep" dir="ltr">{r.name}</span><span className="text-[10.5px] font-bold text-mist">{r.calls ? `${faNum(r.answered)} از ${faNum(r.calls)} تماس پاسخ` : "بدون سابقهٔ تماس"}{r.deals ? ` · ${faNum(r.deals)} توافق` : ""}</span></span>
                   <ChevronDown size={14} className={`text-mist transition-transform ${open === r.supplierId ? "rotate-180" : ""}`} />
                 </button>
-                {open === r.supplierId && <div className="mt-3 border-t border-navy/8 pt-3"><ScoreBreakdown bars={r.breakdown} compact /></div>}
+                {open === r.supplierId && (
+                  <div className="mt-3 border-t border-navy/8 pt-3">
+                    {r.scoreBreakdown?.length ? <ScoreExplain score={r.score} breakdown={r.scoreBreakdown} compact /> : <p className="text-[10px] font-bold text-mist">ریز کامل امتیاز در دسترس نیست؛ صفحه را تازه کنید.</p>}
+                  </div>
+                )}
               </li>
             ))}
           </ul>

@@ -13,3 +13,4 @@ export * from "./progress";
 export * from "./money";
 export * from "./seo";
 export * from "./discovery-display";
+export * from "./score-display";

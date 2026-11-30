@@ -292,7 +292,7 @@ export async function attachSeoFacts(deps: AppDeps, items: { domain: string | nu
     while (next < scope.length) {
       const it = scope[next++];
       const label = it.domain ?? it.name;
-      if (budget.aborted) { res.failed.push({ domain: label, reason: "بودجهٔ زمانی مرحله تمام شد" }); it.fail?.("بودجهٔ زمانی مرحله تمام شد؛ در کشف بعدی بررسی می‌شود"); }
+      if (budget.aborted) { res.failed.push({ domain: label, reason: "بودجهٔ زمانی مرحله تمام شد" }); it.fail?.("بودجهٔ زمانی مرحله تمام شد؛ با امتیازدهی دوباره (پس از تأیید) یا بررسی دامنه در نیاز دیگر"); }
       else {
         const r = await checkSeoActivity(deps, it.domain, it.name, sig, phase5, meta);
         if (r.status === "ok" && r.facts) { it.set(r.facts); res.ok++; if (r.facts.referringHosts || r.facts.reportageHosts) res.withSignal++; }
