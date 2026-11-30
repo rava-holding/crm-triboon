@@ -100,6 +100,27 @@ export interface ScoringProfile {
   config: ScoringConfig; updatedAt: string; updatedBy: string | null;
 }
 
+/** منبع واقعی دادهٔ نمایش‌داده‌شده برای کاندید (مستند در برابر استنباط). */
+export type SupplierDataSourceId = "web_snippet" | "site_fetched" | "company_profile" | "crm_internal" | "ai_scoring" | "seo_check";
+
+export interface SupplierDataSource {
+  id: SupplierDataSourceId;
+  /** برچسب فارسی کوتاه برای UI */
+  label: string;
+  present: boolean;
+}
+
+/** نتیجهٔ اعتبارسنجی نرم تأمین‌کننده نسبت به نیاز (بدون تغییر وزن امتیاز). */
+export interface SupplierEvidenceReview {
+  status: "strong" | "partial" | "needs_review";
+  /** فقط بر اساس دادهٔ مستقیم (شاهد، متن سایت، CRM) */
+  documentedNotes: string[];
+  /** استنباط نرم از دادهٔ ناقص؛ صریحاً از مستند جدا شده */
+  inferredNotes: string[];
+  /** فقط بازارچه — نه به‌خاطر در دسترس نبودن موقت سایت */
+  hardReject?: boolean;
+}
+
 /** اطلاعاتی که برای امتیاز یک کاندید در دست است؛ هر چه نباشد «نامعلوم» حساب می‌شود. */
 export interface CandidateFacts {
   name: string; domain: string | null; city?: string | null;
@@ -136,6 +157,10 @@ export interface CandidateFacts {
   seo?: SeoFacts | null;
   /** چرا بررسی رپورتاژ انجام نشد (برای یادداشت امتیاز) */
   seoNote?: string | null;
+  /** برچسب منبع داده (فاز ۳؛ وقتی پرچم مربوط روشن بوده) */
+  dataSources?: SupplierDataSource[];
+  /** اعتبارسنجی نرم ارتباط با نیاز (فاز ۳) */
+  evidenceReview?: SupplierEvidenceReview;
 }
 
 /** نتیجهٔ بررسی بک‌لینک/رپورتاژ یک دامنه (از وب‌سرچ + خواندن صفحه‌ها + Open PageRank) */

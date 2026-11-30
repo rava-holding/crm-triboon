@@ -23,6 +23,7 @@ import { collectInternalCandidates, INTERNAL_MAX } from "./history";
 import { inferRequestProducts } from "../catalog/suggest";
 import { attachSeoFacts } from "../scoring/seo";
 import { attachAiAnswers, attachSiteText, buildFacts, rankAll, type RawCandidate } from "../scoring/rank";
+import { applyPhase3Facts, sortByWeakEvidence } from "./supplier-evidence";
 import { heartbeatMs, claimNextJob, enqueueJob, reclaimStaleJobs, type DiscoveryJob } from "./queue";
 
 export { JobConflict } from "./queue";
@@ -450,6 +451,10 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   tracker.counts({ found: byDomain.size, fresh: fresh.length });
   tracker.finish("merge", `${faNum(fresh.length)} فروشگاه تازه از ${faNum(byDomain.size)} یافت‌شده`);
   checkpoint();
+  const phase3Labels = !!(await readSetting(db, "discovery.supplierDataLabels"));
+  const phase3Check = !!(await readSetting(db, "discovery.supplierEvidenceCheck"));
+  const phase3WeakFirst = !!(await readSetting(db, "discovery.prioritizeEnrichWeak"));
+  if (phase3WeakFirst && fresh.length > 1) fresh.splice(0, fresh.length, ...sortByWeakEvidence(fresh, (r) => r));
   if (fresh.length && needsSiteText(cfg)) {
     tracker.start("sites", "خواندن صفحهٔ اصلی سایت‌ها");
     await attachSiteText(cfg, fresh, log, INTERNAL_MAX + 40, (done, total) => tracker.step("sites", done, total));
@@ -494,7 +499,8 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   else if (!(Number(await readSetting(db, "discovery.enrichTop")) > 0)) tracker.skip("enrich", "تحقیق شرکت‌ها در تنظیمات خاموش است");
   else {
     tracker.start("enrich", "تحقیق دربارهٔ شرکت‌ها");
-    const done = await enrichManyNow(deps, pre.map((t) => ({ domain: t.raw.domain, name: t.raw.name })), { requestId, model: job.runModels?.profile, signal, onProgress: (d, t) => tracker.step("enrich", d, t) });
+    const enrichOrder = phase3WeakFirst ? sortByWeakEvidence(pre, (t) => t.raw) : pre;
+    const done = await enrichManyNow(deps, enrichOrder.map((t) => ({ domain: t.raw.domain, name: t.raw.name })), { requestId, model: job.runModels?.profile, signal, onProgress: (d, t) => tracker.step("enrich", d, t) });
     log(done ? `تحقیق دربارهٔ ${faNum(done)} شرکت انجام شد` : "پروفایل همهٔ شرکت‌ها از قبل تازه بود");
     tracker.finish("enrich", done ? `${faNum(done)} شرکت تحقیق شد` : "همه قبلاً تحقیق شده بودند");
   }
@@ -510,6 +516,10 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   else aiScored = await attachAiAnswers(deps, cfg, await loadNeed(db, requestId), fresh, log, requestId, { jobId, signal, model: job.runModels?.scoring, maxStores: MAX_PRE, onProgress: (done, total) => tracker.step("score", done, total, askLabel) });
   checkpoint();
   const facts = await buildFacts(deps, requestId, fresh);
+  if (phase3Labels || phase3Check) {
+    const needCtx = await loadNeed(db, requestId);
+    fresh.forEach((raw, i) => applyPhase3Facts(raw, facts[i], needCtx, { labels: phase3Labels, check: phase3Check }));
+  }
 
   // سابقه در CRM تریبون فقط برای ۱۵ کاندید برتر پرسیده می‌شود (هر کدام یک تماس شبکه)؛ نتیجه معیار عادی پروفایل است و در ریز امتیاز می‌آید
   if (cfg.criteria.some((c) => c.enabled && c.kind === "crm_history")) {
@@ -524,7 +534,13 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   }
   // نمرهٔ مرحلهٔ «امتیازدهی» اینجا تمام می‌شود؛ بک‌لینک و رپورتاژ مرحلهٔ جدا و پیدای خودش را دارد
   if (fresh.length) tracker.finish("score", `${faNum(rankAll(cfg, fresh, facts).length)} کاندید با امتیاز`);
-  const ranked = rankAll(cfg, fresh, facts);
+  let ranked = rankAll(cfg, fresh, facts);
+  if (phase3Check) {
+    const before = ranked.length;
+    ranked = ranked.filter((t) => !facts[fresh.indexOf(t.raw)]?.evidenceReview?.hardReject);
+    const droppedHard = before - ranked.length;
+    if (droppedHard) log(`${faNum(droppedHard)} کاندید بازارچه پس از اعتبارسنجی کنار گذاشته شد`);
+  }
   rankedSnapshot = ranked;
   snapshotAiScored = aiScored;
   if (fresh.length) {

@@ -2,7 +2,7 @@ import { searchCreditsEstimate } from "../discovery/search-usage";
 import { Hono } from "hono";
 import { and, desc, eq, inArray, isNotNull, or, sql } from "drizzle-orm";
 import { z } from "zod";
-import { aiCriteria, applyOverrides, can, sanitizeConfig, squashKey, type BarterOrg, type ScoringOverrides } from "@triboon/shared";
+import { aiCriteria, applyOverrides, can, sanitizeConfig, squashKey, type BarterOrg, type ScoringOverrides, type SupplierDataSource, type SupplierEvidenceReview } from "@triboon/shared";
 import { barterRequests, companyProfiles, discoveryCandidates, discoveryJobs, discoverySourceRuns, leads, products, suppliers } from "../db/schema";
 import { fail, parseBody, type AppDeps, type AppEnv } from "../context";
 import { audit } from "../lib/audit";
@@ -493,7 +493,10 @@ export function discoveryRoutes(deps: AppDeps) {
           startedAt: job.startedAt.toISOString(), finishedAt: job.finishedAt?.toISOString() ?? null,
         } : null,
         added, rejected: rejected.map((x) => ({ ...x, name: shownName(x.domain, x.name) })),
-        candidates: candidates.map((x) => ({ id: x.id, name: shownName(x.domain, x.name), domain: x.domain, city: x.city, source: x.source, evidence: x.evidence, score: x.score, aiReason: x.aiReason, agentLog: x.agentLog, foundBy: ((x.facts ?? {}) as { foundBy?: { source: string; query: string }[] }).foundBy ?? [], existing: !!x.existingSupplierId, barterWith: x.existingSupplierId ? barter.get(x.existingSupplierId) ?? [] : [], breakdown: x.breakdown ?? null, profile: profiles.get(x.domain) ?? null })),
+        candidates: candidates.map((x) => {
+          const f = (x.facts ?? {}) as { foundBy?: { source: string; query: string }[]; dataSources?: SupplierDataSource[]; evidenceReview?: SupplierEvidenceReview };
+          return { id: x.id, name: shownName(x.domain, x.name), domain: x.domain, city: x.city, source: x.source, evidence: x.evidence, score: x.score, aiReason: x.aiReason, agentLog: x.agentLog, foundBy: f.foundBy ?? [], dataSources: f.dataSources, evidenceReview: f.evidenceReview, existing: !!x.existingSupplierId, barterWith: x.existingSupplierId ? barter.get(x.existingSupplierId) ?? [] : [], breakdown: x.breakdown ?? null, profile: profiles.get(x.domain) ?? null };
+        }),
       });
     })
 

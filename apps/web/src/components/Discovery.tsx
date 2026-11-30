@@ -299,6 +299,7 @@ export default function Discovery() {
                           {it.c.source.split("+").filter((src) => src !== "internal" && src !== "history").map((src) => (
                             <span key={src} className="inline-flex max-w-full items-center gap-1 rounded-md bg-surface/70 px-1.5 py-0.5 text-[10px] font-bold text-mist"><SourceLogo source={src === "serpapi" ? "google" : src} size={11} /><span className="truncate">{sourceLabel(src)}</span></span>
                           ))}
+                          {it.c.evidenceReview?.status === "needs_review" && <Chip tone="gold">نیازمند بررسی</Chip>}
                           {it.score === 0 && <span className="truncate text-[10px] font-extrabold text-rose-deep" title={it.c.aiReason ?? undefined}>{it.c.aiReason?.startsWith("رد شد") || it.c.aiReason?.startsWith("زیر حداقل") ? it.c.aiReason : "داده کافی برای امتیاز نبود"}</span>}
                         </div>
                       </>
@@ -358,6 +359,30 @@ export default function Discovery() {
             </header>
             <div className="scroll-thin flex-1 space-y-4 overflow-y-auto p-5">
               {detail.kind === "web" && detail.c.aiReason && <p className="flex items-start gap-1.5 text-[11.5px] font-bold leading-6 text-navy/80"><Sparkles size={12} className="mt-1 shrink-0 text-mint" /> {detail.c.aiReason}</p>}
+              {detail.kind === "web" && (detail.c.dataSources?.filter((d) => d.present).length ?? 0) > 0 && (
+                <div>
+                  <h4 className="mb-2 text-[10.5px] font-black tracking-wide text-mist">منبع داده‌ها</h4>
+                  <div className="flex flex-wrap gap-1.5">{detail.c.dataSources!.filter((d) => d.present).map((d) => <Chip key={d.id} tone={d.id === "ai_scoring" ? "vio" : "mist"}>{d.label}</Chip>)}</div>
+                </div>
+              )}
+              {detail.kind === "web" && detail.c.evidenceReview && (
+                <div>
+                  <h4 className="mb-2 text-[10.5px] font-black tracking-wide text-mist">اعتبارسنجی شواهد</h4>
+                  <p className="text-[11px] font-extrabold text-navy-deep">
+                    وضعیت: {detail.c.evidenceReview.status === "strong" ? "شواهد قوی" : detail.c.evidenceReview.status === "partial" ? "شواهد جزئی" : "نیازمند بررسی کارشناس"}
+                  </p>
+                  {detail.c.evidenceReview.documentedNotes.length > 0 && (
+                    <ul className="mt-2 space-y-1 text-[10.5px] font-bold leading-5 text-navy/85">
+                      {detail.c.evidenceReview.documentedNotes.map((n) => <li key={n}>• {n}</li>)}
+                    </ul>
+                  )}
+                  {detail.c.evidenceReview.inferredNotes.length > 0 && (
+                    <ul className="mt-2 space-y-1 text-[10.5px] font-bold leading-5 text-vio/90">
+                      {detail.c.evidenceReview.inferredNotes.map((n) => <li key={n}>↪ {n} <span className="text-mist">(استنباط)</span></li>)}
+                    </ul>
+                  )}
+                </div>
+              )}
               {detail.kind === "web" && (detail.c.foundBy?.length ?? 0) > 0 && (() => {
                 // هر عبارت یک ردیف؛ کنارش منبع‌هایی که با همان عبارت این فروشگاه را آوردند
                 const byQuery = new Map<string, string[]>();
@@ -443,7 +468,7 @@ interface WebState {
   job: { id: number; kind: string; status: "queued" | "running" | "done" | "failed" | "waiting_agent" | "cancelled"; query: string; log: string[]; aiScored: boolean; profileName: string | null; estimate: { usdTypical?: number } | null; costUsd: number | null; runs?: { source: string; found: number; error: string | null }[]; planned?: string[]; progress?: JobProgress | null; partialRun?: boolean; partialReason?: string | null; startedAt: string; finishedAt: string | null } | null;
   rejected: { id: number; name: string; domain: string; city: string | null; score: number }[];
   added: { id: string; name: string; domain: string; city: string | null; score: number; leadId: string | null }[];
-  candidates: { id: number; name: string; domain: string; city: string | null; source: string; evidence: string | null; score: number; aiReason: string | null; agentLog: AgentLog | null; existing: boolean; barterWith: BarterOrg[]; breakdown: BreakdownItem[] | null; profile: CompanyProfileDto | null; foundBy?: { source: string; query: string }[] }[];
+  candidates: { id: number; name: string; domain: string; city: string | null; source: string; evidence: string | null; score: number; aiReason: string | null; agentLog: AgentLog | null; existing: boolean; barterWith: BarterOrg[]; breakdown: BreakdownItem[] | null; profile: CompanyProfileDto | null; foundBy?: { source: string; query: string }[]; dataSources?: { id: string; label: string; present: boolean }[]; evidenceReview?: { status: "strong" | "partial" | "needs_review"; documentedNotes: string[]; inferredNotes: string[] } }[];
 }
 
 /** وضعیت زندهٔ هر منبع: در حال اجرا، موفق (با تعداد یافته‌ها) یا خطا؛ جایگزین خواندن لاگ متنی. */
