@@ -123,6 +123,34 @@ export function runningProgress() {
   };
 }
 
+/** دور تکمیلی: fresh صفر ولی found/ ranked بالا — شمارنده رادار نباید صفر شود. */
+export function supplementSaveProgress() {
+  return {
+    ...doneProgress(8, 20),
+    stages: {
+      ...doneProgress(8, 20).stages,
+      score: { state: "done", detail: "امتیازدهی", notes: [], startedAt: now - 120_000, endedAt: now - 90_000 },
+      save: { state: "active", detail: "جست‌وجوی تکمیلی (۲ از ۵)", notes: ["دور تکمیلی"], startedAt: now - 45_000 },
+      enrich: { state: "pending", notes: [] },
+    },
+    counts: { found: 22, fresh: 0, ranked: 14, saved: 8, requested: 20 },
+    adaptive: {
+      ephemeralQueries: ["عمده لوازم تحریر اداری"],
+      complementCount: 1,
+      supplementRound: 2,
+      supplementMax: 5,
+      stopCode: null,
+      stopMessage: null,
+    },
+    recent: [
+      { name: "پارسی کاغذ", domain: "pars-kaghaz.ir", source: "google" },
+      { name: "تحریر نو", domain: "tahrir-no.ir", source: "ai:openai/gpt-5-mini" },
+    ],
+    top: [],
+    outcome: undefined,
+  };
+}
+
 function jobBase(extra) {
   return {
     id: 9001,
@@ -170,6 +198,12 @@ export const SCENARIOS = {
     const progress = runningProgress();
     return baseDiscovery({
       ...jobBase({ status: "running", finishedAt: null, progress, costUsd: progress.costUsd, cost: progress.costDetail }),
+    });
+  },
+  supplementRound: () => {
+    const progress = supplementSaveProgress();
+    return baseDiscovery({
+      ...jobBase({ status: "running", finishedAt: null, progress, costUsd: progress.costUsd, cost: progress.costDetail, log: ["شروع کشف", "جست‌وجوی تکمیلی"] }),
     });
   },
   partial: () => {

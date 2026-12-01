@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { Check, ChevronDown, Globe, GitMerge, History, Inbox, FlaskConical, Link2, Loader2, Minus, Radar, Sparkles, X } from "lucide-react";
-import { DISCOVERY_STAGES, DISCOVERY_STAGE_LABELS, faNum, fmtUsdExact, formatJobSearchCredits, normalizeProgress, type DiscoveryStage, type JobProgress, type StageProgress } from "@triboon/shared";
+import { DISCOVERY_STAGES, DISCOVERY_STAGE_LABELS, discoveryRadarLabel, discoverySupplyMetrics, discoveryTargetFraction, faNum, fmtUsdExact, formatJobSearchCredits, normalizeProgress, type DiscoveryStage, type JobProgress, type StageProgress } from "@triboon/shared";
 import { CountUp, HoverTip, ScoreRing, colorFor } from "./ui";
 import { sourceLabel } from "../lib/scoring";
 
@@ -114,56 +114,201 @@ function Burst() {
   );
 }
 
-/* ---------- رادار مرکزی با قمرهای منبع ---------- */
-function Radar3({ keys, runs, found, live, reduce, label = "یافت‌شده" }: { keys: string[]; runs: Map<string, { found: number; error: string | null }>; found: number; live: boolean; reduce: boolean; label?: string }) {
-  const R = 66;
+/* ---------- رادار مرکزی (بصری) — شمارنده از props عملکردی همان قبلی است ---------- */
+const RADAR_C = 110;
+const RADAR_R = 98;
+
+function sourcePinState(r: { found: number; error: string | null } | undefined, live: boolean): "ok" | "fail" | "run" | "hide" {
+  if (!r) return live ? "run" : "hide";
+  if (r.error) return "fail";
+  if (r.found > 0) return "ok";
+  return live ? "run" : "hide";
+}
+
+function Radar3({
+  keys,
+  runs,
+  found,
+  live,
+  reduce,
+  label = "یافت‌شده",
+  targetFrac,
+  targetRequested,
+}: {
+  keys: string[];
+  runs: Map<string, { found: number; error: string | null }>;
+  found: number;
+  live: boolean;
+  reduce: boolean;
+  label?: string;
+  targetFrac?: number | null;
+  targetRequested?: number;
+}) {
+  const ringPct = targetFrac != null && targetFrac > 0 ? Math.min(1, targetFrac) : null;
+  const prevFound = useRef(found);
+  const [hitPulse, setHitPulse] = useState(false);
+  useEffect(() => {
+    if (reduce || found <= prevFound.current) {
+      prevFound.current = found;
+      return;
+    }
+    setHitPulse(true);
+    const t = setTimeout(() => setHitPulse(false), 700);
+    prevFound.current = found;
+    return () => clearTimeout(t);
+  }, [found, reduce]);
+
+  const pins = useMemo(() => {
+    const visible = keys
+      .map((k, i) => ({ k, i, r: runs.get(k), state: sourcePinState(runs.get(k), live) }))
+      .filter((x) => x.state !== "hide");
+    const n = visible.length || 1;
+    return visible.map((x, idx) => {
+      const deg = -90 + (360 / n) * idx;
+      const rad = (deg * Math.PI) / 180;
+      const rr = RADAR_R - 8;
+      return { ...x, x: RADAR_C + Math.cos(rad) * rr, y: RADAR_C + Math.sin(rad) * rr, deg };
+    });
+  }, [keys, runs, live]);
+
+  const blips = useMemo(() => {
+    const n = Math.min(7, found);
+    if (n <= 0) return [];
+    return Array.from({ length: n }, (_, i) => {
+      const a = ((i * 1.618033988749895) % 1) * Math.PI * 2 - Math.PI / 2;
+      const dist = 28 + (i % 4) * 12 + (i % 2) * 6;
+      return { id: i, cx: RADAR_C + Math.cos(a) * dist, cy: RADAR_C + Math.sin(a) * dist };
+    });
+  }, [found]);
+
+  const aria = `تأمین‌کننده یافت‌شده: ${faNum(found)}${targetRequested ? `، هدف کشف ${faNum(targetRequested)}` : ""}`;
+
   return (
-    <div className="relative mx-auto size-[168px] shrink-0" aria-hidden={false}>
-      {[0, 1, 2].map((i) => <span key={i} className="absolute rounded-full border border-vio/15" style={{ inset: 22 + i * 18 }} />)}
-      {live && !reduce && (
-        <span className="radar-sweep absolute rounded-full" style={{ inset: 22, background: "conic-gradient(from 0deg, transparent 0deg, transparent 250deg, color-mix(in oklab, var(--color-vio) 38%, transparent) 360deg)" }} />
-      )}
-      {live && !reduce && [0, 1].map((i) => <span key={i} className="absolute rounded-full border border-vio/40" style={{ inset: 56, animation: `pulse-ring 2.6s ease-out ${i * 1.3}s infinite` }} />)}
-      <div className="absolute inset-0 grid place-items-center">
-        <div className={`grid size-[78px] place-items-center rounded-full border border-vio/25 bg-panel text-center shadow-lg transition-shadow duration-500 ${live ? "shadow-[0_0_34px_-6px_var(--color-vio)]" : "shadow-[0_0_28px_-8px_var(--color-growth)]"}`}>
-          <motion.div key={found} initial={reduce ? false : { scale: 1.18 }} animate={{ scale: 1 }} transition={{ duration: 0.35, ease: EASE }} className="leading-tight">
-            <div className="text-[22px] font-black text-navy-deep"><CountUp value={found} /></div>
-            <div className="text-[9.5px] font-extrabold text-mist">{label}</div>
+    <div className="discovery-radar relative mx-auto w-[min(100%,11.5rem)] shrink-0 overflow-visible px-1.5 py-0.5 sm:w-[13.75rem] sm:px-2" role="img" aria-label={aria}>
+      <div
+        className={`pointer-events-none absolute inset-[6%] rounded-full bg-gradient-to-b from-vio/12 via-transparent to-growth/10 blur-2xl dark:from-vio/20 dark:to-growth/15 ${live ? "opacity-100" : "opacity-70"}`}
+        aria-hidden
+      />
+      <div className="relative aspect-square w-full overflow-visible">
+        <svg viewBox="0 0 220 220" className="size-full overflow-visible" aria-hidden>
+          <defs>
+            <linearGradient id="discoveryRadarProg" x1="20%" y1="80%" x2="80%" y2="20%">
+              <stop offset="0%" stopColor="var(--color-vio)" />
+              <stop offset="100%" stopColor="var(--color-growth)" />
+            </linearGradient>
+          </defs>
+          {Array.from({ length: 72 }, (_, i) => {
+            const a = (i / 72) * Math.PI * 2 - Math.PI / 2;
+            const major = i % 6 === 0;
+            const r0 = major ? RADAR_R - 6 : RADAR_R - 3;
+            const r1 = RADAR_R;
+            return (
+              <line
+                key={i}
+                x1={RADAR_C + Math.cos(a) * r0}
+                y1={RADAR_C + Math.sin(a) * r0}
+                x2={RADAR_C + Math.cos(a) * r1}
+                y2={RADAR_C + Math.sin(a) * r1}
+                stroke="currentColor"
+                className={major ? "text-navy/22 dark:text-mist/30" : "text-navy/10 dark:text-mist/15"}
+                strokeWidth={major ? 1.2 : 0.75}
+              />
+            );
+          })}
+          {[34, 52, 70, 86].map((r) => (
+            <circle key={r} cx={RADAR_C} cy={RADAR_C} r={r} fill="none" stroke="currentColor" className="text-navy/8 dark:text-mist/12" strokeWidth="0.75" />
+          ))}
+          <line x1={RADAR_C} y1={18} x2={RADAR_C} y2={202} stroke="currentColor" className="text-navy/6 dark:text-mist/10" strokeWidth="0.5" />
+          <line x1={18} y1={RADAR_C} x2={202} y2={RADAR_C} stroke="currentColor" className="text-navy/6 dark:text-mist/10" strokeWidth="0.5" />
+          <circle cx={RADAR_C} cy={RADAR_C} r={RADAR_R} fill="none" stroke="currentColor" className="text-navy/10 dark:text-mist/18" strokeWidth="9" />
+          {ringPct != null ? (
+            <circle
+              cx={RADAR_C}
+              cy={RADAR_C}
+              r={RADAR_R}
+              fill="none"
+              stroke="url(#discoveryRadarProg)"
+              strokeWidth="9"
+              strokeLinecap="round"
+              pathLength={1}
+              strokeDasharray={`${ringPct} 1`}
+              transform={`rotate(-90 ${RADAR_C} ${RADAR_C})`}
+            />
+          ) : null}
+          {blips.map((b) => (
+            <g key={b.id}>
+              <circle cx={b.cx} cy={b.cy} r="5" className="fill-vio/25" />
+              <circle cx={b.cx} cy={b.cy} r="2.2" className="fill-mint dark:fill-growth shadow-sm" />
+            </g>
+          ))}
+        </svg>
+        {live && !reduce && (
+          <div className="pointer-events-none absolute inset-0 grid place-items-center" aria-hidden>
+            <div className="radar-sweep-smooth absolute size-[86%] rounded-full bg-[conic-gradient(from_0deg,transparent_0deg,transparent_300deg,color-mix(in_oklab,var(--color-vio)_42%,transparent)_360deg)] opacity-80 dark:opacity-90" />
+          </div>
+        )}
+        {hitPulse && !reduce && (
+          <span className="discovery-radar-found-pulse pointer-events-none absolute inset-[18%] rounded-full border-2 border-growth/50" aria-hidden />
+        )}
+        <div className="absolute inset-0 grid place-items-center">
+          <motion.div
+            key={found}
+            initial={reduce ? false : { scale: 1.08 }}
+            animate={{ scale: 1 }}
+            transition={{ duration: 0.4, ease: EASE }}
+            className={`grid aspect-square size-[min(72%,7.35rem)] place-items-center rounded-full border border-vio/20 bg-panel/95 text-center shadow-[0_0_40px_-8px_var(--color-vio)] backdrop-blur-[2px] dark:border-vio/35 dark:bg-panel/92 dark:shadow-[0_0_48px_-10px_var(--color-vio)] ${live ? "ring-1 ring-vio/15" : "ring-1 ring-growth/15"}`}
+          >
+            <div className="flex max-w-[85%] flex-col items-center justify-center px-1">
+              <div className="text-[clamp(1.75rem,5vw,2rem)] font-black leading-none tracking-tight text-navy-deep tabular-nums dark:text-ink">
+                <CountUp value={found} />
+              </div>
+              <p className="mt-1.5 text-center text-[9px] font-extrabold leading-[1.35] text-mist sm:text-[9.5px] dark:text-mist/90">تأمین‌کننده یافت‌شده</p>
+              {targetRequested != null && targetRequested > 0 ? (
+                <p className="mt-1 text-center text-[8.5px] font-bold leading-snug text-vio dark:text-growth-deep">
+                  <span className="text-mist dark:text-mist/85">هدف کشف:</span>{" "}
+                  <span className="font-black text-navy-deep dark:text-growth">{faNum(targetRequested)}</span>
+                </p>
+              ) : (
+                <p className="mt-0.5 text-[8.5px] font-bold text-mist/80">{label}</p>
+              )}
+            </div>
           </motion.div>
         </div>
+        {pins.map(({ k, r, state, x, y }) => (
+          <HoverTip key={k} text={`${sourceLabel(k)}${r?.error ? `: ${r.error}` : r && r.found > 0 ? ` · ${faNum(r.found)}` : live ? " · در حال جست‌وجو" : ""}`} side="top">
+            <span
+              className={`absolute z-10 grid size-7 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full border-2 text-[9px] font-black shadow-md transition-colors ${
+                state === "ok" ? "border-growth/50 bg-growth/20 text-growth-deep dark:bg-growth/25" : state === "fail" ? "border-rose-soft/50 bg-rose-soft/15 text-rose-deep" : "border-vio/40 bg-vio/12 text-vio"
+              }`}
+              style={{ left: `${(x / 220) * 100}%`, top: `${(y / 220) * 100}%` }}
+            >
+              {state === "ok" ? faNum(r!.found) : state === "fail" ? <X size={11} strokeWidth={3} /> : <Loader2 size={11} className="animate-spin" />}
+            </span>
+          </HoverTip>
+        ))}
       </div>
-      {/* قمرها: منبع‌ها دور رادار می‌چرخند و هر کدام نتیجهٔ خودش را نشان می‌دهد */}
-      <div className={`absolute inset-0 ${live && !reduce ? "animate-orbit" : ""}`}>
-        {keys.map((k, i) => {
-          const a = (360 / keys.length) * i;
-          const r = runs.get(k);
-          const state = r ? (r.error ? "fail" : "ok") : live ? "run" : "skip";
-          const tone = state === "ok" ? "border-growth bg-growth/15 text-growth-deep" : state === "fail" ? "border-rose-soft bg-rose-soft/15 text-rose-deep" : state === "run" ? "border-vio bg-vio/10 text-vio" : "border-navy/20 text-mist";
-          return (
-            <div key={k} className="absolute start-1/2 top-1/2 size-0" style={{ transform: `rotate(${a}deg) translateY(-${R}px)` }}>
-              <div style={{ transform: `rotate(${-a}deg)` }}>
-                <div className={live && !reduce ? "animate-orbit-rev" : ""}>
-                  <motion.span initial={reduce ? false : { scale: 0 }} animate={{ scale: 1 }} transition={{ type: "spring", stiffness: 300, damping: 20, delay: i * 0.08 }} title={`${sourceLabel(k)}${r?.error ? `: ${r.error}` : r ? ` · ${faNum(r.found)}` : ""}`}
-                    className={`-ms-3.5 -mt-3.5 grid size-7 place-items-center rounded-full border-2 bg-panel text-[10px] font-black ${tone}`}>
-                    {state === "ok" ? faNum(r!.found) : state === "fail" ? <X size={12} strokeWidth={3} /> : state === "run" ? <Loader2 size={12} className="animate-spin" /> : <Minus size={12} />}
-                  </motion.span>
-                </div>
-              </div>
-            </div>
-          );
-        })}
-      </div>
+      {live ? (
+        <p className="mt-1.5 flex items-center justify-center gap-1.5 text-[9.5px] font-extrabold text-vio">
+          <Radar size={11} className="shrink-0 opacity-80" />
+          در حال اسکن منابع
+        </p>
+      ) : (
+        <p className="mt-1.5 h-[14px]" aria-hidden />
+      )}
     </div>
   );
 }
 
 /* ---------- تیکر فروشگاه‌ها و برترین‌ها ---------- */
-function Ticker({ p }: { p: JobProgress }) {
+function Ticker({ p, supplyCount }: { p: JobProgress; supplyCount: number }) {
   const showTop = p.stages.score.state === "done" && p.top.length > 0;
   const items = showTop ? [] : [...p.recent].reverse().slice(0, 5);
   return (
-    <div className="min-w-0 flex-1" aria-live="off">
-      <h4 className="mb-2 flex items-center gap-1.5 text-[11px] font-black text-navy-deep">{showTop ? <><Sparkles size={12} className="text-vio" /> برترین‌ها تا اینجا</> : <><Radar size={12} className="text-vio" /> تأمین‌کننده‌های یافت‌شده</>}</h4>
+    <div className="min-w-0 flex-1" aria-live="polite">
+      <h4 className="mb-2 flex flex-wrap items-center gap-1.5 text-[11px] font-black text-navy-deep">
+        {showTop ? <><Sparkles size={12} className="text-vio" /> برترین‌ها تا اینجا</> : <><Radar size={12} className="text-vio" /> تأمین‌کننده‌های یافت‌شده</>}
+        {supplyCount > 0 ? <span className="rounded-full bg-navy/6 px-2 py-0.5 text-[10px] font-extrabold text-navy">{faNum(supplyCount)}</span> : null}
+      </h4>
       <ul className="space-y-1.5">
         <AnimatePresence initial={false} mode="popLayout">
           {showTop
@@ -252,6 +397,9 @@ export function DiscoveryStage({ job, onCancel, cancelling, metricsInParent = fa
   const activeFrac = active && p.stages[active].total ? (p.stages[active].done ?? 0) / p.stages[active].total! : 0;
   const overall = job.status === "done" ? 1 : Math.min(1, (doneCount + (active ? Math.max(0.15, activeFrac) : 0)) / Math.max(1, visible.length));
   const justFinished = wasLive.current && !live && job.status === "done";
+  const supply = discoverySupplyMetrics(p);
+  const radarLabel = discoveryRadarLabel(p);
+  const targetFrac = discoveryTargetFraction(p);
 
   /* خلاصهٔ جمع‌شده */
   if (!open && !live) {
@@ -328,8 +476,8 @@ export function DiscoveryStage({ job, onCancel, cancelling, metricsInParent = fa
 
       {/* رادار + تیکر */}
       <div className="flex flex-col items-stretch gap-4 sm:flex-row sm:items-center">
-        <Radar3 keys={keys} runs={runs} found={p.counts.saved ?? p.counts.fresh ?? p.counts.found} live={live} reduce={reduce} label={p.counts.saved != null ? "ذخیره‌شده" : "یافت‌شده"} />
-        <Ticker p={p} />
+        <Radar3 keys={keys} runs={runs} found={supply.uniqueFound} live={live} reduce={reduce} label={radarLabel} targetFrac={targetFrac} targetRequested={supply.requested} />
+        <Ticker p={p} supplyCount={supply.uniqueFound} />
       </div>
 
       {/* خط وضعیت جاری (برای صفحه‌خوان هم اعلام می‌شود) */}
@@ -354,7 +502,7 @@ export function useDemoJob(enabled: boolean): StageJob | null {
   const [t, setT] = useState(0);
   useEffect(() => {
     if (!enabled) return;
-    const id = setInterval(() => setT((x) => (x >= 46 ? 0 : x + 1)), 700);
+    const id = setInterval(() => setT((x) => (x >= 50 ? 0 : x + 1)), 700);
     return () => clearInterval(id);
   }, [enabled]);
   return useMemo(() => {
@@ -366,14 +514,20 @@ export function useDemoJob(enabled: boolean): StageJob | null {
       return { state, detail: state === "pending" ? undefined : state === "active" ? detail : skip ? "خواندن سایت‌ها در این پروفایل خاموش است" : detail, startedAt: t >= from ? now - (t - from) * 700 : undefined, endedAt: t >= to ? now - (t - to) * 700 : undefined, done: state === "active" ? prog : state === "done" ? total : undefined, total, notes: t >= from ? [`یادداشت نمونهٔ مرحلهٔ ${DISCOVERY_STAGE_LABELS[k]}`] : [] };
     };
     const shops = [["فروشگاه نمونهٔ یک", "demo-one.ir"], ["دفتر و تحریر الف", "alef-tahrir.com"], ["بازار نوشت‌افزار", "nevesht.shop"], ["پارس خودکار", "pars-pen.ir"], ["دفتر مشق نو", "moshgh-no.ir"], ["کاغذ ایرانیان", "kaghaz-iranian.com"]];
-    const found = Math.min(shops.length * 3, Math.max(0, (t - 1) * 2));
-    const recent = shops.slice(0, Math.min(shops.length, Math.floor(found / 2))).map(([name, domain], i) => ({ name, domain, source: i % 2 ? "ai:openai/gpt-5.6-luna" : "google" }));
+    const requested = 12;
+    const found = Math.min(shops.length * 4, Math.max(0, (t - 1) * 2));
+    const supplementLive = t >= 38;
+    const fresh = supplementLive ? 0 : t >= 19 ? found : 0;
+    const savedLive = supplementLive ? Math.min(requested, Math.max(0, Math.floor((t - 37) * 1.5))) : undefined;
+    const recent = shops.slice(0, Math.min(shops.length, Math.max(1, Math.floor(found / 2)))).map(([name, domain], i) => ({ name, domain, source: i % 2 ? "ai:openai/gpt-5.6-luna" : "google" }));
     const progress: JobProgress = {
-      stages: { history: st("history", 0, 1, "بررسی تأمین‌کننده‌های قبلی"), search: st("search", 1, 14, "۳ منبع در حال جست‌وجو", 3), merge: st("merge", 14, 19, "یکتاسازی بر اساس دامنه"), sites: st("sites", 19, 19, "", undefined, true), score: st("score", 19, 34, "پرسش هوشمند از مدل", 4), seo: st("seo", 34, 37, "جست‌وجوی رپورتاژ و بک‌لینک", 3), save: st("save", 37, 40, "ذخیره در صف تأیید"), enrich: st("enrich", 40, 44, "تحقیق دربارهٔ شرکت‌های برتر") },
-      counts: { found, fresh: t >= 19 ? found : 0, ranked: t >= 36 ? shops.length : 0 }, recent,
+      stages: { history: st("history", 0, 1, "بررسی تأمین‌کننده‌های قبلی"), search: st("search", 1, 14, "۳ منبع در حال جست‌وجو", 3), merge: st("merge", 14, 19, "یکتاسازی بر اساس دامنه"), sites: st("sites", 19, 19, "", undefined, true), score: st("score", 19, 34, "پرسش هوشمند از مدل", 4), seo: st("seo", 34, 37, "جست‌وجوی رپورتاژ و بک‌لینک", 3), save: st("save", 37, 46, supplementLive ? "دور تکمیلی" : "ذخیره در صف تأیید"), enrich: st("enrich", 46, 50, "تحقیق دربارهٔ شرکت‌های برتر") },
+      counts: { found, fresh, ranked: t >= 36 ? Math.max(found, shops.length) : 0, saved: savedLive, requested },
+      adaptive: supplementLive ? { ephemeralQueries: ["عمده‌فروشی لوازم اداری"], complementCount: 1, supplementRound: Math.min(3, t - 37), supplementMax: 5, stopCode: null, stopMessage: null } : undefined,
+      recent,
       top: t >= 36 ? shops.slice(0, 3).map(([name, domain], i) => ({ name, domain, score: 82 - i * 9 })) : [], costUsd: t > 3 ? 0.012 * t : 0, startedAt: now - t * 700, updatedAt: now,
     };
-    const done = t >= 44;
+    const done = t >= 50;
     return {
       status: done ? "done" : "running", startedAt: new Date(now - t * 700).toISOString(), finishedAt: done ? new Date(now).toISOString() : null, progress,
       planned: ["google", "ai:openai/gpt-5.6-luna", "torob"],

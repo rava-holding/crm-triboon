@@ -746,6 +746,7 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   applyRankedFreshYields(ranked, phraseYields, cfg.minScore);
   let savedCount = ranked.length ? await insertRanked(ranked, cfg.maxResults) : 0;
   applySavedYields(ranked.slice(0, savedCount), phraseYields);
+  if (savedCount > 0) tracker.counts({ saved: savedCount, ranked: Math.max(tracker.p.counts.ranked, ranked.length) });
 
   if (savedCount < cfg.maxResults && significantShortage(savedCount, cfg.maxResults) && !signal.aborted) {
     await runComplementOnce("پس از جست‌وجوی اصلی");
@@ -833,6 +834,15 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
       }
     }
   const supplementRaws = [...extraBy.values()].filter((r) => !knownLive.has(r.domain));
+    if (supplementRaws.length) {
+      tracker.counts({ found: tracker.p.counts.found + supplementRaws.length });
+      tracker.recent(
+        supplementRaws
+          .filter((r) => !isMarketplace(r.domain) && !isForeignDomain(r.domain))
+          .slice(0, 4)
+          .map((r) => ({ name: r.name, domain: r.domain, source: r.sources[0] ?? "supplement" })),
+      );
+    }
     if (!supplementRaws.length) {
       staleYieldRounds++;
       log("جست‌وجوی تکمیلی دامنهٔ تازهٔ قابل‌ذخیره نیاورد");
@@ -862,6 +872,7 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
     const added = await insertRanked(supRanked, cfg.maxResults - savedCount);
     applySavedYields(supRanked.slice(0, added), phraseYields);
     savedCount += added;
+    tracker.counts({ saved: savedCount, ranked: Math.max(tracker.p.counts.ranked, savedCount) });
     log(`تکمیلی: ${faNum(added)} کاندید تازه ذخیره شد (جمع این اجرا ${faNum(savedCount)} از ${faNum(cfg.maxResults)})`);
     if (added === 0) {
       staleYieldRounds++;
