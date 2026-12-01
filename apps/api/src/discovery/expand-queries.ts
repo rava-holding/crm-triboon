@@ -22,5 +22,5 @@ export function maybeExpandSavedBuyQueries(saved: string[], req: RequestForQuery
     for (const k of p.keywords.slice(0, 2)) push(k);
   }
   const expanded = cleanQueries([only, ...extras]);
-  return expanded.length > saved.length ? expanded.slice(0, 8) : saved;
+  return expanded.length > saved.length ? expanded : saved;
 }

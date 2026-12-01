@@ -10,6 +10,8 @@ import { AI_BATCH } from "../scoring/rank";
 import { listAiModels } from "./aisearch";
 import { collectInternalCandidates } from "./history";
 import { AI_MAX_PHRASES } from "./aisearch";
+import { buildQueryUsagePlan } from "./query-phrases";
+import { loadRequestForQuery } from "./queries";
 
 /**
  * برآورد هزینهٔ دلاریِ یک کشف پیش از شروع. هر مرحلهٔ پولی جدا حساب می‌شود:
@@ -40,7 +42,9 @@ const DEFAULT_CANDIDATES = 60;
 
 const round = (n: number) => Math.round(n * 1e4) / 1e4;
 
-export async function estimateDiscovery(deps: AppDeps, requestId: number, cfg: ScoringConfig, opts: { phrases?: number; generateQueries?: boolean; queryModel?: string; scoringModel?: string; profileModel?: string } = {}): Promise<Estimate> {
+const fillTpl = (tpl: string, product: string) => tpl.replace(/\{product\}/g, product).trim();
+
+export async function estimateDiscovery(deps: AppDeps, requestId: number, cfg: ScoringConfig, opts: { phrases?: number; queryList?: string[]; generateQueries?: boolean; queryModel?: string; scoringModel?: string; profileModel?: string } = {}): Promise<Estimate> {
   const { db } = deps;
   const ai = await aiConfig(deps);
   if (!ai) return { usdMin: 0, usdTypical: 0, usdMax: 0, basis: "price", items: [] };
@@ -71,14 +75,24 @@ export async function estimateDiscovery(deps: AppDeps, requestId: number, cfg: S
   const qModel = opts.queryModel ?? (await queryModelOverride(deps)) ?? ai.model;
   if (opts.generateQueries) add("query_gen", "ساخت عبارت‌های جست‌وجو", qModel, 1, history("query_gen", qModel), byTokens(qModel, 700, 200), 900);
 
-  // جست‌وجوی هوش مصنوعی: هر مدل یک بار (همراه وب‌سرچ)
+  let aiPhraseCalls = Math.max(1, Math.min(AI_MAX_PHRASES, opts.phrases ?? 4));
+  if (opts.queryList?.length) {
+    const forQuery = await loadRequestForQuery(deps, requestId);
+    if (forQuery) {
+      const seed = opts.queryList[0] ?? forQuery.title;
+      const webQueries = [...opts.queryList, ...cfg.extraQueries.map((t) => fillTpl(t, seed)).filter(Boolean)];
+      const reach = !!(await readSetting(db, "reach.enabled"));
+      const usage = buildQueryUsagePlan(opts.queryList, webQueries, forQuery, {
+        torob: !!cfg.sources.torob, emalls: !!(cfg.sources.emalls && (await readSetting(db, "discovery.emallsEnabled"))), google: !!cfg.sources.google, reach: !!(cfg.sources.web && reach), ai: !!(cfg.sources.ai && cfg.sources.aiModels.length),
+      });
+      aiPhraseCalls = Math.max(1, usage.ai);
+    }
+  }
   if (cfg.sources.ai && cfg.sources.aiModels.length) {
     for (const m of cfg.sources.aiModels) {
-      // مدل‌ها با نام خودشان در ai_usage می‌نشینند (گاهی با پسوند نسخه)؛ پیشوند را هم قبول می‌کنیم
       const hist = history("ai_search", m) ?? (() => { const r = rows.find((x) => x.purpose === "ai_search" && x.model.startsWith(m) && x.n >= MIN_HISTORY && Number(x.avg) > 0); return r ? Number(r.avg) : null; })();
-      // هر عبارت یک پرسش جداست؛ سابقهٔ ai_search میانگین هر پرسش با ۸ نتیجهٔ وب است و برای تعداد دیگر معتبر نیست
       const webResults = cfg.sources.webResults ?? WEB_RESULTS_DEFAULT;
-      add(`ai_search:${m}`, `جست‌وجوی هوش مصنوعی «${m}»`, m, Math.max(1, Math.min(AI_MAX_PHRASES, opts.phrases ?? 4)), webResults === WEB_RESULTS_DEFAULT ? hist : null, byTokens(m, 6000, 1500) + WEB_PLUGIN_USD_PER_RESULT * webResults, 6000 + 1500 + 700 * webResults);
+      add(`ai_search:${m}`, `جست‌وجوی هوش مصنوعی «${m}»`, m, aiPhraseCalls, webResults === WEB_RESULTS_DEFAULT ? hist : null, byTokens(m, 6000, 1500) + WEB_PLUGIN_USD_PER_RESULT * webResults, 6000 + 1500 + 700 * webResults);
     }
   }
 

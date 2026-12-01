@@ -16,6 +16,7 @@ import { ProgressTracker } from "./progress";
 import { MARKETPLACE_QUERIES, cleanQueries, loadRequestForQuery, resolveQueries } from "./queries";
 import { maybeExpandSavedBuyQueries } from "./expand-queries";
 import { augmentQueriesForProfile, inferNeedSearchProfile } from "./need-strategy";
+import { buildQueryUsagePlan, flattenReachSearches, formatGoogleSearchPhrase, pickAiSearchQueries, pickMarketplaceQueries } from "./query-phrases";
 import { discoveryUserMessage } from "./discovery-errors";
 import { loadNeed } from "../scoring/need";
 import { enrichManyNow, loadProfileNames } from "./enrich";
@@ -236,13 +237,13 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
     const expanded = maybeExpandSavedBuyQueries(cleanQueries(req.searchQueries), req);
     if (expanded.length > queries.length) queries = expanded;
   }
+  const needProfile = inferNeedSearchProfile(req, req.purpose);
   let needAwareNote: string | null = null;
   if ((await readSetting(db, "discovery.needAwareQueries")) === true) {
-    const profile = inferNeedSearchProfile(req, req.purpose);
-    const augmented = augmentQueriesForProfile(req, queries, profile);
+    const augmented = augmentQueriesForProfile(req, queries, needProfile);
     if (augmented.length > queries.length) {
-      needAwareNote = `نوع نیاز: ${profile} — ${faNum(augmented.length - queries.length)} عبارت مکمل به جست‌وجو اضافه شد (عبارت‌های کاربر بدون تغییر).`;
-      queries = augmented;
+      needAwareNote = `نوع نیاز: ${needProfile} — ${faNum(augmented.length - queries.length)} عبارت مکمل به جست‌وجو اضافه شد (عبارت‌های کاربر بدون تغییر).`;
+      queries = cleanQueries(augmented);
     }
   }
   let rankedSnapshot: ReturnType<typeof rankAll> | null = null;
@@ -275,7 +276,7 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   const overBudget = async () => budgetUsd > 0 && (await jobSpendUsd(db, jobId)) > budgetUsd;
   if (job.attempts > 1) log(`ادامهٔ کشف (تلاش ${faNum(job.attempts)})`);
   if (needAwareNote) log(needAwareNote);
-  log(`عبارت‌های جست‌وجو: ${queries.join("، ")}`);
+  log(`عبارت‌های جست‌وجو (${faNum(queries.length)}): ${queries.join("، ")}`);
 
   try {
   /* ---- مرحلهٔ اول: تأمین‌کننده‌های قبلی (تهاتر با ما یا یکتانت) پیش از هر جست‌وجوی بیرونی ---- */
@@ -307,15 +308,24 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   // عبارت‌های جست‌وجوی وب: خود نیاز + عبارت‌های اضافهٔ پروفایل (مثلاً «عمده {product}»)
   const webQueries = [...queries, ...cfg.extraQueries.map((t) => fillQuery(t, query)).filter(Boolean)];
   const extra = String(await readSetting(db, "discovery.extraSearchUrl") ?? "").trim();
+  const marketplaceQs = pickMarketplaceQueries(queries, req, MARKETPLACE_QUERIES);
+  const aiQueries = pickAiSearchQueries(queries);
+  const reachEnabled = !!(await readSetting(db, "reach.enabled"));
+  const usagePlan = buildQueryUsagePlan(queries, webQueries, req, {
+    torob: !!src.torob, emalls: !!(src.emalls && (await readSetting(db, "discovery.emallsEnabled"))), google: !!src.google, reach: !!(src.web && reachEnabled), ai: !!(src.ai && src.aiModels.length),
+  });
+  if (queries.length !== usagePlan.ai && src.ai) log(`جست‌وجوی هوش مصنوعی: ${faNum(usagePlan.ai)} عبارت منتخب از ${faNum(queries.length)} (${usagePlan.aiPhrases.join("، ")})`);
+  if (src.torob && marketplaceQs.length) log(`ترب: ${faNum(marketplaceQs.length)} عبارت (${marketplaceQs.join("، ")})`);
+  if (src.emalls && marketplaceQs.length) log(`ایمالز: ${faNum(marketplaceQs.length)} عبارت (${marketplaceQs.join("، ")})`);
 
   /* ---- منبع‌ها: هر کدام یک کار مستقل با مهلت خودش ---- */
   const tasks: SourceTask[] = [];
   let aiNeed: Awaited<ReturnType<typeof loadRequestForQuery>> = null;
   const knownDomains = await loadKnownDomainsForRequest(db, requestId);
-  const aiTask = (m: string): SourceTask => ({ key: `ai:${m}`, group: "ai", label: `هوش مصنوعی «${m}»`, timeoutMs: aiSourceDeadlineMs(), run: (sig, onCost) => searchWithAiModel(deps, m, aiNeed!, queries, requestId, log, { signal: sig, jobId, onCost, webResults: src.webResults, resultTarget: cfg.maxResults, knownDomains, onShops: (shops) => showLive(shops, `ai:${m}`) }) });
+  const aiTask = (m: string): SourceTask => ({ key: `ai:${m}`, group: "ai", label: `هوش مصنوعی «${m}»`, timeoutMs: aiSourceDeadlineMs(), run: (sig, onCost) => searchWithAiModel(deps, m, aiNeed!, aiQueries, requestId, log, { signal: sig, jobId, onCost, webResults: src.webResults, resultTarget: cfg.maxResults, knownDomains, onShops: (shops) => showLive(shops, `ai:${m}`) }) });
   if (src.torob) tasks.push({ key: "torob", group: "torob", label: "ترب", timeoutMs: sourceDeadlineMs(), run: async (sig) => {
     const out: FoundShop[] = [];
-    for (const q of queries.slice(0, MARKETPLACE_QUERIES)) {
+    for (const q of marketplaceQs) {
       try { out.push(...await searchTorob(q, { products, shopsPerProduct, category: req.torobRef, signal: sig }, log)); }
       catch (e) { if (sig.aborted) throw sig.reason; log(`ترب: ${e instanceof Error ? e.message : "خطا"}`); }
     }
@@ -323,7 +333,7 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   } });
   if (src.emalls && (await readSetting(db, "discovery.emallsEnabled"))) tasks.push({ key: "emalls", group: "emalls", label: "ایمالز", timeoutMs: sourceDeadlineMs(), run: async (sig) => {
     const out: FoundShop[] = [];
-    for (const q of queries.slice(0, MARKETPLACE_QUERIES)) {
+    for (const q of marketplaceQs) {
       try { out.push(...await searchEmalls(q, { products, shopsPerProduct, category: req.emallsRef, signal: sig }, log)); }
       catch (e) { if (sig.aborted) throw sig.reason; log(`ایمالز: ${e instanceof Error ? e.message : "خطا"}`); }
     }
@@ -332,18 +342,23 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   if (src.google) tasks.push({ key: "google", group: "google", label: "گوگل", timeoutMs: sourceDeadlineMs(), run: async (sig) => {
     const out: FoundShop[] = [];
     for (const q of webQueries) {
-      try { const hits = await searchWeb(deps, q, log, sig, { requestId, jobId, excludeDomains: knownDomains }); hits.forEach((x, i) => { x.rank = i; }); out.push(...hits); }
+      try {
+        const hits = await searchWeb(deps, q, log, sig, { requestId, jobId, excludeDomains: knownDomains, searchText: formatGoogleSearchPhrase(q, needProfile) });
+        hits.forEach((x, i) => { x.rank = i; }); out.push(...hits);
+      }
       catch (e) { if (sig.aborted) throw sig.reason; log(`گوگل «${q}»: ${e instanceof Error ? e.message : "خطا"}`); }
     }
     return out;
   } });
-  if (src.web && (await readSetting(db, "reach.enabled"))) tasks.push({ key: "web", group: "web", label: "جست‌وجوی وب", timeoutMs: sourceDeadlineMs(), run: async (sig) => {
+  if (src.web && reachEnabled) tasks.push({ key: "web", group: "web", label: "جست‌وجوی وب", timeoutMs: sourceDeadlineMs(), run: async (sig) => {
     const out: FoundShop[] = [];
-    for (const q of webQueries) {
+    const reachList = flattenReachSearches(webQueries, needProfile);
+    log(`جست‌وجوی وب (Exa): ${faNum(reachList.length)} جست‌وجو از ${faNum(webQueries.length)} عبارت`);
+    for (const rq of reachList) {
       try {
-        const hits = (await raceAbort(sig, Promise.all([reachSearch(`خرید ${q}`, 8), reachSearch(`فروشگاه اینترنتی ${q}`, 8)]))).flat().filter((h) => h.url).map((h) => ({ link: h.url!, title: h.title ?? "" }));
-        const shops = hitsToShops(hits, "web", q);
-        log(`جست‌وجوی وب (Exa) «${q}»: ${faNum(shops.length)} دامنه`);
+        const hits = (await raceAbort(sig, reachSearch(rq, 8))).filter((h) => h.url).map((h) => ({ link: h.url!, title: h.title ?? "" }));
+        const shops = hitsToShops(hits, "web", rq);
+        log(`جست‌وجوی وب (Exa) «${rq}»: ${faNum(shops.length)} دامنه`);
         out.push(...shops);
       } catch (e) { if (sig.aborted) throw sig.reason; log(`جست‌وجوی وب: ${e instanceof Error ? e.message : "خطا"}`); }
     }
@@ -639,7 +654,7 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
     log(`جست‌وجوی تکمیلی (${faNum(supplementRound)} از ۲) برای رسیدن به ${faNum(cfg.maxResults)} نتیجهٔ وب · «${q}»`);
     const extraFound: FoundShop[] = [];
     if (src.google) {
-      try { extraFound.push(...await searchWeb(deps, q, log, signal, { requestId, jobId, excludeDomains: [...knownLive] })); } catch (e) {
+      try { extraFound.push(...await searchWeb(deps, q, log, signal, { requestId, jobId, excludeDomains: [...knownLive], searchText: formatGoogleSearchPhrase(q, needProfile) })); } catch (e) {
         if (signal.aborted) throw signal.reason;
         log(`تکمیلی گوگل: ${e instanceof Error ? e.message : "خطا"}`);
       }

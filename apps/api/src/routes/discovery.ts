@@ -29,6 +29,7 @@ import { HTTPException } from "hono/http-exception";
 import { enrichMany, enrichTopCandidates, loadProfileNames, loadProfiles, syncProfileContacts } from "../discovery/enrich";
 import { suggestSupplierProducts } from "../catalog/tagging";
 import { cleanQueries, loadRequestForQuery, prepareQueries, resolveQueries, suggestQueries } from "../discovery/queries";
+import { buildQueryUsagePlan } from "../discovery/query-phrases";
 import { OverridesSchema } from "../scoring/schema";
 import { estimateDiscovery, dailyCapRemainingUsd } from "../discovery/estimate";
 import { generateQuestions } from "../discovery/clarify";
@@ -115,7 +116,7 @@ export function discoveryRoutes(deps: AppDeps) {
       await attachPreJobAiUsage(deps, jobId, requestId, plan.usageRecordIds);
       let estimate: Awaited<ReturnType<typeof estimateDiscovery>> | null = null;
       if (acceptedUsd !== undefined) {
-        estimate = await estimateDiscovery(deps, requestId, runCfg, { phrases: plan.queries.length, queryModel, scoringModel: models?.scoring, profileModel: models?.profile });
+        estimate = await estimateDiscovery(deps, requestId, runCfg, { phrases: plan.queries.length, queryList: plan.queries, queryModel, scoringModel: models?.scoring, profileModel: models?.profile });
         if (estimate.usdTypical > acceptedUsd * 1.5 + 0.01) {
           await requestCancel(db, jobId);
           throw new HTTPException(409, { res: Response.json({ error: "هزینهٔ احتمالی کشف از مقداری که تأیید کردید بیشتر شده؛ دوباره تأیید کنید", needsConfirm: true, estimate }, { status: 409 }) });
@@ -145,7 +146,13 @@ export function discoveryRoutes(deps: AppDeps) {
       const problems = await searchModelProblems(db);
       const plan = await prepareQueries(deps, requestId, forQuery, false, { model: queryModel });
       const questions = plan.specific ? null : await generateQuestions(deps, requestId, forQuery, plan.reason, { model: queryModel });
-      const estimate = await estimateDiscovery(deps, requestId, cfg, { phrases: plan.queries.length || undefined, generateQueries: !plan.specific, queryModel, scoringModel: models?.scoring, profileModel: models?.profile });
+      const seedQ = plan.queries[0] ?? forQuery.title;
+      const webQueries = [...plan.queries, ...cfg.extraQueries.map((t) => t.replace(/\{product\}/g, seedQ).trim()).filter(Boolean)];
+      const reachOn = !!(await readSetting(db, "reach.enabled"));
+      const queryUsage = buildQueryUsagePlan(plan.queries, webQueries, forQuery, {
+        torob: !!cfg.sources.torob, emalls: !!(cfg.sources.emalls && (await readSetting(db, "discovery.emallsEnabled"))), google: !!cfg.sources.google, reach: !!(cfg.sources.web && reachOn), ai: !!(cfg.sources.ai && cfg.sources.aiModels.length),
+      });
+      const estimate = await estimateDiscovery(deps, requestId, cfg, { phrases: plan.queries.length || undefined, queryList: plan.queries, generateQueries: !plan.specific, queryModel, scoringModel: models?.scoring, profileModel: models?.profile });
       // با ارائه‌دهندهٔ سفارشی فعال، مدل هر مرحله را نقش‌های او تعیین می‌کند و انتخاب کاربر اثری ندارد
       const pv = (await aiConfig(deps))?.provider ?? null;
       const pvModel = (purpose: string) => providerModel(pv!, roleForPurpose(purpose));
@@ -154,8 +161,8 @@ export function discoveryRoutes(deps: AppDeps) {
         /** تعداد نتیجهٔ مؤثر این اجرا (برای مودال) */
         resultCount: cfg.maxResults,
         mode: "builtin", vague: !plan.specific, reason: plan.reason, questions: questions?.questions ?? [], questionsSource: questions?.source ?? null,
-        queries: plan.queries, estimate, dailyCapRemainingUsd: await dailyCapRemainingUsd(deps), needsConfirm: true,
-        searchCredits: await searchCreditsEstimate(deps, cfg, plan.queries.length),
+        queries: plan.queries, queryDimensions: plan.dimensions, queryUsage, estimate, dailyCapRemainingUsd: await dailyCapRemainingUsd(deps), needsConfirm: true,
+        searchCredits: await searchCreditsEstimate(deps, cfg, queryUsage.google),
         // مدل مؤثر هر مرحله (برای نمایش در انتخابگرها) و مدل‌های جست‌وجوی این اجرا
         models: pv ? { query: pvModel("query_gen"), scoring: pvModel("discovery_score"), profile: pvModel("company_profile") } : { query: queryModel ?? (await queryModelOverride(deps)) ?? (await aiConfig(deps))?.model ?? null, scoring: models?.scoring ?? (await aiConfig(deps))?.model ?? null, profile: models?.profile ?? (await queryModelOverride(deps)) ?? (await aiConfig(deps))?.model ?? null },
         searchModels: pv ? (cfg.sources.ai ? [pvModel("ai_search")] : []) : cfg.sources.ai ? cfg.sources.aiModels : [],
@@ -228,16 +235,21 @@ export function discoveryRoutes(deps: AppDeps) {
       if (!requestId) fail(404, "نیاز پیدا نشد");
       const r = await loadRequestForQuery(deps, requestId);
       if (!r) fail(404, "نیاز پیدا نشد");
-      // مدل همین بار را کاربر کنار دکمه انتخاب می‌کند؛ خالی = تنظیمات (ai.queryModel یا مدل اصلی)
-      const { model } = await parseBody(c, z.object({ model: z.string().trim().regex(/^[\w.\-:/@]{3,100}$/).optional() }));
-      return c.json(await suggestQueries(deps, requestId, r, { model }));
+      const { model, mode, existing } = await parseBody(c, z.object({
+        model: z.string().trim().regex(/^[\w.\-:/@]{3,100}$/).optional(),
+        mode: z.enum(["replace", "complement"]).optional(),
+        existing: z.array(z.string().max(120)).max(30).optional(),
+      }));
+      const m = mode ?? "replace";
+      const ex = m === "complement" ? (existing ?? r.searchQueries) : undefined;
+      return c.json(await suggestQueries(deps, requestId, r, { model, mode: m, existing: ex }));
     })
 
     /** ثبت عبارت‌های جست‌وجو؛ کارشناس لازم نیست مسئول نیاز باشد چون این فقط ورودی کشف است. */
     .put("/:requestId/queries", async (c) => {
       const requestId = intParam(c.req.param("requestId"));
       if (!requestId) fail(404, "نیاز پیدا نشد");
-      const body = await parseBody(c, z.object({ queries: z.array(z.string().max(400)).max(40) }));
+      const body = await parseBody(c, z.object({ queries: z.array(z.string().max(400)).max(30) }));
       const searchQueries = cleanQueries(body.queries);
       const [row] = await db.update(barterRequests).set({ searchQueries }).where(eq(barterRequests.id, requestId)).returning({ id: barterRequests.id });
       if (!row) fail(404, "نیاز پیدا نشد");

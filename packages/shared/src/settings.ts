@@ -13,6 +13,7 @@ export interface SettingDef {
   default: string | number | boolean | null;
   options?: { value: string; label: string; description?: string }[];
   min?: number;
+  max?: number;
 }
 
 export type SettingSection = "calls" | "money" | "discovery" | "ai" | "mcp" | "crm";
@@ -76,6 +77,7 @@ export const SETTINGS: SettingDef[] = [
   { key: "discovery.expandSavedBuyQuery", section: "discovery", label: "تنوع عبارت وقتی فقط «خرید …» ذخیره شده", type: "boolean", default: false, hint: "بدون تغییر مدل ساخت عبارت: عبارات مکمل از عنوان/محصول به همان عبارت اصلی اضافه می‌شوند." },
   { key: "discovery.enhancedAiSearchPrompt", section: "discovery", label: "پرامپت بهبودیافتهٔ جست‌وجوی هوشمند (فاز ۲)", type: "boolean", default: false, hint: "استراتژی نیاز-aware و تأکید بر ارتباط و شواهد؛ بدون تغییر مدل. خاموش = همان رفتار قبل از فاز ۲." },
   { key: "discovery.needAwareQueries", section: "discovery", label: "عبارات مکمل بر اساس نوع نیاز", type: "boolean", default: false, hint: "۱–۲ عبارت مکمل (تولید/عمده/سازمانی/خدمات) به انتهای عبارت‌های فعلی اضافه می‌شود؛ عبارت کاربر دست نخورده می‌ماند." },
+  { key: "discovery.defaultQueryCount", section: "discovery", label: "تعداد پیش‌فرض عبارت‌های جست‌وجو", type: "number", default: 7, min: 3, max: 15, hint: "تعداد عبارتی که مدل در اولین پیشنهاد (یا تکمیل) می‌سازد؛ سقف ذخیرهٔ کاربر تا ۳۰ عبارت است." },
   { key: "discovery.enhancedQueryGen", section: "discovery", label: "ساخت عبارت هوشمند بهبودیافته", type: "boolean", default: false, hint: "فقط وقتی عبارت ذخیره نشده؛ پرامپت query_gen با حفظ برند/مدل/موقعیت." },
   { key: "discovery.supplierDataLabels", section: "discovery", label: "برچسب منبع دادهٔ کاندید (فاز ۳)", type: "boolean", default: false, hint: "شاهد وب، متن سایت، تحقیق شرکت و استنباط مدل در کارت کاندید جدا نمایش داده می‌شود." },
   { key: "discovery.supplierEvidenceCheck", section: "discovery", label: "اعتبارسنجی نرم شواهد تأمین‌کننده (فاز ۳)", type: "boolean", default: false, hint: "بررسی ارتباط با نیاز از دادهٔ موجود؛ فقط بازارچه حذف سخت می‌شود، نه سایت موقتاً در دسترس." },
@@ -107,6 +109,7 @@ export function validateSettingValue(def: SettingDef, value: unknown): { ok: tru
     case "number": {
       if (typeof value !== "number" || !Number.isFinite(value)) return { ok: false, error: "عدد معتبر وارد کنید" };
       if (def.min !== undefined && value < def.min) return { ok: false, error: `حداقل ${def.min}` };
+      if (def.max !== undefined && value > def.max) return { ok: false, error: `حداکثر ${def.max}` };
       return { ok: true, value };
     }
     case "boolean":

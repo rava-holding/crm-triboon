@@ -90,11 +90,11 @@ export async function serperBalance(deps: AppDeps): Promise<number | null> {
 }
 
 /** تخمین اعتبار جست‌وجوی وب یک کشف: منبع «گوگل» هر عبارت یک جست‌وجو؛ بررسی بک‌لینک ۳ جست‌وجو برای هر کاندید بالا. */
-export async function searchCreditsEstimate(deps: AppDeps, cfg: { sources: { google: boolean } }, phrases: number): Promise<{ estimate: number; remaining: number | null; provider: string } | null> {
+export async function searchCreditsEstimate(deps: AppDeps, cfg: { sources: { google: boolean } }, googleSearches: number): Promise<{ estimate: number; remaining: number | null; provider: string } | null> {
   const provider = String(await readSetting(deps.db, "discovery.webSearchProvider"));
   if (provider === "none") return null;
   const checkTop = Number(await readSetting(deps.db, "seo.checkTop")) || 0;
-  const estimate = (cfg.sources.google ? Math.max(1, phrases) : 0) + checkTop * 3;
+  const estimate = (cfg.sources.google ? Math.max(0, googleSearches) : 0) + checkTop * 3;
   if (!estimate) return null;
   const { cap, from } = await searchBudget(deps);
   return { estimate, remaining: cap ? Math.max(0, cap - (await creditsUsed(deps.db, from))) : null, provider };

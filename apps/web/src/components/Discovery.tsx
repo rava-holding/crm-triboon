@@ -791,6 +791,7 @@ function WebDiscovery({ requestId, profileId, overrides, q }: { requestId: numbe
     onSuccess: (p) => {
       // عبارت‌هایی که سرور همین حالا ساخته و ذخیره کرده در مرحلهٔ عبارت‌های مودال پیش‌فرض‌اند
       if (p.queries?.length) setQueryText(p.queries.join("\n"));
+      setQueryUsage((p as { queryUsage?: PhrasesCtl["queryUsage"] }).queryUsage ?? null);
       void qc.invalidateQueries({ queryKey: ["discovery", requestId] });
       if (!p.vague && !p.needsConfirm) start.mutate({ force: false }); else setPlan(p);
     },
@@ -832,15 +833,23 @@ function WebDiscovery({ requestId, profileId, overrides, q }: { requestId: numbe
   // مدل ساخت عبارت‌ها (ویرایشگر عبارت‌ها): همان انتخاب ذخیرهٔ کاربر؛ خالی = تنظیمات سیستم
   const setQueryModel = (m: string | null) => { const n = { ...prefs }; if (m) n.query = m; else delete n.query; setPrefs(n); };
   const [usedModel, setUsedModel] = useState<string | null>(null);
+  const callSuggest = (mode: "replace" | "complement") => api<{ queries: string[]; specific: boolean; reason: string | null; source?: string; model?: string; added?: string[] }>(`/discovery/${requestId}/suggest-queries`, {
+    method: "POST",
+    body: { ...(queryModel ? { model: queryModel } : {}), mode, existing: mode === "complement" ? queryText.split("\n").map((l) => l.trim()).filter(Boolean) : undefined },
+  });
   const suggest = useMutation({
-    mutationFn: () => api<{ queries: string[]; specific: boolean; reason: string | null; source?: string; model?: string }>(`/discovery/${requestId}/suggest-queries`, { method: "POST", body: queryModel ? { model: queryModel } : {} }),
-    onSuccess: (r) => {
+    mutationFn: ({ mode }: { mode: "replace" | "complement" }) => callSuggest(mode),
+    onSuccess: (r, { mode }) => {
       setUsedModel(r.source === "ai" ? r.model ?? null : null);
-      setQueryText(r.queries.join("\n")); setVagueReason(r.specific ? null : r.reason ?? "");
+      setQueryText(r.queries.join("\n"));
+      setVagueReason(r.specific ? null : r.reason ?? "");
+      if (mode === "complement" && r.added?.length) toast(`${r.added.length} عبارت تکمیلی اضافه شد`, "success");
+      else if (mode === "replace") toast("فهرست عبارت‌ها با پیشنهاد مدل جایگزین شد", "info");
       if (r.source === "rule") toast("مدل هوش مصنوعی در دسترس نیست؛ عبارت‌ها از روی عنوان و محصول نیاز ساخته شد", "info");
     },
     onError: (e) => toast(e instanceof ApiError ? e.message : "پیشنهاد ساخته نشد", "danger"),
   });
+  const [queryUsage, setQueryUsage] = useState<PhrasesCtl["queryUsage"]>(null);
   const job = q.data?.job;
   // فقط توسعه: ?demo=1 یک کشف ساختگی را برای دیدن انیمیشن نشان می‌دهد
   const demoJob = useDemoJob(import.meta.env.DEV && new URLSearchParams(window.location.search).get("demo") === "1");
@@ -856,7 +865,8 @@ function WebDiscovery({ requestId, profileId, overrides, q }: { requestId: numbe
 
   const phrases: PhrasesCtl = {
     text: queryText, setText: setQueryText, model: queryModel, defaultModel: q.data?.defaultQueryModel ?? null, setModel: setQueryModel,
-    suggest: () => suggest.mutate(), suggesting: suggest.isPending, usedModel, vagueReason,
+    suggestReplace: () => suggest.mutate({ mode: "replace" }), suggestComplement: () => suggest.mutate({ mode: "complement" }),
+    suggesting: suggest.isPending, usedModel, vagueReason, queryUsage: plan?.queryUsage ?? queryUsage,
   };
 
   return (
@@ -870,7 +880,7 @@ function WebDiscovery({ requestId, profileId, overrides, q }: { requestId: numbe
       </header>
 
       <div className="flex flex-wrap items-center gap-2 rounded-2xl bg-surface/50 px-3 py-2.5">
-        <span className="text-[11.5px] font-black text-navy-deep">عبارت‌های جست‌وجو</span>
+        <span className="text-[11.5px] font-black text-navy-deep">عبارت‌های کشف تأمین‌کننده</span>
         <p className="min-w-0 flex-1 truncate text-[11.5px] font-bold text-mist" title={(q.data?.effectiveQueries ?? []).join(" · ")}>{(q.data?.effectiveQueries ?? []).length ? (q.data?.effectiveQueries ?? []).join(" · ") : "خودکار از عنوان نیاز ساخته می‌شود"}</p>
         <button type="button" onClick={() => setEditOpen(true)} className="btn-ghost px-3 py-1 text-[11px]"><Pencil size={12} /> ویرایش</button>
       </div>

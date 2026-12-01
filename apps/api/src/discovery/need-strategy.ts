@@ -79,5 +79,5 @@ export function augmentQueriesForProfile(req: RequestForQuery, queries: string[]
       break;
   }
   if (!extras.length) return queries;
-  return [...queries, ...extras].slice(0, 8);
+  return [...queries, ...extras];
 }

@@ -1,34 +1,62 @@
-import { useEffect, useRef, useState } from "react";
-import { Cpu, Loader2, Plus, Sparkles, X } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Cpu, Loader2, Plus, RefreshCw, Sparkles, X } from "lucide-react";
 import { ModelPicker, suggestedForPrep } from "./ModelPicker";
+import {
+  DISCOVERY_MAX_QUERIES,
+  classifyQueryDimension,
+  dimensionLabelFa,
+  isNearDuplicatePhrase,
+} from "@triboon/shared";
 
-/** وضعیت و کارهای ویرایش عبارت‌های جست‌وجو؛ والد (WebDiscovery) نگهشان می‌دارد تا مودال هزینه و ویرایشگر صفحه یکی باشند. */
 export interface PhrasesCtl {
-  text: string; setText: (t: string) => void;
-  /** مدل انتخاب‌شدهٔ کاربر و پیش‌فرض سیستم برای ساخت عبارت‌ها */
-  model: string | null; defaultModel: string | null; setModel: (m: string | null) => void;
-  suggest: () => void; suggesting: boolean;
-  /** مدلی که آخرین پیشنهاد را ساخت؛ و دلیل مبهم‌بودن اگر نیاز مبهم است */
-  usedModel: string | null; vagueReason: string | null; /* null = مبهم نیست، "" = مبهم بدون دلیل */
+  text: string;
+  setText: (t: string) => void;
+  model: string | null;
+  defaultModel: string | null;
+  setModel: (m: string | null) => void;
+  suggestReplace: () => void;
+  suggestComplement: () => void;
+  suggesting: boolean;
+  usedModel: string | null;
+  vagueReason: string | null;
+  queryUsage?: { total: number; torob: number; emalls: number; google: number; reach: number; ai: number } | null;
 }
 
-/** هم‌سقف سرور (MAX_QUERIES)؛ هر عبارت یک اعتبار جست‌وجوی وب مصرف می‌کند. */
-export const MAX_PHRASES = 12;
 const faCount = (n: number) => String(n).replace(/[0-9]/g, (d) => "۰۱۲۳۴۵۶۷۸۹"[+d]);
+const MAX_PHRASES = DISCOVERY_MAX_QUERIES;
 
-/**
- * ویرایش عبارت‌های جست‌وجوی کشف: کادر (هر خط یک عبارت)، «پیشنهاد با هوش مصنوعی» و انتخاب مدل ساخت عبارت‌ها.
- * هم مرحلهٔ دوم مودال کشف است و هم ویرایشگر مستقل صفحه.
- */
+const dimClass: Record<string, string> = {
+  product: "bg-navy/8 text-navy-deep",
+  manufacturer: "bg-growth/12 text-growth-deep",
+  wholesale: "bg-gold/12 text-gold-deep",
+  organizational: "bg-vio/12 text-vio",
+  service: "bg-mint/12 text-mint-deep",
+  supplier: "bg-rose-soft/12 text-rose-deep",
+  general: "bg-surface text-mist",
+};
+
 export function PhraseEditor({ ctl, autoFocus = false }: { ctl: PhrasesCtl; autoFocus?: boolean }) {
   const [modelOpen, setModelOpen] = useState(false);
+  const [replaceOpen, setReplaceOpen] = useState(false);
   const shown = ctl.model ?? ctl.defaultModel;
-  const lines = ctl.text.split("\n").map((l) => l.trim()).filter(Boolean);
-  // هر عبارت یک باکس؛ وضعیت همان رشتهٔ چندخطی است (خط خالی = باکس خالی)
   const boxes = ctl.text.split("\n");
+  const lines = useMemo(() => boxes.map((l) => l.trim()).filter(Boolean), [boxes]);
+  const dupIdx = useMemo(() => {
+    const set = new Set<number>();
+    for (let i = 0; i < boxes.length; i++) {
+      const a = boxes[i].trim();
+      if (!a) continue;
+      for (let j = i + 1; j < boxes.length; j++) {
+        const b = boxes[j].trim();
+        if (b && isNearDuplicatePhrase(a, b)) { set.add(i); set.add(j); }
+      }
+    }
+    return set;
+  }, [boxes]);
   const refs = useRef<(HTMLInputElement | null)[]>([]);
   const [focusAt, setFocusAt] = useState<number | null>(null);
   useEffect(() => { if (focusAt !== null) { refs.current[focusAt]?.focus(); setFocusAt(null); } }, [focusAt, boxes.length]);
+
   const write = (next: string[]) => ctl.setText(next.join("\n"));
   const edit = (i: number, v: string) => write(boxes.map((b, j) => (j === i ? v : b)));
   const add = (at: number) => { if (boxes.length >= MAX_PHRASES) return; const next = [...boxes]; next.splice(at, 0, ""); write(next); setFocusAt(at); };
@@ -38,54 +66,108 @@ export function PhraseEditor({ ctl, autoFocus = false }: { ctl: PhrasesCtl; auto
     if (parts.length < 2) return;
     e.preventDefault();
     const next = [...boxes.slice(0, i), ...parts, ...boxes.slice(i + 1)].slice(0, MAX_PHRASES);
-    write(next); setFocusAt(Math.min(next.length - 1, i + parts.length - 1));
+    write(next);
+    setFocusAt(Math.min(next.length - 1, i + parts.length - 1));
   };
+
+  const u = ctl.queryUsage;
+  const usageHint = u && u.total > 0 ? (
+    <span className="text-[10px] font-bold text-mist leading-5">
+      در این اجرا تقریباً: ترب/ایمالز {faCount(u.torob)} · گوگل {faCount(u.google)} · Exa {faCount(u.reach)} · AI {faCount(u.ai)} از {faCount(u.total)} عبارت
+    </span>
+  ) : lines.length > 8 ? (
+    <span className="text-gold-deep text-[10px] font-bold">جست‌وجوی AI تا ۸ عبارت منتخب (نه لزوماً اول فهرست)</span>
+  ) : null;
+
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
-        <label htmlFor="phrase-0" className="text-[12px] font-black text-navy-deep">عبارت‌های جست‌وجو</label>
-        <span className="text-[10.5px] font-bold text-mist">هر عبارت یک باکس، حداکثر {MAX_PHRASES} تا</span>
-        <span className="ms-auto flex items-center gap-1.5">
-          <button type="button" onClick={ctl.suggest} disabled={ctl.suggesting} className="btn-ghost px-3 py-1 text-[11px] disabled:opacity-60">
-            {ctl.suggesting ? <><Loader2 size={12} className="animate-spin" /> در حال ساخت…</> : <><Sparkles size={12} /> پیشنهاد با هوش مصنوعی</>}
+        <label htmlFor="phrase-0" className="text-[12px] font-black text-navy-deep">عبارت‌های کشف تأمین‌کننده</label>
+        <span className="text-[10.5px] font-bold text-mist">حداکثر {faCount(MAX_PHRASES)} · {faCount(lines.length)} عبارت</span>
+        <span className="ms-auto flex flex-wrap items-center justify-end gap-1.5">
+          <button type="button" onClick={ctl.suggestComplement} disabled={ctl.suggesting || lines.length >= MAX_PHRASES}
+            className="btn-ghost px-2.5 py-1 text-[10.5px] disabled:opacity-50" title="عبارات جدید به انتها اضافه می‌شود؛ ویرایش‌های شما حفظ می‌ماند">
+            {ctl.suggesting ? <Loader2 size={12} className="animate-spin" /> : <Sparkles size={12} />}
+            پیشنهاد تکمیلی
           </button>
-          <button type="button" onClick={() => setModelOpen((o) => !o)} aria-expanded={modelOpen} aria-label={`مدل ساخت عبارت‌ها: ${shown ?? "پیش‌فرض سیستم"}`} title={`مدل ساخت عبارت‌ها: ${shown ?? "پیش‌فرض سیستم"}`}
-            className={`btn-ghost grid size-[26.5px] place-items-center !p-0 ${ctl.model ? "!border-vio/50 text-vio" : ""}`}><Cpu size={13} /></button>
+          <button type="button" onClick={() => setReplaceOpen((o) => !o)} disabled={ctl.suggesting}
+            className="btn-ghost px-2.5 py-1 text-[10.5px] disabled:opacity-50" title="جایگزینی کل فهرست">
+            <RefreshCw size={12} /> پیشنهاد از نو
+          </button>
+          <button type="button" onClick={() => setModelOpen((o) => !o)} aria-expanded={modelOpen}
+            className={`btn-ghost grid size-[26.5px] place-items-center !p-0 ${ctl.model ? "!border-vio/50 text-vio" : ""}`} title="مدل ساخت عبارت">
+            <Cpu size={13} />
+          </button>
         </span>
       </div>
 
-      {modelOpen && (
-        <div className="space-y-2 rounded-xl border border-vio/20 bg-vio/5 p-3">
-          <p className="text-[10.5px] font-bold leading-5 text-mist">مدل مرحلهٔ آماده‌سازی: ساخت عبارت‌ها، سوال‌های روشن‌ساز و برآورد آن‌ها. جست‌وجوی فروشگاه و امتیازدهی مدل‌های جدای خودشان را دارند. وب‌سرچ لازم نیست؛ یک مدل ارزان کافی است.</p>
-          <ModelPicker single removable={!!ctl.model} suggest={suggestedForPrep} value={shown ? [shown] : []} onChange={(v) => { ctl.setModel(v[0] ?? null); if (v.length) setModelOpen(false); }} />
-          {ctl.model && ctl.model !== ctl.defaultModel && <button type="button" onClick={() => { ctl.setModel(null); setModelOpen(false); }} className="text-[11px] font-black text-mist underline">برگرد به مدل پیش‌فرض سیستم</button>}
+      {replaceOpen && (
+        <div className="rounded-xl border border-rose-soft/30 bg-rose-soft/8 px-3 py-2.5 text-[10.5px] font-bold leading-5 text-rose-deep">
+          پیشنهاد از نو کل عبارت‌های فعلی را با خروجی مدل عوض می‌کند.
+          <div className="mt-2 flex flex-wrap gap-2">
+            <button type="button" onClick={() => { setReplaceOpen(false); ctl.suggestReplace(); }} disabled={ctl.suggesting} className="btn-triboon px-3 py-1 text-[11px]">تأیید و جایگزینی</button>
+            <button type="button" onClick={() => setReplaceOpen(false)} className="btn-ghost px-3 py-1 text-[11px]">انصراف</button>
+          </div>
         </div>
       )}
 
-      <ul className="space-y-2" aria-label="عبارت‌های جست‌وجو">
-        {boxes.map((b, i) => (
-          <li key={i} className="flex items-center gap-2">
-            <input id={`phrase-${i}`} ref={(el) => { refs.current[i] = el; }} autoFocus={autoFocus && i === 0} value={b} maxLength={120}
-              onChange={(e) => edit(i, e.target.value)} onPaste={(e) => paste(i, e)} aria-label={`عبارت ${i + 1}`}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") { e.preventDefault(); if (b.trim()) add(i + 1); }
-                else if (e.key === "Backspace" && !b && boxes.length > 1) { e.preventDefault(); remove(i); }
-              }}
-              className="field min-w-0 flex-1 text-[12.5px]" placeholder={i === 0 ? "مثلاً: خودکار آبی" : "عبارت دیگر…"} />
-            <button type="button" onClick={() => remove(i)} disabled={boxes.length === 1 && !b} aria-label={`حذف عبارت ${i + 1}`} title="حذف"
-              className="grid size-8 shrink-0 place-items-center rounded-full text-mist transition hover:bg-rose-soft/15 hover:text-rose-deep disabled:opacity-30"><X size={14} /></button>
-          </li>
-        ))}
+      {modelOpen && (
+        <div className="space-y-2 rounded-xl border border-vio/20 bg-vio/5 p-3">
+          <p className="text-[10.5px] font-bold leading-5 text-mist">مدل مرحلهٔ آماده‌سازی: ساخت عبارت برای کشف تأمین‌کننده (بدون وب‌سرچ؛ یک مدل ارزان کافی است).</p>
+          <ModelPicker single removable={!!ctl.model} suggest={suggestedForPrep} value={shown ? [shown] : []} onChange={(v) => { ctl.setModel(v[0] ?? null); if (v.length) setModelOpen(false); }} />
+          {ctl.model && ctl.model !== ctl.defaultModel && (
+            <button type="button" onClick={() => { ctl.setModel(null); setModelOpen(false); }} className="text-[11px] font-black text-mist underline">برگرد به مدل پیش‌فرض سیستم</button>
+          )}
+        </div>
+      )}
+
+      <ul className="max-h-[min(52vh,420px)] space-y-1.5 overflow-y-auto scroll-thin pe-0.5" aria-label="عبارت‌های جست‌وجو">
+        {boxes.map((b, i) => {
+          const trimmed = b.trim();
+          const dim = trimmed ? classifyQueryDimension(trimmed) : null;
+          const warn = trimmed && dupIdx.has(i);
+          return (
+            <li key={i} className="flex items-start gap-1.5">
+              <span className="grid w-5 shrink-0 place-items-center pt-2 text-[10px] font-black text-mist" aria-hidden>{i + 1}</span>
+              <div className="min-w-0 flex-1 space-y-0.5">
+                <div className="flex items-center gap-1.5">
+                  <input id={i === 0 ? "phrase-0" : undefined} ref={(el) => { refs.current[i] = el; }} autoFocus={autoFocus && i === 0} value={b} maxLength={120}
+                    onChange={(e) => edit(i, e.target.value)} onPaste={(e) => paste(i, e)} aria-label={`عبارت ${i + 1}`}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") { e.preventDefault(); if (b.trim()) add(i + 1); }
+                      else if (e.key === "Backspace" && !b && boxes.length > 1) { e.preventDefault(); remove(i); }
+                    }}
+                    className={`field min-w-0 flex-1 py-2! text-[12px] ${warn ? "!border-gold/50" : ""}`}
+                    placeholder={i === 0 ? "مثلاً: میز اداری" : "بعد تأمین‌کننده، عمده، خدمات…"} />
+                  {dim && (
+                    <span className={`hidden shrink-0 rounded-full px-1.5 py-0.5 text-[9px] font-extrabold sm:inline ${dimClass[dim] ?? dimClass.general}`}>
+                      {dimensionLabelFa[dim]}
+                    </span>
+                  )}
+                </div>
+                {warn && <p className="text-[9.5px] font-bold text-gold-deep">شبیه عبارت دیگری در فهرست — در صورت تمایل ویرایش کنید.</p>}
+                {dim && <span className={`rounded-full px-1.5 py-0.5 text-[9px] font-extrabold sm:hidden ${dimClass[dim] ?? dimClass.general}`}>{dimensionLabelFa[dim]}</span>}
+              </div>
+              <button type="button" onClick={() => remove(i)} disabled={boxes.length === 1 && !b} aria-label={`حذف عبارت ${i + 1}`}
+                className="mt-1 grid size-8 shrink-0 place-items-center rounded-full text-mist transition hover:bg-rose-soft/15 hover:text-rose-deep disabled:opacity-30"><X size={14} /></button>
+            </li>
+          );
+        })}
       </ul>
+
       <button type="button" onClick={() => add(boxes.length)} disabled={boxes.length >= MAX_PHRASES || !boxes[boxes.length - 1]?.trim()}
         className="btn-ghost px-3 py-1 text-[11px] disabled:opacity-50"><Plus size={12} /> افزودن عبارت</button>
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[10.5px] font-bold text-mist">
-        {ctl.usedModel && <span>آخرین پیشنهاد با مدل <span dir="ltr" className="font-extrabold text-navy">{ctl.usedModel}</span> ساخته شد.</span>}
-        {lines.length > 0 && <span>{faCount(lines.length)} عبارت</span>}
-        {lines.length > 8 && <span className="text-gold-deep">هوش مصنوعی ۸ عبارت اول را می‌خواند؛ گوگل و Exa همه را.</span>}
-        {!lines.length && <span>خالی بماند، خودکار از عنوان نیاز ساخته می‌شود.</span>}
+
+      <div className="flex flex-col gap-1 text-[10.5px] font-bold text-mist">
+        {ctl.usedModel && <span>آخرین پیشنهاد با مدل <span dir="ltr" className="font-extrabold text-navy">{ctl.usedModel}</span></span>}
+        {usageHint}
+        {!lines.length && <span>خالی بماند، در اولین آماده‌سازی از نیاز ساخته می‌شود (پیش‌فرض سیستم).</span>}
       </div>
-      {ctl.vagueReason !== null && <p className="rounded-xl bg-gold/12 px-3 py-2 text-[11px] font-bold leading-5 text-gold-deep">این نیاز برای جست‌وجو مبهم است{ctl.vagueReason ? `: ${ctl.vagueReason}` : ""}. عبارت دقیق‌تر بنویسید.</p>}
+      {ctl.vagueReason !== null && (
+        <p className="rounded-xl bg-gold/12 px-3 py-2 text-[11px] font-bold leading-5 text-gold-deep">
+          این نیاز برای جست‌وجو مبهم است{ctl.vagueReason ? `: ${ctl.vagueReason}` : ""}. عبارت دقیق‌تر بنویسید.
+        </p>
+      )}
     </div>
   );
 }

@@ -77,8 +77,8 @@ async function providerSearch(deps: AppDeps, provider: string, q: string, signal
   return { provider, hits };
 }
 
-export async function searchWeb(deps: AppDeps, query: string, log: (m: string) => void, signal?: AbortSignal, meta?: SearchMeta): Promise<FoundShop[]> {
-  const q = withSearchExcludes(`خرید ${query}`, meta?.excludeDomains ?? []);
+export async function searchWeb(deps: AppDeps, query: string, log: (m: string) => void, signal?: AbortSignal, meta?: SearchMeta & { /** متن واقعی جست‌وجو؛ اگر نباشد «خرید …» */ searchText?: string }): Promise<FoundShop[]> {
+  const q = withSearchExcludes(meta?.searchText ?? `خرید ${query}`, meta?.excludeDomains ?? []);
   const { provider, hits } = await rawWebSearch(deps, q, signal, { purpose: "discovery", ...meta });
   if (provider === "none") return [];
   const shops = hitsToShops(hits, provider === "google_cse" ? "google" : provider === "serper" ? "google" : "serpapi", query);

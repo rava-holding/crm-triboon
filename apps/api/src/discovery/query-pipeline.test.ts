@@ -23,7 +23,7 @@ function pipeline(saved: string[], r: RequestForQuery, flags: { expand: boolean;
     const profile = inferNeedSearchProfile(r, r.purpose);
     queries = augmentQueriesForProfile(r, queries, profile);
   }
-  return queries.slice(0, 8);
+  return queries;
 }
 
 describe("query pipeline with flags", () => {
@@ -32,7 +32,7 @@ describe("query pipeline with flags", () => {
     expect(q[0]).toBe("خرید کیبورد");
     const keys = q.map(squashKey);
     expect(new Set(keys).size).toBe(keys.length);
-    expect(q.length).toBeLessThanOrEqual(8);
+    expect(q.length).toBeGreaterThan(0);
   });
 
   it("with all flags off only saved queries are used", () => {

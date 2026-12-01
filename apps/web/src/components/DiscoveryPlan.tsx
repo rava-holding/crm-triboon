@@ -22,7 +22,9 @@ export interface DiscoveryPlanDto {
   /** تعداد نتیجهٔ مؤثر این اجرا */
   resultCount?: number;
   questions: ClarifyQuestionDto[]; questionsSource?: "ai" | "template" | null;
-  queries?: string[]; estimate: PlanEstimate | null; dailyCapRemainingUsd: number | null; needsConfirm: boolean;
+  queries?: string[];
+  queryUsage?: { total: number; torob: number; emalls: number; google: number; reach: number; ai: number };
+  estimate: PlanEstimate | null; dailyCapRemainingUsd: number | null; needsConfirm: boolean;
   searchCredits?: { estimate: number; remaining: number | null; provider: string } | null;
   /** مدل مؤثر هر مرحله و مدل‌های جست‌وجوی همین اجرا */
   models?: { query: string | null; scoring: string | null; profile: string | null }; searchModels?: string[]; /** نتایج وب برای هر جست‌وجو در همین اجرا */ webResults?: number;
