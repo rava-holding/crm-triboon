@@ -48,10 +48,20 @@ export interface JobCostDetail {
   aiByPurpose?: Record<string, number>;
 }
 
+export interface JobAdaptiveMeta {
+  ephemeralQueries: string[];
+  complementCount: number;
+  supplementRound?: number;
+  supplementMax?: number;
+  stopCode?: string | null;
+  stopMessage?: string | null;
+}
+
 export interface JobOutcome {
   requested: number;
   saved: number;
   shortageReason: string | null;
+  stopCode?: string | null;
 }
 
 export interface JobProgressCounts {
@@ -77,6 +87,7 @@ export interface JobProgress {
   costUsd: number;
   costDetail?: JobCostDetail;
   outcome?: JobOutcome;
+  adaptive?: JobAdaptiveMeta;
   startedAt: number; updatedAt: number;
 }
 

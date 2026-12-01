@@ -13,7 +13,7 @@ import { providerModel } from "../ai/providers";
 import { searchWithAiModel } from "./aisearch";
 import { blockedSearchModels } from "./availability";
 import { ProgressTracker } from "./progress";
-import { MARKETPLACE_QUERIES, cleanQueries, loadRequestForQuery, resolveQueries } from "./queries";
+import { MARKETPLACE_QUERIES, cleanQueries, loadRequestForQuery, mergeComplementQueries, resolveQueries, suggestQueries } from "./queries";
 import { maybeExpandSavedBuyQueries } from "./expand-queries";
 import { augmentQueriesForProfile, inferNeedSearchProfile } from "./need-strategy";
 import { buildQueryUsagePlan, flattenReachSearches, formatGoogleSearchPhrase, pickAiSearchQueries, pickMarketplaceQueries } from "./query-phrases";
@@ -29,6 +29,25 @@ import { heartbeatMs, claimNextJob, enqueueJob, reclaimStaleJobs, type Discovery
 export { enqueueJob, requestCancel } from "./queue";
 import { jobCostBreakdown, jobSpendUsd } from "./job-cost";
 import { loadKnownDomainsForRequest } from "./known";
+import {
+  applyRankedFreshYields,
+  applySavedYields,
+  complementCapForQuota,
+  hasTimeForSupplementRound,
+  hasUntriedPaths,
+  initPhraseYields,
+  marginalAiBreachesBudget,
+  markMainSearchTried,
+  pickNextSupplementPhrase,
+  preScoreCap,
+  serializeAdaptiveCheckpoint,
+  significantShortage,
+  stopMessageFa,
+  suggestedSupplementRounds,
+  supplementRoundCap,
+  type AdaptiveCheckpoint,
+  type AdaptiveStopCode,
+} from "./adaptive";
 
 export { JobConflict } from "./queue";
 
@@ -168,7 +187,7 @@ function raceAbort<T>(signal: AbortSignal, p: Promise<T>): Promise<T> {
 }
 
 interface SourceTask { key: string; group: string; label: string; timeoutMs: number; run: (signal: AbortSignal, onCost: (usd: number) => void) => Promise<FoundShop[]> }
-type Checkpoint = { sources?: Record<string, { found: FoundShop[]; ms: number }> };
+type Checkpoint = { sources?: Record<string, { found: FoundShop[]; ms: number }>; adaptive?: AdaptiveCheckpoint };
 
 /** همان مراحل کیفیتِ پایپ‌لاین اصلی برای یک دستهٔ وب (سایت، seo، enrich، امتیازدهی). */
 async function qualifyWebBatch(
@@ -278,6 +297,75 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   if (needAwareNote) log(needAwareNote);
   log(`عبارت‌های جست‌وجو (${faNum(queries.length)}): ${queries.join("، ")}`);
 
+  const jobWallStart = Date.now();
+  const userQueries = queries;
+  const ck0 = (job.checkpoint ?? {}) as Checkpoint;
+  const ckA = ck0.adaptive;
+  let ephemeralQueries: string[] = ckA?.ephemeralQueries ?? [];
+  let complementGenerated = !!ckA?.complementGenerated;
+  let supplementRound = ckA?.supplementRound ?? 0;
+  let staleYieldRounds = ckA?.staleYieldRounds ?? 0;
+  const complementCap = complementCapForQuota(cfg.maxResults, userQueries.length);
+  const supplementMax = supplementRoundCap(cfg.maxResults);
+  const phraseYields = initPhraseYields(cleanQueries([...userQueries, ...ephemeralQueries]), new Set(ephemeralQueries));
+  const triedSupplementKeys = new Set<string>(ckA?.triedSupplement ?? []);
+  let adaptiveStop: AdaptiveStopCode | null = null;
+  const marginalAiUsd = Number((job.estimate as { usdTypical?: number } | null)?.usdTypical ?? 0.008) * 0.25;
+  const persistAdaptiveCk = () =>
+    db.update(discoveryJobs).set({
+      checkpoint: sql`jsonb_set(coalesce(${discoveryJobs.checkpoint}, '{}'::jsonb), '{adaptive}', ${JSON.stringify(serializeAdaptiveCheckpoint({
+        complementGenerated, ephemeralQueries, supplementRound, staleYieldRounds, triedSupplementKeys,
+      }))}::jsonb, true)`,
+    }).where(mine).catch(() => undefined);
+
+  const pushAdaptiveMeta = (supplementRound = 0) => {
+    tracker.adaptive({
+      ephemeralQueries: [...ephemeralQueries],
+      complementCount: ephemeralQueries.length,
+      supplementRound,
+      supplementMax,
+      stopCode: adaptiveStop,
+      stopMessage: adaptiveStop ? stopMessageFa(adaptiveStop, { saved: 0, requested: cfg.maxResults }) : null,
+    });
+  };
+
+  const runComplementOnce = async (reason: string): Promise<boolean> => {
+    if (complementGenerated || ephemeralQueries.length >= complementCap) return false;
+    if (await overBudget()) return false;
+    if (marginalAiBreachesBudget(await jobSpendUsd(db, jobId), budgetUsd, marginalAiUsd)) {
+      log("بودجهٔ باقی‌مانده برای تولید عبارت مکمل کافی نیست");
+      return false;
+    }
+    const capLeft = complementCap - ephemeralQueries.length;
+    if (capLeft <= 0) return false;
+    try {
+      const plan = await suggestQueries(deps, requestId, req, { mode: "complement", existing: userQueries, jobId });
+      const added = plan.added?.length
+        ? plan.added
+        : plan.source === "ai"
+          ? mergeComplementQueries(userQueries, plan.queries).slice(userQueries.length)
+          : [];
+      if (!added.length) {
+        if (plan.source !== "ai") log(`تولید عبارت مکمل: ${plan.reason ?? "هوش مصنوعی پاسخی نداد"}`);
+        return false;
+      }
+      const slice = cleanQueries(added, capLeft).slice(0, capLeft);
+      if (!slice.length) return false;
+      ephemeralQueries.push(...slice);
+      complementGenerated = true;
+      for (const p of slice) {
+        if (!phraseYields.has(p)) phraseYields.set(p, initPhraseYields([p], new Set([p])).get(p)!);
+      }
+      log(`${reason}: ${faNum(slice.length)} عبارت مکمل فقط برای این اجرا — عبارت‌های ذخیره‌شده بدون تغییر`);
+      pushAdaptiveMeta();
+      await persistAdaptiveCk();
+      return true;
+    } catch (e) {
+      log(`تولید عبارت مکمل: ${e instanceof Error ? e.message : "خطا"}`);
+      return false;
+    }
+  };
+
   try {
   /* ---- مرحلهٔ اول: تأمین‌کننده‌های قبلی (تهاتر با ما یا یکتانت) پیش از هر جست‌وجوی بیرونی ---- */
   // متن پرسشی که از مدل می‌شود (همان معیار هوشمند پروفایل)، تا کاربر ببیند دقیقاً چه پرسیده می‌شود
@@ -305,23 +393,34 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
 
   const products = src.products ?? Number(await readSetting(db, "discovery.torobProducts"));
   const shopsPerProduct = src.shopsPerProduct ?? Number(await readSetting(db, "discovery.shopsPerProduct"));
-  // عبارت‌های جست‌وجوی وب: خود نیاز + عبارت‌های اضافهٔ پروفایل (مثلاً «عمده {product}»)
-  const webQueries = [...queries, ...cfg.extraQueries.map((t) => fillQuery(t, query)).filter(Boolean)];
+  const knownDomains = await loadKnownDomainsForRequest(db, requestId);
+  if (knownDomains.length > 0 && complementCap > 0 && !signal.aborted) {
+    await runComplementOnce("کشف مجدد");
+  }
+  const runQueries = cleanQueries([...userQueries, ...ephemeralQueries]);
+  if (ephemeralQueries.length) {
+    log(`جست‌وجوی این اجرا: ${faNum(userQueries.length)} عبارت ذخیره‌شده + ${faNum(ephemeralQueries.length)} مکمل موقت`);
+    phraseYields.clear();
+    for (const p of runQueries) phraseYields.set(p, initPhraseYields([p], new Set(ephemeralQueries.includes(p) ? [p] : [])).get(p)!);
+  }
+  // عبارت‌های جست‌وجوی وب: خود نیاز + مکمل موقت + عبارت‌های اضافهٔ پروفایل
+  const webQueries = [...runQueries, ...cfg.extraQueries.map((t) => fillQuery(t, query)).filter(Boolean)];
   const extra = String(await readSetting(db, "discovery.extraSearchUrl") ?? "").trim();
-  const marketplaceQs = pickMarketplaceQueries(queries, req, MARKETPLACE_QUERIES);
-  const aiQueries = pickAiSearchQueries(queries);
+  const marketplaceQs = pickMarketplaceQueries(userQueries, req, MARKETPLACE_QUERIES);
+  const aiQueries = pickAiSearchQueries(runQueries);
+  markMainSearchTried(phraseYields, aiQueries);
   const reachEnabled = !!(await readSetting(db, "reach.enabled"));
-  const usagePlan = buildQueryUsagePlan(queries, webQueries, req, {
+  const usagePlan = buildQueryUsagePlan(runQueries, webQueries, req, {
     torob: !!src.torob, emalls: !!(src.emalls && (await readSetting(db, "discovery.emallsEnabled"))), google: !!src.google, reach: !!(src.web && reachEnabled), ai: !!(src.ai && src.aiModels.length),
   });
-  if (queries.length !== usagePlan.ai && src.ai) log(`جست‌وجوی هوش مصنوعی: ${faNum(usagePlan.ai)} عبارت منتخب از ${faNum(queries.length)} (${usagePlan.aiPhrases.join("، ")})`);
+  if (runQueries.length !== usagePlan.ai && src.ai) log(`جست‌وجوی هوش مصنوعی: ${faNum(usagePlan.ai)} عبارت منتخب از ${faNum(runQueries.length)} (${usagePlan.aiPhrases.join("، ")})`);
   if (src.torob && marketplaceQs.length) log(`ترب: ${faNum(marketplaceQs.length)} عبارت (${marketplaceQs.join("، ")})`);
   if (src.emalls && marketplaceQs.length) log(`ایمالز: ${faNum(marketplaceQs.length)} عبارت (${marketplaceQs.join("، ")})`);
+  pushAdaptiveMeta();
 
   /* ---- منبع‌ها: هر کدام یک کار مستقل با مهلت خودش ---- */
   const tasks: SourceTask[] = [];
   let aiNeed: Awaited<ReturnType<typeof loadRequestForQuery>> = null;
-  const knownDomains = await loadKnownDomainsForRequest(db, requestId);
   const aiTask = (m: string): SourceTask => ({ key: `ai:${m}`, group: "ai", label: `هوش مصنوعی «${m}»`, timeoutMs: aiSourceDeadlineMs(), run: (sig, onCost) => searchWithAiModel(deps, m, aiNeed!, aiQueries, requestId, log, { signal: sig, jobId, onCost, webResults: src.webResults, resultTarget: cfg.maxResults, knownDomains, onShops: (shops) => showLive(shops, `ai:${m}`) }) });
   if (src.torob) tasks.push({ key: "torob", group: "torob", label: "ترب", timeoutMs: sourceDeadlineMs(), run: async (sig) => {
     const out: FoundShop[] = [];
@@ -373,7 +472,8 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
     else if (!(await aiConfig(deps))) log("جست‌وجوی هوش مصنوعی: کلید یا مدل هوش مصنوعی در تنظیمات وارد نشده است");
     else if (await overBudget()) log("جست‌وجوی هوش مصنوعی: بودجهٔ هزینهٔ این کشف تمام شده است");
     else {
-      aiNeed = (await loadRequestForQuery(deps, requestId)) ?? { title, product: null, category: null, description: null, searchQueries: queries };
+      aiNeed = (await loadRequestForQuery(deps, requestId)) ?? { title, product: null, category: null, description: null, searchQueries: runQueries };
+      if (aiNeed) aiNeed = { ...aiNeed, searchQueries: runQueries };
       // با ارائه‌دهندهٔ سفارشی فعال همهٔ مدل‌ها به یک مدل جست‌وجوی او می‌رسند؛ چند اجرای یکسان فقط هزینه است
       // و نام منبع (که روی کارت‌ها و کشو دیده می‌شود) همان مدل واقعی جست‌وجوی ارائه‌دهنده است، نه شناسهٔ OpenRouter پروفایل
       const pv = (await aiConfig(deps))?.provider;
@@ -536,7 +636,7 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   checkpoint();
   // ترتیب تازه: اول همهٔ داده‌ها جمع می‌شود (بک‌لینک و رپورتاژ، تحقیق شرکت‌ها) و امتیازدهی آخرین مرحلهٔ تحلیل است.
   // کاندیدهای حذف‌شدهٔ قطعی (فهرست حذف و شرط‌های الزامی) رتبهٔ اولیهٔ بدون پرسش هوشمند دارند و بررسی نمی‌شوند؛ سقف ۴۰ کاندید برای هزینه و زمان
-  const MAX_PRE = Math.min(40, Math.max(10, Math.ceil(cfg.maxResults * 1.5)));
+  const MAX_PRE = preScoreCap(cfg.maxResults);
   const pre = fresh.length ? rankAll(cfg, fresh, await buildFacts(deps, requestId, fresh, buildOpts), { keepExcluded: true }).filter((t) => !t.excluded).slice(0, MAX_PRE) : [];
   if (pre.length) {
     // چه مقدار از کار سنگین از کش ۳۰روزهٔ دامنه (حتی از کشف‌ها و نیازهای دیگر) می‌آید و دوباره خرج نمی‌شود
@@ -643,18 +743,61 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   checkpoint();
   if (ranked.length) tracker.start("save", "ذخیره در صف تأیید");
   else tracker.skip("save", "کاندیدی برای ذخیره نبود");
+  applyRankedFreshYields(ranked, phraseYields, cfg.minScore);
   let savedCount = ranked.length ? await insertRanked(ranked, cfg.maxResults) : 0;
+  applySavedYields(ranked.slice(0, savedCount), phraseYields);
 
-  /* جست‌وجوی تکمیلی: حداکثر ۲ دور، فقط دامنهٔ تازه، در چارچوب بودجه و مهلت */
+  if (savedCount < cfg.maxResults && significantShortage(savedCount, cfg.maxResults) && !signal.aborted) {
+    await runComplementOnce("پس از جست‌وجوی اصلی");
+    for (const p of ephemeralQueries) {
+      if (!phraseYields.has(p)) phraseYields.set(p, initPhraseYields([p], new Set([p])).get(p)!);
+    }
+  }
+
   const knownLive = new Set([...knownDomains, ...fresh.map((r) => r.domain)]);
-  let supplementRound = 0;
-  while (savedCount < cfg.maxResults && supplementRound < 2 && !signal.aborted && !(await overBudget())) {
+  const gap0 = cfg.maxResults - savedCount;
+  const roundLimit = Math.min(supplementMax, suggestedSupplementRounds(cfg.maxResults, gap0));
+  tracker.note(`جست‌وجوی تکمیلی تطبیقی: حداکثر ${faNum(roundLimit)} دور`, "save");
+
+  while (savedCount < cfg.maxResults && supplementRound < roundLimit && !signal.aborted) {
+    if (await overBudget()) {
+      adaptiveStop = "budget";
+      log(stopMessageFa("budget"));
+      break;
+    }
+    if (!hasTimeForSupplementRound(jobWallStart, jobDeadlineMs())) {
+      adaptiveStop = "time_reserve";
+      log(stopMessageFa("time_reserve"));
+      break;
+    }
+    const gap = cfg.maxResults - savedCount;
+    const pick = pickNextSupplementPhrase(phraseYields, triedSupplementKeys, needProfile, gap);
+    if (!pick) {
+      if (!complementGenerated && ephemeralQueries.length < complementCap && gap >= 2) {
+        const ok = await runComplementOnce("پیش از تکمیلی");
+        if (ok) continue;
+      }
+      adaptiveStop = "no_paths";
+      log(stopMessageFa("no_paths"));
+      break;
+    }
+    if (marginalAiBreachesBudget(await jobSpendUsd(db, jobId), budgetUsd, marginalAiUsd) && (src.ai || src.google)) {
+      adaptiveStop = "budget";
+      log("بودجهٔ باقی‌مانده برای جست‌وجوی تکمیلی کافی نیست");
+      break;
+    }
     supplementRound++;
-    const q = webQueries[(queries.length + supplementRound) % Math.max(1, webQueries.length)];
-    log(`جست‌وجوی تکمیلی (${faNum(supplementRound)} از ۲) برای رسیدن به ${faNum(cfg.maxResults)} نتیجهٔ وب · «${q}»`);
+    pushAdaptiveMeta(supplementRound);
+    const q = pick.phrase;
+    triedSupplementKeys.add(q);
+    const y = phraseYields.get(q) ?? [...phraseYields.values()].find((x) => x.phrase === q);
+    if (y) y.triedSupplement++;
+    log(`جست‌وجوی تکمیلی (${faNum(supplementRound)} از حداکثر ${faNum(roundLimit)}) · «${q}» — ${pick.reason}`);
     const extraFound: FoundShop[] = [];
     if (src.google) {
-      try { extraFound.push(...await searchWeb(deps, q, log, signal, { requestId, jobId, excludeDomains: [...knownLive], searchText: formatGoogleSearchPhrase(q, needProfile) })); } catch (e) {
+      try {
+        extraFound.push(...await searchWeb(deps, q, log, signal, { requestId, jobId, excludeDomains: [...knownLive], searchText: formatGoogleSearchPhrase(q, needProfile) }));
+      } catch (e) {
         if (signal.aborted) throw signal.reason;
         log(`تکمیلی گوگل: ${e instanceof Error ? e.message : "خطا"}`);
       }
@@ -663,43 +806,82 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
       try {
         const pv = (await aiConfig(deps))?.provider;
         const models = pv ? [providerModel(pv, "search")] : src.aiModels;
-        const m = models[supplementRound % models.length];
-        if (m) extraFound.push(...await searchWithAiModel(deps, m, aiNeed, [q], requestId, log, { signal, jobId, webResults: src.webResults, resultTarget: cfg.maxResults - savedCount, knownDomains: [...knownLive] }));
+        const m = models[(supplementRound - 1) % models.length];
+        if (m) {
+          extraFound.push(
+            ...await searchWithAiModel(deps, m, aiNeed, [q], requestId, log, {
+              signal, jobId, webResults: src.webResults, resultTarget: gap, knownDomains: [...knownLive],
+            }),
+          );
+        }
       } catch (e) {
         if (signal.aborted) throw signal.reason;
         log(`تکمیلی هوش مصنوعی: ${e instanceof Error ? e.message : "خطا"}`);
       }
     }
-  const extraBy = new Map<string, RawCandidate>();
+    const extraBy = new Map<string, RawCandidate>();
     for (const s of extraFound) {
       if (isMarketplace(s.domain) || isForeignDomain(s.domain) || knownLive.has(s.domain)) continue;
+      const tagged = { ...s, queries: [q, ...(s.queries ?? [])] };
       const rank: number | null = (s.source === "google" || s.source === "serpapi") && s.rank != null ? s.rank : null;
       const cur = extraBy.get(s.domain);
-      const by = (s.queries ?? []).map((query) => ({ source: s.source, query }));
+      const by = (tagged.queries ?? []).map((query) => ({ source: s.source, query }));
       if (!cur) extraBy.set(s.domain, { name: s.name, domain: s.domain, city: s.city, sources: [s.source], rank, evidence: s.evidence ? [s.evidence] : [], foundBy: by });
       else {
         for (const b of by) if (!(cur.foundBy ??= []).some((x) => x.source === b.source && x.query === b.query)) cur.foundBy.push(b);
         if (!cur.sources.includes(s.source)) cur.sources.push(s.source);
       }
     }
-    const supplementRaws = [...extraBy.values()].filter((r) => !knownLive.has(r.domain));
-    if (!supplementRaws.length) { log("جست‌وجوی تکمیلی دامنهٔ تازه‌ای نیاورد"); break; }
+  const supplementRaws = [...extraBy.values()].filter((r) => !knownLive.has(r.domain));
+    if (!supplementRaws.length) {
+      staleYieldRounds++;
+      log("جست‌وجوی تکمیلی دامنهٔ تازهٔ قابل‌ذخیره نیاورد");
+      if (staleYieldRounds >= 2 && !hasUntriedPaths(phraseYields, needProfile) && !pickNextSupplementPhrase(phraseYields, triedSupplementKeys, needProfile, gap)) {
+        adaptiveStop = "yield_collapsed";
+        log(stopMessageFa("yield_collapsed"));
+        break;
+      }
+      continue;
+    }
+    staleYieldRounds = 0;
     for (const d of supplementRaws) knownLive.add(d.domain);
     const supRanked = await qualifyWebBatch(deps, {
       raws: supplementRaws, cfg, requestId, jobId, job, signal, log, buildOpts, rankOpts,
       phase3Labels, phase3Check, phase3WeakFirst, overBudget, maxPre: Math.min(MAX_PRE, supplementRaws.length),
     });
-    if (!supRanked.length) break;
+    if (!supRanked.length) {
+      staleYieldRounds++;
+      if (staleYieldRounds >= 2) {
+        adaptiveStop = "yield_collapsed";
+        log(stopMessageFa("yield_collapsed"));
+        break;
+      }
+      continue;
+    }
+    applyRankedFreshYields(supRanked, phraseYields, cfg.minScore);
     const added = await insertRanked(supRanked, cfg.maxResults - savedCount);
+    applySavedYields(supRanked.slice(0, added), phraseYields);
     savedCount += added;
     log(`تکمیلی: ${faNum(added)} کاندید تازه ذخیره شد (جمع این اجرا ${faNum(savedCount)} از ${faNum(cfg.maxResults)})`);
-    if (added === 0) break;
+    if (added === 0) {
+      staleYieldRounds++;
+      if (staleYieldRounds >= 2) {
+        adaptiveStop = "yield_collapsed";
+        log(stopMessageFa("yield_collapsed"));
+        break;
+      }
+    } else staleYieldRounds = 0;
+    await persistAdaptiveCk();
   }
+
+  if (savedCount >= cfg.maxResults) adaptiveStop = "target_met";
+  else if (!adaptiveStop && supplementRound >= roundLimit) adaptiveStop = "round_cap";
 
   let shortageReason: string | null = null;
   if (savedCount < cfg.maxResults) {
     if (ranked.length === 0 && supplementRound === 0) shortageReason = "جست‌وجو نتیجهٔ وب واجد شرایط نیاورد";
     else if (dropped > 0) shortageReason = `پس از فیلتر پروفایل فقط ${faNum(savedCount)} مورد مانده (حداقل امتیاز ${faNum(cfg.minScore)})`;
+    else if (adaptiveStop) shortageReason = stopMessageFa(adaptiveStop, { saved: savedCount, requested: cfg.maxResults });
     else shortageReason = "با جست‌وجوی اصلی و تکمیلی به تعداد درخواستی نرسیدیم";
     log(`سهمیهٔ وب: ${faNum(savedCount)} از ${faNum(cfg.maxResults)} ذخیره شد — ${shortageReason}`);
   } else if (ranked.length < 3) log("نتیجهٔ وب کم بود؛ برای دامنه‌های بیشتر دوباره کشف بزنید");
@@ -707,7 +889,16 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   if (savedCount > 0) tracker.finish("save", `${faNum(savedCount)} کاندید وب در صف تأیید`);
   else if (ranked.length) tracker.finish("save", "همهٔ کاندیدها از قبل در صف بودند یا تکراری بودند");
   tracker.counts({ saved: savedCount, ranked: Math.max(ranked.length, savedCount) });
-  tracker.outcome({ requested: cfg.maxResults, saved: savedCount, shortageReason });
+  pushAdaptiveMeta(supplementRound);
+  tracker.adaptive({
+    ephemeralQueries: [...ephemeralQueries],
+    complementCount: ephemeralQueries.length,
+    supplementRound,
+    supplementMax: roundLimit,
+    stopCode: adaptiveStop,
+    stopMessage: adaptiveStop ? stopMessageFa(adaptiveStop, { saved: savedCount, requested: cfg.maxResults }) : null,
+  });
+  tracker.outcome({ requested: cfg.maxResults, saved: savedCount, shortageReason, stopCode: adaptiveStop });
   checkpoint();
 
   const cost = await syncCost();

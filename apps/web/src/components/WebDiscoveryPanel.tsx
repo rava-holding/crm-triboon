@@ -249,6 +249,7 @@ export function DiscoveryPanelDetails({
   const hasLog = (job.log?.length ?? 0) > 0;
   const opStart = parseJobInstant(job.startedAt);
   const opEnd = parseJobInstant(job.finishedAt);
+  const adaptive = prog?.adaptive;
   const hasExtra =
     hasLog ||
     !!sourceChips ||
@@ -257,7 +258,8 @@ export function DiscoveryPanelDetails({
     !!(cost?.aiUnknownTokens) ||
     !!(cost && formatJobSearchCredits(cost)) ||
     job.estimate?.usdTypical ||
-    !!(progCost && (progCost.aiUnknownTokens || formatJobSearchCredits(progCost) || progCost.searchUnattributedCredits));
+    !!(progCost && (progCost.aiUnknownTokens || formatJobSearchCredits(progCost) || progCost.searchUnattributedCredits)) ||
+    !!(adaptive?.complementCount || adaptive?.stopMessage || adaptive?.ephemeralQueries?.length);
 
   if (!hasExtra) return null;
 
@@ -283,6 +285,20 @@ export function DiscoveryPanelDetails({
             <p>برآورد پیش از اجرا: <b dir="ltr" className="tabular-nums text-navy">{fmtUsdPanel(job.estimate.usdTypical)}</b></p>
           ) : null}
           {cost && formatJobSearchCredits(cost) ? <p className="text-navy">اعتبار (ریز): {formatJobSearchCredits(cost)}</p> : null}
+          {adaptive?.complementCount ? (
+            <p className="text-navy">
+              عبارات مکمل این اجرا: <b>{faNum(adaptive.complementCount)}</b>
+              {adaptive.ephemeralQueries?.length ? (
+                <span className="mt-1 block font-bold text-mist">موقت: {adaptive.ephemeralQueries.join(" · ")}</span>
+              ) : null}
+            </p>
+          ) : null}
+          {adaptive?.supplementMax != null && adaptive.supplementRound != null ? (
+            <p className="text-mist">جست‌وجوی تکمیلی: {faNum(adaptive.supplementRound)} از حداکثر {faNum(adaptive.supplementMax)} دور</p>
+          ) : null}
+          {prog?.outcome?.shortageReason && adaptive?.stopMessage ? (
+            <p className="text-navy/90">علت پایان: {adaptive.stopMessage}</p>
+          ) : null}
           {sourceChips}
           {!running && logContent}
         </div>

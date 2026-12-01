@@ -1,5 +1,5 @@
 import { eq, sql, type SQL } from "drizzle-orm";
-import { emptyJobProgress, type DiscoveryStage, type JobCostDetail, type JobOutcome, type JobProgress, type ProgressShop, type StageStateName } from "@triboon/shared";
+import { emptyJobProgress, type DiscoveryStage, type JobAdaptiveMeta, type JobCostDetail, type JobOutcome, type JobProgress, type ProgressShop, type StageStateName } from "@triboon/shared";
 import type { Db } from "../db/client";
 import { discoveryJobs } from "../db/schema";
 
@@ -80,6 +80,7 @@ export class ProgressTracker {
     this.touch();
   }
   outcome(o: JobOutcome) { this.p.outcome = o; this.touch(); }
+  adaptive(meta: JobAdaptiveMeta) { this.p.adaptive = meta; this.touch(); }
 
   /** فروشگاه‌های تازه‌یافت‌شده را به تیکر اضافه می‌کند (بدون تکرار دامنه). */
   recent(shops: ProgressShop[]) {
