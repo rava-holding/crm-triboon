@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { ChevronDown, CircleDollarSign, Clock, Loader2, Pencil, Radar, Search, Users } from "lucide-react";
-import { faNum, formatJobSearchCredits, normalizeProgress, type JobCostDetail } from "@triboon/shared";
+import { Calendar, ChevronDown, CircleDollarSign, Clock, Loader2, Pencil, Radar, Search, Users } from "lucide-react";
+import { faNum, fmtTime, formatJobSearchCredits, normalizeProgress, type JobCostDetail } from "@triboon/shared";
 import { Chip } from "./ui";
 import type { StageJob } from "./DiscoveryStage";
 
@@ -41,6 +41,36 @@ const clockPanel = (ms: number) => {
   const s = Math.max(0, Math.round(ms / 1000));
   return `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
 };
+
+const TEHRAN = "Asia/Tehran";
+
+export function parseJobInstant(iso: string | null | undefined): Date | null {
+  if (!iso) return null;
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
+/** تاریخ شمسی + ساعت تهران؛ مثلاً «۱۰ آذر ۱۴۰۵، ساعت ۱۱:۰۰». */
+export function fmtPanelJalaliDateTime(d: Date): string {
+  const parts = new Intl.DateTimeFormat("fa-IR", { day: "numeric", month: "long", year: "numeric", timeZone: TEHRAN }).formatToParts(d);
+  const get = (t: string) => parts.find((p) => p.type === t)?.value ?? "";
+  return `${get("day")} ${get("month")} ${get("year")}، ساعت ${fmtTime(d)}`;
+}
+
+/** هدر پنل: زمان شروع آخرین job؛ در اجرا «شروع کشف»، وگرنه «آخرین کشف». */
+export function DiscoveryPanelTimeMeta({ job, live }: { job: PanelJob | null | undefined; live: boolean }) {
+  const start = parseJobInstant(job?.startedAt);
+  if (!job || !start) return null;
+  const prefix = live ? "شروع کشف" : "آخرین کشف";
+  return (
+    <p className="mt-0.5 flex flex-wrap items-center gap-1 text-[10px] font-bold leading-5 text-mist">
+      <Calendar size={11} className="shrink-0 text-mist/75" strokeWidth={2.25} aria-hidden />
+      <span>
+        {prefix}: <span className="font-extrabold text-navy/85">{fmtPanelJalaliDateTime(start)}</span>
+      </span>
+    </p>
+  );
+}
 
 function discoveryOutcomeComplete(job: PanelJob): boolean | null {
   if (job.status !== "done" || job.partialRun) return false;
@@ -217,9 +247,13 @@ export function DiscoveryPanelDetails({
   const prog = job.progress ? normalizeProgress(job.progress) : null;
   const progCost = prog?.costDetail;
   const hasLog = (job.log?.length ?? 0) > 0;
+  const opStart = parseJobInstant(job.startedAt);
+  const opEnd = parseJobInstant(job.finishedAt);
   const hasExtra =
     hasLog ||
     !!sourceChips ||
+    !!opStart ||
+    !!opEnd ||
     !!(cost?.aiUnknownTokens) ||
     !!(cost && formatJobSearchCredits(cost)) ||
     job.estimate?.usdTypical ||
@@ -240,6 +274,8 @@ export function DiscoveryPanelDetails({
       </button>
       {open && (
         <div className="space-y-2 border-t border-navy/8 px-3 py-2.5 text-[10.5px] font-bold text-mist">
+          {opStart ? <p className="text-navy/90">شروع عملیات: <b>{fmtPanelJalaliDateTime(opStart)}</b></p> : null}
+          {opEnd ? <p className="text-navy/90">پایان عملیات: <b>{fmtPanelJalaliDateTime(opEnd)}</b></p> : null}
           {(cost?.aiUnknownTokens ?? progCost?.aiUnknownTokens) ? (
             <p className="text-navy">توکن بدون قیمت دلاری: <b>{faNum((cost?.aiUnknownTokens ?? progCost?.aiUnknownTokens) ?? 0)}</b></p>
           ) : null}

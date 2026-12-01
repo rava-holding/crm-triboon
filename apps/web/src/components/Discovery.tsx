@@ -27,6 +27,7 @@ import {
   DiscoverActionButton,
   DiscoveryKpiGrid,
   DiscoveryPanelDetails,
+  DiscoveryPanelTimeMeta,
   DiscoveryStatusChip,
   QueryPhraseChips,
   useJobElapsed,
@@ -872,6 +873,7 @@ function WebDiscovery({ requestId, profileId, overrides, q }: { requestId: numbe
         <div className="min-w-0 flex-1 basis-[10rem]">
           <h3 className="text-[14px] font-black text-navy-deep">کشف از وب</h3>
           <p className="text-[10.5px] font-bold leading-5 text-mist">تأمین‌کنندگان آنلاین مرتبط با این نیاز از منبع‌های فعال پیدا و برای تأیید شما در صف گذاشته می‌شوند.</p>
+          <DiscoveryPanelTimeMeta job={job} live={elapsedLive} />
         </div>
         <DiscoveryStatusChip job={metricsJob ?? job} live={running || !!demoJob} waiting={waiting} />
         {!hideDiscoverBtn && (
