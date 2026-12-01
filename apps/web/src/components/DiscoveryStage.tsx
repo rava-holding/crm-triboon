@@ -163,7 +163,7 @@ function Ticker({ p }: { p: JobProgress }) {
   const items = showTop ? [] : [...p.recent].reverse().slice(0, 5);
   return (
     <div className="min-w-0 flex-1" aria-live="off">
-      <h4 className="mb-2 flex items-center gap-1.5 text-[11px] font-black text-navy-deep">{showTop ? <><Sparkles size={12} className="text-vio" /> برترین‌ها تا اینجا</> : <><Radar size={12} className="text-vio" /> فروشگاه‌های یافت‌شده</>}</h4>
+      <h4 className="mb-2 flex items-center gap-1.5 text-[11px] font-black text-navy-deep">{showTop ? <><Sparkles size={12} className="text-vio" /> برترین‌ها تا اینجا</> : <><Radar size={12} className="text-vio" /> تأمین‌کننده‌های یافت‌شده</>}</h4>
       <ul className="space-y-1.5">
         <AnimatePresence initial={false} mode="popLayout">
           {showTop
@@ -220,7 +220,7 @@ function Detail({ stage, st, children }: { stage: DiscoveryStage; st: StageProgr
  * صحنهٔ کشف زنده: قطار مرحله‌ها، رادار با منبع‌های دورش، تیکر فروشگاه‌ها و جزئیات هر مرحله.
  * همهٔ عددها از progress واقعی runner می‌آیند. بعد از پایان به یک خلاصهٔ جمع‌وجور تبدیل می‌شود که با «مشاهدهٔ مراحل» باز می‌شود.
  */
-export function DiscoveryStage({ job, onCancel, cancelling }: { job: StageJob; onCancel?: () => void; cancelling?: boolean }) {
+export function DiscoveryStage({ job, onCancel, cancelling, metricsInParent = false }: { job: StageJob; onCancel?: () => void; cancelling?: boolean; /** شاخص‌های KPI در پنل والد؛ از تکرار زمان/هزینه در خلاصه جلوگیری می‌شود */ metricsInParent?: boolean }) {
   const reduce = !!useReducedMotion();
   const p = job.progress ? normalizeProgress(job.progress) : null;
   const live = job.status === "queued" || job.status === "running";
@@ -262,8 +262,17 @@ export function DiscoveryStage({ job, onCancel, cancelling }: { job: StageJob; o
           {DISCOVERY_STAGES.map((s, i) => <motion.span key={s} initial={reduce ? false : { scale: 0 }} animate={{ scale: 1 }} transition={{ delay: i * 0.04, type: "spring", stiffness: 400, damping: 18 }} title={`${DISCOVERY_STAGE_LABELS[s]}: ${nodeHint(p.stages[s]) ?? "در انتظار"}`}
             className={`size-2 rounded-full ${p.stages[s].state === "done" ? "bg-growth" : p.stages[s].state === "failed" ? "bg-rose-soft" : p.stages[s].state === "skipped" ? "bg-navy/20" : "bg-navy/10"}`} />)}
         </span>
-        <span>{job.status === "cancelled" ? "کشف لغو شد" : job.status === "failed" ? "کشف ناموفق بود" : job.partialRun ? `کشف ناقص · ${faNum(p.counts.saved ?? p.counts.fresh)} ذخیره‌شده` : DISCOVERY_STAGES.some((k) => p.stages[k].state === "failed") ? `کشف با خطا تمام شد · ${faNum(p.counts.saved ?? p.counts.fresh)} ذخیره‌شده` : `کشف تمام شد · ${faNum(p.counts.saved ?? p.counts.fresh)} از ${faNum(p.outcome?.requested ?? p.counts.requested ?? "؟")} وب ذخیره شد`}</span>
-        <span className="text-mist">{clock(elapsed)}{p.costUsd > 0 || p.costDetail ? ` · ${usd(p.costUsd, p.costDetail)}` : ""}</span>
+        {!metricsInParent && (
+          <span>{job.status === "cancelled" ? "کشف لغو شد" : job.status === "failed" ? "کشف ناموفق بود" : job.partialRun ? `کشف ناقص · ${faNum(p.counts.saved ?? p.counts.fresh)} ذخیره‌شده` : DISCOVERY_STAGES.some((k) => p.stages[k].state === "failed") ? `کشف با خطا تمام شد · ${faNum(p.counts.saved ?? p.counts.fresh)} ذخیره‌شده` : `کشف تمام شد · ${faNum(p.counts.saved ?? p.counts.fresh)} از ${faNum(p.outcome?.requested ?? p.counts.requested ?? "؟")} وب ذخیره شد`}</span>
+        )}
+        {metricsInParent && (
+          <span className="text-mist">
+            {job.status === "cancelled" ? "مراحل کشف (لغوشده)" : job.status === "failed" ? "مراحل کشف (ناموفق)" : job.partialRun ? "مراحل کشف (ناقص)" : "مراحل کشف"}
+            {" · "}
+            <b className="text-navy">{faNum(doneCount)}</b> از <b className="text-navy">{faNum(visible.length)}</b> مرحله
+          </span>
+        )}
+        {!metricsInParent && <span className="text-mist">{clock(elapsed)}{p.costUsd > 0 || p.costDetail ? ` · ${usd(p.costUsd, p.costDetail)}` : ""}</span>}
         <button type="button" onClick={() => setOpen(true)} className="ms-auto flex items-center gap-1 text-[11px] font-black text-vio">مشاهدهٔ مراحل <ChevronDown size={13} /></button>
       </motion.div>
     );
@@ -282,8 +291,8 @@ export function DiscoveryStage({ job, onCancel, cancelling }: { job: StageJob; o
           )}
           {job.status === "queued" ? "در صف کشف…" : live ? "کشف در حال انجام است" : job.status === "cancelled" ? "کشف لغو شد" : job.status === "failed" ? "کشف ناموفق بود" : job.partialRun ? "کشف ناقص (مهلت زمانی)" : "کشف تمام شد"}
         </h3>
-        <span className="rounded-full bg-navy/6 px-2.5 py-0.5 text-[10.5px] font-extrabold tabular-nums text-navy" dir="ltr">{clock(elapsed)}</span>
-        {(p.costUsd > 0 || p.costDetail) && <span className="text-[10.5px] font-bold text-mist">هزینه تا اینجا <b dir="ltr" className="text-navy">{usd(p.costUsd, p.costDetail)}</b></span>}
+        {!metricsInParent && <span className="rounded-full bg-navy/6 px-2.5 py-0.5 text-[10.5px] font-extrabold tabular-nums text-navy" dir="ltr">{clock(elapsed)}</span>}
+        {!metricsInParent && (p.costUsd > 0 || p.costDetail) && <span className="text-[10.5px] font-bold text-mist">هزینه تا اینجا <b dir="ltr" className="text-navy">{usd(p.costUsd, p.costDetail)}</b></span>}
         <span className="ms-auto flex items-center gap-2">
           {live && onCancel && <button type="button" onClick={onCancel} disabled={cancelling} className="text-[11.5px] font-black text-rose-deep disabled:opacity-50">لغو کشف</button>}
           {!live && <button type="button" onClick={() => setOpen(false)} className="text-[11px] font-black text-mist hover:text-navy">جمع کردن</button>}

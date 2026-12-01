@@ -1,10 +1,10 @@
-import { AnimatePresence, motion } from "framer-motion";
+import { motion } from "framer-motion";
 import { BarterBadges } from "./BarterBadges";
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { useNavigate, useSearchParams, Link } from "react-router";
 import { ArrowLeftRight, BarChart3, ChevronDown, CircleAlert, Pencil, Bookmark, CalendarClock, Check, CheckCheck, ClipboardList, ExternalLink, Globe, Ban, ListChecks, ListPlus, Loader2, LogOut, Package, Radar, RefreshCw, Search, Sparkles, Undo2, Users, Wallet, X } from "lucide-react";
-import { PRIORITY_LABELS, stageById, faNum, fmtUsdExact, formatJobSearchCredits, requestInfoGap, fmtShort, formatJalali, isoToJalali, aiCriteria, compareDiscoveryListItems, defaultScoringConfig, DISCOVERY_ORIGIN_CARD_LABEL, DISCOVERY_ORIGIN_FILTER_LABEL, hasDiscoveryNeedEvidence, type BarterOrg, type BreakdownItem, type CandidateOrigin, type JobCostDetail, type JobProgress, type CandidateDto, type CompanyProfileDto, type RequestDetailDto, type RequestItemDto, type ScoringOverrides, type SeoFacts } from "@triboon/shared";
+import { PRIORITY_LABELS, stageById, faNum, requestInfoGap, fmtShort, formatJalali, isoToJalali, aiCriteria, compareDiscoveryListItems, defaultScoringConfig, DISCOVERY_ORIGIN_CARD_LABEL, DISCOVERY_ORIGIN_FILTER_LABEL, hasDiscoveryNeedEvidence, type BarterOrg, type BreakdownItem, type CandidateOrigin, type JobCostDetail, type JobProgress, type CandidateDto, type CompanyProfileDto, type RequestDetailDto, type RequestItemDto, type ScoringOverrides, type SeoFacts } from "@triboon/shared";
 import { api, ApiError } from "../lib/api";
 import { useConfirm } from "./ConfirmDialog";
 import { useApp } from "../lib/store";
@@ -21,6 +21,16 @@ import { sourceLabel } from "../lib/scoring";
 import { readModelPrefs, writeModelPrefs, type ModelPrefs } from "../lib/modelPrefs";
 import { useMe } from "../lib/auth";
 import { DiscoveryStage, useDemoJob } from "./DiscoveryStage";
+import {
+  CompactResearchBanner,
+  computePanelMetrics,
+  DiscoverActionButton,
+  DiscoveryKpiGrid,
+  DiscoveryPanelDetails,
+  DiscoveryStatusChip,
+  QueryPhraseChips,
+  useJobElapsed,
+} from "./WebDiscoveryPanel";
 
 type WebCand = WebState["candidates"][number];
 type AddedCand = WebState["added"][number];
@@ -680,12 +690,12 @@ function FailureCard({ job, onFix, onEditPhrases }: { job: NonNullable<WebState[
   return (
     <div role="alert" className="space-y-2 rounded-2xl border border-rose-soft/25 bg-rose-soft/8 px-4 py-3">
       <p className="flex items-center gap-2 text-[12.5px] font-black text-rose-deep"><CircleAlert size={15} className="shrink-0" />
-        {!failed.length ? "هیچ فروشگاهی پیدا نشد" : all ? "کشف نتیجه‌ای نداشت؛ همهٔ منبع‌های جست‌وجو خطا دادند" : "بعضی منبع‌ها خطا دادند"}</p>
+        {!failed.length ? "هیچ تأمین‌کننده‌ای پیدا نشد" : all ? "کشف نتیجه‌ای نداشت؛ همهٔ منبع‌های جست‌وجو خطا دادند" : "بعضی منبع‌ها خطا دادند"}</p>
       {failed.length > 0 ? (
         <ul className="space-y-1 text-[11.5px] font-bold leading-5 text-navy">
           {failed.map((r) => <li key={r.source}>• <b>{sourceLabel(r.source)}</b>: {failReason(r.error!)}</li>)}
         </ul>
-      ) : <p className="text-[11.5px] font-bold leading-5 text-navy">منبع‌ها جواب دادند ولی فروشگاهی نیاوردند؛ عبارت‌های جست‌وجو را دقیق‌تر یا متنوع‌تر کنید.</p>}
+      ) : <p className="text-[11.5px] font-bold leading-5 text-navy">منبع‌ها جواب دادند ولی تأمین‌کننده‌ای نیاوردند؛ عبارت‌های جست‌وجو را دقیق‌تر یا متنوع‌تر کنید.</p>}
       <div className="flex flex-wrap items-center gap-2 pt-1">
         {aiFailed && <button type="button" onClick={onFix} className="btn-triboon px-4 py-2 text-[12px]">انتخاب مدل دیگر و اجرای دوباره</button>}
         {!failed.length && <button type="button" onClick={onEditPhrases} className="btn-triboon px-4 py-2 text-[12px]"><Pencil size={13} /> ویرایش عبارت‌ها</button>}
@@ -709,29 +719,6 @@ function JobLog({ log }: { log: string[] }) {
         <ChevronDown size={12} className={`shrink-0 transition-transform motion-reduce:transition-none ${open ? "rotate-180" : ""}`} />
       </button>
       {open && <ul className="mt-2 space-y-1 border-t border-navy/8 pt-2">{log.map((l, i) => <li key={i} className={warn(l) ? "text-gold-deep" : ""}>• {l}</li>)}</ul>}
-    </div>
-  );
-}
-
-/**
- * تحقیق دربارهٔ شرکت‌های برتر بعد از پایان کشف در پس‌زمینه ادامه دارد؛ تا تمام نشده یک نوار زنده نشان می‌دهیم
- * (شمارش از پروفایل کاندیدها: pending ← در حال انجام، done/failed ← تمام).
- */
-function ResearchBanner({ candidates }: { candidates: { profile: { status: string } | null }[] }) {
-  const all = candidates.filter((c) => c.profile);
-  const pending = all.filter((c) => c.profile!.status === "pending").length;
-  if (!pending) return null;
-  const done = all.length - pending;
-  return (
-    <div role="status" aria-live="polite" className="rounded-2xl border border-vio/25 bg-vio/8 px-4 py-3">
-      <div className="flex items-center gap-2 text-[12px] font-extrabold text-navy">
-        <Loader2 size={14} className="shrink-0 animate-spin text-vio motion-reduce:animate-none" />
-        <span className="min-w-0 flex-1">در حال تحقیق دربارهٔ شرکت‌ها؛ نتیجه‌ها کم‌کم در کارت‌ها می‌آید</span>
-        <span className="shrink-0 text-[11px] font-black text-vio" dir="ltr">{faNum(done)} / {faNum(all.length)}</span>
-      </div>
-      <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-navy/10" aria-hidden>
-        <div className="h-full rounded-full bg-vio transition-[width] duration-300 motion-reduce:transition-none" style={{ width: `${Math.round((done / all.length) * 100)}%` }} />
-      </div>
     </div>
   );
 }
@@ -853,9 +840,10 @@ function WebDiscovery({ requestId, profileId, overrides, q }: { requestId: numbe
   const job = q.data?.job;
   // فقط توسعه: ?demo=1 یک کشف ساختگی را برای دیدن انیمیشن نشان می‌دهد
   const demoJob = useDemoJob(import.meta.env.DEV && new URLSearchParams(window.location.search).get("demo") === "1");
-  const queued = job?.status === "queued";
-  const running = job?.status === "running" || queued;
-  const waiting = job?.status === "waiting_agent";
+  const stageJob = demoJob ?? job;
+  const queued = stageJob?.status === "queued";
+  const running = stageJob?.status === "running" || queued;
+  const waiting = !demoJob && job?.status === "waiting_agent";
   const agentMode = q.data?.mode === "agent";
   const cancelTask = useMutation({
     mutationFn: () => api(job!.status === "running" || job!.status === "queued" ? `/discovery/jobs/${job!.id}/cancel` : `/discovery/tasks/${job!.id}/cancel`, { method: "POST", body: {} }),
@@ -869,21 +857,34 @@ function WebDiscovery({ requestId, profileId, overrides, q }: { requestId: numbe
     suggesting: suggest.isPending, usedModel, vagueReason, queryUsage: plan?.queryUsage ?? queryUsage,
   };
 
+  const metricsJob = stageJob ?? job;
+  const elapsedLive = running || queued;
+  const elapsedMs = useJobElapsed(metricsJob?.startedAt, metricsJob?.finishedAt ?? null, elapsedLive);
+  const panelMetrics = useMemo(() => computePanelMetrics(metricsJob ?? undefined, elapsedMs), [metricsJob, elapsedMs]);
+  const hideDiscoverBtn = !!(running && (job?.progress || demoJob));
+  const showStage = !!(demoJob || job?.progress);
+  const onDiscover = () => (agentMode ? start.mutate({ force: false }) : prepare.mutate());
+
   return (
-    <section className="glass space-y-3 rounded-3xl p-4 sm:p-5">
-      <header className="flex flex-wrap items-center gap-3">
-        <span className="grid size-8 place-items-center rounded-xl bg-vio/10 text-vio"><Globe size={16} /></span>
-        <div className="min-w-0 flex-1">
+    <section className="glass space-y-2.5 rounded-3xl p-4 sm:p-5">
+      <header className="flex flex-wrap items-center gap-2 sm:gap-3">
+        <span className="grid size-8 shrink-0 place-items-center rounded-xl bg-vio/10 text-vio"><Globe size={16} /></span>
+        <div className="min-w-0 flex-1 basis-[10rem]">
           <h3 className="text-[14px] font-black text-navy-deep">کشف از وب</h3>
-          <p className="text-[10.5px] font-bold text-mist">فروشگاه‌های آنلاین فروشندهٔ این نیاز از منبع‌های فعال پیدا و برای تأیید شما در صف گذاشته می‌شوند.</p>
+          <p className="text-[10.5px] font-bold leading-5 text-mist">تأمین‌کنندگان آنلاین مرتبط با این نیاز از منبع‌های فعال پیدا و برای تأیید شما در صف گذاشته می‌شوند.</p>
         </div>
+        <DiscoveryStatusChip job={metricsJob ?? job} live={running || !!demoJob} waiting={waiting} />
+        {!hideDiscoverBtn && (
+          <DiscoverActionButton agentMode={agentMode} job={job} waiting={waiting} running={running} queued={queued} preparePending={prepare.isPending} startPending={start.isPending} onAction={onDiscover} />
+        )}
+        {(waiting || (running && !job?.progress && !demoJob)) && (
+          <button type="button" onClick={() => cancelTask.mutate()} disabled={cancelTask.isPending} className="shrink-0 px-2 py-1.5 text-[11px] font-black text-rose-deep">{waiting ? "لغو وظیفه" : "لغو"}</button>
+        )}
       </header>
 
-      <div className="flex flex-wrap items-center gap-2 rounded-2xl bg-surface/50 px-3 py-2.5">
-        <span className="text-[11.5px] font-black text-navy-deep">عبارت‌های کشف تأمین‌کننده</span>
-        <p className="min-w-0 flex-1 truncate text-[11.5px] font-bold text-mist" title={(q.data?.effectiveQueries ?? []).join(" · ")}>{(q.data?.effectiveQueries ?? []).length ? (q.data?.effectiveQueries ?? []).join(" · ") : "خودکار از عنوان نیاز ساخته می‌شود"}</p>
-        <button type="button" onClick={() => setEditOpen(true)} className="btn-ghost px-3 py-1 text-[11px]"><Pencil size={12} /> ویرایش</button>
-      </div>
+      <DiscoveryKpiGrid metrics={panelMetrics} />
+      <QueryPhraseChips queries={q.data?.effectiveQueries ?? []} onEdit={() => setEditOpen(true)} />
+
       {vague && (
         <div className="flex flex-wrap items-center gap-2 rounded-xl bg-gold/12 px-3 py-2 text-[11.5px] font-bold text-gold-deep">
           <span className="min-w-0 flex-1">{vague}. عبارت دقیق بنویسید.</span>
@@ -891,45 +892,27 @@ function WebDiscovery({ requestId, profileId, overrides, q }: { requestId: numbe
         </div>
       )}
 
-      {/* وقتی صحنهٔ زندهٔ کشف دارد کار می‌کند، دکمهٔ شروع و انتخاب روش لازم نیست (لغو در خود صحنه است) */}
-      <AnimatePresence initial={false}>
-      {!(running && job?.progress) && (
-      <motion.div key="controls" initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} exit={{ opacity: 0, height: 0 }} transition={{ duration: 0.25 }} className="flex flex-wrap items-center gap-3 overflow-hidden">
-        {(waiting || (running && !job?.progress)) && <button onClick={() => cancelTask.mutate()} disabled={cancelTask.isPending} className="px-3 py-2 text-[11.5px] font-black text-rose-deep">{waiting ? "لغو وظیفه" : "لغو کشف"}</button>}
-        <button onClick={() => (agentMode ? start.mutate({ force: false }) : prepare.mutate())} disabled={running || waiting || start.isPending || prepare.isPending} className="btn-triboon ms-auto px-5 py-2.5 text-[12.5px] disabled:opacity-60">
-          {prepare.isPending ? <><Loader2 size={14} className="animate-spin" /> بررسی نیاز…</>
-            : queued ? <><Loader2 size={14} className="animate-spin" /> در صف کشف…</>
-            : running ? <><Loader2 size={14} className="animate-spin" /> در حال کشف…</>
-            : waiting ? <><Loader2 size={14} className="animate-spin" /> منتظر ایجنت…</>
-            : <><Radar size={14} /> {agentMode ? "درخواست کشف از ایجنت" : job ? "کشف دوباره" : "شروع کشف"}</>}
-        </button>
-      </motion.div>
-      )}
-      </AnimatePresence>
-
       {agentMode && (waiting || !job) && (
         <p className="rounded-2xl bg-vio/8 px-4 py-3 text-[11.5px] font-bold leading-6 text-navy">
           حالت «ایجنت کاربر» فعال است: بعد از زدن دکمه، در Claude/ChatGPT/Gemini خودتان (که به MCP وصل است) بگویید «وظایف کشف باز را انجام بده» یا پرامپت <b dir="ltr">discover_suppliers</b> را اجرا کنید. نتیجه و شرح روش کار همین‌جا در صف تأیید می‌آید.
         </p>
       )}
-      {(demoJob || job?.progress) && <DiscoveryStage job={(demoJob ?? job) as never} onCancel={demoJob ? undefined : () => cancelTask.mutate()} cancelling={cancelTask.isPending} />}
+      {showStage && stageJob && (
+        <DiscoveryStage job={stageJob as never} metricsInParent onCancel={demoJob ? undefined : () => cancelTask.mutate()} cancelling={cancelTask.isPending} />
+      )}
       {job && <PartialRunNotice job={job} />}
-      <ResearchBanner candidates={q.data?.candidates ?? []} />
-      {job && !job.progress && job.log.length > 0 && <SourceChips job={job} />}
+      <CompactResearchBanner candidates={q.data?.candidates ?? []} />
       {job && job.log.length > 0 && !running && (
-        <>
-          <FailureCard job={job} onFix={() => { setFixModels(true); prepare.mutate(); }} onEditPhrases={() => setEditOpen(true)} />
-          <JobLog log={job.log} />
-        </>
+        <FailureCard job={job} onFix={() => { setFixModels(true); prepare.mutate(); }} onEditPhrases={() => setEditOpen(true)} />
       )}
-      {job?.status === "done" && job.costUsd != null && job.costUsd > 0 && (
-        <p className="text-[10.5px] font-bold text-mist">هزینهٔ هوش مصنوعی این کشف <b dir="ltr">{fmtUsdExact(job.costUsd)}</b>
-          {job.cost?.aiUnknownTokens ? <> · <span>نامشخص: {faNum(job.cost.aiUnknownTokens)} توکن</span></> : null}
-          {job.cost && formatJobSearchCredits(job.cost) ? <> · جست‌وجو: {formatJobSearchCredits(job.cost)}</> : null}
-          {job.estimate?.usdTypical ? <> (برآورد <span dir="ltr">≈ {fmtUsdExact(job.estimate.usdTypical)}</span>)</> : null}</p>
+      {job && (
+        <DiscoveryPanelDetails
+          job={job}
+          running={running}
+          sourceChips={!job.progress && job.log.length > 0 ? <SourceChips job={job} /> : null}
+          logContent={job.log.length > 0 && !running ? <JobLog log={job.log} /> : null}
+        />
       )}
-      {job?.status === "failed" && <p className="rounded-xl bg-rose-soft/10 px-3 py-2 text-[11.5px] font-bold text-rose-deep">کشف ناموفق بود{job.log.length ? "؛ دلیلش بالاست" : ""}.</p>}
-      {job?.status === "cancelled" && <p className="rounded-xl bg-surface px-3 py-2 text-[11.5px] font-bold text-mist">کشف لغو شد.</p>}
       <DiscoveryPlanModal plan={plan} focusModels={fixModels} starting={start.isPending} phrases={phrases} onSavePhrases={savePhrasesAndReplan} onClose={() => { if (!start.isPending) { setPlan(null); setFixModels(false); } }} onSubmitAnswers={saveBrief} onChangeModels={changeModels} onStart={({ acceptedUsd, force }) => start.mutate({ force, acceptedUsd })} />
 
       <Modal open={editOpen} onClose={() => setEditOpen(false)} label="ویرایش عبارت‌های جست‌وجو">
