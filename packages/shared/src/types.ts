@@ -306,6 +306,12 @@ export interface LeadTimelineCallCardDto {
   stageChange: string | null;
 }
 
+export interface LeadThreadSummaryDto {
+  count: number;
+  lastAt: string | null;
+  participants: { id: string; name: string; pick: number | null }[];
+}
+
 export interface LeadTimelineItemDto {
   id: string;
   at: string;
@@ -323,6 +329,13 @@ export interface LeadTimelineItemDto {
   replyTo?: { type: string; id: string; preview: string | null; missing?: boolean };
   callCard?: LeadTimelineCallCardDto;
   reactions: { like: number; dislike: number; mine: "like" | "dislike" | null; users: { id: string; name: string; kind: string }[] };
+  thread?: LeadThreadSummaryDto;
+}
+
+export interface LeadThreadPageDto {
+  anchor: LeadTimelineItemDto;
+  replies: LeadTimelineItemDto[];
+  nextCursor: string | null;
 }
 export interface NewRequestBody {
   title: string; purpose?: Purpose; priority?: Priority; kind?: RequestKind | null; dueDate?: string | null; productId?: number | null; productIds?: number[]; categoryId?: number | null; searchQueries?: string[];

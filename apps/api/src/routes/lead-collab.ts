@@ -5,8 +5,8 @@ import { leadComments, leadReactions } from "../db/schema";
 import { fail, parseBody, type AppDeps, type AppEnv } from "../context";
 import { isUuid, intParam } from "../lib/validate";
 import { assertCanWorkLead } from "../lib/lead-access";
-import { assertReplyTarget } from "../lib/lead-reply";
-import { fetchLeadTimeline } from "../lib/lead-timeline";
+import { assertReplyTarget, ensureThreadAnchor } from "../lib/lead-reply";
+import { fetchLeadThread, fetchLeadTimeline } from "../lib/lead-timeline";
 import { audit } from "../lib/audit";
 import type { LeadTimelineFilter } from "@triboon/shared";
 
@@ -15,6 +15,8 @@ const FILTERS = ["all", "system", "team", "call", "message", "note", "meeting", 
 const CommentBody = z.object({
   body: z.string().trim().min(1, "متن را بنویسید").max(3000),
   parentId: z.number().int().positive().nullable().optional(),
+  threadAnchorType: z.string().trim().max(32).nullable().optional(),
+  threadAnchorId: z.string().trim().max(64).nullable().optional(),
   replyToType: z.string().trim().max(32).nullable().optional(),
   replyToId: z.string().trim().max(64).nullable().optional(),
 });
@@ -38,6 +40,19 @@ export function mountLeadCollab(r: Hono<AppEnv>, deps: AppDeps) {
     return c.json(await fetchLeadTimeline(db, id, c.var.user.id, { limit, cursor, filter }));
   });
 
+  r.get("/:id/timeline/thread", async (c) => {
+    const id = c.req.param("id");
+    if (!isUuid(id)) fail(404, "سرنخ پیدا نشد");
+    await assertCanWorkLead(db, c.var.user, id);
+    const anchorType = c.req.query("anchorType")?.trim();
+    const anchorId = c.req.query("anchorId")?.trim();
+    if (!anchorType || !anchorId) fail(400, "هدف ترد مشخص نیست");
+    await ensureThreadAnchor(db, id, anchorType, anchorId);
+    const limit = intParam(c.req.query("limit")) ?? 40;
+    const cursor = c.req.query("cursor") ?? null;
+    return c.json(await fetchLeadThread(db, id, c.var.user.id, anchorType, anchorId, { limit, cursor }));
+  });
+
   r.get("/:id/comments", async (c) => {
     const id = c.req.param("id");
     if (!isUuid(id)) fail(404, "سرنخ پیدا نشد");
@@ -51,10 +66,35 @@ export function mountLeadCollab(r: Hono<AppEnv>, deps: AppDeps) {
     if (!isUuid(id)) fail(404, "سرنخ پیدا نشد");
     await assertCanWorkLead(db, c.var.user, id);
     const body = await parseBody(c, CommentBody);
-    if (body.replyToType && body.replyToId) await assertReplyTarget(db, id, body.replyToType, body.replyToId);
+    let threadAnchorType = body.threadAnchorType ?? null;
+    let threadAnchorId = body.threadAnchorId ?? null;
+    let replyToType = body.replyToType ?? null;
+    let replyToId = body.replyToId ?? null;
+
+    if (!threadAnchorType && replyToType && replyToId) {
+      if (replyToType === "comment") {
+        const cid = Number(replyToId);
+        if (!cid) fail(400, "هدف پاسخ نامعتبر است");
+        const [root] = await db.select().from(leadComments).where(and(eq(leadComments.id, cid), eq(leadComments.leadId, id), isNull(leadComments.deletedAt)));
+        if (!root) fail(400, "پیام اصلی پیدا نشد");
+        threadAnchorType = root.threadAnchorType ?? "comment";
+        threadAnchorId = root.threadAnchorId ?? String(root.id);
+      } else {
+        threadAnchorType = replyToType;
+        threadAnchorId = replyToId;
+        replyToType = null;
+        replyToId = null;
+      }
+    }
+
+    if (threadAnchorType && threadAnchorId) await assertReplyTarget(db, id, threadAnchorType, threadAnchorId);
+    if (replyToType && replyToId) await assertReplyTarget(db, id, replyToType, replyToId);
+
     const [row] = await db.insert(leadComments).values({
       leadId: id, userId: c.var.user.id, body: body.body,
-      parentId: body.parentId ?? null, replyToType: body.replyToType ?? null, replyToId: body.replyToId ?? null,
+      parentId: body.parentId ?? null,
+      threadAnchorType, threadAnchorId,
+      replyToType, replyToId,
     }).returning({ id: leadComments.id });
     await audit(db, { actorId: c.var.user.id, action: "comment", entity: "lead", entityId: id, after: { commentId: row.id } });
     return c.json({ id: row.id }, 201);

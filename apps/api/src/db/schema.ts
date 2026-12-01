@@ -323,6 +323,8 @@ export const leadComments = pgTable("lead_comments", {
   leadId: uuid("lead_id").notNull().references(() => leads.id, { onDelete: "cascade" }),
   userId: uuid("user_id").notNull().references(() => users.id),
   parentId: integer("parent_id").references((): AnyPgColumn => leadComments.id, { onDelete: "set null" }),
+  threadAnchorType: text("thread_anchor_type"),
+  threadAnchorId: text("thread_anchor_id"),
   replyToType: text("reply_to_type"),
   replyToId: text("reply_to_id"),
   body: text("body").notNull(),

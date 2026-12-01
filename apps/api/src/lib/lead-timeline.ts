@@ -1,5 +1,5 @@
 import { and, desc, eq, inArray, isNull, lt, or, sql } from "drizzle-orm";
-import { OUTCOME_LABELS, UNANSWERED, stageById, type CallOutcome, type LeadTimelineCallCardDto, type LeadTimelineFilter, type LeadTimelineItemDto } from "@triboon/shared";
+import { OUTCOME_LABELS, UNANSWERED, stageById, type CallOutcome, type LeadThreadPageDto, type LeadThreadSummaryDto, type LeadTimelineCallCardDto, type LeadTimelineFilter, type LeadTimelineItemDto } from "@triboon/shared";
 import { callLogs, leadComments, leadNotes, leadReactions, users } from "../db/schema";
 import type { Db } from "../db/client";
 import { toIso } from "./time";
@@ -116,6 +116,194 @@ async function resolveReplyPreviews(db: Db, leadId: string, refs: { type: string
   return map;
 }
 
+function threadAnchorOf(c: { threadAnchorType: string | null; threadAnchorId: string | null; replyToType: string | null; replyToId: string | null; parentId?: number | null }) {
+  if (c.threadAnchorType && c.threadAnchorId) return `${c.threadAnchorType}:${c.threadAnchorId}`;
+  if (c.replyToType && c.replyToId) return `${c.replyToType}:${c.replyToId}`;
+  return null;
+}
+
+function isThreadReply(c: { threadAnchorType: string | null; threadAnchorId: string | null; replyToType: string | null; replyToId: string | null; parentId: number | null }) {
+  return !!threadAnchorOf(c) || !!c.parentId;
+}
+
+type CommentRow = {
+  at: Date; id: number; body: string; userId: string;
+  parentId: number | null; threadAnchorType: string | null; threadAnchorId: string | null;
+  replyToType: string | null; replyToId: string | null; editedAt: Date | null; deletedAt: Date | null;
+};
+
+async function mapCommentsToItems(db: Db, leadId: string, meId: string, rows: CommentRow[]): Promise<LeadTimelineItemDto[]> {
+  if (!rows.length) return [];
+  const actorIds = [...new Set(rows.map((r) => r.userId))];
+  const avatars = new Map<string, { name: string; pick: number | null }>();
+  for (const u of await db.select({ id: users.id, name: users.name, pick: users.avatarPick }).from(users).where(inArray(users.id, actorIds))) {
+    avatars.set(u.id, { name: u.name, pick: u.pick });
+  }
+  const targets = rows.map((r) => ({ type: "comment", id: String(r.id) }));
+  const reactRows = await db.select().from(leadReactions).where(and(
+    eq(leadReactions.leadId, leadId),
+    or(...targets.map((t) => and(eq(leadReactions.targetType, t.type), eq(leadReactions.targetId, t.id)))),
+  ));
+  const reactUsers = new Map<string, string>();
+  const rUserIds = [...new Set(reactRows.map((r) => r.userId))];
+  if (rUserIds.length) for (const u of await db.select({ id: users.id, name: users.name }).from(users).where(inArray(users.id, rUserIds))) reactUsers.set(u.id, u.name);
+  const reactMap = new Map<string, { like: number; dislike: number; mine: "like" | "dislike" | null; users: { id: string; name: string; kind: string }[] }>();
+  for (const r of reactRows) {
+    const k = `${r.targetType}:${r.targetId}`;
+    const cur = reactMap.get(k) ?? { like: 0, dislike: 0, mine: null as "like" | "dislike" | null, users: [] };
+    if (r.kind === "like") cur.like++;
+    else cur.dislike++;
+    cur.users.push({ id: r.userId, name: reactUsers.get(r.userId) ?? "—", kind: r.kind });
+    if (r.userId === meId) cur.mine = r.kind as "like" | "dislike";
+    reactMap.set(k, cur);
+  }
+  const replyRefs = rows.flatMap((r) => (r.replyToType && r.replyToId ? [{ type: r.replyToType, id: r.replyToId }] : []));
+  const previews = await resolveReplyPreviews(db, leadId, replyRefs);
+  return rows.map((c) => {
+    const actor = avatars.get(c.userId);
+    const replyKey = c.replyToType && c.replyToId ? `${c.replyToType}:${c.replyToId}` : null;
+    const rp = replyKey ? previews.get(replyKey) : undefined;
+    return {
+      id: `comment:${c.id}`,
+      at: toIso(c.at)!,
+      source: "comment" as const,
+      type: "team_note",
+      title: "نظر کارشناس",
+      detail: c.body,
+      actorId: c.userId,
+      actorName: actor?.name ?? null,
+      actorPick: actor?.pick ?? null,
+      actorPhoto: false,
+      fromStage: null,
+      toStage: null,
+      edited: !!c.editedAt,
+      replyTo: replyKey ? { type: String(c.replyToType), id: String(c.replyToId), preview: rp?.preview ?? null, missing: rp?.missing } : undefined,
+      reactions: reactMap.get(`comment:${c.id}`) ?? { like: 0, dislike: 0, mine: null, users: [] },
+    };
+  });
+}
+
+async function loadThreadSummaries(db: Db, leadId: string, anchorKeys: string[]): Promise<Map<string, LeadThreadSummaryDto>> {
+  const map = new Map<string, LeadThreadSummaryDto>();
+  if (!anchorKeys.length) return map;
+  const clauses = anchorKeys.map((k) => {
+    const i = k.indexOf(":");
+    return and(eq(leadComments.threadAnchorType, k.slice(0, i)), eq(leadComments.threadAnchorId, k.slice(i + 1)));
+  });
+  const rows = await db.select({
+    threadAnchorType: leadComments.threadAnchorType,
+    threadAnchorId: leadComments.threadAnchorId,
+    replyToType: leadComments.replyToType,
+    replyToId: leadComments.replyToId,
+    userId: leadComments.userId,
+    at: leadComments.createdAt,
+  }).from(leadComments).where(and(
+    eq(leadComments.leadId, leadId),
+    isNull(leadComments.deletedAt),
+    or(...clauses, ...anchorKeys.map((k) => {
+      const i = k.indexOf(":");
+      return and(eq(leadComments.replyToType, k.slice(0, i)), eq(leadComments.replyToId, k.slice(i + 1)), isNull(leadComments.threadAnchorType));
+    })),
+  ));
+  const buckets = new Map<string, { count: number; lastAt: Date | null; userIds: Set<string> }>();
+  for (const r of rows) {
+    const key = threadAnchorOf(r);
+    if (!key || !anchorKeys.includes(key)) continue;
+    const b = buckets.get(key) ?? { count: 0, lastAt: null, userIds: new Set<string>() };
+    b.count++;
+    if (!b.lastAt || r.at > b.lastAt) b.lastAt = r.at;
+    b.userIds.add(r.userId);
+    buckets.set(key, b);
+  }
+  const userIds = [...new Set([...buckets.values()].flatMap((b) => [...b.userIds]))];
+  const userMap = new Map<string, { name: string; pick: number | null }>();
+  if (userIds.length) {
+    for (const u of await db.select({ id: users.id, name: users.name, pick: users.avatarPick }).from(users).where(inArray(users.id, userIds))) {
+      userMap.set(u.id, { name: u.name, pick: u.pick });
+    }
+  }
+  for (const [key, b] of buckets) {
+    map.set(key, {
+      count: b.count,
+      lastAt: b.lastAt ? toIso(b.lastAt) : null,
+      participants: [...b.userIds].slice(0, 5).map((id) => ({ id, name: userMap.get(id)?.name ?? "—", pick: userMap.get(id)?.pick ?? null })),
+    });
+  }
+  return map;
+}
+
+async function buildAnchorItem(db: Db, leadId: string, meId: string, anchorType: string, anchorId: string): Promise<LeadTimelineItemDto | null> {
+  const page = await fetchLeadTimeline(db, leadId, meId, { limit: 250, cursor: null, filter: "all" });
+  const hit = page.items.find((x) => x.id === `${anchorType}:${anchorId}`);
+  if (hit) return hit;
+  if (anchorType === "comment") {
+    const id = Number(anchorId);
+    if (!id) return null;
+    const [c] = await db.select().from(leadComments).where(and(eq(leadComments.id, id), eq(leadComments.leadId, leadId)));
+    if (!c) return null;
+    if (c.deletedAt) {
+      return {
+        id: `comment:${c.id}`,
+        at: toIso(c.createdAt)!,
+        source: "comment",
+        type: "team_note",
+        title: "نظر کارشناس",
+        detail: null,
+        actorId: c.userId,
+        actorName: null,
+        actorPick: null,
+        actorPhoto: false,
+        fromStage: null,
+        toStage: null,
+        replyTo: { type: "comment", id: String(c.id), preview: null, missing: true },
+        reactions: { like: 0, dislike: 0, mine: null, users: [] },
+      };
+    }
+    const [item] = await mapCommentsToItems(db, leadId, meId, [{
+      at: c.createdAt, id: c.id, body: c.body, userId: c.userId, parentId: c.parentId,
+      threadAnchorType: c.threadAnchorType, threadAnchorId: c.threadAnchorId,
+      replyToType: c.replyToType, replyToId: c.replyToId, editedAt: c.editedAt, deletedAt: c.deletedAt,
+    }]);
+    return item ?? null;
+  }
+  return null;
+}
+
+export async function fetchLeadThread(
+  db: Db,
+  leadId: string,
+  meId: string,
+  anchorType: string,
+  anchorId: string,
+  opts: { limit: number; cursor: string | null },
+): Promise<LeadThreadPageDto> {
+  const limit = Math.min(50, Math.max(1, opts.limit));
+  const cursorAt = opts.cursor ? new Date(opts.cursor) : null;
+  const anchor = await buildAnchorItem(db, leadId, meId, anchorType, anchorId);
+  if (!anchor) return { anchor: { id: `${anchorType}:${anchorId}`, at: new Date().toISOString(), source: "system", type: "unknown", title: "—", detail: null, actorId: null, actorName: null, actorPick: null, actorPhoto: false, fromStage: null, toStage: null, reactions: { like: 0, dislike: 0, mine: null, users: [] } }, replies: [], nextCursor: null };
+
+  const rows = await db.select({
+    at: leadComments.createdAt, id: leadComments.id, body: leadComments.body, userId: leadComments.userId,
+    parentId: leadComments.parentId, threadAnchorType: leadComments.threadAnchorType, threadAnchorId: leadComments.threadAnchorId,
+    replyToType: leadComments.replyToType, replyToId: leadComments.replyToId,
+    editedAt: leadComments.editedAt, deletedAt: leadComments.deletedAt,
+  }).from(leadComments).where(and(
+    eq(leadComments.leadId, leadId),
+    isNull(leadComments.deletedAt),
+    or(
+      and(eq(leadComments.threadAnchorType, anchorType), eq(leadComments.threadAnchorId, anchorId)),
+      and(eq(leadComments.replyToType, anchorType), eq(leadComments.replyToId, anchorId), isNull(leadComments.threadAnchorType)),
+    ),
+    ...(cursorAt ? [lt(leadComments.createdAt, cursorAt)] : []),
+  )).orderBy(desc(leadComments.createdAt)).limit(limit + 1);
+
+  const slice = rows.slice(0, limit);
+  const nextCursor = rows.length > limit ? toIso(slice[slice.length - 1]!.at) : null;
+  const chron = [...slice].reverse();
+  const replies = await mapCommentsToItems(db, leadId, meId, chron);
+  return { anchor, replies, nextCursor };
+}
+
 const matchesFilter = (type: string, src: "system" | "comment", filter: LeadTimelineFilter) => {
   if (filter === "all") return true;
   if (filter === "team") return src === "comment";
@@ -167,7 +355,8 @@ export async function fetchLeadTimeline(
 
   const comments = await db.select({
     at: leadComments.createdAt, id: leadComments.id, body: leadComments.body, userId: leadComments.userId,
-    parentId: leadComments.parentId, replyToType: leadComments.replyToType, replyToId: leadComments.replyToId,
+    parentId: leadComments.parentId, threadAnchorType: leadComments.threadAnchorType, threadAnchorId: leadComments.threadAnchorId,
+    replyToType: leadComments.replyToType, replyToId: leadComments.replyToId,
     editedAt: leadComments.editedAt, deletedAt: leadComments.deletedAt,
   }).from(leadComments).where(and(
     eq(leadComments.leadId, leadId),
@@ -204,6 +393,7 @@ export async function fetchLeadTimeline(
     });
   }
   for (const c of comments) {
+    if (isThreadReply(c)) continue;
     raw.push({
       at: c.at, key: `comment:${c.id}`, src: "comment", type: "team_note",
       title: "نظر کارشناس", detail: c.body, actorId: c.userId, fromStage: null, toStage: null,
@@ -251,6 +441,7 @@ export async function fetchLeadTimeline(
     return [{ type: String(p.meta.replyToType), id: String(p.meta.replyToId) }];
   });
   const previews = await resolveReplyPreviews(db, leadId, replyRefs);
+  const threadMap = await loadThreadSummaries(db, leadId, page.map((p) => p.key));
 
   const items: LeadTimelineItemDto[] = page.map((p) => {
     const [targetType, targetId] = p.key.split(":");
@@ -274,6 +465,7 @@ export async function fetchLeadTimeline(
       replyTo: replyKey ? { type: String(p.meta.replyToType), id: String(p.meta.replyToId), preview: rp?.preview ?? null, missing: rp?.missing } : undefined,
       callCard: p.meta.callCard as LeadTimelineCallCardDto | undefined,
       reactions: reactMap.get(`${targetType}:${targetId}`) ?? { like: 0, dislike: 0, mine: null, users: [] },
+      thread: threadMap.get(p.key),
     };
   });
 
