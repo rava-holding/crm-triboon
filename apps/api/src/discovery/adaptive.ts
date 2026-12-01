@@ -1,0 +1,338 @@
+import {
+  classifyQueryDimension,
+  squashKey,
+  type QueryDimension,
+} from "@triboon/shared";
+import type { FoundShop } from "./sources";
+import { isForeignDomain, isMarketplace } from "./sources";
+import { formatGoogleSearchPhrase, reachSearchPhrases } from "./query-phrases";
+import type { NeedSearchProfile } from "./need-strategy";
+import { MAX_QUERIES } from "./queries";
+
+/** علت توقف تکمیلی برای گزارش به کاربر (نه ادعای اکتشاف کامل بازار). */
+export type AdaptiveStopCode =
+  | "target_met"
+  | "budget"
+  | "deadline"
+  | "time_reserve"
+  | "round_cap"
+  | "yield_collapsed"
+  | "no_paths"
+  | "user_cancel";
+
+export interface AdaptiveProgressMeta {
+  ephemeralQueries: string[];
+  complementCount: number;
+  supplementRound: number;
+  supplementMax: number;
+  stopCode?: AdaptiveStopCode;
+  stopMessage?: string;
+}
+
+export interface PhraseYield {
+  phrase: string;
+  /** عبارت فقط همین job (مکمل AI) */
+  ephemeral: boolean;
+  dimension: QueryDimension;
+  /** در جست‌وجوی اصلی امتحان شده */
+  triedMain: boolean;
+  /** تعداد دورهای تکمیلی که این عین عبارت زده شده */
+  triedSupplement: number;
+  /** دامنهٔ تازهٔ قابل‌پردازش منسوب‌شده (بدون شمارش مضاعف بین عبارات) */
+  freshStorable: number;
+  /** دامنه‌هایی که از این عبارت ذخیره شدند */
+  savedStorable: number;
+  /** بازنویسی هدفمند امتحان‌شده (متن متفاوت) */
+  rewriteTried: boolean;
+}
+
+/** سقف عبارات مکمل موقت بر اساس سهمیه (طبق جدول طراحی). */
+export function complementCapForQuota(maxResults: number, userQueryCount: number): number {
+  const table =
+    maxResults <= 10 ? 2 : maxResults <= 15 ? 3 : maxResults <= 30 ? 5 : 8;
+  return Math.max(0, Math.min(MAX_QUERIES - userQueryCount, table));
+}
+
+/** سقف مجاز دورهای تکمیلی (نه اجباری). */
+export function supplementRoundCap(maxResults: number): number {
+  if (maxResults <= 10) return 4;
+  if (maxResults <= 15) return 5;
+  if (maxResults <= 30) return 7;
+  return 8;
+}
+
+/** دورهای مؤثر پیشنهادی با توجه به کسری (قبل از بودجه/زمان). */
+export function suggestedSupplementRounds(maxResults: number, gap: number): number {
+  if (gap <= 0) return 0;
+  return Math.min(supplementRoundCap(maxResults), Math.max(1, Math.ceil(gap / 2)));
+}
+
+/** کسری «قابل‌توجه» برای تولید مکمل دیرهنگام (کشف اول). */
+export function significantShortage(saved: number, requested: number): boolean {
+  if (requested <= 0) return false;
+  const gap = requested - saved;
+  return gap >= 3 || saved < requested * 0.55;
+}
+
+export function preScoreCap(maxResults: number): number {
+  const hard = maxResults > 30 ? 60 : 40;
+  return Math.min(hard, Math.max(10, Math.ceil(maxResults * 1.5)));
+}
+
+const TIME_RESERVE_MS = 95_000;
+
+export function hasTimeForSupplementRound(jobStartedAt: number, deadlineMs: number): boolean {
+  const elapsed = Date.now() - jobStartedAt;
+  return deadlineMs - elapsed > TIME_RESERVE_MS;
+}
+
+/** منسوب کردن هر دامنه به اولین عبارتی که آن را آورده (جلوگیری از شمارش مضاعف). */
+export function attributeFreshDomains(
+  shops: FoundShop[],
+  knownDomains: Set<string>,
+  alreadyAttributed: Set<string>,
+): Map<string, Set<string>> {
+  const byPhrase = new Map<string, Set<string>>();
+  const add = (phrase: string, domain: string) => {
+    const k = squashKey(phrase);
+    let set = [...byPhrase.entries()].find(([p]) => squashKey(p) === k)?.[1];
+    if (!set) {
+      set = new Set();
+      byPhrase.set(phrase, set);
+    }
+    set.add(domain);
+  };
+  for (const s of shops) {
+    const domain = s.domain;
+    if (!domain || isMarketplace(domain) || isForeignDomain(domain) || knownDomains.has(domain)) continue;
+    if (alreadyAttributed.has(domain)) continue;
+    const qs = s.queries?.length ? s.queries : [""];
+    const phrase = qs[0] ?? "";
+    if (!phrase) continue;
+    alreadyAttributed.add(domain);
+    add(phrase, domain);
+  }
+  return byPhrase;
+}
+
+export function initPhraseYields(runQueries: string[], ephemeral: Set<string>): Map<string, PhraseYield> {
+  const m = new Map<string, PhraseYield>();
+  for (const phrase of runQueries) {
+    m.set(phrase, {
+      phrase,
+      ephemeral: ephemeral.has(phrase),
+      dimension: classifyQueryDimension(phrase),
+      triedMain: false,
+      triedSupplement: 0,
+      freshStorable: 0,
+      savedStorable: 0,
+      rewriteTried: false,
+    });
+  }
+  return m;
+}
+
+function findYield(yields: Map<string, PhraseYield>, phrase: string): PhraseYield | undefined {
+  return yields.get(phrase) ?? [...yields.values()].find((x) => squashKey(x.phrase) === squashKey(phrase));
+}
+
+/** پس از امتیازدهی: فقط کاندید واجد شرایط؛ هر دامنه یک‌بار. */
+export function applyRankedFreshYields(
+  ranked: { raw: { domain: string; foundBy?: { query: string }[] }; excluded?: boolean; score: number }[],
+  yields: Map<string, PhraseYield>,
+  minScore: number,
+): void {
+  const seen = new Set<string>();
+  for (const t of ranked) {
+    if (t.excluded || t.score < minScore) continue;
+    const domain = t.raw.domain;
+    if (seen.has(domain)) continue;
+    seen.add(domain);
+    const phrase = t.raw.foundBy?.[0]?.query;
+    if (!phrase) continue;
+    const y = findYield(yields, phrase);
+    if (y) y.freshStorable += 1;
+  }
+}
+
+/** پس از insert: چند کاندید از هر عبارت ذخیره شد */
+export function applySavedYields(
+  saved: { raw: { domain: string; foundBy?: { query: string }[] } }[],
+  yields: Map<string, PhraseYield>,
+): void {
+  const seen = new Set<string>();
+  for (const t of saved) {
+    if (seen.has(t.raw.domain)) continue;
+    seen.add(t.raw.domain);
+    const phrase = t.raw.foundBy?.[0]?.query;
+    if (!phrase) continue;
+    const y = findYield(yields, phrase);
+    if (y) y.savedStorable += 1;
+  }
+}
+
+export interface AdaptiveCheckpoint {
+  complementGenerated: boolean;
+  ephemeralQueries: string[];
+  supplementRound: number;
+  staleYieldRounds: number;
+  triedSupplement: string[];
+}
+
+export function serializeAdaptiveCheckpoint(args: {
+  complementGenerated: boolean;
+  ephemeralQueries: string[];
+  supplementRound: number;
+  staleYieldRounds: number;
+  triedSupplementKeys: Set<string>;
+}): AdaptiveCheckpoint {
+  return {
+    complementGenerated: args.complementGenerated,
+    ephemeralQueries: [...args.ephemeralQueries],
+    supplementRound: args.supplementRound,
+    staleYieldRounds: args.staleYieldRounds,
+    triedSupplement: [...args.triedSupplementKeys],
+  };
+}
+
+export function markMainSearchTried(yields: Map<string, PhraseYield>, aiPhrases: string[]): void {
+  for (const p of aiPhrases) {
+    const y = yields.get(p) ?? [...yields.values()].find((x) => squashKey(x.phrase) === squashKey(p));
+    if (y) y.triedMain = true;
+  }
+}
+
+/** بازنویسی کم‌هزینه بدون فراخوانی AI. */
+export function rewriteLowYieldPhrase(phrase: string, profile: NeedSearchProfile): string | null {
+  const alts = reachSearchPhrases(phrase, profile);
+  for (const a of alts) {
+    if (squashKey(a) !== squashKey(phrase)) return a;
+  }
+  const g = formatGoogleSearchPhrase(phrase, profile);
+  if (squashKey(g) !== squashKey(phrase)) return g;
+  return null;
+}
+
+export interface PickPhraseResult { phrase: string; reason: string; isRewrite?: boolean }
+
+/**
+ * انتخاب عبارت بعدی برای تکمیلی — ترتیب تأییدشده:
+ * 1) جدید/امتحان‌نشده  2) مکمل با بعد متفاوت  3) پربازده قبلی
+ * 4) بازنویسی کم‌بازده  5) تکرار عین با دلیل
+ */
+export function pickNextSupplementPhrase(
+  yields: Map<string, PhraseYield>,
+  triedKeys: Set<string>,
+  needProfile: NeedSearchProfile,
+  gap: number,
+): PickPhraseResult | null {
+  const list = [...yields.values()];
+  const keyOf = (p: string) => squashKey(p);
+  const untried = list.filter((y) => !y.triedMain && y.triedSupplement === 0);
+  if (untried.length) {
+    const eph = untried.filter((y) => y.ephemeral);
+    if (eph.length) {
+      const dimsTried = new Set(list.filter((y) => y.triedMain || y.savedStorable > 0).map((y) => y.dimension));
+      const diverse = eph.find((y) => !dimsTried.has(y.dimension)) ?? eph[0];
+      return { phrase: diverse.phrase, reason: "عبارت مکمل امتحان‌نشده با مسیر تأمین متفاوت" };
+    }
+    const u = untried.sort((a, b) => (a.ephemeral === b.ephemeral ? 0 : a.ephemeral ? -1 : 1))[0];
+    return { phrase: u.phrase, reason: "عبارت امتحان‌نشده در این اجرا" };
+  }
+
+  const triedDims = new Set(list.filter((y) => y.triedMain).map((y) => y.dimension));
+  const complementLeft = list.filter(
+    (y) => y.ephemeral && !y.triedMain && y.triedSupplement === 0 && !triedDims.has(y.dimension),
+  );
+  if (complementLeft.length) {
+    return { phrase: complementLeft[0].phrase, reason: "عبارت مکمل با کانال تأمین جدید" };
+  }
+
+  const high = list
+    .filter((y) => y.freshStorable > 0 || y.savedStorable > 0)
+    .filter((y) => y.triedSupplement < 1)
+    .sort((a, b) => b.savedStorable + b.freshStorable - (a.savedStorable + a.freshStorable));
+  if (high.length) {
+    return { phrase: high[0].phrase, reason: "عبارت پربازده قبلی با حذف دامنه‌های شناخته‌شده" };
+  }
+
+  const low = list
+    .filter((y) => y.triedMain && y.freshStorable === 0 && y.savedStorable === 0 && !y.rewriteTried)
+    .sort((a, b) => a.triedSupplement - b.triedSupplement);
+  for (const y of low) {
+    const alt = rewriteLowYieldPhrase(y.phrase, needProfile);
+    if (alt && !triedKeys.has(keyOf(alt))) {
+      y.rewriteTried = true;
+      yields.set(alt, {
+        phrase: alt,
+        ephemeral: false,
+        dimension: classifyQueryDimension(alt),
+        triedMain: false,
+        triedSupplement: 0,
+        freshStorable: 0,
+        savedStorable: 0,
+        rewriteTried: true,
+      });
+      return { phrase: alt, reason: "بازنویسی هدفمند عبارت کم‌بازده", isRewrite: true };
+    }
+  }
+
+  if (gap >= 3) {
+    const repeat = list
+      .filter((y) => y.triedMain && y.triedSupplement === 0 && (y.freshStorable > 0 || y.savedStorable > 0))
+      .sort((a, b) => b.freshStorable - a.freshStorable)[0];
+    if (repeat) {
+      return { phrase: repeat.phrase, reason: "تکرار عبارت پربازده چون هنوز به سهمیه نرسیده‌ایم و مسیر دیگری مانده نبود" };
+    }
+  }
+  return null;
+}
+
+export function hasUntriedPaths(yields: Map<string, PhraseYield>, profile: NeedSearchProfile): boolean {
+  return pickNextSupplementPhrase(yields, new Set(), profile, 999) != null;
+}
+
+export function stopMessageFa(code: AdaptiveStopCode, extra?: { saved: number; requested: number }): string {
+  switch (code) {
+    case "target_met":
+      return "به تعداد درخواستی رسیدیم";
+    case "budget":
+      return "به سقف بودجهٔ تأییدشده رسیدیم؛ احتمالاً هنوز تأمین‌کنندهٔ دیگری در وب باشد";
+    case "deadline":
+    case "time_reserve":
+      return "به‌خاطر محدودیت زمانی عملیات، تکمیلی متوقف شد؛ همهٔ تأمین‌کنندگان بازار پیدا نشده‌اند";
+    case "round_cap":
+      return extra
+        ? `به سقف تلاش تکمیلی رسیدیم؛ ${extra.saved} از ${extra.requested} ذخیره شد`
+        : "به سقف تلاش تکمیلی رسیدیم";
+    case "yield_collapsed":
+      return "چند دور پیاپی نتیجهٔ تازهٔ قابل‌ذخیره نداد؛ جست‌وجوی مفید دیگری در دسترس نبود";
+    case "no_paths":
+      return "مسیر جست‌وجوی جدید یا عبارت امتحان‌نشده‌ای باقی نماند";
+    case "user_cancel":
+      return "کشف لغو شد";
+    default:
+      return "عملیات با کسری نسبت به هدف تمام شد";
+  }
+}
+
+/** برآورد دور تکمیلی و احتمال یک query_gen برای estimate */
+/** پیش از فراخوانی AI: آیا سقف نرم job با یک فراخوانی میانگین دیگر رد می‌شود؟ */
+export function marginalAiBreachesBudget(spent: number, budgetUsd: number, marginalUsd: number): boolean {
+  return budgetUsd > 0 && spent + marginalUsd > budgetUsd;
+}
+
+export function estimateAdaptiveCalls(
+  maxResults: number,
+  knownCount: number,
+  queryCount: number,
+): { complementCalls: number; supplementAiCalls: number; supplementNote: string } {
+  const cap = complementCapForQuota(maxResults, queryCount);
+  const complementCalls = cap > 0 && (knownCount > 0 || maxResults >= 15) ? 1 : 0;
+  const rounds = suggestedSupplementRounds(maxResults, Math.ceil(maxResults * 0.45));
+  return {
+    complementCalls,
+    supplementAiCalls: rounds,
+    supplementNote: knownCount > 0 ? "کشف مجدد" : "کشف اول",
+  };
+}

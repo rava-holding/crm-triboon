@@ -12,6 +12,8 @@ import { collectInternalCandidates } from "./history";
 import { AI_MAX_PHRASES } from "./aisearch";
 import { buildQueryUsagePlan } from "./query-phrases";
 import { loadRequestForQuery } from "./queries";
+import { estimateAdaptiveCalls, preScoreCap } from "./adaptive";
+import { loadKnownDomainsForRequest } from "./known";
 
 /**
  * برآورد هزینهٔ دلاریِ یک کشف پیش از شروع. هر مرحلهٔ پولی جدا حساب می‌شود:
@@ -75,6 +77,13 @@ export async function estimateDiscovery(deps: AppDeps, requestId: number, cfg: S
   const qModel = opts.queryModel ?? (await queryModelOverride(deps)) ?? ai.model;
   if (opts.generateQueries) add("query_gen", "ساخت عبارت‌های جست‌وجو", qModel, 1, history("query_gen", qModel), byTokens(qModel, 700, 200), 900);
 
+  const knownCount = (await loadKnownDomainsForRequest(db, requestId)).length;
+  const queryCount = opts.queryList?.length ?? opts.phrases ?? 7;
+  const adaptiveEst = estimateAdaptiveCalls(cfg.maxResults, knownCount, queryCount);
+  if (adaptiveEst.complementCalls >= 1) {
+    add("query_gen", "عبارات مکمل کشف (حداکثر یک بار در اجرا)", qModel, 1, history("query_gen", qModel), byTokens(qModel, 800, 250), 1050);
+  }
+
   let aiPhraseCalls = Math.max(1, Math.min(AI_MAX_PHRASES, opts.phrases ?? 4));
   if (opts.queryList?.length) {
     const forQuery = await loadRequestForQuery(deps, requestId);
@@ -88,17 +97,19 @@ export async function estimateDiscovery(deps: AppDeps, requestId: number, cfg: S
       aiPhraseCalls = Math.max(1, usage.ai);
     }
   }
+  const supplementAiCalls = cfg.sources.ai && cfg.sources.aiModels.length ? adaptiveEst.supplementAiCalls : 0;
   if (cfg.sources.ai && cfg.sources.aiModels.length) {
     for (const m of cfg.sources.aiModels) {
       const hist = history("ai_search", m) ?? (() => { const r = rows.find((x) => x.purpose === "ai_search" && x.model.startsWith(m) && x.n >= MIN_HISTORY && Number(x.avg) > 0); return r ? Number(r.avg) : null; })();
       const webResults = cfg.sources.webResults ?? WEB_RESULTS_DEFAULT;
-      add(`ai_search:${m}`, `جست‌وجوی هوش مصنوعی «${m}»`, m, aiPhraseCalls, webResults === WEB_RESULTS_DEFAULT ? hist : null, byTokens(m, 6000, 1500) + WEB_PLUGIN_USD_PER_RESULT * webResults, 6000 + 1500 + 700 * webResults);
+      const totalAiCalls = aiPhraseCalls + supplementAiCalls;
+      add(`ai_search:${m}`, `جست‌وجوی هوش مصنوعی «${m}»`, m, totalAiCalls, webResults === WEB_RESULTS_DEFAULT ? hist : null, byTokens(m, 6000, 1500) + WEB_PLUGIN_USD_PER_RESULT * webResults, 6000 + 1500 + 700 * webResults);
     }
   }
 
   // امتیازدهی هوشمند: همهٔ کاندیدها در دسته‌های ۲۰تایی
   /** کاندیدهای مراحل سنگین (بک‌لینک، تحقیق، امتیازدهی) از تعداد نتیجهٔ خواسته‌شده می‌آید، مثل runner */
-  const deepCap = Math.min(40, Math.max(10, Math.ceil(cfg.maxResults * 1.5)));
+  const deepCap = preScoreCap(cfg.maxResults);
   let deepCount = Math.min(DEFAULT_CANDIDATES, deepCap);
   const crit = aiCriteria(cfg);
   if (crit.length) {
