@@ -136,7 +136,7 @@ export function DiscoveryPlanModal({ plan, starting, phrases, focusModels = fals
         <div className="space-y-4">
           <header className="space-y-1 pe-10">
             <p className="flex items-center gap-1.5 text-[10.5px] font-black text-vio"><Sparkles size={12} /> {skippedAll ? "بدون پاسخ به سوال‌ها" : "قدم بعدی"}</p>
-            <h3 className="text-[15px] font-black leading-7 text-navy-deep">با چه عبارت‌هایی دنبال فروشگاه بگردم؟</h3>
+            <h3 className="text-[15px] font-black leading-7 text-navy-deep">با چه عبارت‌هایی تأمین‌کنندگان را جست‌وجو کنیم؟</h3>
           </header>
           <PhraseEditor ctl={phrases} autoFocus />
           {error && <p className="rounded-xl bg-rose-soft/10 px-3 py-2 text-[11.5px] font-bold text-rose-deep">{error}</p>}

@@ -65,12 +65,23 @@ export async function jobCostBreakdown(deps: AppDeps, jobId: number): Promise<Jo
   const [search] = await db.select({
     credits: sql<string>`coalesce(sum(${searchUsage.credits}), 0)::text`,
   }).from(searchUsage).where(eq(searchUsage.jobId, jobId));
+  const searchPurposeRows = await db.select({
+    purpose: searchUsage.purpose,
+    credits: sql<string>`coalesce(sum(${searchUsage.credits}), 0)::text`,
+  }).from(searchUsage).where(eq(searchUsage.jobId, jobId)).groupBy(searchUsage.purpose);
 
   const [job] = await db.select({ estimate: discoveryJobs.estimate, startedAt: discoveryJobs.startedAt, finishedAt: discoveryJobs.finishedAt, requestId: discoveryJobs.requestId }).from(discoveryJobs).where(eq(discoveryJobs.id, jobId));
   const est = (job?.estimate as { usdTypical?: number } | null)?.usdTypical;
   const aiKnownUsd = Number(known?.t ?? 0);
   const aiUnknownTokens = unknown?.tokens ?? 0;
   const searchCredits = Number(search?.credits ?? 0);
+  let searchCreditsDiscovery = 0;
+  let searchCreditsSeo = 0;
+  for (const r of searchPurposeRows) {
+    const c = Number(r.credits ?? 0);
+    if (r.purpose === "discovery") searchCreditsDiscovery += c;
+    else if (r.purpose === "seo") searchCreditsSeo += c;
+  }
   let searchUnattributedCredits = 0;
   if (job) {
     const end = job.finishedAt ?? new Date();
@@ -91,6 +102,8 @@ export async function jobCostBreakdown(deps: AppDeps, jobId: number): Promise<Jo
     aiUnknownTokens,
     aiEstimatedUsd: est != null && Number.isFinite(est) ? est : null,
     searchCredits,
+    searchCreditsDiscovery,
+    searchCreditsSeo,
     searchUnattributedCredits,
     searchProvider: provider === "none" ? null : provider,
     aiByPurpose,

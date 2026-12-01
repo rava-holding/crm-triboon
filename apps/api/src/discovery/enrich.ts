@@ -130,7 +130,7 @@ async function syncDiscoveredName(deps: AppDeps, domain: string, name: string) {
   }
 }
 
-async function research(deps: AppDeps, domain: string, name: string, requestId?: number, model?: string) {
+async function research(deps: AppDeps, domain: string, name: string, requestId?: number, model?: string, jobId?: number) {
   const all: ExtractedContacts = { phones: [], emails: [], socials: [], subpages: [] };
   const pages: { url: string; text: string }[] = [];
   const queue = [`https://${domain}/`];
@@ -162,7 +162,7 @@ async function research(deps: AppDeps, domain: string, name: string, requestId?:
 
   let ai: { name?: unknown; summary?: unknown; activity?: unknown; foundedYear?: unknown; addresses?: unknown } = {};
   if (await aiConfig(deps)) {
-    const { reply } = await chatJsonDetailed(deps, "company_profile", SYSTEM, JSON.stringify({ domain, nameSeen: name, sitePages: pages, otherSources: outside.slice(0, 5) }), { requestId, timeoutMs: 60_000, model: model ?? (await queryModelOverride(deps)) });
+    const { reply } = await chatJsonDetailed(deps, "company_profile", SYSTEM, JSON.stringify({ domain, nameSeen: name, sitePages: pages, otherSources: outside.slice(0, 5) }), { requestId, jobId, timeoutMs: 60_000, model: model ?? (await queryModelOverride(deps)) });
     ai = reply as typeof ai;
   }
   const str = (v: unknown, max: number) => (typeof v === "string" && v.trim() ? v.trim().slice(0, max) : null);
@@ -176,9 +176,9 @@ async function research(deps: AppDeps, domain: string, name: string, requestId?:
 }
 
 /** تحقیق یک شرکت؛ شکست فقط روی همان پروفایل ثبت می‌شود و کشف را نگه نمی‌دارد. */
-export async function enrichDomain(deps: AppDeps, domain: string, name: string, requestId?: number, model?: string) {
+export async function enrichDomain(deps: AppDeps, domain: string, name: string, requestId?: number, model?: string, jobId?: number) {
   try {
-    const row = await research(deps, domain, name, requestId, model);
+    const row = await research(deps, domain, name, requestId, model, jobId);
     await deps.db.update(companyProfiles).set(row).where(eq(companyProfiles.domain, domain));
     await syncDiscoveredName(deps, domain, row.name);
     await syncProfileContacts(deps, domain);
@@ -193,7 +193,7 @@ export async function enrichDomain(deps: AppDeps, domain: string, name: string, 
 }
 
 /** پروفایل‌های تازه را رد می‌کند و بقیه را با هم‌زمانی کم در پس‌زمینه می‌سازد. */
-export async function enrichMany(deps: AppDeps, items: { domain: string; name: string }[], opts: { requestId?: number; force?: boolean; model?: string } = {}) {
+export async function enrichMany(deps: AppDeps, items: { domain: string; name: string }[], opts: { requestId?: number; jobId?: number; force?: boolean; model?: string } = {}) {
   if (!items.length) return 0;
   const domains = items.map((i) => i.domain);
   const stale = new Date(Date.now() - FRESH_MS);
@@ -205,13 +205,13 @@ export async function enrichMany(deps: AppDeps, items: { domain: string; name: s
   await deps.db.insert(companyProfiles).values(todo.map((t) => ({ domain: t.domain, name: t.name, status: "pending" })))
     .onConflictDoUpdate({ target: companyProfiles.domain, set: { status: "pending", error: null, updatedAt: new Date() } });
   void (async () => {
-    for (let i = 0; i < todo.length; i += CONCURRENCY) await Promise.all(todo.slice(i, i + CONCURRENCY).map((t) => enrichDomain(deps, t.domain, t.name, opts.requestId, opts.model)));
+    for (let i = 0; i < todo.length; i += CONCURRENCY) await Promise.all(todo.slice(i, i + CONCURRENCY).map((t) => enrichDomain(deps, t.domain, t.name, opts.requestId, opts.model, opts.jobId)));
   })().catch((e) => console.error("ساخت پروفایل شرکت ناموفق:", e));
   return todo.length;
 }
 
 /** مثل enrichMany ولی تا پایان تحقیق صبر می‌کند (برای مرحلهٔ پیش از امتیازدهی کشف)؛ تعداد شرکت‌های تازه‌تحقیق‌شده را برمی‌گرداند. */
-export async function enrichManyNow(deps: AppDeps, items: { domain: string; name: string }[], opts: { requestId?: number; model?: string; signal?: AbortSignal; onProgress?: (done: number, total: number) => void } = {}) {
+export async function enrichManyNow(deps: AppDeps, items: { domain: string; name: string }[], opts: { requestId?: number; jobId?: number; model?: string; signal?: AbortSignal; onProgress?: (done: number, total: number) => void } = {}) {
   if (!items.length) return 0;
   const domains = items.map((i) => i.domain);
   const stale = new Date(Date.now() - FRESH_MS);
@@ -226,12 +226,12 @@ export async function enrichManyNow(deps: AppDeps, items: { domain: string; name
   const deadline = Date.now() + NOW_BUDGET_MS;
   for (; i < todo.length; i += CONCURRENCY) {
     if (opts.signal?.aborted || Date.now() > deadline) break;
-    await Promise.all(todo.slice(i, i + CONCURRENCY).map(async (t) => { await enrichDomain(deps, t.domain, t.name, opts.requestId, opts.model); opts.onProgress?.(++done, todo.length); }));
+    await Promise.all(todo.slice(i, i + CONCURRENCY).map(async (t) => { await enrichDomain(deps, t.domain, t.name, opts.requestId, opts.model, opts.jobId); opts.onProgress?.(++done, todo.length); }));
   }
   // بودجهٔ زمانی تمام شد (سایت‌های کند): بقیه مثل قبل در پس‌زمینه ادامه می‌دهند تا کشف بیش از این معطل نماند؛ لغو کشف آن‌ها را رها می‌کند
   if (i < todo.length && !opts.signal?.aborted) {
     const rest = todo.slice(i);
-    void (async () => { for (let k = 0; k < rest.length; k += CONCURRENCY) await Promise.all(rest.slice(k, k + CONCURRENCY).map((t) => enrichDomain(deps, t.domain, t.name, opts.requestId, opts.model))); })().catch((e) => console.error("ساخت پروفایل شرکت ناموفق:", e));
+    void (async () => { for (let k = 0; k < rest.length; k += CONCURRENCY) await Promise.all(rest.slice(k, k + CONCURRENCY).map((t) => enrichDomain(deps, t.domain, t.name, opts.requestId, opts.model, opts.jobId))); })().catch((e) => console.error("ساخت پروفایل شرکت ناموفق:", e));
   } else if (opts.signal?.aborted) {
     await deps.db.update(companyProfiles).set({ status: "failed", error: "کشف لغو شد", updatedAt: new Date() }).where(and(inArray(companyProfiles.domain, todo.slice(i).map((t) => t.domain)), eq(companyProfiles.status, "pending")));
   }

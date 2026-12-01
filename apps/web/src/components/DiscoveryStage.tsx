@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { Check, ChevronDown, Globe, GitMerge, History, Inbox, FlaskConical, Link2, Loader2, Minus, Radar, Sparkles, X } from "lucide-react";
-import { DISCOVERY_STAGES, DISCOVERY_STAGE_LABELS, faNum, fmtUsdExact, normalizeProgress, type DiscoveryStage, type JobProgress, type StageProgress } from "@triboon/shared";
+import { DISCOVERY_STAGES, DISCOVERY_STAGE_LABELS, faNum, fmtUsdExact, formatJobSearchCredits, normalizeProgress, type DiscoveryStage, type JobProgress, type StageProgress } from "@triboon/shared";
 import { CountUp, HoverTip, ScoreRing, colorFor } from "./ui";
 import { sourceLabel } from "../lib/scoring";
 
@@ -31,7 +31,8 @@ const usd = (n: number, detail?: JobProgress["costDetail"]) => {
   if (!detail) return fmtUsdExact(n);
   const parts = [fmtUsdExact(n)];
   if (detail.aiUnknownTokens > 0) parts.push(`نامشخص: ${faNum(detail.aiUnknownTokens)} توکن`);
-  if (detail.searchCredits > 0) parts.push(`جست‌وجو: ${faNum(detail.searchCredits)} اعتبار`);
+  const sc = formatJobSearchCredits(detail);
+  if (sc) parts.push(`جست‌وجو: ${sc}`);
   if (detail.searchUnattributedCredits && detail.searchUnattributedCredits > 0) parts.push(`جست‌وجوی نامشخص: ${faNum(detail.searchUnattributedCredits)} اعتبار`);
   return parts.join(" · ");
 };

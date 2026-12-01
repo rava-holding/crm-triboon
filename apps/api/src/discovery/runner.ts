@@ -6,7 +6,7 @@ import { readSetting } from "../routes/settings";
 import { searchWeb, hitsToShops } from "./websearch";
 import { reachSearch } from "../integrations/reach";
 import { isForeignDomain, isMarketplace, searchEmalls, searchGenericPage, searchTorob, type FoundShop } from "./sources";
-import { aiCriteria, applyOverrides, needsSiteText, sanitizeConfig, type ScoringOverrides, faNum } from "@triboon/shared";
+import { aiCriteria, applyOverrides, needsSiteText, sanitizeConfig, type ScoringOverrides, faNum, formatJobSearchCredits } from "@triboon/shared";
 import { loadProfile } from "../scoring/profiles";
 import { aiConfig, queryModelOverride } from "../ai/llm";
 import { providerModel } from "../ai/providers";
@@ -208,7 +208,7 @@ async function qualifyWebBatch(
   }
   if (!signal.aborted && Number(await readSetting(deps.db, "discovery.enrichTop")) > 0) {
     const enrichOrder = phase3WeakFirst ? sortByWeakEvidence(pre, (t) => t.raw) : pre;
-    await enrichManyNow(deps, enrichOrder.map((t) => ({ domain: t.raw.domain, name: t.raw.name })), { requestId, model: job.runModels?.profile, signal, onProgress: () => undefined });
+    await enrichManyNow(deps, enrichOrder.map((t) => ({ domain: t.raw.domain, name: t.raw.name })), { requestId, jobId, model: job.runModels?.profile, signal, onProgress: () => undefined });
   }
   const profileNames = await loadProfileNames(deps, raws.map((r) => r.domain));
   for (const r of raws) r.name = profileNames.get(r.domain) ?? r.name;
@@ -573,7 +573,7 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   else {
     tracker.start("enrich", "تحقیق دربارهٔ شرکت‌ها");
     const enrichOrder = phase3WeakFirst ? sortByWeakEvidence(pre, (t) => t.raw) : pre;
-    const done = await enrichManyNow(deps, enrichOrder.map((t) => ({ domain: t.raw.domain, name: t.raw.name })), { requestId, model: job.runModels?.profile, signal, onProgress: (d, t) => tracker.step("enrich", d, t) });
+    const done = await enrichManyNow(deps, enrichOrder.map((t) => ({ domain: t.raw.domain, name: t.raw.name })), { requestId, jobId, model: job.runModels?.profile, signal, onProgress: (d, t) => tracker.step("enrich", d, t) });
     log(done ? `تحقیق دربارهٔ ${faNum(done)} شرکت انجام شد` : "پروفایل همهٔ شرکت‌ها از قبل تازه بود");
     tracker.finish("enrich", done ? `${faNum(done)} شرکت تحقیق شد` : "همه قبلاً تحقیق شده بودند");
   }
@@ -713,7 +713,7 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   const cost = await syncCost();
   const estimated = (job.estimate as { usdTypical?: number } | null)?.usdTypical;
   const detail = cost.aiUnknownTokens ? ` · ${faNum(cost.aiUnknownTokens)} توکن بدون قیمت دلاری` : "";
-  const searchNote = cost.searchCredits ? ` · جست‌وجوی وب: ${faNum(cost.searchCredits)} اعتبار` : "";
+  const searchNote = formatJobSearchCredits(cost) ? ` · جست‌وجوی وب: ${formatJobSearchCredits(cost)}` : "";
   if (cost.displayUsd > 0 || cost.aiUnknownTokens || estimated) {
     log(`هزینهٔ هوش مصنوعی این کشف $${cost.displayUsd.toFixed(4)}${estimated ? ` (برآورد ≈ $${estimated.toFixed(2)})` : ""}${searchNote}${detail}`);
   }

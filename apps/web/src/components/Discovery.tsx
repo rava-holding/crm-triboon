@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { useNavigate, useSearchParams, Link } from "react-router";
 import { ArrowLeftRight, BarChart3, ChevronDown, CircleAlert, Pencil, Bookmark, CalendarClock, Check, CheckCheck, ClipboardList, ExternalLink, Globe, Ban, ListChecks, ListPlus, Loader2, LogOut, Package, Radar, RefreshCw, Search, Sparkles, Undo2, Users, Wallet, X } from "lucide-react";
-import { PRIORITY_LABELS, stageById, faNum, fmtUsdExact, requestInfoGap, fmtShort, formatJalali, isoToJalali, aiCriteria, compareDiscoveryListItems, defaultScoringConfig, DISCOVERY_ORIGIN_CARD_LABEL, DISCOVERY_ORIGIN_FILTER_LABEL, hasDiscoveryNeedEvidence, type BarterOrg, type BreakdownItem, type CandidateOrigin, type JobCostDetail, type JobProgress, type CandidateDto, type CompanyProfileDto, type RequestDetailDto, type RequestItemDto, type ScoringOverrides, type SeoFacts } from "@triboon/shared";
+import { PRIORITY_LABELS, stageById, faNum, fmtUsdExact, formatJobSearchCredits, requestInfoGap, fmtShort, formatJalali, isoToJalali, aiCriteria, compareDiscoveryListItems, defaultScoringConfig, DISCOVERY_ORIGIN_CARD_LABEL, DISCOVERY_ORIGIN_FILTER_LABEL, hasDiscoveryNeedEvidence, type BarterOrg, type BreakdownItem, type CandidateOrigin, type JobCostDetail, type JobProgress, type CandidateDto, type CompanyProfileDto, type RequestDetailDto, type RequestItemDto, type ScoringOverrides, type SeoFacts } from "@triboon/shared";
 import { api, ApiError } from "../lib/api";
 import { useConfirm } from "./ConfirmDialog";
 import { useApp } from "../lib/store";
@@ -925,7 +925,7 @@ function WebDiscovery({ requestId, profileId, overrides, q }: { requestId: numbe
       {job?.status === "done" && job.costUsd != null && job.costUsd > 0 && (
         <p className="text-[10.5px] font-bold text-mist">هزینهٔ هوش مصنوعی این کشف <b dir="ltr">{fmtUsdExact(job.costUsd)}</b>
           {job.cost?.aiUnknownTokens ? <> · <span>نامشخص: {faNum(job.cost.aiUnknownTokens)} توکن</span></> : null}
-          {job.cost?.searchCredits ? <> · جست‌وجو: {faNum(job.cost.searchCredits)} اعتبار</> : null}
+          {job.cost && formatJobSearchCredits(job.cost) ? <> · جست‌وجو: {formatJobSearchCredits(job.cost)}</> : null}
           {job.estimate?.usdTypical ? <> (برآورد <span dir="ltr">≈ {fmtUsdExact(job.estimate.usdTypical)}</span>)</> : null}</p>
       )}
       {job?.status === "failed" && <p className="rounded-xl bg-rose-soft/10 px-3 py-2 text-[11.5px] font-bold text-rose-deep">کشف ناموفق بود{job.log.length ? "؛ دلیلش بالاست" : ""}.</p>}

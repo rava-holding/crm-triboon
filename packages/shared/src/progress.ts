@@ -1,3 +1,5 @@
+import { faNum } from "./format";
+
 /**
  * پیشرفت ساختارمند یک کشف خودکار؛ runner آن را می‌نویسد و «صحنهٔ کشف زنده» در صفحه می‌خواند.
  * همهٔ عددها از کار واقعی می‌آیند (نه نمایشی).
@@ -35,6 +37,10 @@ export interface JobCostDetail {
   /** برآورد کاربر پیش از شروع (typical) */
   aiEstimatedUsd: number | null;
   searchCredits: number;
+  /** اعتبار جست‌وجوی وب برای کشف تأمین‌کننده (purpose=discovery) */
+  searchCreditsDiscovery?: number;
+  /** اعتبار جست‌وجوی وب برای بک‌لینک و رپورتاژ (purpose=seo) */
+  searchCreditsSeo?: number;
   /** جست‌وجوی discovery/seo همین نیاز در بازهٔ job بدون job_id (نامشخص؛ صفر قطعی نیست) */
   searchUnattributedCredits?: number;
   searchProvider: string | null;
@@ -100,3 +106,17 @@ export const emptyJobProgress = (now = Date.now()): JobProgress => ({
   stages: Object.fromEntries(DISCOVERY_STAGES.map((k) => [k, { state: "pending", notes: [] } satisfies StageProgress])) as unknown as Record<DiscoveryStage, StageProgress>,
   counts: { found: 0, fresh: 0, ranked: 0 }, recent: [], top: [], costUsd: 0, startedAt: now, updatedAt: now,
 });
+
+/** یک خط کوتاه برای نمایش اعتبار جست‌وجو با تفکیک کشف و سئو (بدون تغییر جمع) */
+export function formatJobSearchCredits(d: Pick<JobCostDetail, "searchCredits" | "searchCreditsDiscovery" | "searchCreditsSeo">): string | null {
+  if (!d.searchCredits) return null;
+  const disc = d.searchCreditsDiscovery ?? 0;
+  const seo = d.searchCreditsSeo ?? 0;
+  if (disc || seo) {
+    const bits: string[] = [];
+    if (disc) bits.push(`کشف ${faNum(disc)}`);
+    if (seo) bits.push(`سئو ${faNum(seo)}`);
+    return `${faNum(d.searchCredits)} اعتبار (${bits.join("، ")})`;
+  }
+  return `${faNum(d.searchCredits)} اعتبار`;
+}
