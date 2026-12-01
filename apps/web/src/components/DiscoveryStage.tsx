@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { Check, ChevronDown, Globe, GitMerge, History, Inbox, FlaskConical, Link2, Loader2, Minus, Radar, Sparkles, X } from "lucide-react";
-import { DISCOVERY_STAGES, DISCOVERY_STAGE_LABELS, discoveryRadarLabel, discoverySupplyMetrics, discoveryTargetFraction, faNum, fmtUsdExact, formatJobSearchCredits, normalizeProgress, type DiscoveryStage, type JobProgress, type StageProgress } from "@triboon/shared";
+import { DISCOVERY_STAGES, DISCOVERY_STAGE_LABELS, discoverySupplyMetrics, discoveryTargetFraction, faNum, fmtUsdExact, formatJobSearchCredits, normalizeProgress, type DiscoveryStage, type JobProgress, type StageProgress } from "@triboon/shared";
 import { CountUp, HoverTip, ScoreRing, colorFor } from "./ui";
 import { sourceLabel } from "../lib/scoring";
 
@@ -131,7 +131,6 @@ function Radar3({
   found,
   live,
   reduce,
-  label = "یافت‌شده",
   targetFrac,
   targetRequested,
 }: {
@@ -140,7 +139,6 @@ function Radar3({
   found: number;
   live: boolean;
   reduce: boolean;
-  label?: string;
   targetFrac?: number | null;
   targetRequested?: number;
 }) {
@@ -183,13 +181,15 @@ function Radar3({
 
   const aria = `تأمین‌کننده یافت‌شده: ${faNum(found)}${targetRequested ? `، هدف کشف ${faNum(targetRequested)}` : ""}`;
 
+  const showTarget = targetRequested != null && targetRequested > 0;
+
   return (
-    <div className="discovery-radar relative mx-auto w-[min(100%,11.5rem)] shrink-0 overflow-visible px-1.5 py-0.5 sm:w-[13.75rem] sm:px-2" role="img" aria-label={aria}>
+    <div className="discovery-radar relative mx-auto size-[152px] shrink-0 sm:size-[184px]" role="img" aria-label={aria}>
       <div
-        className={`pointer-events-none absolute inset-[6%] rounded-full bg-gradient-to-b from-vio/12 via-transparent to-growth/10 blur-2xl dark:from-vio/20 dark:to-growth/15 ${live ? "opacity-100" : "opacity-70"}`}
+        className={`pointer-events-none absolute inset-[8%] rounded-full bg-gradient-to-b from-vio/10 via-transparent to-growth/8 blur-xl dark:from-vio/14 dark:to-growth/10 ${live ? "opacity-80" : "opacity-55"}`}
         aria-hidden
       />
-      <div className="relative aspect-square w-full overflow-visible">
+      <div className="relative size-full overflow-visible">
         <svg viewBox="0 0 220 220" className="size-full overflow-visible" aria-hidden>
           <defs>
             <linearGradient id="discoveryRadarProg" x1="20%" y1="80%" x2="80%" y2="20%">
@@ -243,8 +243,8 @@ function Radar3({
           ))}
         </svg>
         {live && !reduce && (
-          <div className="pointer-events-none absolute inset-0 grid place-items-center" aria-hidden>
-            <div className="radar-sweep-smooth absolute size-[86%] rounded-full bg-[conic-gradient(from_0deg,transparent_0deg,transparent_300deg,color-mix(in_oklab,var(--color-vio)_42%,transparent)_360deg)] opacity-80 dark:opacity-90" />
+          <div className="pointer-events-none absolute inset-[3%] overflow-hidden rounded-full" aria-hidden>
+            <div className="radar-sweep-smooth absolute inset-[6%] rounded-full bg-[conic-gradient(from_0deg,transparent_0deg,transparent_292deg,color-mix(in_oklab,var(--color-vio)_36%,transparent)_360deg)] opacity-70 dark:opacity-75" />
           </div>
         )}
         {hitPulse && !reduce && (
@@ -256,21 +256,20 @@ function Radar3({
             initial={reduce ? false : { scale: 1.08 }}
             animate={{ scale: 1 }}
             transition={{ duration: 0.4, ease: EASE }}
-            className={`grid aspect-square size-[min(72%,7.35rem)] place-items-center rounded-full border border-vio/20 bg-panel/95 text-center shadow-[0_0_40px_-8px_var(--color-vio)] backdrop-blur-[2px] dark:border-vio/35 dark:bg-panel/92 dark:shadow-[0_0_48px_-10px_var(--color-vio)] ${live ? "ring-1 ring-vio/15" : "ring-1 ring-growth/15"}`}
+            className={`grid aspect-square size-[62%] min-h-0 min-w-0 place-items-center rounded-full border border-vio/18 text-center shadow-[0_0_24px_-14px_var(--color-vio)] dark:border-vio/28 dark:shadow-[0_0_28px_-16px_var(--color-vio)] ${live ? "ring-1 ring-vio/12" : "ring-1 ring-growth/12"}`}
+            style={{ background: "var(--radar-hub-bg)" }}
           >
-            <div className="flex max-w-[85%] flex-col items-center justify-center px-1">
-              <div className="text-[clamp(1.75rem,5vw,2rem)] font-black leading-none tracking-tight text-navy-deep tabular-nums dark:text-ink">
+            <div className="flex w-[88%] flex-col items-center justify-center">
+              <div className="discovery-radar-count text-[clamp(1.65rem,4.5vw,1.95rem)] font-black leading-none tracking-tight tabular-nums">
                 <CountUp value={found} />
               </div>
-              <p className="mt-1.5 text-center text-[9px] font-extrabold leading-[1.35] text-mist sm:text-[9.5px] dark:text-mist/90">تأمین‌کننده یافت‌شده</p>
-              {targetRequested != null && targetRequested > 0 ? (
-                <p className="mt-1 text-center text-[8.5px] font-bold leading-snug text-vio dark:text-growth-deep">
-                  <span className="text-mist dark:text-mist/85">هدف کشف:</span>{" "}
-                  <span className="font-black text-navy-deep dark:text-growth">{faNum(targetRequested)}</span>
+              <p className="discovery-radar-meta mt-1 text-center text-[8.5px] font-extrabold leading-[1.35] sm:text-[9px]">تأمین‌کننده یافت‌شده</p>
+              {showTarget ? (
+                <p className="mt-0.5 text-center text-[8px] font-bold leading-snug sm:text-[8.5px]">
+                  <span className="discovery-radar-target-label">هدف کشف:</span>{" "}
+                  <span className="discovery-radar-target-num font-black">{faNum(targetRequested)}</span>
                 </p>
-              ) : (
-                <p className="mt-0.5 text-[8.5px] font-bold text-mist/80">{label}</p>
-              )}
+              ) : null}
             </div>
           </motion.div>
         </div>
@@ -288,13 +287,11 @@ function Radar3({
         ))}
       </div>
       {live ? (
-        <p className="mt-1.5 flex items-center justify-center gap-1.5 text-[9.5px] font-extrabold text-vio">
-          <Radar size={11} className="shrink-0 opacity-80" />
+        <p className="mt-1 flex items-center justify-center gap-1 text-[9px] font-extrabold text-vio sm:text-[9.5px]">
+          <Radar size={10} className="shrink-0 opacity-80" />
           در حال اسکن منابع
         </p>
-      ) : (
-        <p className="mt-1.5 h-[14px]" aria-hidden />
-      )}
+      ) : null}
     </div>
   );
 }
@@ -398,7 +395,6 @@ export function DiscoveryStage({ job, onCancel, cancelling, metricsInParent = fa
   const overall = job.status === "done" ? 1 : Math.min(1, (doneCount + (active ? Math.max(0.15, activeFrac) : 0)) / Math.max(1, visible.length));
   const justFinished = wasLive.current && !live && job.status === "done";
   const supply = discoverySupplyMetrics(p);
-  const radarLabel = discoveryRadarLabel(p);
   const targetFrac = discoveryTargetFraction(p);
 
   /* خلاصهٔ جمع‌شده */
@@ -475,8 +471,8 @@ export function DiscoveryStage({ job, onCancel, cancelling, metricsInParent = fa
       </div>
 
       {/* رادار + تیکر */}
-      <div className="flex flex-col items-stretch gap-4 sm:flex-row sm:items-center">
-        <Radar3 keys={keys} runs={runs} found={supply.uniqueFound} live={live} reduce={reduce} label={radarLabel} targetFrac={targetFrac} targetRequested={supply.requested} />
+      <div className="flex flex-col items-stretch gap-3 sm:flex-row sm:items-center sm:gap-4">
+        <Radar3 keys={keys} runs={runs} found={supply.uniqueFound} live={live} reduce={reduce} targetFrac={targetFrac} targetRequested={supply.requested} />
         <Ticker p={p} supplyCount={supply.uniqueFound} />
       </div>
 

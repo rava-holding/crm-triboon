@@ -124,6 +124,28 @@ export function runningProgress() {
 }
 
 /** دور تکمیلی: fresh صفر ولی found/ ranked بالا — شمارنده رادار نباید صفر شود. */
+/** اوایل جست‌وجو: هنوز requested در progress نیست */
+export function earlySearchNoTargetProgress() {
+  return {
+    stages: {
+      history: stage("done"),
+      search: { state: "active", detail: "جست‌وجو در منابع", notes: [], startedAt: now - 40_000, done: 1, total: 3 },
+      merge: { state: "pending", notes: [] },
+      sites: { state: "pending", notes: [] },
+      seo: { state: "pending", notes: [] },
+      enrich: { state: "pending", notes: [] },
+      score: { state: "pending", notes: [] },
+      save: { state: "pending", notes: [] },
+    },
+    counts: { found: 2, fresh: 2, ranked: 0 },
+    recent: [{ name: "نمونه", domain: "sample.ir", source: "google" }],
+    top: [],
+    costUsd: 0.004,
+    startedAt: now - 50_000,
+    updatedAt: now,
+  };
+}
+
 export function supplementSaveProgress() {
   return {
     ...doneProgress(8, 20),
@@ -198,6 +220,12 @@ export const SCENARIOS = {
     const progress = runningProgress();
     return baseDiscovery({
       ...jobBase({ status: "running", finishedAt: null, progress, costUsd: progress.costUsd, cost: progress.costDetail }),
+    });
+  },
+  earlyNoTarget: () => {
+    const progress = earlySearchNoTargetProgress();
+    return baseDiscovery({
+      ...jobBase({ status: "running", finishedAt: null, progress, costUsd: progress.costUsd, cost: null }),
     });
   },
   supplementRound: () => {
