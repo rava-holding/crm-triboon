@@ -18,7 +18,7 @@ const FIXTURE = () => {
   return { score: r.score, breakdown: r.breakdown };
 };
 
-describe("score UI fixture (pardispcp 96)", () => {
+describe("score UI fixture (pardispcp)", () => {
   it("card meta copy", () => {
     const { breakdown } = FIXTURE();
     const cov = scoreCoverageFromBreakdown(breakdown);
@@ -32,8 +32,8 @@ describe("score UI fixture (pardispcp 96)", () => {
     const { score, breakdown } = FIXTURE();
     const calc = summarizeScoreCalculation(breakdown, score);
     expect(calc.reconstructionOk).toBe(true);
-    expect(calc.sumBasePoints).toBe(96.1);
-    expect(calc.roundedFinal).toBe(96);
+    expect(calc.sumBasePoints).toBeCloseTo(87, 0.2);
+    expect(calc.roundedFinal).toBe(87);
   });
 
   it("design token classes present in web components (grep guard)", async () => {

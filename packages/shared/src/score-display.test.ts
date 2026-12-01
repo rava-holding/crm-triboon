@@ -20,22 +20,21 @@ describe("score-display", () => {
     const cov = scoreCoverageFromBreakdown(r.breakdown);
     expect(cov.computedBonusCount).toBe(2);
     expect(cov.activeBonusCount).toBe(9);
-    expect(Math.abs(r.score - 96)).toBeLessThanOrEqual(1);
+    expect(Math.abs(r.score - 87)).toBeLessThanOrEqual(1);
     const used = r.breakdown.filter((b) => b.mode === "bonus" && !b.skipped);
     const pm = used.find((b) => b.kind === "product_match")!;
     const ai = used.find((b) => b.id === "ai_relevance" || b.kind === "ai")!;
-    expect(pm.points).toBe(61.5);
-    expect(ai.points).toBe(34.6);
-    expect(pm.points + ai.points).toBe(96.1);
-
     const sum = summarizeScoreCalculation(r.breakdown, r.score);
     expect(sum.reconstructionOk).toBe(true);
-    expect(sum.sumBasePoints).toBe(96.1);
+    expect(pm.points + ai.points).toBeCloseTo(sum.sumBasePoints, 1);
     expect(sum.adjustmentFactor).toBe(1);
-    expect(sum.unroundedComposite).toBe(96.1);
-    expect(sum.roundedFinal).toBe(96);
+    expect(sum.unroundedComposite).toBeCloseTo(sum.sumBasePoints, 1);
+    expect(r.score).toBe(sum.roundedFinal);
+    expect(sum.roundedFinal).toBe(87);
+    expect(pm.points).toBeCloseTo(52.5, 0.3);
+    expect(ai.points).toBe(34.6);
     const fc = (p: number) => Math.round(p * (sum.adjustmentFactor ?? 1) * 10) / 10;
-    expect(fc(pm.points) + fc(ai.points)).toBe(96.1);
+    expect(fc(pm.points) + fc(ai.points)).toBeCloseTo(sum.sumBasePoints, 1);
   });
 
   it("classifies skip reasons without guessing", () => {

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Archive, ArchiveRestore, ChevronDown, ChevronLeft, ChevronRight, ClipboardList, Inbox, Plus, Radar, Search, SquarePen, UserRoundPlus, Users, X, ListFilter, ArrowUp, ArrowDown, ArrowUpDown, Sparkles, Loader2 } from "lucide-react";
 import {
-  REQUEST_STATUSES, tehranIsoDate, REQUEST_STATUS_LABELS, faNum, fmtDate, fmtInput, fmtShort, parseToman,
+  REQUEST_STATUSES, tehranIsoDate, REQUEST_STATUS_LABELS, faNum, fmtDate, fmtInput, fmtShort, parseToman, formatRequestProgress, requestPrimaryHref,
   type NewRequestBody, type Priority, type Purpose, type PurposeDto, type RequestKind, PRIORITIES, PRIORITY_LABELS, REQUEST_KINDS, REQUEST_KIND_LABELS, type RequestItemDto, type RequestPageDto, type RequestStatus, type SupplierFiltersDto,
 } from "@triboon/shared";
 import { api, ApiError, uploadFile } from "../lib/api";
@@ -279,7 +279,7 @@ export default function RequestsPage() {
                   aria-label={`انتخاب ${r.title}`}
                   className={`size-4 shrink-0 accent-[var(--color-mint)] transition-opacity focus-visible:opacity-100 disabled:opacity-30 group-hover/row:opacity-100 group-focus-within/row:opacity-100 ${picked.has(r.id) ? "opacity-100" : showChecks}`} />}
                 {/* کل خانهٔ ستون «نیاز» (تا لبه‌های ردیف) لینک است، نه فقط متن عنوان */}
-                <Link to={`/request/${r.id}`} aria-label={r.title} className="-my-3 flex min-w-[160px] flex-1 flex-col justify-center self-stretch py-3 text-start md:min-w-0">
+                <Link to={requestPrimaryHref(r)} aria-label={r.title} className="-my-3 flex min-w-[160px] flex-1 flex-col justify-center self-stretch py-3 text-start md:min-w-0">
                   <span className="block max-w-full truncate text-[13px] font-extrabold text-navy-deep group-hover/row:underline">{r.title}</span>
                   <span className="mt-0.5 block truncate text-[10.5px] font-bold text-mist">
                     {[r.products.length > 1 ? `${r.products[0].name} و ${faNum(r.products.length - 1)} مورد دیگر` : r.product, r.organization, r.quantity, r.estimatedValue ? fmtShort(r.estimatedValue) : null, fmtDate(new Date(r.createdAt))].filter(Boolean).join(" · ")}
@@ -300,9 +300,7 @@ export default function RequestsPage() {
                   {(r.priority === "high" || r.priority === "urgent") && <Chip tone={PRIORITY_TONE[r.priority]}>{PRIORITY_LABELS[r.priority]}</Chip>}
                 </span>
                 <span>
-                  {r.leads.won > 0 ? <Chip tone="growth">{faNum(r.leads.won)} توافق</Chip>
-                    : r.leads.active > 0 ? <Chip tone="gold">{faNum(r.leads.active)} سرنخ فعال</Chip>
-                    : <Chip tone="mist">{r.leads.total ? "سرنخ‌ها بسته شد" : "در انتظار کشف"}</Chip>}
+                  {(() => { const p = formatRequestProgress(r); return <Chip tone={p.tone}>{p.label}</Chip>; })()}
                 </span>
                 {ops && (canAssign ? (
                   <HoverTip align="end" text={r.assignee ? `مسئول: ${r.assignee}` : "بدون مسئول؛ برای انتخاب کلیک کنید"}>

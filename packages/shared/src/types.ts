@@ -1,5 +1,6 @@
 import type { Role } from "./roles";
 import type { SettingDef } from "./settings";
+import type { RequestDiscoveryProgress } from "./request-progress";
 
 /* ---------- قرارداد داده‌های API ---------- */
 export interface OrganizationDto { id: number; code: string; name: string }
@@ -242,6 +243,7 @@ export interface RequestItemDto {
   leads: { total: number; active: number; won: number; lost: number };
   /** تعداد سرنخ در هر مرحله (فقط مرحله‌های دارای سرنخ) */
   stages: Partial<Record<StageId, number>>;
+  discovery?: RequestDiscoveryProgress;
 }
 /** فهرست صفحه‌بندی‌شدهٔ نیازها (`GET /requests?paged=1`) */
 export interface RequestPageDto { items: RequestItemDto[]; total: number; limit: number; offset: number }

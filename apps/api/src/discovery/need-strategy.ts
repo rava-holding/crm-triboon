@@ -45,8 +45,8 @@ export function strategyHintForPrompt(profile: NeedSearchProfile): string {
     case "organizational": return "Prefer vendors used to organisational or corporate orders (invoice, volume, repeat supply).";
     case "service": return "Find service providers or installers with a clear service scope matching the need (not product shops).";
     case "specialized": return "Match technical specs, brand, model, and constraints from the title and brief exactly.";
-    case "goods": return "Find independent online shops selling the concrete product; match model/brand when stated.";
-    default: return "Find independent Iranian-facing suppliers; match title, brief, and search phrases closely.";
+    case "goods": return "Find independent sellers of the concrete product; keep exact product meaning; add importer/agent/wholesale/manufacturer phrases only when plausible for this product; do not drift to adjacent product families.";
+    default: return "Find independent Iranian-facing suppliers; preserve exact need semantics; pick channels that fit, not a fixed template.";
   }
 }
 

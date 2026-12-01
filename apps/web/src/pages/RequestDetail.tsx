@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "react-router";
 import { Archive, ArchiveRestore, ArrowRight, GitMerge, LayoutGrid, PhoneCall, Radar, CircleDot, CheckCircle2, Loader, XCircle, SearchX, Trash2, UserRound, UserRoundPlus } from "lucide-react";
 import {
-  REQUEST_STATUSES, REQUEST_STATUS_LABELS, STAGES, faNum, fmtDate, fmtShort, fmtTime, fmtAgo, fmtFollowUp, stageById,
+  REQUEST_STATUSES, REQUEST_STATUS_LABELS, STAGES, faNum, fmtDate, fmtShort, fmtTime, fmtAgo, fmtFollowUp, formatRequestProgress, stageById,
   type RequestDetailDto, type RequestStatus, type TimelineItemDto,
 } from "@triboon/shared";
 import { api, ApiError } from "../lib/api";
@@ -144,6 +144,7 @@ export default function RequestDetailPage() {
             <p className="mt-1 text-[11.5px] font-bold text-mist">
               {[r.organization, r.products.map((p) => p.name).join("، ") || null, r.category, r.quantity, r.estimatedValue ? fmtShort(r.estimatedValue) : null, `ثبت ${fmtDate(new Date(r.createdAt))}`].filter(Boolean).join(" · ")}
             </p>
+            {ops && (() => { const p = formatRequestProgress(r); return r.discovery || r.leads.won || r.leads.active ? <p className="mt-2"><Chip tone={p.tone}>{p.label}</Chip></p> : null; })()}
           </div>
           <div className="flex flex-wrap items-center gap-2">
             {canAssign ? (
@@ -216,12 +217,30 @@ export default function RequestDetailPage() {
             <h3 className="mb-3 text-[14px] font-black text-navy-deep">سرنخ‌ها <Chip tone="mist">{faNum(cards.length)}</Chip></h3>
             {cards.length === 0 && (
               <div className="space-y-3 py-4 text-center">
-                <EmptyHint icon={<Radar size={20} />} text="هنوز تأمین‌کننده‌ای به این نیاز اضافه نشده" />
+                <EmptyHint icon={<Radar size={20} />} text={
+                  (r.discovery?.pendingCandidates ?? 0) > 0
+                    ? `${faNum(r.discovery!.pendingCandidates)} پیشنهاد کشف آمادهٔ بررسی است؛ هنوز به پایپ‌لاین اضافه نشده`
+                    : "هنوز تأمین‌کننده‌ای به این نیاز اضافه نشده"
+                } />
                 {!r.archivedAt && <NeedMoreInfo r={r} />}
                 {r.status !== "done" && r.status !== "cancelled" && !r.archivedAt && (
-                  <Link to={`/discovery?request=${r.id}`} className="btn-triboon px-5 py-2.5 text-[12.5px]"><Radar size={15} /> شروع کشف تأمین‌کننده</Link>
+                  <div className="flex flex-wrap items-center justify-center gap-2">
+                    {(r.discovery?.pendingCandidates ?? 0) > 0 ? (
+                      <Link to={`/discovery?request=${r.id}`} className="btn-triboon px-5 py-2.5 text-[12.5px]"><Radar size={15} /> مشاهده پیشنهادهای کشف‌شده ({faNum(r.discovery!.pendingCandidates)})</Link>
+                    ) : !(r.discovery?.discoveryRunning) && (
+                      <Link to={`/discovery?request=${r.id}`} className="btn-triboon px-5 py-2.5 text-[12.5px]"><Radar size={15} /> شروع کشف تأمین‌کننده</Link>
+                    )}
+                    {r.discovery?.discoveryRunning && (
+                      <Link to={`/discovery?request=${r.id}`} className="btn-ghost px-4 py-2 text-[12px] font-extrabold text-vio"><Loader size={14} className="inline animate-spin" /> مشاهده پیشرفت کشف</Link>
+                    )}
+                  </div>
                 )}
               </div>
+            )}
+            {cards.length > 0 && (r.discovery?.pendingCandidates ?? 0) > 0 && !r.archivedAt && (
+              <p className="mb-3 text-center">
+                <Link to={`/discovery?request=${r.id}`} className="text-[11.5px] font-extrabold text-mint-deep underline">{faNum(r.discovery!.pendingCandidates)} پیشنهاد کشف دیگر در انتظار بررسی</Link>
+              </p>
             )}
             <div className="space-y-2">
               {cards.map((l) => {

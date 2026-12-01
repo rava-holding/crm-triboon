@@ -79,18 +79,24 @@ async function ruleVagueReason(deps: AppDeps, r: RequestForQuery): Promise<strin
   return (row?.n ?? 0) >= 2 && !r.description ? `عنوان نیاز همان محصول کلی «${r.product}» است و توضیحی هم ندارد` : null;
 }
 
-const QUERY_GEN_BASE = `You help an Iranian barter team discover INDEPENDENT SUPPLIERS for trade and barter cooperation — manufacturers, factories, wholesalers, distributors, specialised sellers, and service providers with their own business presence. This is NOT casual online shopping at consumer stores.
+const QUERY_GEN_BASE = `You help an Iranian barter team discover INDEPENDENT SUPPLIERS for trade and barter cooperation — manufacturers, factories, wholesalers, importers, distributors, brand agents, specialised shops, and service providers with their own business presence. This is NOT casual consumer shopping.
 
 Reply with JSON only: {"queries":["..."],"specific":true|false,"reason":"short Persian sentence"}.
 
+Before writing phrases:
+- Infer the EXACT product or service the user needs (what it is, who buys it, typical supply chain). Do not drift into adjacent product families, surveillance/industrial variants, or unrelated services unless title, description, brief, or products explicitly ask for them.
+- Choose supplier channels that actually exist for this need (e.g. importer, official brand store, specialised B2B seller) — not a fixed template for every request.
+
 Rules:
 - Output exactly TARGET_COUNT phrases unless the need is too vague (then fewer and specific=false).
-- Phrases must be DIVERSE along discovery dimensions (product/core need, manufacturer, wholesale, organisational B2B, service/installation) — pick only dimensions that fit this need; do NOT force every dimension.
-- Never output near-synonyms or the same search intent rephrased (e.g. five desk variants). Keep the core product or service name from the title in at least one phrase.
-- Mostly natural Persian search phrases; add common English trade terms only when typical in Iran (e.g. B2B, CCTV).
-- Do NOT add "خرید" or "فروشگاه" unless essential; never append "تهاتر" to every phrase — barter context is understood.
-- Honour title, description, products, category keywords, and "brief" answers (seller type, scale, region, specs).
-- Stay tightly scoped to the stated need; avoid overly broad catalog phrases.
+- Phrases must be DIVERSE along discovery dimensions (core product/service wording, manufacturer, importer, wholesale/distribution, brand agency/dealership, specialised retailer, organisational B2B, installation/service) — use only dimensions that fit THIS need; never pad with unused roles.
+- Keep the core product or service name from the title unchanged in every phrase (same meaning; do not replace it with a broader or different category).
+- Do not change the nature of the need across phrases (e.g. a cinema/video camera need must not become CCTV, LPR, machine-vision, or generic industrial cameras unless the user asked for that).
+- For tangible goods, do not add installation, maintenance, or unrelated use-cases without evidence in title/description/brief.
+- Never output near-synonyms or the same intent rephrased. Avoid generic catalog spam.
+- Mostly natural Persian; English trade terms only when common in Iran (B2B, brand names).
+- Do NOT add "خرید" or "فروشگاه" unless essential; never append "تهاتر" to every phrase.
+- Honour title, description, products, category keywords, and brief answers.
 - searchProfile and strategyHint describe the need type; follow them.
 
 When "existingQueries" is a non-empty array, output ONLY new complementary phrases not overlapping those (no paraphrase).`;

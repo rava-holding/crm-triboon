@@ -289,20 +289,66 @@ const COOP_NEGATIVE = new Set<string>(["refused", "no_need"]);
 export type EvalResult = { value: number | null; note: string; na?: true };
 const NA = (note: string): EvalResult => ({ value: null, note, na: true });
 
+/** امتیاز معیار هوشمند ارتباط (در صورت وجود) برای تعدیل تطابق محصول. */
+export function aiRelevanceForProductMatch(f: CandidateFacts): number | null {
+  const direct = f.external?.ai_relevance?.value;
+  if (direct != null) return clamp01(direct);
+  for (const [k, v] of Object.entries(f.external ?? {})) {
+    if (k.startsWith("ai") && v.value != null) return clamp01(v.value);
+  }
+  return null;
+}
+
+/** تطابق متنی؛ ai فقط سقف می‌گذارد (جریمهٔ ارتباط پایین)، نه تقویت — تا با معیار ai_relevance دوبار حساب نشود. */
+function aiProductMatchCap(aiRel: number): number {
+  if (aiRel >= 0.85) return Math.min(0.92, 0.48 + 0.46 * aiRel);
+  if (aiRel >= 0.72) return Math.min(0.72, 0.22 + 0.62 * aiRel);
+  return 0.15 + 0.65 * aiRel;
+}
+
+function textOnlyProductMatch(textMatch: number, aiRel: number | null): { value: number; note: string } {
+  const t = clamp01(textMatch);
+  if (t <= 0) return { value: 0, note: "شباهتی به نیاز دیده نشد" };
+  let v = t >= 0.95 ? (aiRel != null && aiRel >= 0.92 ? Math.min(t, 0.92) : 0.85) : t;
+  if (aiRel != null) {
+    const cap = aiProductMatchCap(aiRel);
+    v = Math.min(v, cap);
+    return { value: v, note: v >= 0.8 ? "شباهت متنی به نیاز" : v >= 0.45 ? "شباهت جزئی به نیاز" : "شباهت ضعیف به نیاز" };
+  }
+  return { value: v, note: v >= 0.85 ? "شباهت متنی به نیاز" : v >= 0.45 ? "شباهت جزئی به نیاز" : "شباهت ضعیف به نیاز" };
+}
+
+/** ارزیابی تطابق محصول: کاتالوگ CRM + شواهد متنی/سایت؛ بدون امتیاز کامل صرفاً از واژهٔ مشترک. */
+export function evalProductMatch(f: CandidateFacts): EvalResult {
+  const aiRel = aiRelevanceForProductMatch(f);
+  const textVal = f.textMatch != null ? clamp01(f.textMatch) : null;
+
+  if (f.exactProduct) return { value: 1, note: "تطابق دقیق محصول" };
+  if (f.sameCategory) return { value: 0.6, note: "هم‌دسته" };
+
+  if (f.sameGroup) {
+    let upgraded = 0.3;
+    let note = "هم‌گروه";
+    if (textVal != null && textVal > 0.3) {
+      const fromText = textOnlyProductMatch(textVal, aiRel).value;
+      if (fromText > upgraded) { upgraded = fromText; note = "هم‌گروه؛ شواهد متنی قوی"; }
+    }
+    return { value: upgraded, note };
+  }
+
+  if (f.exactProduct === false || f.sameCategory === false) {
+    if (textVal != null && textVal > 0) return textOnlyProductMatch(textVal, aiRel);
+    return { value: 0, note: "محصول مشابه ثبت نشده" };
+  }
+  if (textVal != null) return textOnlyProductMatch(textVal, aiRel);
+  return { value: null, note: "داده‌ای نیست" };
+}
+
 export function evalCriterion(c: Criterion, f: CandidateFacts): EvalResult {
   const p = c.params;
   switch (c.kind) {
-    case "product_match": {
-      if (f.exactProduct) return { value: 1, note: "تطابق دقیق محصول" };
-      if (f.sameCategory) return { value: 0.6, note: "هم‌دسته" };
-      if (f.sameGroup) return { value: 0.3, note: "هم‌گروه" };
-      if (f.exactProduct === false || f.sameCategory === false) {
-        if (f.textMatch != null && f.textMatch > 0) return { value: clamp01(f.textMatch), note: "شباهت متنی به نیاز" };
-        return { value: 0, note: "محصول مشابه ثبت نشده" };
-      }
-      if (f.textMatch != null) return { value: clamp01(f.textMatch), note: f.textMatch > 0 ? "شباهت متنی به نیاز" : "شباهتی به نیاز دیده نشد" };
-      return { value: null, note: "داده‌ای نیست" };
-    }
+    case "product_match":
+      return evalProductMatch(f);
     case "answer_rate": {
       if (f.calls == null) return NA("تأمین‌کنندهٔ جدید");
       if (f.calls === 0) return NA("هنوز تماسی نگرفته‌ایم");

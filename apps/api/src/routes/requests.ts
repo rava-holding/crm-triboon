@@ -92,6 +92,7 @@ export type ReqRow = {
   priority: Priority; kind: RequestKind | null; due_date: string | null;
   total: number; active: number; won: number; lost: number;
   stages: Partial<Record<StageId, number>> | null;
+  pending_candidates: number; discovery_running: number; discovery_completed: number;
 };
 
 export const REQUEST_SELECT = sql`
@@ -104,7 +105,10 @@ export const REQUEST_SELECT = sql`
          (select count(*)::int from leads l where l.request_id = r.id and l.stage not in ('won','lost') and l.archived_at is null) active,
          (select count(*)::int from leads l where l.request_id = r.id and l.stage = 'won') won,
          (select count(*)::int from leads l where l.request_id = r.id and l.stage = 'lost') lost,
-         (select jsonb_object_agg(x.stage, x.n) from (select l.stage, count(*)::int n from leads l where l.request_id = r.id and l.archived_at is null group by l.stage) x) stages
+         (select jsonb_object_agg(x.stage, x.n) from (select l.stage, count(*)::int n from leads l where l.request_id = r.id and l.archived_at is null group by l.stage) x) stages,
+         (select count(*)::int from discovery_candidates dc where dc.request_id = r.id and dc.status = 'pending') pending_candidates,
+         (select count(*)::int from discovery_jobs dj where dj.request_id = r.id and dj.status in ('queued','running','waiting_agent')) discovery_running,
+         (select count(*)::int from discovery_jobs dj where dj.request_id = r.id and dj.status = 'done') discovery_completed
   from barter_requests r
   left join organizations o on o.id = r.organization_id
   left join users ua on ua.id = r.assignee_id
@@ -116,6 +120,11 @@ export const toRequestItem = (r: ReqRow): RequestItemDto => ({
   product: r.product, category: r.category, products: r.products ?? [], categoryId: r.category_id, quantity: r.quantity, estimatedValue: r.estimated_value ? Number(r.estimated_value) : null,
   createdAt: toIso(r.created_at)!, priority: r.priority, kind: r.kind, dueDate: r.due_date, leads: { total: r.total, active: r.active, won: r.won, lost: r.lost },
   stages: r.stages ?? {},
+  discovery: {
+    pendingCandidates: r.pending_candidates ?? 0,
+    discoveryRunning: (r.discovery_running ?? 0) > 0,
+    discoveryCompleted: (r.discovery_completed ?? 0) > 0,
+  },
 });
 
 export type LeadRow = {
@@ -242,7 +251,11 @@ export function requestRoutes(deps: AppDeps) {
       const sortCol = ({
         title: sql`r.title`,
         status: sql`(case r.status when 'open' then 1 when 'in_progress' then 2 when 'done' then 3 else 4 end)`,
-        progress: sql`(select count(*) from leads l where l.request_id = r.id and l.stage = 'won') * 1000 + (select count(*) from leads l where l.request_id = r.id and l.stage not in ('won','lost'))`,
+        progress: sql`(
+          (select count(*) from discovery_candidates dc where dc.request_id = r.id and dc.status = 'pending') * 100000
+          + case when exists (select 1 from discovery_jobs dj where dj.request_id = r.id and dj.status in ('queued','running','waiting_agent')) then 50000 else 0 end
+          + (select count(*) from leads l where l.request_id = r.id and l.stage = 'won' and l.archived_at is null) * 1000
+          + (select count(*) from leads l where l.request_id = r.id and l.stage not in ('won','lost') and l.archived_at is null))`,
         assignee: sql`ua.name`,
       } as Record<string, ReturnType<typeof sql>>)[c.req.query("sort") ?? ""];
       const order = sortCol ? sql`${sortCol} ${dir} nulls last, r.id desc` : sql`r.id desc`;
