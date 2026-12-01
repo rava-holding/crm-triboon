@@ -1,4 +1,4 @@
-import { and, eq, isNull, sql } from "drizzle-orm";
+import { and, eq, isNull, or, sql } from "drizzle-orm";
 import { callLogs, leadComments, leadNotes } from "../db/schema";
 import type { Db } from "../db/client";
 import { fail } from "../context";
@@ -34,4 +34,18 @@ export async function assertReplyTarget(db: Db, leadId: string, type: string, ta
     return;
   }
   fail(400, "نوع هدف پاسخ نامعتبر است");
+}
+
+/** ترد با پیام‌های موجود حتی وقتی پیام اصلی soft-delete شده هنوز قابل بارگذاری است. */
+export async function ensureThreadAnchor(db: Db, leadId: string, anchorType: string, anchorId: string) {
+  const [child] = await db.select({ id: leadComments.id }).from(leadComments).where(and(
+    eq(leadComments.leadId, leadId),
+    isNull(leadComments.deletedAt),
+    or(
+      and(eq(leadComments.threadAnchorType, anchorType), eq(leadComments.threadAnchorId, anchorId)),
+      and(eq(leadComments.replyToType, anchorType), eq(leadComments.replyToId, anchorId)),
+    ),
+  )).limit(1);
+  if (child) return;
+  await assertReplyTarget(db, leadId, anchorType, anchorId);
 }
