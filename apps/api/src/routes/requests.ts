@@ -653,7 +653,7 @@ export function requestRoutes(deps: AppDeps) {
       if (known.length !== new Set(body.supplierIds).size) fail(400, "تأمین‌کننده‌ای پیدا نشد");
       const blocked = new Set(known.filter((k) => k.dnc).map((k) => k.id));
       body.supplierIds = body.supplierIds.filter((sid) => !blocked.has(sid));
-      if (!body.supplierIds.length) return c.json({ added: 0, skipped: blocked.size }, 201);
+      if (!body.supplierIds.length) return c.json({ added: 0, skipped: blocked.size, reactivated: 0, created: 0, skippedActive: 0, skippedDnc: blocked.size }, 201);
       // سرنخ تازه به مسئول نیاز می‌رسد؛ اگر نیاز اساین نشده، به کسی که اضافه می‌کند
       const ownerId = reqRow?.assigneeId ?? c.var.user.id;
       const outcomes = await db.transaction(async (tx) => {
@@ -674,7 +674,9 @@ export function requestRoutes(deps: AppDeps) {
       }
       await audit(db, { actorId: c.var.user.id, action: "add_leads", entity: "request", entityId: String(id), after: { count: added.length } });
       const skippedActive = outcomes.filter((o) => !o.created && !o.reactivated).length;
-      return c.json({ added: added.length, skipped: skippedActive + blocked.size, reactivated: outcomes.filter((o) => o.reactivated).length }, 201);
+      const reactivated = outcomes.filter((o) => o.reactivated).length;
+      const created = outcomes.filter((o) => o.created).length;
+      return c.json({ added: added.length, skipped: skippedActive + blocked.size, reactivated, created, skippedActive, skippedDnc: blocked.size }, 201);
     });
 }
 

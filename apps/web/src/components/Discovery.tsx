@@ -40,15 +40,46 @@ type ListItem = { key: string; kind: "internal"; score: number; domain: string |
 
 const hasStoredScoreBreakdown = (it: ListItem) =>
   (it.kind === "web" && (it.c.breakdown?.length ?? 0) > 0) || (it.kind === "internal" && (it.c.scoreBreakdown?.length ?? 0) > 0);
-/** مرحلهٔ پایپ‌لاین اگر این ردیف قبلاً به پایپ‌لاین اضافه شده؛ وگرنه null */
+/** مرحلهٔ پایپ‌لاین فقط وقتی سرنخ فعال (غیربایگانی) دارد؛ وگرنه null */
 const pipelineStage = (it: ListItem): string | null => {
   if (it.kind === "internal") return it.c.leadStage ? stageById(it.c.leadStage).title : null;
-  if (it.kind === "added") return it.c.leadId ? "" : null;
+  if (it.kind === "added") {
+    if (!it.c.leadId) return null;
+    return it.c.leadStage ? stageById(it.c.leadStage).title : "";
+  }
   return null;
 };
 /** ردیف رد شده‌ای که با دکمهٔ «بازگردانی» به صف برمی‌گردد */
 const isRejected = (it: ListItem) => it.kind === "rejected";
 const leadIdOf = (it: ListItem) => ("leadId" in it.c ? it.c.leadId ?? null : null);
+const supplierIdOf = (it: ListItem): string | null => {
+  if (it.kind === "internal") return it.c.supplierId;
+  if (it.kind === "added") return it.c.supplierId ?? null;
+  return null;
+};
+
+type LeadBatchResult = { created: number; reactivated: number; fromDecide: number; skippedActive: number; skippedDnc: number };
+
+/** پیام toast برای افزودن تکی/گروهی به پایپ‌لاین */
+function formatPipelineAddToast(r: LeadBatchResult): { text: string; tone: "success" | "info" | "danger" } {
+  const ok = r.created + r.reactivated + r.fromDecide;
+  const parts: string[] = [];
+  if (r.created) parts.push(`${faNum(r.created)} سرنخ جدید`);
+  if (r.reactivated) parts.push(`${faNum(r.reactivated)} بازیابی شد`);
+  if (r.fromDecide) parts.push(`${faNum(r.fromDecide)} از صف کشف`);
+  const skip: string[] = [];
+  if (r.skippedActive) skip.push(`${faNum(r.skippedActive)} از قبل فعال`);
+  if (r.skippedDnc) skip.push(`${faNum(r.skippedDnc)} تماس نگیرید`);
+  if (ok > 0) {
+    let text = parts.join("؛ ");
+    if (skip.length) text += ` (${skip.join("، ")})`;
+    return { text, tone: "success" };
+  }
+  if (r.skippedDnc && !r.skippedActive) return { text: "به‌خاطر «تماس نگیرید» به پایپ‌لاین اضافه نشد", tone: "info" };
+  if (r.skippedActive && !r.skippedDnc) return { text: "همهٔ موارد انتخاب‌شده از قبل در پایپ‌لاین فعال هستند", tone: "info" };
+  if (skip.length) return { text: `موردی اضافه نشد (${skip.join("، ")})`, tone: "info" };
+  return { text: "موردی اضافه نشد", tone: "info" };
+}
 
 export default function Discovery() {
   const [params, setParams] = useSearchParams();
@@ -151,24 +182,35 @@ export default function Discovery() {
     if (!leadId) return;
     if (await confirm.yes({ title: "خارج کردن از پایپ‌لاین", message: `${name} از نیاز «${title}» خارج می‌شود. تماس‌ها، مخاطبان، یادداشت‌ها و گفتگوها حفظ می‌مانند و می‌توانید دوباره به پایپ‌لاین اضافه کنید.`, confirmLabel: "خارج کردن", danger: true })) unpipe.mutate(leadId);
   };
-  // افزودن به پایپ‌لاین: داخلی‌ها مستقیم سرنخ می‌شوند، نتیجه‌های وب با همان «تأیید» صف کشف
+  // افزودن به پایپ‌لاین: pending وب → decide؛ داخلی و تأییدشدهٔ خارج‌شده → /requests/:id/leads (بازیابی با ensureActiveLead)
   const approve = useMutation({
     mutationFn: async (keys: string[]) => {
+      const discovery = qc.getQueryData<WebState>(["discovery", requestId]);
+      const addedById = new Map((discovery?.added ?? []).map((a) => [a.id, a]));
       const internal = keys.filter((k) => k.startsWith("i:")).map((k) => k.slice(2));
+      const repipeline = keys.filter((k) => k.startsWith("a:")).map((k) => addedById.get(k.slice(2))?.supplierId).filter((x): x is string => !!x);
+      const supplierIds = [...new Set([...internal, ...repipeline])];
       const webIds = keys.filter((k) => k.startsWith("w:")).map((k) => Number(k.slice(2)));
-      let added = 0, skipped = 0;
-      if (internal.length) { const r = await api<{ added: number; skipped: number }>(`/requests/${requestId}/leads`, { method: "POST", body: { supplierIds: internal } }); added += r.added; skipped += r.skipped; }
+      const batch: LeadBatchResult = { created: 0, reactivated: 0, fromDecide: 0, skippedActive: 0, skippedDnc: 0 };
+      if (supplierIds.length) {
+        const r = await api<{ added: number; created?: number; reactivated: number; skippedActive?: number; skippedDnc?: number }>(`/requests/${requestId}/leads`, { method: "POST", body: { supplierIds } });
+        batch.created += r.created ?? Math.max(0, r.added - r.reactivated);
+        batch.reactivated += r.reactivated;
+        batch.skippedActive += r.skippedActive ?? 0;
+        batch.skippedDnc += r.skippedDnc ?? 0;
+      }
       for (let i = 0; i < webIds.length; i += 100) {
         const r = await api<{ leadsCreated: number; skippedDnc?: number }>("/discovery/decide", { method: "POST", body: { ids: webIds.slice(i, i + 100), action: "approve" } });
-        added += r.leadsCreated; skipped += r.skippedDnc ?? 0;
+        batch.fromDecide += r.leadsCreated;
+        batch.skippedDnc += r.skippedDnc ?? 0;
       }
-      return { added, skipped, keys };
+      return { batch, keys };
     },
     onSuccess: (r) => {
       done();
-      // فقط همان‌هایی که فرستاده شدند از انتخاب برمی‌دارند
       setPicked((s) => new Set([...s].filter((k) => !r.keys.includes(k)))); setDetail(null);
-      toast(r.added ? `${faNum(r.added)} سرنخ به پایپ‌لاین اضافه شد${r.skipped ? `؛ ${faNum(r.skipped)} مورد رد شد` : ""}` : "موردی اضافه نشد (قبلاً اضافه شده یا «تماس نگیرید» است)", r.added ? "success" : "info");
+      const msg = formatPipelineAddToast(r.batch);
+      toast(msg.text, msg.tone);
     },
     onError: (e) => toast(e instanceof ApiError ? e.message : "افزودن انجام نشد", "danger"),
   });
@@ -379,7 +421,9 @@ export default function Discovery() {
                       <>
                         <div className="truncate text-[13px] font-black text-navy-deep" dir="ltr">{it.c.domain}</div>
                         <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                          <Chip tone="growth">در پایپ‌لاین ↗</Chip>
+                          {inPipe !== null
+                            ? <Chip tone="growth">در پایپ‌لاین{inPipe ? ` · ${inPipe}` : ""} ↗</Chip>
+                            : <Chip tone="mist">خارج از پایپ‌لاین · قابل افزودن مجدد</Chip>}
                           <span className="truncate text-[10px] font-bold text-mist">{it.c.name}{it.c.city ? ` · ${it.c.city}` : ""}</span>
                         </div>
                       </>
@@ -597,7 +641,13 @@ export default function Discovery() {
               )}
             </div>
             <footer className="border-t border-navy/8 p-4">
-              <button onClick={() => approve.mutate([detail.key])} disabled={approve.isPending} className="btn-triboon w-full justify-center py-3 text-[12.5px]"><ListPlus size={15} /> افزودن به پایپ‌لاین</button>
+              {pipelineStage(detail) === null ? (
+                <button onClick={() => approve.mutate([detail.key])} disabled={approve.isPending || (detail.kind === "added" && !supplierIdOf(detail))} className="btn-triboon w-full justify-center py-3 text-[12.5px]">
+                  <ListPlus size={15} /> {detail.kind === "added" ? "افزودن مجدد به پایپ‌لاین" : "افزودن به پایپ‌لاین"}
+                </button>
+              ) : (
+                <button type="button" onClick={() => openInPipeline(leadIdOf(detail))} className="btn-triboon w-full justify-center py-3 text-[12.5px]">باز کردن در پایپ‌لاین</button>
+              )}
               <div className="mt-2 flex items-center justify-between">
                 <HoverTip text="پایپ‌لاین همین نیاز را باز می‌کند؛ تأمین‌کننده‌هایی که اضافه کرده‌اید آنجا پیگیری می‌شوند." align="start">
                   <button onClick={() => navigate(`/pipeline?request=${requestId}`)} className="text-[11px] font-extrabold text-mist hover:text-navy">رفتن به پایپ‌لاین</button>
@@ -632,7 +682,7 @@ interface WebState {
   internals?: { name: string; domain: string; city: string | null }[];
   job: { id: number; kind: string; status: "queued" | "running" | "done" | "failed" | "waiting_agent" | "cancelled"; query: string; log: string[]; aiScored: boolean; profileName: string | null; estimate: { usdTypical?: number } | null; costUsd: number | null; cost?: JobCostDetail | null; runs?: { source: string; found: number; error: string | null }[]; planned?: string[]; progress?: JobProgress | null; partialRun?: boolean; partialReason?: string | null; startedAt: string; finishedAt: string | null } | null;
   rejected: { id: number; name: string; domain: string; city: string | null; score: number }[];
-  added: { id: string; name: string; domain: string; city: string | null; score: number; leadId: string | null }[];
+  added: { id: string; name: string; domain: string; city: string | null; score: number; supplierId: string | null; leadId: string | null; leadStage: string | null }[];
   candidates: { id: number; jobId: number; origin?: CandidateOrigin; name: string; domain: string; city: string | null; source: string; evidence: string | null; score: number; aiReason: string | null; agentLog: AgentLog | null; existing: boolean; barterWith: BarterOrg[]; breakdown: BreakdownItem[] | null; profile: CompanyProfileDto | null; foundBy?: { source: string; query: string }[]; dataSources?: { id: string; label: string; present: boolean }[]; evidenceReview?: { status: "strong" | "partial" | "needs_review"; documentedNotes: string[]; inferredNotes: string[] }; seoFacts?: SeoFacts | null; seoNote?: string | null }[];
 }
 

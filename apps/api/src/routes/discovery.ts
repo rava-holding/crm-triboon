@@ -475,16 +475,25 @@ export function discoveryRoutes(deps: AppDeps) {
         .orderBy(desc(discoveryCandidates.score), discoveryCandidates.id);
       // نتیجه‌هایی که قبلاً به پایپ‌لاین رفته‌اند حذف نمی‌شوند؛ با برچسب «اضافه شد» در فهرست می‌مانند
       // «در پایپ‌لاین»: نتیجه‌های تأییدشدهٔ کشف و هر تأمین‌کنندهٔ دارای سرنخ برای همین نیاز (حتی اگر از کشف نیامده باشد)
-      const addedRows = await db.execute<{ id: string; name: string; domain: string; city: string | null; score: number; lead_id: string | null }>(sql`
+      const addedRows = await db.execute<{ id: string; name: string; domain: string; city: string | null; score: number; supplier_id: string | null; lead_id: string | null; lead_stage: string | null }>(sql`
         with appr as (
           select ('c' || dc.id) id, dc.name, dc.domain, dc.city, dc.score,
-            (select l.id::text from leads l join suppliers s on s.id = l.supplier_id where l.request_id = dc.request_id and s.domain = dc.domain and l.archived_at is null limit 1) lead_id
+            coalesce(dc.existing_supplier_id::text,
+              (select s.id::text from suppliers s where s.domain = dc.domain limit 1)) supplier_id,
+            (select l.id::text from leads l join suppliers s on s.id = l.supplier_id
+              where l.request_id = dc.request_id and s.domain = dc.domain and l.archived_at is null limit 1) lead_id,
+            (select l.stage from leads l join suppliers s on s.id = l.supplier_id
+              where l.request_id = dc.request_id and s.domain = dc.domain and l.archived_at is null limit 1) lead_stage
           from discovery_candidates dc where dc.request_id = ${requestId} and dc.status = 'approved')
         select * from appr
         union all
-        select ('l' || l.id), s.name, s.domain, s.city, 0, l.id::text
+        select ('l' || l.id), s.name, s.domain, s.city, 0, l.supplier_id::text,
+          (case when l.archived_at is null then l.id::text else null end),
+          (case when l.archived_at is null then l.stage else null end)
         from leads l join suppliers s on s.id = l.supplier_id
-        where l.request_id = ${requestId} and l.archived_at is null and s.domain is not null and s.domain not in (select domain from appr)
+        where l.request_id = ${requestId} and s.domain is not null and s.domain not in (select domain from appr)
+          and (l.archived_at is null or not exists (
+            select 1 from leads l2 where l2.request_id = l.request_id and l2.supplier_id = l.supplier_id and l2.archived_at is null))
         order by 5 desc`);
       const rejected = await db.select({ id: discoveryCandidates.id, name: discoveryCandidates.name, domain: discoveryCandidates.domain, city: discoveryCandidates.city, score: discoveryCandidates.score })
         .from(discoveryCandidates).where(and(eq(discoveryCandidates.requestId, requestId), eq(discoveryCandidates.status, "rejected"))).orderBy(desc(discoveryCandidates.score));
@@ -493,7 +502,10 @@ export function discoveryRoutes(deps: AppDeps) {
       const profiles = await loadProfiles(deps, allDomains);
       const verifiedNames = await loadProfileNames(deps, allDomains);
       const shownName = (domain: string, fallback: string) => verifiedNames.get(domain) ?? fallback;
-      const added = addedRows.map((x) => ({ id: x.id, name: shownName(x.domain, x.name), domain: x.domain, city: x.city, score: x.score, leadId: x.lead_id }));
+      const added = addedRows.map((x) => ({
+        id: x.id, name: shownName(x.domain, x.name), domain: x.domain, city: x.city, score: x.score,
+        supplierId: x.supplier_id, leadId: x.lead_id, leadStage: x.lead_stage,
+      }));
       // سابقهٔ تهاتر تأمین‌کننده‌های موجود (برای نشان تریبون / یکتانت / هر دو)
       const exIds = candidates.map((x) => x.existingSupplierId).filter((x): x is string => !!x);
       const barter = new Map<string, BarterOrg[]>();
