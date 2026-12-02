@@ -107,7 +107,7 @@ export const moreTools: ToolDef[] = [
   },
 
   {
-    name: "archive_stale_leads", title: "بایگانی سرنخ‌های قدیمی", description: "سرنخ‌های فعالِ قدیمی (ساخته‌شده پیش از days روز و بدون تماس، یادداشت، رویداد یا جلسه در این مدت) را از پایپ‌لاین، داشبورد و صف تماس بیرون می‌برد و پیگیری‌شان را پاک می‌کند؛ خود سرنخ و تأمین‌کننده می‌مانند. فقط ادمین. پیش‌فرض dryRun=true فقط می‌شمارد؛ اجرای واقعی (dryRun=false) تأیید می‌گیرد. leadIds سرنخ‌های مشخص را بدون شرط فعالیت بایگانی می‌کند.",
+    name: "archive_stale_leads", title: "بایگانی سرنخ‌های قدیمی", description: "سرنخ‌های فعالِ قدیمی (ساخته‌شده پیش از days روز و بدون تماس، یادداشت، رویداد یا جلسه در این مدت) را از پایپ‌لاین، داشبورد و صف تماس بیرون می‌برد و پیگیری‌شان را پاک می‌کند؛ خود سرنخ و تأمین‌کننده می‌مانند. فقط ادمین. پیش‌فرض dryRun=true فقط می‌شمارد؛ اجرای واقعی (dryRun=false) تأیید می‌گیرد. leadIds سرنخ‌های مشخص را بدون شرط فعالیت بایگانی می‌کند؛ leadIds:[] هیچ کاری نمی‌کند.",
     shape: { dryRun: z.boolean().optional().describe("پیش‌فرض true: فقط شمارش"), days: z.number().int().min(1).max(365).optional().describe("پیش‌فرض ۷"), leadIds: z.array(z.string().uuid()).max(200).optional(), ...confirm },
     perm: "settings.manage", method: "POST", path: () => "/api/leads/archive-stale",
     body: (a) => ({ dryRun: a.dryRun ?? true, days: a.days, leadIds: a.leadIds }),

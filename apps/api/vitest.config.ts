@@ -6,6 +6,7 @@ try { process.loadEnvFile(new URL("../../.env", import.meta.url).pathname); } ca
 export default defineConfig({
   test: {
     fileParallelism: false,
+ 
     testTimeout: 20_000,
     hookTimeout: 30_000,
     // رندر با مرورگر در تست‌ها خاموش است (کند و وابسته به نصب Chromium)

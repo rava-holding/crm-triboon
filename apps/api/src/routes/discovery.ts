@@ -4,6 +4,7 @@ import { and, desc, eq, inArray, isNotNull, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { aiCriteria, applyOverrides, can, sanitizeConfig, squashKey, type BarterOrg, type ScoringOverrides, type SeoFacts, type SupplierDataSource, type SupplierEvidenceReview } from "@triboon/shared";
 import { barterRequests, companyProfiles, discoveryCandidates, discoveryJobs, discoverySourceRuns, leads, products, suppliers } from "../db/schema";
+import { assertCanManageDiscoveryResults, hideDiscoveryResults, hiddenDomainsForRequest, listHiddenDiscoveryResults, unhideDiscoveryByKeys } from "../lib/discovery-hide";
 import { fail, parseBody, type AppDeps, type AppEnv } from "../context";
 import { audit } from "../lib/audit";
 import { intParam } from "../lib/validate";
@@ -495,19 +496,27 @@ export function discoveryRoutes(deps: AppDeps) {
           and (l.archived_at is null or not exists (
             select 1 from leads l2 where l2.request_id = l.request_id and l2.supplier_id = l.supplier_id and l2.archived_at is null))
         order by 5 desc`);
-      const rejected = await db.select({ id: discoveryCandidates.id, name: discoveryCandidates.name, domain: discoveryCandidates.domain, city: discoveryCandidates.city, score: discoveryCandidates.score })
+      const rejectedAll = await db.select({ id: discoveryCandidates.id, name: discoveryCandidates.name, domain: discoveryCandidates.domain, city: discoveryCandidates.city, score: discoveryCandidates.score })
         .from(discoveryCandidates).where(and(eq(discoveryCandidates.requestId, requestId), eq(discoveryCandidates.status, "rejected"))).orderBy(desc(discoveryCandidates.score));
+      const hideSet = await hiddenDomainsForRequest(db, requestId);
+      const hiddenSupplierIds = new Set((await db.execute<{ id: string }>(sql`
+        select supplier_id id from discovery_result_hides where request_id = ${requestId} and supplier_id is not null`)).map((r) => r.id));
+      const visible = (domain: string) => !hideSet.has(domain);
+      const candidatesVis = candidates.filter((x) => visible(x.domain));
+      const addedRowsVis = addedRows.filter((x) => visible(x.domain));
+      const rejected = rejectedAll.filter((x) => visible(x.domain));
       const forQuery = await loadRequestForQuery(deps, requestId);
-      const allDomains = [...new Set([...candidates, ...addedRows, ...rejected].map((x) => x.domain))];
+      const allDomains = [...new Set([...candidatesVis, ...addedRowsVis, ...rejected].map((x) => x.domain))];
       const profiles = await loadProfiles(deps, allDomains);
       const verifiedNames = await loadProfileNames(deps, allDomains);
       const shownName = (domain: string, fallback: string) => verifiedNames.get(domain) ?? fallback;
-      const added = addedRows.map((x) => ({
+      const added = addedRowsVis.map((x) => ({
         id: x.id, name: shownName(x.domain, x.name), domain: x.domain, city: x.city, score: x.score,
         supplierId: x.supplier_id, leadId: x.lead_id, leadStage: x.lead_stage,
       }));
+      const hidden = await listHiddenDiscoveryResults(db, requestId, shownName);
       // سابقهٔ تهاتر تأمین‌کننده‌های موجود (برای نشان تریبون / یکتانت / هر دو)
-      const exIds = candidates.map((x) => x.existingSupplierId).filter((x): x is string => !!x);
+      const exIds = candidatesVis.map((x) => x.existingSupplierId).filter((x): x is string => !!x);
       const barter = new Map<string, BarterOrg[]>();
       if (exIds.length) {
         const bw = await db.execute<{ id: string; tri: boolean; yek: boolean }>(sql`
@@ -520,16 +529,16 @@ export function discoveryRoutes(deps: AppDeps) {
       const costDetail = job ? await jobCostBreakdown(deps, job.id) : null;
       const internals = ((job?.checkpoint as { internals?: { name: string; domain: string; city: string | null }[] } | null)?.internals) ?? [];
       const originOf = (jobId: number, source: string, existingId: string | null) => classifyCandidateOrigin(jobId, latestJobId, source, existingId);
-      const pendingThis = candidates.filter((x) => originOf(x.jobId, x.source, x.existingSupplierId) === "this_run_web");
-      const pendingPrior = candidates.filter((x) => originOf(x.jobId, x.source, x.existingSupplierId) === "prior_run");
-      const pendingInternal = candidates.filter((x) => originOf(x.jobId, x.source, x.existingSupplierId) === "internal");
+      const pendingThis = candidatesVis.filter((x) => originOf(x.jobId, x.source, x.existingSupplierId) === "this_run_web");
+      const pendingPrior = candidatesVis.filter((x) => originOf(x.jobId, x.source, x.existingSupplierId) === "prior_run");
+      const pendingInternal = candidatesVis.filter((x) => originOf(x.jobId, x.source, x.existingSupplierId) === "internal");
       return c.json({
         mode: String(await readSetting(db, "discovery.mode")),
         defaultQueryModel: (await aiConfig(deps))?.provider ? providerModel((await aiConfig(deps))!.provider!, "light") : (await queryModelOverride(deps)) ?? (await aiConfig(deps))?.model ?? null,
         provider: (await aiConfig(deps))?.provider?.name ?? null,
         searchQueries: forQuery?.searchQueries ?? [],
         effectiveQueries: forQuery ? resolveQueries(forQuery) : [],
-        groupCounts: { thisRun: pendingThis.length, priorRun: pendingPrior.length, internal: pendingInternal.length + internals.length, allPending: candidates.length },
+        groupCounts: { thisRun: pendingThis.length, priorRun: pendingPrior.length, internal: pendingInternal.length + internals.length, allPending: candidatesVis.length, hidden: hidden.length, hiddenSuppliers: hiddenSupplierIds.size },
         internals,
         job: job ? {
           id: job.id, kind: job.kind, status: job.status, query: job.query, log: job.log, aiScored: job.aiScored, profileId: job.profileId, profileName: profileName, runs, progress: job.progress ?? null,
@@ -542,8 +551,8 @@ export function discoveryRoutes(deps: AppDeps) {
           extras: job.profileSnapshot ? { extraQueries: sanitizeConfig(job.profileSnapshot).extraQueries, fetchSites: sanitizeConfig(job.profileSnapshot).fetchSites } : null,
           startedAt: job.startedAt.toISOString(), finishedAt: job.finishedAt?.toISOString() ?? null,
         } : null,
-        added, rejected: rejected.map((x) => ({ ...x, name: shownName(x.domain, x.name) })),
-        candidates: candidates.map((x) => {
+        added, rejected: rejected.map((x) => ({ ...x, name: shownName(x.domain, x.name) })), hidden,
+        candidates: candidatesVis.map((x) => {
           const f = (x.facts ?? {}) as { foundBy?: { source: string; query: string }[]; dataSources?: SupplierDataSource[]; evidenceReview?: SupplierEvidenceReview; seo?: SeoFacts; seoNote?: string | null };
           const origin = originOf(x.jobId, x.source, x.existingSupplierId);
           return { id: x.id, jobId: x.jobId, origin, name: shownName(x.domain, x.name), domain: x.domain, city: x.city, source: x.source, evidence: x.evidence, score: x.score, aiReason: x.aiReason, agentLog: x.agentLog, foundBy: f.foundBy ?? [], dataSources: f.dataSources, evidenceReview: f.evidenceReview, seoFacts: f.seo ?? null, seoNote: f.seoNote ?? null, existing: !!x.existingSupplierId, barterWith: x.existingSupplierId ? barter.get(x.existingSupplierId) ?? [] : [], breakdown: x.breakdown ?? null, profile: profiles.get(x.domain) ?? null };
@@ -595,6 +604,28 @@ export function discoveryRoutes(deps: AppDeps) {
         .where(and(inArray(discoveryCandidates.id, body.ids), eq(discoveryCandidates.status, "rejected"))).returning({ id: discoveryCandidates.id, requestId: discoveryCandidates.requestId });
       if (rows.length) await audit(db, { actorId: c.var.user.id, action: "restore_candidates", entity: "discovery", entityId: String(rows[0].requestId), after: { ids: rows.map((r) => r.id) } });
       return c.json({ restored: rows.length });
+    })
+
+    /** حذف نرم از نتایج کشف (بدون دست زدن به سرنخ/تأمین‌کننده). */
+    .post("/:requestId/hide", async (c) => {
+      const requestId = intParam(c.req.param("requestId"));
+      if (!requestId) fail(404, "نیاز پیدا نشد");
+      await assertCanManageDiscoveryResults(db, c.var.user, requestId);
+      const body = await parseBody(c, z.object({ keys: z.array(z.string().trim().min(2).max(80)).min(1).max(100) }));
+      const out = await hideDiscoveryResults(db, requestId, c.var.user.id, body.keys);
+      if (out.hidden) await audit(db, { actorId: c.var.user.id, action: "discovery_hide", entity: "discovery", entityId: String(requestId), after: { count: out.hidden } });
+      return c.json(out);
+    })
+
+    /** بازگردانی به فهرست نتایج؛ وضعیت کاندید/سرنخ عوض نمی‌شود. */
+    .post("/:requestId/unhide", async (c) => {
+      const requestId = intParam(c.req.param("requestId"));
+      if (!requestId) fail(404, "نیاز پیدا نشد");
+      await assertCanManageDiscoveryResults(db, c.var.user, requestId);
+      const body = await parseBody(c, z.object({ keys: z.array(z.string().trim().min(2).max(120)).min(1).max(100) }));
+      const out = await unhideDiscoveryByKeys(db, requestId, body.keys);
+      if (out.restored) await audit(db, { actorId: c.var.user.id, action: "discovery_unhide", entity: "discovery", entityId: String(requestId), after: { count: out.restored } });
+      return c.json(out);
     })
 
     /** تأیید دسته‌ای = ساخت تأمین‌کننده (اگر نبود) + سرنخ در مرحلهٔ «جدید» برای کاربر جاری. رد = حذف از صف. */

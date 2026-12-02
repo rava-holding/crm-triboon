@@ -176,10 +176,17 @@ export function dealRoutes(deps: AppDeps) {
       const [sup] = await db.select({ id: suppliers.id }).from(suppliers).where(eq(suppliers.id, body.supplierId));
       if (!sup) fail(400, "تأمین‌کننده پیدا نشد", { supplierId: "نامعتبر" });
       if (body.leadId) {
-        const [lead] = await db.select({ supplierId: leads.supplierId }).from(leads).where(eq(leads.id, body.leadId));
+        const [lead] = await db.select({ supplierId: leads.supplierId, archivedAt: leads.archivedAt }).from(leads).where(eq(leads.id, body.leadId));
         if (!lead || lead.supplierId !== body.supplierId) fail(400, "سرنخ متعلق به این تأمین‌کننده نیست", { leadId: "نامعتبر" });
+        if (lead.archivedAt) fail(409, "سرنخ از پایپ‌لاین خارج شده است");
       }
       const id = await db.transaction(async (tx) => {
+        if (body.leadId) {
+          const [lead] = await tx.select({ stage: leads.stage, requestId: leads.requestId, archivedAt: leads.archivedAt, supplierId: leads.supplierId })
+            .from(leads).where(eq(leads.id, body.leadId)).for("update");
+          if (!lead || lead.supplierId !== body.supplierId) fail(400, "سرنخ متعلق به این تأمین‌کننده نیست", { leadId: "نامعتبر" });
+          if (lead.archivedAt) fail(409, "سرنخ از پایپ‌لاین خارج شده است");
+        }
         const [deal] = await tx.insert(deals).values({
           supplierId: body.supplierId, leadId: body.leadId ?? null, recipientOrgId: body.recipientOrgIds?.[0] ?? null, recipientOrgIds: [...new Set(body.recipientOrgIds ?? [])],
           specialistId: me.id, dealDate: body.dealDate, period: periodOfIso(body.dealDate),

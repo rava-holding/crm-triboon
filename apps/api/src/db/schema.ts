@@ -707,6 +707,21 @@ export const discoveryCandidates = pgTable("discovery_candidates", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [uniqueIndex("candidates_request_domain_uq").on(t.requestId, t.domain)]);
 
+/** حذف نرم از نتایج کشف یک نیاز؛ جدا از رد تناسب (`rejected`) و بدون دست زدن به سرنخ/تأمین‌کننده. */
+export const discoveryResultHides = pgTable("discovery_result_hides", {
+  id: serial("id").primaryKey(),
+  requestId: integer("request_id").notNull().references(() => barterRequests.id, { onDelete: "cascade" }),
+  domain: text("domain").notNull(),
+  supplierId: uuid("supplier_id").references(() => suppliers.id, { onDelete: "set null" }),
+  candidateId: integer("candidate_id").references(() => discoveryCandidates.id, { onDelete: "set null" }),
+  leadId: uuid("lead_id").references(() => leads.id, { onDelete: "set null" }),
+  hiddenAt: timestamp("hidden_at", { withTimezone: true }).notNull().defaultNow(),
+  hiddenBy: uuid("hidden_by").references(() => users.id, { onDelete: "set null" }),
+}, (t) => [
+  uniqueIndex("discovery_result_hides_request_domain_uq").on(t.requestId, t.domain),
+  index("discovery_result_hides_request_idx").on(t.requestId),
+]);
+
 /** توکن شخصی API/MCP؛ فقط هش ذخیره می‌شود. scope=read فقط درخواست‌های GET را می‌پذیرد. */
 export const apiTokens = pgTable("api_tokens", {
   id: serial("id").primaryKey(),

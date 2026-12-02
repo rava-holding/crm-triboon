@@ -6,6 +6,7 @@ import { createDb } from "./db/client";
 import { runMigrations } from "./db/migrate";
 import { seed } from "./db/seed";
 import { barterRequests, discoveryCandidates, discoveryJobs, leadNotes, leads, suppliers, users } from "./db/schema";
+import { unpipelinePost } from "./test-unpipeline-helpers";
 
 const url = process.env.TEST_DATABASE_URL;
 
@@ -60,7 +61,7 @@ describe.skipIf(!url)("discovery add / unpipeline / re-add cycle", () => {
   afterAll(async () => { await close(); });
 
   it("unpipeline clears active lead in discovery added but keeps supplier", async () => {
-    expect((await call(`/leads/${leadId}/unpipeline`, { method: "POST", cookie: admin, body: {} })).status).toBe(200);
+    expect((await unpipelinePost(call, json, leadId, admin, { reason: "تست چرخه" })).status).toBe(200);
     const disc = await json(await call(`/discovery/${reqId}`, { cookie: admin }));
     const row = (disc.added as { domain: string; leadId: string | null; supplierId: string | null }[]).find((x) => x.domain === "cycle-mock.ir");
     expect(row?.leadId).toBeNull();
@@ -83,7 +84,7 @@ describe.skipIf(!url)("discovery add / unpipeline / re-add cycle", () => {
   });
 
   it("second unpipeline and re-add repeats without duplicate leads", async () => {
-    await call(`/leads/${leadId}/unpipeline`, { method: "POST", cookie: admin, body: {} });
+    await unpipelinePost(call, json, leadId, admin, { reason: "تست چرخه" });
     const again = await json(await call(`/requests/${reqId}/leads`, { method: "POST", cookie: admin, body: { supplierIds: [supplierId] } }));
     expect(again).toMatchObject({ reactivated: 1 });
     expect((await db.execute<{ n: number }>(sql`select count(*)::int n from leads where request_id = ${reqId} and supplier_id = ${supplierId}::uuid`))[0]?.n).toBe(1);
@@ -105,7 +106,7 @@ describe.skipIf(!url)("discovery add / unpipeline / re-add cycle", () => {
     const [l] = await db.insert(leads).values({ requestId: req2.id, supplierId: s.id, stage: "queued", ownerId: adminId }).returning({ id: leads.id });
     await db.update(barterRequests).set({ assigneeId: adminId }).where(eq(barterRequests.id, req2.id));
     await db.insert(leadNotes).values({ leadId: l.id, supplierId: s.id, kind: "note", body: "سابقه" });
-    expect((await call(`/leads/${l.id}/unpipeline`, { method: "POST", cookie: admin, body: {} })).status).toBe(200);
+    expect((await unpipelinePost(call, json, l.id, admin, { reason: "تست چرخه" })).status).toBe(200);
     const disc = await json(await call(`/discovery/${req2.id}`, { cookie: admin }));
     const row = (disc.added as { domain: string; leadId: string | null; supplierId: string | null }[]).find((x) => x.domain === "lead-only.ir");
     expect(row?.leadId ?? null).toBeNull();

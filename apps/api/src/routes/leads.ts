@@ -12,8 +12,9 @@ import { requireAuth, requirePerm } from "../auth/middleware";
 import { LEAD_SELECT, assertAssignable, toLeadCard, type LeadRow } from "./requests";
 import { loadDeals } from "./deals";
 import { validFollowUp } from "./calls";
-import { assertCanUnpipeline } from "../lib/lead-access";
+import { buildUnpipelinePreview, validateAndUnpipelineLead } from "../lib/unpipeline";
 import { unpipelineLead } from "../lib/lead-pipeline";
+import { countStaleLeads, runArchiveStale, type ArchiveStaleOpts } from "../lib/archive-stale";
 import { mountLeadCollab } from "./lead-collab";
 
 const CARDS_PER_STAGE = 60;
@@ -195,11 +196,12 @@ export function leadRoutes(deps: AppDeps) {
       const id = c.req.param("id");
       if (!isUuid(id)) fail(404, "سرنخ پیدا نشد");
       const body = await parseBody(c, MeetingCreate);
-      const [lead] = await db.select().from(leads).where(eq(leads.id, id));
-      if (!lead) fail(404, "سرنخ پیدا نشد");
-      if (lead.stage === "won" || lead.stage === "lost") fail(409, "سرنخ بسته‌شده جلسه ندارد");
       const at = body.scheduledAt ? new Date(body.scheduledAt) : null;
       const created = await db.transaction(async (tx) => {
+        const [lead] = await tx.select().from(leads).where(eq(leads.id, id)).for("update");
+        if (!lead) fail(404, "سرنخ پیدا نشد");
+        if (lead.archivedAt) fail(409, "سرنخ از پایپ‌لاین خارج شده است");
+        if (lead.stage === "won" || lead.stage === "lost") fail(409, "سرنخ بسته‌شده جلسه ندارد");
         const [m] = await tx.insert(leadMeetings).values({ leadId: id, status: at ? "scheduled" : "pending_schedule", scheduledAt: at, notes: body.notes || null, createdBy: c.var.user.id }).returning({ id: leadMeetings.id });
         const events: Parameters<typeof recordLeadEvents>[1] = [{ leadId: id, requestId: lead.requestId, type: "meeting", actorId: c.var.user.id, note: at ? "جلسه برنامه‌ریزی شد" : "جلسه ثبت شد (زمان تعیین نشده)" }];
         // فقط از مرحله‌های پیش از جلسه جابه‌جا می‌شود؛ پروپوزال و بالاتر دست‌نخورده می‌ماند
@@ -280,31 +282,32 @@ export function leadRoutes(deps: AppDeps) {
      */
     .post("/archive-stale", async (c) => {
       if (!can(c.var.user.role, "settings.manage")) fail(403, "فقط ادمین می‌تواند سرنخ‌ها را بایگانی کند");
-      const body = await parseBody(c, z.object({
+      if (!c.req.header("content-type")?.toLowerCase().startsWith("application/json")) fail(415, "قالب درخواست باید JSON باشد");
+      const raw = await c.req.json().catch(() => fail(400, "بدنهٔ درخواست نامعتبر است")) as Record<string, unknown>;
+      const hasLeadIdsKey = Object.prototype.hasOwnProperty.call(raw, "leadIds");
+      const parsed = z.object({
         dryRun: z.boolean().default(true),
         days: z.number().int().min(1).max(365).default(7),
         leadIds: z.array(z.string().refine(isUuid)).max(200).optional(),
-      }));
+      }).safeParse(raw);
+      if (!parsed.success) fail(400, "ورودی نامعتبر است");
+      const body = parsed.data;
+      const target: ArchiveStaleOpts["target"] = hasLeadIdsKey
+        ? (body.leadIds?.length ? "lead_ids" : "noop")
+        : "stale_rule";
       const since = new Date(Date.now() - body.days * 86_400_000).toISOString();
-      const forced = body.leadIds?.length ? sql`l.id in (${sql.join(body.leadIds.map((x) => sql`${x}::uuid`), sql`, `)})` : sql`false`;
-      const stale = sql`l.archived_at is null and l.stage not in ('won','lost') and (
-        ${forced} or (
-          l.created_at < ${since}::timestamptz
-          and not exists (select 1 from call_logs x where x.lead_id = l.id and x.called_at >= ${since}::timestamptz)
-          and not exists (select 1 from lead_notes x where x.lead_id = l.id and x.created_at >= ${since}::timestamptz)
-          and not exists (select 1 from lead_events x where x.lead_id = l.id and x.at >= ${since}::timestamptz)
-          and not exists (select 1 from lead_meetings x where x.lead_id = l.id and x.updated_at >= ${since}::timestamptz)))`;
-      const [cnt] = await db.execute<{ archive: number; keep: number; due_keep: number }>(sql`
-        select count(*) filter (where ${stale})::int archive,
-               count(*) filter (where l.archived_at is null and l.stage not in ('won','lost') and not (${stale}))::int keep,
-               count(*) filter (where l.archived_at is null and l.stage not in ('won','lost') and not (${stale}) and l.next_follow_up_at <= now())::int due_keep
-        from leads l`);
-      if (body.dryRun) return c.json({ dryRun: true, ...cnt });
-      await db.transaction(async (tx) => {
-        await tx.execute(sql`update leads l set archived_at = now(), next_follow_up_at = null where ${stale}`);
-        await audit(tx, { actorId: c.var.user.id, action: "archive_stale", entity: "lead", after: { days: body.days, count: cnt.archive, forced: body.leadIds?.length ?? 0 } });
-      });
-      return c.json({ dryRun: false, ...cnt });
+      const opts: ArchiveStaleOpts = {
+        days: body.days,
+        target,
+        leadIds: body.leadIds,
+        reason: "بایگانی خودکار سرنخ‌های راکد از پایپ‌لاین",
+      };
+      const cnt = await countStaleLeads(db, opts, since);
+      const empty: { id: string; code: string; message: string }[] = [];
+      if (body.dryRun) return c.json({ dryRun: true, ...cnt, blocked: 0, archived: 0, blockedItems: empty, noop: target === "noop" });
+      if (target === "noop") return c.json({ dryRun: false, ...cnt, archived: 0, blocked: 0, blockedItems: empty, noop: true });
+      const result = await db.transaction(async (tx) => runArchiveStale(tx, c.var.user.id, opts, since));
+      return c.json({ dryRun: false, ...cnt, archived: result.archived.length, blocked: result.blocked.length, blockedItems: result.blocked });
     })
 
     /** تغییر مسئول چند سرنخ با هم (فقط مدیر). */
@@ -324,12 +327,25 @@ export function leadRoutes(deps: AppDeps) {
       return c.json({ moved: changing.length, unchanged: rows.length - changing.length });
     })
 
+    /** پیش‌نمایش خروج از پایپ‌لاین برای مودال هوشمند. */
+    .get("/:id/unpipeline-preview", async (c) => {
+      const id = c.req.param("id");
+      if (!isUuid(id)) fail(404, "سرنخ پیدا نشد");
+      return c.json(await buildUnpipelinePreview(db, c.var.user, id));
+    })
+
     /** خارج کردن از پایپ‌لاین بدون حذف سابقه (بایگانی نرم). */
     .post("/:id/unpipeline", async (c) => {
       const id = c.req.param("id");
       if (!isUuid(id)) fail(404, "سرنخ پیدا نشد");
-      await assertCanUnpipeline(db, c.var.user, id);
-      await db.transaction(async (tx) => { await unpipelineLead(tx, id, c.var.user.id); });
+      const body = await parseBody(c, z.object({
+        reason: z.string().trim().min(3).max(500).optional(),
+        version: z.string().trim().min(5).max(512),
+      }));
+      await db.transaction(async (tx) => {
+        await validateAndUnpipelineLead(tx, c.var.user, id, body);
+        await unpipelineLead(tx, id, c.var.user.id, { reason: body.reason });
+      });
       return c.json({ ok: true });
     });
 

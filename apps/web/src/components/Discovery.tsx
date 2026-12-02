@@ -3,7 +3,9 @@ import { BarterBadges } from "./BarterBadges";
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { useNavigate, useSearchParams, Link } from "react-router";
-import { ArrowLeftRight, BarChart3, ChevronDown, CircleAlert, Pencil, Bookmark, CalendarClock, Check, CheckCheck, ClipboardList, ExternalLink, Globe, Ban, ListChecks, ListPlus, Loader2, LogOut, Package, Radar, RefreshCw, Search, Sparkles, Undo2, Users, Wallet, X } from "lucide-react";
+import { ArrowLeftRight, BarChart3, ChevronDown, CircleAlert, Pencil, Bookmark, CalendarClock, Check, CheckCheck, ClipboardList, ExternalLink, Globe, Ban, EyeOff, ListChecks, ListPlus, Loader2, LogOut, Package, Radar, RefreshCw, Search, Sparkles, Undo2, Users, Wallet, X } from "lucide-react";
+import { DiscoveryResultMenu, type DiscoveryMenuItem } from "./DiscoveryResultMenu";
+import { UnpipelineModal } from "./UnpipelineModal";
 import { PRIORITY_LABELS, stageById, faNum, requestInfoGap, fmtShort, formatJalali, isoToJalali, aiCriteria, compareDiscoveryListItems, defaultScoringConfig, DISCOVERY_ORIGIN_CARD_LABEL, DISCOVERY_ORIGIN_FILTER_LABEL, hasDiscoveryNeedEvidence, type BarterOrg, type BreakdownItem, type CandidateOrigin, type JobCostDetail, type JobProgress, type CandidateDto, type CompanyProfileDto, type RequestDetailDto, type RequestItemDto, type ScoringOverrides, type SeoFacts } from "@triboon/shared";
 import { api, ApiError } from "../lib/api";
 import { useConfirm } from "./ConfirmDialog";
@@ -36,7 +38,8 @@ import {
 type WebCand = WebState["candidates"][number];
 type AddedCand = WebState["added"][number];
 type RejectedCand = WebState["rejected"][number];
-type ListItem = { key: string; kind: "internal"; score: number; domain: string | null; c: CandidateDto } | { key: string; kind: "web"; score: number; domain: string | null; c: WebCand } | { key: string; kind: "added"; score: number; domain: string | null; c: AddedCand } | { key: string; kind: "rejected"; score: number; domain: string | null; c: RejectedCand };
+type HiddenCand = NonNullable<WebState["hidden"]>[number];
+type ListItem = { key: string; kind: "internal"; score: number; domain: string | null; c: CandidateDto } | { key: string; kind: "web"; score: number; domain: string | null; c: WebCand } | { key: string; kind: "added"; score: number; domain: string | null; c: AddedCand } | { key: string; kind: "rejected"; score: number; domain: string | null; c: RejectedCand } | { key: string; kind: "hidden"; score: number; domain: string | null; c: HiddenCand };
 
 const hasStoredScoreBreakdown = (it: ListItem) =>
   (it.kind === "web" && (it.c.breakdown?.length ?? 0) > 0) || (it.kind === "internal" && (it.c.scoreBreakdown?.length ?? 0) > 0);
@@ -44,13 +47,24 @@ const hasStoredScoreBreakdown = (it: ListItem) =>
 const pipelineStage = (it: ListItem): string | null => {
   if (it.kind === "internal") return it.c.leadStage ? stageById(it.c.leadStage).title : null;
   if (it.kind === "added") {
-    if (!it.c.leadId) return null;
-    return it.c.leadStage ? stageById(it.c.leadStage).title : "";
+    if (!it.c.leadId || !it.c.leadStage) return null;
+    return stageById(it.c.leadStage).title;
   }
   return null;
 };
 /** ردیف رد شده‌ای که با دکمهٔ «بازگردانی» به صف برمی‌گردد */
 const isRejected = (it: ListItem) => it.kind === "rejected";
+const isHiddenRow = (it: ListItem) => it.kind === "hidden";
+
+/** کلیدهای hide/unhide برای API */
+const hideKeyOf = (it: ListItem): string | null => {
+  if (it.kind === "web") return `w:${it.c.id}`;
+  if (it.kind === "rejected") return `r:${it.c.id}`;
+  if (it.kind === "added") return `a:${it.c.id}`;
+  if (it.kind === "internal") return `i:${it.c.supplierId}`;
+  if (it.kind === "hidden") return it.c.hideKey ?? (it.c.domain ? `h:${it.c.domain}` : it.c.supplierId ? `h:supplier:${it.c.supplierId}` : null);
+  return null;
+};
 const leadIdOf = (it: ListItem) => ("leadId" in it.c ? it.c.leadId ?? null : null);
 const supplierIdOf = (it: ListItem): string | null => {
   if (it.kind === "internal") return it.c.supplierId;
@@ -91,7 +105,7 @@ export default function Discovery() {
   // کلید هر ردیف: «i:<supplierId>» برای داخلی و «w:<candidateId>» برای نتیجهٔ وب
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [detail, setDetail] = useState<ListItem | null>(null);
-  const [originFilter, setOriginFilter] = useState<"all" | CandidateOrigin>("all");
+  const [originFilter, setOriginFilter] = useState<"all" | CandidateOrigin | "hidden">("all");
 
   useEffect(() => { const t = setTimeout(() => setDebounced(q.trim()), 300); return () => clearTimeout(t); }, [q]);
 
@@ -108,7 +122,8 @@ export default function Discovery() {
     queryKey: ["requests", requestId, "candidates", debounced, eff.profile?.id, eff.profile?.version, JSON.stringify(overrides)],
     queryFn: () => api<CandidateDto[]>("/scoring/preview", { method: "POST", body: { requestId, config: eff.config, ...(debounced ? { q: debounced } : {}) } }),
     // نتیجهٔ قبلی فقط برای همان نیاز نگه داشته می‌شود؛ با تغییر نیاز، کارت‌های نیاز قبلی نمایش داده یا اضافه نمی‌شوند
-    enabled: false, placeholderData: (prev, prevQuery) => (prevQuery?.queryKey[1] === requestId ? prev : undefined),
+    enabled: !!requestId && !!eff.config && originFilter !== "hidden",
+    placeholderData: (prev, prevQuery) => (prevQuery?.queryKey[1] === requestId ? prev : undefined),
   });
 
   // صف نتایج «کشف از وب» همین‌جا خوانده می‌شود تا با تأمین‌کننده‌های داخلی در یک فهرست بیاید
@@ -121,7 +136,28 @@ export default function Discovery() {
   const { items, displayCounts } = useMemo(() => {
     const have = new Set<string>();
     const needle = debounced.toLowerCase();
-    const matchesSearch = (domain: string, name: string) => !needle || domain.includes(needle) || name.toLowerCase().includes(needle);
+    const matchesSearch = (domain: string | null, name: string) => {
+      if (!needle) return true;
+      if (domain?.includes(needle)) return true;
+      return name.toLowerCase().includes(needle);
+    };
+    const hiddenCount = web.data?.hidden?.length ?? 0;
+    if (originFilter === "hidden") {
+      const hiddenItems: ListItem[] = (web.data?.hidden ?? [])
+        .filter((c) => matchesSearch(c.domain, c.name))
+        .map((c) => ({
+          key: c.hideKey ?? (c.domain ? `h:${c.domain}` : `h:supplier:${c.supplierId}`),
+          kind: "hidden" as const,
+          score: c.score,
+          domain: c.domain,
+          c,
+        }));
+      return {
+        items: hiddenItems.sort((a, b) => b.score - a.score),
+        displayCounts: { all: 0, thisRun: 0, priorRun: 0, internal: 0, hidden: hiddenCount },
+      };
+    }
+    const hiddenSuppliers = new Set((web.data?.hidden ?? []).map((h) => h.supplierId).filter(Boolean) as string[]);
     const settling = web.data?.job?.status === "running" || web.data?.job?.status === "queued";
     const pending: ListItem[] = [];
     for (const c of settling ? [] : web.data?.candidates ?? []) {
@@ -132,33 +168,45 @@ export default function Discovery() {
     }
     const addedWeb: ListItem[] = (web.data?.added ?? [])
       .filter((c) => !have.has(c.domain) && matchesSearch(c.domain, c.name))
-      .map((c) => ({ key: `a:${c.id}`, kind: "added", score: c.score, domain: c.domain, c }));
+      .map((c) => { have.add(c.domain); return { key: `a:${c.id}`, kind: "added" as const, score: c.score, domain: c.domain, c }; });
+    const internalRows: ListItem[] = (cands.data ?? [])
+      .filter((c) => !have.has(c.domain ?? "") && !hiddenSuppliers.has(c.supplierId) && matchesSearch(c.domain, c.name))
+      .map((c) => {
+        if (c.domain) have.add(c.domain);
+        return { key: `i:${c.supplierId}`, kind: "internal" as const, score: c.score, domain: c.domain, c };
+      });
     const rejectedWeb: ListItem[] = (web.data?.rejected ?? [])
       .filter((c) => !have.has(c.domain) && matchesSearch(c.domain, c.name))
-      .map((c) => ({ key: `r:${c.id}`, kind: "rejected", score: c.score, domain: c.domain, c }));
+      .map((c) => ({ key: `r:${c.id}`, kind: "rejected" as const, score: c.score, domain: c.domain, c }));
     const countPending = (filter: "all" | CandidateOrigin) =>
       pending.filter((it) => filter === "all" || (it.kind === "web" && it.c.origin === filter)).length;
     const displayCounts = {
-      all: countPending("all"),
+      all: countPending("all") + internalRows.length + addedWeb.length,
       thisRun: countPending("this_run_web"),
       priorRun: countPending("prior_run"),
-      internal: countPending("internal"),
+      internal: countPending("internal") + internalRows.length,
+      hidden: hiddenCount,
     };
     const matchOrigin = (o?: CandidateOrigin) => originFilter === "all" || o === originFilter;
     const visiblePending = pending.filter((it) => it.kind === "web" && matchOrigin(it.c.origin));
-    const sortable = [...visiblePending, ...addedWeb].sort((a, b) =>
+    const visibleInternal = originFilter === "all" || originFilter === "internal" ? internalRows : [];
+    const sortable = [...visiblePending, ...visibleInternal, ...addedWeb].sort((a, b) =>
       compareDiscoveryListItems(
-        { kind: a.kind, score: a.score, origin: a.kind === "web" ? a.c.origin : undefined },
-        { kind: b.kind, score: b.score, origin: b.kind === "web" ? b.c.origin : undefined },
+        { kind: a.kind === "internal" ? "internal" : a.kind === "added" ? "added" : "web", score: a.score, origin: a.kind === "web" ? a.c.origin : a.kind === "internal" ? "internal" : undefined },
+        { kind: b.kind === "internal" ? "internal" : b.kind === "added" ? "added" : "web", score: b.score, origin: b.kind === "web" ? b.c.origin : b.kind === "internal" ? "internal" : undefined },
       ));
     const sortedRejected = [...rejectedWeb].sort((a, b) => b.score - a.score);
     return { items: [...sortable, ...sortedRejected], displayCounts };
-  }, [web.data?.job?.status, web.data?.candidates, web.data?.added, web.data?.rejected, debounced, originFilter]);
+  }, [web.data?.job?.status, web.data?.candidates, web.data?.added, web.data?.rejected, web.data?.hidden, cands.data, debounced, originFilter]);
 
   // ردیف‌های اضافه‌شده به پایپ‌لاین قابل انتخاب نیستند
-  const selectable = useMemo(() => items.filter((x) => pipelineStage(x) === null && !isRejected(x)), [items]);
-  const addedCount = items.filter((x) => pipelineStage(x) !== null).length;
-  const rejectedCount = items.filter(isRejected).length;
+  const selectable = useMemo(() => {
+    if (originFilter === "hidden") return items.filter(isHiddenRow);
+    return items.filter((x) => !isHiddenRow(x) && pipelineStage(x) === null && !isRejected(x));
+  }, [items, originFilter]);
+  const addedCount = originFilter === "hidden" ? 0 : items.filter((x) => pipelineStage(x) !== null).length;
+  const rejectedCount = originFilter === "hidden" ? 0 : items.filter(isRejected).length;
+  const hiddenCount = web.data?.hidden?.length ?? 0;
 
   // با تغییر نیاز، همه‌چیز مربوط به نیاز قبلی ریست می‌شود
   useEffect(() => { setPicked(new Set()); setDetail(null); setQ(""); setOverrides(emptyOverrides); setOriginFilter("all"); }, [requestId]);
@@ -172,16 +220,9 @@ export default function Discovery() {
   }, [items, cands.isPlaceholderData, web.isPending]);
 
   const confirm = useConfirm();
+  const [unpipeLeadId, setUnpipeLeadId] = useState<string | null>(null);
   const done = () => { for (const k of ["requests", "leads", "dashboard", "discovery", "calls"]) qc.invalidateQueries({ queryKey: [k] }); };
-  const unpipe = useMutation({
-    mutationFn: (leadId: string) => api(`/leads/${leadId}/unpipeline`, { method: "POST" }),
-    onSuccess: () => { done(); toast("از پایپ‌لاین خارج شد؛ سوابق حفظ شده و دوباره قابل افزودن است", "success"); },
-    onError: (e) => toast(e instanceof ApiError ? e.message : "انجام نشد", "danger"),
-  });
-  const askUnpipe = async (name: string, title: string, leadId: string | null | undefined) => {
-    if (!leadId) return;
-    if (await confirm.yes({ title: "خارج کردن از پایپ‌لاین", message: `${name} از نیاز «${title}» خارج می‌شود. تماس‌ها، مخاطبان، یادداشت‌ها و گفتگوها حفظ می‌مانند و می‌توانید دوباره به پایپ‌لاین اضافه کنید.`, confirmLabel: "خارج کردن", danger: true })) unpipe.mutate(leadId);
-  };
+  const askUnpipe = (leadId: string | null | undefined) => { if (leadId) setUnpipeLeadId(leadId); };
   // افزودن به پایپ‌لاین: pending وب → decide؛ داخلی و تأییدشدهٔ خارج‌شده → /requests/:id/leads (بازیابی با ensureActiveLead)
   const approve = useMutation({
     mutationFn: async (keys: string[]) => {
@@ -224,6 +265,35 @@ export default function Discovery() {
     onSuccess: (r) => { done(); toast(`${faNum(r.restored)} مورد به فهرست برگشت`, "success"); },
     onError: (e) => toast(e instanceof ApiError ? e.message : "بازگردانی نشد", "danger"),
   });
+  const hideResults = useMutation({
+    mutationFn: (keys: string[]) => api<{ hidden: number }>(`/discovery/${requestId}/hide`, { method: "POST", body: { keys } }),
+    onSuccess: (r, keys) => {
+      done();
+      setPicked((s) => new Set([...s].filter((k) => !keys.includes(k))));
+      setDetail(null);
+      toast(r.hidden ? `${faNum(r.hidden)} مورد از نتایج کشف حذف شد؛ سرنخ و سوابق دست‌نخورده می‌مانند` : "قبلاً حذف شده بود", r.hidden ? "success" : "info");
+    },
+    onError: (e) => toast(e instanceof ApiError ? e.message : "حذف از نتایج انجام نشد", "danger"),
+  });
+  const unhideResults = useMutation({
+    mutationFn: (keys: string[]) => api<{ restored: number }>(`/discovery/${requestId}/unhide`, { method: "POST", body: { keys } }),
+    onSuccess: (r, keys) => {
+      done();
+      setPicked((s) => new Set([...s].filter((k) => !keys.includes(k))));
+      toast(r.restored ? `${faNum(r.restored)} مورد به نتایج برگشت` : "موردی بازگردانی نشد", r.restored ? "success" : "info");
+    },
+    onError: (e) => toast(e instanceof ApiError ? e.message : "بازگردانی نشد", "danger"),
+  });
+  const askHideMany = async (rows: ListItem[]) => {
+    const keys = rows.map(hideKeyOf).filter((k): k is string => !!k);
+    if (!keys.length) return;
+    const inPipe = rows.some((it) => pipelineStage(it) !== null);
+    const title = keys.length === 1 ? "حذف از نتایج کشف؟" : `${faNum(keys.length)} مورد از نتایج حذف شود؟`;
+  const message = inPipe
+      ? "این تأمین‌کننده همچنان در پایپ‌لاین فعال می‌ماند؛ فقط از فهرست نتایج همین نیاز پنهان می‌شود و در کشف مجدد پیشنهاد نمی‌شود."
+      : "از فهرست نتایج همین نیاز پنهان می‌شود؛ سرنخ، تأمین‌کننده و سوابق دست‌نخورده می‌مانند.";
+    if (await confirm.yes({ title, message, confirmLabel: "حذف از نتایج", danger: true })) hideResults.mutate(keys);
+  };
   const save = useMutation({
     mutationFn: async (ids: number[]) => { let n = 0; for (let i = 0; i < ids.length; i += 100) n += (await api<{ saved: number }>("/discovery/save", { method: "POST", body: { ids: ids.slice(i, i + 100) } })).saved; return { n, ids }; },
     onSuccess: ({ n, ids }) => { done(); qc.invalidateQueries({ queryKey: ["suppliers"] }); setPicked((s) => new Set([...s].filter((k) => !ids.includes(Number(k.slice(2)))))); setDetail(null); toast(n ? `${faNum(n)} فروشگاه به تأمین‌کننده‌ها اضافه شد؛ برای نیازهای دیگر هم پیشنهاد می‌شود` : "موردی ذخیره نشد", n ? "success" : "info"); },
@@ -281,6 +351,7 @@ export default function Discovery() {
   const openInPipeline = (leadId: string | null | undefined) => { navigate(`/pipeline?request=${requestId}`); if (leadId) setOpenLead(leadId); };
   const toggle = (key: string) => setPicked((s) => { const n = new Set(s); if (n.has(key)) n.delete(key); else n.add(key); return n; });
   const r = req.data;
+  const canManageResults = !!r?.canEdit;
 
   if (requests.data?.length === 0) {
     return (
@@ -354,23 +425,33 @@ export default function Discovery() {
       {requestId && <WebDiscovery requestId={requestId} profileId={eff.profile?.id ?? null} overrides={overrides} q={web} />}
 
       {/* فهرست واحد: تأمین‌کنندهٔ داخلی و نتیجهٔ کشف از وب با یک کارت و یک دکمهٔ «افزودن به پایپ‌لاین» */}
-      {(web.isPending && !items.length) ? <ListSkeleton rows={4} /> : items.length === 0 ? (
+      {(web.isPending && !items.length) ? <ListSkeleton rows={4} /> : items.length === 0 && !web.data ? (
         <EmptyHint icon={<Radar size={22} />} text={debounced ? "با این جست‌وجو چیزی پیدا نشد." : "هنوز کشفی انجام نشده؛ «شروع کشف» را بزنید تا تأمین‌کننده‌های قبلی و فروشگاه‌های وب پیشنهاد شوند."} />
       ) : (
         <>
-          <div className="flex items-center gap-2 text-[11px] font-extrabold text-mist">
+          <div className="flex flex-wrap items-center gap-2 text-[11px] font-extrabold text-mist">
             <HoverTip text={picked.size === selectable.length ? "لغو انتخاب همه" : "انتخاب همه"}>
               <button type="button" aria-label="انتخاب همه" onClick={() => setPicked(picked.size === selectable.length ? new Set() : new Set(selectable.map((x) => x.key)))} className="grid size-8 place-items-center rounded-full bg-surface text-mist transition hover:text-navy"><CheckCheck size={15} /></button>
             </HoverTip>
-            <span>{faNum(items.length)} پیشنهاد{addedCount > 0 && ` · ${faNum(addedCount)} در پایپ‌لاین`}{rejectedCount > 0 && ` · ${faNum(rejectedCount)} ردشده`}</span>
+            <span>
+              {originFilter === "hidden"
+                ? `${faNum(items.length)} حذف‌شده از نتایج`
+                : `${faNum(items.length)} پیشنهاد${addedCount > 0 ? ` · ${faNum(addedCount)} در پایپ‌لاین` : ""}${rejectedCount > 0 ? ` · ${faNum(rejectedCount)} ردشده` : ""}${hiddenCount > 0 ? ` · ${faNum(hiddenCount)} پنهان` : ""}`}
+            </span>
             {web.data && (
               <span className="flex flex-wrap gap-1">
-                {(["all", "this_run_web", "prior_run", "internal"] as const).map((k) => (
+                {originFilter !== "hidden" && (["all", "this_run_web", "prior_run", "internal"] as const).map((k) => (
                   <button key={k} type="button" onClick={() => setOriginFilter(k === "all" ? "all" : k)}
                     className={`rounded-full px-2 py-0.5 text-[10px] font-black transition ${originFilter === k || (k === "all" && originFilter === "all") ? "bg-vio text-ink" : "bg-surface text-mist hover:text-navy"}`}>
                     {k === "all" ? `همه (${faNum(displayCounts.all)})` : `${DISCOVERY_ORIGIN_FILTER_LABEL[k]} (${faNum(k === "this_run_web" ? displayCounts.thisRun : k === "prior_run" ? displayCounts.priorRun : displayCounts.internal)})`}
                   </button>
                 ))}
+                {(hiddenCount > 0 || originFilter === "hidden") && (
+                  <button type="button" onClick={() => setOriginFilter(originFilter === "hidden" ? "all" : "hidden")}
+                    className={`rounded-full px-2 py-0.5 text-[10px] font-black transition ${originFilter === "hidden" ? "bg-vio text-ink" : "bg-surface text-mist hover:text-navy"}`}>
+                    حذف‌شده‌ها ({faNum(hiddenCount)})
+                  </button>
+                )}
               </span>
             )}
             {(web.data?.candidates.length ?? 0) > 0 && (
@@ -382,14 +463,43 @@ export default function Discovery() {
               <span className="text-[11px] font-extrabold text-vio" aria-live="polite">در حال امتیازدهی دوباره؛ ممکن است تا یک دقیقه طول بکشد…</span>
             )}
           </div>
+          {items.length === 0 ? (
+            <EmptyHint
+              icon={originFilter === "hidden" ? <EyeOff size={22} /> : <Radar size={22} />}
+              text={
+                originFilter === "hidden"
+                  ? debounced
+                    ? "با این جست‌وجو در حذف‌شده‌ها چیزی پیدا نشد."
+                    : "موردی در فهرست حذف‌شده‌ها نیست."
+                  : debounced
+                    ? "با این جست‌وجو چیزی پیدا نشد."
+                    : "با این فیلتر پیشنهادی برای نمایش نیست."
+              }
+            />
+          ) : (
           <div className="grid gap-2.5 md:grid-cols-2 xl:grid-cols-3">
             {items.map((it) => {
               const on = picked.has(it.key);
               const inPipe = pipelineStage(it);
               const freshRun = it.kind === "web" && it.c.origin === "this_run_web" && inPipe === null;
+              const cardName = ("name" in it.c ? it.c.name : null) ?? it.domain ?? "تأمین‌کننده";
+              const menuItems: DiscoveryMenuItem[] = isHiddenRow(it) ? [
+                { key: "unhide", label: "بازگردانی به نتایج", icon: <Undo2 size={15} />, onSelect: () => unhideResults.mutate([hideKeyOf(it)!]) },
+              ] : [
+                ...(inPipe !== null ? [
+                  { key: "open-pipe", label: "باز کردن در پایپ‌لاین", icon: <ListChecks size={15} />, onSelect: () => openInPipeline(leadIdOf(it)) },
+                  { key: "unpipe", label: "خارج کردن از پایپ‌لاین", icon: <LogOut size={15} />, danger: true, onSelect: () => askUnpipe(leadIdOf(it)) },
+                ] : it.kind !== "rejected" ? [
+                  { key: "detail", label: "جزئیات و امتیاز", icon: <BarChart3 size={15} />, onSelect: () => setDetail(it) },
+                ] : []),
+                ...(isRejected(it) ? [{ key: "restore-reject", label: "بازگردانی از رد (عدم تناسب)", icon: <Undo2 size={15} />, onSelect: () => restore.mutate([it.c.id]) }] : []),
+                ...(canManageResults ? [{ key: "hide", label: "حذف از نتایج کشف", icon: <EyeOff size={15} />, danger: true, onSelect: () => void askHideMany([it]) }] : []),
+              ];
               return (
-                <article key={it.key} className={`glass flex items-center gap-3 rounded-2xl p-3.5 transition ${it.kind === "rejected" ? "bg-rose-soft/[0.07] opacity-80 ring-1 ring-rose-soft/30" : inPipe !== null ? "bg-growth/[0.08] ring-1 ring-growth/35" : freshRun ? "bg-mint/[0.09] ring-1 ring-mint/45 dark:bg-mint/[0.12] dark:ring-mint/35" : on ? "ring-2 ring-mint/50" : ""}`}>
-                  {it.kind === "rejected" ? (
+                <article key={it.key} className={`glass flex items-center gap-3 rounded-2xl p-3.5 transition ${it.kind === "hidden" ? "opacity-85 ring-1 ring-navy/12" : it.kind === "rejected" ? "bg-rose-soft/[0.07] opacity-80 ring-1 ring-rose-soft/30" : inPipe !== null ? "bg-growth/[0.08] ring-1 ring-growth/35" : freshRun ? "bg-mint/[0.09] ring-1 ring-mint/45 dark:bg-mint/[0.12] dark:ring-mint/35" : on ? "ring-2 ring-mint/50" : ""}`}>
+                  {it.kind === "hidden" ? (
+                    <span title="حذف‌شده از نتایج" className="grid size-6 shrink-0 place-items-center rounded-lg bg-navy/10 text-mist"><EyeOff size={14} /></span>
+                  ) : it.kind === "rejected" ? (
                     <span title="رد شده" className="grid size-6 shrink-0 place-items-center rounded-lg bg-rose-soft/20 text-rose-deep"><Ban size={14} /></span>
                   ) : inPipe !== null ? (
                     <span title="به پایپ‌لاین اضافه شده" className="grid size-6 shrink-0 place-items-center rounded-lg bg-growth/20 text-growth-deep"><ListChecks size={14} /></span>
@@ -399,21 +509,21 @@ export default function Discovery() {
                       <Check size={14} />
                     </button>
                   )}
-                  {inPipe !== null && leadIdOf(it) && (
-                    <HoverTip text="خارج کردن از پایپ‌لاین">
-                      <button type="button" aria-label="خارج کردن از پایپ‌لاین" disabled={unpipe.isPending}
-                        onClick={(e) => { e.stopPropagation(); void askUnpipe(("name" in it.c ? it.c.name : null) ?? it.domain ?? "تأمین‌کننده", req.data?.title ?? "نیاز", leadIdOf(it)); }}
-                        className="grid size-8 shrink-0 place-items-center rounded-full border border-navy/12 bg-panel text-mist transition hover:border-rose-soft/40 hover:text-rose-deep disabled:opacity-50">
-                        <LogOut size={14} />
-                      </button>
-                    </HoverTip>
-                  )}
-                  <button onClick={() => (inPipe !== null ? openInPipeline("leadId" in it.c ? it.c.leadId : null) : it.kind !== "rejected" && setDetail(it))} title={inPipe !== null ? "باز کردن کارت در پایپ‌لاین" : undefined} className="min-w-0 flex-1 text-start">
+                  <button onClick={() => (inPipe !== null ? openInPipeline("leadId" in it.c ? it.c.leadId : null) : it.kind !== "rejected" && it.kind !== "hidden" && setDetail(it))} title={inPipe !== null ? "باز کردن کارت در پایپ‌لاین" : undefined} className="min-w-0 flex-1 text-start">
                     {it.kind === "rejected" ? (
                       <>
                         <div className="truncate text-[13px] font-black text-navy-deep" dir="ltr">{it.c.domain}</div>
                         <div className="mt-1 flex flex-wrap items-center gap-1.5">
                           <Chip tone="rose">رد شده</Chip>
+                          <span className="truncate text-[10px] font-bold text-mist">{it.c.name}{it.c.city ? ` · ${it.c.city}` : ""}</span>
+                        </div>
+                      </>
+                    ) : it.kind === "hidden" ? (
+                      <>
+                        {it.c.domain ? <div className="truncate text-[13px] font-black text-navy-deep" dir="ltr">{it.c.domain}</div> : <div className="truncate text-[13px] font-black text-navy-deep">{it.c.name}</div>}
+                        <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                          <Chip tone="mist">حذف‌شده از نتایج</Chip>
+                          {it.c.leadId && it.c.leadStage && <Chip tone="growth">در پایپ‌لاین · {stageById(it.c.leadStage).title}</Chip>}
                           <span className="truncate text-[10px] font-bold text-mist">{it.c.name}{it.c.city ? ` · ${it.c.city}` : ""}</span>
                         </div>
                       </>
@@ -455,9 +565,7 @@ export default function Discovery() {
                       </>
                     )}
                   </button>
-                  {it.kind === "rejected" && (
-                    <button type="button" onClick={() => restore.mutate([Number(it.key.slice(2))])} disabled={restore.isPending} className="inline-flex shrink-0 items-center gap-1 rounded-full bg-surface px-3 py-1.5 text-[11px] font-extrabold text-navy transition hover:text-mint-deep disabled:opacity-50"><Undo2 size={12} /> بازگردانی</button>
-                  )}
+                  <DiscoveryResultMenu title={cardName} items={menuItems} />
                   <div className="flex shrink-0 flex-col items-center gap-1">
                     <ScoreRing score={it.score} size={44} stroke={4} />
                     {hasStoredScoreBreakdown(it) && it.kind !== "rejected" && it.kind !== "added" && (
@@ -477,14 +585,26 @@ export default function Discovery() {
               );
             })}
           </div>
+          )}
         </>
       )}
 
       {picked.size > 0 && (
         <div className="sticky bottom-24 z-30 flex justify-center gap-2 lg:bottom-6">
+          {originFilter === "hidden" ? (
+            <button type="button" onClick={() => unhideResults.mutate([...picked].map((k) => k))} disabled={unhideResults.isPending} className="btn-triboon px-6 py-3 text-[13px] shadow-xl">
+              <Undo2 size={16} /> بازگردانی {faNum(picked.size)} مورد
+            </button>
+          ) : (
+            <>
           <button onClick={() => approve.mutate([...picked])} disabled={approve.isPending || reject.isPending} className="btn-triboon px-6 py-3 text-[13px] shadow-xl">
             <ListPlus size={16} /> افزودن {faNum(picked.size)} مورد به پایپ‌لاین
           </button>
+          {canManageResults && (
+            <HoverTip text="حذف از نتایج کشف (بدون دست زدن به پایپ‌لاین)">
+              <button type="button" aria-label="حذف از نتایج" onClick={() => void askHideMany(items.filter((x) => picked.has(x.key)))} disabled={hideResults.isPending} className="grid size-12 place-items-center rounded-full bg-panel text-mist shadow-xl ring-1 ring-navy/10 transition hover:text-rose-deep disabled:opacity-50"><EyeOff size={16} /></button>
+            </HoverTip>
+          )}
           {[...picked].some((k) => k.startsWith("w:")) && (
             <HoverTip text="ذخیره برای بعد: بدون سرنخ به تأمین‌کننده‌ها می‌رود و برای نیازهای دیگر هم پیشنهاد می‌شود">
               <button type="button" aria-label="ذخیره برای بعد" onClick={() => save.mutate([...picked].filter((k) => k.startsWith("w:")).map((k) => Number(k.slice(2))))} disabled={approve.isPending || reject.isPending || save.isPending} className="grid size-12 place-items-center rounded-full bg-panel text-mist shadow-xl ring-1 ring-navy/10 transition hover:text-mint-deep"><Bookmark size={16} /></button>
@@ -494,6 +614,8 @@ export default function Discovery() {
             <HoverTip text="رد نتایج وبِ انتخاب‌شده">
               <button type="button" aria-label="رد" onClick={() => void askReject([...picked].filter((k) => k.startsWith("w:")).map((k) => Number(k.slice(2))))} disabled={approve.isPending || reject.isPending} className="grid size-12 place-items-center rounded-full bg-panel text-mist shadow-xl ring-1 ring-navy/10 transition hover:text-rose-soft"><X size={16} /></button>
             </HoverTip>
+          )}
+            </>
           )}
         </div>
       )}
@@ -667,6 +789,12 @@ export default function Discovery() {
           </>
         )}
       </Drawer>
+      <UnpipelineModal
+        leadId={unpipeLeadId}
+        open={!!unpipeLeadId}
+        onClose={() => setUnpipeLeadId(null)}
+        onDone={() => { setUnpipeLeadId(null); done(); toast("از پایپ‌لاین خارج شد؛ سوابق حفظ شده و دوباره قابل افزودن است", "success"); }}
+      />
     </div>
   );
 }
@@ -678,7 +806,8 @@ interface WebState {
   defaultQueryModel: string | null;
   searchQueries: string[];
   effectiveQueries: string[];
-  groupCounts?: { thisRun: number; priorRun: number; internal: number; allPending: number };
+  groupCounts?: { thisRun: number; priorRun: number; internal: number; allPending: number; hidden?: number };
+  hidden?: { domain: string | null; name: string; city: string | null; score: number; candidateId: number | null; supplierId: string | null; leadId: string | null; leadStage: string | null; candidateStatus: string | null; addedId: string | null; hiddenAt: string; hideKey: string }[];
   internals?: { name: string; domain: string; city: string | null }[];
   job: { id: number; kind: string; status: "queued" | "running" | "done" | "failed" | "waiting_agent" | "cancelled"; query: string; log: string[]; aiScored: boolean; profileName: string | null; estimate: { usdTypical?: number } | null; costUsd: number | null; cost?: JobCostDetail | null; runs?: { source: string; found: number; error: string | null }[]; planned?: string[]; progress?: JobProgress | null; partialRun?: boolean; partialReason?: string | null; startedAt: string; finishedAt: string | null } | null;
   rejected: { id: number; name: string; domain: string; city: string | null; score: number }[];

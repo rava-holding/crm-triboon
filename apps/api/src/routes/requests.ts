@@ -103,8 +103,8 @@ export const REQUEST_SELECT = sql`
          r.quantity, r.estimated_value::text, r.created_at, r.priority, r.kind, r.due_date::text,
          (select count(*)::int from leads l where l.request_id = r.id and l.archived_at is null) total,
          (select count(*)::int from leads l where l.request_id = r.id and l.stage not in ('won','lost') and l.archived_at is null) active,
-         (select count(*)::int from leads l where l.request_id = r.id and l.stage = 'won') won,
-         (select count(*)::int from leads l where l.request_id = r.id and l.stage = 'lost') lost,
+         (select count(*)::int from leads l where l.request_id = r.id and l.stage = 'won' and l.archived_at is null) won,
+         (select count(*)::int from leads l where l.request_id = r.id and l.stage = 'lost' and l.archived_at is null) lost,
          (select jsonb_object_agg(x.stage, x.n) from (select l.stage, count(*)::int n from leads l where l.request_id = r.id and l.archived_at is null group by l.stage) x) stages,
          (select count(*)::int from discovery_candidates dc where dc.request_id = r.id and dc.status = 'pending') pending_candidates,
          (select count(*)::int from discovery_jobs dj where dj.request_id = r.id and dj.status in ('queued','running','waiting_agent')) discovery_running,
@@ -174,7 +174,7 @@ export async function internalCandidates(deps: AppDeps, id: number, cfg: Scoring
     with ${reqCte(id)}
     select s.id from suppliers s
     where not s.do_not_contact
-      ${withPipeline ? sql`` : sql`and not exists (select 1 from leads l where l.request_id = ${id} and l.supplier_id = s.id)`}
+      ${withPipeline ? sql`` : sql`and not exists (select 1 from leads l where l.request_id = ${id} and l.supplier_id = s.id and l.archived_at is null)`}
       ${like ? sql`and (s.name ilike ${like} or s.domain ilike ${like})` : sql``}
       -- جست‌وجو فقط روی همین مجموعهٔ هم‌محصول/هم‌دسته می‌گردد، نه کل تأمین‌کننده‌ها
       and (exists (select 1 from supplier_products sp where sp.supplier_id = s.id and sp.product_id in (select product_id from req_products))

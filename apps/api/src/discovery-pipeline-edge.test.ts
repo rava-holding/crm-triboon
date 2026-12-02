@@ -6,6 +6,7 @@ import { createDb } from "./db/client";
 import { runMigrations } from "./db/migrate";
 import { seed } from "./db/seed";
 import { barterRequests, discoveryCandidates, discoveryJobs, leads, suppliers, users } from "./db/schema";
+import { unpipelinePost } from "./test-unpipeline-helpers";
 
 const url = process.env.TEST_DATABASE_URL;
 
@@ -78,7 +79,7 @@ describe.skipIf(!url)("discovery pipeline edge cases", () => {
     const [r2] = await db.insert(barterRequests).values({ code: "BTR-B", title: "نیاز ب" }).returning({ id: barterRequests.id });
     const [l1] = await db.insert(leads).values({ requestId: r1.id, supplierId: s.id, stage: "queued", ownerId: adminId }).returning({ id: leads.id });
     const [l2] = await db.insert(leads).values({ requestId: r2.id, supplierId: s.id, stage: "negotiating", ownerId: adminId }).returning({ id: leads.id });
-    await call(`/leads/${l1.id}/unpipeline`, { method: "POST", cookie: admin, body: {} });
+    await unpipelinePost(call, json, l1.id, admin, { reason: "تست نیاز دیگر" });
     const [after] = await db.select({ archivedAt: leads.archivedAt, stage: leads.stage }).from(leads).where(eq(leads.id, l2.id));
     expect(after?.archivedAt).toBeNull();
     expect(after?.stage).toBe("negotiating");
@@ -88,14 +89,15 @@ describe.skipIf(!url)("discovery pipeline edge cases", () => {
     const [r] = await db.insert(barterRequests).values({ code: "BTR-W", title: "توافق" }).returning({ id: barterRequests.id });
     const [s] = await db.insert(suppliers).values({ name: "Won Co", nameKey: "won-co", domain: "won-co.ir" }).returning({ id: suppliers.id });
     const [l] = await db.insert(leads).values({ requestId: r.id, supplierId: s.id, stage: "won", ownerId: adminId }).returning({ id: leads.id });
-    expect((await call(`/leads/${l.id}/unpipeline`, { method: "POST", cookie: admin, body: {} })).status).toBe(409);
+    const prev = await json(await call(`/leads/${l.id}/unpipeline-preview`, { cookie: admin }));
+    expect((await call(`/leads/${l.id}/unpipeline`, { method: "POST", cookie: admin, body: { version: prev.version, reason: "تست" } })).status).toBe(409);
   });
 
   it("specialist without ownership gets 403 on unpipeline", async () => {
     const [r] = await db.insert(barterRequests).values({ code: "BTR-O", title: "مالکیت" }).returning({ id: barterRequests.id });
     const [s] = await db.insert(suppliers).values({ name: "Own", nameKey: "own-co", domain: "own-co.ir" }).returning({ id: suppliers.id });
     const [l] = await db.insert(leads).values({ requestId: r.id, supplierId: s.id, stage: "queued", ownerId: adminId }).returning({ id: leads.id });
-    expect((await call(`/leads/${l.id}/unpipeline`, { method: "POST", cookie: sara, body: {} })).status).toBe(403);
+    expect((await call(`/leads/${l.id}/unpipeline`, { method: "POST", cookie: sara, body: { version: "queued|||||a:|om:0|d:0" } })).status).toBe(403);
   });
 
   it("discovery added payload includes supplierId for approved candidate", async () => {
@@ -105,7 +107,8 @@ describe.skipIf(!url)("discovery pipeline edge cases", () => {
       jobId: job.id, requestId: req.id as number, name: "Sup", domain: "sup-id.ir", source: "google", score: 88, status: "pending",
     }).returning({ id: discoveryCandidates.id });
     await call("/discovery/decide", { method: "POST", cookie: admin, body: { ids: [cand.id], action: "approve" } });
-    await call(`/leads/${(await db.execute<{ id: string }>(sql`select l.id from leads l join suppliers s on s.id = l.supplier_id where s.domain = 'sup-id.ir' and l.request_id = ${req.id}`))[0]!.id}/unpipeline`, { method: "POST", cookie: admin, body: {} });
+    const lid = (await db.execute<{ id: string }>(sql`select l.id from leads l join suppliers s on s.id = l.supplier_id where s.domain = 'sup-id.ir' and l.request_id = ${req.id}`))[0]!.id;
+    await unpipelinePost(call, json, lid, admin, { reason: "تست" });
     const row = ((await json(await call(`/discovery/${req.id}`, { cookie: admin }))).added as { domain: string; supplierId: string | null; leadId: string | null }[]).find((x) => x.domain === "sup-id.ir");
     expect(row?.supplierId).toBeTruthy();
     expect(row?.leadId).toBeNull();

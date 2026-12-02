@@ -28,9 +28,9 @@ export function dashboardRoutes(deps: AppDeps) {
       const [f] = await db.execute<{ leads: number; called: number; talking: number; deals: number }>(sql`
         select count(*)::int leads,
                count(*) filter (where exists (select 1 from call_logs cl where cl.lead_id = l.id))::int called,
-               count(*) filter (where l.stage in ('negotiating','meeting','draft','won'))::int talking,
+               count(*) filter (where l.stage in ('negotiating','meeting','draft') and l.archived_at is null)::int talking,
                (select count(*)::int from deals) deals
-        from leads l`);
+        from leads l where l.archived_at is null`);
 
       const followUps = ops
         ? (await db.execute<LeadRow>(sql`${LEAD_SELECT} join suppliers sx on sx.id = l.supplier_id

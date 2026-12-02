@@ -47,8 +47,8 @@ export async function buildPerformance(db: AppDeps["db"], q: z.infer<typeof Quer
       select d.specialist_id uid, count(distinct d.id) n, coalesce(sum(l.amount), 0) value from deals d left join deal_lines l on l.deal_id = d.id
       where d.deal_date >= ${w.from}::date and d.deal_date < ${w.to}::date and d.specialist_id is not null ${uCond("d.specialist_id")} group by d.specialist_id`),
     db.execute<{ uid: string; active: N; overdue: N }>(sql`
-      select owner_id uid, count(*) filter (where stage not in ('won','lost')) active,
-             count(*) filter (where stage not in ('won','lost') and next_follow_up_at < now()) overdue
+      select owner_id uid, count(*) filter (where stage not in ('won','lost') and archived_at is null) active,
+             count(*) filter (where stage not in ('won','lost') and archived_at is null and next_follow_up_at < now()) overdue
       from leads where owner_id is not null ${uCond("owner_id")} group by owner_id`),
     db.execute<{ uid: string; n: N }>(sql`select assignee_id uid, count(*) n from barter_requests where assignee_id is not null and status in ('open','in_progress') and archived_at is null ${uCond("assignee_id")} group by assignee_id`),
   ]);
@@ -88,14 +88,14 @@ export async function buildPerformance(db: AppDeps["db"], q: z.infer<typeof Quer
   for (const r of callSeries) { const x = get(r.day); x.calls += num(r.calls); x.answered += num(r.answered); }
   for (const r of dealSeries) { const x = get(r.day); x.deals += num(r.n); x.dealsValue += num(r.value); }
 
-  const stageRows = await db.execute<{ stage: StageId; n: N }>(sql`select stage, count(*) n from leads where true ${uCond("owner_id")} group by stage`);
+  const stageRows = await db.execute<{ stage: StageId; n: N }>(sql`select stage, count(*) n from leads where archived_at is null ${uCond("owner_id")} group by stage`);
   const funnel = STAGES.map((s) => ({ stage: s.id, n: num(stageRows.find((r) => r.stage === s.id)?.n) }));
 
   const [rq] = await db.execute<{ open: N; in_progress: N; done: N; cancelled: N; unassigned: N; stale: N }>(sql`
     select count(*) filter (where status = 'open') open, count(*) filter (where status = 'in_progress') in_progress,
            count(*) filter (where status = 'done') done, count(*) filter (where status = 'cancelled') cancelled,
            count(*) filter (where assignee_id is null and status in ('open','in_progress')) unassigned,
-           count(*) filter (where status = 'in_progress' and exists (select 1 from leads l where l.request_id = r.id and l.stage not in ('won','lost'))
+           count(*) filter (where status = 'in_progress' and exists (select 1 from leads l where l.request_id = r.id and l.archived_at is null and l.stage not in ('won','lost'))
              and coalesce(greatest(
                (select max(e.at) from lead_events e where e.request_id = r.id),
                (select max(cl.called_at) from call_logs cl join leads l on l.id = cl.lead_id where l.request_id = r.id)), r.created_at) < now() - interval '7 days') stale

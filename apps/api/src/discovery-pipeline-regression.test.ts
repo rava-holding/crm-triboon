@@ -9,6 +9,7 @@ import {
   barterRequests, callLogs, contacts, deals, dealLines, discoveryCandidates, discoveryJobs,
   leadMeetings, leadReactions, leads, suppliers, users,
 } from "./db/schema";
+import { unpipelinePost } from "./test-unpipeline-helpers";
 
 const url = process.env.TEST_DATABASE_URL;
 
@@ -54,7 +55,7 @@ describe.skipIf(!url)("discovery pipeline regression", () => {
     const commentId = (cmt as { id?: number }).id;
     expect(commentId).toBeTruthy();
     await call(`/leads/${lead.id}/reactions`, { method: "POST", cookie: admin, body: { targetType: "comment", targetId: String(commentId), kind: "like" } });
-    expect((await call(`/leads/${lead.id}/unpipeline`, { method: "POST", cookie: admin, body: {} })).status).toBe(200);
+    expect((await unpipelinePost(call, json, lead.id, admin, { reason: "تست رگرسیون e2e" })).status).toBe(200);
     const re = await json(await call(`/requests/${requestId}/leads`, { method: "POST", cookie: admin, body: { supplierIds: [s.id] } }));
     expect(re).toMatchObject({ reactivated: 1 });
     const [after] = await db.select().from(leads).where(eq(leads.id, lead.id));
@@ -77,7 +78,8 @@ describe.skipIf(!url)("discovery pipeline regression", () => {
     const [s] = await db.insert(suppliers).values({ name: "Meet Co", nameKey: "meet-co", domain: "meet-co.ir" }).returning({ id: suppliers.id });
     const [l] = await db.insert(leads).values({ requestId: r.id, supplierId: s.id, stage: "meeting", ownerId: adminId }).returning({ id: leads.id });
     await db.insert(leadMeetings).values({ leadId: l.id, status: "scheduled", createdBy: adminId });
-    const res = await call(`/leads/${l.id}/unpipeline`, { method: "POST", cookie: admin, body: {} });
+    const prev = await json(await call(`/leads/${l.id}/unpipeline-preview`, { cookie: admin }));
+    const res = await call(`/leads/${l.id}/unpipeline`, { method: "POST", cookie: admin, body: { version: prev.version, reason: "تست" } });
     expect(res.status).toBe(409);
     expect((await res.json() as { error?: string }).error).toMatch(/جلسه/);
   });
@@ -90,7 +92,8 @@ describe.skipIf(!url)("discovery pipeline regression", () => {
       supplierId: s.id, leadId: l.id, specialistId: adminId, dealDate: "2024-01-01", period: "1404-01", source: "manual",
     }).returning({ id: deals.id });
     await db.insert(dealLines).values({ dealId: d.id, kind: "other", amount: 1_000_000, providerOrgId: null });
-    const res = await call(`/leads/${l.id}/unpipeline`, { method: "POST", cookie: admin, body: {} });
+    const prev = await json(await call(`/leads/${l.id}/unpipeline-preview`, { cookie: admin }));
+    const res = await call(`/leads/${l.id}/unpipeline`, { method: "POST", cookie: admin, body: { version: prev.version, reason: "تست" } });
     expect(res.status).toBe(409);
     expect((await res.json() as { error?: string }).error).toMatch(/توافق/);
   });
@@ -110,7 +113,7 @@ describe.skipIf(!url)("discovery pipeline regression", () => {
     expect((disc0.added as { leadId: string | null }[]).filter((x) => x.leadId).length).toBe(3);
     const archRow = (disc0.added as { domain: string; supplierId: string | null; leadId: string | null }[]).find((x) => x.domain === domains[2]);
     const activeRow = (disc0.added as { domain: string; supplierId: string | null }[]).find((x) => x.domain === domains[1]);
-    await call(`/leads/${archRow!.leadId}/unpipeline`, { method: "POST", cookie: admin, body: {} });
+    await unpipelinePost(call, json, archRow!.leadId!, admin, { reason: "تست گروهی" });
     const disc1 = await json(await call(`/discovery/${requestId}`, { cookie: admin }));
     expect((disc1.added as { leadId: string | null; domain: string }[]).find((x) => x.domain === domains[2])?.leadId).toBeNull();
     const req1 = await json(await call(`/requests/${requestId}`, { cookie: admin }));

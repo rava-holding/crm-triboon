@@ -14,7 +14,7 @@ function eventTitle(r: { type: string; from_stage: string | null; to_stage: stri
   const ts = stageTitle(r.to_stage);
   switch (r.type) {
     case "created": return { title: "افزودن به پایپ‌لاین", detail: r.to_owner ? `مسئول: ${r.to_owner}` : null };
-    case "archived": return { title: "خارج شد از پایپ‌لاین", detail: fs ? `آخرین مرحله: ${fs}` : null };
+    case "archived": return { title: "خارج شد از پایپ‌لاین", detail: r.note ?? (fs ? `آخرین مرحله: ${fs}` : null) };
     case "unarchived": return { title: "بازفعال‌سازی در پایپ‌لاین", detail: ts ? `مرحله: ${ts}` : null };
     case "stage": return { title: "تغییر مرحله", detail: `${fs ?? "—"} ← ${ts ?? "—"}${r.note ? ` — ${r.note}` : ""}` };
     case "owner": return { title: "تغییر مسئول", detail: `${r.from_owner ?? "—"} ← ${r.to_owner ?? "—"}` };

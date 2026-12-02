@@ -3,7 +3,7 @@ import { can, type Role } from "@triboon/shared";
 import { leads } from "../db/schema";
 import { fail } from "../context";
 import type { Db } from "../db/client";
-import { loadDeals } from "../routes/deals";
+import { unpipelineBusinessBlockers } from "./unpipeline-guard";
 
 type Me = { id: string; role: Role };
 
@@ -27,19 +27,16 @@ export async function loadLeadForPipeline(db: Db, leadId: string) {
 
 /** جلسهٔ باز: در انتظار زمان یا برنامه‌ریزی‌شده. */
 export async function assertNoActiveMeetings(db: Db, leadId: string) {
-  const [n] = await db.execute<{ n: number }>(sql`
-    select count(*)::int n from lead_meetings where lead_id = ${leadId}::uuid and status in ('pending_schedule','scheduled')`);
-  if ((n?.n ?? 0) > 0) fail(409, "ابتدا جلسهٔ فعال را برگزار، لغو یا زمان‌بندی نهایی کنید");
+  const blockers = await unpipelineBusinessBlockers(db, leadId);
+  const meet = blockers.find((b) => b.code === "open_meeting");
+  if (meet) fail(409, meet.message);
 }
 
 export async function assertCanUnpipeline(db: Db, me: Me, leadId: string) {
   const ctx = await assertCanWorkLead(db, me, leadId);
+  const blockers = await unpipelineBusinessBlockers(db, leadId);
+  if (blockers.length) fail(409, blockers[0]!.message);
   const lead = await loadLeadForPipeline(db, leadId);
-  if (lead.archivedAt) fail(409, "این سرنخ از قبل از پایپ‌لاین خارج شده است");
-  if (lead.stage === "won") fail(409, "سرنخ دارای توافق است؛ خارج کردن از پایپ‌لاین ممکن نیست");
-  const deals = await loadDeals(db, eq(sql`deals.lead_id`, leadId));
-  if (deals.length) fail(409, "برای این سرنخ توافق ثبت شده؛ خارج کردن از پایپ‌لاین ممکن نیست");
-  await assertNoActiveMeetings(db, leadId);
   return { lead, ctx };
 }
 

@@ -94,29 +94,49 @@ async function runTheme(colorScheme, suffix) {
   await pipeCard.getByText("در پایپ‌لاین", { exact: false }).waitFor();
   await shot(page, `01-active-pipeline-${suffix}`);
 
-  page.once("dialog", (d) => d.accept());
-  await pipeCard.getByRole("button", { name: "خارج کردن از پایپ‌لاین" }).click();
-  await page.getByRole("button", { name: "خارج کردن", exact: true }).click();
-  await page.getByText("از پایپ‌لاین خارج شد", { exact: false }).waitFor({ timeout: 10000 });
-  await pipeCard.getByText("خارج از پایپ‌لاین", { exact: false }).waitFor({ timeout: 10000 });
-  await shot(page, `02-removed-readdable-${suffix}`);
+  const unpipeViaUi = async () => {
+    await pipeCard.scrollIntoViewIfNeeded();
+    await pipeCard.getByRole("button", { name: /^اقدامات/ }).click();
+    const unpipeItem = page.getByRole("menuitem", { name: /خارج کردن از پایپ‌لاین/ });
+    await unpipeItem.waitFor({ state: "visible" });
+    await unpipeItem.evaluate((el) => el.click());
+    await page.getByRole("heading", { name: /خارج کردن از پایپ‌لاین/ }).waitFor({ timeout: 10000 });
+    const reasonField = page.getByPlaceholder(/اولویت|دلیل/);
+    if (await reasonField.count()) await reasonField.fill("تست e2e خروج از پایپ‌لاین");
+    await page.getByRole("button", { name: "خارج کردن", exact: true }).click();
+    await page.getByText("از پایپ‌لاین خارج شد", { exact: false }).waitFor({ timeout: 15000 });
+  };
 
-  await pipeCard.getByRole("button", { name: "انتخاب" }).click();
-  await page.getByRole("button", { name: /افزودن.*به پایپ‌لاین/ }).click();
-  await page.getByText(/بازیابی شد|سرنخ جدید/, { exact: false }).waitFor({ timeout: 10000 });
-  await page.getByText("در پایپ‌لاین", { exact: false }).first().waitFor({ timeout: 10000 });
-  await shot(page, `03-reactivated-${suffix}`);
+  if (colorScheme === "light") {
+    await unpipeViaUi();
+    const discU = await api(ctx, `/discovery/${requestId}`);
+    const afterUn = discU.body.added?.find((x) => x.domain === "e2e-pipe.ir");
+    if (afterUn?.leadId) throw new Error("leadId هنوز فعال است پس از unpipe");
+    const discRefresh = page.waitForResponse((r) => r.url().includes(`/api/discovery/${requestId}`) && r.status() === 200);
+    await page.reload();
+    await discRefresh;
+    await page.waitForLoadState("networkidle");
+    const removedCard = page.locator("article").filter({ hasText: "e2e-pipe.ir" });
+    await removedCard.waitFor({ timeout: 15000 });
+    await removedCard.getByText("خارج از پایپ‌لاین", { exact: false }).waitFor({ timeout: 15000 });
+    await shot(page, `02-removed-readdable-${suffix}`);
 
-  await page.reload();
-  await page.getByText("در پایپ‌لاین", { exact: false }).first().waitFor({ timeout: 10000 });
-  await shot(page, `04-after-refresh-${suffix}`);
+    await removedCard.getByRole("button", { name: "انتخاب" }).click();
+    await page.getByRole("button", { name: /افزودن.*به پایپ‌لاین/ }).click();
+    await page.getByText(/بازیابی شد|سرنخ جدید/, { exact: false }).waitFor({ timeout: 10000 });
+    await page.getByText("در پایپ‌لاین", { exact: false }).first().waitFor({ timeout: 10000 });
+    await shot(page, `03-reactivated-${suffix}`);
 
-  const disc2 = await api(ctx, `/discovery/${requestId}`);
-  const row2 = disc2.body.added?.find((x) => x.domain === "e2e-pipe.ir");
-  if (row2?.leadId !== leadId) throw new Error(`شناسه سرنخ عوض شد: ${row2?.leadId} !== ${leadId}`);
+    await page.reload();
+    await page.getByText("در پایپ‌لاین", { exact: false }).first().waitFor({ timeout: 10000 });
+    await shot(page, `04-after-refresh-${suffix}`);
 
-  if (colorScheme === "dark") {
-    await api(ctx, `/leads/${leadId}/unpipeline`, { method: "POST", body: {} });
+    const disc2 = await api(ctx, `/discovery/${requestId}`);
+    const row2 = disc2.body.added?.find((x) => x.domain === "e2e-pipe.ir");
+    if (row2?.leadId !== leadId) throw new Error(`شناسه سرنخ عوض شد: ${row2?.leadId} !== ${leadId}`);
+  } else {
+    const prev = (await api(ctx, `/leads/${leadId}/unpipeline-preview`)).body;
+    await api(ctx, `/leads/${leadId}/unpipeline`, { method: "POST", body: { version: prev.version, reason: "تست e2e گروهی" } });
     const archived = await api(ctx, `/discovery/${requestId}`);
     const archRow = archived.body.added?.find((x) => x.domain === "e2e-pipe.ir");
     if (!archRow?.supplierId) throw new Error("supplierId پس از unpipe نیست");
@@ -139,8 +159,8 @@ async function runTheme(colorScheme, suffix) {
   return { requestId, leadId, supplierId };
 }
 
-console.log("E2E discovery pipeline — dark");
-await runTheme("dark", "dark");
 console.log("E2E discovery pipeline — light");
 await runTheme("light", "light");
+console.log("E2E discovery pipeline — dark (API bulk)");
+await runTheme("dark", "dark");
 console.log("OK — shots in", outDir);
