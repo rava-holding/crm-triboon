@@ -16,7 +16,10 @@ export interface PhrasesCtl {
   setModel: (m: string | null) => void;
   suggestReplace: () => void;
   suggestComplement: () => void;
+  /** یک عبارت تازه با AI (برای دکمهٔ افزودن) */
+  suggestAppendOne?: (existing: string[]) => Promise<string | null>;
   suggesting: boolean;
+  suggestingAppend?: boolean;
   usedModel: string | null;
   vagueReason: string | null;
   queryUsage?: { total: number; torob: number; emalls: number; google: number; reach: number; ai: number } | null;
@@ -59,7 +62,18 @@ export function PhraseEditor({ ctl, autoFocus = false }: { ctl: PhrasesCtl; auto
 
   const write = (next: string[]) => ctl.setText(next.join("\n"));
   const edit = (i: number, v: string) => write(boxes.map((b, j) => (j === i ? v : b)));
-  const add = (at: number) => { if (boxes.length >= MAX_PHRASES) return; const next = [...boxes]; next.splice(at, 0, ""); write(next); setFocusAt(at); };
+  const addEmpty = (at: number) => { if (boxes.length >= MAX_PHRASES) return; const next = [...boxes]; next.splice(at, 0, ""); write(next); setFocusAt(at); };
+  const addWithAi = async (at: number) => {
+    if (boxes.length >= MAX_PHRASES || ctl.suggestingAppend) return;
+    const existing = boxes.map((b) => b.trim()).filter(Boolean);
+    if (!ctl.suggestAppendOne) { addEmpty(at); return; }
+    const phrase = await ctl.suggestAppendOne(existing);
+    if (!phrase) { addEmpty(at); return; }
+    const trimmed = boxes.map((b) => b.trim());
+    const next = trimmed.every(Boolean) ? [...trimmed, phrase] : [...existing, phrase];
+    write(next.slice(0, MAX_PHRASES));
+    setFocusAt(Math.min(next.length - 1, at));
+  };
   const remove = (i: number) => { const next = boxes.filter((_, j) => j !== i); write(next.length ? next : [""]); setFocusAt(Math.max(0, i - 1)); };
   const paste = (i: number, e: React.ClipboardEvent<HTMLInputElement>) => {
     const parts = e.clipboardData.getData("text").split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
@@ -78,6 +92,7 @@ export function PhraseEditor({ ctl, autoFocus = false }: { ctl: PhrasesCtl; auto
   ) : lines.length > 8 ? (
     <span className="text-gold-deep text-[10px] font-bold">جست‌وجوی AI تا ۸ عبارت منتخب (نه لزوماً اول فهرست)</span>
   ) : null;
+  const manyPhrases = lines.length > 18;
 
   return (
     <div className="space-y-3">
@@ -134,7 +149,7 @@ export function PhraseEditor({ ctl, autoFocus = false }: { ctl: PhrasesCtl; auto
                   <input id={i === 0 ? "phrase-0" : undefined} ref={(el) => { refs.current[i] = el; }} autoFocus={autoFocus && i === 0} value={b} maxLength={120}
                     onChange={(e) => edit(i, e.target.value)} onPaste={(e) => paste(i, e)} aria-label={`عبارت ${i + 1}`}
                     onKeyDown={(e) => {
-                      if (e.key === "Enter") { e.preventDefault(); if (b.trim()) add(i + 1); }
+                      if (e.key === "Enter") { e.preventDefault(); if (b.trim()) void addWithAi(i + 1); }
                       else if (e.key === "Backspace" && !b && boxes.length > 1) { e.preventDefault(); remove(i); }
                     }}
                     className={`field min-w-0 flex-1 py-2! text-[12px] ${warn ? "!border-gold/50" : ""}`}
@@ -155,12 +170,16 @@ export function PhraseEditor({ ctl, autoFocus = false }: { ctl: PhrasesCtl; auto
         })}
       </ul>
 
-      <button type="button" onClick={() => add(boxes.length)} disabled={boxes.length >= MAX_PHRASES || !boxes[boxes.length - 1]?.trim()}
-        className="btn-ghost px-3 py-1 text-[11px] disabled:opacity-50"><Plus size={12} /> افزودن عبارت</button>
+      <button type="button" onClick={() => void addWithAi(boxes.length)} disabled={boxes.length >= MAX_PHRASES || ctl.suggestingAppend}
+        className="btn-ghost px-3 py-1 text-[11px] disabled:opacity-50">
+        {ctl.suggestingAppend ? <Loader2 size={12} className="animate-spin" /> : <Plus size={12} />}
+        {ctl.suggestAppendOne ? "افزودن عبارت با AI" : "افزودن عبارت"}
+      </button>
 
       <div className="flex flex-col gap-1 text-[10.5px] font-bold text-mist">
         {ctl.usedModel && <span>آخرین پیشنهاد با مدل <span dir="ltr" className="font-extrabold text-navy">{ctl.usedModel}</span></span>}
         {usageHint}
+        {manyPhrases && <span className="text-gold-deep">بیش از {faCount(18)} عبارت: جست‌وجوی گوگل/وب برای هر عبارت زمان‌بر است؛ برای کشف سریع‌تر ۱۰ تا ۱۵ عبارت متنوع کافی است.</span>}
         {!lines.length && <span>خالی بماند، در اولین آماده‌سازی از نیاز ساخته می‌شود (پیش‌فرض سیستم).</span>}
       </div>
       {ctl.vagueReason !== null && (

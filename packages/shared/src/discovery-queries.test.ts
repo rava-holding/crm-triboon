@@ -8,7 +8,7 @@ describe("discovery query hygiene", () => {
   });
 
   it("caps at DISCOVERY_MAX_QUERIES", () => {
-    const many = Array.from({ length: 40 }, (_, i) => `قطب-${i}-${i * 17 + 3}`);
+    const many = Array.from({ length: 60 }, (_, i) => `قطب-${i}-${i * 17 + 3}`);
     expect(cleanDiscoveryQueries(many)).toHaveLength(DISCOVERY_MAX_QUERIES);
   });
 

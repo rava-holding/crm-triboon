@@ -109,7 +109,7 @@ function queryGenSystem(enhanced: boolean, targetCount: number, complement: bool
   return QUERY_GEN_BASE.replace("TARGET_COUNT", String(targetCount)) + extra + comp;
 }
 
-export type SuggestQueriesMode = "replace" | "complement";
+export type SuggestQueriesMode = "replace" | "complement" | "append_one";
 
 export async function suggestQueries(
   deps: AppDeps,
@@ -119,8 +119,8 @@ export async function suggestQueries(
 ): Promise<QueryPlan> {
   const vague = await ruleVagueReason(deps, r);
   const mode = opts.mode ?? "replace";
-  const existing = cleanQueries(opts.existing ?? (mode === "complement" ? r.searchQueries : []));
-  const targetCount = await readDefaultQueryCount(deps.db);
+  const existing = cleanQueries(opts.existing ?? (mode === "complement" || mode === "append_one" ? r.searchQueries : []));
+  const defaultCount = await readDefaultQueryCount(deps.db);
   const cfg = await aiConfig(deps);
   if (cfg) {
     const model = opts.model ?? (await queryModelOverride(deps)) ?? cfg.model;
@@ -131,23 +131,29 @@ export async function suggestQueries(
       products: r.products?.map((p) => ({ name: p.name, keywords: p.keywords.slice(0, 8) })), categoryKeywords: r.categoryKeywords?.slice(0, 8),
       searchProfile: profile,
       strategyHint: strategyHintForPrompt(profile),
-      targetCount: mode === "complement" ? Math.min(targetCount, Math.max(1, MAX_QUERIES - existing.length)) : targetCount,
-      ...(mode === "complement" && existing.length ? { existingQueries: existing } : {}),
+      targetCount: mode === "append_one" ? 1
+        : mode === "complement" ? Math.min(defaultCount, Math.max(1, MAX_QUERIES - existing.length))
+        : defaultCount,
+      ...((mode === "complement" || mode === "append_one") && existing.length ? { existingQueries: existing } : {}),
     };
     try {
       const { reply, usage } = await chatJsonDetailed(deps, "query_gen",
-        queryGenSystem(enhancedQ, userPayload.targetCount as number, mode === "complement"),
+        queryGenSystem(enhancedQ, userPayload.targetCount as number, mode === "complement" || mode === "append_one"),
         JSON.stringify(userPayload),
         { requestId, jobId: opts.jobId, timeoutMs: 30_000, model });
       const out = reply as { queries?: unknown; specific?: unknown; reason?: unknown };
       const rawList = Array.isArray(out.queries) ? out.queries.filter((q): q is string => typeof q === "string") : [];
       const fresh = cleanQueries(rawList);
-      const queries = mode === "complement" && existing.length
+      const queries = (mode === "complement" || mode === "append_one") && existing.length
         ? mergeComplementQueries(existing, fresh)
-        : fresh;
+        : mode === "append_one" && existing.length === 0
+          ? fresh.slice(0, 1)
+          : fresh;
       const specific = out.specific !== false && !NOT_SEARCHABLE.has(squashKey(r.title));
       const usageRecordIds = usage.recordId ? [usage.recordId] : undefined;
-      const added = mode === "complement" ? queries.slice(existing.length) : undefined;
+      const added = mode === "complement" || mode === "append_one"
+        ? queries.slice(existing.length)
+        : undefined;
       if (queries.length || !specific) {
         return {
           queries: queries.length ? queries : resolveQueries(r),

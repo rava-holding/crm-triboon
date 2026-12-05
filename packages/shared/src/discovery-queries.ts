@@ -1,6 +1,6 @@
 import { normalizeFa, squashKey } from "./normalize";
 
-export const DISCOVERY_MAX_QUERIES = 30;
+export const DISCOVERY_MAX_QUERIES = 50;
 export const DISCOVERY_DEFAULT_QUERY_COUNT = 7;
 
 export type QueryDimension = "product" | "manufacturer" | "wholesale" | "organizational" | "service" | "supplier" | "general";

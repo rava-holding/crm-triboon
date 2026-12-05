@@ -22,6 +22,7 @@ import { loadProfile } from "../scoring/profiles";
 import { scoringProfiles as scoringProfilesT } from "../db/schema";
 import { loadNeed } from "../scoring/need";
 import { suggestFromLeads } from "../catalog/tagging";
+import { MAX_QUERIES } from "../discovery/queries";
 import { attachSeoFacts } from "../scoring/seo";
 import { attachAiAnswers, attachSiteText, buildFacts, rankAll, type RawCandidate } from "../scoring/rank";
 import { asc } from "drizzle-orm";
@@ -238,11 +239,11 @@ export function discoveryRoutes(deps: AppDeps) {
       if (!r) fail(404, "نیاز پیدا نشد");
       const { model, mode, existing } = await parseBody(c, z.object({
         model: z.string().trim().regex(/^[\w.\-:/@]{3,100}$/).optional(),
-        mode: z.enum(["replace", "complement"]).optional(),
-        existing: z.array(z.string().max(120)).max(30).optional(),
+        mode: z.enum(["replace", "complement", "append_one"]).optional(),
+        existing: z.array(z.string().max(120)).max(MAX_QUERIES).optional(),
       }));
       const m = mode ?? "replace";
-      const ex = m === "complement" ? (existing ?? r.searchQueries) : undefined;
+      const ex = m === "complement" || m === "append_one" ? (existing ?? r.searchQueries) : undefined;
       return c.json(await suggestQueries(deps, requestId, r, { model, mode: m, existing: ex }));
     })
 
@@ -250,7 +251,7 @@ export function discoveryRoutes(deps: AppDeps) {
     .put("/:requestId/queries", async (c) => {
       const requestId = intParam(c.req.param("requestId"));
       if (!requestId) fail(404, "نیاز پیدا نشد");
-      const body = await parseBody(c, z.object({ queries: z.array(z.string().max(400)).max(30) }));
+      const body = await parseBody(c, z.object({ queries: z.array(z.string().max(400)).max(MAX_QUERIES) }));
       const searchQueries = cleanQueries(body.queries);
       const [row] = await db.update(barterRequests).set({ searchQueries }).where(eq(barterRequests.id, requestId)).returning({ id: barterRequests.id });
       if (!row) fail(404, "نیاز پیدا نشد");

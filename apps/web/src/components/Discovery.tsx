@@ -1000,9 +1000,13 @@ function WebDiscovery({ requestId, profileId, overrides, q }: { requestId: numbe
   // مدل ساخت عبارت‌ها (ویرایشگر عبارت‌ها): همان انتخاب ذخیرهٔ کاربر؛ خالی = تنظیمات سیستم
   const setQueryModel = (m: string | null) => { const n = { ...prefs }; if (m) n.query = m; else delete n.query; setPrefs(n); };
   const [usedModel, setUsedModel] = useState<string | null>(null);
-  const callSuggest = (mode: "replace" | "complement") => api<{ queries: string[]; specific: boolean; reason: string | null; source?: string; model?: string; added?: string[] }>(`/discovery/${requestId}/suggest-queries`, {
+  type SuggestOut = { queries: string[]; specific: boolean; reason: string | null; source?: string; model?: string; added?: string[] };
+  const callSuggest = (mode: "replace" | "complement" | "append_one", existing?: string[]) => api<SuggestOut>(`/discovery/${requestId}/suggest-queries`, {
     method: "POST",
-    body: { ...(queryModel ? { model: queryModel } : {}), mode, existing: mode === "complement" ? queryText.split("\n").map((l) => l.trim()).filter(Boolean) : undefined },
+    body: {
+      ...(queryModel ? { model: queryModel } : {}), mode,
+      existing: mode === "complement" || mode === "append_one" ? (existing ?? queryText.split("\n").map((l) => l.trim()).filter(Boolean)) : undefined,
+    },
   });
   const suggest = useMutation({
     mutationFn: ({ mode }: { mode: "replace" | "complement" }) => callSuggest(mode),
@@ -1015,6 +1019,11 @@ function WebDiscovery({ requestId, profileId, overrides, q }: { requestId: numbe
       if (r.source === "rule") toast("مدل هوش مصنوعی در دسترس نیست؛ عبارت‌ها از روی عنوان و محصول نیاز ساخته شد", "info");
     },
     onError: (e) => toast(e instanceof ApiError ? e.message : "پیشنهاد ساخته نشد", "danger"),
+  });
+  const suggestAppend = useMutation({
+    mutationFn: (existing: string[]) => callSuggest("append_one", existing),
+    onSuccess: (r) => { if (r.source === "ai") setUsedModel(r.model ?? null); },
+    onError: (e) => toast(e instanceof ApiError ? e.message : "ساخت عبارت انجام نشد", "danger"),
   });
   const [queryUsage, setQueryUsage] = useState<PhrasesCtl["queryUsage"]>(null);
   const job = q.data?.job;
@@ -1034,7 +1043,11 @@ function WebDiscovery({ requestId, profileId, overrides, q }: { requestId: numbe
   const phrases: PhrasesCtl = {
     text: queryText, setText: setQueryText, model: queryModel, defaultModel: q.data?.defaultQueryModel ?? null, setModel: setQueryModel,
     suggestReplace: () => suggest.mutate({ mode: "replace" }), suggestComplement: () => suggest.mutate({ mode: "complement" }),
-    suggesting: suggest.isPending, usedModel, vagueReason, queryUsage: plan?.queryUsage ?? queryUsage,
+    suggestAppendOne: async (existing) => {
+      const r = await suggestAppend.mutateAsync(existing);
+      return r.added?.[0] ?? null;
+    },
+    suggesting: suggest.isPending, suggestingAppend: suggestAppend.isPending, usedModel, vagueReason, queryUsage: plan?.queryUsage ?? queryUsage,
   };
 
   const metricsJob = stageJob ?? job;
