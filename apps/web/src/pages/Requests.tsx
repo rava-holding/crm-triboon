@@ -423,7 +423,14 @@ function NewRequestForm({ onDirty, onCancel }: { onDirty: (d: boolean) => void; 
   // محصولی که در کاتالوگ نبود و هوش مصنوعی ساختنش را پیشنهاد داده؛ فقط با تأیید کاربر ساخته می‌شود
   const [proposal, setProposal] = useState<{ name: string; categoryId: number | null; categoryName: string | null } | null>(null);
   const [propName, setPropName] = useState("");
+  const [debouncedTitle, setDebouncedTitle] = useState(title);
+  const catalogManual = useRef(false);
+  const lastAutoSuggestKey = useRef("");
   useEffect(() => { setPropName(proposal?.name ?? ""); }, [proposal]);
+  useEffect(() => {
+    const id = setTimeout(() => setDebouncedTitle(title), 550);
+    return () => clearTimeout(id);
+  }, [title]);
   const addProposal = useMutation({
     mutationFn: (p: { name: string; categoryId: number | null }) => api<ProductLite>("/catalog/products", { method: "POST", body: { name: p.name, categoryId: p.categoryId } }),
     onSuccess: (prod) => {
@@ -436,21 +443,46 @@ function NewRequestForm({ onDirty, onCancel }: { onDirty: (d: boolean) => void; 
     onError: (e) => toast(e instanceof ApiError ? e.message : "محصول ساخته نشد", "danger"),
   });
 
+  type SuggestResult = { products: ProductLite[]; categoryId: number | null; reason: string | null; proposal?: { name: string; categoryId: number | null; categoryName: string | null } | null };
+  const applySuggest = (r: SuggestResult, silent: boolean) => {
+    setProposal(r.proposal ?? null);
+    let added = 0;
+    setPicked((cur) => {
+      const have = new Set(cur.map((p) => p.id));
+      const fresh = r.products.filter((p) => !have.has(p.id));
+      added = fresh.length;
+      return fresh.length ? [...cur, ...fresh] : cur;
+    });
+    let setCat = false;
+    if (ops) {
+      setCategoryId((c) => {
+        if (!c && r.categoryId != null) { setCat = true; return String(r.categoryId); }
+        return c;
+      });
+    }
+    if (!added && !setCat && !r.proposal) {
+      setAiNote(null);
+      if (!silent && !r.proposal) toast(r.products.length || r.categoryId != null ? "چیز تازه‌ای برای افزودن نبود" : "محصول مناسبی در کاتالوگ پیدا نشد؛ خودتان انتخاب کنید", "info");
+      return;
+    }
+    setAiNote(r.reason ?? "پیشنهاد هوش مصنوعی از روی عنوان و نوع نیاز");
+  };
+
   /** پیشنهاد هوشمند: فقط جاهای خالی پر می‌شود و انتخاب‌های خود کاربر عوض نمی‌شود. */
   const suggest = useMutation({
-    mutationFn: () => api<{ products: ProductLite[]; categoryId: number | null; reason: string | null; proposal?: { name: string; categoryId: number | null; categoryName: string | null } | null }>("/catalog/suggest", { method: "POST", body: { title: title.trim(), kind: kind || null } }),
-    onSuccess: (r) => {
-      setProposal(r.proposal ?? null);
-      const have = new Set(picked.map((p) => p.id));
-      const fresh = r.products.filter((p) => !have.has(p.id));
-      if (fresh.length) setPicked([...picked, ...fresh]);
-      const setCat = ops && !categoryId && r.categoryId != null;
-      if (setCat) setCategoryId(String(r.categoryId));
-      if (!fresh.length && !setCat) { setAiNote(null); if (!r.proposal) toast(r.products.length || r.categoryId != null ? "چیز تازه‌ای برای افزودن نبود" : "محصول مناسبی در کاتالوگ پیدا نشد؛ خودتان انتخاب کنید", "info"); return; }
-      setAiNote(r.reason ?? "پیشنهاد هوش مصنوعی از روی عنوان و نوع نیاز");
-    },
-    onError: (e) => toast(e instanceof ApiError ? e.message : "پیشنهاد گرفته نشد", "danger"),
+    mutationFn: ({ silent: _silent }: { silent?: boolean } = {}) => api<SuggestResult>("/catalog/suggest", { method: "POST", body: { title: title.trim(), kind: kind || null } }),
+    onSuccess: (r, { silent }) => applySuggest(r, !!silent),
+    onError: (e, { silent }) => { if (!silent) toast(e instanceof ApiError ? e.message : "پیشنهاد گرفته نشد", "danger"); },
   });
+
+  useEffect(() => {
+    const t = debouncedTitle.trim();
+    if (t.length < 4 || catalogManual.current) return;
+    const key = `${t}\0${kind}`;
+    if (key === lastAutoSuggestKey.current) return;
+    lastAutoSuggestKey.current = key;
+    suggest.mutate({ silent: true });
+  }, [debouncedTitle, kind]);
 
   const dirty = !!(title.trim() || picked.length || categoryId || qty.trim() || value || orgId || description.trim() || links.length || files.length);
   useEffect(() => onDirty(dirty), [dirty, onDirty]);
@@ -458,8 +490,11 @@ function NewRequestForm({ onDirty, onCancel }: { onDirty: (d: boolean) => void; 
   useDraftSave(draftKey, { title, products: picked, categoryId, qty, value, purpose, priority, kind, dueDate, orgId, description, links } satisfies Draft,
     !(dirty || purpose || kind || dueDate || priority !== "medium"));
   const resetAll = () => {
+    catalogManual.current = false;
+    lastAutoSuggestKey.current = "";
     clearDraft(draftKey); setRestored(false);
     setTitle(""); setPicked([]); setCategoryId(""); setQty(""); setValue(""); setPurpose(""); setPriority("medium"); setKind(""); setDueDate(""); setOrgId(""); setDescription(""); setLinks([]);
+    setProposal(null); setAiNote(null);
   };
 
   const filters = useQuery({ queryKey: ["suppliers", "filters"], queryFn: () => api<SupplierFiltersDto>("/suppliers/filters"), staleTime: 10 * 60_000, enabled: ops });
@@ -507,6 +542,7 @@ function NewRequestForm({ onDirty, onCancel }: { onDirty: (d: boolean) => void; 
   };
 
   const pickProducts = (list: ProductLite[]) => {
+    catalogManual.current = true;
     setPicked(list);
     setDup(null);
     // عنوان فقط وقتی خالی است یا خودمان قبلاً پرش کرده‌ایم، با اولین محصول پر می‌شود
@@ -545,8 +581,9 @@ function NewRequestForm({ onDirty, onCancel }: { onDirty: (d: boolean) => void; 
           <button type="button" onClick={resetAll} className="ms-auto underline">پاک‌کردن و شروع از نو</button>
         </div>
       )}
-      <Field label="نام کالا یا خدمت" required error={err?.fields?.title} hint={title.trim().length > 0 && title.trim().length < 4 && !picked.length && !description.trim() ? "عنوان دقیق‌تر یا محصول را مشخص کنید تا کشف بهتر کار کند" : undefined}>
-        <input value={title} onChange={(e) => setTitle(e.target.value)} className="field" placeholder="مثلاً: میکروفون برای استودیو" autoFocus />
+      <Field label="نام کالا یا خدمت" required error={err?.fields?.title}
+        hint={suggest.isPending ? "در حال پیشنهاد محصول و دسته از روی عنوان…" : title.trim().length > 0 && title.trim().length < 4 && !picked.length && !description.trim() ? "با حداقل ۴ حرف، پیشنهاد هوشمند محصول و دسته را پر می‌کند" : !catalogManual.current && picked.length ? "محصول و دسته با پیشنهاد هوشمند پر شده؛ در صورت نیاز ویرایش کنید" : undefined}>
+        <input value={title} onChange={(e) => setTitle(e.target.value)} className="field" placeholder="مثلاً: کتری برقی" autoFocus />
       </Field>
 
       <div className="grid gap-4 sm:grid-cols-2">
@@ -565,8 +602,8 @@ function NewRequestForm({ onDirty, onCancel }: { onDirty: (d: boolean) => void; 
           <ProductPicker value={picked} onChange={pickProducts} />
           <ProductCategoryPick productId={picked.at(-1)?.id ?? null} />
           <div className="mt-2 flex flex-wrap items-center gap-2">
-            <button type="button" onClick={() => suggest.mutate()} disabled={suggest.isPending || title.trim().length < 4}
-              title={title.trim().length < 4 ? "اول عنوان نیاز را بنویسید" : "محصول و دسته را از روی عنوان و نوع نیاز پیشنهاد می‌دهد"}
+            <button type="button" onClick={() => suggest.mutate({ silent: false })} disabled={suggest.isPending || title.trim().length < 4}
+              title={title.trim().length < 4 ? "اول عنوان نیاز را بنویسید" : "دوباره از روی عنوان و نوع نیاز پیشنهاد بگیر"}
               className="inline-flex items-center gap-1.5 rounded-full border border-mint/40 bg-mint/10 px-3 py-1 text-[11.5px] font-extrabold text-mint-deep transition hover:bg-mint/20 disabled:cursor-not-allowed disabled:opacity-50">
               {suggest.isPending ? <Loader2 size={12} className="animate-spin" /> : <Sparkles size={12} />}
               پیشنهاد هوشمند
@@ -599,7 +636,7 @@ function NewRequestForm({ onDirty, onCancel }: { onDirty: (d: boolean) => void; 
       </div>
       {ops && (
         <Field label="دستهٔ نیاز" tip="با انتخاب محصول خودکار پر می‌شود و تأمین‌کننده‌های هم‌دسته را پیشنهاد می‌دهد." hint="اختیاری · با محصول انتخابی پر می‌شود؛ برای تطابق هم‌دسته">
-          <Select value={categoryId} onChange={setCategoryId} ariaLabel="دستهٔ نیاز" placeholder="— بدون دسته —" options={[{ value: "", label: "— بدون دسته —" }, ...categoryOptions(filters.data?.categories ?? [])]} />
+          <Select value={categoryId} onChange={(v) => { catalogManual.current = true; setCategoryId(v); }} ariaLabel="دستهٔ نیاز" placeholder="— بدون دسته —" options={[{ value: "", label: "— بدون دسته —" }, ...categoryOptions(filters.data?.categories ?? [])]} />
         </Field>
       )}
       {picked.length > 0 && <p className="-mt-1 text-[10.5px] font-bold leading-5 text-mist">محصولات و دسته برای تطابق تأمین‌کننده‌اند؛ کشف با عنوان نیاز و بعد نام و کلیدواژهٔ محصولات جست‌وجو می‌کند، پس عنوان را دقیق بنویسید.</p>}
