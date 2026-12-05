@@ -24,12 +24,49 @@ function categoryDisplayName(cats: { id: number; name: string; parent_id: number
   return c.name;
 }
 
-/** مرحلهٔ محلی: محصولی که همهٔ کلمه‌های نامش در عنوان آمده؛ هرچه نام اختصاصی‌تر (کلمهٔ بیشتر)، جلوتر. */
+/** عنوان یک‌کلمه‌ای که در کاتالوگ زیر چاپ/بسته‌بندی آمده ولی در ثبت نیاز معمولاً ظروف/آشپزخانه است. */
+const CONSUMER_CATEGORY_FOR_TITLE: Record<string, string> = {
+  [squashKey("لیوان")]: squashKey("ظروف و آشپزخانه"),
+};
+
+function titleWords(title: string): string[] {
+  return squashKey(title).split(/\s+/).filter((w) => w.length >= 2);
+}
+
+function productNameFitsTitle(productName: string, title: string): boolean {
+  const pWords = productName.split(/\s+/).filter((w) => w.length >= 2);
+  const tWords = new Set(titleWords(title));
+  if (!pWords.length || !tWords.size) return false;
+  return pWords.every((w) => tWords.has(w));
+}
+
+/** مرحلهٔ محلی: اول تطابق کامل نام، بعد نام‌هایی که کلمهٔ اضافه‌ای نسبت به عنوان کوتاه ندارند. */
 export function exactNameMatches<T extends { name: string }>(prods: T[], title: string): T[] {
-  return prods
-    .filter((p) => textMatchScore(p.name, title) >= 1)
-    .sort((a, b) => b.name.length - a.name.length)
-    .slice(0, MAX_PRODUCTS);
+  const tKey = squashKey(title.trim());
+  if (!tKey) return [];
+  const tierExact = prods.filter((p) => squashKey(p.name) === tKey);
+  const tierSubset = prods.filter((p) => squashKey(p.name) !== tKey && textMatchScore(p.name, title) >= 1 && productNameFitsTitle(squashKey(p.name), title));
+  const merged = [...tierExact, ...tierSubset].sort((a, b) => a.name.length - b.name.length);
+  return merged.slice(0, MAX_PRODUCTS);
+}
+
+function packagingParentId(cats: { id: number; name: string; parent_id: number | null }[]): number | null {
+  return cats.find((c) => c.parent_id == null && squashKey(c.name) === squashKey("کیف، چاپ و بسته‌بندی"))?.id ?? null;
+}
+
+/** وقتی محصول از مسیر بسته‌بندی آمده ولی عنوان کوتاهِ مصرفی است، زیردستهٔ مناسب‌تر را برمی‌گرداند. */
+export function resolveSuggestCategoryId(
+  cats: { id: number; name: string; parent_id: number | null }[],
+  title: string,
+  fromProduct: number | null,
+): number | null {
+  const subKey = CONSUMER_CATEGORY_FOR_TITLE[squashKey(title.trim())];
+  if (!subKey || fromProduct == null) return fromProduct;
+  const pkgParent = packagingParentId(cats);
+  const prodCat = cats.find((c) => c.id === fromProduct);
+  if (!pkgParent || !prodCat || prodCat.parent_id !== pkgParent) return fromProduct;
+  const target = cats.find((c) => c.parent_id != null && squashKey(c.name) === subKey);
+  return target?.id ?? fromProduct;
 }
 
 /**
@@ -43,9 +80,16 @@ export async function suggestForRequest(deps: AppDeps, input: { title: string; k
   const cats = await db.execute<{ id: number; name: string; parent_id: number | null; keywords: string[] }>(sql`select id, name, parent_id, keywords from categories order by sort_order, id`);
   const exact = exactNameMatches(prods, input.title);
   if (exact.length) {
-    const categoryId = exact.find((p) => p.category_id != null)?.category_id ?? null;
+    const fromProduct = exact.find((p) => p.category_id != null)?.category_id ?? null;
+    const categoryId = resolveSuggestCategoryId(cats, input.title, fromProduct);
+    let picked = exact;
+    if (categoryId != null && categoryId !== fromProduct) {
+      const tKey = squashKey(input.title.trim());
+      const alt = prods.find((p) => p.category_id === categoryId && squashKey(p.name) === tKey);
+      if (alt) picked = [alt, ...exact.filter((p) => p.id !== alt.id)];
+    }
     return {
-      products: exact.map((p) => ({ id: p.id, name: p.name, categoryId: p.category_id })),
+      products: picked.slice(0, MAX_PRODUCTS).map((p) => ({ id: p.id, name: p.name, categoryId: p.category_id })),
       categoryId,
       categoryName: categoryDisplayName(cats, categoryId),
       reason: "تطابق مستقیم با نام محصول",
