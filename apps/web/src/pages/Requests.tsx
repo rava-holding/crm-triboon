@@ -85,7 +85,8 @@ export default function RequestsPage() {
   };
   const list = useQuery({ queryKey: ["requests", "list", listQs.toString()], queryFn: () => api<RequestPageDto>(`/requests?${listQs}`), placeholderData: (prev) => prev });
   const pages = Math.max(1, Math.ceil((list.data?.total ?? 0) / PAGE));
-  const filtered = !!(params.get("q") || status || priority || filter !== "all" || personId || orgFilter);
+  const inArchive = status === "archived";
+  const filtered = !!(params.get("q") || (status && !inArchive) || priority || filter !== "all" || personId || orgFilter || inArchive);
 
   const assignees = useAssignees();
   const orgs = useQuery({ queryKey: ["organizations"], queryFn: () => api<{ id: number; name: string }[]>("/organizations"), enabled: ops, staleTime: 10 * 60_000 });
@@ -95,7 +96,7 @@ export default function RequestsPage() {
   // فیلدهای پنل؛ مسئول عمداً جدا (Me mode و آیکون مسئول) است
   const [draft, setDraft] = useState<string[]>([]);
   const fieldDefs = [
-    { key: "status", param: "status", label: "وضعیت", value: status, options: [{ value: "active", label: "باز و در جریان" }, ...REQUEST_STATUSES.map((st) => ({ value: st, label: REQUEST_STATUS_LABELS[st] })), { value: "archived", label: "آرشیو‌شده" }] },
+    { key: "status", param: "status", label: "وضعیت", value: inArchive ? "" : status, options: [{ value: "active", label: "باز و در جریان" }, ...REQUEST_STATUSES.map((st) => ({ value: st, label: REQUEST_STATUS_LABELS[st] }))] },
     ...(ops ? [{ key: "org", param: "org", label: "سازمان", value: orgFilter, options: (orgs.data ?? []).map((o) => ({ value: String(o.id), label: o.name })) }] : []),
     { key: "priority", param: "priority", label: "اولویت", value: priority, options: PRIORITIES.map((pr) => ({ value: pr, label: PRIORITY_LABELS[pr] })) },
   ];
@@ -121,7 +122,6 @@ export default function RequestsPage() {
   const [cascade, setCascade] = useState(false);
   // آرشیو و بازگردانی برای همهٔ نیازها ممکن است؛ اساین گروهی خودش نیازهای بسته را رد می‌کند
   const selectable = list.data?.items ?? [];
-  const inArchive = status === "archived";
   const allOnPage = selectable.length > 0 && selectable.every((r) => picked.has(r.id));
   const togglePick = (id: number) => setPicked((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const togglePage = () => setPicked((s) => { const n = new Set(s); for (const r of selectable) { if (allOnPage) n.delete(r.id); else n.add(r.id); } return n; });
@@ -129,13 +129,14 @@ export default function RequestsPage() {
     mutationFn: (archived: boolean) => api<{ changed: number }>("/requests/archive-bulk", { method: "POST", body: { requestIds: [...picked], archived } }),
     onSuccess: (r, archived) => {
       for (const k of ["requests", "dashboard", "leads"]) qc.invalidateQueries({ queryKey: [k] });
-      toast(archived ? `${faNum(r.changed)} نیاز آرشیو شد` : `${faNum(r.changed)} نیاز از آرشیو درآمد`, "success");
+      toast(archived ? `${faNum(r.changed)} نیاز آرشیو شد — در تب «آرشیو» می‌بینید` : `${faNum(r.changed)} نیاز از آرشیو درآمد`, "success");
       setPicked(new Set());
+      if (archived && r.changed > 0) setParam("status", "archived");
     },
     onError: (e) => toast(e instanceof ApiError ? e.message : "انجام نشد", "danger"),
   });
   const askArchiveBulk = async () => {
-    const ok = await confirm.yes({ title: `${faNum(picked.size)} نیاز آرشیو شود؟`, message: "نیازها از فهرست‌ها و آمار پنهان می‌شوند و سرنخ‌ها و سابقه می‌مانند. با فیلتر «آرشیو‌شده» می‌توانید برشان گردانید.", confirmLabel: "بله، آرشیو شوند" });
+    const ok = await confirm.yes({ title: `${faNum(picked.size)} نیاز آرشیو شود؟`, message: "نیازها از فهرست فعال و آمار داشبورد پنهان می‌شوند؛ سرنخ‌ها و سابقه می‌مانند. بعد از آرشیو به تب «آرشیو» منتقل می‌شوید.", confirmLabel: "بله، آرشیو شوند" });
     if (ok) archiveBulk.mutate(true);
   };
   const assignBulk = useMutation({
@@ -176,7 +177,8 @@ export default function RequestsPage() {
     <section className="glass rounded-3xl p-4 sm:p-6" aria-labelledby="req-list-title">
       <header className="flex flex-wrap items-center gap-3">
         <h2 id="req-list-title" className="flex items-center gap-2 text-[16px] font-black text-navy-deep">
-          <Inbox size={17} className="text-mint" /> {ops ? "همهٔ نیازها" : "نیازهای سازمان شما"}
+          <Inbox size={17} className="text-mint" />
+          {inArchive ? "نیازهای آرشیو‌شده" : ops ? "همهٔ نیازها" : "نیازهای سازمان شما"}
           {list.data && <span className="text-[12px] font-bold text-mist">({faNum(list.data.total)})</span>}
         </h2>
         {can("requests.create") && !(list.data?.items.length === 0 && !filtered) && (
@@ -185,6 +187,16 @@ export default function RequestsPage() {
       </header>
 
       <div className="mt-4 flex flex-wrap items-center gap-2">
+        <div className="flex shrink-0 rounded-full bg-surface/90 p-0.5 ring-1 ring-navy/8" role="tablist" aria-label="نمای فهرست نیاز">
+          <button type="button" role="tab" aria-selected={!inArchive} onClick={() => inArchive && setParam("status", null)}
+            className={`rounded-full px-3.5 py-1.5 text-[11.5px] font-extrabold transition ${!inArchive ? "bg-mint/15 text-mint-deep shadow-sm" : "text-mist hover:text-navy"}`}>
+            فعال
+          </button>
+          <button type="button" role="tab" aria-selected={inArchive} onClick={() => !inArchive && setParam("status", "archived")}
+            className={`flex items-center gap-1 rounded-full px-3.5 py-1.5 text-[11.5px] font-extrabold transition ${inArchive ? "bg-mint/15 text-mint-deep shadow-sm" : "text-mist hover:text-navy"}`}>
+            <Archive size={12} /> آرشیو
+          </button>
+        </div>
         <div className="relative min-w-[200px] flex-1">
           <Search size={14} className="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 text-mist" />
           <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="جست‌وجوی عنوان یا کد نیاز" aria-label="جست‌وجوی نیاز" className="field rounded-full! py-2.5! pr-10! text-[12.5px]" />
@@ -251,8 +263,10 @@ export default function RequestsPage() {
         {list.isPending && <ListSkeleton rows={6} />}
         {list.isError && <p className="py-8 text-center text-[12px] font-bold text-rose-soft">فهرست بارگذاری نشد. <button onClick={() => list.refetch()} className="underline">تلاش دوباره</button></p>}
         {list.data?.items.length === 0 && (
-          filtered ? (
+          filtered && !inArchive ? (
             <EmptyHint icon={<Inbox size={20} />} text="نیازی با این فیلترها پیدا نشد" />
+          ) : inArchive ? (
+            <EmptyHint icon={<Archive size={20} />} text="نیازی در آرشیو نیست. با انتخاب نیازها و آیکون آرشیو پایین صفحه، آن‌ها را اینجا می‌بینید." />
           ) : (
             <div className="space-y-3 py-6 text-center">
               <EmptyHint icon={<Inbox size={20} />} text="هنوز نیازی ثبت نشده." />

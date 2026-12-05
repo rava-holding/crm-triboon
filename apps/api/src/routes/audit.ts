@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { and, desc, eq, gte, inArray } from "drizzle-orm";
 import { AUDIT_DELETION_ACTIONS } from "@triboon/shared";
-import { auditLog, users } from "../db/schema";
+import { auditLog, barterRequests, suppliers, users } from "../db/schema";
 import type { AppDeps, AppEnv } from "../context";
 import { isUuid } from "../lib/validate";
 import { requireAuth, requirePerm } from "../auth/middleware";
@@ -29,6 +29,46 @@ export function auditRoutes(deps: AppDeps) {
           via === "web" || via === "mcp" ? eq(auditLog.via, via) : undefined,
           since && !Number.isNaN(Date.parse(since)) ? gte(auditLog.at, new Date(since)) : undefined,
         )).orderBy(desc(auditLog.id)).limit(limit).offset(offset);
-      return c.json(rows.map(({ a, actor: name }) => ({ id: a.id, at: a.at.toISOString(), actor: name, action: a.action, entity: a.entity, entityId: a.entityId, via: a.via, tool: a.tool, before: a.before, after: a.after })));
+      let requestTitles = new Map<number, string>();
+      let supplierNames = new Map<string, string>();
+      if (deletions && rows.length) {
+        const reqIds = [...new Set(rows.filter((r) => r.a.entity === "request" && r.a.entityId && /^\d+$/.test(r.a.entityId)).map((r) => Number(r.a.entityId!)))];
+        const supIds = [...new Set(rows.flatMap((r) => {
+          const b = r.a.before as Record<string, unknown> | null;
+          if (r.a.entity === "contact" && typeof b?.supplierId === "string") return [b.supplierId];
+          if (r.a.entity === "supplier" && r.a.entityId && isUuid(r.a.entityId)) return [r.a.entityId];
+          return [];
+        }))];
+        if (reqIds.length) {
+          for (const r of await db.select({ id: barterRequests.id, title: barterRequests.title }).from(barterRequests).where(inArray(barterRequests.id, reqIds))) {
+            requestTitles.set(r.id, r.title);
+          }
+        }
+        if (supIds.length) {
+          for (const s of await db.select({ id: suppliers.id, name: suppliers.name }).from(suppliers).where(inArray(suppliers.id, supIds))) {
+            supplierNames.set(s.id, s.name);
+          }
+        }
+      }
+      const enrichBefore = (a: typeof auditLog.$inferSelect) => {
+        const raw = a.before as Record<string, unknown> | null;
+        if (raw?.title || raw?.name) return a.before;
+        if (a.entity === "request" && a.entityId && /^\d+$/.test(a.entityId)) {
+          const title = requestTitles.get(Number(a.entityId));
+          if (title) return { ...(raw ?? {}), title };
+        }
+        if (a.entity === "supplier" && a.entityId && supplierNames.has(a.entityId)) {
+          return { ...(raw ?? {}), name: supplierNames.get(a.entityId) };
+        }
+        if (a.entity === "contact" && raw && typeof raw.supplierId === "string") {
+          const name = supplierNames.get(raw.supplierId);
+          if (name) return { ...raw, supplierName: name };
+        }
+        return a.before;
+      };
+      return c.json(rows.map(({ a, actor: name }) => ({
+        id: a.id, at: a.at.toISOString(), actor: name, action: a.action, entity: a.entity, entityId: a.entityId, via: a.via, tool: a.tool,
+        before: enrichBefore(a), after: a.after,
+      })));
     });
 }

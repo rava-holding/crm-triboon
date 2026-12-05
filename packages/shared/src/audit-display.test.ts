@@ -10,7 +10,7 @@ describe("formatDeletionRow", () => {
       before: { title: "نیاز تست", status: "open" },
     });
     expect(r.typeLabel).toBe("نیاز");
-    expect(r.detail).toBe("نیاز تست");
+    expect(r.title).toBe("نیاز تست");
   });
 
   it("shows merge source name", () => {
@@ -20,6 +20,16 @@ describe("formatDeletionRow", () => {
       entityId: "x",
       before: { name: "فروشگاه الف", mergedFrom: "y" },
     });
-    expect(r.detail).toBe("فروشگاه الف");
+    expect(r.title).toBe("فروشگاه الف");
+  });
+
+  it("extracts deletion reason separately", () => {
+    const r = formatDeletionRow({
+      action: "unpipeline",
+      entity: "lead",
+      entityId: "x",
+      after: { reason: "تأمین‌کننده پاسخگو نبود" },
+    });
+    expect(r.reason).toBe("تأمین‌کننده پاسخگو نبود");
   });
 });
