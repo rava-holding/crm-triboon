@@ -117,11 +117,15 @@ export default function Discovery() {
     queryFn: () => api<DiscoveryLandingDto>("/discovery/landing"),
     enabled: explicitRequestId === null,
     staleTime: 60_000,
+    retry: 1,
   });
-  const requestId = explicitRequestId ?? landing.data?.autoRequestId ?? undefined;
+  /** تا landing تمام نشود auto اعمال نمی‌شود — وگرنه صفحه اسکلتون می‌ماند */
+  const landingResolved = explicitRequestId !== null || !landing.isPending;
+  const autoRequestId = landingResolved ? (landing.data?.autoRequestId ?? null) : null;
+  const requestId = explicitRequestId ?? autoRequestId ?? undefined;
   /** بدون ?request و بدون کشف تازه (≤۲ روز): فقط منوی انتخاب نیاز */
-  const pickerOnly = explicitRequestId === null && !landing.isPending && !landing.data?.autoRequestId;
-  const showWorkspace = !!requestId && !pickerOnly;
+  const pickerOnly = explicitRequestId === null && autoRequestId === null;
+  const showWorkspace = explicitRequestId !== null || autoRequestId !== null;
   const req = useQuery({ queryKey: ["requests", requestId], queryFn: () => api<RequestDetailDto>(`/requests/${requestId}`), enabled: !!requestId });
   // پروفایل امتیازدهی انتخاب‌شده (به یاد می‌ماند) و تغییرات فقط برای همین جست‌وجو
   const [profileId, setProfileIdState] = useState<number | null>(() => { try { return Number(localStorage.getItem("discovery.profile")) || null; } catch { return null; } });
@@ -222,10 +226,9 @@ export default function Discovery() {
   useEffect(() => { setPicked(new Set()); setDetail(null); setQ(""); setOverrides(emptyOverrides); setOriginFilter("all"); }, [requestId]);
   // کشف اخیر کاربر (حداکثر ۲ روز) در آدرس می‌آید؛ قدیمی‌تر یا بدون کشف = فقط منوی انتخاب
   useEffect(() => {
-    if (explicitRequestId !== null || landing.isPending) return;
-    const auto = landing.data?.autoRequestId;
-    if (auto) setParams({ request: String(auto) }, { replace: true });
-  }, [explicitRequestId, landing.isPending, landing.data?.autoRequestId, setParams]);
+    if (explicitRequestId !== null || !landingResolved) return;
+    if (autoRequestId) setParams({ request: String(autoRequestId) }, { replace: true });
+  }, [explicitRequestId, landingResolved, autoRequestId, setParams]);
   // انتخاب‌هایی که دیگر در فهرست دیده نمی‌شوند (جست‌وجو/حداقل امتیاز) از انتخاب خارج می‌شوند
   useEffect(() => {
     if (cands.isPlaceholderData || web.isPending) return;
@@ -378,6 +381,14 @@ export default function Discovery() {
     return base.map((x) => ({ value: String(x.id), label: x.title }));
   }, [requests.data, r]);
 
+  if (requests.isPending) {
+    return (
+      <motion.div className="flex justify-center py-16" initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
+        <Loader2 size={28} className="animate-spin text-mist" aria-label="در حال بارگذاری" />
+      </motion.div>
+    );
+  }
+
   if (requests.data?.length === 0) {
     return (
       <div className="space-y-3 text-center">
@@ -387,20 +398,54 @@ export default function Discovery() {
     );
   }
 
+  const pickerHint = !landingResolved
+    ? "نیازی را انتخاب کنید تا نتایج کشف یا شروع کشف جدید را ببینید."
+    : landing.data?.hasAny
+      ? "آخرین کشف شما بیش از دو روز پیش بوده؛ یک نیاز انتخاب کنید."
+      : "هنوز کشفی انجام نداده‌اید؛ یک نیاز انتخاب کنید و «شروع کشف» را بزنید.";
+
+  if (pickerOnly) {
+    const pick = (v: string) => v && setParams({ request: v }, { replace: true });
+    return (
+      <motion.div className="mx-auto max-w-lg space-y-6 py-6 sm:py-10" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }}>
+        <section className="glass rounded-3xl p-6 sm:p-8 text-center">
+          <motion.div className="mx-auto mb-4 grid size-14 place-items-center rounded-2xl bg-vio/15 text-vio" initial={{ scale: 0.92 }} animate={{ scale: 1 }}>
+            <Radar size={28} strokeWidth={2} />
+          </motion.div>
+          <h2 className="text-[17px] font-black text-navy-deep">کشف تأمین‌کننده</h2>
+          <p className="mt-2 text-[12.5px] font-bold leading-7 text-mist">{pickerHint}</p>
+          <div className="mx-auto mt-6 max-w-sm text-start">
+            <Combobox value="" ariaLabel="انتخاب نیاز برای کشف" placeholder="جست‌وجو یا انتخاب نیاز…" onChange={pick} options={needOptions} />
+          </div>
+          {landing.isFetching && !landing.isPending && (
+            <p className="mt-3 flex items-center justify-center gap-1.5 text-[10px] font-bold text-mist">
+              <Loader2 size={12} className="animate-spin" /> به‌روزرسانی…
+            </p>
+          )}
+        </section>
+        <p className="text-center text-[11px] font-bold text-mist">
+          <Link to="/request#new" className="text-vio hover:underline">ثبت نیاز جدید</Link>
+          <span className="mx-2 text-navy/20">·</span>
+          نیازهایی که قبلاً کشف داشته‌اند در فهرست بالا می‌آیند.
+        </p>
+      </motion.div>
+    );
+  }
+
   return (
     <div className="space-y-5">
       <section className="glass rounded-3xl p-4 sm:p-5">
         <div className="flex flex-wrap items-center gap-3">
           {(() => {
             const pick = (v: string) => v && setParams({ request: v }, { replace: true });
-            const fixed = !pickerOnly && !!params.get("request") && !!r;
+            const fixed = !!params.get("request") && !!r;
             return (
               <>
                 {fixed ? (
                   <h2 className="min-w-0 truncate text-[16px] font-black text-navy-deep">{r!.title}</h2>
                 ) : (
-                  <div className={pickerOnly ? "w-full max-w-md" : "min-w-[220px] max-w-xs flex-1"}>
-                    <Combobox value={String(requestId ?? "")} ariaLabel="نیاز" placeholder={pickerOnly ? "کدام نیاز را می‌خواهید ببینید؟" : "انتخاب نیاز"} onChange={pick} options={needOptions} />
+                  <div className="min-w-[220px] max-w-xs flex-1">
+                    <Combobox value={String(requestId ?? "")} ariaLabel="نیاز" placeholder="انتخاب نیاز" onChange={pick} options={needOptions} />
                   </div>
                 )}
                 {showWorkspace && (
@@ -439,12 +484,6 @@ export default function Discovery() {
           </div>
         )}
       </section>
-
-      {explicitRequestId === null && landing.isPending && <ListSkeleton rows={2} />}
-
-      {pickerOnly && (
-        <EmptyHint icon={<Radar size={26} />} text={landing.data?.hasAny ? "آخرین کشف شما بیش از دو روز پیش بوده؛ برای دیدن نتایج یا شروع کشف، یک نیاز از منوی بالا انتخاب کنید." : "هنوز کشفی انجام نداده‌اید؛ برای شروع، یک نیاز از منوی بالا انتخاب کنید."} />
-      )}
 
       {showWorkspace && req.data && !req.data.products.length && !req.data.categoryId && !requestInfoGap(req.data).low && (
         <p className="text-[11px] font-bold leading-6 text-mist"><b className="block text-gold-deep">این نیاز محصول ندارد؛ پیشنهادها فقط از روی سابقهٔ تماس و توافق‌اند و ممکن است بی‌ربط باشند. برای نتیجهٔ دقیق‌تر محصول را مشخص کنید یا جست‌وجو کنید.</b></p>
