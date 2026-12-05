@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Archive, ArchiveRestore, ChevronDown, ChevronLeft, ChevronRight, ClipboardList, Inbox, Plus, Radar, Search, SquarePen, UserRoundPlus, Users, X, ListFilter, ArrowUp, ArrowDown, ArrowUpDown, Sparkles, Loader2 } from "lucide-react";
 import {
@@ -19,6 +19,7 @@ import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 
 const STATUS_TONE: Record<RequestStatus, string> = { open: "sky", in_progress: "navy", done: "growth", cancelled: "rose" };
 const PAGE = 30;
+const MIN_SUGGEST_TITLE = 2;
 
 /** سرستون قابل‌مرتب‌سازی؛ فلش فقط روی ستون فعال یا با هاور دیده می‌شود. */
 function SortHead({ id, label, sortKey, dir, onSort }: { id: string; label: string; sortKey: string; dir: "asc" | "desc"; onSort: (k: string) => void }) {
@@ -423,11 +424,11 @@ function NewRequestForm({ onDirty, onCancel }: { onDirty: (d: boolean) => void; 
   // محصولی که در کاتالوگ نبود و هوش مصنوعی ساختنش را پیشنهاد داده؛ فقط با تأیید کاربر ساخته می‌شود
   const [proposal, setProposal] = useState<{ name: string; categoryId: number | null; categoryName: string | null } | null>(null);
   const [propName, setPropName] = useState("");
-  /** بعد از blur عنوان و حداقل ۴ حرف؛ تا آن لحظه دکمه و پیشنهاد خودکار خاموش است */
-  const [canSuggest, setCanSuggest] = useState(false);
   const titleAtBlur = useRef("");
   const aiSnapshot = useRef<{ productIds: number[]; categoryId: string } | null>(null);
-  const catalogManual = useRef(false);
+  const productManual = useRef(false);
+  const categoryManual = useRef(false);
+  const [pinnedCategory, setPinnedCategory] = useState<{ value: string; label: string } | null>(null);
   useEffect(() => { setPropName(proposal?.name ?? ""); }, [proposal]);
 
   const clearAiSuggest = () => {
@@ -453,28 +454,31 @@ function NewRequestForm({ onDirty, onCancel }: { onDirty: (d: boolean) => void; 
     onError: (e) => toast(e instanceof ApiError ? e.message : "محصول ساخته نشد", "danger"),
   });
 
-  type SuggestResult = { products: ProductLite[]; categoryId: number | null; reason: string | null; proposal?: { name: string; categoryId: number | null; categoryName: string | null } | null };
+  type SuggestResult = { products: ProductLite[]; categoryId: number | null; categoryName?: string | null; reason: string | null; proposal?: { name: string; categoryId: number | null; categoryName: string | null } | null };
+  const pinCategoryOption = (id: number | null, label: string | null | undefined) => {
+    if (id == null || !label) { setPinnedCategory(null); return; }
+    const value = String(id);
+    setPinnedCategory({ value, label });
+  };
   const applySuggest = (r: SuggestResult, silent: boolean) => {
-    if (catalogManual.current) {
-      setProposal(r.proposal ?? null);
-      if (r.proposal) setAiNote(r.reason ?? "پیشنهاد محصول تازه در کاتالوگ");
-      return;
-    }
     clearAiSuggest();
     setProposal(r.proposal ?? null);
     const addedIds: number[] = [];
-    setPicked((cur) => {
-      const have = new Set(cur.map((p) => p.id));
-      const fresh = r.products.filter((p) => !have.has(p.id));
-      addedIds.push(...fresh.map((p) => p.id));
-      return fresh.length ? [...cur, ...fresh] : cur;
-    });
+    if (!productManual.current) {
+      setPicked((cur) => {
+        const have = new Set(cur.map((p) => p.id));
+        const fresh = r.products.filter((p) => !have.has(p.id));
+        addedIds.push(...fresh.map((p) => p.id));
+        return fresh.length ? [...cur, ...fresh] : cur;
+      });
+    }
     let cat = "";
-    if (ops && r.categoryId != null) {
+    if (ops && !categoryManual.current && r.categoryId != null) {
       cat = String(r.categoryId);
       setCategoryId(cat);
+      pinCategoryOption(r.categoryId, r.categoryName ?? r.proposal?.categoryName);
     }
-    aiSnapshot.current = { productIds: addedIds, categoryId: cat };
+    aiSnapshot.current = { productIds: productManual.current ? [] : addedIds, categoryId: cat };
     const ok = addedIds.length > 0 || !!cat || !!r.proposal;
     if (!ok) {
       setAiNote(null);
@@ -492,8 +496,9 @@ function NewRequestForm({ onDirty, onCancel }: { onDirty: (d: boolean) => void; 
   });
 
   const lastSuggestedKey = useRef("");
+  const titleReady = title.trim().length >= MIN_SUGGEST_TITLE && title.trim() === titleAtBlur.current.trim();
   const runSuggest = (silent: boolean, force = false) => {
-    if (title.trim().length < 4 || suggest.isPending) return;
+    if (title.trim().length < MIN_SUGGEST_TITLE || suggest.isPending) return;
     const key = `${title.trim()}\0${kind}`;
     if (!force && key === lastSuggestedKey.current && aiSnapshot.current) return;
     lastSuggestedKey.current = key;
@@ -504,17 +509,15 @@ function NewRequestForm({ onDirty, onCancel }: { onDirty: (d: boolean) => void; 
     setTitle(v);
     if (v.trim() !== titleAtBlur.current.trim()) {
       clearAiSuggest();
-      setCanSuggest(false);
       lastSuggestedKey.current = "";
     }
   };
 
   const onTitleBlur = () => {
-    const t = title.trim();
     titleAtBlur.current = title;
-    if (t.length < 4) { setCanSuggest(false); return; }
-    setCanSuggest(true);
-    if (!catalogManual.current) runSuggest(true);
+    const t = title.trim();
+    if (t.length < MIN_SUGGEST_TITLE) return;
+    runSuggest(true);
   };
 
   const dirty = !!(title.trim() || picked.length || categoryId || qty.trim() || value || orgId || description.trim() || links.length || files.length);
@@ -523,11 +526,12 @@ function NewRequestForm({ onDirty, onCancel }: { onDirty: (d: boolean) => void; 
   useDraftSave(draftKey, { title, products: picked, categoryId, qty, value, purpose, priority, kind, dueDate, orgId, description, links } satisfies Draft,
     !(dirty || purpose || kind || dueDate || priority !== "medium"));
   const resetAll = () => {
-    catalogManual.current = false;
+    productManual.current = false;
+    categoryManual.current = false;
     aiSnapshot.current = null;
     titleAtBlur.current = "";
     lastSuggestedKey.current = "";
-    setCanSuggest(false);
+    setPinnedCategory(null);
     clearDraft(draftKey); setRestored(false);
     setTitle(""); setPicked([]); setCategoryId(""); setQty(""); setValue(""); setPurpose(""); setPriority("medium"); setKind(""); setDueDate(""); setOrgId(""); setDescription(""); setLinks([]);
     setProposal(null); setAiNote(null);
@@ -578,7 +582,7 @@ function NewRequestForm({ onDirty, onCancel }: { onDirty: (d: boolean) => void; 
   };
 
   const pickProducts = (list: ProductLite[]) => {
-    catalogManual.current = true;
+    productManual.current = true;
     aiSnapshot.current = null;
     setPicked(list);
     setDup(null);
@@ -588,6 +592,19 @@ function NewRequestForm({ onDirty, onCancel }: { onDirty: (d: boolean) => void; 
     const cat = list.find((p) => p.categoryId != null)?.categoryId;
     if (cat != null && !categoryId) setCategoryId(String(cat));
   };
+
+  const needCategoryOptions = useMemo(() => {
+    const base = [{ value: "", label: "— بدون دسته —" }, ...categoryOptions(filters.data?.categories ?? [])];
+    if (pinnedCategory && !base.some((o) => o.value === pinnedCategory.value)) base.push(pinnedCategory);
+    if (categoryId && !base.some((o) => o.value === categoryId)) {
+      const fromList = filters.data?.categories.find((c) => String(c.id) === categoryId);
+      if (fromList) {
+        const parent = fromList.parentId != null ? filters.data?.categories.find((c) => c.id === fromList.parentId) : null;
+        base.push({ value: categoryId, label: parent ? `${parent.name} › ${fromList.name}` : fromList.name });
+      }
+    }
+    return base;
+  }, [filters.data?.categories, pinnedCategory, categoryId]);
 
   const submit = (e: React.FormEvent, allowDuplicate = false) => {
     e.preventDefault();
@@ -620,9 +637,9 @@ function NewRequestForm({ onDirty, onCancel }: { onDirty: (d: boolean) => void; 
       )}
       <Field label="نام کالا یا خدمت" required error={err?.fields?.title}
         hint={suggest.isPending ? "در حال پیشنهاد محصول و دسته از روی عنوان…"
-          : canSuggest && aiNote ? "پیشنهاد هوشمند اعمال شد؛ با ویرایش عنوان دوباره پاک می‌شود"
-          : title.trim().length > 0 && title.trim().length < 4 ? "حداقل ۴ حرف بنویسید، بعد خارج از فیلد کلیک کنید"
-          : title.trim().length >= 4 && !canSuggest ? "برای پیشنهاد هوشمند، از این فیلد خارج شوید (کلیک جای دیگر)"
+          : titleReady && aiNote ? "پیشنهاد هوشمند اعمال شد؛ با ویرایش عنوان دوباره پاک می‌شود"
+          : title.trim().length > 0 && title.trim().length < MIN_SUGGEST_TITLE ? `حداقل ${faNum(MIN_SUGGEST_TITLE)} حرف بنویسید، بعد خارج از فیلد کلیک کنید`
+          : title.trim().length >= MIN_SUGGEST_TITLE && !titleReady ? "برای پیشنهاد هوشمند، از این فیلد خارج شوید (کلیک جای دیگر)"
           : undefined}>
         <input value={title} onChange={(e) => onTitleChange(e.target.value)} onBlur={onTitleBlur} className="field" placeholder="مثلاً: لیوان" autoFocus />
       </Field>
@@ -633,7 +650,7 @@ function NewRequestForm({ onDirty, onCancel }: { onDirty: (d: boolean) => void; 
             options={PRIORITIES.map((p) => ({ value: p, label: PRIORITY_LABELS[p] }))} />
         </Field>
         <Field label="نوع" hint="اختیاری">
-          <ChipChoice value={kind} onChange={(v) => { setKind(v as RequestKind | ""); clearAiSuggest(); setCanSuggest(false); }} ariaLabel="نوع نیاز" allowClear
+          <ChipChoice value={kind} onChange={(v) => { setKind(v as RequestKind | ""); clearAiSuggest(); titleAtBlur.current = ""; lastSuggestedKey.current = ""; }} ariaLabel="نوع نیاز" allowClear
             options={REQUEST_KINDS.map((k) => ({ value: k, label: REQUEST_KIND_LABELS[k] }))} />
         </Field>
       </div>
@@ -643,8 +660,8 @@ function NewRequestForm({ onDirty, onCancel }: { onDirty: (d: boolean) => void; 
           <ProductPicker value={picked} onChange={pickProducts} />
           <ProductCategoryPick productId={picked.at(-1)?.id ?? null} />
           <div className="mt-2 flex flex-wrap items-center gap-2">
-            <button type="button" onClick={() => runSuggest(false, true)} disabled={!canSuggest || suggest.isPending || title.trim().length < 4}
-              title={!canSuggest ? "اول عنوان را کامل کنید و از فیلد خارج شوید" : title.trim().length < 4 ? "حداقل ۴ حرف در عنوان" : "دوباره از روی عنوان و نوع نیاز پیشنهاد بگیر"}
+            <button type="button" onClick={() => runSuggest(false, true)} disabled={!titleReady || suggest.isPending || title.trim().length < MIN_SUGGEST_TITLE}
+              title={!titleReady ? "اول عنوان را بنویسید و از فیلد خارج شوید" : "دوباره از روی عنوان و نوع نیاز پیشنهاد بگیر"}
               className="inline-flex items-center gap-1.5 rounded-full border border-mint/40 bg-mint/10 px-3 py-1 text-[11.5px] font-extrabold text-mint-deep transition hover:bg-mint/20 disabled:cursor-not-allowed disabled:opacity-50">
               {suggest.isPending ? <Loader2 size={12} className="animate-spin" /> : <Sparkles size={12} />}
               پیشنهاد هوشمند
@@ -677,7 +694,12 @@ function NewRequestForm({ onDirty, onCancel }: { onDirty: (d: boolean) => void; 
       </div>
       {ops && (
         <Field label="دستهٔ نیاز" tip="با انتخاب محصول خودکار پر می‌شود و تأمین‌کننده‌های هم‌دسته را پیشنهاد می‌دهد." hint="اختیاری · با محصول انتخابی پر می‌شود؛ برای تطابق هم‌دسته">
-          <Select value={categoryId} onChange={(v) => { catalogManual.current = true; aiSnapshot.current = null; setCategoryId(v); }} ariaLabel="دستهٔ نیاز" placeholder="— بدون دسته —" options={[{ value: "", label: "— بدون دسته —" }, ...categoryOptions(filters.data?.categories ?? [])]} />
+          <Select value={categoryId} onChange={(v) => {
+            setCategoryId(v);
+            categoryManual.current = !!v;
+            if (v) aiSnapshot.current = null;
+            else categoryManual.current = false;
+          }} ariaLabel="دستهٔ نیاز" placeholder="— بدون دسته —" options={needCategoryOptions} />
         </Field>
       )}
       {picked.length > 0 && <p className="-mt-1 text-[10.5px] font-bold leading-5 text-mist">محصولات و دسته برای تطابق تأمین‌کننده‌اند؛ کشف با عنوان نیاز و بعد نام و کلیدواژهٔ محصولات جست‌وجو می‌کند، پس عنوان را دقیق بنویسید.</p>}
