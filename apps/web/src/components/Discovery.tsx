@@ -6,7 +6,7 @@ import { useNavigate, useSearchParams, Link } from "react-router";
 import { ArrowLeftRight, BarChart3, ChevronDown, CircleAlert, Pencil, Bookmark, CalendarClock, Check, CheckCheck, ClipboardList, ExternalLink, Globe, Ban, EyeOff, ListChecks, ListPlus, Loader2, LogOut, Package, Radar, RefreshCw, Search, Sparkles, Undo2, Users, Wallet, X } from "lucide-react";
 import { DiscoveryResultMenu, type DiscoveryMenuItem } from "./DiscoveryResultMenu";
 import { UnpipelineModal } from "./UnpipelineModal";
-import { PRIORITY_LABELS, stageById, faNum, requestInfoGap, fmtShort, formatJalali, isoToJalali, aiCriteria, compareDiscoveryListItems, defaultScoringConfig, DISCOVERY_ORIGIN_CARD_LABEL, DISCOVERY_ORIGIN_FILTER_LABEL, hasDiscoveryNeedEvidence, type BarterOrg, type BreakdownItem, type CandidateOrigin, type JobCostDetail, type JobProgress, type CandidateDto, type CompanyProfileDto, type RequestDetailDto, type RequestItemDto, type ScoringOverrides, type SeoFacts } from "@triboon/shared";
+import { PRIORITY_LABELS, stageById, faNum, requestInfoGap, fmtShort, formatJalali, isoToJalali, aiCriteria, compareDiscoveryListItems, defaultScoringConfig, DISCOVERY_ORIGIN_CARD_LABEL, DISCOVERY_ORIGIN_FILTER_LABEL, hasDiscoveryNeedEvidence, type DiscoveryLandingDto, type BarterOrg, type BreakdownItem, type CandidateOrigin, type JobCostDetail, type JobProgress, type CandidateDto, type CompanyProfileDto, type RequestDetailDto, type RequestItemDto, type ScoringOverrides, type SeoFacts } from "@triboon/shared";
 import { api, ApiError } from "../lib/api";
 import { useConfirm } from "./ConfirmDialog";
 import { useApp } from "../lib/store";
@@ -111,7 +111,17 @@ export default function Discovery() {
 
   // فقط نیازهای باز و در جریان کشف لازم دارند
   const requests = useQuery({ queryKey: ["requests", "picker", "active"], queryFn: () => api<RequestItemDto[]>("/requests?status=active&limit=500") });
-  const requestId = Number(params.get("request")) || requests.data?.[0]?.id;
+  const explicitRequestId = (() => { const p = params.get("request"); if (!p) return null; const n = Number(p); return n > 0 ? n : null; })();
+  const landing = useQuery({
+    queryKey: ["discovery", "landing"],
+    queryFn: () => api<DiscoveryLandingDto>("/discovery/landing"),
+    enabled: explicitRequestId === null,
+    staleTime: 60_000,
+  });
+  const requestId = explicitRequestId ?? landing.data?.autoRequestId ?? undefined;
+  /** بدون ?request و بدون کشف تازه (≤۲ روز): فقط منوی انتخاب نیاز */
+  const pickerOnly = explicitRequestId === null && !landing.isPending && !landing.data?.autoRequestId;
+  const showWorkspace = !!requestId && !pickerOnly;
   const req = useQuery({ queryKey: ["requests", requestId], queryFn: () => api<RequestDetailDto>(`/requests/${requestId}`), enabled: !!requestId });
   // پروفایل امتیازدهی انتخاب‌شده (به یاد می‌ماند) و تغییرات فقط برای همین جست‌وجو
   const [profileId, setProfileIdState] = useState<number | null>(() => { try { return Number(localStorage.getItem("discovery.profile")) || null; } catch { return null; } });
@@ -210,8 +220,12 @@ export default function Discovery() {
 
   // با تغییر نیاز، همه‌چیز مربوط به نیاز قبلی ریست می‌شود
   useEffect(() => { setPicked(new Set()); setDetail(null); setQ(""); setOverrides(emptyOverrides); setOriginFilter("all"); }, [requestId]);
-  // نیاز پیش‌فرض در آدرس نوشته می‌شود تا با تغییر فهرست نیازها صفحه بی‌صدا به نیاز دیگری نپرد
-  useEffect(() => { if (!params.get("request") && requests.data?.[0]) setParams({ request: String(requests.data[0].id) }, { replace: true }); }, [params, requests.data, setParams]);
+  // کشف اخیر کاربر (حداکثر ۲ روز) در آدرس می‌آید؛ قدیمی‌تر یا بدون کشف = فقط منوی انتخاب
+  useEffect(() => {
+    if (explicitRequestId !== null || landing.isPending) return;
+    const auto = landing.data?.autoRequestId;
+    if (auto) setParams({ request: String(auto) }, { replace: true });
+  }, [explicitRequestId, landing.isPending, landing.data?.autoRequestId, setParams]);
   // انتخاب‌هایی که دیگر در فهرست دیده نمی‌شوند (جست‌وجو/حداقل امتیاز) از انتخاب خارج می‌شوند
   useEffect(() => {
     if (cands.isPlaceholderData || web.isPending) return;
@@ -353,6 +367,17 @@ export default function Discovery() {
   const r = req.data;
   const canManageResults = !!r?.canEdit;
 
+  const needOptions = useMemo(() => {
+    const base = [...(requests.data ?? []), ...(r && !requests.data?.some((x) => x.id === r.id) ? [r] : [])];
+    base.sort((a, b) => {
+      const ad = a.discovery?.discoveryCompleted || a.discovery?.discoveryRunning ? 1 : 0;
+      const bd = b.discovery?.discoveryCompleted || b.discovery?.discoveryRunning ? 1 : 0;
+      if (bd !== ad) return bd - ad;
+      return a.title.localeCompare(b.title, "fa");
+    });
+    return base.map((x) => ({ value: String(x.id), label: x.title }));
+  }, [requests.data, r]);
+
   if (requests.data?.length === 0) {
     return (
       <div className="space-y-3 text-center">
@@ -367,41 +392,41 @@ export default function Discovery() {
       <section className="glass rounded-3xl p-4 sm:p-5">
         <div className="flex flex-wrap items-center gap-3">
           {(() => {
-            const options = [...(requests.data ?? []), ...(r && !requests.data?.some((x) => x.id === r.id) ? [r] : [])].map((x) => ({ value: String(x.id), label: x.title }));
             const pick = (v: string) => v && setParams({ request: v }, { replace: true });
-            // نیاز از قبل مشخص (از صفحهٔ نیاز یا لینک): عنوان تیتر ساده است و دو آیکون کنار جست‌وجو؛ بدون نیاز، انتخاب‌گر کامل
-            const fixed = !!params.get("request") && !!r;
+            const fixed = !pickerOnly && !!params.get("request") && !!r;
             return (
               <>
                 {fixed ? (
                   <h2 className="min-w-0 truncate text-[16px] font-black text-navy-deep">{r!.title}</h2>
                 ) : (
-                  <div className="min-w-[220px] max-w-xs flex-1">
-                    <Combobox value={String(requestId ?? "")} ariaLabel="نیاز" placeholder="انتخاب نیاز" onChange={pick} options={options} />
+                  <div className={pickerOnly ? "w-full max-w-md" : "min-w-[220px] max-w-xs flex-1"}>
+                    <Combobox value={String(requestId ?? "")} ariaLabel="نیاز" placeholder={pickerOnly ? "کدام نیاز را می‌خواهید ببینید؟" : "انتخاب نیاز"} onChange={pick} options={needOptions} />
                   </div>
                 )}
-                <div className="ms-auto flex w-full items-center gap-2 sm:w-auto">
-                  <div className="relative min-w-0 flex-1 sm:w-72 sm:flex-none">
-                    <Search size={14} className="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 text-mist/60" />
-                    <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="جست‌وجو در نتایج (نام یا دامنه)…" aria-label="جست‌وجو در نتایج" className="field rounded-full! py-2! pr-10! text-[12px]" />
+                {showWorkspace && (
+                  <div className="ms-auto flex w-full items-center gap-2 sm:w-auto">
+                    <div className="relative min-w-0 flex-1 sm:w-72 sm:flex-none">
+                      <Search size={14} className="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 text-mist/60" />
+                      <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="جست‌وجو در نتایج (نام یا دامنه)…" aria-label="جست‌وجو در نتایج" className="field rounded-full! py-2! pr-10! text-[12px]" />
+                    </div>
+                    {fixed && (
+                      <HoverTip text="تغییر نیاز">
+                        <span><Combobox value={String(requestId ?? "")} ariaLabel="تغییر نیاز" placeholder="انتخاب نیاز" onChange={pick} options={needOptions} iconTrigger={<ArrowLeftRight size={14} />} /></span>
+                      </HoverTip>
+                    )}
+                    <ScoringRunPanel profileId={profileId} onProfile={setProfileId} overrides={overrides} onOverrides={setOverrides} />
+                    {r && (
+                      <HoverTip align="end" text="صفحهٔ پیگیری نیاز">
+                        <Link to={`/request/${r.id}`} aria-label="صفحهٔ پیگیری نیاز" className="grid size-9 place-items-center rounded-full bg-surface text-mist transition hover:bg-vio hover:text-ink"><ClipboardList size={15} /></Link>
+                      </HoverTip>
+                    )}
                   </div>
-                  {fixed && (
-                    <HoverTip text="تغییر نیاز">
-                      <span><Combobox value={String(requestId ?? "")} ariaLabel="تغییر نیاز" placeholder="انتخاب نیاز" onChange={pick} options={options} iconTrigger={<ArrowLeftRight size={14} />} /></span>
-                    </HoverTip>
-                  )}
-                  <ScoringRunPanel profileId={profileId} onProfile={setProfileId} overrides={overrides} onOverrides={setOverrides} />
-                  {r && (
-                    <HoverTip align="end" text="صفحهٔ پیگیری نیاز">
-                      <Link to={`/request/${r.id}`} aria-label="صفحهٔ پیگیری نیاز" className="grid size-9 place-items-center rounded-full bg-surface text-mist transition hover:bg-vio hover:text-ink"><ClipboardList size={15} /></Link>
-                    </HoverTip>
-                  )}
-                </div>
+                )}
               </>
             );
           })()}
         </div>
-        {r && (
+        {showWorkspace && r && (
           <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1.5 border-t border-navy/8 pt-3 text-[11.5px] font-bold text-mist">
             {r.organization && <Chip tone="navy">{r.organization}</Chip>}
             {r.products.filter((p) => p.name !== r.title).map((p) => <Chip key={p.id} tone="mist">{p.name}</Chip>)}
@@ -415,17 +440,23 @@ export default function Discovery() {
         )}
       </section>
 
-      {req.data && !req.data.products.length && !req.data.categoryId && !requestInfoGap(req.data).low && (
+      {explicitRequestId === null && landing.isPending && <ListSkeleton rows={2} />}
+
+      {pickerOnly && (
+        <EmptyHint icon={<Radar size={26} />} text={landing.data?.hasAny ? "آخرین کشف شما بیش از دو روز پیش بوده؛ برای دیدن نتایج یا شروع کشف، یک نیاز از منوی بالا انتخاب کنید." : "هنوز کشفی انجام نداده‌اید؛ برای شروع، یک نیاز از منوی بالا انتخاب کنید."} />
+      )}
+
+      {showWorkspace && req.data && !req.data.products.length && !req.data.categoryId && !requestInfoGap(req.data).low && (
         <p className="text-[11px] font-bold leading-6 text-mist"><b className="block text-gold-deep">این نیاز محصول ندارد؛ پیشنهادها فقط از روی سابقهٔ تماس و توافق‌اند و ممکن است بی‌ربط باشند. برای نتیجهٔ دقیق‌تر محصول را مشخص کنید یا جست‌وجو کنید.</b></p>
       )}
 
-      {req.data?.archivedAt && <p className="rounded-xl bg-surface px-3 py-2 text-[11.5px] font-bold text-mist">این نیاز آرشیو شده است؛ برای کشف و افزودن سرنخ ابتدا از آرشیو درش بیاورید.</p>}
-      {req.data && !req.data.archivedAt && <NeedMoreInfo r={req.data} />}
+      {showWorkspace && req.data?.archivedAt && <p className="rounded-xl bg-surface px-3 py-2 text-[11.5px] font-bold text-mist">این نیاز آرشیو شده است؛ برای کشف و افزودن سرنخ ابتدا از آرشیو درش بیاورید.</p>}
+      {showWorkspace && req.data && !req.data.archivedAt && <NeedMoreInfo r={req.data} />}
 
-      {requestId && <WebDiscovery requestId={requestId} profileId={eff.profile?.id ?? null} overrides={overrides} q={web} />}
+      {showWorkspace && requestId && <WebDiscovery requestId={requestId} profileId={eff.profile?.id ?? null} overrides={overrides} q={web} />}
 
       {/* فهرست واحد: تأمین‌کنندهٔ داخلی و نتیجهٔ کشف از وب با یک کارت و یک دکمهٔ «افزودن به پایپ‌لاین» */}
-      {(web.isPending && !items.length) ? <ListSkeleton rows={4} /> : items.length === 0 && !web.data ? (
+      {showWorkspace && ((web.isPending && !items.length) ? <ListSkeleton rows={4} /> : items.length === 0 && !web.data ? (
         <EmptyHint icon={<Radar size={22} />} text={debounced ? "با این جست‌وجو چیزی پیدا نشد." : "هنوز کشفی انجام نشده؛ «شروع کشف» را بزنید تا تأمین‌کننده‌های قبلی و فروشگاه‌های وب پیشنهاد شوند."} />
       ) : (
         <>
@@ -587,9 +618,9 @@ export default function Discovery() {
           </div>
           )}
         </>
-      )}
+      ))}
 
-      {picked.size > 0 && (
+      {showWorkspace && picked.size > 0 && (
         <div className="sticky bottom-24 z-30 flex justify-center gap-2 lg:bottom-6">
           {originFilter === "hidden" ? (
             <button type="button" onClick={() => unhideResults.mutate([...picked].map((k) => k))} disabled={unhideResults.isPending} className="btn-triboon px-6 py-3 text-[13px] shadow-xl">

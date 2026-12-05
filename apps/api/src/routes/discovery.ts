@@ -2,7 +2,7 @@ import { searchCreditsEstimate } from "../discovery/search-usage";
 import { Hono } from "hono";
 import { and, desc, eq, inArray, isNotNull, or, sql } from "drizzle-orm";
 import { z } from "zod";
-import { aiCriteria, applyOverrides, can, sanitizeConfig, squashKey, type BarterOrg, type ScoringOverrides, type SeoFacts, type SupplierDataSource, type SupplierEvidenceReview } from "@triboon/shared";
+import { aiCriteria, applyOverrides, can, isDiscoveryLandingFresh, sanitizeConfig, squashKey, type BarterOrg, type ScoringOverrides, type SeoFacts, type SupplierDataSource, type SupplierEvidenceReview } from "@triboon/shared";
 import { barterRequests, companyProfiles, discoveryCandidates, discoveryJobs, discoverySourceRuns, leads, products, suppliers } from "../db/schema";
 import { assertCanManageDiscoveryResults, hideDiscoveryResults, hiddenDomainsForRequest, listHiddenDiscoveryResults, unhideDiscoveryByKeys } from "../lib/discovery-hide";
 import { fail, parseBody, type AppDeps, type AppEnv } from "../context";
@@ -314,6 +314,29 @@ export function discoveryRoutes(deps: AppDeps) {
         };
       }).sort((a, b) => b.suggested - a.suggested);
       return c.json({ days, rows });
+    })
+
+    /** آخرین کشف همین کاربر برای باز شدن پیش‌فرض صفحه (حداکثر ۲ روز). */
+    .get("/landing", async (c) => {
+      const userId = c.var.user.id;
+      const [row] = await db
+        .select({
+          requestId: discoveryJobs.requestId,
+          lastAt: sql<Date>`coalesce(${discoveryJobs.finishedAt}, ${discoveryJobs.startedAt})`,
+        })
+        .from(discoveryJobs)
+        .where(eq(discoveryJobs.startedBy, userId))
+        .orderBy(desc(sql`coalesce(${discoveryJobs.finishedAt}, ${discoveryJobs.startedAt})`))
+        .limit(1);
+      if (!row) return c.json({ hasAny: false, lastRequestId: null, lastAt: null, autoRequestId: null });
+      const lastAt = row.lastAt.toISOString();
+      const fresh = isDiscoveryLandingFresh(lastAt);
+      return c.json({
+        hasAny: true,
+        lastRequestId: row.requestId,
+        lastAt,
+        autoRequestId: fresh ? row.requestId : null,
+      });
     })
 
     /** تاریخچهٔ اجراهای کشف یک نیاز (تازه‌ترین اول). */

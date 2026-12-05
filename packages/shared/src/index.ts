@@ -16,5 +16,6 @@ export * from "./seo";
 export * from "./discovery-display";
 export * from "./discovery-live-display";
 export * from "./discovery-queries";
+export * from "./discovery-landing";
 export * from "./score-display";
 export * from "./audit-display";
