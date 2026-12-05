@@ -59,40 +59,55 @@ const asObj = (v: unknown): Record<string, unknown> | null =>
 
 const pickLabel = (o: Record<string, unknown> | null): string | null => {
   if (!o) return null;
-  for (const k of ["title", "name", "label", "filename", "body"]) {
+  for (const k of ["title", "name", "label", "filename"]) {
     const v = o[k];
     if (typeof v === "string" && v.trim()) return v.trim().slice(0, 120);
+  }
+  const body = o.body;
+  if (typeof body === "string" && body.trim()) return body.trim().slice(0, 80);
+  return null;
+};
+
+const pickReason = (b: Record<string, unknown> | null, a: Record<string, unknown> | null): string | null => {
+  for (const o of [a, b]) {
+    if (!o) continue;
+    for (const k of ["reason", "note", "voidReason", "overdrawReason"]) {
+      const v = o[k];
+      if (typeof v === "string" && v.trim()) return v.trim().slice(0, 500);
+    }
   }
   return null;
 };
 
-/** برچسب نوع و شرح کوتاه برای یک ردیف «حذف‌شده». */
+/** برچسب نوع، عنوان مورد و توضیح/دلیل (در صورت ثبت) برای یک ردیف «حذف‌شده». */
 export function formatDeletionRow(row: {
   action: string;
   entity: string;
   entityId: string | null;
   before?: unknown;
   after?: unknown;
-}): { typeLabel: string; actionLabel: string; detail: string } {
+}): { typeLabel: string; actionLabel: string; title: string; reason: string | null } {
   const b = asObj(row.before);
   const a = asObj(row.after);
   const typeLabel = AUDIT_ENTITY_FA[row.entity] ?? row.entity;
   const actionLabel = AUDIT_DELETION_ACTION_FA[row.action] ?? row.action;
+  const reason = pickReason(b, a);
 
-  let detail = pickLabel(b) ?? pickLabel(a) ?? "";
-  if (row.action === "merge" && b?.name) detail = String(b.name);
-  if (row.action === "delete" && row.entity === "deal" && typeof a?.reason === "string") {
-    detail = detail ? `${detail} — ${a.reason}` : a.reason;
-  }
+  let title = pickLabel(b) ?? pickLabel(a) ?? "";
+  if (row.action === "merge" && b?.name) title = String(b.name);
   if (row.action === "discovery_hide" && typeof a?.count === "number") {
-    detail = `${faNum(a.count)} مورد`;
+    title = `${faNum(a.count)} مورد از نتایج کشف`;
   }
-  if (row.action === "void" && b && typeof b.amount === "number") {
-    detail = detail || `${faNum(b.amount)} تومان`;
+  if (row.action === "void" && typeof b?.amount === "number") {
+    title = title || `ردیف ${faNum(b.amount)} تومان`;
   }
-  if (row.action === "remove_line" && b?.label) detail = String(b.label);
-  if (row.action === "revoke" && b?.name) detail = String(b.name);
-  if (!detail && row.entityId) detail = row.entityId;
+  if (row.action === "remove_line" && b?.label) title = String(b.label);
+  if (row.action === "revoke" && b?.name) title = String(b.name);
+  if (!title && row.entityId) {
+    if (row.entity === "request" && /^\d+$/.test(row.entityId)) title = `نیاز ${faNum(row.entityId)}`;
+    else if (row.entity === "discovery" && /^\d+$/.test(row.entityId)) title = `کشف نیاز ${faNum(row.entityId)}`;
+    else title = row.entityId.length > 20 ? `${row.entityId.slice(0, 8)}…` : row.entityId;
+  }
 
-  return { typeLabel, actionLabel, detail };
+  return { typeLabel, actionLabel, title, reason };
 }

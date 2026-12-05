@@ -366,7 +366,10 @@ export function requestRoutes(deps: AppDeps) {
       if (Object.keys(patch).length) await db.update(barterRequests).set(patch).where(eq(barterRequests.id, id));
       const { archived: _a, ...rest } = body;
       if (Object.keys(rest).length) await audit(db, { actorId: c.var.user.id, action: "update", entity: "request", entityId: String(id), before: { status: before.status, assigneeId: before.assigneeId }, after: rest });
-      if (archiveChange) await audit(db, { actorId: c.var.user.id, action: body.archived ? "archive" : "unarchive", entity: "request", entityId: String(id) });
+      if (archiveChange) await audit(db, {
+        actorId: c.var.user.id, action: body.archived ? "archive" : "unarchive", entity: "request", entityId: String(id),
+        before: { title: before.title, code: before.code }, after: { archived: body.archived },
+      });
       return c.json({ ok: true });
     })
 
@@ -522,11 +525,14 @@ export function requestRoutes(deps: AppDeps) {
       const body = await parseBody(c, z.object({ requestIds: z.array(z.number().int().positive()).min(1, "حداقل یک نیاز انتخاب کنید").max(200), archived: z.boolean() }));
       const ids = [...new Set(body.requestIds)];
       const result = await db.transaction(async (tx) => {
-        const reqs = await tx.select({ id: barterRequests.id, archivedAt: barterRequests.archivedAt }).from(barterRequests).where(inArray(barterRequests.id, ids));
+        const reqs = await tx.select({ id: barterRequests.id, title: barterRequests.title, archivedAt: barterRequests.archivedAt }).from(barterRequests).where(inArray(barterRequests.id, ids));
         const todo = reqs.filter((r) => !!r.archivedAt !== body.archived);
         if (todo.length) {
           await tx.update(barterRequests).set(body.archived ? { archivedAt: new Date(), archivedBy: c.var.user.id } : { archivedAt: null, archivedBy: null }).where(inArray(barterRequests.id, todo.map((r) => r.id)));
-          for (const r of todo) await audit(tx, { actorId: c.var.user.id, action: body.archived ? "archive" : "unarchive", entity: "request", entityId: String(r.id), after: { bulk: true } });
+          for (const r of todo) await audit(tx, {
+            actorId: c.var.user.id, action: body.archived ? "archive" : "unarchive", entity: "request", entityId: String(r.id),
+            before: { title: r.title }, after: { bulk: true, archived: body.archived },
+          });
         }
         return { changed: todo.length, unchanged: reqs.length - todo.length, skipped: ids.length - reqs.length };
       });
