@@ -122,6 +122,10 @@ export function mountLeadCollab(r: Hono<AppEnv>, deps: AppDeps) {
     if (!cur) fail(404, "پیام پیدا نشد");
     if (cur.userId !== c.var.user.id) fail(403, "فقط نویسنده می‌تواند حذف کند");
     await db.update(leadComments).set({ deletedAt: new Date() }).where(eq(leadComments.id, cid));
+    await audit(db, {
+      actorId: c.var.user.id, action: "delete", entity: "lead_comment", entityId: String(cid),
+      before: { leadId: id, body: cur.body.slice(0, 200) },
+    });
     return c.json({ ok: true });
   });
 

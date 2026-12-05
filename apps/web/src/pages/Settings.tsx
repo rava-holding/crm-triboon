@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Boxes, Calculator, Check, CircleAlert, Loader2, FileSpreadsheet, Tags, Radar, KeyRound, Percent, Plug, Pencil, Plus, Search, ShieldCheck, SlidersHorizontal, Sparkles, Users } from "lucide-react";
+import { Boxes, Calculator, Check, CircleAlert, Loader2, FileSpreadsheet, Tags, Radar, KeyRound, Percent, Plug, Pencil, Plus, Search, ShieldCheck, SlidersHorizontal, Sparkles, Trash2, Users } from "lucide-react";
+import { DeletedItemsTab } from "./DeletedItemsSettings";
 import { NavLink, Navigate, Route, Routes, useLocation } from "react-router";
 import {
   ROLE_LABELS, ROLES, SETTING_SECTIONS, faNum, fmtDate, fmtTime,
@@ -41,6 +42,7 @@ export default function SettingsPage() {
     can("mcp.use") && { to: "/settings/mcp", label: "MCP و توکن‌ها", icon: Plug, keywords: "mcp توکن ایجنت دستیار claude اتصال" },
     can("settings.view") && { to: "/settings/ai", label: "هوش مصنوعی", icon: Sparkles, keywords: "هوش مصنوعی مدل openrouter ارائه‌دهنده کلید api starimg لونا مصرف هزینه توکن" },
     can("settings.view") && { to: "/settings/general", label: "پیکربندی", icon: SlidersHorizontal, keywords: "پیکربندی تنظیمات عمومی تماس پول تسویه کشف وب ایمیل smtp crm" },
+    can("settings.view") && { to: "/settings/deletions", label: "حذف‌شده‌ها", icon: Trash2, keywords: "حذف بایگانی ابطال ادغام سجل لاگ audit" },
   ].filter(Boolean) as { to: string; label: string; icon: typeof Users; keywords: string }[];
   const nq = norm(query);
   const tabHits = nq ? tabs.filter((t) => norm(`${t.label} ${t.keywords}`).includes(nq)) : [];
@@ -99,6 +101,7 @@ export default function SettingsPage() {
         {can("deals.view") && <Route path="lists" element={<ListsTab />} />}
         {can("settings.view") && <Route path="ai" element={<GeneralTab only={["ai"]} />} />}
         {can("settings.view") && <Route path="general" element={<GeneralTab skip={["ai"]} />} />}
+        {can("settings.view") && <Route path="deletions" element={<DeletedItemsTab />} />}
         <Route path="*" element={<Navigate to={tabs[0].to} replace />} />
       </Routes>
       )}

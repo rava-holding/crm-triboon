@@ -480,8 +480,8 @@ export const TOOLS: ToolDef[] = [
     ...READ, perm: "reports.view", method: "GET", path: () => "/api/reports/performance", query: (a) => a,
   },
   {
-    name: "get_audit_log", title: "تاریخچهٔ تغییرات", description: "چه کسی، چه زمانی، از کجا (web/mcp) چه کرد. فیلتر entity (request, lead, deal, settlement, …)، entityId، actorId، via، since.",
-    shape: { entity: z.string().optional(), entityId: z.string().optional(), actorId: uuid("کاربر").optional(), via: z.enum(["web", "mcp"]).optional(), since: z.string().optional(), limit: z.number().int().min(1).max(200).optional() },
+    name: "get_audit_log", title: "تاریخچهٔ تغییرات", description: "چه کسی، چه زمانی، از کجا (web/mcp) چه کرد. فیلتر entity، entityId، actorId، via، since؛ deletions=1 فقط حذف/بایگانی/ابطال؛ offset برای صفحه‌بندی.",
+    shape: { entity: z.string().optional(), entityId: z.string().optional(), actorId: uuid("کاربر").optional(), via: z.enum(["web", "mcp"]).optional(), since: z.string().optional(), deletions: z.union([z.literal("1"), z.literal("true")]).optional(), limit: z.number().int().min(1).max(200).optional(), offset: z.number().int().min(0).optional() },
     ...READ, perm: "settings.view", method: "GET", path: () => "/api/audit", query: (a) => a,
   },
 ];
