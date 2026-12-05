@@ -6,7 +6,7 @@ import { useNavigate, useSearchParams, Link } from "react-router";
 import { ArrowLeftRight, BarChart3, ChevronDown, CircleAlert, Pencil, Bookmark, CalendarClock, Check, CheckCheck, ClipboardList, ExternalLink, Globe, Ban, EyeOff, ListChecks, ListPlus, Loader2, LogOut, Package, Radar, RefreshCw, Search, Sparkles, Undo2, Users, Wallet, X } from "lucide-react";
 import { DiscoveryResultMenu, type DiscoveryMenuItem } from "./DiscoveryResultMenu";
 import { UnpipelineModal } from "./UnpipelineModal";
-import { PRIORITY_LABELS, stageById, faNum, requestInfoGap, fmtShort, formatJalali, isoToJalali, aiCriteria, compareDiscoveryListItems, defaultScoringConfig, DISCOVERY_ORIGIN_CARD_LABEL, DISCOVERY_ORIGIN_FILTER_LABEL, hasDiscoveryNeedEvidence, type DiscoveryLandingDto, type BarterOrg, type BreakdownItem, type CandidateOrigin, type JobCostDetail, type JobProgress, type CandidateDto, type CompanyProfileDto, type RequestDetailDto, type RequestItemDto, type ScoringOverrides, type SeoFacts } from "@triboon/shared";
+import { PRIORITY_LABELS, stageById, faNum, requestInfoGap, fmtShort, formatJalali, isoToJalali, aiCriteria, compareDiscoveryListItems, defaultScoringConfig, DISCOVERY_ORIGIN_CARD_LABEL, DISCOVERY_ORIGIN_FILTER_LABEL, hasDiscoveryNeedEvidence, type DiscoveryActiveOwner, type DiscoveryJobHistoryItem, type DiscoveryLandingDto, type BarterOrg, type BreakdownItem, type CandidateOrigin, type JobCostDetail, type JobProgress, type CandidateDto, type CompanyProfileDto, type RequestDetailDto, type RequestItemDto, type ScoringOverrides, type SeoFacts } from "@triboon/shared";
 import { api, ApiError } from "../lib/api";
 import { useConfirm } from "./ConfirmDialog";
 import { useApp } from "../lib/store";
@@ -32,8 +32,11 @@ import {
   DiscoveryPanelTimeMeta,
   DiscoveryStatusChip,
   QueryPhraseChips,
+  fmtPanelJalaliDateTime,
+  parseJobInstant,
   useJobElapsed,
 } from "./WebDiscoveryPanel";
+import { DiscoveryHistoryPanel } from "./DiscoveryHistoryPanel";
 
 type WebCand = WebState["candidates"][number];
 type AddedCand = WebState["added"][number];
@@ -66,6 +69,15 @@ const hideKeyOf = (it: ListItem): string | null => {
   return null;
 };
 const leadIdOf = (it: ListItem) => ("leadId" in it.c ? it.c.leadId ?? null : null);
+const leadOwnerOf = (it: ListItem): string | null => {
+  if (pipelineStage(it) == null) return null;
+  if ("leadOwnerName" in it.c && it.c.leadOwnerName) return it.c.leadOwnerName;
+  return null;
+};
+const fmtRunAt = (iso: string | null | undefined) => {
+  const d = parseJobInstant(iso ?? null);
+  return d ? fmtPanelJalaliDateTime(d) : null;
+};
 const supplierIdOf = (it: ListItem): string | null => {
   if (it.kind === "internal") return it.c.supplierId;
   if (it.kind === "added") return it.c.supplierId ?? null;
@@ -106,6 +118,7 @@ export default function Discovery() {
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [detail, setDetail] = useState<ListItem | null>(null);
   const [originFilter, setOriginFilter] = useState<"all" | CandidateOrigin | "hidden">("all");
+  const [jobFilter, setJobFilter] = useState<number | null>(null);
 
   useEffect(() => { const t = setTimeout(() => setDebounced(q.trim()), 300); return () => clearTimeout(t); }, [q]);
 
@@ -175,6 +188,7 @@ export default function Discovery() {
     const settling = web.data?.job?.status === "running" || web.data?.job?.status === "queued";
     const pending: ListItem[] = [];
     for (const c of settling ? [] : web.data?.candidates ?? []) {
+      if (jobFilter != null && c.jobId !== jobFilter) continue;
       if (have.has(c.domain) || !matchesSearch(c.domain, c.name)) continue;
       if (!hasDiscoveryNeedEvidence({ score: c.score, breakdown: c.breakdown, profile: c.profile, evidenceReview: c.evidenceReview })) continue;
       have.add(c.domain);
@@ -211,7 +225,7 @@ export default function Discovery() {
       ));
     const sortedRejected = [...rejectedWeb].sort((a, b) => b.score - a.score);
     return { items: [...sortable, ...sortedRejected], displayCounts };
-  }, [web.data?.job?.status, web.data?.candidates, web.data?.added, web.data?.rejected, web.data?.hidden, cands.data, debounced, originFilter]);
+  }, [web.data?.job?.status, web.data?.candidates, web.data?.added, web.data?.rejected, web.data?.hidden, cands.data, debounced, originFilter, jobFilter]);
 
   // ردیف‌های اضافه‌شده به پایپ‌لاین قابل انتخاب نیستند
   const selectable = useMemo(() => {
@@ -223,7 +237,7 @@ export default function Discovery() {
   const hiddenCount = web.data?.hidden?.length ?? 0;
 
   // با تغییر نیاز، همه‌چیز مربوط به نیاز قبلی ریست می‌شود
-  useEffect(() => { setPicked(new Set()); setDetail(null); setQ(""); setOverrides(emptyOverrides); setOriginFilter("all"); }, [requestId]);
+  useEffect(() => { setPicked(new Set()); setDetail(null); setQ(""); setOverrides(emptyOverrides); setOriginFilter("all"); setJobFilter(null); }, [requestId]);
   // کشف اخیر کاربر (حداکثر ۲ روز) در آدرس می‌آید؛ قدیمی‌تر یا بدون کشف = فقط منوی انتخاب
   useEffect(() => {
     if (explicitRequestId !== null || !landingResolved) return;
@@ -492,6 +506,15 @@ export default function Discovery() {
       {showWorkspace && req.data?.archivedAt && <p className="rounded-xl bg-surface px-3 py-2 text-[11.5px] font-bold text-mist">این نیاز آرشیو شده است؛ برای کشف و افزودن سرنخ ابتدا از آرشیو درش بیاورید.</p>}
       {showWorkspace && req.data && !req.data.archivedAt && <NeedMoreInfo r={req.data} />}
 
+      {showWorkspace && web.data && ((web.data.jobHistory?.length ?? 0) > 0 || (web.data.activeOwners?.length ?? 0) > 0) && (
+        <DiscoveryHistoryPanel
+          history={web.data.jobHistory ?? []}
+          activeOwners={web.data.activeOwners ?? []}
+          selectedJobId={jobFilter}
+          onSelectJob={setJobFilter}
+        />
+      )}
+
       {showWorkspace && requestId && <WebDiscovery requestId={requestId} profileId={eff.profile?.id ?? null} overrides={overrides} q={web} />}
 
       {/* فهرست واحد: تأمین‌کنندهٔ داخلی و نتیجهٔ کشف از وب با یک کارت و یک دکمهٔ «افزودن به پایپ‌لاین» */}
@@ -506,7 +529,7 @@ export default function Discovery() {
             <span>
               {originFilter === "hidden"
                 ? `${faNum(items.length)} حذف‌شده از نتایج`
-                : `${faNum(items.length)} پیشنهاد${addedCount > 0 ? ` · ${faNum(addedCount)} در پایپ‌لاین` : ""}${rejectedCount > 0 ? ` · ${faNum(rejectedCount)} ردشده` : ""}${hiddenCount > 0 ? ` · ${faNum(hiddenCount)} پنهان` : ""}`}
+                : `${faNum(items.length)} پیشنهاد${jobFilter != null ? ` (اجرای #${faNum(jobFilter)})` : ""}${addedCount > 0 ? ` · ${faNum(addedCount)} در پایپ‌لاین` : ""}${rejectedCount > 0 ? ` · ${faNum(rejectedCount)} ردشده` : ""}${hiddenCount > 0 ? ` · ${faNum(hiddenCount)} پنهان` : ""}`}
             </span>
             {web.data && (
               <span className="flex flex-wrap gap-1">
@@ -604,6 +627,7 @@ export default function Discovery() {
                           {inPipe !== null
                             ? <Chip tone="growth">در پایپ‌لاین{inPipe ? ` · ${inPipe}` : ""} ↗</Chip>
                             : <Chip tone="mist">خارج از پایپ‌لاین · قابل افزودن مجدد</Chip>}
+                          {leadOwnerOf(it) && <Chip tone="sky">مسئول: {leadOwnerOf(it)}</Chip>}
                           <span className="truncate text-[10px] font-bold text-mist">{it.c.name}{it.c.city ? ` · ${it.c.city}` : ""}</span>
                         </div>
                       </>
@@ -612,6 +636,7 @@ export default function Discovery() {
                         <div className="truncate text-[13px] font-black text-navy-deep">{it.c.name}</div>
                         <div className="mt-1 flex flex-wrap items-center gap-1.5">
                           {inPipe ? <Chip tone="growth">در پایپ‌لاین · {inPipe} ↗</Chip> : <Chip tone="mist">داخلی</Chip>}
+                          {leadOwnerOf(it) && <Chip tone="sky">مسئول: {leadOwnerOf(it)}</Chip>}
                           {it.c.deals > 0 && <Chip tone="gold">{faNum(it.c.deals)} توافق قبلی</Chip>}
                           <span className="text-[10px] font-bold text-mist">{it.c.calls ? `${faNum(it.c.answered)} از ${faNum(it.c.calls)} تماس پاسخ داده` : "بدون سابقهٔ تماس"}</span>
                         </div>
@@ -625,6 +650,11 @@ export default function Discovery() {
                         {(it.c.name !== it.c.domain || it.c.city) && <div className="mt-0.5 truncate text-[11px] font-bold text-mist">{it.c.name !== it.c.domain ? it.c.name : ""}{it.c.name !== it.c.domain && it.c.city ? " · " : ""}{it.c.city}</div>}
                         <div className="mt-1.5 flex flex-wrap items-center gap-1">
                           {"origin" in it.c && it.c.origin && <Chip tone={it.c.origin === "this_run_web" ? "mint" : it.c.origin === "prior_run" ? "gold" : "mist"}>{DISCOVERY_ORIGIN_CARD_LABEL[it.c.origin]}</Chip>}
+                          {"runAt" in it.c && it.c.runAt && (it.c.origin === "prior_run" || jobFilter != null) && (
+                            <HoverTip text={it.c.runByName ? `درخواست کشف: ${it.c.runByName}` : "زمان این اجرای کشف"}>
+                              <span><Chip tone="mist">{fmtRunAt(it.c.runAt) ?? ""}</Chip></span>
+                            </HoverTip>
+                          )}
                           {it.c.existing && it.c.origin !== "internal" && (it.c.barterWith.length ? <BarterBadges barterWith={it.c.barterWith} compact /> : <Chip tone="mist">موجود در CRM</Chip>)}
                           {it.c.source.split("+").filter((src) => src !== "internal" && src !== "history").map((src) => (
                             <span key={src} className="inline-flex max-w-full items-center gap-1 rounded-md bg-surface/70 px-1.5 py-0.5 text-[10px] font-bold text-mist"><SourceLogo source={src === "serpapi" ? "google" : src} size={11} /><span className="truncate">{sourceLabel(src)}</span></span>
@@ -876,13 +906,28 @@ interface WebState {
   defaultQueryModel: string | null;
   searchQueries: string[];
   effectiveQueries: string[];
+  jobHistory?: DiscoveryJobHistoryItem[];
+  activeOwners?: DiscoveryActiveOwner[];
+  jobsById?: Record<number, { startedAt: string; finishedAt: string | null; startedByName: string | null; status: string }>;
   groupCounts?: { thisRun: number; priorRun: number; internal: number; allPending: number; hidden?: number };
   hidden?: { domain: string | null; name: string; city: string | null; score: number; candidateId: number | null; supplierId: string | null; leadId: string | null; leadStage: string | null; candidateStatus: string | null; addedId: string | null; hiddenAt: string; hideKey: string }[];
   internals?: { name: string; domain: string; city: string | null }[];
-  job: { id: number; kind: string; status: "queued" | "running" | "done" | "failed" | "waiting_agent" | "cancelled"; query: string; log: string[]; aiScored: boolean; profileName: string | null; estimate: { usdTypical?: number } | null; costUsd: number | null; cost?: JobCostDetail | null; runs?: { source: string; found: number; error: string | null }[]; planned?: string[]; progress?: JobProgress | null; partialRun?: boolean; partialReason?: string | null; startedAt: string; finishedAt: string | null } | null;
+  job: {
+    id: number; kind: string; status: "queued" | "running" | "done" | "failed" | "waiting_agent" | "cancelled"; query: string; log: string[]; aiScored: boolean; profileName: string | null;
+    estimate: { usdTypical?: number } | null; costUsd: number | null; cost?: JobCostDetail | null; runs?: { source: string; found: number; error: string | null }[];
+    planned?: string[]; progress?: JobProgress | null; partialRun?: boolean; partialReason?: string | null;
+    startedAt: string; finishedAt: string | null; startedByName?: string | null;
+  } | null;
   rejected: { id: number; name: string; domain: string; city: string | null; score: number }[];
-  added: { id: string; name: string; domain: string; city: string | null; score: number; supplierId: string | null; leadId: string | null; leadStage: string | null }[];
-  candidates: { id: number; jobId: number; origin?: CandidateOrigin; name: string; domain: string; city: string | null; source: string; evidence: string | null; score: number; aiReason: string | null; agentLog: AgentLog | null; existing: boolean; barterWith: BarterOrg[]; breakdown: BreakdownItem[] | null; profile: CompanyProfileDto | null; foundBy?: { source: string; query: string }[]; dataSources?: { id: string; label: string; present: boolean }[]; evidenceReview?: { status: "strong" | "partial" | "needs_review"; documentedNotes: string[]; inferredNotes: string[] }; seoFacts?: SeoFacts | null; seoNote?: string | null }[];
+  added: { id: string; name: string; domain: string; city: string | null; score: number; supplierId: string | null; leadId: string | null; leadStage: string | null; leadOwnerName?: string | null }[];
+  candidates: {
+    id: number; jobId: number; origin?: CandidateOrigin; runAt?: string | null; runByName?: string | null;
+    name: string; domain: string; city: string | null; source: string; evidence: string | null; score: number; aiReason: string | null; agentLog: AgentLog | null;
+    existing: boolean; barterWith: BarterOrg[]; breakdown: BreakdownItem[] | null; profile: CompanyProfileDto | null;
+    foundBy?: { source: string; query: string }[]; dataSources?: { id: string; label: string; present: boolean }[];
+    evidenceReview?: { status: "strong" | "partial" | "needs_review"; documentedNotes: string[]; inferredNotes: string[] };
+    seoFacts?: SeoFacts | null; seoNote?: string | null;
+  }[];
 }
 
 /** وضعیت زندهٔ هر منبع: در حال اجرا، موفق (با تعداد یافته‌ها) یا خطا؛ جایگزین خواندن لاگ متنی. */

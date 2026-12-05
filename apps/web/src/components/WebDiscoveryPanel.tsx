@@ -58,16 +58,27 @@ export function fmtPanelJalaliDateTime(d: Date): string {
 }
 
 /** هدر پنل: زمان شروع آخرین job؛ در اجرا «شروع کشف»، وگرنه «آخرین کشف». */
-export function DiscoveryPanelTimeMeta({ job, live }: { job: PanelJob | null | undefined; live: boolean }) {
+export function DiscoveryPanelTimeMeta({ job, live }: { job: (PanelJob & { startedByName?: string | null }) | null | undefined; live: boolean }) {
   const start = parseJobInstant(job?.startedAt);
   if (!job || !start) return null;
+  const end = !live ? parseJobInstant(job.finishedAt) : null;
   const prefix = live ? "شروع کشف" : "آخرین کشف";
   return (
-    <p className="mt-0.5 flex flex-wrap items-center gap-1 text-[10px] font-bold leading-5 text-mist">
+    <p className="mt-0.5 flex flex-wrap items-center gap-x-1 gap-y-0.5 text-[10px] font-bold leading-5 text-mist">
       <Calendar size={11} className="shrink-0 text-mist/75" strokeWidth={2.25} aria-hidden />
       <span>
         {prefix}: <span className="font-extrabold text-navy/85">{fmtPanelJalaliDateTime(start)}</span>
       </span>
+      {end ? (
+        <span>
+          · پایان: <span className="font-extrabold text-navy/85">{fmtPanelJalaliDateTime(end)}</span>
+        </span>
+      ) : null}
+      {job.startedByName ? (
+        <span>
+          · درخواست: <span className="font-extrabold text-navy/85">{job.startedByName}</span>
+        </span>
+      ) : null}
     </p>
   );
 }

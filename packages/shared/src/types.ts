@@ -289,6 +289,28 @@ export interface CandidateDto {
   leadStage?: string;
   /** شناسهٔ همان سرنخ، برای باز کردن کارتش در پایپ‌لاین */
   leadId?: string;
+  /** کارشناس مسئول سرنخ همین نیاز */
+  leadOwnerName?: string | null;
+}
+
+/** یک اجرای کشف در تاریخچهٔ نیاز */
+export interface DiscoveryJobHistoryItem {
+  id: number;
+  status: string;
+  kind: string;
+  startedAt: string;
+  finishedAt: string | null;
+  startedByName: string | null;
+  /** هنوز در صف تأیید */
+  pendingCount: number;
+  /** تأییدشده / رفته به پایپ‌لاین از همین اجرا */
+  pipelineCount: number;
+}
+
+export interface DiscoveryActiveOwner {
+  id: string;
+  name: string;
+  leadCount: number;
 }
 export interface TimelineItemDto {
   at: string; kind: "event" | "call"; text: string; by: string | null; via: string | null; leadId: string | null; supplier: string | null;

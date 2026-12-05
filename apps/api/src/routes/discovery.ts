@@ -14,6 +14,7 @@ import { JobConflict, cancelOwnedJob, enqueueJob, kickWorker } from "../discover
 import { requestCancel } from "../discovery/queue";
 import { attachPreJobAiUsage, jobCostBreakdown } from "../discovery/job-cost";
 import { classifyCandidateOrigin } from "@triboon/shared";
+import { loadDiscoveryJobsContext } from "../discovery/job-history";
 import { searchModelProblems, sourcesAvailable, usableSources } from "../discovery/availability";
 import { isForeignDomain, isMarketplace } from "../discovery/sources";
 import { readSetting } from "./settings";
@@ -343,8 +344,17 @@ export function discoveryRoutes(deps: AppDeps) {
     .get("/:requestId/jobs", async (c) => {
       const requestId = intParam(c.req.param("requestId"));
       if (!requestId) fail(404, "نیاز پیدا نشد");
+      const { jobHistory } = await loadDiscoveryJobsContext(db, requestId, 30);
       const rows = await db.select().from(discoveryJobs).where(eq(discoveryJobs.requestId, requestId)).orderBy(desc(discoveryJobs.id)).limit(30);
-      return c.json(rows.map((j) => ({ id: j.id, kind: j.kind, status: j.status, query: j.query, log: j.log, aiScored: j.aiScored, profileId: j.profileId, startedAt: j.startedAt.toISOString(), finishedAt: j.finishedAt?.toISOString() ?? null })));
+      const byId = new Map(jobHistory.map((j) => [j.id, j]));
+      return c.json(rows.map((j) => {
+        const h = byId.get(j.id);
+        return {
+          id: j.id, kind: j.kind, status: j.status, query: j.query, log: j.log, aiScored: j.aiScored, profileId: j.profileId,
+          startedAt: j.startedAt.toISOString(), finishedAt: j.finishedAt?.toISOString() ?? null,
+          startedByName: h?.startedByName ?? null, pendingCount: h?.pendingCount ?? 0, pipelineCount: h?.pipelineCount ?? 0,
+        };
+      }));
     })
 
     /** وظایف کشفِ منتظر ایجنت (برای ابزار MCP). */
@@ -500,7 +510,7 @@ export function discoveryRoutes(deps: AppDeps) {
         .orderBy(desc(discoveryCandidates.score), discoveryCandidates.id);
       // نتیجه‌هایی که قبلاً به پایپ‌لاین رفته‌اند حذف نمی‌شوند؛ با برچسب «اضافه شد» در فهرست می‌مانند
       // «در پایپ‌لاین»: نتیجه‌های تأییدشدهٔ کشف و هر تأمین‌کنندهٔ دارای سرنخ برای همین نیاز (حتی اگر از کشف نیامده باشد)
-      const addedRows = await db.execute<{ id: string; name: string; domain: string; city: string | null; score: number; supplier_id: string | null; lead_id: string | null; lead_stage: string | null }>(sql`
+      const addedRows = await db.execute<{ id: string; name: string; domain: string; city: string | null; score: number; supplier_id: string | null; lead_id: string | null; lead_stage: string | null; lead_owner: string | null }>(sql`
         with appr as (
           select ('c' || dc.id) id, dc.name, dc.domain, dc.city, dc.score,
             coalesce(dc.existing_supplier_id::text,
@@ -508,14 +518,18 @@ export function discoveryRoutes(deps: AppDeps) {
             (select l.id::text from leads l join suppliers s on s.id = l.supplier_id
               where l.request_id = dc.request_id and s.domain = dc.domain and l.archived_at is null limit 1) lead_id,
             (select l.stage from leads l join suppliers s on s.id = l.supplier_id
-              where l.request_id = dc.request_id and s.domain = dc.domain and l.archived_at is null limit 1) lead_stage
+              where l.request_id = dc.request_id and s.domain = dc.domain and l.archived_at is null limit 1) lead_stage,
+            (select u.name from leads l join suppliers s on s.id = l.supplier_id join users u on u.id = l.owner_id
+              where l.request_id = dc.request_id and s.domain = dc.domain and l.archived_at is null limit 1) lead_owner
           from discovery_candidates dc where dc.request_id = ${requestId} and dc.status = 'approved')
         select * from appr
         union all
         select ('l' || l.id), s.name, s.domain, s.city, 0, l.supplier_id::text,
           (case when l.archived_at is null then l.id::text else null end),
-          (case when l.archived_at is null then l.stage else null end)
+          (case when l.archived_at is null then l.stage else null end),
+          (case when l.archived_at is null then u.name else null end)
         from leads l join suppliers s on s.id = l.supplier_id
+        left join users u on u.id = l.owner_id
         where l.request_id = ${requestId} and s.domain is not null and s.domain not in (select domain from appr)
           and (l.archived_at is null or not exists (
             select 1 from leads l2 where l2.request_id = l.request_id and l2.supplier_id = l.supplier_id and l2.archived_at is null))
@@ -534,9 +548,10 @@ export function discoveryRoutes(deps: AppDeps) {
       const profiles = await loadProfiles(deps, allDomains);
       const verifiedNames = await loadProfileNames(deps, allDomains);
       const shownName = (domain: string, fallback: string) => verifiedNames.get(domain) ?? fallback;
+      const jobsCtx = await loadDiscoveryJobsContext(db, requestId);
       const added = addedRowsVis.map((x) => ({
         id: x.id, name: shownName(x.domain, x.name), domain: x.domain, city: x.city, score: x.score,
-        supplierId: x.supplier_id, leadId: x.lead_id, leadStage: x.lead_stage,
+        supplierId: x.supplier_id, leadId: x.lead_id, leadStage: x.lead_stage, leadOwnerName: x.lead_owner,
       }));
       const hidden = await listHiddenDiscoveryResults(db, requestId, shownName);
       // سابقهٔ تهاتر تأمین‌کننده‌های موجود (برای نشان تریبون / یکتانت / هر دو)
@@ -556,6 +571,7 @@ export function discoveryRoutes(deps: AppDeps) {
       const pendingThis = candidatesVis.filter((x) => originOf(x.jobId, x.source, x.existingSupplierId) === "this_run_web");
       const pendingPrior = candidatesVis.filter((x) => originOf(x.jobId, x.source, x.existingSupplierId) === "prior_run");
       const pendingInternal = candidatesVis.filter((x) => originOf(x.jobId, x.source, x.existingSupplierId) === "internal");
+      const jobStartedName = job?.id ? jobsCtx.jobsById[job.id]?.startedByName ?? null : null;
       return c.json({
         mode: String(await readSetting(db, "discovery.mode")),
         defaultQueryModel: (await aiConfig(deps))?.provider ? providerModel((await aiConfig(deps))!.provider!, "light") : (await queryModelOverride(deps)) ?? (await aiConfig(deps))?.model ?? null,
@@ -564,6 +580,9 @@ export function discoveryRoutes(deps: AppDeps) {
         effectiveQueries: forQuery ? resolveQueries(forQuery) : [],
         groupCounts: { thisRun: pendingThis.length, priorRun: pendingPrior.length, internal: pendingInternal.length + internals.length, allPending: candidatesVis.length, hidden: hidden.length, hiddenSuppliers: hiddenSupplierIds.size },
         internals,
+        jobHistory: jobsCtx.jobHistory,
+        activeOwners: jobsCtx.activeOwners,
+        jobsById: jobsCtx.jobsById,
         job: job ? {
           id: job.id, kind: job.kind, status: job.status, query: job.query, log: job.log, aiScored: job.aiScored, profileId: job.profileId, profileName: profileName, runs, progress: job.progress ?? null,
           planned: ((job.checkpoint as { planned?: string[] } | null)?.planned ?? []),
@@ -574,12 +593,20 @@ export function discoveryRoutes(deps: AppDeps) {
           cost: costDetail,
           extras: job.profileSnapshot ? { extraQueries: sanitizeConfig(job.profileSnapshot).extraQueries, fetchSites: sanitizeConfig(job.profileSnapshot).fetchSites } : null,
           startedAt: job.startedAt.toISOString(), finishedAt: job.finishedAt?.toISOString() ?? null,
+          startedByName: jobStartedName,
         } : null,
         added, rejected: rejected.map((x) => ({ ...x, name: shownName(x.domain, x.name) })), hidden,
         candidates: candidatesVis.map((x) => {
           const f = (x.facts ?? {}) as { foundBy?: { source: string; query: string }[]; dataSources?: SupplierDataSource[]; evidenceReview?: SupplierEvidenceReview; seo?: SeoFacts; seoNote?: string | null };
           const origin = originOf(x.jobId, x.source, x.existingSupplierId);
-          return { id: x.id, jobId: x.jobId, origin, name: shownName(x.domain, x.name), domain: x.domain, city: x.city, source: x.source, evidence: x.evidence, score: x.score, aiReason: x.aiReason, agentLog: x.agentLog, foundBy: f.foundBy ?? [], dataSources: f.dataSources, evidenceReview: f.evidenceReview, seoFacts: f.seo ?? null, seoNote: f.seoNote ?? null, existing: !!x.existingSupplierId, barterWith: x.existingSupplierId ? barter.get(x.existingSupplierId) ?? [] : [], breakdown: x.breakdown ?? null, profile: profiles.get(x.domain) ?? null };
+          const runMeta = jobsCtx.jobsById[x.jobId];
+          const runAt = runMeta?.finishedAt ?? runMeta?.startedAt ?? null;
+          return {
+            id: x.id, jobId: x.jobId, origin, runAt, runByName: runMeta?.startedByName ?? null,
+            name: shownName(x.domain, x.name), domain: x.domain, city: x.city, source: x.source, evidence: x.evidence, score: x.score, aiReason: x.aiReason, agentLog: x.agentLog,
+            foundBy: f.foundBy ?? [], dataSources: f.dataSources, evidenceReview: f.evidenceReview, seoFacts: f.seo ?? null, seoNote: f.seoNote ?? null,
+            existing: !!x.existingSupplierId, barterWith: x.existingSupplierId ? barter.get(x.existingSupplierId) ?? [] : [], breakdown: x.breakdown ?? null, profile: profiles.get(x.domain) ?? null,
+          };
         }),
       });
     })

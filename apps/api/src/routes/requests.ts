@@ -192,8 +192,15 @@ export async function internalCandidates(deps: AppDeps, id: number, cfg: Scoring
     limit 600`);
   const facts = await supplierFacts(db, id, ids.map((r) => r.id));
   // سرنخ همین نیاز: «در پایپ‌لاین» بودنِ تأمین‌کننده با مرحله‌اش (فقط وقتی withPipeline روشن است چیزی برمی‌گردد)
-  const leadStage = new Map<string, { id: string; stage: string }>();
-  if (withPipeline && ids.length) for (const l of await db.execute<{ id: string; supplier_id: string; stage: string }>(sql`select id, supplier_id, stage from leads where request_id = ${id} and archived_at is null`)) leadStage.set(l.supplier_id, { id: l.id, stage: l.stage });
+  const leadStage = new Map<string, { id: string; stage: string; ownerName: string | null }>();
+  if (ids.length) {
+    for (const l of await db.execute<{ id: string; supplier_id: string; stage: string; owner_name: string | null }>(sql`
+      select l.id, l.supplier_id, l.stage, u.name owner_name
+      from leads l left join users u on u.id = l.owner_id
+      where l.request_id = ${id} and l.archived_at is null`)) {
+      leadStage.set(l.supplier_id, { id: l.id, stage: l.stage, ownerName: l.owner_name });
+    }
+  }
   const need = await loadNeed(db, id);
   const list = [...facts.entries()].map(([supplierId, f]) => ({ supplierId, f: withTextMatch(f, need) }));
   const scored = list.map(({ supplierId, f }) => ({ supplierId, f, r: scoreCandidate(cfg, f) }))
@@ -205,7 +212,11 @@ export async function internalCandidates(deps: AppDeps, id: number, cfg: Scoring
     const totalW = used.reduce((n, b) => n + b.weight, 0);
     const shareOf = (b: { weight: number }) => (totalW ? (b.weight / totalW) * 100 : 0);
     return {
-    supplierId, name: f.name, domain: f.domain, score: r.score, ...(leadStage.has(supplierId) ? { leadStage: leadStage.get(supplierId)!.stage, leadId: leadStage.get(supplierId)!.id } : {}), calls: f.calls ?? 0, answered: f.answered ?? 0, deals: f.deals ?? 0, inList: !!f.inActiveList, products: f.evidence ?? [],
+    supplierId, name: f.name, domain: f.domain, score: r.score, ...(leadStage.has(supplierId) ? {
+      leadStage: leadStage.get(supplierId)!.stage,
+      leadId: leadStage.get(supplierId)!.id,
+      leadOwnerName: leadStage.get(supplierId)!.ownerName,
+    } : {}), calls: f.calls ?? 0, answered: f.answered ?? 0, deals: f.deals ?? 0, inList: !!f.inActiveList, products: f.evidence ?? [],
     scoreBreakdown: r.breakdown,
     breakdown: r.breakdown.filter((b) => !b.skipped).map((b) => ({ label: b.label, value: Math.round(Math.abs(b.points)), max: b.mode === "bonus" ? Math.round(shareOf(b)) : Math.round(b.weight), note: b.note, mode: b.mode, negative: b.mode === "penalty" && b.points < 0,
       // نمرهٔ خود معیار روی ۰ تا ۱۰۰ و وزنش؛ «۴۴ از ۴۴» سهم از ۱۰۰ است نه نمرهٔ معیار
