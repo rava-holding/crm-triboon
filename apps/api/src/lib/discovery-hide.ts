@@ -178,8 +178,9 @@ export async function listHiddenDiscoveryResults(
 
     const leadRow = leadId ? lMap.get(leadId) : (h.supplierId ? leadBySup.get(h.supplierId) : undefined);
     if (leadRow) {
-      leadId = leadRow.archivedAt ? null : leadRow.id;
-      leadStage = leadRow.archivedAt ? null : leadRow.stage;
+      const closed = leadRow.archivedAt || leadRow.stage === "won" || leadRow.stage === "lost";
+      leadId = closed ? null : leadRow.id;
+      leadStage = closed ? null : leadRow.stage;
       if (!addedId && leadId) addedId = `l${leadRow.id}`;
     }
 

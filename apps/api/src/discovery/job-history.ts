@@ -32,10 +32,11 @@ export async function loadDiscoveryJobsContext(db: Db, requestId: number, limit 
 
   const jobIds = jobs.map((j) => j.id);
   const counts = jobIds.length
-    ? await db.execute<{ job_id: number; pending: number; approved: number }>(sql`
+    ? await db.execute<{ job_id: number; pending: number; approved: number; total: number }>(sql`
         select job_id,
           count(*) filter (where status = 'pending')::int pending,
-          count(*) filter (where status = 'approved')::int approved
+          count(*) filter (where status = 'approved')::int approved,
+          count(*)::int total
         from discovery_candidates
         where request_id = ${requestId} and job_id in (${sql.join(jobIds.map((id) => sql`${id}`), sql`, `)})
         group by job_id`)
@@ -51,6 +52,7 @@ export async function loadDiscoveryJobsContext(db: Db, requestId: number, limit 
     startedByName: j.startedBy ? byUser.get(j.startedBy) ?? null : null,
     pendingCount: countByJob.get(j.id)?.pending ?? 0,
     pipelineCount: countByJob.get(j.id)?.approved ?? 0,
+    resultCount: countByJob.get(j.id)?.total ?? 0,
   }));
 
   const jobsById = Object.fromEntries(
