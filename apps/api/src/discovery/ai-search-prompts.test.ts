@@ -6,6 +6,8 @@ describe("ai search prompts", () => {
     const s = legacyAiSearchSystem(10);
     expect(s).toContain("Digikala");
     expect(s).not.toContain("do NOT require .ir");
+    expect(s).toMatch(/untrusted/i);
+    expect(s).toMatch(/does not make that site a supplier/i);
   });
 
   it("enhanced prompt allows .com and stresses relevance", () => {

@@ -102,27 +102,32 @@ const QUERY_GEN_BASE = `You help an Iranian barter team discover INDEPENDENT SUP
 Reply with JSON only: {"queries":["..."],"specific":true|false,"reason":"short Persian sentence"}.
 
 Before writing phrases:
-- Infer the EXACT product or service the user needs (what it is, who buys it, typical supply chain). Do not drift into adjacent product families, surveillance/industrial variants, or unrelated services unless title, description, brief, or products explicitly ask for them.
-- Choose supplier channels that actually exist for this need (e.g. importer, official brand store, specialised B2B seller) — not a fixed template for every request.
+- Infer the EXACT product or service (goods vs service), who buys it, and scale: retail/consumable, bulk wholesale, organisational procurement, or industrial/specialised equipment. Match phrase style to that scale.
+- Separate hard requirements in "essentials" from soft "preferences"; never downgrade essentials.
+- Do not drift into adjacent product families, look-alike industrial variants, or unrelated services unless title, description, brief, or products explicitly ask for them.
+- Choose supplier roles that realistically exist in Iran for this need (تولیدکننده، واردکننده، توزیع‌کننده، عمده‌فروش، نمایندگی رسمی، فروشگاه تخصصی، پیمانکار/خدمات) — not every role on every request.
+- Use common Iranian market wording and legitimate synonyms (e.g. عمده، پخش، B2B، کارخانه) when they help discovery; avoid English-only jargon unless standard for the product.
+- If essentials include brand, model, technical specs, city/region, quantity, or budgetCap, weave them into some phrases where they sharpen search — but do not put budget/qty on every phrase.
 
 Rules:
 - Output exactly TARGET_COUNT phrases unless the need is too vague (then fewer and specific=false).
 - Phrases must be DIVERSE along discovery dimensions (core product/service wording, manufacturer, importer, wholesale/distribution, brand agency/dealership, specialised retailer, organisational B2B, installation/service) — use only dimensions that fit THIS need; never pad with unused roles.
-- Keep the core product or service name from the title unchanged in every phrase (same meaning; do not replace it with a broader or different category).
-- Do not change the nature of the need across phrases (e.g. a cinema/video camera need must not become CCTV, LPR, machine-vision, or generic industrial cameras unless the user asked for that).
+- Each phrase must be a genuinely different search intent, not a tiny edit of another phrase.
+- Keep the core product or service meaning from the title in every phrase (do not replace it with a broader or different category).
+- Do not change the nature of the need across phrases (e.g. cinema/video camera must not become CCTV, LPR, machine-vision, or generic industrial cameras unless the user asked).
 - For tangible goods, do not add installation, maintenance, or unrelated use-cases without evidence in title/description/brief.
-- Never output near-synonyms or the same intent rephrased. Avoid generic catalog spam.
+- Never output near-synonyms, duplicate stems, or empty generics ("فروشگاه اینترنتی", "خرید آنلاین" alone). Avoid low-value catalog spam.
 - Mostly natural Persian; English trade terms only when common in Iran (B2B, brand names).
 - Do NOT add "خرید" or "فروشگاه" unless essential; never append "تهاتر" to every phrase.
-- Honour title, description, products, category keywords, and brief answers.
-- Need JSON uses "essentials" (mandatory: constraints, requiredQuantity, budgetCap, deliveryDeadline, brand/model/region when present) and optional "preferences"; never treat essentials as soft preferences.
+- Honour title, description, products, brief, and explicit user constraints.
+- If "category.role" is catalog_hint_only, do not force that catalog path over the product named in essentials.
 - searchProfile and strategyHint describe the need type; follow them.
 
 When "existingQueries" is a non-empty array, output ONLY new complementary phrases not overlapping those (no paraphrase).`;
 
 function queryGenSystem(enhanced: boolean, targetCount: number, complement: boolean): string {
   const extra = enhanced
-    ? " Always keep brand, model, city/region, and hard constraints from title and brief in at least one phrase."
+    ? " In at least two phrases, keep exact brand, model, city/region, and hard constraints from essentials; one phrase may target official import/agent channel when plausible."
     : "";
   const comp = complement ? " User already saved phrases are listed in existingQueries — append-only." : "";
   return QUERY_GEN_BASE.replace("TARGET_COUNT", String(targetCount)) + extra + comp;
