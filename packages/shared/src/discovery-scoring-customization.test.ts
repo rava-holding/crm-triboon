@@ -104,12 +104,20 @@ describe("discovery scoring customization", () => {
   it("sales goal reorders supplemental proxy without changing list size", () => {
     const base = defaultScoringConfig();
     const salesCfg = applyOverrides(base, discoveryGoalOverrides("sales_opportunity", base));
-    const rows = [
-      { score: 70, breakdown: [{ id: "a", kind: "product_match" as const, label: "", mode: "bonus" as const, weight: 10, value: 1, points: 40, note: "" }] },
-      { score: 65, breakdown: [{ id: "b", kind: "seo_activity" as const, label: "", mode: "bonus" as const, weight: 10, value: 1, points: 55, note: "" }] },
-    ];
-    const ordered = prioritizeForSupplementalAnalysis(salesCfg, rows);
-    expect(ordered[0]?.breakdown[0]?.kind).toBe("seo_activity");
+    const strongNeed = {
+      score: 78,
+      breakdown: [
+        { id: "pm", kind: "product_match" as const, label: "", mode: "bonus" as const, weight: 10, value: 1, points: 38, note: "" },
+        { id: "dh", kind: "deal_history" as const, label: "", mode: "bonus" as const, weight: 10, value: 1, points: 20, note: "" },
+        { id: "seo", kind: "seo_activity" as const, label: "", mode: "bonus" as const, weight: 10, value: 0.2, points: 4, note: "" },
+      ],
+    };
+    const seoOnly = {
+      score: 62,
+      breakdown: [{ id: "b", kind: "seo_activity" as const, label: "", mode: "bonus" as const, weight: 10, value: 1, points: 58, note: "" }],
+    };
+    const ordered = prioritizeForSupplementalAnalysis(salesCfg, [seoOnly, strongNeed]);
+    expect(ordered[0]).toBe(strongNeed);
     expect(ordered.length).toBe(2);
   });
 

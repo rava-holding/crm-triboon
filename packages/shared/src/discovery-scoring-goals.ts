@@ -247,15 +247,22 @@ export function prioritizeForSupplementalAnalysis<T extends { score: number; bre
   const goal = cfg.discoveryRun?.goal;
   const rankBy = cfg.discoveryRun?.rankBy ?? "need_match";
   if (goal !== "sales_opportunity" && rankBy !== "sales_opportunity") return ranked;
+  const COMMERCIAL_KINDS: CriterionKind[] = ["answer_rate", "cooperation", "deal_history", "contact_ready", "crm_history", "partner", "recency"];
   const proxy = (t: T) => {
-    let p = t.score * 0.35;
+    let needFit = 0;
+    let commercial = 0;
+    let seoOnly = 0;
     for (const b of t.breakdown) {
       if (b.skipped) continue;
-      if (b.kind === "seo_activity") p += b.points * 1.5;
-      if (b.kind === "site_signal") p += b.points * 0.8;
-      if (b.kind === "multi_source") p += b.points * 0.5;
+      if (b.kind === "product_match" || b.kind === "ai" || b.kind === "keyword") needFit += b.points;
+      else if (COMMERCIAL_KINDS.includes(b.kind) || b.kind === "site_signal") commercial += b.points;
+      else if (b.kind === "seo_activity") seoOnly += b.points;
+      else if (b.kind === "multi_source") commercial += b.points * 0.5;
     }
-    return p;
+    // تطابق و شواهد تجاری محورند؛ بک‌لینک/رپورتاژ فقط مکمل و سقف‌دار (نه معیار تنها).
+    const core = t.score * 0.3 + needFit * 1.15 + commercial * 0.85;
+    const cappedSeo = Math.min(seoOnly * 0.55, Math.max(12, core * 0.28));
+    return core + cappedSeo;
   };
   return [...ranked].sort((a, b) => proxy(b) - proxy(a));
 }
