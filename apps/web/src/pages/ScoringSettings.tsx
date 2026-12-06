@@ -24,6 +24,7 @@ import { Chip, Combobox, EmptyHint, Field, Modal, ScoreRing, Select } from "../c
 import { RangeField, Switch, TagInput } from "../components/controls";
 import { COMING_SOON, SOON_CHANNELS } from "../components/ScoringRunPanel";
 import { DiscoveryStats } from "../components/DiscoveryStats";
+import { SeoDiscoveryWeightsSection } from "../components/SeoDiscoveryWeightsSection";
 import { ScoreExplain } from "../components/ScoreExplain";
 import { ModelPicker } from "../components/ModelPicker";
 import { useConfirm } from "../components/ConfirmDialog";
@@ -260,6 +261,8 @@ function ProfileEditor({ profile, catalog, canEdit, onSaved }: { profile: Scorin
       </div>
 
       <DiscoveryStats />
+
+      <SeoDiscoveryWeightsSection canEdit={canEdit} />
 
       <Lab cfg={cfg} />
 

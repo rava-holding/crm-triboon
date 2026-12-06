@@ -1,4 +1,5 @@
 import { BARTER_ELIGIBILITY_LABEL, faNum, type SeoDiscoveryScores } from "@triboon/shared";
+import { SeoDiscoveryScoreExplain } from "./SeoDiscoveryScoreExplain";
 import { Chip } from "./ui";
 
 const toneForBarter = (s: SeoDiscoveryScores["barterEligibility"]) => {
@@ -53,6 +54,10 @@ export function SeoDiscoveryScoresPanel({ scores }: { scores: SeoDiscoveryScores
             </>
           )}
         </p>
+      </div>
+      <div>
+        <h4 className="mb-2 text-[11px] font-black text-navy-deep">چرا این امتیاز؟ (سئو و فرصت فروش)</h4>
+        <SeoDiscoveryScoreExplain scores={scores} compact />
       </div>
     </div>
   );

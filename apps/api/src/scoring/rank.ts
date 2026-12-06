@@ -29,6 +29,7 @@ export interface RawCandidate {
   seoAnalysis?: SeoAnalysisReport | null;
   seoAnalysisNote?: string | null;
   discoveryScores?: import("@triboon/shared").SeoDiscoveryScores | null;
+  smartSalesRecommendation?: import("@triboon/shared").SmartSalesRecommendation | null;
 }
 
 export interface Ranked {

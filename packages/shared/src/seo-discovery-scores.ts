@@ -1,4 +1,6 @@
 import type { SeoAnalysisReport, SeoField } from "./seo-analysis";
+import type { SeoDiscoveryScoreWeights } from "./seo-discovery-score-config";
+import { DEFAULT_SEO_DISCOVERY_SCORE_WEIGHTS } from "./seo-discovery-score-config";
 import type { SeoFacts } from "./scoring";
 
 export type BarterEligibilityStatus = "allowed" | "manager_review" | "disallowed" | "unknown";
@@ -29,7 +31,16 @@ export interface BarterEligibilityRule {
 
 export interface SeoDiscoveryScoreBreakdown {
   seoHealth: { internal: number | null; technical: number | null; external: number | null; google: number | null; weighted: number | null; weightsUsed: Record<string, number> };
-  salesOpportunity: { needFit: number | null; commercial: number | null; tribuneServiceGap: number | null; purchaseContext: number | null; weighted: number | null };
+  salesOpportunity: {
+    needFit: number | null;
+    commercial: number | null;
+    tribuneServiceGap: number | null;
+    purchaseContext: number | null;
+    weighted: number | null;
+    weightsUsed: Record<string, number>;
+    fallbackUsed?: boolean;
+    fallbackNote?: string;
+  };
   coverageNotes: string[];
 }
 
@@ -44,6 +55,8 @@ export interface SeoDiscoveryScores {
   barterReason: string;
   breakdown: SeoDiscoveryScoreBreakdown;
   tribunePurchases: TribunePurchaseSnapshot;
+  /** وزن‌های لحظهٔ محاسبه؛ توضیح امتیاز فقط از snapshot (و weightsUsed ذخیره‌شده) استفاده می‌کند. */
+  weightsSnapshot?: SeoDiscoveryScoreWeights;
 }
 
 export const BARTER_ELIGIBILITY_LABEL: Record<BarterEligibilityStatus, string> = {
@@ -198,6 +211,7 @@ export interface ComputeSeoDiscoveryScoresInput {
   purchases: TribunePurchaseSnapshot;
   barterRules: BarterEligibilityRule[];
   doNotContact?: boolean;
+  weights?: SeoDiscoveryScoreWeights;
 }
 
 const COVERAGE_MIN_OK = 0.5;
@@ -205,6 +219,7 @@ const COVERAGE_MIN_OK = 0.5;
 /** امتیازهای مستقل فاز ۲؛ موتور امتیاز تطابق نیاز را تغییر نمی‌دهد. */
 export function computeSeoDiscoveryScores(input: ComputeSeoDiscoveryScoresInput): SeoDiscoveryScores {
   const { report, seoFacts, purchases, barterRules } = input;
+  const w = input.weights ?? DEFAULT_SEO_DISCOVERY_SCORE_WEIGHTS;
   const { coverage, confidence, notes } = pillarCoverage(report, seoFacts);
 
   const internal = report ? scoreInternal(report) : null;
@@ -213,10 +228,10 @@ export function computeSeoDiscoveryScores(input: ComputeSeoDiscoveryScoresInput)
   const google = report ? scoreGoogle(report) : null;
 
   const healthParts = weightedAvg([
-    { key: "internal", weight: 0.25, value: internal },
-    { key: "technical", weight: 0.25, value: technical },
-    { key: "external", weight: 0.25, value: external },
-    { key: "google", weight: 0.25, value: google },
+    { key: "internal", weight: w.seoHealth.internal, value: internal },
+    { key: "technical", weight: w.seoHealth.technical, value: technical },
+    { key: "external", weight: w.seoHealth.external, value: external },
+    { key: "google", weight: w.seoHealth.google, value: google },
   ]);
 
   let seoHealthStatus: DiscoveryScoreAvailability = "unknown";
@@ -257,20 +272,24 @@ export function computeSeoDiscoveryScores(input: ComputeSeoDiscoveryScoresInput)
   })();
 
   const salesParts = weightedAvg([
-    { key: "needFit", weight: 0.3, value: needFit },
-    { key: "commercial", weight: 0.25, value: commercial },
-    { key: "tribuneServiceGap", weight: 0.25, value: tribuneServiceGap },
-    { key: "purchaseContext", weight: 0.2, value: purchaseContext },
+    { key: "needFit", weight: w.salesOpportunity.needFit, value: needFit },
+    { key: "commercial", weight: w.salesOpportunity.commercial, value: commercial },
+    { key: "tribuneServiceGap", weight: w.salesOpportunity.tribuneServiceGap, value: tribuneServiceGap },
+    { key: "purchaseContext", weight: w.salesOpportunity.purchaseContext, value: purchaseContext },
   ]);
 
   let salesStatus: DiscoveryScoreAvailability = "unknown";
   let salesScore: number | null = null;
+  let fallbackUsed = false;
+  let fallbackNote: string | undefined;
   if (salesParts.score != null && (needFit != null || commercial != null)) {
     salesStatus = purchases.status === "unknown" && tribuneServiceGap == null ? "provisional" : "ok";
     salesScore = salesParts.score;
   } else if (needFit != null) {
     salesStatus = "provisional";
     salesScore = clamp100(needFit * 0.6);
+    fallbackUsed = true;
+    fallbackNote = "معیارهای دیگر فرصت فروش داده نداشتند؛ امتیاز از ۶۰٪ تطابق نیاز محاسبه شد.";
   }
 
   const barter = evaluateBarterEligibility({ rules: barterRules, purchases, doNotContact: input.doNotContact });
@@ -285,9 +304,18 @@ export function computeSeoDiscoveryScores(input: ComputeSeoDiscoveryScoresInput)
     barterEligibility: barter.status,
     barterReason: barter.reason,
     tribunePurchases: purchases,
+    weightsSnapshot: w,
     breakdown: {
       seoHealth: { internal, technical, external, google, weighted: healthParts.score, weightsUsed: healthParts.weightsUsed },
-      salesOpportunity: { needFit, commercial, tribuneServiceGap, purchaseContext, weighted: salesParts.score },
+      salesOpportunity: {
+        needFit,
+        commercial,
+        tribuneServiceGap,
+        purchaseContext,
+        weighted: salesParts.score,
+        weightsUsed: salesParts.weightsUsed,
+        ...(fallbackUsed ? { fallbackUsed, fallbackNote } : {}),
+      },
       coverageNotes: notes,
     },
   };

@@ -15,6 +15,8 @@ export * from "./money";
 export * from "./seo";
 export * from "./seo-analysis";
 export * from "./seo-discovery-scores";
+export * from "./seo-discovery-score-config";
+export * from "./seo-smart-sales";
 export * from "./discovery-display";
 export * from "./discovery-live-display";
 export * from "./discovery-queries";

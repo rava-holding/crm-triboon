@@ -34,6 +34,18 @@ describe("seo insights phase2", () => {
     expect(scoreCandidate(cfg, facts[0]).score).toBe(scoreCandidate(cfg, facts2[0]).score);
   });
 
+  it("stores weights snapshot for explain", () => {
+    const ds = computeSeoDiscoveryScores({
+      report: null,
+      textMatch: 0.4,
+      purchases: { status: "unknown", purchaseCount: null, totalAmountRials: null, lastPurchaseAt: null, serviceTypes: [], purchaseContinuity: null, customerStatus: null, cooperationHistory: null },
+      barterRules: [],
+      weights: { seoHealth: { internal: 0.4, technical: 0.2, external: 0.2, google: 0.2 }, salesOpportunity: { needFit: 0.4, commercial: 0.3, tribuneServiceGap: 0.2, purchaseContext: 0.1 } },
+    });
+    expect(ds.weightsSnapshot?.seoHealth.internal).toBe(0.4);
+    expect(ds.breakdown.salesOpportunity.weightsUsed.needFit).toBeGreaterThan(0);
+  });
+
   it("barter eligibility change does not imply different pipeline score", () => {
     const cfg = defaultScoringConfig();
     const base = { name: "x", domain: "x.ir", sources: ["web"], rank: 1, evidence: [] } satisfies RawCandidate;

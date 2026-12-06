@@ -1,7 +1,11 @@
 import {
+  buildSmartSalesRecommendation,
   computeSeoDiscoveryScores,
   parseBarterEligibilityRules,
+  parseSeoDiscoveryScoreWeights,
+  SEO_DISCOVERY_WEIGHT_SETTING_KEY,
   type SeoDiscoveryScores,
+  type SmartSalesRecommendation,
   type TribunePurchaseSnapshot,
 } from "@triboon/shared";
 import { eq, inArray } from "drizzle-orm";
@@ -42,6 +46,9 @@ export async function attachSeoDiscoveryScores(
   if (!raws.length) return;
   const rulesRaw = await readSetting(deps.db, "discovery.barterEligibilityRules");
   const barterRules = parseBarterEligibilityRules(rulesRaw);
+  const weightsRaw = await readSetting(deps.db, SEO_DISCOVERY_WEIGHT_SETTING_KEY);
+  const scoreWeights = parseSeoDiscoveryScoreWeights(weightsRaw);
+  const phase3 = (await readSetting(deps.db, "discovery.seoInsightsPhase3")) === true;
   const need = await loadNeed(deps.db, requestId);
   const domains = [...new Set(raws.map((r) => r.domain).filter(Boolean))];
   const dncByDomain = new Map<string, boolean>();
@@ -63,8 +70,21 @@ export async function attachSeoDiscoveryScores(
       purchases,
       barterRules,
       doNotContact: dncByDomain.get(raw.domain),
+      weights: scoreWeights,
     });
     raw.discoveryScores = scores;
+    if (phase3) {
+      const rec: SmartSalesRecommendation = buildSmartSalesRecommendation({
+        supplierName: raw.name,
+        domain: raw.domain,
+        report: raw.seoAnalysis,
+        seoFacts: raw.seo,
+        discoveryScores: scores,
+        barterEligibility: scores.barterEligibility,
+        purchases,
+      });
+      raw.smartSalesRecommendation = rec;
+    }
   }
 }
 

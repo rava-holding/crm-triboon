@@ -6,9 +6,10 @@ import { useNavigate, useSearchParams, Link } from "react-router";
 import { ArrowLeftRight, BarChart3, ChevronDown, CircleAlert, Pencil, Bookmark, CalendarClock, Check, CheckCheck, ClipboardList, ExternalLink, Globe, Ban, EyeOff, ListChecks, ListPlus, Loader2, LogOut, Package, Radar, RefreshCw, Search, Sparkles, Undo2, Users, Wallet, X } from "lucide-react";
 import { DiscoveryResultMenu, type DiscoveryMenuItem } from "./DiscoveryResultMenu";
 import { UnpipelineModal } from "./UnpipelineModal";
-import { PRIORITY_LABELS, stageById, faNum, requestInfoGap, fmtShort, formatJalali, isoToJalali, aiCriteria, compareDiscoveryListItems, compareDiscoveryBySalesOpportunity, defaultScoringConfig, DISCOVERY_ORIGIN_CARD_LABEL, DISCOVERY_ORIGIN_FILTER_LABEL, hasDiscoveryNeedEvidence, type BarterEligibilityStatus, type DiscoveryActiveOwner, type DiscoveryJobHistoryItem, type DiscoveryLandingDto, type BarterOrg, type BreakdownItem, type CandidateOrigin, type JobCostDetail, type JobProgress, type CandidateDto, type CompanyProfileDto, type RequestDetailDto, type RequestItemDto, type ScoringOverrides, type SeoAnalysisReport, type SeoDiscoveryScores, type SeoFacts } from "@triboon/shared";
+import { PRIORITY_LABELS, stageById, faNum, requestInfoGap, fmtShort, formatJalali, isoToJalali, aiCriteria, compareDiscoveryListItems, compareDiscoveryBySalesOpportunity, defaultScoringConfig, DISCOVERY_ORIGIN_CARD_LABEL, DISCOVERY_ORIGIN_FILTER_LABEL, hasDiscoveryNeedEvidence, type BarterEligibilityStatus, type DiscoveryActiveOwner, type DiscoveryJobHistoryItem, type DiscoveryLandingDto, type BarterOrg, type BreakdownItem, type CandidateOrigin, type JobCostDetail, type JobProgress, type CandidateDto, type CompanyProfileDto, type RequestDetailDto, type RequestItemDto, type ScoringOverrides, type SeoAnalysisReport, type SeoDiscoveryScores, type SeoFacts, type SmartSalesRecommendation } from "@triboon/shared";
 import { SeoAnalysisPanel } from "./SeoAnalysisPanel";
 import { SeoDiscoveryScoresPanel, SeoDiscoveryScoresSummary } from "./SeoDiscoveryScoresPanel";
+import { SmartSalesPanel } from "./SmartSalesPanel";
 import { api, ApiError } from "../lib/api";
 import { useConfirm } from "./ConfirmDialog";
 import { useApp } from "../lib/store";
@@ -221,7 +222,11 @@ export default function Discovery() {
     };
     const phase2 = web.data?.features?.seoInsightsPhase2 === true;
     const barterOf = (it: ListItem): BarterEligibilityStatus | undefined => (it.kind === "web" ? it.c.discoveryScores?.barterEligibility : undefined);
-    const matchBarter = (it: ListItem) => barterFilter === "all" || barterOf(it) === barterFilter;
+    const matchBarter = (it: ListItem) => {
+      if (barterFilter === "all") return true;
+      if (it.kind !== "web") return true;
+      return barterOf(it) === barterFilter;
+    };
     const matchOrigin = (o?: CandidateOrigin) => originFilter === "all" || o === originFilter;
     const visiblePending = pending.filter((it) => it.kind === "web" && matchOrigin(it.c.origin) && matchBarter(it));
     const visibleInternal = originFilter === "all" || originFilter === "internal" ? internalRows.filter(matchBarter) : [];
@@ -803,6 +808,9 @@ export default function Discovery() {
               {detail.kind === "web" && detail.c.discoveryScores && web.data?.features?.seoInsightsPhase2 && (
                 <SeoDiscoveryScoresPanel scores={detail.c.discoveryScores} />
               )}
+              {detail.kind === "web" && detail.c.smartSalesRecommendation && web.data?.features?.seoInsightsPhase3 && (
+                <SmartSalesPanel rec={detail.c.smartSalesRecommendation} />
+              )}
               {detail.kind === "web" && (detail.c.seoAnalysis || detail.c.seoAnalysisNote) && (
                 <SeoAnalysisPanel report={detail.c.seoAnalysis} note={detail.c.seoAnalysisNote} />
               )}
@@ -937,7 +945,7 @@ export default function Discovery() {
 /* ---------- کشف از وب (ترب و ...) با صف تأیید ---------- */
 interface AgentLog { client: string | null; queries: string[]; sourcesVisited: string[]; steps: string[]; evidenceUrls: string[]; reason: string | null }
 interface WebState {
-  features?: { seoInsightsPhase2?: boolean };
+  features?: { seoInsightsPhase2?: boolean; seoInsightsPhase3?: boolean };
   mode: "builtin" | "agent";
   defaultQueryModel: string | null;
   searchQueries: string[];
@@ -965,6 +973,7 @@ interface WebState {
     seoFacts?: SeoFacts | null; seoNote?: string | null;
     seoAnalysis?: SeoAnalysisReport | null; seoAnalysisNote?: string | null;
     discoveryScores?: SeoDiscoveryScores | null;
+    smartSalesRecommendation?: SmartSalesRecommendation | null;
   }[];
 }
 
