@@ -3,8 +3,10 @@ import { defaultScoringConfig, scoreCandidate, SETTINGS } from "@triboon/shared"
 import { rankAll, type RawCandidate } from "../scoring/rank";
 
 describe("seo insights flag off behavior", () => {
-  it("defaults keep phase1 off", () => {
+  it("defaults keep phase flags off", () => {
     expect(SETTINGS.find((s) => s.key === "discovery.seoInsightsPhase1")?.default).toBe(false);
+    expect(SETTINGS.find((s) => s.key === "discovery.seoInsightsPhase2")?.default).toBe(false);
+    expect(SETTINGS.find((s) => s.key === "discovery.seoInsightsPhase3")?.default).toBe(false);
   });
 
   it("ranking unchanged when seoAnalysis present", () => {

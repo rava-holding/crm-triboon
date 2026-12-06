@@ -19,7 +19,7 @@ const strongExternalWeakOnPage = () => computeSeoDiscoveryScores({
     status: "ok",
     analyzedAt: new Date().toISOString(),
     internal: parseInternalSeo("<html><body><p>x</p></body></html>", "https://a.ir/"),
-    technical: buildTechnicalSection({ httpStatus: 200, htmlFetchMs: 1, robots: { rules: [], sitemaps: ["https://a.ir/sitemap.xml"], host: null }, sitemapReachable: true, sitemapUrl: "https://a.ir/sitemap.xml", canonical: "https://a.ir/", schemaTypes: ["Organization"], mobileViewport: true, pageSpeedEnabledSetting: false }),
+    technical: buildTechnicalSection({ httpStatus: 200, htmlFetchMs: 1, robots: { allowsAll: true, disallowRoot: false, sitemapUrls: ["https://a.ir/sitemap.xml"] }, sitemapReachable: true, sitemapUrl: "https://a.ir/sitemap.xml", canonical: "https://a.ir/", schemaTypes: ["Organization"], mobileViewport: true, pageSpeedEnabledSetting: false }),
     google: emptyGoogleSection(),
     external: { referringHosts: { value: 6, kind: "documented" }, reportageHosts: { value: 2, kind: "documented" }, followedHosts: { value: 4, kind: "documented" }, documented: [], inferred: [], brandMention: { value: null, kind: "unavailable" } },
     technologies: { value: [{ name: "Shop", category: "cms", kind: "documented" }], kind: "documented" },

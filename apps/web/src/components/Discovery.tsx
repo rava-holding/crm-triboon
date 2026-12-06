@@ -224,7 +224,7 @@ export default function Discovery() {
     const barterOf = (it: ListItem): BarterEligibilityStatus | undefined => (it.kind === "web" ? it.c.discoveryScores?.barterEligibility : undefined);
     const matchBarter = (it: ListItem) => {
       if (barterFilter === "all") return true;
-      if (it.kind !== "web") return true;
+      if (it.kind !== "web") return false;
       return barterOf(it) === barterFilter;
     };
     const matchOrigin = (o?: CandidateOrigin) => originFilter === "all" || o === originFilter;
