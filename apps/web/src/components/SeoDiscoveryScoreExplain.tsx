@@ -22,14 +22,26 @@ function Row({ label, score, share, contribution, status, note, missing }: {
         </div>
       )}
       {!missing && share > 0 && (
-        <p className="mt-0.5 flex justify-between gap-2 text-[10px] font-bold text-mist">
-          <span className="min-w-0 truncate">{note}</span>
-          <span className="shrink-0 tabular-nums">سهم {faNum(share)}٪ · ~{faNum(contribution)} در میانگین</span>
+        <p className="mt-0.5 text-[10px] font-bold text-mist">
+          سهم در میانگین: {faNum(share)}٪ (حدود {faNum(contribution)} نمره)
         </p>
       )}
       {missing && <p className="mt-0.5 text-[10px] font-bold text-mist">{note}</p>}
     </li>
   );
+}
+
+function salesSummary(ex: ReturnType<typeof buildSeoDiscoveryScoreExplanation>): string[] {
+  const lines: string[] = [];
+  const top = [...ex.salesRows].filter((r) => r.inFormula).sort((a, b) => b.contribution - a.contribution).slice(0, 2);
+  if (ex.salesScore != null) lines.push(`شاخص فرصت فروش: ${faNum(ex.salesScore)} از ۱۰۰.`);
+  for (const r of top) lines.push(`«${r.label}» با نمرهٔ ${faNum(r.criterionScore ?? 0)} بیشترین سهم را دارد.`);
+  const miss = ex.salesRows.filter((r) => !r.inFormula);
+  if (miss.some((r) => r.key === "purchaseContext")) lines.push("سوابق خرید تریبون نامشخص است؛ در امتیاز اشتباه گرفته نشده.");
+  for (const a of ex.adjustments) {
+    if (a.note) lines.push(a.note);
+  }
+  return lines;
 }
 
 export function SeoDiscoveryScoreExplain({ scores, compact }: { scores: SeoDiscoveryScores; compact?: boolean }) {
@@ -40,43 +52,60 @@ export function SeoDiscoveryScoreExplain({ scores, compact }: { scores: SeoDisco
 
   return (
     <div className={gap}>
-      <section>
-        <h5 className="mb-1.5 text-[11px] font-black text-navy-deep">
-          سلامت سئو {ex.seoHealthScore != null ? `· ${faNum(ex.seoHealthScore)}` : "· نامشخص/موقت"}
-        </h5>
-        <ul className={gap}>
-          {ex.seoHealthRows.map((r) => (
-            <Row key={r.key} label={r.label} score={r.criterionScore} share={r.sharePercent} contribution={r.contribution}
-              status={r.statusLabel} note={r.note} missing={!r.inFormula} />
-          ))}
+      <div className="rounded-xl bg-surface/60 px-3 py-2.5">
+        <h5 className="text-[10.5px] font-black text-navy-deep">خلاصه برای کارشناس فروش</h5>
+        <ul className="mt-1.5 list-disc space-y-1 ps-4 text-[11px] font-bold leading-5 text-navy/85">
+          {salesSummary(ex).map((l) => <li key={l}>{l}</li>)}
+          {ex.seoHealthScore != null && (
+            <li>شاخص سلامت سئو: {faNum(ex.seoHealthScore)} — کیفیت فنی و محتوای سایت در تحلیل موجود.</li>
+          )}
         </ul>
-        <p className="mt-1 text-[10px] font-bold text-mist">جمع سهم‌های محاسبه‌شده ≈ {faNum(sumContrib(ex.seoHealthRows))} (قبل از گرد و آستانهٔ پوشش)</p>
-      </section>
-      <section>
-        <h5 className="mb-1.5 text-[11px] font-black text-navy-deep">
-          فرصت فروش {ex.salesScore != null ? `· ${faNum(ex.salesScore)}` : "· نامشخص/موقت"}
-        </h5>
-        <ul className={gap}>
-          {ex.salesRows.map((r) => (
-            <Row key={r.key} label={r.label} score={r.criterionScore} share={r.sharePercent} contribution={r.contribution}
-              status={r.statusLabel} note={r.note} missing={!r.inFormula} />
-          ))}
-        </ul>
-        <p className="mt-1 text-[10px] font-bold text-mist">جمع سهم‌های محاسبه‌شده ≈ {faNum(sumContrib(ex.salesRows))}</p>
-      </section>
-      {ex.adjustments.length > 0 && (
-        <section className="rounded-xl bg-gold/8 px-3 py-2">
-          <h5 className="mb-1.5 text-[10.5px] font-black text-gold-deep">تعدیل پوشش و جریمه‌ها</h5>
-          <ul className="space-y-1.5">
-            {ex.adjustments.map((a) => (
-              <li key={a.key} className="text-[10px] font-bold leading-5 text-navy/85"><span className="font-extrabold text-navy">{a.label}: </span>{a.note}</li>
-            ))}
-          </ul>
-        </section>
-      )}
-      <p className="text-[10px] font-bold leading-5 text-mist">
-        توضیح بر اساس همان وزن‌ها و داده‌های لحظهٔ ذخیرهٔ امتیاز است؛ تغییر وزن در تنظیمات بدون «امتیازدهی دوباره» روی نتیجهٔ قدیمی اثر نمی‌گذارد.
-      </p>
+      </div>
+      <details className="group rounded-xl border border-navy/10 bg-panel/40 px-3 py-2">
+        <summary className="cursor-pointer list-none text-[10.5px] font-black text-vio [&::-webkit-details-marker]:hidden">
+          جزئیات فنی محاسبه
+          <span className="ms-1 text-mist transition group-open:rotate-180" aria-hidden>▾</span>
+        </summary>
+        <div className="mt-3 space-y-3 pb-1">
+          <section>
+            <h6 className="mb-1.5 text-[10.5px] font-black text-navy-deep">
+              سلامت سئو {ex.seoHealthScore != null ? `· ${faNum(ex.seoHealthScore)}` : "· نامشخص/موقت"}
+            </h6>
+            <ul className={gap}>
+              {ex.seoHealthRows.map((r) => (
+                <Row key={r.key} label={r.label} score={r.criterionScore} share={r.sharePercent} contribution={r.contribution}
+                  status={r.statusLabel} note={r.note} missing={!r.inFormula} />
+              ))}
+            </ul>
+            <p className="mt-1 text-[10px] font-bold text-mist">جمع سهم‌های محاسبه‌شده ≈ {faNum(sumContrib(ex.seoHealthRows))}</p>
+          </section>
+          <section>
+            <h6 className="mb-1.5 text-[10.5px] font-black text-navy-deep">
+              فرصت فروش {ex.salesScore != null ? `· ${faNum(ex.salesScore)}` : "· نامشخص/موقت"}
+            </h6>
+            <ul className={gap}>
+              {ex.salesRows.map((r) => (
+                <Row key={r.key} label={r.label} score={r.criterionScore} share={r.sharePercent} contribution={r.contribution}
+                  status={r.statusLabel} note={r.note} missing={!r.inFormula} />
+              ))}
+            </ul>
+            <p className="mt-1 text-[10px] font-bold text-mist">جمع سهم‌های محاسبه‌شده ≈ {faNum(sumContrib(ex.salesRows))}</p>
+          </section>
+          {ex.adjustments.length > 0 && (
+            <section className="rounded-lg bg-gold/8 px-2.5 py-2">
+              <h6 className="mb-1 text-[10px] font-black text-gold-deep">تعدیل پوشش</h6>
+              <ul className="space-y-1">
+                {ex.adjustments.map((a) => (
+                  <li key={a.key} className="text-[10px] font-bold text-navy/85">{a.label}: {a.note}</li>
+                ))}
+              </ul>
+            </section>
+          )}
+          <p className="text-[10px] font-bold leading-5 text-mist">
+            بر اساس وزن‌های همان لحظهٔ ذخیرهٔ امتیاز؛ تغییر وزن بدون امتیازدهی دوباره روی نتیجهٔ قدیمی اثر نمی‌گذارد.
+          </p>
+        </div>
+      </details>
     </div>
   );
 }

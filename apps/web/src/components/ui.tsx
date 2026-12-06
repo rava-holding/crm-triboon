@@ -323,11 +323,11 @@ export function Drawer({ open, onClose, children, wide = false }: { open: boolea
             onClick={onClose}
           />
           <motion.aside
-            initial={{ x: "-100%", y: 0 }}
+            initial={{ x: "100%", y: 0 }}
             animate={{ x: 0, y: 0 }}
-            exit={{ x: "-100%", y: 0 }}
+            exit={{ x: "100%", y: 0 }}
             transition={{ type: "spring", stiffness: 320, damping: 34 }}
-            className="fixed inset-y-0 left-0 z-[86] flex w-full flex-col overflow-hidden bg-ink shadow-2xl sm:max-w-[460px] sm:border-e sm:border-navy/10 max-sm:inset-x-0 max-sm:top-10 max-sm:rounded-t-3xl"
+            className="fixed inset-y-0 start-0 z-[86] flex w-full max-w-[min(460px,100vw)] flex-col overflow-hidden bg-ink shadow-2xl sm:border-s sm:border-navy/10 max-sm:inset-x-0 max-sm:top-10 max-sm:rounded-t-3xl max-sm:pb-[env(safe-area-inset-bottom)] pe-[max(0.75rem,env(safe-area-inset-left))] ps-[max(0.75rem,env(safe-area-inset-right))]"
           >
             {children}
           </motion.aside>

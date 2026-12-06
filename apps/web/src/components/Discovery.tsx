@@ -757,8 +757,8 @@ export default function Discovery() {
       <Drawer open={!!detail} onClose={() => setDetail(null)}>
         {detail && (
           <>
-            <header className="flex items-start justify-between gap-3 border-b border-navy/8 p-5">
-              <div className="min-w-0">
+            <header className="flex items-start gap-2 border-b border-navy/8 p-4 sm:gap-3 sm:p-5">
+              <div className="min-w-0 flex-1 overflow-hidden">
                 {detail.kind === "internal" ? (
                   <>
                     <h3 className="truncate text-[15px] font-black text-navy-deep">{detail.c.name}</h3>
@@ -771,8 +771,11 @@ export default function Discovery() {
                   </>
                 )}
               </div>
-              <div className="flex items-center gap-2">
-                <ScoreRing score={detail.score} size={54} />
+              <div className="flex shrink-0 flex-col items-center gap-0.5">
+                <ScoreRing score={detail.score} size={50} />
+                <span className="max-w-[4.5rem] text-center text-[9px] font-bold leading-3.5 text-mist">امتیاز تطابق نیاز</span>
+              </div>
+              <div className="flex shrink-0 flex-col items-end gap-1">
                 <DetailModeToggle />
                 <button onClick={() => setDetail(null)} aria-label="بستن" className="grid size-8 place-items-center rounded-full bg-surface text-mist hover:text-navy"><X size={15} /></button>
               </div>

@@ -279,7 +279,7 @@ await runCase("discovery-phases-desktop", { w: 1280 }, async (page) => {
   if (text.includes("internal-supplier")) fail("barter filter: internal row bypasses filter");
   await page.getByRole("button", { name: "همهٔ تهاتر" }).click();
   await page.locator("article").filter({ hasText: "weak-onpage" }).getByLabel("جزئیات امتیاز").click();
-  await page.waitForSelector("text=چرا این امتیاز؟ (سئو و فرصت فروش)", { timeout: 20_000 });
+  await page.waitForSelector("text=چرا این شاخص", { timeout: 20_000 });
   if (!(await page.getByText("پیشنهاد هوشمند فروش").isVisible())) fail("smart sales panel");
   if (!(await page.getByText("نامشخص").first().isVisible())) fail("purchase unknown label");
   if (!(await page.getByText("سهم").first().isVisible())) fail("criterion share in explain");
@@ -290,7 +290,7 @@ await runCase("discovery-phases-mobile", { w: 390, h: 844, mobile: true }, async
   await page.goto(`${base}/discovery?request=252`);
   await page.waitForSelector("text=خارجی‌قوی", { timeout: 30_000 });
   await page.locator("article").filter({ hasText: "weak-onpage" }).getByLabel("جزئیات امتیاز").click();
-  await page.waitForSelector("text=چرا این امتیاز؟ (سئو و فرصت فروش)", { timeout: 20_000 });
+  await page.waitForSelector("text=چرا این شاخص", { timeout: 20_000 });
   const tip = page.locator("span.cursor-help").first();
   await tip.focus();
   await page.keyboard.press("Tab");
