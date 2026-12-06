@@ -451,8 +451,11 @@ export function MoneyInput({ className = "", suffix = "تومان", onPick, ...r
   );
 }
 
-/** نوار دکمه‌های پایین فرم‌های بلند داخل Modal: هنگام اسکرول پایین پنجره می‌چسبد. */
-export function FormActions({ children }: { children: ReactNode }) {
+/** نوار دکمه‌های پایین فرم؛ `fixed` برای فوتر `Modal` با `fixedChrome`، وگرنه چسبان به انتهای اسکرول. */
+export function FormActions({ children, fixed = false }: { children: ReactNode; fixed?: boolean }) {
+  if (fixed) {
+    return <div className="flex flex-col gap-2 sm:flex-row sm:items-stretch [&_.btn-triboon]:min-h-11">{children}</div>;
+  }
   return (
     <div className="sticky -bottom-5 z-10 -mx-5 -mb-5 flex gap-2.5 border-t border-navy/10 bg-panel/95 px-5 py-3 backdrop-blur sm:-bottom-6 sm:-mx-6 sm:-mb-6 sm:px-6">
       {children}

@@ -44,6 +44,9 @@ export function useRequestCatalogSuggest(opts: {
   const [propName, setPropName] = useState("");
   const [catPropName, setCatPropName] = useState("");
   const [suggestFailed, setSuggestFailed] = useState(false);
+  const [aiSuggestedCategoryId, setAiSuggestedCategoryId] = useState<number | null>(null);
+  const [aiSuggestedProductIds, setAiSuggestedProductIds] = useState<number[]>([]);
+  const [categorySource, setCategorySource] = useState<"none" | "ai" | "manual">(initialCategoryManual ? "manual" : "none");
 
   const titleAtBlur = useRef("");
   const aiSnapshot = useRef<{ productIds: number[]; categoryId: string } | null>(null);
@@ -55,6 +58,18 @@ export function useRequestCatalogSuggest(opts: {
   useEffect(() => { setPropName(proposal?.name ?? ""); }, [proposal]);
   useEffect(() => { setCatPropName(categoryProposal?.name ?? ""); }, [categoryProposal]);
 
+  const clearPendingNewCategory = (notify: boolean) => {
+    setAcceptedNewCategory((cur) => {
+      if (!cur) return null;
+      if (notify) queueMicrotask(() => toast("با تغییر عنوان یا نوع نیاز، دستهٔ جدید تأییدشده لغو شد؛ در صورت نیاز دوباره تأیید کنید", "info"));
+      queueMicrotask(() => {
+        categoryManual.current = false;
+        setCategorySource("none");
+      });
+      return null;
+    });
+  };
+
   const clearAiSuggest = () => {
     const snap = aiSnapshot.current;
     if (snap) {
@@ -65,9 +80,11 @@ export function useRequestCatalogSuggest(opts: {
     }
     setProposal(null);
     setCategoryProposal(null);
-    setAcceptedNewCategory(null);
     setAiNote(null);
     setSuggestFailed(false);
+    setAiSuggestedCategoryId(null);
+    setAiSuggestedProductIds([]);
+    if (!categoryManual.current) setCategorySource("none");
   };
 
   const applySuggest = (r: SuggestResult, silent: boolean) => {
@@ -90,7 +107,14 @@ export function useRequestCatalogSuggest(opts: {
       pinCategoryOption(r.categoryId, r.categoryName ?? r.proposal?.categoryName);
     }
     aiSnapshot.current = { productIds: productManual.current ? [] : addedIds, categoryId: cat };
+    setAiSuggestedProductIds(productManual.current ? [] : addedIds);
+    setAiSuggestedCategoryId(cat ? Number(cat) : null);
+    if (cat && !categoryManual.current) setCategorySource("ai");
     const ok = addedIds.length > 0 || !!cat || !!r.proposal || !!r.categoryProposal;
+    if (!ok && r.uncertain) {
+      setAiNote(r.reason ?? "نتیجهٔ قطعی نیست؛ دستی انتخاب کنید");
+      return;
+    }
     if (!ok) {
       setAiNote(r.uncertain && r.reason ? r.reason : null);
       if (!silent) toast(r.reason ?? "محصول مناسبی در کاتالوگ پیدا نشد؛ خودتان انتخاب کنید", "info");
@@ -132,6 +156,7 @@ export function useRequestCatalogSuggest(opts: {
     suggestSeq.current += 1;
     setTitle(v);
     if (v.trim() !== titleAtBlur.current.trim()) {
+      clearPendingNewCategory(true);
       clearAiSuggest();
       lastSuggestedKey.current = "";
     }
@@ -146,6 +171,7 @@ export function useRequestCatalogSuggest(opts: {
   const onKindChange = (v: RequestKind | "") => {
     suggestSeq.current += 1;
     setKind(v);
+    clearPendingNewCategory(true);
     clearAiSuggest();
     lastSuggestedKey.current = "";
     if (title.trim().length >= MIN_SUGGEST_TITLE) queueMicrotask(() => runSuggest(true));
@@ -160,8 +186,15 @@ export function useRequestCatalogSuggest(opts: {
   const onCategoryChange = (v: string) => {
     setCategoryId(v);
     categoryManual.current = !!v;
-    if (v) { aiSnapshot.current = null; setAcceptedNewCategory(null); }
-    else categoryManual.current = false;
+    if (v) {
+      aiSnapshot.current = null;
+      setAcceptedNewCategory(null);
+      setCategorySource("manual");
+      setAiSuggestedCategoryId(null);
+    } else {
+      categoryManual.current = false;
+      setCategorySource("none");
+    }
   };
 
   const acceptCategoryProposal = () => {
@@ -171,6 +204,8 @@ export function useRequestCatalogSuggest(opts: {
     setAcceptedNewCategory({ name, parentId: categoryProposal.parentId });
     setCategoryId("");
     setCategoryProposal(null);
+    setCategorySource("manual");
+    setAiSuggestedCategoryId(null);
     toast("دسته هنگام ذخیرهٔ نیاز در کاتالوگ ثبت می‌شود", "info");
   };
 
@@ -181,6 +216,10 @@ export function useRequestCatalogSuggest(opts: {
     aiSnapshot.current = null;
     titleAtBlur.current = "";
     lastSuggestedKey.current = "";
+    setCategorySource(categoryManualInit ? "manual" : "none");
+    setAiSuggestedCategoryId(null);
+    setAiSuggestedProductIds([]);
+    clearPendingNewCategory(false);
     clearAiSuggest();
   };
 
@@ -188,5 +227,6 @@ export function useRequestCatalogSuggest(opts: {
     aiNote, proposal, categoryProposal, acceptedNewCategory, propName, setPropName, catPropName, setCatPropName,
     suggestFailed, titleReady, suggest, runSuggest, onTitleChange, onTitleBlur, onKindChange,
     pickProducts, onCategoryChange, acceptCategoryProposal, resetSuggestState, setProposal, setCategoryProposal,
+    aiSuggestedCategoryId, aiSuggestedProductIds, categorySource,
   };
 }

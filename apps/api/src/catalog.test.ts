@@ -40,6 +40,19 @@ describe.skipIf(!url)("catalog (integration)", () => {
   afterAll(async () => { await close(); });
 
   const post = async (path: string, cookie: string, body: unknown) => call(path, { method: "POST", cookie, body });
+  const patch = async (path: string, cookie: string, body: unknown) => call(path, { method: "PATCH", cookie, body });
+
+  it("GET /catalog/categories omits empty keywords; includes keywords when set (backward-compatible)", async () => {
+    const top = await json(await post("/catalog/categories", sara, { name: "دستهٔ بدون kw" }));
+    const sub = await json(await post("/catalog/categories", sara, { name: "زیر با kw", parentId: top.id }));
+    await json(await patch(`/catalog/categories/${sub.id}`, sara, { keywords: ["لیوان", "ماگ"] }));
+    const list = await json(await call("/catalog/categories", { cookie: sara }));
+    const plain = list.find((c: { id: number }) => c.id === top.id);
+    const tagged = list.find((c: { id: number }) => c.id === sub.id);
+    expect(plain).toMatchObject({ id: top.id, name: "دستهٔ بدون kw", parentId: null });
+    expect(plain).not.toHaveProperty("keywords");
+    expect(tagged).toMatchObject({ id: sub.id, parentId: top.id, keywords: ["لیوان", "ماگ"] });
+  });
 
   it("limits catalog management to admin/manager/specialist; trees are two levels only", async () => {
     expect((await call("/catalog/tree", { cookie: fin })).status).toBe(403);

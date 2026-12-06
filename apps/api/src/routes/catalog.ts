@@ -43,8 +43,8 @@ export function catalogRoutes(deps: AppDeps) {
 
     /** فهرست دسته‌ها برای فرم نیاز (بدون نیاز به دسترسی مدیریت کاتالوگ). */
     .get("/categories", requirePerm("requests.create"), async (c) => {
-      const rows = await db.select({ id: categories.id, name: categories.name, parentId: categories.parentId }).from(categories).orderBy(categories.sortOrder, categories.name);
-      return c.json(rows);
+      const rows = await db.select({ id: categories.id, name: categories.name, parentId: categories.parentId, keywords: categories.keywords }).from(categories).orderBy(categories.sortOrder, categories.name);
+      return c.json(rows.map((r) => ({ id: r.id, name: r.name, parentId: r.parentId, ...(r.keywords?.length ? { keywords: r.keywords } : {}) })));
     })
 
     /** پیشنهاد هوشمند محصول و دسته برای فرم نیاز (فقط از کاتالوگ؛ چیزی ذخیره نمی‌شود). */
