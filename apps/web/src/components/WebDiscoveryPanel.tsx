@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Calendar, ChevronDown, CircleDollarSign, Clock, Loader2, Pencil, Radar, Search, Users } from "lucide-react";
-import { faNum, fmtTime, formatJobSearchCredits, normalizeProgress, type JobCostDetail } from "@triboon/shared";
+import { discoveryPrimaryStopText, discoveryQuotaFromJob, faNum, fmtTime, formatJobSearchCredits, normalizeProgress, type JobCostDetail } from "@triboon/shared";
 import { Chip } from "./ui";
 import type { StageJob } from "./DiscoveryStage";
 
@@ -83,9 +83,11 @@ export function DiscoveryPanelTimeMeta({ job, live }: { job: (PanelJob & { start
   );
 }
 
-function discoveryOutcomeComplete(job: PanelJob): boolean | null {
+function discoveryOutcomeComplete(job: PanelJob, liveQueuedTotal?: number | null): boolean | null {
   if (job.status !== "done" || job.partialRun) return false;
   const prog = job.progress ? normalizeProgress(job.progress) : null;
+  const quota = prog ? discoveryQuotaFromJob(job, liveQueuedTotal) : null;
+  if (quota) return quota.gap <= 0;
   const saved = prog?.outcome?.saved ?? prog?.counts.saved;
   const req = prog?.outcome?.requested ?? prog?.counts.requested;
   if (saved != null && req != null) return saved >= req;
@@ -102,7 +104,7 @@ export function discoveryStatusView(job: PanelJob | null | undefined, live: bool
   if (job.status === "failed") return { label: "ناموفق", tone: "rose" };
   if (job.status === "done" && job.partialRun) return { label: "ناقص", tone: "gold" };
   if (job.status === "done") {
-    const full = discoveryOutcomeComplete(job);
+    const full = discoveryOutcomeComplete(job, null);
     return full ? { label: "کشف تکمیل شد", tone: "growth" } : { label: "کشف تمام شد", tone: "navy" };
   }
   if (job.status === "waiting_agent") return { label: "منتظر ایجنت", tone: "vio", spin: true };
@@ -136,7 +138,7 @@ export interface PanelMetrics {
   creditsSub: string | null;
 }
 
-export function computePanelMetrics(job: PanelJob | null | undefined, elapsedMs: number | null): PanelMetrics {
+export function computePanelMetrics(job: PanelJob | null | undefined, elapsedMs: number | null, liveQueuedTotal?: number | null): PanelMetrics {
   const dash = "—";
   if (!job) {
     return { suppliers: dash, duration: dash, aiCost: dash, credits: dash, creditsSub: null };
@@ -145,10 +147,14 @@ export function computePanelMetrics(job: PanelJob | null | undefined, elapsedMs:
   const prog = job.progress ? normalizeProgress(job.progress) : null;
   let suppliers = dash;
   if (prog) {
-    const saved = prog.outcome?.saved ?? prog.counts.saved;
-    const req = prog.outcome?.requested ?? prog.counts.requested;
-    if (saved != null && req != null) suppliers = `${faNum(saved)} از ${faNum(req)}`;
-    else if (saved != null) suppliers = faNum(saved);
+    const quota = discoveryQuotaFromJob(job, liveQueuedTotal);
+    if (quota) suppliers = `${faNum(quota.queuedTotal)} از ${faNum(quota.requested)}`;
+    else {
+      const saved = prog.outcome?.saved ?? prog.counts.saved;
+      const req = prog.outcome?.requested ?? prog.counts.requested;
+      if (saved != null && req != null) suppliers = `${faNum(saved)} از ${faNum(req)}`;
+      else if (saved != null) suppliers = faNum(saved);
+    }
   } else if (job.runs?.length) {
     const found = job.runs.reduce((n, r) => n + (r.error ? 0 : r.found), 0);
     suppliers = found > 0 ? `${faNum(found)} (بدون سقف درخواستی)` : dash;
@@ -307,8 +313,8 @@ export function DiscoveryPanelDetails({
           {adaptive?.supplementMax != null && adaptive.supplementRound != null ? (
             <p className="text-mist">جست‌وجوی تکمیلی: {faNum(adaptive.supplementRound)} از حداکثر {faNum(adaptive.supplementMax)} دور</p>
           ) : null}
-          {prog?.outcome?.shortageReason && adaptive?.stopMessage ? (
-            <p className="text-navy/90">علت پایان: {adaptive.stopMessage}</p>
+          {discoveryPrimaryStopText(job) ? (
+            <p className="text-navy/90">علت پایان: {discoveryPrimaryStopText(job)}</p>
           ) : null}
           {sourceChips}
           {!running && logContent}

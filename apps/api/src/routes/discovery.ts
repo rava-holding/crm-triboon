@@ -14,6 +14,7 @@ import { JobConflict, cancelOwnedJob, enqueueJob, kickWorker } from "../discover
 import { requestCancel } from "../discovery/queue";
 import { attachPreJobAiUsage, jobCostBreakdown } from "../discovery/job-cost";
 import { classifyCandidateOrigin } from "@triboon/shared";
+import { countQuotaDiscoveryCandidates } from "../discovery/known";
 import { loadDiscoveryJobsContext } from "../discovery/job-history";
 import { loadDiscoverySupplierContext } from "../discovery/supplier-context";
 import { searchModelProblems, sourcesAvailable, usableSources } from "../discovery/availability";
@@ -23,7 +24,7 @@ import { normalizeDomain, WEB_RESULTS_DEFAULT } from "@triboon/shared";
 import { loadProfile } from "../scoring/profiles";
 import { scoringProfiles as scoringProfilesT } from "../db/schema";
 import { loadNeed } from "../scoring/need";
-import { loadNeedForManualRescore } from "../scoring/need-snapshot";
+import { loadNeedForManualRescore, needChangedSubstantially, readJobNeedSnapshot } from "../scoring/need-snapshot";
 import { suggestFromLeads } from "../catalog/tagging";
 import { MAX_QUERIES } from "../discovery/queries";
 import { attachSeoFacts } from "../scoring/seo";
@@ -67,11 +68,54 @@ async function assertUsableSources(deps: AppDeps, cfg: ScoringConfig) {
 }
 
 /** نیاز بسته یا آرشیوشده کشف نمی‌خواهد. */
+/** تکمیل کسری: snapshot و سقف همان اجرای مرجع؛ سهمیه از شمارش زندهٔ همین نیاز. */
+async function resolveContinueFromJob(deps: AppDeps, requestId: number, continueFromJobId: number) {
+  const { db } = deps;
+  const [basis] = await db
+    .select({
+      id: discoveryJobs.id,
+      status: discoveryJobs.status,
+      profileId: discoveryJobs.profileId,
+      profileSnapshot: discoveryJobs.profileSnapshot,
+      requestId: discoveryJobs.requestId,
+      checkpoint: discoveryJobs.checkpoint,
+    })
+    .from(discoveryJobs)
+    .where(and(eq(discoveryJobs.id, continueFromJobId), eq(discoveryJobs.requestId, requestId)));
+  if (!basis) fail(404, "اجرای مرجع برای تکمیل کسری پیدا نشد");
+  if (basis.status !== "done" && basis.status !== "failed" && basis.status !== "cancelled") {
+    fail(409, "تکمیل کسری فقط پس از پایان اجرای مرجع ممکن است");
+  }
+  if (!basis.profileSnapshot) fail(409, "snapshot تنظیمات این اجرا موجود نیست");
+  const storedNeed = readJobNeedSnapshot(basis as never);
+  if (storedNeed) {
+    const live = await loadNeed(db, requestId);
+    if (needChangedSubstantially(storedNeed, live)) {
+      fail(409, "محتوای نیاز از زمان اجرای مرجع تغییر کرده است؛ تکمیل کسری با snapshot قبلی ممکن نیست. یک کشف تازه بزنید.");
+    }
+  }
+  const cfg = sanitizeConfig(basis.profileSnapshot);
+  const queued = await countQuotaDiscoveryCandidates(db, requestId);
+  const gap = Math.max(0, cfg.maxResults - queued);
+  if (gap <= 0) fail(409, "سهمیهٔ این نیاز از قبل تکمیل شده است؛ کسری باقی نمانده");
+  return { basis, cfg, gap, queued, profileId: basis.profileId, usesPriorSnapshot: true as const };
+}
+
 async function assertOpenRequest(deps: AppDeps, requestId: number) {
   const [st] = await deps.db.select({ status: barterRequests.status, archivedAt: barterRequests.archivedAt }).from(barterRequests).where(eq(barterRequests.id, requestId));
   if (!st) fail(404, "نیاز پیدا نشد");
   if (st.archivedAt) fail(409, ARCHIVED_MSG);
   if (st.status === "done" || st.status === "cancelled") fail(409, "این نیاز بسته شده است؛ کشف برایش اجرا نمی‌شود");
+}
+
+/** همان دامنهٔ دیدن نیاز در فهرست (غیر pipeline فقط سازمان خود). */
+async function assertRequestDiscoveryVisible(deps: AppDeps, user: AppEnv["Variables"]["user"], requestId: number) {
+  const [row] = await deps.db
+    .select({ organizationId: barterRequests.organizationId })
+    .from(barterRequests)
+    .where(eq(barterRequests.id, requestId));
+  if (!row) fail(404, "نیاز پیدا نشد");
+  if (!can(user.role, "pipeline.work") && row.organizationId !== user.organizationId) fail(404, "نیاز پیدا نشد");
 }
 
 export function discoveryRoutes(deps: AppDeps) {
@@ -80,15 +124,16 @@ export function discoveryRoutes(deps: AppDeps) {
     .use(requireAuth(deps), requirePerm("pipeline.work"))
 
     .post("/start", async (c) => {
-      const { requestId, profileId, overrides: rawOverrides, mode, force, acceptedUsd, queryModel, models } = await parseBody(c, z.object({ requestId: z.number().int().positive(), profileId: z.number().int().positive().nullable().optional(), overrides: OverridesSchema.optional(), mode: z.enum(["builtin", "agent"]).optional(), force: z.boolean().optional(), acceptedUsd: z.number().min(0).max(1000).optional(), queryModel: QueryModel, models: RunModels }));
+      const { requestId, profileId, overrides: rawOverrides, mode, force, acceptedUsd, queryModel, models, continueFromJobId } = await parseBody(c, z.object({ requestId: z.number().int().positive(), profileId: z.number().int().positive().nullable().optional(), overrides: OverridesSchema.optional(), mode: z.enum(["builtin", "agent"]).optional(), force: z.boolean().optional(), acceptedUsd: z.number().min(0).max(1000).optional(), queryModel: QueryModel, models: RunModels, continueFromJobId: z.number().int().positive().optional() }));
       // منبع‌ها، مدل‌ها و تعداد محصول هزینه می‌سازند؛ فقط کسی که تنظیم کشف را دارد می‌تواند برای یک اجرا عوضشان کند
-      const overrides = rawOverrides && !can(c.var.user.role, "discovery.configure") ? { ...rawOverrides, sources: undefined } : rawOverrides;
+      let overrides = rawOverrides && !can(c.var.user.role, "discovery.configure") ? { ...rawOverrides, sources: undefined } : rawOverrides;
       // کار رهاشده را صف (ضربان کارگر) پس می‌گیرد؛ اینجا فقط وجود کار فعال را می‌بینیم
       const [running] = await db.select({ id: discoveryJobs.id }).from(discoveryJobs).where(and(eq(discoveryJobs.requestId, requestId), inArray(discoveryJobs.status, ["queued", "running"]))).limit(1);
       if (running) fail(409, "کشف این نیاز هم‌اکنون در حال اجراست");
       const forQuery = await loadRequestForQuery(deps, requestId);
       if (!forQuery) fail(404, "نیاز پیدا نشد");
       await assertOpenRequest(deps, requestId);
+      await assertRequestDiscoveryVisible(deps, c.var.user, requestId);
       if ((mode ?? (await readSetting(db, "discovery.mode"))) === "agent") {
         // کشف با ایجنت کاربر: فقط یک وظیفه ساخته می‌شود؛ ایجنت از طریق MCP آن را انجام می‌دهد
         const [req] = await db.select({ title: barterRequests.title }).from(barterRequests).where(eq(barterRequests.id, requestId));
@@ -100,14 +145,26 @@ export function discoveryRoutes(deps: AppDeps) {
         const [job] = await db.insert(discoveryJobs).values({ requestId, query: req.title, kind: "agent", status: "waiting_agent", startedBy: c.var.user.id, profileId: profile.id, profileSnapshot: cfg, log: ["وظیفه برای ایجنت ایجاد شد؛ منتظر انجام از طریق MCP"] }).returning({ id: discoveryJobs.id });
         return c.json({ jobId: job.id, mode: "agent" }, 202);
       }
-      const profile = await loadProfile(db, profileId);
-      const runCfg = applyOverrides(sanitizeConfig(profile.config), overrides as ScoringOverrides | undefined);
+      let profile = await loadProfile(db, profileId);
+      let runCfg: ScoringConfig;
+      let enqueueProfileId = profile.id;
+      if (continueFromJobId) {
+        const cont = await resolveContinueFromJob(deps, requestId, continueFromJobId);
+        runCfg = cont.cfg;
+        if (cont.profileId) {
+          profile = await loadProfile(db, cont.profileId);
+          enqueueProfileId = profile.id;
+        }
+        overrides = undefined;
+      } else {
+        runCfg = applyOverrides(sanitizeConfig(profile.config), overrides as ScoringOverrides | undefined);
+      }
       await assertUsableSources(deps, runCfg);
       const seedQueries = resolveQueries(forQuery);
       let jobId: number;
       try {
         jobId = await enqueueJob(db, {
-          requestId, query: seedQueries[0] ?? forQuery.title, startedBy: c.var.user.id, profileId: profile.id, profileSnapshot: runCfg,
+          requestId, query: seedQueries[0] ?? forQuery.title, startedBy: c.var.user.id, profileId: enqueueProfileId, profileSnapshot: runCfg,
           runModels: models?.scoring || models?.profile ? { scoring: models.scoring, profile: models.profile } : null,
         });
       } catch (e) {
@@ -140,14 +197,26 @@ export function discoveryRoutes(deps: AppDeps) {
     .post("/:requestId/plan", async (c) => {
       const requestId = intParam(c.req.param("requestId"));
       if (!requestId) fail(404, "نیاز پیدا نشد");
-      const { profileId, overrides: rawOverrides, mode, queryModel, models } = await parseBody(c, z.object({ profileId: z.number().int().positive().nullable().optional(), overrides: OverridesSchema.optional(), mode: z.enum(["builtin", "agent"]).optional(), queryModel: QueryModel, models: RunModels }));
-      const overrides = rawOverrides && !can(c.var.user.role, "discovery.configure") ? { ...rawOverrides, sources: undefined } : rawOverrides;
+      const { profileId, overrides: rawOverrides, mode, queryModel, models, continueFromJobId } = await parseBody(c, z.object({ profileId: z.number().int().positive().nullable().optional(), overrides: OverridesSchema.optional(), mode: z.enum(["builtin", "agent"]).optional(), queryModel: QueryModel, models: RunModels, continueFromJobId: z.number().int().positive().optional() }));
+      let overrides = rawOverrides && !can(c.var.user.role, "discovery.configure") ? { ...rawOverrides, sources: undefined } : rawOverrides;
       await assertOpenRequest(deps, requestId);
+      await assertRequestDiscoveryVisible(deps, c.var.user, requestId);
       // کشف با ایجنت کاربر هزینهٔ سرور ندارد و ایجنت خودش سوال می‌کند
       if ((mode ?? (await readSetting(db, "discovery.mode"))) === "agent") return c.json({ mode: "agent", vague: false, reason: null, questions: [], estimate: null, dailyCapRemainingUsd: null, needsConfirm: false });
       const forQuery = await loadRequestForQuery(deps, requestId);
       if (!forQuery) fail(404, "نیاز پیدا نشد");
-      const cfg = applyOverrides(sanitizeConfig((await loadProfile(db, profileId)).config), overrides as ScoringOverrides | undefined);
+      let cfg: ScoringConfig;
+      let gapRemaining: number | null = null;
+      let continueUsesPriorSettings = false;
+      if (continueFromJobId) {
+        const cont = await resolveContinueFromJob(deps, requestId, continueFromJobId);
+        cfg = cont.cfg;
+        gapRemaining = cont.gap;
+        continueUsesPriorSettings = true;
+        overrides = undefined;
+      } else {
+        cfg = applyOverrides(sanitizeConfig((await loadProfile(db, profileId)).config), overrides as ScoringOverrides | undefined);
+      }
       await assertUsableSources(deps, cfg);
       const problems = await searchModelProblems(db);
       const plan = await prepareQueries(deps, requestId, forQuery, false, { model: queryModel });
@@ -166,6 +235,9 @@ export function discoveryRoutes(deps: AppDeps) {
         provider: pv?.name ?? null,
         /** تعداد نتیجهٔ مؤثر این اجرا (برای مودال) */
         resultCount: cfg.maxResults,
+        gapRemaining,
+        continueFromJobId: continueFromJobId ?? null,
+        continueUsesPriorSettings,
         mode: "builtin", vague: !plan.specific, reason: plan.reason, questions: questions?.questions ?? [], questionsSource: questions?.source ?? null,
         queries: plan.queries, queryDimensions: plan.dimensions, queryUsage, estimate, dailyCapRemainingUsd: await dailyCapRemainingUsd(deps), needsConfirm: true,
         searchCredits: await searchCreditsEstimate(deps, cfg, queryUsage.google),
@@ -284,6 +356,41 @@ export function discoveryRoutes(deps: AppDeps) {
       cancelOwnedJob(id); // اگر کار همین‌جاست فوراً قطع شود، وگرنه کارگر دارنده ظرف چند ثانیه می‌بیند
       await audit(db, { actorId: c.var.user.id, action: "discovery_cancel", entity: "discovery", entityId: String(job.requestId), after: { jobId: id } });
       return c.json({ cancelled: id });
+    })
+
+    /** گزارش کمبود / outcome یک اجرا (مثلاً از تاریخچه) */
+    .get("/jobs/:id/report", async (c) => {
+      const id = intParam(c.req.param("id"));
+      if (!id) fail(404, "اجرای کشف پیدا نشد");
+      const [job] = await db
+        .select({
+          id: discoveryJobs.id,
+          requestId: discoveryJobs.requestId,
+          status: discoveryJobs.status,
+          kind: discoveryJobs.kind,
+          progress: discoveryJobs.progress,
+          checkpoint: discoveryJobs.checkpoint,
+          startedAt: discoveryJobs.startedAt,
+          finishedAt: discoveryJobs.finishedAt,
+        })
+        .from(discoveryJobs)
+        .where(eq(discoveryJobs.id, id));
+      if (!job) fail(404, "اجرای کشف پیدا نشد");
+      await assertOpenRequest(deps, job.requestId);
+      await assertRequestDiscoveryVisible(deps, c.var.user, job.requestId);
+      const ck = (job.checkpoint ?? {}) as { partial?: boolean; partialReason?: string };
+      return c.json({
+        job: {
+          id: job.id,
+          status: job.status,
+          kind: job.kind,
+          progress: job.progress ?? null,
+          partialRun: !!ck.partial,
+          partialReason: ck.partialReason ?? null,
+          startedAt: job.startedAt.toISOString(),
+          finishedAt: job.finishedAt?.toISOString() ?? null,
+        },
+      });
     })
 
     /**
@@ -556,6 +663,7 @@ export function discoveryRoutes(deps: AppDeps) {
       const profiles = await loadProfiles(deps, allDomains);
       const verifiedNames = await loadProfileNames(deps, allDomains);
       const shownName = (domain: string, fallback: string) => verifiedNames.get(domain) ?? fallback;
+      const quotaQueued = await countQuotaDiscoveryCandidates(db, requestId);
       const jobsCtx = await loadDiscoveryJobsContext(db, requestId);
       const added = addedRowsVis.map((x) => ({
         id: x.id, name: shownName(x.domain, x.name), domain: x.domain, city: x.city, score: x.score,
@@ -599,6 +707,7 @@ export function discoveryRoutes(deps: AppDeps) {
         effectiveQueries: forQuery ? resolveQueries(forQuery) : [],
         groupCounts: { thisRun: pendingThis.length, priorRun: pendingPrior.length, internal: pendingInternal.length + internals.length, allPending: candidatesVis.length, hidden: hidden.length, hiddenSuppliers: hiddenSupplierIds.size },
         internals,
+        quotaQueued,
         jobHistory: jobsCtx.jobHistory,
         activeOwners: jobsCtx.activeOwners,
         jobsById: jobsCtx.jobsById,

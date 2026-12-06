@@ -1,6 +1,6 @@
 import { motion } from "framer-motion";
 import { BarterBadges } from "./BarterBadges";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { useNavigate, useSearchParams, Link } from "react-router";
 import { ArrowLeftRight, BarChart3, ChevronDown, CircleAlert, Pencil, Bookmark, CalendarClock, Check, CheckCheck, ClipboardList, ExternalLink, Globe, Ban, EyeOff, ListChecks, ListPlus, Loader2, LogOut, Package, Radar, RefreshCw, Search, Sparkles, Undo2, Users, Wallet, X } from "lucide-react";
@@ -40,6 +40,8 @@ import {
   useJobElapsed,
 } from "./WebDiscoveryPanel";
 import { DiscoveryHistoryPanel } from "./DiscoveryHistoryPanel";
+import { DiscoveryShortageModal } from "./DiscoveryShortageModal";
+import { shouldAutoOpenShortageModal, type ShortageJobView } from "@triboon/shared";
 import { DiscoverySupplierInsights } from "./DiscoverySupplierInsights";
 
 type WebCand = WebState["candidates"][number];
@@ -124,6 +126,7 @@ export default function Discovery() {
   const [detail, setDetail] = useState<ListItem | null>(null);
   const [originFilter, setOriginFilter] = useState<"all" | CandidateOrigin | "hidden">("all");
   const [jobFilter, setJobFilter] = useState<number | null>(null);
+  const [historyReportJobId, setHistoryReportJobId] = useState<number | null>(null);
   const [sortMode, setSortMode] = useState<"default" | "sales_opportunity">("default");
   const [barterFilter, setBarterFilter] = useState<"all" | BarterEligibilityStatus>("all");
 
@@ -553,12 +556,24 @@ export default function Discovery() {
           activeOwners={web.data.activeOwners ?? []}
           selectedJobId={jobFilter}
           onSelectJob={setJobFilter}
+          onOpenReport={setHistoryReportJobId}
         />
       )}
 
-      {showWorkspace && requestId && <WebDiscovery requestId={requestId} profileId={eff.profile?.id ?? null} overrides={overrides} q={web} />}
+      {showWorkspace && requestId && (
+        <WebDiscovery
+          requestId={requestId}
+          profileId={eff.profile?.id ?? null}
+          overrides={overrides}
+          q={web}
+          historyReportJobId={historyReportJobId}
+          onHistoryReportConsumed={() => setHistoryReportJobId(null)}
+          onScrollToResults={() => document.getElementById("discovery-results")?.scrollIntoView({ behavior: "smooth", block: "start" })}
+        />
+      )}
 
       {/* فهرست واحد: تأمین‌کنندهٔ داخلی و نتیجهٔ کشف از وب با یک کارت و یک دکمهٔ «افزودن به پایپ‌لاین» */}
+      <div id="discovery-results" className="scroll-mt-24" />
       {showWorkspace && ((web.isPending && !items.length) ? <ListSkeleton rows={4} /> : items.length === 0 && !web.data ? (
         <EmptyHint icon={<Radar size={22} />} text={debounced ? "با این جست‌وجو چیزی پیدا نشد." : "هنوز کشفی انجام نشده؛ «شروع کشف» را بزنید تا تأمین‌کننده‌های قبلی و فروشگاه‌های وب پیشنهاد شوند."} />
       ) : (
@@ -1005,6 +1020,7 @@ interface WebState {
   jobHistory?: DiscoveryJobHistoryItem[];
   activeOwners?: DiscoveryActiveOwner[];
   jobsById?: Record<number, { startedAt: string; finishedAt: string | null; startedByName: string | null; status: string }>;
+  quotaQueued?: number;
   groupCounts?: { thisRun: number; priorRun: number; internal: number; allPending: number; hidden?: number };
   hidden?: { domain: string | null; name: string; city: string | null; score: number; candidateId: number | null; supplierId: string | null; leadId: string | null; leadStage: string | null; candidateStatus: string | null; addedId: string | null; hiddenAt: string; hideKey: string }[];
   internals?: { name: string; domain: string; city: string | null }[];
@@ -1119,7 +1135,42 @@ function JobLog({ log }: { log: string[] }) {
   );
 }
 
-function WebDiscovery({ requestId, profileId, overrides, q }: { requestId: number; profileId: number | null; overrides: ScoringOverrides; q: UseQueryResult<WebState> }) {
+function shortageDismissKey(requestId: number) {
+  return `triboon.discovery.shortageDismissed.${requestId}`;
+}
+
+function readShortageDismissed(requestId: number): Set<number> {
+  try {
+    const raw = sessionStorage.getItem(shortageDismissKey(requestId));
+    return new Set(JSON.parse(raw ?? "[]") as number[]);
+  } catch {
+    return new Set();
+  }
+}
+
+function markShortageDismissed(requestId: number, jobId: number) {
+  const s = readShortageDismissed(requestId);
+  s.add(jobId);
+  sessionStorage.setItem(shortageDismissKey(requestId), JSON.stringify([...s]));
+}
+
+function WebDiscovery({
+  requestId,
+  profileId,
+  overrides,
+  q,
+  historyReportJobId,
+  onHistoryReportConsumed,
+  onScrollToResults,
+}: {
+  requestId: number;
+  profileId: number | null;
+  overrides: ScoringOverrides;
+  q: UseQueryResult<WebState>;
+  historyReportJobId: number | null;
+  onHistoryReportConsumed: () => void;
+  onScrollToResults: () => void;
+}) {
   const qc = useQueryClient();
   const { toast } = useApp();
   const [queryText, setQueryText] = useState("");
@@ -1141,6 +1192,11 @@ function WebDiscovery({ requestId, profileId, overrides, q }: { requestId: numbe
   const modelsBody = (m: { scoring?: string; profile?: string } = runModels) => (m.scoring || m.profile ? { models: m } : {});
   /** تعداد نتیجهٔ همین اجرا (مودال هزینه)؛ ذخیره نمی‌شود و هر بار به ۲۰ برمی‌گردد */
   const [resultCount, setResultCount] = useState(RESULT_COUNT_DEFAULT);
+  const [shortageJob, setShortageJob] = useState<ShortageJobView | null>(null);
+  const [shortageOpen, setShortageOpen] = useState(false);
+  const [continueFromJobId, setContinueFromJobId] = useState<number | null>(null);
+  const liveQuota = q.data?.quotaQueued ?? null;
+  const prevJobStatus = useRef<string | null>(null);
   /** مدل‌های جست‌وجوی ذخیرهٔ کاربر، مگر در همین اجرا چیز دیگری در «سفارشی‌سازی» انتخاب شده باشد */
   const withSearch = (ov: ScoringOverrides, search = prefs.search, webResults = prefs.webResults): ScoringOverrides => {
     let out = ov;
@@ -1157,9 +1213,21 @@ function WebDiscovery({ requestId, profileId, overrides, q }: { requestId: numbe
   const start = useMutation({
     mutationFn: async (o: { force: boolean; acceptedUsd?: number | null }) => {
       await saveQueries();
-      return api("/discovery/start", { method: "POST", body: { requestId, profileId, force: o.force, ...(queryModel ? { queryModel } : {}), ...modelsBody(), ...(o.acceptedUsd != null ? { acceptedUsd: o.acceptedUsd } : {}), overrides: { ...withSearch(overrides), maxResults: resultCount } } });
+      return api("/discovery/start", {
+        method: "POST",
+        body: {
+          requestId,
+          profileId,
+          force: o.force,
+          ...(queryModel ? { queryModel } : {}),
+          ...modelsBody(),
+          ...(o.acceptedUsd != null ? { acceptedUsd: o.acceptedUsd } : {}),
+          ...(continueFromJobId ? { continueFromJobId } : {}),
+          overrides: continueFromJobId ? undefined : { ...withSearch(overrides), maxResults: resultCount },
+        },
+      });
     },
-    onSuccess: () => { setVague(null); setPlan(null); setFixModels(false); return qc.invalidateQueries({ queryKey: ["discovery", requestId] }); },
+    onSuccess: () => { setVague(null); setPlan(null); setFixModels(false); setContinueFromJobId(null); setShortageOpen(false); return qc.invalidateQueries({ queryKey: ["discovery", requestId] }); },
     onError: (e) => {
       // بین دیدن برآورد و شروع، هزینه خیلی بالا رفته: برآورد تازه را دوباره نشان می‌دهیم
       if (e instanceof ApiError && e.body?.needsConfirm && plan) { setPlan({ ...plan, vague: false, questions: [], needsConfirm: true, estimate: e.body.estimate as DiscoveryPlanDto["estimate"] }); toast("هزینهٔ احتمالی تغییر کرده؛ دوباره تأیید کنید", "info"); return; }
@@ -1170,7 +1238,7 @@ function WebDiscovery({ requestId, profileId, overrides, q }: { requestId: numbe
   });
   /** پیش از کشف: اگر نیاز مبهم است سوال می‌پرسد و اگر هزینه دارد برآورد دلاری نشان می‌دهد؛ وگرنه مستقیم شروع می‌شود. */
   const prepare = useMutation({
-    mutationFn: async () => { setResultCount(RESULT_COUNT_DEFAULT); await saveQueries(); return api<DiscoveryPlanDto>(`/discovery/${requestId}/plan`, { method: "POST", body: planBody({ resultCount: RESULT_COUNT_DEFAULT }) }); },
+    mutationFn: async () => { setContinueFromJobId(null); setResultCount(RESULT_COUNT_DEFAULT); await saveQueries(); return api<DiscoveryPlanDto>(`/discovery/${requestId}/plan`, { method: "POST", body: planBody({ resultCount: RESULT_COUNT_DEFAULT }) }); },
     onSuccess: (p) => {
       // عبارت‌هایی که سرور همین حالا ساخته و ذخیره کرده در مرحلهٔ عبارت‌های مودال پیش‌فرض‌اند
       if (p.queries?.length) setQueryText(p.queries.join("\n"));
@@ -1243,6 +1311,7 @@ function WebDiscovery({ requestId, profileId, overrides, q }: { requestId: numbe
   });
   const [queryUsage, setQueryUsage] = useState<PhrasesCtl["queryUsage"]>(null);
   const job = q.data?.job;
+  const shortageLiveQuota = shortageJob && job && shortageJob.id === job.id ? liveQuota : null;
   // فقط توسعه: ?demo=1 یک کشف ساختگی را برای دیدن انیمیشن نشان می‌دهد
   const demoJob = useDemoJob(import.meta.env.DEV && new URLSearchParams(window.location.search).get("demo") === "1");
   const stageJob = demoJob ?? job;
@@ -1269,7 +1338,54 @@ function WebDiscovery({ requestId, profileId, overrides, q }: { requestId: numbe
   const metricsJob = stageJob ?? job;
   const elapsedLive = running || queued;
   const elapsedMs = useJobElapsed(metricsJob?.startedAt, metricsJob?.finishedAt ?? null, elapsedLive);
-  const panelMetrics = useMemo(() => computePanelMetrics(metricsJob ?? undefined, elapsedMs), [metricsJob, elapsedMs]);
+  const panelMetrics = useMemo(() => computePanelMetrics(metricsJob ?? undefined, elapsedMs, liveQuota), [metricsJob, elapsedMs, liveQuota]);
+  const openShortage = (view: ShortageJobView) => { setShortageJob(view); setShortageOpen(true); };
+  const closeShortage = () => {
+    if (shortageJob?.id) markShortageDismissed(requestId, shortageJob.id);
+    setShortageOpen(false);
+  };
+
+  useEffect(() => {
+    const j = job;
+  if (!j) { prevJobStatus.current = null; return; }
+    const wasLive = prevJobStatus.current === "running" || prevJobStatus.current === "queued";
+    const nowDone = j.status === "done" || j.status === "failed" || j.status === "cancelled";
+    if (wasLive && nowDone && shouldAutoOpenShortageModal(j, readShortageDismissed(requestId), liveQuota)) {
+      openShortage(j);
+      markShortageDismissed(requestId, j.id);
+    }
+    prevJobStatus.current = j.status;
+  }, [job?.id, job?.status, job?.finishedAt, requestId, liveQuota]);
+
+  useEffect(() => {
+    if (historyReportJobId == null) return;
+    void (async () => {
+      try {
+        const r = await api<{ job: ShortageJobView }>(`/discovery/jobs/${historyReportJobId}/report`);
+        openShortage(r.job);
+        setContinueFromJobId(historyReportJobId);
+      } catch (e) {
+        toast(e instanceof ApiError ? e.message : "گزارش در دسترس نیست", "danger");
+      } finally {
+        onHistoryReportConsumed();
+      }
+    })();
+  }, [historyReportJobId]);
+
+  const fillGapPrepare = useMutation({
+    mutationFn: async (basisJobId: number) => {
+      setContinueFromJobId(basisJobId);
+      return api<DiscoveryPlanDto>(`/discovery/${requestId}/plan`, { method: "POST", body: { ...planBody(), continueFromJobId: basisJobId } });
+    },
+    onSuccess: (p) => {
+      if (p.queries?.length) setQueryText(p.queries.join("\n"));
+      setQueryUsage((p as { queryUsage?: PhrasesCtl["queryUsage"] }).queryUsage ?? null);
+      setShortageOpen(false);
+      if (!p.vague && !p.needsConfirm) start.mutate({ force: false });
+      else setPlan(p);
+    },
+    onError: (e) => toast(e instanceof ApiError ? e.message : "آماده‌سازی تکمیل کسری ناموفق بود", "danger"),
+  });
   const hideDiscoverBtn = !!(running && (job?.progress || demoJob));
   const showStage = !!(demoJob || job?.progress);
   const onDiscover = () => (agentMode ? start.mutate({ force: false }) : prepare.mutate());
@@ -1323,7 +1439,19 @@ function WebDiscovery({ requestId, profileId, overrides, q }: { requestId: numbe
           logContent={job.log.length > 0 && !running ? <JobLog log={job.log} /> : null}
         />
       )}
-      <DiscoveryPlanModal plan={plan} focusModels={fixModels} starting={start.isPending} phrases={phrases} onSavePhrases={savePhrasesAndReplan} onClose={() => { if (!start.isPending) { setPlan(null); setFixModels(false); } }} onSubmitAnswers={saveBrief} onChangeModels={changeModels} onStart={({ acceptedUsd, force }) => start.mutate({ force, acceptedUsd })} />
+      <DiscoveryShortageModal
+        open={shortageOpen && !!shortageJob}
+        job={shortageJob}
+        onClose={closeShortage}
+        liveQueuedTotal={shortageLiveQuota}
+        continuationFromPrior={continueFromJobId != null && shortageJob?.id === continueFromJobId}
+        agentMode={agentMode}
+        running={running || queued}
+        continuePending={fillGapPrepare.isPending || start.isPending || prepare.isPending}
+        onViewResults={() => { closeShortage(); onScrollToResults(); }}
+        onContinueFill={shortageJob ? () => fillGapPrepare.mutate(shortageJob.id) : undefined}
+      />
+      <DiscoveryPlanModal plan={plan} focusModels={fixModels} starting={start.isPending} phrases={phrases} onSavePhrases={savePhrasesAndReplan} onClose={() => { if (!start.isPending) { setPlan(null); setFixModels(false); setContinueFromJobId(null); } }} onSubmitAnswers={saveBrief} onChangeModels={changeModels} onStart={({ acceptedUsd, force }) => start.mutate({ force, acceptedUsd })} />
 
       <Modal open={editOpen} onClose={() => setEditOpen(false)} label="ویرایش عبارت‌های جست‌وجو">
         <div className="space-y-4">

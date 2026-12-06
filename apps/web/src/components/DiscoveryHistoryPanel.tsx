@@ -23,11 +23,14 @@ export function DiscoveryHistoryPanel({
   activeOwners,
   selectedJobId,
   onSelectJob,
+  onOpenReport,
 }: {
   history: DiscoveryJobHistoryItem[];
   activeOwners: DiscoveryActiveOwner[];
   selectedJobId: number | null;
   onSelectJob: (jobId: number | null) => void;
+  /** مشاهدهٔ مجدد گزارش کمبود / تکمیل */
+  onOpenReport?: (jobId: number) => void;
 }) {
   const hasHistory = history.length > 0;
   const hasOwners = activeOwners.length > 0;
@@ -84,13 +87,16 @@ export function DiscoveryHistoryPanel({
                 const isLatest = i === 0;
                 return (
                   <li key={run.id} className="w-[min(100%,17.5rem)] shrink-0 sm:w-72">
+                    <div
+                      className={`flex h-full w-full flex-col gap-2 rounded-2xl border-2 p-3.5 text-start transition ${
+                        picked ? "border-vio bg-vio/8 shadow-[0_0_0_1px_rgba(var(--vio-rgb,99,102,241),0.15)]" : "border-navy/10 bg-panel/50 hover:border-vio/35 hover:bg-vio/5"
+                      }`}
+                    >
                     <button
                       type="button"
                       onClick={() => onSelectJob(picked ? null : run.id)}
                       aria-pressed={picked}
-                      className={`flex h-full w-full flex-col gap-2 rounded-2xl border-2 p-3.5 text-start transition ${
-                        picked ? "border-vio bg-vio/8 shadow-[0_0_0_1px_rgba(var(--vio-rgb,99,102,241),0.15)]" : "border-navy/10 bg-panel/50 hover:border-vio/35 hover:bg-vio/5"
-                      }`}
+                      className="flex w-full flex-col gap-2 text-start"
                     >
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
@@ -111,7 +117,7 @@ export function DiscoveryHistoryPanel({
                         <span className="font-extrabold text-navy/90">{run.startedByName ?? "سیستم"}</span>
                         {run.kind === "agent" ? <span className="text-vio"> · ایجنت</span> : null}
                       </p>
-                      <div className="flex flex-wrap gap-1.5 text-[10px] font-extrabold">
+                      <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-extrabold">
                         {run.resultCount > 0 && (
                           <span className="rounded-full bg-vio/10 px-2 py-0.5 text-vio">{faNum(run.resultCount)} نتیجه</span>
                         )}
@@ -122,6 +128,16 @@ export function DiscoveryHistoryPanel({
                         )}
                       </div>
                     </button>
+                    {onOpenReport && (run.status === "done" || run.status === "failed" || run.status === "cancelled") ? (
+                      <button
+                        type="button"
+                        onClick={() => onOpenReport(run.id)}
+                        className="self-end rounded-full border border-navy/12 bg-surface/80 px-2.5 py-0.5 text-[9.5px] font-black text-vio hover:bg-vio/10"
+                      >
+                        گزارش تکمیل
+                      </button>
+                    ) : null}
+                    </div>
                   </li>
                 );
               })}

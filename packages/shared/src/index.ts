@@ -21,6 +21,7 @@ export * from "./discovery-display";
 export * from "./discovery-live-display";
 export * from "./discovery-queries";
 export * from "./discovery-landing";
+export * from "./discovery-shortage";
 export * from "./discovery-scoring-goals";
 export * from "./score-display";
 export * from "./audit-display";
