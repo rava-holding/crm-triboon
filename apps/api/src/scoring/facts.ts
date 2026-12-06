@@ -6,6 +6,8 @@ import type { NeedContext } from "./need";
 export interface BuildFactsOptions {
   /** فاز ۴: فقط اگر کلیدواژهٔ نیاز در متن سایت دیده شود در textMatch می‌آید */
   includeRelevantSiteInTextMatch?: boolean;
+  /** snapshot نیاز همان اجرای کشف؛ بدون آن از DB خوانده می‌شود */
+  need?: NeedContext;
 }
 
 const norm = (s: string) => normalizeFa(s).toLowerCase();

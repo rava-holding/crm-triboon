@@ -16,7 +16,7 @@ import type { AppDeps } from "../context";
 import { suppliers } from "../db/schema";
 import { getCrmAdapter } from "../integrations/crm";
 import { readSetting } from "../routes/settings";
-import { loadNeed } from "./need";
+import { loadNeed, type NeedContext } from "./need";
 import { withTextMatch } from "./facts";
 import type { RawCandidate } from "./rank";
 
@@ -45,7 +45,7 @@ export async function attachSeoDiscoveryScores(
   deps: AppDeps,
   requestId: number,
   raws: RawCandidate[],
-  opts?: { scoringConfig?: ScoringConfig },
+  opts?: { scoringConfig?: ScoringConfig; /** snapshot همان اجرای کشف؛ بدون آن از DB زنده */ need?: NeedContext },
 ): Promise<void> {
   if (!raws.length) return;
   const rulesRaw = await readSetting(deps.db, "discovery.barterEligibilityRules");
@@ -55,7 +55,7 @@ export async function attachSeoDiscoveryScores(
   const cfg = opts?.scoringConfig ? sanitizeConfig(opts.scoringConfig) : undefined;
   const { weights: scoreWeights, disabled } = effectiveSeoDiscoveryWeights(cfg?.discoveryRun, globalWeights);
   const phase3 = (await readSetting(deps.db, "discovery.seoInsightsPhase3")) === true;
-  const need = await loadNeed(deps.db, requestId);
+  const need = opts?.need ?? await loadNeed(deps.db, requestId);
   const domains = [...new Set(raws.map((r) => r.domain).filter(Boolean))];
   const dncByDomain = new Map<string, boolean>();
   if (domains.length) {

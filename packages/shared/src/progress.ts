@@ -48,6 +48,43 @@ export interface JobCostDetail {
   aiByPurpose?: Record<string, number>;
 }
 
+export interface DiscoveryRejectStats {
+  marketplace: number;
+  foreign: number;
+  /** قبلاً برای همین نیاز در صف/لیست کشف بوده */
+  priorCandidate: number;
+  dncOrPipeline: number;
+  profileExcluded: number;
+  lowScore: number;
+  hardReject: number;
+  /** درج ناموفق به‌خاطر تداخل (onConflictDoNothing) */
+  saveConflict: number;
+}
+
+/** آمار اجرا برای مودال کمبود نتایج (فاز ۶) — بدون ادعای پوشش کامل بازار */
+export interface DiscoveryRunTelemetry {
+  uniqueDomains: number;
+  /** ردیف‌های خام جست‌وجو قبل از یکتاسازی دامنه */
+  rawHits: number;
+  qualified: number;
+  reject: DiscoveryRejectStats;
+  /** عبارت‌های جست‌وجوی اصلی (بدون صفحات اضافه) */
+  searchPhrasesMain: number;
+  searchPhrasesSupplement: number;
+  /** درخواست‌های جست‌وجوی گوگل با page>1 */
+  searchPagesExtra: number;
+  gap: number;
+  /** کاندیداهای صف از اجراهای قبلی (در محاسبهٔ کسری کل) */
+  priorQueued?: number;
+  /** تعداد ذخیره‌شده در این اجرا */
+  savedThisRun?: number;
+}
+
+export const emptyDiscoveryRejectStats = (): DiscoveryRejectStats => ({
+  marketplace: 0, foreign: 0, priorCandidate: 0, dncOrPipeline: 0,
+  profileExcluded: 0, lowScore: 0, hardReject: 0, saveConflict: 0,
+});
+
 export interface JobAdaptiveMeta {
   ephemeralQueries: string[];
   complementCount: number;
@@ -55,6 +92,7 @@ export interface JobAdaptiveMeta {
   supplementMax?: number;
   stopCode?: string | null;
   stopMessage?: string | null;
+  searchPagesExtra?: number;
 }
 
 export interface JobOutcome {
@@ -62,6 +100,7 @@ export interface JobOutcome {
   saved: number;
   shortageReason: string | null;
   stopCode?: string | null;
+  telemetry?: DiscoveryRunTelemetry;
 }
 
 export interface JobProgressCounts {
@@ -70,6 +109,8 @@ export interface JobProgressCounts {
   /** کاندید وب تازه برای پردازش این اجرا */
   fresh: number;
   ranked: number;
+  /** واجد حداقل امتیاز و شرط‌های پروفایل (قبل از سقف ذخیره) */
+  qualified?: number;
   /** تعداد واقعاً درج‌شده در صف در این اجرا */
   saved?: number;
   requested?: number;

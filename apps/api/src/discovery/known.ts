@@ -1,6 +1,15 @@
-import { eq, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import type { AppDeps } from "../context";
 import { discoveryCandidates, discoveryResultHides } from "../db/schema";
+
+/** کاندیداهای فعال در صف کشف همین نیاز (سهمیهٔ کل را پر می‌کنند). */
+export async function countQuotaDiscoveryCandidates(db: AppDeps["db"], requestId: number): Promise<number> {
+  const [row] = await db
+    .select({ n: sql<number>`count(*)::int` })
+    .from(discoveryCandidates)
+    .where(and(eq(discoveryCandidates.requestId, requestId), inArray(discoveryCandidates.status, ["pending", "approved", "saved"])));
+  return row?.n ?? 0;
+}
 
 /** همهٔ دامنه‌های قبلاً کشف‌شده برای همین نیاز (هر وضعیت تأیید + حذف‌شده از نمایش). */
 export async function loadKnownDomainsForRequest(db: AppDeps["db"], requestId: number): Promise<string[]> {

@@ -405,6 +405,8 @@ export interface NewRequestBody {
   title: string; purpose?: Purpose; priority?: Priority; kind?: RequestKind | null; dueDate?: string | null; productId?: number | null; productIds?: number[]; categoryId?: number | null; searchQueries?: string[];
   quantity?: string | null; estimatedValue?: number | null; organizationId?: number | null;
   description?: string | null; links?: { url: string; title?: string | null }[]; allowDuplicate?: boolean;
+  /** ایجاد دائمی دسته هنگام ثبت نیاز (پس از تأیید کاربر در فرم). */
+  newCategory?: { name: string; parentId?: number | null };
 }
 export interface BoardDto {
   columns: Record<ActiveStageId, { total: number; value: number; cards: LeadCardDto[] }>;

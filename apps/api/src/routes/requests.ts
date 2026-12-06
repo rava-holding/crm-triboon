@@ -20,6 +20,7 @@ import { loadNeed } from "../scoring/need";
 import { suggestFromLeads } from "../catalog/tagging";
 import { resolveProductIds } from "./suppliers";
 import { MAX_QUERIES, cleanQueries } from "../discovery/queries";
+import { findOrCreateCategory, validateNewCategoryInput } from "../catalog/category-resolve";
 
 /** فقط http/https؛ از javascript: و data: جلوگیری می‌شود. */
 const LinkItem = z.object({
@@ -65,6 +66,10 @@ const DetailsBody = z.object({
   estimatedValue: z.number().int().positive().max(1e13).nullable().optional(),
   organizationId: z.number().int().positive().nullable().optional(),
   searchQueries: z.array(z.string().trim().max(120)).max(MAX_QUERIES).optional(),
+  newCategory: z.object({
+    name: z.string().trim().min(2, "نام دسته را وارد کنید").max(60),
+    parentId: z.number().int().positive().nullable().optional(),
+  }).optional(),
 });
 const CreateBody = z.object({
   ...Extras,
@@ -80,6 +85,11 @@ const CreateBody = z.object({
   searchQueries: z.array(z.string().trim().max(120)).max(MAX_QUERIES).optional(),
   /** با وجود نیاز مشابه، باز هم ثبت شود */
   allowDuplicate: z.boolean().optional(),
+  /** دستهٔ تازه فقط هنگام ثبت نیاز ساخته می‌شود (نه در پیشنهاد خودکار). */
+  newCategory: z.object({
+    name: z.string().trim().min(2, "نام دسته را وارد کنید").max(60),
+    parentId: z.number().int().positive().nullable().optional(),
+  }).optional(),
 });
 const AddLeadsBody = z.object({ supplierIds: z.array(z.string().uuid("شناسه نامعتبر است")).min(1, "حداقل یک تأمین‌کننده انتخاب کنید").max(50) });
 
@@ -329,8 +339,10 @@ export function requestRoutes(deps: AppDeps) {
       }
       const productIds = (await wantedProducts(db, body, me.id)) ?? [];
       const mainProduct = productIds[0] ?? null;
-      if (body.categoryId) {
-        const [ct] = await db.select({ id: categories.id }).from(categories).where(eq(categories.id, body.categoryId));
+      let categoryId = body.categoryId ?? null;
+      if (categoryId && body.newCategory) fail(400, "همزمان categoryId و newCategory مجاز نیست", { newCategory: "تکراری" });
+      if (categoryId) {
+        const [ct] = await db.select({ id: categories.id }).from(categories).where(eq(categories.id, categoryId));
         if (!ct) fail(400, "دسته نامعتبر است", { categoryId: "نامعتبر" });
       }
       const purpose = body.purpose ?? "unknown";
@@ -345,9 +357,13 @@ export function requestRoutes(deps: AppDeps) {
       }
       const created = await db.transaction(async (tx) => {
         await tx.execute(sql`select pg_advisory_xact_lock(7001)`);
+        if (!categoryId && body.newCategory) {
+          const pre = await validateNewCategoryInput(tx, body.newCategory);
+          categoryId = pre.existingId ?? (await findOrCreateCategory(tx, { name: pre.name, parentId: pre.parentId })).id;
+        }
         const [{ next }] = await tx.execute<{ next: number }>(sql`select coalesce(max(substring(code from 5)::int), 1000) + 1 as next from barter_requests where code ~ '^BTR-[0-9]+$'`);
         const [row] = await tx.insert(barterRequests).values({
-          code: `BTR-${next}`, organizationId, purpose, priority: body.priority ?? "medium", kind: body.kind ?? null, dueDate: body.dueDate ?? null, title: body.title, productId: mainProduct, categoryId: body.categoryId ?? null,
+          code: `BTR-${next}`, organizationId, purpose, priority: body.priority ?? "medium", kind: body.kind ?? null, dueDate: body.dueDate ?? null, title: body.title, productId: mainProduct, categoryId,
           quantity: body.quantity || null, estimatedValue: body.estimatedValue ?? null, source: "manual", createdBy: me.id,
           description: body.description || null, links: (body.links ?? []).map((l) => ({ url: l.url, title: l.title || null })), searchQueries: cleanQueries(body.searchQueries ?? []),
           // کارشناسی که نیاز را ثبت می‌کند خودش مسئولش است؛ نیاز شرکت‌های گروه و مدیر را مدیر اساین می‌کند
@@ -417,6 +433,7 @@ export function requestRoutes(deps: AppDeps) {
       const [before] = await db.select().from(barterRequests).where(eq(barterRequests.id, id));
       if (!before || !canEditRequest(me, before)) fail(404, "نیاز پیدا نشد");
       const productIds = await wantedProducts(db, body, me.id);
+      if (body.categoryId !== undefined && body.newCategory) fail(400, "همزمان categoryId و newCategory مجاز نیست", { newCategory: "تکراری" });
       if (body.categoryId) {
         const [ct] = await db.select({ id: categories.id }).from(categories).where(eq(categories.id, body.categoryId));
         if (!ct) fail(400, "دسته نامعتبر است", { categoryId: "نامعتبر" });
@@ -432,7 +449,6 @@ export function requestRoutes(deps: AppDeps) {
       if (body.title !== undefined) patch.title = body.title;
       if (body.description !== undefined) patch.description = body.description || null;
       if (body.links !== undefined) patch.links = body.links.map((l) => ({ url: l.url, title: l.title || null }));
-      if (body.categoryId !== undefined) patch.categoryId = body.categoryId;
       if (body.searchQueries !== undefined) patch.searchQueries = cleanQueries(body.searchQueries);
       if (body.quantity !== undefined) patch.quantity = body.quantity || null;
       if (body.estimatedValue !== undefined) patch.estimatedValue = body.estimatedValue;
@@ -441,6 +457,14 @@ export function requestRoutes(deps: AppDeps) {
       if (body.kind !== undefined) patch.kind = body.kind;
       if (body.dueDate !== undefined) patch.dueDate = body.dueDate;
       await db.transaction(async (tx) => {
+        if (body.categoryId !== undefined || body.newCategory) {
+          let cid = body.categoryId ?? null;
+          if (!cid && body.newCategory) {
+            const pre = await validateNewCategoryInput(tx, body.newCategory);
+            cid = pre.existingId ?? (await findOrCreateCategory(tx, { name: pre.name, parentId: pre.parentId })).id;
+          }
+          patch.categoryId = cid;
+        }
         if (Object.keys(patch).length) await tx.update(barterRequests).set(patch).where(eq(barterRequests.id, id));
         if (productIds) await setRequestProducts(tx, id, productIds);
       });

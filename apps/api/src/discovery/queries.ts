@@ -3,7 +3,7 @@ import { classifyQueryDimension, cleanDiscoveryQueries, DISCOVERY_DEFAULT_QUERY_
 import type { AppDeps } from "../context";
 import { aiConfig, chatJsonDetailed, queryModelOverride } from "../ai/llm";
 import { barterRequests, products } from "../db/schema";
-import { loadNeed, type BriefAnswer } from "../scoring/need";
+import { loadNeed, packNeedForAi, type BriefAnswer, type NeedContext } from "../scoring/need";
 import { readSetting } from "../routes/settings";
 import { inferNeedSearchProfile, strategyHintForPrompt } from "./need-strategy";
 export const MAX_QUERIES = DISCOVERY_MAX_QUERIES;
@@ -17,6 +17,7 @@ const NOT_SEARCHABLE = new Set(["نامشخص", "وجه نقد", "نقد", "سا
 export interface RequestForQuery {
   title: string; product: string | null; category: string | null; description: string | null; searchQueries: string[];
   purpose?: string | null;
+  kind?: string | null;
   products?: { name: string; keywords: string[] }[];
   categoryKeywords?: string[];
   brief?: BriefAnswer[];
@@ -55,17 +56,34 @@ export const resolveQueries = (r: Pick<RequestForQuery, "title" | "product" | "s
   r.searchQueries.length ? cleanQueries(r.searchQueries)
     : cleanQueries([r.title || r.product || "", ...(r.products ?? []).flatMap((p) => [p.name, ...p.keywords.slice(0, 2)])]);
 
-export async function loadRequestForQuery(deps: AppDeps, requestId: number): Promise<RequestForQuery | null> {
+export function requestForQueryFromNeed(need: NeedContext, searchQueries?: string[]): RequestForQuery {
+  const queries = searchQueries ?? need.searchQueries;
+  return {
+    title: need.title,
+    description: need.description,
+    searchQueries: queries,
+    purpose: need.purposeKey ?? null,
+    product: need.products[0]?.name ?? null,
+    category: need.category?.name ?? null,
+    products: need.products.map((p) => ({ name: p.name, keywords: p.keywords })),
+    categoryKeywords: need.categoryExplicit ? (need.category?.keywords ?? []) : (need.category ? [need.category.name] : []),
+    torobRef: need.category?.torobRef ?? null,
+    emallsRef: need.category?.emallsRef ?? null,
+    brief: need.brief,
+    kind: need.kind,
+  };
+}
+
+export async function loadRequestForQuery(
+  deps: AppDeps,
+  requestId: number,
+  opts: { need?: NeedContext } = {},
+): Promise<RequestForQuery | null> {
   const [r] = await deps.db.select({ searchQueries: barterRequests.searchQueries, purpose: barterRequests.purpose }).from(barterRequests).where(eq(barterRequests.id, requestId));
   if (!r) return null;
-  const need = await loadNeed(deps.db, requestId);
-  return {
-    title: need.title, description: need.description, searchQueries: r.searchQueries, purpose: r.purpose ?? null,
-    product: need.products[0]?.name ?? null, category: need.category?.name ?? null,
-    products: need.products.map((p) => ({ name: p.name, keywords: p.keywords })), categoryKeywords: need.category?.keywords ?? [],
-    torobRef: need.category?.torobRef ?? null, emallsRef: need.category?.emallsRef ?? null,
-    brief: need.brief,
-  };
+  const need = opts.need ?? await loadNeed(deps.db, requestId);
+  const sq = opts.need ? need.searchQueries : r.searchQueries;
+  return requestForQueryFromNeed(need, sq);
 }
 
 async function ruleVagueReason(deps: AppDeps, r: RequestForQuery): Promise<string | null> {
@@ -84,26 +102,32 @@ const QUERY_GEN_BASE = `You help an Iranian barter team discover INDEPENDENT SUP
 Reply with JSON only: {"queries":["..."],"specific":true|false,"reason":"short Persian sentence"}.
 
 Before writing phrases:
-- Infer the EXACT product or service the user needs (what it is, who buys it, typical supply chain). Do not drift into adjacent product families, surveillance/industrial variants, or unrelated services unless title, description, brief, or products explicitly ask for them.
-- Choose supplier channels that actually exist for this need (e.g. importer, official brand store, specialised B2B seller) — not a fixed template for every request.
+- Infer the EXACT product or service (goods vs service), who buys it, and scale: retail/consumable, bulk wholesale, organisational procurement, or industrial/specialised equipment. Match phrase style to that scale.
+- Separate hard requirements in "essentials" from soft "preferences"; never downgrade essentials.
+- Do not drift into adjacent product families, look-alike industrial variants, or unrelated services unless title, description, brief, or products explicitly ask for them.
+- Choose supplier roles that realistically exist in Iran for this need (تولیدکننده، واردکننده، توزیع‌کننده، عمده‌فروش، نمایندگی رسمی، فروشگاه تخصصی، پیمانکار/خدمات) — not every role on every request.
+- Use common Iranian market wording and legitimate synonyms (e.g. عمده، پخش، B2B، کارخانه) when they help discovery; avoid English-only jargon unless standard for the product.
+- If essentials include brand, model, technical specs, city/region, quantity, or budgetCap, weave them into some phrases where they sharpen search — but do not put budget/qty on every phrase.
 
 Rules:
 - Output exactly TARGET_COUNT phrases unless the need is too vague (then fewer and specific=false).
 - Phrases must be DIVERSE along discovery dimensions (core product/service wording, manufacturer, importer, wholesale/distribution, brand agency/dealership, specialised retailer, organisational B2B, installation/service) — use only dimensions that fit THIS need; never pad with unused roles.
-- Keep the core product or service name from the title unchanged in every phrase (same meaning; do not replace it with a broader or different category).
-- Do not change the nature of the need across phrases (e.g. a cinema/video camera need must not become CCTV, LPR, machine-vision, or generic industrial cameras unless the user asked for that).
+- Each phrase must be a genuinely different search intent, not a tiny edit of another phrase.
+- Keep the core product or service meaning from the title in every phrase (do not replace it with a broader or different category).
+- Do not change the nature of the need across phrases (e.g. cinema/video camera must not become CCTV, LPR, machine-vision, or generic industrial cameras unless the user asked).
 - For tangible goods, do not add installation, maintenance, or unrelated use-cases without evidence in title/description/brief.
-- Never output near-synonyms or the same intent rephrased. Avoid generic catalog spam.
+- Never output near-synonyms, duplicate stems, or empty generics ("فروشگاه اینترنتی", "خرید آنلاین" alone). Avoid low-value catalog spam.
 - Mostly natural Persian; English trade terms only when common in Iran (B2B, brand names).
 - Do NOT add "خرید" or "فروشگاه" unless essential; never append "تهاتر" to every phrase.
-- Honour title, description, products, category keywords, and brief answers.
+- Honour title, description, products, brief, and explicit user constraints.
+- If "category.role" is catalog_hint_only, do not force that catalog path over the product named in essentials.
 - searchProfile and strategyHint describe the need type; follow them.
 
 When "existingQueries" is a non-empty array, output ONLY new complementary phrases not overlapping those (no paraphrase).`;
 
 function queryGenSystem(enhanced: boolean, targetCount: number, complement: boolean): string {
   const extra = enhanced
-    ? " Always keep brand, model, city/region, and hard constraints from title and brief in at least one phrase."
+    ? " In at least two phrases, keep exact brand, model, city/region, and hard constraints from essentials; one phrase may target official import/agent channel when plausible."
     : "";
   const comp = complement ? " User already saved phrases are listed in existingQueries — append-only." : "";
   return QUERY_GEN_BASE.replace("TARGET_COUNT", String(targetCount)) + extra + comp;
@@ -115,7 +139,7 @@ export async function suggestQueries(
   deps: AppDeps,
   requestId: number,
   r: RequestForQuery,
-  opts: { model?: string; jobId?: number; mode?: SuggestQueriesMode; existing?: string[] } = {},
+  opts: { model?: string; jobId?: number; mode?: SuggestQueriesMode; existing?: string[]; need?: NeedContext } = {},
 ): Promise<QueryPlan> {
   const vague = await ruleVagueReason(deps, r);
   const mode = opts.mode ?? "replace";
@@ -126,9 +150,9 @@ export async function suggestQueries(
     const model = opts.model ?? (await queryModelOverride(deps)) ?? cfg.model;
     const enhancedQ = (await readSetting(deps.db, "discovery.enhancedQueryGen")) === true;
     const profile = inferNeedSearchProfile(r, r.purpose);
+    const needCtx = opts.need ?? (await loadNeed(deps.db, requestId));
     const userPayload = {
-      title: r.title, description: r.description, brief: r.brief?.length ? r.brief : undefined, product: r.product, category: r.category,
-      products: r.products?.map((p) => ({ name: p.name, keywords: p.keywords.slice(0, 8) })), categoryKeywords: r.categoryKeywords?.slice(0, 8),
+      ...packNeedForAi(needCtx),
       searchProfile: profile,
       strategyHint: strategyHintForPrompt(profile),
       targetCount: mode === "append_one" ? 1

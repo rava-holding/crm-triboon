@@ -30,6 +30,9 @@ export interface DiscoveryPlanDto {
   models?: { query: string | null; scoring: string | null; profile: string | null }; searchModels?: string[]; /** نتایج وب برای هر جست‌وجو در همین اجرا */ webResults?: number;
   /** مدل‌های جست‌وجوی این اجرا که دفعهٔ قبل از این سرور ۴۰۳ گرفتند */
   blockedModels?: string[];
+  continueFromJobId?: number | null;
+  gapRemaining?: number | null;
+  continueUsesPriorSettings?: boolean;
   /** دلیل نامناسب بودن هر مدل جست‌وجو (از اجرای قبلی) */
   modelProblems?: Record<string, string>;
 }
@@ -183,6 +186,12 @@ function CostStep({ plan, focusModels, starting, skippedAll, onClose, onChangeMo
   const overCap = !free && plan.dailyCapRemainingUsd != null && e.usdMax > plan.dailyCapRemainingUsd;
   return (
     <div className="space-y-4">
+      {plan.continueUsesPriorSettings ? (
+        <p className="rounded-2xl border border-vio/20 bg-vio/8 px-4 py-3 text-[11px] font-bold leading-6 text-navy">
+          تکمیل کسری با snapshot تنظیمات امتیازدهی و نیازِ اجرای #{faNum(plan.continueFromJobId ?? 0)} انجام می‌شود
+          {plan.gapRemaining != null ? <> · باقی‌ماندهٔ سهمیه: {faNum(plan.gapRemaining)}</> : null}.
+        </p>
+      ) : null}
       <header className="flex items-center gap-3 pe-10">
         <span className="grid size-11 shrink-0 place-items-center rounded-2xl bg-vio/10 text-vio"><CircleDollarSign size={20} /></span>
         <div className="min-w-0 text-start">

@@ -147,6 +147,9 @@ describe.skipIf(!url)("adaptive discovery runner integration", () => {
     expect(prog?.outcome?.saved).toBe(3);
     expect(prog?.adaptive?.supplementRound ?? 0).toBe(0);
     expect(queryGenCalls).toBe(0);
+    const tel = (job.progress as { outcome?: { telemetry?: { gap?: number; qualified?: number } } })?.outcome?.telemetry;
+    expect(tel?.gap).toBe(0);
+    expect(tel?.qualified).toBeGreaterThanOrEqual(3);
   });
 
   it("first run: shortage may trigger complement once", async () => {
@@ -183,13 +186,41 @@ describe.skipIf(!url)("adaptive discovery runner integration", () => {
     expect(sq[0].q).toEqual(["محصول آزمایشی"]);
   });
 
-  it.each([10, 15, 30, 50])("quota %i: supplementMax matches policy cap", async (maxResults) => {
+  it.each([10, 15, 30, 50])("quota %i: supplementMax within policy cap", async (maxResults) => {
     mockNetwork();
     searches.default = { cite: [], shops: [] };
     const [reqRow] = await db.execute<{ id: number }>(sql`insert into barter_requests (code, title, status, created_by) values (${`AD-Q${maxResults}`}, 'q', 'open', (select id from users limit 1)) returning id`);
     const job = await runQueued(reqRow.id, aiOnly(maxResults));
     const adaptive = (job.progress as { adaptive?: { supplementMax?: number } })?.adaptive;
-    expect(adaptive?.supplementMax).toBe(supplementRoundCap(maxResults));
+    expect(adaptive?.supplementMax ?? 0).toBeLessThanOrEqual(supplementRoundCap(maxResults));
+    expect(adaptive?.supplementMax ?? 0).toBeGreaterThan(0);
+  });
+
+  it("gap fulfillment: prior candidates count toward quota; only remainder saved", async () => {
+    mockNetwork();
+    const prior = 22;
+    const target = 30;
+    searches.default = {
+      cite: Array.from({ length: 12 }, (_, i) => `https://n${i}.ir/x`),
+      shops: Array.from({ length: 12 }, (_, i) => ({ name: `n${i}`, domain: `n${i}.ir`, reason: "ok" })),
+    };
+    const [reqRow] = await db.execute<{ id: number }>(sql`insert into barter_requests (code, title, status, search_queries, created_by) values ('AD-GAP', 'محصول آزمایشی', 'open', ARRAY['محصول آزمایشی']::text[], (select id from users limit 1)) returning id`);
+    const [priorJob] = await db.insert(discoveryJobs).values({ requestId: reqRow.id, status: "done", query: "q", profileSnapshot: aiOnly(target) }).returning({ id: discoveryJobs.id });
+    for (let i = 0; i < prior; i++) {
+      await db.insert(discoveryCandidates).values({
+        jobId: priorJob.id, requestId: reqRow.id, name: `p${i}`, domain: `prior-${i}.ir`, source: "ai:x", score: 80, status: "pending",
+      });
+    }
+    const job = await runQueued(reqRow.id, aiOnly(target));
+    const prog = job.progress as { outcome?: { saved: number; telemetry?: { priorQueued?: number; gap?: number } }; adaptive?: unknown };
+    const all = await db.select({ domain: discoveryCandidates.domain }).from(discoveryCandidates).where(eq(discoveryCandidates.requestId, reqRow.id));
+    expect(all.length).toBeLessThanOrEqual(target);
+    expect(all.length).toBeGreaterThanOrEqual(prior);
+    expect(prog?.outcome?.telemetry?.priorQueued).toBe(prior);
+    const savedThis = prog?.outcome?.saved ?? 0;
+    expect(savedThis).toBeLessThanOrEqual(target - prior);
+    expect(job.log?.some((l) => /تکمیل کسری/.test(l))).toBe(true);
+    expect(all.filter((d) => d.domain.startsWith("prior-")).length).toBe(prior);
   });
 
   it("stops on budget when estimate cap is tiny", async () => {

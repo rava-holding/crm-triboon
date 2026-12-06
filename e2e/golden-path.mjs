@@ -38,7 +38,7 @@ ok("تأمین‌کنندهٔ دستی ساخته شد");
 await page.goto(`${base}/request`);
 // صفحهٔ نیازها اول فهرست است؛ فرم با دکمهٔ «ثبت نیاز جدید» در پنجره باز می‌شود
 await page.click("main button:has-text('ثبت نیاز جدید')");
-await page.fill("input[placeholder^='مثلاً: میکروفون']", "قهوهٔ دفتر e2e");
+await page.getByTestId("request-form-title").fill("قهوهٔ دفتر e2e");
 await page.click("form button[type=submit]:has-text('ثبت نیاز')");
 await page.waitForURL(/\/request\/\d+$/);
 const requestId = page.url().match(/request\/(\d+)$/)[1];
