@@ -1,10 +1,11 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useConfirm } from "./ConfirmDialog";
-import { Link2, Pencil, Save } from "lucide-react";
+import { Link2, Loader2, Pencil, Plus, Save, Sparkles } from "lucide-react";
 import { PRIORITIES, PRIORITY_LABELS, REQUEST_KINDS, REQUEST_KIND_LABELS, faNum, fmtInput, formatJalali, isoToJalali, parseToman, type Priority, type RequestDetailDto, type RequestKind, type SupplierFiltersDto } from "@triboon/shared";
 import { api, ApiError, uploadFile } from "../lib/api";
+import { MIN_SUGGEST_TITLE, useRequestCatalogSuggest } from "../lib/use-request-catalog-suggest";
 import { useCan } from "../lib/auth";
 import { useApp } from "../lib/store";
 import { ProductCategoryPick, ProductPicker, categoryOptions, type ProductLite } from "./CatalogParts";
@@ -32,14 +33,55 @@ export function RequestDetailsCard({ r }: { r: RequestDetailDto }) {
   const [links, setLinks] = useState<LinkItem[]>(r.links);
   const [files, setFiles] = useState<File[]>([]);
   const [err, setErr] = useState<ApiError | null>(null);
+  const [pinnedCategory, setPinnedCategory] = useState<{ value: string; label: string } | null>(null);
 
   const filters = useQuery({ queryKey: ["suppliers", "filters"], queryFn: () => api<SupplierFiltersDto>("/suppliers/filters"), staleTime: 10 * 60_000, enabled: ops && editing });
+  const catalogCats = useQuery({
+    queryKey: ["catalog", "categories"],
+    queryFn: () => api<{ id: number; name: string; parentId: number | null }[]>("/catalog/categories"),
+    staleTime: 10 * 60_000,
+    enabled: editing,
+  });
+  const pinCategoryOption = (id: number | null, label: string | null | undefined) => {
+    if (id == null || !label) { setPinnedCategory(null); return; }
+    setPinnedCategory({ value: String(id), label });
+  };
+  const suggestCtl = useRequestCatalogSuggest({
+    title, setTitle, kind, setKind, categoryId, setCategoryId, picked, setPicked,
+    pinCategoryOption, toast,
+  });
+  const needCategoryOptions = useMemo(() => {
+    const cats = filters.data?.categories ?? catalogCats.data ?? [];
+    const base = [{ value: "", label: "— بدون دسته —" }, ...categoryOptions(cats)];
+    if (pinnedCategory && !base.some((o) => o.value === pinnedCategory.value)) base.push(pinnedCategory);
+    if (categoryId && !base.some((o) => o.value === categoryId)) {
+      const fromList = cats.find((c) => String(c.id) === categoryId);
+      if (fromList) {
+        const parent = fromList.parentId != null ? cats.find((c) => c.id === fromList.parentId) : null;
+        base.push({ value: categoryId, label: parent ? `${parent.name} › ${fromList.name}` : fromList.name });
+      }
+    }
+    return base;
+  }, [filters.data?.categories, catalogCats.data, pinnedCategory, categoryId]);
+  const addProposal = useMutation({
+    mutationFn: (p: { name: string; categoryId: number | null }) => api<ProductLite>("/catalog/products", { method: "POST", body: { name: p.name, categoryId: p.categoryId } }),
+    onSuccess: (prod) => {
+      suggestCtl.pickProducts([...picked.filter((x) => x.id !== prod.id), prod]);
+      if (!categoryId && prod.categoryId != null) setCategoryId(String(prod.categoryId));
+      suggestCtl.setProposal(null);
+      toast(`«${prod.name}» به کاتالوگ اضافه و انتخاب شد`, "success");
+    },
+    onError: (e) => toast(e instanceof ApiError ? e.message : "محصول ساخته نشد", "danger"),
+  });
   const refresh = () => { for (const k of ["requests", "dashboard", "leads"]) qc.invalidateQueries({ queryKey: [k] }); };
 
   const [params, setParams] = useSearchParams();
   const start = () => {
     setTitle(r.title); setPicked(r.products); setCategoryId(r.categoryId ? String(r.categoryId) : ""); setOrgId(r.organizationId ? String(r.organizationId) : ""); setQty(r.quantity ?? "");
-    setValue(r.estimatedValue ? fmtInput(String(r.estimatedValue)) : ""); setDescription(r.description ?? ""); setPriority(r.priority); setKind(r.kind ?? ""); setDueDate(r.dueDate ?? ""); setLinks(r.links); setFiles([]); setErr(null); setEditing(true);
+    setValue(r.estimatedValue ? fmtInput(String(r.estimatedValue)) : ""); setDescription(r.description ?? ""); setPriority(r.priority); setKind(r.kind ?? ""); setDueDate(r.dueDate ?? ""); setLinks(r.links); setFiles([]); setErr(null);
+    setPinnedCategory(null);
+    suggestCtl.resetSuggestState(r.products.length > 0, !!r.categoryId);
+    setEditing(true);
   };
   // لینک «تکمیل مشخصات» (?edit=1) ویرایش را خودکار باز می‌کند و پارامتر را پاک می‌کند
   useEffect(() => {
@@ -51,10 +93,13 @@ export function RequestDetailsCard({ r }: { r: RequestDetailDto }) {
 
   const save = useMutation({
     mutationFn: async () => {
+      const catNum = categoryId ? Number(categoryId) : null;
       await api(`/requests/${r.id}/details`, { method: "PUT", body: {
         title: title.trim(), description: description.trim() || null, links: links.map((l) => ({ url: l.url, title: l.title })),
         quantity: qty.trim() || null, estimatedValue: parseToman(value) || null, priority, kind: kind || null, dueDate: dueDate || null,
-        ...(ops ? { productIds: picked.map((p) => p.id), categoryId: categoryId ? Number(categoryId) : null, organizationId: orgId ? Number(orgId) : null } : {}),
+        categoryId: catNum,
+        ...(!catNum && suggestCtl.acceptedNewCategory ? { newCategory: suggestCtl.acceptedNewCategory } : {}),
+        ...(ops ? { productIds: picked.map((p) => p.id), organizationId: orgId ? Number(orgId) : null } : {}),
       } });
       let failed = 0;
       for (const f of files) { try { await uploadFile(`/requests/${r.id}/attachments`, f); } catch { failed++; } }
@@ -138,15 +183,49 @@ export function RequestDetailsCard({ r }: { r: RequestDetailDto }) {
       <Modal open={editing} onClose={() => void closeEdit()} wide label="ویرایش مشخصات نیاز">
         <h3 className="mb-4 text-[15px] font-black text-navy-deep">ویرایش مشخصات نیاز</h3>
         <form onSubmit={(e) => { e.preventDefault(); if (!save.isPending && title.trim().length >= 2) save.mutate(); }} className="space-y-3.5">
-          <Field label="نام کالا یا خدمت" error={err?.fields?.title}><input value={title} onChange={(e) => setTitle(e.target.value)} className="field" /></Field>
+          <Field label="نام کالا یا خدمت" error={err?.fields?.title}
+            hint={suggestCtl.suggest.isPending ? "در حال پیشنهاد محصول و دسته از روی عنوان…"
+              : suggestCtl.suggestFailed ? "پیشنهاد ناموفق بود؛ دکمهٔ پیشنهاد هوشمند را بزنید"
+              : suggestCtl.titleReady && suggestCtl.aiNote ? "پیشنهاد هوشمند اعمال شد"
+              : title.trim().length >= MIN_SUGGEST_TITLE ? "با خروج از این فیلد پیشنهاد هوشمند خودکار اجرا می‌شود" : undefined}>
+            <input value={title} onChange={(e) => suggestCtl.onTitleChange(e.target.value)} onBlur={suggestCtl.onTitleBlur} className="field" />
+          </Field>
+          <Field label="دستهٔ نیاز" hint={suggestCtl.acceptedNewCategory ? `دستهٔ جدید «${suggestCtl.acceptedNewCategory.name}» هنگام ذخیره ثبت می‌شود` : undefined}>
+            <Select value={categoryId} onChange={suggestCtl.onCategoryChange} ariaLabel="دستهٔ نیاز" placeholder="— بدون دسته —" options={needCategoryOptions} />
+            {suggestCtl.categoryProposal && (
+              <div className="mt-2 rounded-2xl border border-sky/30 bg-sky/10 px-3.5 py-3">
+                <p className="text-[11.5px] font-bold leading-6 text-navy">
+                  پیشنهاد دسته: «<b className="font-black">{suggestCtl.catPropName}</b>»
+                  {suggestCtl.categoryProposal.parentName ? <> زیر «{suggestCtl.categoryProposal.parentName}»</> : null}
+                </p>
+                <input value={suggestCtl.catPropName} onChange={(e) => suggestCtl.setCatPropName(e.target.value)} maxLength={60} className="field mt-2 w-full py-1.5 text-[12px]" />
+                <div className="mt-2 flex gap-2">
+                  <button type="button" onClick={suggestCtl.acceptCategoryProposal} className="rounded-full bg-sky px-3 py-1.5 text-[11px] font-extrabold">تأیید برای ذخیره</button>
+                  <button type="button" onClick={() => suggestCtl.setCategoryProposal(null)} className="text-[11px] font-bold text-mist">نه</button>
+                </div>
+              </div>
+            )}
+          </Field>
           {ops && (
             <div className="grid gap-3 sm:grid-cols-2">
               <Field label="محصولات" tip="از کاتالوگ انتخاب کنید تا تأمین‌کننده‌های مرتبط دقیق‌تر پیدا شوند.">
-                <ProductPicker value={picked} onChange={setPicked} />
+                <ProductPicker value={picked} onChange={suggestCtl.pickProducts} />
                 <ProductCategoryPick productId={picked.at(-1)?.id ?? null} />
-              </Field>
-              <Field label="دسته">
-                <Select value={categoryId} onChange={setCategoryId} ariaLabel="دستهٔ نیاز" placeholder="— بدون دسته —" options={[{ value: "", label: "— بدون دسته —" }, ...categoryOptions(filters.data?.categories ?? [])]} />
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  <button type="button" onClick={() => suggestCtl.runSuggest(false, true)} disabled={!suggestCtl.titleReady || suggestCtl.suggest.isPending}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-mint/40 bg-mint/10 px-3 py-1 text-[11.5px] font-extrabold text-mint-deep disabled:opacity-50">
+                    {suggestCtl.suggest.isPending ? <Loader2 size={12} className="animate-spin" /> : <Sparkles size={12} />} پیشنهاد هوشمند
+                  </button>
+                  {suggestCtl.aiNote && <span className="text-[10.5px] font-bold text-mist">{suggestCtl.aiNote}</span>}
+                </div>
+                {suggestCtl.proposal && (
+                  <div className="mt-2 rounded-2xl border border-gold/30 bg-gold/10 px-3.5 py-3">
+                    <p className="text-[11.5px] font-bold">ساخت محصول «{suggestCtl.propName}» در کاتالوگ؟</p>
+                    <input value={suggestCtl.propName} onChange={(e) => suggestCtl.setPropName(e.target.value)} maxLength={80} className="field mt-2 w-full py-1.5 text-[12px]" />
+                    <button type="button" onClick={() => addProposal.mutate({ name: suggestCtl.propName.trim(), categoryId: suggestCtl.proposal!.categoryId })} disabled={suggestCtl.propName.trim().length < 2 || addProposal.isPending}
+                      className="mt-2 inline-flex items-center gap-1 rounded-full bg-gold px-3 py-1.5 text-[11px] font-extrabold"><Plus size={12} /> بساز و انتخاب کن</button>
+                  </div>
+                )}
               </Field>
               <Field label="شرکت درخواست‌دهنده">
                 <Combobox value={orgId} onChange={setOrgId} emptyLabel="— بدون شرکت —" createNoun="شرکت" ariaLabel="شرکت" placeholder="انتخاب یا جست‌وجوی شرکت"
@@ -160,7 +239,7 @@ export function RequestDetailsCard({ r }: { r: RequestDetailDto }) {
           </div>
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label="نوع" hint="اختیاری">
-              <ChipChoice value={kind} onChange={(v) => setKind(v as RequestKind | "")} ariaLabel="نوع نیاز" allowClear options={REQUEST_KINDS.map((k) => ({ value: k, label: REQUEST_KIND_LABELS[k] }))} />
+              <ChipChoice value={kind} onChange={(v) => suggestCtl.onKindChange(v as RequestKind | "")} ariaLabel="نوع نیاز" allowClear options={REQUEST_KINDS.map((k) => ({ value: k, label: REQUEST_KIND_LABELS[k] }))} />
             </Field>
             <Field label="مهلت تحویل" hint="اختیاری" error={err?.fields?.dueDate}><JalaliDateInput value={dueDate} onChange={setDueDate} showPeriod={false} /></Field>
           </div>

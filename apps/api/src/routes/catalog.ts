@@ -41,6 +41,12 @@ export function catalogRoutes(deps: AppDeps) {
       return c.json(rows);
     })
 
+    /** فهرست دسته‌ها برای فرم نیاز (بدون نیاز به دسترسی مدیریت کاتالوگ). */
+    .get("/categories", requirePerm("requests.create"), async (c) => {
+      const rows = await db.select({ id: categories.id, name: categories.name, parentId: categories.parentId }).from(categories).orderBy(categories.sortOrder, categories.name);
+      return c.json(rows);
+    })
+
     /** پیشنهاد هوشمند محصول و دسته برای فرم نیاز (فقط از کاتالوگ؛ چیزی ذخیره نمی‌شود). */
     .post("/suggest", requirePerm("requests.create"), async (c) => {
       const body = await parseBody(c, z.object({ title: z.string().trim().min(2).max(200), kind: z.enum(REQUEST_KINDS).nullable().optional() }));

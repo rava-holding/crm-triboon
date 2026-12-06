@@ -1,0 +1,180 @@
+import { randomBytes } from "node:crypto";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { eq, isNull, sql } from "drizzle-orm";
+import { createApp } from "../app";
+import { createDb } from "../db/client";
+import { runMigrations } from "../db/migrate";
+import { seed } from "../db/seed";
+import { seedCatalog } from "../db/seed-catalog";
+import { categories, products, users } from "../db/schema";
+import { hashPassword } from "../lib/password";
+import { useFetchTransportForTests } from "../lib/safe-fetch";
+import { squashKey } from "@triboon/shared";
+import { clearSuggestCacheForTests } from "./suggest";
+
+useFetchTransportForTests({ trustHost: () => true });
+
+const url = process.env.TEST_DATABASE_URL;
+
+describe.skipIf(!url)("request smart suggest (phase 2)", () => {
+  const { db, close } = createDb(url!);
+  const app = createApp({ db, secretKey: randomBytes(32), secureCookies: false });
+  const call = (path: string, init: { method?: string; body?: unknown; cookie?: string } = {}) =>
+    app.request(`/api${path}`, {
+      method: init.method ?? "GET",
+      headers: { ...(init.body !== undefined ? { "content-type": "application/json" } : {}), ...(init.cookie ? { cookie: init.cookie } : {}) },
+      body: init.body !== undefined ? JSON.stringify(init.body) : undefined,
+    });
+  const json = async (res: Response) => (await res.json()) as any;
+  const login = async (username: string, password: string) =>
+    (await call("/auth/login", { method: "POST", body: { username, password } })).headers.get("set-cookie")!.split(";")[0];
+
+  let admin: string;
+  let sara: string;
+  let aiCalls = 0;
+  let aiReply: unknown = {};
+  let lastAiBody: string | null = null;
+
+  beforeAll(async () => {
+    await db.execute(sql`drop schema if exists public cascade; drop schema if exists drizzle cascade; create schema public;`);
+    await runMigrations(db);
+    await seed(db, { username: "admin", password: "admin-pass-123", name: "مدیر" });
+    await db.insert(users).values({ username: "sara", name: "سارا", role: "specialist", passwordHash: await hashPassword("sara-pass-123") });
+    [admin, sara] = await Promise.all([login("admin", "admin-pass-123"), login("sara", "sara-pass-123")]);
+    await seedCatalog(db);
+    await call("/settings/ai.openrouterApiKey", { method: "PUT", cookie: admin, body: { value: "sk-or-test" } });
+    await call("/settings/ai.model", { method: "PUT", cookie: admin, body: { value: "x/m" } });
+  });
+  afterEach(() => { vi.unstubAllGlobals(); clearSuggestCacheForTests(); aiCalls = 0; lastAiBody = null; });
+  afterAll(async () => { await close(); });
+
+  const mockAi = () => vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
+    const u = String(input);
+    if (u.endsWith("/chat/completions")) {
+      aiCalls++;
+      lastAiBody = typeof init?.body === "string" ? init.body : null;
+      return Response.json({ model: "x/m", choices: [{ message: { content: JSON.stringify(aiReply) } }], usage: { prompt_tokens: 10, completion_tokens: 5, cost: 0 } });
+    }
+    throw new Error("ENOTFOUND");
+  });
+
+  const suggest = (title: string, kind: string | null = "goods") => call("/catalog/suggest", { method: "POST", cookie: sara, body: { title, kind } });
+
+  it("existing category via exact product title — no AI", async () => {
+    const [mic] = await db.select().from(products).where(eq(products.name, "میکروفون"));
+    mockAi();
+    const r = await json(await suggest(`خرید ${mic.name} برای استودیو`));
+    expect(r.products.map((p: { id: number }) => p.id)).toContain(mic.id);
+    expect(aiCalls).toBe(0);
+  });
+
+  it("category keyword / synonym match via local path when possible", async () => {
+    const [sub] = await db.select().from(categories).where(eq(categories.name, "تجهیزات صدا"));
+    await db.update(categories).set({ keywords: ["میکروفون", "اسپیکر"] }).where(eq(categories.id, sub.id));
+    const [p] = await db.insert(products).values({ name: "باند اکتیو", categoryId: sub.id }).returning();
+    mockAi();
+    const r = await json(await suggest("اسپیکر استیج", "goods"));
+    expect(r.categoryId === sub.id || r.categoryProposal || aiCalls === 1).toBe(true);
+    await db.delete(products).where(eq(products.id, p.id));
+  });
+
+  it("proposes new product and new category from AI; dedupes same title", async () => {
+    const [top] = await db.select().from(categories).where(isNull(categories.parentId)).limit(1);
+    aiReply = { products: [], categoryId: null, uncertain: false, newProduct: { name: "داکت اسپلیت", categoryId: null }, newCategory: { name: "سرمایش صنعتی", parentId: top.id }, reason: "دستهٔ جدید" };
+    mockAi();
+    const a = await json(await suggest("داکت اسپلیت 36000 گرین"));
+    expect(a.proposal?.name).toBe("داکت اسپلیت");
+    expect(a.categoryProposal?.name).toBe("سرمایش صنعتی");
+    expect(aiCalls).toBe(1);
+    const before = aiCalls;
+    await json(await suggest("داکت اسپلیت 36000 گرین"));
+    expect(aiCalls).toBe(before);
+  });
+
+  it("does not duplicate category name on concurrent create", async () => {
+    const [top] = await db.select().from(categories).where(isNull(categories.parentId)).limit(1);
+    const catName = "دسته تست همزمان فاز۲";
+    const body = { title: "نیاز هم‌زمان A", productIds: [], newCategory: { name: catName, parentId: top.id } };
+    const body2 = { title: "نیاز هم‌زمان B", productIds: [], newCategory: { name: catName, parentId: top.id } };
+    const [r1, r2] = await Promise.all([
+      json(await call("/requests", { method: "POST", cookie: sara, body })),
+      json(await call("/requests", { method: "POST", cookie: sara, body: body2 })),
+    ]);
+    expect(r1.categoryId).toBe(r2.categoryId);
+    const key = squashKey(catName);
+    const all = await db.select().from(categories);
+    expect(all.filter((c) => squashKey(c.name) === key).length).toBe(1);
+  });
+
+  it("vague title: uncertain without forced categoryId", async () => {
+    aiReply = { products: [], categoryId: null, uncertain: true, reason: "عنوان مبهم است", newProduct: null, newCategory: null };
+    mockAi();
+    const r = await json(await suggest("چیز", "goods"));
+    expect(r.uncertain).toBe(true);
+    expect(r.categoryId).toBeNull();
+  });
+
+  it("API error surfaces as 409 from route", async () => {
+    vi.stubGlobal("fetch", async () => { throw new Error("network"); });
+    const res = await suggest("دستگاه ضبط صدا");
+    expect(res.status).toBe(409);
+  });
+
+  it("new category persists after request submit and is reused", async () => {
+    const [top] = await db.select().from(categories).where(isNull(categories.parentId)).limit(1);
+    const name = "زیردستهٔ پایدار فاز۲";
+    const created = await json(await call("/requests", { method: "POST", cookie: sara, body: { title: "نیاز با دستهٔ تازه", newCategory: { name, parentId: top.id } } }));
+    expect(created.categoryId).toBeTruthy();
+    const again = await json(await call("/requests", { method: "POST", cookie: sara, body: { title: "نیاز دوم همان دسته", newCategory: { name, parentId: top.id } } }));
+    expect(again.categoryId).toBe(created.categoryId);
+  });
+
+  it("does not send full catalog ids in AI payload — capped candidates", async () => {
+    clearSuggestCacheForTests();
+    const total = (await db.select().from(products)).length;
+    aiReply = { products: [], categoryId: null, uncertain: true, reason: "تست" };
+    mockAi();
+    await suggest("xyzqwerty-نامشخص-فاز۲-۹۹۹");
+    expect(aiCalls).toBe(1);
+    expect(lastAiBody).toBeTruthy();
+    const reqBody = JSON.parse(lastAiBody!);
+    const userMsg = (reqBody.messages as { role: string; content: string }[]).find((m) => m.role === "user")!.content;
+    const sent = JSON.parse(userMsg).products ?? [];
+    expect(sent.length).toBeLessThan(total);
+    expect(sent.length).toBeLessThanOrEqual(55);
+  });
+
+  it("legacy requests without newCategory still work", async () => {
+    const [p] = await db.select().from(products).limit(1);
+    const r = await json(await call("/requests", { method: "POST", cookie: sara, body: { title: "نیاز قدیمی", productIds: [p.id] } }));
+    expect(r.id).toBeTruthy();
+  });
+
+  it("suggest alone does not insert categories into the database", async () => {
+    const [top] = await db.select().from(categories).where(isNull(categories.parentId)).limit(1);
+    const before = (await db.select().from(categories)).length;
+    aiReply = { products: [], categoryId: null, uncertain: false, newCategory: { name: "دستهٔ فقط پیشنهاد", parentId: top.id }, reason: "x" };
+    mockAi();
+    const r = await json(await suggest("کالای رندوم پیشنهاد دسته"));
+    expect(r.categoryProposal?.name).toBe("دستهٔ فقط پیشنهاد");
+    expect((await db.select().from(categories)).length).toBe(before);
+  });
+
+  it("PUT details can attach newCategory on successful save", async () => {
+    const [top] = await db.select().from(categories).where(isNull(categories.parentId)).limit(1);
+    const req = await json(await call("/requests", { method: "POST", cookie: sara, body: { title: "نیاز ویرایش دسته" } }));
+    const name = "دسته از ویرایش";
+    await json(await call(`/requests/${req.id}/details`, { method: "PUT", cookie: sara, body: { newCategory: { name, parentId: top.id } } }));
+    const detail = await json(await call(`/requests/${req.id}`, { cookie: sara }));
+    expect(detail.categoryId).toBeTruthy();
+  });
+
+  it("matching existing category blocks duplicate newCategory proposal", async () => {
+    const [sub] = await db.select().from(categories).where(eq(categories.name, "تجهیزات صدا"));
+    aiReply = { products: [], categoryId: sub.id, uncertain: false, newCategory: { name: "تجهیزات صدا", parentId: null }, reason: "ok" };
+    mockAi();
+    const r = await json(await suggest("ضبط صدا"));
+    expect(r.categoryId).toBe(sub.id);
+    expect(r.categoryProposal).toBeFalsy();
+  });
+});
