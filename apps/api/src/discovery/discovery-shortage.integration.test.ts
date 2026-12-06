@@ -172,8 +172,9 @@ describe.skipIf(!url)("discovery shortage fill-gap API", () => {
   });
 
   it("continueFromJobId rejects when quota already full", async () => {
+    const need = await loadNeed(db, requestId);
     const snap = { ...defaultScoringConfig(), maxResults: 10 };
-    const [job] = await db.insert(discoveryJobs).values({ requestId, status: "done", query: "q", profileSnapshot: snap }).returning();
+    const [job] = await db.insert(discoveryJobs).values({ requestId, status: "done", query: "q", profileSnapshot: snap, checkpoint: { needSnapshot: need } }).returning();
     for (let i = 0; i < 10; i++) {
       await db.insert(discoveryCandidates).values({
         requestId, jobId: job.id, name: `x${i}`, domain: `full${i}.ir`, status: "pending", score: 70, source: "ai:t",
@@ -199,6 +200,17 @@ describe.skipIf(!url)("discovery shortage fill-gap API", () => {
     const [job] = await db.insert(discoveryJobs).values({ requestId: requestIdB, status: "done", query: "q", profileSnapshot: aiOnly(30) }).returning();
     const res = await call("/start", { method: "POST", cookie: admin, body: { requestId, continueFromJobId: job.id } });
     expect(res.status).toBe(404);
+  });
+
+  it("blocks continue when job has no need snapshot", async () => {
+    const snap = aiOnly(30);
+    const [job] = await db.insert(discoveryJobs).values({ requestId, status: "done", query: "q", profileSnapshot: snap }).returning();
+    for (let i = 0; i < 5; i++) {
+      await db.insert(discoveryCandidates).values({ requestId, jobId: job.id, name: `o${i}`, domain: `old${i}.ir`, status: "pending", score: 70, source: "ai:t" });
+    }
+    const res = await call("/start", { method: "POST", cookie: admin, body: { requestId, continueFromJobId: job.id } });
+    expect(res.status).toBe(409);
+    expect(await res.text()).toMatch(/snapshot نیاز/);
   });
 
   it("blocks continue when need snapshot diverges from live need", async () => {
@@ -230,11 +242,13 @@ describe.skipIf(!url)("discovery shortage fill-gap API", () => {
       cite: Array.from({ length: 12 }, (_, i) => `https://gap${i}.ir/x`),
       shops: Array.from({ length: 12 }, (_, i) => ({ name: `g${i}`, domain: `gap${i}.ir`, reason: "ok" })),
     };
+    const needSnap = await loadNeed(db, requestId);
     const [priorJob] = await db.insert(discoveryJobs).values({
       requestId,
       status: "done",
       query: "q",
       profileSnapshot: aiOnly(target),
+      checkpoint: { needSnapshot: needSnap },
       progress: {
         outcome: {
           requested: target,

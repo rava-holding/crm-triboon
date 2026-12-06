@@ -88,11 +88,10 @@ async function resolveContinueFromJob(deps: AppDeps, requestId: number, continue
   }
   if (!basis.profileSnapshot) fail(409, "snapshot تنظیمات این اجرا موجود نیست");
   const storedNeed = readJobNeedSnapshot(basis as never);
-  if (storedNeed) {
-    const live = await loadNeed(db, requestId);
-    if (needChangedSubstantially(storedNeed, live)) {
-      fail(409, "محتوای نیاز از زمان اجرای مرجع تغییر کرده است؛ تکمیل کسری با snapshot قبلی ممکن نیست. یک کشف تازه بزنید.");
-    }
+  if (!storedNeed) fail(409, "این اجرا snapshot نیاز ندارد؛ تکمیل کسری فقط برای کشف‌هایی با ثبت زمینهٔ نیاز ممکن است.");
+  const live = await loadNeed(db, requestId);
+  if (needChangedSubstantially(storedNeed, live)) {
+    fail(409, "محتوای نیاز از زمان اجرای مرجع تغییر کرده است؛ تکمیل کسری با snapshot قبلی ممکن نیست. یک کشف تازه بزنید.");
   }
   const cfg = sanitizeConfig(basis.profileSnapshot);
   const queued = await countQuotaDiscoveryCandidates(db, requestId);
