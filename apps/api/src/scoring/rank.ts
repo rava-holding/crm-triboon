@@ -28,6 +28,7 @@ export interface RawCandidate {
   /** تحلیل تکمیلی سئو (فاز ۱) */
   seoAnalysis?: SeoAnalysisReport | null;
   seoAnalysisNote?: string | null;
+  discoveryScores?: import("@triboon/shared").SeoDiscoveryScores | null;
 }
 
 export interface Ranked {
@@ -60,7 +61,7 @@ export async function buildFacts(deps: AppDeps, requestId: number, raws: RawCand
   await attachCatalogContext(deps, raws);
   const siteMatch = opts.includeRelevantSiteInTextMatch === true;
   return raws.map((r) => {
-    const base: CandidateFacts = { name: r.name, domain: r.domain, city: r.city ?? null, sources: r.sources, searchedSources: r.searchedSources, rank: r.rank, evidence: r.evidence, foundBy: r.foundBy, siteText: r.siteText ?? null, external: r.external, seo: r.seo ?? undefined, seoNote: r.seoNote ?? null, seoAnalysis: r.seoAnalysis ?? undefined, seoAnalysisNote: r.seoAnalysisNote ?? null, contextText: r.profileText ?? null };
+    const base: CandidateFacts = { name: r.name, domain: r.domain, city: r.city ?? null, sources: r.sources, searchedSources: r.searchedSources, rank: r.rank, evidence: r.evidence, foundBy: r.foundBy, siteText: r.siteText ?? null, external: r.external, seo: r.seo ?? undefined, seoNote: r.seoNote ?? null, seoAnalysis: r.seoAnalysis ?? undefined, seoAnalysisNote: r.seoAnalysisNote ?? null, discoveryScores: r.discoveryScores ?? undefined, contextText: r.profileText ?? null };
     const inn = r.existingSupplierId ? internal.get(r.existingSupplierId) : undefined;
     // برای تأمین‌کنندهٔ موجود، شاهد وب با محصولات ثبت‌شده‌اش ترکیب می‌شود
     const merged: CandidateFacts = inn ? { ...inn, ...base, name: r.name, evidence: [...r.evidence, ...(inn.evidence ?? [])], contextText: [inn.contextText, r.profileText].filter(Boolean).join(" ") || null } : base;

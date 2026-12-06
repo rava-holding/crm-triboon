@@ -6,8 +6,9 @@ import { useNavigate, useSearchParams, Link } from "react-router";
 import { ArrowLeftRight, BarChart3, ChevronDown, CircleAlert, Pencil, Bookmark, CalendarClock, Check, CheckCheck, ClipboardList, ExternalLink, Globe, Ban, EyeOff, ListChecks, ListPlus, Loader2, LogOut, Package, Radar, RefreshCw, Search, Sparkles, Undo2, Users, Wallet, X } from "lucide-react";
 import { DiscoveryResultMenu, type DiscoveryMenuItem } from "./DiscoveryResultMenu";
 import { UnpipelineModal } from "./UnpipelineModal";
-import { PRIORITY_LABELS, stageById, faNum, requestInfoGap, fmtShort, formatJalali, isoToJalali, aiCriteria, compareDiscoveryListItems, defaultScoringConfig, DISCOVERY_ORIGIN_CARD_LABEL, DISCOVERY_ORIGIN_FILTER_LABEL, hasDiscoveryNeedEvidence, type DiscoveryActiveOwner, type DiscoveryJobHistoryItem, type DiscoveryLandingDto, type BarterOrg, type BreakdownItem, type CandidateOrigin, type JobCostDetail, type JobProgress, type CandidateDto, type CompanyProfileDto, type RequestDetailDto, type RequestItemDto, type ScoringOverrides, type SeoAnalysisReport, type SeoFacts } from "@triboon/shared";
+import { PRIORITY_LABELS, stageById, faNum, requestInfoGap, fmtShort, formatJalali, isoToJalali, aiCriteria, compareDiscoveryListItems, compareDiscoveryBySalesOpportunity, defaultScoringConfig, DISCOVERY_ORIGIN_CARD_LABEL, DISCOVERY_ORIGIN_FILTER_LABEL, hasDiscoveryNeedEvidence, type BarterEligibilityStatus, type DiscoveryActiveOwner, type DiscoveryJobHistoryItem, type DiscoveryLandingDto, type BarterOrg, type BreakdownItem, type CandidateOrigin, type JobCostDetail, type JobProgress, type CandidateDto, type CompanyProfileDto, type RequestDetailDto, type RequestItemDto, type ScoringOverrides, type SeoAnalysisReport, type SeoDiscoveryScores, type SeoFacts } from "@triboon/shared";
 import { SeoAnalysisPanel } from "./SeoAnalysisPanel";
+import { SeoDiscoveryScoresPanel, SeoDiscoveryScoresSummary } from "./SeoDiscoveryScoresPanel";
 import { api, ApiError } from "../lib/api";
 import { useConfirm } from "./ConfirmDialog";
 import { useApp } from "../lib/store";
@@ -120,6 +121,8 @@ export default function Discovery() {
   const [detail, setDetail] = useState<ListItem | null>(null);
   const [originFilter, setOriginFilter] = useState<"all" | CandidateOrigin | "hidden">("all");
   const [jobFilter, setJobFilter] = useState<number | null>(null);
+  const [sortMode, setSortMode] = useState<"default" | "sales_opportunity">("default");
+  const [barterFilter, setBarterFilter] = useState<"all" | BarterEligibilityStatus>("all");
 
   useEffect(() => { const t = setTimeout(() => setDebounced(q.trim()), 300); return () => clearTimeout(t); }, [q]);
 
@@ -216,17 +219,27 @@ export default function Discovery() {
       internal: countPending("internal") + internalRows.length,
       hidden: hiddenCount,
     };
+    const phase2 = web.data?.features?.seoInsightsPhase2 === true;
+    const barterOf = (it: ListItem): BarterEligibilityStatus | undefined => (it.kind === "web" ? it.c.discoveryScores?.barterEligibility : undefined);
+    const matchBarter = (it: ListItem) => barterFilter === "all" || barterOf(it) === barterFilter;
     const matchOrigin = (o?: CandidateOrigin) => originFilter === "all" || o === originFilter;
-    const visiblePending = pending.filter((it) => it.kind === "web" && matchOrigin(it.c.origin));
-    const visibleInternal = originFilter === "all" || originFilter === "internal" ? internalRows : [];
-    const sortable = [...visiblePending, ...visibleInternal, ...addedWeb].sort((a, b) =>
-      compareDiscoveryListItems(
+    const visiblePending = pending.filter((it) => it.kind === "web" && matchOrigin(it.c.origin) && matchBarter(it));
+    const visibleInternal = originFilter === "all" || originFilter === "internal" ? internalRows.filter(matchBarter) : [];
+    const sortable = [...visiblePending, ...visibleInternal, ...addedWeb.filter(matchBarter)].sort((a, b) => {
+      if (phase2 && sortMode === "sales_opportunity") {
+        return compareDiscoveryBySalesOpportunity(
+          { kind: a.kind === "internal" ? "internal" : a.kind === "added" ? "added" : "web", score: a.score, origin: a.kind === "web" ? a.c.origin : a.kind === "internal" ? "internal" : undefined, discoveryScores: a.kind === "web" ? a.c.discoveryScores : null },
+          { kind: b.kind === "internal" ? "internal" : b.kind === "added" ? "added" : "web", score: b.score, origin: b.kind === "web" ? b.c.origin : b.kind === "internal" ? "internal" : undefined, discoveryScores: b.kind === "web" ? b.c.discoveryScores : null },
+        );
+      }
+      return compareDiscoveryListItems(
         { kind: a.kind === "internal" ? "internal" : a.kind === "added" ? "added" : "web", score: a.score, origin: a.kind === "web" ? a.c.origin : a.kind === "internal" ? "internal" : undefined },
         { kind: b.kind === "internal" ? "internal" : b.kind === "added" ? "added" : "web", score: b.score, origin: b.kind === "web" ? b.c.origin : b.kind === "internal" ? "internal" : undefined },
-      ));
+      );
+    });
     const sortedRejected = [...rejectedWeb].sort((a, b) => b.score - a.score);
     return { items: [...sortable, ...sortedRejected], displayCounts };
-  }, [web.data?.job?.status, web.data?.candidates, web.data?.added, web.data?.rejected, web.data?.hidden, cands.data, debounced, originFilter, jobFilter]);
+  }, [web.data?.job?.status, web.data?.candidates, web.data?.added, web.data?.rejected, web.data?.hidden, web.data?.features, cands.data, debounced, originFilter, jobFilter, sortMode, barterFilter]);
 
   // ردیف‌های اضافه‌شده به پایپ‌لاین قابل انتخاب نیستند
   const selectable = useMemo(() => {
@@ -238,7 +251,7 @@ export default function Discovery() {
   const hiddenCount = web.data?.hidden?.length ?? 0;
 
   // با تغییر نیاز، همه‌چیز مربوط به نیاز قبلی ریست می‌شود
-  useEffect(() => { setPicked(new Set()); setDetail(null); setQ(""); setOverrides(emptyOverrides); setOriginFilter("all"); setJobFilter(null); }, [requestId]);
+  useEffect(() => { setPicked(new Set()); setDetail(null); setQ(""); setOverrides(emptyOverrides); setOriginFilter("all"); setJobFilter(null); setSortMode("default"); setBarterFilter("all"); }, [requestId]);
   // کشف اخیر کاربر (حداکثر ۲ روز) در آدرس می‌آید؛ قدیمی‌تر یا بدون کشف = فقط منوی انتخاب
   useEffect(() => {
     if (explicitRequestId !== null || !landingResolved) return;
@@ -546,6 +559,20 @@ export default function Discovery() {
                     حذف‌شده‌ها ({faNum(hiddenCount)})
                   </button>
                 )}
+                {web.data.features?.seoInsightsPhase2 && originFilter !== "hidden" && (
+                  <>
+                    <button type="button" onClick={() => setSortMode(sortMode === "sales_opportunity" ? "default" : "sales_opportunity")}
+                      className={`rounded-full px-2 py-0.5 text-[10px] font-black transition ${sortMode === "sales_opportunity" ? "bg-vio text-ink" : "bg-surface text-mist hover:text-navy"}`}>
+                      {sortMode === "sales_opportunity" ? "مرتب‌سازی: فرصت فروش" : "مرتب‌سازی پیش‌فرض"}
+                    </button>
+                    {(["all", "allowed", "manager_review", "disallowed", "unknown"] as const).map((k) => (
+                      <button key={k} type="button" onClick={() => setBarterFilter(k)}
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-black transition ${barterFilter === k ? "bg-gold/25 text-gold-deep" : "bg-surface text-mist hover:text-navy"}`}>
+                        {k === "all" ? "همهٔ تهاتر" : k === "allowed" ? "تهاتر: مجاز" : k === "manager_review" ? "تهاتر: مدیر" : k === "disallowed" ? "تهاتر: ممنوع" : "تهاتر: نامشخص"}
+                      </button>
+                    ))}
+                  </>
+                )}
               </span>
             )}
             {(web.data?.candidates.length ?? 0) > 0 && (
@@ -661,6 +688,7 @@ export default function Discovery() {
                             <span key={src} className="inline-flex max-w-full items-center gap-1 rounded-md bg-surface/70 px-1.5 py-0.5 text-[10px] font-bold text-mist"><SourceLogo source={src === "serpapi" ? "google" : src} size={11} /><span className="truncate">{sourceLabel(src)}</span></span>
                           ))}
                           {it.c.evidenceReview?.status === "needs_review" && <Chip tone="gold">نیازمند بررسی</Chip>}
+                          {it.kind === "web" && it.c.discoveryScores && web.data?.features?.seoInsightsPhase2 && <SeoDiscoveryScoresSummary scores={it.c.discoveryScores} />}
                           {it.score === 0 && <span className="truncate text-[10px] font-extrabold text-rose-deep" title={it.c.aiReason ?? undefined}>{it.c.aiReason?.startsWith("رد شد") || it.c.aiReason?.startsWith("زیر حداقل") ? it.c.aiReason : "داده کافی برای امتیاز نبود"}</span>}
                         </div>
                       </>
@@ -771,6 +799,9 @@ export default function Discovery() {
                   <h4 className="mb-2 text-[10.5px] font-black tracking-wide text-mist">منبع داده‌ها</h4>
                   <div className="flex flex-wrap gap-1.5">{detail.c.dataSources!.filter((d) => d.present).map((d) => <Chip key={d.id} tone={d.id === "ai_scoring" ? "vio" : "mist"}>{d.label}</Chip>)}</div>
                 </div>
+              )}
+              {detail.kind === "web" && detail.c.discoveryScores && web.data?.features?.seoInsightsPhase2 && (
+                <SeoDiscoveryScoresPanel scores={detail.c.discoveryScores} />
               )}
               {detail.kind === "web" && (detail.c.seoAnalysis || detail.c.seoAnalysisNote) && (
                 <SeoAnalysisPanel report={detail.c.seoAnalysis} note={detail.c.seoAnalysisNote} />
@@ -906,6 +937,7 @@ export default function Discovery() {
 /* ---------- کشف از وب (ترب و ...) با صف تأیید ---------- */
 interface AgentLog { client: string | null; queries: string[]; sourcesVisited: string[]; steps: string[]; evidenceUrls: string[]; reason: string | null }
 interface WebState {
+  features?: { seoInsightsPhase2?: boolean };
   mode: "builtin" | "agent";
   defaultQueryModel: string | null;
   searchQueries: string[];
@@ -932,6 +964,7 @@ interface WebState {
     evidenceReview?: { status: "strong" | "partial" | "needs_review"; documentedNotes: string[]; inferredNotes: string[] };
     seoFacts?: SeoFacts | null; seoNote?: string | null;
     seoAnalysis?: SeoAnalysisReport | null; seoAnalysisNote?: string | null;
+    discoveryScores?: SeoDiscoveryScores | null;
   }[];
 }
 

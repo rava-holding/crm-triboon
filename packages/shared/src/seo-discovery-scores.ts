@@ -1,0 +1,307 @@
+import type { SeoAnalysisReport, SeoField } from "./seo-analysis";
+import type { SeoFacts } from "./scoring";
+
+export type BarterEligibilityStatus = "allowed" | "manager_review" | "disallowed" | "unknown";
+export type DiscoveryScoreAvailability = "ok" | "provisional" | "unknown";
+
+/** خرید محصول/خدمت از تریبون — نه توافق تهاتر داخلی CRM بارتری. */
+export interface TribunePurchaseSnapshot {
+  status: "known" | "unknown" | "none";
+  purchaseCount: number | null;
+  totalAmountRials: number | null;
+  lastPurchaseAt: string | null;
+  serviceTypes: string[];
+  purchaseContinuity: "regular" | "occasional" | "one_time" | "unknown" | null;
+  customerStatus: string | null;
+  cooperationHistory: string | null;
+}
+
+export interface BarterEligibilityRule {
+  id: string;
+  label: string;
+  status: Exclude<BarterEligibilityStatus, "unknown">;
+  /** شرط‌های ساده (قابل توسعه): حداقل/حداکثر خرید، نیازمند مدیر */
+  minPurchaseCount?: number;
+  maxPurchaseCount?: number;
+  minTotalRials?: number;
+  maxTotalRials?: number;
+}
+
+export interface SeoDiscoveryScoreBreakdown {
+  seoHealth: { internal: number | null; technical: number | null; external: number | null; google: number | null; weighted: number | null; weightsUsed: Record<string, number> };
+  salesOpportunity: { needFit: number | null; commercial: number | null; tribuneServiceGap: number | null; purchaseContext: number | null; weighted: number | null };
+  coverageNotes: string[];
+}
+
+export interface SeoDiscoveryScores {
+  seoHealthScore: number | null;
+  seoHealthStatus: DiscoveryScoreAvailability;
+  salesOpportunityScore: number | null;
+  salesOpportunityStatus: DiscoveryScoreAvailability;
+  analysisCoverage: number;
+  analysisConfidence: number;
+  barterEligibility: BarterEligibilityStatus;
+  barterReason: string;
+  breakdown: SeoDiscoveryScoreBreakdown;
+  tribunePurchases: TribunePurchaseSnapshot;
+}
+
+export const BARTER_ELIGIBILITY_LABEL: Record<BarterEligibilityStatus, string> = {
+  allowed: "مجاز به اقدام",
+  manager_review: "نیازمند بررسی مدیر",
+  disallowed: "غیرمجاز",
+  unknown: "نامشخص",
+};
+
+const clamp100 = (n: number) => Math.max(0, Math.min(100, Math.round(n)));
+
+const fieldUsable = <T>(f: SeoField<T> | undefined): f is SeoField<T> & { kind: "documented" | "inferred" } =>
+  !!f && (f.kind === "documented" || f.kind === "inferred");
+
+function weightedAvg(parts: { key: string; weight: number; value: number | null }[]): { score: number | null; weightsUsed: Record<string, number> } {
+  const usable = parts.filter((p) => p.value != null);
+  if (!usable.length) return { score: null, weightsUsed: {} };
+  const wSum = usable.reduce((s, p) => s + p.weight, 0);
+  const score = usable.reduce((s, p) => s + (p.value! * p.weight) / wSum, 0);
+  const weightsUsed = Object.fromEntries(usable.map((p) => [p.key, p.weight / wSum]));
+  return { score: clamp100(score), weightsUsed };
+}
+
+function scoreInternal(report: SeoAnalysisReport): number | null {
+  const t = report.internal.title;
+  const d = report.internal.metaDescription;
+  const h = report.internal.headings.value;
+  if (!fieldUsable(t) && !fieldUsable(d) && !h) return null;
+  let pts = 0;
+  let max = 0;
+  if (fieldUsable(t)) {
+    max += 35;
+    pts += t.value && t.value.length >= 10 ? 35 : 15;
+  }
+  if (fieldUsable(d)) {
+    max += 25;
+    pts += d.value && d.value.length >= 40 ? 25 : d.value ? 12 : 0;
+  }
+  if (h) {
+    max += 40;
+    if (!h.missingH1 && !h.multipleH1) pts += 25;
+    if ((h.h1?.length ?? 0) > 0) pts += 15;
+  }
+  return max ? clamp100((pts / max) * 100) : null;
+}
+
+function scoreTechnical(report: SeoAnalysisReport): number | null {
+  const tech = report.technical;
+  const bits: { w: number; ok: boolean | null }[] = [
+    { w: 20, ok: fieldUsable(tech.httpStatus) ? tech.httpStatus.value != null && tech.httpStatus.value >= 200 && tech.httpStatus.value < 400 : null },
+    { w: 15, ok: fieldUsable(tech.mobileViewport) ? tech.mobileViewport.value === true : null },
+    { w: 15, ok: fieldUsable(tech.canonical) ? !!tech.canonical.value : null },
+    { w: 15, ok: fieldUsable(tech.robotsTxt) ? tech.robotsTxt.value != null : null },
+    { w: 15, ok: fieldUsable(tech.sitemap) ? tech.sitemap.value?.reachable === true : null },
+    { w: 20, ok: fieldUsable(tech.schemaTypes) ? (tech.schemaTypes.value?.length ?? 0) > 0 : null },
+  ].filter((b) => b.ok !== null);
+  if (!bits.length) return null;
+  const wSum = bits.reduce((s, b) => s + b.w, 0);
+  const pts = bits.reduce((s, b) => s + (b.ok ? b.w : 0), 0);
+  return clamp100((pts / wSum) * 100);
+}
+
+function scoreExternal(report: SeoAnalysisReport, seoFacts?: SeoFacts | null): number | null {
+  const ext = report.external;
+  const hosts = ext.referringHosts;
+  if (!fieldUsable(hosts) && seoFacts == null) return null;
+  const ref = fieldUsable(hosts) ? hosts.value : seoFacts?.referringHosts ?? null;
+  const rep = fieldUsable(ext.reportageHosts) ? ext.reportageHosts.value : seoFacts?.reportageHosts ?? null;
+  if (ref == null && rep == null) return null;
+  const refScore = ref == null ? null : ref === 0 ? 50 : clamp100(40 + Math.min(ref, 8) * 7);
+  const repScore = rep == null ? null : rep === 0 ? 45 : clamp100(35 + Math.min(rep, 5) * 12);
+  const parts = [
+    { weight: 0.55, value: refScore },
+    { weight: 0.45, value: repScore },
+  ];
+  const { score } = weightedAvg(parts.map((p, i) => ({ key: i === 0 ? "referring" : "reportage", weight: p.weight, value: p.value })));
+  return score;
+}
+
+function scoreGoogle(report: SeoAnalysisReport): number | null {
+  const rows = report.google.keywords.filter((k) => k.kind === "documented" || k.outcome === "ranked" || k.outcome === "not_in_serp");
+  if (!rows.length) return null;
+  const per = rows.map((k) => {
+    if (k.outcome === "ranked" && k.observedPosition != null) return clamp100(100 - (k.observedPosition - 1) * 9);
+    if (k.outcome === "not_in_serp") return 25;
+    return null;
+  }).filter((v): v is number => v != null);
+  if (!per.length) return null;
+  return clamp100(per.reduce((a, b) => a + b, 0) / per.length);
+}
+
+function pillarCoverage(report: SeoAnalysisReport | null | undefined, seoFacts?: SeoFacts | null): { coverage: number; confidence: number; notes: string[] } {
+  if (!report || report.status !== "ok") return { coverage: 0, confidence: 0, notes: ["تحلیل تکمیلی سئو موجود نیست یا ناموفق بود"] };
+  const pillars = [
+    scoreInternal(report) != null,
+    scoreTechnical(report) != null,
+    scoreExternal(report, seoFacts) != null,
+    scoreGoogle(report) != null,
+  ];
+  const coverage = pillars.filter(Boolean).length / 4;
+  const documented = [
+    report.internal.title.kind === "documented",
+    report.technical.httpStatus.kind === "documented",
+    report.external.referringHosts.kind === "documented",
+    report.google.keywords.some((k) => k.kind === "documented"),
+  ].filter(Boolean).length;
+  const confidence = documented / 4;
+  const notes: string[] = [];
+  if (coverage < 0.5) notes.push("پوشش تحلیل کمتر از نیمی از ابعاد سئو است؛ امتیازها موقت یا نامشخص اعلام می‌شوند");
+  if (fieldUsable(report.external.referringHosts) && report.external.referringHosts.value === 0) {
+    notes.push("صفر بک‌لینک در بررسی انجام‌شده؛ معادل نبود بک‌لینک در کل وب نیست");
+  }
+  return { coverage, confidence, notes };
+}
+
+export function parseBarterEligibilityRules(raw: unknown): BarterEligibilityRule[] {
+  if (typeof raw !== "string" || !raw.trim()) return [];
+  try {
+    const j = JSON.parse(raw) as unknown;
+    if (!Array.isArray(j)) return [];
+    return j.filter((x): x is BarterEligibilityRule => !!x && typeof x === "object" && typeof (x as BarterEligibilityRule).id === "string");
+  } catch {
+    return [];
+  }
+}
+
+export function evaluateBarterEligibility(input: {
+  rules: BarterEligibilityRule[];
+  purchases: TribunePurchaseSnapshot;
+  doNotContact?: boolean;
+}): { status: BarterEligibilityStatus; reason: string } {
+  if (input.doNotContact) return { status: "disallowed", reason: "تماس نگیرید برای این تأمین‌کننده فعال است" };
+  if (!input.rules.length) return { status: "unknown", reason: "قوانین مالی و آستانهٔ خرید تهاتر هنوز پیکربندی نشده است" };
+  const p = input.purchases;
+  for (const rule of input.rules) {
+    if (p.status === "unknown") continue;
+    if (rule.minPurchaseCount != null && (p.purchaseCount ?? 0) < rule.minPurchaseCount) continue;
+    if (rule.maxPurchaseCount != null && (p.purchaseCount ?? 0) > rule.maxPurchaseCount) continue;
+    if (rule.minTotalRials != null && (p.totalAmountRials ?? 0) < rule.minTotalRials) continue;
+    if (rule.maxTotalRials != null && (p.totalAmountRials ?? 0) > rule.maxTotalRials) continue;
+    return { status: rule.status, reason: rule.label };
+  }
+  return { status: "unknown", reason: "هیچ قاعدهٔ پیکربندی‌شده با دادهٔ خرید فعلی تطابق نداشت" };
+}
+
+export interface ComputeSeoDiscoveryScoresInput {
+  report: SeoAnalysisReport | null | undefined;
+  seoFacts?: SeoFacts | null;
+  textMatch?: number | null;
+  deals?: number | null;
+  partner?: boolean | null;
+  purchases: TribunePurchaseSnapshot;
+  barterRules: BarterEligibilityRule[];
+  doNotContact?: boolean;
+}
+
+const COVERAGE_MIN_OK = 0.5;
+
+/** امتیازهای مستقل فاز ۲؛ موتور امتیاز تطابق نیاز را تغییر نمی‌دهد. */
+export function computeSeoDiscoveryScores(input: ComputeSeoDiscoveryScoresInput): SeoDiscoveryScores {
+  const { report, seoFacts, purchases, barterRules } = input;
+  const { coverage, confidence, notes } = pillarCoverage(report, seoFacts);
+
+  const internal = report ? scoreInternal(report) : null;
+  const technical = report ? scoreTechnical(report) : null;
+  const external = report ? scoreExternal(report, seoFacts) : null;
+  const google = report ? scoreGoogle(report) : null;
+
+  const healthParts = weightedAvg([
+    { key: "internal", weight: 0.25, value: internal },
+    { key: "technical", weight: 0.25, value: technical },
+    { key: "external", weight: 0.25, value: external },
+    { key: "google", weight: 0.25, value: google },
+  ]);
+
+  let seoHealthStatus: DiscoveryScoreAvailability = "unknown";
+  let seoHealthScore: number | null = null;
+  if (coverage >= COVERAGE_MIN_OK && healthParts.score != null) {
+    seoHealthStatus = confidence >= 0.35 ? "ok" : "provisional";
+    seoHealthScore = healthParts.score;
+  } else if (coverage > 0 && healthParts.score != null) {
+    seoHealthStatus = "provisional";
+    seoHealthScore = healthParts.score;
+  }
+
+  const needFit = input.textMatch != null ? clamp100(input.textMatch * 100) : null;
+  const commercial = (() => {
+    let pts: number | null = null;
+    if (report?.technologies.value?.some((t) => t.category === "cms" || /shop|store|woo|commerce|فروش/i.test(t.name))) pts = 70;
+    else if (input.deals != null && input.deals > 0) pts = 65;
+    else if (input.partner) pts = 60;
+    return pts;
+  })();
+
+  const tribuneServiceGap = (() => {
+    if (commercial == null || commercial < 40) return null;
+    const rep = fieldUsable(report?.external.reportageHosts) ? report!.external.reportageHosts.value : seoFacts?.reportageHosts;
+    const hasDocRep = rep != null;
+    if (!hasDocRep) return null;
+    if (rep === 0) return 55;
+    if (rep != null && rep <= 1) return 40;
+    return 20;
+  })();
+
+  const purchaseContext = (() => {
+    if (purchases.status === "unknown") return null;
+    if (purchases.status === "none") return 75;
+    if ((purchases.purchaseCount ?? 0) >= 3) return 35;
+    if ((purchases.purchaseCount ?? 0) >= 1) return 50;
+    return 45;
+  })();
+
+  const salesParts = weightedAvg([
+    { key: "needFit", weight: 0.3, value: needFit },
+    { key: "commercial", weight: 0.25, value: commercial },
+    { key: "tribuneServiceGap", weight: 0.25, value: tribuneServiceGap },
+    { key: "purchaseContext", weight: 0.2, value: purchaseContext },
+  ]);
+
+  let salesStatus: DiscoveryScoreAvailability = "unknown";
+  let salesScore: number | null = null;
+  if (salesParts.score != null && (needFit != null || commercial != null)) {
+    salesStatus = purchases.status === "unknown" && tribuneServiceGap == null ? "provisional" : "ok";
+    salesScore = salesParts.score;
+  } else if (needFit != null) {
+    salesStatus = "provisional";
+    salesScore = clamp100(needFit * 0.6);
+  }
+
+  const barter = evaluateBarterEligibility({ rules: barterRules, purchases, doNotContact: input.doNotContact });
+
+  return {
+    seoHealthScore,
+    seoHealthStatus,
+    salesOpportunityScore: salesScore,
+    salesOpportunityStatus: salesStatus,
+    analysisCoverage: Math.round(coverage * 100) / 100,
+    analysisConfidence: Math.round(confidence * 100) / 100,
+    barterEligibility: barter.status,
+    barterReason: barter.reason,
+    tribunePurchases: purchases,
+    breakdown: {
+      seoHealth: { internal, technical, external, google, weighted: healthParts.score, weightsUsed: healthParts.weightsUsed },
+      salesOpportunity: { needFit, commercial, tribuneServiceGap, purchaseContext, weighted: salesParts.score },
+      coverageNotes: notes,
+    },
+  };
+}
+
+export type DiscoverySortablePhase2 = {
+  score: number;
+  discoveryScores?: SeoDiscoveryScores | null;
+} & import("./discovery-display").DiscoverySortable;
+
+/** مرتب‌سازی بر اساس فرصت فروش؛ فقط وقتی فاز ۲ فعال است از UI فراخوانی شود. */
+export function compareDiscoveryBySalesOpportunity(a: DiscoverySortablePhase2, b: DiscoverySortablePhase2): number {
+  const sa = a.discoveryScores?.salesOpportunityScore ?? -1;
+  const sb = b.discoveryScores?.salesOpportunityScore ?? -1;
+  if (sa !== sb) return sb - sa;
+  return b.score - a.score;
+}

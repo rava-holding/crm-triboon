@@ -23,6 +23,7 @@ import { enrichManyNow, loadProfileNames } from "./enrich";
 import { collectInternalCandidates, INTERNAL_MAX } from "./history";
 import { inferRequestProducts } from "../catalog/suggest";
 import { attachSeoFacts } from "../scoring/seo";
+import { attachSeoDiscoveryScores } from "../scoring/seo-discovery-scores";
 import { attachSeoInsights } from "../scoring/seo-insights";
 import { attachAiAnswers, attachSiteText, buildFacts, rankAll, type RawCandidate } from "../scoring/rank";
 import { applyPhase3Facts, sortByWeakEvidence } from "./supplier-evidence";
@@ -235,6 +236,9 @@ async function qualifyWebBatch(
         fail: (why) => { t.raw.seoAnalysisNote = why; },
       })), signal, undefined, { jobId, requestId }).catch(() => undefined);
     }
+  }
+  if ((await readSetting(deps.db, "discovery.seoInsightsPhase2")) === true && pre.length && !signal.aborted) {
+    await attachSeoDiscoveryScores(deps, requestId, pre.map((t) => t.raw)).catch(() => undefined);
   }
   if (!signal.aborted && Number(await readSetting(deps.db, "discovery.enrichTop")) > 0) {
     const enrichOrder = phase3WeakFirst ? sortByWeakEvidence(pre, (t) => t.raw) : pre;
@@ -688,6 +692,9 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
       if (ir.ok) log(`تحلیل تکمیلی سئو برای ${faNum(ir.ok)} از ${faNum(ir.total)} کاندید برتر`);
       else if (ir.failed.length) log(`تحلیل سئو: ${faNum(ir.failed.length)} ناموفق (کشف ادامه می‌یابد)`);
     }
+  }
+  if ((await readSetting(db, "discovery.seoInsightsPhase2")) === true && pre.length && !signal?.aborted) {
+    await attachSeoDiscoveryScores(deps, requestId, pre.map((t) => t.raw)).catch(() => undefined);
   }
   // تحقیق دربارهٔ شرکت‌ها (پروفایل: فعالیت، تماس، شبکه‌های اجتماعی) پیش از امتیازدهی تمام می‌شود تا توضیح فعالیت شرکت در پرسش امتیازدهی بیاید
   if (!fresh.length) tracker.skip("enrich", "شرکتی برای تحقیق نبود");

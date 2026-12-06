@@ -572,8 +572,10 @@ export function discoveryRoutes(deps: AppDeps) {
       const pendingPrior = candidatesVis.filter((x) => originOf(x.jobId, x.source, x.existingSupplierId) === "prior_run");
       const pendingInternal = candidatesVis.filter((x) => originOf(x.jobId, x.source, x.existingSupplierId) === "internal");
       const jobStartedName = job?.id ? jobsCtx.jobsById[job.id]?.startedByName ?? null : null;
+      const seoInsightsPhase2 = (await readSetting(db, "discovery.seoInsightsPhase2")) === true;
       return c.json({
         mode: String(await readSetting(db, "discovery.mode")),
+        features: { seoInsightsPhase2 },
         defaultQueryModel: (await aiConfig(deps))?.provider ? providerModel((await aiConfig(deps))!.provider!, "light") : (await queryModelOverride(deps)) ?? (await aiConfig(deps))?.model ?? null,
         provider: (await aiConfig(deps))?.provider?.name ?? null,
         searchQueries: forQuery?.searchQueries ?? [],
@@ -597,14 +599,14 @@ export function discoveryRoutes(deps: AppDeps) {
         } : null,
         added, rejected: rejected.map((x) => ({ ...x, name: shownName(x.domain, x.name) })), hidden,
         candidates: candidatesVis.map((x) => {
-          const f = (x.facts ?? {}) as { foundBy?: { source: string; query: string }[]; dataSources?: SupplierDataSource[]; evidenceReview?: SupplierEvidenceReview; seo?: SeoFacts; seoNote?: string | null; seoAnalysis?: import("@triboon/shared").SeoAnalysisReport | null; seoAnalysisNote?: string | null };
+          const f = (x.facts ?? {}) as { foundBy?: { source: string; query: string }[]; dataSources?: SupplierDataSource[]; evidenceReview?: SupplierEvidenceReview; seo?: SeoFacts; seoNote?: string | null; seoAnalysis?: import("@triboon/shared").SeoAnalysisReport | null; seoAnalysisNote?: string | null; discoveryScores?: import("@triboon/shared").SeoDiscoveryScores | null };
           const origin = originOf(x.jobId, x.source, x.existingSupplierId);
           const runMeta = jobsCtx.jobsById[x.jobId];
           const runAt = runMeta?.finishedAt ?? runMeta?.startedAt ?? null;
           return {
             id: x.id, jobId: x.jobId, origin, runAt, runByName: runMeta?.startedByName ?? null,
             name: shownName(x.domain, x.name), domain: x.domain, city: x.city, source: x.source, evidence: x.evidence, score: x.score, aiReason: x.aiReason, agentLog: x.agentLog,
-            foundBy: f.foundBy ?? [], dataSources: f.dataSources, evidenceReview: f.evidenceReview, seoFacts: f.seo ?? null, seoNote: f.seoNote ?? null, seoAnalysis: f.seoAnalysis ?? null, seoAnalysisNote: f.seoAnalysisNote ?? null,
+            foundBy: f.foundBy ?? [], dataSources: f.dataSources, evidenceReview: f.evidenceReview, seoFacts: f.seo ?? null, seoNote: f.seoNote ?? null, seoAnalysis: f.seoAnalysis ?? null, seoAnalysisNote: f.seoAnalysisNote ?? null, discoveryScores: f.discoveryScores ?? null,
             existing: !!x.existingSupplierId, barterWith: x.existingSupplierId ? barter.get(x.existingSupplierId) ?? [] : [], breakdown: x.breakdown ?? null, profile: profiles.get(x.domain) ?? null,
           };
         }),
