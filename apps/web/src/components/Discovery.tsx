@@ -6,7 +6,8 @@ import { useNavigate, useSearchParams, Link } from "react-router";
 import { ArrowLeftRight, BarChart3, ChevronDown, CircleAlert, Pencil, Bookmark, CalendarClock, Check, CheckCheck, ClipboardList, ExternalLink, Globe, Ban, EyeOff, ListChecks, ListPlus, Loader2, LogOut, Package, Radar, RefreshCw, Search, Sparkles, Undo2, Users, Wallet, X } from "lucide-react";
 import { DiscoveryResultMenu, type DiscoveryMenuItem } from "./DiscoveryResultMenu";
 import { UnpipelineModal } from "./UnpipelineModal";
-import { PRIORITY_LABELS, stageById, faNum, requestInfoGap, fmtShort, formatJalali, isoToJalali, aiCriteria, compareDiscoveryListItems, defaultScoringConfig, DISCOVERY_ORIGIN_CARD_LABEL, DISCOVERY_ORIGIN_FILTER_LABEL, hasDiscoveryNeedEvidence, type DiscoveryActiveOwner, type DiscoveryJobHistoryItem, type DiscoveryLandingDto, type BarterOrg, type BreakdownItem, type CandidateOrigin, type JobCostDetail, type JobProgress, type CandidateDto, type CompanyProfileDto, type RequestDetailDto, type RequestItemDto, type ScoringOverrides, type SeoFacts } from "@triboon/shared";
+import { PRIORITY_LABELS, stageById, faNum, requestInfoGap, fmtShort, formatJalali, isoToJalali, aiCriteria, compareDiscoveryListItems, defaultScoringConfig, DISCOVERY_ORIGIN_CARD_LABEL, DISCOVERY_ORIGIN_FILTER_LABEL, hasDiscoveryNeedEvidence, type DiscoveryActiveOwner, type DiscoveryJobHistoryItem, type DiscoveryLandingDto, type BarterOrg, type BreakdownItem, type CandidateOrigin, type JobCostDetail, type JobProgress, type CandidateDto, type CompanyProfileDto, type RequestDetailDto, type RequestItemDto, type ScoringOverrides, type SeoAnalysisReport, type SeoFacts } from "@triboon/shared";
+import { SeoAnalysisPanel } from "./SeoAnalysisPanel";
 import { api, ApiError } from "../lib/api";
 import { useConfirm } from "./ConfirmDialog";
 import { useApp } from "../lib/store";
@@ -771,6 +772,9 @@ export default function Discovery() {
                   <div className="flex flex-wrap gap-1.5">{detail.c.dataSources!.filter((d) => d.present).map((d) => <Chip key={d.id} tone={d.id === "ai_scoring" ? "vio" : "mist"}>{d.label}</Chip>)}</div>
                 </div>
               )}
+              {detail.kind === "web" && (detail.c.seoAnalysis || detail.c.seoAnalysisNote) && (
+                <SeoAnalysisPanel report={detail.c.seoAnalysis} note={detail.c.seoAnalysisNote} />
+              )}
               {detail.kind === "web" && (detail.c.seoNote || detail.c.seoFacts) && (
                 <div>
                   <h4 className="mb-2 text-[10.5px] font-black tracking-wide text-mist">بک‌لینک و رپورتاژ</h4>
@@ -927,6 +931,7 @@ interface WebState {
     foundBy?: { source: string; query: string }[]; dataSources?: { id: string; label: string; present: boolean }[];
     evidenceReview?: { status: "strong" | "partial" | "needs_review"; documentedNotes: string[]; inferredNotes: string[] };
     seoFacts?: SeoFacts | null; seoNote?: string | null;
+    seoAnalysis?: SeoAnalysisReport | null; seoAnalysisNote?: string | null;
   }[];
 }
 

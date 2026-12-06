@@ -157,6 +157,9 @@ export interface CandidateFacts {
   seo?: SeoFacts | null;
   /** چرا بررسی رپورتاژ انجام نشد (برای یادداشت امتیاز) */
   seoNote?: string | null;
+  /** تحلیل تکمیلی سئو (فاز ۱؛ فقط نمایش، بدون تأثیر در امتیاز) */
+  seoAnalysis?: import("./seo-analysis").SeoAnalysisReport | null;
+  seoAnalysisNote?: string | null;
   /** برچسب منبع داده (فاز ۳؛ وقتی پرچم مربوط روشن بوده) */
   dataSources?: SupplierDataSource[];
   /** اعتبارسنجی نرم ارتباط با نیاز (فاز ۳) */

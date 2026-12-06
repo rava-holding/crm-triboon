@@ -25,6 +25,8 @@ const DB_TTL = 30 * 24 * 3600_000;
 const DB_TTL_EMPTY = 3 * 24 * 3600_000;
 const domainGap = () => Number(process.env.SITE_DOMAIN_GAP_MS ?? 1000);
 const textCache = new Map<string, { at: number; text: string | null }>();
+/** HTML صفحهٔ اصلی برای تحلیل سئو (همان کش حافظهٔ متن سایت) */
+const homeHtmlCache = new Map<string, { at: number; url: string; html: string; status: number; fetchMs: number }>();
 
 /** کش ماندگار (جدول site_texts)؛ با SITE_CACHE=0 یا بدون ثبت پایگاه‌داده خاموش است. */
 let cacheDb: Db | null = null;
@@ -102,7 +104,8 @@ function subpageLinks(html: string, base: string): string[] {
 }
 
 /** HTML ساده؛ اگر متن کم بود (SPA) رندر با مرورگر. متن و آدرس نهایی. */
-async function readPage(url: string, opts: { timeoutMs?: number }): Promise<{ url: string; html: string; text: string } | null> {
+async function readPage(url: string, opts: { timeoutMs?: number; domainKey?: string }): Promise<{ url: string; html: string; text: string; status: number; fetchMs: number } | null> {
+  const t0 = Date.now();
   const page = await fetchHtml(url, opts);
   if (!page) return null;
   let html = page.html, text = htmlToText(html);
@@ -111,7 +114,19 @@ async function readPage(url: string, opts: { timeoutMs?: number }): Promise<{ ur
     const rt = rendered ? htmlToText(rendered.html) : "";
     if (rendered && rt.length > text.length) { html = rendered.html; text = rt; }
   }
-  return { url: page.url, html, text };
+  const out = { url: page.url, html, text, status: 200, fetchMs: Date.now() - t0 };
+  if (opts.domainKey) {
+    homeHtmlCache.set(opts.domainKey, { at: Date.now(), url: out.url, html: out.html, status: out.status, fetchMs: out.fetchMs });
+    if (homeHtmlCache.size > 500) homeHtmlCache.delete(homeHtmlCache.keys().next().value!);
+  }
+  return out;
+}
+
+/** HTML تازهٔ صفحهٔ اصلی از کش مرحلهٔ خواندن سایت (در صورت وجود). */
+export function getCachedHomeHtml(domain: string): { url: string; html: string; status: number; fetchMs: number } | null {
+  const hit = homeHtmlCache.get(domain);
+  if (!hit || Date.now() - hit.at > MEM_TTL) return null;
+  return { url: hit.url, html: hit.html, status: hit.status, fetchMs: hit.fetchMs };
 }
 
 /**
@@ -127,7 +142,7 @@ export async function fetchSiteText(domain: string, opts: { timeoutMs?: number }
   let text: string | null = null, pages = 0;
   if (await robotsAllows(domain)) {
     await politeWait(domain);
-    const home = await readPage(`https://${domain}/`, opts);
+    const home = await readPage(`https://${domain}/`, { ...opts, domainKey: domain });
     if (home) {
       const parts = [home.text]; pages = 1;
       for (const url of subpageLinks(home.html, home.url)) {
@@ -145,7 +160,7 @@ export async function fetchSiteText(domain: string, opts: { timeoutMs?: number }
 }
 
 /** برای تست‌ها. */
-export const clearSiteTextCache = () => { textCache.clear(); nextSlot.clear(); };
+export const clearSiteTextCache = () => { textCache.clear(); homeHtmlCache.clear(); nextSlot.clear(); };
 
 /**
  * چند سایت را با هم‌زمانی کم می‌خواند؛ نتیجه Map دامنه → متن.

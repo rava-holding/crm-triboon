@@ -1,0 +1,148 @@
+import type { ReactNode } from "react";
+import type { SeoAnalysisReport, SeoDataKind, SeoField } from "@triboon/shared";
+import { faNum } from "@triboon/shared";
+
+const KIND_LABEL: Record<SeoDataKind, string> = {
+  documented: "مستند",
+  inferred: "تخمینی",
+  unavailable: "ناموجود",
+};
+
+const KIND_CLASS: Record<SeoDataKind, string> = {
+  documented: "text-navy/85",
+  inferred: "text-vio/90",
+  unavailable: "text-mist",
+};
+
+function Row({ label, field, children }: { label: string; field?: SeoField<unknown>; children?: ReactNode }) {
+  const kind = field?.kind ?? "documented";
+  return (
+    <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 border-b border-navy/5 py-1.5 text-[10.5px]">
+      <span className="font-bold text-mist">{label}</span>
+      <div className={`min-w-0 flex-1 text-left font-extrabold ${KIND_CLASS[kind]}`} dir="auto">
+        {children ?? (field?.value != null && field.value !== "" ? String(field.value) : "—")}
+        <span className="mr-1.5 text-[9.5px] font-bold text-mist">({KIND_LABEL[kind]})</span>
+        {field?.note && <p className="mt-0.5 text-[9.5px] font-bold leading-4 text-mist">{field.note}</p>}
+      </div>
+    </div>
+  );
+}
+
+function Section({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <div>
+      <h5 className="mb-1.5 text-[10.5px] font-black text-navy-deep">{title}</h5>
+      <div className="rounded-xl border border-navy/8 bg-surface/40 px-3 py-1">{children}</div>
+    </div>
+  );
+}
+
+export function SeoAnalysisPanel({ report, note }: { report: SeoAnalysisReport | null | undefined; note?: string | null }) {
+  if (!report && !note) return null;
+  if (!report) {
+    return (
+      <div>
+        <h4 className="mb-2 text-[10.5px] font-black tracking-wide text-mist">تحلیل سئو</h4>
+        <p className="text-[11px] font-bold text-gold-deep">{note}</p>
+      </div>
+    );
+  }
+  const h = report.internal.headings.value;
+  return (
+    <div className="space-y-4">
+      <h4 className="text-[10.5px] font-black tracking-wide text-mist">تحلیل سئو</h4>
+      {report.reason && <p className="text-[10.5px] font-bold text-gold-deep">{report.reason}</p>}
+      <Section title="سئوی داخلی">
+        <Row label="عنوان (Title)" field={report.internal.title} />
+        <Row label="Meta Description" field={report.internal.metaDescription} />
+        <Row label="تیترها" field={report.internal.headings}>
+          {h ? (
+            <span>
+              H1: {h.h1.length ? h.h1.join(" · ") : "ندارد"}
+              {h.multipleH1 ? " (چند H1)" : ""}
+              {h.h2.length ? ` · H2: ${h.h2.slice(0, 3).join("، ")}` : ""}
+              {h.h3Count ? ` · H3: ${faNum(h.h3Count)}` : ""}
+            </span>
+          ) : "—"}
+        </Row>
+        <Row label="حجم متن (کلمه)" field={report.internal.wordCount}>{report.internal.wordCount.value != null ? faNum(report.internal.wordCount.value) : "—"}</Row>
+        <Row label="لینک داخلی" field={report.internal.internalLinks}>{report.internal.internalLinks.value != null ? faNum(report.internal.internalLinks.value) : "—"}</Row>
+        <Row label="لینک خارجی" field={report.internal.externalLinks}>{report.internal.externalLinks.value != null ? faNum(report.internal.externalLinks.value) : "—"}</Row>
+        {(report.internal.commercialPaths.value?.length ?? 0) > 0 && <Row label="صفحات تجاری" field={report.internal.commercialPaths}>{report.internal.commercialPaths.value!.join("، ")}</Row>}
+        {(report.internal.productPaths.value?.length ?? 0) > 0 && <Row label="محصولات" field={report.internal.productPaths}>{report.internal.productPaths.value!.join("، ")}</Row>}
+        {(report.internal.servicePaths.value?.length ?? 0) > 0 && <Row label="خدمات" field={report.internal.servicePaths}>{report.internal.servicePaths.value!.join("، ")}</Row>}
+      </Section>
+      <Section title="سئوی تکنیکال">
+        <Row label="HTTP" field={report.technical.httpStatus}>{report.technical.httpStatus.value != null ? faNum(report.technical.httpStatus.value) : "—"}</Row>
+        <Row label="زمان دریافت HTML" field={report.technical.htmlFetchMs}>{report.technical.htmlFetchMs.value != null ? `${faNum(report.technical.htmlFetchMs.value)} ms` : "—"}</Row>
+        <Row label="robots.txt" field={report.technical.robotsTxt}>
+          {report.technical.robotsTxt.value
+            ? (report.technical.robotsTxt.value.disallowRoot ? "Disallow: / (کل سایت)" : "بدون مسدودیت کل")
+            : "—"}
+        </Row>
+        <Row label="Sitemap" field={report.technical.sitemap}>
+          {report.technical.sitemap.value?.url
+            ? `${report.technical.sitemap.value.reachable ? "در دسترس" : "ناموفق"} — ${report.technical.sitemap.value.url}`
+            : "—"}
+        </Row>
+        <Row label="Canonical" field={report.technical.canonical} />
+        <Row label="Schema" field={report.technical.schemaTypes}>{report.technical.schemaTypes.value?.length ? report.technical.schemaTypes.value.join("، ") : "—"}</Row>
+        <Row label="Viewport موبایل" field={report.technical.mobileViewport}>{report.technical.mobileViewport.value === true ? "بله" : report.technical.mobileViewport.value === false ? "خیر" : "—"}</Row>
+        <Row label="PageSpeed (آینده)" field={report.technical.pageSpeedReady}>{report.technical.pageSpeedReady.value ? "آمادهٔ اتصال" : "غیرفعال"}</Row>
+      </Section>
+      <Section title="عملکرد در گوگل">
+        {report.google.keywords.length === 0 ? (
+          <p className="py-2 text-[10.5px] font-bold text-mist">کلمهٔ تجاری استخراج نشد یا جست‌وجو انجام نشد.</p>
+        ) : (
+          <ul className="space-y-2 py-1">
+            {report.google.keywords.map((k) => (
+              <li key={k.keyword} className="text-[10.5px] font-bold leading-5">
+                <span className="text-navy-deep">{k.keyword}</span>
+                {" · "}
+                <span className={KIND_CLASS[k.kind]}>
+                  {k.outcome === "ranked" ? `موقعیت ${faNum(k.observedPosition!)}` : k.outcome === "not_in_serp" ? "در ۱۰ نتیجهٔ اول نبود" : "بررسی نشد"}
+                  ({KIND_LABEL[k.kind]}{k.outcome === "not_in_serp" ? " · منفی" : ""})
+                </span>
+                <p className="text-[9.5px] font-bold text-mist">{k.note}</p>
+              </li>
+            ))}
+          </ul>
+        )}
+        <Row label="ترافیک ارگانیک" field={report.google.organicTraffic} />
+      </Section>
+      <Section title="سئوی خارجی">
+        <Row label="لینک‌دهنده" field={report.external.referringHosts}>{report.external.referringHosts.value != null ? faNum(report.external.referringHosts.value) : "—"}</Row>
+        <Row label="رپورتاژ" field={report.external.reportageHosts}>{report.external.reportageHosts.value != null ? faNum(report.external.reportageHosts.value) : "—"}</Row>
+        <Row label="دنبال‌شونده" field={report.external.followedHosts}>{report.external.followedHosts.value != null ? faNum(report.external.followedHosts.value) : "—"}</Row>
+        {report.external.documented.length > 0 && (
+          <ul className="mt-2 space-y-1 text-[10px] font-bold text-navy/85">
+            {report.external.documented.map((x) => (
+              <li key={x.label}>• {x.label}{x.url ? <a href={x.url} target="_blank" rel="noopener noreferrer" className="mr-1 text-vio hover:underline" dir="ltr"> لینک</a> : null}</li>
+            ))}
+          </ul>
+        )}
+        {report.external.inferred.length > 0 && (
+          <ul className="mt-2 space-y-1 text-[10px] font-bold text-vio/90">
+            {report.external.inferred.map((x) => (
+              <li key={x.label}>↪ {x.label} <span className="text-mist">(تخمینی)</span></li>
+            ))}
+          </ul>
+        )}
+        {report.external.brandMention.value && <Row label="نام برند + دامنه" field={report.external.brandMention}>{report.external.brandMention.value.note}</Row>}
+      </Section>
+      <Section title="ابزارهای شناسایی‌شده">
+        {(report.technologies.value?.length ?? 0) === 0 ? (
+          <p className="py-2 text-[10.5px] font-bold text-mist">ابزار شناخته‌شده‌ای در HTML دیده نشد.</p>
+        ) : (
+          <ul className="flex flex-wrap gap-1.5 py-2">
+            {report.technologies.value!.map((t) => (
+              <li key={t.name} className="rounded-md bg-white px-2 py-0.5 text-[10px] font-extrabold text-navy">
+                {t.name} <span className="text-mist">({t.category})</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Section>
+    </div>
+  );
+}

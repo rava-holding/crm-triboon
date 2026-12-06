@@ -23,6 +23,7 @@ import { enrichManyNow, loadProfileNames } from "./enrich";
 import { collectInternalCandidates, INTERNAL_MAX } from "./history";
 import { inferRequestProducts } from "../catalog/suggest";
 import { attachSeoFacts } from "../scoring/seo";
+import { attachSeoInsights } from "../scoring/seo-insights";
 import { attachAiAnswers, attachSiteText, buildFacts, rankAll, type RawCandidate } from "../scoring/rank";
 import { applyPhase3Facts, sortByWeakEvidence } from "./supplier-evidence";
 import { heartbeatMs, claimNextJob, enqueueJob, reclaimStaleJobs, type DiscoveryJob } from "./queue";
@@ -224,6 +225,16 @@ async function qualifyWebBatch(
       set: (s) => { t.raw.seo = s; },
       fail: (why) => { t.raw.seoNote = why; },
     })), signal, undefined, { jobId, requestId });
+  }
+  if ((await readSetting(deps.db, "discovery.seoInsightsPhase1")) === true && !signal.aborted) {
+    const insightsTop = Number(await readSetting(deps.db, "seo.insightsTop")) || 0;
+    if (insightsTop > 0) {
+      await attachSeoInsights(deps, pre.map((t) => ({
+        domain: t.raw.domain, name: t.raw.name, siteText: t.raw.siteText, seo: t.raw.seo, seoNote: t.raw.seoNote,
+        set: (r) => { t.raw.seoAnalysis = r; },
+        fail: (why) => { t.raw.seoAnalysisNote = why; },
+      })), signal, undefined, { jobId, requestId }).catch(() => undefined);
+    }
   }
   if (!signal.aborted && Number(await readSetting(deps.db, "discovery.enrichTop")) > 0) {
     const enrichOrder = phase3WeakFirst ? sortByWeakEvidence(pre, (t) => t.raw) : pre;
@@ -665,6 +676,18 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
     else if (r.total && !r.ok) tracker.fail("seo", `هیچ‌کدام از ${faNum(r.total)} فروشگاه بررسی نشد: ${why}`);
     else tracker.finish("seo", `از ${faNum(r.total)} فروشگاه، ${faNum(r.ok)} بررسی شد (${faNum(r.withSignal)} با نشانهٔ لینک یا رپورتاژ)${r.failed.length ? `؛ ${faNum(r.failed.length)} ناموفق: ${why}` : ""}`);
     if (r.failed.length) log(`بک‌لینک و رپورتاژ: ${faNum(r.failed.length)} از ${faNum(r.total)} فروشگاه بررسی نشد (${why}); امتیازدهی دوباره یا کشف برای نیاز دیگر دوباره امتحان می‌کند (همان نیاز و همان صف، بدون کشف تازه، خودکار تکمیل نمی‌شود)`);
+  }
+  if ((await readSetting(db, "discovery.seoInsightsPhase1")) === true && pre.length && !signal?.aborted) {
+    const insightsTop = Number(await readSetting(db, "seo.insightsTop")) || 0;
+    if (insightsTop > 0) {
+      const ir = await attachSeoInsights(deps, pre.map((t) => ({
+        domain: t.raw.domain, name: t.raw.name, siteText: t.raw.siteText, seo: t.raw.seo, seoNote: t.raw.seoNote,
+        set: (rep) => { t.raw.seoAnalysis = rep; },
+        fail: (why) => { t.raw.seoAnalysisNote = why; },
+      })), signal, undefined, { jobId, requestId });
+      if (ir.ok) log(`تحلیل تکمیلی سئو برای ${faNum(ir.ok)} از ${faNum(ir.total)} کاندید برتر`);
+      else if (ir.failed.length) log(`تحلیل سئو: ${faNum(ir.failed.length)} ناموفق (کشف ادامه می‌یابد)`);
+    }
   }
   // تحقیق دربارهٔ شرکت‌ها (پروفایل: فعالیت، تماس، شبکه‌های اجتماعی) پیش از امتیازدهی تمام می‌شود تا توضیح فعالیت شرکت در پرسش امتیازدهی بیاید
   if (!fresh.length) tracker.skip("enrich", "شرکتی برای تحقیق نبود");

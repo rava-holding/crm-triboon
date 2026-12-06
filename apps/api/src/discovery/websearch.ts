@@ -25,7 +25,7 @@ export function hitsToShops(hits: WebHit[], source: string, query?: string): Fou
  * برای نیاز «میکروفون»، عبارت «خرید میکروفون» را می‌پرسد تا فروشگاه‌ها بالا بیایند.
  */
 /** جست‌وجوی خام (بدون پیشوند «خرید») با API رسمی؛ خروجی لینک و عنوان. */
-export interface SearchMeta { purpose?: "seo" | "discovery" | "test"; requestId?: number | null; jobId?: number | null; /** دامنه‌های قبلاً دیده‌شده — در پرس‌وجو حذف می‌شوند */ excludeDomains?: string[] }
+export interface SearchMeta { purpose?: "seo" | "seo_insights" | "discovery" | "test"; requestId?: number | null; jobId?: number | null; /** دامنه‌های قبلاً دیده‌شده — در پرس‌وجو حذف می‌شوند */ excludeDomains?: string[] }
 
 /** جست‌وجوی خام با ثبت مصرف و سقف اعتبار؛ هر فراخوانی (موفق یا ناموفق) یک ردیف در search_usage می‌گیرد. */
 export async function rawWebSearch(deps: AppDeps, q: string, signal?: AbortSignal, meta: SearchMeta = {}): Promise<{ provider: string; hits: WebHit[] }> {

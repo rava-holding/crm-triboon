@@ -902,6 +902,31 @@ export const seoChecks = pgTable("seo_checks", {
   checkedAt: timestamp("checked_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
+/** کش تحلیل سئوی داخلی/تکنیکال (بدنهٔ HTML) — ۳۰ روز */
+export const seoInsightReports = pgTable("seo_insight_reports", {
+  domain: text("domain").primaryKey(),
+  body: jsonb("body").notNull().$type<{ internal: import("@triboon/shared").SeoAnalysisInternal; technical: import("@triboon/shared").SeoAnalysisTechnical; technologies: import("@triboon/shared").SeoField<import("@triboon/shared").SeoAnalysisTechnology[]> }>(),
+  checkedAt: timestamp("checked_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** موقعیت مشاهده‌شدهٔ کلمه در SERP — ۲۴ ساعت؛ کلید provider */
+export const seoInsightKeywords = pgTable("seo_insight_keywords", {
+  domain: text("domain").notNull(),
+  keyword: text("keyword").notNull(),
+  provider: text("provider").notNull(),
+  position: integer("position"),
+  checkedAt: timestamp("checked_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [primaryKey({ columns: [t.domain, t.keyword, t.provider] })]);
+
+/** جست‌وجوی برند+دامنه — ۲۴ ساعت */
+export const seoInsightBrands = pgTable("seo_insight_brands", {
+  domain: text("domain").notNull(),
+  brandKey: text("brand_key").notNull(),
+  provider: text("provider").notNull(),
+  result: jsonb("result").notNull().$type<{ checked: boolean; note: string; editorialCount: number }>(),
+  checkedAt: timestamp("checked_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [primaryKey({ columns: [t.domain, t.brandKey, t.provider] })]);
+
 /** مصرف جست‌وجوی وب پولی؛ هر فراخوانی یک ردیف (credits ۰ برای شکست). */
 export const searchUsage = pgTable("search_usage", {
   id: bigserial("id", { mode: "number" }).primaryKey(),

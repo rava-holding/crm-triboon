@@ -1,0 +1,391 @@
+import {
+  buildTechnicalSection,
+  detectTechnologies,
+  emptyGoogleSection,
+  extractCommercialKeywords,
+  normalizeDomain,
+  parseCanonical,
+  parseInternalSeo,
+  parseMobileViewport,
+  parseRobotsTxt,
+  parseSchemaTypes,
+  type SeoAnalysisExternal,
+  type SeoAnalysisGoogle,
+  type SeoAnalysisGoogleKeyword,
+  type SeoAnalysisInternal,
+  type SeoAnalysisReport,
+  type SeoAnalysisTechnical,
+  type SeoAnalysisTechnology,
+  type SeoFacts,
+  type SeoField,
+} from "@triboon/shared";
+import { and, eq } from "drizzle-orm";
+import type { AppDeps } from "../context";
+import { seoInsightBrands, seoInsightKeywords, seoInsightReports } from "../db/schema";
+import { readSecret, readSetting } from "../routes/settings";
+import { rawWebSearch, type SearchMeta } from "../discovery/websearch";
+import { safeFetch } from "../lib/safe-fetch";
+import { fetchHtml, getCachedHomeHtml } from "./site";
+
+const REPORT_TTL = 30 * 86_400_000;
+const KEYWORD_TTL = 24 * 3600_000;
+const INSIGHTS_MAX_TOP = 20;
+
+const memKeyword = new Map<string, { at: number; position: number | null }>();
+
+export const clearSeoInsightsCache = () => { memKeyword.clear(); };
+
+const hostOf = (url: string) => {
+  try { return normalizeDomain(new URL(url).hostname) ?? ""; } catch { return ""; }
+};
+
+async function activeSearchProvider(deps: AppDeps): Promise<string | null> {
+  const provider = String(await readSetting(deps.db, "discovery.webSearchProvider"));
+  if (provider === "none") return null;
+  return (await readSecret(deps, "discovery.webSearchKey")) ? provider : null;
+}
+
+type PersistedBody = { internal: SeoAnalysisInternal; technical: SeoAnalysisTechnical; technologies: SeoField<SeoAnalysisTechnology[]> };
+
+async function loadPersistedBody(deps: AppDeps, domain: string): Promise<PersistedBody | null> {
+  try {
+    const [row] = await deps.db.select().from(seoInsightReports).where(eq(seoInsightReports.domain, domain)).limit(1);
+    if (!row || Date.now() - row.checkedAt.getTime() >= REPORT_TTL) return null;
+    return row.body as PersistedBody;
+  } catch { return null; }
+}
+
+async function savePersistedBody(deps: AppDeps, domain: string, body: PersistedBody) {
+  try {
+    await deps.db.insert(seoInsightReports).values({ domain, body, checkedAt: new Date() })
+      .onConflictDoUpdate({ target: seoInsightReports.domain, set: { body, checkedAt: new Date() } });
+  } catch { /* کش اختیاری */ }
+}
+
+async function loadKeywordFromDb(deps: AppDeps, domain: string, keyword: string, provider: string): Promise<number | null | undefined> {
+  const memKey = `${provider}::${domain}::${keyword}`;
+  const mem = memKeyword.get(memKey);
+  if (mem && Date.now() - mem.at < KEYWORD_TTL) return mem.position;
+  try {
+    const [hit] = await deps.db.select().from(seoInsightKeywords).where(and(
+      eq(seoInsightKeywords.domain, domain),
+      eq(seoInsightKeywords.keyword, keyword),
+      eq(seoInsightKeywords.provider, provider),
+    )).limit(1);
+    if (!hit || Date.now() - hit.checkedAt.getTime() >= KEYWORD_TTL) return undefined;
+    memKeyword.set(memKey, { at: hit.checkedAt.getTime(), position: hit.position });
+    return hit.position;
+  } catch { return undefined; }
+}
+
+async function saveKeyword(deps: AppDeps, domain: string, keyword: string, provider: string, position: number | null) {
+  const memKey = `${provider}::${domain}::${keyword}`;
+  memKeyword.set(memKey, { at: Date.now(), position });
+  if (memKeyword.size > 500) memKeyword.delete(memKeyword.keys().next().value!);
+  try {
+    await deps.db.insert(seoInsightKeywords).values({ domain, keyword, provider, position, checkedAt: new Date() })
+      .onConflictDoUpdate({ target: [seoInsightKeywords.domain, seoInsightKeywords.keyword, seoInsightKeywords.provider], set: { position, checkedAt: new Date() } });
+  } catch { /* optional */ }
+}
+
+async function loadBrand(deps: AppDeps, domain: string, brandKey: string, provider: string) {
+  try {
+    const [hit] = await deps.db.select().from(seoInsightBrands).where(and(
+      eq(seoInsightBrands.domain, domain),
+      eq(seoInsightBrands.brandKey, brandKey),
+      eq(seoInsightBrands.provider, provider),
+    )).limit(1);
+    if (!hit || Date.now() - hit.checkedAt.getTime() >= KEYWORD_TTL) return undefined;
+    return hit.result;
+  } catch { return undefined; }
+}
+
+async function saveBrand(deps: AppDeps, domain: string, brandKey: string, provider: string, result: { checked: boolean; note: string; editorialCount: number }) {
+  try {
+    await deps.db.insert(seoInsightBrands).values({ domain, brandKey, provider, result, checkedAt: new Date() })
+      .onConflictDoUpdate({ target: [seoInsightBrands.domain, seoInsightBrands.brandKey, seoInsightBrands.provider], set: { result, checkedAt: new Date() } });
+  } catch { /* optional */ }
+}
+
+function buildExternalFromSeo(seo: SeoFacts | null | undefined, seoNote: string | null | undefined, brandMention: SeoField<{ checked: boolean; note: string } | null>): SeoAnalysisExternal {
+  const field = <T>(value: T, kind: SeoField<T>["kind"], note?: string): SeoField<T> => ({ value, kind, note });
+  const documented: SeoAnalysisExternal["documented"] = [];
+  const inferred: SeoAnalysisExternal["inferred"] = [];
+  const checked = seo != null;
+  for (const s of seo?.samples ?? []) {
+    const item = {
+      label: `${s.host}: ${s.activity === "reportage" ? "رپورتاژ تأییدشده" : "بک‌لینک"}`,
+      url: s.url,
+      kind: (s.documented ? "documented" : "inferred") as "documented" | "inferred",
+    };
+    if (s.documented) documented.push(item);
+    else inferred.push(item);
+  }
+  for (const n of seo?.seoEvidence?.documentedNotes ?? []) documented.push({ label: n, kind: "documented" });
+  for (const n of seo?.seoEvidence?.inferredNotes ?? []) inferred.push({ label: n, kind: "inferred" });
+  const unavailNote = checked ? undefined : (seoNote ?? "بررسی بک‌لینک/رپورتاژ انجام نشده یا در دسترس نیست");
+  const hostsKind: SeoField<number | null>["kind"] = checked ? "documented" : "unavailable";
+  return {
+    referringHosts: field(checked ? seo!.referringHosts : null, hostsKind, unavailNote),
+    reportageHosts: field(checked ? seo!.reportageHosts : null, hostsKind),
+    followedHosts: field(checked ? (seo!.followedHosts ?? null) : null, hostsKind),
+    documented,
+    inferred,
+    brandMention,
+  };
+}
+
+async function loadHomePage(domain: string, signal?: AbortSignal): Promise<{ url: string; html: string; status: number; fetchMs: number } | null> {
+  const cached = getCachedHomeHtml(domain);
+  if (cached) return cached;
+  const t0 = Date.now();
+  try {
+    const res = await safeFetch(`https://${domain}/`, { timeoutMs: 8000, maxBytes: 1_500_000, accept: "text/html", maxRedirects: 3, signal });
+    return { url: res.url, html: res.text, status: res.status, fetchMs: Date.now() - t0 };
+  } catch {
+    const viaFetch = await fetchHtml(`https://${domain}/`);
+    if (!viaFetch) return null;
+    return { url: viaFetch.url, html: viaFetch.html, status: 200, fetchMs: Date.now() - t0 };
+  }
+}
+
+async function loadRobots(domain: string, signal?: AbortSignal) {
+  try {
+    const res = await safeFetch(`https://${domain}/robots.txt`, { timeoutMs: 4000, maxBytes: 100_000, accept: "text/plain", maxRedirects: 2, signal });
+    if (res.status < 200 || res.status >= 300) return null;
+    return parseRobotsTxt(res.text);
+  } catch { return null; }
+}
+
+async function probeSitemap(domain: string, robots: ReturnType<typeof parseRobotsTxt> | null, signal?: AbortSignal) {
+  const candidates = [...(robots?.sitemapUrls ?? []), `https://${domain}/sitemap.xml`, `https://${domain}/sitemap_index.xml`];
+  for (const url of [...new Set(candidates)].slice(0, 4)) {
+    try {
+      const res = await safeFetch(url, { timeoutMs: 5000, maxBytes: 50_000, accept: "application/xml,text/xml,text/plain", signal });
+      if (res.status >= 200 && res.status < 400 && (res.text.includes("<urlset") || res.text.includes("<sitemapindex") || res.text.includes("<?xml"))) {
+        return { reachable: true as const, url };
+      }
+    } catch { /* بعدی */ }
+  }
+  return { reachable: false as const, url: candidates[0] ?? `https://${domain}/sitemap.xml` };
+}
+
+function keywordRow(keyword: string, position: number | null, outcome: SeoAnalysisGoogleKeyword["outcome"], kind: SeoAnalysisGoogleKeyword["kind"], note: string): SeoAnalysisGoogleKeyword {
+  return { keyword, observedPosition: position, outcome, kind, note };
+}
+
+async function googleKeywordPositions(
+  deps: AppDeps,
+  domain: string,
+  keywords: string[],
+  signal?: AbortSignal,
+  meta: Pick<SearchMeta, "jobId" | "requestId"> = {},
+): Promise<SeoAnalysisGoogle> {
+  const provider = await activeSearchProvider(deps);
+  if (!provider || !keywords.length) {
+    return {
+      ...emptyGoogleSection(),
+      keywords: keywords.map((keyword) => keywordRow(keyword, null, "unchecked", "unavailable",
+        provider ? "جست‌وجوی وب در تنظیمات فعال نیست" : "برای موقعیت در گوگل نیاز به جست‌وجوی وب (با provider و کلید) است")),
+    };
+  }
+  const out: SeoAnalysisGoogleKeyword[] = [];
+  for (const keyword of keywords.slice(0, 5)) {
+    const cached = await loadKeywordFromDb(deps, domain, keyword, provider);
+    if (cached !== undefined) {
+      out.push(keywordRow(keyword, cached, cached != null ? "ranked" : "not_in_serp", "documented",
+        cached != null ? `موقعیت مشاهده‌شده فقط برای «${keyword}» (کش ۲۴ساعته؛ provider: ${provider})` : `در ۱۰ نتیجهٔ اول این جست‌وجو نبود (کش ۲۴ساعته؛ نتیجهٔ منفی مستند)`));
+      continue;
+    }
+    if (signal?.aborted) {
+      out.push(keywordRow(keyword, null, "unchecked", "unavailable", "بودجهٔ زمانی یا لغو کشف"));
+      continue;
+    }
+    try {
+      const { hits } = await rawWebSearch(deps, keyword, signal, { purpose: "seo_insights", jobId: meta.jobId, requestId: meta.requestId });
+      const idx = hits.findIndex((h) => {
+        const host = hostOf(h.link);
+        return host === domain || (host && host.endsWith(`.${domain}`));
+      });
+      const position = idx >= 0 ? idx + 1 : null;
+      await saveKeyword(deps, domain, keyword, provider, position);
+      out.push(keywordRow(keyword, position, position != null ? "ranked" : "not_in_serp", "documented",
+        position != null ? `موقعیت مشاهده‌شده فقط برای «${keyword}»؛ معادل رتبهٔ کلی سایت نیست` : `در ۱۰ نتیجهٔ اول این جست‌وجو نبود (نتیجهٔ منفی مستند)`));
+    } catch {
+      out.push(keywordRow(keyword, null, "unchecked", "unavailable", "جست‌وجو خطا داد یا متوقف شد"));
+    }
+  }
+  return { keywords: out, organicTraffic: emptyGoogleSection().organicTraffic };
+}
+
+async function brandMentionCheck(deps: AppDeps, domain: string, brand: string, signal?: AbortSignal, meta: Pick<SearchMeta, "jobId" | "requestId"> = {}): Promise<SeoField<{ checked: boolean; note: string } | null>> {
+  const name = brand.replace(/["']/g, "").trim();
+  const brandKey = name.toLowerCase().slice(0, 80);
+  if (!name || name.toLowerCase() === domain.split(".")[0]) {
+    return { value: null, kind: "unavailable", note: "نام برند جدا از دامنه مشخص نبود؛ جست‌وجو انجام نشد" };
+  }
+  const provider = await activeSearchProvider(deps);
+  if (!provider) return { value: null, kind: "unavailable", note: "جست‌وجوی وب برای برند فعال نیست" };
+  if (signal?.aborted) return { value: null, kind: "unavailable", note: "بودجهٔ زمانی یا لغو کشف" };
+  const cached = await loadBrand(deps, domain, brandKey, provider);
+  if (cached) {
+    return {
+      value: { checked: cached.checked, note: `${cached.note} (کش ۲۴ساعته)` },
+      kind: cached.editorialCount > 0 ? "inferred" : "documented",
+    };
+  }
+  try {
+    const q = `"${name}" "${domain}"`;
+    const { hits } = await rawWebSearch(deps, q, signal, { purpose: "seo_insights", ...meta });
+    const editorial = hits.filter((h) => hostOf(h.link) && hostOf(h.link) !== domain);
+    const result = {
+      checked: true,
+      editorialCount: editorial.length,
+      note: editorial.length
+        ? `${editorial.length} نتیجهٔ جست‌وجو با نام برند و دامنه (نیازمند تأیید صفحه برای رپورتاژ/بک‌لینک)`
+        : "جست‌وجو انجام شد؛ در نتایج برند+دامنه صفحهٔ ویرایشی دیده نشد (نتیجهٔ منفی مستند)",
+    };
+    await saveBrand(deps, domain, brandKey, provider, result);
+    return {
+      value: { checked: result.checked, note: result.note },
+      kind: editorial.length ? "inferred" : "documented",
+    };
+  } catch {
+    return { value: null, kind: "unavailable", note: "جست‌وجوی برند ناموفق بود" };
+  }
+}
+
+async function buildHtmlSections(
+  deps: AppDeps,
+  domain: string,
+  pageSpeedReady: boolean,
+  signal?: AbortSignal,
+): Promise<PersistedBody | { error: string; partial?: PersistedBody }> {
+  const cached = await loadPersistedBody(deps, domain);
+  if (cached) return cached;
+  const home = await loadHomePage(domain, signal);
+  if (!home || !home.html) return { error: home ? `صفحهٔ اصلی HTTP ${home.status}` : "صفحهٔ اصلی در دسترس نبود" };
+  const internal = parseInternalSeo(home.html, home.url);
+  const robots = await loadRobots(domain, signal);
+  const sitemap = await probeSitemap(domain, robots, signal);
+  const technical = buildTechnicalSection({
+    httpStatus: home.status,
+    htmlFetchMs: home.fetchMs,
+    robots,
+    sitemapReachable: sitemap.reachable,
+    sitemapUrl: sitemap.url,
+    canonical: parseCanonical(home.html),
+    schemaTypes: parseSchemaTypes(home.html),
+    mobileViewport: parseMobileViewport(home.html),
+    pageSpeedEnabledSetting: pageSpeedReady,
+  });
+  const technologies: SeoField<SeoAnalysisTechnology[]> = {
+    value: detectTechnologies(home.html),
+    kind: "documented",
+    note: "شناسایی از اسنیپت HTML صفحهٔ اصلی",
+  };
+  const body = { internal, technical, technologies };
+  await savePersistedBody(deps, domain, body);
+  return body;
+}
+
+export async function analyzeSeoInsights(
+  deps: AppDeps,
+  raw: { domain: string; name: string; siteText?: string | null; seo?: SeoFacts | null; seoNote?: string | null },
+  signal?: AbortSignal,
+  meta: Pick<SearchMeta, "jobId" | "requestId"> = {},
+): Promise<SeoAnalysisReport> {
+  const domain = normalizeDomain(raw.domain);
+  if (!domain) {
+    return {
+      status: "error",
+      analyzedAt: new Date().toISOString(),
+      reason: "دامنه نامعتبر است",
+      internal: parseInternalSeo("", ""),
+      technical: buildTechnicalSection({ httpStatus: null, htmlFetchMs: null, robots: null, sitemapReachable: null, sitemapUrl: null, canonical: null, schemaTypes: [], mobileViewport: null, pageSpeedEnabledSetting: false }),
+      google: emptyGoogleSection(),
+      external: buildExternalFromSeo(raw.seo, raw.seoNote, { value: null, kind: "unavailable" }),
+      technologies: { value: [], kind: "unavailable" },
+    };
+  }
+  const pageSpeedReady = (await readSetting(deps.db, "seo.pageSpeedReady")) === true;
+  const html = await buildHtmlSections(deps, domain, pageSpeedReady, signal);
+  if ("error" in html) {
+    return {
+      status: "error",
+      analyzedAt: new Date().toISOString(),
+      reason: html.error,
+      internal: html.partial?.internal ?? parseInternalSeo("", `https://${domain}/`),
+      technical: html.partial?.technical ?? buildTechnicalSection({ httpStatus: null, htmlFetchMs: null, robots: null, sitemapReachable: null, sitemapUrl: null, canonical: null, schemaTypes: [], mobileViewport: null, pageSpeedEnabledSetting: pageSpeedReady }),
+      google: emptyGoogleSection(),
+      external: buildExternalFromSeo(raw.seo, raw.seoNote, { value: null, kind: "unavailable" }),
+      technologies: html.partial?.technologies ?? { value: [], kind: "unavailable" },
+    };
+  }
+  const keywords = extractCommercialKeywords({
+    name: raw.name,
+    domain,
+    title: html.internal.title.value,
+    siteText: raw.siteText,
+    h1: html.internal.headings.value?.h1,
+  });
+  const google = await googleKeywordPositions(deps, domain, keywords, signal, meta);
+  const brandField = await brandMentionCheck(deps, domain, raw.name, signal, meta);
+  const external = buildExternalFromSeo(raw.seo, raw.seoNote, brandField);
+  return {
+    status: "ok",
+    analyzedAt: new Date().toISOString(),
+    internal: html.internal,
+    technical: html.technical,
+    google,
+    external,
+    technologies: html.technologies,
+  };
+}
+
+export interface AttachSeoInsightsResult { total: number; ok: number; skippedBudget: number; failed: { domain: string; reason: string }[] }
+
+/** تحلیل تکمیلی برای کاندیدهای منتخب؛ شکست یک دامنه کشف را متوقف نمی‌کند. */
+export async function attachSeoInsights(
+  deps: AppDeps,
+  items: { domain: string; name: string; siteText?: string | null; seo?: SeoFacts | null; seoNote?: string | null; set: (r: SeoAnalysisReport) => void; fail?: (why: string) => void }[],
+  signal?: AbortSignal,
+  onProgress?: (done: number, total: number) => void,
+  meta: Pick<SearchMeta, "jobId" | "requestId"> = {},
+): Promise<AttachSeoInsightsResult> {
+  const configuredTop = Math.min(INSIGHTS_MAX_TOP, Math.max(0, Number(await readSetting(deps.db, "seo.insightsTop")) || 0));
+  const scope = items.slice(0, configuredTop);
+  const budgetSec = Number(await readSetting(deps.db, "seo.insightsBudgetSec")) || 60;
+  const budgetMs = Math.max(15_000, Math.min(180_000, budgetSec * 1000));
+  const budget = AbortSignal.timeout(budgetMs);
+  const sig = signal ? AbortSignal.any([signal, budget]) : budget;
+
+  const res: AttachSeoInsightsResult = { total: scope.length, ok: 0, skippedBudget: 0, failed: [] };
+  let done = 0;
+  onProgress?.(0, scope.length);
+  for (const it of scope) {
+    if (sig.aborted || budget.aborted) {
+      const why = budget.aborted && !signal?.aborted ? "بودجهٔ زمانی تحلیل سئو تمام شد" : "کشف لغو شد";
+      it.fail?.(why);
+      res.failed.push({ domain: it.domain, reason: why });
+      if (budget.aborted && !signal?.aborted) res.skippedBudget++;
+    } else {
+      try {
+        const report = await analyzeSeoInsights(deps, it, sig, meta);
+        if (report.status === "error") {
+          res.failed.push({ domain: it.domain, reason: report.reason ?? "خطا" });
+          it.fail?.(report.reason ?? "تحلیل سئو ناموفق بود");
+        } else {
+          it.set(report);
+          res.ok++;
+        }
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : String(e);
+        res.failed.push({ domain: it.domain, reason: msg });
+        it.fail?.(msg);
+      }
+    }
+    onProgress?.(++done, scope.length);
+  }
+  return res;
+}

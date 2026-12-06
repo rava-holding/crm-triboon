@@ -1,5 +1,5 @@
 import { eq, inArray } from "drizzle-orm";
-import { aiCriteria, faNum, needsSiteText, scoreCandidate, type BreakdownItem, type CandidateFacts, type ScoringConfig, type SeoFacts } from "@triboon/shared";
+import { aiCriteria, faNum, needsSiteText, scoreCandidate, type BreakdownItem, type CandidateFacts, type ScoringConfig, type SeoAnalysisReport, type SeoFacts } from "@triboon/shared";
 import type { AppDeps } from "../context";
 import { AiError, aiConfig, chatJsonDetailed, queryModelOverride, type ChatUsage } from "../ai/llm";
 import { companyProfiles, products, supplierProducts, suppliers } from "../db/schema";
@@ -25,6 +25,9 @@ export interface RawCandidate {
   seo?: SeoFacts | null;
   /** چرا بررسی رپورتاژ برای این کاندید انجام نشد */
   seoNote?: string | null;
+  /** تحلیل تکمیلی سئو (فاز ۱) */
+  seoAnalysis?: SeoAnalysisReport | null;
+  seoAnalysisNote?: string | null;
 }
 
 export interface Ranked {
@@ -57,7 +60,7 @@ export async function buildFacts(deps: AppDeps, requestId: number, raws: RawCand
   await attachCatalogContext(deps, raws);
   const siteMatch = opts.includeRelevantSiteInTextMatch === true;
   return raws.map((r) => {
-    const base: CandidateFacts = { name: r.name, domain: r.domain, city: r.city ?? null, sources: r.sources, searchedSources: r.searchedSources, rank: r.rank, evidence: r.evidence, foundBy: r.foundBy, siteText: r.siteText ?? null, external: r.external, seo: r.seo ?? undefined, seoNote: r.seoNote ?? null, contextText: r.profileText ?? null };
+    const base: CandidateFacts = { name: r.name, domain: r.domain, city: r.city ?? null, sources: r.sources, searchedSources: r.searchedSources, rank: r.rank, evidence: r.evidence, foundBy: r.foundBy, siteText: r.siteText ?? null, external: r.external, seo: r.seo ?? undefined, seoNote: r.seoNote ?? null, seoAnalysis: r.seoAnalysis ?? undefined, seoAnalysisNote: r.seoAnalysisNote ?? null, contextText: r.profileText ?? null };
     const inn = r.existingSupplierId ? internal.get(r.existingSupplierId) : undefined;
     // برای تأمین‌کنندهٔ موجود، شاهد وب با محصولات ثبت‌شده‌اش ترکیب می‌شود
     const merged: CandidateFacts = inn ? { ...inn, ...base, name: r.name, evidence: [...r.evidence, ...(inn.evidence ?? [])], contextText: [inn.contextText, r.profileText].filter(Boolean).join(" ") || null } : base;
