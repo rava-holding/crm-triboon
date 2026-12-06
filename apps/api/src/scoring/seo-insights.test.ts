@@ -37,6 +37,13 @@ describe("analyzeSeoInsights", () => {
     expect(report.google.keywords.every((k) => k.outcome === "unchecked" && k.kind === "unavailable")).toBe(true);
   });
 
+  it("web search cache scope includes locale and provider", async () => {
+    const { webSearchSeoCacheProvider, webSearchSeoCacheScope } = await import("../discovery/websearch");
+    expect(webSearchSeoCacheScope("serper")).toContain("hl=fa");
+    expect(webSearchSeoCacheProvider("serper")).toBe("serper|hl=fa|gl=ir|num=10");
+    expect(webSearchSeoCacheProvider("serper")).not.toBe("serper");
+  });
+
   it("seo samples documented flag", () => {
     const seo: SeoFacts = {
       referringHosts: 1, reportageHosts: 0, followedHosts: 1,

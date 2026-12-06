@@ -27,6 +27,18 @@ export function hitsToShops(hits: WebHit[], source: string, query?: string): Fou
 /** جست‌وجوی خام (بدون پیشوند «خرید») با API رسمی؛ خروجی لینک و عنوان. */
 export interface SearchMeta { purpose?: "seo" | "seo_insights" | "discovery" | "test"; requestId?: number | null; jobId?: number | null; /** دامنه‌های قبلاً دیده‌شده — در پرس‌وجو حذف می‌شوند */ excludeDomains?: string[] }
 
+/** پارامترهای مؤثر جست‌وجو (زبان/منطقه/تعداد) برای کلید کش تحلیل سئو؛ باید با بدنهٔ `rawWebSearch` هم‌خوان باشد. */
+export function webSearchSeoCacheScope(provider: string): string {
+  if (provider === "google_cse") return "gl=ir|lr=lang_fa|num=10";
+  if (provider === "serper") return "hl=fa|gl=ir|num=10";
+  if (provider === "serpapi") return "hl=fa|gl=ir|num=20";
+  return "default";
+}
+
+export function webSearchSeoCacheProvider(provider: string): string {
+  return `${provider}|${webSearchSeoCacheScope(provider)}`;
+}
+
 /** جست‌وجوی خام با ثبت مصرف و سقف اعتبار؛ هر فراخوانی (موفق یا ناموفق) یک ردیف در search_usage می‌گیرد. */
 export async function rawWebSearch(deps: AppDeps, q: string, signal?: AbortSignal, meta: SearchMeta = {}): Promise<{ provider: string; hits: WebHit[] }> {
   const provider = String(await readSetting(deps.db, "discovery.webSearchProvider"));

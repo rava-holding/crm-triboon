@@ -23,7 +23,7 @@ import { and, eq } from "drizzle-orm";
 import type { AppDeps } from "../context";
 import { seoInsightBrands, seoInsightKeywords, seoInsightReports } from "../db/schema";
 import { readSecret, readSetting } from "../routes/settings";
-import { rawWebSearch, type SearchMeta } from "../discovery/websearch";
+import { rawWebSearch, webSearchSeoCacheProvider, type SearchMeta } from "../discovery/websearch";
 import { safeFetch } from "../lib/safe-fetch";
 import { fetchHtml, getCachedHomeHtml } from "./site";
 
@@ -62,15 +62,15 @@ async function savePersistedBody(deps: AppDeps, domain: string, body: PersistedB
   } catch { /* کش اختیاری */ }
 }
 
-async function loadKeywordFromDb(deps: AppDeps, domain: string, keyword: string, provider: string): Promise<number | null | undefined> {
-  const memKey = `${provider}::${domain}::${keyword}`;
+async function loadKeywordFromDb(deps: AppDeps, domain: string, keyword: string, providerKey: string): Promise<number | null | undefined> {
+  const memKey = `${providerKey}::${domain}::${keyword}`;
   const mem = memKeyword.get(memKey);
   if (mem && Date.now() - mem.at < KEYWORD_TTL) return mem.position;
   try {
     const [hit] = await deps.db.select().from(seoInsightKeywords).where(and(
       eq(seoInsightKeywords.domain, domain),
       eq(seoInsightKeywords.keyword, keyword),
-      eq(seoInsightKeywords.provider, provider),
+      eq(seoInsightKeywords.provider, providerKey),
     )).limit(1);
     if (!hit || Date.now() - hit.checkedAt.getTime() >= KEYWORD_TTL) return undefined;
     memKeyword.set(memKey, { at: hit.checkedAt.getTime(), position: hit.position });
@@ -78,31 +78,31 @@ async function loadKeywordFromDb(deps: AppDeps, domain: string, keyword: string,
   } catch { return undefined; }
 }
 
-async function saveKeyword(deps: AppDeps, domain: string, keyword: string, provider: string, position: number | null) {
-  const memKey = `${provider}::${domain}::${keyword}`;
+async function saveKeyword(deps: AppDeps, domain: string, keyword: string, providerKey: string, position: number | null) {
+  const memKey = `${providerKey}::${domain}::${keyword}`;
   memKeyword.set(memKey, { at: Date.now(), position });
   if (memKeyword.size > 500) memKeyword.delete(memKeyword.keys().next().value!);
   try {
-    await deps.db.insert(seoInsightKeywords).values({ domain, keyword, provider, position, checkedAt: new Date() })
+    await deps.db.insert(seoInsightKeywords).values({ domain, keyword, provider: providerKey, position, checkedAt: new Date() })
       .onConflictDoUpdate({ target: [seoInsightKeywords.domain, seoInsightKeywords.keyword, seoInsightKeywords.provider], set: { position, checkedAt: new Date() } });
   } catch { /* optional */ }
 }
 
-async function loadBrand(deps: AppDeps, domain: string, brandKey: string, provider: string) {
+async function loadBrand(deps: AppDeps, domain: string, brandKey: string, providerKey: string) {
   try {
     const [hit] = await deps.db.select().from(seoInsightBrands).where(and(
       eq(seoInsightBrands.domain, domain),
       eq(seoInsightBrands.brandKey, brandKey),
-      eq(seoInsightBrands.provider, provider),
+      eq(seoInsightBrands.provider, providerKey),
     )).limit(1);
     if (!hit || Date.now() - hit.checkedAt.getTime() >= KEYWORD_TTL) return undefined;
     return hit.result;
   } catch { return undefined; }
 }
 
-async function saveBrand(deps: AppDeps, domain: string, brandKey: string, provider: string, result: { checked: boolean; note: string; editorialCount: number }) {
+async function saveBrand(deps: AppDeps, domain: string, brandKey: string, providerKey: string, result: { checked: boolean; note: string; editorialCount: number }) {
   try {
-    await deps.db.insert(seoInsightBrands).values({ domain, brandKey, provider, result, checkedAt: new Date() })
+    await deps.db.insert(seoInsightBrands).values({ domain, brandKey, provider: providerKey, result, checkedAt: new Date() })
       .onConflictDoUpdate({ target: [seoInsightBrands.domain, seoInsightBrands.brandKey, seoInsightBrands.provider], set: { result, checkedAt: new Date() } });
   } catch { /* optional */ }
 }
@@ -125,9 +125,12 @@ function buildExternalFromSeo(seo: SeoFacts | null | undefined, seoNote: string 
   for (const n of seo?.seoEvidence?.inferredNotes ?? []) inferred.push({ label: n, kind: "inferred" });
   const unavailNote = checked ? undefined : (seoNote ?? "بررسی بک‌لینک/رپورتاژ انجام نشده یا در دسترس نیست");
   const hostsKind: SeoField<number | null>["kind"] = checked ? "documented" : "unavailable";
+  const zeroRefNote = checked && seo!.referringHosts === 0
+    ? "صفر در بررسی انجام‌شده؛ معادل نبود بک‌لینک در کل وب نیست"
+    : undefined;
   return {
-    referringHosts: field(checked ? seo!.referringHosts : null, hostsKind, unavailNote),
-    reportageHosts: field(checked ? seo!.reportageHosts : null, hostsKind),
+    referringHosts: field(checked ? seo!.referringHosts : null, hostsKind, zeroRefNote ?? unavailNote),
+    reportageHosts: field(checked ? seo!.reportageHosts : null, hostsKind, checked && seo!.reportageHosts === 0 ? "صفر رپورتاژ در بررسی محدود؛ نتیجهٔ منفی مستند" : undefined),
     followedHosts: field(checked ? (seo!.followedHosts ?? null) : null, hostsKind),
     documented,
     inferred,
@@ -182,7 +185,8 @@ async function googleKeywordPositions(
   meta: Pick<SearchMeta, "jobId" | "requestId"> = {},
 ): Promise<SeoAnalysisGoogle> {
   const provider = await activeSearchProvider(deps);
-  if (!provider || !keywords.length) {
+  const providerKey = provider ? webSearchSeoCacheProvider(provider) : null;
+  if (!provider || !providerKey || !keywords.length) {
     return {
       ...emptyGoogleSection(),
       keywords: keywords.map((keyword) => keywordRow(keyword, null, "unchecked", "unavailable",
@@ -191,10 +195,10 @@ async function googleKeywordPositions(
   }
   const out: SeoAnalysisGoogleKeyword[] = [];
   for (const keyword of keywords.slice(0, 5)) {
-    const cached = await loadKeywordFromDb(deps, domain, keyword, provider);
+    const cached = await loadKeywordFromDb(deps, domain, keyword, providerKey);
     if (cached !== undefined) {
       out.push(keywordRow(keyword, cached, cached != null ? "ranked" : "not_in_serp", "documented",
-        cached != null ? `موقعیت مشاهده‌شده فقط برای «${keyword}» (کش ۲۴ساعته؛ provider: ${provider})` : `در ۱۰ نتیجهٔ اول این جست‌وجو نبود (کش ۲۴ساعته؛ نتیجهٔ منفی مستند)`));
+        cached != null ? `موقعیت مشاهده‌شده فقط برای «${keyword}» (کش ۲۴ساعته؛ ${providerKey})` : `در ۱۰ نتیجهٔ اول این جست‌وجو نبود (کش ۲۴ساعته؛ نتیجهٔ منفی مستند)`));
       continue;
     }
     if (signal?.aborted) {
@@ -208,7 +212,7 @@ async function googleKeywordPositions(
         return host === domain || (host && host.endsWith(`.${domain}`));
       });
       const position = idx >= 0 ? idx + 1 : null;
-      await saveKeyword(deps, domain, keyword, provider, position);
+      await saveKeyword(deps, domain, keyword, providerKey, position);
       out.push(keywordRow(keyword, position, position != null ? "ranked" : "not_in_serp", "documented",
         position != null ? `موقعیت مشاهده‌شده فقط برای «${keyword}»؛ معادل رتبهٔ کلی سایت نیست` : `در ۱۰ نتیجهٔ اول این جست‌وجو نبود (نتیجهٔ منفی مستند)`));
     } catch {
@@ -225,9 +229,10 @@ async function brandMentionCheck(deps: AppDeps, domain: string, brand: string, s
     return { value: null, kind: "unavailable", note: "نام برند جدا از دامنه مشخص نبود؛ جست‌وجو انجام نشد" };
   }
   const provider = await activeSearchProvider(deps);
-  if (!provider) return { value: null, kind: "unavailable", note: "جست‌وجوی وب برای برند فعال نیست" };
+  const providerKey = provider ? webSearchSeoCacheProvider(provider) : null;
+  if (!provider || !providerKey) return { value: null, kind: "unavailable", note: "جست‌وجوی وب برای برند فعال نیست" };
   if (signal?.aborted) return { value: null, kind: "unavailable", note: "بودجهٔ زمانی یا لغو کشف" };
-  const cached = await loadBrand(deps, domain, brandKey, provider);
+  const cached = await loadBrand(deps, domain, brandKey, providerKey);
   if (cached) {
     return {
       value: { checked: cached.checked, note: `${cached.note} (کش ۲۴ساعته)` },
@@ -245,7 +250,7 @@ async function brandMentionCheck(deps: AppDeps, domain: string, brand: string, s
         ? `${editorial.length} نتیجهٔ جست‌وجو با نام برند و دامنه (نیازمند تأیید صفحه برای رپورتاژ/بک‌لینک)`
         : "جست‌وجو انجام شد؛ در نتایج برند+دامنه صفحهٔ ویرایشی دیده نشد (نتیجهٔ منفی مستند)",
     };
-    await saveBrand(deps, domain, brandKey, provider, result);
+    await saveBrand(deps, domain, brandKey, providerKey, result);
     return {
       value: { checked: result.checked, note: result.note },
       kind: editorial.length ? "inferred" : "documented",
