@@ -12,6 +12,7 @@ import { parseJsonReply } from "./ai/llm";
 import { isMarketplace, parseEmallsProducts, parseEmallsShops, shopDomainFromRedirectPage } from "./discovery/sources";
 import { hitsToShops } from "./discovery/websearch";
 import { searchWithAiModel } from "./discovery/aisearch";
+import { buildNeed } from "./scoring/need";
 import { offCrmAdapter } from "./integrations/crm";
 import { useFetchTransportForTests } from "./lib/safe-fetch";
 // شبکه در این تست ساختگی است (fetch جایگزین شده)؛ DNS واقعی لازم نیست
@@ -249,7 +250,8 @@ describe.skipIf(!url)("web discovery with AI scoring", () => {
       }
       return realFetch2(input, init);
     });
-    await searchWithAiModel({ db, secretKey, secureCookies: false }, "test/model", { title: "میکروفون", product: null, category: null, description: null, searchQueries: [] }, ["خرید میکروفون"], reqId, () => {}, { resultTarget: 5, knownDomains: ["old-shop.ir", "old-shop.ir"] });
+    const needCtx = buildNeed("میکروفون", null, [], null, false, [], ["خرید میکروفون"]);
+    await searchWithAiModel({ db, secretKey, secureCookies: false }, "test/model", needCtx, ["خرید میکروفون"], reqId, () => {}, { resultTarget: 5, knownDomains: ["old-shop.ir", "old-shop.ir"] });
     const user = JSON.parse(body.messages[1].content);
     expect(user.alreadyKnownDomains).toEqual(["old-shop.ir"]);
     expect(body.messages[0].content).toContain("alreadyKnownDomains");

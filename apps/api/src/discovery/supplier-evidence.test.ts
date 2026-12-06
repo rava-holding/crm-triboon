@@ -3,7 +3,7 @@ import { buildDataSources, assessSupplierEvidence, evidenceStrength, sortByWeakE
 import type { RawCandidate } from "../scoring/rank";
 import { buildNeed } from "../scoring/need";
 
-const need = buildNeed("خرید کیبورد سازمانی", null, [{ id: 1, name: "کیبورد", keywords: ["keyboard"] }], null, [], ["کیبورد مکانیکال"]);
+const need = buildNeed("خرید کیبورد سازمانی", null, [{ id: 1, name: "کیبورد", keywords: ["keyboard"] }], null, false, [], ["کیبورد مکانیکال"]);
 
 const weak: RawCandidate = { name: "shop.ir", domain: "shop.ir", sources: ["ai"], rank: 0, evidence: [] };
 const strong: RawCandidate = { name: "kb.ir", domain: "kb.ir", sources: ["ai"], rank: 0, evidence: ["فروش کیبورد مکانیکال"], siteText: "تماس با ما: ۰۲۱ — کیبورد اداری و مکانیکال" };

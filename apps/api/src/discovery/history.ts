@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import { faNum, type ScoringConfig } from "@triboon/shared";
 import type { AppDeps } from "../context";
+import type { NeedContext } from "../scoring/need";
 import { buildFacts, rankAll, type RawCandidate } from "../scoring/rank";
 import { reqCte } from "../scoring/facts";
 
@@ -16,7 +17,7 @@ const NEAR_TEXT = 0.6;
  * خواندن سایت (کش ۳۰ روزه)، امتیاز هوشمند، رپورتاژ (کش ۳۰ روزه) و تحقیق شرکت (۳۰ روز).
  * منبع کاندید «history» (سابقهٔ تهاتر) یا «internal» است.
  */
-export async function collectInternalCandidates(deps: AppDeps, opts: { requestId: number; cfg: ScoringConfig; log?: (m: string) => void }): Promise<{ raws: RawCandidate[]; barter: number; considered: number }> {
+export async function collectInternalCandidates(deps: AppDeps, opts: { requestId: number; cfg: ScoringConfig; log?: (m: string) => void; /** snapshot نیاز همان اجرای کشف */ need?: NeedContext }): Promise<{ raws: RawCandidate[]; barter: number; considered: number }> {
   const { db } = deps;
   const { requestId, cfg } = opts;
   const rows = await db.execute<{ id: string; name: string; domain: string; city: string | null }>(sql`
@@ -36,7 +37,7 @@ export async function collectInternalCandidates(deps: AppDeps, opts: { requestId
     limit 600`);
   if (!rows.length) return { raws: [], barter: 0, considered: 0 };
   const raws: RawCandidate[] = rows.map((r) => ({ name: r.name, domain: r.domain, city: r.city, sources: ["internal"], rank: null, evidence: [], existingSupplierId: r.id }));
-  const facts = await buildFacts(deps, requestId, raws);
+  const facts = await buildFacts(deps, requestId, raws, opts.need ? { need: opts.need } : {});
   const pre = rankAll(cfg, raws, facts, { keepExcluded: true });
   const near = pre.filter((t) => {
     const f = t.facts;

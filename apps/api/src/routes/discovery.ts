@@ -23,6 +23,7 @@ import { normalizeDomain, WEB_RESULTS_DEFAULT } from "@triboon/shared";
 import { loadProfile } from "../scoring/profiles";
 import { scoringProfiles as scoringProfilesT } from "../db/schema";
 import { loadNeed } from "../scoring/need";
+import { loadNeedForManualRescore } from "../scoring/need-snapshot";
 import { suggestFromLeads } from "../catalog/tagging";
 import { MAX_QUERIES } from "../discovery/queries";
 import { attachSeoFacts } from "../scoring/seo";
@@ -470,17 +471,19 @@ export function discoveryRoutes(deps: AppDeps) {
       // کاندیدی که پاسخ هوشمند ندارد (مثلاً امتیازدهی همان کشف شکست خورده بود) الان از مدل پرسیده می‌شود؛ بدون آن فقط یک معیار می‌ماند
       const aiIds = aiCriteria(cfg).map((x) => x.id);
       const noAnswer = aiIds.length ? (refreshAi ? raws : raws.filter((r) => !aiIds.some((id) => r.external?.[id]))) : [];
-      if (noAnswer.length) await attachAiAnswers(deps, cfg, await loadNeed(db, requestId), noAnswer, () => undefined, requestId).catch(() => false);
+      const liveNeed = await loadNeedForManualRescore(deps, requestId);
+      if (noAnswer.length) await attachAiAnswers(deps, cfg, liveNeed, noAnswer, () => undefined, requestId).catch(() => false);
+      const rescoreFactsOpts = { need: liveNeed };
       if (cfg.criteria.some((x) => x.enabled && x.kind === "seo_activity")) {
         // فقط برای کاندیدهای برتر فعلی و فقط آن‌هایی که هنوز بررسی نشده‌اند (نتیجه ۷ روز کش است)
-        const order = rankAll(cfg, raws, await buildFacts(deps, requestId, raws), { keepExcluded: true }).filter((t) => !t.excluded && !t.raw.seo);
+        const order = rankAll(cfg, raws, await buildFacts(deps, requestId, raws, rescoreFactsOpts), { keepExcluded: true }).filter((t) => !t.excluded && !t.raw.seo);
         await attachSeoFacts(deps, order.map((t) => ({ domain: t.raw.domain, name: t.raw.name, set: (s) => { t.raw.seo = s; }, fail: (why) => { t.raw.seoNote = why; } })));
       }
       const phase4SiteTextMatch = (await readSetting(db, "discovery.rankIncludeSiteInTextMatch")) === true;
       const phase4TieBreak = (await readSetting(db, "discovery.rankTieBreakers")) === true;
-      const buildOpts = { includeRelevantSiteInTextMatch: phase4SiteTextMatch };
+      const buildOpts = { includeRelevantSiteInTextMatch: phase4SiteTextMatch, need: liveNeed };
       if ((await readSetting(db, "discovery.seoInsightsPhase2")) === true) {
-        await attachSeoDiscoveryScores(deps, requestId, raws, { scoringConfig: cfg }).catch(() => undefined);
+        await attachSeoDiscoveryScores(deps, requestId, raws, { scoringConfig: cfg, need: liveNeed }).catch(() => undefined);
       }
       const facts = await buildFacts(deps, requestId, raws, buildOpts);
       const ranked = rankAll(cfg, raws, facts, { keepExcluded: true, tieBreakers: phase4TieBreak });

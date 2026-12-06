@@ -41,7 +41,11 @@ describe("phase4 default-off", () => {
 });
 
 describe("siteTextForTextMatch", () => {
-  const need: NeedContext = { title: "کیبورد", description: null, brief: [], products: [], category: null, searchQueries: [], groups: [["کیبورد", "keyboard"]] };
+  const need: NeedContext = {
+    title: "کیبورد", description: null, brief: [], products: [], category: null, categoryExplicit: false,
+    searchQueries: [], groups: [["کیبورد", "keyboard"]], kind: null, purposeKey: "unknown", purposeLabel: null,
+    quantity: null, estimatedValueRial: null, dueDate: null, referenceLinks: [], attachmentCount: 0,
+  };
 
   it("ignores generic site text without need keywords", () => {
     const generic = "فروشگاه اینترنتی ما با ارسال رایگان به سراسر کشور و پشتیبانی ۲۴ ساعته در خدمت شماست. ".repeat(3);

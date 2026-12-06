@@ -3,7 +3,7 @@ import { classifyQueryDimension, cleanDiscoveryQueries, DISCOVERY_DEFAULT_QUERY_
 import type { AppDeps } from "../context";
 import { aiConfig, chatJsonDetailed, queryModelOverride } from "../ai/llm";
 import { barterRequests, products } from "../db/schema";
-import { loadNeed, type BriefAnswer } from "../scoring/need";
+import { loadNeed, packNeedForAi, type BriefAnswer, type NeedContext } from "../scoring/need";
 import { readSetting } from "../routes/settings";
 import { inferNeedSearchProfile, strategyHintForPrompt } from "./need-strategy";
 export const MAX_QUERIES = DISCOVERY_MAX_QUERIES;
@@ -17,6 +17,7 @@ const NOT_SEARCHABLE = new Set(["نامشخص", "وجه نقد", "نقد", "سا
 export interface RequestForQuery {
   title: string; product: string | null; category: string | null; description: string | null; searchQueries: string[];
   purpose?: string | null;
+  kind?: string | null;
   products?: { name: string; keywords: string[] }[];
   categoryKeywords?: string[];
   brief?: BriefAnswer[];
@@ -55,17 +56,34 @@ export const resolveQueries = (r: Pick<RequestForQuery, "title" | "product" | "s
   r.searchQueries.length ? cleanQueries(r.searchQueries)
     : cleanQueries([r.title || r.product || "", ...(r.products ?? []).flatMap((p) => [p.name, ...p.keywords.slice(0, 2)])]);
 
-export async function loadRequestForQuery(deps: AppDeps, requestId: number): Promise<RequestForQuery | null> {
+export function requestForQueryFromNeed(need: NeedContext, searchQueries?: string[]): RequestForQuery {
+  const queries = searchQueries ?? need.searchQueries;
+  return {
+    title: need.title,
+    description: need.description,
+    searchQueries: queries,
+    purpose: need.purposeKey ?? null,
+    product: need.products[0]?.name ?? null,
+    category: need.category?.name ?? null,
+    products: need.products.map((p) => ({ name: p.name, keywords: p.keywords })),
+    categoryKeywords: need.categoryExplicit ? (need.category?.keywords ?? []) : (need.category ? [need.category.name] : []),
+    torobRef: need.category?.torobRef ?? null,
+    emallsRef: need.category?.emallsRef ?? null,
+    brief: need.brief,
+    kind: need.kind,
+  };
+}
+
+export async function loadRequestForQuery(
+  deps: AppDeps,
+  requestId: number,
+  opts: { need?: NeedContext } = {},
+): Promise<RequestForQuery | null> {
   const [r] = await deps.db.select({ searchQueries: barterRequests.searchQueries, purpose: barterRequests.purpose }).from(barterRequests).where(eq(barterRequests.id, requestId));
   if (!r) return null;
-  const need = await loadNeed(deps.db, requestId);
-  return {
-    title: need.title, description: need.description, searchQueries: r.searchQueries, purpose: r.purpose ?? null,
-    product: need.products[0]?.name ?? null, category: need.category?.name ?? null,
-    products: need.products.map((p) => ({ name: p.name, keywords: p.keywords })), categoryKeywords: need.category?.keywords ?? [],
-    torobRef: need.category?.torobRef ?? null, emallsRef: need.category?.emallsRef ?? null,
-    brief: need.brief,
-  };
+  const need = opts.need ?? await loadNeed(deps.db, requestId);
+  const sq = opts.need ? need.searchQueries : r.searchQueries;
+  return requestForQueryFromNeed(need, sq);
 }
 
 async function ruleVagueReason(deps: AppDeps, r: RequestForQuery): Promise<string | null> {
@@ -97,6 +115,7 @@ Rules:
 - Mostly natural Persian; English trade terms only when common in Iran (B2B, brand names).
 - Do NOT add "خرید" or "فروشگاه" unless essential; never append "تهاتر" to every phrase.
 - Honour title, description, products, category keywords, and brief answers.
+- Need JSON uses "essentials" (mandatory: constraints, requiredQuantity, budgetCap, deliveryDeadline, brand/model/region when present) and optional "preferences"; never treat essentials as soft preferences.
 - searchProfile and strategyHint describe the need type; follow them.
 
 When "existingQueries" is a non-empty array, output ONLY new complementary phrases not overlapping those (no paraphrase).`;
@@ -115,7 +134,7 @@ export async function suggestQueries(
   deps: AppDeps,
   requestId: number,
   r: RequestForQuery,
-  opts: { model?: string; jobId?: number; mode?: SuggestQueriesMode; existing?: string[] } = {},
+  opts: { model?: string; jobId?: number; mode?: SuggestQueriesMode; existing?: string[]; need?: NeedContext } = {},
 ): Promise<QueryPlan> {
   const vague = await ruleVagueReason(deps, r);
   const mode = opts.mode ?? "replace";
@@ -126,9 +145,9 @@ export async function suggestQueries(
     const model = opts.model ?? (await queryModelOverride(deps)) ?? cfg.model;
     const enhancedQ = (await readSetting(deps.db, "discovery.enhancedQueryGen")) === true;
     const profile = inferNeedSearchProfile(r, r.purpose);
+    const needCtx = opts.need ?? (await loadNeed(deps.db, requestId));
     const userPayload = {
-      title: r.title, description: r.description, brief: r.brief?.length ? r.brief : undefined, product: r.product, category: r.category,
-      products: r.products?.map((p) => ({ name: p.name, keywords: p.keywords.slice(0, 8) })), categoryKeywords: r.categoryKeywords?.slice(0, 8),
+      ...packNeedForAi(needCtx),
       searchProfile: profile,
       strategyHint: strategyHintForPrompt(profile),
       targetCount: mode === "append_one" ? 1

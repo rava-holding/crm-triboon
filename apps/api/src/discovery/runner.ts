@@ -18,7 +18,8 @@ import { maybeExpandSavedBuyQueries } from "./expand-queries";
 import { augmentQueriesForProfile, inferNeedSearchProfile } from "./need-strategy";
 import { buildQueryUsagePlan, flattenReachSearches, formatGoogleSearchPhrase, pickAiSearchQueries, pickMarketplaceQueries } from "./query-phrases";
 import { discoveryUserMessage } from "./discovery-errors";
-import { loadNeed } from "../scoring/need";
+import { type NeedContext } from "../scoring/need";
+import { resolveJobNeed } from "../scoring/need-snapshot";
 import { enrichManyNow, loadProfileNames } from "./enrich";
 import { collectInternalCandidates, INTERNAL_MAX } from "./history";
 import { inferRequestProducts } from "../catalog/suggest";
@@ -209,12 +210,13 @@ async function qualifyWebBatch(
     phase3WeakFirst: boolean;
     overBudget: () => Promise<boolean>;
     maxPre: number;
+    jobNeed: NeedContext;
   },
 ): Promise<ReturnType<typeof rankAll>> {
-  const { raws, cfg, requestId, jobId, job, signal, log, buildOpts, rankOpts, phase3Labels, phase3Check, phase3WeakFirst, overBudget, maxPre } = args;
+  const { raws, cfg, requestId, jobId, job, signal, log, buildOpts, rankOpts, phase3Labels, phase3Check, phase3WeakFirst, overBudget, maxPre, jobNeed } = args;
   if (!raws.length) return [];
   if (raws.length > 1) {
-    const preSort = rankAll(cfg, raws, await buildFacts(deps, requestId, raws), { keepExcluded: true });
+    const preSort = rankAll(cfg, raws, await buildFacts(deps, requestId, raws, buildOpts), { keepExcluded: true });
     const order = new Map(preSort.map((t, i) => [t.raw, t.excluded ? i + 1e6 : i]));
     raws.sort((a, b) => (order.get(a) ?? Infinity) - (order.get(b) ?? Infinity));
   }
@@ -238,7 +240,7 @@ async function qualifyWebBatch(
     }
   }
   if ((await readSetting(deps.db, "discovery.seoInsightsPhase2")) === true && pre.length && !signal.aborted) {
-    await attachSeoDiscoveryScores(deps, requestId, pre.map((t) => t.raw), { scoringConfig: cfg }).catch(() => undefined);
+    await attachSeoDiscoveryScores(deps, requestId, pre.map((t) => t.raw), { scoringConfig: cfg, need: jobNeed }).catch(() => undefined);
   }
   if (!signal.aborted && Number(await readSetting(deps.db, "discovery.enrichTop")) > 0) {
     const enrichOrder = phase3WeakFirst ? sortByWeakEvidence(pre, (t) => t.raw) : pre;
@@ -249,12 +251,11 @@ async function qualifyWebBatch(
   if (!(await overBudget())) {
     const preRaw = new Set(pre.map((t) => t.raw));
     const aiOrder = pre.length ? [...pre.map((t) => t.raw), ...raws.filter((r) => !preRaw.has(r))] : raws;
-    await attachAiAnswers(deps, cfg, await loadNeed(deps.db, requestId), aiOrder, log, requestId, { jobId, signal, model: job.runModels?.scoring, maxStores: maxPre, onProgress: () => undefined });
+    await attachAiAnswers(deps, cfg, jobNeed, aiOrder, log, requestId, { jobId, signal, model: job.runModels?.scoring, maxStores: maxPre, onProgress: () => undefined });
   }
   const facts = await buildFacts(deps, requestId, raws, buildOpts);
   if (phase3Labels || phase3Check) {
-    const needCtx = await loadNeed(deps.db, requestId);
-    raws.forEach((raw, i) => applyPhase3Facts(raw, facts[i], needCtx, { labels: phase3Labels, check: phase3Check }));
+    raws.forEach((raw, i) => applyPhase3Facts(raw, facts[i], jobNeed, { labels: phase3Labels, check: phase3Check }));
   }
   let ranked = rankAll(cfg, raws, facts, rankOpts);
   if (phase3Check) ranked = ranked.filter((t) => !facts[raws.indexOf(t.raw)]?.evidenceReview?.hardReject);
@@ -264,7 +265,9 @@ async function qualifyWebBatch(
 async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   const { db } = deps;
   const jobId = job.id, requestId = job.requestId;
-  const req = await loadRequestForQuery(deps, requestId);
+  const mineEarly = and(eq(discoveryJobs.id, jobId), eq(discoveryJobs.attempts, job.attempts), eq(discoveryJobs.status, "running"));
+  const jobNeed = await resolveJobNeed(deps, job, requestId, mineEarly);
+  const req = await loadRequestForQuery(deps, requestId, { need: jobNeed });
   if (!req) throw new Error("نیاز پیدا نشد");
   let queries = resolveQueries(req);
   if ((await readSetting(db, "discovery.expandSavedBuyQuery")) === true && req.searchQueries.length) {
@@ -354,7 +357,7 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
     const capLeft = complementCap - ephemeralQueries.length;
     if (capLeft <= 0) return false;
     try {
-      const plan = await suggestQueries(deps, requestId, req, { mode: "complement", existing: userQueries, jobId });
+      const plan = await suggestQueries(deps, requestId, req, { mode: "complement", existing: userQueries, jobId, need: jobNeed });
       const added = plan.added?.length
         ? plan.added
         : plan.source === "ai"
@@ -394,7 +397,7 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   tracker.start("history", "بررسی تأمین‌کننده‌های داخلی");
   let internalRaws: RawCandidate[] = [];
   try {
-    const h = await collectInternalCandidates(deps, { requestId, cfg, log });
+    const h = await collectInternalCandidates(deps, { requestId, cfg, log, need: jobNeed });
     internalRaws = h.raws;
     if (h.raws.length) tracker.finish("history", `${faNum(h.raws.length)} تأمین‌کنندهٔ داخلی به نیاز نزدیک است${h.barter ? ` (${faNum(h.barter)} با سابقهٔ تهاتر)` : ""}`);
     else tracker.skip("history", "تأمین‌کنندهٔ داخلیِ نزدیک به نیاز و بررسی‌نشده‌ای نبود");
@@ -435,7 +438,7 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
 
   /* ---- منبع‌ها: هر کدام یک کار مستقل با مهلت خودش ---- */
   const tasks: SourceTask[] = [];
-  let aiNeed: Awaited<ReturnType<typeof loadRequestForQuery>> = null;
+  let aiNeed: NeedContext | null = null;
   const aiTask = (m: string): SourceTask => ({ key: `ai:${m}`, group: "ai", label: `هوش مصنوعی «${m}»`, timeoutMs: aiSourceDeadlineMs(), run: (sig, onCost) => searchWithAiModel(deps, m, aiNeed!, aiQueries, requestId, log, { signal: sig, jobId, onCost, webResults: src.webResults, resultTarget: cfg.maxResults, knownDomains, onShops: (shops) => showLive(shops, `ai:${m}`) }) });
   if (src.torob) tasks.push({ key: "torob", group: "torob", label: "ترب", timeoutMs: sourceDeadlineMs(), run: async (sig) => {
     const out: FoundShop[] = [];
@@ -487,8 +490,7 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
     else if (!(await aiConfig(deps))) log("جست‌وجوی هوش مصنوعی: کلید یا مدل هوش مصنوعی در تنظیمات وارد نشده است");
     else if (await overBudget()) log("جست‌وجوی هوش مصنوعی: بودجهٔ هزینهٔ این کشف تمام شده است");
     else {
-      aiNeed = (await loadRequestForQuery(deps, requestId)) ?? { title, product: null, category: null, description: null, searchQueries: runQueries };
-      if (aiNeed) aiNeed = { ...aiNeed, searchQueries: runQueries };
+      aiNeed = { ...jobNeed, searchQueries: runQueries };
       // با ارائه‌دهندهٔ سفارشی فعال همهٔ مدل‌ها به یک مدل جست‌وجوی او می‌رسند؛ چند اجرای یکسان فقط هزینه است
       // و نام منبع (که روی کارت‌ها و کشو دیده می‌شود) همان مدل واقعی جست‌وجوی ارائه‌دهنده است، نه شناسهٔ OpenRouter پروفایل
       const pv = (await aiConfig(deps))?.provider;
@@ -625,11 +627,14 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
     }).where(mine).catch(() => undefined);
   }
 
+  const phase4SiteTextMatchEarly = (await readSetting(db, "discovery.rankIncludeSiteInTextMatch")) === true;
+  const buildOpts = { includeRelevantSiteInTextMatch: phase4SiteTextMatchEarly, need: jobNeed };
+
   /* ---- امتیازدهی ---- */
   // پیش‌رتبه‌بندی با داده‌ای که همین حالا داریم؛ سایت‌خوانی و پرسش هوشمند (کند/گران) اول سراغ بهترین‌ها می‌رود، نه اولین‌های یافته‌شده
   const wantsDeep = fresh.length > 1;
   if (wantsDeep) {
-    const pre = rankAll(cfg, fresh, await buildFacts(deps, requestId, fresh), { keepExcluded: true });
+    const pre = rankAll(cfg, fresh, await buildFacts(deps, requestId, fresh, buildOpts), { keepExcluded: true });
     const order = new Map(pre.map((t, i) => [t.raw, t.excluded ? i + 1e6 : i]));
     fresh.sort((a, b) => (order.get(a) ?? Infinity) - (order.get(b) ?? Infinity));
   }
@@ -639,9 +644,7 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   const phase3Labels = !!(await readSetting(db, "discovery.supplierDataLabels"));
   const phase3Check = !!(await readSetting(db, "discovery.supplierEvidenceCheck"));
   const phase3WeakFirst = !!(await readSetting(db, "discovery.prioritizeEnrichWeak"));
-  const phase4SiteTextMatch = (await readSetting(db, "discovery.rankIncludeSiteInTextMatch")) === true;
   const phase4TieBreak = (await readSetting(db, "discovery.rankTieBreakers")) === true;
-  const buildOpts = { includeRelevantSiteInTextMatch: phase4SiteTextMatch };
   if (fresh.length && needsSiteText(cfg)) {
     tracker.start("sites", "خواندن صفحهٔ اصلی سایت‌ها");
     const siteOrder = phase3WeakFirst && fresh.length > 1 ? sortByWeakEvidence(fresh, (r) => r) : fresh;
@@ -696,7 +699,7 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
     }
   }
   if ((await readSetting(db, "discovery.seoInsightsPhase2")) === true && pre.length && !signal?.aborted) {
-    await attachSeoDiscoveryScores(deps, requestId, pre.map((t) => t.raw), { scoringConfig: cfg }).catch(() => undefined);
+    await attachSeoDiscoveryScores(deps, requestId, pre.map((t) => t.raw), { scoringConfig: cfg, need: jobNeed }).catch(() => undefined);
   }
   // تحقیق دربارهٔ شرکت‌ها (پروفایل: فعالیت، تماس، شبکه‌های اجتماعی) پیش از امتیازدهی تمام می‌شود تا توضیح فعالیت شرکت در پرسش امتیازدهی بیاید
   if (!fresh.length) tracker.skip("enrich", "شرکتی برای تحقیق نبود");
@@ -721,13 +724,12 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   else {
     const preRaw = new Set(pre.map((t) => t.raw));
     const aiOrder = pre.length ? [...pre.map((t) => t.raw), ...fresh.filter((r) => !preRaw.has(r))] : fresh;
-    aiScored = await attachAiAnswers(deps, cfg, await loadNeed(db, requestId), aiOrder, log, requestId, { jobId, signal, model: job.runModels?.scoring, maxStores: MAX_PRE, onProgress: (done, total) => tracker.step("score", done, total, askLabel) });
+    aiScored = await attachAiAnswers(deps, cfg, jobNeed, aiOrder, log, requestId, { jobId, signal, model: job.runModels?.scoring, maxStores: MAX_PRE, onProgress: (done, total) => tracker.step("score", done, total, askLabel) });
   }
   checkpoint();
   const facts = await buildFacts(deps, requestId, fresh, buildOpts);
   if (phase3Labels || phase3Check) {
-    const needCtx = await loadNeed(db, requestId);
-    fresh.forEach((raw, i) => applyPhase3Facts(raw, facts[i], needCtx, { labels: phase3Labels, check: phase3Check }));
+    fresh.forEach((raw, i) => applyPhase3Facts(raw, facts[i], jobNeed, { labels: phase3Labels, check: phase3Check }));
   }
 
   // سابقه در CRM تریبون فقط برای ۱۵ کاندید برتر پرسیده می‌شود (هر کدام یک تماس شبکه)؛ نتیجه معیار عادی پروفایل است و در ریز امتیاز می‌آید
@@ -889,7 +891,7 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
     for (const d of supplementRaws) knownLive.add(d.domain);
     const supRanked = await qualifyWebBatch(deps, {
       raws: supplementRaws, cfg, requestId, jobId, job, signal, log, buildOpts, rankOpts,
-      phase3Labels, phase3Check, phase3WeakFirst, overBudget, maxPre: Math.min(MAX_PRE, supplementRaws.length),
+      phase3Labels, phase3Check, phase3WeakFirst, overBudget, maxPre: Math.min(MAX_PRE, supplementRaws.length), jobNeed,
     });
     if (!supRanked.length) {
       staleYieldRounds++;

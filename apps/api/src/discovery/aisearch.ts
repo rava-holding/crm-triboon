@@ -1,7 +1,8 @@
 import { normalizeDomain, faNum, WEB_RESULTS_DEFAULT, WEB_RESULTS_MAX, WEB_RESULTS_MIN } from "@triboon/shared";
 import type { AppDeps } from "../context";
 import { AiError, DEFAULT_BASE, aiConfig, chatJsonDetailed, openRouterConfig } from "../ai/llm";
-import type { RequestForQuery } from "./queries";
+import { requestForQueryFromNeed } from "./queries";
+import { packNeedForAi, type NeedContext } from "../scoring/need";
 import { safeFetch } from "../lib/safe-fetch";
 import { readSetting } from "../routes/settings";
 import { isForeignDomain, isMarketplace, type FoundShop } from "./sources";
@@ -59,7 +60,7 @@ type Hit = { name: string; city: string | null; domain: string; source: string; 
  * مدلی که بدون استناد به منبع وب جواب بدهد رد می‌شود (یعنی وب‌سرچ واقعاً اجرا نشده)؛
  * دامنه‌ای که نه در منبع‌های وب بود و نه از سایتش پاسخ آمد حذف می‌شود.
  */
-export async function searchWithAiModel(deps: AppDeps, model: string, need: RequestForQuery, queries: string[], requestId: number, log: (m: string) => void, extra: { signal?: AbortSignal; jobId?: number; onCost?: (usd: number) => void; webResults?: number; /** سقف نتایج نهایی کشف؛ اندازهٔ هر جست‌وجو را کوچک می‌کند */ resultTarget?: number; /** دامنه‌هایی که برای این نیاز قبلاً دیده شده‌اند؛ از مدل خواسته می‌شود برنگرداند */ knownDomains?: string[]; /** هر عبارت که تمام شد، فروشگاه‌هایش همان لحظه برای نمایش زنده می‌آید */ onShops?: (shops: Hit[]) => void } = {}): Promise<FoundShop[]> {
+export async function searchWithAiModel(deps: AppDeps, model: string, need: NeedContext, queries: string[], requestId: number, log: (m: string) => void, extra: { signal?: AbortSignal; jobId?: number; onCost?: (usd: number) => void; webResults?: number; /** سقف نتایج نهایی کشف؛ اندازهٔ هر جست‌وجو را کوچک می‌کند */ resultTarget?: number; /** دامنه‌هایی که برای این نیاز قبلاً دیده شده‌اند؛ از مدل خواسته می‌شود برنگرداند */ knownDomains?: string[]; /** هر عبارت که تمام شد، فروشگاه‌هایش همان لحظه برای نمایش زنده می‌آید */ onShops?: (shops: Hit[]) => void } = {}): Promise<FoundShop[]> {
   const webResults = Math.min(WEB_RESULTS_MAX, Math.max(WEB_RESULTS_MIN, Math.round(extra.webResults ?? WEB_RESULTS_DEFAULT)));
   const phrases = queries.length ? queries.slice(0, AI_MAX_PHRASES).map((q) => [q]) : [[]];
   const merged = new Map<string, Hit>();
@@ -99,17 +100,19 @@ export async function searchWithAiModel(deps: AppDeps, model: string, need: Requ
   return [...merged.values()];
 }
 
-async function searchOnce(deps: AppDeps, model: string, need: RequestForQuery, queries: string[], requestId: number, log: (m: string) => void, extra: { signal?: AbortSignal; jobId?: number; onCost?: (usd: number) => void; webResults: number; viaProvider?: boolean; resultTarget?: number; knownDomains?: string[] }): Promise<Hit[]> {
+async function searchOnce(deps: AppDeps, model: string, need: NeedContext, queries: string[], requestId: number, log: (m: string) => void, extra: { signal?: AbortSignal; jobId?: number; onCost?: (usd: number) => void; webResults: number; viaProvider?: boolean; resultTarget?: number; knownDomains?: string[] }): Promise<Hit[]> {
   // با هدف N نتیجه، هر پرسش بیش از ~۱٫۵N فروشگاه نمی‌خواهد (۶۰ فروشگاه برای ۲۰ نتیجه هزینهٔ بی‌دلیل است)
   const maxShops = extra.resultTarget ? Math.min(maxShopsFor(extra.webResults), Math.max(8, Math.ceil(extra.resultTarget * 1.5))) : maxShopsFor(extra.webResults);
   const known = [...new Set((extra.knownDomains ?? []).filter(Boolean))].slice(0, 200);
   const enhanced = (await readSetting(deps.db, "discovery.enhancedAiSearchPrompt")) === true;
-  const profile = inferNeedSearchProfile(need, need.purpose);
+  const r = requestForQueryFromNeed(need, queries);
+  const profile = inferNeedSearchProfile(r, need.purposeKey);
   const system = enhanced
     ? enhancedAiSearchSystem(maxShops, profile, !!extra.viaProvider, known.length > 0)
     : legacyAiSearchSystem(maxShops, !!extra.viaProvider, known.length > 0);
   const user = JSON.stringify({
-    need: need.title, description: need.description, brief: need.brief?.length ? need.brief : undefined, product: need.product, category: need.category, searchPhrases: queries,
+    ...packNeedForAi(need),
+    searchPhrases: queries,
     alreadyKnownDomains: known.length ? known : undefined,
     ...(enhanced ? { searchProfile: profile, strategyHint: strategyHintForPrompt(profile) } : {}),
   });
