@@ -6,7 +6,7 @@ import { readSetting } from "../routes/settings";
 import { searchWeb, hitsToShops } from "./websearch";
 import { reachSearch } from "../integrations/reach";
 import { isForeignDomain, isMarketplace, searchEmalls, searchGenericPage, searchTorob, type FoundShop } from "./sources";
-import { aiCriteria, applyOverrides, needsSiteText, sanitizeConfig, type ScoringOverrides, faNum, formatJobSearchCredits } from "@triboon/shared";
+import { aiCriteria, applyOverrides, needsSiteText, prioritizeForSupplementalAnalysis, sanitizeConfig, type ScoringOverrides, faNum, formatJobSearchCredits } from "@triboon/shared";
 import { loadProfile } from "../scoring/profiles";
 import { aiConfig, queryModelOverride } from "../ai/llm";
 import { providerModel } from "../ai/providers";
@@ -219,7 +219,7 @@ async function qualifyWebBatch(
     raws.sort((a, b) => (order.get(a) ?? Infinity) - (order.get(b) ?? Infinity));
   }
   if (needsSiteText(cfg)) await attachSiteText(cfg, raws, log, Math.min(40, raws.length), () => undefined);
-  const pre = rankAll(cfg, raws, await buildFacts(deps, requestId, raws, buildOpts), { keepExcluded: true }).filter((t) => !t.excluded).slice(0, maxPre);
+  const pre = prioritizeForSupplementalAnalysis(cfg, rankAll(cfg, raws, await buildFacts(deps, requestId, raws, buildOpts), { keepExcluded: true }).filter((t) => !t.excluded)).slice(0, maxPre);
   if (cfg.criteria.some((c) => c.enabled && c.kind === "seo_activity") && !signal.aborted && Number(await readSetting(deps.db, "seo.checkTop")) > 0) {
     await attachSeoFacts(deps, pre.map((t) => ({
       domain: t.raw.domain, name: t.raw.name,
@@ -238,7 +238,7 @@ async function qualifyWebBatch(
     }
   }
   if ((await readSetting(deps.db, "discovery.seoInsightsPhase2")) === true && pre.length && !signal.aborted) {
-    await attachSeoDiscoveryScores(deps, requestId, pre.map((t) => t.raw)).catch(() => undefined);
+    await attachSeoDiscoveryScores(deps, requestId, pre.map((t) => t.raw), { scoringConfig: cfg }).catch(() => undefined);
   }
   if (!signal.aborted && Number(await readSetting(deps.db, "discovery.enrichTop")) > 0) {
     const enrichOrder = phase3WeakFirst ? sortByWeakEvidence(pre, (t) => t.raw) : pre;
@@ -652,7 +652,9 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   // ترتیب تازه: اول همهٔ داده‌ها جمع می‌شود (بک‌لینک و رپورتاژ، تحقیق شرکت‌ها) و امتیازدهی آخرین مرحلهٔ تحلیل است.
   // کاندیدهای حذف‌شدهٔ قطعی (فهرست حذف و شرط‌های الزامی) رتبهٔ اولیهٔ بدون پرسش هوشمند دارند و بررسی نمی‌شوند؛ سقف ۴۰ کاندید برای هزینه و زمان
   const MAX_PRE = preScoreCap(cfg.maxResults);
-  const pre = fresh.length ? rankAll(cfg, fresh, await buildFacts(deps, requestId, fresh, buildOpts), { keepExcluded: true }).filter((t) => !t.excluded).slice(0, MAX_PRE) : [];
+  const pre = fresh.length
+    ? prioritizeForSupplementalAnalysis(cfg, rankAll(cfg, fresh, await buildFacts(deps, requestId, fresh, buildOpts), { keepExcluded: true }).filter((t) => !t.excluded)).slice(0, MAX_PRE)
+    : [];
   if (pre.length) {
     // چه مقدار از کار سنگین از کش ۳۰روزهٔ دامنه (حتی از کشف‌ها و نیازهای دیگر) می‌آید و دوباره خرج نمی‌شود
     const ds = pre.map((t) => t.raw.domain), cut = new Date(Date.now() - 30 * 86_400_000);
@@ -694,7 +696,7 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
     }
   }
   if ((await readSetting(db, "discovery.seoInsightsPhase2")) === true && pre.length && !signal?.aborted) {
-    await attachSeoDiscoveryScores(deps, requestId, pre.map((t) => t.raw)).catch(() => undefined);
+    await attachSeoDiscoveryScores(deps, requestId, pre.map((t) => t.raw), { scoringConfig: cfg }).catch(() => undefined);
   }
   // تحقیق دربارهٔ شرکت‌ها (پروفایل: فعالیت، تماس، شبکه‌های اجتماعی) پیش از امتیازدهی تمام می‌شود تا توضیح فعالیت شرکت در پرسش امتیازدهی بیاید
   if (!fresh.length) tracker.skip("enrich", "شرکتی برای تحقیق نبود");

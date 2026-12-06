@@ -1,4 +1,5 @@
 import { normalizeFa, normalizeDomain, type CallOutcome } from "./normalize";
+import { parseDiscoveryRunMeta } from "./discovery-scoring-goals";
 
 /* ---------- موتور امتیازدهی کاندیدها (پروفایل‌های قابل‌تنظیم) ----------
  * یک پروفایل = فهرست معیارها + فیلترها + منابع. همین موتور هم برای تأمین‌کننده‌های داخلی،
@@ -93,6 +94,8 @@ export interface ScoringConfig {
    * پیش‌فرض روشن (حتی برای پروفایل‌های قدیمی که این کلید را ندارند).
    */
   requireProductMatch?: boolean;
+  /** متای هدف کشف و وزن‌های فاز ۲ همان اجرا — در snapshot ذخیرهٔ job */
+  discoveryRun?: import("./discovery-scoring-goals").DiscoveryRunMeta;
 }
 
 export interface ScoringProfile {
@@ -672,6 +675,7 @@ export function sanitizeConfig(raw: unknown): ScoringConfig {
       ...(s.webResults != null ? { webResults: Math.round(num(s.webResults, WEB_RESULTS_MIN, WEB_RESULTS_MAX, WEB_RESULTS_DEFAULT)) } : {}),
     },
     extraQueries: strs(r.extraQueries, 10, 120), fetchSites: r.fetchSites === true, requireProductMatch: r.requireProductMatch !== false,
+    discoveryRun: parseDiscoveryRunMeta(r.discoveryRun),
   };
 }
 
@@ -702,6 +706,7 @@ export interface ScoringOverrides {
   fetchSites?: boolean;
   /** سقف نتایج نهایی همین اجرا (جای maxResults پروفایل) */
   maxResults?: number;
+  discoveryRun?: import("./discovery-scoring-goals").DiscoveryRunMeta;
 }
 
 export function applyOverrides(cfg: ScoringConfig, o: ScoringOverrides | null | undefined): ScoringConfig {
@@ -723,6 +728,7 @@ export function applyOverrides(cfg: ScoringConfig, o: ScoringOverrides | null | 
   if (o.excludeDomains) out.excludeDomains = [...new Set([...out.excludeDomains, ...strs(o.excludeDomains, 100, 100).map((d) => normalizeDomain(d) ?? d)])];
   if (o.fetchSites != null) out.fetchSites = o.fetchSites;
   if (o.maxResults != null) out.maxResults = Math.round(num(o.maxResults, 1, 200, out.maxResults));
+  if (o.discoveryRun) out.discoveryRun = { ...out.discoveryRun, ...o.discoveryRun };
   return sanitizeConfig(out);
 }
 

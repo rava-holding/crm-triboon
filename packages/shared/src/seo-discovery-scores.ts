@@ -212,6 +212,7 @@ export interface ComputeSeoDiscoveryScoresInput {
   barterRules: BarterEligibilityRule[];
   doNotContact?: boolean;
   weights?: SeoDiscoveryScoreWeights;
+  disabledSeoDiscovery?: string[];
 }
 
 const COVERAGE_MIN_OK = 0.5;
@@ -219,7 +220,23 @@ const COVERAGE_MIN_OK = 0.5;
 /** امتیازهای مستقل فاز ۲؛ موتور امتیاز تطابق نیاز را تغییر نمی‌دهد. */
 export function computeSeoDiscoveryScores(input: ComputeSeoDiscoveryScoresInput): SeoDiscoveryScores {
   const { report, seoFacts, purchases, barterRules } = input;
-  const w = input.weights ?? DEFAULT_SEO_DISCOVERY_SCORE_WEIGHTS;
+  const disabled = new Set(input.disabledSeoDiscovery ?? []);
+  const rawW = input.weights ?? DEFAULT_SEO_DISCOVERY_SCORE_WEIGHTS;
+  const z = (key: string, v: number) => (disabled.has(key) ? 0 : v);
+  const w: SeoDiscoveryScoreWeights = {
+    seoHealth: {
+      internal: z("internal", rawW.seoHealth.internal),
+      technical: z("technical", rawW.seoHealth.technical),
+      external: z("external", rawW.seoHealth.external),
+      google: z("google", rawW.seoHealth.google),
+    },
+    salesOpportunity: {
+      needFit: z("needFit", rawW.salesOpportunity.needFit),
+      commercial: z("commercial", rawW.salesOpportunity.commercial),
+      tribuneServiceGap: z("tribuneServiceGap", rawW.salesOpportunity.tribuneServiceGap),
+      purchaseContext: z("purchaseContext", rawW.salesOpportunity.purchaseContext),
+    },
+  };
   const { coverage, confidence, notes } = pillarCoverage(report, seoFacts);
 
   const internal = report ? scoreInternal(report) : null;
