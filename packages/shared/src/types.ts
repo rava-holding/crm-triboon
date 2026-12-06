@@ -305,6 +305,46 @@ export interface DiscoveryJobHistoryItem {
   pendingCount: number;
   /** تأییدشده / رفته به پایپ‌لاین از همین اجرا */
   pipelineCount: number;
+  /** کل نتایج ثبت‌شده در این اجرا (هر وضعیتی) */
+  resultCount: number;
+}
+
+/** یک بار دیده شدن دامنه در کشف وب (نه سطر داخلی CRM) */
+export interface DiscoverySupplierRunItem {
+  jobId: number;
+  requestId: number;
+  at: string;
+  startedByName: string | null;
+  jobStatus: string;
+  scope: "this_request" | "other_request";
+}
+
+export interface DiscoverySupplierHistorySummary {
+  domain: string;
+  supplierId: string | null;
+  /** تعداد اجراهای کشف وب که این دامنه در آن‌ها آمده */
+  webDiscoveryCount: number;
+  lastWebDiscoveryAt: string | null;
+  lastWebDiscoveryBy: string | null;
+  runs: DiscoverySupplierRunItem[];
+}
+
+export interface DiscoveryPipelineLeadSummary {
+  leadId: string;
+  requestId: number;
+  requestTitle: string;
+  requestCode: string;
+  stage: StageId;
+  ownerName: string | null;
+  lastActionAt: string | null;
+  lastActionKind: "call" | "message" | "note" | null;
+  lastActionBy: string | null;
+  isCurrentRequest: boolean;
+}
+
+export interface DiscoverySupplierContextDto {
+  historyByDomain: Record<string, DiscoverySupplierHistorySummary>;
+  pipelineBySupplier: Record<string, DiscoveryPipelineLeadSummary[]>;
 }
 
 export interface DiscoveryActiveOwner {

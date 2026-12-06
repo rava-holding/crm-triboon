@@ -15,6 +15,7 @@ import { requestCancel } from "../discovery/queue";
 import { attachPreJobAiUsage, jobCostBreakdown } from "../discovery/job-cost";
 import { classifyCandidateOrigin } from "@triboon/shared";
 import { loadDiscoveryJobsContext } from "../discovery/job-history";
+import { loadDiscoverySupplierContext } from "../discovery/supplier-context";
 import { searchModelProblems, sourcesAvailable, usableSources } from "../discovery/availability";
 import { isForeignDomain, isMarketplace } from "../discovery/sources";
 import { readSetting } from "./settings";
@@ -516,18 +517,18 @@ export function discoveryRoutes(deps: AppDeps) {
             coalesce(dc.existing_supplier_id::text,
               (select s.id::text from suppliers s where s.domain = dc.domain limit 1)) supplier_id,
             (select l.id::text from leads l join suppliers s on s.id = l.supplier_id
-              where l.request_id = dc.request_id and s.domain = dc.domain and l.archived_at is null limit 1) lead_id,
+              where l.request_id = dc.request_id and s.domain = dc.domain and l.archived_at is null and l.stage not in ('won', 'lost') limit 1) lead_id,
             (select l.stage from leads l join suppliers s on s.id = l.supplier_id
-              where l.request_id = dc.request_id and s.domain = dc.domain and l.archived_at is null limit 1) lead_stage,
+              where l.request_id = dc.request_id and s.domain = dc.domain and l.archived_at is null and l.stage not in ('won', 'lost') limit 1) lead_stage,
             (select u.name from leads l join suppliers s on s.id = l.supplier_id join users u on u.id = l.owner_id
-              where l.request_id = dc.request_id and s.domain = dc.domain and l.archived_at is null limit 1) lead_owner
+              where l.request_id = dc.request_id and s.domain = dc.domain and l.archived_at is null and l.stage not in ('won', 'lost') limit 1) lead_owner
           from discovery_candidates dc where dc.request_id = ${requestId} and dc.status = 'approved')
         select * from appr
         union all
         select ('l' || l.id), s.name, s.domain, s.city, 0, l.supplier_id::text,
-          (case when l.archived_at is null then l.id::text else null end),
-          (case when l.archived_at is null then l.stage else null end),
-          (case when l.archived_at is null then u.name else null end)
+          (case when l.archived_at is null and l.stage not in ('won', 'lost') then l.id::text else null end),
+          (case when l.archived_at is null and l.stage not in ('won', 'lost') then l.stage else null end),
+          (case when l.archived_at is null and l.stage not in ('won', 'lost') then u.name else null end)
         from leads l join suppliers s on s.id = l.supplier_id
         left join users u on u.id = l.owner_id
         where l.request_id = ${requestId} and s.domain is not null and s.domain not in (select domain from appr)
@@ -574,6 +575,14 @@ export function discoveryRoutes(deps: AppDeps) {
       const jobStartedName = job?.id ? jobsCtx.jobsById[job.id]?.startedByName ?? null : null;
       const seoInsightsPhase2 = (await readSetting(db, "discovery.seoInsightsPhase2")) === true;
       const seoInsightsPhase3 = (await readSetting(db, "discovery.seoInsightsPhase3")) === true;
+      const supplierIdSet = new Set<string>();
+      for (const x of added) if (x.supplierId) supplierIdSet.add(x.supplierId);
+      for (const x of candidatesVis) if (x.existingSupplierId) supplierIdSet.add(x.existingSupplierId);
+      if (allDomains.length) {
+        const byDom = await db.select({ id: suppliers.id, domain: suppliers.domain }).from(suppliers).where(inArray(suppliers.domain, allDomains));
+        for (const s of byDom) supplierIdSet.add(s.id);
+      }
+      const supplierContext = await loadDiscoverySupplierContext(db, requestId, allDomains, [...supplierIdSet]);
       return c.json({
         mode: String(await readSetting(db, "discovery.mode")),
         features: { seoInsightsPhase2, seoInsightsPhase3 },
@@ -598,7 +607,7 @@ export function discoveryRoutes(deps: AppDeps) {
           startedAt: job.startedAt.toISOString(), finishedAt: job.finishedAt?.toISOString() ?? null,
           startedByName: jobStartedName,
         } : null,
-        added, rejected: rejected.map((x) => ({ ...x, name: shownName(x.domain, x.name) })), hidden,
+        added, rejected: rejected.map((x) => ({ ...x, name: shownName(x.domain, x.name) })), hidden, supplierContext,
         candidates: candidatesVis.map((x) => {
           const f = (x.facts ?? {}) as { foundBy?: { source: string; query: string }[]; dataSources?: SupplierDataSource[]; evidenceReview?: SupplierEvidenceReview; seo?: SeoFacts; seoNote?: string | null; seoAnalysis?: import("@triboon/shared").SeoAnalysisReport | null; seoAnalysisNote?: string | null; discoveryScores?: import("@triboon/shared").SeoDiscoveryScores | null; smartSalesRecommendation?: import("@triboon/shared").SmartSalesRecommendation | null };
           const origin = originOf(x.jobId, x.source, x.existingSupplierId);

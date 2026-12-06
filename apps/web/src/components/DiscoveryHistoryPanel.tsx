@@ -78,7 +78,8 @@ export function DiscoveryHistoryPanel({
               {sorted.map((run, i) => {
                 const st = STATUS[run.status] ?? { label: run.status, tone: "mist" as const };
                 const live = run.status === "running" || run.status === "queued" || run.status === "waiting_agent";
-                const when = fmtRunWhen(run.finishedAt ?? run.startedAt, "—");
+                        const when = fmtRunWhen(run.startedAt, "—");
+                        const ended = run.finishedAt && run.finishedAt !== run.startedAt ? fmtRunWhen(run.finishedAt, "") : null;
                 const picked = selectedJobId === run.id;
                 const isLatest = i === 0;
                 return (
@@ -98,22 +99,26 @@ export function DiscoveryHistoryPanel({
                             {isLatest ? "آخرین اجرا" : `اجرای #${faNum(run.id)}`}
                           </p>
                           <p className="mt-0.5 text-[11.5px] font-extrabold leading-6 text-navy-deep">{when}</p>
+                          {ended ? <p className="text-[10px] font-bold text-mist">پایان: {ended}</p> : null}
                         </div>
                         <Chip tone={st.tone}>
                           {live ? <Loader2 size={10} className="animate-spin motion-reduce:animate-none" /> : null}
                           {st.label}
                         </Chip>
                       </div>
-                      <p className="text-[10.5px] font-bold text-mist">
-                        درخواست‌دهنده:{" "}
+                        <p className="text-[10.5px] font-bold text-mist">
+                        کشف‌کننده:{" "}
                         <span className="font-extrabold text-navy/90">{run.startedByName ?? "سیستم"}</span>
                         {run.kind === "agent" ? <span className="text-vio"> · ایجنت</span> : null}
                       </p>
                       <div className="flex flex-wrap gap-1.5 text-[10px] font-extrabold">
+                        {run.resultCount > 0 && (
+                          <span className="rounded-full bg-vio/10 px-2 py-0.5 text-vio">{faNum(run.resultCount)} نتیجه</span>
+                        )}
                         {run.pendingCount > 0 && <span className="rounded-full bg-surface px-2 py-0.5 text-navy">{faNum(run.pendingCount)} در صف تأیید</span>}
                         {run.pipelineCount > 0 && <span className="rounded-full bg-growth/12 px-2 py-0.5 text-growth-deep">{faNum(run.pipelineCount)} رفته پایپ‌لاین</span>}
-                        {run.pendingCount === 0 && run.pipelineCount === 0 && run.status === "done" && (
-                          <span className="text-mist">بدون نتیجهٔ مانده در این اجرا</span>
+                        {run.resultCount === 0 && run.status === "done" && (
+                          <span className="text-mist">بدون نتیجه در این اجرا</span>
                         )}
                       </div>
                     </button>

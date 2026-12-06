@@ -197,7 +197,7 @@ export async function internalCandidates(deps: AppDeps, id: number, cfg: Scoring
     for (const l of await db.execute<{ id: string; supplier_id: string; stage: string; owner_name: string | null }>(sql`
       select l.id, l.supplier_id, l.stage, u.name owner_name
       from leads l left join users u on u.id = l.owner_id
-      where l.request_id = ${id} and l.archived_at is null`)) {
+      where l.request_id = ${id} and l.archived_at is null and l.stage not in ('won', 'lost')`)) {
       leadStage.set(l.supplier_id, { id: l.id, stage: l.stage, ownerName: l.owner_name });
     }
   }

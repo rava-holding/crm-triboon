@@ -28,6 +28,12 @@ export const stageById = (id: StageId | string) =>
 /** ورودی قدیمی (`new`) را به `queued` می‌برد تا کلاینت‌های قدیمی داده نامعتبر نسازند. */
 export const normalizeStage = <T extends string>(id: T): Exclude<T, "new"> | "queued" => (id === "new" ? "queued" : (id as Exclude<T, "new">));
 
+/** سرنخ قابل‌نمایش به‌عنوان پایپ‌لاین فعال روی کشف (نه بایگانی، نه توافق/شکست). */
+export function isActivePipelineLead(leadId: string | null | undefined, stage: StageId | string | null | undefined): boolean {
+  if (!leadId || !stage) return false;
+  return stage !== "won" && stage !== "lost";
+}
+
 /* ---------- جلسه‌ها ---------- */
 export const MEETING_STATUSES = ["pending_schedule", "scheduled", "held", "cancelled"] as const;
 export type MeetingStatus = (typeof MEETING_STATUSES)[number];
