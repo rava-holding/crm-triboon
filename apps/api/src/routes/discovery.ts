@@ -460,8 +460,8 @@ export function discoveryRoutes(deps: AppDeps) {
       const rows = await db.select().from(discoveryCandidates).where(and(eq(discoveryCandidates.requestId, requestId), eq(discoveryCandidates.status, "pending"))).orderBy(asc(discoveryCandidates.id));
       if (!rows.length) return c.json({ rescored: 0, hidden: 0, profile: profile.name });
       const raws: RawCandidate[] = rows.map((r) => {
-        const f = (r.facts ?? {}) as { foundBy?: RawCandidate["foundBy"]; sources?: string[]; searchedSources?: number; rank?: number | null; evidence?: string[]; siteText?: string | null; external?: RawCandidate["external"]; seo?: RawCandidate["seo"] };
-        return { name: r.name, domain: r.domain, city: r.city, foundBy: f.foundBy, sources: f.sources ?? r.source.split("+"), searchedSources: f.searchedSources, rank: f.rank ?? null, evidence: f.evidence ?? (r.evidence ? [r.evidence] : []), existingSupplierId: r.existingSupplierId, siteText: f.siteText ?? null, external: f.external, seo: f.seo };
+        const f = (r.facts ?? {}) as { foundBy?: RawCandidate["foundBy"]; sources?: string[]; searchedSources?: number; rank?: number | null; evidence?: string[]; siteText?: string | null; external?: RawCandidate["external"]; seo?: RawCandidate["seo"]; seoAnalysis?: RawCandidate["seoAnalysis"]; seoAnalysisNote?: string | null };
+        return { name: r.name, domain: r.domain, city: r.city, foundBy: f.foundBy, sources: f.sources ?? r.source.split("+"), searchedSources: f.searchedSources, rank: f.rank ?? null, evidence: f.evidence ?? (r.evidence ? [r.evidence] : []), existingSupplierId: r.existingSupplierId, siteText: f.siteText ?? null, external: f.external, seo: f.seo, seoAnalysis: f.seoAnalysis, seoAnalysisNote: f.seoAnalysisNote ?? null };
       });
       // درخواست HTTP منتظر می‌ماند، پس خواندن سایت‌ها فقط تا ۴۰ ثانیه؛ سایت‌های ناتمام در پس‌زمینه کش می‌شوند و دفعهٔ بعد آماده‌اند
       await attachSiteText(cfg, raws, () => undefined, 40, undefined, 40_000);
@@ -572,8 +572,11 @@ export function discoveryRoutes(deps: AppDeps) {
       const pendingPrior = candidatesVis.filter((x) => originOf(x.jobId, x.source, x.existingSupplierId) === "prior_run");
       const pendingInternal = candidatesVis.filter((x) => originOf(x.jobId, x.source, x.existingSupplierId) === "internal");
       const jobStartedName = job?.id ? jobsCtx.jobsById[job.id]?.startedByName ?? null : null;
+      const seoInsightsPhase2 = (await readSetting(db, "discovery.seoInsightsPhase2")) === true;
+      const seoInsightsPhase3 = (await readSetting(db, "discovery.seoInsightsPhase3")) === true;
       return c.json({
         mode: String(await readSetting(db, "discovery.mode")),
+        features: { seoInsightsPhase2, seoInsightsPhase3 },
         defaultQueryModel: (await aiConfig(deps))?.provider ? providerModel((await aiConfig(deps))!.provider!, "light") : (await queryModelOverride(deps)) ?? (await aiConfig(deps))?.model ?? null,
         provider: (await aiConfig(deps))?.provider?.name ?? null,
         searchQueries: forQuery?.searchQueries ?? [],
@@ -597,14 +600,14 @@ export function discoveryRoutes(deps: AppDeps) {
         } : null,
         added, rejected: rejected.map((x) => ({ ...x, name: shownName(x.domain, x.name) })), hidden,
         candidates: candidatesVis.map((x) => {
-          const f = (x.facts ?? {}) as { foundBy?: { source: string; query: string }[]; dataSources?: SupplierDataSource[]; evidenceReview?: SupplierEvidenceReview; seo?: SeoFacts; seoNote?: string | null };
+          const f = (x.facts ?? {}) as { foundBy?: { source: string; query: string }[]; dataSources?: SupplierDataSource[]; evidenceReview?: SupplierEvidenceReview; seo?: SeoFacts; seoNote?: string | null; seoAnalysis?: import("@triboon/shared").SeoAnalysisReport | null; seoAnalysisNote?: string | null; discoveryScores?: import("@triboon/shared").SeoDiscoveryScores | null; smartSalesRecommendation?: import("@triboon/shared").SmartSalesRecommendation | null };
           const origin = originOf(x.jobId, x.source, x.existingSupplierId);
           const runMeta = jobsCtx.jobsById[x.jobId];
           const runAt = runMeta?.finishedAt ?? runMeta?.startedAt ?? null;
           return {
             id: x.id, jobId: x.jobId, origin, runAt, runByName: runMeta?.startedByName ?? null,
             name: shownName(x.domain, x.name), domain: x.domain, city: x.city, source: x.source, evidence: x.evidence, score: x.score, aiReason: x.aiReason, agentLog: x.agentLog,
-            foundBy: f.foundBy ?? [], dataSources: f.dataSources, evidenceReview: f.evidenceReview, seoFacts: f.seo ?? null, seoNote: f.seoNote ?? null,
+            foundBy: f.foundBy ?? [], dataSources: f.dataSources, evidenceReview: f.evidenceReview, seoFacts: f.seo ?? null, seoNote: f.seoNote ?? null, seoAnalysis: f.seoAnalysis ?? null, seoAnalysisNote: f.seoAnalysisNote ?? null, discoveryScores: f.discoveryScores ?? null, smartSalesRecommendation: f.smartSalesRecommendation ?? null,
             existing: !!x.existingSupplierId, barterWith: x.existingSupplierId ? barter.get(x.existingSupplierId) ?? [] : [], breakdown: x.breakdown ?? null, profile: profiles.get(x.domain) ?? null,
           };
         }),

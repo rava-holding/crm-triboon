@@ -20,10 +20,11 @@ import { api, ApiError } from "../lib/api";
 import { useCan } from "../lib/auth";
 import { useApp } from "../lib/store";
 import { useProfiles, useScoringCatalog, type DomainPreview, type PreviewCandidate, type ScoringCatalog } from "../lib/scoring";
-import { Chip, Combobox, EmptyHint, Field, Modal, ScoreRing, Select } from "../components/ui";
+import { Chip, Combobox, EmptyHint, Field, HoverTip, Modal, ScoreRing, Select } from "../components/ui";
 import { RangeField, Switch, TagInput } from "../components/controls";
 import { COMING_SOON, SOON_CHANNELS } from "../components/ScoringRunPanel";
 import { DiscoveryStats } from "../components/DiscoveryStats";
+import { SeoDiscoveryWeightsSection } from "../components/SeoDiscoveryWeightsSection";
 import { ScoreExplain } from "../components/ScoreExplain";
 import { ModelPicker } from "../components/ModelPicker";
 import { useConfirm } from "../components/ConfirmDialog";
@@ -261,6 +262,8 @@ function ProfileEditor({ profile, catalog, canEdit, onSaved }: { profile: Scorin
 
       <DiscoveryStats />
 
+      <SeoDiscoveryWeightsSection canEdit={canEdit} />
+
       <Lab cfg={cfg} />
 
       {canEdit && (
@@ -284,13 +287,18 @@ function CriterionRow({ c, color, share, readOnly, onChange, onRemove, onMove }:
   const p = c.params;
   const setP = (x: Partial<Criterion["params"]>) => onChange({ params: { ...p, ...x } });
   const hasParams = ["keyword", "site_signal", "city", "recency", "answer_rate", "cooperation", "source_rank", "multi_source", "ai"].includes(c.kind);
+  const criterionTip = CRITERION_EDITOR_META[c.kind]
+    ? `${CRITERION_KIND_HINTS[c.kind]}\n\nمنبع: ${criterionDataSourceText(c.kind)}\n${CRITERION_EDITOR_META[c.kind]!.noData}\n${CRITERION_EDITOR_META[c.kind]!.weightHint}`
+    : CRITERION_KIND_HINTS[c.kind];
   return (
     <li className={`rounded-2xl border p-3.5 transition ${c.enabled ? "border-navy/10 bg-panel" : "border-navy/8 bg-surface/40 opacity-70"}`}>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <span className="size-3 shrink-0 rounded-full" style={{ background: c.enabled && c.mode === "bonus" && share ? color : "#cbd5e1" }} />
         <Switch on={c.enabled} disabled={readOnly} label={`فعال بودن ${c.label}`} onChange={(v) => onChange({ enabled: v })} />
-        <input value={c.label} disabled={readOnly} onChange={(e) => onChange({ label: e.target.value })} aria-label="عنوان معیار" className="min-w-[140px] flex-1 bg-transparent text-[13px] font-black text-navy-deep outline-none focus:underline" />
-        <Chip tone="mist">{CRITERION_KIND_LABELS[c.kind]}</Chip>
+        <input value={c.label} disabled={readOnly} onChange={(e) => onChange({ label: e.target.value })} aria-label="عنوان معیار" className="min-w-[100px] flex-1 bg-transparent text-[13px] font-black text-navy-deep outline-none focus:underline" />
+        <HoverTip text={criterionTip}>
+          <Chip tone="mist" className="cursor-help">{CRITERION_KIND_LABELS[c.kind]}</Chip>
+        </HoverTip>
         <div className="flex rounded-full border border-navy/12 p-0.5" role="group" aria-label="نقش معیار">
           {(["bonus", "required", "penalty"] as const).map((m) => (
             <button key={m} disabled={readOnly} title={MODE_HINTS[m]} onClick={() => onChange({ mode: m })} aria-pressed={c.mode === m}

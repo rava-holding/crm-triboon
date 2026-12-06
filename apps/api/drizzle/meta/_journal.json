@@ -393,6 +393,13 @@
       "when": 1795596264458,
       "tag": "0055_discovery_result_hides",
       "breakpoints": true
+    },
+    {
+      "idx": 56,
+      "version": "7",
+      "when": 1795682664458,
+      "tag": "0056_seo_insights_cache",
+      "breakpoints": true
     }
   ]
 }

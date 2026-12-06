@@ -1,0 +1,95 @@
+import {
+  buildSmartSalesRecommendation,
+  computeSeoDiscoveryScores,
+  parseBarterEligibilityRules,
+  parseSeoDiscoveryScoreWeights,
+  SEO_DISCOVERY_WEIGHT_SETTING_KEY,
+  type SeoDiscoveryScores,
+  type SmartSalesRecommendation,
+  type TribunePurchaseSnapshot,
+} from "@triboon/shared";
+import { eq, inArray } from "drizzle-orm";
+import type { AppDeps } from "../context";
+import { suppliers } from "../db/schema";
+import { getCrmAdapter } from "../integrations/crm";
+import { readSetting } from "../routes/settings";
+import { loadNeed } from "./need";
+import { withTextMatch } from "./facts";
+import type { RawCandidate } from "./rank";
+
+const emptyPurchases = (): TribunePurchaseSnapshot => ({
+  status: "unknown",
+  purchaseCount: null,
+  totalAmountRials: null,
+  lastPurchaseAt: null,
+  serviceTypes: [],
+  purchaseContinuity: null,
+  customerStatus: null,
+  cooperationHistory: null,
+});
+
+export async function loadTribunePurchases(deps: AppDeps, domain: string, name: string): Promise<TribunePurchaseSnapshot> {
+  const crm = await getCrmAdapter(deps);
+  if (!crm.enabled || !crm.getTribunePurchases) return emptyPurchases();
+  try {
+    return await crm.getTribunePurchases({ domain, name });
+  } catch {
+    return emptyPurchases();
+  }
+}
+
+export async function attachSeoDiscoveryScores(
+  deps: AppDeps,
+  requestId: number,
+  raws: RawCandidate[],
+): Promise<void> {
+  if (!raws.length) return;
+  const rulesRaw = await readSetting(deps.db, "discovery.barterEligibilityRules");
+  const barterRules = parseBarterEligibilityRules(rulesRaw);
+  const weightsRaw = await readSetting(deps.db, SEO_DISCOVERY_WEIGHT_SETTING_KEY);
+  const scoreWeights = parseSeoDiscoveryScoreWeights(weightsRaw);
+  const phase3 = (await readSetting(deps.db, "discovery.seoInsightsPhase3")) === true;
+  const need = await loadNeed(deps.db, requestId);
+  const domains = [...new Set(raws.map((r) => r.domain).filter(Boolean))];
+  const dncByDomain = new Map<string, boolean>();
+  if (domains.length) {
+    const rows = await deps.db.select({ domain: suppliers.domain, dnc: suppliers.doNotContact }).from(suppliers).where(inArray(suppliers.domain, domains));
+    for (const r of rows) if (r.domain) dncByDomain.set(r.domain, r.dnc);
+  }
+  for (const raw of raws) {
+    const matched = withTextMatch(
+      { name: raw.name, domain: raw.domain, siteText: raw.siteText ?? null, contextText: raw.profileText ?? null, sources: raw.sources, rank: raw.rank, evidence: raw.evidence },
+      need,
+      false,
+    );
+    const purchases = await loadTribunePurchases(deps, raw.domain, raw.name);
+    const scores: SeoDiscoveryScores = computeSeoDiscoveryScores({
+      report: raw.seoAnalysis,
+      seoFacts: raw.seo,
+      textMatch: matched.textMatch ?? null,
+      purchases,
+      barterRules,
+      doNotContact: dncByDomain.get(raw.domain),
+      weights: scoreWeights,
+    });
+    raw.discoveryScores = scores;
+    if (phase3) {
+      const rec: SmartSalesRecommendation = buildSmartSalesRecommendation({
+        supplierName: raw.name,
+        domain: raw.domain,
+        report: raw.seoAnalysis,
+        seoFacts: raw.seo,
+        discoveryScores: scores,
+        barterEligibility: scores.barterEligibility,
+        purchases,
+      });
+      raw.smartSalesRecommendation = rec;
+    }
+  }
+}
+
+/** فقط DNC از دیتابیس برای یک دامنه */
+export async function supplierDoNotContact(deps: AppDeps, domain: string): Promise<boolean> {
+  const [row] = await deps.db.select({ dnc: suppliers.doNotContact }).from(suppliers).where(eq(suppliers.domain, domain)).limit(1);
+  return !!row?.dnc;
+}

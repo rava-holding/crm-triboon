@@ -1,3 +1,4 @@
+import type { TribunePurchaseSnapshot } from "@triboon/shared";
 import type { AppDeps } from "../context";
 import { readSecret, readSetting } from "../routes/settings";
 
@@ -10,12 +11,26 @@ export interface CrmAdapter {
   /** نتیجهٔ تست اتصال برای صفحهٔ تنظیمات */
   ping(): Promise<{ ok: boolean; message: string }>;
   findCustomer(query: { domain: string | null; name: string }): Promise<CrmCustomer | null>;
+  /** خرید محصول/خدمت تریبون (نه توافق تهاتر داخلی). اختیاری تا API واقعی تأیید شود. */
+  getTribunePurchases?(query: { domain: string | null; name: string }): Promise<TribunePurchaseSnapshot>;
 }
+
+const purchasesUnknown = (): TribunePurchaseSnapshot => ({
+  status: "unknown",
+  purchaseCount: null,
+  totalAmountRials: null,
+  lastPurchaseAt: null,
+  serviceTypes: [],
+  purchaseContinuity: null,
+  customerStatus: null,
+  cooperationHistory: null,
+});
 
 export const offCrmAdapter: CrmAdapter = {
   enabled: false,
   ping: async () => ({ ok: false, message: "اتصال CRM خاموش است (تنظیمات ← اتصال CRM تریبون)" }),
   findCustomer: async () => null,
+  getTribunePurchases: async () => purchasesUnknown(),
 };
 
 /**
@@ -42,6 +57,26 @@ class HttpCrmAdapter implements CrmAdapter {
     if (!res.ok) throw new Error(`CRM ${res.status}`);
     const j = (await res.json()) as Partial<CrmCustomer> | null;
     return j?.id ? { id: String(j.id), name: String(j.name ?? ""), lastContactAt: j.lastContactAt ?? null, dealsCount: j.dealsCount ?? null } : null;
+  }
+  async getTribunePurchases(q: { domain: string | null; name: string }) {
+    const url = new URL(`${this.baseUrl}/customers/tribune-purchases`);
+    if (q.domain) url.searchParams.set("domain", q.domain); else url.searchParams.set("name", q.name);
+    const res = await fetch(url, { headers: this.headers(), signal: AbortSignal.timeout(5000) });
+    if (res.status === 404) {
+      return {
+        status: "none" as const,
+        purchaseCount: 0,
+        totalAmountRials: 0,
+        lastPurchaseAt: null,
+        serviceTypes: [],
+        purchaseContinuity: null,
+        customerStatus: null,
+        cooperationHistory: null,
+      };
+    }
+    if (!res.ok) return purchasesUnknown();
+    const j = (await res.json()) as Partial<TribunePurchaseSnapshot>;
+    return j?.status === "known" ? j as TribunePurchaseSnapshot : purchasesUnknown();
   }
 }
 

@@ -3,9 +3,9 @@ import { MAX_QUERIES, cleanQueries } from "./discovery/queries";
 
 describe("search phrase cap", () => {
   it("keeps up to 12 distinct phrases and drops duplicates and extras", () => {
-    expect(MAX_QUERIES).toBe(30);
-    const many = Array.from({ length: 40 }, (_, i) => `قطب-${i}-${i * 17 + 3}`);
-    expect(cleanQueries(many)).toHaveLength(30);
+    expect(MAX_QUERIES).toBe(50);
+    const many = Array.from({ length: 60 }, (_, i) => `قطب-${i}-${i * 17 + 3}`);
+    expect(cleanQueries(many)).toHaveLength(50);
     expect(cleanQueries(["کارت گرافیک", "کارت  گرافیک", "x"])).toEqual(["کارت گرافیک"]);
   });
 });
