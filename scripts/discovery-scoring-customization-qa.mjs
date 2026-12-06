@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/** اسکرین‌شات مودال سفارشی‌سازی امتیازدهی با Mock API */
+/** مودال سفارشی‌سازی امتیازدهی — Mock API، assertion و اسکرین‌شات */
 import { chromium } from "playwright";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -39,22 +39,65 @@ function installMocks(page, discoveryPayload) {
   });
 }
 
+async function assertModalScroll(page) {
+  const metrics = await page.evaluate(() => {
+    const dialog = document.querySelector('[role="dialog"]');
+    return { bodyOverflow: document.body.style.overflow, innerCount: dialog?.querySelectorAll(".overflow-y-auto").length ?? 0 };
+  });
+  if (metrics.bodyOverflow !== "hidden") throw new Error(`body scroll not locked: ${metrics.bodyOverflow}`);
+  if (metrics.innerCount !== 1) throw new Error(`expected 1 inner scroll area, got ${metrics.innerCount}`);
+}
+
+async function runFlow(page, suffix) {
+  await page.getByRole("button", { name: "امتیازدهی این جست‌وجو" }).click();
+  const dialog = page.getByRole("dialog", { name: "سفارشی‌سازی امتیازدهی" });
+  await dialog.waitFor();
+  await assertModalScroll(page);
+  await dialog.screenshot({ path: join(outDir, `modal-initial-${suffix}.png`) });
+  await page.getByText("خلاصهٔ انتخاب شما").waitFor({ state: "visible" });
+  await page.locator("#crit-need-btn").waitFor();
+  const needExpanded = await page.locator("#crit-need-btn").getAttribute("aria-expanded");
+  if (needExpanded === "true") throw new Error("need accordion should be closed on open");
+  await page.getByRole("button", { name: /بهترین تأمین‌کننده/ }).click();
+  await page.locator('section[aria-labelledby="rank-heading"]').getByRole("button", { name: "فرصت فروش", exact: true }).click();
+  await page.locator("#crit-seo-btn").click();
+  await page.locator('#crit-seo-panel [role="slider"]').first().focus();
+  await page.keyboard.press("ArrowLeft");
+  await page.locator("#crit-sales-btn").click();
+  await page.getByText("سابقهٔ خرید از تریبون", { exact: true }).first().scrollIntoViewIfNeeded();
+  await page.screenshot({ path: join(outDir, `modal-${suffix}-simple.png`) });
+  await page.getByRole("button", { name: "تنظیمات پیشرفته" }).click();
+  await page.locator("#crit-advanced-panel").waitFor({ state: "visible" });
+  await page.screenshot({ path: join(outDir, `modal-${suffix}-advanced.png`) });
+  await page.getByRole("button", { name: "انصراف", exact: true }).click();
+  await dialog.waitFor({ state: "hidden" });
+  await page.getByRole("button", { name: "امتیازدهی این جست‌وجو" }).click();
+  await dialog.waitFor();
+  await page.getByRole("button", { name: /فرصت فروش خدمات تریبون/ }).click();
+  await page.getByRole("button", { name: /^تأیید تنظیمات/ }).click();
+  await dialog.waitFor({ state: "hidden" });
+}
+
 async function main() {
   const payload = SCENARIOS.done();
-  payload.job.extras = {
-    discoveryRun: { goal: "sales_opportunity", goalLabel: "شناسایی بهترین فرصت فروش خدمات تریبون", rankBy: "sales_opportunity" },
-  };
+  payload.job.extras = { discoveryRun: { goal: "sales_opportunity", rankBy: "sales_opportunity" } };
   payload.features = { seoInsightsPhase2: true, seoInsightsPhase3: true };
   const browser = await chromium.launch();
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
   await installMocks(page, payload);
   await page.goto(`${base}/discovery?request=252`, { waitUntil: "domcontentloaded", timeout: 60_000 });
   await page.waitForSelector("text=کشف از وب", { timeout: 25_000 });
-  await page.getByRole("button", { name: "امتیازدهی این جست‌وجو" }).click();
-  await page.waitForSelector("text=سفارشی‌سازی امتیازدهی");
-  await page.screenshot({ path: join(outDir, "modal-desktop-light.png"), fullPage: true });
+  await runFlow(page, "desktop-light");
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.screenshot({ path: join(outDir, "modal-mobile-light.png"), fullPage: true });
+  const scoreBtn = page.getByRole("button", { name: "امتیازدهی این جست‌وجو" });
+  await scoreBtn.scrollIntoViewIfNeeded();
+  await scoreBtn.click();
+  const mobDialog = page.getByRole("dialog", { name: "سفارشی‌سازی امتیازدهی" });
+  await mobDialog.waitFor();
+  await assertModalScroll(page);
+  await mobDialog.screenshot({ path: join(outDir, "modal-initial-mobile-light.png") });
+  await page.keyboard.press("Escape");
+  await page.getByRole("dialog").waitFor({ state: "hidden" });
 
   const darkDesk = await browser.newContext({ viewport: { width: 1280, height: 900 }, colorScheme: "dark" });
   const dd = await darkDesk.newPage();
@@ -62,9 +105,7 @@ async function main() {
   await dd.goto(`${base}/discovery?request=252`, { waitUntil: "domcontentloaded", timeout: 60_000 });
   await dd.waitForSelector("text=کشف از وب", { timeout: 25_000 });
   await dd.getByRole("button", { name: "حالت تیره" }).first().click().catch(() => undefined);
-  await dd.getByRole("button", { name: "امتیازدهی این جست‌وجو" }).click();
-  await dd.waitForSelector("text=سفارشی‌سازی امتیازدهی");
-  await dd.screenshot({ path: join(outDir, "modal-desktop-dark.png"), fullPage: true });
+  await runFlow(dd, "desktop-dark");
   await darkDesk.close();
 
   const darkMob = await browser.newContext({ viewport: { width: 390, height: 844 }, colorScheme: "dark", isMobile: true });
@@ -73,13 +114,16 @@ async function main() {
   await dm.goto(`${base}/discovery?request=252`, { waitUntil: "domcontentloaded", timeout: 60_000 });
   await dm.waitForSelector("text=کشف از وب", { timeout: 25_000 });
   await dm.getByRole("button", { name: "حالت تیره" }).first().click().catch(() => undefined);
-  await dm.getByRole("button", { name: "امتیازدهی این جست‌وجو" }).click();
-  await dm.waitForSelector("text=سفارشی‌سازی امتیازدهی");
-  await dm.screenshot({ path: join(outDir, "modal-mobile-dark.png"), fullPage: true });
+  const dmScore = dm.getByRole("button", { name: "امتیازدهی این جست‌وجو" });
+  await dmScore.scrollIntoViewIfNeeded();
+  await dmScore.click();
+  const dmDialog = dm.getByRole("dialog", { name: "سفارشی‌سازی امتیازدهی" });
+  await dmDialog.waitFor();
+  await assertModalScroll(dm);
+  await dmDialog.screenshot({ path: join(outDir, "modal-initial-mobile-dark.png") });
   await darkMob.close();
-
   await browser.close();
-  console.log("Saved screenshots to", outDir);
+  console.log("QA assertions OK — screenshots in", outDir);
 }
 
 main().catch((e) => {
