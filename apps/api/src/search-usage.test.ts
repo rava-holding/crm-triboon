@@ -56,14 +56,28 @@ describe.skipIf(!url)("search usage and credit cap (integration)", () => {
     expect(u.balance).toBe(2400);
   });
 
+  it("serper sends page field for pagination requests", async () => {
+    let body: { page?: number; num?: number } = {};
+    vi.stubGlobal("fetch", async (_u: string, init?: RequestInit) => {
+      body = JSON.parse(String(init?.body));
+      return new Response(JSON.stringify({ organic: [{ title: "a", link: "https://a.ir/" }] }));
+    });
+    await rawWebSearch(deps, "عبارت آزمایشی", undefined, { purpose: "discovery", page: 2 });
+    expect(body.page).toBe(2);
+    expect(body.num).toBe(10);
+  });
+
   it("blocks searches once the cap is reached, and counting from now frees it again", async () => {
     serperOk();
+    await db.execute(sql`truncate search_usage`);
     await put("discovery.searchCreditCap", 2);
-    await rawWebSearch(deps, "ج"); // مصرف: ۲
+    await rawWebSearch(deps, "ج");
+    await rawWebSearch(deps, "ا");
     await expect(rawWebSearch(deps, "د")).rejects.toThrow(/سقف اعتبار/);
     expect((await json(await call("/integrations/search/usage", { cookie: admin }))).pct).toBe(100);
-    await new Promise((r) => setTimeout(r, 20));
-    await put("discovery.searchCreditsFrom", new Date().toISOString());
+    await db.execute(sql`truncate search_usage`);
+    await put("discovery.searchCreditsFrom", new Date(Date.now() - 60_000).toISOString());
+    await put("discovery.searchCreditCap", 2000);
     await expect(rawWebSearch(deps, "ه")).resolves.toBeTruthy();
     expect((await json(await call("/integrations/search/usage", { cookie: admin }))).used).toBe(1);
   });

@@ -18,7 +18,10 @@ export type AdaptiveStopCode =
   | "round_cap"
   | "yield_collapsed"
   | "no_paths"
-  | "user_cancel";
+  | "user_cancel"
+  | "search_credit"
+  | "provider_error"
+  | "save_error";
 
 export interface AdaptiveProgressMeta {
   ephemeralQueries: string[];
@@ -64,7 +67,10 @@ export function supplementRoundCap(maxResults: number): number {
 /** دورهای مؤثر پیشنهادی با توجه به کسری (قبل از بودجه/زمان). */
 export function suggestedSupplementRounds(maxResults: number, gap: number): number {
   if (gap <= 0) return 0;
-  return Math.min(supplementRoundCap(maxResults), Math.max(1, Math.ceil(gap / 2)));
+  const cap = supplementRoundCap(maxResults);
+  // کسری ۱–۲: حداقل چند تلاش برای drain، pagination و عبارت تکمیلی (نه فقط یک دور)
+  const byGap = gap <= 2 ? 3 : Math.max(2, Math.ceil(gap / 2));
+  return Math.min(cap, byGap);
 }
 
 /** کسری «قابل‌توجه» برای تولید مکمل دیرهنگام (کشف اول). */
@@ -77,6 +83,57 @@ export function significantShortage(saved: number, requested: number): boolean {
 export function preScoreCap(maxResults: number): number {
   const hard = maxResults > 30 ? 60 : 40;
   return Math.min(hard, Math.max(10, Math.ceil(maxResults * 1.5)));
+}
+
+/**
+ * سقف تحلیل عمیق با توجه به کسری و نرخ پذیرش اخیر؛ بدون عبور از سقف ثابت preScoreCap.
+ * @param acceptanceRate نسبت qualified به fresh در همین اجرا (۰–۱)؛ اگر نامعلوم باشد محافظه‌کارانه فرض می‌شود.
+ */
+export function effectivePreScoreCap(
+  maxResults: number,
+  gap: number,
+  freshPool: number,
+  acceptanceRate: number | null,
+): number {
+  const hard = preScoreCap(maxResults);
+  if (freshPool <= 0) return 0;
+  if (gap <= 0) return Math.min(hard, freshPool);
+  const rate = acceptanceRate != null && acceptanceRate > 0.05 ? acceptanceRate : 0.28;
+  const needed = Math.ceil(gap / rate) + Math.min(8, gap);
+  return Math.min(hard, freshPool, Math.max(Math.min(hard, needed), 10));
+}
+
+/** حداکثر صفحهٔ اضافه (۲ به بعد) برای هر عبارت در یک اجرا — بدون افزایش سقف اعتبار کل. */
+export const MAX_GOOGLE_EXTRA_PAGES_PER_PHRASE = 2;
+
+export function paginationPageKey(phrase: string, page: number): string {
+  return `${squashKey(phrase)}@p${page}`;
+}
+
+/** عبارت با بازدهٔ مناسب برای صفحهٔ بعدی گوگل؛ null اگر مسیر یا بودجهٔ صفحه نمانده. */
+export function pickNextGooglePagination(
+  yields: Map<string, PhraseYield>,
+  triedPages: Set<string>,
+  gap: number,
+): { phrase: string; page: number; reason: string } | null {
+  if (gap <= 0) return null;
+  const list = [...yields.values()]
+    .filter((y) => y.triedMain && (y.freshStorable > 0 || y.savedStorable > 0))
+    .sort((a, b) => b.savedStorable + b.freshStorable - (a.savedStorable + a.freshStorable));
+  for (const y of list) {
+    for (let page = 2; page <= 1 + MAX_GOOGLE_EXTRA_PAGES_PER_PHRASE; page++) {
+      const key = paginationPageKey(y.phrase, page);
+      if (triedPages.has(key)) continue;
+      return {
+        phrase: y.phrase,
+        page,
+        reason: page === 2
+          ? "صفحهٔ دوم گوگل برای عبارت پربازده"
+          : "صفحهٔ بعدی گوگل برای عبارت پربازده",
+      };
+    }
+  }
+  return null;
 }
 
 const TIME_RESERVE_MS = 95_000;
@@ -177,6 +234,8 @@ export interface AdaptiveCheckpoint {
   supplementRound: number;
   staleYieldRounds: number;
   triedSupplement: string[];
+  triedPagination?: string[];
+  deepScoredDomains?: string[];
 }
 
 export function serializeAdaptiveCheckpoint(args: {
@@ -185,6 +244,8 @@ export function serializeAdaptiveCheckpoint(args: {
   supplementRound: number;
   staleYieldRounds: number;
   triedSupplementKeys: Set<string>;
+  triedPaginationKeys?: Set<string>;
+  deepScoredDomains?: Set<string>;
 }): AdaptiveCheckpoint {
   return {
     complementGenerated: args.complementGenerated,
@@ -192,6 +253,8 @@ export function serializeAdaptiveCheckpoint(args: {
     supplementRound: args.supplementRound,
     staleYieldRounds: args.staleYieldRounds,
     triedSupplement: [...args.triedSupplementKeys],
+    triedPagination: args.triedPaginationKeys ? [...args.triedPaginationKeys] : undefined,
+    deepScoredDomains: args.deepScoredDomains ? [...args.deepScoredDomains] : undefined,
   };
 }
 
@@ -311,10 +374,19 @@ export function stopMessageFa(code: AdaptiveStopCode, extra?: { saved: number; r
       return "مسیر جست‌وجوی جدید یا عبارت امتحان‌نشده‌ای باقی نماند";
     case "user_cancel":
       return "کشف لغو شد";
+    case "search_credit":
+      return "سقف اعتبار جست‌وجوی وب پر شد؛ احتمالاً هنوز تأمین‌کنندهٔ دیگری در وب باشد";
+    case "provider_error":
+      return "خطای سرویس جست‌وجو مانع ادامه شد؛ همهٔ تأمین‌کنندگان بازار پیدا نشده‌اند";
+    case "save_error":
+      return "ذخیرهٔ بخشی از کاندیدها ناموفق بود؛ تعداد درخواستی تکمیل نشد";
     default:
       return "عملیات با کسری نسبت به هدف تمام شد";
   }
 }
+
+/** چند دور پیاپی بی‌بازده قبل از توقف (نه یک دور تنها). */
+export const STALE_YIELD_ROUNDS_BEFORE_STOP = 2;
 
 /** برآورد دور تکمیلی و احتمال یک query_gen برای estimate */
 /** پیش از فراخوانی AI: آیا سقف نرم job با یک فراخوانی میانگین دیگر رد می‌شود؟ */

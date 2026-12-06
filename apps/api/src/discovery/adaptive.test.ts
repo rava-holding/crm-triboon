@@ -7,6 +7,7 @@ import {
   estimateAdaptiveCalls,
   initPhraseYields,
   pickNextSupplementPhrase,
+  effectivePreScoreCap,
   preScoreCap,
   significantShortage,
   supplementRoundCap,
@@ -46,6 +47,15 @@ describe("preScoreCap", () => {
   it("raises cap for large quotas", () => {
     expect(preScoreCap(10)).toBe(15);
     expect(preScoreCap(50)).toBe(60);
+  });
+});
+
+describe("effectivePreScoreCap", () => {
+  it("widens pre-score pool for moderate gap below hard cap", () => {
+    const idle = effectivePreScoreCap(30, 0, 100, 0.28);
+    const active = effectivePreScoreCap(30, 5, 100, 0.28);
+    expect(active).toBe(23);
+    expect(active).toBeLessThan(idle);
   });
 });
 
@@ -109,6 +119,11 @@ describe("significantShortage", () => {
 describe("suggestedSupplementRounds", () => {
   it("never exceeds hard cap", () => {
     expect(suggestedSupplementRounds(50, 40)).toBeLessThanOrEqual(8);
+  });
+
+  it("allows multiple rounds for tiny gap", () => {
+    expect(suggestedSupplementRounds(30, 1)).toBe(3);
+    expect(suggestedSupplementRounds(30, 2)).toBe(3);
   });
 });
 
