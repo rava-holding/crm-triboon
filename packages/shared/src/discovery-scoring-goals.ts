@@ -33,7 +33,7 @@ export const DISCOVERY_GOAL_HINTS: Record<DiscoveryGoalId, string> = {
   best_supplier: "سابقهٔ تماس، توافق و تطابق محصول مهم‌تر از سیگنال سئو.",
   sales_opportunity: "اولویت تحلیل تکمیلی و امتیاز فروش؛ بدون افزایش سقف هزینه.",
   cooperation_history: "تأمین‌کنندگانی که قبلاً پاسخگو و همکار بوده‌اند.",
-  custom: "وزن‌ها را خودتان تنظیم می‌کنید؛ snapshot همان لحظه ذخیره می‌شود.",
+  custom: "وزن‌ها را خودتان تنظیم کرده‌اید؛ فقط برای همین اجرای کشف اعمال می‌شود.",
 };
 
 export const DISCOVERY_GOAL_LABELS: Record<DiscoveryGoalId, string> = {

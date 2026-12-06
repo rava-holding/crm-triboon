@@ -225,14 +225,40 @@ function useLayer(open: boolean, onClose: () => void, box?: React.RefObject<HTML
   }, [open, box]);
 }
 
-export function Modal({ open, onClose, children, wide = false, label }: { open: boolean; onClose: () => void; children: ReactNode; wide?: boolean; label?: string }) {
+export function Modal({
+  open,
+  onClose,
+  children,
+  wide = false,
+  label,
+  fixedChrome = false,
+  panelClassName = "",
+}: {
+  open: boolean;
+  onClose: () => void;
+  children: ReactNode;
+  wide?: boolean;
+  label?: string;
+  fixedChrome?: boolean;
+  panelClassName?: string;
+}) {
   const box = useRef<HTMLDivElement>(null);
   useLayer(open, onClose, box);
+  useEffect(() => {
+    if (!open || !fixedChrome) return;
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => { document.body.style.overflow = prev; };
+  }, [open, fixedChrome]);
+  const width = wide ? "sm:max-w-2xl" : "sm:max-w-lg";
+  const shell = fixedChrome
+    ? `relative flex max-h-[min(92dvh,100dvh)] w-full flex-col overflow-hidden rounded-t-3xl outline-none border border-navy/10 bg-panel shadow-2xl sm:rounded-3xl ${wide ? "sm:max-w-[42rem]" : "sm:max-w-lg"} ${panelClassName}`
+    : `relative max-h-[92dvh] w-full overflow-y-auto rounded-t-3xl outline-none border border-navy/10 bg-panel p-5 shadow-2xl sm:rounded-3xl sm:p-6 ${width} ${panelClassName}`;
   return (
     <AnimatePresence>
       {open && (
         <motion.div
-          className="fixed inset-0 z-[90] flex items-end justify-center bg-slate-950/45 backdrop-blur-[3px] sm:items-center sm:p-6"
+          className="fixed inset-0 z-[90] flex items-end justify-center bg-slate-950/45 backdrop-blur-[3px] sm:items-center sm:p-4 sm:pb-[max(1rem,env(safe-area-inset-bottom))]"
           initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
           onMouseDown={(e) => e.target === e.currentTarget && onClose()}
         >
@@ -242,11 +268,13 @@ export function Modal({ open, onClose, children, wide = false, label }: { open: 
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 40, scale: 0.97 }}
             transition={{ type: "spring", stiffness: 340, damping: 32 }}
-            className={`relative max-h-[92dvh] w-full overflow-y-auto rounded-t-3xl outline-none border border-navy/10 bg-panel p-5 shadow-2xl sm:rounded-3xl sm:p-6 ${wide ? "sm:max-w-2xl" : "sm:max-w-lg"}`}
+            className={shell}
           >
-            <button onClick={onClose} aria-label="بستن" className="absolute left-4 top-4 grid size-8 place-items-center rounded-full bg-surface text-mist transition hover:bg-navy/10 hover:text-navy">
-              <X size={16} />
-            </button>
+            {!fixedChrome && (
+              <button type="button" onClick={onClose} aria-label="بستن" className="absolute left-4 top-4 grid size-8 place-items-center rounded-full bg-surface text-mist transition hover:bg-navy/10 hover:text-navy">
+                <X size={16} />
+              </button>
+            )}
             {children}
           </motion.div>
         </motion.div>
