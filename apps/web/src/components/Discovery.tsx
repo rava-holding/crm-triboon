@@ -6,7 +6,7 @@ import { useNavigate, useSearchParams, Link } from "react-router";
 import { ArrowLeftRight, BarChart3, ChevronDown, CircleAlert, Pencil, Bookmark, CalendarClock, Check, CheckCheck, ClipboardList, ExternalLink, Globe, Ban, EyeOff, ListChecks, ListPlus, Loader2, LogOut, Package, Radar, RefreshCw, Search, Sparkles, Undo2, Users, Wallet, X } from "lucide-react";
 import { DiscoveryResultMenu, type DiscoveryMenuItem } from "./DiscoveryResultMenu";
 import { UnpipelineModal } from "./UnpipelineModal";
-import { PRIORITY_LABELS, stageById, isActivePipelineLead, faNum, requestInfoGap, fmtShort, formatJalali, isoToJalali, aiCriteria, compareDiscoveryListItems, compareDiscoveryBySalesOpportunity, defaultScoringConfig, DISCOVERY_ORIGIN_CARD_LABEL, DISCOVERY_ORIGIN_FILTER_LABEL, hasDiscoveryNeedEvidence, type BarterEligibilityStatus, type DiscoveryActiveOwner, type DiscoveryJobHistoryItem, type DiscoveryLandingDto, type BarterOrg, type BreakdownItem, type CandidateOrigin, type JobCostDetail, type JobProgress, type CandidateDto, type CompanyProfileDto, type RequestDetailDto, type RequestItemDto, type ScoringOverrides, type SeoAnalysisReport, type SeoDiscoveryScores, type SeoFacts, type SmartSalesRecommendation } from "@triboon/shared";
+import { PRIORITY_LABELS, stageById, isActivePipelineLead, faNum, requestInfoGap, fmtShort, formatJalali, isoToJalali, aiCriteria, compareDiscoveryListItems, compareDiscoveryByRunRank, compareDiscoveryBySalesOpportunity, defaultScoringConfig, DISCOVERY_RANK_LABELS, DISCOVERY_ORIGIN_CARD_LABEL, DISCOVERY_ORIGIN_FILTER_LABEL, hasDiscoveryNeedEvidence, rankByFromMeta, type BarterEligibilityStatus, type DiscoveryActiveOwner, type DiscoveryGoalId, type DiscoveryJobHistoryItem, type DiscoveryLandingDto, type DiscoveryRunMeta, type BarterOrg, type BreakdownItem, type CandidateOrigin, type JobCostDetail, type JobProgress, type CandidateDto, type CompanyProfileDto, type RequestDetailDto, type RequestItemDto, type ScoringOverrides, type SeoAnalysisReport, type SeoDiscoveryScores, type SeoFacts, type SmartSalesRecommendation } from "@triboon/shared";
 import { SeoAnalysisPanel } from "./SeoAnalysisPanel";
 import { SeoDiscoveryScoresPanel } from "./SeoDiscoveryScoresPanel";
 import { SmartSalesPanel } from "./SmartSalesPanel";
@@ -232,12 +232,22 @@ export default function Discovery() {
     const matchOrigin = (o?: CandidateOrigin) => originFilter === "all" || o === originFilter;
     const visiblePending = pending.filter((it) => it.kind === "web" && matchOrigin(it.c.origin) && matchBarter(it));
     const visibleInternal = originFilter === "all" || originFilter === "internal" ? internalRows.filter(matchBarter) : [];
+    const runRankBy = rankByFromMeta((eff.config?.discoveryRun ?? web.data?.job?.extras?.discoveryRun) as DiscoveryRunMeta | undefined);
     const sortable = [...visiblePending, ...visibleInternal, ...addedWeb.filter(matchBarter)].sort((a, b) => {
-      if (phase2 && sortMode === "sales_opportunity") {
-        return compareDiscoveryBySalesOpportunity(
-          { kind: a.kind === "internal" ? "internal" : a.kind === "added" ? "added" : "web", score: a.score, origin: a.kind === "web" ? a.c.origin : a.kind === "internal" ? "internal" : undefined, discoveryScores: a.kind === "web" ? a.c.discoveryScores : null },
-          { kind: b.kind === "internal" ? "internal" : b.kind === "added" ? "added" : "web", score: b.score, origin: b.kind === "web" ? b.c.origin : b.kind === "internal" ? "internal" : undefined, discoveryScores: b.kind === "web" ? b.c.discoveryScores : null },
-        );
+      const wrap = (it: ListItem) => ({
+        kind: it.kind === "internal" ? "internal" as const : it.kind === "added" ? "added" as const : "web" as const,
+        score: it.score,
+        origin: it.kind === "web" ? it.c.origin : it.kind === "internal" ? "internal" as const : undefined,
+        discoveryScores: it.kind === "web" ? it.c.discoveryScores : null,
+      });
+      if (phase2) {
+        const rb = sortMode === "sales_opportunity" ? "sales_opportunity" as const : runRankBy;
+        if (rb !== "need_match") {
+          const c = compareDiscoveryByRunRank(wrap(a), wrap(b), rb);
+          if (c !== 0) return c;
+        }
+      } else if (sortMode === "sales_opportunity") {
+        return compareDiscoveryBySalesOpportunity(wrap(a), wrap(b));
       }
       return compareDiscoveryListItems(
         { kind: a.kind === "internal" ? "internal" : a.kind === "added" ? "added" : "web", score: a.score, origin: a.kind === "web" ? a.c.origin : a.kind === "internal" ? "internal" : undefined },
@@ -246,7 +256,7 @@ export default function Discovery() {
     });
     const sortedRejected = [...rejectedWeb].sort((a, b) => b.score - a.score);
     return { items: [...sortable, ...sortedRejected], displayCounts };
-  }, [web.data?.job?.status, web.data?.candidates, web.data?.added, web.data?.rejected, web.data?.hidden, web.data?.features, cands.data, debounced, originFilter, jobFilter, sortMode, barterFilter]);
+  }, [web.data?.job?.status, web.data?.candidates, web.data?.added, web.data?.rejected, web.data?.hidden, web.data?.features, web.data?.job?.extras, cands.data, debounced, originFilter, jobFilter, sortMode, barterFilter, eff.config?.discoveryRun]);
 
   // ردیف‌های اضافه‌شده به پایپ‌لاین قابل انتخاب نیستند
   const selectable = useMemo(() => {
@@ -575,6 +585,11 @@ export default function Discovery() {
                     className={`rounded-full px-2 py-0.5 text-[10px] font-black transition ${originFilter === "hidden" ? "bg-vio text-ink" : "bg-surface text-mist hover:text-navy"}`}>
                     حذف‌شده‌ها ({faNum(hiddenCount)})
                   </button>
+                )}
+                {(eff.config?.discoveryRun?.goalLabel || web.data.job?.extras?.discoveryRun?.goalLabel) && (
+                  <span className="rounded-full bg-mint/15 px-2 py-0.5 text-[10px] font-black text-mint-deep" title={DISCOVERY_RANK_LABELS[(eff.config?.discoveryRun?.rankBy ?? web.data.job?.extras?.discoveryRun?.rankBy) as keyof typeof DISCOVERY_RANK_LABELS] ?? ""}>
+                    {eff.config?.discoveryRun?.goalLabel ?? web.data.job?.extras?.discoveryRun?.goalLabel}
+                  </span>
                 )}
                 {web.data.features?.seoInsightsPhase2 && originFilter !== "hidden" && (
                   <>
@@ -998,6 +1013,7 @@ interface WebState {
     estimate: { usdTypical?: number } | null; costUsd: number | null; cost?: JobCostDetail | null; runs?: { source: string; found: number; error: string | null }[];
     planned?: string[]; progress?: JobProgress | null; partialRun?: boolean; partialReason?: string | null;
     startedAt: string; finishedAt: string | null; startedByName?: string | null;
+    extras?: { extraQueries?: string[]; fetchSites?: boolean; discoveryRun?: { goal?: DiscoveryGoalId; goalLabel?: string; rankBy?: string } | null } | null;
   } | null;
   rejected: { id: number; name: string; domain: string; city: string | null; score: number }[];
   added: { id: string; name: string; domain: string; city: string | null; score: number; supplierId: string | null; leadId: string | null; leadStage: string | null; leadOwnerName?: string | null }[];

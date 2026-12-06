@@ -1,0 +1,265 @@
+import type { BreakdownItem, CriterionKind, ScoringConfig, ScoringOverrides } from "./scoring";
+import {
+  DEFAULT_SEO_DISCOVERY_SCORE_WEIGHTS,
+  type SeoDiscoveryScoreWeights,
+} from "./seo-discovery-score-config";
+import type { SeoDiscoveryScores } from "./seo-discovery-scores";
+import { compareDiscoveryBySalesOpportunity, type DiscoverySortablePhase2 } from "./seo-discovery-scores";
+import type { DiscoverySortable } from "./discovery-display";
+
+export const DISCOVERY_GOAL_IDS = [
+  "balanced",
+  "best_supplier",
+  "sales_opportunity",
+  "cooperation_history",
+  "custom",
+] as const;
+export type DiscoveryGoalId = (typeof DISCOVERY_GOAL_IDS)[number];
+
+export const DISCOVERY_RANK_BY = ["need_match", "sales_opportunity", "balanced"] as const;
+export type DiscoveryRankBy = (typeof DISCOVERY_RANK_BY)[number];
+
+export interface DiscoveryRunMeta {
+  goal?: DiscoveryGoalId;
+  goalLabel?: string;
+  rankBy?: DiscoveryRankBy;
+  seoDiscoveryWeights?: SeoDiscoveryScoreWeights;
+  /** کلیدهای فاز ۲: internal، technical، external، google، needFit، commercial، … */
+  disableSeoDiscovery?: string[];
+}
+
+export const DISCOVERY_GOAL_HINTS: Record<DiscoveryGoalId, string> = {
+  balanced: "تطابق نیاز و فرصت فروش با وزن‌های متعادل؛ همان رفتار آشنای پیش‌فرض.",
+  best_supplier: "سابقهٔ تماس، توافق و تطابق محصول مهم‌تر از سیگنال سئو.",
+  sales_opportunity: "اولویت تحلیل تکمیلی و امتیاز فروش؛ بدون افزایش سقف هزینه.",
+  cooperation_history: "تأمین‌کنندگانی که قبلاً پاسخگو و همکار بوده‌اند.",
+  custom: "وزن‌ها را خودتان تنظیم می‌کنید؛ snapshot همان لحظه ذخیره می‌شود.",
+};
+
+export const DISCOVERY_GOAL_LABELS: Record<DiscoveryGoalId, string> = {
+  balanced: "کشف متعادل",
+  best_supplier: "پیدا کردن بهترین تأمین‌کننده",
+  sales_opportunity: "شناسایی بهترین فرصت فروش خدمات تریبون",
+  cooperation_history: "اولویت مشتریان دارای سابقه همکاری",
+  custom: "تنظیم کاملاً سفارشی",
+};
+
+export const DISCOVERY_RANK_LABELS: Record<DiscoveryRankBy, string> = {
+  need_match: "تطابق نیاز",
+  sales_opportunity: "فرصت فروش",
+  balanced: "ترکیب متعادل تطابق و فرصت فروش",
+};
+
+type GoalPreset = {
+  rankBy: DiscoveryRankBy;
+  seoWeights: SeoDiscoveryScoreWeights;
+  weightByKind: Partial<Record<CriterionKind, number>>;
+  disableKinds?: CriterionKind[];
+};
+
+const GOAL_PRESETS: Record<Exclude<DiscoveryGoalId, "custom">, GoalPreset> = {
+  balanced: {
+    rankBy: "balanced",
+    seoWeights: DEFAULT_SEO_DISCOVERY_SCORE_WEIGHTS,
+    weightByKind: {},
+  },
+  best_supplier: {
+    rankBy: "need_match",
+    seoWeights: DEFAULT_SEO_DISCOVERY_SCORE_WEIGHTS,
+    weightByKind: {
+      product_match: 50,
+      ai: 35,
+      answer_rate: 32,
+      deal_history: 28,
+      cooperation: 22,
+      multi_source: 12,
+      source_rank: 14,
+      seo_activity: 8,
+      crm_history: 12,
+    },
+  },
+  sales_opportunity: {
+    rankBy: "sales_opportunity",
+    seoWeights: {
+      seoHealth: { internal: 0.2, technical: 0.2, external: 0.35, google: 0.25 },
+      salesOpportunity: { needFit: 0.15, commercial: 0.28, tribuneServiceGap: 0.42, purchaseContext: 0.15 },
+    },
+    weightByKind: {
+      product_match: 22,
+      ai: 18,
+      seo_activity: 28,
+      answer_rate: 8,
+      deal_history: 6,
+      cooperation: 6,
+      source_rank: 10,
+    },
+  },
+  cooperation_history: {
+    rankBy: "need_match",
+    seoWeights: DEFAULT_SEO_DISCOVERY_SCORE_WEIGHTS,
+    weightByKind: {
+      answer_rate: 45,
+      deal_history: 42,
+      cooperation: 28,
+      product_match: 22,
+      crm_history: 30,
+      recency: 12,
+      contact_ready: 14,
+      seo_activity: 5,
+      ai: 15,
+    },
+  },
+};
+
+/** گروه‌بندی معیارهای پروفایل در UI سفارشی‌سازی */
+export const PROFILE_CRITERION_UI_GROUPS: { id: string; label: string; kinds: CriterionKind[] }[] = [
+  { id: "need_fit", label: "تطابق با نیاز", kinds: ["product_match", "ai", "keyword"] },
+  { id: "google_perf", label: "عملکرد در گوگل", kinds: ["source_rank", "multi_source", "source_trust"] },
+  {
+    id: "cooperation_history",
+    label: "سوابق تماس، همکاری و خرید",
+    kinds: ["answer_rate", "cooperation", "deal_history", "recency", "contact_ready", "crm_history", "partner"],
+  },
+  {
+    id: "commercial",
+    label: "ظرفیت تجاری و فرصت فروش (موتور پروفایل)",
+    kinds: ["seo_activity", "site_signal", "city"],
+  },
+];
+
+export function parseDiscoveryRunMeta(raw: unknown): DiscoveryRunMeta | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const o = raw as Record<string, unknown>;
+  const goal = DISCOVERY_GOAL_IDS.includes(o.goal as DiscoveryGoalId) ? (o.goal as DiscoveryGoalId) : undefined;
+  const rankBy = DISCOVERY_RANK_BY.includes(o.rankBy as DiscoveryRankBy) ? (o.rankBy as DiscoveryRankBy) : undefined;
+  const disableSeoDiscovery = Array.isArray(o.disableSeoDiscovery)
+    ? o.disableSeoDiscovery.filter((x): x is string => typeof x === "string").slice(0, 20)
+    : undefined;
+  let seoDiscoveryWeights: SeoDiscoveryScoreWeights | undefined;
+  if (o.seoDiscoveryWeights && typeof o.seoDiscoveryWeights === "object") {
+    seoDiscoveryWeights = (o.seoDiscoveryWeights as SeoDiscoveryScoreWeights);
+  }
+  const goalLabel = typeof o.goalLabel === "string" ? o.goalLabel.slice(0, 80) : undefined;
+  if (!goal && !rankBy && !seoDiscoveryWeights && !disableSeoDiscovery?.length) return undefined;
+  return { goal, rankBy, seoDiscoveryWeights, disableSeoDiscovery, goalLabel };
+}
+
+export function effectiveSeoDiscoveryWeights(
+  run: DiscoveryRunMeta | undefined,
+  fallback: SeoDiscoveryScoreWeights,
+): { weights: SeoDiscoveryScoreWeights; disabled: Set<string> } {
+  const base = run?.seoDiscoveryWeights ?? fallback;
+  const disabled = new Set(run?.disableSeoDiscovery ?? []);
+  const zero = (key: string, v: number) => (disabled.has(key) ? 0 : v);
+  return {
+    disabled,
+    weights: {
+      seoHealth: {
+        internal: zero("internal", base.seoHealth.internal),
+        technical: zero("technical", base.seoHealth.technical),
+        external: zero("external", base.seoHealth.external),
+        google: zero("google", base.seoHealth.google),
+      },
+      salesOpportunity: {
+        needFit: zero("needFit", base.salesOpportunity.needFit),
+        commercial: zero("commercial", base.salesOpportunity.commercial),
+        tribuneServiceGap: zero("tribuneServiceGap", base.salesOpportunity.tribuneServiceGap),
+        purchaseContext: zero("purchaseContext", base.salesOpportunity.purchaseContext),
+      },
+    },
+  };
+}
+
+/** پیش‌فرض هدف برای همین اجرا؛ روی پروفایل پایه اعمال می‌شود و در snapshot ذخیره می‌گردد. */
+export function discoveryGoalOverrides(goal: DiscoveryGoalId, base: ScoringConfig): ScoringOverrides {
+  if (goal === "custom") return { discoveryRun: { goal: "custom", goalLabel: DISCOVERY_GOAL_LABELS.custom } };
+  const preset = GOAL_PRESETS[goal];
+  const weights: Record<string, number> = {};
+  const disable: string[] = [];
+  for (const c of base.criteria) {
+    const w = preset.weightByKind[c.kind];
+    if (w != null && w !== c.weight) weights[c.id] = w;
+    if (preset.disableKinds?.includes(c.kind) && c.enabled) disable.push(c.id);
+  }
+  return {
+    ...(Object.keys(weights).length ? { weights } : {}),
+    ...(disable.length ? { disable } : {}),
+    discoveryRun: {
+      goal,
+      goalLabel: DISCOVERY_GOAL_LABELS[goal],
+      rankBy: preset.rankBy,
+      seoDiscoveryWeights: preset.seoWeights,
+    },
+  };
+}
+
+export function mergeDiscoveryRunIntoOverrides(
+  prev: ScoringOverrides,
+  patch: Partial<DiscoveryRunMeta> & { goal?: DiscoveryGoalId },
+): ScoringOverrides {
+  return {
+    ...prev,
+    discoveryRun: {
+      ...prev.discoveryRun,
+      ...patch,
+      goalLabel: patch.goal ? DISCOVERY_GOAL_LABELS[patch.goal] : patch.goalLabel ?? prev.discoveryRun?.goalLabel,
+    },
+  };
+}
+
+const composite = (need: number, sales: number | null) => (sales == null ? need : need * 0.5 + sales * 0.5);
+
+/** مرتب‌سازی قطعی بر اساس اولویت انتخاب‌شده در snapshot همان اجرا. */
+export function compareDiscoveryByRunRank(
+  a: DiscoverySortablePhase2,
+  b: DiscoverySortablePhase2,
+  rankBy: DiscoveryRankBy,
+): number {
+  if (rankBy === "sales_opportunity") return compareDiscoveryBySalesOpportunity(a, b);
+  const needA = a.score;
+  const needB = b.score;
+  const salesA = a.discoveryScores?.salesOpportunityScore ?? null;
+  const salesB = b.discoveryScores?.salesOpportunityScore ?? null;
+  if (rankBy === "balanced") {
+    const ca = composite(needA, salesA);
+    const cb = composite(needB, salesB);
+    if (cb !== ca) return cb > ca ? 1 : -1;
+    return needB - needA;
+  }
+  if (needB !== needA) return needB - needA;
+  if (salesB != null && salesA != null && salesB !== salesA) return salesB - salesA;
+  return 0;
+}
+
+export type DiscoveryRunSortable = DiscoverySortable & {
+  discoveryScores?: SeoDiscoveryScores | null;
+};
+
+export function rankByFromMeta(meta: DiscoveryRunMeta | undefined): DiscoveryRankBy {
+  return meta?.rankBy ?? "need_match";
+}
+
+/** همان تعداد کاندید برای تحلیل تکمیلی؛ فقط ترتیب برای هدف فرصت فروش (پروکسی breakdown، بدون سقف جدید). */
+export function prioritizeForSupplementalAnalysis<T extends { score: number; breakdown: BreakdownItem[] }>(
+  cfg: ScoringConfig,
+  ranked: T[],
+): T[] {
+  const goal = cfg.discoveryRun?.goal;
+  const rankBy = cfg.discoveryRun?.rankBy ?? "need_match";
+  if (goal !== "sales_opportunity" && rankBy !== "sales_opportunity") return ranked;
+  const proxy = (t: T) => {
+    let p = t.score * 0.35;
+    for (const b of t.breakdown) {
+      if (b.skipped) continue;
+      if (b.kind === "seo_activity") p += b.points * 1.5;
+      if (b.kind === "site_signal") p += b.points * 0.8;
+      if (b.kind === "multi_source") p += b.points * 0.5;
+    }
+    return p;
+  };
+  return [...ranked].sort((a, b) => proxy(b) - proxy(a));
+}
+
+export function shouldPrioritizeSalesSupplemental(cfg: ScoringConfig): boolean {
+  return cfg.discoveryRun?.goal === "sales_opportunity" || cfg.discoveryRun?.rankBy === "sales_opportunity";
+}

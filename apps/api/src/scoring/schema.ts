@@ -15,4 +15,14 @@ export const OverridesSchema = z.object({
   excludeDomains: z.array(z.string().max(100)).max(100).optional(),
   fetchSites: z.boolean().optional(),
   maxResults: z.number().int().min(1).max(200).optional(),
+  discoveryRun: z.object({
+    goal: z.enum(["balanced", "best_supplier", "sales_opportunity", "cooperation_history", "custom"]).optional(),
+    goalLabel: z.string().max(80).optional(),
+    rankBy: z.enum(["need_match", "sales_opportunity", "balanced"]).optional(),
+    seoDiscoveryWeights: z.object({
+      seoHealth: z.object({ internal: z.number(), technical: z.number(), external: z.number(), google: z.number() }),
+      salesOpportunity: z.object({ needFit: z.number(), commercial: z.number(), tribuneServiceGap: z.number(), purchaseContext: z.number() }),
+    }).optional(),
+    disableSeoDiscovery: z.array(z.string().max(40)).max(20).optional(),
+  }).optional(),
 });

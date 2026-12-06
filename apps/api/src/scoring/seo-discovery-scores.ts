@@ -1,9 +1,12 @@
 import {
   buildSmartSalesRecommendation,
   computeSeoDiscoveryScores,
+  effectiveSeoDiscoveryWeights,
   parseBarterEligibilityRules,
   parseSeoDiscoveryScoreWeights,
   SEO_DISCOVERY_WEIGHT_SETTING_KEY,
+  sanitizeConfig,
+  type ScoringConfig,
   type SeoDiscoveryScores,
   type SmartSalesRecommendation,
   type TribunePurchaseSnapshot,
@@ -42,12 +45,15 @@ export async function attachSeoDiscoveryScores(
   deps: AppDeps,
   requestId: number,
   raws: RawCandidate[],
+  opts?: { scoringConfig?: ScoringConfig },
 ): Promise<void> {
   if (!raws.length) return;
   const rulesRaw = await readSetting(deps.db, "discovery.barterEligibilityRules");
   const barterRules = parseBarterEligibilityRules(rulesRaw);
   const weightsRaw = await readSetting(deps.db, SEO_DISCOVERY_WEIGHT_SETTING_KEY);
-  const scoreWeights = parseSeoDiscoveryScoreWeights(weightsRaw);
+  const globalWeights = parseSeoDiscoveryScoreWeights(weightsRaw);
+  const cfg = opts?.scoringConfig ? sanitizeConfig(opts.scoringConfig) : undefined;
+  const { weights: scoreWeights, disabled } = effectiveSeoDiscoveryWeights(cfg?.discoveryRun, globalWeights);
   const phase3 = (await readSetting(deps.db, "discovery.seoInsightsPhase3")) === true;
   const need = await loadNeed(deps.db, requestId);
   const domains = [...new Set(raws.map((r) => r.domain).filter(Boolean))];
@@ -71,6 +77,7 @@ export async function attachSeoDiscoveryScores(
       barterRules,
       doNotContact: dncByDomain.get(raw.domain),
       weights: scoreWeights,
+      disabledSeoDiscovery: [...disabled],
     });
     raw.discoveryScores = scores;
     if (phase3) {

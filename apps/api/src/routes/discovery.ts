@@ -26,6 +26,7 @@ import { loadNeed } from "../scoring/need";
 import { suggestFromLeads } from "../catalog/tagging";
 import { MAX_QUERIES } from "../discovery/queries";
 import { attachSeoFacts } from "../scoring/seo";
+import { attachSeoDiscoveryScores } from "../scoring/seo-discovery-scores";
 import { attachAiAnswers, attachSiteText, buildFacts, rankAll, type RawCandidate } from "../scoring/rank";
 import { asc } from "drizzle-orm";
 import { ARCHIVED_MSG } from "./requests";
@@ -478,6 +479,9 @@ export function discoveryRoutes(deps: AppDeps) {
       const phase4SiteTextMatch = (await readSetting(db, "discovery.rankIncludeSiteInTextMatch")) === true;
       const phase4TieBreak = (await readSetting(db, "discovery.rankTieBreakers")) === true;
       const buildOpts = { includeRelevantSiteInTextMatch: phase4SiteTextMatch };
+      if ((await readSetting(db, "discovery.seoInsightsPhase2")) === true) {
+        await attachSeoDiscoveryScores(deps, requestId, raws, { scoringConfig: cfg }).catch(() => undefined);
+      }
       const facts = await buildFacts(deps, requestId, raws, buildOpts);
       const ranked = rankAll(cfg, raws, facts, { keepExcluded: true, tieBreakers: phase4TieBreak });
       const byDomain = new Map(ranked.map((r) => [r.raw.domain, r]));
@@ -603,7 +607,14 @@ export function discoveryRoutes(deps: AppDeps) {
           estimate: job.estimate ?? null,
           costUsd: costDetail?.displayUsd ?? (job.costUsd != null ? Number(job.costUsd) : null),
           cost: costDetail,
-          extras: job.profileSnapshot ? { extraQueries: sanitizeConfig(job.profileSnapshot).extraQueries, fetchSites: sanitizeConfig(job.profileSnapshot).fetchSites } : null,
+          extras: job.profileSnapshot ? (() => {
+            const snap = sanitizeConfig(job.profileSnapshot);
+            return {
+              extraQueries: snap.extraQueries,
+              fetchSites: snap.fetchSites,
+              discoveryRun: snap.discoveryRun ?? null,
+            };
+          })() : null,
           startedAt: job.startedAt.toISOString(), finishedAt: job.finishedAt?.toISOString() ?? null,
           startedByName: jobStartedName,
         } : null,
