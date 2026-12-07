@@ -207,7 +207,7 @@ describe.skipIf(!url)("discovery queue, parallel sources, ranking, clarification
 
   it("asks all candidates in batches of 10 and ranks sites with a CRM history criterion", async () => {
     mockNetwork();
-    await setKey("crm.enabled", true); await setKey("crm.baseUrl", "https://crm.test"); await setKey("crm.apiToken", "tok");
+    await setKey("crm.enabled", true); await setKey("crm.liveHttpEnabled", true); await setKey("crm.baseUrl", "https://crm.test"); await setKey("crm.apiToken", "tok");
     crmKnown = new Set(["shop-1.ir"]);
     const mkShops = (p: string) => Array.from({ length: 15 }, (_, i) => ({ name: `${p}${i}`, domain: `${p.toLowerCase()}-${i + 1}.ir` }));
     searches["a/model-a"] = { cite: ["https://shop-1.ir/"], shops: mkShops("Shop") };
@@ -596,7 +596,7 @@ describe.skipIf(!url)("discovery queue, parallel sources, ranking, clarification
     const d = await finished(id);
     const p = d.job.progress;
     expect(p).toBeTruthy();
-    expect(Object.keys(p.stages).sort()).toEqual(["enrich", "history", "merge", "save", "score", "search", "seo", "sites"]); // ترتیب نمایش با DISCOVERY_STAGES است (jsonb ترتیب کلیدها را نگه نمی‌دارد)
+    expect(Object.keys(p.stages).sort()).toEqual(["enrich", "history", "insights", "merge", "save", "score", "search", "seo", "sites"]); // ترتیب نمایش با DISCOVERY_STAGES است (jsonb ترتیب کلیدها را نگه نمی‌دارد)
     expect(p.stages.history.state).toBe("skipped"); // تأمین‌کنندهٔ قبلیِ دارای سابقهٔ تهاتر نیست
     expect(p.stages.search.state).toBe("done");
     expect(p.stages.merge.state).toBe("done");

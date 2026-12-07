@@ -1,0 +1,218 @@
+/**
+ * Phase 4 — تکمیل مستقل کاندیدا (DB ایزوله، mock خارجی، fileParallelism سراسری خاموش).
+ */
+try { process.loadEnvFile(new URL("../../../.env", import.meta.url).pathname); } catch { /* optional */ }
+import { randomBytes } from "node:crypto";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { eq, sql } from "drizzle-orm";
+import { createApp } from "../app";
+import { createDb } from "../db/client";
+import { runMigrations } from "../db/migrate";
+import { seed } from "../db/seed";
+import { ensureDefaultProfile } from "../scoring/profiles";
+import { barterRequests, discoveryCandidates, discoveryJobs, seoChecks, settings, users } from "../db/schema";
+import { useFetchTransportForTests } from "../lib/safe-fetch";
+import { clearSeoCache } from "../scoring/seo";
+import { resetOpenPageScoreServiceState } from "../scoring/seo-open-page-score-service";
+import { processEnrichmentJob, reclaimStaleEnrichmentJobs } from "./candidate-enrichment/runner";
+import { issuePaidApprovalToken } from "./candidate-enrichment/paid-approval";
+import { buildEnrichmentPlanDigest } from "./candidate-enrichment/plan-digest";
+import { buildEnrichmentCompletionPlan } from "@triboon/shared";
+
+const url = process.env.TEST_DATABASE_URL;
+if (!url) {
+  throw new Error("TEST_DATABASE_URL required for candidate-enrichment.integration.test.ts");
+}
+
+describe("candidate enrichment integration", () => {
+  const { db, close } = createDb(url);
+  const secretKey = randomBytes(32);
+  const deps = { db, secretKey, secureCookies: false };
+  const app = createApp(deps);
+  const call = (path: string, init: { method?: string; body?: unknown; cookie?: string } = {}) =>
+    app.request(`/api${path}`, {
+      method: init.method ?? "GET",
+      headers: {
+        ...(init.body !== undefined ? { "content-type": "application/json", origin: "http://localhost", "sec-fetch-site": "same-origin" } : {}),
+        ...(init.cookie ? { cookie: init.cookie } : {}),
+      },
+      body: init.body !== undefined ? JSON.stringify(init.body) : undefined,
+    });
+  const json = async (res: Response) => (await res.json()) as Record<string, unknown>;
+  let admin: string;
+  let reqId: number;
+  let candId: number;
+  let discoveryJobId: number;
+
+  beforeAll(async () => {
+    await db.execute(sql`drop schema if exists public cascade; drop schema if exists drizzle cascade; create schema public;`);
+    await runMigrations(db);
+    await seed(db, { username: "admin", password: "admin-pass-123", name: "مدیر" });
+    admin = (await call("/auth/login", { method: "POST", body: { username: "admin", password: "admin-pass-123" } })).headers.get("set-cookie")!.split(";")[0];
+    await call("/settings/discovery.webSearchKey", { method: "PUT", cookie: admin, body: { value: "mock-serper-key" } });
+    await ensureDefaultProfile(db);
+    await db.insert(settings).values([
+      { key: "seo.openPageScoreEnabled", value: true },
+      { key: "seo.brokenLinkCheck", value: true },
+      { key: "discovery.scoringEngineV3", value: true },
+      { key: "discovery.seoInsightsPhase2", value: true },
+      { key: "discovery.webSearchProvider", value: "serper" },
+    ]).onConflictDoUpdate({ target: settings.key, set: { value: sql`excluded.value` } });
+
+    useFetchTransportForTests({ trustHost: () => true });
+    vi.stubGlobal("fetch", async () => new Response("<html><head><title>Shop</title></head><body><a href='/p'>p</a></body></html>", { status: 200 }));
+    clearSeoCache();
+    resetOpenPageScoreServiceState();
+
+    const [req] = await db.insert(barterRequests).values({ code: "BTR-ENR", title: "enrichment" }).returning({ id: barterRequests.id });
+    reqId = req.id;
+    const [job] = await db.insert(discoveryJobs).values({ requestId: reqId, status: "done", query: "q", finishedAt: new Date(), active: false }).returning({ id: discoveryJobs.id });
+    discoveryJobId = job.id;
+    const [cand] = await db.insert(discoveryCandidates).values({
+      jobId: discoveryJobId,
+      requestId: reqId,
+      name: "فروشگاه",
+      domain: "enrich-mock.ir",
+      source: "google",
+      score: 70,
+      facts: {
+        siteText: "فروشگاه مواد غذایی",
+        discoveryScores: { scoreFamilies: { scoringEngineVersion: "v3", needFit: { displayScore: 40 } } },
+        seoAnalysis: {
+          status: "ok",
+          analyzedAt: new Date().toISOString(),
+          internal: { title: { value: "قدیمی", kind: "documented" } },
+        },
+      },
+    }).returning({ id: discoveryCandidates.id });
+    candId = cand.id;
+
+    await db.insert(seoChecks).values({
+      domain: "enrich-mock.ir",
+      checkedAt: new Date(),
+      facts: { referringHosts: 3, reportageHosts: 0, samples: [] },
+    }).onConflictDoNothing();
+  });
+
+  afterAll(async () => { await close(); });
+
+  async function drainActiveEnrichment() {
+    const active = await db.execute<{ id: number }>(sql`
+      select id from discovery_jobs where kind = 'candidate_enrichment' and status in ('queued', 'running')`);
+    for (const row of active) {
+      await db.update(discoveryJobs).set({ status: "cancelled", finishedAt: new Date(), cancelRequested: true })
+        .where(eq(discoveryJobs.id, row.id));
+    }
+  }
+
+  it("IDOR on enrichment status and runId", async () => {
+    await drainActiveEnrichment();
+    const [other] = await db.insert(barterRequests).values({ code: "BTR-X", title: "x" }).returning({ id: barterRequests.id });
+    const [j2] = await db.insert(discoveryJobs).values({ requestId: other.id, status: "done", query: "q", finishedAt: new Date(), active: false }).returning({ id: discoveryJobs.id });
+    const [c2] = await db.insert(discoveryCandidates).values({ jobId: j2.id, requestId: other.id, name: "z", domain: "z.ir", source: "google", score: 1 }).returning({ id: discoveryCandidates.id });
+    expect((await call(`/discovery/${reqId}/candidates/${c2.id}/enrichment`, { cookie: admin })).status).toBe(404);
+    const runRes = await call(`/discovery/${reqId}/candidates/${candId}/enrichment/run`, { method: "POST", cookie: admin, body: { sections: ["open_page_score"] } });
+    const { jobId: eid } = await json(runRes) as { jobId: number };
+    expect((await call(`/discovery/${reqId}/candidates/${candId}/enrichment/runs/${eid + 9999}`, { cookie: admin })).status).toBe(404);
+    expect((await call(`/discovery/${reqId}/candidates/${c2.id}/enrichment/runs/${eid}/cancel`, {
+      method: "POST", cookie: admin, body: {},
+    })).status).toBe(404);
+    await drainActiveEnrichment();
+  });
+
+  it("blocks paid google without approval token", async () => {
+    await drainActiveEnrichment();
+    expect((await call(`/discovery/${reqId}/candidates/${candId}/enrichment/run`, {
+      method: "POST", cookie: admin, body: { sections: ["google_visibility"], force: true },
+    })).status).toBe(403);
+  });
+
+  it("blocks paid approval and direct run even with a signed token", async () => {
+    await drainActiveEnrichment();
+    const insights = await import("../scoring/seo-insights");
+    const spy = vi.spyOn(insights, "analyzeSeoInsights");
+    const approval = await call(`/discovery/${reqId}/candidates/${candId}/enrichment/paid-approval`, {
+      method: "POST", cookie: admin, body: { sections: ["google_visibility"], maxRequests: 3 },
+    });
+    expect(approval.status).toBe(403);
+    const [adminRow] = await db.select({ id: users.id }).from(users).where(eq(users.username, "admin"));
+    const plan = buildEnrichmentCompletionPlan({ domain: "enrich-mock.ir", facts: {}, flags: { webSearchConfigured: true, reachEnabled: false } }, ["google_visibility"]);
+    const digest = buildEnrichmentPlanDigest(["google_visibility"], plan.totals);
+    const token = issuePaidApprovalToken(deps, {
+      userId: adminRow!.id,
+      candidateId: candId,
+      requestId: reqId,
+      sections: ["google_visibility"],
+      planDigest: digest,
+      maxUsd: null,
+      maxRequests: 3,
+    });
+    const run = await call(`/discovery/${reqId}/candidates/${candId}/enrichment/run`, {
+      method: "POST", cookie: admin, body: { sections: ["google_visibility"], force: true, paidApprovalToken: token },
+    });
+    expect(run.status).toBe(403);
+    expect(spy).not.toHaveBeenCalled();
+    spy.mockRestore();
+  });
+
+  it("on_page only does not invoke paid google search", async () => {
+    await drainActiveEnrichment();
+    const insights = await import("../scoring/seo-insights");
+    const spy = vi.spyOn(insights, "analyzeSeoInsights");
+  const ops = await import("../integrations/open-page-score-client");
+    vi.spyOn(ops, "fetchOpsRank").mockResolvedValue({ ok: true, kind: "not_found" });
+    vi.spyOn(ops, "fetchOpsLinks").mockResolvedValue({ ok: true, data: { total: 0, domains: [] } });
+    vi.spyOn(ops, "fetchOpsHistory").mockResolvedValue({ ok: true, data: { points: [] } });
+
+    const runRes = await call(`/discovery/${reqId}/candidates/${candId}/enrichment/run`, {
+      method: "POST", cookie: admin, body: { sections: ["on_page_seo"], force: true },
+    });
+    const { jobId: eid } = await json(runRes) as { jobId: number };
+    await processEnrichmentJob(deps, eid);
+    expect(spy).toHaveBeenCalled();
+    const last = spy.mock.calls.at(-1);
+    expect(last?.[4]).toMatchObject({ includeGoogle: false, includeBrandMention: false });
+    const [cand] = await db.select({ facts: discoveryCandidates.facts, score: discoveryCandidates.score }).from(discoveryCandidates).where(eq(discoveryCandidates.id, candId));
+    const f = cand?.facts as { seoAnalysis?: { internal?: { title?: { value?: string } } }; enrichment?: { discoveryScoreSnapshot?: unknown } };
+    expect(f.enrichment?.discoveryScoreSnapshot).toBeTruthy();
+    expect(cand?.score).toBe(70);
+    spy.mockRestore();
+  });
+
+  it("selective free sections preserve snapshot and discovery job untouched", async () => {
+    const enrichSpy = vi.spyOn(await import("./enrich"), "enrichDomain").mockResolvedValue(undefined);
+    const seoSpy = vi.spyOn(await import("../scoring/seo"), "attachSeoFacts");
+    const ops = await import("../integrations/open-page-score-client");
+    vi.spyOn(ops, "fetchOpsRank").mockResolvedValue({ ok: true, kind: "not_found" });
+    vi.spyOn(ops, "fetchOpsLinks").mockResolvedValue({ ok: true, data: { total: 0, domains: [] } });
+    vi.spyOn(ops, "fetchOpsHistory").mockResolvedValue({ ok: true, data: { points: [] } });
+
+    const runRes = await call(`/discovery/${reqId}/candidates/${candId}/enrichment/run`, {
+      method: "POST", cookie: admin, body: { sections: ["open_page_score", "broken_links"] },
+    });
+    const { jobId: eid } = await json(runRes) as { jobId: number };
+    await processEnrichmentJob(deps, eid);
+    expect(enrichSpy).not.toHaveBeenCalled();
+    expect(seoSpy).not.toHaveBeenCalled();
+    const [dj] = await db.select({ status: discoveryJobs.status }).from(discoveryJobs).where(eq(discoveryJobs.id, discoveryJobId));
+    expect(dj?.status).toBe("done");
+    enrichSpy.mockRestore();
+    seoSpy.mockRestore();
+  });
+
+  it("marks stale enrichment worker job as failed", async () => {
+    const [stale] = await db.insert(discoveryJobs).values({
+      requestId: reqId,
+      query: "enrichment:stale",
+      kind: "candidate_enrichment",
+      status: "running",
+      active: false,
+      heartbeatAt: new Date(Date.now() - 120_000),
+      checkpoint: { candidateId: candId, requestId: reqId },
+    }).returning({ id: discoveryJobs.id });
+    const n = await reclaimStaleEnrichmentJobs(db);
+    expect(n).toBeGreaterThan(0);
+    const [row] = await db.select({ status: discoveryJobs.status }).from(discoveryJobs).where(eq(discoveryJobs.id, stale.id));
+    expect(row?.status).toBe("failed");
+  });
+});

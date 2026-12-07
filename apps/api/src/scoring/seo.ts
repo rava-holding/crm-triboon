@@ -6,6 +6,7 @@ import {
   normalizeDomain,
   registrableDomain,
   sanitizeEvidenceUrl,
+  type SeoActivityStatus,
   type SeoFacts,
 } from "@triboon/shared";
 import { eq } from "drizzle-orm";
@@ -55,13 +56,13 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
  */
 type SearchResult = { hits: WebHit[]; ok: number; lastError?: string };
 
-async function searchHits(deps: AppDeps, queries: string[], signal?: AbortSignal, phase5 = false, meta: Pick<SearchMeta, "jobId" | "requestId"> = {}): Promise<SearchResult | "no_search"> {
+async function searchHits(deps: AppDeps, queries: string[], signal?: AbortSignal, phase5 = false, meta: Pick<SearchMeta, "jobId" | "requestId" | "searchDedupe"> = {}): Promise<SearchResult | "no_search"> {
   const provider = String(await readSetting(deps.db, "discovery.webSearchProvider"));
   const reach = (await readSetting(deps.db, "reach.enabled")) === true;
   const hasKey = provider !== "none" && !!(await readSecret(deps, "discovery.webSearchKey"));
   if (!hasKey && !reach) return "no_search";
   const engines: ((q: string) => Promise<WebHit[]>)[] = [];
-  if (hasKey) engines.push(async (q) => (await rawWebSearch(deps, q, signal, { purpose: "seo", jobId: meta.jobId, requestId: meta.requestId })).hits);
+  if (hasKey) engines.push(async (q) => (await rawWebSearch(deps, q, signal, { purpose: "seo", jobId: meta.jobId, requestId: meta.requestId, searchDedupe: meta.searchDedupe })).hits);
   if (reach) engines.push(async (q) => (await reachSearch(q, SEARCH_LIMIT)).filter((i) => i.url).map((i) => ({ link: i.url!, title: i.title ?? "" })));
   const out: WebHit[] = [];
   let ok = 0;
@@ -164,20 +165,12 @@ function buildSeoEvidence(samples: NonNullable<SeoFacts["samples"]>, inferred: s
  * بررسی یک دامنه. `ok` فقط وقتی که واقعاً چند جست‌وجو پاسخ دادند؛ در غیر این‌صورت `error` (کش نمی‌شود) یا `no_search`.
  * facts تهی همراه status غیر ok است؛ معیار در امتیاز نمی‌آید و دلیلش در `reason` هست.
  */
-export async function checkSeoActivity(deps: AppDeps, rawDomain: string | null, brand: string, signal?: AbortSignal, phase5 = false, meta: Pick<SearchMeta, "jobId" | "requestId"> = {}): Promise<SeoCheck> {
+/** فقط کش ۳۰روزه (حافظه + DB)؛ بدون تماس خارجی. */
+export async function peekSeoCache(deps: AppDeps, rawDomain: string | null): Promise<SeoCheck | null> {
   const domain = rawDomain ? normalizeDomain(rawDomain) : null;
-  if (!domain) return { facts: null, status: "error", reason: "دامنه نامعتبر است" };
-  if (phase5) {
-    const err = errorCache.get(domain);
-    if (err && Date.now() - err.at < ERROR_TTL) {
-      return { facts: null, status: "error", reason: "جست‌وجوی وب موقتاً در دسترس نبود (کش کوتاه‌مدت)", transient: true };
-    }
-    if (err) errorCache.delete(domain);
-  }
+  if (!domain) return null;
   const hit = cache.get(domain);
   if (hit && Date.now() - hit.at < TTL) return hit.check;
-  if (hit) cache.delete(domain);
-  // کش ماندگار: فقط نتیجهٔ موفقِ کمتر از ۳۰ روز پیش
   try {
     const [row] = await deps.db.select().from(seoChecks).where(eq(seoChecks.domain, domain)).limit(1);
     if (row?.facts && Date.now() - row.checkedAt.getTime() < TTL) {
@@ -185,8 +178,22 @@ export async function checkSeoActivity(deps: AppDeps, rawDomain: string | null, 
       cache.set(domain, { at: row.checkedAt.getTime(), check });
       return check;
     }
-  } catch { /* کش اختیاری است */ }
+  } catch { /* optional */ }
+  return null;
+}
 
+export async function checkSeoActivity(deps: AppDeps, rawDomain: string | null, brand: string, signal?: AbortSignal, phase5 = false, meta: Pick<SearchMeta, "jobId" | "requestId" | "searchDedupe"> = {}): Promise<SeoCheck> {
+  const domain = rawDomain ? normalizeDomain(rawDomain) : null;
+  if (!domain) return { facts: null, status: "error", reason: "دامنه نامعتبر است" };
+  const cachedOnly = await peekSeoCache(deps, domain);
+  if (cachedOnly) return cachedOnly;
+  if (phase5) {
+    const err = errorCache.get(domain);
+    if (err && Date.now() - err.at < ERROR_TTL) {
+      return { facts: null, status: "error", reason: "جست‌وجوی وب موقتاً در دسترس نبود (کش کوتاه‌مدت)", transient: true };
+    }
+    if (err) errorCache.delete(domain);
+  }
   const name = brand.replace(/["']/g, "").trim().slice(0, 60);
   const label = domain.split(".")[0];
   const queries = [`"${domain}" رپورتاژ`, `"${domain}" معرفی بک‌لینک`, name && name !== domain ? `"${name}" رپورتاژ آگهی` : `"${label}" رپورتاژ آگهی`];
@@ -292,48 +299,129 @@ export async function checkSeoActivity(deps: AppDeps, rawDomain: string | null, 
 }
 
 export interface SeoRunResult {
-  /** چند دامنه برای بررسی انتخاب شدند */
   total: number;
-  /** نتیجهٔ موفق داشتند (حتی اگر لینکی نبود) */
   ok: number;
-  /** از ok، چندتا لینک یا رپورتاژ پیدا شد */
   withSignal: number;
-  /** ناموفق‌ها با دلیل (جست‌وجو خطا داد، بودجهٔ زمانی تمام شد، …) */
+  budgetSkipped: number;
+  cancelled: number;
+  /** خطای سرویس / جست‌وجو (نه بودجهٔ صف) */
   failed: { domain: string; reason: string }[];
-  /** جست‌وجوی وب اصلاً فعال نبود */
   noSearch: boolean;
+  /** از کش ۳۰روزه بدون تماس خارجی */
+  cacheHits: number;
 }
 
 /**
  * برای N کاندید برتر (تنظیم seo.checkTop؛ ۰ = خاموش) با حداکثر ۳ بررسی هم‌زمان و بودجهٔ زمانی کل مرحله اجرا می‌شود و facts.seo را پر می‌کند.
  * شکست‌ها شمرده و با دلیل برگردانده می‌شوند تا مرحله صادقانه گزارش بدهد.
  */
-export async function attachSeoFacts(deps: AppDeps, items: { domain: string | null; name: string; set: (s: SeoFacts) => void; /** دلیل بررسی‌نشدن برای یادداشت امتیاز */ fail?: (reason: string) => void }[], signal?: AbortSignal, onProgress?: (done: number, total: number) => void, meta: Pick<SearchMeta, "jobId" | "requestId"> = {}): Promise<SeoRunResult> {
-  const scope = items;
+type SeoFactItem = {
+  domain: string | null;
+  name: string;
+  set: (s: SeoFacts) => void;
+  fail?: (reason: string) => void;
+  setStatus?: (s: SeoActivityStatus) => void;
+};
+
+function applySeoActivityStatus(it: SeoFactItem, status: SeoActivityStatus, facts?: SeoFacts | null) {
+  it.setStatus?.(status);
+  if (facts) it.set(facts);
+}
+
+function activityStatusFromCheck(r: SeoCheck, facts: SeoFacts | null | undefined): SeoActivityStatus {
+  if (r.status === "ok" && facts) {
+    const n = facts.referringHosts ?? 0;
+    const rph = facts.reportageHosts ?? 0;
+    const samples = facts.samples?.length ?? 0;
+    return n || rph || samples ? "completed_with_evidence" : "completed_no_evidence";
+  }
+  if (r.transient) return "failed";
+  return "failed";
+}
+
+export async function attachSeoFacts(deps: AppDeps, items: SeoFactItem[], signal?: AbortSignal, onProgress?: (done: number, total: number) => void, meta: Pick<SearchMeta, "jobId" | "requestId" | "searchDedupe"> = {}): Promise<SeoRunResult> {
   const phase5 = (await readSetting(deps.db, "discovery.seoPhase5")) === true;
-  const res: SeoRunResult = { total: scope.length, ok: 0, withSignal: 0, failed: [], noSearch: false };
+  const res: SeoRunResult = { total: items.length, ok: 0, withSignal: 0, budgetSkipped: 0, cancelled: 0, failed: [], noSearch: false, cacheHits: 0 };
+  if (!items.length) return res;
+
+  type Row = { it: SeoFactItem; order: number; cached: SeoCheck | null };
+  const rows: Row[] = await Promise.all(items.map(async (it, order) => ({
+    it,
+    order,
+    cached: await peekSeoCache(deps, it.domain),
+  })));
+  rows.sort((a, b) => {
+    const ac = a.cached?.status === "ok" ? 0 : 1;
+    const bc = b.cached?.status === "ok" ? 0 : 1;
+    if (ac !== bc) return ac - bc;
+    return a.order - b.order;
+  });
+
   const budget = AbortSignal.timeout(STAGE_BUDGET_MS);
   const sig = signal ? AbortSignal.any([signal, budget]) : budget;
-  let next = 0, done = 0;
+  let next = 0;
+  let done = 0;
   const workers = phase5 ? CONCURRENCY_PHASE5 : CONCURRENCY;
-  onProgress?.(0, scope.length);
-  const worker = async () => {
-    while (next < scope.length) {
-      const it = scope[next++];
-      const label = it.domain ?? it.name;
-      if (budget.aborted) { res.failed.push({ domain: label, reason: "بودجهٔ زمانی مرحله تمام شد" }); it.fail?.("بودجهٔ زمانی مرحله تمام شد؛ با امتیازدهی دوباره (پس از تأیید) یا بررسی دامنه در نیاز دیگر"); }
-      else {
-        const r = await checkSeoActivity(deps, it.domain, it.name, sig, phase5, meta);
-        if (r.status === "ok" && r.facts) { it.set(r.facts); res.ok++; if (r.facts.referringHosts || r.facts.reportageHosts) res.withSignal++; }
-        else if (r.status === "no_search") { res.noSearch = true; it.fail?.(r.reason ?? "جست‌وجوی وب فعال نیست"); }
-        else {
-          res.failed.push({ domain: label, reason: r.reason ?? "بررسی ناموفق بود" });
-          it.fail?.(r.transient ? (r.reason ?? "جست‌وجوی وب موقتاً در دسترس نبود") : `${r.reason ?? "ناموفق"}؛ دفعهٔ بعد دوباره امتحان می‌شود`);
-        }
-      }
-      onProgress?.(++done, scope.length);
+  onProgress?.(0, rows.length);
+
+  const finishCached = (row: Row) => {
+    const c = row.cached!;
+    const facts = c.facts;
+    if (c.status === "ok" && facts) {
+      applySeoActivityStatus(row.it, activityStatusFromCheck(c, facts), facts);
+      res.ok++;
+      res.cacheHits++;
+      if (facts.referringHosts || facts.reportageHosts) res.withSignal++;
     }
   };
-  await Promise.all(Array.from({ length: Math.min(workers, scope.length) }, worker));
+
+  const worker = async () => {
+    while (next < rows.length) {
+      const row = rows[next++];
+      const it = row.it;
+      const label = it.domain ?? it.name;
+      it.setStatus?.("queued");
+
+      if (row.cached?.status === "ok" && row.cached.facts) {
+        finishCached(row);
+        onProgress?.(++done, rows.length);
+        continue;
+      }
+
+      if (signal?.aborted) {
+        res.cancelled++;
+        it.setStatus?.("cancelled");
+        it.fail?.("کشف لغو شد");
+        onProgress?.(++done, rows.length);
+        continue;
+      }
+
+      if (budget.aborted) {
+        res.budgetSkipped++;
+        it.setStatus?.("budget_skipped");
+        it.fail?.("بودجهٔ زمانی مرحله تمام شد؛ با امتیازدهی دوباره (پس از تأیید) یا بررسی دامنه در نیاز دیگر");
+        onProgress?.(++done, rows.length);
+        continue;
+      }
+
+      const r = await checkSeoActivity(deps, it.domain, it.name, sig, phase5, meta);
+      if (r.status === "ok" && r.facts) {
+        applySeoActivityStatus(it, activityStatusFromCheck(r, r.facts), r.facts);
+        res.ok++;
+        if (r.facts.referringHosts || r.facts.reportageHosts) res.withSignal++;
+      } else if (r.status === "no_search") {
+        res.noSearch = true;
+        it.setStatus?.("failed");
+        it.fail?.(r.reason ?? "جست‌وجوی وب فعال نیست");
+      } else {
+        it.setStatus?.("failed");
+        res.failed.push({ domain: label, reason: r.reason ?? "بررسی ناموفق بود" });
+        it.fail?.(r.transient ? (r.reason ?? "جست‌وجوی وب موقتاً در دسترس نبود") : `${r.reason ?? "ناموفق"}؛ دفعهٔ بعد دوباره امتحان می‌شود`);
+      }
+      onProgress?.(++done, rows.length);
+    }
+  };
+
+  await Promise.all(Array.from({ length: Math.min(workers, rows.length) }, worker));
   return res;
 }

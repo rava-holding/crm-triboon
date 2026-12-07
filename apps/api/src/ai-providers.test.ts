@@ -32,7 +32,7 @@ describe("per-run result cap", () => {
 
 describe("discovery stage order", () => {
   it("collects all data (backlinks, company research) before scoring, which is the last analysis step", () => {
-    expect([...DISCOVERY_STAGES]).toEqual(["history", "search", "merge", "sites", "seo", "enrich", "score", "save"]);
+    expect([...DISCOVERY_STAGES]).toEqual(["history", "search", "merge", "sites", "seo", "enrich", "score", "insights", "save"]);
   });
 });
 

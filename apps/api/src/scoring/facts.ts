@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { bestTextMatch, normalizeFa, type CallOutcome, type CandidateFacts } from "@triboon/shared";
+import { bestTextMatch, computeProductNameMatch, normalizeFa, type CallOutcome, type CandidateFacts } from "@triboon/shared";
 import type { Db } from "../db/client";
 import type { NeedContext } from "./need";
 
@@ -12,9 +12,11 @@ export interface BuildFactsOptions {
 
 const norm = (s: string) => normalizeFa(s).toLowerCase();
 
+const matchGroups = (need: NeedContext) => need.productGroups ?? need.groups;
+
 function needTerms(need: NeedContext): string[] {
   const terms = new Set<string>();
-  for (const g of need.groups) for (const t of g) {
+  for (const g of matchGroups(need)) for (const t of g) {
     const w = norm(t).trim();
     if (w.length >= 2) terms.add(w);
     for (const p of w.split(/\s+/).filter((x) => x.length >= 3)) terms.add(p);
@@ -93,8 +95,12 @@ export async function supplierFacts(db: Db, requestId: number, supplierIds: stri
 /** شباهت متنی نیاز (عنوان، محصولات و دستهٔ نیاز با کلیدواژه‌هایشان) با نام، شواهد، محصولات و توضیح فعالیت کاندید. */
 export const withTextMatch = (f: CandidateFacts, need: NeedContext, includeRelevantSite = false): CandidateFacts => {
   const site = includeRelevantSite ? siteTextForTextMatch(f.siteText, need) : null;
+  const groups = matchGroups(need);
+  const evidence = f.evidence ?? [];
   return {
     ...f,
-    textMatch: bestTextMatch(need.groups, f.name, f.domain, ...(f.evidence ?? []), f.contextText, site),
+    textMatch: bestTextMatch(groups, f.name, f.domain, ...evidence, f.contextText, site),
+    evidenceTextMatch: bestTextMatch(groups, ...evidence),
+    productNameMatch: computeProductNameMatch(groups, evidence),
   };
 };

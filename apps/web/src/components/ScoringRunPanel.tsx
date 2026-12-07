@@ -3,6 +3,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, ChevronDown, Handshake, Info, Scale, ShoppingBag, SlidersHorizontal, Sparkles, Store, X } from "lucide-react";
 import {
   applyOverrides,
+  CRITERION_EDITOR_META,
   CRITERION_KIND_HINTS,
   DEFAULT_SEO_DISCOVERY_SCORE_WEIGHTS,
   DISCOVERY_GOAL_HINTS,
@@ -11,18 +12,27 @@ import {
   DISCOVERY_RANK_LABELS,
   PROFILE_CRITERION_UI_GROUPS,
   SEO_DISCOVERY_CRITERION_META,
+  discoveryCandidateFactsForPreview,
   discoveryGoalOverrides,
+  formatDiscoveryEngineFlagState,
   faNum,
   mergeDiscoveryRunIntoOverrides,
   parseSeoDiscoveryScoreWeights,
+  previewScoreDeltaBetweenOverrides,
   seoDiscoveryWeightShares,
+  validateDiscoveryCustomizationDraft,
   weightShares,
+  type BreakdownItem,
   type DiscoveryGoalId,
+  type DiscoveryPreviewCandidateInput,
   type DiscoveryRankBy,
   type ScoringConfig,
   type ScoringOverrides,
   type ScoringProfile,
   type SeoDiscoveryScoreWeights,
+  type SeoAnalysisReport,
+  type SeoDiscoveryScores,
+  type SeoFacts,
 } from "@triboon/shared";
 import { api, ApiError } from "../lib/api";
 import { useCan } from "../lib/auth";
@@ -62,10 +72,10 @@ const SOURCE_DEFS = [
 
 const MAIN_GOALS: Exclude<DiscoveryGoalId, "custom">[] = ["balanced", "best_supplier", "sales_opportunity", "cooperation_history"];
 const GOAL_CARD_COPY: Record<Exclude<DiscoveryGoalId, "custom">, { title: string; line: string }> = {
-  balanced: { title: "کشف متعادل", line: "تعادل بین تطابق نیاز و فرصت فروش" },
-  best_supplier: { title: "بهترین تأمین‌کننده", line: "سابقهٔ تماس، توافق و تطابق محصول" },
-  sales_opportunity: { title: "بهترین فرصت فروش خدمات تریبون", line: "تحلیل تکمیلی و امتیاز فروش در اولویت" },
-  cooperation_history: { title: "مشتریان دارای سابقه همکاری", line: "تأمین‌کنندگانی که قبلاً پاسخگو بوده‌اند" },
+  balanced: { title: "ارزیابی متعادل", line: "تعادل بین تطابق نیاز، سلامت سئو و فرصت فروش خدمات" },
+  best_supplier: { title: "پیدا کردن تأمین‌کننده مناسب", line: "تأکید بر تطابق محصول، تماس و سوابق همکاری" },
+  sales_opportunity: { title: "شناسایی فرصت فروش", line: "تحلیل تکمیلی و امتیاز فروش خدمات تریبون در اولویت" },
+  cooperation_history: { title: "اولویت سابقهٔ همکاری", line: "تأمین‌کنندگانی که قبلاً پاسخگو و همکار بوده‌اند" },
 };
 const GOAL_ICON: Record<Exclude<DiscoveryGoalId, "custom">, typeof Scale> = {
   balanced: Scale, best_supplier: Store, sales_opportunity: ShoppingBag, cooperation_history: Handshake,
@@ -114,8 +124,27 @@ function seoMetaTip(key: string) {
   return `${m.what}\n\nمنبع: ${m.source}\n\nتأثیر: ${m.impact}\n\nمثال: ${m.why}\n\nداده ناموجود: ${m.missingData}`;
 }
 
-function CriterionRow({ c, overrides, shares, aiAvailable, off, set }: {
+function sumActiveProfileWeights(criteria: ScoringConfig["criteria"], overrides: ScoringOverrides) {
+  return criteria
+    .filter((c) => c.enabled && c.mode === "bonus" && !(overrides.disable ?? []).includes(c.id))
+    .reduce((n, c) => n + (overrides.weights?.[c.id] ?? c.weight), 0);
+}
+
+function fmtScoreDelta(before: number, after: number) {
+  const d = after - before;
+  if (!d) return "بدون تغییر";
+  return d > 0 ? `+${faNum(d)}` : faNum(d);
+}
+
+function fmtV3Delta(before: number | null, after: number | null) {
+  if (before == null && after == null) return "شواهد ناکافی — وزن بالاتر تضمین محاسبه نیست";
+  if (before == null || after == null) return `قبل: ${before == null ? "—" : faNum(before)} · بعد: ${after == null ? "—" : faNum(after)}`;
+  return `${faNum(before)} ← ${faNum(after)} (${fmtScoreDelta(before, after)})`;
+}
+
+function CriterionRow({ c, baseWeight, overrides, shares, aiAvailable, off, set }: {
   c: ScoringConfig["criteria"][number];
+  baseWeight: number;
   overrides: ScoringOverrides;
   shares: Record<string, number>;
   aiAvailable: boolean;
@@ -124,6 +153,8 @@ function CriterionRow({ c, overrides, shares, aiAvailable, off, set }: {
 }) {
   const w = overrides.weights?.[c.id] ?? c.weight;
   const hint = CRITERION_KIND_HINTS[c.kind];
+  const effect = CRITERION_EDITOR_META[c.kind]?.weightHint;
+  const customW = overrides.weights?.[c.id] != null && overrides.weights[c.id] !== baseWeight;
   return (
     <div className={off || !c.enabled ? "opacity-50" : ""}>
       <div className="flex items-start gap-2.5">
@@ -140,14 +171,19 @@ function CriterionRow({ c, overrides, shares, aiAvailable, off, set }: {
             {c.kind === "ai" && !aiAvailable && <span className="rounded-full bg-gold/15 px-2 py-0.5 text-[9.5px] font-extrabold text-gold-deep">نیازمند مدل یا ایجنت</span>}
             <span className="ms-auto shrink-0 text-end text-[10px] font-bold leading-4 text-mist">
               {!off && c.enabled && c.mode === "bonus" ? (
-                <>{faNum(w)} <span className="text-mist/80">وزن</span> · {faNum(Math.round(shares[c.id] ?? 0))}٪ <span className="text-mist/80">سهم</span></>
+                <>
+                  {faNum(w)} <span className="text-mist/80">وزن</span>
+                  {customW && <span className="text-gold-deep"> · پیش‌فرض {faNum(baseWeight)}</span>}
+                  {" · "}{faNum(Math.round(shares[c.id] ?? 0))}٪ <span className="text-mist/80">سهم</span>
+                </>
               ) : !off && c.enabled ? `${faNum(Math.round(shares[c.id] ?? 0))}٪ سهم` : c.mode === "required" ? "الزامی" : "خاموش"}
             </span>
           </div>
+          {effect && !off && c.enabled && <p className="mt-1 text-[9.5px] font-bold leading-4 text-mist/95">{effect}</p>}
           {c.mode === "bonus" && (
             <div className="mt-2">
               <RangeField label={`وزن ${c.label}`} value={w} disabled={off || !c.enabled} onChange={(v) => set({ weights: { ...(overrides.weights ?? {}), [c.id]: v } })} />
-              {!off && c.enabled && <p className="mt-0.5 text-[9.5px] font-bold text-mist/90">عدد اسلایدر = وزن معیار؛ درصد = سهم از کل معیارهای فعال در امتیاز.</p>}
+              {!off && c.enabled && <p className="mt-0.5 text-[9.5px] font-bold text-mist/90">عدد اسلایدر = وزن نسبی؛ جمع وزن‌ها لازم نیست ۱۰۰ باشد. سهم٪ فقط بین معیارهای دارای داده محاسبه می‌شود.</p>}
             </div>
           )}
         </div>
@@ -156,16 +192,20 @@ function CriterionRow({ c, overrides, shares, aiAvailable, off, set }: {
   );
 }
 
-function SeoCriterionRow({ metaKey, group, seoLocal, seoShares, disabledSeo, patchSeoWeight, toggleSeoKey }: {
-  metaKey: string; group: "seoHealth" | "salesOpportunity"; seoLocal: SeoDiscoveryScoreWeights;
+function SeoCriterionRow({ metaKey, group, seoLocal, defaultSeo, seoShares, disabledSeo, patchSeoWeight, toggleSeoKey }: {
+  metaKey: string; group: "seoHealth" | "salesOpportunity"; seoLocal: SeoDiscoveryScoreWeights; defaultSeo: SeoDiscoveryScoreWeights;
   seoShares: ReturnType<typeof seoDiscoveryWeightShares>; disabledSeo: Set<string>;
   patchSeoWeight: (g: "seoHealth" | "salesOpportunity", key: string, v: number) => void; toggleSeoKey: (key: string, on: boolean) => void;
 }) {
   const label = seoDisplayLabel(metaKey);
+  const meta = SEO_DISCOVERY_CRITERION_META.find((m) => m.key === metaKey);
   const off = disabledSeo.has(metaKey);
   const share = group === "seoHealth" ? seoShares.seoHealth[metaKey as keyof typeof seoShares.seoHealth] : seoShares.salesOpportunity[metaKey as keyof typeof seoShares.salesOpportunity];
   const raw = group === "seoHealth" ? seoLocal.seoHealth[metaKey as keyof typeof seoLocal.seoHealth] : seoLocal.salesOpportunity[metaKey as keyof typeof seoLocal.salesOpportunity];
+  const defRaw = group === "seoHealth" ? defaultSeo.seoHealth[metaKey as keyof typeof defaultSeo.seoHealth] : defaultSeo.salesOpportunity[metaKey as keyof typeof defaultSeo.salesOpportunity];
   const weightPts = Math.round(raw * 100);
+  const defPts = Math.round(defRaw * 100);
+  const custom = Math.abs(raw - defRaw) > 0.0001;
   return (
     <div className={off ? "opacity-50" : ""}>
       <div className="flex items-start gap-2.5">
@@ -177,13 +217,20 @@ function SeoCriterionRow({ metaKey, group, seoLocal, seoShares, disabledSeo, pat
               <button type="button" aria-label={`توضیح ${label}`} className="grid size-5 shrink-0 place-items-center rounded-full text-mist hover:text-navy"><Info size={12} /></button>
             </HoverTip>
             <span className="ms-auto shrink-0 text-end text-[10px] font-bold leading-4 text-mist">
-              {off ? "خاموش" : <>{faNum(weightPts)} <span className="text-mist/80">وزن</span> · {faNum(Math.round((share ?? 0) * 100))}٪ <span className="text-mist/80">سهم</span></>}
+              {off ? "خاموش" : (
+                <>
+                  {faNum(weightPts)} <span className="text-mist/80">وزن</span>
+                  {custom && <span className="text-gold-deep"> · پیش‌فرض {faNum(defPts)}</span>}
+                  {" · "}{faNum(Math.round((share ?? 0) * 100))}٪ <span className="text-mist/80">سهم</span>
+                </>
+              )}
             </span>
           </div>
+          {meta && !off && <p className="mt-1 text-[9.5px] font-bold leading-4 text-mist/95">{meta.impact}</p>}
           {!off && (
             <div className="mt-2">
               <RangeField label={label} value={weightPts} min={5} max={50} step={5} onChange={(v) => patchSeoWeight(group, metaKey, v / 100)} />
-              <p className="mt-0.5 text-[9.5px] font-bold text-mist/90">عدد اسلایدر = وزن در میانگین این گروه؛ درصد = سهم از معیارهای فعال همان گروه.</p>
+              <p className="mt-0.5 text-[9.5px] font-bold text-mist/90">مقیاس ۵–۵۰ = وزن نسبی در خانواده؛ نرمال به ۱۰۰ انجام نمی‌شود. بدون داده در میانگین نمی‌آید.</p>
             </div>
           )}
         </div>
@@ -192,8 +239,22 @@ function SeoCriterionRow({ metaKey, group, seoLocal, seoShares, disabledSeo, pat
   );
 }
 
-export function ScoringRunPanel({ profileId, onProfile, overrides, onOverrides, requestTitle }: {
-  profileId: number | null; onProfile: (id: number) => void; overrides: ScoringOverrides; onOverrides: (o: ScoringOverrides) => void; requestTitle?: string | null;
+export type ScoringPreviewCandidate = DiscoveryPreviewCandidateInput & {
+  breakdown: BreakdownItem[] | null;
+  seoAnalysis?: SeoAnalysisReport | null;
+  discoveryScores?: SeoDiscoveryScores | null;
+  seoFacts?: SeoFacts | null;
+};
+
+export function ScoringRunPanel({ profileId, onProfile, overrides, onOverrides, requestTitle, previewCandidate, scoringEngineV3 }: {
+  profileId: number | null;
+  onProfile: (id: number) => void;
+  overrides: ScoringOverrides;
+  onOverrides: (o: ScoringOverrides) => void;
+  requestTitle?: string | null;
+  /** نمونهٔ کاندید همین کشف برای پیش‌نمایش محلی وزن‌ها */
+  previewCandidate?: ScoringPreviewCandidate | null;
+  scoringEngineV3?: boolean;
 }) {
   const { profile, profiles } = useEffectiveConfig(profileId, overrides);
   const can = useCan();
@@ -205,6 +266,7 @@ export function ScoringRunPanel({ profileId, onProfile, overrides, onOverrides, 
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState<ScoringOverrides>(overrides);
   const baselineRef = useRef(overrides);
+  const [baselineSeo, setBaselineSeo] = useState<SeoDiscoveryScoreWeights>(DEFAULT_SEO_DISCOVERY_SCORE_WEIGHTS);
   const [sectionOpen, setSectionOpen] = useState(SECTION_CLOSED);
   const [saveNameDraft, setSaveNameDraft] = useState("");
   const [savePanelOpen, setSavePanelOpen] = useState(false);
@@ -222,11 +284,49 @@ export function ScoringRunPanel({ profileId, onProfile, overrides, onOverrides, 
     return raw ? parseSeoDiscoveryScoreWeights(JSON.stringify(raw)) : DEFAULT_SEO_DISCOVERY_SCORE_WEIGHTS;
   }, [draft.discoveryRun?.seoDiscoveryWeights, draftConfig?.discoveryRun?.seoDiscoveryWeights]);
   const seoShares = seoDiscoveryWeightShares(seoLocal);
-  const disabledSeo = new Set(draft.discoveryRun?.disableSeoDiscovery ?? draftConfig?.discoveryRun?.disableSeoDiscovery ?? []);
+  const disabledSeoKeys = draft.discoveryRun?.disableSeoDiscovery ?? draftConfig?.discoveryRun?.disableSeoDiscovery ?? [];
+  const disabledSeo = useMemo(() => new Set(disabledSeoKeys), [disabledSeoKeys.join("|")]);
 
-  const openModal = () => { baselineRef.current = overrides; setDraft(overrides); setSectionOpen(SECTION_CLOSED); setSavePanelOpen(false); setOpen(true); };
+  const previewBuilt = useMemo(
+    () => (open && previewCandidate ? discoveryCandidateFactsForPreview(previewCandidate) : null),
+    [open, previewCandidate],
+  );
+  const scorePreview = useMemo(() => {
+    if (!base || !previewBuilt || !sessionDirty) return null;
+    return previewScoreDeltaBetweenOverrides(base, baselineRef.current, draft, previewBuilt.facts, {
+      purchases: previewBuilt.purchases,
+      report: previewBuilt.report,
+    });
+  }, [base, draft, previewBuilt, sessionDirty]);
+  const validationIssues = useMemo(
+    () => validateDiscoveryCustomizationDraft(draft, seoLocal, disabledSeo),
+    [draft, seoLocal, disabledSeo],
+  );
+
+  const openModal = () => {
+    baselineRef.current = overrides;
+    setDraft(overrides);
+    const openedSeo = (() => {
+      const eff = base ? applyOverrides(base, overrides) : null;
+      const raw = eff?.discoveryRun?.seoDiscoveryWeights;
+      return raw ? parseSeoDiscoveryScoreWeights(JSON.stringify(raw)) : DEFAULT_SEO_DISCOVERY_SCORE_WEIGHTS;
+    })();
+    setBaselineSeo(openedSeo);
+    setSectionOpen(SECTION_CLOSED);
+    setSavePanelOpen(false);
+    setOpen(true);
+  };
   const cancelModal = () => { setDraft(baselineRef.current); setOpen(false); };
-  const confirmModal = () => { onOverrides(draft); baselineRef.current = draft; setOpen(false); };
+  const confirmModal = () => {
+    const issues = validateDiscoveryCustomizationDraft(draft, seoLocal, disabledSeo);
+    if (issues.length) {
+      toast(issues[0]!.message, "danger");
+      return;
+    }
+    onOverrides(draft);
+    baselineRef.current = draft;
+    setOpen(false);
+  };
   const markCustom = (g: DiscoveryGoalId) => (g === "balanced" ? "custom" : g);
 
   const patchDraft = (p: Partial<ScoringOverrides>) => {
@@ -255,6 +355,23 @@ export function ScoringRunPanel({ profileId, onProfile, overrides, onOverrides, 
     patchDraft(mergeDiscoveryRunIntoOverrides(draft, { disableSeoDiscovery: next.length ? next : undefined, goal: markCustom(currentGoal) }));
   };
 
+  const resetNeedWeights = () => {
+    if (!base) return;
+    const needKinds = new Set(PROFILE_CRITERION_UI_GROUPS.filter((g) => NEED_GROUP_IDS.has(g.id)).flatMap((g) => g.kinds));
+    const stripIds = new Set(base.criteria.filter((c) => needKinds.has(c.kind)).map((c) => c.id));
+    const weights = Object.fromEntries(Object.entries(draft.weights ?? {}).filter(([id]) => !stripIds.has(id)));
+    const disable = (draft.disable ?? []).filter((id) => !stripIds.has(id));
+    patchDraft({ weights: Object.keys(weights).length ? weights : undefined, disable: disable.length ? disable : undefined });
+  };
+
+  const resetSeoFamilyWeights = (group: "seoHealth" | "salesOpportunity") => {
+    const next = {
+      ...seoLocal,
+      [group]: { ...baselineSeo[group] },
+    };
+    patchDraft(mergeDiscoveryRunIntoOverrides(draft, { seoDiscoveryWeights: next, goal: markCustom(currentGoal) }));
+  };
+
   const saveAs = useMutation({
     mutationFn: () => api<ScoringProfile>("/scoring/profiles", { method: "POST", body: { name: saveNameDraft.trim(), config: draftConfig as ScoringConfig } }),
     onSuccess: (p) => { qc.invalidateQueries({ queryKey: ["scoring", "profiles"] }); onProfile(p.id); onOverrides(emptyOverrides); setSaveNameDraft(""); setSavePanelOpen(false); setOpen(false); toast("به‌عنوان پروفایل جدید ذخیره شد", "success"); },
@@ -265,6 +382,23 @@ export function ScoringRunPanel({ profileId, onProfile, overrides, onOverrides, 
   const src = draftConfig.sources;
   const groupedIds = new Set(PROFILE_CRITERION_UI_GROUPS.flatMap((g) => base.criteria.filter((c) => g.kinds.includes(c.kind)).map((c) => c.id)));
   const otherCriteria = base.criteria.filter((c) => !groupedIds.has(c.id));
+  const needFamilyCriteria = [
+    ...base.criteria.filter((c) => {
+      const gid = PROFILE_CRITERION_UI_GROUPS.find((g) => g.kinds.includes(c.kind))?.id;
+      return gid && NEED_GROUP_IDS.has(gid);
+    }),
+    ...otherCriteria,
+  ];
+  const salesFamilyCriteria = base.criteria.filter((c) => {
+    const gid = PROFILE_CRITERION_UI_GROUPS.find((g) => g.kinds.includes(c.kind))?.id;
+    return gid && SALES_GROUP_IDS.has(gid);
+  });
+  const seoHealthWeightSum = (["internal", "technical", "external", "google"] as const)
+    .filter((k) => !disabledSeo.has(k))
+    .reduce((n, k) => n + seoLocal.seoHealth[k], 0);
+  const salesOppWeightSum = (["needFit", "commercial", "tribuneServiceGap", "purchaseContext"] as const)
+    .filter((k) => !disabledSeo.has(k))
+    .reduce((n, k) => n + seoLocal.salesOpportunity[k], 0);
   const goalLabel = DISCOVERY_GOAL_LABELS[currentGoal as DiscoveryGoalId] ?? DISCOVERY_GOAL_LABELS.balanced;
   const isPresetGoal = MAIN_GOALS.includes(currentGoal as Exclude<DiscoveryGoalId, "custom">);
   const suggestedRank = isPresetGoal ? GOAL_SUGGESTED_RANK[currentGoal as Exclude<DiscoveryGoalId, "custom">] : "balanced";
@@ -278,7 +412,9 @@ export function ScoringRunPanel({ profileId, onProfile, overrides, onOverrides, 
     return (
       <div key={grp.id} className="space-y-3">
         <p className="text-[11px] font-extrabold text-mist">{grp.label}</p>
-        {rows.map((c) => <CriterionRow key={c.id} c={c} overrides={draft} shares={shares} aiAvailable={aiAvailable} off={!!draft.disable?.includes(c.id)} set={patchDraft} />)}
+        {rows.map((c) => (
+          <CriterionRow key={c.id} c={c} baseWeight={base.criteria.find((x) => x.id === c.id)?.weight ?? c.weight} overrides={draft} shares={shares} aiAvailable={aiAvailable} off={!!draft.disable?.includes(c.id)} set={patchDraft} />
+        ))}
       </div>
     );
   });
@@ -360,21 +496,100 @@ export function ScoringRunPanel({ profileId, onProfile, overrides, onOverrides, 
               <li><span className="text-mist">معیارهای فعال:</span> {faNum(activeCriteriaCount)}</li>
               <li className="text-[10.5px] text-mist">فقط همین اجرای کشف{requestTitle ? ` · ${requestTitle}` : ""}</li>
               {sessionDirty && <li className="text-mint-deep">تغییرهای تأییدنشده در این پنجره دارید.</li>}
+              <li className="text-[10.5px] text-mist">پروفایل پایه: {profile.isDefault ? `${profile.name} (پیش‌فرض سامانه)` : profile.name} · تأیید فقط همین کشف را عوض می‌کند</li>
+              <li className="text-[10.5px] text-mist">اجراهای قبلی و snapshotهای ذخیره‌شده ثابت می‌مانند تا امتیازدهی دوباره با تأیید شما</li>
             </ul>
           </aside>
+
+          <section className="mt-4 rounded-2xl border border-navy/10 bg-panel/50 p-3.5 sm:p-4" aria-labelledby="evidence-heading">
+            <h4 id="evidence-heading" className="text-[12px] font-black text-navy-deep">پوشش داده و اطمینان</h4>
+            <ul className="mt-2 space-y-1.5 text-[10.5px] font-bold leading-5 text-mist">
+              <li><span className="text-navy-deep">پوشش (Coverage):</span> چند وزن معیار واقعاً داده داشتند — نه معادل صفر بودن اطلاعات.</li>
+              <li><span className="text-navy-deep">اطمینان (Confidence):</span> ضریب تعدیل وقتی شواهد کم است؛ امتیاز نهایی v3 بدون حداقل شواهد قطعی نمی‌شود.</li>
+              <li>CRM غیرفعال یا خرید تأییدنشده ≠ «صفر خرید»؛ وضعیت نامعلوم جدا نمایش داده می‌شود.</li>
+              <li>وزن زیاد روی معیار بدون داده تضمین محاسبهٔ آن نیست — باید تحلیل تکمیلی یا enrich انجام شود.</li>
+              {(() => {
+                const eng = formatDiscoveryEngineFlagState(
+                  !!scoringEngineV3,
+                  previewCandidate?.discoveryScores?.scoreFamilies?.scoringEngineVersion ?? null,
+                );
+                return (
+                  <>
+                    <li>{eng.liveLabel}</li>
+                    <li>{eng.snapshotLabel}</li>
+                    {eng.showMismatchHint && (
+                      <li className="text-gold-deep">پرچم زندهٔ سامانه با snapshot ذخیرهٔ کاندید نمونه فرق دارد؛ امتیازهای قدیمی با همان نسخهٔ snapshot معتبرند.</li>
+                    )}
+                  </>
+                );
+              })()}
+            </ul>
+          </section>
+
+          {scorePreview && (
+            <section className="mt-4 rounded-2xl border border-vio/20 bg-vio/5 p-3.5 sm:p-4" aria-labelledby="preview-heading">
+              <h4 id="preview-heading" className="text-[12px] font-black text-navy-deep">پیش‌نمایش اثر تنظیمات (نمونهٔ همین کشف)</h4>
+              <p className="mt-1 text-[10px] font-bold leading-5 text-mist">
+                فقط از snapshot کاندید «{previewCandidate?.domain}» — بدون API و بدون ذخیره؛ تفاوت با افزایش پوشش داده از enrich جدا است.
+              </p>
+              <dl className="mt-3 grid gap-2 text-[11px] font-bold text-navy sm:grid-cols-2">
+                <div className="rounded-xl bg-surface/60 px-3 py-2">
+                  <dt className="text-[9.5px] font-extrabold text-mist">امتیاز عملیاتی تطابق نیاز (legacy)</dt>
+                  <dd className="mt-0.5 font-black">{faNum(scorePreview.legacyNeedScore)} ← {faNum(scorePreview.legacyNeedScoreAfter)} ({fmtScoreDelta(scorePreview.legacyNeedScore, scorePreview.legacyNeedScoreAfter)})</dd>
+                </div>
+                <div className="rounded-xl bg-surface/60 px-3 py-2">
+                  <dt className="text-[9.5px] font-extrabold text-mist">خانوادهٔ تطابق نیاز (v3)</dt>
+                  <dd className="mt-0.5 font-black">{fmtV3Delta(scorePreview.needFitDisplayBefore, scorePreview.needFitDisplayAfter)}</dd>
+                </div>
+                <div className="rounded-xl bg-surface/60 px-3 py-2 sm:col-span-2">
+                  <dt className="text-[9.5px] font-extrabold text-mist">فرصت فروش خدمات تریبون (v3)</dt>
+                  <dd className="mt-0.5 font-black">{fmtV3Delta(scorePreview.salesDisplayBefore, scorePreview.salesDisplayAfter)}</dd>
+                </div>
+              </dl>
+            </section>
+          )}
+
+          {validationIssues.length > 0 && sessionDirty && (
+            <p className="mt-3 rounded-xl bg-rose/10 px-3 py-2 text-[10.5px] font-extrabold text-rose-deep" role="alert">
+              {validationIssues[0]!.message} ({validationIssues[0]!.field})
+            </p>
+          )}
 
           <div className="mt-5 space-y-3" aria-labelledby="criteria-heading">
             <h4 id="criteria-heading" className="text-[12.5px] font-black text-navy-deep">سفارشی‌سازی معیارها</h4>
             <CollapsibleBlock id="crit-need" title="تطابق نیاز" subtitle="محصول، جست‌وجو، گوگل و سوابق همکاری" open={sectionOpen.need} onToggle={() => setSectionOpen((x) => ({ ...x, need: !x.need }))}>
               {renderProfileGroups(NEED_GROUP_IDS)}
-              {otherCriteria.length > 0 && <div className="space-y-3"><p className="text-[11px] font-extrabold text-mist">سایر معیارها</p>{otherCriteria.map((c) => <CriterionRow key={c.id} c={c} overrides={draft} shares={shares} aiAvailable={aiAvailable} off={!!draft.disable?.includes(c.id)} set={patchDraft} />)}</div>}
+              {otherCriteria.length > 0 && (
+                <div className="space-y-3">
+                  <p className="text-[11px] font-extrabold text-mist">سایر معیارها</p>
+                  {otherCriteria.map((c) => (
+                    <CriterionRow key={c.id} c={c} baseWeight={base.criteria.find((x) => x.id === c.id)?.weight ?? c.weight} overrides={draft} shares={shares} aiAvailable={aiAvailable} off={!!draft.disable?.includes(c.id)} set={patchDraft} />
+                  ))}
+                </div>
+              )}
+              <p className="text-[10px] font-extrabold text-mist">
+                جمع وزن‌های فعال: {faNum(sumActiveProfileWeights(needFamilyCriteria, draft))}
+                <span className="font-bold"> — نسبی؛ نرمال به ۱۰۰ نمی‌شود.</span>
+              </p>
+              <button type="button" onClick={resetNeedWeights} className="text-[10.5px] font-extrabold text-vio hover:text-navy-deep">بازگردانی وزن‌های این خانواده</button>
             </CollapsibleBlock>
-            <CollapsibleBlock id="crit-seo" title="سلامت سئو" subtitle="پس از تحلیل تکمیلی سایت، برای کاندیدهای دارای تحلیل" open={sectionOpen.seo} onToggle={() => setSectionOpen((x) => ({ ...x, seo: !x.seo }))}>
-              {(["internal", "technical", "external", "google"] as const).map((k) => <SeoCriterionRow key={k} metaKey={k} group="seoHealth" seoLocal={seoLocal} seoShares={seoShares} disabledSeo={disabledSeo} patchSeoWeight={patchSeoWeight} toggleSeoKey={toggleSeoKey} />)}
+            <CollapsibleBlock id="crit-seo" title="سلامت سئو" subtitle="موتور v3 — بعد از تحلیل تکمیلی، فقط ابعاد دارای داده" open={sectionOpen.seo} onToggle={() => setSectionOpen((x) => ({ ...x, seo: !x.seo }))}>
+              {(["internal", "technical", "external", "google"] as const).map((k) => (
+                <SeoCriterionRow key={k} metaKey={k} group="seoHealth" seoLocal={seoLocal} defaultSeo={baselineSeo} seoShares={seoShares} disabledSeo={disabledSeo} patchSeoWeight={patchSeoWeight} toggleSeoKey={toggleSeoKey} />
+              ))}
+              <p className="text-[10px] font-extrabold text-mist">جمع وزن‌های خام فعال: {faNum(Math.round(seoHealthWeightSum * 100))} (مقیاس نسبی)</p>
+              <button type="button" onClick={() => resetSeoFamilyWeights("seoHealth")} className="text-[10.5px] font-extrabold text-vio hover:text-navy-deep">بازگردانی وزن‌های سلامت سئو</button>
             </CollapsibleBlock>
-            <CollapsibleBlock id="crit-sales" title="معیارهای فرصت فروش" subtitle="ظرفیت فروش در پروفایل و امتیاز فرصت پس از تحلیل تکمیلی" open={sectionOpen.sales} onToggle={() => setSectionOpen((x) => ({ ...x, sales: !x.sales }))}>
+            <CollapsibleBlock id="crit-sales" title="فرصت فروش خدمات تریبون" subtitle="معیارهای پروفایل و امتیاز فاز ۲ پس از تحلیل تکمیلی" open={sectionOpen.sales} onToggle={() => setSectionOpen((x) => ({ ...x, sales: !x.sales }))}>
               {renderProfileGroups(SALES_GROUP_IDS)}
-              {(["needFit", "commercial", "tribuneServiceGap", "purchaseContext"] as const).map((k) => <SeoCriterionRow key={k} metaKey={k} group="salesOpportunity" seoLocal={seoLocal} seoShares={seoShares} disabledSeo={disabledSeo} patchSeoWeight={patchSeoWeight} toggleSeoKey={toggleSeoKey} />)}
+              {salesFamilyCriteria.length > 0 && (
+                <p className="text-[10px] font-extrabold text-mist">جمع وزن پروفایل (ظرفیت تجاری): {faNum(sumActiveProfileWeights(salesFamilyCriteria, draft))}</p>
+              )}
+              {(["needFit", "commercial", "tribuneServiceGap", "purchaseContext"] as const).map((k) => (
+                <SeoCriterionRow key={k} metaKey={k} group="salesOpportunity" seoLocal={seoLocal} defaultSeo={baselineSeo} seoShares={seoShares} disabledSeo={disabledSeo} patchSeoWeight={patchSeoWeight} toggleSeoKey={toggleSeoKey} />
+              ))}
+              <p className="text-[10px] font-extrabold text-mist">جمع وزن‌های خام فعال فاز ۲: {faNum(Math.round(salesOppWeightSum * 100))}</p>
+              <button type="button" onClick={() => resetSeoFamilyWeights("salesOpportunity")} className="text-[10.5px] font-extrabold text-vio hover:text-navy-deep">بازگردانی وزن‌های فرصت فروش</button>
             </CollapsibleBlock>
           </div>
 
@@ -421,14 +636,14 @@ export function ScoringRunPanel({ profileId, onProfile, overrides, onOverrides, 
             </div>
           )}
           <div className="flex gap-2">
-            <button type="button" onClick={confirmModal} className="btn-triboon min-h-11 flex-1 justify-center py-2.5 text-[12.5px] sm:py-3 sm:text-[13px]">{sessionDirty || appliedDirty ? "تأیید تنظیمات" : "بستن"}</button>
+            <button type="button" onClick={confirmModal} disabled={sessionDirty && validationIssues.length > 0} className="btn-triboon min-h-11 flex-1 justify-center py-2.5 text-[12.5px] disabled:opacity-50 sm:py-3 sm:text-[13px]">{sessionDirty || appliedDirty ? "تأیید تنظیمات" : "بستن"}</button>
             <button type="button" onClick={cancelModal} className="min-h-11 flex-1 rounded-full border border-navy/12 px-3 py-2.5 text-[12px] font-extrabold text-navy transition hover:bg-surface sm:max-w-[9.5rem]">انصراف</button>
           </div>
           <div className="mt-1.5 flex flex-wrap items-center justify-center gap-x-3 gap-y-0.5 text-[10.5px] font-extrabold sm:justify-start">
             {can("discovery.configure") && (
               <button type="button" onClick={() => { setSavePanelOpen((o) => !o); if (!savePanelOpen) setTimeout(() => nameRef.current?.focus(), 80); }} className="text-mist transition hover:text-navy">ذخیره به‌عنوان پروفایل</button>
             )}
-            <button type="button" onClick={() => setDraft(emptyOverrides)} className="text-mist transition hover:text-navy">بازگشت به پیش‌فرض</button>
+            <button type="button" onClick={() => { setDraft(emptyOverrides); setBaselineSeo(DEFAULT_SEO_DISCOVERY_SCORE_WEIGHTS); }} className="text-mist transition hover:text-navy">بازگشت به پیش‌فرض پروفایل</button>
           </div>
           <p className="mt-1 hidden text-[10px] font-bold leading-5 text-mist sm:block">تأیید = اعمال برای همین کشف · انصراف = بدون تغییر نسبت به قبل از باز کردن پنجره</p>
         </footer>

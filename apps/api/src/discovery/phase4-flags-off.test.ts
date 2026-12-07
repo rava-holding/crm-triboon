@@ -43,7 +43,7 @@ describe("phase4 default-off", () => {
 describe("siteTextForTextMatch", () => {
   const need: NeedContext = {
     title: "کیبورد", description: null, brief: [], products: [], category: null, categoryExplicit: false,
-    searchQueries: [], groups: [["کیبورد", "keyboard"]], kind: null, purposeKey: "unknown", purposeLabel: null,
+    searchQueries: [], productGroups: [["کیبورد", "keyboard"]], groups: [["کیبورد", "keyboard"]], kind: null, purposeKey: "unknown", purposeLabel: null,
     quantity: null, estimatedValueRial: null, dueDate: null, referenceLinks: [], attachmentCount: 0,
   };
 

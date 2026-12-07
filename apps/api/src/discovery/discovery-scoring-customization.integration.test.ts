@@ -109,6 +109,38 @@ describe.skipIf(!url)("discovery scoring customization integration", () => {
     );
   });
 
+  it("rescore with v3 flag off preserves v3 scoreFamilies on facts", async () => {
+    const [req] = await db.insert(barterRequests).values({ code: "BTR-V3P", title: "v3 preserve" }).returning({ id: barterRequests.id });
+    const snap = defaultScoringConfig();
+    const [job] = await db.insert(discoveryJobs).values({ requestId: req.id, status: "done", query: "q", profileSnapshot: snap }).returning({ id: discoveryJobs.id });
+    const legacyFamilies = {
+      scoreFamilies: {
+        scoringEngineVersion: "v3" as const,
+        needFit: { displayScore: 70, status: "ok" },
+        salesOpportunity: { displayScore: null, status: "insufficient_evidence" },
+      },
+    };
+    await db.insert(discoveryCandidates).values({
+      jobId: job.id,
+      requestId: req.id,
+      name: "V3",
+      domain: "v3keep.ir",
+      source: "google",
+      score: 55,
+      status: "pending",
+      facts: { textMatch: 0.4, discoveryScores: legacyFamilies },
+    });
+    const res = await call(`/discovery/${req.id}/rescore`, {
+      method: "POST",
+      cookie: admin,
+      body: { profileId },
+    });
+    expect(res.status).toBe(200);
+    const [cand] = await db.select().from(discoveryCandidates).where(eq(discoveryCandidates.domain, "v3keep.ir"));
+    const f = cand?.facts as { discoveryScores?: { scoreFamilies?: { scoringEngineVersion?: string } } };
+    expect(f.discoveryScores?.scoreFamilies?.scoringEngineVersion).toBe("v3");
+  });
+
   it("rescore uses override snapshot weights in discoveryScores", async () => {
     const [req] = await db.insert(barterRequests).values({ code: "BTR-RS", title: "rescore" }).returning({ id: barterRequests.id });
     const snap = sanitizeConfig(applyOverrides(defaultScoringConfig(), {

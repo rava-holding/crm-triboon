@@ -4,6 +4,7 @@ import type { AppDeps } from "../context";
 import type { Db } from "../db/client";
 import { searchUsage } from "../db/schema";
 import { readSecret, readSetting } from "../routes/settings";
+import type { SearchErrorKind } from "./search-error";
 
 /** اعتبار هر جست‌وجوی موفق: Serper، SerpAPI و Google CSE برای ≤۱۰ نتیجه یک اعتبار حساب می‌کنند. */
 export const CREDITS_PER_SEARCH = 1;
@@ -29,9 +30,34 @@ export async function assertSearchBudget(deps: AppDeps): Promise<void> {
   if (used >= cap) throw new Error(`سقف اعتبار جست‌وجوی وب (${faNum(cap)}) پر شده؛ در تنظیمات سقف را بالا ببرید یا «شمارش از نو» بزنید`);
 }
 
-export async function recordSearch(db: Db, row: { provider: string; purpose: string; query: string; ok: boolean; requestId?: number | null; jobId?: number | null }): Promise<void> {
+export async function recordSearch(db: Db, row: {
+  provider: string;
+  purpose: string;
+  query: string;
+  ok: boolean;
+  requestId?: number | null;
+  jobId?: number | null;
+  errorKind?: SearchErrorKind | null;
+  httpStatus?: number | null;
+  cacheHit?: boolean;
+  /** اعتبار مصرف‌شده؛ پیش‌فرض ok و بدون cache_hit = یک اعتبار */
+  credits?: number;
+}): Promise<void> {
   try {
-    await db.insert(searchUsage).values({ provider: row.provider, purpose: row.purpose, query: row.query.slice(0, 200), credits: row.ok ? CREDITS_PER_SEARCH : 0, ok: row.ok, requestId: row.requestId ?? null, jobId: row.jobId ?? null });
+    const cacheHit = row.cacheHit === true;
+    const credits = row.credits ?? (cacheHit ? 0 : row.ok ? CREDITS_PER_SEARCH : 0);
+    await db.insert(searchUsage).values({
+      provider: row.provider,
+      purpose: row.purpose,
+      query: row.query.slice(0, 200),
+      credits,
+      ok: row.ok,
+      errorKind: row.errorKind ?? null,
+      httpStatus: row.httpStatus ?? null,
+      cacheHit,
+      requestId: row.requestId ?? null,
+      jobId: row.jobId ?? null,
+    });
   } catch { /* ثبت مصرف نباید جست‌وجو را بشکند */ }
 }
 
@@ -39,7 +65,7 @@ export interface SearchUsageSummary {
   used: number; cap: number; from: string | null; pct: number | null;
   today: number; month: number;
   byPurpose: { purpose: string; searches: number; credits: number }[];
-  recent: { at: string; purpose: string; provider: string; query: string; ok: boolean; credits: number; requestId: number | null }[];
+  recent: { at: string; purpose: string; provider: string; query: string; ok: boolean; credits: number; cacheHit: boolean; errorKind: string | null; requestId: number | null }[];
 }
 
 /** گزارش مصرف: امروز و ماه تقویمی (به وقت تهران)، از تاریخ شروع شمارش، تفکیک کاربرد، و آخرین جست‌وجوها. */
@@ -59,7 +85,10 @@ export async function searchUsageSummary(deps: AppDeps): Promise<SearchUsageSumm
     used, cap, from: from ? from.toISOString() : null, pct: cap ? Math.min(100, Math.round((used / cap) * 100)) : null,
     today: Number(t?.today ?? 0), month: Number(t?.month ?? 0),
     byPurpose: by.map((r) => ({ purpose: r.purpose, searches: r.searches, credits: Number(r.credits) })),
-    recent: recent.map((r) => ({ at: r.at.toISOString(), purpose: r.purpose, provider: r.provider, query: r.query, ok: r.ok, credits: r.credits, requestId: r.requestId })),
+    recent: recent.map((r) => ({
+      at: r.at.toISOString(), purpose: r.purpose, provider: r.provider, query: r.query, ok: r.ok, credits: r.credits,
+      cacheHit: r.cacheHit, errorKind: r.errorKind ?? null, requestId: r.requestId,
+    })),
   };
 }
 

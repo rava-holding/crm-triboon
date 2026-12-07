@@ -281,7 +281,7 @@ async function googleKeywordPositions(
   domain: string,
   keywords: string[],
   signal?: AbortSignal,
-  meta: Pick<SearchMeta, "jobId" | "requestId"> = {},
+  meta: Pick<SearchMeta, "jobId" | "requestId" | "searchDedupe"> = {},
 ): Promise<SeoAnalysisGoogle> {
   const provider = await activeSearchProvider(deps);
   const providerKey = provider ? webSearchSeoCacheProvider(provider) : null;
@@ -305,7 +305,7 @@ async function googleKeywordPositions(
       continue;
     }
     try {
-      const { hits } = await rawWebSearch(deps, keyword, signal, { purpose: "seo_insights", jobId: meta.jobId, requestId: meta.requestId });
+      const { hits } = await rawWebSearch(deps, keyword, signal, { purpose: "seo_insights", jobId: meta.jobId, requestId: meta.requestId, searchDedupe: meta.searchDedupe });
       const idx = hits.findIndex((h) => {
         const host = hostOf(h.link);
         return host === domain || (host && host.endsWith(`.${domain}`));
@@ -321,7 +321,7 @@ async function googleKeywordPositions(
   return { keywords: out, organicTraffic: emptyGoogleSection().organicTraffic };
 }
 
-async function brandMentionCheck(deps: AppDeps, domain: string, brand: string, signal?: AbortSignal, meta: Pick<SearchMeta, "jobId" | "requestId"> = {}): Promise<SeoField<{ checked: boolean; note: string } | null>> {
+async function brandMentionCheck(deps: AppDeps, domain: string, brand: string, signal?: AbortSignal, meta: Pick<SearchMeta, "jobId" | "requestId" | "searchDedupe"> = {}): Promise<SeoField<{ checked: boolean; note: string } | null>> {
   const name = brand.replace(/["']/g, "").trim();
   const brandKey = name.toLowerCase().slice(0, 80);
   if (!name || name.toLowerCase() === domain.split(".")[0]) {
@@ -340,7 +340,7 @@ async function brandMentionCheck(deps: AppDeps, domain: string, brand: string, s
   }
   try {
     const q = `"${name}" "${domain}"`;
-    const { hits } = await rawWebSearch(deps, q, signal, { purpose: "seo_insights", ...meta });
+    const { hits } = await rawWebSearch(deps, q, signal, { purpose: "seo_insights", jobId: meta.jobId, requestId: meta.requestId, searchDedupe: meta.searchDedupe });
     const editorial = hits.filter((h) => hostOf(h.link) && hostOf(h.link) !== domain);
     const result = {
       checked: true,
@@ -490,12 +490,22 @@ async function buildHtmlSections(
   return body;
 }
 
+export type AnalyzeSeoInsightsOpts = {
+  /** جست‌وجوی پولی موقعیت کلمه در گوگل */
+  includeGoogle?: boolean;
+  /** جست‌وجوی برند (معمولاً پولی) */
+  includeBrandMention?: boolean;
+};
+
 export async function analyzeSeoInsights(
   deps: AppDeps,
   raw: { domain: string; name: string; siteText?: string | null; seo?: SeoFacts | null; seoNote?: string | null },
   signal?: AbortSignal,
-  meta: Pick<SearchMeta, "jobId" | "requestId"> = {},
+  meta: Pick<SearchMeta, "jobId" | "requestId" | "searchDedupe"> = {},
+  opts: AnalyzeSeoInsightsOpts = {},
 ): Promise<SeoAnalysisReport> {
+  const includeGoogle = opts.includeGoogle !== false;
+  const includeBrandMention = opts.includeBrandMention !== false;
   const domain = normalizeDomain(raw.domain);
   if (!domain) {
     return {
@@ -530,11 +540,16 @@ export async function analyzeSeoInsights(
     siteText: raw.siteText,
     h1: html.internal.headings.value?.h1,
   });
-  const google = await googleKeywordPositions(deps, domain, keywords, signal, meta);
-  const brandField = await brandMentionCheck(deps, domain, raw.name, signal, meta);
+  const google = includeGoogle
+    ? await googleKeywordPositions(deps, domain, keywords, signal, meta)
+    : emptyGoogleSection();
+  const brandField = includeBrandMention
+    ? await brandMentionCheck(deps, domain, raw.name, signal, meta)
+    : { value: null, kind: "unavailable" as const, note: "خارج از محدودهٔ این اجرا" };
   const external = buildExternalFromSeo(raw.seo, raw.seoNote, brandField);
+  const googlePartial = google.keywords.some((k) => k.outcome === "unchecked");
   return {
-    status: "ok",
+    status: googlePartial ? "partial" : "ok",
     analyzedAt: new Date().toISOString(),
     internal: html.internal,
     technical: html.technical,
@@ -552,7 +567,7 @@ export async function attachSeoInsights(
   items: { domain: string; name: string; siteText?: string | null; seo?: SeoFacts | null; seoNote?: string | null; set: (r: SeoAnalysisReport) => void; fail?: (why: string) => void }[],
   signal?: AbortSignal,
   onProgress?: (done: number, total: number) => void,
-  meta: Pick<SearchMeta, "jobId" | "requestId"> = {},
+  meta: Pick<SearchMeta, "jobId" | "requestId" | "searchDedupe"> = {},
 ): Promise<AttachSeoInsightsResult> {
   const configuredTop = Math.min(INSIGHTS_MAX_TOP, Math.max(0, Number(await readSetting(deps.db, "seo.insightsTop")) || 0));
   const scope = items.slice(0, configuredTop);

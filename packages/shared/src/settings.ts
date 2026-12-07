@@ -87,6 +87,7 @@ export const SETTINGS: SettingDef[] = [
   { key: "discovery.seoPhase5", section: "discovery", label: "بهبود تحلیل بک‌لینک و رپورتاژ (فاز ۵)", type: "boolean", default: false, hint: "جست‌وجوی سریالی، کش خطای موقت، لینک/رپورتاژ دقیق‌تر، نمونهٔ رسانه و تفکیک شواهد مستند از استنباط؛ بدون تغییر وزن امتیاز." },
   { key: "discovery.seoInsightsPhase1", section: "discovery", label: "تحلیل تکمیلی سئو در کشف (فاز ۱)", type: "boolean", default: false, hint: "برای کاندیدهای منتخب: سئوی داخلی/تکنیکال از HTML، موقعیت مشاهده‌شده در گوگل، نمایش بک‌لینک و ابزارها؛ بدون تغییر امتیاز." },
   { key: "discovery.seoInsightsPhase2", section: "discovery", label: "امتیازدهی سئو و فرصت فروش (فاز ۲)", type: "boolean", default: false, hint: "سلامت سئو، فرصت فروش، پوشش تحلیل و صلاحیت تهاتر مستقل از امتیاز تطابق نیاز؛ نمایش و مرتب‌سازی اختیاری." },
+  { key: "discovery.scoringEngineV3", section: "discovery", label: "موتور امتیازدهی v3 (فاز ۳B)", type: "boolean", default: false, hint: "خانواده‌های مستقل Need Fit / SEO / Sales با coverage و confidence جدا؛ رتبه‌بندی عملیاتی legacy حفظ می‌شود تا تأیید کامل." },
   { key: "discovery.seoInsightsPhase3", section: "discovery", label: "پیشنهاد هوشمند فروش (فاز ۳)", type: "boolean", default: false, hint: "تشخیص نیاز سئو و پیشنهاد خدمت/متن مذاکره بر اساس قواعد قطعی؛ بدون تغییر امتیاز یا تهاتر." },
   {
     key: "discovery.seoDiscoveryScoreWeights",
@@ -115,7 +116,9 @@ export const SETTINGS: SettingDef[] = [
   { key: "mcp.enabled", section: "mcp", label: "اتصال MCP و توکن‌های API فعال باشد", type: "boolean", default: false, hint: "تا وقتی خاموش است، هیچ توکنی پذیرفته نمی‌شود." },
   { key: "app.publicUrl", section: "mcp", label: "آدرس عمومی سامانه (HTTPS)", type: "url", default: "", hint: "برای ساخت آدرس MCP و OAuth؛ مثلاً https://triboon.example.ir" },
   { key: "crm.enabled", section: "crm", label: "اتصال فعال باشد", type: "boolean", default: false, hint: "تا گرفتن دسترسی API خاموش بماند." },
+  { key: "crm.liveHttpEnabled", section: "crm", label: "فراخوانی HTTP زنده (پس از قرارداد API)", type: "boolean", default: false, hint: "پیش‌فرض خاموش؛ فقط بعد از تأیید مستندات API شرکت روشن شود." },
   { key: "crm.baseUrl", section: "crm", label: "آدرس API", type: "url", default: "" },
+  { key: "crm.cacheTtlMinutes", section: "crm", label: "کش پاسخ CRM (دقیقه)", type: "number", default: 60, min: 5, max: 1440 },
   { key: "crm.apiToken", section: "crm", label: "توکن API", type: "secret", default: null },
 ];
 

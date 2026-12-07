@@ -130,7 +130,7 @@ async function syncDiscoveredName(deps: AppDeps, domain: string, name: string) {
   }
 }
 
-async function research(deps: AppDeps, domain: string, name: string, requestId?: number, model?: string, jobId?: number) {
+async function research(deps: AppDeps, domain: string, name: string, requestId?: number, model?: string, jobId?: number, opts?: { skipPaidSources?: boolean }) {
   const all: ExtractedContacts = { phones: [], emails: [], socials: [], subpages: [] };
   const pages: { url: string; text: string }[] = [];
   const queue = [`https://${domain}/`];
@@ -145,7 +145,7 @@ async function research(deps: AppDeps, domain: string, name: string, requestId?:
 
   // تحقیق دربارهٔ برند بیرون از سایت خودش؛ حساب اجتماعی فقط وقتی پذیرفته می‌شود که نتیجه به همین برند ربط داشته باشد
   const outside: { url: string; text: string }[] = [];
-  if (await readSetting(deps.db, "reach.enabled")) {
+  if (!opts?.skipPaidSources && await readSetting(deps.db, "reach.enabled")) {
     const brand = domain.split(".")[0].toLowerCase();
     const hits = await Promise.all([`${name} درباره شرکت سابقه فعالیت`, `${name} اینستاگرام لینکدین تلگرام`].map((q) => reachSearch(q, 5).catch(() => [])));
     for (const h of hits.flat()) {
@@ -161,7 +161,7 @@ async function research(deps: AppDeps, domain: string, name: string, requestId?:
   if (!pages.length && !outside.length) throw new Error("سایت در دسترس نبود و چیزی دربارهٔ این برند پیدا نشد");
 
   let ai: { name?: unknown; summary?: unknown; activity?: unknown; foundedYear?: unknown; addresses?: unknown } = {};
-  if (await aiConfig(deps)) {
+  if (!opts?.skipPaidSources && await aiConfig(deps)) {
     const { reply } = await chatJsonDetailed(deps, "company_profile", SYSTEM, JSON.stringify({ domain, nameSeen: name, sitePages: pages, otherSources: outside.slice(0, 5) }), { requestId, jobId, timeoutMs: 60_000, model: model ?? (await queryModelOverride(deps)) });
     ai = reply as typeof ai;
   }
@@ -176,9 +176,9 @@ async function research(deps: AppDeps, domain: string, name: string, requestId?:
 }
 
 /** تحقیق یک شرکت؛ شکست فقط روی همان پروفایل ثبت می‌شود و کشف را نگه نمی‌دارد. */
-export async function enrichDomain(deps: AppDeps, domain: string, name: string, requestId?: number, model?: string, jobId?: number) {
+export async function enrichDomain(deps: AppDeps, domain: string, name: string, requestId?: number, model?: string, jobId?: number, opts?: { skipPaidSources?: boolean }) {
   try {
-    const row = await research(deps, domain, name, requestId, model, jobId);
+    const row = await research(deps, domain, name, requestId, model, jobId, opts);
     await deps.db.update(companyProfiles).set(row).where(eq(companyProfiles.domain, domain));
     await syncDiscoveredName(deps, domain, row.name);
     await syncProfileContacts(deps, domain);
@@ -186,7 +186,7 @@ export async function enrichDomain(deps: AppDeps, domain: string, name: string, 
     if (row.name && row.name.trim().toLowerCase() !== domain) await deps.db.update(suppliers).set({ name: row.name.trim().slice(0, 120) }).where(and(eq(suppliers.domain, domain), eq(suppliers.name, domain)));
     // پروفایل تازه ← پیشنهاد محصول برای تأمین‌کنندهٔ هم‌دامنه؛ هر خطایی فقط همین کار را رد می‌کند
     const [sup] = await deps.db.select({ id: suppliers.id }).from(suppliers).where(eq(suppliers.domain, domain));
-    if (sup) await suggestSupplierProducts(deps, sup.id).catch(() => undefined);
+    if (sup && !opts?.skipPaidSources) await suggestSupplierProducts(deps, sup.id).catch(() => undefined);
   } catch (e) {
     await deps.db.update(companyProfiles).set({ status: "failed", error: (e instanceof Error ? e.message : "خطا").slice(0, 300), updatedAt: new Date() }).where(eq(companyProfiles.domain, domain));
   }

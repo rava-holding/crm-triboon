@@ -102,7 +102,7 @@ describe("seo technical enhance flag", () => {
     } as never;
     const { analyzeSeoInsights } = await import("./seo-insights");
     const report = await analyzeSeoInsights(deps, { domain: "r.ir", name: "r", siteText: null, seo: null });
-    expect(report.status).toBe("ok");
+    expect(report.status).toBe("partial");
     expect(report.technical.technicalEnhance?.value?.robotsStatus).toBe("fetch_failed");
     expect(report.technical.technicalEnhance?.value?.sitemapDetail.kind).toBe("unavailable");
     expect(fetches).toBe(1);
@@ -158,7 +158,7 @@ describe("seo technical enhance flag", () => {
     } as never;
     const { analyzeSeoInsights } = await import("./seo-insights");
     const report = await analyzeSeoInsights(deps, { domain: "bypass.ir", name: "b", siteText: null, seo: null });
-    expect(report.status).toBe("ok");
+    expect(report.status).toBe("partial");
     expect(report.technical.technicalEnhance?.value?.issues.some((i) => i.id === "redirect_robots_bypass")).toBe(true);
   });
 

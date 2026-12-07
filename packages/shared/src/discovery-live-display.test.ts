@@ -11,7 +11,7 @@ describe("discoverySupplyMetrics", () => {
   it("does not drop to zero when fresh is 0 but found is positive", () => {
     const p = progress({
       counts: { found: 18, fresh: 0, ranked: 6, requested: 20 },
-      stages: Object.fromEntries(DISCOVERY_STAGES.map((k) => [k, { state: "done", notes: [] }])) as JobProgress["stages"],
+      stages: Object.fromEntries(DISCOVERY_STAGES.map((k) => [k, { state: "done", notes: [] }])) as unknown as JobProgress["stages"],
     });
     expect(discoverySupplyMetrics(p).uniqueFound).toBe(18);
   });

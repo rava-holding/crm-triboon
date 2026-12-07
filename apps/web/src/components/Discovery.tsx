@@ -3,23 +3,17 @@ import { BarterBadges } from "./BarterBadges";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { useNavigate, useSearchParams, Link } from "react-router";
-import { ArrowLeftRight, BarChart3, ChevronDown, CircleAlert, Pencil, Bookmark, CalendarClock, Check, CheckCheck, ClipboardList, ExternalLink, Globe, Ban, EyeOff, ListChecks, ListPlus, Loader2, LogOut, Package, Radar, RefreshCw, Search, Sparkles, Undo2, Users, Wallet, X } from "lucide-react";
+import { ArrowLeftRight, BarChart3, ChevronDown, CircleAlert, Pencil, Bookmark, CalendarClock, Check, CheckCheck, ClipboardList, Globe, Ban, EyeOff, ListChecks, ListPlus, Loader2, LogOut, Package, Radar, RefreshCw, Search, Undo2, Users, Wallet, X } from "lucide-react";
 import { DiscoveryResultMenu, type DiscoveryMenuItem } from "./DiscoveryResultMenu";
 import { UnpipelineModal } from "./UnpipelineModal";
 import { PRIORITY_LABELS, stageById, isActivePipelineLead, faNum, requestInfoGap, fmtShort, formatJalali, isoToJalali, aiCriteria, compareDiscoveryListItems, compareDiscoveryByRunRank, compareDiscoveryBySalesOpportunity, defaultScoringConfig, DISCOVERY_RANK_LABELS, DISCOVERY_ORIGIN_CARD_LABEL, DISCOVERY_ORIGIN_FILTER_LABEL, hasDiscoveryNeedEvidence, rankByFromMeta, type BarterEligibilityStatus, type DiscoveryActiveOwner, type DiscoveryGoalId, type DiscoveryJobHistoryItem, type DiscoveryLandingDto, type DiscoveryRunMeta, type BarterOrg, type BreakdownItem, type CandidateOrigin, type JobCostDetail, type JobProgress, type CandidateDto, type CompanyProfileDto, type RequestDetailDto, type RequestItemDto, type ScoringOverrides, type SeoAnalysisReport, type SeoBrokenLinkCheckField, type SeoDiscoveryScores, type SeoFacts, type SeoOpenPageScoreField, type SmartSalesRecommendation } from "@triboon/shared";
-import { BrokenLinkCheckPanel, OpenPageScorePanel, SeoAnalysisPanel } from "./SeoAnalysisPanel";
-import { SeoDiscoveryScoresPanel } from "./SeoDiscoveryScoresPanel";
-import { SmartSalesPanel } from "./SmartSalesPanel";
 import { api, ApiError } from "../lib/api";
 import { useConfirm } from "./ConfirmDialog";
 import { useApp } from "../lib/store";
 import { SourceLogo } from "./SourceLogos";
 import { NeedMoreInfo } from "./RequestExtras";
-import { Chip, Combobox, PRIORITY_TONE, DetailModeToggle, Drawer, EmptyHint, FormActions, HoverTip, ListSkeleton, Modal, ScoreRing } from "./ui";
+import { Chip, Combobox, PRIORITY_TONE, Drawer, EmptyHint, FormActions, HoverTip, ListSkeleton, Modal } from "./ui";
 import { ScoringRunPanel, emptyOverrides, hasOverrides, useEffectiveConfig } from "./ScoringRunPanel";
-import { ScoreExplain } from "./ScoreExplain";
-import { historicalBreakdown } from "../lib/scoring";
-import { CompanyProfile, StartResearch } from "./CompanyProfile";
 import { PhraseEditor, type PhrasesCtl } from "./PhraseEditor";
 import { RESULT_COUNT_DEFAULT, DiscoveryPlanModal, type BriefAnswerDto, type DiscoveryPlanDto, type ModelsPatch } from "./DiscoveryPlan";
 import { sourceLabel } from "../lib/scoring";
@@ -43,6 +37,9 @@ import { DiscoveryHistoryPanel } from "./DiscoveryHistoryPanel";
 import { DiscoveryShortageModal } from "./DiscoveryShortageModal";
 import { shouldAutoOpenShortageModal, type ShortageJobView } from "@triboon/shared";
 import { DiscoverySupplierInsights } from "./DiscoverySupplierInsights";
+import { SupplierIntelligenceProfile } from "./supplier-intelligence/SupplierIntelligenceProfile";
+import { SupplierMetricRing } from "./supplier-intelligence/SupplierMetricRing";
+import { resolveNeedFitDisplay, resolveFamilyMetricDisplay, buildStructuredRecommendationReason, scoreCoverageFromBreakdown } from "@triboon/shared";
 
 type WebCand = WebState["candidates"][number];
 type AddedCand = WebState["added"][number];
@@ -170,6 +167,19 @@ export default function Discovery() {
     enabled: !!requestId,
     refetchInterval: (query) => { const d = query.state.data; return d?.job?.status === "running" || d?.job?.status === "queued" ? 1000 : d?.candidates.some((c) => c.profile?.status === "pending") ? 2500 : d?.job?.status === "waiting_agent" ? 5000 : false; },
   });
+  const scoringPreviewCandidate = useMemo(() => {
+    const cand = (web.data?.candidates ?? []).find((c) => (c.breakdown?.filter((b) => !b.skipped && b.value != null).length ?? 0) >= 2);
+    if (!cand) return null;
+    return {
+      name: cand.name,
+      domain: cand.domain,
+      source: cand.source,
+      breakdown: cand.breakdown,
+      seoAnalysis: cand.seoAnalysis,
+      discoveryScores: cand.discoveryScores ?? null,
+      seoFacts: cand.seoFacts,
+    };
+  }, [web.data?.candidates]);
   const { items, displayCounts } = useMemo(() => {
     const have = new Set<string>();
     const needle = debounced.toLowerCase();
@@ -551,7 +561,7 @@ export default function Discovery() {
                         <span><Combobox value={String(requestId ?? "")} ariaLabel="تغییر نیاز" placeholder="انتخاب نیاز" onChange={pick} options={needOptions} iconTrigger={<ArrowLeftRight size={14} />} /></span>
                       </HoverTip>
                     )}
-                    <ScoringRunPanel profileId={profileId} onProfile={setProfileId} overrides={overrides} onOverrides={setOverrides} requestTitle={r?.title} />
+                    <ScoringRunPanel profileId={profileId} onProfile={setProfileId} overrides={overrides} onOverrides={setOverrides} requestTitle={r?.title} previewCandidate={scoringPreviewCandidate} scoringEngineV3={web.data?.features?.scoringEngineV3} />
                     {r && (
                       <HoverTip align="end" text="صفحهٔ پیگیری نیاز">
                         <Link to={`/request/${r.id}`} aria-label="صفحهٔ پیگیری نیاز" className="grid size-9 place-items-center rounded-full bg-surface text-mist transition hover:bg-vio hover:text-ink"><ClipboardList size={15} /></Link>
@@ -782,14 +792,29 @@ export default function Discovery() {
                   </button>
                   <DiscoveryResultMenu title={cardName} items={menuItems} />
                   <div className="flex shrink-0 flex-col items-center gap-0.5">
-                    <ScoreRing score={it.score} size={44} stroke={4} />
-                    <span className="max-w-[3.5rem] text-center text-[8.5px] font-bold leading-3 text-mist">تطابق نیاز</span>
-                    {it.kind === "web" && it.c.discoveryScores && web.data?.features?.seoInsightsPhase2 && (
-                      <div className="mt-1 space-y-0.5 text-center text-[8px] font-extrabold leading-3 text-mist">
-                        {it.c.discoveryScores.seoHealthScore != null && <div className="text-sky">سئو {faNum(it.c.discoveryScores.seoHealthScore)}</div>}
-                        {it.c.discoveryScores.salesOpportunityScore != null && <div className="text-vio">فروش {faNum(it.c.discoveryScores.salesOpportunityScore)}</div>}
-                      </div>
+                    {(() => {
+                      const nf = it.kind === "web" ? resolveNeedFitDisplay(it.c.discoveryScores, it.score) : { score: it.score > 0 ? it.score : null, label: it.score > 0 ? faNum(it.score) : "نامشخص", showRing: it.score > 0, legacyOperationalScore: it.score, usesV3NeedFit: false };
+                      const seo = it.kind === "web" ? resolveFamilyMetricDisplay(it.c.discoveryScores?.scoreFamilies?.seoHealth, it.c.discoveryScores?.seoHealthScore ?? null, it.c.discoveryScores?.seoHealthStatus ?? "unknown") : null;
+                      const sales = it.kind === "web" ? resolveFamilyMetricDisplay(it.c.discoveryScores?.scoreFamilies?.salesOpportunity, it.c.discoveryScores?.salesOpportunityScore ?? null, it.c.discoveryScores?.salesOpportunityStatus ?? "unknown") : null;
+                      return (
+                        <>
+                          <SupplierMetricRing score={nf.showRing ? nf.score : null} fallbackLabel={nf.label} size={44} stroke={4} caption="تطابق نیاز" />
+                          {it.kind === "web" && it.c.discoveryScores && web.data?.features?.seoInsightsPhase2 && (
+                            <div className="mt-1 space-y-0.5 text-center text-[8px] font-extrabold leading-3 text-mist">
+                              <div className="text-sky">سئو {seo!.label}</div>
+                              <div className="text-vio">فروش {sales!.label}</div>
+                            </div>
+                          )}
+                        </>
+                      );
+                    })()}
+                    {it.kind === "web" && it.c.breakdown && scoreCoverageFromBreakdown(it.c.breakdown).lowData && (
+                      <Chip tone="gold">داده محدود</Chip>
                     )}
+                    {it.kind === "web" && !it.c.aiReason?.startsWith("رد") && (() => {
+                      const r = buildStructuredRecommendationReason(it.c.breakdown);
+                      return r ? <p className="mt-1 line-clamp-2 max-w-[5.5rem] text-center text-[8.5px] font-bold leading-3.5 text-mist sm:max-w-[7rem] sm:text-[9px]" title={r}>{r}</p> : null;
+                    })()}
                     {hasStoredScoreBreakdown(it) && it.kind !== "rejected" && it.kind !== "added" && (
                       <HoverTip text="جزئیات امتیاز و معیارها">
                         <button
@@ -852,214 +877,30 @@ export default function Discovery() {
         </div>
       )}
 
-      <Drawer open={!!detail} onClose={() => setDetail(null)}>
-        {detail && (
+      <Drawer open={!!detail} onClose={() => setDetail(null)} profile>
+        {detail && (detail.kind === "web" || detail.kind === "internal") && (
           <>
-            <header className="flex items-start gap-2 border-b border-navy/8 p-4 sm:gap-3 sm:p-5">
-              <div className="min-w-0 flex-1 overflow-hidden">
-                {detail.kind === "internal" ? (
-                  <>
-                    <h3 className="truncate text-[15px] font-black text-navy-deep">{detail.c.name}</h3>
-                    <Link to={`/suppliers/${detail.c.supplierId}`} className="mt-1 flex items-center gap-1 text-[11px] font-bold text-vio hover:underline"><ExternalLink size={11} /> صفحهٔ تأمین‌کننده</Link>
-                  </>
-                ) : (
-                  <>
-                    <h3 className="truncate text-[15px] font-black text-navy-deep" dir="ltr">{detail.c.domain}</h3>
-                    <a href={`https://${detail.c.domain}`} target="_blank" rel="noopener noreferrer" className="mt-1 flex items-center gap-1 text-[11px] font-bold text-vio hover:underline"><ExternalLink size={11} /> باز کردن سایت</a>
-                  </>
-                )}
-              </div>
-              <div className="flex shrink-0 flex-col items-center gap-0.5">
-                <ScoreRing score={detail.score} size={50} />
-                <span className="max-w-[4.5rem] text-center text-[9px] font-bold leading-3.5 text-mist">امتیاز تطابق نیاز</span>
-              </div>
-              <div className="flex shrink-0 flex-col items-end gap-1">
-                <DetailModeToggle />
-                <button onClick={() => setDetail(null)} aria-label="بستن" className="grid size-8 place-items-center rounded-full bg-surface text-mist hover:text-navy"><X size={15} /></button>
-              </div>
-            </header>
-            <div className="scroll-thin flex-1 space-y-4 overflow-y-auto p-5">
-              {(() => {
-                const bd =
-                  detail.kind === "web"
-                    ? historicalBreakdown(detail.c.breakdown)
-                    : detail.kind === "internal"
-                      ? historicalBreakdown(null, detail.c.scoreBreakdown)
-                      : null;
-                if (!bd?.length) return null;
-                return (
-                  <div>
-                    <h4 className="mb-2.5 text-[11px] font-black text-navy-deep">چرا این امتیاز؟</h4>
-                    <ScoreExplain
-                      score={detail.score}
-                      breakdown={bd}
-                      dataSources={detail.kind === "web" ? detail.c.dataSources as import("@triboon/shared").SupplierDataSource[] | undefined : undefined}
-                      seoNote={detail.kind === "web" ? detail.c.seoNote : undefined}
-                    />
-                  </div>
-                );
-              })()}
-              {detail.kind === "web" && detail.c.aiReason && <p className="flex items-start gap-1.5 text-[11.5px] font-bold leading-6 text-navy/80"><Sparkles size={12} className="mt-1 shrink-0 text-mint" /> {detail.c.aiReason}</p>}
-              {detail.kind === "web" && (detail.c.dataSources?.filter((d) => d.present).length ?? 0) > 0 && (
-                <div>
-                  <h4 className="mb-2 text-[10.5px] font-black tracking-wide text-mist">منبع داده‌ها</h4>
-                  <div className="flex flex-wrap gap-1.5">{detail.c.dataSources!.filter((d) => d.present).map((d) => <Chip key={d.id} tone={d.id === "ai_scoring" ? "vio" : "mist"}>{d.label}</Chip>)}</div>
-                </div>
-              )}
-              {detail.kind === "web" && detail.c.discoveryScores && web.data?.features?.seoInsightsPhase2 && (
-                <SeoDiscoveryScoresPanel scores={detail.c.discoveryScores} />
-              )}
-              {detail.kind === "web" && detail.c.smartSalesRecommendation && web.data?.features?.seoInsightsPhase3 && (
-                <SmartSalesPanel rec={detail.c.smartSalesRecommendation} />
-              )}
-              {detail.kind === "web" && (detail.c.seoAnalysis || detail.c.seoAnalysisNote) && (
-                <SeoAnalysisPanel report={detail.c.seoAnalysis} note={detail.c.seoAnalysisNote} />
-              )}
-              {detail.kind === "web" && (detail.c.seoNote || detail.c.seoFacts) && (
-                <div>
-                  <h4 className="mb-2 text-[10.5px] font-black tracking-wide text-mist">بک‌لینک و رپورتاژ (مستند از جست‌وجو)</h4>
-                  <p className="mb-2 text-[9.5px] font-bold leading-5 text-mist">
-                    نمونه‌های زیر از جست‌وجوی وب و خواندن HTML صفحهٔ لینک‌دهنده هستند؛ با دادهٔ تخمینی OpenPageScore یا بررسی لینک داخلی اشتباه گرفته نشوند.
-                  </p>
-                  {detail.c.seoNote && !detail.c.seoFacts && (
-                    <p className="text-[11px] font-bold text-gold-deep">{detail.c.seoNote.includes("موقتاً") ? detail.c.seoNote : `داده‌ای جمع نشده: ${detail.c.seoNote}`}</p>
-                  )}
-                  {detail.c.seoFacts && !(detail.c.seoFacts.samples ?? []).length && !detail.c.seoNote && (
-                    <p className="text-[11px] font-bold text-mist">
-                      {detail.c.seoFacts.referringHosts > 0
-                        ? "شمارش کلی موجود است ولی نمونهٔ URL در گزارش ذخیره نشده."
-                        : "در بررسی انجام‌شده لینک خروجی به دامنه تأیید نشد — با «ناموجود» یا «بررسی‌نشده» فرق دارد."}
-                    </p>
-                  )}
-                  {(detail.c.seoFacts?.samples ?? []).length > 0 && (
-                    <ul className="mt-2 space-y-2 text-[10.5px] font-bold leading-5 text-navy/85">
-                      {detail.c.seoFacts!.samples!.map((s) => (
-                        <li key={`${s.host}:${s.url}`}>
-                          <span className="text-navy-deep">{s.host}</span>
-                          {s.mediaType && s.mediaType !== "unknown" && <span className="text-mist"> · رسانه: {({ news: "خبری", blog: "وبلاگ", magazine: "مجله", directory: "فهرست" } as const)[s.mediaType] ?? s.mediaType}</span>}
-                          {s.activity && <span className="text-mist"> · {s.activity === "reportage" ? "رپورتاژ تأییدشده" : "بک‌لینک (نه رپورتاژ قطعی)"}</span>}
-                          {s.advertorialKind === "probable" && <span className="text-mist"> · رپورتاژ احتمالی (مسیر URL)</span>}
-                          {s.advertorialKind === "confirmed" && !s.activity && (
-                            <span className="text-mist"> · لینک sponsored/تبلیغی در صفحه (خرید رپورتاژ قطعی نیست)</span>
-                          )}
-                          {s.articleTitle && <span className="block text-[10px] font-bold text-mist">{s.articleTitle}</span>}
-                          {s.anchorText && <span className="text-mist"> · انکر: «{s.anchorText}»</span>}
-                          <a href={s.url} target="_blank" rel="noopener noreferrer" dir="ltr" className="mt-0.5 block truncate text-vio hover:underline">{s.url}</a>
-                          {s.targetUrl && s.targetUrl !== s.url && (
-                            <a href={s.targetUrl} target="_blank" rel="noopener noreferrer" dir="ltr" className="mt-0.5 block truncate text-[10px] text-mist hover:underline">→ {s.targetUrl}</a>
-                          )}
-                          {(s.publicationDate || s.verifiedAt || s.liveBacklinkVerified !== undefined) && (
-                            <span className="mt-0.5 block text-[9.5px] font-bold text-mist">
-                              {s.publicationDate ? <span className="block">تاریخ انتشار: {s.publicationDate}</span> : null}
-                              {s.verifiedAt ? (
-                                <span className="block">آخرین بررسی HTML: {new Date(s.verifiedAt).toLocaleString("fa-IR")}</span>
-                              ) : null}
-                              {s.liveBacklinkVerified === true && <span className="block">وضعیت لینک: فعال در آخرین بررسی</span>}
-                              {s.liveBacklinkVerified === false && (
-                                <span className="block">وضعیت لینک: در آخرین HTML دیده نشد (ممکن است حذف یا شاهد تاریخی Serp باشد)</span>
-                              )}
-                              {s.liveBacklinkVerified === undefined && (
-                                <span className="block">وضعیت لینک: بررسی HTML زنده ثبت نشده (فقط نتیجهٔ جست‌وجو)</span>
-                              )}
-                            </span>
-                          )}
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                  {detail.c.seoFacts?.seoEvidence?.documentedNotes?.length ? (
-                    <ul className="mt-2 space-y-1 text-[10.5px] font-bold leading-5 text-navy/85">
-                      {detail.c.seoFacts.seoEvidence.documentedNotes.map((n) => <li key={n}>• {n}</li>)}
-                    </ul>
-                  ) : null}
-                  {detail.c.seoFacts?.seoEvidence?.inferredNotes?.length ? (
-                    <ul className="mt-2 space-y-1 text-[10.5px] font-bold leading-5 text-vio/90">
-                      {detail.c.seoFacts.seoEvidence.inferredNotes.map((n) => <li key={n}>↪ {n} <span className="text-mist">(استنباط)</span></li>)}
-                    </ul>
-                  ) : null}
-                </div>
-              )}
-              {detail.kind === "web" && web.data?.features?.openPageScoreEnabled && (
-                <OpenPageScorePanel
-                  field={detail.c.openPageScore}
-                  refreshing={refreshOpenPageScore.isPending}
-                  disabled={!requestId}
-                  onRefresh={() => refreshOpenPageScore.mutate({ candidateId: detail.c.id, refresh: !!detail.c.openPageScore?.value })}
-                />
-              )}
-              {detail.kind === "web" && web.data?.features?.brokenLinkCheckEnabled && (
-                <BrokenLinkCheckPanel
-                  field={detail.c.brokenLinkCheck}
-                  refreshing={refreshBrokenLinks.isPending}
-                  disabled={!requestId}
-                  onRefresh={() => refreshBrokenLinks.mutate({ candidateId: detail.c.id, refresh: !!detail.c.brokenLinkCheck?.value })}
-                />
-              )}
-              {detail.kind === "web" && detail.c.evidenceReview && (
-                <div>
-                  <h4 className="mb-2 text-[10.5px] font-black tracking-wide text-mist">اعتبارسنجی شواهد</h4>
-                  <p className="text-[11px] font-extrabold text-navy-deep">
-                    وضعیت: {detail.c.evidenceReview.status === "strong" ? "شواهد قوی" : detail.c.evidenceReview.status === "partial" ? "شواهد جزئی" : "نیازمند بررسی کارشناس"}
-                  </p>
-                  {detail.c.evidenceReview.documentedNotes.length > 0 && (
-                    <ul className="mt-2 space-y-1 text-[10.5px] font-bold leading-5 text-navy/85">
-                      {detail.c.evidenceReview.documentedNotes.map((n) => <li key={n}>• {n}</li>)}
-                    </ul>
-                  )}
-                  {detail.c.evidenceReview.inferredNotes.length > 0 && (
-                    <ul className="mt-2 space-y-1 text-[10.5px] font-bold leading-5 text-vio/90">
-                      {detail.c.evidenceReview.inferredNotes.map((n) => <li key={n}>↪ {n} <span className="text-mist">(استنباط)</span></li>)}
-                    </ul>
-                  )}
-                </div>
-              )}
-              {detail.kind === "web" && (detail.c.foundBy?.length ?? 0) > 0 && (() => {
-                // هر عبارت یک ردیف؛ کنارش منبع‌هایی که با همان عبارت این فروشگاه را آوردند
-                const byQuery = new Map<string, string[]>();
-                for (const f of detail.c.foundBy!) byQuery.set(f.query, [...new Set([...(byQuery.get(f.query) ?? []), f.source])]);
-                return (
-                  <div>
-                    <h4 className="mb-2 text-[10.5px] font-black tracking-wide text-mist">با کدام جست‌وجو پیدا شد؟</h4>
-                    <ul className="space-y-1.5">
-                      {[...byQuery].map(([q, srcs]) => (
-                        <li key={q} className="flex flex-wrap items-center gap-1.5">
-                          <Chip tone="mist">{q}</Chip>
-                          {srcs.map((src) => <span key={src} className="text-[10px] font-bold text-mist">{sourceLabel(src)}</span>)}
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                );
-              })()}
-              {detail.kind === "web" && (
-                <div>
-                  <h4 className="mb-2 text-[10.5px] font-black tracking-wide text-mist">معرفی شرکت</h4>
-                  {detail.c.profile ? <CompanyProfile profile={detail.c.profile} requestId={requestId} /> : <StartResearch domain={detail.c.domain} name={detail.c.name} requestId={requestId} />}
-                </div>
-              )}
-              {detail.kind === "internal" && detail.c.products.length > 0 && (
-                <div>
-                  <h4 className="mb-2 text-[10.5px] font-black tracking-wide text-mist">محصولات</h4>
-                  <div className="flex flex-wrap gap-1.5">{detail.c.products.map((p) => <Chip key={p} tone="mist">{p}</Chip>)}</div>
-                </div>
-              )}
-              {detail.kind === "web" && detail.c.agentLog && (
-                <div>
-                  <h4 className="mb-2 text-[10.5px] font-black tracking-wide text-mist">چطور پیدا شد؟</h4>
-                  <div className="space-y-1 rounded-xl bg-surface/60 p-2.5 text-[10.5px] font-bold leading-5 text-navy">
-                    <div><b>ایجنت:</b> {detail.c.agentLog.client ?? "—"}</div>
-                    <div><b>جست‌وجوها:</b> {detail.c.agentLog.queries.join("، ")}</div>
-                    {detail.c.agentLog.sourcesVisited.length > 0 && <div><b>منبع‌ها:</b> <span dir="ltr">{detail.c.agentLog.sourcesVisited.join(" · ")}</span></div>}
-                    <ol className="list-decimal ps-4">{detail.c.agentLog.steps.map((st, i) => <li key={i}>{st}</li>)}</ol>
-                    {detail.c.agentLog.evidenceUrls.map((u) => <a key={u} href={u} target="_blank" rel="noopener noreferrer" dir="ltr" className="block truncate text-vio hover:underline">{u}</a>)}
-                  </div>
-                </div>
-              )}
-            </div>
-            <footer className="border-t border-navy/8 p-4">
+            <SupplierIntelligenceProfile
+              kind={detail.kind}
+              legacyScore={detail.score}
+              requestId={requestId}
+              features={web.data?.features}
+              supplierContext={web.data?.supplierContext}
+              supplierId={supplierIdOf(detail)}
+              domain={detail.domain ?? (detail.kind === "web" ? detail.c.domain : null)}
+              onOpenLead={openLeadDetail}
+              onClose={() => setDetail(null)}
+              web={detail.kind === "web" ? { ...detail.c, dataSources: detail.c.dataSources as import("@triboon/shared").SupplierDataSource[] | undefined, supplierId: supplierIdOf(detail), leadId: leadIdOf(detail), leadStage: ("leadStage" in detail.c ? detail.c.leadStage : null) as string | null } : undefined}
+              internal={detail.kind === "internal" ? { supplierId: detail.c.supplierId, name: detail.c.name, domain: detail.c.domain, score: detail.c.score, scoreBreakdown: detail.c.scoreBreakdown, products: detail.c.products, calls: detail.c.calls, answered: detail.c.answered, deals: detail.c.deals } : undefined}
+              opsRefreshing={refreshOpenPageScore.isPending}
+              brokenRefreshing={refreshBrokenLinks.isPending}
+              onRefreshOps={detail.kind === "web" ? () => refreshOpenPageScore.mutate({ candidateId: detail.c.id, refresh: !!detail.c.openPageScore?.value }) : undefined}
+              onRefreshBroken={detail.kind === "web" ? () => refreshBrokenLinks.mutate({ candidateId: detail.c.id, refresh: !!detail.c.brokenLinkCheck?.value }) : undefined}
+            />
+            <footer className="border-t border-navy/8 p-4 sm:p-5">
               {pipelineStage(detail) === null ? (
-                <button onClick={() => approve.mutate([detail.key])} disabled={approve.isPending || (detail.kind === "added" && !supplierIdOf(detail))} className="btn-triboon w-full justify-center py-3 text-[12.5px]">
-                  <ListPlus size={15} /> {detail.kind === "added" ? "افزودن مجدد به پایپ‌لاین" : "افزودن به پایپ‌لاین"}
+                <button onClick={() => approve.mutate([detail.key])} disabled={approve.isPending} className="btn-triboon min-h-11 w-full justify-center py-3 text-[13px]">
+                  <ListPlus size={15} /> افزودن به پایپ‌لاین
                 </button>
               ) : (
                 <button type="button" onClick={() => openLeadDetail(leadIdOf(detail))} className="btn-triboon w-full justify-center py-3 text-[12.5px]">جزئیات سرنخ در پایپ‌لاین</button>
@@ -1096,7 +937,7 @@ export default function Discovery() {
 /* ---------- کشف از وب (ترب و ...) با صف تأیید ---------- */
 interface AgentLog { client: string | null; queries: string[]; sourcesVisited: string[]; steps: string[]; evidenceUrls: string[]; reason: string | null }
 interface WebState {
-  features?: { seoInsightsPhase2?: boolean; seoInsightsPhase3?: boolean; openPageScoreEnabled?: boolean; brokenLinkCheckEnabled?: boolean };
+  features?: { seoInsightsPhase2?: boolean; seoInsightsPhase3?: boolean; scoringEngineV3?: boolean; openPageScoreEnabled?: boolean; brokenLinkCheckEnabled?: boolean };
   mode: "builtin" | "agent";
   defaultQueryModel: string | null;
   searchQueries: string[];

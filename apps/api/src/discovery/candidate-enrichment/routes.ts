@@ -1,0 +1,130 @@
+import { Hono } from "hono";
+import { and, eq } from "drizzle-orm";
+import { z } from "zod";
+import {
+  ENRICHMENT_PAID_EXECUTION_ENABLED,
+  ENRICHMENT_SECTION_IDS,
+  buildEnrichmentCompletionPlan,
+  parseEnrichmentSectionIds,
+} from "@triboon/shared";
+import type { AppDeps, AppEnv } from "../../context";
+import { fail, parseBody } from "../../context";
+import { intParam } from "../../lib/validate";
+import { discoveryJobs } from "../../db/schema";
+import { assertCandidateOwned } from "./access";
+import { loadEnrichmentContext } from "./context";
+import { issuePaidApprovalToken, validatePaidSectionsNeeded } from "./paid-approval";
+import { buildEnrichmentPlanDigest } from "./plan-digest";
+import { readEnrichmentState } from "./state";
+import { cancelEnrichmentJob, enqueueCandidateEnrichment, findActiveEnrichmentRun } from "./runner";
+
+const SectionsSchema = z.array(z.enum(ENRICHMENT_SECTION_IDS)).min(1);
+
+export function candidateEnrichmentRoutes(deps: AppDeps) {
+  return new Hono<AppEnv>()
+    .get("/:requestId/candidates/:candidateId/enrichment", async (c) => {
+      const requestId = intParam(c.req.param("requestId"));
+      const candidateId = intParam(c.req.param("candidateId"));
+      if (!requestId || !candidateId) fail(404, "یافت نشد");
+      const row = await assertCandidateOwned(deps, c.var.user, requestId, candidateId);
+      const ctx = await loadEnrichmentContext(deps, row);
+      const plan = buildEnrichmentCompletionPlan(ctx);
+      const enrichment = readEnrichmentState(row.facts ?? {});
+      const activeRunId = await findActiveEnrichmentRun(deps, candidateId);
+      return c.json({ enrichment, plan, activeRunId });
+    })
+    .post("/:requestId/candidates/:candidateId/enrichment/plan", async (c) => {
+      const requestId = intParam(c.req.param("requestId"));
+      const candidateId = intParam(c.req.param("candidateId"));
+      if (!requestId || !candidateId) fail(404, "یافت نشد");
+      const body = await parseBody(c, z.object({ sections: SectionsSchema.optional() }));
+      const row = await assertCandidateOwned(deps, c.var.user, requestId, candidateId);
+      const ctx = await loadEnrichmentContext(deps, row);
+      const sections = body.sections?.length ? body.sections : undefined;
+      const plan = buildEnrichmentCompletionPlan(ctx, sections);
+      return c.json({ plan });
+    })
+    .post("/:requestId/candidates/:candidateId/enrichment/paid-approval", async (c) => {
+      const requestId = intParam(c.req.param("requestId"));
+      const candidateId = intParam(c.req.param("candidateId"));
+      if (!requestId || !candidateId) fail(404, "یافت نشد");
+      const body = await parseBody(c, z.object({
+        sections: SectionsSchema,
+        maxUsd: z.number().nonnegative().nullable().optional(),
+        maxRequests: z.number().int().positive().max(50).optional(),
+      }));
+      if (!ENRICHMENT_PAID_EXECUTION_ENABLED) fail(403, "عملیات پولی enrichment برای این انتشار غیرفعال است");
+      const row = await assertCandidateOwned(deps, c.var.user, requestId, candidateId);
+      const ctx = await loadEnrichmentContext(deps, row);
+      if (!validatePaidSectionsNeeded(ctx, body.sections)) fail(400, "بخش انتخاب‌شده عملیات پولی نیاز ندارد");
+      const plan = buildEnrichmentCompletionPlan(ctx, body.sections);
+      const maxRequests = body.maxRequests ?? plan.totals.maxRequests;
+      const planDigest = buildEnrichmentPlanDigest(body.sections, plan.totals);
+      const token = issuePaidApprovalToken(deps, {
+        userId: c.var.user.id,
+        candidateId,
+        requestId,
+        sections: body.sections,
+        planDigest,
+        maxUsd: body.maxUsd ?? plan.totals.estimatedUsd,
+        maxRequests,
+      });
+      return c.json({ token, maxRequests, maxUsd: body.maxUsd ?? plan.totals.estimatedUsd });
+    })
+    .post("/:requestId/candidates/:candidateId/enrichment/run", async (c) => {
+      const requestId = intParam(c.req.param("requestId"));
+      const candidateId = intParam(c.req.param("candidateId"));
+      if (!requestId || !candidateId) fail(404, "یافت نشد");
+      const body = await parseBody(c, z.object({
+        sections: SectionsSchema,
+        force: z.boolean().optional(),
+        rescore: z.boolean().optional(),
+        paidApprovalToken: z.string().min(10).optional(),
+      }));
+      const parsed = parseEnrichmentSectionIds(body.sections);
+      if (!parsed) fail(400, "بخش‌های نامعتبر");
+      const row = await assertCandidateOwned(deps, c.var.user, requestId, candidateId);
+      const ctx = await loadEnrichmentContext(deps, row);
+      const plan = buildEnrichmentCompletionPlan(ctx, parsed);
+      const needsPaid = plan.sections.some((s) => parsed.includes(s.id) && s.requiresPaidApproval && (s.completeness !== "complete" || body.force === true));
+      if (needsPaid && !ENRICHMENT_PAID_EXECUTION_ENABLED) fail(403, "عملیات پولی enrichment برای این انتشار غیرفعال است");
+      if (needsPaid && !body.paidApprovalToken) fail(403, "عملیات پولی بدون تأیید مجاز نیست");
+      const jobId = await enqueueCandidateEnrichment(deps, row, {
+        userId: c.var.user.id,
+        sections: parsed,
+        paidApprovalToken: body.paidApprovalToken ?? null,
+        force: body.force,
+        rescore: body.rescore,
+      });
+      return c.json({ jobId }, 202);
+    })
+    .get("/:requestId/candidates/:candidateId/enrichment/runs/:jobId", async (c) => {
+      const requestId = intParam(c.req.param("requestId"));
+      const candidateId = intParam(c.req.param("candidateId"));
+      const jobId = intParam(c.req.param("jobId"));
+      if (!requestId || !candidateId || !jobId) fail(404, "یافت نشد");
+      await assertCandidateOwned(deps, c.var.user, requestId, candidateId);
+      const [job] = await deps.db.select().from(discoveryJobs).where(and(eq(discoveryJobs.id, jobId), eq(discoveryJobs.kind, "candidate_enrichment"))).limit(1);
+      if (!job) fail(404, "اجرا پیدا نشد");
+      const ck = job.checkpoint as { candidateId?: number; sectionResults?: unknown; spent?: unknown } | null;
+      if (ck?.candidateId !== candidateId) fail(404, "اجرا پیدا نشد");
+      return c.json({
+        id: job.id,
+        status: job.status,
+        progress: job.progress,
+        checkpoint: ck,
+        log: job.log,
+        finishedAt: job.finishedAt?.toISOString() ?? null,
+      });
+    })
+    .post("/:requestId/candidates/:candidateId/enrichment/runs/:jobId/cancel", async (c) => {
+      const requestId = intParam(c.req.param("requestId"));
+      const candidateId = intParam(c.req.param("candidateId"));
+      const jobId = intParam(c.req.param("jobId"));
+      if (!requestId || !candidateId || !jobId) fail(404, "یافت نشد");
+      await assertCandidateOwned(deps, c.var.user, requestId, candidateId);
+      const out = await cancelEnrichmentJob(deps, jobId, candidateId);
+      if (!out) fail(404, "اجرا فعالی برای لغو نیست");
+      return c.json({ status: out });
+    });
+}

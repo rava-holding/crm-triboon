@@ -111,7 +111,8 @@ describe.skipIf(!url)("catalog (integration)", () => {
     const byId = new Map<string, any>(cands.map((x: any) => [x.supplierId, x]));
     const note = (id: string) => byId.get(id)?.breakdown.find((b: any) => b.label === "تطابق محصول")?.note;
     expect(note(s1.id)).toBe("تطابق دقیق محصول");
-    expect(note(s3.id)).toBe("هم‌دسته");
+    // هم‌دسته بدون تطابق دقیق محصول و بدون تأیید مدل، از دروازهٔ ارتباط رد می‌شود.
+    expect(byId.has(s3.id)).toBe(false);
     expect(byId.has(s2.id)).toBe(false);
     expect(sib.id).toBeGreaterThan(0);
   });

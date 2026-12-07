@@ -29,7 +29,9 @@ export interface NeedContext {
   dueDate: string | null;
   referenceLinks: NeedReferenceLink[];
   attachmentCount: number;
-  /** گروه‌های شباهت متنی: هر گروه یک عبارت اصلی با مترادف‌هایش (عنوان، هر محصول، دسته) */
+  /** گروه‌های شباهت متنی محصول‌محور (عنوان، محصول، عبارت جست‌وجو — بدون نام دسته) */
+  productGroups: string[][];
+  /** همان productGroups؛ برای سازگاری با کد قدیمی */
   groups: string[][];
 }
 
@@ -149,14 +151,10 @@ export function buildNeed(
     dueDate: null, referenceLinks: [], attachmentCount: 0,
   },
 ): NeedContext {
-  const groups: string[][] = [];
-  if (title.trim()) groups.push([title]);
-  for (const p of products) groups.push([p.name, ...p.keywords]);
-  if (category) {
-    if (categoryExplicit) groups.push([category.name, ...category.keywords]);
-    else groups.push([category.name]);
-  }
-  for (const q of searchQueries.slice(0, 6)) if (q.trim()) groups.push([q]);
+  const productGroups: string[][] = [];
+  if (title.trim()) productGroups.push([title]);
+  for (const p of products) productGroups.push([p.name, ...p.keywords]);
+  for (const q of searchQueries.slice(0, 6)) if (q.trim()) productGroups.push([q]);
 
   return {
     title,
@@ -166,7 +164,8 @@ export function buildNeed(
     category,
     categoryExplicit,
     searchQueries,
-    groups,
+    productGroups,
+    groups: productGroups,
     ...meta,
   };
 }

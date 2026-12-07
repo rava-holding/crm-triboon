@@ -58,7 +58,7 @@ async function runFlow(page, suffix) {
   await page.locator("#crit-need-btn").waitFor();
   const needExpanded = await page.locator("#crit-need-btn").getAttribute("aria-expanded");
   if (needExpanded === "true") throw new Error("need accordion should be closed on open");
-  await page.getByRole("button", { name: /بهترین تأمین‌کننده/ }).click();
+  await page.getByRole("button", { name: /تأمین‌کننده مناسب/ }).click();
   await page.locator('section[aria-labelledby="rank-heading"]').getByRole("button", { name: "فرصت فروش", exact: true }).click();
   await page.locator("#crit-seo-btn").click();
   await page.locator('#crit-seo-panel [role="slider"]').first().focus();
@@ -73,7 +73,7 @@ async function runFlow(page, suffix) {
   await dialog.waitFor({ state: "hidden" });
   await page.getByRole("button", { name: "امتیازدهی این جست‌وجو" }).click();
   await dialog.waitFor();
-  await page.getByRole("button", { name: /فرصت فروش خدمات تریبون/ }).click();
+  await page.getByRole("button", { name: /شناسایی فرصت فروش/ }).click();
   await page.getByRole("button", { name: /^تأیید تنظیمات/ }).click();
   await dialog.waitFor({ state: "hidden" });
 }

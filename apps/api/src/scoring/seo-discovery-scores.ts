@@ -1,11 +1,15 @@
 import {
+  applyV3ToDiscoveryScores,
   buildSmartSalesRecommendation,
+  computeScoreFamiliesV3,
   computeSeoDiscoveryScores,
+  defaultV3RunSnapshot,
   effectiveSeoDiscoveryWeights,
   parseBarterEligibilityRules,
   parseSeoDiscoveryScoreWeights,
   SEO_DISCOVERY_WEIGHT_SETTING_KEY,
   sanitizeConfig,
+  type CandidateFacts,
   type ScoringConfig,
   type SeoDiscoveryScores,
   type SmartSalesRecommendation,
@@ -31,11 +35,16 @@ const emptyPurchases = (): TribunePurchaseSnapshot => ({
   cooperationHistory: null,
 });
 
-export async function loadTribunePurchases(deps: AppDeps, domain: string, name: string): Promise<TribunePurchaseSnapshot> {
+export async function loadTribunePurchases(
+  deps: AppDeps,
+  domain: string,
+  name: string,
+  supplierExternalId?: string | null,
+): Promise<TribunePurchaseSnapshot> {
   const crm = await getCrmAdapter(deps);
-  if (!crm.enabled || !crm.getTribunePurchases) return emptyPurchases();
+  if (!crm.getTribunePurchases) return emptyPurchases();
   try {
-    return await crm.getTribunePurchases({ domain, name });
+    return await crm.getTribunePurchases({ domain, businessName: name, supplierExternalId });
   } catch {
     return emptyPurchases();
   }
@@ -45,9 +54,19 @@ export async function attachSeoDiscoveryScores(
   deps: AppDeps,
   requestId: number,
   raws: RawCandidate[],
-  opts?: { scoringConfig?: ScoringConfig; /** snapshot همان اجرای کشف؛ بدون آن از DB زنده */ need?: NeedContext },
+  opts?: {
+    scoringConfig?: ScoringConfig;
+    /** snapshot همان اجرای کشف؛ بدون آن از DB زنده */
+    need?: NeedContext;
+    /** facts هم‌تراز با raws (مثلاً از ranked پس از امتیازدهی) */
+    facts?: CandidateFacts[];
+    /** پس از insights برای به‌روزرسانی SEO/Sales v3 */
+    refreshV3?: boolean;
+  },
 ): Promise<void> {
   if (!raws.length) return;
+  const v3On = (await readSetting(deps.db, "discovery.scoringEngineV3")) === true
+    || opts?.scoringConfig?.discoveryRun?.scoringEngineVersion === "v3";
   const rulesRaw = await readSetting(deps.db, "discovery.barterEligibilityRules");
   const barterRules = parseBarterEligibilityRules(rulesRaw);
   const weightsRaw = await readSetting(deps.db, SEO_DISCOVERY_WEIGHT_SETTING_KEY);
@@ -62,14 +81,16 @@ export async function attachSeoDiscoveryScores(
     const rows = await deps.db.select({ domain: suppliers.domain, dnc: suppliers.doNotContact }).from(suppliers).where(inArray(suppliers.domain, domains));
     for (const r of rows) if (r.domain) dncByDomain.set(r.domain, r.dnc);
   }
-  for (const raw of raws) {
-    const matched = withTextMatch(
-      { name: raw.name, domain: raw.domain, siteText: raw.siteText ?? null, contextText: raw.profileText ?? null, sources: raw.sources, rank: raw.rank, evidence: raw.evidence },
-      need,
-      false,
-    );
+  for (let i = 0; i < raws.length; i++) {
+    const raw = raws[i]!;
+    const matched = opts?.facts?.[i]
+      ?? withTextMatch(
+        { name: raw.name, domain: raw.domain, siteText: raw.siteText ?? null, contextText: raw.profileText ?? null, sources: raw.sources, rank: raw.rank, evidence: raw.evidence, external: raw.external },
+        need,
+        false,
+      );
     const purchases = await loadTribunePurchases(deps, raw.domain, raw.name);
-    const scores: SeoDiscoveryScores = computeSeoDiscoveryScores({
+    let scores: SeoDiscoveryScores = computeSeoDiscoveryScores({
       report: raw.seoAnalysis,
       seoFacts: raw.seo,
       textMatch: matched.textMatch ?? null,
@@ -79,6 +100,22 @@ export async function attachSeoDiscoveryScores(
       weights: scoreWeights,
       disabledSeoDiscovery: [...disabled],
     });
+    if (v3On && cfg && (opts?.refreshV3 || !raw.discoveryScores?.scoreFamilies)) {
+      const snapshot = cfg.discoveryRun?.scoringV3 ?? defaultV3RunSnapshot(scoreWeights, [...disabled]);
+      const families = computeScoreFamiliesV3({
+        cfg,
+        facts: matched,
+        report: raw.seoAnalysis,
+        seoFacts: raw.seo,
+        purchases,
+        deals: matched.deals ?? null,
+        partner: matched.partner ?? null,
+        weights: scoreWeights,
+        disabledSeoDiscovery: [...disabled],
+        snapshot,
+      });
+      scores = applyV3ToDiscoveryScores(scores, families);
+    }
     raw.discoveryScores = scores;
     if (phase3) {
       const rec: SmartSalesRecommendation = buildSmartSalesRecommendation({

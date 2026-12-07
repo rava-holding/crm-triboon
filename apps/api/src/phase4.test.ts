@@ -57,7 +57,7 @@ describe("pure helpers", () => {
   });
   it("the CRM adapter is off by default", async () => {
     expect(offCrmAdapter.enabled).toBe(false);
-    expect(await offCrmAdapter.findCustomer({ domain: "a.ir", name: "a" })).toBeNull();
+    expect(await offCrmAdapter.findCustomer({ domain: "a.ir", businessName: "a" })).toBeNull();
     expect((await offCrmAdapter.ping()).ok).toBe(false);
   });
 });
@@ -153,9 +153,9 @@ describe.skipIf(!url)("web discovery with AI scoring", () => {
     await call("/discovery/start", { method: "POST", cookie: admin, body: { requestId: reqId, overrides: { sources: { torob: true, emalls: true, google: true, web: true, custom: true, ai: false } } } });
     const second = await waitDone();
     expect(second.job.aiScored).toBe(true);
-    // امتیاز حالا ترکیب وزنی معیارهای پروفایل است؛ پاسخ هوشمند یکی از آن‌هاست و ریزش در breakdown می‌آید
-    expect(second.candidates.map((c: any) => c.domain)).toEqual(["shop-alef.ir", "shop-be.com"]);
-    expect(second.candidates[0].score).toBeGreaterThan(second.candidates[1].score);
+    // دروازهٔ تطابق: فروشگاه با امتیاز مدل ۰٫۲ «نامرتبط» از فهرست نهایی حذف می‌شود؛ فروشگاه مرتبط می‌ماند.
+    expect(second.candidates.map((c: any) => c.domain)).toEqual(["shop-alef.ir"]);
+    expect(second.candidates.some((c: any) => c.domain === "shop-be.com")).toBe(false);
     expect(second.candidates[0].aiReason).toContain("فروشندهٔ مستقیم");
     expect(second.candidates[0].breakdown.find((b: any) => b.id === "ai_relevance")).toMatchObject({ value: 0.91, note: "فروشندهٔ مستقیم" });
     expect(aiCalls).toBe(1);

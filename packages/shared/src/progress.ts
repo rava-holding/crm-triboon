@@ -4,11 +4,11 @@ import { faNum } from "./format";
  * پیشرفت ساختارمند یک کشف خودکار؛ runner آن را می‌نویسد و «صحنهٔ کشف زنده» در صفحه می‌خواند.
  * همهٔ عددها از کار واقعی می‌آیند (نه نمایشی).
  */
-export const DISCOVERY_STAGES = ["history", "search", "merge", "sites", "seo", "enrich", "score", "save"] as const;
+export const DISCOVERY_STAGES = ["history", "search", "merge", "sites", "seo", "enrich", "score", "insights", "save"] as const;
 export type DiscoveryStage = (typeof DISCOVERY_STAGES)[number];
 
 export const DISCOVERY_STAGE_LABELS: Record<DiscoveryStage, string> = {
-  history: "تأمین‌کننده‌های داخلی", search: "جست‌وجو", merge: "ادغام و پاکسازی", sites: "خواندن سایت‌ها", score: "امتیازدهی", seo: "بک‌لینک و رپورتاژ", save: "ذخیره در صف", enrich: "تحقیق شرکت‌ها",
+  history: "تأمین‌کننده‌های داخلی", search: "جست‌وجو", merge: "ادغام و پاکسازی", sites: "خواندن سایت‌ها", score: "امتیازدهی", seo: "بک‌لینک و رپورتاژ", insights: "تحلیل تکمیلی سئو", save: "ذخیره در صف", enrich: "تحقیق شرکت‌ها",
 };
 
 export type StageStateName = "pending" | "active" | "done" | "skipped" | "failed";
@@ -41,6 +41,10 @@ export interface JobCostDetail {
   searchCreditsDiscovery?: number;
   /** اعتبار جست‌وجوی وب برای بک‌لینک و رپورتاژ (purpose=seo) */
   searchCreditsSeo?: number;
+  /** جست‌وجوی تحلیل تکمیلی (purpose=seo_insights) */
+  searchCreditsSeoInsights?: number;
+  /** ردیف‌های cache_hit در search_usage همین job */
+  searchCacheHits?: number;
   /** جست‌وجوی discovery/seo همین نیاز در بازهٔ job بدون job_id (نامشخص؛ صفر قطعی نیست) */
   searchUnattributedCredits?: number;
   searchProvider: string | null;
@@ -160,14 +164,16 @@ export const emptyJobProgress = (now = Date.now()): JobProgress => ({
 });
 
 /** یک خط کوتاه برای نمایش اعتبار جست‌وجو با تفکیک کشف و سئو (بدون تغییر جمع) */
-export function formatJobSearchCredits(d: Pick<JobCostDetail, "searchCredits" | "searchCreditsDiscovery" | "searchCreditsSeo">): string | null {
+export function formatJobSearchCredits(d: Pick<JobCostDetail, "searchCredits" | "searchCreditsDiscovery" | "searchCreditsSeo" | "searchCreditsSeoInsights">): string | null {
   if (!d.searchCredits) return null;
   const disc = d.searchCreditsDiscovery ?? 0;
   const seo = d.searchCreditsSeo ?? 0;
-  if (disc || seo) {
+  const insights = d.searchCreditsSeoInsights ?? 0;
+  if (disc || seo || insights) {
     const bits: string[] = [];
     if (disc) bits.push(`کشف ${faNum(disc)}`);
-    if (seo) bits.push(`سئو ${faNum(seo)}`);
+    if (seo) bits.push(`بک‌لینک ${faNum(seo)}`);
+    if (insights) bits.push(`تحلیل سئو ${faNum(insights)}`);
     return `${faNum(d.searchCredits)} اعتبار (${bits.join("، ")})`;
   }
   return `${faNum(d.searchCredits)} اعتبار`;
