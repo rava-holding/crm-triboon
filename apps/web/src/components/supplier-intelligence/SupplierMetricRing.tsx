@@ -20,14 +20,14 @@ export function SupplierMetricRing({
         <ScoreRing score={score} size={size} stroke={stroke} />
       ) : (
         <div
-          className="grid place-items-center rounded-full border-2 border-dashed border-navy/15 bg-surface/80 px-1 text-center text-[9px] font-extrabold leading-3 text-mist"
+          className="grid place-items-center rounded-full border-2 border-dashed border-navy/15 bg-surface/80 px-1.5 text-center text-[10px] font-extrabold leading-3.5 text-mist"
           style={{ width: size, height: size }}
           aria-label={`${caption}: ${fallbackLabel}`}
         >
           <span>{fallbackLabel.length > 8 ? fallbackLabel.slice(0, 7) + "…" : fallbackLabel}</span>
         </div>
       )}
-      <span className="max-w-[4.5rem] text-center text-[8.5px] font-bold leading-3 text-mist">{caption}</span>
+      <span className="max-w-[5rem] text-center text-[9.5px] font-bold leading-3.5 text-mist">{caption}</span>
     </div>
   );
 }

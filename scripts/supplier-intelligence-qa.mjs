@@ -23,7 +23,7 @@ const enrichmentPlan = {
 
 const discoveryPayload = {
   mode: "builtin",
-  features: { seoInsightsPhase2: true, seoInsightsPhase3: true, openPageScoreEnabled: true, brokenLinkCheckEnabled: true },
+  features: { seoInsightsPhase2: true, seoInsightsPhase3: true, scoringEngineV3: true, openPageScoreEnabled: true, brokenLinkCheckEnabled: true },
   defaultQueryModel: null,
   searchQueries: REQUEST_DETAIL.searchQueries,
   effectiveQueries: REQUEST_DETAIL.searchQueries.slice(0, 3),
@@ -42,7 +42,7 @@ const discoveryPayload = {
       score: 78,
       aiReason: "یادداشت مدل — نباید به‌عنوان دلیل اصلی نمایش داده شود",
       breakdown: [
-        { id: "pm", kind: "product_match", label: "تطابق محصول", mode: "bonus", weight: 40, value: 0.85, points: 34, note: "کالای هم‌دسته با نیاز", skipped: false },
+        { id: "pm", kind: "product_match", label: "تطابق محصول", mode: "bonus", weight: 40, value: 0.85, points: 34, note: "محصول دقیق در کاتالوگ", skipped: false },
       ],
       discoveryScores: {
         seoHealthScore: 62,

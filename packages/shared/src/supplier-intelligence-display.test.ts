@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   buildStructuredRecommendationReason,
+  formatDiscoveryEngineFlagState,
+  isStrongProductMatchCriterion,
   enrichmentRunPreview,
   ENRICHMENT_PAID_UI_ENABLED,
   resolveNeedFitDisplay,
@@ -47,9 +49,38 @@ describe("resolveNeedFitDisplay", () => {
 describe("buildStructuredRecommendationReason", () => {
   it("builds from breakdown not ai", () => {
     const bd: BreakdownItem[] = [
-      { id: "pm", kind: "product_match", label: "تطابق محصول", mode: "bonus", weight: 40, value: 0.8, points: 32, note: "کالای هم‌دسته", skipped: false },
+      { id: "dh", kind: "deal_history", label: "سابقه توافق", mode: "bonus", weight: 20, value: 0.7, points: 18, note: "۲ توافق", skipped: false },
+      { id: "pm", kind: "product_match", label: "تطابق محصول", mode: "bonus", weight: 40, value: 0.85, points: 32, note: "محصول دقیق", skipped: false },
     ];
     expect(buildStructuredRecommendationReason(bd)).toContain("تطابق محصول");
+  });
+
+  it("excludes weak same-category product_match from reason", () => {
+    const weak: BreakdownItem[] = [
+      { id: "pm", kind: "product_match", label: "تطابق محصول", mode: "bonus", weight: 40, value: 0.6, points: 20, note: "هم‌دسته", skipped: false },
+      { id: "ar", kind: "answer_rate", label: "نرخ پاسخ", mode: "bonus", weight: 10, value: 0.5, points: 8, note: "۵ تماس", skipped: false },
+    ];
+    const reason = buildStructuredRecommendationReason(weak);
+    expect(reason).not.toContain("هم‌دسته");
+    expect(reason).toContain("نرخ پاسخ");
+    expect(isStrongProductMatchCriterion(weak[0]!)).toBe(false);
+  });
+});
+
+describe("formatDiscoveryEngineFlagState", () => {
+  it("detects live off + snapshot v3", () => {
+    const s = formatDiscoveryEngineFlagState(false, "v3");
+    expect(s.showMismatchHint).toBe(true);
+  });
+  it("detects live on + snapshot legacy", () => {
+    const s = formatDiscoveryEngineFlagState(true, "legacy");
+    expect(s.showMismatchHint).toBe(true);
+  });
+  it("aligned on", () => {
+    expect(formatDiscoveryEngineFlagState(true, "v3").showMismatchHint).toBe(false);
+  });
+  it("aligned off", () => {
+    expect(formatDiscoveryEngineFlagState(false, "legacy").showMismatchHint).toBe(false);
   });
 });
 

@@ -317,7 +317,7 @@ export function DetailModeToggle() {
 }
 
 /* ---------- کشو (Drawer) — بسته به ترجیح کاربر مودال هم می‌شود ---------- */
-export function Drawer({ open, onClose, children, wide = false }: { open: boolean; onClose: () => void; children: ReactNode; wide?: boolean }) {
+export function Drawer({ open, onClose, children, wide = false, profile = false }: { open: boolean; onClose: () => void; children: ReactNode; wide?: boolean; /** ~640px supplier intelligence */ profile?: boolean }) {
   const mode = useDetailMode();
   useLayer(open, onClose);
   if (mode === "modal") {
@@ -355,7 +355,7 @@ export function Drawer({ open, onClose, children, wide = false }: { open: boolea
             animate={{ x: 0, y: 0 }}
             exit={{ x: "100%", y: 0 }}
             transition={{ type: "spring", stiffness: 320, damping: 34 }}
-            className="fixed inset-y-0 start-0 z-[86] flex w-full max-w-[min(460px,100vw)] flex-col overflow-hidden bg-ink shadow-2xl sm:border-s sm:border-navy/10 max-sm:inset-x-0 max-sm:top-10 max-sm:rounded-t-3xl max-sm:pb-[env(safe-area-inset-bottom)] pe-[max(0.75rem,env(safe-area-inset-left))] ps-[max(0.75rem,env(safe-area-inset-right))]"
+            className={`fixed inset-y-0 start-0 z-[86] flex w-full flex-col overflow-hidden bg-ink shadow-2xl sm:border-s sm:border-navy/10 max-sm:inset-x-0 max-sm:top-10 max-sm:rounded-t-3xl max-sm:pb-[env(safe-area-inset-bottom)] pe-[max(0.75rem,env(safe-area-inset-left))] ps-[max(0.75rem,env(safe-area-inset-right))] ${profile ? "max-w-[min(680px,100vw)]" : "max-w-[min(460px,100vw)]"}`}
           >
             {children}
           </motion.aside>

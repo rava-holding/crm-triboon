@@ -64,11 +64,33 @@ export function resolveFamilyMetricDisplay(
   return { score: legacyScore, label, showRing: legacyScore != null };
 }
 
+/** تطابق ضعیف (هم‌دسته / هم‌گروه) به‌عنوان اثبات محصول قطعی حساب نمی‌شود */
+export function isStrongProductMatchCriterion(b: BreakdownItem): boolean {
+  if (b.kind !== "product_match" || b.skipped || b.value == null || b.value <= 0) return false;
+  const note = (b.note ?? "").trim();
+  if (note === "هم‌دسته" || note.includes("هم‌گروه") || note.includes("هم‌دسته")) return false;
+  if (b.value <= 0.6) return false;
+  return true;
+}
+
+export function formatDiscoveryEngineFlagState(
+  liveV3Enabled: boolean,
+  snapshotEngine?: string | null,
+): { liveLabel: string; snapshotLabel: string; showMismatchHint: boolean } {
+  const snapV3 = snapshotEngine === "v3";
+  const snapLegacy = snapshotEngine === "legacy" || (!!snapshotEngine && snapshotEngine !== "v3");
+  return {
+    liveLabel: liveV3Enabled ? "موتور v3 در سامانه: فعال" : "موتور v3 در سامانه: خاموش",
+    snapshotLabel: snapV3 ? "نسخهٔ snapshot کشف: v3" : snapLegacy ? "نسخهٔ snapshot کشف: legacy" : "نسخهٔ snapshot: نامشخص",
+    showMismatchHint: (liveV3Enabled && snapLegacy) || (!liveV3Enabled && snapV3),
+  };
+}
+
 /** دلیل پیشنهاد فقط از breakdown و شواهد ساختاریافته — نه aiReason و نه متن ساختگی */
 export function buildStructuredRecommendationReason(breakdown: BreakdownItem[] | null | undefined): string | null {
   if (!breakdown?.length) return null;
   const ranked = breakdown
-    .filter((b) => b.mode === "bonus" && !b.skipped && b.points > 0)
+    .filter((b) => b.mode === "bonus" && !b.skipped && b.points > 0 && (b.kind !== "product_match" || isStrongProductMatchCriterion(b)))
     .sort((a, b) => b.points - a.points);
   if (!ranked.length) return null;
   const top = ranked.slice(0, 3);
@@ -83,7 +105,7 @@ export function listPositiveProductEvidence(breakdown: BreakdownItem[] | null | 
   if (!breakdown?.length) return [];
   const out: string[] = [];
   for (const b of breakdown) {
-    if (b.kind === "product_match" && !b.skipped && b.value != null && b.value > 0) {
+    if (isStrongProductMatchCriterion(b)) {
       out.push(b.note?.trim() || "تطابق محصول با نیاز ثبت‌شده در ارزیابی");
     }
     if (b.kind === "keyword" && !b.skipped && b.points > 0 && b.note) out.push(b.note.trim());

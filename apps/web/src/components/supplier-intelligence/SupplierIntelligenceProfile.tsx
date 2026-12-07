@@ -1,5 +1,5 @@
 import { useId, useState } from "react";
-import { ExternalLink, Phone, Mail, X } from "lucide-react";
+import { ExternalLink, X } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../../lib/api";
 import { Link } from "react-router";
@@ -13,6 +13,7 @@ import {
   type EnrichmentCompletionPlan,
   deriveSeoInsightsStatus,
   faNum,
+  formatDiscoveryEngineFlagState,
   listPositiveProductEvidence,
   listUnverifiedOrWeakFindings,
   resolveFamilyMetricDisplay,
@@ -114,6 +115,7 @@ export function SupplierIntelligenceProfile({
     seoInsightsPhase3?: boolean;
     openPageScoreEnabled?: boolean;
     brokenLinkCheckEnabled?: boolean;
+    scoringEngineV3?: boolean;
   };
   supplierContext?: DiscoverySupplierContextDto;
   supplierId: string | null;
@@ -132,7 +134,6 @@ export function SupplierIntelligenceProfile({
   const seoFam = resolveFamilyMetricDisplay(ds?.scoreFamilies?.seoHealth, ds?.seoHealthScore ?? null, ds?.seoHealthStatus ?? "unknown");
   const salesFam = resolveFamilyMetricDisplay(ds?.scoreFamilies?.salesOpportunity, ds?.salesOpportunityScore ?? null, ds?.salesOpportunityStatus ?? "unknown");
   const displayName = kind === "internal" ? internal!.name : web!.name !== web!.domain ? web!.name : web!.domain;
-  const activity = kind === "web" ? web?.profile?.activity : null;
 
   const bd =
     kind === "web"
@@ -141,18 +142,17 @@ export function SupplierIntelligenceProfile({
 
   return (
     <>
-      <header className="border-b border-navy/8 p-4 sm:p-5">
-        <div className="flex flex-wrap items-start gap-3">
+      <header className="border-b border-navy/8 p-4 sm:p-6">
+        <div className="flex flex-wrap items-start gap-4">
           <div className="min-w-0 flex-1">
-            <h3 className="truncate text-[16px] font-black text-navy-deep">{displayName}</h3>
+            <h3 className="truncate text-[18px] font-black leading-7 text-navy-deep sm:text-[19px]">{displayName}</h3>
             {kind === "web" && (
               <>
-                <p className="mt-0.5 truncate text-[11px] font-bold text-mist" dir="ltr">
+                <p className="mt-1 truncate text-[12px] font-bold text-mist" dir="ltr">
                   {web!.domain}
-                  {activity ? ` · ${activity}` : ""}
                 </p>
-                <a href={`https://${web!.domain}`} target="_blank" rel="noopener noreferrer" className="mt-1 inline-flex items-center gap-1 text-[11px] font-bold text-vio hover:underline">
-                  <ExternalLink size={11} /> مشاهده سایت
+                <a href={`https://${web!.domain}`} target="_blank" rel="noopener noreferrer" className="mt-1.5 inline-flex min-h-9 items-center gap-1 rounded-full bg-surface/80 px-3 py-1.5 text-[11.5px] font-extrabold text-vio hover:bg-vio/10">
+                  <ExternalLink size={12} /> مشاهده سایت
                 </a>
               </>
             )}
@@ -161,20 +161,6 @@ export function SupplierIntelligenceProfile({
                 {internal.domain}
               </p>
             )}
-            {kind === "web" && web?.profile?.status === "done" && (web.profile.phones.length > 0 || web.profile.emails.length > 0) && (
-              <div className="mt-2 flex flex-wrap gap-3 text-[10.5px] font-bold">
-                {web.profile.phones.slice(0, 2).map((p) => (
-                  <a key={p} href={`tel:${p}`} className="inline-flex items-center gap-1 text-mint-deep" dir="ltr">
-                    <Phone size={11} /> {p}
-                  </a>
-                ))}
-                {web.profile.emails.slice(0, 1).map((e) => (
-                  <a key={e} href={`mailto:${e}`} className="inline-flex items-center gap-1 text-mint-deep" dir="ltr">
-                    <Mail size={11} /> {e}
-                  </a>
-                ))}
-              </div>
-            )}
             {kind === "internal" && (
               <Link to={`/suppliers/${internal!.supplierId}`} className="mt-1 inline-flex items-center gap-1 text-[11px] font-bold text-vio hover:underline">
                 <ExternalLink size={11} /> صفحهٔ تأمین‌کننده
@@ -182,11 +168,11 @@ export function SupplierIntelligenceProfile({
             )}
           </div>
           <div className="flex shrink-0 flex-wrap items-end gap-2 sm:gap-3">
-            <SupplierMetricRing score={needFit.showRing ? needFit.score : null} fallbackLabel={needFit.label} size={48} caption="تطابق نیاز" />
+            <SupplierMetricRing score={needFit.showRing ? needFit.score : null} fallbackLabel={needFit.label} size={56} stroke={4} caption="تطابق نیاز" />
             {features?.seoInsightsPhase2 && (
               <>
-                <SupplierMetricRing score={seoFam.showRing ? seoFam.score : null} fallbackLabel={seoFam.label} size={40} stroke={3} caption="سلامت سئو" />
-                <SupplierMetricRing score={salesFam.showRing ? salesFam.score : null} fallbackLabel={salesFam.label} size={40} stroke={3} caption="فرصت فروش" />
+                <SupplierMetricRing score={seoFam.showRing ? seoFam.score : null} fallbackLabel={seoFam.label} size={48} stroke={3.5} caption="سلامت سئو" />
+                <SupplierMetricRing score={salesFam.showRing ? salesFam.score : null} fallbackLabel={salesFam.label} size={48} stroke={3.5} caption="فرصت فروش" />
               </>
             )}
             <div className="flex flex-col items-end gap-1">
@@ -197,8 +183,15 @@ export function SupplierIntelligenceProfile({
             </div>
           </div>
         </div>
-        {ds && <ProfileStatusChips ds={ds} needFitUsesV3={needFit.usesV3NeedFit} legacyOperational={needFit.legacyOperationalScore} />}
-        <nav className="mt-4 flex gap-1 overflow-x-auto border-b border-navy/6 pb-px" role="tablist" aria-labelledby={tabListId}>
+        {ds && (
+          <ProfileStatusChips
+            ds={ds}
+            needFitUsesV3={needFit.usesV3NeedFit}
+            legacyOperational={needFit.legacyOperationalScore}
+            liveV3={features?.scoringEngineV3}
+          />
+        )}
+        <nav className="mt-4 flex gap-1.5 overflow-x-auto border-b border-navy/6 pb-px" role="tablist" aria-labelledby={tabListId}>
           {TABS.map((t) => (
             <button
               key={t.id}
@@ -208,7 +201,7 @@ export function SupplierIntelligenceProfile({
               id={`${tabListId}-${t.id}`}
               aria-controls={`${tabListId}-panel-${t.id}`}
               onClick={() => setTab(t.id)}
-              className={`shrink-0 rounded-t-lg px-3 py-2 text-[11px] font-extrabold transition ${tab === t.id ? "bg-panel text-navy-deep ring-1 ring-navy/10" : "text-mist hover:text-navy"}`}
+              className={`shrink-0 rounded-t-lg px-3.5 py-2.5 text-[12px] font-extrabold transition ${tab === t.id ? "bg-panel text-navy-deep ring-1 ring-navy/10" : "text-mist hover:text-navy"}`}
             >
               {t.label}
             </button>
@@ -262,15 +255,8 @@ function SummaryTab({
 
   return (
     <>
-      {kind === "web" && (web?.profile?.phones.length || web?.profile?.emails.length) ? (
-        <section>
-          <h4 className="mb-2 text-[10.5px] font-black tracking-wide text-mist">تماس</h4>
-          <CompanyProfile profile={web!.profile!} requestId={requestId} />
-        </section>
-      ) : null}
-
-      <section>
-        <h4 className="mb-2 text-[10.5px] font-black tracking-wide text-mist">معرفی</h4>
+      <section className="rounded-2xl border border-navy/8 bg-surface/35 p-4">
+        <h4 className="mb-3 text-[11.5px] font-black text-navy-deep">معرفی و تماس</h4>
         {kind === "web" ? (
           web?.profile ? <CompanyProfile profile={web.profile} requestId={requestId} /> : <StartResearch domain={web!.domain} name={web!.name} requestId={requestId} />
         ) : (
@@ -285,9 +271,15 @@ function SummaryTab({
         </section>
       )}
 
-      <section>
-        <h4 className="mb-2 text-[10.5px] font-black text-mist">دلیل پیشنهاد (بر اساس ارزیابی ذخیره‌شده)</h4>
-        {reason ? <p className="text-[11.5px] font-bold leading-6 text-navy/90">{reason}</p> : <p className="text-[11px] font-bold text-mist">خلاصهٔ ساختاریافته از معیارها موجود نیست.</p>}
+      <section className="rounded-2xl border border-navy/8 bg-panel/40 p-4">
+        <h4 className="mb-2 text-[11.5px] font-black text-navy-deep">دلیل پیشنهاد (بر اساس ارزیابی ذخیره‌شده)</h4>
+        {reason ? <p className="text-[12.5px] font-bold leading-7 text-navy/90">{reason}</p> : <p className="text-[11.5px] font-bold text-mist">خلاصهٔ ساختاریافته از معیارها موجود نیست — نه یادداشت مدل.</p>}
+        {kind === "web" && web?.aiReason && !web.aiReason.startsWith("رد") && (
+          <details className="mt-3 rounded-xl bg-surface/60 p-2.5 text-[10.5px] font-bold text-mist">
+            <summary className="cursor-pointer font-black text-navy">یادداشت فنی مدل (مرجع داخلی)</summary>
+            <p className="mt-2 leading-6">{web.aiReason}</p>
+          </details>
+        )}
       </section>
 
       {evidence.length > 0 && (
@@ -329,8 +321,28 @@ function SummaryTab({
         </section>
       )}
 
+      {kind === "web" && (web?.dataSources?.filter((d) => d.present).length ?? 0) > 0 && (
+        <section>
+          <h4 className="mb-2 text-[11px] font-black text-mist">منابع داده در امتیازدهی</h4>
+          <div className="flex flex-wrap gap-1.5">
+            {web!.dataSources!.filter((d) => d.present).map((d) => (
+              <Chip key={d.id} tone={d.id === "ai_scoring" ? "vio" : "mist"}>{d.label}</Chip>
+            ))}
+          </div>
+        </section>
+      )}
+      {kind === "web" && web?.agentLog && (
+        <details className="rounded-xl border border-navy/8 bg-surface/40 p-3 text-[10.5px] font-bold text-navy">
+          <summary className="cursor-pointer font-black text-mist">لاگ ایجنت کشف (جزئیات فنی)</summary>
+          <div className="mt-2 space-y-1">
+            <div><b>ایجنت:</b> {web.agentLog.client ?? "—"}</div>
+            <div><b>جست‌وجوها:</b> {web.agentLog.queries.join("، ")}</div>
+            {web.agentLog.sourcesVisited.length > 0 && <div><b>منبع‌ها:</b> <span dir="ltr">{web.agentLog.sourcesVisited.join(" · ")}</span></div>}
+          </div>
+        </details>
+      )}
       {kind === "web" && web?.origin && (
-        <p className="text-[10px] font-bold text-mist">منبع کشف: {DISCOVERY_ORIGIN_CARD_LABEL[web.origin]}</p>
+        <p className="text-[10.5px] font-bold text-mist">منبع کشف: {DISCOVERY_ORIGIN_CARD_LABEL[web.origin]}</p>
       )}
     </>
   );
@@ -393,22 +405,39 @@ function SeoTab({
   );
 }
 
+function relTypeLabel(rel?: string) {
+  const m: Record<string, string> = { followed: "دنبال‌شونده", nofollow: "nofollow", sponsored: "اسپانسرد", ugc: "UGC" };
+  return rel ? m[rel] ?? rel : "نامشخص";
+}
+
 function BacklinkBlock({ web }: { web: WebCandidateView }) {
+  const samples = web.seoFacts?.samples ?? [];
   return (
-    <section>
-      <h4 className="mb-2 text-[10.5px] font-black tracking-wide text-mist">Backlink / Reportage Evidence</h4>
-      <p className="mb-2 text-[9.5px] font-bold leading-5 text-mist">
-        نمونه‌ها از جست‌وجوی وب و HTML لینک‌دهنده؛ با OPS (اعتبار دامنه در Common Crawl) اشتباه گرفته نشوند.
+    <section className="rounded-2xl border border-navy/8 bg-surface/35 p-4">
+      <h4 className="text-[11.5px] font-black text-navy-deep">شواهد بک‌لینک و رپورتاژ</h4>
+      <p className="mt-1 text-[10px] font-bold leading-5 text-mist">
+        نمونه‌ها از جست‌وجوی وب و HTML لینک‌دهنده؛ با OPS (Common Crawl) اشتباه گرفته نشوند.
       </p>
       {web.seoNote && !web.seoFacts && (
-        <p className="text-[11px] font-bold text-gold-deep">{web.seoNote.includes("موقتاً") ? web.seoNote : `داده‌ای جمع نشده: ${web.seoNote}`}</p>
+        <p className="mt-2 text-[11px] font-bold text-gold-deep">{web.seoNote.includes("موقتاً") ? web.seoNote : `داده‌ای جمع نشده: ${web.seoNote}`}</p>
       )}
-      {(web.seoFacts?.samples ?? []).length > 0 && (
-        <ul className="mt-2 space-y-2 text-[10.5px] font-bold leading-5 text-navy/85">
-          {web.seoFacts!.samples!.map((s) => (
-            <li key={`${s.host}:${s.url}`}>
-              <span className="text-navy-deep">{s.host}</span>
-              <a href={s.url} target="_blank" rel="noopener noreferrer" dir="ltr" className="mt-0.5 block truncate text-vio hover:underline">{s.url}</a>
+      {samples.length > 0 && (
+        <ul className="mt-3 space-y-3">
+          {samples.map((s) => (
+            <li key={`${s.host}:${s.url}`} className="rounded-xl bg-panel/70 p-3 text-[11px] font-bold leading-5 text-navy/90">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-black text-navy-deep">{s.host}</span>
+                <Chip tone={s.type === "reportage" ? "vio" : "mist"}>{s.type === "reportage" ? "رپورتاژ" : "لینک"}</Chip>
+                {s.activity && <Chip tone="sky">{s.activity === "reportage" ? "فعالیت: رپورتاژ" : "فعالیت: بک‌لینک"}</Chip>}
+                <Chip tone="mist">{relTypeLabel(s.rel)}</Chip>
+              </div>
+              <div className="mt-2 space-y-1">
+                <p><span className="text-mist">صفحه لینک‌دهنده: </span><a href={s.url} target="_blank" rel="noopener noreferrer" dir="ltr" className="break-all text-vio hover:underline">{s.url}</a></p>
+                {s.targetUrl && <p><span className="text-mist">مقصد: </span><span dir="ltr" className="break-all">{s.targetUrl}</span></p>}
+                {(s.anchorText != null && s.anchorText !== "") && <p><span className="text-mist">متن لنگر: </span>{s.anchorText}</p>}
+                {s.articleTitle && <p><span className="text-mist">عنوان مقاله: </span>{s.articleTitle}</p>}
+                {s.publicationDate && <p><span className="text-mist">تاریخ انتشار: </span>{s.publicationDate}</p>}
+              </div>
             </li>
           ))}
         </ul>
@@ -602,12 +631,25 @@ function ScoringTab({
   );
 }
 
-function ProfileStatusChips({ ds, needFitUsesV3, legacyOperational }: { ds: SeoDiscoveryScores; needFitUsesV3: boolean; legacyOperational: number }) {
+function ProfileStatusChips({
+  ds,
+  needFitUsesV3,
+  legacyOperational,
+  liveV3,
+}: {
+  ds: SeoDiscoveryScores;
+  needFitUsesV3: boolean;
+  legacyOperational: number;
+  liveV3?: boolean;
+}) {
   const conf = ds.scoreFamilies?.needFit?.confidence ?? ds.analysisConfidence;
+  const eng = formatDiscoveryEngineFlagState(!!liveV3, ds.scoreFamilies?.scoringEngineVersion ?? null);
   return (
     <aside className="mt-3 flex flex-wrap gap-2 text-[10px] font-bold">
       <Chip tone="mist">{confidencePercentLabel(conf, !!ds.scoreFamilies)}</Chip>
       <Chip tone={barterChipTone(ds.barterEligibility)}>{BARTER_ELIGIBILITY_LABEL[ds.barterEligibility]}</Chip>
+      <Chip tone="mist">{eng.snapshotLabel}</Chip>
+      {eng.showMismatchHint && <Chip tone="gold">تفاوت پرچم زنده و snapshot</Chip>}
       {needFitUsesV3 && (
         <HoverTip text="امتیاز عملیاتی ذخیره‌شده برای رتبه‌بندی در کشف">
           <span><Chip tone="mist">اولویت عملیاتی {faNum(legacyOperational)}</Chip></span>

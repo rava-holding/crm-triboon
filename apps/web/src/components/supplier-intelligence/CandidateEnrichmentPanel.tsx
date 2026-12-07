@@ -243,7 +243,7 @@ export function CandidateEnrichmentPanel({ requestId, candidateId }: { requestId
           type="button"
           disabled={runBusy || !preview?.canSubmit}
           onClick={() => void startRun()}
-          className="btn-triboon py-2 text-[11px] disabled:opacity-50"
+          className="btn-triboon min-h-10 px-4 py-2.5 text-[11.5px] disabled:opacity-50"
         >
           {run.isPending ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />}
           اجرای تکمیل
