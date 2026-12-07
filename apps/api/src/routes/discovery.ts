@@ -29,6 +29,8 @@ import { suggestFromLeads } from "../catalog/tagging";
 import { MAX_QUERIES } from "../discovery/queries";
 import { attachSeoFacts } from "../scoring/seo";
 import { attachSeoDiscoveryScores } from "../scoring/seo-discovery-scores";
+import { attachScoreEngineV3ForRanked } from "../scoring/attach-score-engine-v3";
+import { effectiveSeoDiscoveryWeights, parseSeoDiscoveryScoreWeights, SEO_DISCOVERY_WEIGHT_SETTING_KEY, stampScoringV3DiscoveryRun, type SeoDiscoveryScores } from "@triboon/shared";
 import { attachAiAnswers, attachSiteText, buildFacts, rankAll, type RawCandidate } from "../scoring/rank";
 import { asc } from "drizzle-orm";
 import { ARCHIVED_MSG } from "./requests";
@@ -569,8 +571,20 @@ export function discoveryRoutes(deps: AppDeps) {
       const [req] = await db.select({ title: barterRequests.title }).from(barterRequests).where(eq(barterRequests.id, requestId));
       if (!req) fail(404, "نیاز پیدا نشد");
       const profile = await loadProfile(db, profileId);
-      const cfg = applyOverrides(sanitizeConfig(profile.config), overrides as ScoringOverrides | undefined);
+      let cfg = applyOverrides(sanitizeConfig(profile.config), overrides as ScoringOverrides | undefined);
+      const v3On = (await readSetting(db, "discovery.scoringEngineV3")) === true;
+      if (v3On) {
+        const weightsRaw = await readSetting(db, SEO_DISCOVERY_WEIGHT_SETTING_KEY);
+        const globalWeights = parseSeoDiscoveryScoreWeights(weightsRaw);
+        const { weights: scoreWeights, disabled } = effectiveSeoDiscoveryWeights(cfg.discoveryRun, globalWeights);
+        cfg = stampScoringV3DiscoveryRun(cfg, scoreWeights, [...disabled]);
+      }
       const rows = await db.select().from(discoveryCandidates).where(and(eq(discoveryCandidates.requestId, requestId), eq(discoveryCandidates.status, "pending"))).orderBy(asc(discoveryCandidates.id));
+      const preservedV3 = new Map<string, SeoDiscoveryScores>();
+      for (const r of rows) {
+        const ds = (r.facts as { discoveryScores?: SeoDiscoveryScores } | null)?.discoveryScores;
+        if (ds?.scoreFamilies?.scoringEngineVersion === "v3") preservedV3.set(r.domain, ds);
+      }
       if (!rows.length) return c.json({ rescored: 0, hidden: 0, profile: profile.name });
       const raws: RawCandidate[] = rows.map((r) => {
         const f = (r.facts ?? {}) as { foundBy?: RawCandidate["foundBy"]; sources?: string[]; searchedSources?: number; rank?: number | null; evidence?: string[]; siteText?: string | null; external?: RawCandidate["external"]; seo?: RawCandidate["seo"]; seoAnalysis?: RawCandidate["seoAnalysis"]; seoAnalysisNote?: string | null };
@@ -592,11 +606,15 @@ export function discoveryRoutes(deps: AppDeps) {
       const phase4SiteTextMatch = (await readSetting(db, "discovery.rankIncludeSiteInTextMatch")) === true;
       const phase4TieBreak = (await readSetting(db, "discovery.rankTieBreakers")) === true;
       const buildOpts = { includeRelevantSiteInTextMatch: phase4SiteTextMatch, need: liveNeed };
-      if ((await readSetting(db, "discovery.seoInsightsPhase2")) === true) {
-        await attachSeoDiscoveryScores(deps, requestId, raws, { scoringConfig: cfg, need: liveNeed }).catch(() => undefined);
+      const phase2 = (await readSetting(db, "discovery.seoInsightsPhase2")) === true;
+      if (phase2) {
+        await attachSeoDiscoveryScores(deps, requestId, raws, { scoringConfig: cfg, need: liveNeed, refreshV3: v3On }).catch(() => undefined);
       }
       const facts = await buildFacts(deps, requestId, raws, buildOpts);
       const ranked = rankAll(cfg, raws, facts, { keepExcluded: true, tieBreakers: phase4TieBreak });
+      if (v3On) {
+        await attachScoreEngineV3ForRanked(deps, requestId, ranked, cfg, { includeLegacyPhase2: phase2 }).catch(() => undefined);
+      }
       const byDomain = new Map(ranked.map((r) => [r.raw.domain, r]));
       let hidden = 0;
       await db.transaction(async (tx) => {
@@ -609,7 +627,14 @@ export function discoveryRoutes(deps: AppDeps) {
             await tx.update(discoveryCandidates).set({ score: 0, breakdown: x.breakdown, aiReason: x.excluded ? `رد شد: ${x.excludedReason}` : `زیر حداقل امتیاز (${cfg.minScore}) پروفایل «${profile.name}»` }).where(eq(discoveryCandidates.id, r.id));
             continue;
           }
-          await tx.update(discoveryCandidates).set({ score: x.score, breakdown: x.breakdown, aiReason: x.reason ?? r.aiReason, facts: { ...x.facts, siteText: x.facts.siteText ? x.facts.siteText.slice(0, 12000) : null } as unknown as Record<string, unknown> }).where(eq(discoveryCandidates.id, r.id));
+          const prevDs = preservedV3.get(r.domain);
+          const factsOut = { ...x.facts, siteText: x.facts.siteText ? x.facts.siteText.slice(0, 12000) : null } as Record<string, unknown>;
+          if (!v3On && prevDs?.scoreFamilies) {
+            factsOut.discoveryScores = prevDs;
+          } else if (x.facts.discoveryScores) {
+            factsOut.discoveryScores = x.facts.discoveryScores;
+          }
+          await tx.update(discoveryCandidates).set({ score: x.score, breakdown: x.breakdown, aiReason: x.reason ?? r.aiReason, facts: factsOut }).where(eq(discoveryCandidates.id, r.id));
         }
         await audit(tx, { actorId: c.var.user.id, action: "rescore", entity: "discovery", entityId: String(requestId), after: { profileId: profile.id, rescored: rows.length - hidden, hidden } });
       });

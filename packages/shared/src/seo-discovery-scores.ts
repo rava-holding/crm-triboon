@@ -49,6 +49,10 @@ export interface SeoDiscoveryScores {
   seoHealthStatus: DiscoveryScoreAvailability;
   salesOpportunityScore: number | null;
   salesOpportunityStatus: DiscoveryScoreAvailability;
+  /** موتور v3 — وقتی پرچم scoringEngineV3 روشن باشد */
+  scoreFamilies?: import("./scoring-engine-v3").ScoreFamiliesV3;
+  salesOpportunityRawScore?: number | null;
+  seoHealthRawScore?: number | null;
   analysisCoverage: number;
   analysisConfidence: number;
   barterEligibility: BarterEligibilityStatus;
@@ -80,7 +84,7 @@ function weightedAvg(parts: { key: string; weight: number; value: number | null 
   return { score: clamp100(score), weightsUsed };
 }
 
-function scoreInternal(report: SeoAnalysisReport): number | null {
+export function scoreInternal(report: SeoAnalysisReport): number | null {
   const t = report.internal.title;
   const d = report.internal.metaDescription;
   const h = report.internal.headings.value;
@@ -103,7 +107,7 @@ function scoreInternal(report: SeoAnalysisReport): number | null {
   return max ? clamp100((pts / max) * 100) : null;
 }
 
-function scoreTechnical(report: SeoAnalysisReport): number | null {
+export function scoreTechnical(report: SeoAnalysisReport): number | null {
   const tech = report.technical;
   const bits: { w: number; ok: boolean | null }[] = [
     { w: 20, ok: fieldUsable(tech.httpStatus) ? tech.httpStatus.value != null && tech.httpStatus.value >= 200 && tech.httpStatus.value < 400 : null },
@@ -119,7 +123,7 @@ function scoreTechnical(report: SeoAnalysisReport): number | null {
   return clamp100((pts / wSum) * 100);
 }
 
-function scoreExternal(report: SeoAnalysisReport, seoFacts?: SeoFacts | null): number | null {
+export function scoreExternal(report: SeoAnalysisReport, seoFacts?: SeoFacts | null): number | null {
   const ext = report.external;
   const hosts = ext.referringHosts;
   if (!fieldUsable(hosts) && seoFacts == null) return null;
@@ -136,7 +140,7 @@ function scoreExternal(report: SeoAnalysisReport, seoFacts?: SeoFacts | null): n
   return score;
 }
 
-function scoreGoogle(report: SeoAnalysisReport): number | null {
+export function scoreGoogle(report: SeoAnalysisReport): number | null {
   const rows = report.google.keywords.filter((k) => k.kind === "documented" || k.outcome === "ranked" || k.outcome === "not_in_serp");
   if (!rows.length) return null;
   const per = rows.map((k) => {
@@ -344,9 +348,15 @@ export type DiscoverySortablePhase2 = {
 } & import("./discovery-display").DiscoverySortable;
 
 /** مرتب‌سازی بر اساس فرصت فروش؛ فقط وقتی فاز ۲ فعال است از UI فراخوانی شود. */
+function salesOpportunitySortValue(ds: DiscoverySortablePhase2["discoveryScores"]): number {
+  const v3 = ds?.scoreFamilies?.salesOpportunity;
+  if (v3) return v3.displayScore ?? -2;
+  return ds?.salesOpportunityScore ?? -1;
+}
+
 export function compareDiscoveryBySalesOpportunity(a: DiscoverySortablePhase2, b: DiscoverySortablePhase2): number {
-  const sa = a.discoveryScores?.salesOpportunityScore ?? -1;
-  const sb = b.discoveryScores?.salesOpportunityScore ?? -1;
+  const sa = salesOpportunitySortValue(a.discoveryScores);
+  const sb = salesOpportunitySortValue(b.discoveryScores);
   if (sa !== sb) return sb - sa;
   return b.score - a.score;
 }

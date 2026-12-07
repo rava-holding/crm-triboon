@@ -26,6 +26,8 @@ export interface DiscoveryRunMeta {
   seoDiscoveryWeights?: SeoDiscoveryScoreWeights;
   /** کلیدهای فاز ۲: internal، technical، external، google، needFit، commercial، … */
   disableSeoDiscovery?: string[];
+  scoringEngineVersion?: "v3" | "legacy";
+  scoringV3?: import("./scoring-engine-v3-config").ScoringV3RunSnapshot;
 }
 
 export const DISCOVERY_GOAL_HINTS: Record<DiscoveryGoalId, string> = {
@@ -140,8 +142,10 @@ export function parseDiscoveryRunMeta(raw: unknown): DiscoveryRunMeta | undefine
     seoDiscoveryWeights = (o.seoDiscoveryWeights as SeoDiscoveryScoreWeights);
   }
   const goalLabel = typeof o.goalLabel === "string" ? o.goalLabel.slice(0, 80) : undefined;
-  if (!goal && !rankBy && !seoDiscoveryWeights && !disableSeoDiscovery?.length) return undefined;
-  return { goal, rankBy, seoDiscoveryWeights, disableSeoDiscovery, goalLabel };
+  const scoringEngineVersion = o.scoringEngineVersion === "v3" || o.scoringEngineVersion === "legacy" ? o.scoringEngineVersion : undefined;
+  const scoringV3 = o.scoringV3 && typeof o.scoringV3 === "object" ? (o.scoringV3 as import("./scoring-engine-v3-config").ScoringV3RunSnapshot) : undefined;
+  if (!goal && !rankBy && !seoDiscoveryWeights && !disableSeoDiscovery?.length && !scoringEngineVersion && !scoringV3) return undefined;
+  return { goal, rankBy, seoDiscoveryWeights, disableSeoDiscovery, goalLabel, scoringEngineVersion, scoringV3 };
 }
 
 export function effectiveSeoDiscoveryWeights(

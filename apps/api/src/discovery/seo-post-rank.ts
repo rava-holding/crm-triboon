@@ -3,6 +3,7 @@ import { deriveSeoInsightsStatus, type SeoInsightsStatus } from "@triboon/shared
 import type { AppDeps } from "../context";
 import { readSetting } from "../routes/settings";
 import { attachSeoDiscoveryScores } from "../scoring/seo-discovery-scores";
+import { attachScoreEngineV3ForRanked, isScoringEngineV3Enabled } from "../scoring/attach-score-engine-v3";
 import { attachSeoInsights } from "../scoring/seo-insights";
 import { buildFacts, type Ranked, type RawCandidate } from "../scoring/rank";
 import type { BuildFactsOptions } from "../scoring/rank";
@@ -94,7 +95,14 @@ export async function runPostRankSeoSupplement(
   }
 
   if (phase2 && !signal?.aborted) {
-    await attachSeoDiscoveryScores(deps, requestId, targets.map((t) => t.raw), { scoringConfig: cfg, need: jobNeed }).catch(() => undefined);
+    await attachSeoDiscoveryScores(deps, requestId, targets.map((t) => t.raw), {
+      scoringConfig: cfg,
+      need: jobNeed,
+      facts: targets.map((t) => t.facts),
+      refreshV3: true,
+    }).catch(() => undefined);
+  } else if (!signal?.aborted && (await isScoringEngineV3Enabled(deps, cfg))) {
+    await attachScoreEngineV3ForRanked(deps, requestId, targets, cfg, { includeLegacyPhase2: false }).catch(() => undefined);
   }
 
   return patchRankedFacts(deps, ranked, requestId, buildOpts);

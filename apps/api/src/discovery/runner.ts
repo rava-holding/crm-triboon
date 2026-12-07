@@ -6,7 +6,8 @@ import { readSetting } from "../routes/settings";
 import { searchWeb, hitsToShops, discoveryWebSearchSupportsPagination, isSearchCreditExhaustedError } from "./websearch";
 import { reachSearch } from "../integrations/reach";
 import { isForeignDomain, isMarketplace, searchEmalls, searchGenericPage, searchTorob, type FoundShop } from "./sources";
-import { aiCriteria, applyOverrides, emptyDiscoveryRejectStats, needsSiteText, prioritizeForSupplementalAnalysis, sanitizeConfig, type DiscoveryRejectStats, type ScoringOverrides, faNum, formatJobSearchCredits } from "@triboon/shared";
+import { aiCriteria, applyOverrides, emptyDiscoveryRejectStats, needsSiteText, parseSeoDiscoveryScoreWeights, prioritizeForSupplementalAnalysis, sanitizeConfig, SEO_DISCOVERY_WEIGHT_SETTING_KEY, stampScoringV3DiscoveryRun, effectiveSeoDiscoveryWeights, type DiscoveryRejectStats, type ScoringOverrides, faNum, formatJobSearchCredits } from "@triboon/shared";
+import { attachScoreEngineV3ForRanked, isScoringEngineV3Enabled } from "../scoring/attach-score-engine-v3";
 import { loadProfile } from "../scoring/profiles";
 import { aiConfig, queryModelOverride } from "../ai/llm";
 import { providerModel } from "../ai/providers";
@@ -284,7 +285,13 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   let rankedSnapshot: ReturnType<typeof rankAll> | null = null;
   let snapshotAiScored = false;
   const searchDedupe = createJobSearchDedupe();
-  const cfg = sanitizeConfig(job.profileSnapshot);
+  let cfg = sanitizeConfig(job.profileSnapshot);
+  if ((await readSetting(deps.db, "discovery.scoringEngineV3")) === true) {
+    const weightsRaw = await readSetting(deps.db, SEO_DISCOVERY_WEIGHT_SETTING_KEY);
+    const globalWeights = parseSeoDiscoveryScoreWeights(weightsRaw);
+    const { weights: scoreWeights, disabled } = effectiveSeoDiscoveryWeights(cfg.discoveryRun, globalWeights);
+    cfg = stampScoringV3DiscoveryRun(cfg, scoreWeights, [...disabled]);
+  }
   const requestedTotal = cfg.maxResults;
   const priorQueued = await countQuotaDiscoveryCandidates(db, requestId);
   const saveTarget = Math.max(0, requestedTotal - priorQueued);
@@ -781,6 +788,14 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   /** اسنپ‌شات قبل از تحلیل تکمیلی؛ برای partial save و deadline حفظ امتیاز رتبه‌بندی‌شده */
   rankedSnapshot = ranked;
   snapshotAiScored = aiScored;
+  if (await isScoringEngineV3Enabled(deps, cfg)) {
+    try {
+      await attachScoreEngineV3ForRanked(deps, requestId, ranked, cfg, { includeLegacyPhase2: false });
+      await db.update(discoveryJobs).set({ profileSnapshot: cfg }).where(mine);
+    } catch (e) {
+      log(`موتور v3: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
   const insightsOn = (await readSetting(db, "discovery.seoInsightsPhase1")) === true || (await readSetting(db, "discovery.seoInsightsPhase2")) === true;
   if (!fresh.length) tracker.skip("insights", "فروشگاهی برای تحلیل نبود");
   else if (signal?.aborted) tracker.skip("insights", "کشف لغو شد");
