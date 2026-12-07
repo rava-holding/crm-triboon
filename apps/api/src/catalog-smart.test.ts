@@ -100,7 +100,8 @@ describe.skipIf(!url)("smart catalog (integration)", () => {
     const cands = await json(await call(`/requests/${created.id}/candidates`, { cookie: sara }));
     const note = (id: string) => cands.find((x: any) => x.supplierId === id)?.breakdown.find((b: any) => b.label === "تطابق محصول")?.note;
     expect(note(sup1.id)).toBe("تطابق دقیق محصول"); // محصول دوم نیاز
-    expect(note(sup2.id)).toBe("هم‌دسته"); // دستهٔ سطح‌اول نیاز زیردسته‌ها را هم‌دسته می‌گیرد
+    // بلندگو فقط هم‌دستهٔ میکروفون است و تطابق دقیق ندارد؛ دروازه آن را نشان نمی‌دهد.
+    expect(cands.some((x: any) => x.supplierId === sup2.id)).toBe(false);
 
     // ویرایش: جایگزینی فهرست، محصول اصلی = اولین
     expect((await put(`/requests/${created.id}/details`, sara, { productIds: [cam.id] })).status).toBe(200);

@@ -29,7 +29,7 @@ function legacyGateExcluded(c: ScoringConfig, f: CandidateFacts): boolean {
 
 function factsFromJson(raw: Record<string, unknown> | null): CandidateFacts {
   if (!raw || typeof raw !== "object") return { name: "?", domain: null };
-  return raw as CandidateFacts;
+  return raw as unknown as CandidateFacts;
 }
 
 const hasDb = !!process.env.DATABASE_URL?.trim();

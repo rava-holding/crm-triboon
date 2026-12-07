@@ -1,4 +1,6 @@
 node_modules/
+.local/
+docker-compose.override.yml
 dist/
 *.tsbuildinfo
 .env

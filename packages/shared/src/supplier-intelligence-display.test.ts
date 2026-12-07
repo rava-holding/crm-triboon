@@ -129,7 +129,7 @@ describe("buildScoreTimeline", () => {
   it("keeps discovery snapshot separate from enrichment scores", () => {
     const snap = { seoHealthScore: 40, seoHealthStatus: "ok" as const, salesOpportunityScore: null, salesOpportunityStatus: "unknown" as const, analysisCoverage: 0.5, analysisConfidence: 0.5, barterEligibility: "unknown" as const, barterReason: "", breakdown: { seoHealth: { internal: null, technical: null, external: null, google: null, weighted: null, weightsUsed: {} }, salesOpportunity: { needFit: null, commercial: null, tribuneServiceGap: null, purchaseContext: null, weighted: null, weightsUsed: {} }, coverageNotes: [] }, tribunePurchases: { status: "unknown" as const, purchaseCount: null, totalAmountRials: null, lastPurchaseAt: null, serviceTypes: [], purchaseContinuity: null, customerStatus: null, cooperationHistory: null } };
     const newer = { ...snap, seoHealthScore: 70 };
-    const tl = buildScoreTimeline(newer, { discoveryScoreSnapshot: snap, enrichmentScores: newer, rescoredAt: "2026-01-01T00:00:00Z" });
+    const tl = buildScoreTimeline(newer, { discoveryScoreSnapshot: snap, enrichmentScores: newer, rescoredAt: "2026-01-01T00:00:00Z", sections: {} });
     expect(tl).toHaveLength(2);
     expect(tl[0]!.scores.seoHealthScore).toBe(40);
     expect(tl[1]!.scores.seoHealthScore).toBe(70);
