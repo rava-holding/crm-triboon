@@ -719,6 +719,7 @@ export function discoveryRoutes(deps: AppDeps) {
       const jobStartedName = job?.id ? jobsCtx.jobsById[job.id]?.startedByName ?? null : null;
       const seoInsightsPhase2 = (await readSetting(db, "discovery.seoInsightsPhase2")) === true;
       const seoInsightsPhase3 = (await readSetting(db, "discovery.seoInsightsPhase3")) === true;
+      const scoringEngineV3 = (await readSetting(db, "discovery.scoringEngineV3")) === true;
       const openPageScoreEnabled = (await readSetting(db, "seo.openPageScoreEnabled")) === true;
       const brokenLinkCheckEnabled = (await readSetting(db, "seo.brokenLinkCheck")) === true;
       const opsByDomain = openPageScoreEnabled ? await loadOpenPageScoreFields(deps, allDomains) : new Map<string, SeoOpenPageScoreField>();
@@ -733,7 +734,7 @@ export function discoveryRoutes(deps: AppDeps) {
       const supplierContext = await loadDiscoverySupplierContext(db, requestId, allDomains, [...supplierIdSet]);
       return c.json({
         mode: String(await readSetting(db, "discovery.mode")),
-        features: { seoInsightsPhase2, seoInsightsPhase3, openPageScoreEnabled, brokenLinkCheckEnabled },
+        features: { seoInsightsPhase2, seoInsightsPhase3, scoringEngineV3, openPageScoreEnabled, brokenLinkCheckEnabled },
         defaultQueryModel: (await aiConfig(deps))?.provider ? providerModel((await aiConfig(deps))!.provider!, "light") : (await queryModelOverride(deps)) ?? (await aiConfig(deps))?.model ?? null,
         provider: (await aiConfig(deps))?.provider?.name ?? null,
         searchQueries: forQuery?.searchQueries ?? [],

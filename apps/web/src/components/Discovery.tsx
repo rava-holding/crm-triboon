@@ -167,6 +167,19 @@ export default function Discovery() {
     enabled: !!requestId,
     refetchInterval: (query) => { const d = query.state.data; return d?.job?.status === "running" || d?.job?.status === "queued" ? 1000 : d?.candidates.some((c) => c.profile?.status === "pending") ? 2500 : d?.job?.status === "waiting_agent" ? 5000 : false; },
   });
+  const scoringPreviewCandidate = useMemo(() => {
+    const cand = (web.data?.candidates ?? []).find((c) => (c.breakdown?.filter((b) => !b.skipped && b.value != null).length ?? 0) >= 2);
+    if (!cand) return null;
+    return {
+      name: cand.name,
+      domain: cand.domain,
+      source: cand.source,
+      breakdown: cand.breakdown,
+      seoAnalysis: cand.seoAnalysis,
+      discoveryScores: cand.discoveryScores ?? null,
+      seoFacts: cand.seoFacts,
+    };
+  }, [web.data?.candidates]);
   const { items, displayCounts } = useMemo(() => {
     const have = new Set<string>();
     const needle = debounced.toLowerCase();
@@ -548,7 +561,7 @@ export default function Discovery() {
                         <span><Combobox value={String(requestId ?? "")} ariaLabel="تغییر نیاز" placeholder="انتخاب نیاز" onChange={pick} options={needOptions} iconTrigger={<ArrowLeftRight size={14} />} /></span>
                       </HoverTip>
                     )}
-                    <ScoringRunPanel profileId={profileId} onProfile={setProfileId} overrides={overrides} onOverrides={setOverrides} requestTitle={r?.title} />
+                    <ScoringRunPanel profileId={profileId} onProfile={setProfileId} overrides={overrides} onOverrides={setOverrides} requestTitle={r?.title} previewCandidate={scoringPreviewCandidate} scoringEngineV3={web.data?.features?.scoringEngineV3} />
                     {r && (
                       <HoverTip align="end" text="صفحهٔ پیگیری نیاز">
                         <Link to={`/request/${r.id}`} aria-label="صفحهٔ پیگیری نیاز" className="grid size-9 place-items-center rounded-full bg-surface text-mist transition hover:bg-vio hover:text-ink"><ClipboardList size={15} /></Link>
@@ -800,7 +813,7 @@ export default function Discovery() {
                     )}
                     {it.kind === "web" && !it.c.aiReason?.startsWith("رد") && (() => {
                       const r = buildStructuredRecommendationReason(it.c.breakdown);
-                      return r ? <p className="mt-1 line-clamp-2 max-w-[4.5rem] text-center text-[7.5px] font-bold leading-3 text-mist" title={r}>{r}</p> : null;
+                      return r ? <p className="mt-1 line-clamp-2 max-w-[5.5rem] text-center text-[8.5px] font-bold leading-3.5 text-mist sm:max-w-[7rem] sm:text-[9px]" title={r}>{r}</p> : null;
                     })()}
                     {hasStoredScoreBreakdown(it) && it.kind !== "rejected" && it.kind !== "added" && (
                       <HoverTip text="جزئیات امتیاز و معیارها">
@@ -864,7 +877,7 @@ export default function Discovery() {
         </div>
       )}
 
-      <Drawer open={!!detail} onClose={() => setDetail(null)}>
+      <Drawer open={!!detail} onClose={() => setDetail(null)} profile>
         {detail && (detail.kind === "web" || detail.kind === "internal") && (
           <>
             <SupplierIntelligenceProfile
@@ -884,29 +897,9 @@ export default function Discovery() {
               onRefreshOps={detail.kind === "web" ? () => refreshOpenPageScore.mutate({ candidateId: detail.c.id, refresh: !!detail.c.openPageScore?.value }) : undefined}
               onRefreshBroken={detail.kind === "web" ? () => refreshBrokenLinks.mutate({ candidateId: detail.c.id, refresh: !!detail.c.brokenLinkCheck?.value }) : undefined}
             />
-            {detail.kind === "web" && detail.c.aiReason && (
-              <p className="border-t border-navy/8 px-5 py-2 text-[10.5px] font-bold text-mist">یادداشت مدل (مرجع): {detail.c.aiReason}</p>
-            )}
-            {detail.kind === "web" && (detail.c.dataSources?.filter((d) => d.present).length ?? 0) > 0 && (
-              <div className="border-t border-navy/8 px-5 py-2">
-                <div className="flex flex-wrap gap-1.5">{detail.c.dataSources!.filter((d) => d.present).map((d) => <Chip key={d.id} tone={d.id === "ai_scoring" ? "vio" : "mist"}>{d.label}</Chip>)}</div>
-              </div>
-            )}
-            {detail.kind === "web" && detail.c.agentLog && (
-              <details className="border-t border-navy/8 px-5 py-2 text-[10.5px] font-bold text-navy">
-                <summary className="cursor-pointer font-black text-mist">لاگ ایجنت کشف</summary>
-                <div className="mt-2 space-y-1">
-                  <div><b>ایجنت:</b> {detail.c.agentLog.client ?? "—"}</div>
-                  <div><b>جست‌وجوها:</b> {detail.c.agentLog.queries.join("، ")}</div>
-                  {detail.c.agentLog.sourcesVisited.length > 0 && <div><b>منبع‌ها:</b> <span dir="ltr">{detail.c.agentLog.sourcesVisited.join(" · ")}</span></div>}
-                  <ol className="list-decimal ps-4">{detail.c.agentLog.steps.map((st, i) => <li key={i}>{st}</li>)}</ol>
-                  {detail.c.agentLog.evidenceUrls.map((u) => <a key={u} href={u} target="_blank" rel="noopener noreferrer" dir="ltr" className="block truncate text-vio hover:underline">{u}</a>)}
-                </div>
-              </details>
-            )}
-            <footer className="border-t border-navy/8 p-4">
+            <footer className="border-t border-navy/8 p-4 sm:p-5">
               {pipelineStage(detail) === null ? (
-                <button onClick={() => approve.mutate([detail.key])} disabled={approve.isPending} className="btn-triboon w-full justify-center py-3 text-[12.5px]">
+                <button onClick={() => approve.mutate([detail.key])} disabled={approve.isPending} className="btn-triboon min-h-11 w-full justify-center py-3 text-[13px]">
                   <ListPlus size={15} /> افزودن به پایپ‌لاین
                 </button>
               ) : (
@@ -944,7 +937,7 @@ export default function Discovery() {
 /* ---------- کشف از وب (ترب و ...) با صف تأیید ---------- */
 interface AgentLog { client: string | null; queries: string[]; sourcesVisited: string[]; steps: string[]; evidenceUrls: string[]; reason: string | null }
 interface WebState {
-  features?: { seoInsightsPhase2?: boolean; seoInsightsPhase3?: boolean; openPageScoreEnabled?: boolean; brokenLinkCheckEnabled?: boolean };
+  features?: { seoInsightsPhase2?: boolean; seoInsightsPhase3?: boolean; scoringEngineV3?: boolean; openPageScoreEnabled?: boolean; brokenLinkCheckEnabled?: boolean };
   mode: "builtin" | "agent";
   defaultQueryModel: string | null;
   searchQueries: string[];
