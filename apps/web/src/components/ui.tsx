@@ -721,13 +721,13 @@ export function Popover({ open, onClose, anchor, children, width = 400, label }:
 }
 
 /** انتخاب‌گر قابل‌جست‌وجو؛ اگر گزینه‌ای با این نام نبود، با onCreate می‌شود همان لحظه ساخت (مثلاً محصول یا شرکت تازه). */
-export function Combobox({ value, onChange, options, onCreate, createNoun = "مورد", emptyLabel, placeholder = "انتخاب کنید", ariaLabel, disabled, iconTrigger, openOnHover = true }: {
+export function Combobox({ value, onChange, options, onCreate, createNoun = "مورد", emptyLabel, placeholder = "انتخاب کنید", ariaLabel, disabled, iconTrigger, openOnHover = false }: {
   value: string; onChange: (v: string, label?: string) => void; options: SelectOption[];
   onCreate?: (name: string) => Promise<SelectOption>;
   createNoun?: string; emptyLabel?: string; placeholder?: string; ariaLabel?: string; disabled?: boolean;
   /** به‌جای فیلد، فقط یک دکمهٔ گرد آیکونی نشان می‌دهد که همین لیست جست‌وجوپذیر را باز می‌کند. */
   iconTrigger?: ReactNode;
-  /** با رفتن ماوس روی فیلد، لیست باز می‌شود و با خروج ماوس (اگر چیزی تایپ نشده) بسته می‌شود. فقط برای ماوس، نه لمس. */
+  /** پیش‌فرض: فقط کلیک. با true، هاور ماوس هم لیست را باز می‌کند (نه لمس). */
   openOnHover?: boolean;
 }) {
   const [open, setOpen] = useState(false);
