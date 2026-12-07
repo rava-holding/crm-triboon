@@ -7,7 +7,7 @@ import {
   sanitizeBrokenLinkProbeUrl,
 } from "./seo-broken-links";
 
-const page = (links: string) => `<html><body>${links.map((h) => `<a href="${h}">x</a>`).join("")}</body></html>`;
+const page = (links: string[]) => `<html><body>${links.map((h) => `<a href="${h}">x</a>`).join("")}</body></html>`;
 
 describe("broken link selection", () => {
   it("prioritizes product and dedupes", () => {

@@ -6,8 +6,8 @@ import { useNavigate, useSearchParams, Link } from "react-router";
 import { ArrowLeftRight, BarChart3, ChevronDown, CircleAlert, Pencil, Bookmark, CalendarClock, Check, CheckCheck, ClipboardList, ExternalLink, Globe, Ban, EyeOff, ListChecks, ListPlus, Loader2, LogOut, Package, Radar, RefreshCw, Search, Sparkles, Undo2, Users, Wallet, X } from "lucide-react";
 import { DiscoveryResultMenu, type DiscoveryMenuItem } from "./DiscoveryResultMenu";
 import { UnpipelineModal } from "./UnpipelineModal";
-import { PRIORITY_LABELS, stageById, isActivePipelineLead, faNum, requestInfoGap, fmtShort, formatJalali, isoToJalali, aiCriteria, compareDiscoveryListItems, compareDiscoveryByRunRank, compareDiscoveryBySalesOpportunity, defaultScoringConfig, DISCOVERY_RANK_LABELS, DISCOVERY_ORIGIN_CARD_LABEL, DISCOVERY_ORIGIN_FILTER_LABEL, hasDiscoveryNeedEvidence, rankByFromMeta, type BarterEligibilityStatus, type DiscoveryActiveOwner, type DiscoveryGoalId, type DiscoveryJobHistoryItem, type DiscoveryLandingDto, type DiscoveryRunMeta, type BarterOrg, type BreakdownItem, type CandidateOrigin, type JobCostDetail, type JobProgress, type CandidateDto, type CompanyProfileDto, type RequestDetailDto, type RequestItemDto, type ScoringOverrides, type SeoAnalysisReport, type SeoDiscoveryScores, type SeoFacts, type SmartSalesRecommendation } from "@triboon/shared";
-import { SeoAnalysisPanel } from "./SeoAnalysisPanel";
+import { PRIORITY_LABELS, stageById, isActivePipelineLead, faNum, requestInfoGap, fmtShort, formatJalali, isoToJalali, aiCriteria, compareDiscoveryListItems, compareDiscoveryByRunRank, compareDiscoveryBySalesOpportunity, defaultScoringConfig, DISCOVERY_RANK_LABELS, DISCOVERY_ORIGIN_CARD_LABEL, DISCOVERY_ORIGIN_FILTER_LABEL, hasDiscoveryNeedEvidence, rankByFromMeta, type BarterEligibilityStatus, type DiscoveryActiveOwner, type DiscoveryGoalId, type DiscoveryJobHistoryItem, type DiscoveryLandingDto, type DiscoveryRunMeta, type BarterOrg, type BreakdownItem, type CandidateOrigin, type JobCostDetail, type JobProgress, type CandidateDto, type CompanyProfileDto, type RequestDetailDto, type RequestItemDto, type ScoringOverrides, type SeoAnalysisReport, type SeoDiscoveryScores, type SeoFacts, type SeoOpenPageScoreField, type SmartSalesRecommendation } from "@triboon/shared";
+import { OpenPageScorePanel, SeoAnalysisPanel } from "./SeoAnalysisPanel";
 import { SeoDiscoveryScoresPanel } from "./SeoDiscoveryScoresPanel";
 import { SmartSalesPanel } from "./SmartSalesPanel";
 import { api, ApiError } from "../lib/api";
@@ -367,6 +367,23 @@ export default function Discovery() {
   const askReject = async (ids: number[]) => {
     if (await confirm.yes({ title: `${faNum(ids.length)} فروشگاه رد شود؟`, message: "برای این نیاز دوباره پیشنهاد نمی‌شوند.", confirmLabel: "بله، رد شود", danger: true })) reject.mutate(ids);
   };
+  const refreshOpenPageScore = useMutation({
+    mutationFn: (opts: { candidateId: number; refresh?: boolean }) =>
+      api<{ openPageScore: SeoOpenPageScoreField }>(`/discovery/${requestId}/candidates/${opts.candidateId}/open-page-score`, { method: "POST", body: { refresh: opts.refresh === true } }),
+    onSuccess: (data, vars) => {
+      qc.setQueryData<WebState>(["discovery", requestId], (old) => {
+        if (!old) return old;
+        return {
+          ...old,
+          candidates: old.candidates.map((c) => (c.id === vars.candidateId ? { ...c, openPageScore: data.openPageScore } : c)),
+        };
+      });
+      if (detail?.kind === "web" && detail.c.id === vars.candidateId) {
+        setDetail({ ...detail, c: { ...detail.c, openPageScore: data.openPageScore } });
+      }
+    },
+    onError: (e) => toast(e instanceof ApiError ? e.message : "دریافت OpenPageScore ناموفق بود", "danger"),
+  });
   const rescore = useMutation({
     mutationFn: () => api<{ rescored: number; hidden: number; profile: string }>(`/discovery/${requestId}/rescore`, { method: "POST", body: { profileId: eff.profile?.id ?? null, refreshAi: false, ...(hasOverrides(overrides) ? { overrides } : {}) } }),
     onSuccess: (r) => { qc.invalidateQueries({ queryKey: ["discovery", requestId] }); toast(`${faNum(r.rescored)} نتیجهٔ وب با «${r.profile}» دوباره امتیاز گرفت${r.hidden ? ` · ${faNum(r.hidden)} مورد زیر حد یا رد‌شده` : ""}`, "success"); },
@@ -881,6 +898,14 @@ export default function Discovery() {
               {detail.kind === "web" && (detail.c.seoAnalysis || detail.c.seoAnalysisNote) && (
                 <SeoAnalysisPanel report={detail.c.seoAnalysis} note={detail.c.seoAnalysisNote} />
               )}
+              {detail.kind === "web" && web.data?.features?.openPageScoreEnabled && (
+                <OpenPageScorePanel
+                  field={detail.c.openPageScore}
+                  refreshing={refreshOpenPageScore.isPending}
+                  disabled={!requestId}
+                  onRefresh={() => refreshOpenPageScore.mutate({ candidateId: detail.c.id, refresh: !!detail.c.openPageScore?.value })}
+                />
+              )}
               {detail.kind === "web" && (detail.c.seoNote || detail.c.seoFacts) && (
                 <div>
                   <h4 className="mb-2 text-[10.5px] font-black tracking-wide text-mist">بک‌لینک و رپورتاژ</h4>
@@ -1012,7 +1037,7 @@ export default function Discovery() {
 /* ---------- کشف از وب (ترب و ...) با صف تأیید ---------- */
 interface AgentLog { client: string | null; queries: string[]; sourcesVisited: string[]; steps: string[]; evidenceUrls: string[]; reason: string | null }
 interface WebState {
-  features?: { seoInsightsPhase2?: boolean; seoInsightsPhase3?: boolean };
+  features?: { seoInsightsPhase2?: boolean; seoInsightsPhase3?: boolean; openPageScoreEnabled?: boolean };
   mode: "builtin" | "agent";
   defaultQueryModel: string | null;
   searchQueries: string[];
@@ -1044,6 +1069,7 @@ interface WebState {
     seoAnalysis?: SeoAnalysisReport | null; seoAnalysisNote?: string | null;
     discoveryScores?: SeoDiscoveryScores | null;
     smartSalesRecommendation?: SmartSalesRecommendation | null;
+    openPageScore?: SeoOpenPageScoreField | null;
   }[];
 }
 

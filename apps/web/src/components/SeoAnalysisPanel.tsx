@@ -5,9 +5,10 @@ import type {
   SeoBrokenLinkCheckField,
   SeoDataKind,
   SeoField,
+  SeoOpenPageScoreField,
   SeoTechnicalEnhanceField,
 } from "@triboon/shared";
-import { faNum } from "@triboon/shared";
+import { OPS_SOURCE_LABEL, faNum } from "@triboon/shared";
 
 const KIND_LABEL: Record<SeoDataKind, string> = {
   documented: "مستند",
@@ -145,6 +146,99 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
     <div>
       <h5 className="mb-1.5 text-[10.5px] font-black text-navy-deep">{title}</h5>
       <div className="rounded-xl border border-navy/8 bg-surface/40 px-3 py-1">{children}</div>
+    </div>
+  );
+}
+
+export function OpenPageScorePanel({
+  field,
+  onRefresh,
+  refreshing,
+  disabled,
+}: {
+  field?: SeoOpenPageScoreField | null;
+  onRefresh?: () => void;
+  refreshing?: boolean;
+  disabled?: boolean;
+}) {
+  const v = field?.value;
+  const showScore = v?.status === "ok";
+  const irDomains = v?.referringDomains.samples.filter((s) => s.domain.endsWith(".ir")) ?? [];
+  const otherSamples = v?.referringDomains.samples.filter((s) => !s.domain.endsWith(".ir")) ?? [];
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h4 className="text-[10.5px] font-black tracking-wide text-mist">اعتبار دامنه و دامنه‌های لینک‌دهنده</h4>
+        {onRefresh && (
+          <button
+            type="button"
+            disabled={disabled || refreshing}
+            onClick={onRefresh}
+            className="inline-flex items-center gap-1 rounded-lg border border-navy/12 bg-surface px-2.5 py-1.5 text-[10px] font-extrabold text-navy hover:border-vio/30 disabled:opacity-50"
+          >
+            {refreshing ? "…" : "تحلیل تکمیلی"}
+          </button>
+        )}
+      </div>
+      <p className="text-[9.5px] font-bold leading-5 text-gold-deep">
+        این داده‌ها براساس گراف عمومی وب هستند و لزوماً نشان‌دهنده بک‌لینک فعال یا رپورتاژ تأییدشده نیستند.
+      </p>
+      <div className="rounded-xl border border-navy/8 bg-surface/40 px-3 py-1">
+        {!field && <p className="py-2 text-[10.5px] font-bold text-mist">هنوز دریافت نشده — دکمهٔ تحلیل تکمیلی را بزنید.</p>}
+        {field && !v && <p className="py-2 text-[10.5px] font-bold text-mist">{field.note ?? "—"}</p>}
+        {v && (
+          <>
+            <Row label="منبع" field={{ value: OPS_SOURCE_LABEL, kind: "inferred" }} />
+            <Row label="وضعیت داده" field={field}>{v.status === "not_found" ? "در گراف اخیر یافت نشد" : showScore ? "موجود (تخمینی)" : "—"}</Row>
+            {showScore && (
+              <>
+                <Row label="OpenPageScore" field={{ value: v.aggregated.openpageScore, kind: "inferred" }}>
+                  {v.aggregated.openpageScore != null ? `${faNum(v.aggregated.openpageScore)} / ۱۰۰` : "—"}
+                  <span className="mr-1 block text-[9px] font-bold text-mist">میانگین ۴ انتشار اخیر</span>
+                </Row>
+                <Row label="آخرین انتشار (OPS)" field={{ value: v.latest.openpageScore, kind: "inferred" }}>
+                  {v.latest.openpageScore != null ? `${faNum(v.latest.openpageScore)} / ۱۰۰` : "—"}
+                </Row>
+                <Row label="دامنه‌های لینک‌دهنده (آخرین انتشار)" field={{ value: v.latest.domainsIn, kind: "inferred" }}>
+                  {v.latest.domainsIn != null ? faNum(v.latest.domainsIn) : "—"}
+                </Row>
+                <Row label="نسخه دیتاست" field={{ value: v.datasetVersion, kind: "inferred" }}>{v.datasetVersion ?? "—"}</Row>
+                <Row label="آخرین دریافت" field={{ value: v.fetchedAt, kind: "inferred" }}>
+                  {v.fetchedAt ? new Date(v.fetchedAt).toLocaleString("fa-IR") : "—"}
+                </Row>
+                {v.referringDomains.samples.length > 0 && (
+                  <div className="border-t border-navy/8 py-2">
+                    <p className="text-[10px] font-black text-mist">نمونه دامنه‌های لینک‌دهنده (قدرت‌مند در گراف)</p>
+                    <ul className="mt-1 space-y-1 text-[9.5px] font-bold text-navy/90" dir="ltr">
+                      {[...irDomains, ...otherSamples].slice(0, 12).map((s) => (
+                        <li key={s.domain} className="break-all">
+                          {s.domain}
+                          {s.openpageScore != null && <span className="mr-2 text-mist" dir="rtl"> · OPS {faNum(s.openpageScore)}</span>}
+                          {s.lastSeen && <span className="text-mist" dir="rtl"> · {s.lastSeen}</span>}
+                        </li>
+                      ))}
+                    </ul>
+                    {irDomains.length > 0 && (
+                      <p className="mt-1.5 text-[9px] font-bold leading-4 text-mist">
+                        در این نمونه {faNum(irDomains.length)} دامنهٔ `.ir` دیده شد — پوشش کامل رسانه‌های ایرانی نیست.
+                      </p>
+                    )}
+                  </div>
+                )}
+                {v.history.length > 0 && (
+                  <div className="border-t border-navy/8 py-2">
+                    <p className="text-[10px] font-black text-mist">تاریخچه تعداد لینک‌دهنده</p>
+                    <p className="mt-1 text-[9.5px] font-bold text-navy/85">
+                      {v.history.slice(-4).map((h) => `${h.period}: ${h.domainsIn != null ? faNum(h.domainsIn) : "—"}`).join(" · ")}
+                    </p>
+                  </div>
+                )}
+              </>
+            )}
+            {field.note && <p className="pb-2 text-[9.5px] font-bold text-mist">{field.note}</p>}
+          </>
+        )}
+      </div>
     </div>
   );
 }
