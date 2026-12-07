@@ -34,8 +34,10 @@ import { asc } from "drizzle-orm";
 import { ARCHIVED_MSG } from "./requests";
 import { HTTPException } from "hono/http-exception";
 import { enrichMany, enrichTopCandidates, loadProfileNames, loadProfiles, syncProfileContacts } from "../discovery/enrich";
+import { loadBrokenLinkCheckFields, refreshBrokenLinkCheckForDomain } from "../scoring/seo-broken-links-service";
 import { loadOpenPageScoreFields, refreshOpenPageScoreForDomain } from "../scoring/seo-open-page-score-service";
-import type { SeoOpenPageScoreField } from "@triboon/shared";
+import type { SeoBrokenLinkCheckField, SeoOpenPageScoreField } from "@triboon/shared";
+import { normalizeBrokenLinkDomain } from "@triboon/shared";
 import { suggestSupplierProducts } from "../catalog/tagging";
 import { cleanQueries, loadRequestForQuery, prepareQueries, resolveQueries, suggestQueries } from "../discovery/queries";
 import { buildQueryUsagePlan } from "../discovery/query-phrases";
@@ -692,7 +694,9 @@ export function discoveryRoutes(deps: AppDeps) {
       const seoInsightsPhase2 = (await readSetting(db, "discovery.seoInsightsPhase2")) === true;
       const seoInsightsPhase3 = (await readSetting(db, "discovery.seoInsightsPhase3")) === true;
       const openPageScoreEnabled = (await readSetting(db, "seo.openPageScoreEnabled")) === true;
+      const brokenLinkCheckEnabled = (await readSetting(db, "seo.brokenLinkCheck")) === true;
       const opsByDomain = openPageScoreEnabled ? await loadOpenPageScoreFields(deps, allDomains) : new Map<string, SeoOpenPageScoreField>();
+      const brokenByDomain = brokenLinkCheckEnabled ? await loadBrokenLinkCheckFields(deps, allDomains) : new Map<string, SeoBrokenLinkCheckField>();
       const supplierIdSet = new Set<string>();
       for (const x of added) if (x.supplierId) supplierIdSet.add(x.supplierId);
       for (const x of candidatesVis) if (x.existingSupplierId) supplierIdSet.add(x.existingSupplierId);
@@ -703,7 +707,7 @@ export function discoveryRoutes(deps: AppDeps) {
       const supplierContext = await loadDiscoverySupplierContext(db, requestId, allDomains, [...supplierIdSet]);
       return c.json({
         mode: String(await readSetting(db, "discovery.mode")),
-        features: { seoInsightsPhase2, seoInsightsPhase3, openPageScoreEnabled },
+        features: { seoInsightsPhase2, seoInsightsPhase3, openPageScoreEnabled, brokenLinkCheckEnabled },
         defaultQueryModel: (await aiConfig(deps))?.provider ? providerModel((await aiConfig(deps))!.provider!, "light") : (await queryModelOverride(deps)) ?? (await aiConfig(deps))?.model ?? null,
         provider: (await aiConfig(deps))?.provider?.name ?? null,
         searchQueries: forQuery?.searchQueries ?? [],
@@ -745,6 +749,7 @@ export function discoveryRoutes(deps: AppDeps) {
             foundBy: f.foundBy ?? [], dataSources: f.dataSources, evidenceReview: f.evidenceReview, seoFacts: f.seo ?? null, seoNote: f.seoNote ?? null, seoAnalysis: f.seoAnalysis ?? null, seoAnalysisNote: f.seoAnalysisNote ?? null, discoveryScores: f.discoveryScores ?? null, smartSalesRecommendation: f.smartSalesRecommendation ?? null,
             existing: !!x.existingSupplierId, barterWith: x.existingSupplierId ? barter.get(x.existingSupplierId) ?? [] : [], breakdown: x.breakdown ?? null, profile: profiles.get(x.domain) ?? null,
             openPageScore: openPageScoreEnabled ? opsByDomain.get(normalizeOpsQueryDomain(x.domain) ?? "") ?? null : null,
+            brokenLinkCheck: brokenLinkCheckEnabled ? brokenByDomain.get(normalizeBrokenLinkDomain(x.domain) ?? "") ?? null : null,
           };
         }),
       });
@@ -762,6 +767,20 @@ export function discoveryRoutes(deps: AppDeps) {
       if (!row || row.requestId !== requestId) fail(404, "کاندید پیدا نشد");
       const field = await refreshOpenPageScoreForDomain(deps, row.domain, { refresh: body.refresh === true });
       return c.json({ openPageScore: field });
+    })
+
+    /** بررسی دستی لینک داخلی خراب — فقط با پرچم seo.brokenLinkCheck */
+    .post("/:requestId/candidates/:candidateId/broken-links", async (c) => {
+      const requestId = intParam(c.req.param("requestId"));
+      const candidateId = intParam(c.req.param("candidateId"));
+      if (!requestId || !candidateId) fail(404, "یافت نشد");
+      await assertRequestDiscoveryVisible(deps, c.var.user, requestId);
+      const body = await parseBody(c, z.object({ refresh: z.boolean().optional() }));
+      const [row] = await db.select({ id: discoveryCandidates.id, domain: discoveryCandidates.domain, requestId: discoveryCandidates.requestId })
+        .from(discoveryCandidates).where(eq(discoveryCandidates.id, candidateId)).limit(1);
+      if (!row || row.requestId !== requestId) fail(404, "کاندید پیدا نشد");
+      const field = await refreshBrokenLinkCheckForDomain(deps, row.domain, { refresh: body.refresh === true });
+      return c.json({ brokenLinkCheck: field });
     })
 
     /**

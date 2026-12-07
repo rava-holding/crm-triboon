@@ -4,6 +4,7 @@ import {
   pickBrokenLinkCandidates,
   shouldSkipBrokenLinkTarget,
   brokenLinkResultPersistable,
+  payloadToBrokenLinkCheckField,
   sanitizeBrokenLinkProbeUrl,
 } from "./seo-broken-links";
 
@@ -36,6 +37,20 @@ describe("classification", () => {
   it("does not treat restricted/temp as persistable broken SEO", () => {
     expect(brokenLinkResultPersistable([{ url: "x", outcome: "temporary_failure", httpStatus: 503, observedAt: new Date().toISOString() }])).toBe(false);
     expect(brokenLinkResultPersistable([{ url: "x", outcome: "healthy", httpStatus: 200, observedAt: new Date().toISOString() }])).toBe(true);
+  });
+});
+
+describe("payloadToBrokenLinkCheckField", () => {
+  it("notes 7d cache when fresh", () => {
+    const f = payloadToBrokenLinkCheckField({
+      sampledAt: new Date().toISOString(),
+      checkedCount: 1,
+      confirmedBrokenCount: 0,
+      probes: [],
+      confirmedBroken: [],
+      sampleNote: "n",
+    }, { fromCache: true });
+    expect(f.note).toContain("۷ روزه");
   });
 });
 

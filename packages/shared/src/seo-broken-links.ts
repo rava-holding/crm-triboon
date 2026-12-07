@@ -1,6 +1,7 @@
 /* بررسی سبک لینک داخلی خراب — منطق خالص بدون شبکه */
 
 import type { SeoDataKind, SeoField } from "./seo-analysis";
+import { registrableDomain } from "./seo";
 import { sanitizeEvidenceUrl } from "./seo-technical-enhance";
 
 export type BrokenLinkOutcome =
@@ -177,4 +178,27 @@ export function sanitizeBrokenLinkProbeUrl(raw: string): string {
 export function brokenLinkResultPersistable(probes: BrokenLinkProbe[]): boolean {
   if (!probes.length) return false;
   return probes.some((p) => p.outcome === "healthy" || p.outcome === "broken" || p.outcome === "redirected" || p.outcome === "restricted");
+}
+
+export const BROKEN_LINK_MANUAL_MIN_INTERVAL_MS = 60_000;
+
+export function normalizeBrokenLinkDomain(raw: string): string | null {
+  const t = raw.trim().toLowerCase().replace(/^www\./, "");
+  if (!t) return null;
+  return registrableDomain(t) || null;
+}
+
+export function payloadToBrokenLinkCheckField(
+  payload: SeoBrokenLinkCheckPayload | null,
+  opts: { fromCache?: boolean; note?: string } = {},
+): SeoBrokenLinkCheckField {
+  if (!payload) {
+    return { value: null, kind: "unavailable", note: opts.note ?? "هنوز بررسی نشده" };
+  }
+  const kind: SeoDataKind = payload.checkedCount ? "documented" : "unavailable";
+  let note = opts.note;
+  if (!note && opts.fromCache && brokenLinkCacheFresh(payload.sampledAt)) {
+    note = "از کش معتبر (۷ روزه) — درخواست خارجی انجام نشد";
+  }
+  return { value: payload, kind, note };
 }

@@ -3,6 +3,7 @@ import {
   BROKEN_LINK_CONCURRENCY,
   BROKEN_LINK_MAX_BYTES,
   BROKEN_LINK_MAX_PER_DOMAIN,
+  BROKEN_LINK_MANUAL_MIN_INTERVAL_MS,
   BROKEN_LINK_MAX_HTTP_OPS,
   buildBrokenLinkCheckField,
   classifyBrokenLinkHttp,
@@ -169,8 +170,7 @@ export async function runBrokenLinkCheck(input: {
   return buildBrokenLinkCheckField(probes.filter(Boolean));
 }
 
-/** مسیر مستقل آینده — dedupe + rate limit ساده per domain (بدون اتصال به کشف) */
-export const BROKEN_LINK_STANDALONE_MIN_INTERVAL_MS = 60_000;
+/** مسیر دستی مستقل — dedupe + rate limit per domain (بدون اتصال به کشف) */
 const standaloneLastAt = new Map<string, number>();
 const standaloneInflight = new Map<string, Promise<SeoBrokenLinkCheckField>>();
 
@@ -185,7 +185,7 @@ export async function runBrokenLinkCheckStandalone(
 ): Promise<SeoBrokenLinkCheckField> {
   const key = domain.replace(/^www\./, "").toLowerCase();
   const now = Date.now();
-  if (now - (standaloneLastAt.get(key) ?? 0) < BROKEN_LINK_STANDALONE_MIN_INTERVAL_MS) {
+  if (now - (standaloneLastAt.get(key) ?? 0) < BROKEN_LINK_MANUAL_MIN_INTERVAL_MS) {
     return { value: null, kind: "unavailable", note: "حداکثر یک بار در دقیقه برای هر دامنه (مسیر دستی)" };
   }
   const existing = standaloneInflight.get(key);

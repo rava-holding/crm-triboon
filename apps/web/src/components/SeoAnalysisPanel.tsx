@@ -49,15 +49,18 @@ function BrokenLinkCheckBlock({ check }: { check: SeoBrokenLinkCheckField }) {
   const v = check.value;
   if (!v) {
     return (
-      <div className="mt-3 border-t border-navy/10 pt-3">
-        <p className="text-[10px] font-black text-mist">بررسی لینک داخلی (نمونه‌ای)</p>
-        <p className="text-[9.5px] font-bold text-mist">{check.note ?? "—"}</p>
+      <div className="rounded-xl border border-navy/8 bg-surface/40 px-3 py-2">
+        <p className="text-[9.5px] font-bold text-mist">{check.note ?? "داده‌ای در دسترس نیست"}</p>
       </div>
     );
   }
   return (
-    <div className="mt-3 space-y-2 border-t border-navy/10 pt-3">
-      <p className="text-[10px] font-black text-mist">بررسی لینک داخلی (نمونه‌ای)</p>
+    <div className="space-y-2 rounded-xl border border-navy/8 bg-surface/40 px-3 py-2">
+      {check.note && <p className="text-[9.5px] font-bold text-mist">{check.note}</p>}
+      <Row label="نوع داده" field={{ value: "مستند", kind: check.kind }} />
+      <Row label="زمان نمونه‌گیری" field={{ value: v.sampledAt, kind: check.kind }}>
+        {new Date(v.sampledAt).toLocaleString("fa-IR")}
+      </Row>
       <Row label="لینک‌های بررسی‌شده" field={{ value: v.checkedCount, kind: check.kind }}>{faNum(v.checkedCount)}</Row>
       <Row label="خراب تأیید‌شده" field={{ value: v.confirmedBrokenCount, kind: check.kind }}>
         {faNum(v.confirmedBrokenCount)}
@@ -65,7 +68,7 @@ function BrokenLinkCheckBlock({ check }: { check: SeoBrokenLinkCheckField }) {
           <span className="mr-1 text-[9px] font-bold text-mist"> (صفر به‌معنی سلامت کل سایت نیست)</span>
         )}
       </Row>
-      <p className="text-[9.5px] font-bold leading-4 text-mist">{v.sampleNote}</p>
+      <p className="text-[9.5px] font-bold leading-4 text-mist/90">{v.sampleNote}</p>
       {v.probes.length > 0 && (
         <ul className="space-y-1.5 text-[9.5px] font-bold text-navy/90" dir="ltr">
           {v.probes.map((p) => (
@@ -146,6 +149,41 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
     <div>
       <h5 className="mb-1.5 text-[10.5px] font-black text-navy-deep">{title}</h5>
       <div className="rounded-xl border border-navy/8 bg-surface/40 px-3 py-1">{children}</div>
+    </div>
+  );
+}
+
+export function BrokenLinkCheckPanel({
+  field,
+  onRefresh,
+  refreshing,
+  disabled,
+}: {
+  field?: SeoBrokenLinkCheckField | null;
+  onRefresh?: () => void;
+  refreshing?: boolean;
+  disabled?: boolean;
+}) {
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h4 className="text-[10.5px] font-black tracking-wide text-mist">بررسی لینک‌های داخلی خراب (نمونه‌ای)</h4>
+        {onRefresh && (
+          <button
+            type="button"
+            disabled={disabled || refreshing}
+            onClick={onRefresh}
+            className="inline-flex items-center gap-1 rounded-lg border border-navy/12 bg-surface px-2.5 py-1.5 text-[10px] font-extrabold text-navy hover:border-vio/30 disabled:opacity-50"
+          >
+            {refreshing ? "…" : field?.value ? "به‌روزرسانی" : "اجرای بررسی"}
+          </button>
+        )}
+      </div>
+      <p className="text-[9.5px] font-bold leading-5 text-gold-deep">
+        حداکثر ۵ لینک داخلی از صفحهٔ اصلی (اولویت محصول/خدمت/تماس) — صفر مورد خراب به‌معنی سلامت کل سایت نیست.
+      </p>
+      {!field && <p className="text-[10.5px] font-bold text-mist">هنوز اجرا نشده — دکمهٔ بالا را بزنید.</p>}
+      {field && <BrokenLinkCheckBlock check={field} />}
     </div>
   );
 }
@@ -257,6 +295,9 @@ export function SeoAnalysisPanel({ report, note }: { report: SeoAnalysisReport |
   return (
     <div className="space-y-4">
       <h4 className="text-[10.5px] font-black tracking-wide text-mist">تحلیل سئو</h4>
+      <p className="text-[9.5px] font-bold leading-5 text-mist">
+        برچسب «مستند» یعنی از HTML یا جست‌وجوی ثبت‌شده؛ «تخمینی» استنباط سیستم است؛ «ناموجود» یعنی هنوز داده‌ای جمع نشده.
+      </p>
       {report.reason && <p className="text-[10.5px] font-bold text-gold-deep">{report.reason}</p>}
       <Section title="سئوی داخلی">
         <Row label="عنوان (Title)" field={report.internal.title} />
@@ -296,7 +337,6 @@ export function SeoAnalysisPanel({ report, note }: { report: SeoAnalysisReport |
         <Row label="Viewport موبایل" field={report.technical.mobileViewport}>{report.technical.mobileViewport.value === true ? "بله" : report.technical.mobileViewport.value === false ? "خیر" : "—"}</Row>
         <Row label="PageSpeed (آینده)" field={report.technical.pageSpeedReady}>{report.technical.pageSpeedReady.value ? "آمادهٔ اتصال" : "غیرفعال"}</Row>
         {report.technical.technicalEnhance && <TechnicalEnhanceBlock enhance={report.technical.technicalEnhance} />}
-        {report.technical.brokenLinkCheck && <BrokenLinkCheckBlock check={report.technical.brokenLinkCheck} />}
       </Section>
       <Section title="عملکرد در گوگل">
         {report.google.keywords.length === 0 ? (

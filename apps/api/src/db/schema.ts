@@ -909,6 +909,13 @@ export const seoOpenPageScore = pgTable("seo_open_page_score", {
   checkedAt: timestamp("checked_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
+/** کش بررسی لینک داخلی خراب (دستی) — ۷ روز */
+export const seoBrokenLinkChecks = pgTable("seo_broken_link_checks", {
+  domain: text("domain").primaryKey(),
+  payload: jsonb("payload").notNull().$type<import("@triboon/shared").SeoBrokenLinkCheckPayload>(),
+  checkedAt: timestamp("checked_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
 /** کش تحلیل سئوی داخلی/تکنیکال (بدنهٔ HTML) — ۳۰ روز */
 export const seoInsightReports = pgTable("seo_insight_reports", {
   domain: text("domain").primaryKey(),

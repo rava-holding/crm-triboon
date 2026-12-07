@@ -6,8 +6,8 @@ import { useNavigate, useSearchParams, Link } from "react-router";
 import { ArrowLeftRight, BarChart3, ChevronDown, CircleAlert, Pencil, Bookmark, CalendarClock, Check, CheckCheck, ClipboardList, ExternalLink, Globe, Ban, EyeOff, ListChecks, ListPlus, Loader2, LogOut, Package, Radar, RefreshCw, Search, Sparkles, Undo2, Users, Wallet, X } from "lucide-react";
 import { DiscoveryResultMenu, type DiscoveryMenuItem } from "./DiscoveryResultMenu";
 import { UnpipelineModal } from "./UnpipelineModal";
-import { PRIORITY_LABELS, stageById, isActivePipelineLead, faNum, requestInfoGap, fmtShort, formatJalali, isoToJalali, aiCriteria, compareDiscoveryListItems, compareDiscoveryByRunRank, compareDiscoveryBySalesOpportunity, defaultScoringConfig, DISCOVERY_RANK_LABELS, DISCOVERY_ORIGIN_CARD_LABEL, DISCOVERY_ORIGIN_FILTER_LABEL, hasDiscoveryNeedEvidence, rankByFromMeta, type BarterEligibilityStatus, type DiscoveryActiveOwner, type DiscoveryGoalId, type DiscoveryJobHistoryItem, type DiscoveryLandingDto, type DiscoveryRunMeta, type BarterOrg, type BreakdownItem, type CandidateOrigin, type JobCostDetail, type JobProgress, type CandidateDto, type CompanyProfileDto, type RequestDetailDto, type RequestItemDto, type ScoringOverrides, type SeoAnalysisReport, type SeoDiscoveryScores, type SeoFacts, type SeoOpenPageScoreField, type SmartSalesRecommendation } from "@triboon/shared";
-import { OpenPageScorePanel, SeoAnalysisPanel } from "./SeoAnalysisPanel";
+import { PRIORITY_LABELS, stageById, isActivePipelineLead, faNum, requestInfoGap, fmtShort, formatJalali, isoToJalali, aiCriteria, compareDiscoveryListItems, compareDiscoveryByRunRank, compareDiscoveryBySalesOpportunity, defaultScoringConfig, DISCOVERY_RANK_LABELS, DISCOVERY_ORIGIN_CARD_LABEL, DISCOVERY_ORIGIN_FILTER_LABEL, hasDiscoveryNeedEvidence, rankByFromMeta, type BarterEligibilityStatus, type DiscoveryActiveOwner, type DiscoveryGoalId, type DiscoveryJobHistoryItem, type DiscoveryLandingDto, type DiscoveryRunMeta, type BarterOrg, type BreakdownItem, type CandidateOrigin, type JobCostDetail, type JobProgress, type CandidateDto, type CompanyProfileDto, type RequestDetailDto, type RequestItemDto, type ScoringOverrides, type SeoAnalysisReport, type SeoBrokenLinkCheckField, type SeoDiscoveryScores, type SeoFacts, type SeoOpenPageScoreField, type SmartSalesRecommendation } from "@triboon/shared";
+import { BrokenLinkCheckPanel, OpenPageScorePanel, SeoAnalysisPanel } from "./SeoAnalysisPanel";
 import { SeoDiscoveryScoresPanel } from "./SeoDiscoveryScoresPanel";
 import { SmartSalesPanel } from "./SmartSalesPanel";
 import { api, ApiError } from "../lib/api";
@@ -383,6 +383,23 @@ export default function Discovery() {
       }
     },
     onError: (e) => toast(e instanceof ApiError ? e.message : "دریافت OpenPageScore ناموفق بود", "danger"),
+  });
+  const refreshBrokenLinks = useMutation({
+    mutationFn: (opts: { candidateId: number; refresh?: boolean }) =>
+      api<{ brokenLinkCheck: SeoBrokenLinkCheckField }>(`/discovery/${requestId}/candidates/${opts.candidateId}/broken-links`, { method: "POST", body: { refresh: opts.refresh === true } }),
+    onSuccess: (data, vars) => {
+      qc.setQueryData<WebState>(["discovery", requestId], (old) => {
+        if (!old) return old;
+        return {
+          ...old,
+          candidates: old.candidates.map((c) => (c.id === vars.candidateId ? { ...c, brokenLinkCheck: data.brokenLinkCheck } : c)),
+        };
+      });
+      if (detail?.kind === "web" && detail.c.id === vars.candidateId) {
+        setDetail({ ...detail, c: { ...detail.c, brokenLinkCheck: data.brokenLinkCheck } });
+      }
+    },
+    onError: (e) => toast(e instanceof ApiError ? e.message : "بررسی لینک خراب ناموفق بود", "danger"),
   });
   const rescore = useMutation({
     mutationFn: () => api<{ rescored: number; hidden: number; profile: string }>(`/discovery/${requestId}/rescore`, { method: "POST", body: { profileId: eff.profile?.id ?? null, refreshAi: false, ...(hasOverrides(overrides) ? { overrides } : {}) } }),
@@ -898,19 +915,21 @@ export default function Discovery() {
               {detail.kind === "web" && (detail.c.seoAnalysis || detail.c.seoAnalysisNote) && (
                 <SeoAnalysisPanel report={detail.c.seoAnalysis} note={detail.c.seoAnalysisNote} />
               )}
-              {detail.kind === "web" && web.data?.features?.openPageScoreEnabled && (
-                <OpenPageScorePanel
-                  field={detail.c.openPageScore}
-                  refreshing={refreshOpenPageScore.isPending}
-                  disabled={!requestId}
-                  onRefresh={() => refreshOpenPageScore.mutate({ candidateId: detail.c.id, refresh: !!detail.c.openPageScore?.value })}
-                />
-              )}
               {detail.kind === "web" && (detail.c.seoNote || detail.c.seoFacts) && (
                 <div>
-                  <h4 className="mb-2 text-[10.5px] font-black tracking-wide text-mist">بک‌لینک و رپورتاژ</h4>
+                  <h4 className="mb-2 text-[10.5px] font-black tracking-wide text-mist">بک‌لینک و رپورتاژ (مستند از جست‌وجو)</h4>
+                  <p className="mb-2 text-[9.5px] font-bold leading-5 text-mist">
+                    نمونه‌های زیر از جست‌وجوی وب و خواندن HTML صفحهٔ لینک‌دهنده هستند؛ با دادهٔ تخمینی OpenPageScore یا بررسی لینک داخلی اشتباه گرفته نشوند.
+                  </p>
                   {detail.c.seoNote && !detail.c.seoFacts && (
-                    <p className="text-[11px] font-bold text-gold-deep">{detail.c.seoNote.includes("موقتاً") ? detail.c.seoNote : `بررسی نشد: ${detail.c.seoNote}`}</p>
+                    <p className="text-[11px] font-bold text-gold-deep">{detail.c.seoNote.includes("موقتاً") ? detail.c.seoNote : `داده‌ای جمع نشده: ${detail.c.seoNote}`}</p>
+                  )}
+                  {detail.c.seoFacts && !(detail.c.seoFacts.samples ?? []).length && !detail.c.seoNote && (
+                    <p className="text-[11px] font-bold text-mist">
+                      {detail.c.seoFacts.referringHosts > 0
+                        ? "شمارش کلی موجود است ولی نمونهٔ URL در گزارش ذخیره نشده."
+                        : "در بررسی انجام‌شده لینک خروجی به دامنه تأیید نشد — با «ناموجود» یا «بررسی‌نشده» فرق دارد."}
+                    </p>
                   )}
                   {(detail.c.seoFacts?.samples ?? []).length > 0 && (
                     <ul className="mt-2 space-y-2 text-[10.5px] font-bold leading-5 text-navy/85">
@@ -920,18 +939,28 @@ export default function Discovery() {
                           {s.mediaType && s.mediaType !== "unknown" && <span className="text-mist"> · رسانه: {({ news: "خبری", blog: "وبلاگ", magazine: "مجله", directory: "فهرست" } as const)[s.mediaType] ?? s.mediaType}</span>}
                           {s.activity && <span className="text-mist"> · {s.activity === "reportage" ? "رپورتاژ تأییدشده" : "بک‌لینک (نه رپورتاژ قطعی)"}</span>}
                           {s.advertorialKind === "probable" && <span className="text-mist"> · رپورتاژ احتمالی (مسیر URL)</span>}
-                          {s.advertorialKind === "confirmed" && !s.activity && <span className="text-mist"> · تبلیغ/رپورتاژ قطعی</span>}
+                          {s.advertorialKind === "confirmed" && !s.activity && (
+                            <span className="text-mist"> · لینک sponsored/تبلیغی در صفحه (خرید رپورتاژ قطعی نیست)</span>
+                          )}
                           {s.articleTitle && <span className="block text-[10px] font-bold text-mist">{s.articleTitle}</span>}
                           {s.anchorText && <span className="text-mist"> · انکر: «{s.anchorText}»</span>}
                           <a href={s.url} target="_blank" rel="noopener noreferrer" dir="ltr" className="mt-0.5 block truncate text-vio hover:underline">{s.url}</a>
                           {s.targetUrl && s.targetUrl !== s.url && (
                             <a href={s.targetUrl} target="_blank" rel="noopener noreferrer" dir="ltr" className="mt-0.5 block truncate text-[10px] text-mist hover:underline">→ {s.targetUrl}</a>
                           )}
-                          {(s.publicationDate || s.verifiedAt) && (
+                          {(s.publicationDate || s.verifiedAt || s.liveBacklinkVerified !== undefined) && (
                             <span className="mt-0.5 block text-[9.5px] font-bold text-mist">
-                              {s.publicationDate ? `تاریخ انتشار: ${s.publicationDate}` : ""}
-                              {s.verifiedAt ? ` · آخرین تأیید: ${new Date(s.verifiedAt).toLocaleString("fa-IR")}` : ""}
-                              {s.liveBacklinkVerified ? " · لینک در HTML صفحه دیده شد" : ""}
+                              {s.publicationDate ? <span className="block">تاریخ انتشار: {s.publicationDate}</span> : null}
+                              {s.verifiedAt ? (
+                                <span className="block">آخرین بررسی HTML: {new Date(s.verifiedAt).toLocaleString("fa-IR")}</span>
+                              ) : null}
+                              {s.liveBacklinkVerified === true && <span className="block">وضعیت لینک: فعال در آخرین بررسی</span>}
+                              {s.liveBacklinkVerified === false && (
+                                <span className="block">وضعیت لینک: در آخرین HTML دیده نشد (ممکن است حذف یا شاهد تاریخی Serp باشد)</span>
+                              )}
+                              {s.liveBacklinkVerified === undefined && (
+                                <span className="block">وضعیت لینک: بررسی HTML زنده ثبت نشده (فقط نتیجهٔ جست‌وجو)</span>
+                              )}
                             </span>
                           )}
                         </li>
@@ -949,6 +978,22 @@ export default function Discovery() {
                     </ul>
                   ) : null}
                 </div>
+              )}
+              {detail.kind === "web" && web.data?.features?.openPageScoreEnabled && (
+                <OpenPageScorePanel
+                  field={detail.c.openPageScore}
+                  refreshing={refreshOpenPageScore.isPending}
+                  disabled={!requestId}
+                  onRefresh={() => refreshOpenPageScore.mutate({ candidateId: detail.c.id, refresh: !!detail.c.openPageScore?.value })}
+                />
+              )}
+              {detail.kind === "web" && web.data?.features?.brokenLinkCheckEnabled && (
+                <BrokenLinkCheckPanel
+                  field={detail.c.brokenLinkCheck}
+                  refreshing={refreshBrokenLinks.isPending}
+                  disabled={!requestId}
+                  onRefresh={() => refreshBrokenLinks.mutate({ candidateId: detail.c.id, refresh: !!detail.c.brokenLinkCheck?.value })}
+                />
               )}
               {detail.kind === "web" && detail.c.evidenceReview && (
                 <div>
@@ -1051,7 +1096,7 @@ export default function Discovery() {
 /* ---------- کشف از وب (ترب و ...) با صف تأیید ---------- */
 interface AgentLog { client: string | null; queries: string[]; sourcesVisited: string[]; steps: string[]; evidenceUrls: string[]; reason: string | null }
 interface WebState {
-  features?: { seoInsightsPhase2?: boolean; seoInsightsPhase3?: boolean; openPageScoreEnabled?: boolean };
+  features?: { seoInsightsPhase2?: boolean; seoInsightsPhase3?: boolean; openPageScoreEnabled?: boolean; brokenLinkCheckEnabled?: boolean };
   mode: "builtin" | "agent";
   defaultQueryModel: string | null;
   searchQueries: string[];
@@ -1084,6 +1129,7 @@ interface WebState {
     discoveryScores?: SeoDiscoveryScores | null;
     smartSalesRecommendation?: SmartSalesRecommendation | null;
     openPageScore?: SeoOpenPageScoreField | null;
+    brokenLinkCheck?: SeoBrokenLinkCheckField | null;
   }[];
 }
 
