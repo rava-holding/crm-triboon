@@ -4,6 +4,7 @@ import { lookup as dnsLookup, type LookupAddress } from "node:dns";
 import { lookup as dnsLookupAsync } from "node:dns/promises";
 import { isIP } from "node:net";
 import { createBrotliDecompress, createGunzip, createInflate } from "node:zlib";
+import { TRIBOON_CRAWLER_UA } from "@triboon/shared";
 
 /**
  * دریافت امن از اینترنت برای سایت‌های ناشناس (فروشگاه‌ها، ریدایرکت ترب/ایمالز، تحقیق شرکت):
@@ -96,14 +97,31 @@ function safeLookup(hostname: string, options: object, cb: LookupCb) {
   });
 }
 
-export interface SafeResponse { status: number; url: string; contentType: string; text: string; location: string | null }
+export interface RedirectHopRecord { url: string; status: number }
+
+export interface SafeFetchRedirectTrace {
+  startedUrl: string;
+  hops: RedirectHopRecord[];
+  loopDetected: boolean;
+  tooManyRedirects: boolean;
+}
+
+export interface SafeResponse {
+  status: number;
+  url: string;
+  contentType: string;
+  text: string;
+  location: string | null;
+  /** فقط وقتی captureRedirects=true در درخواست باشد */
+  redirectTrace?: SafeFetchRedirectTrace;
+}
 
 function once(u: URL, opts: { timeoutMs: number; maxBytes: number; accept: string; signal?: AbortSignal }): Promise<SafeResponse> {
   return new Promise((resolve, reject) => {
     if (opts.signal?.aborted) return reject(opts.signal.reason ?? new Error("aborted"));
     const req = (u.protocol === "https:" ? httpsRequest : httpRequest)(u, {
       method: "GET", lookup: safeLookup as never, timeout: opts.timeoutMs,
-      headers: { "user-agent": "Mozilla/5.0 (compatible; TriboonBarter/1.0)", accept: opts.accept, "accept-encoding": "gzip, deflate, br" },
+      headers: { "user-agent": TRIBOON_CRAWLER_UA, accept: opts.accept, "accept-encoding": "gzip, deflate, br" },
     }, (res: IncomingMessage) => {
       const status = res.statusCode ?? 0;
       const location = res.headers.location ?? null;
@@ -143,14 +161,88 @@ export function useFetchTransportForTests(opts: { trustHost?: (host: string) => 
   };
 }
 
+function normTraceUrl(u: string): string {
+  return u.replace(/\/$/, "").toLowerCase();
+}
+
+function pushHop(hops: RedirectHopRecord[], url: string, status: number, seen: Set<string>): boolean {
+  hops.push({ url, status });
+  const key = normTraceUrl(url);
+  if (seen.has(key)) return true;
+  seen.add(key);
+  return false;
+}
+
 /** دریافت با محافظ SSRF، ریدایرکت دستی (هر مرحله دوباره بررسی می‌شود) و سقف حجم. */
-export async function safeFetch(raw: string, opts: { timeoutMs?: number; maxBytes?: number; accept?: string; maxRedirects?: number; signal?: AbortSignal } = {}): Promise<SafeResponse> {
+export async function safeFetch(
+  raw: string,
+  opts: {
+    timeoutMs?: number;
+    maxBytes?: number;
+    accept?: string;
+    maxRedirects?: number;
+    signal?: AbortSignal;
+    /** ثبت زنجیرهٔ ریدایرکت بدون درخواست اضافه */
+    captureRedirects?: boolean;
+  } = {},
+): Promise<SafeResponse> {
   let cur = parsePublicUrl(raw);
+  const startedUrl = cur.toString();
   const o = { timeoutMs: opts.timeoutMs ?? 10_000, maxBytes: opts.maxBytes ?? 1_500_000, accept: opts.accept ?? "text/html,application/json;q=0.9,*/*;q=0.5", signal: opts.signal };
-  for (let hop = 0; hop <= (opts.maxRedirects ?? 4); hop++) {
+  const capture = opts.captureRedirects === true;
+  const hops: RedirectHopRecord[] = [];
+  const seen = new Set<string>();
+  const maxHops = opts.maxRedirects ?? 4;
+  let loopDetected = false;
+
+  for (let hop = 0; hop <= maxHops; hop++) {
     const res = await transport(cur, o);
-    if (res.status >= 300 && res.status < 400 && res.location) { cur = parsePublicUrl(new URL(res.location, cur).toString()); continue; }
+    if (res.status >= 300 && res.status < 400 && res.location) {
+      if (capture && pushHop(hops, cur.toString(), res.status, seen)) loopDetected = true;
+      try {
+        cur = parsePublicUrl(new URL(res.location, cur).toString());
+      } catch (e) {
+        if (capture) {
+          return {
+            ...res,
+            redirectTrace: { startedUrl, hops, loopDetected: true, tooManyRedirects: false },
+          };
+        }
+        throw e;
+      }
+      if (loopDetected) {
+        if (capture) {
+          return {
+            status: res.status,
+            url: cur.toString(),
+            contentType: res.contentType,
+            text: "",
+            location: res.location,
+            redirectTrace: { startedUrl, hops, loopDetected: true, tooManyRedirects: false },
+          };
+        }
+        throw new UnsafeUrlError("حلقهٔ ریدایرکت");
+      }
+      continue;
+    }
+    if (capture) {
+      pushHop(hops, res.url, res.status, seen);
+      return {
+        ...res,
+        redirectTrace: { startedUrl, hops, loopDetected, tooManyRedirects: false },
+      };
+    }
     return res;
+  }
+  if (capture) {
+    return {
+      status: 0,
+      url: cur.toString(),
+      contentType: "",
+      text: "",
+      location: null,
+      redirectTrace: { startedUrl, hops, loopDetected, tooManyRedirects: true },
+    };
   }
   throw new UnsafeUrlError("تعداد ریدایرکت‌ها زیاد است");
 }

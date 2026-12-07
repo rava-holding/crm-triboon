@@ -8,6 +8,12 @@ import {
   parseInternalSeo,
   parseMobileViewport,
   parseRobotsTxt,
+  evaluateRobotsForCrawler,
+  classifySitemapXml,
+  buildSeoTechnicalEnhance,
+  redirectChainFlags,
+  type RobotsFetchStatus,
+  type RedirectEvidenceStatus,
   parseSchemaTypes,
   type SeoAnalysisExternal,
   type SeoAnalysisGoogle,
@@ -138,39 +144,117 @@ function buildExternalFromSeo(seo: SeoFacts | null | undefined, seoNote: string 
   };
 }
 
-async function loadHomePage(domain: string, signal?: AbortSignal): Promise<{ url: string; html: string; status: number; fetchMs: number } | null> {
+async function loadHomePage(
+  domain: string,
+  signal?: AbortSignal,
+  opts: { captureRedirects?: boolean; allowNetworkFetch?: boolean } = {},
+): Promise<{
+  url: string;
+  html: string;
+  status: number;
+  fetchMs: number;
+  requestedUrl: string;
+  redirectTrace?: import("../lib/safe-fetch").SafeFetchRedirectTrace;
+  redirectEvidence: RedirectEvidenceStatus;
+  fromCache: boolean;
+} | null> {
+  const requestedUrl = `https://${domain}/`;
   const cached = getCachedHomeHtml(domain);
-  if (cached) return cached;
+  if (cached) {
+    return {
+      ...cached,
+      requestedUrl,
+      redirectEvidence: opts.captureRedirects ? "unavailable" : "unavailable",
+      fromCache: true,
+    };
+  }
+  if (opts.allowNetworkFetch === false) return null;
   const t0 = Date.now();
   try {
-    const res = await safeFetch(`https://${domain}/`, { timeoutMs: 8000, maxBytes: 1_500_000, accept: "text/html", maxRedirects: 3, signal });
-    return { url: res.url, html: res.text, status: res.status, fetchMs: Date.now() - t0 };
+    const res = await safeFetch(requestedUrl, {
+      timeoutMs: 8000,
+      maxBytes: 1_500_000,
+      accept: "text/html",
+      maxRedirects: 3,
+      signal,
+      captureRedirects: opts.captureRedirects,
+    });
+    return {
+      url: res.url,
+      html: res.text,
+      status: res.status,
+      fetchMs: Date.now() - t0,
+      requestedUrl,
+      redirectTrace: res.redirectTrace,
+      redirectEvidence: opts.captureRedirects && res.redirectTrace ? "documented" : "unavailable",
+      fromCache: false,
+    };
   } catch {
     const viaFetch = await fetchHtml(`https://${domain}/`);
     if (!viaFetch) return null;
-    return { url: viaFetch.url, html: viaFetch.html, status: 200, fetchMs: Date.now() - t0 };
+    return {
+      url: viaFetch.url,
+      html: viaFetch.html,
+      status: 200,
+      fetchMs: Date.now() - t0,
+      requestedUrl,
+      redirectEvidence: "unavailable",
+      fromCache: false,
+    };
   }
 }
 
-async function loadRobots(domain: string, signal?: AbortSignal) {
+async function loadRobots(
+  domain: string,
+  signal?: AbortSignal,
+): Promise<{ text: string; classic: ReturnType<typeof parseRobotsTxt>; status: RobotsFetchStatus }> {
   try {
     const res = await safeFetch(`https://${domain}/robots.txt`, { timeoutMs: 4000, maxBytes: 100_000, accept: "text/plain", maxRedirects: 2, signal });
-    if (res.status < 200 || res.status >= 300) return null;
-    return parseRobotsTxt(res.text);
-  } catch { return null; }
+    if (res.status === 404) return { text: "", classic: parseRobotsTxt(""), status: "missing" };
+    if (res.status < 200 || res.status >= 300) return { text: "", classic: parseRobotsTxt(""), status: "fetch_failed" };
+    return { text: res.text, classic: parseRobotsTxt(res.text), status: "available" };
+  } catch {
+    return { text: "", classic: parseRobotsTxt(""), status: "fetch_failed" };
+  }
 }
 
-async function probeSitemap(domain: string, robots: ReturnType<typeof parseRobotsTxt> | null, signal?: AbortSignal) {
-  const candidates = [...(robots?.sitemapUrls ?? []), `https://${domain}/sitemap.xml`, `https://${domain}/sitemap_index.xml`];
-  for (const url of [...new Set(candidates)].slice(0, 4)) {
+type SitemapProbe = {
+  reachable: boolean;
+  url: string;
+  skipped: boolean;
+  httpSuccess: boolean;
+  xmlLooksValid: boolean;
+  hasUrlset: boolean;
+  hasSitemapIndex: boolean;
+};
+
+async function probeSitemap(
+  domain: string,
+  robots: ReturnType<typeof parseRobotsTxt> | null,
+  signal?: AbortSignal,
+  opts: { pathAllowed?: (url: string) => boolean } = {},
+): Promise<SitemapProbe> {
+  const raw = [...(robots?.sitemapUrls ?? []), `https://${domain}/sitemap.xml`, `https://${domain}/sitemap_index.xml`];
+  const candidates = [...new Set(raw)].filter((u) => !opts.pathAllowed || opts.pathAllowed(u)).slice(0, 4);
+  const first = candidates[0] ?? raw[0] ?? `https://${domain}/sitemap.xml`;
+  if (!candidates.length) {
+    return { reachable: false, url: first, skipped: true, httpSuccess: false, xmlLooksValid: false, hasUrlset: false, hasSitemapIndex: false };
+  }
+  let lastFail: SitemapProbe | null = null;
+  for (const url of candidates) {
     try {
       const res = await safeFetch(url, { timeoutMs: 5000, maxBytes: 50_000, accept: "application/xml,text/xml,text/plain", signal });
-      if (res.status >= 200 && res.status < 400 && (res.text.includes("<urlset") || res.text.includes("<sitemapindex") || res.text.includes("<?xml"))) {
-        return { reachable: true as const, url };
+      const cls = classifySitemapXml(res.text);
+      if (res.status >= 200 && res.status < 400 && cls.basicValid) {
+        return { reachable: true, url, skipped: false, httpSuccess: true, xmlLooksValid: true, hasUrlset: cls.hasUrlset, hasSitemapIndex: cls.hasSitemapIndex };
+      }
+      if (res.status >= 200 && res.status < 400) {
+        lastFail = { reachable: false, url, skipped: false, httpSuccess: true, xmlLooksValid: false, hasUrlset: cls.hasUrlset, hasSitemapIndex: cls.hasSitemapIndex };
+        continue;
       }
     } catch { /* بعدی */ }
   }
-  return { reachable: false as const, url: candidates[0] ?? `https://${domain}/sitemap.xml` };
+  return lastFail ?? { reachable: false, url: first, skipped: false, httpSuccess: false, xmlLooksValid: false, hasUrlset: false, hasSitemapIndex: false };
 }
 
 function keywordRow(keyword: string, position: number | null, outcome: SeoAnalysisGoogleKeyword["outcome"], kind: SeoAnalysisGoogleKeyword["kind"], note: string): SeoAnalysisGoogleKeyword {
@@ -268,11 +352,70 @@ async function buildHtmlSections(
 ): Promise<PersistedBody | { error: string; partial?: PersistedBody }> {
   const cached = await loadPersistedBody(deps, domain);
   if (cached) return cached;
-  const home = await loadHomePage(domain, signal);
+  const technicalEnhanceOn = (await readSetting(deps.db, "seo.technicalEnhance")) === true;
+  let robotsBundle: Awaited<ReturnType<typeof loadRobots>> | null = null;
+  let robotsEval = null as ReturnType<typeof evaluateRobotsForCrawler> | null;
+  let home: Awaited<ReturnType<typeof loadHomePage>> | null = null;
+  let robotsUnavailable = false;
+
+  if (technicalEnhanceOn) {
+    robotsBundle = await loadRobots(domain, signal);
+    robotsUnavailable = robotsBundle.status === "fetch_failed";
+    robotsEval = robotsUnavailable
+      ? null
+      : evaluateRobotsForCrawler(robotsBundle.status === "available" ? robotsBundle.text : "");
+    const allowHomeFetch = !robotsUnavailable && (robotsEval?.homePathAllowed ?? true);
+    home = await loadHomePage(domain, signal, {
+      captureRedirects: allowHomeFetch,
+      allowNetworkFetch: allowHomeFetch,
+    });
+    if (!home?.html) {
+      if (robotsUnavailable) {
+        return {
+          error: "robots.txt موقتاً در دسترس نبود و HTML کش‌شده‌ای هم موجود نیست؛ تحلیل تکمیلی متوقف شد",
+        };
+      }
+      if (!allowHomeFetch) {
+        return {
+          error: "طبق robots.txt دریافت صفحهٔ اصلی برای خزندهٔ تریبون مجاز نیست و HTML کش‌شده‌ای هم نبود",
+        };
+      }
+    }
+  } else {
+    home = await loadHomePage(domain, signal, { captureRedirects: false });
+    robotsBundle = await loadRobots(domain, signal);
+  }
+
   if (!home || !home.html) return { error: home ? `صفحهٔ اصلی HTTP ${home.status}` : "صفحهٔ اصلی در دسترس نبود" };
   const internal = parseInternalSeo(home.html, home.url);
-  const robots = await loadRobots(domain, signal);
-  const sitemap = await probeSitemap(domain, robots, signal);
+  const robots = robotsBundle
+    ? (robotsEval
+      ? { allowsAll: robotsEval.allowsAll, disallowRoot: robotsEval.disallowRoot, sitemapUrls: robotsEval.sitemapUrls }
+      : robotsBundle.classic)
+    : null;
+  const pathAllowed = (url: string) => {
+    if (technicalEnhanceOn && robotsUnavailable) return false;
+    if (!technicalEnhanceOn || !robotsEval) return true;
+    try { return robotsEval.pathAllowed(new URL(url).pathname); } catch { return false; }
+  };
+  const sitemap = robotsUnavailable
+    ? {
+      reachable: false,
+      url: `https://${domain}/sitemap.xml`,
+      skipped: true,
+      httpSuccess: false,
+      xmlLooksValid: false,
+      hasUrlset: false,
+      hasSitemapIndex: false,
+    }
+    : await probeSitemap(domain, robots, signal, { pathAllowed });
+
+  let redirectToDisallowedPath = false;
+  if (technicalEnhanceOn && robotsEval && home && !home.fromCache) {
+    try {
+      if (!robotsEval.pathAllowed(new URL(home.url).pathname)) redirectToDisallowedPath = true;
+    } catch { /* نادیده */ }
+  }
   const technical = buildTechnicalSection({
     httpStatus: home.status,
     htmlFetchMs: home.fetchMs,
@@ -284,13 +427,47 @@ async function buildHtmlSections(
     mobileViewport: parseMobileViewport(home.html),
     pageSpeedEnabledSetting: pageSpeedReady,
   });
+  if (technicalEnhanceOn) {
+    const redirectEvidence: RedirectEvidenceStatus =
+      home.fromCache && !home.redirectTrace ? "unavailable"
+        : home.redirectEvidence;
+    const hops = redirectEvidence === "documented" && home.redirectTrace?.hops?.length
+      ? home.redirectTrace.hops
+      : redirectEvidence === "documented"
+        ? [{ url: home.requestedUrl, status: home.status }, { url: home.url, status: home.status }]
+        : [];
+    const flags = redirectEvidence === "documented" ? redirectChainFlags(hops) : { loop: false, long: false };
+    const loop = redirectEvidence === "documented" && !!(home.redirectTrace?.loopDetected || flags.loop);
+    const long = redirectEvidence === "documented" && !!(home.redirectTrace?.tooManyRedirects || flags.long);
+    technical.technicalEnhance = buildSeoTechnicalEnhance({
+      requestedUrl: home.requestedUrl,
+      finalUrl: home.url,
+      finalStatus: home.status,
+      redirectHops: hops,
+      redirectLoop: loop,
+      redirectChainLong: long,
+      redirectEvidence,
+      html: home.html,
+      robotsText: robotsBundle?.status === "available" ? robotsBundle.text : null,
+      robotsStatus: robotsBundle?.status ?? "fetch_failed",
+      robotsEval,
+      sitemapProbedUrl: sitemap.skipped ? null : sitemap.url,
+      sitemapHttpSuccess: sitemap.httpSuccess,
+      sitemapXmlLooksValid: sitemap.xmlLooksValid,
+      sitemapHasUrlset: sitemap.hasUrlset,
+      sitemapHasSitemapIndex: sitemap.hasSitemapIndex,
+      sitemapSkipped: sitemap.skipped,
+      redirectToDisallowedPath,
+    });
+  }
   const technologies: SeoField<SeoAnalysisTechnology[]> = {
     value: detectTechnologies(home.html),
     kind: "documented",
     note: "شناسایی از اسنیپت HTML صفحهٔ اصلی",
   };
   const body = { internal, technical, technologies };
-  await savePersistedBody(deps, domain, body);
+  const skipPersist = technicalEnhanceOn && robotsUnavailable;
+  if (!skipPersist) await savePersistedBody(deps, domain, body);
   return body;
 }
 

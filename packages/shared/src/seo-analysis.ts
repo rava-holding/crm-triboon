@@ -44,6 +44,8 @@ export interface SeoAnalysisTechnical {
   mobileViewport: SeoField<boolean | null>;
   /** اتصال اختیاری PageSpeed در فاز بعد — فعلاً فقط آمادگی */
   pageSpeedReady: SeoField<boolean>;
+  /** فاز ۱A — فقط وقتی پرچم «تحلیل تکنیکال تکمیلی» روشن است */
+  technicalEnhance?: import("./seo-technical-enhance").SeoTechnicalEnhanceField;
 }
 
 /** ranked = در SERP دیده شد؛ not_in_serp = جست‌وجو OK ولی در ۱۰ نتیجهٔ اول نبود؛ unchecked = جست‌وجو انجام نشد */

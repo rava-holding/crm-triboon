@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import type { SeoAnalysisReport, SeoDataKind, SeoField } from "@triboon/shared";
+import type { SeoAnalysisReport, SeoDataKind, SeoField, SeoTechnicalEnhanceField } from "@triboon/shared";
 import { faNum } from "@triboon/shared";
 
 const KIND_LABEL: Record<SeoDataKind, string> = {
@@ -24,6 +24,64 @@ function Row({ label, field, children }: { label: string; field?: SeoField<unkno
         <span className="mr-1.5 text-[9.5px] font-bold text-mist">({KIND_LABEL[kind]})</span>
         {field?.note && <p className="mt-0.5 text-[9.5px] font-bold leading-4 text-mist">{field.note}</p>}
       </div>
+    </div>
+  );
+}
+
+function TechnicalEnhanceBlock({ enhance }: { enhance: SeoTechnicalEnhanceField }) {
+  const v = enhance.value;
+  if (!v) return null;
+  const redirectKind: SeoDataKind = v.redirectEvidence === "documented" ? "documented" : "unavailable";
+  return (
+    <div className="mt-3 space-y-2 border-t border-navy/10 pt-3">
+      <p className="text-[10px] font-black text-mist">تحلیل تکمیلی سئوی تکنیکال</p>
+      <Row label="اتصال امن (HTTPS)" field={{ value: v.finalHttps, kind: v.finalHttps == null ? "unavailable" : "documented" }}>
+        {v.finalHttps === true ? "بله" : v.finalHttps === false ? "خیر" : "—"}
+      </Row>
+      <Row label="تغییر مسیر (ریدایرکت)" field={{ value: v.redirectCount, kind: redirectKind }}>
+        {redirectKind === "unavailable"
+          ? "دادهٔ زنجیره در دسترس نیست (مثلاً از HTML کش‌شده)"
+          : `${faNum(v.redirectCount)} پرش${v.redirectLoop ? " · حلقه" : ""}${v.redirectChainLong ? " · زنجیرهٔ طولانی" : ""}`}
+      </Row>
+      {redirectKind === "documented" && v.redirectHops.length > 1 && (
+        <ul className="text-[9.5px] font-bold leading-4 text-mist" dir="ltr">
+          {v.redirectHops.map((h, i) => (
+            <li key={`${h.url}-${i}`}>{faNum(h.status)} → {h.url}</li>
+          ))}
+        </ul>
+      )}
+      {v.canonicalDetail.value && (
+        <Row label="آدرس کانونیکال" field={v.canonicalDetail}>
+          {v.canonicalDetail.value.hrefs.join(" · ") || "—"}
+          {v.canonicalDetail.value.crossDomain ? " · بین‌دامنه‌ای" : ""}
+          {v.canonicalDetail.value.multiple ? " · چندگانه" : ""}
+        </Row>
+      )}
+      <Row label="دستور robots برای خزندهٔ تریبون" field={v.robotsDetail}>
+        {v.robotsDetail.value
+          ? (v.robotsDetail.value.homePathAllowed ? "صفحهٔ اصلی مجاز" : "صفحهٔ اصلی در robots مسدود است")
+          : (v.robotsDetail.note ?? "—")}
+      </Row>
+      {v.sitemapDetail && (
+        <Row label="نقشهٔ سایت (جزئیات)" field={v.sitemapDetail}>
+          {v.sitemapDetail.value
+            ? `درخواست HTTP ${v.sitemapDetail.value.httpSuccess ? "موفق" : "ناموفق"} · ساختار ${v.sitemapDetail.value.xmlLooksValid ? "قابل تشخیص" : "تأیید نشد"}${v.sitemapDetail.value.hasUrlset ? " · urlset" : ""}${v.sitemapDetail.value.hasSitemapIndex ? " · sitemapindex" : ""}`
+            : (v.sitemapDetail.note ?? "—")}
+        </Row>
+      )}
+      {v.jsonLdDetail.value && v.jsonLdDetail.value.blockCount > 0 && (
+        <Row label="دادهٔ ساختاریافته (JSON-LD)" field={v.jsonLdDetail}>
+          {faNum(v.jsonLdDetail.value.validCount)} سالم، {faNum(v.jsonLdDetail.value.invalidCount)} خراب
+          {v.jsonLdDetail.value.types.length ? ` · ${v.jsonLdDetail.value.types.slice(0, 4).join("، ")}` : ""}
+        </Row>
+      )}
+      {v.issues.length > 0 && (
+        <ul className="space-y-1 text-[9.5px] font-bold text-gold-deep">
+          {v.issues.map((x) => (
+            <li key={x.id}>• {x.message}</li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }
@@ -89,6 +147,7 @@ export function SeoAnalysisPanel({ report, note }: { report: SeoAnalysisReport |
         <Row label="Schema" field={report.technical.schemaTypes}>{report.technical.schemaTypes.value?.length ? report.technical.schemaTypes.value.join("، ") : "—"}</Row>
         <Row label="Viewport موبایل" field={report.technical.mobileViewport}>{report.technical.mobileViewport.value === true ? "بله" : report.technical.mobileViewport.value === false ? "خیر" : "—"}</Row>
         <Row label="PageSpeed (آینده)" field={report.technical.pageSpeedReady}>{report.technical.pageSpeedReady.value ? "آمادهٔ اتصال" : "غیرفعال"}</Row>
+        {report.technical.technicalEnhance && <TechnicalEnhanceBlock enhance={report.technical.technicalEnhance} />}
       </Section>
       <Section title="عملکرد در گوگل">
         {report.google.keywords.length === 0 ? (
