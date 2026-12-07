@@ -7,7 +7,8 @@ export const MIGRATIONS_DIR = fileURLToPath(new URL("../../drizzle", import.meta
 
 export const runMigrations = (db: Db) => migrate(db, { migrationsFolder: MIGRATIONS_DIR });
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+const isMigrateCli = process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1];
+if (isMigrateCli) {
   const { db, close } = createDb(requireEnv("DATABASE_URL"));
   await runMigrations(db);
   await close();
