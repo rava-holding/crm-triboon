@@ -490,12 +490,22 @@ async function buildHtmlSections(
   return body;
 }
 
+export type AnalyzeSeoInsightsOpts = {
+  /** جست‌وجوی پولی موقعیت کلمه در گوگل */
+  includeGoogle?: boolean;
+  /** جست‌وجوی برند (معمولاً پولی) */
+  includeBrandMention?: boolean;
+};
+
 export async function analyzeSeoInsights(
   deps: AppDeps,
   raw: { domain: string; name: string; siteText?: string | null; seo?: SeoFacts | null; seoNote?: string | null },
   signal?: AbortSignal,
   meta: Pick<SearchMeta, "jobId" | "requestId" | "searchDedupe"> = {},
+  opts: AnalyzeSeoInsightsOpts = {},
 ): Promise<SeoAnalysisReport> {
+  const includeGoogle = opts.includeGoogle !== false;
+  const includeBrandMention = opts.includeBrandMention !== false;
   const domain = normalizeDomain(raw.domain);
   if (!domain) {
     return {
@@ -530,8 +540,12 @@ export async function analyzeSeoInsights(
     siteText: raw.siteText,
     h1: html.internal.headings.value?.h1,
   });
-  const google = await googleKeywordPositions(deps, domain, keywords, signal, meta);
-  const brandField = await brandMentionCheck(deps, domain, raw.name, signal, meta);
+  const google = includeGoogle
+    ? await googleKeywordPositions(deps, domain, keywords, signal, meta)
+    : emptyGoogleSection();
+  const brandField = includeBrandMention
+    ? await brandMentionCheck(deps, domain, raw.name, signal, meta)
+    : { value: null, kind: "unavailable" as const, note: "خارج از محدودهٔ این اجرا" };
   const external = buildExternalFromSeo(raw.seo, raw.seoNote, brandField);
   const googlePartial = google.keywords.some((k) => k.outcome === "unchecked");
   return {

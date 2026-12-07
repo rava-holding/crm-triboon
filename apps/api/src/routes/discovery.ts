@@ -36,6 +36,7 @@ import { asc } from "drizzle-orm";
 import { ARCHIVED_MSG } from "./requests";
 import { HTTPException } from "hono/http-exception";
 import { enrichMany, enrichTopCandidates, loadProfileNames, loadProfiles, syncProfileContacts } from "../discovery/enrich";
+import { candidateEnrichmentRoutes } from "../discovery/candidate-enrichment/routes";
 import { loadBrokenLinkCheckFields, refreshBrokenLinkCheckForDomain } from "../scoring/seo-broken-links-service";
 import { loadOpenPageScoreFields, refreshOpenPageScoreForDomain } from "../scoring/seo-open-page-score-service";
 import type { SeoBrokenLinkCheckField, SeoOpenPageScoreField } from "@triboon/shared";
@@ -925,4 +926,5 @@ export function discoveryRoutes(deps: AppDeps) {
       if (body.action === "approve") await Promise.all(claimedRows.map((r) => syncProfileContacts(deps, r.domain).catch(() => undefined)));
       return c.json({ decided: claimedRows.length, leadsCreated, skippedDnc });
     })
+    .route("/", candidateEnrichmentRoutes(deps));
 }

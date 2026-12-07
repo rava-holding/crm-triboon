@@ -35,5 +35,6 @@ export * from "./scoring-engine-v3";
 export * from "./discovery-scoring-preview";
 export * from "./scoring-confidence-v3";
 export * from "./discovery-score-display";
+export * from "./candidate-enrichment";
 export * from "./score-display";
 export * from "./audit-display";

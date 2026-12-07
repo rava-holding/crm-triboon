@@ -88,6 +88,8 @@ export function cancelOwnedJob(jobId: number): boolean {
 export async function sweepOrphanJobs(db: AppDeps["db"]) {
   await db.update(companyProfiles).set({ status: "failed", error: "ری‌استارت سرور", updatedAt: new Date() }).where(eq(companyProfiles.status, "pending"));
   await reclaimStaleJobs(db);
+  const { reclaimStaleEnrichmentJobs } = await import("./candidate-enrichment/runner");
+  await reclaimStaleEnrichmentJobs(db);
 }
 
 /** ورودی‌های `startDiscovery`: پروفایل/تغییرات همین اجرا و برآورد هزینه‌ای که کاربر دیده است. */

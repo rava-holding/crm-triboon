@@ -43,6 +43,7 @@ import { DiscoveryHistoryPanel } from "./DiscoveryHistoryPanel";
 import { DiscoveryShortageModal } from "./DiscoveryShortageModal";
 import { shouldAutoOpenShortageModal, type ShortageJobView } from "@triboon/shared";
 import { DiscoverySupplierInsights } from "./DiscoverySupplierInsights";
+import { CandidateEnrichmentDevPanel } from "./CandidateEnrichmentDevPanel";
 
 type WebCand = WebState["candidates"][number];
 type AddedCand = WebState["added"][number];
@@ -995,6 +996,9 @@ export default function Discovery() {
                   onRefresh={() => refreshBrokenLinks.mutate({ candidateId: detail.c.id, refresh: !!detail.c.brokenLinkCheck?.value })}
                 />
               )}
+              {detail.kind === "web" && requestId ? (
+                <CandidateEnrichmentDevPanel requestId={requestId} candidateId={detail.c.id} />
+              ) : null}
               {detail.kind === "web" && detail.c.evidenceReview && (
                 <div>
                   <h4 className="mb-2 text-[10.5px] font-black tracking-wide text-mist">اعتبارسنجی شواهد</h4>

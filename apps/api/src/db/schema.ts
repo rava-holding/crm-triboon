@@ -916,6 +916,22 @@ export const seoBrokenLinkChecks = pgTable("seo_broken_link_checks", {
   checkedAt: timestamp("checked_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
+/** مصرف یک‌بارهٔ مجوز عملیات پولی تکمیل کاندید */
+export const candidateEnrichmentPaidTokens = pgTable("candidate_enrichment_paid_tokens", {
+  tokenHash: text("token_hash").primaryKey(),
+  jobId: integer("job_id").notNull().references(() => discoveryJobs.id, { onDelete: "cascade" }),
+  userId: uuid("user_id").notNull(),
+  requestId: integer("request_id").notNull(),
+  candidateId: integer("candidate_id").notNull(),
+  planDigest: text("plan_digest").notNull(),
+  maxRequests: integer("max_requests").notNull(),
+  maxUsd: numeric("max_usd", { precision: 12, scale: 6 }),
+  spentRequests: integer("spent_requests").notNull().default(0),
+  spentUsd: numeric("spent_usd", { precision: 12, scale: 6 }).notNull().default("0"),
+  status: text("status").notNull().default("reserved"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [index("candidate_enrichment_paid_tokens_job_idx").on(t.jobId)]);
+
 /** کش تحلیل سئوی داخلی/تکنیکال (بدنهٔ HTML) — ۳۰ روز */
 export const seoInsightReports = pgTable("seo_insight_reports", {
   domain: text("domain").primaryKey(),

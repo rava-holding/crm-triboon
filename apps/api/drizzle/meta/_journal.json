@@ -421,6 +421,13 @@
       "when": 1795941864458,
       "tag": "0059_search_usage_diagnostics",
       "breakpoints": true
+    },
+    {
+      "idx": 60,
+      "version": "7",
+      "when": 1796029464458,
+      "tag": "0060_candidate_enrichment_paid",
+      "breakpoints": true
     }
   ]
 }
