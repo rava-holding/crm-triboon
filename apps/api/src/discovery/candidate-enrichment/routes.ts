@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import {
+  ENRICHMENT_PAID_EXECUTION_ENABLED,
   ENRICHMENT_SECTION_IDS,
   buildEnrichmentCompletionPlan,
   parseEnrichmentSectionIds,
@@ -52,6 +53,7 @@ export function candidateEnrichmentRoutes(deps: AppDeps) {
         maxUsd: z.number().nonnegative().nullable().optional(),
         maxRequests: z.number().int().positive().max(50).optional(),
       }));
+      if (!ENRICHMENT_PAID_EXECUTION_ENABLED) fail(403, "عملیات پولی enrichment برای این انتشار غیرفعال است");
       const row = await assertCandidateOwned(deps, c.var.user, requestId, candidateId);
       const ctx = await loadEnrichmentContext(deps, row);
       if (!validatePaidSectionsNeeded(ctx, body.sections)) fail(400, "بخش انتخاب‌شده عملیات پولی نیاز ندارد");
@@ -85,6 +87,7 @@ export function candidateEnrichmentRoutes(deps: AppDeps) {
       const ctx = await loadEnrichmentContext(deps, row);
       const plan = buildEnrichmentCompletionPlan(ctx, parsed);
       const needsPaid = plan.sections.some((s) => parsed.includes(s.id) && s.requiresPaidApproval && (s.completeness !== "complete" || body.force === true));
+      if (needsPaid && !ENRICHMENT_PAID_EXECUTION_ENABLED) fail(403, "عملیات پولی enrichment برای این انتشار غیرفعال است");
       if (needsPaid && !body.paidApprovalToken) fail(403, "عملیات پولی بدون تأیید مجاز نیست");
       const jobId = await enqueueCandidateEnrichment(deps, row, {
         userId: c.var.user.id,

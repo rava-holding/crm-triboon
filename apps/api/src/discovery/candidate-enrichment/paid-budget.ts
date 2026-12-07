@@ -63,6 +63,7 @@ export async function chargePaidBudget(
       for update`);
     const row = rows[0];
     if (!row || row.status !== "reserved") fail(403, "مجوز عملیات پولی معتبر نیست");
+    if (cost.usd == null || row.max_usd == null) fail(403, "سقف دلاری تأیید نشده است؛ تعداد درخواست به‌تنهایی مجوز هزینه نیست");
     const nextReq = row.spent_requests + cost.requests;
     if (nextReq > row.max_requests) fail(429, "سقف تعداد درخواست تأییدشده تمام شده است");
     if (row.max_usd != null && cost.usd != null) {

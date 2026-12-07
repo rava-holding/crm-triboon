@@ -4,6 +4,7 @@ import {
   formatDiscoveryEngineFlagState,
   isStrongProductMatchCriterion,
   enrichmentRunPreview,
+  ENRICHMENT_PAID_EXECUTION_ENABLED,
   ENRICHMENT_PAID_UI_ENABLED,
   resolveNeedFitDisplay,
   buildScoreTimeline,
@@ -138,5 +139,6 @@ describe("buildScoreTimeline", () => {
 describe("ENRICHMENT_PAID_UI_ENABLED", () => {
   it("is false for release QA", () => {
     expect(ENRICHMENT_PAID_UI_ENABLED).toBe(false);
+    expect(ENRICHMENT_PAID_EXECUTION_ENABLED).toBe(false);
   });
 });

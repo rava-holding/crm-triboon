@@ -127,8 +127,14 @@ describe("candidate enrichment integration", () => {
     })).status).toBe(403);
   });
 
-  it("rejects replay of paid token after consumption", async () => {
+  it("blocks paid approval and direct run even with a signed token", async () => {
     await drainActiveEnrichment();
+    const insights = await import("../scoring/seo-insights");
+    const spy = vi.spyOn(insights, "analyzeSeoInsights");
+    const approval = await call(`/discovery/${reqId}/candidates/${candId}/enrichment/paid-approval`, {
+      method: "POST", cookie: admin, body: { sections: ["google_visibility"], maxRequests: 3 },
+    });
+    expect(approval.status).toBe(403);
     const [adminRow] = await db.select({ id: users.id }).from(users).where(eq(users.username, "admin"));
     const plan = buildEnrichmentCompletionPlan({ domain: "enrich-mock.ir", facts: {}, flags: { webSearchConfigured: true, reachEnabled: false } }, ["google_visibility"]);
     const digest = buildEnrichmentPlanDigest(["google_visibility"], plan.totals);
@@ -141,25 +147,12 @@ describe("candidate enrichment integration", () => {
       maxUsd: null,
       maxRequests: 3,
     });
-    vi.spyOn(await import("../scoring/seo-insights"), "analyzeSeoInsights").mockResolvedValue({
-      status: "ok",
-      analyzedAt: new Date().toISOString(),
-      internal: { title: { value: "t", kind: "documented" } },
-      technical: { https: { value: true, kind: "documented" } },
-      google: { keywords: [{ keyword: "k", observedPosition: 1, kind: "documented", outcome: "ranked", note: "" }], organicTraffic: { value: null, kind: "unavailable" } },
-      external: { referringHosts: { value: 0, kind: "documented" }, reportageHosts: { value: 0, kind: "documented" }, followedHosts: { value: 0, kind: "documented" }, documented: [], inferred: [], brandMention: { value: null, kind: "unavailable" } },
-      technologies: { value: [], kind: "unavailable" },
-    } as never);
-    const first = await call(`/discovery/${reqId}/candidates/${candId}/enrichment/run`, {
+    const run = await call(`/discovery/${reqId}/candidates/${candId}/enrichment/run`, {
       method: "POST", cookie: admin, body: { sections: ["google_visibility"], force: true, paidApprovalToken: token },
     });
-    expect(first.status).toBe(202);
-    const { jobId: eid } = await json(first) as { jobId: number };
-    await processEnrichmentJob(deps, eid);
-    const second = await call(`/discovery/${reqId}/candidates/${candId}/enrichment/run`, {
-      method: "POST", cookie: admin, body: { sections: ["google_visibility"], force: true, paidApprovalToken: token },
-    });
-    expect(second.status).toBe(403);
+    expect(run.status).toBe(403);
+    expect(spy).not.toHaveBeenCalled();
+    spy.mockRestore();
   });
 
   it("on_page only does not invoke paid google search", async () => {

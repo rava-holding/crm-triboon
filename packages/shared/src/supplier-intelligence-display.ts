@@ -15,6 +15,8 @@ import { faNum } from "./format";
 
 /** تا پایان Release QA — مسیر پولی در UI غیرفعال (هزینهٔ قطعی تضمین نمی‌شود). */
 export const ENRICHMENT_PAID_UI_ENABLED = false;
+/** انتشار اولیه: اجرای عملیات پولی enrichment حتی با فراخوانی مستقیم API ممنوع است. */
+export const ENRICHMENT_PAID_EXECUTION_ENABLED = false;
 
 export interface NeedFitDisplay {
   /** امتیاز نمایشی تطابق نیاز — بدون fallback به legacy وقتی v3 و displayScore=null */

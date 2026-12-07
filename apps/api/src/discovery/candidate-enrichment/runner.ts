@@ -1,5 +1,6 @@
 import { and, eq, inArray, sql } from "drizzle-orm";
 import {
+  ENRICHMENT_PAID_EXECUTION_ENABLED,
   buildEnrichmentCompletionPlan,
   enrichmentDedupeKey,
   type EnrichmentSectionId,
@@ -69,6 +70,8 @@ export async function enqueueCandidateEnrichment(
 
   const ctx = await loadEnrichmentContext(deps, row);
   const plan = buildEnrichmentCompletionPlan(ctx, args.sections);
+  const needsPaid = plan.sections.some((s) => args.sections.includes(s.id) && s.requiresPaidApproval && (s.completeness !== "complete" || args.force === true));
+  if (needsPaid && !ENRICHMENT_PAID_EXECUTION_ENABLED) fail(403, "عملیات پولی enrichment برای این انتشار غیرفعال است");
   const planDigest = buildEnrichmentPlanDigest(args.sections, plan.totals);
   let paidParsed = null;
   if (args.paidApprovalToken) {
