@@ -43,6 +43,21 @@ describe("safeFetch redirect trace", () => {
     await expect(safeFetch("http://127.0.0.1/")).rejects.toThrow(UnsafeUrlError);
   });
 
+  it("beforeHttpAttempt caps hops including redirects", async () => {
+    useFetchTransportForTests({ trustHost: () => true });
+    let hop = 0;
+    vi.stubGlobal("fetch", async () => {
+      hop++;
+      return new Response("", { status: 302, headers: { location: "https://hop.test/next" } });
+    });
+    const budget = { n: 0, take() { return ++this.n <= 3; } };
+    await expect(safeFetch("https://hop.test/start", {
+      maxRedirects: 10,
+      beforeHttpAttempt: () => budget.take(),
+    })).rejects.toThrow(/سقف درخواست HTTP/);
+    expect(hop).toBe(3);
+  });
+
   it("beforeFollowRedirect can block following location", async () => {
     useFetchTransportForTests({ trustHost: () => true });
     vi.stubGlobal("fetch", async (input: string | URL) => {

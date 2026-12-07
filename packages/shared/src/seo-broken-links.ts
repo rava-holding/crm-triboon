@@ -36,6 +36,8 @@ export const BROKEN_LINK_CONCURRENCY = 2;
 export const BROKEN_LINK_BUDGET_MS = 10_000;
 export const BROKEN_LINK_CACHE_MS = 7 * 86_400_000;
 export const BROKEN_LINK_MAX_BYTES = 32_768;
+/** سقف کل درخواست HTTP شامل hopهای ریدایرکت در یک اجرای probe */
+export const BROKEN_LINK_MAX_HTTP_OPS = 12;
 
 const PRODUCT_PATH = /(?:^|\/)(product|products|shop|store|mag|catalog|category|cat|محصول|فروشگاه|فروشگاه-آنلاین|دسته)/i;
 const SERVICE_PATH = /(?:^|\/)(service|services|solution|خدمات|خدمت|راهکار)/i;
@@ -52,6 +54,14 @@ export function brokenLinkCacheFresh(sampledAt: string | undefined, now = Date.n
   if (!sampledAt) return false;
   const t = Date.parse(sampledAt);
   return Number.isFinite(t) && now - t < BROKEN_LINK_CACHE_MS;
+}
+
+/**
+ * مسیر دستی مستقل آینده باید TTL ۷روزه را با `brokenLinkCacheFresh` بسنجد،
+ * نه با early-return گزارش ۳۰روزهٔ `analyzeSeoInsights`.
+ */
+export function shouldRunStandaloneBrokenLinkRefresh(sampledAt: string | undefined, now = Date.now()): boolean {
+  return !brokenLinkCacheFresh(sampledAt, now);
 }
 
 export function shouldSkipBrokenLinkTarget(rawHref: string, pageUrl: string): boolean {

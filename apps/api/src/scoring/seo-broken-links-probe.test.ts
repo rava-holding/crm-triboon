@@ -35,6 +35,23 @@ describe("broken link probe", () => {
     expect(report.value?.confirmedBrokenCount).toBe(1);
   });
 
+  it("standalone guard dedupes concurrent runs", async () => {
+    const { runBrokenLinkCheckStandalone, resetBrokenLinkStandaloneGuards } = await import("./seo-broken-links-probe");
+    resetBrokenLinkStandaloneGuards();
+    let n = 0;
+    const p1 = runBrokenLinkCheckStandalone("x.ir", async () => {
+      n++;
+      await new Promise((r) => setTimeout(r, 20));
+      return { value: null, kind: "unavailable" as const };
+    });
+    const p2 = runBrokenLinkCheckStandalone("x.ir", async () => {
+      n++;
+      return { value: null, kind: "unavailable" as const };
+    });
+    await Promise.all([p1, p2]);
+    expect(n).toBe(1);
+  });
+
   it("redirect guard stops cross-origin without robots", async () => {
     const guard = createRedirectFollowGuard(async () => "failed");
     const ok = await guard(new URL("https://other.ir/path"), new URL("https://a.ir/"));

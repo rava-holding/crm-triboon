@@ -186,6 +186,8 @@ export async function safeFetch(
     captureRedirects?: boolean;
     /** قبل از دنبال کردن Location — false یعنی توقف روی پاسخ ریدایرکت فعلی */
     beforeFollowRedirect?: (nextUrl: URL, fromUrl: URL) => boolean | Promise<boolean>;
+    /** قبل از هر hop (شامل ریدایرکت) — false یعنی توقف */
+    beforeHttpAttempt?: () => boolean;
   } = {},
 ): Promise<SafeResponse> {
   let cur = parsePublicUrl(raw);
@@ -198,6 +200,9 @@ export async function safeFetch(
   let loopDetected = false;
 
   for (let hop = 0; hop <= maxHops; hop++) {
+    if (opts.beforeHttpAttempt && !opts.beforeHttpAttempt()) {
+      throw new UnsafeUrlError("سقف درخواست HTTP پر شد");
+    }
     const res = await transport(cur, o);
     if (res.status >= 300 && res.status < 400 && res.location) {
       if (capture && pushHop(hops, cur.toString(), res.status, seen)) loopDetected = true;

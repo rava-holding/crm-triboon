@@ -3,6 +3,7 @@ import {
   BROKEN_LINK_CONCURRENCY,
   BROKEN_LINK_MAX_BYTES,
   BROKEN_LINK_MAX_PER_DOMAIN,
+  BROKEN_LINK_MAX_HTTP_OPS,
   buildBrokenLinkCheckField,
   classifyBrokenLinkHttp,
   pickBrokenLinkCandidates,
@@ -42,10 +43,22 @@ export function createRedirectFollowGuard(loader: RobotsHostLoader): (nextUrl: U
   };
 }
 
+function createHttpOpBudget(max = BROKEN_LINK_MAX_HTTP_OPS) {
+  let used = 0;
+  return {
+    take: () => {
+      if (used >= max) return false;
+      used++;
+      return true;
+    },
+  };
+}
+
 async function probeOneLink(
   url: string,
   guard: (nextUrl: URL, fromUrl: URL) => Promise<boolean>,
   signal?: AbortSignal,
+  httpBudget?: ReturnType<typeof createHttpOpBudget>,
 ): Promise<BrokenLinkProbe> {
   const observedAt = new Date().toISOString();
   const base = { url: sanitizeBrokenLinkProbeUrl(url), observedAt };
@@ -64,6 +77,7 @@ async function probeOneLink(
         if (!ok) redirectStopped = true;
         return ok;
       },
+      beforeHttpAttempt: httpBudget ? () => httpBudget.take() : undefined,
     });
     const outcome = classifyBrokenLinkHttp({
       status: res.status,
@@ -77,7 +91,7 @@ async function probeOneLink(
     return { ...base, outcome, httpStatus: res.status || null, note: outcome === "broken" ? "پاسخ قطعی ۴۰۴/۴۱۰" : undefined };
   } catch (e) {
     const unsafe = e instanceof UnsafeUrlError;
-    const timedOut = e instanceof Error && /timeout|aborted/i.test(e.message);
+    const timedOut = e instanceof Error && /timeout|aborted|سقف درخواست/i.test(e.message);
     const outcome = classifyBrokenLinkHttp({
       status: 0,
       followedRedirect,
@@ -145,6 +159,41 @@ export async function runBrokenLinkCheck(input: {
     return buildBrokenLinkCheckField([]);
   }
 
-  const probes = await mapPool(allowed, BROKEN_LINK_CONCURRENCY, (u) => probeOneLink(u, guard, sig), sig);
+  const httpBudget = createHttpOpBudget();
+  const probes = await mapPool(
+    allowed,
+    BROKEN_LINK_CONCURRENCY,
+    (u) => probeOneLink(u, guard, sig, httpBudget),
+    sig,
+  );
   return buildBrokenLinkCheckField(probes.filter(Boolean));
+}
+
+/** مسیر مستقل آینده — dedupe + rate limit ساده per domain (بدون اتصال به کشف) */
+export const BROKEN_LINK_STANDALONE_MIN_INTERVAL_MS = 60_000;
+const standaloneLastAt = new Map<string, number>();
+const standaloneInflight = new Map<string, Promise<SeoBrokenLinkCheckField>>();
+
+export function resetBrokenLinkStandaloneGuards() {
+  standaloneLastAt.clear();
+  standaloneInflight.clear();
+}
+
+export async function runBrokenLinkCheckStandalone(
+  domain: string,
+  run: () => Promise<SeoBrokenLinkCheckField>,
+): Promise<SeoBrokenLinkCheckField> {
+  const key = domain.replace(/^www\./, "").toLowerCase();
+  const now = Date.now();
+  if (now - (standaloneLastAt.get(key) ?? 0) < BROKEN_LINK_STANDALONE_MIN_INTERVAL_MS) {
+    return { value: null, kind: "unavailable", note: "حداکثر یک بار در دقیقه برای هر دامنه (مسیر دستی)" };
+  }
+  const existing = standaloneInflight.get(key);
+  if (existing) return existing;
+  const job = run().finally(() => {
+    standaloneInflight.delete(key);
+    standaloneLastAt.set(key, Date.now());
+  });
+  standaloneInflight.set(key, job);
+  return job;
 }
