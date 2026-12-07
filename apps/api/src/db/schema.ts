@@ -902,6 +902,20 @@ export const seoChecks = pgTable("seo_checks", {
   checkedAt: timestamp("checked_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
+/** کش OpenPageScore — مستقل از SeoFacts؛ ۳۰ روز (۷ روز برای not_found) */
+export const seoOpenPageScore = pgTable("seo_open_page_score", {
+  domain: text("domain").primaryKey(),
+  payload: jsonb("payload").notNull().$type<import("@triboon/shared").SeoOpenPageScorePayload>(),
+  checkedAt: timestamp("checked_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** کش بررسی لینک داخلی خراب (دستی) — ۷ روز */
+export const seoBrokenLinkChecks = pgTable("seo_broken_link_checks", {
+  domain: text("domain").primaryKey(),
+  payload: jsonb("payload").notNull().$type<import("@triboon/shared").SeoBrokenLinkCheckPayload>(),
+  checkedAt: timestamp("checked_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
 /** کش تحلیل سئوی داخلی/تکنیکال (بدنهٔ HTML) — ۳۰ روز */
 export const seoInsightReports = pgTable("seo_insight_reports", {
   domain: text("domain").primaryKey(),

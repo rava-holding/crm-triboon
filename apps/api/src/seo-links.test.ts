@@ -8,7 +8,14 @@ const D = "shop.ir";
 describe("analyzeLinkingPage", () => {
   it("counts an in-article followed link", () => {
     const r = analyzeLinkingPage(page(`<article><p>خرید از <a href="https://shop.ir/x">فروشگاه</a></p></article>`), "https://news.ir/a", D, "");
-    expect(r).toMatchObject({ linked: true, rel: "followed", reportage: false, backlink: true });
+    expect(r).toMatchObject({
+      linked: true, rel: "followed", reportage: false, backlink: true,
+      targetUrl: "https://shop.ir/x", anchorText: "فروشگاه",
+    });
+  });
+  it("extracts publication date from meta", () => {
+    const html = `<html><head><meta property="article:published_time" content="2023-01-02T12:00:00Z"></head><body><p><a href="https://shop.ir">x</a></p></body></html>`;
+    expect(analyzeLinkingPage(html, "https://news.ir/a", D, "").publicationDate).toBe("2023-01-02");
   });
   it("ignores links that live only in nav, footer or aside", () => {
     const html = page(`<nav><a href="https://shop.ir">منو</a></nav><footer><a href="https://shop.ir">فوتر</a></footer><aside><a href="https://shop.ir">کنار</a></aside><article><p>متن</p></article>`);
