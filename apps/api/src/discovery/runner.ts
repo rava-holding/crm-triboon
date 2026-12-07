@@ -763,7 +763,19 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
       const top = rankAll(cfg, fresh, facts, { keepExcluded: true, tieBreakers: phase4TieBreak }).filter((t) => !t.excluded).slice(0, 15);
       await Promise.all(top.map(async (t) => {
         const i = fresh.indexOf(t.raw);
-        try { facts[i].crmCustomer = !!(await crm.findCustomer({ domain: t.raw.domain, name: t.raw.name })); } catch { /* CRM در دسترس نیست */ }
+        try {
+          const q = { domain: t.raw.domain, businessName: t.raw.name };
+          if (crm.lookup) {
+            const r = await crm.lookup(q);
+            if (r.status === "not_found" || r.status === "no_purchases_confirmed") facts[i].crmCustomer = false;
+            else if (r.customer?.externalId && r.status !== "ambiguous"
+              && r.status !== "authentication_failed" && r.status !== "service_unavailable") {
+              facts[i].crmCustomer = true;
+            }
+          } else {
+            facts[i].crmCustomer = !!(await crm.findCustomer(q));
+          }
+        } catch { /* CRM در دسترس نیست */ }
       }));
     }
   }

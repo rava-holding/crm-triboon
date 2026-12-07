@@ -57,7 +57,7 @@ describe("pure helpers", () => {
   });
   it("the CRM adapter is off by default", async () => {
     expect(offCrmAdapter.enabled).toBe(false);
-    expect(await offCrmAdapter.findCustomer({ domain: "a.ir", name: "a" })).toBeNull();
+    expect(await offCrmAdapter.findCustomer({ domain: "a.ir", businessName: "a" })).toBeNull();
     expect((await offCrmAdapter.ping()).ok).toBe(false);
   });
 });

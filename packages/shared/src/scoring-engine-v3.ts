@@ -333,6 +333,16 @@ function tribuneGap(
 }
 
 function purchaseContext(purchases: TribunePurchaseSnapshot): { value: number | null; state: EvidenceState; note: string } {
+  if (purchases.integrationStatus === "stale" && purchases.status === "known") {
+    const n = purchases.purchaseCount ?? 0;
+    const val = n >= 3 ? 35 : n >= 1 ? 50 : 45;
+    return { value: val, state: "stale", note: "سابقهٔ خرید CRM قدیمی است" };
+  }
+  if (purchases.integrationStatus === "authentication_failed" || purchases.integrationStatus === "service_unavailable"
+    || purchases.integrationStatus === "integration_disabled" || purchases.integrationStatus === "not_configured"
+    || purchases.integrationStatus === "ambiguous") {
+    return { value: null, state: "unavailable", note: "CRM در دسترس نیست یا تطبیق نامشخص است" };
+  }
   if (purchases.status === "unknown") return { value: null, state: "unavailable", note: "CRM/خرید بررسی نشد" };
   if (purchases.status === "none") return { value: 75, state: "measured", note: "بدون خرید تأییدشده از تریبون" };
   if ((purchases.purchaseCount ?? 0) >= 3) return { value: 35, state: "measured", note: "خرید مکرر" };

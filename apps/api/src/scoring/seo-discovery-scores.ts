@@ -35,11 +35,16 @@ const emptyPurchases = (): TribunePurchaseSnapshot => ({
   cooperationHistory: null,
 });
 
-export async function loadTribunePurchases(deps: AppDeps, domain: string, name: string): Promise<TribunePurchaseSnapshot> {
+export async function loadTribunePurchases(
+  deps: AppDeps,
+  domain: string,
+  name: string,
+  supplierExternalId?: string | null,
+): Promise<TribunePurchaseSnapshot> {
   const crm = await getCrmAdapter(deps);
-  if (!crm.enabled || !crm.getTribunePurchases) return emptyPurchases();
+  if (!crm.getTribunePurchases) return emptyPurchases();
   try {
-    return await crm.getTribunePurchases({ domain, name });
+    return await crm.getTribunePurchases({ domain, businessName: name, supplierExternalId });
   } catch {
     return emptyPurchases();
   }

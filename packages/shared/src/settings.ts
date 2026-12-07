@@ -116,7 +116,9 @@ export const SETTINGS: SettingDef[] = [
   { key: "mcp.enabled", section: "mcp", label: "اتصال MCP و توکن‌های API فعال باشد", type: "boolean", default: false, hint: "تا وقتی خاموش است، هیچ توکنی پذیرفته نمی‌شود." },
   { key: "app.publicUrl", section: "mcp", label: "آدرس عمومی سامانه (HTTPS)", type: "url", default: "", hint: "برای ساخت آدرس MCP و OAuth؛ مثلاً https://triboon.example.ir" },
   { key: "crm.enabled", section: "crm", label: "اتصال فعال باشد", type: "boolean", default: false, hint: "تا گرفتن دسترسی API خاموش بماند." },
+  { key: "crm.liveHttpEnabled", section: "crm", label: "فراخوانی HTTP زنده (پس از قرارداد API)", type: "boolean", default: false, hint: "پیش‌فرض خاموش؛ فقط بعد از تأیید مستندات API شرکت روشن شود." },
   { key: "crm.baseUrl", section: "crm", label: "آدرس API", type: "url", default: "" },
+  { key: "crm.cacheTtlMinutes", section: "crm", label: "کش پاسخ CRM (دقیقه)", type: "number", default: 60, min: 5, max: 1440 },
   { key: "crm.apiToken", section: "crm", label: "توکن API", type: "secret", default: null },
 ];
 

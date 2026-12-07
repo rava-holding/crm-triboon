@@ -16,6 +16,11 @@ export interface TribunePurchaseSnapshot {
   purchaseContinuity: "regular" | "occasional" | "one_time" | "unknown" | null;
   customerStatus: string | null;
   cooperationHistory: string | null;
+  /** متادیتای یکپارچه‌سازی — برای امتیازدهی و نمایش؛ nullable. */
+  integrationStatus?: import("./crm-integration").CrmIntegrationStatus | null;
+  fetchedAt?: string | null;
+  source?: string | null;
+  trust?: import("./crm-integration").CrmEvidenceTrust | null;
 }
 
 export interface BarterEligibilityRule {
