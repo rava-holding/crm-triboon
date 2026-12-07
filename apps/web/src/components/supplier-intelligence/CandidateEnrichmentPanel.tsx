@@ -1,0 +1,267 @@
+import { useEffect, useMemo, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Loader2, RefreshCw, Square, CheckSquare } from "lucide-react";
+import {
+  ENRICHMENT_COST_LABEL,
+  ENRICHMENT_COMPLETENESS_LABEL,
+  ENRICHMENT_PAID_UI_ENABLED,
+  enrichmentRunPreview,
+  enrichmentSectionSelectableForRun,
+  faNum,
+  type CandidateEnrichmentState,
+  type EnrichmentCompletionPlan,
+  type EnrichmentSectionId,
+} from "@triboon/shared";
+import { api, ApiError } from "../../lib/api";
+import { useApp } from "../../lib/store";
+import { useConfirm } from "../ConfirmDialog";
+import { Chip } from "../ui";
+
+type EnrichmentApi = {
+  enrichment: CandidateEnrichmentState;
+  plan: EnrichmentCompletionPlan;
+  activeRunId: number | null;
+};
+
+type RunStatus = {
+  id: number;
+  status: string;
+  progress: unknown;
+  checkpoint?: { sectionResults?: Partial<Record<EnrichmentSectionId, { status: string; error?: string | null }>> };
+  log: string[];
+  finishedAt: string | null;
+};
+
+export function CandidateEnrichmentPanel({ requestId, candidateId }: { requestId: number; candidateId: number }) {
+  const { toast } = useApp();
+  const confirm = useConfirm();
+  const qc = useQueryClient();
+  const [selected, setSelected] = useState<Set<EnrichmentSectionId>>(new Set());
+
+  const status = useQuery({
+    queryKey: ["candidate-enrichment", requestId, candidateId],
+    queryFn: () => api<EnrichmentApi>(`/discovery/${requestId}/candidates/${candidateId}/enrichment`),
+    enabled: requestId > 0 && candidateId > 0,
+    refetchInterval: (q) => (q.state.data?.activeRunId ? 2500 : false),
+  });
+
+  const activeRunId = status.data?.activeRunId ?? null;
+  const runQ = useQuery({
+    queryKey: ["candidate-enrichment-run", requestId, candidateId, activeRunId],
+    queryFn: () => api<RunStatus>(`/discovery/${requestId}/candidates/${candidateId}/enrichment/runs/${activeRunId}`),
+    enabled: !!activeRunId,
+    refetchInterval: 2000,
+  });
+
+  useEffect(() => {
+    if (runQ.data?.status === "done" || runQ.data?.status === "failed" || runQ.data?.status === "cancelled") {
+      void qc.invalidateQueries({ queryKey: ["candidate-enrichment", requestId, candidateId] });
+      void qc.invalidateQueries({ queryKey: ["discovery", requestId] });
+    }
+  }, [runQ.data?.status, candidateId, qc, requestId]);
+
+  const plan = status.data?.plan;
+  const preview = useMemo(
+    () => (plan ? enrichmentRunPreview(plan, [...selected]) : null),
+    [plan, selected],
+  );
+
+  const toggle = (id: EnrichmentSectionId) => {
+    setSelected((prev) => {
+      const n = new Set(prev);
+      if (n.has(id)) n.delete(id);
+      else n.add(id);
+      return n;
+    });
+  };
+
+  const selectActionable = () => {
+    if (!plan) return;
+    setSelected(
+      new Set(
+        plan.sections.filter((s) => s.completeness !== "complete" && enrichmentSectionSelectableForRun(s)).map((s) => s.id),
+      ),
+    );
+  };
+
+  const selectFailed = () => {
+    const st = status.data?.enrichment.sections ?? {};
+    const ids = plan?.sections.filter((s) => st[s.id]?.status === "failed").map((s) => s.id) ?? [];
+    setSelected(new Set(ids));
+  };
+
+  const run = useMutation({
+    mutationFn: async (opts: { sections: EnrichmentSectionId[]; force?: boolean; paidToken?: string }) =>
+      api<{ jobId: number }>(`/discovery/${requestId}/candidates/${candidateId}/enrichment/run`, {
+        method: "POST",
+        body: {
+          sections: opts.sections,
+          force: opts.force,
+          rescore: true,
+          ...(opts.paidToken ? { paidApprovalToken: opts.paidToken } : {}),
+        },
+      }),
+    onSuccess: () => {
+      toast("تکمیل اطلاعات در صف اجراست", "success");
+      void qc.invalidateQueries({ queryKey: ["candidate-enrichment", requestId, candidateId] });
+    },
+    onError: (e) => toast(e instanceof ApiError ? e.message : "اجرای تکمیل ناموفق بود", "danger"),
+  });
+
+  const cancel = useMutation({
+    mutationFn: () =>
+      api(`/discovery/${requestId}/candidates/${candidateId}/enrichment/runs/${activeRunId}/cancel`, { method: "POST" }),
+    onSuccess: () => {
+      toast("اجرا لغو شد", "info");
+      void qc.invalidateQueries({ queryKey: ["candidate-enrichment", requestId, candidateId] });
+    },
+    onError: (e) => toast(e instanceof ApiError ? e.message : "لغو ناموفق بود", "danger"),
+  });
+
+  const startRun = async () => {
+    if (!preview?.canSubmit || !plan) return;
+    const sections = [...selected];
+    if (preview.needsPaidConfirm) {
+      const ok = await confirm.yes({
+        title: "تأیید عملیات پولی",
+        message: `این اجرا ممکن است هزینهٔ API داشته باشد. سقف درخواست: ${faNum(preview.selectedTotals.maxRequests)}. ادامه می‌دهید؟`,
+        confirmLabel: "تأیید و اجرا",
+        danger: true,
+      });
+      if (!ok) return;
+      toast("مسیر پولی در این نسخه غیرفعال است", "info");
+      return;
+    }
+    run.mutate({ sections });
+  };
+
+  if (status.isLoading) {
+    return <p className="text-[11px] font-bold text-mist">در حال بارگذاری برنامهٔ تکمیل…</p>;
+  }
+  if (status.isError) {
+    return <p className="text-[11px] font-bold text-rose-deep">بارگذاری تکمیل اطلاعات ناموفق بود.</p>;
+  }
+  if (!plan) return null;
+
+  const sectionRun = status.data?.enrichment.sections ?? {};
+  const runBusy = !!activeRunId || run.isPending;
+
+  return (
+    <section className="rounded-xl border border-navy/10 bg-panel/80 p-3" aria-labelledby="enrich-heading">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <h4 id="enrich-heading" className="text-[11px] font-black text-navy-deep">
+            تکمیل اطلاعات
+          </h4>
+          <p className="mt-0.5 text-[10px] font-bold leading-5 text-mist">
+            بخش‌های ناقص را انتخاب کنید؛ قبل از اجرا سقف درخواست و نوع عملیات (رایگان/پولی) نمایش داده می‌شود.
+            {!ENRICHMENT_PAID_UI_ENABLED && " عملیات پولی تا Release QA غیرفعال است."}
+          </p>
+        </div>
+      </div>
+
+      <ul className="mt-3 space-y-2">
+        {plan.sections.map((s) => {
+          const meta = ENRICHMENT_COMPLETENESS_LABEL[s.completeness];
+          const selectable = enrichmentSectionSelectableForRun(s);
+          const on = selected.has(s.id);
+          const live = sectionRun[s.id];
+          const runState = activeRunId ? runQ.data?.checkpoint?.sectionResults?.[s.id]?.status ?? live?.status : live?.status;
+          return (
+            <li key={s.id} className="rounded-lg bg-surface/70 px-2.5 py-2 ring-1 ring-navy/6">
+              <div className="flex items-start gap-2">
+                <button
+                  type="button"
+                  disabled={!selectable || s.completeness === "complete" || runBusy}
+                  onClick={() => toggle(s.id)}
+                  className="mt-0.5 shrink-0 text-mint disabled:opacity-40"
+                  aria-label={on ? "برداشتن از انتخاب" : "انتخاب برای تکمیل"}
+                >
+                  {on ? <CheckSquare size={16} /> : <Square size={16} />}
+                </button>
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[11px] font-black text-navy-deep">{s.label}</span>
+                    <Chip tone={s.completeness === "complete" ? "growth" : s.completeness === "failed" ? "rose" : s.completeness === "stale" ? "gold" : "mist"}>
+                      {meta.label}
+                    </Chip>
+                    <Chip tone="mist">{ENRICHMENT_COST_LABEL[s.costClass]}</Chip>
+                    {s.recoverableFromCache && <Chip tone="sky">کش</Chip>}
+                  </div>
+                  <p className="mt-0.5 text-[10px] font-bold text-mist">{meta.hint}{s.note ? ` — ${s.note}` : ""}</p>
+                  {runState && runState !== "idle" && (
+                    <p className="mt-1 text-[10px] font-extrabold text-vio">
+                      وضعیت اجرا:{" "}
+                      {({ queued: "در صف", running: "در حال اجرا", done: "انجام شد", failed: "ناموفق", skipped: "رد شد", cancelled: "لغو" } as Record<string, string>)[runState] ?? runState}
+                    </p>
+                  )}
+                </div>
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+
+      <div className="mt-3 flex flex-wrap gap-2 text-[10px] font-bold">
+        <button type="button" onClick={selectActionable} className="text-vio underline">
+          انتخاب همهٔ قابل اقدام
+        </button>
+        <button type="button" onClick={selectFailed} className="text-vio underline">
+          فقط ناموفق‌ها
+        </button>
+      </div>
+
+      {preview && selected.size > 0 && (
+        <dl className="mt-3 grid grid-cols-2 gap-2 rounded-lg bg-surface/60 p-2 text-[10.5px] font-bold text-navy/85">
+          <div>
+            <dt className="text-mist">عملیات رایگان</dt>
+            <dd>{faNum(preview.selectedTotals.freeOperations)}</dd>
+          </div>
+          <div>
+            <dt className="text-mist">عملیات پولی</dt>
+            <dd>{ENRICHMENT_PAID_UI_ENABLED ? faNum(preview.selectedTotals.paidOperations) : "غیرفعال"}</dd>
+          </div>
+          <div>
+            <dt className="text-mist">سقف درخواست</dt>
+            <dd>{faNum(preview.selectedTotals.maxRequests)}</dd>
+          </div>
+          <div>
+            <dt className="text-mist">هزینهٔ تخمینی</dt>
+            <dd>
+              {preview.selectedTotals.estimatedUsd === null
+                ? preview.selectedTotals.unknownCostOperations > 0
+                  ? "نامشخص"
+                  : "$۰"
+                : `$${preview.selectedTotals.estimatedUsd.toFixed(3)}`}
+            </dd>
+          </div>
+        </dl>
+      )}
+
+      <div className="mt-3 flex flex-wrap gap-2">
+        <button
+          type="button"
+          disabled={runBusy || !preview?.canSubmit}
+          onClick={() => void startRun()}
+          className="btn-triboon py-2 text-[11px] disabled:opacity-50"
+        >
+          {run.isPending ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />}
+          اجرای تکمیل
+        </button>
+        {activeRunId && (
+          <button type="button" disabled={cancel.isPending} onClick={() => cancel.mutate()} className="rounded-lg border border-navy/15 px-3 py-2 text-[11px] font-extrabold text-mist hover:text-rose-deep">
+            لغو اجرا
+          </button>
+        )}
+      </div>
+      {preview && !preview.canSubmit && preview.blockReason && selected.size > 0 && (
+        <p className="mt-2 text-[10.5px] font-bold text-gold-deep">{preview.blockReason}</p>
+      )}
+      {activeRunId && (
+        <p className="mt-2 flex items-center gap-1.5 text-[10.5px] font-bold text-mist">
+          <Loader2 size={12} className="animate-spin" /> اجرای #{faNum(activeRunId)} — {runQ.data?.status ?? "…"}
+        </p>
+      )}
+    </section>
+  );
+}
