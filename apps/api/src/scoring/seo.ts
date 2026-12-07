@@ -5,6 +5,7 @@ import {
   isTransientSearchError,
   normalizeDomain,
   registrableDomain,
+  sanitizeEvidenceUrl,
   type SeoFacts,
 } from "@triboon/shared";
 import { eq } from "drizzle-orm";
@@ -237,12 +238,16 @@ export async function checkSeoActivity(deps: AppDeps, rawDomain: string | null, 
       if (samples.length < 5) {
         const verifiedAt = new Date().toISOString();
         const { title: pageTitle } = pageHeadings(page.text);
+        let safeTarget: string | undefined;
+        if (a.targetUrl) {
+          try { safeTarget = sanitizeEvidenceUrl(new URL(a.targetUrl, page.url).href); } catch { safeTarget = undefined; }
+        }
         const row: NonNullable<SeoFacts["samples"]>[0] = {
           host,
-          url: page.url,
+          url: sanitizeEvidenceUrl(page.url),
           type: a.reportage ? "reportage" : "link",
           rel: a.rel,
-          targetUrl: a.targetUrl ?? undefined,
+          targetUrl: safeTarget,
           anchorText: a.anchorText ?? undefined,
           articleTitle: a.articleTitle ?? pageTitle ?? undefined,
           publicationDate: a.publicationDate ?? undefined,
