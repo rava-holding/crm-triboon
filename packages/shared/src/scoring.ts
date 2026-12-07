@@ -166,9 +166,11 @@ export interface CandidateFacts {
   seo?: SeoFacts | null;
   /** چرا بررسی رپورتاژ انجام نشد (برای یادداشت امتیاز) */
   seoNote?: string | null;
+  seoActivityStatus?: import("./seo-check-status").SeoActivityStatus | null;
   /** تحلیل تکمیلی سئو (فاز ۱؛ فقط نمایش، بدون تأثیر در امتیاز) */
   seoAnalysis?: import("./seo-analysis").SeoAnalysisReport | null;
   seoAnalysisNote?: string | null;
+  seoInsightsStatus?: import("./seo-check-status").SeoInsightsStatus | null;
   /** امتیازهای مستقل فاز ۲ (سلامت سئو، فرصت فروش، تهاتر) — بدون تأثیر در امتیاز تطابق نیاز */
   discoveryScores?: import("./seo-discovery-scores").SeoDiscoveryScores | null;
   /** برچسب منبع داده (فاز ۳؛ وقتی پرچم مربوط روشن بوده) */

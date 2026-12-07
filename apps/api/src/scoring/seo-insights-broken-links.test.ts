@@ -89,10 +89,13 @@ describe("discovery main path", () => {
     expect(rankSrc).not.toContain("runBrokenLinkCheck");
   });
 
-  it("runner imports attachSeoInsights only (broken-link not in runner)", async () => {
+  it("post-rank SEO supplement wires insights only (broken-link not in runner)", async () => {
     const runnerSrc = await import("node:fs/promises").then((fs) => fs.readFile(new URL("../discovery/runner.ts", import.meta.url), "utf8"));
-    expect(runnerSrc).toContain("attachSeoInsights");
+    const postRankSrc = await import("node:fs/promises").then((fs) => fs.readFile(new URL("../discovery/seo-post-rank.ts", import.meta.url), "utf8"));
+    expect(runnerSrc).toContain("runPostRankSeoSupplement");
+    expect(runnerSrc).not.toContain("attachSeoInsights");
     expect(runnerSrc).not.toContain("runBrokenLinkCheck");
-    expect(runnerSrc).not.toContain("brokenLinkCheck");
+    expect(postRankSrc).toContain("attachSeoInsights");
+    expect(postRankSrc).not.toContain("runBrokenLinkCheck");
   });
 });

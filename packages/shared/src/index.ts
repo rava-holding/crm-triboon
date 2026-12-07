@@ -14,6 +14,7 @@ export * from "./request-progress";
 export * from "./progress";
 export * from "./money";
 export * from "./seo";
+export * from "./seo-check-status";
 export * from "./seo-analysis";
 export * from "./seo-technical-enhance";
 export * from "./seo-broken-links";

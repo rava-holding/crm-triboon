@@ -951,6 +951,9 @@ export const searchUsage = pgTable("search_usage", {
   query: text("query").notNull(),
   credits: integer("credits").notNull().default(0),
   ok: boolean("ok").notNull().default(true),
+  errorKind: text("error_kind"),
+  httpStatus: integer("http_status"),
+  cacheHit: boolean("cache_hit").notNull().default(false),
   requestId: integer("request_id").references(() => barterRequests.id, { onDelete: "set null" }),
   jobId: integer("job_id"),
 }, (t) => [index("search_usage_at_idx").on(t.at)]);

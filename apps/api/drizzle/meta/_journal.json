@@ -414,6 +414,13 @@
       "when": 1795855464458,
       "tag": "0058_seo_broken_link_checks",
       "breakpoints": true
+    },
+    {
+      "idx": 59,
+      "version": "7",
+      "when": 1795941864458,
+      "tag": "0059_search_usage_diagnostics",
+      "breakpoints": true
     }
   ]
 }

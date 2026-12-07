@@ -4,13 +4,13 @@ import { formatJobSearchCredits } from "./progress";
 describe("formatJobSearchCredits", () => {
   it("shows breakdown when discovery and seo credits exist", () => {
     expect(formatJobSearchCredits({ searchCredits: 10, searchCreditsDiscovery: 3, searchCreditsSeo: 7 })).toBe(
-      "۱۰ اعتبار (کشف ۳، سئو ۷)",
+      "۱۰ اعتبار (کشف ۳، بک‌لینک ۷)",
     );
   });
 
   it("shows seo-only breakdown", () => {
     expect(formatJobSearchCredits({ searchCredits: 7, searchCreditsDiscovery: 0, searchCreditsSeo: 7 })).toBe(
-      "۷ اعتبار (سئو ۷)",
+      "۷ اعتبار (بک‌لینک ۷)",
     );
   });
 

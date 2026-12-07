@@ -30,7 +30,7 @@ describe("analyzeSeoInsights", () => {
     });
     const { analyzeSeoInsights } = await import("./seo-insights");
     const report = await analyzeSeoInsights({ db: {} } as never, { domain: "shop.ir", name: "روغن موتور پارس", siteText: "روغن موتور", seo: null });
-    expect(report.status).toBe("ok");
+    expect(report.status).toBe("partial");
     expect(report.internal.title.value).toContain("روغن");
     expect(report.technical.htmlFetchMs.value).toBe(120);
     expect(report.google.keywords.length).toBeGreaterThan(0);

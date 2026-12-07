@@ -107,6 +107,35 @@ describe.skipIf(!url)("savePartialOnDeadline", () => {
     expect(ok).toBe(false);
   });
 
+  it("saves ranked scores from pre-insights snapshot without requiring seoAnalysis on facts", async () => {
+    const [reqRow] = await db.execute<{ id: number }>(sql`insert into barter_requests (code, title, status, created_by) values ('TST-PARTIAL-PI', 'تست', 'open', (select id from users limit 1)) returning id`);
+    const [job] = await db.insert(discoveryJobs).values({ requestId: reqRow.id, status: "running", query: "تست", profileSnapshot: defaultScoringConfig() }).returning();
+    const mine = eq(discoveryJobs.id, job.id);
+    const ranked = [{
+      raw: { name: "قبل از insights", domain: "pre.ir", city: null, sources: ["google"], evidence: ["ok"], rank: 1, existingSupplierId: null },
+      facts: { name: "قبل از insights", domain: "pre.ir", rank: 1, evidence: ["ok"], sources: ["google"], searchedSources: 1 },
+      score: 81, confidence: 1, breakdown: [], excluded: false, excludedReason: null, reason: "رتبه نهایی",
+    }];
+    const ok = await savePartialOnDeadline(deps, {
+      e: new JobStopped("زمان کشف تمام شد (بیش از ۸ دقیقه)", false),
+      signal: new AbortController().signal,
+      jobId: job.id,
+      requestId: reqRow.id,
+      mine,
+      ranked: ranked as unknown as ReturnType<typeof rankAll>,
+      aiScored: true,
+      cfg: defaultScoringConfig(),
+      lines: [],
+      log: () => undefined,
+      tracker: new ProgressTracker(db, job.id, mine),
+      writing: Promise.resolve(),
+    });
+    expect(ok).toBe(true);
+    const [c] = await db.select().from(discoveryCandidates).where(eq(discoveryCandidates.jobId, job.id));
+    expect(c?.score).toBe(81);
+    expect((c?.facts as { seoAnalysis?: unknown })?.seoAnalysis).toBeUndefined();
+  });
+
   it("respects discovery.savePartialOnDeadline=false", async () => {
     await db.execute(sql`update settings set value = 'false'::jsonb where key = 'discovery.savePartialOnDeadline'`);
     const [reqRow] = await db.execute<{ id: number }>(sql`insert into barter_requests (code, title, status, created_by) values ('TST-PARTIAL-4', 'تست', 'open', (select id from users limit 1)) returning id`);

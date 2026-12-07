@@ -77,11 +77,16 @@ export async function jobCostBreakdown(deps: AppDeps, jobId: number): Promise<Jo
   const searchCredits = Number(search?.credits ?? 0);
   let searchCreditsDiscovery = 0;
   let searchCreditsSeo = 0;
+  let searchCreditsSeoInsights = 0;
   for (const r of searchPurposeRows) {
     const c = Number(r.credits ?? 0);
     if (r.purpose === "discovery") searchCreditsDiscovery += c;
     else if (r.purpose === "seo") searchCreditsSeo += c;
+    else if (r.purpose === "seo_insights") searchCreditsSeoInsights += c;
   }
+  const [cacheRow] = await db.select({
+    n: sql<number>`count(*)::int`,
+  }).from(searchUsage).where(and(eq(searchUsage.jobId, jobId), eq(searchUsage.cacheHit, true)));
   let searchUnattributedCredits = 0;
   if (job) {
     const end = job.finishedAt ?? new Date();
@@ -104,6 +109,8 @@ export async function jobCostBreakdown(deps: AppDeps, jobId: number): Promise<Jo
     searchCredits,
     searchCreditsDiscovery,
     searchCreditsSeo,
+    searchCreditsSeoInsights,
+    searchCacheHits: cacheRow?.n ?? 0,
     searchUnattributedCredits,
     searchProvider: provider === "none" ? null : provider,
     aiByPurpose,
