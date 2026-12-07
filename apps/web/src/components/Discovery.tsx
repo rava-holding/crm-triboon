@@ -919,7 +919,21 @@ export default function Discovery() {
                           <span className="text-navy-deep">{s.host}</span>
                           {s.mediaType && s.mediaType !== "unknown" && <span className="text-mist"> · رسانه: {({ news: "خبری", blog: "وبلاگ", magazine: "مجله", directory: "فهرست" } as const)[s.mediaType] ?? s.mediaType}</span>}
                           {s.activity && <span className="text-mist"> · {s.activity === "reportage" ? "رپورتاژ تأییدشده" : "بک‌لینک (نه رپورتاژ قطعی)"}</span>}
+                          {s.advertorialKind === "probable" && <span className="text-mist"> · رپورتاژ احتمالی (مسیر URL)</span>}
+                          {s.advertorialKind === "confirmed" && !s.activity && <span className="text-mist"> · تبلیغ/رپورتاژ قطعی</span>}
+                          {s.articleTitle && <span className="block text-[10px] font-bold text-mist">{s.articleTitle}</span>}
+                          {s.anchorText && <span className="text-mist"> · انکر: «{s.anchorText}»</span>}
                           <a href={s.url} target="_blank" rel="noopener noreferrer" dir="ltr" className="mt-0.5 block truncate text-vio hover:underline">{s.url}</a>
+                          {s.targetUrl && s.targetUrl !== s.url && (
+                            <a href={s.targetUrl} target="_blank" rel="noopener noreferrer" dir="ltr" className="mt-0.5 block truncate text-[10px] text-mist hover:underline">→ {s.targetUrl}</a>
+                          )}
+                          {(s.publicationDate || s.verifiedAt) && (
+                            <span className="mt-0.5 block text-[9.5px] font-bold text-mist">
+                              {s.publicationDate ? `تاریخ انتشار: ${s.publicationDate}` : ""}
+                              {s.verifiedAt ? ` · آخرین تأیید: ${new Date(s.verifiedAt).toLocaleString("fa-IR")}` : ""}
+                              {s.liveBacklinkVerified ? " · لینک در HTML صفحه دیده شد" : ""}
+                            </span>
+                          )}
                         </li>
                       ))}
                     </ul>

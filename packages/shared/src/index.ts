@@ -17,6 +17,7 @@ export * from "./seo-analysis";
 export * from "./seo-technical-enhance";
 export * from "./seo-broken-links";
 export * from "./seo-open-page-score";
+export * from "./seo-link-evidence";
 export * from "./seo-discovery-scores";
 export * from "./seo-discovery-score-config";
 export * from "./seo-smart-sales";

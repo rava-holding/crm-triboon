@@ -1,4 +1,5 @@
 import { normalizeFa, normalizeDomain, type CallOutcome } from "./normalize";
+import type { SeoAdvertorialKind, SeoPublicationDateSource } from "./seo-link-evidence";
 import { parseDiscoveryRunMeta } from "./discovery-scoring-goals";
 
 /* ---------- موتور امتیازدهی کاندیدها (پروفایل‌های قابل‌تنظیم) ----------
@@ -192,6 +193,15 @@ export interface SeoFacts {
     mediaType?: "news" | "blog" | "magazine" | "directory" | "unknown";
     activity?: "reportage" | "backlink";
     documented?: boolean;
+    /** فاز ۳C — از همان HTML خوانده‌شده؛ اختیاری برای نمونه‌های قدیمی */
+    targetUrl?: string;
+    anchorText?: string | null;
+    articleTitle?: string | null;
+    publicationDate?: string | null;
+    publicationDateSource?: SeoPublicationDateSource | null;
+    verifiedAt?: string;
+    liveBacklinkVerified?: boolean;
+    advertorialKind?: SeoAdvertorialKind;
   }[];
   /** فاز ۵: شواهد مستند (لینک تأییدشده) در برابر استنباط (OPR، نتیجهٔ جست‌وجو بدون تأیید صفحه) */
   seoEvidence?: { documentedNotes: string[]; inferredNotes: string[] };

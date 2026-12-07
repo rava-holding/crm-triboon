@@ -1,4 +1,12 @@
-import { classifyRel, hasReportageSignal, inferMediaType, isNonEditorialHost, isTransientSearchError, normalizeDomain, registrableDomain, type SeoFacts } from "@triboon/shared";
+import {
+  extractLinkEvidenceFromMain,
+  inferMediaType,
+  isNonEditorialHost,
+  isTransientSearchError,
+  normalizeDomain,
+  registrableDomain,
+  type SeoFacts,
+} from "@triboon/shared";
 import { eq } from "drizzle-orm";
 import type { AppDeps } from "../context";
 import { readSecret, readSetting } from "../routes/settings";
@@ -103,37 +111,41 @@ async function openPageRank(deps: AppDeps, domains: string[], signal?: AbortSign
   return out;
 }
 
-/** تحلیل یک صفحهٔ لینک‌دهنده (خالص: برای تست جدا از شبکه): آیا در متن اصلی به دامنه لینک دارد؟ با چه rel؟ رپورتاژ است؟ */
+/** تحلیل یک صفحهٔ لینک‌دهنده (خالص: برای تست جدا از شبکه) */
 export function analyzeLinkingPage(
   html: string, pageUrl: string, domain: string,
   serpTitleOrOpts: string | AnalyzeLinkOpts = "",
-): { linked: boolean; rel: ReturnType<typeof classifyRel>; reportage: boolean; backlink: boolean } {
+) {
   let serpTitle = "";
   let strict = false;
   if (typeof serpTitleOrOpts === "string") serpTitle = serpTitleOrOpts;
   else { serpTitle = serpTitleOrOpts.serpTitle ?? ""; strict = !!serpTitleOrOpts.strictPageSignals; }
   const main = mainContentHtml(html);
-  let best: ReturnType<typeof classifyRel> | null = null;
-  const rank = { followed: 0, ugc: 1, nofollow: 2, sponsored: 3 } as const;
-  for (const l of htmlLinks(main)) {
-    let target: string | null = null;
-    try { target = hostOf(new URL(l.href, pageUrl).href); } catch { /* لینک نامعتبر */ }
-    if (!target || !isSame(target, domain)) continue;
-    const kind = classifyRel(l.rel);
-    if (kind === "sponsored") { best = "sponsored"; break; }
-    if (best === null || rank[kind] < rank[best]) best = kind;
-  }
-  if (best === null) return { linked: false, rel: "followed", reportage: false, backlink: false };
-  const { title: t, heading } = pageHeadings(html);
+  const { title, heading } = pageHeadings(html);
   const articleText = htmlToPlainText(main, { max: 3000 });
-  const reportage = best === "sponsored" || hasReportageSignal({
-    title: strict ? t : (serpTitle || t),
-    heading,
-    url: pageUrl,
+  const ev = extractLinkEvidenceFromMain({
+    mainHtml: main,
+    pageUrl,
+    targetDomain: domain,
+    pageTitle: title,
+    pageHeading: heading,
+    serpTitle,
+    strictPageSignals: strict,
     articleText,
+    links: [...htmlLinks(main)],
   });
-  const backlink = !reportage;
-  return { linked: true, rel: best, reportage, backlink };
+  return {
+    linked: ev.linked,
+    rel: ev.rel,
+    reportage: ev.reportage,
+    backlink: ev.backlink,
+    targetUrl: ev.targetUrl,
+    anchorText: ev.anchorText,
+    articleTitle: ev.articleTitle,
+    publicationDate: ev.publicationDate,
+    publicationDateSource: ev.publicationDateSource,
+    advertorialKind: ev.advertorialKind,
+  };
 }
 
 function buildSeoEvidence(samples: NonNullable<SeoFacts["samples"]>, inferred: string[]): SeoFacts["seoEvidence"] {
@@ -223,9 +235,21 @@ export async function checkSeoActivity(deps: AppDeps, rawDomain: string | null, 
       if (a.rel === "followed") { followed++; followedHosts.push(host); }
       if (a.reportage) reportage++;
       if (samples.length < 5) {
+        const verifiedAt = new Date().toISOString();
         const { title: pageTitle } = pageHeadings(page.text);
         const row: NonNullable<SeoFacts["samples"]>[0] = {
-          host, url: page.url, type: a.reportage ? "reportage" : "link", rel: a.rel,
+          host,
+          url: page.url,
+          type: a.reportage ? "reportage" : "link",
+          rel: a.rel,
+          targetUrl: a.targetUrl ?? undefined,
+          anchorText: a.anchorText ?? undefined,
+          articleTitle: a.articleTitle ?? pageTitle ?? undefined,
+          publicationDate: a.publicationDate ?? undefined,
+          publicationDateSource: a.publicationDateSource ?? undefined,
+          verifiedAt,
+          liveBacklinkVerified: true,
+          advertorialKind: a.advertorialKind,
         };
         if (phase5) {
           row.mediaType = inferMediaType(page.url, pageTitle ?? "");
