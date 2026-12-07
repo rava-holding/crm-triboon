@@ -7,9 +7,6 @@ import { reqCte } from "../scoring/facts";
 
 /** سقف ایمنی تأمین‌کننده‌های داخلی که وارد یک کشف می‌شوند؛ برابر سقف پرسش هوشمند (`AI_MAX_STORES`). */
 export const INTERNAL_MAX = 120;
-/** حداقل شباهت متنی برای «نزدیک به نیاز» وقتی تطابق محصول یا دسته ندارد؛ هم‌پوشانی یک کلمهٔ عمومی («کارت» در «کارت هدیه» و «کارت گرافیک») کافی نیست */
-const NEAR_TEXT = 0.6;
-
 /**
  * مرحلهٔ اول کشف (آفلاین، بدون هزینه): تأمین‌کننده‌های داخلی که به نیاز نزدیک‌اند، یعنی هم‌محصول، هم‌دسته یا با متن نزدیک.
  * هم سابقه‌دارها (توافق، فایل پارتنر، گزارش یکتانت) و هم بقیهٔ تأمین‌کننده‌های دارای دامنه. فقط «هم‌گروه» بودن تطابق نیست.
@@ -39,10 +36,7 @@ export async function collectInternalCandidates(deps: AppDeps, opts: { requestId
   const raws: RawCandidate[] = rows.map((r) => ({ name: r.name, domain: r.domain, city: r.city, sources: ["internal"], rank: null, evidence: [], existingSupplierId: r.id }));
   const facts = await buildFacts(deps, requestId, raws, opts.need ? { need: opts.need } : {});
   const pre = rankAll(cfg, raws, facts, { keepExcluded: true });
-  const near = pre.filter((t) => {
-    const f = t.facts;
-    return !t.excluded && (f.exactProduct || f.sameCategory || (f.textMatch ?? 0) >= NEAR_TEXT);
-  }).slice(0, INTERNAL_MAX);
+  const near = pre.filter((t) => !t.excluded).slice(0, INTERNAL_MAX);
   let barter = 0;
   const out = near.map((t) => {
     // سابقهٔ تهاتر (با ما یا یکتانت) با منبع «history» نشان داده می‌شود

@@ -1,6 +1,7 @@
 import { normalizeFa, normalizeDomain, type CallOutcome } from "./normalize";
 import type { SeoAdvertorialKind, SeoPublicationDateSource } from "./seo-link-evidence";
 import { parseDiscoveryRunMeta } from "./discovery-scoring-goals";
+import { passesProductRelevanceGate } from "./product-relevance-gate";
 
 /* ---------- موتور امتیازدهی کاندیدها (پروفایل‌های قابل‌تنظیم) ----------
  * یک پروفایل = فهرست معیارها + فیلترها + منابع. همین موتور هم برای تأمین‌کننده‌های داخلی،
@@ -142,6 +143,10 @@ export interface CandidateFacts {
   siteText?: string | null;
   /** تطابق متن عنوان نیاز با نام/شاهد (۰ تا ۱) برای کاندیدهای وب */
   textMatch?: number | null;
+  /** همهٔ واژه‌های تخصصی حداقل یک عبارت نیاز در نام محصول ثبت‌شدهٔ تأمین‌کننده */
+  productNameMatch?: boolean;
+  /** شباهت متنی فقط روی نام محصولات ثبت‌شده (۰ تا ۱) */
+  evidenceTextMatch?: number | null;
   /* داده‌های داخلی؛ فقط برای تأمین‌کننده‌های موجود در سیستم */
   exactProduct?: boolean | null; sameCategory?: boolean | null;
   /** دستهٔ سطح‌اولِ مشترک (زیردسته‌های خواهر) */
@@ -342,6 +347,7 @@ export function evalProductMatch(f: CandidateFacts): EvalResult {
   const textVal = f.textMatch != null ? clamp01(f.textMatch) : null;
 
   if (f.exactProduct) return { value: 1, note: "تطابق دقیق محصول" };
+  if (f.productNameMatch) return { value: 1, note: "تطابق نام محصول" };
   if (f.sameCategory) return { value: 0.6, note: "هم‌دسته" };
 
   if (f.sameGroup) {
@@ -518,15 +524,9 @@ export function scoreCandidate(cfg: ScoringConfig, f: CandidateFacts): ScoreResu
       breakdown.push({ id: c.id, kind: c.kind, label: c.label, mode: c.mode, weight: c.weight, value, points: 0, note: value === null ? `${note} (امتیاز خنثی)` : note });
     }
   }
-  // دروازهٔ تطابق محصول: بی‌تطابق بودن با نیاز را هیچ امتیاز دیگری جبران نمی‌کند (مگر مدل هوشمند ارتباط را تأیید کرده باشد)
-  if (cfg.requireProductMatch !== false && !excluded) {
-    // فقط وقتی داده برچسب محصول دارد و می‌گوید تطابقی نیست (نه وقتی داده‌ای نیست)
-    const taggedNoMatch = f.exactProduct === false || f.sameCategory === false;
-    const pm = taggedNoMatch ? breakdown.find((b) => b.kind === "product_match" && b.mode === "bonus" && !b.skipped) : undefined;
-    const aiVouches = cfg.criteria.some((c) => c.enabled && c.kind === "ai" && (f.external?.[c.id]?.value ?? 0) >= 0.5);
-    // فقط هم‌گروه بودن (همان دستهٔ سطح‌اول، نه محصول و نه زیردسته) تطابق نیست: «فر کامبی» و «دستگاه طلا» هر دو «تجهیزات صنعتی»‌اند
-    const groupOnly = f.sameGroup === true && !f.sameCategory && !f.exactProduct;
-    if (pm && (pm.value === 0 || groupOnly) && !aiVouches) { excluded = true; excludedReason = "تطابق محصول ندارد"; }
+  if (cfg.requireProductMatch !== false && !excluded && !passesProductRelevanceGate(cfg, f)) {
+    excluded = true;
+    excludedReason = "تطابق محصول ندارد";
   }
   // سهم هر معیار bonus از ۱۰۰ بعد از نرمال‌سازی وزن‌ها
   for (const b of breakdown) {

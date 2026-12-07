@@ -273,11 +273,12 @@ describe("product match gate", () => {
     expect(sanitizeConfig({ ...legacy, requireProductMatch: false }).requireProductMatch).toBe(false);
   });
 
-  it("does not exclude a partial match, an unknown match, or one the AI vouches for", () => {
+  it("فروشگاه تازهٔ وب یا مدل معتبر از دروازه عبور می‌کنند؛ هم‌دسته/متن ضعیف داخلی رد می‌شود", () => {
     const cfg = defaultScoringConfig();
-    expect(scoreCandidate(cfg, noMatch({ textMatch: 0.2 })).excluded).toBe(false);
-    expect(scoreCandidate(cfg, { name: "فروشگاه", domain: "s.ir", sources: ["google"], searchedSources: 2 }).excluded).toBe(false); // دادهٔ تطابق نیست
-    expect(scoreCandidate(cfg, { name: "فروشگاه", domain: "s.ir", sources: ["ai:x"], searchedSources: 2, textMatch: 0 }).excluded).toBe(false); // فروشگاه تازهٔ وب برچسب محصول ندارد
+    expect(scoreCandidate(cfg, noMatch({ textMatch: 0.2 })).excluded).toBe(true);
+    expect(scoreCandidate(cfg, noMatch({ sameCategory: true, textMatch: 0 })).excluded).toBe(true);
+    expect(scoreCandidate(cfg, { name: "فروشگاه", domain: "s.ir", sources: ["google"], searchedSources: 2 }).excluded).toBe(false);
+    expect(scoreCandidate(cfg, { name: "فروشگاه", domain: "s.ir", sources: ["ai:x"], searchedSources: 2, textMatch: 0 }).excluded).toBe(false);
     expect(scoreCandidate(cfg, noMatch({ external: { ai_relevance: { value: 0.8 } } })).excluded).toBe(false);
     expect(scoreCandidate(cfg, noMatch({ external: { ai_relevance: { value: 0.2 } } })).excluded).toBe(true);
   });

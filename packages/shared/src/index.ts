@@ -7,6 +7,7 @@ export * from "./types";
 export * from "./normalize";
 export * from "./commission";
 export * from "./scoring";
+export * from "./product-relevance-gate";
 export * from "./accounts";
 export * from "./request-quality";
 export * from "./request-progress";
