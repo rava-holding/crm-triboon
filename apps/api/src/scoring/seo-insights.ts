@@ -24,6 +24,8 @@ import {
   type SeoAnalysisTechnology,
   type SeoFacts,
   type SeoField,
+  brokenLinkCacheFresh,
+  brokenLinkResultPersistable,
 } from "@triboon/shared";
 import { and, eq } from "drizzle-orm";
 import type { AppDeps } from "../context";
@@ -32,6 +34,7 @@ import { readSecret, readSetting } from "../routes/settings";
 import { rawWebSearch, webSearchSeoCacheProvider, type SearchMeta } from "../discovery/websearch";
 import { safeFetch } from "../lib/safe-fetch";
 import { fetchHtml, getCachedHomeHtml } from "./site";
+import { createRedirectFollowGuard, runBrokenLinkCheck, type RobotsHostLoader } from "./seo-broken-links-probe";
 
 const REPORT_TTL = 30 * 86_400_000;
 const KEYWORD_TTL = 24 * 3600_000;
@@ -147,7 +150,11 @@ function buildExternalFromSeo(seo: SeoFacts | null | undefined, seoNote: string 
 async function loadHomePage(
   domain: string,
   signal?: AbortSignal,
-  opts: { captureRedirects?: boolean; allowNetworkFetch?: boolean } = {},
+  opts: {
+    captureRedirects?: boolean;
+    allowNetworkFetch?: boolean;
+    beforeFollowRedirect?: (nextUrl: URL, fromUrl: URL) => boolean | Promise<boolean>;
+  } = {},
 ): Promise<{
   url: string;
   html: string;
@@ -178,6 +185,7 @@ async function loadHomePage(
       maxRedirects: 3,
       signal,
       captureRedirects: opts.captureRedirects,
+      beforeFollowRedirect: opts.beforeFollowRedirect,
     });
     return {
       url: res.url,
@@ -216,6 +224,15 @@ async function loadRobots(
   } catch {
     return { text: "", classic: parseRobotsTxt(""), status: "fetch_failed" };
   }
+}
+
+async function robotsEvalForHost(
+  host: string,
+  signal?: AbortSignal,
+): Promise<ReturnType<typeof evaluateRobotsForCrawler> | null | "failed"> {
+  const bundle = await loadRobots(host, signal);
+  if (bundle.status === "fetch_failed") return "failed";
+  return evaluateRobotsForCrawler(bundle.status === "available" ? bundle.text : "");
 }
 
 type SitemapProbe = {
@@ -350,13 +367,32 @@ async function buildHtmlSections(
   pageSpeedReady: boolean,
   signal?: AbortSignal,
 ): Promise<PersistedBody | { error: string; partial?: PersistedBody }> {
-  const cached = await loadPersistedBody(deps, domain);
-  if (cached) return cached;
+  const brokenLinkOn = (await readSetting(deps.db, "seo.brokenLinkCheck")) === true;
   const technicalEnhanceOn = (await readSetting(deps.db, "seo.technicalEnhance")) === true;
+  const cached = await loadPersistedBody(deps, domain);
+  if (cached) {
+    const staleBroken = brokenLinkOn && !brokenLinkCacheFresh(cached.technical.brokenLinkCheck?.value?.sampledAt);
+    if (!staleBroken) return cached;
+    const homeCached = getCachedHomeHtml(domain);
+    if (!homeCached?.html) return cached;
+    const rb = await loadRobots(domain, signal);
+    const roUn = rb.status === "fetch_failed";
+    const roEv = roUn ? null : evaluateRobotsForCrawler(rb.status === "available" ? rb.text : "");
+    const hostLoader: RobotsHostLoader = (host) => robotsEvalForHost(host, signal);
+    const bl = await runBrokenLinkCheck({
+      domain, pageUrl: homeCached.url, html: homeCached.html, robotsUnavailable: roUn, robotsEval: roEv, loadRobotsForHost: hostLoader,
+    });
+    const merged = mergeBrokenLinkField(bl, cached.technical.brokenLinkCheck);
+    const next: PersistedBody = { ...cached, technical: { ...cached.technical, brokenLinkCheck: merged } };
+    if (brokenLinkResultPersistable(merged.value?.probes ?? [])) await savePersistedBody(deps, domain, next);
+    return next;
+  }
   let robotsBundle: Awaited<ReturnType<typeof loadRobots>> | null = null;
   let robotsEval = null as ReturnType<typeof evaluateRobotsForCrawler> | null;
   let home: Awaited<ReturnType<typeof loadHomePage>> | null = null;
   let robotsUnavailable = false;
+
+  const hostLoader: RobotsHostLoader = (host) => robotsEvalForHost(host, signal);
 
   if (technicalEnhanceOn) {
     robotsBundle = await loadRobots(domain, signal);
@@ -365,9 +401,11 @@ async function buildHtmlSections(
       ? null
       : evaluateRobotsForCrawler(robotsBundle.status === "available" ? robotsBundle.text : "");
     const allowHomeFetch = !robotsUnavailable && (robotsEval?.homePathAllowed ?? true);
+    const redirectGuard = !robotsUnavailable ? createRedirectFollowGuard(hostLoader) : undefined;
     home = await loadHomePage(domain, signal, {
       captureRedirects: allowHomeFetch,
       allowNetworkFetch: allowHomeFetch,
+      beforeFollowRedirect: redirectGuard,
     });
     if (!home?.html) {
       if (robotsUnavailable) {
@@ -381,6 +419,19 @@ async function buildHtmlSections(
         };
       }
     }
+  } else if (brokenLinkOn) {
+    robotsBundle = await loadRobots(domain, signal);
+    robotsUnavailable = robotsBundle.status === "fetch_failed";
+    robotsEval = robotsUnavailable
+      ? null
+      : evaluateRobotsForCrawler(robotsBundle.status === "available" ? robotsBundle.text : "");
+    const allowHomeFetch = !robotsUnavailable && (robotsEval?.homePathAllowed ?? true);
+    const redirectGuard = !robotsUnavailable ? createRedirectFollowGuard(hostLoader) : undefined;
+    home = await loadHomePage(domain, signal, {
+      captureRedirects: false,
+      allowNetworkFetch: allowHomeFetch,
+      beforeFollowRedirect: redirectGuard,
+    });
   } else {
     home = await loadHomePage(domain, signal, { captureRedirects: false });
     robotsBundle = await loadRobots(domain, signal);
@@ -460,15 +511,40 @@ async function buildHtmlSections(
       redirectToDisallowedPath,
     });
   }
+  if (brokenLinkOn && home.html) {
+    const bl = await runBrokenLinkCheck({
+      domain,
+      pageUrl: home.url,
+      html: home.html,
+      robotsUnavailable,
+      robotsEval,
+      loadRobotsForHost: hostLoader,
+      signal,
+    });
+    technical.brokenLinkCheck = mergeBrokenLinkField(bl);
+  }
   const technologies: SeoField<SeoAnalysisTechnology[]> = {
     value: detectTechnologies(home.html),
     kind: "documented",
     note: "شناسایی از اسنیپت HTML صفحهٔ اصلی",
   };
-  const body = { internal, technical, technologies };
+  let body: PersistedBody = { internal, technical, technologies };
   const skipPersist = technicalEnhanceOn && robotsUnavailable;
+  if (brokenLinkOn && technical.brokenLinkCheck && !brokenLinkResultPersistable(technical.brokenLinkCheck.value?.probes ?? [])) {
+    const { brokenLinkCheck: _drop, ...restTechnical } = technical;
+    body = { internal, technologies, technical: restTechnical as SeoAnalysisTechnical };
+  }
   if (!skipPersist) await savePersistedBody(deps, domain, body);
-  return body;
+  return { internal, technical, technologies };
+}
+
+function mergeBrokenLinkField(
+  fresh: import("@triboon/shared").SeoBrokenLinkCheckField,
+  prev?: import("@triboon/shared").SeoBrokenLinkCheckField,
+): import("@triboon/shared").SeoBrokenLinkCheckField {
+  if (brokenLinkResultPersistable(fresh.value?.probes ?? [])) return fresh;
+  if (prev && brokenLinkCacheFresh(prev.value?.sampledAt)) return prev;
+  return fresh;
 }
 
 export async function analyzeSeoInsights(

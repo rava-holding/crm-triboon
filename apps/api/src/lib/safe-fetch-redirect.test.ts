@@ -43,6 +43,20 @@ describe("safeFetch redirect trace", () => {
     await expect(safeFetch("http://127.0.0.1/")).rejects.toThrow(UnsafeUrlError);
   });
 
+  it("beforeFollowRedirect can block following location", async () => {
+    useFetchTransportForTests({ trustHost: () => true });
+    vi.stubGlobal("fetch", async (input: string | URL) => {
+      const u = String(input);
+      if (u.includes("/start")) return new Response("", { status: 302, headers: { location: "https://shop.ir/forbidden" } });
+      return new Response("ok", { status: 200 });
+    });
+    const res = await safeFetch("https://shop.ir/start", {
+      beforeFollowRedirect: (next) => !next.pathname.includes("forbidden"),
+    });
+    expect(res.status).toBe(302);
+    expect(res.location).toContain("forbidden");
+  });
+
   it("without captureRedirects behaves like before on too many hops", async () => {
     useFetchTransportForTests({ trustHost: () => true });
     vi.stubGlobal("fetch", async () => new Response("", { status: 301, headers: { location: "https://hop.test/next" } }));

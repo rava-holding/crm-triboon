@@ -1,5 +1,12 @@
 import type { ReactNode } from "react";
-import type { SeoAnalysisReport, SeoDataKind, SeoField, SeoTechnicalEnhanceField } from "@triboon/shared";
+import type {
+  BrokenLinkOutcome,
+  SeoAnalysisReport,
+  SeoBrokenLinkCheckField,
+  SeoDataKind,
+  SeoField,
+  SeoTechnicalEnhanceField,
+} from "@triboon/shared";
 import { faNum } from "@triboon/shared";
 
 const KIND_LABEL: Record<SeoDataKind, string> = {
@@ -24,6 +31,53 @@ function Row({ label, field, children }: { label: string; field?: SeoField<unkno
         <span className="mr-1.5 text-[9.5px] font-bold text-mist">({KIND_LABEL[kind]})</span>
         {field?.note && <p className="mt-0.5 text-[9.5px] font-bold leading-4 text-mist">{field.note}</p>}
       </div>
+    </div>
+  );
+}
+
+const BROKEN_OUTCOME_LABEL: Record<BrokenLinkOutcome, string> = {
+  healthy: "سالم",
+  broken: "خراب (قطعی)",
+  redirected: "ریدایرکت به مقصد معتبر",
+  temporary_failure: "خطای موقت",
+  restricted: "محدودیت دسترسی",
+  unknown: "نامشخص",
+};
+
+function BrokenLinkCheckBlock({ check }: { check: SeoBrokenLinkCheckField }) {
+  const v = check.value;
+  if (!v) {
+    return (
+      <div className="mt-3 border-t border-navy/10 pt-3">
+        <p className="text-[10px] font-black text-mist">بررسی لینک داخلی (نمونه‌ای)</p>
+        <p className="text-[9.5px] font-bold text-mist">{check.note ?? "—"}</p>
+      </div>
+    );
+  }
+  return (
+    <div className="mt-3 space-y-2 border-t border-navy/10 pt-3">
+      <p className="text-[10px] font-black text-mist">بررسی لینک داخلی (نمونه‌ای)</p>
+      <Row label="لینک‌های بررسی‌شده" field={{ value: v.checkedCount, kind: check.kind }}>{faNum(v.checkedCount)}</Row>
+      <Row label="خراب تأیید‌شده" field={{ value: v.confirmedBrokenCount, kind: check.kind }}>
+        {faNum(v.confirmedBrokenCount)}
+        {v.confirmedBrokenCount === 0 && (
+          <span className="mr-1 text-[9px] font-bold text-mist"> (صفر به‌معنی سلامت کل سایت نیست)</span>
+        )}
+      </Row>
+      <p className="text-[9.5px] font-bold leading-4 text-mist">{v.sampleNote}</p>
+      {v.probes.length > 0 && (
+        <ul className="space-y-1.5 text-[9.5px] font-bold text-navy/90" dir="ltr">
+          {v.probes.map((p) => (
+            <li key={`${p.url}-${p.observedAt}`} className="break-all">
+              {p.url}
+              <span className="mr-2 text-mist" dir="rtl">
+                · {BROKEN_OUTCOME_LABEL[p.outcome]}
+                {p.httpStatus != null ? ` · HTTP ${faNum(p.httpStatus)}` : ""}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }
@@ -148,6 +202,7 @@ export function SeoAnalysisPanel({ report, note }: { report: SeoAnalysisReport |
         <Row label="Viewport موبایل" field={report.technical.mobileViewport}>{report.technical.mobileViewport.value === true ? "بله" : report.technical.mobileViewport.value === false ? "خیر" : "—"}</Row>
         <Row label="PageSpeed (آینده)" field={report.technical.pageSpeedReady}>{report.technical.pageSpeedReady.value ? "آمادهٔ اتصال" : "غیرفعال"}</Row>
         {report.technical.technicalEnhance && <TechnicalEnhanceBlock enhance={report.technical.technicalEnhance} />}
+        {report.technical.brokenLinkCheck && <BrokenLinkCheckBlock check={report.technical.brokenLinkCheck} />}
       </Section>
       <Section title="عملکرد در گوگل">
         {report.google.keywords.length === 0 ? (

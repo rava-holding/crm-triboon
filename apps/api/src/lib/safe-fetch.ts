@@ -184,6 +184,8 @@ export async function safeFetch(
     signal?: AbortSignal;
     /** ثبت زنجیرهٔ ریدایرکت بدون درخواست اضافه */
     captureRedirects?: boolean;
+    /** قبل از دنبال کردن Location — false یعنی توقف روی پاسخ ریدایرکت فعلی */
+    beforeFollowRedirect?: (nextUrl: URL, fromUrl: URL) => boolean | Promise<boolean>;
   } = {},
 ): Promise<SafeResponse> {
   let cur = parsePublicUrl(raw);
@@ -199,8 +201,9 @@ export async function safeFetch(
     const res = await transport(cur, o);
     if (res.status >= 300 && res.status < 400 && res.location) {
       if (capture && pushHop(hops, cur.toString(), res.status, seen)) loopDetected = true;
+      let next: URL;
       try {
-        cur = parsePublicUrl(new URL(res.location, cur).toString());
+        next = parsePublicUrl(new URL(res.location, cur).toString());
       } catch (e) {
         if (capture) {
           return {
@@ -210,6 +213,23 @@ export async function safeFetch(
         }
         throw e;
       }
+      if (opts.beforeFollowRedirect) {
+        const ok = await opts.beforeFollowRedirect(next, cur);
+        if (!ok) {
+          if (capture) {
+            return {
+              status: res.status,
+              url: cur.toString(),
+              contentType: res.contentType,
+              text: "",
+              location: res.location,
+              redirectTrace: { startedUrl, hops, loopDetected, tooManyRedirects: false },
+            };
+          }
+          return { status: res.status, url: cur.toString(), contentType: res.contentType, text: "", location: res.location };
+        }
+      }
+      cur = next;
       if (loopDetected) {
         if (capture) {
           return {

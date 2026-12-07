@@ -46,6 +46,8 @@ export interface SeoAnalysisTechnical {
   pageSpeedReady: SeoField<boolean>;
   /** فاز ۱A — فقط وقتی پرچم «تحلیل تکنیکال تکمیلی» روشن است */
   technicalEnhance?: import("./seo-technical-enhance").SeoTechnicalEnhanceField;
+  /** فاز ۱B — فقط وقتی پرچم «بررسی لینک خراب» روشن است */
+  brokenLinkCheck?: import("./seo-broken-links").SeoBrokenLinkCheckField;
 }
 
 /** ranked = در SERP دیده شد؛ not_in_serp = جست‌وجو OK ولی در ۱۰ نتیجهٔ اول نبود؛ unchecked = جست‌وجو انجام نشد */
