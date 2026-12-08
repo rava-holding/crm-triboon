@@ -8,6 +8,7 @@ import {
   finalizeBudgetReservation,
   isBudgetReserveOwner,
   loadPaidBudgetPolicy,
+  markBudgetReservationProviderDispatched,
   releaseBudgetReservation,
   reserveAcquireReplay,
   waitForBudgetReservationComplete,
@@ -94,13 +95,13 @@ export async function rawWebSearch(deps: AppDeps, q: string, signal?: AbortSigna
     }
   }
 
-  const exec = async (): Promise<{ provider: string; hits: WebHit[] }> => {
+  const once = async (attempt: 0 | 1): Promise<{ provider: string; hits: WebHit[] }> => {
     if (signal?.aborted) {
       const c = classifySearchFailure(signal.reason, null);
       await recordSearchResult(deps.db, provider, meta, q, false, { errorKind: c.kind, httpStatus: c.httpStatus, credits: 0 });
       throw signal.reason ?? new Error("لغو شد");
     }
-    const reserveKey = `provider|${dedupeKey}`;
+    const reserveKey = attempt === 0 ? `provider|${dedupeKey}` : `provider|${dedupeKey}|retry`;
     let gate;
     try {
       gate = await assertPaidWebSearchAllowed(deps, {
@@ -117,30 +118,52 @@ export async function rawWebSearch(deps: AppDeps, q: string, signal?: AbortSigna
     const policy = await loadPaidBudgetPolicy(deps);
     const reserveUsd = gate?.reserveUsd ?? conservativeSearchReserveUsd(1, policy) ?? 0;
     const ledgerReserve = !!gate?.ledger;
-    let leaseToken = gate && isBudgetReserveOwner(gate.acquire) ? gate.acquire.leaseToken : "";
+    const leaseToken = gate && isBudgetReserveOwner(gate.acquire) ? gate.acquire.leaseToken : "";
     if (gate && reserveAcquireReplay(gate.acquire)) {
-      const cached = await waitForBudgetReservationComplete(deps, gate.key);
+      const cached = await waitForBudgetReservationComplete(deps, gate.key, { timeoutMs: 15_000 });
       if (cached && typeof cached === "object" && cached != null && "provider" in cached && "hits" in cached) {
         await recordSearchResult(deps.db, provider, meta, q, true, { cacheHit: true, credits: 0 });
         return cached as { provider: string; hits: WebHit[] };
       }
-      throw new Error("درخواست جست‌وجوی هم‌نام در حال اجراست یا نتیجهٔ آن نامشخص است");
+      throw new HeldSearchError("درخواست جست‌وجوی هم‌نام در حال اجراست یا نتیجهٔ آن نامشخص است", false);
     }
+    let dispatched = false;
     try {
+      await assertProviderConfigured(deps, provider);
+      if (ledgerReserve && leaseToken) {
+        dispatched = await markBudgetReservationProviderDispatched(deps, gate!.key, leaseToken);
+        if (!dispatched) throw new HeldSearchError("رزرو هم‌نام به Provider رسیده؛ فراخوانی مجدد متوقف شد", false);
+      }
       const r = await providerSearch(deps, provider, q, signal, page);
       await recordSearchResult(deps.db, provider, meta, q, true, { cacheHit: false });
       if (ledgerReserve && leaseToken) await finalizeBudgetReservation(deps, gate!.key, reserveUsd, leaseToken, r);
       return r;
     } catch (e) {
-      if (ledgerReserve && leaseToken) await releaseBudgetReservation(deps, gate!.key, leaseToken);
+      if (e instanceof HeldSearchError) throw e;
+      if (ledgerReserve && leaseToken && !dispatched) await releaseBudgetReservation(deps, gate!.key, leaseToken);
       const http = e instanceof ProviderHttpError ? e.httpStatus : null;
       const c = classifySearchFailure(e, http);
+      const retryable = dispatched && budgetedHttpRetry(e);
       await recordSearchResult(deps.db, provider, meta, q, false, {
         errorKind: c.kind,
         httpStatus: c.httpStatus,
-        credits: 0,
+        credits: retryable ? 1 : 0,
       });
-      throw e instanceof Error ? e : new Error(c.message);
+      if (retryable && ledgerReserve && leaseToken) {
+        await finalizeBudgetReservation(deps, gate!.key, reserveUsd, leaseToken, { failed: true, http });
+      }
+      const message = e instanceof Error ? e.message : c.message;
+      if (dispatched) throw new HeldSearchError(message, retryable);
+      throw e instanceof Error ? e : new Error(message);
+    }
+  };
+
+  const exec = async (): Promise<{ provider: string; hits: WebHit[] }> => {
+    try {
+      return await once(0);
+    } catch (e) {
+      if (e instanceof HeldSearchError && e.retryable && !signal?.aborted) return once(1);
+      throw e;
     }
   };
 
@@ -157,6 +180,26 @@ class ProviderHttpError extends Error {
   constructor(provider: string, status: number, detail?: string) {
     super(`${provider} ${status}${detail ? `: ${detail}` : ""}`);
     this.httpStatus = status;
+  }
+}
+
+/** خطای پس از خروج درخواست؛ رزرو آزاد نمی‌شود. retryable فقط برای پاسخ قطعی ۵xx است. */
+class HeldSearchError extends Error {
+  constructor(message: string, readonly retryable: boolean) {
+    super(message);
+  }
+}
+
+function budgetedHttpRetry(e: unknown): boolean {
+  return e instanceof ProviderHttpError && e.httpStatus >= 500 && e.httpStatus <= 599;
+}
+
+async function assertProviderConfigured(deps: AppDeps, provider: string): Promise<void> {
+  const key = await readSecret(deps, "discovery.webSearchKey");
+  if (!key) throw new ProviderHttpError("جست‌وجو", 401, "کلید در تنظیمات وارد نشده است");
+  if (provider === "google_cse") {
+    const cx = String(await readSetting(deps.db, "discovery.googleCx")).trim();
+    if (!cx) throw new ProviderHttpError("گوگل", 400, "شناسه cx وارد نشده است");
   }
 }
 

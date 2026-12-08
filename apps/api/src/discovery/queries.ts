@@ -56,6 +56,23 @@ export const resolveQueries = (r: Pick<RequestForQuery, "title" | "product" | "s
   r.searchQueries.length ? cleanQueries(r.searchQueries)
     : cleanQueries([r.title || r.product || "", ...(r.products ?? []).flatMap((p) => [p.name, ...p.keywords.slice(0, 2)])]);
 
+const COMMERCIAL_ROLES = ["تولید", "عمده‌فروشی", "پخش", "تأمین", "واردات", "فروش"] as const;
+
+/** وقتی query_gen جواب ندهد: عنوان حفظ می‌شود و نقش‌های تأمین جایگزین دستهٔ کلی نمی‌شوند. */
+export function relevantFallbackQueries(r: Pick<RequestForQuery, "title" | "product">, count: number): string[] {
+  const title = r.title.trim();
+  const product = (r.product ?? "").trim();
+  const core = title || product;
+  if (!core) return [];
+  const list = [core, ...COMMERCIAL_ROLES.map((role) => `${role} ${core}`)];
+  const coreKey = squashKey(core);
+  const productKey = product ? squashKey(product) : "";
+  if (productKey && productKey !== coreKey && (productKey.includes(coreKey) || coreKey.includes(productKey))) {
+    list.splice(1, 0, product);
+  }
+  return cleanQueries(list, Math.max(1, count));
+}
+
 export function requestForQueryFromNeed(need: NeedContext, searchQueries?: string[]): RequestForQuery {
   const queries = searchQueries ?? need.searchQueries;
   return {
@@ -139,7 +156,7 @@ export async function suggestQueries(
   deps: AppDeps,
   requestId: number,
   r: RequestForQuery,
-  opts: { model?: string; jobId?: number; mode?: SuggestQueriesMode; existing?: string[]; need?: NeedContext } = {},
+  opts: { model?: string; jobId?: number; mode?: SuggestQueriesMode; existing?: string[]; need?: NeedContext; nonce?: string } = {},
 ): Promise<QueryPlan> {
   const vague = await ruleVagueReason(deps, r);
   const mode = opts.mode ?? "replace";
@@ -160,19 +177,27 @@ export async function suggestQueries(
         : defaultCount,
       ...((mode === "complement" || mode === "append_one") && existing.length ? { existingQueries: existing } : {}),
     };
+    const target = userPayload.targetCount as number;
+    const nonce = opts.nonce?.trim();
     try {
       const { reply, usage } = await chatJsonDetailed(deps, "query_gen",
-        queryGenSystem(enhancedQ, userPayload.targetCount as number, mode === "complement" || mode === "append_one"),
+        queryGenSystem(enhancedQ, target, mode === "complement" || mode === "append_one"),
         JSON.stringify(userPayload),
-        { requestId, jobId: opts.jobId, timeoutMs: 30_000, model });
+        {
+          requestId, jobId: opts.jobId, timeoutMs: 18_000, model,
+          ...(nonce ? { budgetIdempotencyKey: `ai|query_gen|r${requestId}|${nonce.slice(0, 40)}` } : {}),
+        });
       const out = reply as { queries?: unknown; specific?: unknown; reason?: unknown };
       const rawList = Array.isArray(out.queries) ? out.queries.filter((q): q is string => typeof q === "string") : [];
       const fresh = cleanQueries(rawList);
-      const queries = (mode === "complement" || mode === "append_one") && existing.length
+      let queries = (mode === "complement" || mode === "append_one") && existing.length
         ? mergeComplementQueries(existing, fresh)
         : mode === "append_one" && existing.length === 0
           ? fresh.slice(0, 1)
           : fresh;
+      if (mode === "replace" && queries.length < target) {
+        queries = mergeComplementQueries(queries, relevantFallbackQueries(r, target));
+      }
       const specific = out.specific !== false && !NOT_SEARCHABLE.has(squashKey(r.title));
       const usageRecordIds = usage.recordId ? [usage.recordId] : undefined;
       const added = mode === "complement" || mode === "append_one"
@@ -180,14 +205,30 @@ export async function suggestQueries(
         : undefined;
       if (queries.length || !specific) {
         return {
-          queries: queries.length ? queries : resolveQueries(r),
-          dimensions: (queries.length ? queries : resolveQueries(r)).map(classifyQueryDimension),
+          queries: queries.length ? queries : relevantFallbackQueries(r, target),
+          dimensions: (queries.length ? queries : relevantFallbackQueries(r, target)).map(classifyQueryDimension),
           specific, reason: typeof out.reason === "string" ? out.reason.slice(0, 300) : null, source: "ai", model, usageRecordIds, added,
         };
       }
-    } catch { /* AI در دسترس نیست */ }
+    } catch (e) {
+      const why = e instanceof Error ? e.message : "هوش مصنوعی پاسخی نداد";
+      const queries = mode === "append_one"
+        ? mergeComplementQueries(existing, relevantFallbackQueries(r, 1)).slice(0, existing.length + 1)
+        : mode === "complement"
+          ? mergeComplementQueries(existing, relevantFallbackQueries(r, target))
+          : relevantFallbackQueries(r, target);
+      return {
+        queries,
+        dimensions: queries.map(classifyQueryDimension),
+        specific: true,
+        reason: `پیشنهاد مدل ناموفق بود (${why}). عبارت‌ها از روی عنوان نیاز ساخته شد.`,
+        source: "rule",
+        added: mode === "complement" || mode === "append_one" ? queries.slice(existing.length) : undefined,
+      };
+    }
   }
-  return { queries: resolveQueries(r), dimensions: resolveQueries(r).map(classifyQueryDimension), specific: !vague, reason: vague, source: "rule" };
+  const fallback = relevantFallbackQueries(r, await readDefaultQueryCount(deps.db));
+  return { queries: fallback.length ? fallback : resolveQueries(r), dimensions: (fallback.length ? fallback : resolveQueries(r)).map(classifyQueryDimension), specific: !vague, reason: vague ?? "هوش مصنوعی در دسترس نیست؛ عبارت‌ها از روی عنوان نیاز ساخته شد", source: "rule" };
 }
 
 export async function prepareQueries(deps: AppDeps, requestId: number, r: RequestForQuery, force = false, opts: { model?: string; jobId?: number } = {}): Promise<QueryPlan> {

@@ -118,13 +118,22 @@ export async function serperBalance(deps: AppDeps): Promise<number | null> {
   return value;
 }
 
-/** تخمین اعتبار جست‌وجوی وب یک کشف: منبع «گوگل» هر عبارت یک جست‌وجو؛ بررسی بک‌لینک ۳ جست‌وجو برای هر کاندید بالا. */
-export async function searchCreditsEstimate(deps: AppDeps, cfg: { sources: { google: boolean } }, googleSearches: number): Promise<{ estimate: number; remaining: number | null; provider: string } | null> {
+/** تخمین اعتبار Serper همین اجرا: عبارت‌های گوگل به‌علاوهٔ آف‌پیج، دیده شدن و یک retry. */
+export async function searchCreditsEstimate(
+  deps: AppDeps,
+  plan: { serper: number; discovery: number; offpage: number; visibility: number; brand: number; retry: number },
+): Promise<{ estimate: number; remaining: number | null; provider: string; discovery: number; offpage: number; visibility: number; brand: number; retry: number } | null> {
   const provider = String(await readSetting(deps.db, "discovery.webSearchProvider"));
-  if (provider === "none") return null;
-  const checkTop = Number(await readSetting(deps.db, "seo.checkTop")) || 0;
-  const estimate = (cfg.sources.google ? Math.max(0, googleSearches) : 0) + checkTop * 3;
-  if (!estimate) return null;
+  if (provider === "none" || plan.serper <= 0) return null;
   const { cap, from } = await searchBudget(deps);
-  return { estimate, remaining: cap ? Math.max(0, cap - (await creditsUsed(deps.db, from))) : null, provider };
+  return {
+    estimate: plan.serper,
+    discovery: plan.discovery,
+    offpage: plan.offpage,
+    visibility: plan.visibility,
+    brand: plan.brand,
+    retry: plan.retry,
+    remaining: cap ? Math.max(0, cap - (await creditsUsed(deps.db, from))) : null,
+    provider,
+  };
 }

@@ -1,13 +1,13 @@
 import { randomBytes } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { sql } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { createDb } from "../db/client";
 import { runMigrations } from "../db/migrate";
 import { seed } from "../db/seed";
 import { rawWebSearch } from "./websearch";
 import { createJobSearchDedupe } from "./job-search-dedupe";
 import { jobCostBreakdown } from "./job-cost";
-import { barterRequests, discoveryJobs, searchUsage } from "../db/schema";
+import { barterRequests, budgetReservations, discoveryJobs, searchUsage } from "../db/schema";
 import type { AppDeps } from "../context";
 import { clearBudgetLedgerProbe } from "./paid-budget-hub";
 
@@ -94,7 +94,8 @@ describe.skipIf(!url)("search_usage migration 0059 diagnostics", () => {
     expect(cost.searchCacheHits).toBe(1);
   });
 
-  it("allows retry after failed dedupe entry is cleared", async () => {
+  it("keeps the first reservation after a dispatched 500 and spends a separate retry", async () => {
+    await db.execute(sql`truncate search_usage`);
     await db.execute(sql`truncate budget_reservations`);
     const jobId = await insertTestJob();
     const dedupe = createJobSearchDedupe();
@@ -104,8 +105,16 @@ describe.skipIf(!url)("search_usage migration 0059 diagnostics", () => {
       if (calls === 1) return new Response("err", { status: 500 });
       return new Response(JSON.stringify({ organic: [] }), { status: 200 });
     });
-    await expect(rawWebSearch(deps, "retry-q", undefined, { purpose: "seo", jobId, searchDedupe: dedupe })).rejects.toThrow();
     await rawWebSearch(deps, "retry-q", undefined, { purpose: "seo", jobId, searchDedupe: dedupe });
     expect(calls).toBe(2);
+    const rows = await db.select().from(budgetReservations).where(eq(budgetReservations.jobId, jobId));
+    expect(rows).toHaveLength(2);
+    const held = rows.find((r) => !r.idempotencyKey.endsWith("|retry"));
+    const retry = rows.find((r) => r.idempotencyKey.endsWith("|retry"));
+    expect(held?.status).toBe("completed");
+    expect(held?.providerDispatchedAt).not.toBeNull();
+    expect(retry?.status).toBe("completed");
+    const usage = await db.select().from(searchUsage).where(eq(searchUsage.jobId, jobId));
+    expect(usage.reduce((s, r) => s + r.credits, 0)).toBe(2);
   });
 });

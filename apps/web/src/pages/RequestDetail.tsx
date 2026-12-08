@@ -228,7 +228,7 @@ export default function RequestDetailPage() {
                     {(r.discovery?.pendingCandidates ?? 0) > 0 ? (
                       <Link to={`/discovery?request=${r.id}`} className="btn-triboon px-5 py-2.5 text-[12.5px]"><Radar size={15} /> مشاهده پیشنهادهای کشف‌شده ({faNum(r.discovery!.pendingCandidates)})</Link>
                     ) : !(r.discovery?.discoveryRunning) && (
-                      <Link to={`/discovery?request=${r.id}`} className="btn-triboon px-5 py-2.5 text-[12.5px]"><Radar size={15} /> شروع کشف تأمین‌کننده</Link>
+                      <Link to={`/discovery?request=${r.id}&prepare=1`} className="btn-triboon px-5 py-2.5 text-[12.5px]"><Radar size={15} /> شروع کشف تأمین‌کننده</Link>
                     )}
                     {r.discovery?.discoveryRunning && (
                       <Link to={`/discovery?request=${r.id}`} className="btn-ghost px-4 py-2 text-[12px] font-extrabold text-vio"><Loader size={14} className="inline animate-spin" /> مشاهده پیشرفت کشف</Link>

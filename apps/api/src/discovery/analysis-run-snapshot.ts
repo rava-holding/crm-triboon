@@ -26,6 +26,10 @@ export async function loadAnalysisAdminLimits(deps: AppDeps): Promise<DiscoveryA
 }
 
 export async function freezeAnalysisExecutionOnConfig(deps: AppDeps, cfg: ScoringConfig): Promise<ScoringConfig> {
+  const run = cfg.discoveryRun;
+  if (run?.analysisExecution && run.analysisMode && run.analysisExecution.mode !== run.analysisMode) {
+    cfg = { ...cfg, discoveryRun: { ...run, analysisExecution: undefined } };
+  }
   if (isAnalysisExecutionFrozen(cfg.discoveryRun)) {
     if (cfg.fetchSites == null && cfg.discoveryRun!.analysisExecution?.fetchSites) {
       return { ...cfg, fetchSites: true };

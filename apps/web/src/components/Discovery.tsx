@@ -6,7 +6,7 @@ import { useNavigate, useSearchParams, Link } from "react-router";
 import { ArrowLeftRight, BarChart3, ChevronDown, CircleAlert, Pencil, Bookmark, CalendarClock, Check, CheckCheck, ClipboardList, Globe, Ban, EyeOff, ListChecks, ListPlus, Loader2, LogOut, Package, Radar, RefreshCw, Search, Undo2, Users, Wallet, X } from "lucide-react";
 import { DiscoveryResultMenu, type DiscoveryMenuItem } from "./DiscoveryResultMenu";
 import { UnpipelineModal } from "./UnpipelineModal";
-import { PRIORITY_LABELS, stageById, isActivePipelineLead, faNum, requestInfoGap, fmtShort, formatJalali, isoToJalali, aiCriteria, compareDiscoveryListItems, compareDiscoveryByRunRank, compareDiscoveryBySalesOpportunity, defaultScoringConfig, DISCOVERY_RANK_LABELS, DISCOVERY_ORIGIN_CARD_LABEL, DISCOVERY_ORIGIN_FILTER_LABEL, hasDiscoveryNeedEvidence, rankByFromMeta, type BarterEligibilityStatus, type DiscoveryActiveOwner, type DiscoveryGoalId, type DiscoveryJobHistoryItem, type DiscoveryLandingDto, type DiscoveryRunMeta, type BarterOrg, type BreakdownItem, type CandidateOrigin, type JobCostDetail, type JobProgress, type CandidateDto, type CompanyProfileDto, type RequestDetailDto, type RequestItemDto, type ScoringOverrides, type SeoAnalysisReport, type SeoBrokenLinkCheckField, type SeoDiscoveryScores, type SeoFacts, type SeoOpenPageScoreField, type SmartSalesRecommendation } from "@triboon/shared";
+import { PRIORITY_LABELS, stageById, isActivePipelineLead, faNum, requestInfoGap, fmtShort, formatJalali, isoToJalali, aiCriteria, compareDiscoveryListItems, compareDiscoveryByRunRank, compareDiscoveryBySalesOpportunity, defaultScoringConfig, DISCOVERY_RANK_LABELS, DISCOVERY_ORIGIN_CARD_LABEL, DISCOVERY_ORIGIN_FILTER_LABEL, hasDiscoveryNeedEvidence, mergeDiscoveryRunIntoOverrides, rankByFromMeta, type BarterEligibilityStatus, type DiscoveryActiveOwner, type DiscoveryAnalysisMode, type DiscoveryGoalId, type DiscoveryJobHistoryItem, type DiscoveryLandingDto, type DiscoveryRunMeta, type BarterOrg, type BreakdownItem, type CandidateOrigin, type JobCostDetail, type JobProgress, type CandidateDto, type CompanyProfileDto, type RequestDetailDto, type RequestItemDto, type ScoringOverrides, type SeoAnalysisReport, type SeoBrokenLinkCheckField, type SeoDiscoveryScores, type SeoFacts, type SeoOpenPageScoreField, type SmartSalesRecommendation } from "@triboon/shared";
 import { api, ApiError } from "../lib/api";
 import { useConfirm } from "./ConfirmDialog";
 import { useApp } from "../lib/store";
@@ -132,6 +132,14 @@ export default function Discovery() {
   // فقط نیازهای باز و در جریان کشف لازم دارند
   const requests = useQuery({ queryKey: ["requests", "picker", "active"], queryFn: () => api<RequestItemDto[]>("/requests?status=active&limit=500") });
   const explicitRequestId = (() => { const p = params.get("request"); if (!p) return null; const n = Number(p); return n > 0 ? n : null; })();
+  const prepareRequestId = useRef<number | null>(null);
+  if (prepareRequestId.current == null && params.get("prepare") === "1" && explicitRequestId) prepareRequestId.current = explicitRequestId;
+  useEffect(() => {
+    if (params.get("prepare") !== "1") return;
+    const next = new URLSearchParams(params);
+    next.delete("prepare");
+    setParams(next, { replace: true });
+  }, [params, setParams]);
   const landing = useQuery({
     queryKey: ["discovery", "landing"],
     queryFn: () => api<DiscoveryLandingDto>("/discovery/landing"),
@@ -607,6 +615,7 @@ export default function Discovery() {
       {showWorkspace && requestId && (
         <WebDiscovery
           requestId={requestId}
+          autoPrepare={prepareRequestId.current === requestId}
           profileId={eff.profile?.id ?? null}
           overrides={overrides}
           q={web}
@@ -1100,6 +1109,7 @@ function markShortageDismissed(requestId: number, jobId: number) {
 
 function WebDiscovery({
   requestId,
+  autoPrepare = false,
   profileId,
   overrides,
   q,
@@ -1108,6 +1118,7 @@ function WebDiscovery({
   onScrollToResults,
 }: {
   requestId: number;
+  autoPrepare?: boolean;
   profileId: number | null;
   overrides: ScoringOverrides;
   q: UseQueryResult<WebState>;
@@ -1136,6 +1147,10 @@ function WebDiscovery({
   const modelsBody = (m: { scoring?: string; profile?: string } = runModels) => (m.scoring || m.profile ? { models: m } : {});
   /** تعداد نتیجهٔ همین اجرا (مودال هزینه)؛ ذخیره نمی‌شود و هر بار به ۲۰ برمی‌گردد */
   const [resultCount, setResultCount] = useState(RESULT_COUNT_DEFAULT);
+  const [analysisMode, setAnalysisMode] = useState<DiscoveryAnalysisMode>(overrides.discoveryRun?.analysisMode ?? "professional");
+  useEffect(() => {
+    if (overrides.discoveryRun?.analysisMode) setAnalysisMode(overrides.discoveryRun.analysisMode);
+  }, [overrides.discoveryRun?.analysisMode]);
   const [shortageJob, setShortageJob] = useState<ShortageJobView | null>(null);
   const [shortageOpen, setShortageOpen] = useState(false);
   const [continueFromJobId, setContinueFromJobId] = useState<number | null>(null);
@@ -1148,8 +1163,16 @@ function WebDiscovery({
     if (webResults && out.sources?.webResults == null) out = { ...out, sources: { ...(out.sources ?? {}), webResults } };
     return out;
   };
-  const planBody = (o: { overrides?: ScoringOverrides; query?: string | null; models?: { scoring?: string; profile?: string }; search?: string[]; webResults?: number; resultCount?: number } = {}) => {
-    const ov = { ...withSearch(o.overrides ?? overrides, o.search, o.webResults), maxResults: o.resultCount ?? resultCount }, qm = o.query === undefined ? queryModel : o.query;
+  const withMode = (ov: ScoringOverrides, mode: DiscoveryAnalysisMode = analysisMode): ScoringOverrides => {
+    const merged = mergeDiscoveryRunIntoOverrides(ov, { analysisMode: mode });
+    const run = merged.discoveryRun ? { ...merged.discoveryRun, analysisMode: mode } : { analysisMode: mode };
+    const { analysisExecution, ...rest } = run;
+    void analysisExecution;
+    return { ...merged, discoveryRun: rest };
+  };
+  const planBody = (o: { overrides?: ScoringOverrides; query?: string | null; models?: { scoring?: string; profile?: string }; search?: string[]; webResults?: number; resultCount?: number; analysisMode?: DiscoveryAnalysisMode } = {}) => {
+    const mode = o.analysisMode ?? analysisMode;
+    const ov = { ...withSearch(withMode(o.overrides ?? overrides, mode), o.search, o.webResults), maxResults: o.resultCount ?? resultCount }, qm = o.query === undefined ? queryModel : o.query;
     return { profileId, ...(qm ? { queryModel: qm } : {}), ...modelsBody(o.models), overrides: ov };
   };
   /** عبارت‌های تغییرکرده اول ذخیره می‌شوند تا همین اجرا و اجراهای بعد با آن‌ها باشد */
@@ -1167,7 +1190,7 @@ function WebDiscovery({
           ...modelsBody(),
           ...(o.acceptedUsd != null ? { acceptedUsd: o.acceptedUsd } : {}),
           ...(continueFromJobId ? { continueFromJobId } : {}),
-          overrides: continueFromJobId ? undefined : { ...withSearch(overrides), maxResults: resultCount },
+          overrides: continueFromJobId ? undefined : { ...withSearch(withMode(overrides)), maxResults: resultCount },
         },
       });
     },
@@ -1187,6 +1210,7 @@ function WebDiscovery({
       // عبارت‌هایی که سرور همین حالا ساخته و ذخیره کرده در مرحلهٔ عبارت‌های مودال پیش‌فرض‌اند
       if (p.queries?.length) setQueryText(p.queries.join("\n"));
       setQueryUsage((p as { queryUsage?: PhrasesCtl["queryUsage"] }).queryUsage ?? null);
+      if (p.querySource === "rule" && p.queryReason) toast(p.queryReason, "info");
       void qc.invalidateQueries({ queryKey: ["discovery", requestId] });
       if (!p.vague && !p.needsConfirm) start.mutate({ force: false }); else setPlan(p);
     },
@@ -1232,7 +1256,7 @@ function WebDiscovery({
   const callSuggest = (mode: "replace" | "complement" | "append_one", existing?: string[]) => api<SuggestOut>(`/discovery/${requestId}/suggest-queries`, {
     method: "POST",
     body: {
-      ...(queryModel ? { model: queryModel } : {}), mode,
+      ...(queryModel ? { model: queryModel } : {}), mode, nonce: String(Date.now()),
       existing: mode === "complement" || mode === "append_one" ? (existing ?? queryText.split("\n").map((l) => l.trim()).filter(Boolean)) : undefined,
     },
   });
@@ -1244,7 +1268,7 @@ function WebDiscovery({
       setVagueReason(r.specific ? null : r.reason ?? "");
       if (mode === "complement" && r.added?.length) toast(`${r.added.length} عبارت تکمیلی اضافه شد`, "success");
       else if (mode === "replace") toast("فهرست عبارت‌ها با پیشنهاد مدل جایگزین شد", "info");
-      if (r.source === "rule") toast("مدل هوش مصنوعی در دسترس نیست؛ عبارت‌ها از روی عنوان و محصول نیاز ساخته شد", "info");
+      if (r.source === "rule") toast(r.reason ?? "عبارت‌ها از روی عنوان نیاز ساخته شد", "info");
     },
     onError: (e) => toast(e instanceof ApiError ? e.message : "پیشنهاد ساخته نشد", "danger"),
   });
@@ -1333,6 +1357,18 @@ function WebDiscovery({
   const hideDiscoverBtn = !!(running && (job?.progress || demoJob));
   const showStage = !!(demoJob || job?.progress);
   const onDiscover = () => (agentMode ? start.mutate({ force: false }) : prepare.mutate());
+  const autoOnce = useRef(false);
+  useEffect(() => {
+    if (!autoPrepare || autoOnce.current || q.isPending) return;
+    if (q.data?.mode === "agent") return;
+    if (q.data?.job?.status === "running" || q.data?.job?.status === "queued") return;
+    autoOnce.current = true;
+    prepare.mutate();
+  }, [autoPrepare, q.isPending, q.data?.mode, q.data?.job?.status]);
+  const changeAnalysisMode = async (mode: DiscoveryAnalysisMode) => {
+    setAnalysisMode(mode);
+    return api<DiscoveryPlanDto>(`/discovery/${requestId}/plan`, { method: "POST", body: planBody({ analysisMode: mode }) });
+  };
 
   return (
     <section className="glass space-y-2.5 rounded-3xl p-4 sm:p-5">
@@ -1395,7 +1431,7 @@ function WebDiscovery({
         onViewResults={() => { closeShortage(); onScrollToResults(); }}
         onContinueFill={shortageJob ? () => fillGapPrepare.mutate(shortageJob.id) : undefined}
       />
-      <DiscoveryPlanModal plan={plan} focusModels={fixModels} starting={start.isPending} phrases={phrases} onSavePhrases={savePhrasesAndReplan} onClose={() => { if (!start.isPending) { setPlan(null); setFixModels(false); setContinueFromJobId(null); } }} onSubmitAnswers={saveBrief} onChangeModels={changeModels} onStart={({ acceptedUsd, force }) => start.mutate({ force, acceptedUsd })} />
+      <DiscoveryPlanModal plan={plan} focusModels={fixModels} starting={start.isPending} phrases={phrases} onSavePhrases={savePhrasesAndReplan} onClose={() => { if (!start.isPending) { setPlan(null); setFixModels(false); setContinueFromJobId(null); } }} onSubmitAnswers={saveBrief} onChangeModels={changeModels} onChangeMode={changeAnalysisMode} onStart={({ acceptedUsd, force }) => start.mutate({ force, acceptedUsd })} />
 
       <Modal open={editOpen} onClose={() => setEditOpen(false)} label="ویرایش عبارت‌های جست‌وجو">
         <div className="space-y-4">

@@ -19,7 +19,7 @@ import { budgetReservations, discoveryJobs, searchUsage } from "../db/schema";
 import { readSetting } from "../routes/settings";
 import { assertSearchBudget, creditsUsed, searchBudget } from "./search-usage";
 import { jobCostBreakdown, jobSpendUsd } from "./job-cost";
-import { spentTodayUsd } from "../ai/llm";
+import { pendingAiReservationUsd, spentTodayAllProvidersUsd, spentTodayUsd } from "../ai/llm";
 
 export { mergeAcceptedUsdIntoEstimate };
 
@@ -122,6 +122,16 @@ export function paidAiMarginalUsdFloor(webPluginResults?: number): number {
   return webN > 0 ? OPENROUTER_WEB_PLUGIN_USD_FLOOR * Math.min(webN, 10) : 0.000002;
 }
 
+/** هزینهٔ هر فراخوانی جست‌وجوی AI از همان آیتم برآوردی که کاربر دیده؛ وگرنه null. */
+export function aiSearchPerCallFromEstimate(estimate: unknown): number | null {
+  const items = (estimate as { items?: { step?: string; usd?: number; calls?: number }[] } | null)?.items;
+  const ai = items?.find((i) => typeof i.step === "string" && i.step.startsWith("ai_search"));
+  const usd = Number(ai?.usd);
+  const calls = Number(ai?.calls);
+  if (!(usd > 0) || !(calls > 0)) return null;
+  return usd / calls;
+}
+
 /** آیا یک فراخوانی با هزینهٔ marginal همان سقف تأییدشدهٔ job را رد می‌کند؟ */
 export async function jobWouldExceedBudgetCap(deps: AppDeps, jobId: number, marginalUsd: number): Promise<boolean> {
   const cap = await jobUsdCap(deps, jobId);
@@ -140,30 +150,41 @@ function dayStartUtc(): Date {
   return start;
 }
 
-const LEDGER_DAILY_SCOPES: BudgetReservationScope[] = ["daily_search", "job_search", "reach_search", "open_pagerank", "job_ai"];
+/** سقف دلاری جست‌وجو فقط اعتبار جست‌وجو است؛ AI و OPR جدا حساب می‌شوند. */
+const SEARCH_LEDGER_SCOPES: BudgetReservationScope[] = ["daily_search", "job_search", "reach_search"];
 
-async function reservedTodaySearchUsdTx(tx: AppDeps["db"]): Promise<number> {
+async function searchLedgerUsdTx(
+  tx: AppDeps["db"],
+  statuses: Array<"in_progress" | "completed">,
+): Promise<number> {
   const start = dayStartUtc();
   const [r] = await tx
     .select({ t: sql<string>`coalesce(sum(${budgetReservations.reservedUsd}), 0)::text` })
     .from(budgetReservations)
     .where(and(
       gte(budgetReservations.createdAt, start),
-      inArray(budgetReservations.status, ["in_progress", "completed"]),
-      inArray(budgetReservations.scope, LEDGER_DAILY_SCOPES),
+      inArray(budgetReservations.status, statuses),
+      inArray(budgetReservations.scope, SEARCH_LEDGER_SCOPES),
     ));
   return Number(r?.t ?? 0);
 }
 
-async function jobPendingReserveUsdTx(tx: AppDeps["db"], jobId: number): Promise<number> {
-  const [r] = await tx
-    .select({ t: sql<string>`coalesce(sum(${budgetReservations.reservedUsd}), 0)::text` })
-    .from(budgetReservations)
-    .where(and(
-      eq(budgetReservations.jobId, jobId),
-      eq(budgetReservations.status, "in_progress"),
-    ));
-  return Number(r?.t ?? 0);
+/** رزرو باز به‌علاوهٔ بیشینهٔ مصرف ثبت‌شده و رزرو تمام‌شده؛ تا یک جست‌وجو دو بار به سقف نخورد. */
+async function searchUsdTowardDailyCap(
+  tx: AppDeps["db"],
+  deps: AppDeps,
+  policy: PaidBudgetPolicy,
+): Promise<number> {
+  const spent = await spentTodaySearchUsd({ ...deps, db: tx }, policy);
+  const open = await searchLedgerUsdTx(tx, ["in_progress"]);
+  const done = await searchLedgerUsdTx(tx, ["completed"]);
+  return Math.max(spent, done) + open;
+}
+
+async function reservedTodaySearchUsdTx(tx: AppDeps["db"]): Promise<number> {
+  const open = await searchLedgerUsdTx(tx, ["in_progress"]);
+  const done = await searchLedgerUsdTx(tx, ["completed"]);
+  return open + done;
 }
 
 async function jobSearchSpendUsdTx(tx: AppDeps["db"], jobId: number, policy: PaidBudgetPolicy): Promise<number> {
@@ -175,6 +196,36 @@ async function jobSearchSpendUsdTx(tx: AppDeps["db"], jobId: number, policy: Pai
   return Number(r?.c ?? 0) * policy.usdPerSearchCredit;
 }
 
+async function jobBudgetUsedUsdTx(
+  tx: AppDeps["db"],
+  policy: PaidBudgetPolicy,
+  jobId: number,
+): Promise<number> {
+  const aiSpend = await jobSpendUsd(tx, jobId);
+  const searchSpend = await jobSearchSpendUsdTx(tx, jobId, policy);
+  const rows = await tx.select({
+    scope: budgetReservations.scope,
+    status: budgetReservations.status,
+    usd: budgetReservations.reservedUsd,
+  }).from(budgetReservations).where(and(
+    eq(budgetReservations.jobId, jobId),
+    inArray(budgetReservations.status, ["in_progress", "completed"]),
+  ));
+  let openSearch = 0;
+  let doneSearch = 0;
+  let openOther = 0;
+  let doneOther = 0;
+  for (const row of rows) {
+    const usd = Number(row.usd ?? 0);
+    const search = (SEARCH_LEDGER_SCOPES as readonly string[]).includes(row.scope);
+    if (search && row.status === "in_progress") openSearch += usd;
+    else if (search) doneSearch += usd;
+    else if (row.status === "in_progress") openOther += usd;
+    else if (row.scope !== "job_ai") doneOther += usd;
+  }
+  return aiSpend + Math.max(searchSpend, doneSearch) + openSearch + openOther + doneOther;
+}
+
 async function assertJobCapInReserveTx(
   tx: AppDeps["db"],
   deps: AppDeps,
@@ -184,10 +235,8 @@ async function assertJobCapInReserveTx(
 ): Promise<void> {
   const cap = await jobUsdCap({ ...deps, db: tx as unknown as AppDeps["db"] }, jobId);
   if (cap <= 0 || reserveUsd <= 0) return;
-  const aiSpend = await jobSpendUsd(tx, jobId);
-  const searchSpend = await jobSearchSpendUsdTx(tx, jobId, policy);
-  const pending = await jobPendingReserveUsdTx(tx, jobId);
-  if (aiSpend + searchSpend + pending + reserveUsd > cap + 1e-9) {
+  const used = await jobBudgetUsedUsdTx(tx, policy, jobId);
+  if (used + reserveUsd > cap + 1e-9) {
     throw new Error("سقف بودجهٔ تأییدشدهٔ این کشف (شامل جست‌وجو) تمام شده است");
   }
 }
@@ -226,9 +275,8 @@ async function assertDailyAndJobSearchCap(
     throw new Error("هزینهٔ احتمالی جست‌وجو نامشخص است؛ رزرو محافظه‌کارانه ممکن نیست");
   }
   if (policy.dailySearchUsdCap > 0 && reserveUsd != null && reserveUsd > 0) {
-    const spent = await spentTodaySearchUsd(deps, policy);
-    const reserved = await reservedTodaySearchUsdTx(deps.db);
-    if (spent + reserved + reserveUsd > policy.dailySearchUsdCap + 1e-9) {
+    const used = await searchUsdTowardDailyCap(deps.db, deps, policy);
+    if (used + reserveUsd > policy.dailySearchUsdCap + 1e-9) {
       throw new Error("سقف دلاری روزانهٔ جست‌وجوی وب تمام شده است");
     }
   }
@@ -260,12 +308,12 @@ async function assertCapBeforeReserveTx(
   txDeps: AppDeps,
   deps: AppDeps,
   policy: PaidBudgetPolicy,
-  row: { scope: BudgetReservationScope; reservedUsd: number; jobId?: number | null },
+  row: { scope: BudgetReservationScope; reservedUsd: number; jobId?: number | null; idempotencyKey?: string },
 ): Promise<void> {
-  if (policy.dailySearchUsdCap > 0 && row.reservedUsd > 0) {
-    const spent = await spentTodaySearchUsd(txDeps, policy);
-    const reserved = await reservedTodaySearchUsdTx(tx);
-    if (spent + reserved + row.reservedUsd > policy.dailySearchUsdCap + 1e-9) {
+  const searchScope = (SEARCH_LEDGER_SCOPES as readonly string[]).includes(row.scope);
+  if (policy.dailySearchUsdCap > 0 && row.reservedUsd > 0 && searchScope) {
+    const used = await searchUsdTowardDailyCap(tx, txDeps, policy);
+    if (used + row.reservedUsd > policy.dailySearchUsdCap + 1e-9) {
       throw new Error("سقف دلاری روزانهٔ جست‌وجوی وب تمام شده است");
     }
   }
@@ -275,9 +323,9 @@ async function assertCapBeforeReserveTx(
   if (row.scope === "job_ai" && row.reservedUsd > 0) {
     const cfgCap = Number(await readSetting(txDeps.db, "ai.dailyCostCapUsd"));
     if (cfgCap > 0) {
-      const spentAi = await spentTodayUsd(tx);
-      const reservedLedger = await reservedTodaySearchUsdTx(tx);
-      if (spentAi + reservedLedger + row.reservedUsd >= cfgCap) {
+      const spentAi = await spentTodayAllProvidersUsd(tx);
+      const reservedAi = await pendingAiReservationUsd(tx, row.idempotencyKey);
+      if (spentAi + reservedAi + row.reservedUsd >= cfgCap) {
         throw new Error("سقف هزینهٔ روزانهٔ هوش مصنوعی پر شده است");
       }
     }
@@ -497,6 +545,7 @@ export async function releaseBudgetReservation(
     eq(budgetReservations.idempotencyKey, idempotencyKey),
     eq(budgetReservations.leaseToken, leaseToken),
     eq(budgetReservations.status, "in_progress"),
+    isNull(budgetReservations.providerDispatchedAt),
   )).returning({ idempotencyKey: budgetReservations.idempotencyKey });
   return rows.length > 0;
 }

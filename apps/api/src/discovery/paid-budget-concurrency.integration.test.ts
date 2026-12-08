@@ -8,7 +8,7 @@ import { PAID_BUDGET_SETTING_KEYS } from "@triboon/shared";
 import { createDb } from "../db/client";
 import { runMigrations } from "../db/migrate";
 import { seed } from "../db/seed";
-import { barterRequests, discoveryJobs, budgetReservations } from "../db/schema";
+import { barterRequests, discoveryJobs, budgetReservations, searchUsage } from "../db/schema";
 import {
   clearBudgetLedgerProbe,
   finalizeBudgetReservation,
@@ -135,6 +135,23 @@ describe.skipIf(!url)("paid budget reservation concurrency", () => {
     expect(isBudgetReserveOwner(again)).toBe(true);
     const [row] = await db.select().from(budgetReservations).where(eq(budgetReservations.idempotencyKey, key));
     expect(row?.status).toBe("in_progress");
+  });
+
+  it("does not count a completed search twice when usage is already recorded", async () => {
+    const jobId = await createJob({ usdMax: 1, acceptedUsd: 1 });
+    const key = `both|${randomBytes(4).toString("hex")}`;
+    const acq = await reserveBudgetReservation(deps, { idempotencyKey: key, scope: "job_search", reservedUsd: 0.004, credits: 2, jobId });
+    expect(isBudgetReserveOwner(acq)).toBe(true);
+    await finalizeBudgetReservation(deps, key, 0.004, (acq as { kind: "owner"; leaseToken: string }).leaseToken);
+    await db.insert(searchUsage).values({ provider: "serper", purpose: "discovery", query: "q", credits: 2, ok: true, jobId });
+    const again = await reserveBudgetReservation(deps, {
+      idempotencyKey: `both2|${randomBytes(4).toString("hex")}`,
+      scope: "job_search",
+      reservedUsd: 0.004,
+      credits: 2,
+      jobId,
+    });
+    expect(isBudgetReserveOwner(again)).toBe(true);
   });
 
   it("spent reservations still count toward the daily cap", async () => {
