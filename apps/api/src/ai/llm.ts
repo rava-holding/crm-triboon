@@ -86,6 +86,8 @@ export async function pendingAiReservationUsd(db: Db, exceptKey?: string): Promi
 }
 
 const LIGHT_AI_PURPOSES = new Set(["request_suggest", "query_gen", "clarify", "catalog_tag"]);
+/** جست‌وجوی وب با AI؛ fallback ناگهانی به مدل OpenRouter بدون وب‌سرچ ممنوع */
+const WEB_SEARCH_PURPOSES = new Set(["ai_search"]);
 
 /** JSON را از پاسخ مدل بیرون می‌کشد (با یا بدون ‎```json). */
 export function parseJsonReply(text: string): unknown {
@@ -140,6 +142,9 @@ export async function chatJsonDetailed(deps: AppDeps, purpose: string, system: s
     if (!(await openRouterConfig(deps))) throw e;
     // اعتبار یا کلید ارائه‌دهنده تمام شده: غیرفعالش می‌کنیم تا درخواست‌های بعدی مستقیم سراغ OpenRouter بروند
     if (e.status === 401 || e.status === 402 || (e.status === 403 && /credit|quota|balance|insufficient|اعتبار/i.test(e.message))) await markProviderExhausted(deps, provider.id, e.message);
+    const { noteProviderCircuitFailure } = await import("./provider-circuit");
+    await noteProviderCircuitFailure(deps, provider.id, purpose, e.status, e.message);
+    if (WEB_SEARCH_PURPOSES.has(purpose) && (e.blocked || e.status === 403 || e.status === 401)) throw e;
     // همین درخواست بدون وقفه با OpenRouter تکرار می‌شود (opts.model اگر باشد شناسهٔ OpenRouter است)
     // opts.model اگر شناسهٔ خود ارائه‌دهنده است (مثل gpt-6-luna) روی OpenRouter وجود ندارد؛ در این حالت مدل پیش‌فرض OpenRouter استفاده می‌شود
     const fb = opts.model && Object.values(provider.models).includes(opts.model) ? { ...opts, model: undefined } : opts;
@@ -289,7 +294,7 @@ async function chatJsonCompatible(deps: AppDeps, p: AiProviderRoute, purpose: st
   const errMsg = typeof data?.error === "string" ? data.error : data?.error?.message;
   if (!res.ok) {
     const detail = errMsg ?? raw.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim().slice(0, 160);
-    const err = new AiError(friendlyAiError(res.status, model, detail, p.name), false, res.status);
+    const err = new AiError(friendlyAiError(res.status, model, detail, p.name), res.status === 403, res.status);
     err.retryable = res.status === 502 || res.status === 503 || res.status === 504 || res.status === 429;
     if (res.status === 429) {
       const ra = Number(res.headers.get("retry-after"));

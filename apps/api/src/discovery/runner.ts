@@ -10,6 +10,7 @@ import { aiCriteria, applyOverrides, emptyDiscoveryRejectStats, needsSiteText, p
 import { attachScoreEngineV3ForRanked, isScoringEngineV3Enabled } from "../scoring/attach-score-engine-v3";
 import { loadProfile } from "../scoring/profiles";
 import { aiConfig, queryModelOverride } from "../ai/llm";
+import { isProviderCircuitOpen, providerCircuitReason } from "../ai/provider-circuit";
 import { providerModel } from "../ai/providers";
 import { searchWithAiModel } from "./aisearch";
 import { blockedSearchModels } from "./availability";
@@ -546,17 +547,21 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
     log("جست‌وجوی هوش مصنوعی: بودجهٔ هزینهٔ این کشف تمام شده است");
     log(stopMessageFa("budget"));
   };
+  const aiCfgEarly = await aiConfig(deps);
   if (src.ai) {
-    if (!src.aiModels.length) log("جست‌وجوی هوش مصنوعی روشن است ولی مدلی انتخاب نشده");
-    else if (!(await aiConfig(deps))) log("جست‌وجوی هوش مصنوعی: کلید یا مدل هوش مصنوعی در تنظیمات وارد نشده است");
-    else if (await overBudget()) markAiBudgetStop();
+    if (!src.aiModels.length && !aiCfgEarly?.provider) log("جست‌وجوی هوش مصنوعی روشن است ولی مدلی انتخاب نشده");
+    else if (!aiCfgEarly) log("جست‌وجوی هوش مصنوعی: کلید یا مدل هوش مصنوعی در تنظیمات وارد نشده است");
+    else if (aiCfgEarly.provider && isProviderCircuitOpen(aiCfgEarly.provider.id, "ai_search")) {
+      const why = providerCircuitReason(aiCfgEarly.provider.id, "ai_search");
+      log(`جست‌وجوی هوش مصنوعی (${aiCfgEarly.provider.name}) موقتاً قطع است${why ? `: ${why}` : ""}؛ جست‌وجوی Serper/Google و تحلیل‌های مستقل ادامه می‌یابند`);
+    } else if (await overBudget()) markAiBudgetStop();
     else if (await jobWouldExceedBudgetCap(deps, jobId, aiSearchPerCallFromEstimate(job.estimate) ?? paidAiMarginalUsdFloor(0))) markAiBudgetStop();
     else if (marginalAiBreachesBudget(await jobSpendUsd(db, jobId), budgetUsd, marginalAiUsd)) markAiBudgetStop();
     else {
       aiNeed = { ...jobNeed, searchQueries: runQueries };
       // با ارائه‌دهندهٔ سفارشی فعال همهٔ مدل‌ها به یک مدل جست‌وجوی او می‌رسند؛ چند اجرای یکسان فقط هزینه است
       // و نام منبع (که روی کارت‌ها و کشو دیده می‌شود) همان مدل واقعی جست‌وجوی ارائه‌دهنده است، نه شناسهٔ OpenRouter پروفایل
-      const pv = (await aiConfig(deps))?.provider;
+      const pv = aiCfgEarly.provider;
       const models = pv ? [providerModel(pv, "search")] : src.aiModels;
       for (const m of models) tasks.push(aiTask(m));
     }
@@ -608,28 +613,44 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
     if (!error) await db.update(discoveryJobs).set({ checkpoint: sql`jsonb_set(coalesce(${discoveryJobs.checkpoint}, '{"sources":{}}'::jsonb), ARRAY['sources', ${t.key}]::text[], ${JSON.stringify({ found, ms })}::jsonb, true)` }).where(mine).catch(() => undefined);
     return found;
   };
-  const settled = await Promise.allSettled(tasks.map(runTask));
-  checkpoint();
+  const nonAiTasks = tasks.filter((t) => t.group !== "ai");
+  const aiTasksList = tasks.filter((t) => t.group === "ai");
   const found: FoundShop[] = [];
-  for (const r of settled) if (r.status === "fulfilled") found.push(...r.value);
+  const collect = (settled: PromiseSettledResult<FoundShop[]>[]) => {
+    for (const r of settled) if (r.status === "fulfilled") found.push(...r.value);
+  };
+  if (nonAiTasks.length) collect(await Promise.allSettled(nonAiTasks.map(runTask)));
+  checkpoint();
+  const googleLive = src.google && outcomes.get("google") === null;
+  if (aiTasksList.length) {
+    if (googleLive) log("نتایج Serper/Google آماده است؛ جست‌وجوی هوش مصنوعی با مهلت محدود ادامه می‌یابد");
+    const aiCapMs = googleLive
+      ? Number(process.env.DISCOVERY_AI_AFTER_GOOGLE_MS ?? 45_000)
+      : aiSourceDeadlineMs();
+    for (const t of aiTasksList) t.timeoutMs = Math.min(t.timeoutMs, aiCapMs);
+    collect(await Promise.allSettled(aiTasksList.map(runTask)));
+  }
   runStats.rawHits += found.length;
 
-  // جایگزینی مدل مسدود: اگر هیچ مدل جست‌وجوی هوش مصنوعی جواب نداد و دلیلش ۴۰۳ (مسدود از این سرور) بود،
-  // یک بار با مدل سبک سیستم و بعد مدل اصلی (که پیش‌تر امتحان نشده و مسدود شناخته نیست) دوباره جست‌وجو می‌کنیم.
   const aiTasks = tasks.filter((t) => t.group === "ai");
+  const nonAiOk = tasks.some((t) => t.group !== "ai" && outcomes.get(t.key) === null);
   const blockedKeys = aiTasks.filter((t) => /403|۴۰۳/.test(outcomes.get(t.key) ?? ""));
-  if (aiNeed && blockedKeys.length && !aiTasks.some((t) => outcomes.get(t.key) === null) && !(await overBudget())) {
-    const known = await blockedSearchModels(db);
-    const tried = new Set(aiTasks.map((t) => t.key.slice(3)));
-    const options = [...new Set([await queryModelOverride(deps), (await aiConfig(deps))?.model].filter((m): m is string => !!m && !tried.has(m) && !known.has(m)))];
-    for (const fb of options) {
-      checkpoint();
-      log(`مدل «${blockedKeys[0].key.slice(3)}» از این سرور مسدود بود؛ با «${fb}» دوباره جست‌وجو می‌شود`);
-      const task = aiTask(fb);
-      tasks.push(task);
-      await publishPlanned();
-      found.push(...await runTask(task));
-      if (outcomes.get(task.key) === null) break; // جواب داد؛ لازم نیست مدل بعدی را امتحان کنیم
+  if (aiNeed && blockedKeys.length && !aiTasks.some((t) => outcomes.get(t.key) === null)) {
+    if (nonAiOk) log("جست‌وجوی هوش مصنوعی ناموفق بود؛ نتایج Serper/Google و منابع دیگر نگه داشته می‌شوند");
+    else if (aiCfgEarly?.provider) log("جست‌وجوی هوش مصنوعی ارائه‌دهندهٔ فعال ناموفق بود؛ بدون جایگزین ناسازگار تکرار نمی‌شود");
+    else if (!(await overBudget())) {
+      const known = await blockedSearchModels(db);
+      const tried = new Set(aiTasks.map((t) => t.key.slice(3)));
+      const options = [...new Set([await queryModelOverride(deps), (await aiConfig(deps))?.model].filter((m): m is string => !!m && !tried.has(m) && !known.has(m)))];
+      for (const fb of options) {
+        checkpoint();
+        log(`مدل «${blockedKeys[0]!.key.slice(3)}» از این سرور مسدود بود؛ با «${fb}» دوباره جست‌وجو می‌شود`);
+        const task = aiTask(fb);
+        tasks.push(task);
+        await publishPlanned();
+        found.push(...await runTask(task));
+        if (outcomes.get(task.key) === null) break;
+      }
     }
   }
 
@@ -644,7 +665,15 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   await tracker.flush();
   // مهم‌ترین مرحله شکست خورد (همهٔ منبع‌ها خطا دادند): ادامه دادن فقط هزینه می‌کند و نتیجهٔ نصفه می‌دهد؛ کشف همین‌جا متوقف می‌شود
   if (tasks.length && !okSources && !budgetSearchFail && adaptiveStop !== "budget") {
-    log("جست‌وجوی گوگل (هوشمند) برای همهٔ عبارت‌ها ناموفق بود؛ جزئیات فنی در گزارش همین منبع است.");
+    const aiOnly403 = aiTasks.length > 0
+      && nonAiTasks.length === 0
+      && aiTasks.every((t) => /403|۴۰۳/.test(outcomes.get(t.key) ?? ""));
+    if (aiOnly403) {
+      await db.update(discoveryJobs).set({
+        checkpoint: sql`coalesce(${discoveryJobs.checkpoint}, '{}'::jsonb) || '{"providerSearchFatal":true}'::jsonb`,
+      }).where(mine).catch(() => undefined);
+    }
+    log("همهٔ منبع‌های جست‌وجوی فعال برای این اجرا ناموفق بودند؛ جزئیات فنی در گزارش همین منبع است.");
     throw new Error("جست‌وجوی وب در همهٔ منبع‌ها خطا داد؛ کشف متوقف شد.");
   }
 

@@ -53,6 +53,7 @@ export interface DiscoveryPlanDto {
   analysisExecution?: DiscoveryAnalysisExecution | null;
   discoveryGoal?: DiscoveryGoalId | null;
   discoveryRankBy?: DiscoveryRankBy | null;
+  activeSources?: { google: boolean; aiSearch: boolean; torob: boolean; emalls: boolean; web: boolean };
   /** دلیل نامناسب بودن هر مدل جست‌وجو (از اجرای قبلی) */
   modelProblems?: Record<string, string>;
 }
@@ -123,7 +124,7 @@ export function DiscoveryPlanModal({ plan, starting, phrases, focusModels = fals
   }
 
   return (
-    <Modal open={!!plan} onClose={onClose} label="آماده‌سازی کشف هوشمند">
+    <Modal open={!!plan} onClose={onClose} label="آماده‌سازی کشف هوشمند" fixedChrome>
       {step === "questions" && q ? (
         <div className="space-y-4">
           <header className="space-y-1 pe-10">
@@ -171,8 +172,11 @@ export function DiscoveryPlanModal({ plan, starting, phrases, focusModels = fals
           }} />
           <PhraseEditor ctl={phrases} autoFocus />
           {p.querySource === "rule" && p.queryReason && <p className="rounded-xl bg-gold/12 px-3 py-2 text-[11.5px] font-bold leading-6 text-gold-deep">{p.queryReason}</p>}
-          {p.searchCredits && (p.searchCredits.offpage || p.searchCredits.visibility) ? (
-            <p className="text-[10.5px] font-bold leading-5 text-mist">اعتبار جست‌وجو جدا از شمارش عبارت‌های گوگل است: عبارت {faNum(p.queryUsage?.google ?? 0)} · آف‌پیج {faNum(p.searchCredits.offpage ?? 0)} · دیده شدن {faNum(p.searchCredits.visibility ?? 0)}</p>
+          {p.queryUsage ? (
+            <p className="text-[10.5px] font-bold leading-5 text-mist">
+              Serper/Google: {faNum(p.queryUsage.google)} عبارت · جست‌وجوی وب AI: {faNum(p.queryUsage.ai)} عبارت
+              {p.searchCredits && (p.searchCredits.offpage || p.searchCredits.visibility) ? <> · آف‌پیج {faNum(p.searchCredits.offpage ?? 0)} · دیده‌شدن {faNum(p.searchCredits.visibility ?? 0)}</> : null}
+            </p>
           ) : null}
           {error && <p className="rounded-xl bg-rose-soft/10 px-3 py-2 text-[11.5px] font-bold text-rose-deep">{error}</p>}
           <FormActions>
@@ -252,9 +256,11 @@ function CostStep({ plan, focusModels, starting, skippedAll, onClose, onChangeMo
 
       {plan.analysisMode && (
         <div className="rounded-2xl border border-navy/10 bg-surface/50 p-3.5 text-[11px] font-bold leading-6 text-navy">
-          <ModePicker mode={plan.analysisMode} disabled={starting || recalc || !onChangeMode} onPick={(mode) => { if (onChangeMode && mode !== plan.analysisMode) void onChangeMode(mode); }} />
-          <p className="mt-2 font-black text-navy-deep">حالت کشف: {DISCOVERY_ANALYSIS_MODE_LABELS[plan.analysisMode]}</p>
+          <p className="font-black text-navy-deep">حالت کشف: {DISCOVERY_ANALYSIS_MODE_LABELS[plan.analysisMode]}</p>
           <p className="mt-1 text-mist">{DISCOVERY_ANALYSIS_MODE_UI[plan.analysisMode].depth}</p>
+          {onChangeMode && (
+            <p className="mt-2 text-[10.5px] text-mist">برای تغییر حالت (سریع/استاندارد/حرفه‌ای) به مرحلهٔ عبارت‌های جست‌وجو برگردید.</p>
+          )}
           <dl className="mt-2 grid gap-1.5 sm:grid-cols-2">
             <div><dt className="text-mist">تأمین‌کننده هدف</dt><dd>{faNum(plan.resultCount ?? RESULT_COUNT_DEFAULT)}</dd></div>
             {plan.discoveryGoal && <div><dt className="text-mist">هدف</dt><dd>{DISCOVERY_GOAL_LABELS[plan.discoveryGoal] ?? plan.discoveryGoal}</dd></div>}
@@ -275,6 +281,18 @@ function CostStep({ plan, focusModels, starting, skippedAll, onClose, onChangeMo
             {plan.blockedModels.map((m) => <span key={m} className="block"><b dir="ltr">{shortModel(m)}</b>: {plan.modelProblems?.[m] ?? "دفعهٔ قبل در جست‌وجو شکست خورد"}.</span>)}
             با این مدل احتمالاً نتیجه‌ای نمی‌گیرید و هزینه‌اش را می‌دهید. در «تغییر مدل‌ها» مدل دیگری برای جست‌وجوی فروشگاه انتخاب کنید (مثلاً <span dir="ltr">gemini-2.5-flash</span>).
           </span>
+        </p>
+      )}
+      {plan.activeSources && (
+        <p className="rounded-xl bg-surface/60 px-3 py-2 text-[11px] font-bold leading-5 text-navy">
+          منابع فعال این اجرا:
+          {plan.activeSources.google ? " Serper/Google" : ""}
+          {plan.activeSources.aiSearch ? " · جست‌وجوی وب AI" : ""}
+          {plan.activeSources.torob ? " · ترب" : ""}
+          {plan.activeSources.emalls ? " · ایمالز" : ""}
+          {plan.activeSources.web ? " · Exa" : ""}
+          {!plan.activeSources.google && !plan.activeSources.aiSearch && !plan.activeSources.torob && !plan.activeSources.emalls && !plan.activeSources.web ? " هیچ‌کدام" : ""}
+          {plan.queryUsage ? <span className="mt-1 block text-[10.5px] font-bold text-mist">عبارت Serper {faNum(plan.queryUsage.google)} · عبارت AI {faNum(plan.queryUsage.ai)}</span> : null}
         </p>
       )}
       {plan.searchCredits && (
@@ -301,15 +319,18 @@ function CostStep({ plan, focusModels, starting, skippedAll, onClose, onChangeMo
             <p className="mt-1 text-[11px] font-bold text-navy">بودجهٔ پیشنهادی برای تکمیل همین کشف: <b dir="ltr">{fmtUsd(e.usdTypical)}</b></p>
             <p className="mt-1 text-[10px] font-bold text-mist/80">{e.basis === "history" ? "بر اساس مصرف واقعی کشف‌های قبلی، به‌علاوهٔ جست‌وجو و تحلیل SEO" : "بر اساس قیمت مدل‌ها و تعرفهٔ جست‌وجو؛ جست‌وجو و SEO جداگانه در فهرست پایین است"}</p>
           </div>
-          <ul className="divide-y divide-navy/8 rounded-2xl border border-navy/10 text-[11.5px] font-bold">
-            {e.items.map((it) => (
-              <li key={it.step} className="flex items-center gap-2 px-3 py-2">
-                <span className="min-w-0 flex-1 truncate text-navy">{it.label}{it.step.startsWith("ai_search:") ? "" : <span className="ms-1 text-mist">· {shortModel(it.model)}</span>}</span>
-                {it.calls > 1 && <span className="text-[10px] text-mist">{faNum(it.calls)} بار</span>}
-                <span className="shrink-0 text-navy-deep" dir="ltr">{fmtUsd(it.usd)}</span>
-              </li>
-            ))}
-          </ul>
+          <details className="rounded-2xl border border-navy/10 text-[11.5px] font-bold open:bg-surface/20">
+            <summary className="cursor-pointer list-none px-3 py-2.5 text-[12px] font-extrabold text-navy">جزئیات ردیف‌های هزینه (AI، جست‌وجو، SEO، رزرو)</summary>
+            <ul className="divide-y divide-navy/8 border-t border-navy/10">
+              {e.items.map((it) => (
+                <li key={it.step} className="flex items-center gap-2 px-3 py-2">
+                  <span className="min-w-0 flex-1 truncate text-navy">{it.label}{it.step.startsWith("ai_search:") ? "" : <span className="ms-1 text-mist">· {shortModel(it.model)}</span>}</span>
+                  {it.calls > 1 && <span className="text-[10px] text-mist">{faNum(it.calls)} بار</span>}
+                  <span className="shrink-0 text-navy-deep" dir="ltr">{fmtUsd(it.usd)}</span>
+                </li>
+              ))}
+            </ul>
+          </details>
           {plan.dailyCapRemainingUsd != null && (
             <p className={`rounded-xl px-3 py-2 text-[11px] font-bold ${overCap ? "bg-gold/12 text-gold-deep" : "bg-surface/60 text-mist"}`}>
               {overCap ? "ممکن است به سقف هزینهٔ امروز برسد و بعضی مرحله‌ها اجرا نشوند. " : ""}باقی‌ماندهٔ سقف روزانهٔ هوش مصنوعی: <b dir="ltr">{fmtUsd(plan.dailyCapRemainingUsd)}</b>

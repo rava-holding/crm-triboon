@@ -16,8 +16,8 @@ export const maxShopsFor = (webResults: number) => Math.min(60, Math.max(15, Mat
 const PHRASE_PARALLEL = 4;
 /** سرویس‌های سازگار با OpenAI (مثل starimg) با چند وب‌سرچ هم‌زمان کند می‌شوند و بالای ~۶۰ ثانیه اتصال را می‌برند؛ پس کم‌تر هم‌زمان و با مهلت بلندتر */
 const PROVIDER_PARALLEL = 2;
-const PROVIDER_BUDGET_MS = 200_000;
-const PROVIDER_CALL_MS = 110_000;
+const PROVIDER_BUDGET_MS = () => Number(process.env.DISCOVERY_PROVIDER_AI_BUDGET_MS ?? 120_000);
+const PROVIDER_CALL_MS = () => Number(process.env.DISCOVERY_PROVIDER_AI_CALL_MS ?? 75_000);
 /** سقف عبارت‌هایی که هر مدل جست‌وجو می‌کند؛ هر عبارت یک پرسش جدا با وب‌سرچ (هزینهٔ دلاری) است. */
 export const AI_MAX_PHRASES = 8;
 /** بودجهٔ زمانی کل جست‌وجوی یک مدل؛ عبارتی که تا آن موقع جواب نداد رها می‌شود و نتیجهٔ بقیه می‌ماند */
@@ -68,7 +68,7 @@ export async function searchWithAiModel(deps: AppDeps, model: string, need: Need
   const next = { i: 0 };
   const viaProvider = !!(await aiConfig(deps))?.provider;
   const budget = new AbortController();
-  const timer = setTimeout(() => budget.abort(new AiError("مهلت جست‌وجوی این عبارت تمام شد")), viaProvider ? Math.max(aiBudgetMs(), PROVIDER_BUDGET_MS) : aiBudgetMs());
+  const timer = setTimeout(() => budget.abort(new AiError("مهلت جست‌وجوی این عبارت تمام شد")), viaProvider ? Math.max(aiBudgetMs(), PROVIDER_BUDGET_MS()) : aiBudgetMs());
   const sig = extra.signal ? AbortSignal.any([extra.signal, budget.signal]) : budget.signal;
   const worker = async () => {
     while (next.i < phrases.length) {
@@ -117,7 +117,7 @@ async function searchOnce(deps: AppDeps, model: string, need: NeedContext, queri
     ...(enhanced ? { searchProfile: profile, strategyHint: strategyHintForPrompt(profile) } : {}),
   });
   const { reply, citations: rawCitations, usage } = await chatJsonDetailed(deps, "ai_search", system, user, {
-    model, requestId, jobId: extra.jobId, signal: extra.signal, timeoutMs: extra.viaProvider ? PROVIDER_CALL_MS : 75_000, jsonMode: false, plugins: [{ id: "web", max_results: extra.webResults }],
+    model, requestId, jobId: extra.jobId, signal: extra.signal, timeoutMs: extra.viaProvider ? PROVIDER_CALL_MS() : 75_000, jsonMode: false, plugins: [{ id: "web", max_results: extra.webResults }],
   });
   const citations = normalizeCitations(rawCitations);
   extra.onCost?.(usage.costUsd);

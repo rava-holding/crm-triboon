@@ -29,6 +29,7 @@ import { loadNeedForManualRescore, needChangedSubstantially, readJobNeedSnapshot
 import { suggestFromLeads } from "../catalog/tagging";
 import { MAX_QUERIES } from "../discovery/queries";
 import { prepareDiscoveryJobSnapshot } from "../discovery/analysis-run-snapshot";
+import { applyDiscoverySourceDefaults } from "../discovery/source-defaults";
 import { attachSeoFacts } from "../scoring/seo";
 import { attachSeoDiscoveryScores } from "../scoring/seo-discovery-scores";
 import { attachScoreEngineV3ForRanked } from "../scoring/attach-score-engine-v3";
@@ -165,7 +166,8 @@ export function discoveryRoutes(deps: AppDeps) {
         }
         overrides = undefined;
       } else {
-        runCfg = await prepareDiscoveryJobSnapshot(deps, applyOverrides(sanitizeConfig(profile.config), overrides as ScoringOverrides | undefined));
+        const merged = applyOverrides(sanitizeConfig(profile.config), overrides as ScoringOverrides | undefined);
+        runCfg = await prepareDiscoveryJobSnapshot(deps, await applyDiscoverySourceDefaults(deps, merged, overrides));
       }
       await assertUsableSources(deps, runCfg);
       const seedQueries = resolveQueries(forQuery);
@@ -228,7 +230,8 @@ export function discoveryRoutes(deps: AppDeps) {
         continueUsesPriorSettings = true;
         overrides = undefined;
       } else {
-        cfg = await prepareDiscoveryJobSnapshot(deps, applyOverrides(sanitizeConfig((await loadProfile(db, profileId)).config), overrides as ScoringOverrides | undefined));
+        const merged = applyOverrides(sanitizeConfig((await loadProfile(db, profileId)).config), overrides as ScoringOverrides | undefined);
+        cfg = await prepareDiscoveryJobSnapshot(deps, await applyDiscoverySourceDefaults(deps, merged, overrides));
       }
       await assertUsableSources(deps, cfg);
       const problems = await searchModelProblems(db);
@@ -268,6 +271,13 @@ export function discoveryRoutes(deps: AppDeps) {
         models: pv ? { query: pvModel("query_gen"), scoring: pvModel("discovery_score"), profile: pvModel("company_profile") } : { query: queryModel ?? (await queryModelOverride(deps)) ?? (await aiConfig(deps))?.model ?? null, scoring: models?.scoring ?? (await aiConfig(deps))?.model ?? null, profile: models?.profile ?? (await queryModelOverride(deps)) ?? (await aiConfig(deps))?.model ?? null },
         searchModels: pv ? (cfg.sources.ai ? [pvModel("ai_search")] : []) : cfg.sources.ai ? cfg.sources.aiModels : [],
         webResults: cfg.sources.webResults ?? WEB_RESULTS_DEFAULT,
+        activeSources: {
+          google: !!cfg.sources.google,
+          aiSearch: !!(cfg.sources.ai && (cfg.sources.aiModels.length > 0 || pv)),
+          torob: !!cfg.sources.torob,
+          emalls: !!(cfg.sources.emalls && (await readSetting(db, "discovery.emallsEnabled"))),
+          web: !!(cfg.sources.web && reachOn),
+        },
         // مدل‌های جست‌وجوی این اجرا که دفعهٔ قبل از این سرور ۴۰۳ گرفتند
         blockedModels: pv ? [] : cfg.sources.ai ? cfg.sources.aiModels.filter((m) => problems.has(m)) : [],
         modelProblems: Object.fromEntries(!pv && cfg.sources.ai ? cfg.sources.aiModels.filter((m) => problems.has(m)).map((m) => [m, problems.get(m)!]) : []),

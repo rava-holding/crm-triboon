@@ -96,7 +96,7 @@ describe.skipIf(!url)("creatine discovery e2e", () => {
 
     const overrides = {
       maxResults: 5,
-      sources: { ai: true, aiModels: ["gpt-6-luna"], google: false, torob: false, emalls: false, web: false, custom: false },
+      sources: { ai: true, aiModels: ["gpt-6-luna"], google: true, torob: false, emalls: false, web: false, custom: false },
       discoveryRun: { analysisMode: "professional" },
     };
     const plan = await json(await req(`/api/discovery/${requestId}/plan`, { method: "POST", cookie: admin, body: { overrides } }));
@@ -104,7 +104,7 @@ describe.skipIf(!url)("creatine discovery e2e", () => {
     expect(plan.queries.length).toBeGreaterThanOrEqual(7);
     expect(plan.queries[0]).toBe("کراتین");
     expect(plan.queries.some((q: string) => q === "دارو")).toBe(false);
-    expect(plan.queryUsage.google).toBe(0);
+    expect(plan.queryUsage.google).toBeGreaterThan(0);
     expect(plan.queryUsage.ai).toBeGreaterThanOrEqual(7);
     expect(plan.needsConfirm).toBe(true);
     const steps = (plan.estimate.items as { step: string; usd: number; calls: number }[]).map((i) => i.step);

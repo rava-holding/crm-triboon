@@ -186,6 +186,7 @@ export function useRequestCatalogSuggest(opts: {
 
   const onTitleChange = (v: string) => {
     suggestSeq.current += 1;
+    suggest.reset();
     titleRef.current = v;
     setTitle(v);
     if (v.trim() !== titleAtBlur.current.trim()) {
@@ -195,7 +196,7 @@ export function useRequestCatalogSuggest(opts: {
       attemptRef.current = 0;
     }
     clearDebounce();
-    if (v.trim().length >= MIN_SUGGEST_TITLE) debounceRef.current = setTimeout(() => { debounceRef.current = null; runSuggest(true); }, 450);
+    if (v.trim().length >= MIN_SUGGEST_TITLE) debounceRef.current = setTimeout(() => { debounceRef.current = null; runSuggest(true, true); }, 450);
   };
 
   const onTitleBlur = () => {
@@ -212,7 +213,7 @@ export function useRequestCatalogSuggest(opts: {
     clearAiSuggest();
     lastSuggestedKey.current = "";
     attemptRef.current = 0;
-    if (titleRef.current.trim().length >= MIN_SUGGEST_TITLE) runSuggest(true);
+    if (titleRef.current.trim().length >= MIN_SUGGEST_TITLE) runSuggest(true, true);
   };
 
   const pickProducts = (list: ProductLite[]) => {
