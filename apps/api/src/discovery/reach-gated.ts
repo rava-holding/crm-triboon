@@ -14,6 +14,7 @@ import {
   finalizeBudgetReservation,
   isBudgetReserveOwner,
   loadPaidBudgetPolicy,
+  markBudgetReservationProviderDispatched,
   releaseBudgetReservation,
   reserveAcquireReplay,
   reserveBudgetReservation,
@@ -99,7 +100,12 @@ export async function reachSearchGated(
     throw new Error("درخواست Reach هم‌نام در حال اجراست یا نتیجهٔ آن نامشخص است");
   }
 
+  let dispatched = false;
   try {
+    if (leaseToken) {
+      dispatched = await markBudgetReservationProviderDispatched(deps, idempotencyKey, leaseToken);
+      if (!dispatched) throw new Error("رزرو هم‌نام به Provider رسیده؛ فراخوانی مجدد متوقف شد");
+    }
     const items = await reachSearch(query, limit);
     await recordSearch(deps.db, {
       provider: "reach",
@@ -115,7 +121,7 @@ export async function reachSearchGated(
     if (reachReplayCache.size > 300) reachReplayCache.delete(reachReplayCache.keys().next().value!);
     return items;
   } catch (e) {
-    if (leaseToken) await releaseBudgetReservation(deps, idempotencyKey, leaseToken);
+    if (leaseToken && !dispatched) await releaseBudgetReservation(deps, idempotencyKey, leaseToken);
     await recordSearch(deps.db, {
       provider: "reach",
       purpose: meta.purpose ?? "discovery",

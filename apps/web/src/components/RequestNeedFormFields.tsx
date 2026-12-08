@@ -187,6 +187,7 @@ export function RequestNeedFormFields({
             titleLen={title.trim().length}
             suggest={suggestCtl.suggest}
             suggestFailed={suggestCtl.suggestFailed}
+            failReason={suggestCtl.failReason}
             aiNote={suggestCtl.aiNote}
             titleReady={suggestCtl.titleReady}
             onRetry={() => suggestCtl.runSuggest(false, true)}

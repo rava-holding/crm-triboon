@@ -61,3 +61,10 @@ export function enrichmentPaidPathAllowed(
 export function paidSearchBlockedWithoutTariff(policy: PaidBudgetPolicy, credits: number): boolean {
   return credits > 0 && !searchTariffReady(policy) && policy.paidOperationsEnabled;
 }
+
+/** سقف مثبت per-candidate روی مبلغ درخواستی اعمال می‌شود؛ صفر یعنی فقط سقف همان مجوز. */
+export function clampEnrichmentMaxUsd(requested: number | null, cap: number): number | null {
+  if (!(cap > 0)) return requested;
+  if (requested == null || !Number.isFinite(requested)) return cap;
+  return Math.min(Math.max(0, requested), cap);
+}

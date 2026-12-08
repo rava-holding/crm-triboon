@@ -1,6 +1,7 @@
-import { and, gte, isNull, sql } from "drizzle-orm";
+import { randomUUID } from "node:crypto";
+import { and, eq, gte, isNull, ne, sql } from "drizzle-orm";
 import type { Db } from "../db/client";
-import { aiUsage } from "../db/schema";
+import { aiUsage, budgetReservations } from "../db/schema";
 import type { AppDeps } from "../context";
 import { readSecret, readSetting } from "../routes/settings";
 import { activeProvider, citationsFromText, markProviderExhausted, providerCostUsd, providerModel, roleForPurpose, type AiProviderRoute } from "./providers";
@@ -59,10 +60,32 @@ export function friendlyAiError(status: number, model: string, detail: string, s
 
 export async function spentTodayUsd(db: Db): Promise<number> {
   const start = new Date(); start.setUTCHours(0, 0, 0, 0);
-  // سقف روزانه مخصوص OpenRouter است؛ مصرف ارائه‌دهندهٔ سفارشی (موجودی خودش را دارد) در آن حساب نمی‌شود
+  // نمایش مصرف OpenRouter؛ سقف روزانهٔ اجرا از spentTodayAllProvidersUsd استفاده می‌کند
   const [r] = await db.select({ total: sql<string>`coalesce(sum(${aiUsage.costUsd}), 0)::text` }).from(aiUsage).where(and(gte(aiUsage.at, start), isNull(aiUsage.providerId)));
   return Number(r.total);
 }
+
+/** هزینهٔ ثبت‌شدهٔ امروز برای همهٔ ارائه‌دهنده‌ها، از جمله Starimg. */
+export async function spentTodayAllProvidersUsd(db: Db): Promise<number> {
+  const start = new Date(); start.setUTCHours(0, 0, 0, 0);
+  const [r] = await db.select({ total: sql<string>`coalesce(sum(${aiUsage.costUsd}), 0)::text` }).from(aiUsage).where(gte(aiUsage.at, start));
+  return Number(r.total);
+}
+
+/** رزروهای AI که هنوز نهایی نشده‌اند؛ ردیف completed دوباره با ai_usage جمع نمی‌شود. */
+export async function pendingAiReservationUsd(db: Db, exceptKey?: string): Promise<number> {
+  const where = and(
+    eq(budgetReservations.scope, "job_ai"),
+    eq(budgetReservations.status, "in_progress"),
+    exceptKey ? ne(budgetReservations.idempotencyKey, exceptKey) : undefined,
+  );
+  const [r] = await db.select({ total: sql<string>`coalesce(sum(${budgetReservations.reservedUsd}), 0)::text` })
+    .from(budgetReservations)
+    .where(where);
+  return Number(r?.total ?? 0);
+}
+
+const LIGHT_AI_PURPOSES = new Set(["request_suggest", "query_gen", "clarify", "catalog_tag"]);
 
 /** JSON را از پاسخ مدل بیرون می‌کشد (با یا بدون ‎```json). */
 export function parseJsonReply(text: string): unknown {
@@ -89,6 +112,10 @@ export interface ChatOpts {
   reasoning?: { enabled?: boolean; effort?: "low" | "medium" | "high" };
   /** کلید idempotent رزرو بودجه؛ در نبود، از purpose+job+اثرانگشت پیام ساخته می‌شود */
   budgetIdempotencyKey?: string;
+  /** ارائه‌دهندهٔ متفاوت همان متن را دوباره اجرا می‌کند؛ نتیجهٔ OpenRouter جای Starimg را نمی‌گیرد */
+  budgetScope?: string;
+  /** برای تست اتصال: هر بار کلید تازه، بدون قاطی شدن fallback با همان رزرو */
+  budgetNonce?: string;
 }
 
 export interface ChatUsage { model: string; promptTokens: number; completionTokens: number; costUsd: number; ms: number; /** شناسهٔ ردیف ai_usage برای اتصال دقیق به job */ recordId?: number }
@@ -99,8 +126,11 @@ type ChatResult = { reply: unknown; usage: ChatUsage; citations: Citation[] };
 /** مهلت پیش‌فرض یک پرسش به ارائه‌دهندهٔ سفارشی (سرچ وب مهلت خودش را می‌دهد) */
 const PROVIDER_DEFAULT_MS = 45_000;
 export async function chatJsonDetailed(deps: AppDeps, purpose: string, system: string, user: string, opts: ChatOpts = {}): Promise<ChatResult> {
+  if (purpose === "test" && !opts.budgetNonce) opts = { ...opts, budgetNonce: randomUUID() };
   const provider = await activeProvider(deps);
   if (!provider) return withRetries(() => chatJsonOnce(deps, purpose, system, user, opts), opts);
+  // کارهای کوتاه (پیشنهاد نیاز و عبارت) روی همان مدل ارائه‌دهنده می‌مانند؛ fallback به مدل دیگر هم کند است هم مدل را عوض می‌کند
+  if (LIGHT_AI_PURPOSES.has(purpose)) return chatJsonCompatible(deps, provider, purpose, system, user, opts);
   // با OpenRouter در دسترس، کندی یا قطعی ارائه‌دهنده دوباره روی خودش امتحان نمی‌شود (هر تلاش ۴۰ تا ۶۰ ثانیه می‌سوزاند)؛ همان‌جا به OpenRouter می‌رویم
   const hasBackup = !!(await openRouterConfig(deps));
   try { return await (hasBackup ? chatJsonCompatible(deps, provider, purpose, system, user, opts) : withRetries(() => chatJsonCompatible(deps, provider, purpose, system, user, opts), opts)); }
@@ -149,7 +179,7 @@ async function withPaidAiBudget(
       requestId: opts.requestId,
       webPluginResults: webPluginResultsCount(opts),
       idempotencyKey: opts.budgetIdempotencyKey,
-      fingerprint: aiBudgetFingerprint(system, user, opts.model),
+      fingerprint: aiBudgetFingerprint(system, user, opts.model) + (opts.budgetScope ? `\u0000${opts.budgetScope}` : "") + (opts.budgetNonce ? `\u0000${opts.budgetNonce}` : ""),
     });
   } catch (e) {
     throw new AiError(e instanceof Error ? e.message : "سقف بودجه");
@@ -222,11 +252,14 @@ async function withRetries(call: () => Promise<ChatResult>, opts: ChatOpts): Pro
 
 /** یک پرسش روی ارائه‌دهندهٔ سفارشی (سازگار با OpenAI): فقط پارامترهای استاندارد؛ بدون plugins/reasoning/usage مخصوص OpenRouter و بدون هزینهٔ دلاری */
 async function chatJsonCompatible(deps: AppDeps, p: AiProviderRoute, purpose: string, system: string, user: string, opts: ChatOpts): Promise<ChatResult> {
-  return withPaidAiBudget(deps, purpose, system, user, opts, async () => {
+  // افزونهٔ دلاری OpenRouter برای ارائه‌دهندهٔ سازگار صورتحساب نمی‌شود؛ tools جداست
+  const billOpts = { ...opts, plugins: undefined, budgetScope: opts.budgetScope ?? `provider:${p.id}` };
+  return withPaidAiBudget(deps, purpose, system, user, billOpts, async () => {
   const wantsWeb = !!opts.plugins?.length;
   if (wantsWeb && p.webSearch === "none") throw new AiError(`«${p.name}» جست‌وجوی وب ندارد`);
   const model = providerModel(p, roleForPurpose(purpose));
   const started = Date.now();
+  const effort = LIGHT_AI_PURPOSES.has(purpose) ? "low" : p.reasoningEffort;
   let res: Response;
   try {
     res = await fetch(`${p.baseUrl}/chat/completions`, {
@@ -234,8 +267,7 @@ async function chatJsonCompatible(deps: AppDeps, p: AiProviderRoute, purpose: st
       headers: { "content-type": "application/json", authorization: `Bearer ${p.key}` },
       body: JSON.stringify({
         model, temperature: 0.2,
-        // سطح استدلال را خود ارائه‌دهنده تعیین می‌کند (تنظیم فرم)؛ خالی = پیش‌فرض سرویس
-        ...(p.reasoningEffort ? { reasoning_effort: p.reasoningEffort } : {}),
+        ...(effort ? { reasoning_effort: effort } : {}),
         ...(opts.jsonMode === false || wantsWeb ? {} : { response_format: { type: "json_object" } }),
         ...(wantsWeb ? { tools: [{ type: "web_search" }] } : {}),
         messages: [{ role: "system", content: system }, { role: "user", content: user }],
@@ -289,7 +321,7 @@ async function chatJsonCompatible(deps: AppDeps, p: AiProviderRoute, purpose: st
 export async function chatJsonOnce(deps: AppDeps, purpose: string, system: string, user: string, opts: ChatOpts = {}): Promise<ChatResult> {
   const cfg = await openRouterConfig(deps);
   if (!cfg) throw new AiError("کلید یا مدل هوش مصنوعی در تنظیمات وارد نشده است");
-  return withPaidAiBudget(deps, purpose, system, user, opts, async () => {
+  return withPaidAiBudget(deps, purpose, system, user, { ...opts, budgetScope: opts.budgetScope ?? "openrouter" }, async () => {
   const model = opts.model ?? cfg.model;
   // مدل پشتیبان را خود OpenRouter در صورت خطا یا قطعی مدل اصلی امتحان می‌کند
   const fallback = !opts.model && cfg.fallbackModel ? { models: [cfg.model, cfg.fallbackModel] } : {};

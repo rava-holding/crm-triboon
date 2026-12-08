@@ -1,9 +1,10 @@
 import { desc, eq, gte, sql } from "drizzle-orm";
-import { aiCriteria, WEB_RESULTS_DEFAULT, type ScoringConfig } from "@triboon/shared";
+import { aiCriteria, OPENROUTER_WEB_PLUGIN_USD_FLOOR, OPEN_PAGE_RANK_USD_FLOOR, WEB_RESULTS_DEFAULT, type ScoringConfig } from "@triboon/shared";
 import type { AppDeps } from "../context";
-import { aiConfig, queryModelOverride, spentTodayUsd } from "../ai/llm";
+import { aiConfig, pendingAiReservationUsd, queryModelOverride, spentTodayAllProvidersUsd, spentTodayUsd } from "../ai/llm";
 import { aiUsage, discoveryCandidates, discoveryJobs } from "../db/schema";
-import { readSetting } from "../routes/settings";
+import { readSecret, readSetting } from "../routes/settings";
+import { plannedSearchCredits } from "./search-cost-plan";
 import { creditUnits, modelMultiplier, providerModel, refreshProviderBalance, roleForPurpose, unitsToUsd } from "../ai/providers";
 import { aiProviders } from "../db/schema";
 import { AI_BATCH } from "../scoring/rank";
@@ -85,6 +86,7 @@ export async function estimateDiscovery(deps: AppDeps, requestId: number, cfg: S
   }
 
   let aiPhraseCalls = Math.max(1, Math.min(AI_MAX_PHRASES, opts.phrases ?? 4));
+  let googlePhrases = cfg.sources.google ? (opts.phrases ?? 0) : 0;
   if (opts.queryList?.length) {
     const forQuery = await loadRequestForQuery(deps, requestId);
     if (forQuery) {
@@ -95,6 +97,7 @@ export async function estimateDiscovery(deps: AppDeps, requestId: number, cfg: S
         torob: !!cfg.sources.torob, emalls: !!(cfg.sources.emalls && (await readSetting(db, "discovery.emallsEnabled"))), google: !!cfg.sources.google, reach: !!(cfg.sources.web && reach), ai: !!(cfg.sources.ai && cfg.sources.aiModels.length),
       });
       aiPhraseCalls = Math.max(1, usage.ai);
+      googlePhrases = usage.google;
     }
   }
   const supplementAiCalls = cfg.sources.ai && cfg.sources.aiModels.length ? adaptiveEst.supplementAiCalls : 0;
@@ -103,7 +106,10 @@ export async function estimateDiscovery(deps: AppDeps, requestId: number, cfg: S
       const hist = history("ai_search", m) ?? (() => { const r = rows.find((x) => x.purpose === "ai_search" && x.model.startsWith(m) && x.n >= MIN_HISTORY && Number(x.avg) > 0); return r ? Number(r.avg) : null; })();
       const webResults = cfg.sources.webResults ?? WEB_RESULTS_DEFAULT;
       const totalAiCalls = aiPhraseCalls + supplementAiCalls;
-      add(`ai_search:${m}`, `جست‌وجوی هوش مصنوعی «${m}»`, m, totalAiCalls, webResults === WEB_RESULTS_DEFAULT ? hist : null, byTokens(m, 6000, 1500) + WEB_PLUGIN_USD_PER_RESULT * webResults, 6000 + 1500 + 700 * webResults);
+      const pluginFloor = OPENROUTER_WEB_PLUGIN_USD_FLOOR * Math.min(webResults, 10);
+      const perPrice = byTokens(m, 6000, 1500) + WEB_PLUGIN_USD_PER_RESULT * webResults;
+      const perHist = webResults === WEB_RESULTS_DEFAULT ? hist : null;
+      add(`ai_search:${m}`, `جست‌وجوی هوش مصنوعی «${m}»`, m, totalAiCalls, perHist, Math.max(perPrice, pluginFloor), 6000 + 1500 + 700 * webResults);
     }
   }
 
@@ -162,6 +168,33 @@ export async function estimateDiscovery(deps: AppDeps, requestId: number, cfg: S
     const balance = row?.balance == null ? null : Number(row.balance), peak = row?.peak == null ? null : Number(row.peak);
     provider = { name: p.name, balance, balancePeak: peak, balancePct: balance != null && peak ? Math.max(0, Math.min(100, Math.round((balance / peak) * 100))) : null, unitsEstimate: Math.round(units), priced: !!p.usdPerMillion };
   }
+  const tariff = Number(await readSetting(db, "discovery.usdPerSearchCredit"));
+  const usdPerCredit = Number.isFinite(tariff) && tariff > 0 ? tariff : null;
+  const oprOn = !!(await readSecret(deps, "seo.openPageRankKey"));
+  const credits = plannedSearchCredits({
+    googleSource: !!cfg.sources.google,
+    googlePhrases,
+    maxResults: cfg.maxResults,
+    exec: cfg.discoveryRun?.analysisExecution ?? null,
+    openPageRankConfigured: oprOn,
+  });
+  const addUsd = (step: string, label: string, usd: number) => {
+    if (!(usd > 0)) return;
+    items.push({ step, label, model: "—", calls: 1, usd: round(usd), basis: "price" });
+  };
+  if (usdPerCredit) {
+    addUsd("search_discovery", "جست‌وجوی گوگل عبارت‌ها", credits.discovery * usdPerCredit);
+    addUsd("search_offpage", "آف‌پیج و بک‌لینک", credits.offpage * usdPerCredit);
+    addUsd("search_visibility", "دیده شدن در گوگل", credits.visibility * usdPerCredit);
+    addUsd("search_brand", "جست‌وجوی برند", credits.brand * usdPerCredit);
+    addUsd("search_retry", "حاشیهٔ یک تلاش مجدد جست‌وجو", credits.retry * usdPerCredit);
+  }
+  addUsd("opr_reserve", "رزرو داخلی OpenPageRank", credits.oprCalls * OPEN_PAGE_RANK_USD_FLOOR);
+  const aiSearch = items.find((i) => i.step.startsWith("ai_search"));
+  if (aiSearch && aiSearch.calls > 0) {
+    addUsd("ai_retry", "حاشیهٔ یک فراخوانی مجدد جست‌وجوی هوش مصنوعی", aiSearch.usd / aiSearch.calls);
+  }
+
   const typical = round(items.reduce((s, i) => s + i.usd, 0));
   const fromHistory = items.some((i) => i.basis === "history");
   // تاریخچه دقیق‌تر است و بازه را باریک‌تر می‌کند
@@ -173,5 +206,6 @@ export async function estimateDiscovery(deps: AppDeps, requestId: number, cfg: S
 export async function dailyCapRemainingUsd(deps: AppDeps): Promise<number | null> {
   const ai = await aiConfig(deps);
   if (!ai || !(ai.capUsd > 0)) return null;
-  return Math.max(0, round(ai.capUsd - (await spentTodayUsd(deps.db))));
+  const spent = ai.provider ? (await spentTodayAllProvidersUsd(deps.db)) + (await pendingAiReservationUsd(deps.db)) : await spentTodayUsd(deps.db);
+  return Math.max(0, round(ai.capUsd - spent));
 }

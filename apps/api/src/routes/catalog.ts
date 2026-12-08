@@ -49,7 +49,7 @@ export function catalogRoutes(deps: AppDeps) {
 
     /** پیشنهاد هوشمند محصول و دسته برای فرم نیاز (فقط از کاتالوگ؛ چیزی ذخیره نمی‌شود). */
     .post("/suggest", requirePerm("requests.create"), async (c) => {
-      const body = await parseBody(c, z.object({ title: z.string().trim().min(2).max(200), kind: z.enum(REQUEST_KINDS).nullable().optional() }));
+      const body = await parseBody(c, z.object({ title: z.string().trim().min(2).max(200), kind: z.enum(REQUEST_KINDS).nullable().optional(), attempt: z.number().int().min(0).max(20).optional() }));
       let out: Awaited<ReturnType<typeof suggestForRequest>>;
       try { out = await suggestForRequest(deps, body); }
       catch (e) { fail(409, e instanceof Error ? e.message : "پیشنهاد هوش مصنوعی ناموفق بود"); }

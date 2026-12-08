@@ -1,4 +1,5 @@
 import { eq, sql } from "drizzle-orm";
+import { loadPaidBudgetPolicy } from "../paid-budget-hub";
 import type { AppDeps } from "../../context";
 import type { Db } from "../../db/client";
 import { fail } from "../../context";
@@ -68,6 +69,8 @@ export async function chargePaidBudget(
     if (nextReq > row.max_requests) fail(429, "سقف تعداد درخواست تأییدشده تمام شده است");
     if (row.max_usd != null && cost.usd != null) {
       const nextUsd = Number(row.spent_usd) + cost.usd;
+      const perCandidate = (await loadPaidBudgetPolicy(deps)).enrichmentMaxUsdPerCandidate;
+      if (perCandidate > 0 && nextUsd > perCandidate) fail(429, "سقف دلاری تکمیل این تأمین‌کننده تمام شده است");
       if (nextUsd > Number(row.max_usd)) fail(429, "سقف بودجهٔ تأییدشده تمام شده است");
       await tx.update(candidateEnrichmentPaidTokens).set({
         spentRequests: nextReq,

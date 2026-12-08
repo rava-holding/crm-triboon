@@ -210,7 +210,7 @@ function buildCategoryProposal(
   };
 }
 
-async function suggestForRequestInner(deps: AppDeps, input: { title: string; kind?: RequestKind | null }): Promise<CatalogSuggestion | null> {
+async function suggestForRequestInner(deps: AppDeps, input: { title: string; kind?: RequestKind | null; attempt?: number }): Promise<CatalogSuggestion | null> {
   const { db } = deps;
   const prods = await db.execute<ProdRow>(sql`
     select p.id, p.name, p.category_id, p.keywords, c.keywords ckw from products p left join categories c on c.id = p.category_id`);
@@ -256,13 +256,33 @@ async function suggestForRequestInner(deps: AppDeps, input: { title: string; kin
   const subs = cats.filter((c) => c.parent_id != null).map((c) => ({ id: c.id, name: c.name, parentId: c.parent_id! }));
   const localHint = localCat ? { categoryId: localCat.id, score: localCat.score } : null;
 
-  const { reply } = await chatJsonDetailed(deps, "request_suggest", REQUEST_SUGGEST_SYSTEM, JSON.stringify({
-    request: { title: input.title.slice(0, 200), kind: input.kind ? KIND_TEXT[input.kind] : undefined },
-    topCategories: tops,
-    subCategories: subs,
-    localCategoryHint: localHint,
-    products: candidates.map((p) => [p.id, p.name, p.category_id ?? 0]),
-  }), { timeoutMs: 25_000, reasoning: { enabled: false }, model: (String(await readSetting(db, "ai.suggestModel") ?? "").trim() || await queryModelOverride(deps)) });
+  const attempt = Math.max(0, Math.min(20, Math.floor(input.attempt ?? 0)));
+  let reply: unknown;
+  try {
+    ({ reply } = await chatJsonDetailed(deps, "request_suggest", REQUEST_SUGGEST_SYSTEM, JSON.stringify({
+      request: { title: input.title.slice(0, 200), kind: input.kind ? KIND_TEXT[input.kind] : undefined },
+      topCategories: tops,
+      subCategories: subs,
+      localCategoryHint: localHint,
+      products: candidates.map((p) => [p.id, p.name, p.category_id ?? 0]),
+    }), {
+      timeoutMs: 18_000,
+      reasoning: { enabled: false },
+      model: (String(await readSetting(db, "ai.suggestModel") ?? "").trim() || await queryModelOverride(deps)),
+      budgetIdempotencyKey: `suggest|${squashKey(input.title)}|${input.kind ?? ""}|a${attempt}`,
+    }));
+  } catch (e) {
+    const why = e instanceof Error ? e.message : "پیشنهاد هوش مصنوعی ناموفق بود";
+    const name = cleanGenericName(input.title) ?? input.title.trim().slice(0, 80);
+    return {
+      proposal: name.length >= 2 ? { name, categoryId: null, categoryName: null } : null,
+      products: [],
+      categoryId: null,
+      categoryName: null,
+      reason: why,
+      uncertain: true,
+    };
+  }
 
   const r = reply as {
     products?: { productId?: unknown; confidence?: unknown }[];
@@ -330,15 +350,15 @@ async function suggestForRequestInner(deps: AppDeps, input: { title: string; kin
  * از روی عنوان و نوع نیاز، محصول و دسته را پیشنهاد می‌دهد؛ چیزی در DB ذخیره نمی‌شود تا ثبت نیاز.
  * اول تطابق محلی؛ حداکثر یک فراخوانی مدل؛ کش و deduplication برای عنوان یکسان.
  */
-export async function suggestForRequest(deps: AppDeps, input: { title: string; kind?: RequestKind | null }): Promise<CatalogSuggestion | null> {
-  const key = `${squashKey(input.title.trim())}\0${input.kind ?? ""}`;
+export async function suggestForRequest(deps: AppDeps, input: { title: string; kind?: RequestKind | null; attempt?: number }): Promise<CatalogSuggestion | null> {
+  const key = `${squashKey(input.title.trim())}\0${input.kind ?? ""}\0${input.attempt ?? 0}`;
   const cached = suggestCache.get(key);
   if (cached && Date.now() - cached.at < SUGGEST_CACHE_TTL_MS) return cached.value;
   const inflight = suggestInflight.get(key);
   if (inflight) return inflight;
 
   const run = suggestForRequestInner(deps, input).then((value) => {
-    suggestCache.set(key, { at: Date.now(), value });
+    if (!value?.uncertain) suggestCache.set(key, { at: Date.now(), value });
     return value;
   }).finally(() => { suggestInflight.delete(key); });
   suggestInflight.set(key, run);

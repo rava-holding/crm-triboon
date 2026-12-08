@@ -6,7 +6,7 @@ import { readSetting } from "../routes/settings";
 import { searchWeb, hitsToShops, discoveryWebSearchSupportsPagination, isSearchCreditExhaustedError } from "./websearch";
 import { reachSearchGated } from "./reach-gated";
 import { isForeignDomain, isMarketplace, searchEmalls, searchGenericPage, searchTorob, type FoundShop } from "./sources";
-import { aiCriteria, applyOverrides, emptyDiscoveryRejectStats, needsSiteText, parseSeoDiscoveryScoreWeights, prioritizeForSupplementalAnalysis, resolveJobBudgetCapUsd, sanitizeConfig, SCORING_ENGINE_VERSION, SEO_DISCOVERY_WEIGHT_SETTING_KEY, SEO_INSIGHT_TRACKS, stampScoringV3DiscoveryRun, effectiveSeoDiscoveryWeights, WEB_RESULTS_DEFAULT, WEB_RESULTS_MAX, WEB_RESULTS_MIN, type DiscoveryAnalysisExecution, type DiscoveryRejectStats, type ScoringOverrides, type SeoInsightTrackId, faNum, formatJobSearchCredits } from "@triboon/shared";
+import { aiCriteria, applyOverrides, emptyDiscoveryRejectStats, needsSiteText, parseSeoDiscoveryScoreWeights, prioritizeForSupplementalAnalysis, resolveJobBudgetCapUsd, sanitizeConfig, SCORING_ENGINE_VERSION, SEO_DISCOVERY_WEIGHT_SETTING_KEY, SEO_INSIGHT_TRACKS, stampScoringV3DiscoveryRun, effectiveSeoDiscoveryWeights, type DiscoveryAnalysisExecution, type DiscoveryRejectStats, type ScoringOverrides, type SeoInsightTrackId, faNum, formatJobSearchCredits } from "@triboon/shared";
 import { attachScoreEngineV3ForRanked, isScoringEngineV3Enabled } from "../scoring/attach-score-engine-v3";
 import { loadProfile } from "../scoring/profiles";
 import { aiConfig, queryModelOverride } from "../ai/llm";
@@ -33,7 +33,7 @@ import { applyPhase3Facts, sortByWeakEvidence } from "./supplier-evidence";
 import { heartbeatMs, claimNextJob, enqueueJob, reclaimStaleJobs, type DiscoveryJob } from "./queue";
 export { enqueueJob, requestCancel } from "./queue";
 import { jobCostBreakdown, jobSpendUsd } from "./job-cost";
-import { isDiscoveryJobBudgetError, jobWouldExceedBudgetCap, paidAiMarginalUsdFloor } from "./paid-budget-hub";
+import { aiSearchPerCallFromEstimate, isDiscoveryJobBudgetError, jobWouldExceedBudgetCap, paidAiMarginalUsdFloor } from "./paid-budget-hub";
 import { countQuotaDiscoveryCandidates, loadKnownDomainsForRequest } from "./known";
 import {
   applyRankedFreshYields,
@@ -252,7 +252,7 @@ async function qualifyWebBatch(
   const pre = prioritizeForSupplementalAnalysis(cfg, rankAll(cfg, raws, await buildFacts(deps, requestId, raws, buildOpts), { keepExcluded: true }).filter((t) => !t.excluded)).slice(0, maxPre);
   const seoCheckCap = cfg.discoveryRun?.analysisExecution?.seoCheckTop ?? Number(await readSetting(deps.db, "seo.checkTop"));
   if (cfg.criteria.some((c) => c.enabled && c.kind === "seo_activity") && !signal.aborted && seoCheckCap > 0) {
-    await attachSeoFacts(deps, pre.map((t) => ({
+    await attachSeoFacts(deps, (cfg.discoveryRun?.analysisExecution ? pre.slice(0, Math.max(0, cfg.discoveryRun.analysisExecution.seoCheckTop)) : pre).map((t) => ({
       domain: t.raw.domain, name: t.raw.name,
       set: (s) => { t.raw.seo = s; },
       fail: (why) => { t.raw.seoNote = why; },
@@ -541,7 +541,6 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
     try { return await searchGenericPage(extra, query, "custom", log, sig); }
     catch (e) { if (sig.aborted) throw sig.reason; log(`منبع سفارشی: ${e instanceof Error ? e.message : "خطا"}`); return []; }
   } });
-  const aiWebResultsN = Math.min(WEB_RESULTS_MAX, Math.max(WEB_RESULTS_MIN, Math.round(src.webResults ?? WEB_RESULTS_DEFAULT)));
   const markAiBudgetStop = () => {
     adaptiveStop = "budget";
     log("جست‌وجوی هوش مصنوعی: بودجهٔ هزینهٔ این کشف تمام شده است");
@@ -551,7 +550,7 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
     if (!src.aiModels.length) log("جست‌وجوی هوش مصنوعی روشن است ولی مدلی انتخاب نشده");
     else if (!(await aiConfig(deps))) log("جست‌وجوی هوش مصنوعی: کلید یا مدل هوش مصنوعی در تنظیمات وارد نشده است");
     else if (await overBudget()) markAiBudgetStop();
-    else if (await jobWouldExceedBudgetCap(deps, jobId, paidAiMarginalUsdFloor(aiWebResultsN))) markAiBudgetStop();
+    else if (await jobWouldExceedBudgetCap(deps, jobId, aiSearchPerCallFromEstimate(job.estimate) ?? paidAiMarginalUsdFloor(0))) markAiBudgetStop();
     else if (marginalAiBreachesBudget(await jobSpendUsd(db, jobId), budgetUsd, marginalAiUsd)) markAiBudgetStop();
     else {
       aiNeed = { ...jobNeed, searchQueries: runQueries };
@@ -749,7 +748,9 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   else if (!((cfg.discoveryRun?.analysisExecution?.seoCheckTop ?? Number(await readSetting(db, "seo.checkTop"))) > 0)) tracker.skip("seo", "تعداد کاندید برای بررسی صفر است (تنظیمات)");
   else {
     tracker.start("seo", "جست‌وجوی رپورتاژ و بک‌لینک");
-    const r = await attachSeoFacts(deps, pre.map((t) => ({
+    const seoCap = cfg.discoveryRun?.analysisExecution?.seoCheckTop;
+    const seoPre = seoCap != null ? pre.slice(0, Math.max(0, seoCap)) : pre;
+    const r = await attachSeoFacts(deps, seoPre.map((t) => ({
       domain: t.raw.domain, name: t.raw.name,
       set: (s) => { t.raw.seo = s; },
       fail: (why) => { t.raw.seoNote = why; },

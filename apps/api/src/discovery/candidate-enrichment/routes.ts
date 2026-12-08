@@ -14,6 +14,8 @@ import { intParam } from "../../lib/validate";
 import { discoveryJobs } from "../../db/schema";
 import { assertCandidateOwned } from "./access";
 import { loadEnrichmentContext } from "./context";
+import { clampEnrichmentMaxUsd } from "@triboon/shared";
+import { loadPaidBudgetPolicy } from "../paid-budget-hub";
 import { issuePaidApprovalToken, validatePaidSectionsNeeded } from "./paid-approval";
 import { buildEnrichmentPlanDigest } from "./plan-digest";
 import { readEnrichmentState } from "./state";
@@ -61,16 +63,18 @@ export function candidateEnrichmentRoutes(deps: AppDeps) {
       const plan = buildEnrichmentCompletionPlan(ctx, body.sections);
       const maxRequests = body.maxRequests ?? plan.totals.maxRequests;
       const planDigest = buildEnrichmentPlanDigest(body.sections, plan.totals);
+      const cap = (await loadPaidBudgetPolicy(deps)).enrichmentMaxUsdPerCandidate;
+      const maxUsd = clampEnrichmentMaxUsd(body.maxUsd ?? plan.totals.estimatedUsd, cap);
       const token = issuePaidApprovalToken(deps, {
         userId: c.var.user.id,
         candidateId,
         requestId,
         sections: body.sections,
         planDigest,
-        maxUsd: body.maxUsd ?? plan.totals.estimatedUsd,
+        maxUsd,
         maxRequests,
       });
-      return c.json({ token, maxRequests, maxUsd: body.maxUsd ?? plan.totals.estimatedUsd });
+      return c.json({ token, maxRequests, maxUsd });
     })
     .post("/:requestId/candidates/:candidateId/enrichment/run-auto", async (c) => {
       const requestId = intParam(c.req.param("requestId"));

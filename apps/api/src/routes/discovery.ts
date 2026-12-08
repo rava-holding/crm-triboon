@@ -1,4 +1,5 @@
 import { searchCreditsEstimate } from "../discovery/search-usage";
+import { plannedSearchCredits } from "../discovery/search-cost-plan";
 import { Hono } from "hono";
 import { and, desc, eq, inArray, isNotNull, or, sql } from "drizzle-orm";
 import { z } from "zod";
@@ -19,7 +20,7 @@ import { loadDiscoveryJobsContext } from "../discovery/job-history";
 import { loadDiscoverySupplierContext } from "../discovery/supplier-context";
 import { searchModelProblems, sourcesAvailable, usableSources } from "../discovery/availability";
 import { isForeignDomain, isMarketplace } from "../discovery/sources";
-import { readSetting } from "./settings";
+import { readSecret, readSetting } from "./settings";
 import { normalizeDomain, WEB_RESULTS_DEFAULT } from "@triboon/shared";
 import { loadProfile } from "../scoring/profiles";
 import { scoringProfiles as scoringProfilesT } from "../db/schema";
@@ -255,8 +256,14 @@ export function discoveryRoutes(deps: AppDeps) {
         discoveryGoal: cfg.discoveryRun?.goal ?? null,
         discoveryRankBy: cfg.discoveryRun?.rankBy ?? null,
         mode: "builtin", vague: !plan.specific, reason: plan.reason, questions: questions?.questions ?? [], questionsSource: questions?.source ?? null,
-        queries: plan.queries, queryDimensions: plan.dimensions, queryUsage, estimate, dailyCapRemainingUsd: await dailyCapRemainingUsd(deps), needsConfirm: true,
-        searchCredits: await searchCreditsEstimate(deps, cfg, queryUsage.google),
+        queries: plan.queries, querySource: plan.source, queryReason: plan.reason, queryDimensions: plan.dimensions, queryUsage, estimate, dailyCapRemainingUsd: await dailyCapRemainingUsd(deps), needsConfirm: true,
+        searchCredits: await searchCreditsEstimate(deps, plannedSearchCredits({
+          googleSource: !!cfg.sources.google,
+          googlePhrases: queryUsage.google,
+          maxResults: cfg.maxResults,
+          exec: cfg.discoveryRun?.analysisExecution ?? null,
+          openPageRankConfigured: !!(await readSecret(deps, "seo.openPageRankKey")),
+        })),
         // مدل مؤثر هر مرحله (برای نمایش در انتخابگرها) و مدل‌های جست‌وجوی این اجرا
         models: pv ? { query: pvModel("query_gen"), scoring: pvModel("discovery_score"), profile: pvModel("company_profile") } : { query: queryModel ?? (await queryModelOverride(deps)) ?? (await aiConfig(deps))?.model ?? null, scoring: models?.scoring ?? (await aiConfig(deps))?.model ?? null, profile: models?.profile ?? (await queryModelOverride(deps)) ?? (await aiConfig(deps))?.model ?? null },
         searchModels: pv ? (cfg.sources.ai ? [pvModel("ai_search")] : []) : cfg.sources.ai ? cfg.sources.aiModels : [],
@@ -329,14 +336,15 @@ export function discoveryRoutes(deps: AppDeps) {
       if (!requestId) fail(404, "نیاز پیدا نشد");
       const r = await loadRequestForQuery(deps, requestId);
       if (!r) fail(404, "نیاز پیدا نشد");
-      const { model, mode, existing } = await parseBody(c, z.object({
+      const { model, mode, existing, nonce } = await parseBody(c, z.object({
         model: z.string().trim().regex(/^[\w.\-:/@]{3,100}$/).optional(),
         mode: z.enum(["replace", "complement", "append_one"]).optional(),
         existing: z.array(z.string().max(120)).max(MAX_QUERIES).optional(),
+        nonce: z.string().trim().max(40).optional(),
       }));
       const m = mode ?? "replace";
       const ex = m === "complement" || m === "append_one" ? (existing ?? r.searchQueries) : undefined;
-      return c.json(await suggestQueries(deps, requestId, r, { model, mode: m, existing: ex }));
+      return c.json(await suggestQueries(deps, requestId, r, { model, mode: m, existing: ex, nonce }));
     })
 
     /** ثبت عبارت‌های جست‌وجو؛ کارشناس لازم نیست مسئول نیاز باشد چون این فقط ورودی کشف است. */

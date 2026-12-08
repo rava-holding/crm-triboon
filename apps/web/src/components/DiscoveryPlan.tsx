@@ -3,6 +3,7 @@ import { ArrowLeft, Check, ChevronDown, CircleAlert, CircleDollarSign, Loader2, 
 import {
   DISCOVERY_ANALYSIS_MODE_LABELS,
   DISCOVERY_ANALYSIS_MODE_UI,
+  DISCOVERY_ANALYSIS_MODES,
   DISCOVERY_GOAL_LABELS,
   DISCOVERY_RANK_LABELS,
   faNum,
@@ -37,8 +38,10 @@ export interface DiscoveryPlanDto {
   questions: ClarifyQuestionDto[]; questionsSource?: "ai" | "template" | null;
   queries?: string[];
   queryUsage?: { total: number; torob: number; emalls: number; google: number; reach: number; ai: number };
+  querySource?: "saved" | "ai" | "rule";
+  queryReason?: string | null;
   estimate: PlanEstimate | null; dailyCapRemainingUsd: number | null; needsConfirm: boolean;
-  searchCredits?: { estimate: number; remaining: number | null; provider: string } | null;
+  searchCredits?: { estimate: number; remaining: number | null; provider: string; discovery?: number; offpage?: number; visibility?: number; brand?: number; retry?: number } | null;
   /** مدل مؤثر هر مرحله و مدل‌های جست‌وجوی همین اجرا */
   models?: { query: string | null; scoring: string | null; profile: string | null }; searchModels?: string[]; /** نتایج وب برای هر جست‌وجو در همین اجرا */ webResults?: number;
   /** مدل‌های جست‌وجوی این اجرا که دفعهٔ قبل از این سرور ۴۰۳ گرفتند */
@@ -68,7 +71,7 @@ const OTHER = "__other__";
  * مودال پیش از کشف هوشمند: اگر نیاز مبهم است ۲ تا ۳ سوال چندگزینه‌ای (یکی‌یکی)، بعد برآورد هزینهٔ دلاری و تصمیم کاربر برای ادامه.
  * پاسخ‌ها را والد روی نیاز ذخیره می‌کند و برنامهٔ تازه (با برآورد تازه) برمی‌گرداند.
  */
-export function DiscoveryPlanModal({ plan, starting, phrases, focusModels = false, onClose, onSubmitAnswers, onSavePhrases, onChangeModels, onStart }: {
+export function DiscoveryPlanModal({ plan, starting, phrases, focusModels = false, onClose, onSubmitAnswers, onSavePhrases, onChangeModels, onChangeMode, onStart }: {
   plan: DiscoveryPlanDto | null; starting: boolean; phrases: PhrasesCtl; onClose: () => void;
   /** از کارت خطا: مستقیم مرحلهٔ هزینه با بخش مدل‌ها باز */
   focusModels?: boolean;
@@ -76,6 +79,7 @@ export function DiscoveryPlanModal({ plan, starting, phrases, focusModels = fals
   onSavePhrases: () => Promise<DiscoveryPlanDto>;
   onSubmitAnswers: (answers: BriefAnswerDto[]) => Promise<DiscoveryPlanDto>;
   onChangeModels: (patch: ModelsPatch) => Promise<DiscoveryPlanDto>;
+  onChangeMode?: (mode: DiscoveryAnalysisMode) => Promise<DiscoveryPlanDto>;
   onStart: (opts: { acceptedUsd: number | null; force: boolean }) => void;
 }) {
   const [p, setP] = useState<DiscoveryPlanDto | null>(plan);
@@ -158,7 +162,18 @@ export function DiscoveryPlanModal({ plan, starting, phrases, focusModels = fals
             <p className="flex items-center gap-1.5 text-[10.5px] font-black text-vio"><Sparkles size={12} /> {skippedAll ? "بدون پاسخ به سوال‌ها" : "قدم بعدی"}</p>
             <h3 className="text-[15px] font-black leading-7 text-navy-deep">با چه عبارت‌هایی تأمین‌کنندگان را جست‌وجو کنیم؟</h3>
           </header>
+          <ModePicker mode={p.analysisMode ?? "professional"} disabled={saving || !onChangeMode} onPick={async (mode) => {
+            if (!onChangeMode) return;
+            setSaving(true); setError(null);
+            try { setP(await onChangeMode(mode)); }
+            catch (e) { setError(e instanceof Error ? e.message : "برآورد حالت تازه ناموفق بود"); }
+            finally { setSaving(false); }
+          }} />
           <PhraseEditor ctl={phrases} autoFocus />
+          {p.querySource === "rule" && p.queryReason && <p className="rounded-xl bg-gold/12 px-3 py-2 text-[11.5px] font-bold leading-6 text-gold-deep">{p.queryReason}</p>}
+          {p.searchCredits && (p.searchCredits.offpage || p.searchCredits.visibility) ? (
+            <p className="text-[10.5px] font-bold leading-5 text-mist">اعتبار جست‌وجو جدا از شمارش عبارت‌های گوگل است: عبارت {faNum(p.queryUsage?.google ?? 0)} · آف‌پیج {faNum(p.searchCredits.offpage ?? 0)} · دیده شدن {faNum(p.searchCredits.visibility ?? 0)}</p>
+          ) : null}
           {error && <p className="rounded-xl bg-rose-soft/10 px-3 py-2 text-[11.5px] font-bold text-rose-deep">{error}</p>}
           <FormActions>
             <button type="button" onClick={onClose} className="btn-ghost px-4 py-2 text-[12px]">لغو</button>
@@ -166,7 +181,7 @@ export function DiscoveryPlanModal({ plan, starting, phrases, focusModels = fals
           </FormActions>
         </div>
       ) : (
-        <CostStep plan={p} focusModels={focusModels} starting={starting} skippedAll={skippedAll} onClose={onClose} onChangeModels={async (patch) => { const next = await onChangeModels(patch); setP(next); }} onStart={(acceptedUsd) => onStart({ acceptedUsd, force: skippedAll })} />
+        <CostStep plan={p} focusModels={focusModels} starting={starting} skippedAll={skippedAll} onClose={onClose} onChangeModels={async (patch) => { const next = await onChangeModels(patch); setP(next); }} onChangeMode={onChangeMode ? async (mode) => { setP(await onChangeMode(mode)); } : undefined} onStart={(acceptedUsd) => onStart({ acceptedUsd, force: skippedAll })} />
       )}
     </Modal>
   );
@@ -191,7 +206,25 @@ function CreditBar({ p }: { p: NonNullable<PlanEstimate["provider"]> }) {
   );
 }
 
-function CostStep({ plan, focusModels, starting, skippedAll, onClose, onChangeModels, onStart }: { plan: DiscoveryPlanDto; focusModels: boolean; starting: boolean; skippedAll: boolean; onClose: () => void; onChangeModels: (patch: ModelsPatch) => Promise<void>; onStart: (acceptedUsd: number | null) => void }) {
+function ModePicker({ mode, disabled, onPick }: { mode: DiscoveryAnalysisMode; disabled?: boolean; onPick: (mode: DiscoveryAnalysisMode) => void }) {
+  return (
+    <div className="grid gap-2 sm:grid-cols-3" role="radiogroup" aria-label="حالت کشف">
+      {DISCOVERY_ANALYSIS_MODES.map((m) => {
+        const ui = DISCOVERY_ANALYSIS_MODE_UI[m];
+        const on = mode === m;
+        return (
+          <button key={m} type="button" role="radio" aria-checked={on} disabled={disabled} onClick={() => onPick(m)}
+            className={`rounded-2xl border px-3 py-2.5 text-start transition disabled:opacity-60 ${on ? "border-vio bg-vio/10 ring-1 ring-vio/40" : "border-navy/12 bg-surface/40 hover:border-navy/25"}`}>
+            <span className="block text-[12px] font-black text-navy-deep">{ui.title}{ui.recommended ? " (پیشنهادی)" : ""}</span>
+            <span className="mt-1 block text-[10px] font-bold leading-5 text-mist">{ui.costHint}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+function CostStep({ plan, focusModels, starting, skippedAll, onClose, onChangeModels, onChangeMode, onStart }: { plan: DiscoveryPlanDto; focusModels: boolean; starting: boolean; skippedAll: boolean; onClose: () => void; onChangeModels: (patch: ModelsPatch) => Promise<void>; onChangeMode?: (mode: DiscoveryAnalysisMode) => Promise<void>; onStart: (acceptedUsd: number | null) => void }) {
   const e = plan.estimate;
   const canConfigure = useCan()("discovery.configure");
   const [modelsOpen, setModelsOpen] = useState(focusModels || !!plan.blockedModels?.length);
@@ -219,7 +252,8 @@ function CostStep({ plan, focusModels, starting, skippedAll, onClose, onChangeMo
 
       {plan.analysisMode && (
         <div className="rounded-2xl border border-navy/10 bg-surface/50 p-3.5 text-[11px] font-bold leading-6 text-navy">
-          <p className="font-black text-navy-deep">حالت کشف: {DISCOVERY_ANALYSIS_MODE_LABELS[plan.analysisMode]}</p>
+          <ModePicker mode={plan.analysisMode} disabled={starting || recalc || !onChangeMode} onPick={(mode) => { if (onChangeMode && mode !== plan.analysisMode) void onChangeMode(mode); }} />
+          <p className="mt-2 font-black text-navy-deep">حالت کشف: {DISCOVERY_ANALYSIS_MODE_LABELS[plan.analysisMode]}</p>
           <p className="mt-1 text-mist">{DISCOVERY_ANALYSIS_MODE_UI[plan.analysisMode].depth}</p>
           <dl className="mt-2 grid gap-1.5 sm:grid-cols-2">
             <div><dt className="text-mist">تأمین‌کننده هدف</dt><dd>{faNum(plan.resultCount ?? RESULT_COUNT_DEFAULT)}</dd></div>
@@ -246,6 +280,9 @@ function CostStep({ plan, focusModels, starting, skippedAll, onClose, onChangeMo
       {plan.searchCredits && (
         <p className={`rounded-xl px-3 py-2 text-[11.5px] font-bold leading-5 ${plan.searchCredits.remaining != null && plan.searchCredits.estimate > plan.searchCredits.remaining ? "bg-rose-soft/10 text-rose-deep" : "bg-surface/60 text-navy"}`}>
           جست‌وجوی وب ≈ <b>{faNum(plan.searchCredits.estimate)}</b> اعتبار
+          {(plan.searchCredits.discovery != null || plan.searchCredits.offpage != null) && (
+            <span className="mt-1 block text-[10.5px]">عبارت‌ها {faNum(plan.searchCredits.discovery ?? 0)} · آف‌پیج {faNum(plan.searchCredits.offpage ?? 0)} · دیده شدن {faNum(plan.searchCredits.visibility ?? 0)} · برند {faNum(plan.searchCredits.brand ?? 0)} · تلاش مجدد {faNum(plan.searchCredits.retry ?? 0)}</span>
+          )}
           {plan.searchCredits.remaining != null && <> از <b>{faNum(plan.searchCredits.remaining)}</b> اعتبار باقی‌ماندهٔ سقف{plan.searchCredits.estimate > plan.searchCredits.remaining ? " — به سقف می‌رسد و بخشی از بررسی‌ها اجرا نمی‌شود" : ""}</>}
         </p>
       )}
@@ -260,8 +297,9 @@ function CostStep({ plan, focusModels, starting, skippedAll, onClose, onChangeMo
           <div className={`space-y-4 transition-opacity motion-reduce:transition-none ${recalc ? "pointer-events-none opacity-50" : ""}`}>
           <div className="rounded-2xl bg-surface/60 p-4 text-center">
             <p className="text-[28px] font-black leading-none text-navy-deep" dir="ltr">≈ {fmtUsd(e.usdTypical)}</p>
-            <p className="mt-2 text-[11px] font-bold text-mist">معمولاً بین <b dir="ltr">{fmtUsd(e.usdMin)}</b> تا <b dir="ltr">{fmtUsd(e.usdMax)}</b></p>
-            <p className="mt-1 text-[10px] font-bold text-mist/80">{e.basis === "history" ? "بر اساس مصرف واقعی کشف‌های قبلی" : "بر اساس قیمت مدل‌ها؛ بعد از چند کشف دقیق‌تر می‌شود"}</p>
+            <p className="mt-2 text-[11px] font-bold text-mist">هزینهٔ معمول <b dir="ltr">{fmtUsd(e.usdTypical)}</b> · هزینهٔ حداکثری <b dir="ltr">{fmtUsd(e.usdMax)}</b></p>
+            <p className="mt-1 text-[11px] font-bold text-navy">بودجهٔ پیشنهادی برای تکمیل همین کشف: <b dir="ltr">{fmtUsd(e.usdTypical)}</b></p>
+            <p className="mt-1 text-[10px] font-bold text-mist/80">{e.basis === "history" ? "بر اساس مصرف واقعی کشف‌های قبلی، به‌علاوهٔ جست‌وجو و تحلیل SEO" : "بر اساس قیمت مدل‌ها و تعرفهٔ جست‌وجو؛ جست‌وجو و SEO جداگانه در فهرست پایین است"}</p>
           </div>
           <ul className="divide-y divide-navy/8 rounded-2xl border border-navy/10 text-[11.5px] font-bold">
             {e.items.map((it) => (
@@ -327,8 +365,13 @@ function CostStep({ plan, focusModels, starting, skippedAll, onClose, onChangeMo
 
       <FormActions>
         <button type="button" onClick={onClose} disabled={starting} className="btn-ghost px-4 py-2 text-[12px]">لغو</button>
+        {!free && e && e.usdMax > e.usdTypical + 0.00005 && (
+          <button type="button" onClick={() => onStart(e.usdMax)} disabled={starting || recalc} className="btn-ghost px-4 py-2 text-[12px] disabled:opacity-60">
+            تأیید سقف بالا <span dir="ltr">{fmtUsd(e.usdMax)}</span>
+          </button>
+        )}
         <button type="button" onClick={() => onStart(free || !e ? null : e.usdTypical)} disabled={starting || recalc} className="btn-triboon ms-auto px-5 py-2 text-[12px] disabled:opacity-60">
-          {starting ? <><Loader2 size={13} className="animate-spin" /> در حال شروع…</> : free ? "شروع کشف" : "ادامه و شروع کشف"}
+          {starting ? <><Loader2 size={13} className="animate-spin" /> در حال شروع…</> : free ? "شروع کشف" : "تأیید بودجهٔ معمول و شروع"}
         </button>
       </FormActions>
     </div>

@@ -9,6 +9,7 @@ export function RequestSuggestStatus({
   titleLen,
   suggest,
   suggestFailed,
+  failReason,
   aiNote,
   titleReady,
   onRetry,
@@ -16,6 +17,7 @@ export function RequestSuggestStatus({
   titleLen: number;
   suggest: SuggestCtl["suggest"];
   suggestFailed: boolean;
+  failReason?: string | null;
   aiNote: string | null;
   titleReady: boolean;
   onRetry: () => void;
@@ -41,7 +43,7 @@ export function RequestSuggestStatus({
         </button>
         {pending && <span className="text-[10.5px] font-bold text-mist">محصول و دسته از روی عنوان تحلیل می‌شود</span>}
         {!pending && suggestFailed && (
-          <span className="text-[10.5px] font-bold text-rose-deep">پیشنهاد ناموفق بود؛ می‌توانید دستی ادامه دهید یا دوباره تلاش کنید.</span>
+          <span className="text-[10.5px] font-bold text-rose-deep">{failReason || "پیشنهاد ناموفق بود؛ می‌توانید دستی ادامه دهید یا دوباره تلاش کنید."}</span>
         )}
         {!pending && !suggestFailed && aiNote && <span className="min-w-0 text-[10.5px] font-bold leading-5 text-mist">{aiNote}</span>}
         {!pending && titleLen > 0 && titleLen < MIN_SUGGEST_TITLE && (
