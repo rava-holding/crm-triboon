@@ -7,6 +7,7 @@ import { readSecret, readSetting } from "./settings";
 import { rawWebSearch } from "../discovery/websearch";
 import { searchUsageSummary, serperBalance, resetSerperBalanceCache } from "../discovery/search-usage";
 import { reachSearchGated } from "../discovery/reach-gated";
+import { testOpenPageRankConnection } from "../discovery/open-pagerank-gated";
 import { and, desc, eq, sql } from "drizzle-orm";
 import { aiUsage, barterRequests, discoveryCandidates, discoveryJobs } from "../db/schema";
 import { aiCriteria, sanitizeConfig } from "@triboon/shared";
@@ -100,6 +101,12 @@ export function integrationRoutes(deps: AppDeps) {
       const summary = await searchUsageSummary(deps);
       const balance = provider === "serper" ? await serperBalance(deps) : null;
       return c.json({ ...summary, provider, balance });
+    })
+
+    .post("/open-pagerank/test", requirePerm("settings.manage"), async (c) => {
+      const t0 = Date.now();
+      const result = await testOpenPageRankConnection(deps, c.req.raw.signal);
+      return c.json({ ...result, ms: Date.now() - t0 });
     })
 
     .post("/search/test", requirePerm("settings.manage"), async (c) => {

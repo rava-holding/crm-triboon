@@ -41,7 +41,7 @@ export default function SettingsPage() {
     can("pipeline.work") && { to: "/settings/scoring", label: "کشف و امتیازدهی", icon: Radar, keywords: "کشف امتیاز پروفایل معیار وزن منبع ترب ایمالز گوگل" },
     can("mcp.use") && { to: "/settings/mcp", label: "MCP و توکن‌ها", icon: Plug, keywords: "mcp توکن ایجنت دستیار claude اتصال" },
     can("settings.view") && { to: "/settings/ai", label: "هوش مصنوعی", icon: Sparkles, keywords: "هوش مصنوعی مدل openrouter ارائه‌دهنده کلید api starimg لونا مصرف هزینه توکن" },
-    can("settings.view") && { to: "/settings/general", label: "پیکربندی", icon: SlidersHorizontal, keywords: "پیکربندی تنظیمات عمومی تماس پول تسویه کشف وب ایمیل smtp crm" },
+    can("settings.view") && { to: "/settings/general", label: "پیکربندی", icon: SlidersHorizontal, keywords: "پیکربندی تنظیمات عمومی تماس پول تسویه کشف وب ایمیل smtp crm سئو off-page openpagerank اعتبار دامنه" },
     can("settings.view") && { to: "/settings/deletions", label: "حذف‌شده‌ها", icon: Trash2, keywords: "حذف بایگانی ابطال ادغام سجل لاگ audit" },
   ].filter(Boolean) as { to: string; label: string; icon: typeof Users; keywords: string }[];
   const nq = norm(query);
@@ -337,7 +337,16 @@ function GeneralTab({ query = "", quiet = false, only, skip }: { query?: string;
         <section key={sec} className="glass rounded-3xl p-4 sm:p-5">
           <h2 className="mb-3 text-[14px] font-black text-navy-deep">{SETTING_SECTIONS[sec]}</h2>
           <div className="space-y-4">
-            {rows(sec).map((s) => (
+            {rows(sec).map((s) => s.def.key === "seo.openPageRankKey" ? (
+              <div key={s.def.key} className="space-y-3 rounded-2xl border border-navy/10 bg-surface/40 p-3">
+                <div>
+                  <h3 className="text-[12.5px] font-black text-navy-deep">سئو — Off-page</h3>
+                  <p className="mt-1 text-[10.5px] font-bold leading-5 text-mist">کلید OpenPageRank برای امتیاز اعتبار دامنه. پس از ذخیره، مقدار کلید نشان داده نمی‌شود.</p>
+                </div>
+                <SettingRow setting={s} editable={editable} />
+                <OpenPageRankTest editable={editable} />
+              </div>
+            ) : (
               <SettingRow key={s.def.key} setting={s} editable={editable} />
             ))}
             {(sec === "ai" || sec === "crm") && showCards(sec, "تست اتصال مصرف") && <TestConnection kind={sec} editable={editable} />}
@@ -506,6 +515,26 @@ function SearchUsageReport({ editable }: { editable: boolean }) {
   );
 }
 
+/** تست اتصال OpenPageRank فقط با کلیک مدیر؛ باز شدن تنظیمات درخواستی نمی‌فرستد. */
+function OpenPageRankTest({ editable }: { editable: boolean }) {
+  const test = useMutation({
+    mutationFn: () => api<{ ok: boolean; configured: boolean; message: string; ms?: number }>("/integrations/open-pagerank/test", { method: "POST" }),
+  });
+  const err = test.error instanceof ApiError ? test.error.message : undefined;
+  return (
+    <div className="rounded-2xl bg-surface/50 p-3" aria-live="polite">
+      <div className="flex flex-wrap items-center gap-3">
+        <button type="button" onClick={() => test.mutate()} disabled={!editable || test.isPending} className="btn-ghost px-4 py-2 text-[11.5px] disabled:opacity-50">
+          {test.isPending ? "در حال تست…" : "تست اتصال"}
+        </button>
+        {test.data && <span className={`text-[11.5px] font-extrabold ${test.data.ok ? "text-growth-deep" : "text-rose-soft"}`}>{test.data.message}{test.data.ms ? ` · ${faNum(test.data.ms)} میلی‌ثانیه` : ""}</span>}
+        {err && <span className="text-[11.5px] font-extrabold text-rose-soft">{err}</span>}
+      </div>
+      <p className="mt-2 text-[10.5px] font-bold text-mist">فقط با کلیک شما یک درخواست محدود به OpenPageRank می‌رود. باز کردن این صفحه تست را اجرا نمی‌کند.</p>
+    </div>
+  );
+}
+
 type SearchTestResult = { ok: boolean; message: string; engines: { name: string; label: string; ok: boolean; message: string; ms?: number }[] };
 /**
  * تست اتصال جست‌وجوی وب (موتور رسمی و agent-reach جدا). با ذخیرهٔ کلید یا ارائه‌دهنده خودکار هم اجرا می‌شود
@@ -621,6 +650,7 @@ function SettingRow({ setting, editable }: { setting: SettingDto; editable: bool
   const save = useMutation({
     mutationFn: (v: unknown) => api(`/settings/${def.key}`, { method: "PUT", body: { value: v } }),
     onSuccess: () => {
+      if (def.type === "secret") setValue("");
       qc.invalidateQueries({ queryKey: ["settings"] });
       toast(`«${def.label}» ذخیره شد`, "success");
     },

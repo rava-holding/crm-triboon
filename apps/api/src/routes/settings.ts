@@ -53,7 +53,7 @@ export function settingRoutes(deps: AppDeps) {
       const v = validateSettingValue(def, value);
       if (!v.ok) fail(400, v.error, { value: v.error });
       // کلید API با فاصله یا کاراکتر فارسی به هدر Authorization نمی‌رسد و خطای گنگ می‌دهد؛ همین‌جا رد می‌شود
-      if (def.key === "ai.openrouterApiKey" && v.value !== null) {
+      if ((def.key === "ai.openrouterApiKey" || def.key === "seo.openPageRankKey") && v.value !== null) {
         const key = String(v.value).trim();
         if (!/^[\x21-\x7e]+$/.test(key)) fail(400, "کلید نامعتبر است؛ باید کامل و بدون فاصله یا حرف فارسی باشد", { value: "نامعتبر" });
         v.value = key;

@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { eq, sql } from "drizzle-orm";
 import { createApp } from "./app";
 import { createDb } from "./db/client";
@@ -127,6 +127,54 @@ describe.skipIf(!url)("api (integration)", () => {
     expect((await call("/settings/calls.dailyTarget", { method: "PUT", cookie: admin, body: { value: 25 } })).status).toBe(200);
     const list = (await (await call("/settings", { cookie: admin })).json()) as any;
     expect(list.find((s: { def: { key: string } }) => s.def.key === "calls.dailyTarget").value).toBe(25);
+  });
+
+  it("keeps the OpenPageRank key out of responses and limits changes to admins", async () => {
+    await call("/users", { method: "POST", cookie: admin, body: { username: "opr-mgr", name: "مدیر کشف", role: "manager", password: "opr-mgr-pass-1" } });
+    const mgr = await login("opr-mgr", "opr-mgr-pass-1");
+    const plain = "opr-panel-key-sample";
+    expect((await call("/settings/seo.openPageRankKey", { method: "PUT", cookie: mgr, body: { value: plain } })).status).toBe(403);
+    expect((await call("/settings/seo.openPageRankKey", { method: "PUT", cookie: admin, body: { value: "کلید فارسی" } })).status).toBe(400);
+    expect((await call("/settings/seo.openPageRankKey", { method: "PUT", cookie: admin, body: { value: plain } })).status).toBe(200);
+
+    const list = (await (await call("/settings", { cookie: admin })).json()) as { def: { key: string }; value: unknown; isSet: boolean }[];
+    const row = list.find((s) => s.def.key === "seo.openPageRankKey");
+    expect(row).toMatchObject({ value: null, isSet: true });
+    expect(JSON.stringify(list)).not.toContain(plain);
+    const [stored] = await db.select().from(settings).where(eq(settings.key, "seo.openPageRankKey"));
+    expect(stored.secretCiphertext).not.toContain(plain);
+    expect(await readSecret(deps, "seo.openPageRankKey")).toBe(plain);
+    const logs = await db.select().from(auditLog).where(eq(auditLog.entityId, "seo.openPageRankKey"));
+    expect(JSON.stringify(logs)).not.toContain(plain);
+
+    const seen: string[] = [];
+    vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
+      const href = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      seen.push(href);
+      expect(new Headers(init?.headers).get("API-OPR")).toBe(plain);
+      expect(href).not.toContain(plain);
+      return Response.json({ response: [{ status_code: 200, domain: "example.com", page_rank_decimal: 5 }] });
+    });
+    try {
+      expect((await call("/integrations/open-pagerank/test", { method: "POST", cookie: mgr, body: {} })).status).toBe(403);
+      const ok = await call("/integrations/open-pagerank/test", { method: "POST", cookie: admin, body: {} });
+      expect(ok.status).toBe(200);
+      const body = await ok.json() as { ok: boolean };
+      expect(body.ok).toBe(true);
+      expect(JSON.stringify(body)).not.toContain(plain);
+      expect(seen.some((u) => u.includes("openpagerank.com"))).toBe(true);
+
+      await call("/settings/seo.openPageRankKey", { method: "PUT", cookie: admin, body: { value: null } });
+      seen.length = 0;
+      const missing = await (await call("/integrations/open-pagerank/test", { method: "POST", cookie: admin, body: {} })).json() as { ok: boolean; configured: boolean };
+      expect(missing).toMatchObject({ ok: false, configured: false });
+      expect(seen).toHaveLength(0);
+      const after = (await (await call("/settings", { cookie: mgr })).json()) as { def: { key: string }; value: unknown; isSet: boolean }[];
+      expect(after.find((s) => s.def.key === "seo.openPageRankKey")).toMatchObject({ value: null, isSet: false });
+      expect(JSON.stringify(after)).not.toContain(plain);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("rejects cross-site form posts and non-JSON bodies", async () => {

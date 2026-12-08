@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { OPEN_PAGE_RANK_USD_FLOOR } from "@triboon/shared";
 import type { AppDeps } from "../context";
 import { readSecret } from "../routes/settings";
@@ -9,6 +10,8 @@ import {
   openPageRankScoresToMap,
   parseStoredOpenPageRankResult,
 } from "./paid-budget-hub";
+
+const OPR_PROBE_DOMAIN = "example.com";
 
 function parseOprResponse(body: {
   response?: { status_code?: number; domain?: string; page_rank_decimal?: number | null }[];
@@ -26,6 +29,12 @@ function storedFromMap(map: Map<string, number>) {
   return { v: OPR_BUDGET_RESULT_V, scores: Object.fromEntries(map) };
 }
 
+type OprRun = {
+  scores: Map<string, number>;
+  httpStatus: number | null;
+  via: "none" | "cache" | "live" | "skipped" | "error";
+};
+
 /** Open PageRank با رزرو ledger؛ فقط مالک به API می‌رسد. */
 export async function openPageRankGated(
   deps: AppDeps,
@@ -33,29 +42,61 @@ export async function openPageRankGated(
   signal?: AbortSignal,
   jobId?: number | null,
 ): Promise<Map<string, number>> {
-  const out = new Map<string, number>();
+  return (await runOpenPageRank(deps, domains, signal, jobId)).scores;
+}
+
+/**
+ * تست اتصال فقط با کلیک مدیر. کلید از تنظیمات خوانده می‌شود و همان مسیر رزرو/اجاره استفاده می‌شود.
+ * پاسخ هرگز خود کلید را برنمی‌گرداند.
+ */
+export async function testOpenPageRankConnection(deps: AppDeps, signal?: AbortSignal): Promise<{ ok: boolean; configured: boolean; message: string }> {
+  const apiKey = await readSecret(deps, "seo.openPageRankKey");
+  if (!apiKey) return { ok: false, configured: false, message: "کلید OpenPageRank تنظیم نشده است" };
+  try {
+    const ran = await runOpenPageRank(deps, [OPR_PROBE_DOMAIN], signal, null, `opr-conn|${randomBytes(8).toString("hex")}`);
+    if (ran.httpStatus === 401 || ran.httpStatus === 403) return { ok: false, configured: true, message: "کلید پذیرفته نشد" };
+    if (ran.via === "live" && ran.httpStatus != null && ran.httpStatus >= 200 && ran.httpStatus < 300) {
+      return { ok: true, configured: true, message: "اتصال OpenPageRank برقرار است" };
+    }
+    if (ran.via === "cache" && ran.scores.size > 0) return { ok: true, configured: true, message: "اتصال OpenPageRank برقرار است" };
+    if (ran.via === "skipped") return { ok: false, configured: true, message: "درخواست آزمایشی به‌خاطر کنترل بودجه انجام نشد" };
+    return { ok: false, configured: true, message: "اتصال به OpenPageRank برقرار نشد" };
+  } catch {
+    return { ok: false, configured: true, message: "اتصال به OpenPageRank برقرار نشد" };
+  }
+}
+
+async function runOpenPageRank(
+  deps: AppDeps,
+  domains: string[],
+  signal?: AbortSignal,
+  jobId?: number | null,
+  idempotencyKey?: string,
+): Promise<OprRun> {
+  const empty = (via: OprRun["via"]): OprRun => ({ scores: new Map(), httpStatus: null, via });
   const apiKey = await readSecret(deps, "seo.openPageRankKey");
   const uniq = [...new Set(domains.map((d) => d.toLowerCase().replace(/^www\./, "")))].filter(Boolean);
-  if (!apiKey || !uniq.length) return out;
+  if (!apiKey || !uniq.length) return empty("none");
 
-  const lease = await beginPaidOpenPageRank(deps, { jobId, domains: uniq });
-  if (lease.cachedResult) return openPageRankScoresToMap(lease.cachedResult);
+  const lease = await beginPaidOpenPageRank(deps, { jobId, domains: uniq, idempotencyKey });
+  if (lease.cachedResult) return { scores: openPageRankScoresToMap(lease.cachedResult), httpStatus: null, via: "cache" };
 
   if (lease.inProgressDuplicate) {
     try {
       const raw = await awaitBudgetReservationOrThrowUncertain(deps, lease.idempotencyKey);
       const parsed = parseStoredOpenPageRankResult(raw);
-      if (parsed) return openPageRankScoresToMap(parsed);
+      if (parsed) return { scores: openPageRankScoresToMap(parsed), httpStatus: null, via: "cache" };
     } catch {
-      return out;
+      return empty("error");
     }
-    return out;
+    return empty("skipped");
   }
 
-  if (!lease.owner) return out;
+  if (!lease.owner) return empty("skipped");
 
   if (!lease.ledger) {
-    return fetchOpenPageRank(apiKey, uniq, signal);
+    const live = await requestOpenPageRank(apiKey, uniq, signal);
+    return { scores: live.ok ? live.scores : new Map(), httpStatus: live.status, via: "live" };
   }
 
   let dispatched = false;
@@ -64,25 +105,28 @@ export async function openPageRankGated(
     if (!dispatched) {
       const raw = await awaitBudgetReservationOrThrowUncertain(deps, lease.idempotencyKey, { timeoutMs: 5000 });
       const parsed = parseStoredOpenPageRankResult(raw);
-      return parsed ? openPageRankScoresToMap(parsed) : out;
+      return parsed
+        ? { scores: openPageRankScoresToMap(parsed), httpStatus: null, via: "cache" }
+        : empty("skipped");
     }
-    const scores = await fetchOpenPageRank(apiKey, uniq, signal);
+    const live = await requestOpenPageRank(apiKey, uniq, signal);
+    const scores = live.ok ? live.scores : new Map();
     await lease.finalize(OPEN_PAGE_RANK_USD_FLOOR, storedFromMap(scores));
-    return scores;
+    return { scores, httpStatus: live.status, via: "live" };
   } catch {
     if (!dispatched) await lease.release().catch(() => undefined);
-    return out;
+    return empty("error");
   }
 }
 
-async function fetchOpenPageRank(apiKey: string, domains: string[], signal?: AbortSignal): Promise<Map<string, number>> {
+async function requestOpenPageRank(apiKey: string, domains: string[], signal?: AbortSignal): Promise<{ ok: boolean; status: number; scores: Map<string, number> }> {
   const url = new URL("https://openpagerank.com/api/v1.0/getPageRank");
   for (const d of domains.slice(0, 100)) url.searchParams.append("domains[]", d);
   const res = await fetch(url, {
     headers: { "API-OPR": apiKey },
     signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(10_000)]) : AbortSignal.timeout(10_000),
   });
-  if (!res.ok) return new Map();
+  if (!res.ok) return { ok: false, status: res.status, scores: new Map() };
   const d = (await res.json()) as { response?: { status_code?: number; domain?: string; page_rank_decimal?: number | null }[] };
-  return parseOprResponse(d);
+  return { ok: true, status: res.status, scores: parseOprResponse(d) };
 }
