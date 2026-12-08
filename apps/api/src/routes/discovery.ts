@@ -27,6 +27,7 @@ import { loadNeed } from "../scoring/need";
 import { loadNeedForManualRescore, needChangedSubstantially, readJobNeedSnapshot } from "../scoring/need-snapshot";
 import { suggestFromLeads } from "../catalog/tagging";
 import { MAX_QUERIES } from "../discovery/queries";
+import { prepareDiscoveryJobSnapshot } from "../discovery/analysis-run-snapshot";
 import { attachSeoFacts } from "../scoring/seo";
 import { attachSeoDiscoveryScores } from "../scoring/seo-discovery-scores";
 import { attachScoreEngineV3ForRanked } from "../scoring/attach-score-engine-v3";
@@ -163,7 +164,7 @@ export function discoveryRoutes(deps: AppDeps) {
         }
         overrides = undefined;
       } else {
-        runCfg = applyOverrides(sanitizeConfig(profile.config), overrides as ScoringOverrides | undefined);
+        runCfg = await prepareDiscoveryJobSnapshot(deps, applyOverrides(sanitizeConfig(profile.config), overrides as ScoringOverrides | undefined));
       }
       await assertUsableSources(deps, runCfg);
       const seedQueries = resolveQueries(forQuery);
@@ -191,7 +192,12 @@ export function discoveryRoutes(deps: AppDeps) {
           throw new HTTPException(409, { res: Response.json({ error: "هزینهٔ احتمالی کشف از مقداری که تأیید کردید بیشتر شده؛ دوباره تأیید کنید", needsConfirm: true, estimate }, { status: 409 }) });
         }
       }
-      if (estimate) await db.update(discoveryJobs).set({ estimate: estimate as unknown as Record<string, unknown> }).where(eq(discoveryJobs.id, jobId));
+      if (estimate) {
+        const estBody = acceptedUsd != null
+          ? { ...estimate, acceptedUsd } as Record<string, unknown>
+          : (estimate as unknown as Record<string, unknown>);
+        await db.update(discoveryJobs).set({ estimate: estBody }).where(eq(discoveryJobs.id, jobId));
+      }
       await kickWorker(deps);
       return c.json({ jobId }, 202);
     })
@@ -221,7 +227,7 @@ export function discoveryRoutes(deps: AppDeps) {
         continueUsesPriorSettings = true;
         overrides = undefined;
       } else {
-        cfg = applyOverrides(sanitizeConfig((await loadProfile(db, profileId)).config), overrides as ScoringOverrides | undefined);
+        cfg = await prepareDiscoveryJobSnapshot(deps, applyOverrides(sanitizeConfig((await loadProfile(db, profileId)).config), overrides as ScoringOverrides | undefined));
       }
       await assertUsableSources(deps, cfg);
       const problems = await searchModelProblems(db);
@@ -244,6 +250,10 @@ export function discoveryRoutes(deps: AppDeps) {
         gapRemaining,
         continueFromJobId: continueFromJobId ?? null,
         continueUsesPriorSettings,
+        analysisMode: cfg.discoveryRun?.analysisMode ?? "standard",
+        analysisExecution: cfg.discoveryRun?.analysisExecution ?? null,
+        discoveryGoal: cfg.discoveryRun?.goal ?? null,
+        discoveryRankBy: cfg.discoveryRun?.rankBy ?? null,
         mode: "builtin", vague: !plan.specific, reason: plan.reason, questions: questions?.questions ?? [], questionsSource: questions?.source ?? null,
         queries: plan.queries, queryDimensions: plan.dimensions, queryUsage, estimate, dailyCapRemainingUsd: await dailyCapRemainingUsd(deps), needsConfirm: true,
         searchCredits: await searchCreditsEstimate(deps, cfg, queryUsage.google),
@@ -766,14 +776,14 @@ export function discoveryRoutes(deps: AppDeps) {
         } : null,
         added, rejected: rejected.map((x) => ({ ...x, name: shownName(x.domain, x.name) })), hidden, supplierContext,
         candidates: candidatesVis.map((x) => {
-          const f = (x.facts ?? {}) as { foundBy?: { source: string; query: string }[]; dataSources?: SupplierDataSource[]; evidenceReview?: SupplierEvidenceReview; seo?: SeoFacts; seoNote?: string | null; seoAnalysis?: import("@triboon/shared").SeoAnalysisReport | null; seoAnalysisNote?: string | null; discoveryScores?: import("@triboon/shared").SeoDiscoveryScores | null; smartSalesRecommendation?: import("@triboon/shared").SmartSalesRecommendation | null };
+          const f = (x.facts ?? {}) as { foundBy?: { source: string; query: string }[]; dataSources?: SupplierDataSource[]; evidenceReview?: SupplierEvidenceReview; seo?: SeoFacts; seoNote?: string | null; seoAnalysis?: import("@triboon/shared").SeoAnalysisReport | null; seoAnalysisNote?: string | null; discoveryScores?: import("@triboon/shared").SeoDiscoveryScores | null; smartSalesRecommendation?: import("@triboon/shared").SmartSalesRecommendation | null; professionalSalesBrief?: import("@triboon/shared").ProfessionalSalesBrief | null; professionalSalesBriefSource?: string | null };
           const origin = originOf(x.jobId, x.source, x.existingSupplierId);
           const runMeta = jobsCtx.jobsById[x.jobId];
           const runAt = runMeta?.finishedAt ?? runMeta?.startedAt ?? null;
           return {
             id: x.id, jobId: x.jobId, origin, runAt, runByName: runMeta?.startedByName ?? null,
             name: shownName(x.domain, x.name), domain: x.domain, city: x.city, source: x.source, evidence: x.evidence, score: x.score, aiReason: x.aiReason, agentLog: x.agentLog,
-            foundBy: f.foundBy ?? [], dataSources: f.dataSources, evidenceReview: f.evidenceReview, seoFacts: f.seo ?? null, seoNote: f.seoNote ?? null, seoAnalysis: f.seoAnalysis ?? null, seoAnalysisNote: f.seoAnalysisNote ?? null, discoveryScores: f.discoveryScores ?? null, smartSalesRecommendation: f.smartSalesRecommendation ?? null,
+            foundBy: f.foundBy ?? [], dataSources: f.dataSources, evidenceReview: f.evidenceReview, seoFacts: f.seo ?? null, seoNote: f.seoNote ?? null, seoAnalysis: f.seoAnalysis ?? null, seoAnalysisNote: f.seoAnalysisNote ?? null, discoveryScores: f.discoveryScores ?? null, smartSalesRecommendation: f.smartSalesRecommendation ?? null, professionalSalesBrief: f.professionalSalesBrief ?? null, professionalSalesBriefSource: f.professionalSalesBriefSource ?? null,
             existing: !!x.existingSupplierId, barterWith: x.existingSupplierId ? barter.get(x.existingSupplierId) ?? [] : [], breakdown: x.breakdown ?? null, profile: profiles.get(x.domain) ?? null,
             openPageScore: openPageScoreEnabled ? opsByDomain.get(normalizeOpsQueryDomain(x.domain) ?? "") ?? null : null,
             brokenLinkCheck: brokenLinkCheckEnabled ? brokenByDomain.get(normalizeBrokenLinkDomain(x.domain) ?? "") ?? null : null,

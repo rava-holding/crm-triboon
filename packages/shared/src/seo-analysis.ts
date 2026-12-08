@@ -97,6 +97,8 @@ export interface SeoAnalysisReport {
   google: SeoAnalysisGoogle;
   external: SeoAnalysisExternal;
   technologies: SeoField<SeoAnalysisTechnology[]>;
+  /** ممیزی On-page چندصفحه‌ای (اختیاری؛ فاز حرفه‌ای) */
+  multiPage?: SeoField<import("./seo-multipage-audit").SeoMultiPageAudit | null>;
 }
 
 const grabMeta = (html: string, name: string) => {

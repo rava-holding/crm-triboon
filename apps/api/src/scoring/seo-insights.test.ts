@@ -44,6 +44,28 @@ describe("analyzeSeoInsights", () => {
     expect(webSearchSeoCacheProvider("serper")).not.toBe("serper");
   });
 
+  it("attachSeoInsights caps domains at seo.insightsTop", async () => {
+    const { readSetting } = await import("../routes/settings");
+    vi.mocked(readSetting).mockImplementation(async (_db, key: string) => {
+      if (key === "discovery.webSearchProvider") return "none";
+      if (key === "seo.insightsTop") return 2;
+      if (key === "seo.insightsBudgetSec") return 60;
+      return null;
+    });
+    vi.spyOn(await import("./site"), "getCachedHomeHtml").mockImplementation((d: string) => ({
+      url: `https://${d}/`, html: page("<h1>x</h1>", "<title>x</title>"), status: 200, fetchMs: 1,
+    }));
+    const touched: string[] = [];
+    const items = Array.from({ length: 5 }, (_, i) => ({
+      domain: `cap${i}.ir`, name: `n${i}`, set: () => { touched.push(`cap${i}.ir`); }, fail: () => undefined,
+    }));
+    const { attachSeoInsights, clearSeoInsightsCache } = await import("./seo-insights");
+    clearSeoInsightsCache();
+    const r = await attachSeoInsights({ db: {} } as never, items);
+    expect(r.total).toBe(2);
+    expect(touched.length).toBeLessThanOrEqual(2);
+  });
+
   it("seo samples documented flag", () => {
     const seo: SeoFacts = {
       referringHosts: 1, reportageHosts: 0, followedHosts: 1,

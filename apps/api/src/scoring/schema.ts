@@ -24,5 +24,7 @@ export const OverridesSchema = z.object({
       salesOpportunity: z.object({ needFit: z.number(), commercial: z.number(), tribuneServiceGap: z.number(), purchaseContext: z.number() }),
     }).optional(),
     disableSeoDiscovery: z.array(z.string().max(40)).max(20).optional(),
+    analysisMode: z.enum(["fast", "standard", "professional"]).optional(),
+    scoringEngineVersion: z.enum(["v3", "legacy"]).optional(),
   }).optional(),
 });

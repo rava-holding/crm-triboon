@@ -18,11 +18,16 @@ import {
   listUnverifiedOrWeakFindings,
   resolveFamilyMetricDisplay,
   resolveNeedFitDisplay,
+  resolveSalesOpportunityDisplay,
+  resolveSeoHealthDisplay,
+  shouldShowCrmTriboonPending,
   seoActivityStatusFromLegacy,
   type DiscoverySupplierContextDto,
+  type ProfessionalSalesBrief,
   type SeoDiscoveryScores,
 } from "@triboon/shared";
 import { barterChipTone } from "../../lib/barter-chip-tone";
+import { CrmTriboonPendingBanner } from "../CrmTriboonPendingBanner";
 import { historicalBreakdown } from "../../lib/scoring";
 import { sourceLabel } from "../../lib/scoring";
 import { Chip, DetailModeToggle, HoverTip } from "../ui";
@@ -36,6 +41,7 @@ import { SourceLogo } from "../SourceLogos";
 import { SupplierMetricRing } from "./SupplierMetricRing";
 import { OpsHistoryChart } from "./OpsHistoryChart";
 import { CandidateEnrichmentPanel } from "./CandidateEnrichmentPanel";
+import { ProfessionalSalesBriefPanel } from "../ProfessionalSalesBriefPanel";
 import type { SeoBrokenLinkCheckField, SeoOpenPageScoreField, SeoAnalysisReport, SeoFacts, SmartSalesRecommendation, BreakdownItem, SupplierDataSource, SupplierEvidenceReview, CompanyProfileDto, CandidateOrigin } from "@triboon/shared";
 
 export type WebCandidateView = {
@@ -56,6 +62,7 @@ export type WebCandidateView = {
   seoAnalysisNote?: string | null;
   discoveryScores?: SeoDiscoveryScores | null;
   smartSalesRecommendation?: SmartSalesRecommendation | null;
+  professionalSalesBrief?: ProfessionalSalesBrief | null;
   openPageScore?: SeoOpenPageScoreField | null;
   brokenLinkCheck?: SeoBrokenLinkCheckField | null;
   foundBy?: { source: string; query: string }[];
@@ -131,8 +138,9 @@ export function SupplierIntelligenceProfile({
   const tabListId = useId();
   const ds = kind === "web" ? web?.discoveryScores : null;
   const needFit = resolveNeedFitDisplay(ds, legacyScore);
-  const seoFam = resolveFamilyMetricDisplay(ds?.scoreFamilies?.seoHealth, ds?.seoHealthScore ?? null, ds?.seoHealthStatus ?? "unknown");
-  const salesFam = resolveFamilyMetricDisplay(ds?.scoreFamilies?.salesOpportunity, ds?.salesOpportunityScore ?? null, ds?.salesOpportunityStatus ?? "unknown");
+  const engVer = ds?.scoreFamilies?.scoringEngineVersion ?? null;
+  const seoFam = resolveFamilyMetricDisplay(ds?.scoreFamilies?.seoHealth, ds?.seoHealthScore ?? null, ds?.seoHealthStatus ?? "unknown", engVer);
+  const salesFam = resolveFamilyMetricDisplay(ds?.scoreFamilies?.salesOpportunity, ds?.salesOpportunityScore ?? null, ds?.salesOpportunityStatus ?? "unknown", engVer);
   const displayName = kind === "internal" ? internal!.name : web!.name !== web!.domain ? web!.name : web!.domain;
 
   const bd =
@@ -314,6 +322,10 @@ function SummaryTab({
         </section>
       )}
 
+      {kind === "web" && web?.professionalSalesBrief && (
+        <ProfessionalSalesBriefPanel brief={web.professionalSalesBrief} />
+      )}
+
       {kind === "web" && web?.smartSalesRecommendation && features?.seoInsightsPhase3 && (
         <section>
           <h4 className="mb-2 text-[10.5px] font-black text-mist">اقدام پیشنهادی</h4>
@@ -466,11 +478,7 @@ function HistoryTab({
   onOpenLead: (id: string | null) => void;
 }) {
   const purchases = ds?.tribunePurchases;
-  const crmDisabled =
-    purchases?.integrationStatus === "integration_disabled" ||
-    purchases?.integrationStatus === "not_configured" ||
-    purchases?.integrationStatus === "service_unavailable" ||
-    purchases?.status === "unknown";
+  const crmPending = shouldShowCrmTriboonPending(purchases);
 
   return (
     <div className="space-y-4">
@@ -482,10 +490,8 @@ function HistoryTab({
       )}
       <section>
         <h4 className="mb-2 text-[10.5px] font-black text-mist">CRM اصلی تریبون و خرید خدمات</h4>
-        {crmDisabled ? (
-          <p className="text-[11px] font-bold text-mist">
-            اتصال CRM در این فاز غیرفعال است — «نامشخص» به‌معنای عدم سابقهٔ خرید نیست.
-          </p>
+        {crmPending ? (
+          <CrmTriboonPendingBanner />
         ) : purchases?.status === "none" ? (
           <p className="text-[11px] font-bold text-navy/85">بدون خرید ثبت‌شده از تریبون (تأییدشده از CRM).</p>
         ) : purchases?.status === "known" ? (
@@ -568,8 +574,8 @@ function ScoringTab({
               <li key={t.kind + (t.at ?? "")}>
                 <span className="text-navy-deep">{t.label}</span>
                 {t.at && <span className="text-mist"> · {t.at.slice(0, 10)}</span>}
-                {" · "}سئو: {t.scores.seoHealthScore != null ? faNum(t.scores.seoHealthScore) : "—"}
-                {" · "}فروش: {t.scores.salesOpportunityScore != null ? faNum(t.scores.salesOpportunityScore) : "—"}
+                {" · "}سئو: {resolveSeoHealthDisplay(t.scores).label}
+                {" · "}فروش: {resolveSalesOpportunityDisplay(t.scores).label}
               </li>
             ))}
           </ul>
@@ -587,11 +593,11 @@ function ScoringTab({
           </div>
           <div>
             <dt className="text-mist">SEO Health</dt>
-            <dd>{resolveFamilyMetricDisplay(ds?.scoreFamilies?.seoHealth, ds?.seoHealthScore ?? null, ds?.seoHealthStatus ?? "unknown").label}</dd>
+            <dd>{resolveFamilyMetricDisplay(ds?.scoreFamilies?.seoHealth, ds?.seoHealthScore ?? null, ds?.seoHealthStatus ?? "unknown", ds?.scoreFamilies?.scoringEngineVersion).label}</dd>
           </div>
           <div>
             <dt className="text-mist">Sales Opportunity</dt>
-            <dd>{resolveFamilyMetricDisplay(ds?.scoreFamilies?.salesOpportunity, ds?.salesOpportunityScore ?? null, ds?.salesOpportunityStatus ?? "unknown").label}</dd>
+            <dd>{resolveFamilyMetricDisplay(ds?.scoreFamilies?.salesOpportunity, ds?.salesOpportunityScore ?? null, ds?.salesOpportunityStatus ?? "unknown", ds?.scoreFamilies?.scoringEngineVersion).label}</dd>
           </div>
         </dl>
       </section>
@@ -649,7 +655,7 @@ function ProfileStatusChips({
       <Chip tone="mist">{confidencePercentLabel(conf, !!ds.scoreFamilies)}</Chip>
       <Chip tone={barterChipTone(ds.barterEligibility)}>{BARTER_ELIGIBILITY_LABEL[ds.barterEligibility]}</Chip>
       <Chip tone="mist">{eng.snapshotLabel}</Chip>
-      {eng.showMismatchHint && <Chip tone="gold">تفاوت پرچم زنده و snapshot</Chip>}
+      {eng.showMismatchHint && <Chip tone="gold">تفاوت تنظیم زنده و امتیازدهی کشف</Chip>}
       {needFitUsesV3 && (
         <HoverTip text="امتیاز عملیاتی ذخیره‌شده برای رتبه‌بندی در کشف">
           <span><Chip tone="mist">اولویت عملیاتی {faNum(legacyOperational)}</Chip></span>

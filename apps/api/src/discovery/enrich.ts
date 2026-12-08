@@ -4,7 +4,7 @@ import type { AppDeps } from "../context";
 import { aiConfig, chatJsonDetailed, queryModelOverride } from "../ai/llm";
 import { companyProfiles, contacts, discoveryCandidates, suppliers } from "../db/schema";
 import { suggestSupplierProducts } from "../catalog/tagging";
-import { reachSearch } from "../integrations/reach";
+import { reachSearchGated } from "./reach-gated";
 import { readSetting } from "../routes/settings";
 import { fetchHtml, htmlToText } from "../scoring/site";
 import { htmlAnchors } from "../lib/safe-fetch";
@@ -147,7 +147,7 @@ async function research(deps: AppDeps, domain: string, name: string, requestId?:
   const outside: { url: string; text: string }[] = [];
   if (!opts?.skipPaidSources && await readSetting(deps.db, "reach.enabled")) {
     const brand = domain.split(".")[0].toLowerCase();
-    const hits = await Promise.all([`${name} درباره شرکت سابقه فعالیت`, `${name} اینستاگرام لینکدین تلگرام`].map((q) => reachSearch(q, 5).catch(() => [])));
+    const hits = await Promise.all([`${name} درباره شرکت سابقه فعالیت`, `${name} اینستاگرام لینکدین تلگرام`].map((q) => reachSearchGated(deps, q, 5, { jobId, requestId, purpose: "discovery" }).catch(() => [])));
     for (const h of hits.flat()) {
       if (!h.url) continue;
       const hay = `${h.title ?? ""} ${h.url} ${h.text}`.toLowerCase();

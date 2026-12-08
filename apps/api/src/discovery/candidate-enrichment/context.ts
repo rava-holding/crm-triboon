@@ -8,6 +8,7 @@ import { loadBrokenLinkCheckFields } from "../../scoring/seo-broken-links-servic
 import { loadOpenPageScoreFields } from "../../scoring/seo-open-page-score-service";
 import { peekSeoCache } from "../../scoring/seo";
 import { aiConfig } from "../../ai/llm";
+import { loadPaidBudgetPolicy } from "../paid-budget-hub";
 import type { CandidateRow } from "./access";
 
 export async function loadEnrichmentContext(deps: AppDeps, row: CandidateRow): Promise<EnrichmentContextInput> {
@@ -25,6 +26,7 @@ export async function loadEnrichmentContext(deps: AppDeps, row: CandidateRow): P
   const provider = String(await readSetting(deps.db, "discovery.webSearchProvider"));
   const webSearchConfigured = provider !== "none" && !!(await readSecret(deps, "discovery.webSearchKey"));
   const aiProfileEnabled = !!(await aiConfig(deps));
+  const budgetPolicy = await loadPaidBudgetPolicy(deps);
 
   const ops = openPageScoreEnabled ? await loadOpenPageScoreFields(deps, [row.domain]) : new Map();
   const broken = brokenLinkCheckEnabled ? await loadBrokenLinkCheckFields(deps, [row.domain]) : new Map();
@@ -50,6 +52,7 @@ export async function loadEnrichmentContext(deps: AppDeps, row: CandidateRow): P
       reachEnabled,
       webSearchConfigured,
       aiProfileEnabled,
+      usdPerSearchCredit: budgetPolicy.usdPerSearchCredit,
     },
   };
 }

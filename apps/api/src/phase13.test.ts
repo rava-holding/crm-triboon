@@ -327,13 +327,26 @@ describe.skipIf(!url)("discovery queue, parallel sources, ranking, clarification
     mockNetwork();
     searches["a/model-a"] = { cite: ["https://s9.ir/"], shops: [{ name: "نه", domain: "s9.ir" }] };
     const id = await newRequest("هیتر تابشی برقی");
-    await stubJob(id, { estimate: { usdMin: 0, usdTypical: 0.00001, usdMax: 0.00001, basis: "price", items: [] } });
+    const estimate = { usdMin: 0, usdTypical: 0.00001, usdMax: 0.00001, basis: "price", items: [] };
+    const budgetCapUsd = estimate.usdMax * 1.5;
+    await stubJob(id, { estimate });
+    calls = [];
     await drainQueue(deps);
     const d = await state(id);
     expect(d.job.status).toBe("done");
+    expect(d.job.progress?.outcome?.stopCode).toBe("budget");
     expect(calls.filter((c) => c.kind === "score")).toHaveLength(0);
+    expect(calls.filter((c) => c.kind === "search")).toHaveLength(0);
     expect(d.job.log.join(" ")).toContain("بودجهٔ هزینهٔ این کشف تمام شده");
-    expect(d.job.costUsd).toBeGreaterThan(0);
+    const usage = await db.execute<{ n: string; cost: string }>(sql`
+      select count(*)::text n, coalesce(sum(cost_usd::numeric), 0)::text cost from ai_usage where job_id = ${d.job.id}
+    `);
+    expect(Number(usage[0]?.n ?? 0)).toBe(0);
+    expect(Number(usage[0]?.cost ?? 0)).toBeLessThanOrEqual(budgetCapUsd + 1e-9);
+    const searchSpend = await db.execute<{ credits: string }>(sql`
+      select coalesce(sum(credits), 0)::text credits from search_usage where job_id = ${d.job.id}
+    `);
+    expect(Number(searchSpend[0]?.credits ?? 0)).toBe(0);
   });
 
   it("asks clarifying questions only for a vague need, then folds the answers into the queries", async () => {

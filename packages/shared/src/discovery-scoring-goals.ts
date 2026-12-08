@@ -28,6 +28,10 @@ export interface DiscoveryRunMeta {
   disableSeoDiscovery?: string[];
   scoringEngineVersion?: "v3" | "legacy";
   scoringV3?: import("./scoring-engine-v3-config").ScoringV3RunSnapshot;
+  /** سریع / استاندارد / حرفه‌ای — فقط snapshot همین اجرا */
+  analysisMode?: import("./discovery-analysis-mode").DiscoveryAnalysisMode;
+  /** تصمیم نهایی سقف‌ها هنگام شروع کشف */
+  analysisExecution?: import("./discovery-analysis-mode").DiscoveryAnalysisExecution;
 }
 
 export const DISCOVERY_GOAL_HINTS: Record<DiscoveryGoalId, string> = {
@@ -144,8 +148,12 @@ export function parseDiscoveryRunMeta(raw: unknown): DiscoveryRunMeta | undefine
   const goalLabel = typeof o.goalLabel === "string" ? o.goalLabel.slice(0, 80) : undefined;
   const scoringEngineVersion = o.scoringEngineVersion === "v3" || o.scoringEngineVersion === "legacy" ? o.scoringEngineVersion : undefined;
   const scoringV3 = o.scoringV3 && typeof o.scoringV3 === "object" ? (o.scoringV3 as import("./scoring-engine-v3-config").ScoringV3RunSnapshot) : undefined;
-  if (!goal && !rankBy && !seoDiscoveryWeights && !disableSeoDiscovery?.length && !scoringEngineVersion && !scoringV3) return undefined;
-  return { goal, rankBy, seoDiscoveryWeights, disableSeoDiscovery, goalLabel, scoringEngineVersion, scoringV3 };
+  const analysisMode = o.analysisMode === "fast" || o.analysisMode === "standard" || o.analysisMode === "professional" ? o.analysisMode : undefined;
+  const analysisExecution = o.analysisExecution && typeof o.analysisExecution === "object"
+    ? (o.analysisExecution as import("./discovery-analysis-mode").DiscoveryAnalysisExecution)
+    : undefined;
+  if (!goal && !rankBy && !seoDiscoveryWeights && !disableSeoDiscovery?.length && !scoringEngineVersion && !scoringV3 && !analysisMode && !analysisExecution) return undefined;
+  return { goal, rankBy, seoDiscoveryWeights, disableSeoDiscovery, goalLabel, scoringEngineVersion, scoringV3, analysisMode, analysisExecution };
 }
 
 export function effectiveSeoDiscoveryWeights(

@@ -173,6 +173,9 @@ export interface CandidateFacts {
   seoInsightsStatus?: import("./seo-check-status").SeoInsightsStatus | null;
   /** امتیازهای مستقل فاز ۲ (سلامت سئو، فرصت فروش، تهاتر) — بدون تأثیر در امتیاز تطابق نیاز */
   discoveryScores?: import("./seo-discovery-scores").SeoDiscoveryScores | null;
+  smartSalesRecommendation?: import("./seo-smart-sales").SmartSalesRecommendation | null;
+  professionalSalesBrief?: import("./professional-sales-brief").ProfessionalSalesBrief | null;
+  professionalSalesBriefSource?: string | null;
   /** برچسب منبع داده (فاز ۳؛ وقتی پرچم مربوط روشن بوده) */
   dataSources?: SupplierDataSource[];
   /** اعتبارسنجی نرم ارتباط با نیاز (فاز ۳) */
@@ -212,6 +215,8 @@ export interface SeoFacts {
   }[];
   /** فاز ۵: شواهد مستند (لینک تأییدشده) در برابر استنباط (OPR، نتیجهٔ جست‌وجو بدون تأیید صفحه) */
   seoEvidence?: { documentedNotes: string[]; inferredNotes: string[] };
+  /** فاز حرفه‌ای: تفکیک بک‌لینک تأییدشده، رپورتاژ احتمالی، اشارهٔ برند */
+  offpageBuckets?: import("./seo-offpage-adaptive").OffpageEvidenceBuckets;
 }
 
 /** مقدار ۰ تا ۱ فعالیت سئو از روی شمارش‌ها: لینک دنبال‌شونده تمام‌وزن، nofollow نصف؛ رپورتاژ تأییدشده جدا؛ اعتبار دامنه (و لینک‌دهنده‌ها) در صورت وجود. */

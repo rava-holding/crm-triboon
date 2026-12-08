@@ -66,6 +66,24 @@ export function CandidateEnrichmentPanel({ requestId, candidateId }: { requestId
     [plan, selected],
   );
 
+  const autoSectionIds = useMemo((): EnrichmentSectionId[] => {
+    if (!plan) return [];
+    return plan.sections
+      .filter((s) => {
+        if (s.completeness === "complete") return false;
+        if (s.completeness === "unavailable") return false;
+        if (s.costClass === "from_facts" || s.costClass === "cache_free" || s.costClass === "free_allowed") return true;
+        if (s.requiresPaidApproval && s.costClass === "unknown_cost") return false;
+        return s.requiresPaidApproval && ENRICHMENT_PAID_UI_ENABLED;
+      })
+      .map((s) => s.id);
+  }, [plan]);
+
+  const autoPreview = useMemo(
+    () => (plan && autoSectionIds.length ? enrichmentRunPreview(plan, autoSectionIds) : null),
+    [autoSectionIds, plan],
+  );
+
   const toggle = (id: EnrichmentSectionId) => {
     setSelected((prev) => {
       const n = new Set(prev);
@@ -89,6 +107,23 @@ export function CandidateEnrichmentPanel({ requestId, candidateId }: { requestId
     const ids = plan?.sections.filter((s) => st[s.id]?.status === "failed").map((s) => s.id) ?? [];
     setSelected(new Set(ids));
   };
+
+  const runAuto = useMutation({
+    mutationFn: () =>
+      api<{ jobId: number | null; sections: EnrichmentSectionId[] }>(
+        `/discovery/${requestId}/candidates/${candidateId}/enrichment/run-auto`,
+        { method: "POST", body: { rescore: true } },
+      ),
+    onSuccess: (r) => {
+      if (!r.jobId) {
+        toast(r.sections.length ? "بخش ناقصی برای اجرا نیست" : "همهٔ بخش‌ها کامل‌اند", "info");
+        return;
+      }
+      toast("تحلیل جامع خودکار در صف است", "success");
+      void qc.invalidateQueries({ queryKey: ["candidate-enrichment", requestId, candidateId] });
+    },
+    onError: (e) => toast(e instanceof ApiError ? e.message : "اجرای خودکار ناموفق بود", "danger"),
+  });
 
   const run = useMutation({
     mutationFn: async (opts: { sections: EnrichmentSectionId[]; force?: boolean; paidToken?: string }) =>
@@ -135,6 +170,42 @@ export function CandidateEnrichmentPanel({ requestId, candidateId }: { requestId
     run.mutate({ sections });
   };
 
+  const startAuto = async () => {
+    if (!autoPreview || !autoSectionIds.length) {
+      toast("بخش ناقص قابل اجرایی نیست", "info");
+      return;
+    }
+    if (autoPreview.needsPaidConfirm) {
+      toast("مسیر پولی در این نسخه غیرفعال است", "info");
+      return;
+    }
+    if (!autoPreview.canSubmit && autoPreview.blockReason) {
+      toast(autoPreview.blockReason, "danger");
+      return;
+    }
+    const costLine =
+      autoPreview.selectedTotals.estimatedUsd != null
+        ? `هزینهٔ تخمینی: $${autoPreview.selectedTotals.estimatedUsd.toFixed(3)}`
+        : autoPreview.selectedTotals.unknownCostOperations > 0
+          ? "هزینه: نامشخص"
+          : "بدون هزینهٔ شناخته‌شده";
+    const ok = await confirm.yes({
+      title: "تحلیل جامع خودکار",
+      message: `${faNum(autoSectionIds.length)} بخش ناقص انتخاب می‌شود. ${costLine}. سقف درخواست: ${faNum(autoPreview.selectedTotals.maxRequests)}. ادامه می‌دهید؟`,
+      confirmLabel: "تأیید و اجرا",
+    });
+    if (!ok) return;
+    runAuto.mutate();
+  };
+
+  const retryFailed = async () => {
+    selectFailed();
+    if (!plan) return;
+    const ids = plan.sections.filter((s) => (status.data?.enrichment.sections ?? {})[s.id]?.status === "failed").map((s) => s.id);
+    if (!ids.length) return;
+    run.mutate({ sections: ids, force: true });
+  };
+
   if (status.isLoading) {
     return <p className="text-[11px] font-bold text-mist">در حال بارگذاری برنامهٔ تکمیل…</p>;
   }
@@ -144,7 +215,7 @@ export function CandidateEnrichmentPanel({ requestId, candidateId }: { requestId
   if (!plan) return null;
 
   const sectionRun = status.data?.enrichment.sections ?? {};
-  const runBusy = !!activeRunId || run.isPending;
+  const runBusy = !!activeRunId || run.isPending || runAuto.isPending;
 
   return (
     <section className="rounded-xl border border-navy/10 bg-panel/80 p-3" aria-labelledby="enrich-heading">
@@ -155,7 +226,7 @@ export function CandidateEnrichmentPanel({ requestId, candidateId }: { requestId
           </h4>
           <p className="mt-0.5 text-[10px] font-bold leading-5 text-mist">
             بخش‌های ناقص را انتخاب کنید؛ قبل از اجرا سقف درخواست و نوع عملیات (رایگان/پولی) نمایش داده می‌شود.
-            {!ENRICHMENT_PAID_UI_ENABLED && " عملیات پولی تا Release QA غیرفعال است."}
+            {!ENRICHMENT_PAID_UI_ENABLED && " عملیات پولی پس از تعریف تعرفه و تأیید بودجهٔ مدیریتی فعال می‌شود."}
           </p>
         </div>
       </div>
@@ -238,15 +309,47 @@ export function CandidateEnrichmentPanel({ requestId, candidateId }: { requestId
         </dl>
       )}
 
+      {autoPreview && autoSectionIds.length > 0 && (
+        <dl className="mt-3 grid grid-cols-2 gap-2 rounded-lg border border-vio/15 bg-vio/5 p-2 text-[10.5px] font-bold text-navy/85">
+          <div className="col-span-2 text-[10px] font-black text-vio">برنامهٔ تحلیل جامع خودکار ({faNum(autoSectionIds.length)} بخش)</div>
+          <div>
+            <dt className="text-mist">سقف درخواست</dt>
+            <dd>{faNum(autoPreview.selectedTotals.maxRequests)}</dd>
+          </div>
+          <div>
+            <dt className="text-mist">هزینهٔ تخمینی</dt>
+            <dd>
+              {autoPreview.selectedTotals.estimatedUsd === null
+                ? autoPreview.selectedTotals.unknownCostOperations > 0
+                  ? "نامشخص"
+                  : "$۰"
+                : `$${autoPreview.selectedTotals.estimatedUsd.toFixed(3)}`}
+            </dd>
+          </div>
+        </dl>
+      )}
+
       <div className="mt-3 flex flex-wrap gap-2">
+        <button
+          type="button"
+          disabled={runBusy || !autoSectionIds.length || (autoPreview != null && !autoPreview.canSubmit && !autoPreview.needsPaidConfirm)}
+          onClick={() => void startAuto()}
+          className="btn-triboon min-h-10 px-4 py-2.5 text-[11.5px] disabled:opacity-50"
+        >
+          {runAuto.isPending ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />}
+          تحلیل جامع خودکار
+        </button>
         <button
           type="button"
           disabled={runBusy || !preview?.canSubmit}
           onClick={() => void startRun()}
-          className="btn-triboon min-h-10 px-4 py-2.5 text-[11.5px] disabled:opacity-50"
+          className="rounded-lg border border-navy/15 bg-panel px-4 py-2.5 text-[11.5px] font-extrabold text-navy disabled:opacity-50"
         >
-          {run.isPending ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />}
-          اجرای تکمیل
+          {run.isPending ? <Loader2 size={14} className="animate-spin" /> : null}
+          اجرای انتخابی
+        </button>
+        <button type="button" disabled={runBusy} onClick={() => void retryFailed()} className="rounded-lg border border-navy/15 px-3 py-2 text-[11px] font-extrabold text-mist hover:text-navy">
+          Retry ناموفق‌ها
         </button>
         {activeRunId && (
           <button type="button" disabled={cancel.isPending} onClick={() => cancel.mutate()} className="rounded-lg border border-navy/15 px-3 py-2 text-[11px] font-extrabold text-mist hover:text-rose-deep">

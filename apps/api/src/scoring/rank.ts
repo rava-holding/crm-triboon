@@ -33,6 +33,8 @@ export interface RawCandidate {
   seoInsightsStatus?: SeoInsightsStatus | null;
   discoveryScores?: import("@triboon/shared").SeoDiscoveryScores | null;
   smartSalesRecommendation?: import("@triboon/shared").SmartSalesRecommendation | null;
+  professionalSalesBrief?: import("@triboon/shared").ProfessionalSalesBrief | null;
+  professionalSalesBriefSource?: string | null;
 }
 
 export interface Ranked {
@@ -69,7 +71,11 @@ export async function buildFacts(deps: AppDeps, requestId: number, raws: RawCand
       name: r.name, domain: r.domain, city: r.city ?? null, sources: r.sources, searchedSources: r.searchedSources, rank: r.rank, evidence: r.evidence, foundBy: r.foundBy, siteText: r.siteText ?? null, external: r.external,
       seo: r.seo ?? undefined, seoNote: r.seoNote ?? null, seoActivityStatus: r.seoActivityStatus ?? undefined,
       seoAnalysis: r.seoAnalysis ?? undefined, seoAnalysisNote: r.seoAnalysisNote ?? null, seoInsightsStatus: r.seoInsightsStatus ?? undefined,
-      discoveryScores: r.discoveryScores ?? undefined, contextText: r.profileText ?? null,
+      discoveryScores: r.discoveryScores ?? undefined,
+      smartSalesRecommendation: r.smartSalesRecommendation ?? undefined,
+      professionalSalesBrief: r.professionalSalesBrief ?? undefined,
+      professionalSalesBriefSource: r.professionalSalesBriefSource ?? undefined,
+      contextText: r.profileText ?? null,
     };
     const inn = r.existingSupplierId ? internal.get(r.existingSupplierId) : undefined;
     // برای تأمین‌کنندهٔ موجود، شاهد وب با محصولات ثبت‌شده‌اش ترکیب می‌شود

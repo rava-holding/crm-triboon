@@ -10,12 +10,16 @@ import type {
   EnrichmentSectionCompleteness,
   EnrichmentSectionId,
 } from "./candidate-enrichment";
-import { formatDiscoverySubscoreDisplay } from "./discovery-score-display";
+import {
+  formatDiscoverySubscoreDisplay,
+  resolveDiscoveryFamilyDisplay,
+  type DiscoveryFamilyDisplay,
+} from "./discovery-score-display";
 import { faNum } from "./format";
 
-/** تا پایان Release QA — مسیر پولی در UI غیرفعال (هزینهٔ قطعی تضمین نمی‌شود). */
+/** مسیر پولی در UI؛ تا تعرفه و تأیید مدیریتی، غیرفعال می‌ماند. */
 export const ENRICHMENT_PAID_UI_ENABLED = false;
-/** انتشار اولیه: اجرای عملیات پولی enrichment حتی با فراخوانی مستقیم API ممنوع است. */
+/** اجرای عملیات پولی enrichment از API؛ با `discovery.paidOperationsEnabled` و تعرفه هم‌راستا می‌شود. */
 export const ENRICHMENT_PAID_EXECUTION_ENABLED = false;
 
 export interface NeedFitDisplay {
@@ -34,7 +38,7 @@ export function resolveNeedFitDisplay(
 ): NeedFitDisplay {
   const nf = discoveryScores?.scoreFamilies?.needFit;
   if (nf && discoveryScores?.scoreFamilies?.scoringEngineVersion === "v3") {
-    const label = formatDiscoverySubscoreDisplay(nf.displayScore, "unknown", nf.status);
+    const label = formatDiscoverySubscoreDisplay(nf.displayScore, "unknown", nf.status, { engineV3: true });
     return {
       score: nf.displayScore,
       label,
@@ -57,13 +61,31 @@ export function resolveFamilyMetricDisplay(
   family: ScoreFamilyResult | undefined,
   legacyScore: number | null,
   legacyStatus: DiscoveryScoreAvailability,
-): { score: number | null; label: string; showRing: boolean } {
-  if (family && family.status !== "legacy") {
-    const label = formatDiscoverySubscoreDisplay(family.displayScore, legacyStatus, family.status);
-    return { score: family.displayScore, label, showRing: family.displayScore != null };
+  engineV3?: string | null,
+): { score: number | null; label: string; showRing: boolean; historicalLegacyNote?: string | null } {
+  const v3 = engineV3 === "v3";
+  if (family && v3 && family.status !== "legacy") {
+    const label = formatDiscoverySubscoreDisplay(family.displayScore, legacyStatus, family.status, {
+      engineV3: true,
+    });
+    const historicalLegacyNote =
+      family.displayScore == null && legacyScore != null && legacyScore > 0
+        ? `امتیاز تاریخی کشف ${faNum(legacyScore)} — با شواهد v3 هم‌خوان نیست.`
+        : null;
+    return { score: family.displayScore, label, showRing: family.displayScore != null, historicalLegacyNote };
   }
   const label = formatDiscoverySubscoreDisplay(legacyScore, legacyStatus);
   return { score: legacyScore, label, showRing: legacyScore != null };
+}
+
+export function resolveSeoHealthDisplay(scores: SeoDiscoveryScores | null | undefined): DiscoveryFamilyDisplay {
+  return resolveDiscoveryFamilyDisplay(scores, "seoHealth");
+}
+
+export function resolveSalesOpportunityDisplay(
+  scores: SeoDiscoveryScores | null | undefined,
+): DiscoveryFamilyDisplay {
+  return resolveDiscoveryFamilyDisplay(scores, "salesOpportunity");
 }
 
 /** تطابق ضعیف (هم‌دسته / هم‌گروه) به‌عنوان اثبات محصول قطعی حساب نمی‌شود */
@@ -83,7 +105,7 @@ export function formatDiscoveryEngineFlagState(
   const snapLegacy = snapshotEngine === "legacy" || (!!snapshotEngine && snapshotEngine !== "v3");
   return {
     liveLabel: liveV3Enabled ? "موتور v3 در سامانه: فعال" : "موتور v3 در سامانه: خاموش",
-    snapshotLabel: snapV3 ? "نسخهٔ snapshot کشف: v3" : snapLegacy ? "نسخهٔ snapshot کشف: legacy" : "نسخهٔ snapshot: نامشخص",
+    snapshotLabel: snapV3 ? "امتیازدهی هنگام کشف: v3" : snapLegacy ? "امتیازدهی هنگام کشف: نسخهٔ قبلی" : "امتیازدهی هنگام کشف: نامشخص",
     showMismatchHint: (liveV3Enabled && snapLegacy) || (!liveV3Enabled && snapV3),
   };
 }
@@ -218,7 +240,7 @@ export function enrichmentRunPreview(
   if (needsPaid && (!ENRICHMENT_PAID_UI_ENABLED || totals.unknownCostOperations > 0 || totals.estimatedUsd === null)) {
     return {
       canSubmit: false,
-      blockReason: "عملیات پولی با سقف هزینهٔ قطعی در این نسخه فعال نیست",
+      blockReason: "عملیات پولی تا تعریف تعرفه و تأیید بودجهٔ مدیریتی در دسترس نیست",
       needsPaidConfirm: false,
       selectedTotals: totals,
     };

@@ -794,8 +794,24 @@ export default function Discovery() {
                   <div className="flex shrink-0 flex-col items-center gap-0.5">
                     {(() => {
                       const nf = it.kind === "web" ? resolveNeedFitDisplay(it.c.discoveryScores, it.score) : { score: it.score > 0 ? it.score : null, label: it.score > 0 ? faNum(it.score) : "نامشخص", showRing: it.score > 0, legacyOperationalScore: it.score, usesV3NeedFit: false };
-                      const seo = it.kind === "web" ? resolveFamilyMetricDisplay(it.c.discoveryScores?.scoreFamilies?.seoHealth, it.c.discoveryScores?.seoHealthScore ?? null, it.c.discoveryScores?.seoHealthStatus ?? "unknown") : null;
-                      const sales = it.kind === "web" ? resolveFamilyMetricDisplay(it.c.discoveryScores?.scoreFamilies?.salesOpportunity, it.c.discoveryScores?.salesOpportunityScore ?? null, it.c.discoveryScores?.salesOpportunityStatus ?? "unknown") : null;
+                      const seo =
+                        it.kind === "web"
+                          ? resolveFamilyMetricDisplay(
+                              it.c.discoveryScores?.scoreFamilies?.seoHealth,
+                              it.c.discoveryScores?.seoHealthScore ?? null,
+                              it.c.discoveryScores?.seoHealthStatus ?? "unknown",
+                              it.c.discoveryScores?.scoreFamilies?.scoringEngineVersion ?? null,
+                            )
+                          : null;
+                      const sales =
+                        it.kind === "web"
+                          ? resolveFamilyMetricDisplay(
+                              it.c.discoveryScores?.scoreFamilies?.salesOpportunity,
+                              it.c.discoveryScores?.salesOpportunityScore ?? null,
+                              it.c.discoveryScores?.salesOpportunityStatus ?? "unknown",
+                              it.c.discoveryScores?.scoreFamilies?.scoringEngineVersion ?? null,
+                            )
+                          : null;
                       return (
                         <>
                           <SupplierMetricRing score={nf.showRing ? nf.score : null} fallbackLabel={nf.label} size={44} stroke={4} caption="تطابق نیاز" />
@@ -969,6 +985,7 @@ interface WebState {
     seoAnalysis?: SeoAnalysisReport | null; seoAnalysisNote?: string | null;
     discoveryScores?: SeoDiscoveryScores | null;
     smartSalesRecommendation?: SmartSalesRecommendation | null;
+    professionalSalesBrief?: import("@triboon/shared").ProfessionalSalesBrief | null;
     openPageScore?: SeoOpenPageScoreField | null;
     brokenLinkCheck?: SeoBrokenLinkCheckField | null;
   }[];

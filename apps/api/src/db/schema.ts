@@ -916,6 +916,28 @@ export const seoBrokenLinkChecks = pgTable("seo_broken_link_checks", {
   checkedAt: timestamp("checked_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
+/** رزرو اتمیک بودجهٔ جست‌وجو/AI قبل از تماس خارجی — replay با idempotency_key */
+export const budgetReservations = pgTable("budget_reservations", {
+  idempotencyKey: text("idempotency_key").primaryKey(),
+  scope: text("scope").notNull(),
+  jobId: integer("job_id").references(() => discoveryJobs.id, { onDelete: "set null" }),
+  candidateId: integer("candidate_id"),
+  reservedUsd: numeric("reserved_usd", { precision: 12, scale: 6 }).notNull(),
+  spentUsd: numeric("spent_usd", { precision: 12, scale: 6 }).notNull().default("0"),
+  credits: integer("credits").notNull().default(0),
+  status: text("status").notNull().default("in_progress"),
+  leaseToken: uuid("lease_token").notNull().defaultRandom(),
+  leaseGeneration: integer("lease_generation").notNull().default(1),
+  leaseExpiresAt: timestamp("lease_expires_at", { withTimezone: true }),
+  providerDispatchedAt: timestamp("provider_dispatched_at", { withTimezone: true }),
+  resultJson: jsonb("result_json").$type<unknown>(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  finalizedAt: timestamp("finalized_at", { withTimezone: true }),
+}, (t) => [
+  index("budget_reservations_job_idx").on(t.jobId),
+  index("budget_reservations_scope_created_idx").on(t.scope, t.createdAt),
+]);
+
 /** مصرف یک‌بارهٔ مجوز عملیات پولی تکمیل کاندید */
 export const candidateEnrichmentPaidTokens = pgTable("candidate_enrichment_paid_tokens", {
   tokenHash: text("token_hash").primaryKey(),

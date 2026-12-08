@@ -93,7 +93,7 @@ for (const [scheme, tag] of [["light", "light"], ["dark", "dark"]]) {
   await openDiscovery(page, "request=252", SCENARIOS.done());
   if (scheme === "dark") await themeDark(page, true);
   heights.push(await capture(page, `03-done-${tag}-desktop`));
-  await page.getByRole("button", { name: /جزئیات مصرف/ }).click();
+  await page.getByRole("button", { name: /جزئیات عملیات و هزینه/ }).click();
   heights.push(await capture(page, `04-done-${tag}-details-open`));
   await ctx.close();
 }

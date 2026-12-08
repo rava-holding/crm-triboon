@@ -2,7 +2,17 @@ import { normalizeDomain, faNum } from "@triboon/shared";
 import type { AppDeps } from "../context";
 import { readSecret, readSetting } from "../routes/settings";
 import type { FoundShop } from "./sources";
-import { assertSearchBudget, recordSearch } from "./search-usage";
+import { recordSearch } from "./search-usage";
+import {
+  assertPaidWebSearchAllowed,
+  finalizeBudgetReservation,
+  isBudgetReserveOwner,
+  loadPaidBudgetPolicy,
+  releaseBudgetReservation,
+  reserveAcquireReplay,
+  waitForBudgetReservationComplete,
+} from "./paid-budget-hub";
+import { conservativeSearchReserveUsd } from "@triboon/shared";
 import { withSearchExcludes } from "./known";
 import { classifySearchFailure, type SearchErrorKind } from "./search-error";
 import { jobSearchDedupeKey, type JobSearchDedupe } from "./job-search-dedupe";
@@ -90,18 +100,39 @@ export async function rawWebSearch(deps: AppDeps, q: string, signal?: AbortSigna
       await recordSearchResult(deps.db, provider, meta, q, false, { errorKind: c.kind, httpStatus: c.httpStatus, credits: 0 });
       throw signal.reason ?? new Error("لغو شد");
     }
+    const reserveKey = `provider|${dedupeKey}`;
+    let gate;
     try {
-      await assertSearchBudget(deps);
+      gate = await assertPaidWebSearchAllowed(deps, {
+        jobId: meta.jobId,
+        requestId: meta.requestId,
+        credits: 1,
+        idempotencyKey: reserveKey,
+      });
     } catch (e) {
       const c = classifySearchFailure(e, null);
       await recordSearchResult(deps.db, provider, meta, q, false, { errorKind: c.kind, httpStatus: c.httpStatus, credits: 0 });
       throw e;
     }
+    const policy = await loadPaidBudgetPolicy(deps);
+    const reserveUsd = gate?.reserveUsd ?? conservativeSearchReserveUsd(1, policy) ?? 0;
+    const ledgerReserve = !!gate?.ledger;
+    let leaseToken = gate && isBudgetReserveOwner(gate.acquire) ? gate.acquire.leaseToken : "";
+    if (gate && reserveAcquireReplay(gate.acquire)) {
+      const cached = await waitForBudgetReservationComplete(deps, gate.key);
+      if (cached && typeof cached === "object" && cached != null && "provider" in cached && "hits" in cached) {
+        await recordSearchResult(deps.db, provider, meta, q, true, { cacheHit: true, credits: 0 });
+        return cached as { provider: string; hits: WebHit[] };
+      }
+      throw new Error("درخواست جست‌وجوی هم‌نام در حال اجراست یا نتیجهٔ آن نامشخص است");
+    }
     try {
       const r = await providerSearch(deps, provider, q, signal, page);
       await recordSearchResult(deps.db, provider, meta, q, true, { cacheHit: false });
+      if (ledgerReserve && leaseToken) await finalizeBudgetReservation(deps, gate!.key, reserveUsd, leaseToken, r);
       return r;
     } catch (e) {
+      if (ledgerReserve && leaseToken) await releaseBudgetReservation(deps, gate!.key, leaseToken);
       const http = e instanceof ProviderHttpError ? e.httpStatus : null;
       const c = classifySearchFailure(e, http);
       await recordSearchResult(deps.db, provider, meta, q, false, {

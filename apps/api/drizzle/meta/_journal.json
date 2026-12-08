@@ -428,6 +428,27 @@
       "when": 1796029464458,
       "tag": "0060_candidate_enrichment_paid",
       "breakpoints": true
+    },
+    {
+      "idx": 61,
+      "version": "7",
+      "when": 1796115864458,
+      "tag": "0061_budget_reservations",
+      "breakpoints": true
+    },
+    {
+      "idx": 62,
+      "version": "7",
+      "when": 1796202264458,
+      "tag": "0062_budget_reservation_lease",
+      "breakpoints": true
+    },
+    {
+      "idx": 63,
+      "version": "7",
+      "when": 1796288664458,
+      "tag": "0063_budget_reservation_provider_dispatched",
+      "breakpoints": true
     }
   ]
 }
