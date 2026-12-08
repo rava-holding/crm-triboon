@@ -46,7 +46,8 @@ export async function reclaimStaleJobs(db: Db): Promise<number> {
   const stale = sql`${discoveryJobs.status} = 'running' and coalesce(${discoveryJobs.heartbeatAt}, ${discoveryJobs.startedAt}) < now() - make_interval(secs => ${STALE_HEARTBEAT_MS / 1000})`;
   await db.update(discoveryJobs).set({ status: "cancelled", finishedAt: new Date(), log: note("کشف لغو شد") }).where(and(stale, eq(discoveryJobs.cancelRequested, true)));
   await db.update(discoveryJobs).set({ status: "failed", finishedAt: new Date(), log: note("کشف چند بار نیمه‌کاره ماند و متوقف شد؛ دوباره اجرا کنید") }).where(and(stale, sql`${discoveryJobs.attempts} >= ${MAX_ATTEMPTS}`));
-  const back = await db.update(discoveryJobs).set({ status: "queued", log: note("کشف نیمه‌کاره ماند؛ دوباره در صف قرار گرفت") }).where(stale).returning({ id: discoveryJobs.id });
+  await db.update(discoveryJobs).set({ status: "failed", finishedAt: new Date(), log: note("خطای قطعی ارائه‌دهنده؛ بدون تلاش مجدد خودکار") }).where(and(stale, sql`coalesce(${discoveryJobs.checkpoint}, '{}'::jsonb) @> '{"providerSearchFatal":true}'::jsonb`));
+  const back = await db.update(discoveryJobs).set({ status: "queued", log: note("کشف نیمه‌کاره ماند؛ دوباره در صف قرار گرفت") }).where(and(stale, sql`not coalesce(${discoveryJobs.checkpoint}, '{}'::jsonb) @> '{"providerSearchFatal":true}'::jsonb`)).returning({ id: discoveryJobs.id });
   return back.length;
 }
 

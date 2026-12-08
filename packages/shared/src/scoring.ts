@@ -636,8 +636,8 @@ export function defaultScoringConfig(): ScoringConfig {
       makeCriterion("seo_activity", { id: "seo_activity", weight: 12 }),
     ],
     minScore: 0, maxResults: 60, excludeDomains: [], excludeKeywords: [],
-    // فقط جست‌وجوی هوش مصنوعی پیش‌فرض روشن است (یک مدل ارزان با وب‌سرچ گوگل)؛ بقیه‌ی منبع‌ها را مدیر هر پروفایل خودش روشن می‌کند
-    sources: { torob: false, emalls: false, google: false, web: false, custom: false, ai: true, aiModels: [DEFAULT_AI_SEARCH_MODEL] },
+    // پیش‌فرض: جست‌وجوی Serper/Google + تحلیل هوشمند (AI)؛ خاموش‌کردن هر منبع در پروفایل یا سفارشی‌سازی همین اجرا
+    sources: { torob: false, emalls: false, google: true, web: false, custom: false, ai: true, aiModels: [DEFAULT_AI_SEARCH_MODEL] },
     extraQueries: [], fetchSites: true, requireProductMatch: true,
   };
 }

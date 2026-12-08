@@ -1,0 +1,7 @@
+-- فقط پس از Deploy و با تأیید مدیر: پروفایل پیش‌فرض قدیمی که هنوز google را صریح false دارد
+-- (بدون تغییر snapshot اجراهای گذشته). اجرا روی Production دستی و read-write با احتیاط.
+-- UPDATE scoring_profiles
+-- SET config = jsonb_set(config, '{sources,google}', 'true'::jsonb, true)
+-- WHERE is_default = true
+--   AND (config->'sources'->>'google') IS DISTINCT FROM 'true'
+--   AND archived = false;

@@ -57,14 +57,23 @@ export const resolveQueries = (r: Pick<RequestForQuery, "title" | "product" | "s
     : cleanQueries([r.title || r.product || "", ...(r.products ?? []).flatMap((p) => [p.name, ...p.keywords.slice(0, 2)])]);
 
 const COMMERCIAL_ROLES = ["تولید", "عمده‌فروشی", "پخش", "تأمین", "واردات", "فروش"] as const;
+const GOODS_SUPPLY_ROLES = ["خرید عمده", "واردکننده", "تأمین‌کننده سازمانی", "فروشگاه تخصصی", "پخش عمده", "فروش شرکتی", "تأمین برای شرکت‌ها"] as const;
 
-/** وقتی query_gen جواب ندهد: عنوان حفظ می‌شود و نقش‌های تأمین جایگزین دستهٔ کلی نمی‌شوند. */
-export function relevantFallbackQueries(r: Pick<RequestForQuery, "title" | "product">, count: number): string[] {
+/** وقتی query_gen جواب ندهد: عنوان حفظ می‌شود و عبارت‌ها با نوع نیاز هماهنگ می‌شوند. */
+export function relevantFallbackQueries(r: Pick<RequestForQuery, "title" | "product"> & Partial<Pick<RequestForQuery, "kind" | "description">>, count: number): string[] {
   const title = r.title.trim();
   const product = (r.product ?? "").trim();
   const core = title || product;
   if (!core) return [];
-  const list = [core, ...COMMERCIAL_ROLES.map((role) => `${role} ${core}`)];
+  const profile = inferNeedSearchProfile(r as RequestForQuery, r.kind);
+  const roles = profile === "manufacturer"
+    ? (["تولیدکننده", "کارخانه", "سازنده"] as const)
+    : profile === "organizational" || profile === "wholesale"
+      ? GOODS_SUPPLY_ROLES
+      : profile === "goods" || profile === "specialized"
+        ? GOODS_SUPPLY_ROLES
+        : COMMERCIAL_ROLES;
+  const list = [core, ...roles.map((role) => (role.endsWith(core) || role.includes(core) ? role : `${role} ${core}`))];
   const coreKey = squashKey(core);
   const productKey = product ? squashKey(product) : "";
   if (productKey && productKey !== coreKey && (productKey.includes(coreKey) || coreKey.includes(productKey))) {
@@ -122,7 +131,8 @@ Before writing phrases:
 - Infer the EXACT product or service (goods vs service), who buys it, and scale: retail/consumable, bulk wholesale, organisational procurement, or industrial/specialised equipment. Match phrase style to that scale.
 - Separate hard requirements in "essentials" from soft "preferences"; never downgrade essentials.
 - Do not drift into adjacent product families, look-alike industrial variants, or unrelated services unless title, description, brief, or products explicitly ask for them.
-- Choose supplier roles that realistically exist in Iran for this need (تولیدکننده، واردکننده، توزیع‌کننده، عمده‌فروش، نمایندگی رسمی، فروشگاه تخصصی، پیمانکار/خدمات) — not every role on every request.
+- Choose supplier roles that realistically exist in Iran for this need (تولیدکننده، واردکننده، توزیع‌کننده، عمده‌فروش، فروشگاه تخصصی، پیمانکار/خدمات) — not every role on every request.
+- Do not claim «نمایندگی رسمی» unless essentials explicitly state verified official agency.
 - Use common Iranian market wording and legitimate synonyms (e.g. عمده، پخش، B2B، کارخانه) when they help discovery; avoid English-only jargon unless standard for the product.
 - If essentials include brand, model, technical specs, city/region, quantity, or budgetCap, weave them into some phrases where they sharpen search — but do not put budget/qty on every phrase.
 

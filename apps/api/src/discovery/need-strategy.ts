@@ -75,6 +75,15 @@ export function augmentQueriesForProfile(req: RequestForQuery, queries: string[]
     case "service":
       if (base) add(`${base} خدمات`);
       break;
+    case "goods":
+    case "specialized":
+      if (base) {
+        add(`خرید عمده ${base}`);
+        add(`واردکننده ${base}`);
+        add(`تأمین‌کننده سازمانی ${base}`);
+        add(`فروش ${base} شرکتی`);
+      }
+      break;
     default:
       break;
   }
