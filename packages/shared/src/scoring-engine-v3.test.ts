@@ -401,6 +401,7 @@ describe("scoring engine v3", () => {
 
   it("display helper avoids legacy fallback on null", () => {
     expect(formatDiscoverySubscoreDisplay(null, "unknown", "insufficient_evidence")).toBe("شواهد ناکافی");
+    expect(formatDiscoverySubscoreDisplay(100, "ok", "insufficient_evidence", { engineV3: true })).toBe("شواهد ناکافی");
   });
 
   it("sales sort ranks null display after scored", () => {

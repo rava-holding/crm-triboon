@@ -110,6 +110,8 @@ export interface EnrichmentContextInput {
     reachEnabled?: boolean;
     webSearchConfigured?: boolean;
     aiProfileEnabled?: boolean;
+    /** از تنظیمات مدیریتی؛ null = تعرفه نامشخص */
+    usdPerSearchCredit?: number | null;
   };
 }
 
@@ -224,7 +226,12 @@ function assessSection(id: EnrichmentSectionId, ctx: EnrichmentContextInput): En
         recoverableFromCache: ok,
         requiresPaidApproval: !ok && !!flags.webSearchConfigured,
         estimatedRequests: ok ? 0 : flags.webSearchConfigured ? 2 : 0,
-        estimatedUsd: !ok && flags.webSearchConfigured ? null : 0,
+        estimatedUsd:
+          !ok && flags.webSearchConfigured
+            ? flags.usdPerSearchCredit != null
+              ? Math.round(flags.usdPerSearchCredit * 2 * 1e6) / 1e6
+              : null
+            : 0,
         checkedAt: rep?.analyzedAt ?? null,
         note: !flags.webSearchConfigured ? "جست‌وجوی وب پیکربندی نشده" : undefined,
       };
@@ -244,7 +251,12 @@ function assessSection(id: EnrichmentSectionId, ctx: EnrichmentContextInput): En
         recoverableFromCache: complete,
         requiresPaidApproval: !complete && !!canSearch,
         estimatedRequests: complete ? 0 : canSearch ? 3 : 0,
-        estimatedUsd: !complete && canSearch ? null : 0,
+        estimatedUsd:
+          !complete && canSearch
+            ? flags.usdPerSearchCredit != null
+              ? Math.round(flags.usdPerSearchCredit * 3 * 1e6) / 1e6
+              : null
+            : 0,
         checkedAt: ctx.seoCheckCachedAt ?? null,
         note: !canSearch ? "بدون جست‌وجوی وب/backlink اجرا نمی‌شود" : undefined,
       };

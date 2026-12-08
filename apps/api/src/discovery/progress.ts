@@ -1,5 +1,16 @@
 import { eq, sql, type SQL } from "drizzle-orm";
-import { emptyJobProgress, type DiscoveryStage, type JobAdaptiveMeta, type JobCostDetail, type JobOutcome, type JobProgress, type ProgressShop, type StageStateName } from "@triboon/shared";
+import {
+  emptyJobProgress,
+  type DiscoveryStage,
+  type JobAdaptiveMeta,
+  type JobCostDetail,
+  type JobOutcome,
+  type JobProgress,
+  type ProgressShop,
+  type SeoInsightTrackId,
+  type SeoInsightTrackProgress,
+  type StageStateName,
+} from "@triboon/shared";
 import type { Db } from "../db/client";
 import { discoveryJobs } from "../db/schema";
 
@@ -90,6 +101,12 @@ export class ProgressTracker {
     this.touch();
   }
   top(list: JobProgress["top"]) { this.p.top = list.slice(0, 3); this.touch(); }
+
+  seoInsightTrack(id: SeoInsightTrackId, patch: Partial<SeoInsightTrackProgress>) {
+    if (!this.p.seoInsightTracks) this.p.seoInsightTracks = {};
+    this.p.seoInsightTracks[id] = { ...(this.p.seoInsightTracks[id] ?? { state: "pending" }), ...patch };
+    this.touch();
+  }
 
   /** پایان غیرعادی: مرحلهٔ فعال خطا می‌خورد (لغو شدن خطا حساب نمی‌شود). */
   async abort(failed: boolean, detail?: string) {

@@ -6,7 +6,7 @@ const base = (over: Partial<RequestItemDto> = {}): RequestItemDto => ({
   id: 1, code: "R-1", title: "تست", assigneeId: null, assignee: null, assignedAt: null, status: "open",
   organizationId: null, organization: null, purpose: "unknown", product: null, category: null, products: [],
   categoryId: null, quantity: null, estimatedValue: null, createdAt: new Date().toISOString(),
-  priority: "normal", kind: null, archivedAt: null, dueDate: null,
+  priority: "medium", kind: null, archivedAt: null, dueDate: null,
   leads: { total: 0, active: 0, won: 0, lost: 0 }, stages: {},
   ...over,
 });

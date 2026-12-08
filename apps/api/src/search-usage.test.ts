@@ -34,6 +34,8 @@ describe.skipIf(!url)("search usage and credit cap (integration)", () => {
     admin = (await call("/auth/login", { method: "POST", body: { username: "admin", password: "admin-pass-123" } })).headers.get("set-cookie")!.split(";")[0];
     await put("discovery.webSearchProvider", "serper");
     await put("discovery.webSearchKey", "test-key-123");
+    await put("discovery.usdPerSearchCredit", 0.002);
+    await put("discovery.dailySearchUsdCap", 50);
   });
   afterEach(() => { vi.unstubAllGlobals(); resetSerperBalanceCache(); });
   afterAll(async () => { await close(); });

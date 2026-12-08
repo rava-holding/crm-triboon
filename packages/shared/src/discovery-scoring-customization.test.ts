@@ -68,8 +68,8 @@ describe("discovery scoring customization", () => {
     const report = okReport();
     const buildDs = (textMatch: number) =>
       computeSeoDiscoveryScores({ report, textMatch, purchases: { ...purchasesUnknown(), status: "none", purchaseCount: 0, totalAmountRials: 0 }, barterRules: [] });
-    const supplier = { score: 82, discoveryScores: buildDs(0.35) };
-    const sales = { score: 58, discoveryScores: buildDs(0.88) };
+    const supplier = { kind: "web" as const, score: 82, discoveryScores: buildDs(0.35) };
+    const sales = { kind: "web" as const, score: 58, discoveryScores: buildDs(0.88) };
     const byNeed = compareDiscoveryByRunRank(supplier, sales, "need_match");
     const bySales = compareDiscoveryByRunRank(supplier, sales, "sales_opportunity");
     expect(byNeed).toBeLessThan(0);

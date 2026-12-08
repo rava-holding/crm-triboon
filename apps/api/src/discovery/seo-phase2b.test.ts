@@ -23,6 +23,8 @@ const deps = {
 vi.mock("../routes/settings", () => ({
   readSetting: vi.fn(async (_db, key: string) => {
     if (key === "discovery.webSearchProvider") return "serper";
+    if (key === "discovery.usdPerSearchCredit") return 0.002;
+    if (key === "discovery.dailySearchUsdCap") return 50;
     if (key === "discovery.seoPhase5") return false;
     if (key === "reach.enabled") return false;
     return null;
@@ -34,6 +36,19 @@ vi.mock("./search-usage", () => ({
   assertSearchBudget: vi.fn(async () => undefined),
   recordSearch: vi.fn(async () => undefined),
   CREDITS_PER_SEARCH: 1,
+}));
+
+vi.mock("./paid-budget-hub", () => ({
+  assertPaidWebSearchAllowed: vi.fn(async () => undefined),
+  finalizeBudgetReservation: vi.fn(async () => undefined),
+  releaseBudgetReservation: vi.fn(async () => undefined),
+  loadPaidBudgetPolicy: vi.fn(async () => ({
+    paidOperationsEnabled: false,
+    usdPerSearchCredit: 0.002,
+    dailySearchUsdCap: 50,
+    enrichmentMaxUsdPerCandidate: 0,
+    searchCreditCap: 0,
+  })),
 }));
 
 function raw(domain: string, scoreBoost = 0): RawCandidate {

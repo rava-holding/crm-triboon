@@ -1,6 +1,19 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { ArrowLeft, Check, ChevronDown, CircleAlert, CircleDollarSign, Loader2, Sparkles } from "lucide-react";
-import { faNum, WEB_RESULTS_DEFAULT, WEB_RESULTS_MAX, WEB_RESULTS_MIN } from "@triboon/shared";
+import {
+  DISCOVERY_ANALYSIS_MODE_LABELS,
+  DISCOVERY_ANALYSIS_MODE_UI,
+  DISCOVERY_GOAL_LABELS,
+  DISCOVERY_RANK_LABELS,
+  faNum,
+  WEB_RESULTS_DEFAULT,
+  WEB_RESULTS_MAX,
+  WEB_RESULTS_MIN,
+  type DiscoveryAnalysisExecution,
+  type DiscoveryAnalysisMode,
+  type DiscoveryGoalId,
+  type DiscoveryRankBy,
+} from "@triboon/shared";
 import { FormActions, HoverTip, Modal } from "./ui";
 import { shortModel } from "../lib/scoring";
 import { useCan } from "../lib/auth";
@@ -33,6 +46,10 @@ export interface DiscoveryPlanDto {
   continueFromJobId?: number | null;
   gapRemaining?: number | null;
   continueUsesPriorSettings?: boolean;
+  analysisMode?: DiscoveryAnalysisMode;
+  analysisExecution?: DiscoveryAnalysisExecution | null;
+  discoveryGoal?: DiscoveryGoalId | null;
+  discoveryRankBy?: DiscoveryRankBy | null;
   /** دلیل نامناسب بودن هر مدل جست‌وجو (از اجرای قبلی) */
   modelProblems?: Record<string, string>;
 }
@@ -200,6 +217,23 @@ function CostStep({ plan, focusModels, starting, skippedAll, onClose, onChangeMo
         </div>
       </header>
 
+      {plan.analysisMode && (
+        <div className="rounded-2xl border border-navy/10 bg-surface/50 p-3.5 text-[11px] font-bold leading-6 text-navy">
+          <p className="font-black text-navy-deep">حالت کشف: {DISCOVERY_ANALYSIS_MODE_LABELS[plan.analysisMode]}</p>
+          <p className="mt-1 text-mist">{DISCOVERY_ANALYSIS_MODE_UI[plan.analysisMode].depth}</p>
+          <dl className="mt-2 grid gap-1.5 sm:grid-cols-2">
+            <div><dt className="text-mist">تأمین‌کننده هدف</dt><dd>{faNum(plan.resultCount ?? RESULT_COUNT_DEFAULT)}</dd></div>
+            {plan.discoveryGoal && <div><dt className="text-mist">هدف</dt><dd>{DISCOVERY_GOAL_LABELS[plan.discoveryGoal] ?? plan.discoveryGoal}</dd></div>}
+            {plan.discoveryRankBy && <div><dt className="text-mist">مرتب‌سازی</dt><dd>{DISCOVERY_RANK_LABELS[plan.discoveryRankBy] ?? plan.discoveryRankBy}</dd></div>}
+            {plan.analysisExecution && (
+              <div><dt className="text-mist">عمق On-page</dt><dd>{plan.analysisExecution.multiPageOnPage ? `چندصفحه (حداکثر ${faNum(plan.analysisExecution.multiPageMax)})` : "تک‌صفحه"}</dd></div>
+            )}
+          </dl>
+          {free ? null : (
+            <p className="mt-2 text-[10.5px] text-mist">سقف بودجهٔ تأییدشده در مرحلهٔ بعد از برآورد همین اجرا گرفته می‌شود.</p>
+          )}
+        </div>
+      )}
       {!!plan.blockedModels?.length && (
         <p className="flex items-start gap-2 rounded-xl bg-rose-soft/10 px-3 py-2 text-[11.5px] font-bold leading-5 text-rose-deep">
           <CircleAlert size={14} className="mt-0.5 shrink-0" />

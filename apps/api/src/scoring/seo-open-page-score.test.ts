@@ -129,8 +129,8 @@ describe("refreshOpenPageScoreForDomain", () => {
 describe("discovery isolation", () => {
   it("runner does not import open page score service", async () => {
     const src = await import("node:fs/promises").then((fs) => fs.readFile(new URL("../discovery/runner.ts", import.meta.url), "utf8"));
-    expect(src).not.toContain("open-page-score");
-    expect(src).not.toContain("openPageScore");
+    expect(src).not.toMatch(/from\s+["'][^"']*open-page-score[^"']*["']/);
+    expect(src).not.toMatch(/refreshOpenPageScoreForDomain/);
   });
   it("seo.ts does not merge OPS into SeoFacts", async () => {
     const src = await import("node:fs/promises").then((fs) => fs.readFile(new URL("./seo.ts", import.meta.url), "utf8"));

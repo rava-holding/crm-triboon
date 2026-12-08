@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { Check, ChevronDown, FileSearch, Globe, GitMerge, History, Inbox, FlaskConical, Link2, Loader2, Minus, Radar, Sparkles, X } from "lucide-react";
-import { DISCOVERY_STAGES, DISCOVERY_STAGE_LABELS, discoverySupplyMetrics, discoveryTargetFraction, faNum, fmtUsdExact, formatJobSearchCredits, normalizeProgress, type DiscoveryStage, type JobProgress, type StageProgress } from "@triboon/shared";
+import { DISCOVERY_STAGES, DISCOVERY_STAGE_LABELS, SEO_INSIGHT_TRACKS, SEO_INSIGHT_TRACK_LABELS, discoverySupplyMetrics, discoveryTargetFraction, faNum, fmtUsdExact, formatJobSearchCredits, normalizeProgress, type DiscoveryStage, type JobProgress, type StageProgress } from "@triboon/shared";
 import { CountUp, HoverTip, ScoreRing, colorFor } from "./ui";
 import { sourceLabel } from "../lib/scoring";
 
@@ -57,15 +57,15 @@ function nodeHint(st: StageProgress): string | null {
 
 /** توضیح ساده و غیرفنی هر مرحله، برای تولتیپ هنگام هاور */
 const STAGE_HELP: Record<DiscoveryStage, string> = {
-  history: "اول بین تأمین‌کننده‌هایی که از قبل در سیستم دارید می‌گردیم و آن‌هایی را که به این نیاز نزدیک‌اند جدا می‌کنیم؛ سایت و امتیازشان در مرحله‌های بعد بررسی می‌شود.",
-  search: "در سایت‌ها و فروشگاه‌های اینترنتی دنبال فروشندگان این محصول می‌گردیم.",
-  merge: "نتیجه‌های تکراری یکی می‌شوند و کسانی که قبلاً داخل سیستم بوده‌اند یا رد شده‌اند کنار می‌روند.",
-  sites: "صفحهٔ سایت هر فروشنده را می‌خوانیم تا معلوم شود واقعاً این محصول را دارد یا نه.",
-  score: "به هر فروشنده نمره می‌دهیم که چقدر به نیاز شما می‌خورد؛ هرچه نمره بالاتر، مناسب‌تر.",
-  seo: "برای بهترین‌ها در اینترنت می‌گردیم ببینیم در رسانه‌های دیگر رپورتاژ یا لینک دارند؛ نشانهٔ بودجهٔ تبلیغاتی و مشتری مناسب تهاتر رسانه‌ای.",
-  insights: "برای فروشنده‌های برتر نهایی، سئوی داخلی و تکنیکال و نمایش در گوگل بررسی می‌شود؛ حتی اگر بک‌لینک کامل نباشد.",
-  save: "فروشنده‌های مناسب در صف تأیید می‌روند تا شما انتخاب کنید کدام وارد پایپ‌لاین شوند.",
-  enrich: "دربارهٔ شرکت، تماس و شبکه‌های اجتماعی هر کاندید اطلاعات جمع می‌کنیم تا امتیازدهی با همهٔ داده‌ها انجام شود.",
+  history: "تأمین‌کننده‌های داخلی که به این نیاز نزدیک‌اند شناسایی می‌شوند.",
+  search: "جست‌وجو در منابع وب و بازارگاه‌ها طبق عبارت‌های همین اجرا.",
+  merge: "نتایج تکراری ادغام و موارد قبلاً دیده‌شده حذف می‌شوند.",
+  sites: "صفحهٔ سایت خوانده می‌شود تا تطابق با نیاز اعتبارسنجی شود.",
+  enrich: "تحقیق شرکت، تماس و پروفایل برای کاندیدهای منتخب.",
+  seo: "جست‌وجوی بک‌لینک و رپورتاژ (Off-page) برای کاندیدهای برتر.",
+  score: "امتیازدهی هوشمند و شاخص‌های فرصت فروش خدمات تریبون.",
+  insights: "تحلیل جامع سئو: On-page، تکنیکال، گوگل و شواهد Off-page.",
+  save: "نتایج واجد شرایط در صف تأیید ذخیره می‌شوند.",
 };
 
 function Node({ stage, st, selected, onSelect, reduce, index }: { stage: DiscoveryStage; st: StageProgress; selected: boolean; onSelect: () => void; reduce: boolean; index: number }) {
@@ -333,7 +333,49 @@ function Ticker({ p, supplyCount }: { p: JobProgress; supplyCount: number }) {
 }
 
 /* ---------- پنل جزئیات یک مرحله ---------- */
-function Detail({ stage, st, children }: { stage: DiscoveryStage; st: StageProgress; children?: ReactNode }) {
+const TRACK_BADGE: Record<string, string> = {
+  pending: "در انتظار", active: "در حال انجام", done: "انجام شد", skipped: "رد شد", failed: "خطا", disabled: "غیرفعال",
+};
+
+function SeoInsightTracksPanel({ tracks, costUsd, costDetail, elapsedMs }: {
+  tracks: NonNullable<JobProgress["seoInsightTracks"]>;
+  costUsd: number;
+  costDetail?: JobProgress["costDetail"];
+  elapsedMs: number;
+}) {
+  const activeIds = SEO_INSIGHT_TRACKS.filter((id) => tracks[id] && tracks[id]!.state !== "disabled");
+  if (!activeIds.length) return null;
+  return (
+    <div className="mt-3 space-y-2 border-t border-navy/8 pt-3">
+      <p className="text-[10.5px] font-black text-mist">زیرمراحل تحلیل جامع سئو</p>
+      <ul className="space-y-1.5">
+        {SEO_INSIGHT_TRACKS.map((id) => {
+          const tr = tracks[id];
+          if (!tr || tr.state === "disabled") return null;
+          const label = SEO_INSIGHT_TRACK_LABELS[id];
+          const badge = TRACK_BADGE[tr.state] ?? tr.state;
+          const counter = tr.total != null && tr.total > 0 ? `${faNum(tr.done ?? 0)} از ${faNum(tr.total)}` : null;
+          return (
+            <li key={id} className={`rounded-xl px-2.5 py-2 text-[10.5px] font-bold leading-5 ${tr.state === "active" ? "bg-vio/8 text-navy" : "bg-surface/50 text-navy/85"}`}>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-black text-navy-deep">{label}</span>
+                <span className="rounded-full bg-navy/6 px-2 py-0.5 text-[9px] font-extrabold text-mist">{badge}</span>
+                {counter && <span className="ms-auto tabular-nums text-vio">{counter}</span>}
+              </div>
+              {tr.detail && <p className="mt-0.5 text-[10px] text-mist">{tr.detail}</p>}
+            </li>
+          );
+        })}
+      </ul>
+      <p className="text-[10px] font-bold text-mist">
+        هزینهٔ ثبت‌شده تا اینجا: {usd(costUsd, costDetail)} · زمان سپری‌شده: {fmtDur(elapsedMs, true)}
+        {costDetail?.searchCacheHits ? ` · ${faNum(costDetail.searchCacheHits)} بار کش جست‌وجو` : ""}
+      </p>
+    </div>
+  );
+}
+
+function Detail({ stage, st, children, progress, elapsedMs }: { stage: DiscoveryStage; st: StageProgress; children?: ReactNode; progress?: JobProgress; elapsedMs?: number }) {
   const took = st.startedAt && st.endedAt ? st.endedAt - st.startedAt : null;
   const pct = st.total ? Math.round(((st.done ?? 0) / st.total) * 100) : null;
   const badge = { pending: "در انتظار", active: "در حال انجام", done: "انجام شد", skipped: "رد شد", failed: "خطا" }[st.state];
@@ -354,6 +396,9 @@ function Detail({ stage, st, children }: { stage: DiscoveryStage; st: StageProgr
       )}
       {st.total ? <p className="text-[10.5px] font-bold text-mist">{faNum(st.done ?? 0)} از {faNum(st.total)}</p> : null}
       {children}
+      {stage === "insights" && progress?.seoInsightTracks && (st.state === "active" || st.state === "done") && (
+        <SeoInsightTracksPanel tracks={progress.seoInsightTracks} costUsd={progress.costUsd} costDetail={progress.costDetail} elapsedMs={elapsedMs ?? 0} />
+      )}
       {st.notes.length > 0 && <ul className="space-y-0.5 border-t border-navy/8 pt-2 text-[10.5px] font-bold text-mist">{st.notes.map((n, i) => <li key={i}>• {n}</li>)}</ul>}
     </motion.div>
   );
@@ -488,7 +533,7 @@ export function DiscoveryStage({ job, onCancel, cancelling, metricsInParent = fa
       </p>
 
       <AnimatePresence mode="wait" initial={false}>
-        <Detail key={shown} stage={shown} st={p.stages[shown]} />
+        <Detail key={shown} stage={shown} st={p.stages[shown]} progress={p} elapsedMs={elapsed} />
       </AnimatePresence>
     </motion.section>
   );

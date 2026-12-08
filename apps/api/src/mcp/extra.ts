@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { reachRead, reachSearch, ReachError } from "../integrations/reach";
+import { reachRead, ReachError } from "../integrations/reach";
+import { reachSearchGated } from "../discovery/reach-gated";
 import { readSetting } from "../routes/settings";
 import type { ToolDef } from "./tools";
 
@@ -14,7 +15,7 @@ export const extraTools: ToolDef[] = [
     shape: { query: z.string().min(2), limit: z.number().int().min(1).max(10).optional() }, readOnly: true, perm: "pipeline.work",
     run: async (a, _call, { deps }) => {
       const blocked = await guard(deps); if (blocked) return blocked;
-      try { return { status: 200, data: { untrusted_content: true, warning: WARN, results: await reachSearch(a.query, a.limit ?? 5) } }; }
+      try { return { status: 200, data: { untrusted_content: true, warning: WARN, results: await reachSearchGated(deps, a.query, a.limit ?? 5, { purpose: "discovery" }) } }; }
       catch (e) { return { status: 502, data: { error: e instanceof ReachError ? e.message : "جست‌وجو ناموفق بود" } }; }
     },
   },

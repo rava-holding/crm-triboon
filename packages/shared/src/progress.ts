@@ -8,8 +8,49 @@ export const DISCOVERY_STAGES = ["history", "search", "merge", "sites", "seo", "
 export type DiscoveryStage = (typeof DISCOVERY_STAGES)[number];
 
 export const DISCOVERY_STAGE_LABELS: Record<DiscoveryStage, string> = {
-  history: "تأمین‌کننده‌های داخلی", search: "جست‌وجو", merge: "ادغام و پاکسازی", sites: "خواندن سایت‌ها", score: "امتیازدهی", seo: "بک‌لینک و رپورتاژ", insights: "تحلیل تکمیلی سئو", save: "ذخیره در صف", enrich: "تحقیق شرکت‌ها",
+  history: "بررسی تأمین‌کنندگان داخلی",
+  search: "جست‌وجوی وب",
+  merge: "ادغام و حذف نتایج تکراری",
+  sites: "اعتبارسنجی تطابق با نیاز",
+  enrich: "تحقیق شرکت و اطلاعات تماس",
+  seo: "بک‌لینک و رپورتاژ",
+  score: "امتیازدهی و تحلیل فرصت فروش",
+  insights: "تحلیل جامع سئو",
+  save: "ذخیره نتایج",
 };
+
+export const SEO_INSIGHT_TRACKS = [
+  "onPage",
+  "technical",
+  "offPage",
+  "backlinks",
+  "brandMention",
+  "googleVisibility",
+  "openPageScore",
+  "brokenLinks",
+] as const;
+export type SeoInsightTrackId = (typeof SEO_INSIGHT_TRACKS)[number];
+
+export const SEO_INSIGHT_TRACK_LABELS: Record<SeoInsightTrackId, string> = {
+  onPage: "On-page SEO",
+  technical: "Technical SEO",
+  offPage: "Off-page SEO",
+  backlinks: "بک‌لینک و رپورتاژ",
+  brandMention: "اشاره به برند",
+  googleVisibility: "Google Visibility",
+  openPageScore: "OpenPageScore",
+  brokenLinks: "Broken Links",
+};
+
+export type SeoInsightTrackState = "pending" | "active" | "done" | "skipped" | "failed" | "disabled";
+
+export interface SeoInsightTrackProgress {
+  state: SeoInsightTrackState;
+  detail?: string;
+  domain?: string;
+  done?: number;
+  total?: number;
+}
 
 export type StageStateName = "pending" | "active" | "done" | "skipped" | "failed";
 
@@ -123,6 +164,8 @@ export interface JobProgressCounts {
 
 export interface JobProgress {
   stages: Record<DiscoveryStage, StageProgress>;
+  /** زیرمراحل تحلیل جامع سئو — فقط وقتی مرحلهٔ insights فعال است */
+  seoInsightTracks?: Partial<Record<SeoInsightTrackId, SeoInsightTrackProgress>>;
   counts: JobProgressCounts;
   /** آخرین فروشگاه‌های یافت‌شده، برای تیکر زنده */
   recent: ProgressShop[];

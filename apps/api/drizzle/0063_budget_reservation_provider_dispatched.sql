@@ -1,0 +1,1 @@
+ALTER TABLE "budget_reservations" ADD COLUMN IF NOT EXISTS "provider_dispatched_at" timestamptz;

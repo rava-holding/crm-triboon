@@ -4,6 +4,7 @@ import { z } from "zod";
 import {
   ENRICHMENT_PAID_EXECUTION_ENABLED,
   ENRICHMENT_SECTION_IDS,
+  buildAutoEnrichmentSections,
   buildEnrichmentCompletionPlan,
   parseEnrichmentSectionIds,
 } from "@triboon/shared";
@@ -70,6 +71,32 @@ export function candidateEnrichmentRoutes(deps: AppDeps) {
         maxRequests,
       });
       return c.json({ token, maxRequests, maxUsd: body.maxUsd ?? plan.totals.estimatedUsd });
+    })
+    .post("/:requestId/candidates/:candidateId/enrichment/run-auto", async (c) => {
+      const requestId = intParam(c.req.param("requestId"));
+      const candidateId = intParam(c.req.param("candidateId"));
+      if (!requestId || !candidateId) fail(404, "یافت نشد");
+      const body = await parseBody(c, z.object({
+        force: z.boolean().optional(),
+        rescore: z.boolean().optional(),
+        paidApprovalToken: z.string().min(10).optional(),
+      }));
+      const row = await assertCandidateOwned(deps, c.var.user, requestId, candidateId);
+      const ctx = await loadEnrichmentContext(deps, row);
+      const parsed = buildAutoEnrichmentSections(ctx, { force: body.force });
+      if (!parsed.length) return c.json({ jobId: null, sections: [], message: "بخش ناقصی برای اجرا نیست" });
+      const plan = buildEnrichmentCompletionPlan(ctx, parsed);
+      const needsPaid = plan.sections.some((s) => parsed.includes(s.id) && s.requiresPaidApproval && (s.completeness !== "complete" || body.force === true));
+      if (needsPaid && !ENRICHMENT_PAID_EXECUTION_ENABLED) fail(403, "عملیات پولی enrichment برای این انتشار غیرفعال است");
+      if (needsPaid && !body.paidApprovalToken) fail(403, "عملیات پولی بدون تأیید مجاز نیست");
+      const jobId = await enqueueCandidateEnrichment(deps, row, {
+        userId: c.var.user.id,
+        sections: parsed,
+        paidApprovalToken: body.paidApprovalToken ?? null,
+        force: body.force,
+        rescore: body.rescore ?? true,
+      });
+      return c.json({ jobId, sections: parsed }, 202);
     })
     .post("/:requestId/candidates/:candidateId/enrichment/run", async (c) => {
       const requestId = intParam(c.req.param("requestId"));

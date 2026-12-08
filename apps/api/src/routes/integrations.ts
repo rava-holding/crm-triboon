@@ -6,7 +6,7 @@ import { searchModelProblems } from "../discovery/availability";
 import { readSecret, readSetting } from "./settings";
 import { rawWebSearch } from "../discovery/websearch";
 import { searchUsageSummary, serperBalance, resetSerperBalanceCache } from "../discovery/search-usage";
-import { reachSearch } from "../integrations/reach";
+import { reachSearchGated } from "../discovery/reach-gated";
 import { and, desc, eq, sql } from "drizzle-orm";
 import { aiUsage, barterRequests, discoveryCandidates, discoveryJobs } from "../db/schema";
 import { aiCriteria, sanitizeConfig } from "@triboon/shared";
@@ -125,7 +125,7 @@ export function integrationRoutes(deps: AppDeps) {
       if ((await readSetting(deps.db, "reach.enabled")) === true) {
         const t0 = Date.now();
         try {
-          const r = await reachSearch("فروشگاه اینترنتی لوازم تحریر", 2);
+          const r = await reachSearchGated(deps, "فروشگاه اینترنتی لوازم تحریر", 2, { purpose: "test" });
           engines.push({ name: "reach", label: "agent-reach (Exa)", ok: r.length > 0, message: r.length ? `${r.length} نتیجه برگشت` : "پاسخ آمد ولی بدون نتیجه", ms: Date.now() - t0, results: r.length });
         } catch (e) {
           const m = e instanceof Error ? e.message : "خطا";

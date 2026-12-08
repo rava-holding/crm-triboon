@@ -1,24 +1,22 @@
-import type { ScoringConfig } from "@triboon/shared";
+import type { DiscoveryAnalysisExecution, ScoringConfig, SeoInsightTrackId, SeoInsightTrackProgress } from "@triboon/shared";
 import { deriveSeoInsightsStatus, type SeoInsightsStatus } from "@triboon/shared";
 import type { AppDeps } from "../context";
 import { readSetting } from "../routes/settings";
 import { attachSeoDiscoveryScores } from "../scoring/seo-discovery-scores";
 import { attachScoreEngineV3ForRanked, isScoringEngineV3Enabled } from "../scoring/attach-score-engine-v3";
-import { attachSeoInsights } from "../scoring/seo-insights";
+import { attachSeoInsights, type AnalyzeSeoInsightsOpts } from "../scoring/seo-insights";
 import { buildFacts, type Ranked, type RawCandidate } from "../scoring/rank";
 import type { BuildFactsOptions } from "../scoring/rank";
 import type { NeedContext } from "../scoring/need";
 import type { JobSearchDedupe } from "./job-search-dedupe";
 import { faNum } from "@triboon/shared";
+import {
+  findInsightsGapsInFinalSlice,
+  pickInsightsTargetsFromRanked,
+  rerankAfterSupplementalScores,
+} from "./professional-seo-run";
 
-/** برترین کاندیداهای قابل ذخیره برای تحلیل تکمیلی (بدون excluded). */
-export function pickInsightsTargetsFromRanked(ranked: Ranked[], insightsTop: number): Ranked[] {
-  if (insightsTop <= 0) return [];
-  return [...ranked]
-    .filter((t) => !t.excluded)
-    .sort((a, b) => b.score - a.score || a.raw.domain.localeCompare(b.raw.domain))
-    .slice(0, insightsTop);
-}
+export { pickInsightsTargetsFromRanked };
 
 export async function patchRankedFacts(
   deps: AppDeps,
@@ -40,6 +38,61 @@ export async function patchRankedFacts(
   }));
 }
 
+function insightsOptsFromExecution(exec: DiscoveryAnalysisExecution | undefined, jobNeed: NeedContext): AnalyzeSeoInsightsOpts {
+  if (!exec) return {};
+  return {
+    includeGoogle: exec.googleKeywordMax > 0,
+    includeBrandMention: exec.brandMentionCheck,
+    needPhrases: jobNeed.searchQueries?.slice(0, 4),
+    productLabels: jobNeed.products?.map((p) => p.name).filter(Boolean).slice(0, 6),
+    analysisExecution: exec,
+  };
+}
+
+async function runInsightsPass(
+  deps: AppDeps,
+  targets: Ranked[],
+  args: {
+    jobId: number;
+    requestId: number;
+    signal?: AbortSignal;
+    searchDedupe?: JobSearchDedupe;
+    onInsightsProgress?: (done: number, total: number, detail?: string) => void;
+    onSeoInsightTrack?: (id: SeoInsightTrackId, patch: Partial<SeoInsightTrackProgress>) => void;
+    insightsOpts: AnalyzeSeoInsightsOpts;
+    log?: (m: string) => void;
+    label: string;
+  },
+): Promise<void> {
+  const { jobId, requestId, signal, searchDedupe, onInsightsProgress, onSeoInsightTrack, insightsOpts, log, label } = args;
+  const items = targets.map((t) => ({
+    domain: t.raw.domain,
+    name: t.raw.name,
+    siteText: t.raw.siteText,
+    seo: t.raw.seo,
+    seoNote: t.raw.seoNote,
+    set: (rep: NonNullable<RawCandidate["seoAnalysis"]>) => {
+      t.raw.seoAnalysis = rep;
+      t.raw.seoInsightsStatus = deriveSeoInsightsStatus(rep, t.raw.seoAnalysisNote);
+    },
+    fail: (why: string) => {
+      t.raw.seoAnalysisNote = why;
+      t.raw.seoInsightsStatus = deriveSeoInsightsStatus(t.raw.seoAnalysis, why);
+    },
+  }));
+  targets.forEach((t) => { t.raw.seoInsightsStatus = "queued" satisfies SeoInsightsStatus; });
+  const ir = await attachSeoInsights(deps, items, signal, onInsightsProgress, { jobId, requestId, searchDedupe }, { ...insightsOpts, onSeoInsightTrack });
+  if (log) {
+    if (ir.ok) log(`${label}: ${faNum(ir.ok)} از ${faNum(ir.total)}`);
+    else if (ir.failed.length) log(`${label}: ${faNum(ir.failed.length)} ناموفق`);
+  }
+  targets.forEach((t) => {
+    if (!t.raw.seoInsightsStatus || t.raw.seoInsightsStatus === "queued") {
+      t.raw.seoInsightsStatus = deriveSeoInsightsStatus(t.raw.seoAnalysis, t.raw.seoAnalysisNote);
+    }
+  });
+}
+
 export async function runPostRankSeoSupplement(
   deps: AppDeps,
   args: {
@@ -52,57 +105,56 @@ export async function runPostRankSeoSupplement(
     buildOpts: BuildFactsOptions;
     log?: (m: string) => void;
     searchDedupe?: JobSearchDedupe;
-    onInsightsProgress?: (done: number, total: number) => void;
+    onInsightsProgress?: (done: number, total: number, detail?: string) => void;
+    onSeoInsightTrack?: (id: SeoInsightTrackId, patch: Partial<SeoInsightTrackProgress>) => void;
   },
 ): Promise<Ranked[]> {
-  const { ranked, cfg, requestId, jobId, signal, jobNeed, buildOpts, log, searchDedupe, onInsightsProgress } = args;
+  let { ranked } = args;
+  const { cfg, requestId, jobId, signal, jobNeed, buildOpts, log, searchDedupe, onInsightsProgress, onSeoInsightTrack } = args;
+  const exec = cfg.discoveryRun?.analysisExecution;
   const phase1 = (await readSetting(deps.db, "discovery.seoInsightsPhase1")) === true;
   const phase2 = (await readSetting(deps.db, "discovery.seoInsightsPhase2")) === true;
-  const insightsTop = Number(await readSetting(deps.db, "seo.insightsTop")) || 0;
+  const phase3 = (await readSetting(deps.db, "discovery.seoInsightsPhase3")) === true;
+  const insightsTop = exec?.insightsTarget ?? (Number(await readSetting(deps.db, "seo.insightsTop")) || 0);
   if (!phase1 && !phase2) return ranked;
   if (signal?.aborted) return ranked;
+  if (insightsTop <= 0) return ranked;
 
+  const insightsOpts = insightsOptsFromExecution(exec, jobNeed);
   const targets = pickInsightsTargetsFromRanked(ranked, insightsTop);
   if (!targets.length) return ranked;
 
-  if (phase1 && insightsTop > 0) {
-    const items = targets.map((t) => ({
-      domain: t.raw.domain,
-      name: t.raw.name,
-      siteText: t.raw.siteText,
-      seo: t.raw.seo,
-      seoNote: t.raw.seoNote,
-      set: (rep: NonNullable<RawCandidate["seoAnalysis"]>) => {
-        t.raw.seoAnalysis = rep;
-        t.raw.seoInsightsStatus = deriveSeoInsightsStatus(rep, t.raw.seoAnalysisNote);
-      },
-      fail: (why: string) => {
-        t.raw.seoAnalysisNote = why;
-        t.raw.seoInsightsStatus = deriveSeoInsightsStatus(t.raw.seoAnalysis, why);
-      },
-    }));
-    targets.forEach((t) => { t.raw.seoInsightsStatus = "queued" satisfies SeoInsightsStatus; });
-    const ir = await attachSeoInsights(deps, items, signal, onInsightsProgress, { jobId, requestId, searchDedupe });
-    if (log) {
-      if (ir.ok) log(`تحلیل تکمیلی سئو برای ${faNum(ir.ok)} از ${faNum(ir.total)} کاندید برتر نهایی`);
-      else if (ir.failed.length) log(`تحلیل سئو: ${faNum(ir.failed.length)} ناموفق (کشف ادامه می‌یابد)`);
-    }
-    targets.forEach((t) => {
-      if (!t.raw.seoInsightsStatus || t.raw.seoInsightsStatus === "queued") {
-        t.raw.seoInsightsStatus = deriveSeoInsightsStatus(t.raw.seoAnalysis, t.raw.seoAnalysisNote);
-      }
+  if (phase1) {
+    await runInsightsPass(deps, targets, {
+      jobId, requestId, signal, searchDedupe, onInsightsProgress, onSeoInsightTrack, insightsOpts, log,
+      label: `تحلیل تکمیلی سئو (${exec?.modeLabel ?? "پیش‌فرض"})`,
     });
   }
 
-  if (phase2 && !signal?.aborted) {
-    await attachSeoDiscoveryScores(deps, requestId, targets.map((t) => t.raw), {
+  const gaps = findInsightsGapsInFinalSlice(ranked, cfg.maxResults, exec);
+  if (phase1 && gaps.length && !signal?.aborted) {
+    await runInsightsPass(deps, gaps, {
+      jobId, requestId, signal, searchDedupe,
+      onInsightsProgress: (d, t, detail) => onInsightsProgress?.(targets.length + d, targets.length + t, detail),
+      onSeoInsightTrack,
+      insightsOpts,
+      log,
+      label: "تکمیل تحلیل برای نتایج نهایی بدون گزارش",
+    });
+  }
+
+  if ((phase2 || phase3) && !signal?.aborted) {
+    const scoreTargets = pickInsightsTargetsFromRanked(ranked, insightsTop);
+    await attachSeoDiscoveryScores(deps, requestId, scoreTargets.map((t) => t.raw), {
       scoringConfig: cfg,
       need: jobNeed,
-      facts: targets.map((t) => t.facts),
+      facts: scoreTargets.map((t) => t.facts),
       refreshV3: true,
     }).catch(() => undefined);
+    ranked = rerankAfterSupplementalScores(cfg, ranked);
   } else if (!signal?.aborted && (await isScoringEngineV3Enabled(deps, cfg))) {
     await attachScoreEngineV3ForRanked(deps, requestId, targets, cfg, { includeLegacyPhase2: false }).catch(() => undefined);
+    ranked = rerankAfterSupplementalScores(cfg, ranked);
   }
 
   return patchRankedFacts(deps, ranked, requestId, buildOpts);

@@ -2,10 +2,15 @@ import {
   buildTechnicalSection,
   detectTechnologies,
   emptyGoogleSection,
-  extractCommercialKeywords,
+  analyzeInternalLinks,
+  buildMultiPageAudit,
+  buildProfessionalGoogleKeywords,
+  emptyMultiPageField,
+  internalPathsFromLinkStats,
   normalizeDomain,
   parseCanonical,
   parseInternalSeo,
+  pickImportantPages,
   parseMobileViewport,
   parseRobotsTxt,
   evaluateRobotsForCrawler,
@@ -32,6 +37,7 @@ import { readSecret, readSetting } from "../routes/settings";
 import { rawWebSearch, webSearchSeoCacheProvider, type SearchMeta } from "../discovery/websearch";
 import { safeFetch } from "../lib/safe-fetch";
 import { fetchHtml, getCachedHomeHtml } from "./site";
+import { fetchSeoSessionPage, getSeoSessionHome } from "./seo-page-session";
 import { createRedirectFollowGuard, type RobotsHostLoader } from "./seo-broken-links-probe";
 
 const REPORT_TTL = 30 * 86_400_000;
@@ -359,13 +365,49 @@ async function brandMentionCheck(deps: AppDeps, domain: string, brand: string, s
   }
 }
 
+async function buildMultiPageOnPage(
+  _deps: AppDeps,
+  domain: string,
+  homeUrl: string,
+  homeHtml: string,
+  robotsSitemaps: string[],
+  needTerms: string[],
+  signal?: AbortSignal,
+): Promise<import("@triboon/shared").SeoField<import("@triboon/shared").SeoMultiPageAudit | null>> {
+  const maxPages = 8;
+  const links = analyzeInternalLinks(homeHtml, homeUrl);
+  const picks = pickImportantPages(homeUrl, internalPathsFromLinkStats(links), { sitemapUrls: robotsSitemaps, needTerms, maxPages });
+  const loaded: Parameters<typeof buildMultiPageAudit>[1] = [];
+  for (const pick of picks) {
+    if (signal?.aborted) break;
+  const page = pick.path === "/" || pick.url === homeUrl
+      ? getSeoSessionHome(domain) ?? { url: homeUrl, html: homeHtml, httpStatus: 200, fetchMs: null, source: "cache_home" as const }
+      : await fetchSeoSessionPage(domain, pick.url, { allowNetwork: true });
+    if (!page) {
+      loaded.push({ pick, html: "", url: pick.url, httpStatus: null, fetchMs: null, inaccessible: true });
+      continue;
+    }
+    loaded.push({
+      pick,
+      html: page.html,
+      url: page.url,
+      httpStatus: page.httpStatus,
+      fetchMs: page.fetchMs,
+    });
+  }
+  const audit = buildMultiPageAudit(picks, loaded, maxPages);
+  return { value: audit, kind: "documented", note: `${audit.limits.sampled} صفحه نمونه (سقف ${maxPages}) از sitemap و لینک داخلی` };
+}
+
 async function buildHtmlSections(
   deps: AppDeps,
   domain: string,
   pageSpeedReady: boolean,
   signal?: AbortSignal,
-): Promise<PersistedBody | { error: string; partial?: PersistedBody }> {
-  const technicalEnhanceOn = (await readSetting(deps.db, "seo.technicalEnhance")) === true;
+  opts: { needTerms?: string[]; analysisExecution?: import("@triboon/shared").DiscoveryAnalysisExecution } = {},
+): Promise<(PersistedBody & { multiPage?: import("@triboon/shared").SeoField<import("@triboon/shared").SeoMultiPageAudit | null> }) | { error: string; partial?: PersistedBody }> {
+  const exec = opts.analysisExecution;
+  const technicalEnhanceOn = exec?.technicalEnhance === true || ((await readSetting(deps.db, "seo.technicalEnhance")) === true && exec?.technicalEnhance !== false);
   const cached = await loadPersistedBody(deps, domain);
   if (cached) return cached;
   let robotsBundle: Awaited<ReturnType<typeof loadRobots>> | null = null;
@@ -484,9 +526,14 @@ async function buildHtmlSections(
     kind: "documented",
     note: "شناسایی از اسنیپت HTML صفحهٔ اصلی",
   };
-  const body = { internal, technical, technologies };
+  const multiPageOn = exec?.multiPageOnPage === true || ((await readSetting(deps.db, "seo.multiPageOnPage")) === true && exec?.multiPageOnPage !== false);
+  let multiPage = emptyMultiPageField();
+  if (multiPageOn && home?.html) {
+    multiPage = await buildMultiPageOnPage(deps, domain, home.url, home.html, robots?.sitemapUrls ?? [], opts.needTerms ?? [], signal);
+  }
+  const body = { internal, technical, technologies, multiPage };
   const skipPersist = technicalEnhanceOn && robotsUnavailable;
-  if (!skipPersist) await savePersistedBody(deps, domain, body);
+  if (!skipPersist) await savePersistedBody(deps, domain, { internal, technical, technologies });
   return body;
 }
 
@@ -495,6 +542,10 @@ export type AnalyzeSeoInsightsOpts = {
   includeGoogle?: boolean;
   /** جست‌وجوی برند (معمولاً پولی) */
   includeBrandMention?: boolean;
+  needPhrases?: string[];
+  productLabels?: string[];
+  analysisExecution?: import("@triboon/shared").DiscoveryAnalysisExecution;
+  onSeoInsightTrack?: (id: import("@triboon/shared").SeoInsightTrackId, patch: Partial<import("@triboon/shared").SeoInsightTrackProgress>) => void;
 };
 
 export async function analyzeSeoInsights(
@@ -507,6 +558,8 @@ export async function analyzeSeoInsights(
   const includeGoogle = opts.includeGoogle !== false;
   const includeBrandMention = opts.includeBrandMention !== false;
   const domain = normalizeDomain(raw.domain);
+  const track = opts.onSeoInsightTrack;
+  const domainDetail = (prefix: string) => `${prefix} — ${domain}`;
   if (!domain) {
     return {
       status: "error",
@@ -520,8 +573,16 @@ export async function analyzeSeoInsights(
     };
   }
   const pageSpeedReady = (await readSetting(deps.db, "seo.pageSpeedReady")) === true;
-  const html = await buildHtmlSections(deps, domain, pageSpeedReady, signal);
+  const exec = opts.analysisExecution;
+  track?.("onPage", { state: "active", domain, detail: domainDetail("در حال تحلیل On-page") });
+  track?.("technical", { state: exec?.technicalEnhance ? "active" : "skipped", domain, detail: exec?.technicalEnhance ? domainDetail("در حال بررسی Technical") : undefined });
+  const html = await buildHtmlSections(deps, domain, pageSpeedReady, signal, {
+    needTerms: [...(opts.needPhrases ?? []), ...(opts.productLabels ?? [])],
+    analysisExecution: opts.analysisExecution,
+  });
   if ("error" in html) {
+    track?.("onPage", { state: "failed", domain, detail: html.error.slice(0, 120) });
+    track?.("technical", { state: exec?.technicalEnhance ? "failed" : "skipped", domain });
     return {
       status: "error",
       analyzedAt: new Date().toISOString(),
@@ -533,19 +594,42 @@ export async function analyzeSeoInsights(
       technologies: html.partial?.technologies ?? { value: [], kind: "unavailable" },
     };
   }
-  const keywords = extractCommercialKeywords({
+  const kwPlan = buildProfessionalGoogleKeywords({
     name: raw.name,
     domain,
     title: html.internal.title.value,
     siteText: raw.siteText,
     h1: html.internal.headings.value?.h1,
+    needPhrases: opts.needPhrases,
+    productLabels: opts.productLabels,
   });
+  const multiPages = "multiPage" in html && html.multiPage?.value?.pages?.length ? html.multiPage.value.pages.length : 1;
+  track?.("onPage", { state: "done", domain, done: multiPages, total: exec?.multiPageMax ?? multiPages, detail: domainDetail("On-page") });
+  track?.("technical", { state: exec?.technicalEnhance ? "done" : "skipped", domain });
+  const keywords = kwPlan.keywords.slice(0, opts.analysisExecution?.googleKeywordMax ?? 5);
+  track?.("offPage", { state: raw.seo ? "done" : "skipped", domain, detail: raw.seo ? domainDetail("Off-page از مرحلهٔ بک‌لینک") : "بدون دادهٔ Off-page" });
+  track?.("backlinks", { state: raw.seo?.referringHosts != null ? "done" : "skipped", domain, detail: raw.seo ? domainDetail("بک‌لینک") : undefined });
   const google = includeGoogle
-    ? await googleKeywordPositions(deps, domain, keywords, signal, meta)
+    ? await (async () => {
+      track?.("googleVisibility", { state: "active", domain, detail: domainDetail("Google Visibility"), done: 0, total: keywords.length });
+      const g = await googleKeywordPositions(deps, domain, keywords, signal, meta);
+      const doneKw = g.keywords.filter((k) => k.outcome !== "unchecked").length;
+      track?.("googleVisibility", { state: g.keywords.some((k) => k.outcome === "unchecked") ? "done" : "done", domain, done: doneKw, total: keywords.length || 1 });
+      return g;
+    })()
     : emptyGoogleSection();
+  if (!includeGoogle) track?.("googleVisibility", { state: "disabled", domain });
   const brandField = includeBrandMention
-    ? await brandMentionCheck(deps, domain, raw.name, signal, meta)
+    ? await (async () => {
+      track?.("brandMention", { state: "active", domain, detail: domainDetail("اشاره به برند") });
+      const b = await brandMentionCheck(deps, domain, raw.name, signal, meta);
+      track?.("brandMention", { state: b.kind === "unavailable" ? "skipped" : "done", domain });
+      return b;
+    })()
     : { value: null, kind: "unavailable" as const, note: "خارج از محدودهٔ این اجرا" };
+  if (!includeBrandMention) track?.("brandMention", { state: "disabled", domain });
+  track?.("openPageScore", { state: exec?.openPageScore ? "pending" : "disabled", domain });
+  track?.("brokenLinks", { state: exec?.brokenLinks ? "pending" : "disabled", domain });
   const external = buildExternalFromSeo(raw.seo, raw.seoNote, brandField);
   const googlePartial = google.keywords.some((k) => k.outcome === "unchecked");
   return {
@@ -556,6 +640,7 @@ export async function analyzeSeoInsights(
     google,
     external,
     technologies: html.technologies,
+    multiPage: "multiPage" in html ? html.multiPage : emptyMultiPageField(),
   };
 }
 
@@ -566,12 +651,18 @@ export async function attachSeoInsights(
   deps: AppDeps,
   items: { domain: string; name: string; siteText?: string | null; seo?: SeoFacts | null; seoNote?: string | null; set: (r: SeoAnalysisReport) => void; fail?: (why: string) => void }[],
   signal?: AbortSignal,
-  onProgress?: (done: number, total: number) => void,
+  onProgress?: (done: number, total: number, detail?: string) => void,
   meta: Pick<SearchMeta, "jobId" | "requestId" | "searchDedupe"> = {},
+  opts: AnalyzeSeoInsightsOpts = {},
 ): Promise<AttachSeoInsightsResult> {
-  const configuredTop = Math.min(INSIGHTS_MAX_TOP, Math.max(0, Number(await readSetting(deps.db, "seo.insightsTop")) || 0));
+  const exec = opts.analysisExecution;
+  const insightsCap = Math.max(
+    0,
+    exec?.insightsTarget ?? (Number(await readSetting(deps.db, "seo.insightsTop")) || 0),
+  );
+  const configuredTop = Math.min(INSIGHTS_MAX_TOP, insightsCap, items.length);
   const scope = items.slice(0, configuredTop);
-  const budgetSec = Number(await readSetting(deps.db, "seo.insightsBudgetSec")) || 60;
+  const budgetSec = exec?.insightsBudgetSec ?? (Number(await readSetting(deps.db, "seo.insightsBudgetSec")) || 60);
   const budgetMs = Math.max(15_000, Math.min(180_000, budgetSec * 1000));
   const budget = AbortSignal.timeout(budgetMs);
   const sig = signal ? AbortSignal.any([signal, budget]) : budget;
@@ -580,6 +671,7 @@ export async function attachSeoInsights(
   let done = 0;
   onProgress?.(0, scope.length);
   for (const it of scope) {
+    onProgress?.(done, scope.length, it.domain ? `در حال تحلیل ${it.domain}` : undefined);
     if (sig.aborted || budget.aborted) {
       const why = budget.aborted && !signal?.aborted ? "بودجهٔ زمانی تحلیل سئو تمام شد" : "کشف لغو شد";
       it.fail?.(why);
@@ -587,7 +679,7 @@ export async function attachSeoInsights(
       if (budget.aborted && !signal?.aborted) res.skippedBudget++;
     } else {
       try {
-        const report = await analyzeSeoInsights(deps, it, sig, meta);
+        const report = await analyzeSeoInsights(deps, it, sig, meta, opts);
         if (report.status === "error") {
           res.failed.push({ domain: it.domain, reason: report.reason ?? "خطا" });
           it.fail?.(report.reason ?? "تحلیل سئو ناموفق بود");

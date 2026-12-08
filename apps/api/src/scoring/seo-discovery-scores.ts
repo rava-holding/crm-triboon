@@ -1,6 +1,8 @@
 import {
   applyV3ToDiscoveryScores,
+  buildProfessionalSalesBrief,
   buildSmartSalesRecommendation,
+  professionalSalesBriefAllowed,
   computeScoreFamiliesV3,
   computeSeoDiscoveryScores,
   defaultV3RunSnapshot,
@@ -74,6 +76,8 @@ export async function attachSeoDiscoveryScores(
   const cfg = opts?.scoringConfig ? sanitizeConfig(opts.scoringConfig) : undefined;
   const { weights: scoreWeights, disabled } = effectiveSeoDiscoveryWeights(cfg?.discoveryRun, globalWeights);
   const phase3 = (await readSetting(deps.db, "discovery.seoInsightsPhase3")) === true;
+  const execBrief = opts?.scoringConfig?.discoveryRun?.analysisExecution?.professionalSalesBrief === true;
+  const phase3Sales = phase3 || execBrief;
   const need = opts?.need ?? await loadNeed(deps.db, requestId);
   const domains = [...new Set(raws.map((r) => r.domain).filter(Boolean))];
   const dncByDomain = new Map<string, boolean>();
@@ -117,7 +121,7 @@ export async function attachSeoDiscoveryScores(
       scores = applyV3ToDiscoveryScores(scores, families);
     }
     raw.discoveryScores = scores;
-    if (phase3) {
+    if (phase3Sales) {
       const rec: SmartSalesRecommendation = buildSmartSalesRecommendation({
         supplierName: raw.name,
         domain: raw.domain,
@@ -128,6 +132,19 @@ export async function attachSeoDiscoveryScores(
         purchases,
       });
       raw.smartSalesRecommendation = rec;
+      const briefInput = {
+        supplierName: raw.name,
+        domain: raw.domain,
+        report: raw.seoAnalysis,
+        seoFacts: raw.seo,
+        discoveryScores: scores,
+        multiPage: raw.seoAnalysis?.multiPage?.value ?? null,
+      };
+      if (execBrief && professionalSalesBriefAllowed(briefInput)) {
+        const brief = buildProfessionalSalesBrief(briefInput);
+        (raw as { professionalSalesBrief?: ReturnType<typeof buildProfessionalSalesBrief>; professionalSalesBriefSource?: string }).professionalSalesBrief = brief;
+        (raw as { professionalSalesBriefSource?: string }).professionalSalesBriefSource = "discovery";
+      }
     }
   }
 }

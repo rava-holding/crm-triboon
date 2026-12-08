@@ -87,6 +87,8 @@ export interface ChatOpts {
   jsonMode?: boolean;
   /** تنظیم «تفکر» مدل‌های استدلالی در OpenRouter؛ برای کارهای ساده {enabled:false} تا پاسخ سریع و بدون توکن تفکر بیاید */
   reasoning?: { enabled?: boolean; effort?: "low" | "medium" | "high" };
+  /** کلید idempotent رزرو بودجه؛ در نبود، از purpose+job+اثرانگشت پیام ساخته می‌شود */
+  budgetIdempotencyKey?: string;
 }
 
 export interface ChatUsage { model: string; promptTokens: number; completionTokens: number; costUsd: number; ms: number; /** شناسهٔ ردیف ai_usage برای اتصال دقیق به job */ recordId?: number }
@@ -115,6 +117,93 @@ export async function chatJsonDetailed(deps: AppDeps, purpose: string, system: s
   }
 }
 
+function webPluginResultsCount(opts: ChatOpts): number {
+  const webMax = opts.plugins?.find((p): p is { id: string; max_results?: number } => typeof p === "object" && p != null && "id" in p && (p as { id: string }).id === "web")?.max_results;
+  return webMax ?? (opts.plugins?.length ? 8 : 0);
+}
+
+function aiBudgetFingerprint(system: string, user: string, model?: string): string {
+  return `${model ?? ""}\u0000${system}\u0000${user}`;
+}
+
+async function withPaidAiBudget(
+  deps: AppDeps,
+  purpose: string,
+  system: string,
+  user: string,
+  opts: ChatOpts,
+  call: () => Promise<ChatResult>,
+): Promise<ChatResult> {
+  const {
+    AI_BUDGET_RESULT_V,
+    awaitBudgetReservationOrThrowUncertain,
+    beginPaidAiCall,
+    markBudgetReservationProviderDispatched,
+    parseStoredAiChatResult,
+  } = await import("../discovery/paid-budget-hub");
+  let lease;
+  try {
+    lease = await beginPaidAiCall(deps, {
+      purpose,
+      jobId: opts.jobId,
+      requestId: opts.requestId,
+      webPluginResults: webPluginResultsCount(opts),
+      idempotencyKey: opts.budgetIdempotencyKey,
+      fingerprint: aiBudgetFingerprint(system, user, opts.model),
+    });
+  } catch (e) {
+    throw new AiError(e instanceof Error ? e.message : "سقف بودجه");
+  }
+
+  if (lease.cachedResult) {
+    const c = lease.cachedResult;
+    return { reply: c.reply, usage: c.usage, citations: c.citations };
+  }
+  if (lease.completedDuplicate && !lease.cachedResult) {
+    throw new AiError("نتیجهٔ کش‌شدهٔ این درخواست در دسترس نیست؛ دوباره با کلید جدید تلاش کنید");
+  }
+  if (lease.inProgressDuplicate) {
+    try {
+      const raw = await awaitBudgetReservationOrThrowUncertain(deps, lease.idempotencyKey, { timeoutMs: 10_000, pollMs: 20 });
+      const stored = parseStoredAiChatResult(raw);
+      if (stored) {
+        return { reply: stored.reply, usage: stored.usage, citations: stored.citations };
+      }
+    } catch (e) {
+      throw new AiError(e instanceof Error ? e.message : "نتیجهٔ Provider نامشخص است");
+    }
+    throw new AiError("درخواست هم‌نام هنوز در حال اجراست؛ بدون محافظت تکرار نمی‌شود");
+  }
+  if (lease.replay && lease.ledger) {
+    throw new AiError("رزرو تکراری بدون مالکیت فعال");
+  }
+
+  let dispatched = false;
+  try {
+    if (lease.ledger && lease.owner) {
+      dispatched = await markBudgetReservationProviderDispatched(deps, lease.idempotencyKey, lease.leaseToken);
+      if (!dispatched) {
+        throw new AiError("رزرو هم‌نام به Provider رسیده؛ فراخوانی مجدد متوقف شد");
+      }
+    }
+    const result = await call();
+    if (lease.ledger && lease.owner) {
+      const stored = {
+        v: AI_BUDGET_RESULT_V,
+        reply: result.reply,
+        usage: result.usage,
+        citations: result.citations,
+      };
+      await lease.finalize(result.usage.costUsd, stored);
+    }
+    return result;
+  } catch (e) {
+    const hold = lease.ledger && lease.owner && (dispatched || (e instanceof AiError && e.timedOut));
+    if (lease.ledger && lease.owner && !hold) await lease.release().catch(() => undefined);
+    throw e;
+  }
+}
+
 /** پاسخ خالی یا قطعی گذرای ارائه‌دهنده (که هزینه‌ای هم ندارد) تا ۲ بار با تأخیر تکرار می‌شود */
 async function withRetries(call: () => Promise<ChatResult>, opts: ChatOpts): Promise<ChatResult> {
   const maxAttempts = 2;
@@ -133,6 +222,7 @@ async function withRetries(call: () => Promise<ChatResult>, opts: ChatOpts): Pro
 
 /** یک پرسش روی ارائه‌دهندهٔ سفارشی (سازگار با OpenAI): فقط پارامترهای استاندارد؛ بدون plugins/reasoning/usage مخصوص OpenRouter و بدون هزینهٔ دلاری */
 async function chatJsonCompatible(deps: AppDeps, p: AiProviderRoute, purpose: string, system: string, user: string, opts: ChatOpts): Promise<ChatResult> {
+  return withPaidAiBudget(deps, purpose, system, user, opts, async () => {
   const wantsWeb = !!opts.plugins?.length;
   if (wantsWeb && p.webSearch === "none") throw new AiError(`«${p.name}» جست‌وجوی وب ندارد`);
   const model = providerModel(p, roleForPurpose(purpose));
@@ -193,12 +283,13 @@ async function chatJsonCompatible(deps: AppDeps, p: AiProviderRoute, purpose: st
     .map((a) => ({ url: a.url_citation!.url!, ...(a.url_citation!.title ? { title: a.url_citation!.title } : {}) }));
   const citations = wantsWeb ? (annotated.length ? annotated : citationsFromText(text)) : annotated;
   return { reply: parseJsonReply(text), usage, citations };
+  });
 }
 
-async function chatJsonOnce(deps: AppDeps, purpose: string, system: string, user: string, opts: ChatOpts = {}): Promise<ChatResult> {
+export async function chatJsonOnce(deps: AppDeps, purpose: string, system: string, user: string, opts: ChatOpts = {}): Promise<ChatResult> {
   const cfg = await openRouterConfig(deps);
   if (!cfg) throw new AiError("کلید یا مدل هوش مصنوعی در تنظیمات وارد نشده است");
-  if (cfg.capUsd > 0 && (await spentTodayUsd(deps.db)) >= cfg.capUsd) throw new AiError("سقف هزینهٔ روزانهٔ هوش مصنوعی پر شده است");
+  return withPaidAiBudget(deps, purpose, system, user, opts, async () => {
   const model = opts.model ?? cfg.model;
   // مدل پشتیبان را خود OpenRouter در صورت خطا یا قطعی مدل اصلی امتحان می‌کند
   const fallback = !opts.model && cfg.fallbackModel ? { models: [cfg.model, cfg.fallbackModel] } : {};
@@ -255,6 +346,7 @@ async function chatJsonOnce(deps: AppDeps, purpose: string, system: string, user
     .filter((a) => a.type === "url_citation" && a.url_citation?.url)
     .map((a) => ({ url: a.url_citation!.url!, ...(a.url_citation!.title ? { title: a.url_citation!.title } : {}) }));
   return { reply: parseJsonReply(text), usage, citations };
+  });
 }
 
 export async function chatJson(deps: AppDeps, purpose: string, system: string, user: string, opts: ChatOpts = {}): Promise<unknown> {
