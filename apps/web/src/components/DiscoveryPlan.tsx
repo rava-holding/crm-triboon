@@ -1,7 +1,8 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { ArrowLeft, Check, ChevronDown, CircleAlert, CircleDollarSign, CircleHelp, Loader2, Sparkles } from "lucide-react";
+import { ArrowLeft, Check, ChevronDown, CircleAlert, CircleDollarSign, Loader2, Sparkles } from "lucide-react";
 import {
   DISCOVERY_ANALYSIS_MODE_BLURB,
+  DISCOVERY_ANALYSIS_MODE_HELP_SHORT,
   DISCOVERY_ANALYSIS_MODE_LABELS,
   DISCOVERY_ANALYSIS_MODE_UI,
   DISCOVERY_ANALYSIS_MODES,
@@ -18,7 +19,7 @@ import {
   type DiscoveryRankBy,
 } from "@triboon/shared";
 import { RequestModalLayout } from "./RequestModalLayout";
-import { FormActions, HoverTip, Modal } from "./ui";
+import { FormActions, HelpPopover, HoverTip, Modal } from "./ui";
 import { shortModel } from "../lib/scoring";
 import { useCan } from "../lib/auth";
 import { ModelPicker, suggestedForPrep } from "./ModelPicker";
@@ -76,10 +77,8 @@ const OTHER = "__other__";
  * مودال پیش از کشف هوشمند: اگر نیاز مبهم است ۲ تا ۳ سوال چندگزینه‌ای (یکی‌یکی)، بعد برآورد هزینهٔ دلاری و تصمیم کاربر برای ادامه.
  * پاسخ‌ها را والد روی نیاز ذخیره می‌کند و برنامهٔ تازه (با برآورد تازه) برمی‌گرداند.
  */
-export function DiscoveryPlanModal({ plan, starting, phrases, focusModels = false, queryAi, onClose, onSubmitAnswers, onSavePhrases, onChangeModels, onChangeMode, onStart }: {
+export function DiscoveryPlanModal({ plan, starting, phrases, focusModels = false, onClose, onSubmitAnswers, onSavePhrases, onChangeModels, onChangeMode, onStart }: {
   plan: DiscoveryPlanDto | null; starting: boolean; phrases: PhrasesCtl;
-  /** وضعیت تکمیل هوشمند پس از prefill سریع */
-  queryAi?: { state: "idle" | "enriching" | "ok" | "error"; detail?: string | null };
   onClose: () => void;
   /** از کارت خطا: مستقیم مرحلهٔ هزینه با بخش مدل‌ها باز */
   focusModels?: boolean;
@@ -173,7 +172,7 @@ export function DiscoveryPlanModal({ plan, starting, phrases, focusModels = fals
       ) : step === "phrases" ? (
         <RequestModalLayout
           title="حالت کشف و عبارت‌های جست‌وجو"
-          subtitle={skippedAll ? "بدون پاسخ به سوال‌های روشن‌ساز؛ عبارت‌ها و حالت را بررسی کنید." : "حالت مناسب را انتخاب کنید و عبارت‌ها را ویرایش یا تکمیل کنید."}
+          subtitle={skippedAll ? "بدون پاسخ به سوال‌های روشن‌ساز؛ حالت و فهرست عبارت‌ها را بررسی کنید." : "حالت کشف را بگذارید و فهرست عبارت‌ها را ویرایش یا تکمیل کنید."}
           icon={<Sparkles size={18} className="text-vio" />}
           onClose={onClose}
           footer={(
@@ -191,15 +190,7 @@ export function DiscoveryPlanModal({ plan, starting, phrases, focusModels = fals
             catch (e) { setError(e instanceof Error ? e.message : "برآورد حالت تازه ناموفق بود"); }
             finally { setSaving(false); }
           }} />
-          <p className="text-[10px] font-bold leading-5 text-mist">
-            تحلیل SEO عمیق‌تر زمان تکمیل گزارش را بیشتر می‌کند؛ نتایج اولیه کشف منتظر پایان SEO نمی‌مانند.
-          </p>
-          <PhraseEditor ctl={phrases} autoFocus queryAi={queryAi} />
-          <QueryGenStatus
-            queryAi={queryAi}
-            planReason={p.querySource === "rule" && queryAi?.state !== "ok" ? p.queryReason : null}
-            planDetail={p.queryReasonDetail}
-          />
+          <PhraseEditor ctl={phrases} autoFocus />
           {error && <p className="rounded-xl bg-rose-soft/10 px-3 py-2 text-[11.5px] font-bold text-rose-deep">{error}</p>}
         </div>
         </RequestModalLayout>
@@ -232,51 +223,32 @@ function CreditBar({ p }: { p: NonNullable<PlanEstimate["provider"]> }) {
 function ModePicker({ mode, resultCount, disabled, onPick }: { mode: DiscoveryAnalysisMode; resultCount: number; disabled?: boolean; onPick: (mode: DiscoveryAnalysisMode) => void }) {
   return (
     <div className="space-y-1.5">
-      <div className="flex rounded-xl border border-navy/12 bg-surface/50 p-0.5" role="radiogroup" aria-label="حالت کشف">
+      <div className="grid w-full grid-cols-3 gap-0.5 rounded-xl border border-navy/12 bg-surface/50 p-0.5" role="radiogroup" aria-label="حالت کشف">
         {DISCOVERY_ANALYSIS_MODES.map((m) => {
           const ui = DISCOVERY_ANALYSIS_MODE_UI[m];
           const on = mode === m;
-          const label = m === "professional" ? "حرفه‌ای" : ui.title;
-          const tip = discoveryAnalysisModeTooltip(m, resultCount);
+          const label = DISCOVERY_ANALYSIS_MODE_LABELS[m];
+          const detail = discoveryAnalysisModeTooltip(m, resultCount);
           return (
-            <HoverTip key={m} text={tip} side="top">
+            <div key={m} className={`flex min-w-0 items-stretch overflow-hidden rounded-lg ${on ? "bg-navy-deep/95 shadow-sm ring-1 ring-navy/20" : ""}`}>
               <button type="button" role="radio" aria-checked={on} disabled={disabled} onClick={() => onPick(m)}
-                className={`flex min-w-0 flex-1 items-center justify-center gap-1 rounded-lg px-2 py-2 text-center text-[11px] font-black transition disabled:opacity-60 sm:text-[11.5px] ${on ? "bg-navy-deep text-ink shadow-sm" : "text-navy/75 hover:bg-surface/80"}`}>
-                {label}{ui.recommended && on ? <span className="text-[9px] font-extrabold opacity-80">★</span> : null}
-                <CircleHelp size={12} className="shrink-0 opacity-60" aria-hidden />
+                className={`flex min-w-0 flex-1 items-center justify-center gap-0.5 px-1.5 py-2 text-center text-[11px] font-black transition disabled:opacity-60 sm:text-[11.5px] ${on ? "text-ink" : "text-navy/75 hover:bg-surface/80"}`}>
+                <span className="truncate">{label}</span>
+                {ui.recommended && on ? <span className="text-[9px] font-extrabold opacity-80">★</span> : null}
               </button>
-            </HoverTip>
+              <HelpPopover
+                shortHint={DISCOVERY_ANALYSIS_MODE_HELP_SHORT[m]}
+                title={`حالت ${label}`}
+                detail={detail}
+                label={`راهنمای حالت ${label}`}
+                className={on ? "text-ink/80 hover:text-ink" : ""}
+              />
+            </div>
           );
         })}
       </div>
       <p className="text-[10.5px] font-bold leading-5 text-navy/85">{DISCOVERY_ANALYSIS_MODE_BLURB[mode]}</p>
-    </div>
-  );
-}
-
-function QueryGenStatus({ queryAi, planReason, planDetail }: { queryAi?: { state: string; detail?: string | null }; planReason?: string | null; planDetail?: string | null }) {
-  if (queryAi?.state === "enriching") {
-    return (
-      <p className="flex items-center gap-2 text-[10.5px] font-bold text-mist">
-        <Loader2 size={12} className="animate-spin shrink-0" /> در حال تکمیل هوشمند عبارت‌ها…
-      </p>
-    );
-  }
-  if (queryAi?.state === "ok") {
-    return <p className="text-[10.5px] font-bold text-growth-deep">عبارت‌ها با پیشنهاد هوشمند به‌روز شد.</p>;
-  }
-  const msg = queryAi?.state === "error" ? "تکمیل هوشمند انجام نشد؛ می‌توانید دستی ویرایش کنید یا دوباره پیشنهاد AI بزنید." : planReason;
-  const detail = queryAi?.detail ?? planDetail;
-  if (!msg && !detail) return null;
-  return (
-    <div className="rounded-xl border border-gold/20 bg-gold/8 px-3 py-2 text-[11px] font-bold leading-5 text-gold-deep">
-      {msg && <p>{msg}</p>}
-      {detail && (
-        <details className="mt-1 text-[10px] font-bold text-mist">
-          <summary className="cursor-pointer list-none text-gold-deep/90">جزئیات فنی</summary>
-          <p className="mt-1 break-words font-mono text-[10px]" dir="ltr">{detail}</p>
-        </details>
-      )}
+      <p className="text-[10px] font-bold leading-5 text-mist/90">تحلیل SEO عمیق‌تر زمان تکمیل گزارش را بیشتر می‌کند؛ نتایج اولیه کشف منتظر پایان SEO نمی‌مانند.</p>
     </div>
   );
 }
@@ -456,8 +428,12 @@ function CostStep({ plan, focusModels, starting, skippedAll, onClose, onChangeMo
   );
 }
 
-/** نشان «!» با توضیح در تولتیپ، تا کنار متن‌ها شلوغی نسازد. */
-function Tip({ text }: { text: string }) {
+/** نشان «!» با Tooltip کوتاه یا Popover جزئیات */
+function Tip({ text, shortHint }: { text: string; shortHint?: string }) {
+  const hint = shortHint ?? (text.length > 52 ? `${text.slice(0, 49)}…` : text);
+  if (text.length > 52) {
+    return <HelpPopover shortHint={hint} detail={text} label="راهنما" className="!size-5 rounded-full" />;
+  }
   return (
     <HoverTip text={text}>
       <button type="button" aria-label="راهنما" className="grid size-5 shrink-0 place-items-center rounded-full text-mist hover:text-navy"><CircleAlert size={14} /></button>

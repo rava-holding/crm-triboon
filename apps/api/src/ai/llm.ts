@@ -104,6 +104,8 @@ export function parseJsonReply(text: string): unknown {
 export interface Citation { url: string; title?: string }
 export interface ChatOpts {
   timeoutMs?: number; model?: string; requestId?: number;
+  /** سقف توکن خروجی برای پاسخ کوتاه (مثلاً یک عبارت JSON) */
+  maxCompletionTokens?: number;
   /** کشفی که این پرسش برایش است (برای هزینهٔ واقعی هر کشف) */
   jobId?: number;
   /** لغو از بیرون (لغو کشف) */
@@ -129,6 +131,45 @@ type ChatResult = { reply: unknown; usage: ChatUsage; citations: Citation[] };
 
 /** مهلت پیش‌فرض یک پرسش به ارائه‌دهندهٔ سفارشی (سرچ وب مهلت خودش را می‌دهد) */
 const PROVIDER_DEFAULT_MS = 45_000;
+
+function resolveProviderChatModel(p: AiProviderRoute, purpose: string, opts: ChatOpts): string {
+  const roleModel = providerModel(p, roleForPurpose(purpose));
+  const wanted = opts.model?.trim();
+  if (!wanted) return roleModel;
+  const pool = new Set<string>([roleModel, ...Object.values(p.models).filter((m): m is string => !!m?.trim())]);
+  return pool.has(wanted) ? wanted : roleModel;
+}
+
+async function noteAiProviderFailure(
+  deps: AppDeps,
+  p: AiProviderRoute,
+  purpose: string,
+  model: string,
+  opts: ChatOpts,
+  elapsedMs: number,
+  detail: string,
+) {
+  try {
+    await deps.db.insert(aiUsage).values({
+      purpose,
+      model: `${model}#fail`,
+      promptTokens: 0,
+      completionTokens: 0,
+      costUsd: "0",
+      requestId: opts.requestId ?? null,
+      jobId: opts.jobId ?? null,
+      providerId: p.id,
+    });
+  } catch { /* best-effort */ }
+  const { audit } = await import("../lib/audit");
+  await audit(deps.db, {
+    actorId: null,
+    action: "ai_provider_call_failed",
+    entity: "ai_usage",
+    entityId: purpose,
+    after: { provider: p.name, model, elapsedMs, detail: detail.slice(0, 400), requestId: opts.requestId ?? null },
+  }).catch(() => undefined);
+}
 export async function chatJsonDetailed(deps: AppDeps, purpose: string, system: string, user: string, opts: ChatOpts = {}): Promise<ChatResult> {
   if (purpose === "test" && !opts.budgetNonce) opts = { ...opts, budgetNonce: randomUUID() };
   const provider = await activeProvider(deps);
@@ -265,7 +306,7 @@ async function chatJsonCompatible(deps: AppDeps, p: AiProviderRoute, purpose: st
   return withPaidAiBudget(deps, purpose, system, user, billOpts, async () => {
   const wantsWeb = !!opts.plugins?.length;
   if (wantsWeb && p.webSearch === "none") throw new AiError(`«${p.name}» جست‌وجوی وب ندارد`);
-  const model = providerModel(p, roleForPurpose(purpose));
+  const model = resolveProviderChatModel(p, purpose, opts);
   const started = Date.now();
   const effort = purpose === "query_gen" ? null : LIGHT_AI_PURPOSES.has(purpose) ? "low" : p.reasoningEffort;
   let res: Response;
@@ -276,6 +317,7 @@ async function chatJsonCompatible(deps: AppDeps, p: AiProviderRoute, purpose: st
       body: JSON.stringify({
         model, temperature: 0.2,
         ...(effort ? { reasoning_effort: effort } : {}),
+        ...(opts.maxCompletionTokens ? { max_tokens: opts.maxCompletionTokens } : {}),
         ...(opts.jsonMode === false || wantsWeb ? {} : { response_format: { type: "json_object" } }),
         ...(wantsWeb ? { tools: [{ type: "web_search" }] } : {}),
         messages: [{ role: "system", content: system }, { role: "user", content: user }],
@@ -283,11 +325,13 @@ async function chatJsonCompatible(deps: AppDeps, p: AiProviderRoute, purpose: st
       signal: opts.signal ? AbortSignal.any([opts.signal, AbortSignal.timeout(opts.timeoutMs ?? PROVIDER_DEFAULT_MS)]) : AbortSignal.timeout(opts.timeoutMs ?? PROVIDER_DEFAULT_MS),
     });
   } catch (e) {
+    const elapsedMs = Date.now() - started;
     const cause = e instanceof Error && e.cause instanceof Error ? ((e.cause as NodeJS.ErrnoException).code ?? e.cause.message) : "";
-    const err = new AiError(`اتصال به «${p.name}» برقرار نشد (${e instanceof Error ? e.message : "خطا"}${cause ? `: ${cause}` : ""})`);
+    const err = new AiError(`اتصال به «${p.name}» برقرار نشد (${e instanceof Error ? e.message : "خطا"}${cause ? `: ${cause}` : ""}; ${elapsedMs}ms; model=${model})`);
     const aborted = !!opts.signal?.aborted;
     err.timedOut = !aborted && e instanceof Error && /timeout|timed out/i.test(`${e.name} ${e.message}`);
     err.retryable = err.timedOut || (!aborted && /fetch failed|ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|UND_ERR|socket|network/i.test(`${e instanceof Error ? e.message : ""} ${cause}`));
+    if (err.timedOut || err.retryable) void noteAiProviderFailure(deps, p, purpose, model, opts, elapsedMs, err.message);
     throw err;
   }
   const raw = await res.text().catch(() => "");

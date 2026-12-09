@@ -16,6 +16,13 @@ export const DISCOVERY_ANALYSIS_MODE_BLURB: Record<DiscoveryAnalysisMode, string
   professional: "بیشترین عمق تحلیل و گزارش؛ مناسب تصمیم نهایی و مذاکره.",
 };
 
+/** راهنمای یک‌خطی برای آیکون کمک (Tooltip) */
+export const DISCOVERY_ANALYSIS_MODE_HELP_SHORT: Record<DiscoveryAnalysisMode, string> = {
+  fast: "کمترین تحلیل تکمیلی؛ مناسب لیست اولیه.",
+  standard: "On-page و Off-page متعادل برای اکثر نیازها.",
+  professional: "بیشترین عمق تحلیل فنی و گزارش فروش.",
+};
+
 /** توضیح تخصصی حالت — فقط قابلیت‌هایی که در snapshot اجرا واقعاً فعال‌اند */
 export function discoveryAnalysisModeTooltip(
   mode: DiscoveryAnalysisMode,

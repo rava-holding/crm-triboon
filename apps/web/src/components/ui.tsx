@@ -1,7 +1,7 @@
 import { cloneElement, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type InputHTMLAttributes, type ReactElement, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
-import { X, CheckCircle2, AlertTriangle, Info, Sparkles, Moon, Sun, ChevronDown, Check, PanelRight, Maximize2, Plus, Search as SearchIcon, Loader2, Phone } from "lucide-react";
+import { X, CheckCircle2, AlertTriangle, Info, Sparkles, Moon, Sun, ChevronDown, Check, PanelRight, Maximize2, Plus, Search as SearchIcon, Loader2, Phone, CircleHelp } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../lib/api";
 import { faNum, fmtAmountWords, isMobilePhone, parseToman, suggestAmounts, squashKey, telegramLink, whatsappLink } from "@triboon/shared";
@@ -676,16 +676,28 @@ export function Select({ value, onChange, options, placeholder = "انتخاب �
 }
 
 /** پنل شناور زیر یک دکمه (مثل پنل فیلتر ClickUp). با بیرون‌کلیک، Esc یا اسکرول بسته می‌شود؛ لیست‌های Select داخلش (role=listbox) بیرون حساب نمی‌شوند. */
+/** موقعیت پنل شناور نسبت به anchor با flip عمودی و جلوگیری از خروج از viewport */
+function placeFloating(anchor: HTMLElement, panelH: number, width: number, gap = 8) {
+  const r = anchor.getBoundingClientRect();
+  const w = Math.min(width, window.innerWidth - 16);
+  const below = window.innerHeight - r.bottom - gap;
+  const above = r.top - gap;
+  const up = below < panelH && above > below;
+  const left = popLeft(r, w);
+  const top = up ? Math.max(8, r.top - gap) : r.bottom + gap;
+  return { top, left, w, up, transform: up ? "translateY(-100%)" as const : undefined };
+}
+
 export function Popover({ open, onClose, anchor, children, width = 400, label }: {
   open: boolean; onClose: () => void; anchor: React.RefObject<HTMLElement | null>; children: ReactNode; width?: number; label?: string;
 }) {
   const box = useRef<HTMLDivElement>(null);
-  const [pos, setPos] = useState<{ top: number; left: number; w: number } | null>(null);
+  const [pos, setPos] = useState<{ top: number; left: number; w: number; up?: boolean } | null>(null);
   const place = () => {
-    const r = anchor.current?.getBoundingClientRect();
-    if (!r) return;
-    const w = Math.min(width, window.innerWidth - 16);
-    setPos({ top: r.bottom + 8, left: popLeft(r, w), w });
+    const el = anchor.current;
+    if (!el) return;
+    const p = placeFloating(el, box.current?.offsetHeight ?? 240, width);
+    setPos({ top: p.top, left: p.left, w: p.w, up: p.up });
   };
   useLayoutEffect(() => { if (open) place(); }, [open]);
   useEffect(() => {
@@ -712,11 +724,44 @@ export function Popover({ open, onClose, anchor, children, width = 400, label }:
   }, [open]);
   if (!open || !pos) return null;
   return createPortal(
-    <div ref={box} role="dialog" aria-label={label} style={{ position: "fixed", top: pos.top, left: pos.left, width: pos.w, zIndex: 150 }}
-      className="popover rounded-2xl border border-navy/12 bg-panel p-3 shadow-[0_18px_50px_-12px_rgba(0,0,0,0.5)]">
+    <div ref={box} role="dialog" aria-label={label} style={{ position: "fixed", top: pos.top, left: pos.left, width: pos.w, zIndex: 150, ...(pos.up ? { transform: "translateY(-100%)" } : {}) }}
+      className="popover max-h-[min(70vh,22rem)] overflow-y-auto scroll-thin rounded-2xl border border-navy/12 bg-panel p-3 shadow-[0_18px_50px_-12px_rgba(0,0,0,0.5)]">
       {children}
     </div>,
     document.body,
+  );
+}
+
+/** راهنمای قابل کلیک/لمس: Tooltip کوتاه + Popover برای جزئیات (Design System) */
+export function HelpPopover({
+  shortHint,
+  title,
+  detail,
+  label = "راهنما",
+  className = "",
+}: {
+  shortHint: string;
+  title?: string;
+  detail: string;
+  label?: string;
+  className?: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const btn = useRef<HTMLButtonElement>(null);
+  return (
+    <>
+      <HoverTip text={shortHint}>
+        <button ref={btn} type="button" aria-label={label} aria-expanded={open}
+          onClick={(e) => { e.stopPropagation(); setOpen((o) => !o); }}
+          className={`grid size-6 shrink-0 place-items-center rounded-md text-mist transition hover:bg-surface hover:text-navy ${className}`}>
+          <CircleHelp size={13} />
+        </button>
+      </HoverTip>
+      <Popover open={open} onClose={() => setOpen(false)} anchor={btn} width={320} label={title ?? label}>
+        {title && <p className="mb-1.5 text-[11.5px] font-black text-navy-deep">{title}</p>}
+        <p className="text-[11px] font-bold leading-6 text-navy">{detail}</p>
+      </Popover>
+    </>
   );
 }
 
@@ -909,14 +954,15 @@ export function HoverTip({ text, children, side, arrow }: { text: string; childr
   const id = useId();
   const host = useRef<HTMLSpanElement>(null);
   const [tip, setTip] = useState<{ x: number; y: number; up: boolean; ax: number } | null>(null);
-  const long = text.length > 36;
+  const long = text.length > 48;
   const show = () => {
     const el = host.current;
     if (!el || el.querySelector("[aria-expanded=true]")) return; // دکمه‌ای که پنل خودش را باز کرده نیازی به توضیح ندارد
     const r = el.getBoundingClientRect();
-    const half = long ? 128 : Math.min(text.length * 3.4 + 14, 128);
-    const lines = long ? Math.ceil((text.length * 5.8) / 228) : 1;
-    const height = lines * 24 + 16;
+    const maxW = Math.min(288, window.innerWidth - 24);
+    const half = long ? maxW / 2 : Math.min(text.length * 3.4 + 14, maxW / 2);
+    const lines = long ? Math.ceil((text.length * 5.8) / (maxW - 24)) : 1;
+    const height = lines * 22 + 16;
     const gap = arrow ? 12 : 8; // با پیکان کمی فاصلهٔ بیشتر تا نوک پیکان به عنصر برسد
     const up = side === "top" ? r.top - height - gap > 8 : r.bottom + height + 14 > window.innerHeight;
     const cx = r.left + r.width / 2;
@@ -936,7 +982,7 @@ export function HoverTip({ text, children, side, arrow }: { text: string; childr
       {cloneElement(children, { "aria-describedby": id })}
       {tip && createPortal(
         <span role="tooltip" id={id} style={{ left: tip.x, top: tip.y, transform: `translate(-50%, ${tip.up ? "-100%" : "0"})` }}
-          className={`popover pointer-events-none fixed z-[200] ${long ? "w-64" : "w-max"} max-w-[80vw] rounded-xl px-3 py-2 text-start text-[11px] font-bold leading-6 text-navy`}>
+          className={`popover pointer-events-none fixed z-[200] ${long ? "" : "w-max"} max-w-[min(18rem,calc(100vw-24px))] rounded-xl px-3 py-2 text-start text-[11px] font-bold leading-6 text-navy shadow-[0_12px_40px_-10px_rgba(0,0,0,0.45)]`}>
           {text}
           {arrow && (
             <span aria-hidden="true" style={{ left: `calc(50% + ${tip.ax}px)` }}

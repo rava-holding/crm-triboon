@@ -73,13 +73,27 @@ async function installMocks(page) {
     if (path === "/discovery/263" && method === "GET") return route.fulfill(json(discovery));
     if (path === "/discovery/263/plan" && method === "POST") return route.fulfill(json(plan));
     if (path === "/discovery/263/suggest-queries" && method === "POST") {
+      let body = {};
+      try { body = JSON.parse(route.request().postData() ?? "{}"); } catch { /* noop */ }
+      const mode = body.mode ?? "replace";
+      const extra = "تأمین‌کننده مک‌بوک اپل برای شرکت‌ها";
+      if (mode === "append_one") {
+        return route.fulfill(json({
+          queries: [...MAC_QUERIES, extra],
+          specific: true,
+          reason: null,
+          source: "ai",
+          model: "gpt-5.6-luna",
+          added: [extra],
+        }));
+      }
       return route.fulfill(json({
-        queries: [...MAC_QUERIES, "تأمین‌کننده مک‌بوک اپل برای شرکت‌ها"],
+        queries: [...MAC_QUERIES, extra],
         specific: true,
         reason: null,
         source: "ai",
         model: "gpt-5.6-luna",
-        added: ["تأمین‌کننده مک‌بوک اپل برای شرکت‌ها"],
+        added: [extra],
       }));
     }
     if (path === "/discovery/landing") return route.fulfill(json({ hasAny: true, autoRequestId: null }));

@@ -170,4 +170,4 @@ export function buildNeed(
   };
 }
 
-export { packNeedForAi, needForAi } from "./need-pack";
+export { packNeedForAi, packNeedForAppendOne, needForAi } from "./need-pack";

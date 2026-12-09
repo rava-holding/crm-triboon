@@ -203,3 +203,22 @@ export function packNeedForAi(need: NeedContext) {
 
 /** سازگاری با callهای قدیمی؛ همان packNeedForAi */
 export const needForAi = (n: NeedContext) => packNeedForAi(n);
+
+/** بار مینیمال برای ساخت تک‌عبارت (append_one) — بدون preferences/brief طولانی */
+export function packNeedForAppendOne(need: NeedContext, existingQueries: readonly string[]) {
+  const desc = splitDescriptionText(need.description);
+  const constraints = [
+    ...briefConstraints(need.brief),
+    ...desc.constraintLines,
+  ].slice(0, 4);
+  const existing = existingQueries.map((q) => q.trim()).filter(Boolean).slice(0, 24).map((q) => q.slice(0, 96));
+  const products = need.products.slice(0, 3).map((p) => p.name.slice(0, 80));
+  const out: Record<string, unknown> = {
+    title: need.title.slice(0, 160),
+    existingQueries: existing,
+  };
+  if (products.length) out.products = products;
+  if (constraints.length) out.constraints = constraints;
+  if (need.kind) out.needKind = REQUEST_KIND_LABELS[need.kind] ?? need.kind;
+  return out;
+}
