@@ -293,8 +293,24 @@ export async function prepareQueries(deps: AppDeps, requestId: number, r: Reques
   }
   if (opts.prefillOnly) {
     const count = await readDefaultQueryCount(deps.db);
-    const queries = instantQueryPrefill(r, count);
-    return { queries, dimensions: queries.map(classifyQueryDimension), specific: true, reason: null, source: "rule" };
+    const rules = instantQueryPrefill(r, count);
+    try {
+      const { composeInitialPhraseList, unusedPoolEntries } = await import("./phrase-pool.js");
+      const { entries, model } = await unusedPoolEntries(deps, requestId, [], { model: opts.model });
+      const composed = composeInitialPhraseList(entries, rules, count);
+      const queries = composed.queries.length ? composed.queries : rules;
+      const source = composed.queries.length ? composed.source : "rule";
+      return {
+        queries,
+        dimensions: queries.map(classifyQueryDimension),
+        specific: true,
+        reason: null,
+        source,
+        ...(source === "ai" && model ? { model } : {}),
+      };
+    } catch {
+      return { queries: rules, dimensions: rules.map(classifyQueryDimension), specific: true, reason: null, source: "rule" };
+    }
   }
   const plan = await suggestQueries(deps, requestId, r, opts);
   if (plan.source === "ai" && plan.specific) await deps.db.update(barterRequests).set({ searchQueries: plan.queries }).where(eq(barterRequests.id, requestId));

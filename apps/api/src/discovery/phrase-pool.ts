@@ -6,7 +6,7 @@ import type { Db } from "../db/client";
 
 type DbTx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 type DbHandle = Db | DbTx;
-import { aiConfig, chatJsonDetailed, queryModelOverride } from "../ai/llm";
+import { aiConfig, chatJsonDetailed, pendingAiReservationUsd, queryModelOverride, spentTodayAllProvidersUsd } from "../ai/llm";
 import { discoveryPhrasePools } from "../db/schema";
 import { readSetting } from "../routes/settings";
 import { loadNeed, packNeedForAi, type NeedContext } from "../scoring/need";
@@ -15,16 +15,24 @@ import { loadRequestForQuery, type QueryPlan, type RequestForQuery } from "./que
 
 export type PhrasePoolEntry = { text: string; origin: "ai" | "rule" };
 
-const BATCH_CHUNK = 10;
+const BATCH_CHUNK = 4;
 const LOW_WATER = 3;
-const BATCH_TIMEOUT_MS = 60_000;
-const BATCH_MAX_COMPLETION = 1400;
+/**
+ * تماس موفق query_gen در ۱۷٫۸ ثانیه برگشت؛ company_profile روی همین مدل تا ۵۸ ثانیه.
+ * سقف ۶۰ ثانیه بدنه را قبل از رسیدن قطع کرد (۶۰۰۳۲ms، صفر توکن). سقف ۹۰ ثانیه فقط مهلت انتظار است.
+ */
+const BATCH_TIMEOUT_MS = 90_000;
+/** خروجی موفقِ چهارعبارتی ۵۶۴ توکن بود. سقف کمی بالاتر است تا قطع نشود، ولی تکمیل نامحدود بودجه را رد نکند. */
+const BATCH_MAX_COMPLETION = 900;
+/** اگر ماندهٔ سقف روزانه از این کمتر باشد، تماس تازه شروع نمی‌شود. */
+const BATCH_USD_GUARD = 0.02;
 const REFILL_LOCK_STALE_MS = 5 * 60_000;
 
-const BATCH_SYSTEM = `You generate Persian B2B supplier search phrases for Iranian trade discovery (manufacturers, importers, wholesalers, distributors, brand agents — not consumer shopping).
+function batchSystem(count: number): string {
+  return `You generate Persian B2B supplier search phrases for Iranian trade discovery (manufacturers, importers, wholesalers, distributors, brand agents — not consumer shopping).
 
 Reply JSON only: {"queries":["…",…],"specific":true}
-Output exactly 8 to 12 phrases in queries.
+Output exactly ${count} phrases in queries.
 Rules:
 - Diverse intents: core product wording, manufacturer, importer, wholesale, organisational B2B, specialized retailer, distribution — only roles that fit THIS need.
 - Natural Persian; English brand/model terms when standard in Iran.
@@ -32,9 +40,42 @@ Rules:
 - No near-duplicates, empty strings, or generic spam ("فروشگاه اینترنتی" alone).
 - Honour searchProfile and strategyHint in the user JSON.
 - If existingQueries is present, every new phrase must differ in meaning (not a paraphrase).`;
+}
+
+export type PhraseBatchFailure = "stuck_prior" | "dispatched_uncertain" | "pre_dispatch";
+
+/** شکست قبل از fetch دوباره همان کلید را مجاز می‌کند؛ بعد از dispatch یا رزرو نامشخص هرگز. */
+export function phraseBatchFailureOutcome(message: string): PhraseBatchFailure {
+  if (/نامشخص|هم‌نام|کش‌شده|رزرو هم‌نام|فراخوانی مجدد متوقف|بدون محافظت/.test(message)) return "stuck_prior";
+  if (/سقف|بودجه|وارد نشده|no_ai_config/.test(message)) return "pre_dispatch";
+  return "dispatched_uncertain";
+}
 
 export function hiddenPoolCap(visiblePhraseCount: number): number {
   return Math.max(0, DISCOVERY_MAX_QUERIES - Math.max(0, visiblePhraseCount));
+}
+
+/** ماندهٔ سقف روزانه برای یک batch تازه کافی نیست. cap صفر یعنی سقف روزانه خاموش است. */
+export function phraseBatchWouldExceedDailyCap(spentUsd: number, pendingUsd: number, capUsd: number, guardUsd = BATCH_USD_GUARD): boolean {
+  if (!(capUsd > 0)) return false;
+  return spentUsd + pendingUsd + guardUsd >= capUsd - 1e-9;
+}
+
+/**
+ * پیشنهاد اولیه: اول عبارت استفاده‌نشدهٔ مخزن، بعد در صورت کمبود قالب قاعده‌ای.
+ * منبع فقط وقتی ai است که هیچ عبارت قاعده‌ای در فهرست نمانده باشد.
+ */
+export function composeInitialPhraseList(
+  entries: PhrasePoolEntry[],
+  rulePhrases: string[],
+  count: number,
+): { queries: string[]; source: "ai" | "rule" } {
+  const cap = Math.max(0, Math.min(count, DISCOVERY_MAX_QUERIES));
+  const fromPool = filterUnusedPool(entries, []).map((e) => e.text).slice(0, cap);
+  const rules = cleanDiscoveryQueries(rulePhrases, cap).filter((q) => !fromPool.some((p) => squashKey(p) === squashKey(q) || isNearDuplicatePhrase(p, q)));
+  const queries = cleanDiscoveryQueries([...fromPool, ...rules], cap);
+  const onlyPool = queries.length > 0 && queries.every((q) => fromPool.some((p) => squashKey(p) === squashKey(q)));
+  return { queries, source: onlyPool ? "ai" : "rule" };
 }
 
 /** هویت نیاز — بدون وابستگی به لیست متغیر عبارت‌های UI */
@@ -180,8 +221,8 @@ async function mergeBatchIntoPool(
   });
 }
 
-/** پس از batch موفق — seq ثبت می‌شود تا retry بعد از timeout همان کلید idempotency را نگه دارد نه seq تازه. */
-async function commitSuccessfulBatchSeq(deps: AppDeps, requestId: number, cacheKey: string, batchSeq: number) {
+/** seq مصرف‌شده دیگر برای تماس تازه استفاده نمی‌شود. رزرو dispatch‌شده دوباره فرستاده نمی‌شود. */
+async function commitBatchSeq(deps: AppDeps, requestId: number, cacheKey: string, batchSeq: number) {
   await deps.db.update(discoveryPhrasePools).set({
     batchSeq,
     updatedAt: new Date(),
@@ -197,9 +238,15 @@ async function runOneBatch(
   cacheKey: string,
   batchSeq: number,
   opts: { model?: string; jobId?: number },
-): Promise<{ ok: boolean; reasonDetail?: string; noRetry?: boolean }> {
+): Promise<{ ok: boolean; reasonDetail?: string; outcome?: PhraseBatchFailure }> {
   const cfg = await aiConfig(deps);
-  if (!cfg) return { ok: false, reasonDetail: "no_ai_config" };
+  if (!cfg) return { ok: false, reasonDetail: "no_ai_config", outcome: "pre_dispatch" };
+  const capUsd = Number(await readSetting(deps.db, "ai.dailyCostCapUsd"));
+  const spent = await spentTodayAllProvidersUsd(deps.db);
+  const pending = await pendingAiReservationUsd(deps.db);
+  if (phraseBatchWouldExceedDailyCap(spent, pending, capUsd)) {
+    return { ok: false, reasonDetail: "سقف هزینهٔ روزانهٔ هوش مصنوعی پر شده است", outcome: "pre_dispatch" };
+  }
   const model = opts.model ?? (await queryModelOverride(deps)) ?? cfg.model;
   const profile = inferNeedSearchProfile(r, r.purpose);
   const row = await deps.db.select({ phrases: discoveryPhrasePools.phrases }).from(discoveryPhrasePools)
@@ -218,7 +265,7 @@ async function runOneBatch(
   };
   const t0 = Date.now();
   try {
-    const { reply, usage } = await chatJsonDetailed(deps, "query_gen", BATCH_SYSTEM, JSON.stringify(userPayload), {
+    const { reply, usage } = await chatJsonDetailed(deps, "query_gen", batchSystem(chunk), JSON.stringify(userPayload), {
       requestId,
       jobId: opts.jobId,
       timeoutMs: BATCH_TIMEOUT_MS,
@@ -231,12 +278,12 @@ async function runOneBatch(
     const fresh = cleanDiscoveryQueries(rawList, chunk + 4);
     const entries: PhrasePoolEntry[] = fresh.map((text) => ({ text, origin: "ai" as const }));
     await mergeBatchIntoPool(deps, requestId, cacheKey, visible, entries, usage.model || model);
-    await commitSuccessfulBatchSeq(deps, requestId, cacheKey, batchSeq);
+    await commitBatchSeq(deps, requestId, cacheKey, batchSeq);
     return { ok: true };
   } catch (e) {
     const why = e instanceof Error ? e.message : "batch_failed";
-    const blocked = /Provider|نامشخص|هم‌نام|رزرو/i.test(why);
-    return { ok: false, reasonDetail: `${why} | elapsedMs=${Date.now() - t0} | b=${batchSeq}`, noRetry: blocked };
+    const outcome = phraseBatchFailureOutcome(why);
+    return { ok: false, outcome, reasonDetail: `${why} | elapsedMs=${Date.now() - t0} | b=${batchSeq}` };
   }
 }
 
@@ -246,7 +293,7 @@ export type WarmPoolResult = {
   poolSize: number;
   target: number;
   lowWater?: boolean;
-  /** batch شکست خورد یا رزرو نامشخص — حلقهٔ warm نباید خودکار seq جدید بسازد */
+  /** شکست بعد از dispatch یا رزرو نامشخص؛ همان کلید دوباره فرستاده نمی‌شود */
   batchHalted?: boolean;
 };
 
@@ -281,11 +328,21 @@ export async function warmPhrasePoolStep(
   if ("busy" in lock) return { complete: false, running: true, poolSize, target };
 
   try {
-    const batch = await runOneBatch(deps, requestId, r, need, visible, cacheKey, lock.batchSeq, opts);
+    let seq = lock.batchSeq;
+    let batch = await runOneBatch(deps, requestId, r, need, visible, cacheKey, seq, opts);
+    // کلید قبلی dispatch شده و نتیجه ندارد؛ همان درخواست فرستاده نمی‌شود. یک کلید تازه، فقط یک بار.
+    if (!batch.ok && batch.outcome === "stuck_prior") {
+      await commitBatchSeq(deps, requestId, cacheKey, seq);
+      seq += 1;
+      batch = await runOneBatch(deps, requestId, r, need, visible, cacheKey, seq, opts);
+    }
+    if (!batch.ok && (batch.outcome === "dispatched_uncertain" || batch.outcome === "stuck_prior")) {
+      await commitBatchSeq(deps, requestId, cacheKey, seq);
+    }
     const [after] = await deps.db.select({ phrases: discoveryPhrasePools.phrases }).from(discoveryPhrasePools)
       .where(and(eq(discoveryPhrasePools.requestId, requestId), eq(discoveryPhrasePools.cacheKey, cacheKey)));
     const size = after?.phrases?.length ?? poolSize;
-    const halted = !batch.ok && (batch.noRetry || /timeout|aborted|Provider|نامشخص/i.test(batch.reasonDetail ?? ""));
+    const halted = !batch.ok && batch.outcome !== "pre_dispatch";
     const complete = size >= target || !batch.ok;
     const unused = filterUnusedPool(after?.phrases ?? [], visible).length;
     return {
@@ -299,6 +356,23 @@ export async function warmPhrasePoolStep(
   } finally {
     await releaseBatchLock(deps, requestId, cacheKey);
   }
+}
+
+/** خواندن مخزن بدون تماس Provider و بدون حذف عبارت. */
+export async function unusedPoolEntries(
+  deps: AppDeps,
+  requestId: number,
+  visibleExisting: string[],
+  opts: { model?: string } = {},
+): Promise<{ entries: PhrasePoolEntry[]; model: string | null }> {
+  const visible = cleanDiscoveryQueries(visibleExisting);
+  const need = await loadNeed(deps.db, requestId);
+  const enhancedQ = (await readSetting(deps.db, "discovery.enhancedQueryGen")) === true;
+  const queryModel = opts.model ?? (await queryModelOverride(deps)) ?? null;
+  const cacheKey = phrasePoolNeedCacheKey(need, { enhancedQueryGen: enhancedQ, queryModel });
+  const [snap] = await deps.db.select({ phrases: discoveryPhrasePools.phrases, model: discoveryPhrasePools.model }).from(discoveryPhrasePools)
+    .where(and(eq(discoveryPhrasePools.requestId, requestId), eq(discoveryPhrasePools.cacheKey, cacheKey)));
+  return { entries: filterUnusedPool(snap?.phrases ?? [], visible), model: snap?.model ?? null };
 }
 
 export async function readPoolStats(

@@ -1213,17 +1213,20 @@ function WebDiscovery({
       if (p.queries?.length) setQueryText(p.queries.join("\n"));
       setQueryUsage(p.queryUsage ?? null);
       void qc.invalidateQueries({ queryKey: ["discovery", requestId] });
+      if (p.querySource === "ai" && p.models?.query) setUsedModel(p.models.query);
+      else setUsedModel(null);
       if (!p.vague && !p.needsConfirm) start.mutate({ force: false });
       else {
         setPlan(p);
-        setLastAiErrorDetail(p.queryReasonDetail ?? null);
+        setLastAiErrorDetail(p.querySource === "ai" ? null : (p.queryReasonDetail ?? null));
       }
     },
     onError: (e) => toast(e instanceof ApiError ? e.message : "آماده‌سازی کشف ناموفق بود", "danger"),
   });
-  /** پر کردن تدریجی مخزن پنهان عبارت هنگام باز بودن مودال آماده‌سازی (بدون مسدود کردن UI). */
+  /** پر کردن تدریجی مخزن هنگام باز بودن مودال؛ UI منتظر پاسخ نمی‌ماند. timeout حلقه را قطع می‌کند. */
+  const planOpen = plan != null;
   useEffect(() => {
-    if (!plan) return;
+    if (!planOpen) return;
     let cancelled = false;
     const maxSteps = 8;
     const pause = (ms: number) => new Promise<void>((r) => { setTimeout(r, ms); });
@@ -1243,7 +1246,7 @@ function WebDiscovery({
       }
     })();
     return () => { cancelled = true; };
-  }, [plan, requestId, queryModel]);
+  }, [planOpen, requestId, queryModel]);
   /** جواب سوال‌ها روی نیاز ذخیره می‌شود و برنامهٔ تازه (با عبارت‌ها و برآورد تازه) برمی‌گردد. */
   /** تغییر مدل هر مرحله در مودال هزینه: وضعیت نگه داشته می‌شود و برآورد تازه برمی‌گردد. */
   const changeModels = async (patch: ModelsPatch) => {
