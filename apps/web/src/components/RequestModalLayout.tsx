@@ -8,6 +8,7 @@ export function RequestModalLayout({
   icon,
   onClose,
   footer,
+  footerClassName,
   children,
 }: {
   title: string;
@@ -15,6 +16,8 @@ export function RequestModalLayout({
   icon?: ReactNode;
   onClose: () => void;
   footer: ReactNode;
+  /** فقط برای فوتر همین مودال؛ دسکتاپ با `sm:` دست‌نخورده می‌ماند */
+  footerClassName?: string;
   children: ReactNode;
 }) {
   return (
@@ -34,7 +37,7 @@ export function RequestModalLayout({
       <div data-testid="request-form-scroll" className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain px-4 py-4 sm:px-5">
         {children}
       </div>
-      <footer className="shrink-0 border-t border-navy/8 bg-panel px-4 py-2.5 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:px-5 sm:py-3">
+      <footer className={["shrink-0 border-t border-navy/8 bg-panel px-4 py-2.5 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:px-5 sm:py-3", footerClassName].filter(Boolean).join(" ")}>
         {footer}
       </footer>
     </>
