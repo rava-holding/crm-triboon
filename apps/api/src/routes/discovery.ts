@@ -240,7 +240,7 @@ export function discoveryRoutes(deps: AppDeps) {
       }
       await assertUsableSources(deps, cfg);
       const problems = await searchModelProblems(db);
-      const plan = await prepareQueries(deps, requestId, forQuery, false, { model: queryModel });
+      const plan = await prepareQueries(deps, requestId, forQuery, false, { model: queryModel, prefillOnly: !forQuery.searchQueries.length });
       const questions = plan.specific ? null : await generateQuestions(deps, requestId, forQuery, plan.reason, { model: queryModel });
       const seedQ = plan.queries[0] ?? forQuery.title;
       const webQueries = [...plan.queries, ...cfg.extraQueries.map((t) => t.replace(/\{product\}/g, seedQ).trim()).filter(Boolean)];
@@ -264,7 +264,7 @@ export function discoveryRoutes(deps: AppDeps) {
         discoveryGoal: cfg.discoveryRun?.goal ?? null,
         discoveryRankBy: cfg.discoveryRun?.rankBy ?? null,
         mode: "builtin", vague: !plan.specific, reason: plan.reason, questions: questions?.questions ?? [], questionsSource: questions?.source ?? null,
-        queries: plan.queries, querySource: plan.source, queryReason: plan.reason, queryDimensions: plan.dimensions, queryUsage, estimate, dailyCapRemainingUsd: await dailyCapRemainingUsd(deps), needsConfirm: true,
+        queries: plan.queries, querySource: plan.source, queryReason: plan.reason, queryReasonDetail: plan.reasonDetail ?? null, queryDimensions: plan.dimensions, queryUsage, estimate, dailyCapRemainingUsd: await dailyCapRemainingUsd(deps), needsConfirm: true,
         searchCredits: await searchCreditsEstimate(deps, plannedSearchCredits({
           googleSource: !!cfg.sources.google,
           googlePhrases: queryUsage.google,

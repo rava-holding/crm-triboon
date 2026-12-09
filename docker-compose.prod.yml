@@ -40,6 +40,10 @@ services:
       # پنل توسعه‌دهنده (ورود به پنل کاربران برای تست)؛ پیش‌فرض خاموش
       DEV_PANEL_ENABLED: ${DEV_PANEL_ENABLED:-0}
       DEV_PANEL_ALLOWED_USERNAMES: ${DEV_PANEL_ALLOWED_USERNAMES:-}
+      # موتور کشف v3.2 و enrichment — مقادیر عملیاتی از .env.production روی سرور؛ پیش‌فرض امن زیر
+      DISCOVERY_PIPELINE_V2: ${DISCOVERY_PIPELINE_V2:-0}
+      ENRICHMENT_SECTION_LEASES: ${ENRICHMENT_SECTION_LEASES:-0}
+      ENRICHMENT_PAID_EXECUTION_ENABLED: ${ENRICHMENT_PAID_EXECUTION_ENABLED:-0}
     ports:
       # پشت reverse proxy با TLS (Caddy/nginx/ابر ارائه‌دهنده) منتشر کنید؛ کوکی نشست در production فقط روی HTTPS می‌آید
       - "127.0.0.1:${APP_PORT:-8787}:8787"

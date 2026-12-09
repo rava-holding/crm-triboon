@@ -267,7 +267,7 @@ async function chatJsonCompatible(deps: AppDeps, p: AiProviderRoute, purpose: st
   if (wantsWeb && p.webSearch === "none") throw new AiError(`«${p.name}» جست‌وجوی وب ندارد`);
   const model = providerModel(p, roleForPurpose(purpose));
   const started = Date.now();
-  const effort = LIGHT_AI_PURPOSES.has(purpose) ? "low" : p.reasoningEffort;
+  const effort = purpose === "query_gen" ? null : LIGHT_AI_PURPOSES.has(purpose) ? "low" : p.reasoningEffort;
   let res: Response;
   try {
     res = await fetch(`${p.baseUrl}/chat/completions`, {

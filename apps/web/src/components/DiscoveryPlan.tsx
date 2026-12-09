@@ -1,9 +1,11 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { ArrowLeft, Check, ChevronDown, CircleAlert, CircleDollarSign, Loader2, Sparkles } from "lucide-react";
+import { ArrowLeft, Check, ChevronDown, CircleAlert, CircleDollarSign, CircleHelp, Loader2, Sparkles } from "lucide-react";
 import {
+  DISCOVERY_ANALYSIS_MODE_BLURB,
   DISCOVERY_ANALYSIS_MODE_LABELS,
   DISCOVERY_ANALYSIS_MODE_UI,
   DISCOVERY_ANALYSIS_MODES,
+  discoveryAnalysisModeTooltip,
   DISCOVERY_GOAL_LABELS,
   DISCOVERY_RANK_LABELS,
   faNum,
@@ -41,6 +43,7 @@ export interface DiscoveryPlanDto {
   queryUsage?: { total: number; torob: number; emalls: number; google: number; reach: number; ai: number };
   querySource?: "saved" | "ai" | "rule";
   queryReason?: string | null;
+  queryReasonDetail?: string | null;
   estimate: PlanEstimate | null; dailyCapRemainingUsd: number | null; needsConfirm: boolean;
   searchCredits?: { estimate: number; remaining: number | null; provider: string; discovery?: number; offpage?: number; visibility?: number; brand?: number; retry?: number } | null;
   /** مدل مؤثر هر مرحله و مدل‌های جست‌وجوی همین اجرا */
@@ -73,8 +76,11 @@ const OTHER = "__other__";
  * مودال پیش از کشف هوشمند: اگر نیاز مبهم است ۲ تا ۳ سوال چندگزینه‌ای (یکی‌یکی)، بعد برآورد هزینهٔ دلاری و تصمیم کاربر برای ادامه.
  * پاسخ‌ها را والد روی نیاز ذخیره می‌کند و برنامهٔ تازه (با برآورد تازه) برمی‌گرداند.
  */
-export function DiscoveryPlanModal({ plan, starting, phrases, focusModels = false, onClose, onSubmitAnswers, onSavePhrases, onChangeModels, onChangeMode, onStart }: {
-  plan: DiscoveryPlanDto | null; starting: boolean; phrases: PhrasesCtl; onClose: () => void;
+export function DiscoveryPlanModal({ plan, starting, phrases, focusModels = false, queryAi, onClose, onSubmitAnswers, onSavePhrases, onChangeModels, onChangeMode, onStart }: {
+  plan: DiscoveryPlanDto | null; starting: boolean; phrases: PhrasesCtl;
+  /** وضعیت تکمیل هوشمند پس از prefill سریع */
+  queryAi?: { state: "idle" | "enriching" | "ok" | "error"; detail?: string | null };
+  onClose: () => void;
   /** از کارت خطا: مستقیم مرحلهٔ هزینه با بخش مدل‌ها باز */
   focusModels?: boolean;
   /** عبارت‌ها ذخیره می‌شوند و برنامهٔ تازه (با برآورد تازه) برمی‌گردد */
@@ -173,29 +179,27 @@ export function DiscoveryPlanModal({ plan, starting, phrases, focusModels = fals
           footer={(
             <FormActions fixed>
               <button type="button" onClick={onClose} className="btn-ghost px-4 py-2 text-[12px]">لغو</button>
-              <button type="button" onClick={() => void savePhrases()} disabled={saving || phrases.suggesting || phrases.suggestingAppend} className="btn-triboon ms-auto px-5 py-2 text-[12px] disabled:opacity-60">{saving ? <><Loader2 size={13} className="animate-spin" /> ثبت…</> : <>ادامه به تأیید هزینه <ArrowLeft size={13} /></>}</button>
+              <button type="button" onClick={() => void savePhrases()} disabled={saving} className="btn-triboon ms-auto px-5 py-2 text-[12px] disabled:opacity-60">{saving ? <><Loader2 size={13} className="animate-spin" /> ثبت…</> : <>ادامه به تأیید هزینه <ArrowLeft size={13} /></>}</button>
             </FormActions>
           )}
         >
-        <div className="space-y-4">
-          <ModePicker mode={p.analysisMode ?? "professional"} disabled={saving || !onChangeMode} onPick={async (mode) => {
+        <div className="space-y-3">
+          <ModePicker mode={p.analysisMode ?? "professional"} resultCount={p.resultCount ?? RESULT_COUNT_DEFAULT} disabled={saving || !onChangeMode} onPick={async (mode) => {
             if (!onChangeMode) return;
             setSaving(true); setError(null);
             try { setP(await onChangeMode(mode)); }
             catch (e) { setError(e instanceof Error ? e.message : "برآورد حالت تازه ناموفق بود"); }
             finally { setSaving(false); }
           }} />
-          <p className="rounded-2xl border border-gold/25 bg-gold/10 px-3.5 py-2.5 text-[11px] font-bold leading-6 text-gold-deep">
-            تحلیل عمیق SEO زمان تکمیل گزارش را افزایش می‌دهد؛ نتایج اولیه کشف و کاندیدهای ذخیره‌شده منتظر پایان SEO نمی‌مانند.
+          <p className="text-[10px] font-bold leading-5 text-mist">
+            تحلیل SEO عمیق‌تر زمان تکمیل گزارش را بیشتر می‌کند؛ نتایج اولیه کشف منتظر پایان SEO نمی‌مانند.
           </p>
-          <PhraseEditor ctl={phrases} autoFocus />
-          {p.querySource === "rule" && p.queryReason && <p className="rounded-xl bg-gold/12 px-3 py-2 text-[11.5px] font-bold leading-6 text-gold-deep">{p.queryReason}</p>}
-          {p.queryUsage ? (
-            <p className="text-[10.5px] font-bold leading-5 text-mist">
-              Serper/Google: {faNum(p.queryUsage.google)} عبارت · جست‌وجوی وب AI: {faNum(p.queryUsage.ai)} عبارت
-              {p.searchCredits && (p.searchCredits.offpage || p.searchCredits.visibility) ? <> · آف‌پیج {faNum(p.searchCredits.offpage ?? 0)} · دیده‌شدن {faNum(p.searchCredits.visibility ?? 0)}</> : null}
-            </p>
-          ) : null}
+          <PhraseEditor ctl={phrases} autoFocus queryAi={queryAi} />
+          <QueryGenStatus
+            queryAi={queryAi}
+            planReason={p.querySource === "rule" && queryAi?.state !== "ok" ? p.queryReason : null}
+            planDetail={p.queryReasonDetail}
+          />
           {error && <p className="rounded-xl bg-rose-soft/10 px-3 py-2 text-[11.5px] font-bold text-rose-deep">{error}</p>}
         </div>
         </RequestModalLayout>
@@ -225,28 +229,54 @@ function CreditBar({ p }: { p: NonNullable<PlanEstimate["provider"]> }) {
   );
 }
 
-function ModePicker({ mode, disabled, onPick }: { mode: DiscoveryAnalysisMode; disabled?: boolean; onPick: (mode: DiscoveryAnalysisMode) => void }) {
+function ModePicker({ mode, resultCount, disabled, onPick }: { mode: DiscoveryAnalysisMode; resultCount: number; disabled?: boolean; onPick: (mode: DiscoveryAnalysisMode) => void }) {
   return (
-    <div className="grid gap-2.5 sm:grid-cols-3" role="radiogroup" aria-label="حالت کشف">
-      {DISCOVERY_ANALYSIS_MODES.map((m) => {
-        const ui = DISCOVERY_ANALYSIS_MODE_UI[m];
-        const on = mode === m;
-        return (
-          <HoverTip key={m} text={`${ui.depth} · ${ui.quality}`} side="top">
-            <button type="button" role="radio" aria-checked={on} disabled={disabled} onClick={() => onPick(m)}
-              className={`h-full rounded-2xl border px-3 py-3 text-start transition disabled:opacity-60 ${on ? "border-vio bg-vio/10 ring-1 ring-vio/40" : "border-navy/12 bg-surface/40 hover:border-navy/25"}`}>
-              <span className="flex items-center gap-1.5 text-[12.5px] font-black text-navy-deep">
-                {ui.title}{ui.recommended ? <span className="text-[10px] font-extrabold text-vio">پیشنهادی</span> : null}
-              </span>
-              <span className="mt-1.5 block text-[10px] font-bold leading-5 text-mist">{ui.depth}</span>
-              <span className="mt-2 flex flex-wrap gap-1.5 text-[9.5px] font-extrabold text-navy/80">
-                <span className="rounded-full bg-surface px-2 py-0.5">{ui.timeHint}</span>
-                <span className="rounded-full bg-surface px-2 py-0.5">{ui.costHint}</span>
-              </span>
-            </button>
-          </HoverTip>
-        );
-      })}
+    <div className="space-y-1.5">
+      <div className="flex rounded-xl border border-navy/12 bg-surface/50 p-0.5" role="radiogroup" aria-label="حالت کشف">
+        {DISCOVERY_ANALYSIS_MODES.map((m) => {
+          const ui = DISCOVERY_ANALYSIS_MODE_UI[m];
+          const on = mode === m;
+          const label = m === "professional" ? "حرفه‌ای" : ui.title;
+          const tip = discoveryAnalysisModeTooltip(m, resultCount);
+          return (
+            <HoverTip key={m} text={tip} side="top">
+              <button type="button" role="radio" aria-checked={on} disabled={disabled} onClick={() => onPick(m)}
+                className={`flex min-w-0 flex-1 items-center justify-center gap-1 rounded-lg px-2 py-2 text-center text-[11px] font-black transition disabled:opacity-60 sm:text-[11.5px] ${on ? "bg-navy-deep text-ink shadow-sm" : "text-navy/75 hover:bg-surface/80"}`}>
+                {label}{ui.recommended && on ? <span className="text-[9px] font-extrabold opacity-80">★</span> : null}
+                <CircleHelp size={12} className="shrink-0 opacity-60" aria-hidden />
+              </button>
+            </HoverTip>
+          );
+        })}
+      </div>
+      <p className="text-[10.5px] font-bold leading-5 text-navy/85">{DISCOVERY_ANALYSIS_MODE_BLURB[mode]}</p>
+    </div>
+  );
+}
+
+function QueryGenStatus({ queryAi, planReason, planDetail }: { queryAi?: { state: string; detail?: string | null }; planReason?: string | null; planDetail?: string | null }) {
+  if (queryAi?.state === "enriching") {
+    return (
+      <p className="flex items-center gap-2 text-[10.5px] font-bold text-mist">
+        <Loader2 size={12} className="animate-spin shrink-0" /> در حال تکمیل هوشمند عبارت‌ها…
+      </p>
+    );
+  }
+  if (queryAi?.state === "ok") {
+    return <p className="text-[10.5px] font-bold text-growth-deep">عبارت‌ها با پیشنهاد هوشمند به‌روز شد.</p>;
+  }
+  const msg = queryAi?.state === "error" ? "تکمیل هوشمند انجام نشد؛ می‌توانید دستی ویرایش کنید یا دوباره پیشنهاد AI بزنید." : planReason;
+  const detail = queryAi?.detail ?? planDetail;
+  if (!msg && !detail) return null;
+  return (
+    <div className="rounded-xl border border-gold/20 bg-gold/8 px-3 py-2 text-[11px] font-bold leading-5 text-gold-deep">
+      {msg && <p>{msg}</p>}
+      {detail && (
+        <details className="mt-1 text-[10px] font-bold text-mist">
+          <summary className="cursor-pointer list-none text-gold-deep/90">جزئیات فنی</summary>
+          <p className="mt-1 break-words font-mono text-[10px]" dir="ltr">{detail}</p>
+        </details>
+      )}
     </div>
   );
 }

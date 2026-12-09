@@ -26,5 +26,7 @@ describe("append_one", () => {
     const plan = await suggestQueries(deps, 1, r, { mode: "append_one", existing: ["خرید روغن"], need: need as never });
     expect(plan.queries).toEqual(["خرید روغن"]);
     expect(plan.added).toEqual([]);
+    expect(plan.reasonDetail).toBeTruthy();
+    expect(plan.reason).not.toMatch(/اتصال|timeout/i);
   });
 });

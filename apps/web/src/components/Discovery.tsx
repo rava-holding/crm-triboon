@@ -17,6 +17,7 @@ import { PhraseEditor, type PhrasesCtl } from "./PhraseEditor";
 import { RESULT_COUNT_DEFAULT, DiscoveryPlanModal, type BriefAnswerDto, type DiscoveryPlanDto, type ModelsPatch } from "./DiscoveryPlan";
 import { sourceLabel } from "../lib/scoring";
 import { readModelPrefs, writeModelPrefs, type ModelPrefs } from "../lib/modelPrefs";
+import { syncQueryUsageToPhraseList } from "../lib/query-usage-display";
 import { useMe } from "../lib/auth";
 import { DiscoveryStage, useDemoJob } from "./DiscoveryStage";
 import {
@@ -1207,12 +1208,17 @@ function WebDiscovery({
   const prepare = useMutation({
     mutationFn: async () => { setContinueFromJobId(null); setResultCount(RESULT_COUNT_DEFAULT); await saveQueries(); return api<DiscoveryPlanDto>(`/discovery/${requestId}/plan`, { method: "POST", body: planBody({ resultCount: RESULT_COUNT_DEFAULT }) }); },
     onSuccess: (p) => {
-      // عبارت‌هایی که سرور همین حالا ساخته و ذخیره کرده در مرحلهٔ عبارت‌های مودال پیش‌فرض‌اند
       if (p.queries?.length) setQueryText(p.queries.join("\n"));
-      setQueryUsage((p as { queryUsage?: PhrasesCtl["queryUsage"] }).queryUsage ?? null);
-      if (p.querySource === "rule" && p.queryReason) toast(p.queryReason, "info");
+      setQueryUsage(p.queryUsage ?? null);
       void qc.invalidateQueries({ queryKey: ["discovery", requestId] });
-      if (!p.vague && !p.needsConfirm) start.mutate({ force: false }); else setPlan(p);
+      if (!p.vague && !p.needsConfirm) start.mutate({ force: false });
+      else {
+        setPlan(p);
+        const needsEnrich = p.querySource === "rule" && !p.queryReason && (p.queries?.length ?? 0) > 0;
+        if (needsEnrich) void runSmartEnrich(p.queries ?? []);
+        else if (p.querySource === "ai") setQueryAi({ state: "ok" });
+        else setQueryAi({ state: "idle" });
+      }
     },
     onError: (e) => toast(e instanceof ApiError ? e.message : "آماده‌سازی کشف ناموفق بود", "danger"),
   });
@@ -1238,14 +1244,22 @@ function WebDiscovery({
     if (next.queries?.length) setQueryText(next.queries.join("\n"));
     return next;
   };
+  const freezePhraseAi = () => { enrichGen.current++; setQueryAi({ state: "idle" }); };
+  const bumpQueryUsage = (queries: string[]) => {
+    setQueryUsage((u) => syncQueryUsageToPhraseList(queries, u ?? plan?.queryUsage ?? null));
+  };
   /** مرحلهٔ عبارت‌ها در مودال: ذخیره و برآورد دوباره (عبارت‌ها روی ساخت عبارت و هزینه اثر دارند). */
   const savePhrasesAndReplan = async () => {
+    freezePhraseAi();
     await saveQueries();
     const normalized = queryText.trim();
     const fromPlan = (plan?.queries ?? []).join("\n").trim();
     if (plan && (normalized === fromPlan || normalized === savedQueries.trim())) return plan;
     await qc.invalidateQueries({ queryKey: ["discovery", requestId] });
-    return api<DiscoveryPlanDto>(`/discovery/${requestId}/plan`, { method: "POST", body: planBody() });
+    const next = await api<DiscoveryPlanDto>(`/discovery/${requestId}/plan`, { method: "POST", body: planBody() });
+    if (next.queries?.length) setQueryText(next.queries.join("\n"));
+    setQueryUsage(next.queryUsage ?? null);
+    return next;
   };
   const savePhrasesOnly = useMutation({
     mutationFn: saveQueries,
@@ -1255,7 +1269,10 @@ function WebDiscovery({
   // مدل ساخت عبارت‌ها (ویرایشگر عبارت‌ها): همان انتخاب ذخیرهٔ کاربر؛ خالی = تنظیمات سیستم
   const setQueryModel = (m: string | null) => { const n = { ...prefs }; if (m) n.query = m; else delete n.query; setPrefs(n); };
   const [usedModel, setUsedModel] = useState<string | null>(null);
-  type SuggestOut = { queries: string[]; specific: boolean; reason: string | null; source?: string; model?: string; added?: string[] };
+  const [appendOneError, setAppendOneError] = useState<string | null>(null);
+  const [queryAi, setQueryAi] = useState<{ state: "idle" | "enriching" | "ok" | "error"; detail?: string | null }>({ state: "idle" });
+  const enrichGen = useRef(0);
+  type SuggestOut = { queries: string[]; specific: boolean; reason: string | null; reasonDetail?: string | null; source?: string; model?: string; added?: string[] };
   const callSuggest = (mode: "replace" | "complement" | "append_one", existing?: string[]) => api<SuggestOut>(`/discovery/${requestId}/suggest-queries`, {
     method: "POST",
     body: {
@@ -1263,25 +1280,70 @@ function WebDiscovery({
       existing: mode === "complement" || mode === "append_one" ? (existing ?? queryText.split("\n").map((l) => l.trim()).filter(Boolean)) : undefined,
     },
   });
+  const runSmartEnrich = async (baseline: string[]) => {
+    const gen = ++enrichGen.current;
+    setQueryAi({ state: "enriching" });
+    try {
+      const r = await callSuggest("complement", baseline);
+      if (gen !== enrichGen.current) return;
+      const baseKey = baseline.map((q) => q.trim()).filter(Boolean).join("\n");
+      let userEdited = false;
+      setQueryText((cur) => {
+        const localKey = cur.split("\n").map((l) => l.trim()).filter(Boolean).join("\n");
+        if (localKey !== baseKey) { userEdited = true; return cur; }
+        if (r.added?.length || r.source === "ai") return r.queries.join("\n");
+        return cur;
+      });
+      if (userEdited) {
+        setQueryAi({ state: "ok" });
+        if (r.source === "ai") setUsedModel(r.model ?? null);
+        return;
+      }
+      if (r.added?.length || r.source === "ai") {
+        setQueryAi({ state: "ok" });
+        setUsedModel(r.source === "ai" ? r.model ?? null : null);
+        bumpQueryUsage(r.queries);
+        if (r.added?.length) toast(`${r.added.length} عبارت تکمیلی اضافه شد`, "success");
+      } else {
+        setQueryAi({ state: "error", detail: r.reasonDetail ?? r.reason });
+      }
+    } catch (e) {
+      if (gen !== enrichGen.current) return;
+      setQueryAi({ state: "error", detail: e instanceof ApiError ? e.message : "خطای شبکه" });
+    }
+  };
+  const [suggestMode, setSuggestMode] = useState<"replace" | "complement" | null>(null);
   const suggest = useMutation({
-    mutationFn: ({ mode }: { mode: "replace" | "complement" }) => callSuggest(mode),
+    mutationFn: ({ mode }: { mode: "replace" | "complement" }) => { setSuggestMode(mode); return callSuggest(mode); },
     onSuccess: (r, { mode }) => {
+      setSuggestMode(null);
       setUsedModel(r.source === "ai" ? r.model ?? null : null);
-      setQueryText(r.queries.join("\n"));
+      if (mode === "replace") {
+        setQueryText(r.queries.join("\n"));
+        setQueryAi(r.source === "ai" ? { state: "ok" } : { state: "error", detail: r.reasonDetail ?? r.reason });
+        toast("فهرست عبارت‌ها با پیشنهاد مدل جایگزین شد", "info");
+      } else if (r.added?.length) {
+        setQueryText(r.queries.join("\n"));
+        setQueryAi({ state: "ok" });
+        bumpQueryUsage(r.queries);
+        toast(`${r.added.length} عبارت تکمیلی اضافه شد`, "success");
+      } else if (r.source === "rule") {
+        setQueryAi({ state: "error", detail: r.reasonDetail ?? r.reason });
+      } else {
+        setQueryAi({ state: "ok" });
+      }
       setVagueReason(r.specific ? null : r.reason ?? "");
-      if (mode === "complement" && r.added?.length) toast(`${r.added.length} عبارت تکمیلی اضافه شد`, "success");
-      else if (mode === "replace") toast("فهرست عبارت‌ها با پیشنهاد مدل جایگزین شد", "info");
-      if (r.source === "rule") toast(r.reason ?? "عبارت‌ها از روی عنوان نیاز ساخته شد", "info");
     },
-    onError: (e) => toast(e instanceof ApiError ? e.message : "پیشنهاد ساخته نشد", "danger"),
+    onError: (e) => { setSuggestMode(null); toast(e instanceof ApiError ? e.message : "پیشنهاد ساخته نشد", "danger"); },
   });
   const suggestAppend = useMutation({
     mutationFn: (existing: string[]) => callSuggest("append_one", existing),
     onSuccess: (r) => {
-      if (r.source === "ai") setUsedModel(r.model ?? null);
-      if (!r.added?.length) toast(r.reason ?? "عبارت تازه‌ای پیشنهاد نشد؛ ردیف خالی اضافه نمی‌شود", "info");
+      setAppendOneError(null);
+      if (r.source === "ai") { setUsedModel(r.model ?? null); return; }
+      if (!r.added?.length) setAppendOneError(r.reason ?? "عبارت تازه‌ای پیشنهاد نشد");
     },
-    onError: (e) => toast(e instanceof ApiError ? e.message : "ساخت عبارت انجام نشد", "danger"),
+    onError: (e) => setAppendOneError(e instanceof ApiError ? e.message : "ساخت عبارت انجام نشد"),
   });
   const [queryUsage, setQueryUsage] = useState<PhrasesCtl["queryUsage"]>(null);
   const job = q.data?.job;
@@ -1299,14 +1361,26 @@ function WebDiscovery({
     onError: (e) => toast(e instanceof ApiError ? e.message : "لغو نشد", "danger"),
   });
 
+  const phraseLines = useMemo(() => queryText.split("\n").map((l) => l.trim()).filter(Boolean), [queryText]);
+  const displayQueryUsage = useMemo(
+    () => syncQueryUsageToPhraseList(phraseLines, plan?.queryUsage ?? queryUsage),
+    [phraseLines, plan?.queryUsage, queryUsage],
+  );
   const phrases: PhrasesCtl = {
     text: queryText, setText: setQueryText, model: queryModel, defaultModel: q.data?.defaultQueryModel ?? null, setModel: setQueryModel,
-    suggestReplace: () => suggest.mutate({ mode: "replace" }), suggestComplement: () => suggest.mutate({ mode: "complement" }),
+    suggestReplace: () => { freezePhraseAi(); suggest.mutate({ mode: "replace" }); },
+    suggestComplement: () => { setQueryAi({ state: "enriching" }); suggest.mutate({ mode: "complement" }); },
     suggestAppendOne: async (existing) => {
+      setAppendOneError(null);
       const r = await suggestAppend.mutateAsync(existing);
       return r.added?.[0] ?? null;
     },
-    suggesting: suggest.isPending, suggestingAppend: suggestAppend.isPending, usedModel, vagueReason, queryUsage: plan?.queryUsage ?? queryUsage,
+    suggesting: suggest.isPending,
+    suggestingComplement: suggest.isPending && suggestMode === "complement",
+    suggestingReplace: suggest.isPending && suggestMode === "replace",
+    suggestingAppend: suggestAppend.isPending,
+    appendOneError,
+    usedModel, vagueReason, queryUsage: displayQueryUsage,
   };
 
   const metricsJob = stageJob ?? job;
@@ -1437,7 +1511,7 @@ function WebDiscovery({
         onViewResults={() => { closeShortage(); onScrollToResults(); }}
         onContinueFill={shortageJob ? () => fillGapPrepare.mutate(shortageJob.id) : undefined}
       />
-      <DiscoveryPlanModal plan={plan} focusModels={fixModels} starting={start.isPending} phrases={phrases} onSavePhrases={savePhrasesAndReplan} onClose={() => { if (!start.isPending) { setPlan(null); setFixModels(false); setContinueFromJobId(null); } }} onSubmitAnswers={saveBrief} onChangeModels={changeModels} onChangeMode={changeAnalysisMode} onStart={({ acceptedUsd, force }) => start.mutate({ force, acceptedUsd })} />
+      <DiscoveryPlanModal plan={plan} queryAi={queryAi} focusModels={fixModels} starting={start.isPending} phrases={phrases} onSavePhrases={savePhrasesAndReplan} onClose={() => { if (!start.isPending) { enrichGen.current++; setPlan(null); setQueryAi({ state: "idle" }); setFixModels(false); setContinueFromJobId(null); } }} onSubmitAnswers={saveBrief} onChangeModels={changeModels} onChangeMode={changeAnalysisMode} onStart={({ acceptedUsd, force }) => start.mutate({ force, acceptedUsd })} />
 
       <Modal open={editOpen} onClose={() => setEditOpen(false)} label="ویرایش عبارت‌های جست‌وجو">
         <div className="space-y-4">

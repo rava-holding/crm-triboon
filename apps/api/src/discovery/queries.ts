@@ -29,11 +29,22 @@ export interface QueryPlan {
   dimensions?: QueryDimension[];
   specific: boolean;
   reason: string | null;
+  /** جزئیات فنی خطای آخرین query_gen (برای UI بازشونده) */
+  reasonDetail?: string | null;
   source: "saved" | "ai" | "rule";
   model?: string;
   usageRecordIds?: number[];
   /** فقط در حالت تکمیل: عبارت‌های تازه (بدون ادغام) */
   added?: string[];
+}
+
+const QUERY_GEN_TIMEOUT_MS = { replace: 14_000, complement: 12_000, append_one: 8_000 } as const;
+
+export function instantQueryPrefill(
+  r: Pick<RequestForQuery, "title" | "product" | "kind" | "description" | "products" | "categoryKeywords">,
+  count: number,
+): string[] {
+  return relevantFallbackQueries(r, count);
 }
 
 export async function readDefaultQueryCount(db: AppDeps["db"]): Promise<number> {
@@ -60,7 +71,7 @@ const COMMERCIAL_ROLES = ["تولید", "عمده‌فروشی", "پخش", "تأ
 const GOODS_SUPPLY_ROLES = ["خرید عمده", "واردکننده", "تأمین‌کننده سازمانی", "فروشگاه تخصصی", "پخش عمده", "فروش شرکتی", "تأمین برای شرکت‌ها"] as const;
 
 /** وقتی query_gen جواب ندهد: عنوان حفظ می‌شود و عبارت‌ها با نوع نیاز هماهنگ می‌شوند. */
-export function relevantFallbackQueries(r: Pick<RequestForQuery, "title" | "product"> & Partial<Pick<RequestForQuery, "kind" | "description">>, count: number): string[] {
+export function relevantFallbackQueries(r: Pick<RequestForQuery, "title" | "product"> & Partial<Pick<RequestForQuery, "kind" | "description" | "products" | "categoryKeywords">>, count: number): string[] {
   const title = r.title.trim();
   const product = (r.product ?? "").trim();
   const core = title || product;
@@ -78,6 +89,30 @@ export function relevantFallbackQueries(r: Pick<RequestForQuery, "title" | "prod
   const productKey = product ? squashKey(product) : "";
   if (productKey && productKey !== coreKey && (productKey.includes(coreKey) || coreKey.includes(productKey))) {
     list.splice(1, 0, product);
+  }
+  for (const p of r.products ?? []) {
+    const name = p.name?.trim();
+    if (name && squashKey(name) !== coreKey && !list.some((q) => squashKey(q) === squashKey(name))) list.push(name);
+    for (const k of p.keywords.slice(0, 3)) {
+      const kw = k?.trim();
+      if (!kw) continue;
+      const phrase = /[a-zA-Z]/.test(kw) && !kw.includes(core) && coreKey.length > 1 ? `${kw} ${core}` : kw;
+      if (!list.some((q) => squashKey(q) === squashKey(phrase))) list.push(phrase);
+    }
+  }
+  for (const kw of r.categoryKeywords ?? []) {
+    const t = kw?.trim();
+    if (!t || squashKey(t) === coreKey) continue;
+    const phrase = t.includes(core) || core.includes(t) ? t : `${t} ${core}`;
+    if (!list.some((q) => squashKey(q) === squashKey(phrase))) list.push(phrase);
+  }
+  const latinInTitle = core.match(/[a-zA-Z][a-zA-Z0-9\s\-]{1,40}/)?.[0]?.trim();
+  if (latinInTitle && !list.some((q) => squashKey(q) === squashKey(latinInTitle))) list.push(latinInTitle);
+  if (/مک|mac|apple|اپل/i.test(`${core} ${product}`)) {
+    for (const extra of ["واردکننده اپل", "فروش سازمانی مک‌بوک", "MacBook B2B Iran"]) {
+      const phrase = extra.includes(core) ? extra : `${extra.replace(/مک‌?بوک/i, "").trim()} ${core}`.replace(/\s+/g, " ").trim();
+      if (!list.some((q) => squashKey(q) === squashKey(phrase))) list.push(phrase);
+    }
   }
   return cleanQueries(list, Math.max(1, count));
 }
@@ -189,14 +224,16 @@ export async function suggestQueries(
     };
     const target = userPayload.targetCount as number;
     const nonce = opts.nonce?.trim();
+    const timeoutMs = QUERY_GEN_TIMEOUT_MS[mode];
     try {
       const { reply, usage } = await chatJsonDetailed(deps, "query_gen",
         queryGenSystem(enhancedQ, target, mode === "complement" || mode === "append_one"),
         JSON.stringify(userPayload),
         {
-          requestId, jobId: opts.jobId, timeoutMs: 18_000, model,
+          requestId, jobId: opts.jobId, timeoutMs, model,
           ...(nonce ? { budgetIdempotencyKey: `ai|query_gen|r${requestId}|${nonce.slice(0, 40)}` } : {}),
         });
+      const effectiveModel = usage.model || model;
       const out = reply as { queries?: unknown; specific?: unknown; reason?: unknown };
       const rawList = Array.isArray(out.queries) ? out.queries.filter((q): q is string => typeof q === "string") : [];
       const fresh = cleanQueries(rawList);
@@ -220,7 +257,7 @@ export async function suggestQueries(
           specific: true,
           reason: typeof out.reason === "string" ? out.reason.slice(0, 300) : "مدل عبارت تازه‌ای پیشنهاد نداد",
           source: "ai",
-          model,
+          model: effectiveModel,
           usageRecordIds,
           added: [],
         };
@@ -229,7 +266,7 @@ export async function suggestQueries(
         return {
           queries: queries.length ? queries : relevantFallbackQueries(r, target),
           dimensions: (queries.length ? queries : relevantFallbackQueries(r, target)).map(classifyQueryDimension),
-          specific, reason: typeof out.reason === "string" ? out.reason.slice(0, 300) : null, source: "ai", model, usageRecordIds, added,
+          specific, reason: typeof out.reason === "string" ? out.reason.slice(0, 300) : null, source: "ai", model: effectiveModel, usageRecordIds, added,
         };
       }
     } catch (e) {
@@ -239,21 +276,25 @@ export async function suggestQueries(
           queries: existing,
           dimensions: existing.map(classifyQueryDimension),
           specific: true,
-          reason: `ساخت عبارت ناموفق بود (${why})`,
+          reason: "ساخت عبارت با AI الان انجام نشد؛ دوباره تلاش کنید یا دستی بنویسید.",
+          reasonDetail: why,
           source: "rule",
           added: [],
         };
       }
       const queries = mode === "complement"
-        ? mergeComplementQueries(existing, relevantFallbackQueries(r, target))
+        ? existing
         : relevantFallbackQueries(r, target);
       return {
         queries,
         dimensions: queries.map(classifyQueryDimension),
         specific: true,
-        reason: `پیشنهاد مدل ناموفق بود (${why}). عبارت‌ها از روی عنوان نیاز ساخته شد.`,
+        reason: mode === "complement"
+          ? "تکمیل هوشمند الان انجام نشد؛ عبارت‌های فعلی حفظ شدند."
+          : "پیشنهاد مدل ناموفق بود. عبارت‌ها از روی عنوان نیاز ساخته شد.",
+        reasonDetail: why,
         source: "rule",
-        added: mode === "complement" ? queries.slice(existing.length) : undefined,
+        added: mode === "complement" ? [] : undefined,
       };
     }
   }
@@ -261,10 +302,15 @@ export async function suggestQueries(
   return { queries: fallback.length ? fallback : resolveQueries(r), dimensions: (fallback.length ? fallback : resolveQueries(r)).map(classifyQueryDimension), specific: !vague, reason: vague ?? "هوش مصنوعی در دسترس نیست؛ عبارت‌ها از روی عنوان نیاز ساخته شد", source: "rule" };
 }
 
-export async function prepareQueries(deps: AppDeps, requestId: number, r: RequestForQuery, force = false, opts: { model?: string; jobId?: number } = {}): Promise<QueryPlan> {
+export async function prepareQueries(deps: AppDeps, requestId: number, r: RequestForQuery, force = false, opts: { model?: string; jobId?: number; prefillOnly?: boolean } = {}): Promise<QueryPlan> {
   if (r.searchQueries.length) {
     const q = cleanQueries(r.searchQueries);
     return { queries: q, dimensions: q.map(classifyQueryDimension), specific: true, reason: null, source: "saved" };
+  }
+  if (opts.prefillOnly) {
+    const count = await readDefaultQueryCount(deps.db);
+    const queries = instantQueryPrefill(r, count);
+    return { queries, dimensions: queries.map(classifyQueryDimension), specific: true, reason: null, source: "rule" };
   }
   const plan = await suggestQueries(deps, requestId, r, opts);
   if (plan.source === "ai" && plan.specific) await deps.db.update(barterRequests).set({ searchQueries: plan.queries }).where(eq(barterRequests.id, requestId));

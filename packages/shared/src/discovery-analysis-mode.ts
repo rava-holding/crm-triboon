@@ -9,6 +9,41 @@ export const DISCOVERY_ANALYSIS_MODE_LABELS: Record<DiscoveryAnalysisMode, strin
   professional: "حرفه‌ای",
 };
 
+/** یک جملهٔ کاربردی زیر انتخابگر (بدون جزئیات فنی) */
+export const DISCOVERY_ANALYSIS_MODE_BLURB: Record<DiscoveryAnalysisMode, string> = {
+  fast: "برای غربال اولیه و لیست کوتاه؛ کمترین زمان تا نتایج کشف.",
+  standard: "تعادل سرعت و عمق تحلیل برای بیشتر نیازهای روزمره.",
+  professional: "بیشترین عمق تحلیل و گزارش؛ مناسب تصمیم نهایی و مذاکره.",
+};
+
+/** توضیح تخصصی حالت — فقط قابلیت‌هایی که در snapshot اجرا واقعاً فعال‌اند */
+export function discoveryAnalysisModeTooltip(
+  mode: DiscoveryAnalysisMode,
+  maxResults: number,
+  admin: DiscoveryAnalysisAdminLimits = {},
+): string {
+  const ex = resolveDiscoveryAnalysisExecution(mode, maxResults, admin);
+  const parts: string[] = [];
+  if (ex.multiPageOnPage && ex.multiPageMax > 1) parts.push(`On-page چندصفحه (حداکثر ${ex.multiPageMax} URL)`);
+  else parts.push("On-page تک‌صفحه");
+  if (ex.fetchSites) parts.push("دریافت صفحهٔ سایت کاندیدها");
+  if (ex.offpagePhase5 && ex.offpageInitialQueries > 0) {
+    const extra = ex.offpageAdaptiveExtra > 0 ? ` + حداکثر ${ex.offpageAdaptiveExtra} جست‌وجوی تطبیقی` : "";
+    parts.push(`Off-page (${ex.offpageInitialQueries} جست‌وجوی اولیه${extra})`);
+  }
+  if (ex.seoCheckTop > 0) parts.push(`چک‌لیست SEO روی ${ex.seoCheckTop} کاندید برتر`);
+  if (ex.technicalEnhance) parts.push("تقویت تحلیل فنی HTML");
+  if (ex.googleKeywordMax > 0) parts.push(`رصد کلمه در گوگل (حداکثر ${ex.googleKeywordMax})`);
+  if (ex.brandMentionCheck) parts.push("بررسی ذکر برند");
+  if (ex.brokenLinks) parts.push("لینک‌های شکسته");
+  if (ex.openPageScore) parts.push("امتیاز Open Page");
+  if (ex.professionalSalesBrief) parts.push("گزارش فروش حرفه‌ای");
+  if (ex.enrichDepth === "full") parts.push("تحقیق شرکت (کامل)");
+  else if (ex.enrichDepth === "normal") parts.push("تحقیق شرکت (معمولی)");
+  if (ex.insightsBudgetSec > 0 && mode !== "fast") parts.push(`بودجهٔ تکمیل گزارش حدود ${ex.insightsBudgetSec} ثانیه`);
+  return parts.join(" · ");
+}
+
 /** توضیحات UI مودال سفارشی‌سازی — بدون عدد ساختگی برای هزینه */
 export const DISCOVERY_ANALYSIS_MODE_UI: Record<
   DiscoveryAnalysisMode,
