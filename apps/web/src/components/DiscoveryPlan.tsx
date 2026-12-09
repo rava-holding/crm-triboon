@@ -7,8 +7,6 @@ import {
   DISCOVERY_ANALYSIS_MODE_UI,
   DISCOVERY_ANALYSIS_MODES,
   discoveryAnalysisModeTooltip,
-  DISCOVERY_GOAL_LABELS,
-  DISCOVERY_RANK_LABELS,
   faNum,
   WEB_RESULTS_DEFAULT,
   WEB_RESULTS_MAX,
@@ -201,28 +199,77 @@ export function DiscoveryPlanModal({ plan, starting, phrases, focusModels = fals
   );
 }
 
-/** نوار موجودی باقی‌ماندهٔ ارائه‌دهندهٔ سفارشی نسبت به بیشترین موجودی دیده‌شده (۵۰٪ مصرف شده = نوار روی ۵۰٪) */
-function CreditBar({ p }: { p: NonNullable<PlanEstimate["provider"]> }) {
-  const pct = p.balancePct;
+/** درصد باقی‌مانده برای نمایش — از balance/peak محاسبه می‌شود تا با نوار یکی باشد. */
+function providerRemainingPct(p: NonNullable<PlanEstimate["provider"]>): number | null {
+  const { balance, balancePeak, balancePct } = p;
+  if (balance != null && balancePeak != null && balancePeak > 0) {
+    const derived = Math.max(0, Math.min(100, Math.round((balance / balancePeak) * 100)));
+    if (balancePct != null && Math.abs(derived - balancePct) > 1) return derived;
+    return balancePct ?? derived;
+  }
+  return balancePct;
+}
+
+/** نوار موجودی باقی‌ماندهٔ ارائه‌دهندهٔ سفارشی نسبت به بیشترین موجودی دیده‌شده */
+function CreditBar({ p, showBar = true }: { p: NonNullable<PlanEstimate["provider"]>; showBar?: boolean }) {
+  const pct = providerRemainingPct(p);
   const tone = pct == null ? "bg-mist/40" : pct >= 30 ? "bg-growth" : pct >= 10 ? "bg-gold" : "bg-rose-soft";
   return (
-    <div className="space-y-2 border-t border-navy/8 px-4 py-3 sm:px-5">
-      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 text-[11px] font-bold text-navy">
-        <span>موجودی «{p.name}»{pct != null ? <> · <b>{faNum(pct)}٪</b> باقی‌مانده</> : " · نامشخص"}</span>
-        {p.unitsEstimate > 0 && <span className="text-[10.5px] font-extrabold text-mist">این کشف ≈ {faNum(p.unitsEstimate)} واحد</span>}
+    <div className="space-y-1">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 text-[11px] font-bold text-navy">
+        <span className="text-mist">
+          موجودی «<span dir="ltr" className="unicode-bidi-plaintext">{p.name}</span>»
+          {pct != null ? <> · <b className="text-navy-deep" dir="ltr">{faNum(pct)}%</b> باقی‌مانده</> : ""}
+        </span>
+        {p.unitsEstimate > 0 && <span className="text-[10.5px] text-mist" dir="ltr">≈ {faNum(p.unitsEstimate)} واحد این کشف</span>}
       </div>
-      <div role="progressbar" aria-label={`موجودی ${p.name}`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct ?? undefined}
-        className="h-1.5 overflow-hidden rounded-full bg-navy/10">
-        <div className={`h-full rounded-full transition-[width] motion-reduce:transition-none ${tone}`} style={{ width: `${pct ?? 0}%` }} />
-      </div>
-      {p.balance != null && <p className="text-[10px] font-bold leading-5 text-mist">{faNum(Math.round(p.balance))}{p.balancePeak ? ` از ${faNum(Math.round(p.balancePeak))}` : ""} واحد اعتبار{p.priced ? "" : " · قیمت دلاری در تنظیمات ارائه‌دهنده وارد نشده است"}</p>}
+      {showBar && pct != null ? (
+        <div dir="ltr" role="progressbar" aria-label={`موجودی ${p.name}`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}
+          className="h-1 overflow-hidden rounded-full bg-navy/10">
+          <div className={`h-full rounded-full transition-[width] motion-reduce:transition-none ${tone}`} style={{ width: `${pct}%` }} />
+        </div>
+      ) : null}
+      {p.balance != null && (
+        <p className="text-[10.5px] font-bold leading-5 text-mist" dir="ltr">
+          {faNum(Math.round(p.balance))}{p.balancePeak ? ` / ${faNum(Math.round(p.balancePeak))}` : ""} واحد
+          {!p.priced ? <span className="text-mist/90"> · قیمت دلاری در تنظیمات ارائه‌دهنده نیست</span> : null}
+        </p>
+      )}
     </div>
   );
 }
 
-function CostChip({ children, tone = "neutral" }: { children: ReactNode; tone?: "neutral" | "vio" | "warn" }) {
-  const cls = tone === "vio" ? "border-vio/25 bg-vio/10 text-vio" : tone === "warn" ? "border-gold/30 bg-gold/10 text-gold-deep" : "border-navy/10 bg-surface/50 text-navy";
-  return <span className={`inline-flex max-w-full items-center rounded-full border px-2.5 py-1 text-[10px] font-extrabold leading-none ${cls}`}>{children}</span>;
+function CostEstimateHero({ estimate: e, free, recalc }: { estimate: PlanEstimate; free: boolean; recalc: boolean }) {
+  if (free) {
+    return <p className="text-[12px] font-bold leading-6 text-navy">این اجرا هزینهٔ هوش مصنوعی ندارد و آمادهٔ شروع است.</p>;
+  }
+  const maxDiffers = e.usdMax > e.usdTypical + 0.00005;
+  return (
+    <div className={`text-start ${recalc ? "pointer-events-none opacity-50" : ""}`}>
+      <p className="text-[10px] font-extrabold tracking-wide text-mist">برآورد هوش مصنوعی</p>
+      <div className="mt-1 flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
+        <p className="text-[34px] font-black leading-none tracking-tight text-navy-deep tabular-nums sm:text-[36px]" dir="ltr">≈ {fmtUsd(e.usdTypical)}</p>
+        {maxDiffers ? (
+          <p className="text-[12px] font-bold text-mist">
+            سقف احتمالی <span className="text-navy-deep tabular-nums" dir="ltr">{fmtUsd(e.usdMax)}</span>
+          </p>
+        ) : null}
+      </div>
+      <p className="mt-2 max-w-xl text-[11px] font-bold leading-[1.55] text-mist">
+        برآورد است؛ هزینهٔ جست‌وجوی وب و تحلیل SEO تکمیلی در خلاصهٔ اعتبار و جزئیات ردیف‌ها آمده است.
+        {e.basis === "history" ? " مبنا: مصرف واقعی کشف‌های قبلی." : " مبنا: قیمت مدل‌ها و تعرفهٔ جست‌وجو."}
+      </p>
+    </div>
+  );
+}
+
+function SettingsSummaryRow({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="contents">
+      <dt className="text-[10.5px] font-extrabold leading-5 text-mist max-sm:mt-1 max-sm:leading-4 first:max-sm:mt-0">{label}</dt>
+      <dd className="min-w-0 text-start text-[11px] font-bold leading-5 text-navy-deep max-sm:leading-snug max-sm:break-words max-sm:text-pretty">{children}</dd>
+    </div>
+  );
 }
 
 function activeSourceChips(s: NonNullable<DiscoveryPlanDto["activeSources"]>): string[] {
@@ -286,172 +333,147 @@ function CostStep({ plan, focusModels, starting, skippedAll, onClose, onChangeMo
       subtitle="قبل از شروع، تعداد هدف، منابع، عبارت‌ها و برآورد هزینه را بررسی کنید."
       icon={<CircleDollarSign size={18} className="text-vio" />}
       onClose={onClose}
+      footerClassName="max-sm:px-3 max-sm:py-2 max-sm:pb-[max(0.35rem,env(safe-area-inset-bottom))]"
       footer={(
-        <FormActions fixed>
-          <button type="button" onClick={onClose} disabled={starting} className="btn-ghost px-4 py-2 text-[12px]">لغو</button>
+        <FormActions fixed className="max-sm:gap-1">
+          <button type="button" onClick={onClose} disabled={starting} className="btn-ghost px-4 py-2 text-[12px] max-sm:min-h-8 max-sm:border-0 max-sm:bg-transparent max-sm:px-1 max-sm:py-1 max-sm:text-[11px] max-sm:font-bold max-sm:text-mist max-sm:shadow-none max-sm:hover:bg-transparent">لغو</button>
           {!free && e && e.usdMax > e.usdTypical + 0.00005 && (
-            <button type="button" onClick={() => onStart(e.usdMax)} disabled={starting || recalc} className="btn-ghost px-4 py-2 text-[12px] disabled:opacity-60">
+            <button type="button" onClick={() => onStart(e.usdMax)} disabled={starting || recalc} className="btn-ghost px-4 py-2 text-[12px] disabled:opacity-60 max-sm:min-h-9 max-sm:py-1.5 max-sm:text-[11px]">
               تأیید سقف <span dir="ltr">{fmtUsd(e.usdMax)}</span>
             </button>
           )}
-          <button type="button" onClick={() => onStart(free || !e ? null : e.usdTypical)} disabled={starting || recalc} className="btn-triboon ms-auto min-h-11 px-5 py-2 text-[12px] disabled:opacity-60">
+          <button type="button" onClick={() => onStart(free || !e ? null : e.usdTypical)} disabled={starting || recalc} className="btn-triboon ms-auto min-h-11 px-5 py-2 text-[12px] disabled:opacity-60 max-sm:ms-0 max-sm:w-full max-sm:min-h-10 max-sm:py-2.5">
             {starting ? <><Loader2 size={13} className="animate-spin" /> در حال شروع…</> : free ? "شروع کشف" : "تأیید بودجه و شروع"}
           </button>
         </FormActions>
       )}
     >
-    <div className="space-y-5">
+    <div className="space-y-3">
       {(plan.continueUsesPriorSettings || !!plan.blockedModels?.length || skippedAll) && (
-        <ul className="space-y-2">
+        <ul className="space-y-2 text-[11px] font-bold leading-5">
           {plan.continueUsesPriorSettings ? (
-            <li className="flex gap-2.5 rounded-xl border border-vio/20 bg-vio/8 px-3.5 py-2.5 text-[11px] font-bold leading-6 text-navy">
-              <Sparkles size={14} className="mt-0.5 shrink-0 text-vio" />
-              <span>
-                تکمیل کسری با snapshot تنظیمات امتیازدهی و نیازِ اجرای #{faNum(plan.continueFromJobId ?? 0)} انجام می‌شود
-                {plan.gapRemaining != null ? <> · باقی‌ماندهٔ سهمیه: {faNum(plan.gapRemaining)}</> : null}.
+            <li className="flex gap-2 text-vio">
+              <Sparkles size={14} className="mt-0.5 shrink-0" />
+              <span className="text-navy">
+                تکمیل کسری با snapshot اجرای #{faNum(plan.continueFromJobId ?? 0)}
+                {plan.gapRemaining != null ? <> · سهمیه: {faNum(plan.gapRemaining)}</> : null}.
               </span>
             </li>
           ) : null}
           {!!plan.blockedModels?.length && (
-            <li className="flex gap-2.5 rounded-xl border border-rose-soft/25 bg-rose-soft/10 px-3.5 py-2.5 text-[11px] font-bold leading-5 text-rose-deep">
+            <li className="flex gap-2 text-rose-deep">
               <CircleAlert size={14} className="mt-0.5 shrink-0" />
               <span>
                 {plan.blockedModels.map((m) => <span key={m} className="block"><b dir="ltr">{shortModel(m)}</b>: {plan.modelProblems?.[m] ?? "دفعهٔ قبل در جست‌وجو شکست خورد"}.</span>)}
-                با این مدل احتمالاً نتیجه‌ای نمی‌گیرید و هزینه‌اش را می‌دهید. در «تغییر مدل‌ها» مدل دیگری برای جست‌وجوی فروشگاه انتخاب کنید (مثلاً <span dir="ltr">gemini-2.5-flash</span>).
+                در «تغییر مدل‌ها» مدل جایگزین انتخاب کنید (مثلاً <span dir="ltr">gemini-2.5-flash</span>).
               </span>
             </li>
           )}
-          {skippedAll ? (
-            <li className="rounded-xl border border-gold/25 bg-gold/10 px-3.5 py-2 text-[11px] font-bold text-gold-deep">بدون پاسخ به سوال‌ها اجرا می‌شود؛ نتیجه ممکن است کلی‌تر باشد.</li>
-          ) : null}
+          {skippedAll ? <li className="text-gold-deep">بدون پاسخ به سوال‌ها اجرا می‌شود؛ نتیجه ممکن است کلی‌تر باشد.</li> : null}
         </ul>
       )}
 
-      {!free && e ? (
-        <div className={`relative overflow-hidden rounded-2xl border border-navy/10 bg-gradient-to-b from-surface/80 to-panel/30 px-4 py-5 text-center sm:px-6 ${recalc ? "pointer-events-none opacity-50" : ""}`}>
-          <p className="text-[10px] font-extrabold uppercase tracking-wide text-mist">برآورد هوش مصنوعی</p>
-          <p className="mt-2 text-[32px] font-black leading-none tracking-tight text-navy-deep sm:text-[36px]" dir="ltr">≈ {fmtUsd(e.usdTypical)}</p>
-          <div className="mt-3 flex flex-wrap items-center justify-center gap-2 text-[11px] font-bold text-mist">
-            <span>معمول <b className="text-navy" dir="ltr">{fmtUsd(e.usdTypical)}</b></span>
-            <span className="hidden text-navy/20 sm:inline" aria-hidden>·</span>
-            <span>حداکثر <b className="text-navy" dir="ltr">{fmtUsd(e.usdMax)}</b></span>
-          </div>
-          <p className="mx-auto mt-3 max-w-md text-[10.5px] font-bold leading-5 text-mist/90">
-            {e.basis === "history" ? "بر اساس مصرف واقعی کشف‌های قبلی، به‌علاوهٔ جست‌وجو و تحلیل SEO" : "بر اساس قیمت مدل‌ها و تعرفهٔ جست‌وجو؛ جست‌وجو و SEO در جزئیات جدا آمده‌اند"}
-          </p>
-          <p className="mt-2 text-[11px] font-extrabold text-navy">بودجهٔ پیشنهادی برای تکمیل همین کشف: <span dir="ltr">{fmtUsd(e.usdTypical)}</span></p>
-        </div>
-      ) : (
-        <p className="rounded-xl border border-growth/25 bg-growth/8 px-3.5 py-2.5 text-[11.5px] font-bold leading-6 text-navy">این اجرا هزینهٔ هوش مصنوعی ندارد و آمادهٔ شروع است.</p>
-      )}
+      <div className="space-y-3 border-b border-navy/6 pb-3">
+      {e ? <CostEstimateHero estimate={e} free={free} recalc={recalc} /> : null}
 
-      {!free ? (
-        <p className="text-center text-[10.5px] font-bold leading-5 text-mist sm:text-start">مبلغ بالا برآورد است؛ هزینهٔ جست‌وجوی اصلی و تحلیل SEO تکمیلی در خلاصه و جزئیات آمده‌اند.</p>
+      <div className={`flex items-center gap-3 rounded-2xl bg-surface/45 px-3.5 py-2.5 ring-1 ring-inset ring-navy/10 ${recalc ? "pointer-events-none opacity-50" : ""}`}>
+        <span className="min-w-0 flex-1 text-[12px] font-extrabold text-navy">تعداد نتیجه</span>
+        <Tip text={`حداکثر چند کاندید برتر در صف تأیید بیاید (${faNum(RESULT_MIN)} تا ${faNum(RESULT_MAX)}). عدد کمتر یعنی جست‌وجو و بررسی کوچک‌تر و ارزان‌تر؛ هر بار به ${faNum(RESULT_COUNT_DEFAULT)} برمی‌گردد.`} />
+        <Stepper value={plan.resultCount ?? RESULT_COUNT_DEFAULT} min={RESULT_MIN} max={RESULT_MAX} step={5} label="تعداد نتیجه" disabled={recalc || starting} onChange={(n) => void change({ resultCount: n })} />
+      </div>
+      </div>
+
+      {plan.analysisMode ? (
+        <div className="space-y-1 text-[11px] font-bold">
+          <dl className="grid grid-cols-[minmax(0,11.5rem)_1fr] items-baseline gap-x-3 gap-y-1 max-sm:grid-cols-1 max-sm:gap-x-0 max-sm:gap-y-0 max-sm:[&>dt:first-child]:mt-0">
+            <SettingsSummaryRow label="حالت کشف">{DISCOVERY_ANALYSIS_MODE_LABELS[plan.analysisMode]}</SettingsSummaryRow>
+            <SettingsSummaryRow label="تأمین‌کننده هدف">{faNum(plan.resultCount ?? RESULT_COUNT_DEFAULT)}</SettingsSummaryRow>
+            {plan.analysisExecution ? (
+              <SettingsSummaryRow label="عمق On-page">
+                {plan.analysisExecution.multiPageOnPage ? `چندصفحه (حداکثر ${faNum(plan.analysisExecution.multiPageMax)})` : "تک‌صفحه"}
+              </SettingsSummaryRow>
+            ) : null}
+            {plan.activeSources ? (
+              <SettingsSummaryRow label="منابع فعال">{sources.length ? sources.join(" · ") : "هیچ‌کدام"}</SettingsSummaryRow>
+            ) : null}
+            {plan.queryUsage ? (
+              <SettingsSummaryRow label="عبارت‌های جست‌وجو">
+                <span dir="ltr" className="unicode-bidi-plaintext">Serper {faNum(plan.queryUsage.google)} · AI {faNum(plan.queryUsage.ai)}</span>
+              </SettingsSummaryRow>
+            ) : null}
+          </dl>
+          {(onChangeMode || !free) ? (
+            <p className="pt-0.5 text-[10px] font-bold leading-5 text-mist/90">
+              {onChangeMode ? "تغییر حالت کشف از مرحلهٔ عبارت‌های جست‌وجو امکان‌پذیر است." : null}
+              {onChangeMode && !free ? " " : null}
+              {!free ? "سقف بودجهٔ تأییدشده پس از برآورد همین اجرا ثبت می‌شود." : null}
+            </p>
+          ) : null}
+        </div>
       ) : null}
 
-      <section className="overflow-hidden rounded-2xl border border-navy/10 bg-panel/25 shadow-[inset_0_1px_0_rgba(255,255,255,0.03)]">
-        {plan.analysisMode ? (
-          <div className="border-b border-navy/8 px-4 py-3.5 sm:px-5">
-            <div className="flex flex-wrap items-center gap-2">
-              <CostChip tone="vio">{DISCOVERY_ANALYSIS_MODE_LABELS[plan.analysisMode]}</CostChip>
-              {plan.discoveryGoal ? <CostChip>{DISCOVERY_GOAL_LABELS[plan.discoveryGoal] ?? plan.discoveryGoal}</CostChip> : null}
-              {plan.discoveryRankBy ? <CostChip>{DISCOVERY_RANK_LABELS[plan.discoveryRankBy] ?? plan.discoveryRankBy}</CostChip> : null}
-            </div>
-            <p className="mt-2 text-[11px] font-bold leading-6 text-mist">{DISCOVERY_ANALYSIS_MODE_UI[plan.analysisMode].depth}</p>
-            {onChangeMode ? (
-              <p className="mt-1.5 text-[10px] font-bold text-mist/90">برای تغییر حالت (سریع/استاندارد/حرفه‌ای) به مرحلهٔ عبارت‌های جست‌وجو برگردید.</p>
-            ) : null}
-            <dl className="mt-3 grid gap-2 border-t border-navy/6 pt-3 text-[10.5px] font-bold sm:grid-cols-2">
-              <div className="flex justify-between gap-2 sm:block"><dt className="text-mist">تأمین‌کننده هدف</dt><dd className="text-navy-deep">{faNum(plan.resultCount ?? RESULT_COUNT_DEFAULT)}</dd></div>
-              {plan.analysisExecution ? (
-                <div className="flex justify-between gap-2 sm:block"><dt className="text-mist">عمق On-page</dt><dd className="text-navy-deep">{plan.analysisExecution.multiPageOnPage ? `چندصفحه (حداکثر ${faNum(plan.analysisExecution.multiPageMax)})` : "تک‌صفحه"}</dd></div>
-              ) : null}
-            </dl>
-            {!free ? <p className="mt-2 text-[10px] font-bold text-mist/80">سقف بودجهٔ تأییدشده پس از برآورد همین اجرا گرفته می‌شود.</p> : null}
-          </div>
-        ) : null}
-
-        <div className="space-y-3 border-b border-navy/8 px-4 py-3 sm:px-5">
-          {plan.activeSources ? (
-            <div>
-              <p className="text-[10px] font-extrabold text-mist">منابع فعال</p>
-              <div className="mt-1.5 flex flex-wrap gap-1.5">
-                {sources.length ? sources.map((label) => <CostChip key={label}>{label}</CostChip>) : <CostChip tone="warn">هیچ منبعی فعال نیست</CostChip>}
-              </div>
-              {plan.queryUsage ? (
-                <p className="mt-2 text-[10px] font-bold text-mist">عبارت Serper {faNum(plan.queryUsage.google)} · عبارت AI {faNum(plan.queryUsage.ai)}</p>
-              ) : null}
-            </div>
-          ) : null}
+      {(plan.searchCredits || e?.provider || plan.dailyCapRemainingUsd != null) && (
+        <div className="space-y-2 border-t border-navy/6 pt-2 text-[11px] font-bold leading-5">
           {plan.searchCredits ? (
-            <div className={`rounded-xl px-3 py-2 text-[11px] font-bold leading-5 ${creditsOver ? "bg-rose-soft/10 text-rose-deep ring-1 ring-rose-soft/20" : "bg-surface/40 text-navy"}`}>
+            <p className={creditsOver ? "text-rose-deep" : "text-navy"}>
               جست‌وجوی وب ≈ <b>{faNum(plan.searchCredits.estimate)}</b> اعتبار
-              {(plan.searchCredits.discovery != null || plan.searchCredits.offpage != null) && (
-                <span className="mt-1 block text-[10px] font-bold opacity-90">عبارت‌ها {faNum(plan.searchCredits.discovery ?? 0)} · آف‌پیج {faNum(plan.searchCredits.offpage ?? 0)} · دیده شدن {faNum(plan.searchCredits.visibility ?? 0)} · برند {faNum(plan.searchCredits.brand ?? 0)} · تلاش مجدد {faNum(plan.searchCredits.retry ?? 0)}</span>
-              )}
-              {plan.searchCredits.remaining != null && <> از <b>{faNum(plan.searchCredits.remaining)}</b> اعتبار باقی‌ماندهٔ سقف{creditsOver ? " — به سقف می‌رسد و بخشی از بررسی‌ها اجرا نمی‌شود" : ""}</>}
-            </div>
+              {plan.searchCredits.remaining != null && <> · باقی‌ماندهٔ سقف <b>{faNum(plan.searchCredits.remaining)}</b></>}
+              {creditsOver ? " · به سقف می‌رسد" : ""}
+            </p>
           ) : null}
+          {e?.provider ? <CreditBar p={e.provider} showBar={e.provider.balancePct != null} /> : null}
+          {plan.dailyCapRemainingUsd != null && (
+            <p className={overCap ? "text-gold-deep" : "text-mist"}>
+              {overCap ? "احتمال رسیدن به سقف هزینهٔ امروز · " : ""}
+              باقی‌ماندهٔ سقف روزانهٔ AI: <b dir="ltr">{fmtUsd(plan.dailyCapRemainingUsd)}</b>
+            </p>
+          )}
         </div>
-
-        <div className="flex items-center gap-3 rounded-xl bg-surface/60 px-3 py-2.5 mx-4 my-3 sm:mx-5">
-          <span className="min-w-0 flex-1 text-[12px] font-extrabold text-navy">تعداد نتیجه</span>
-          <Tip text={`حداکثر چند کاندید برتر در صف تأیید بیاید (${faNum(RESULT_MIN)} تا ${faNum(RESULT_MAX)}). عدد کمتر یعنی جست‌وجو و بررسی کوچک‌تر و ارزان‌تر؛ هر بار به ${faNum(RESULT_COUNT_DEFAULT)} برمی‌گردد.`} />
-          <Stepper value={plan.resultCount ?? RESULT_COUNT_DEFAULT} min={RESULT_MIN} max={RESULT_MAX} step={5} label="تعداد نتیجه" disabled={recalc || starting} onChange={(n) => void change({ resultCount: n })} />
-        </div>
-
-        {e?.provider ? <CreditBar p={e.provider} /> : null}
-      </section>
+      )}
 
       {!free && e && (
-        <>
-          <div className={`space-y-3 transition-opacity motion-reduce:transition-none ${recalc ? "pointer-events-none opacity-50" : ""}`}>
-            <details className="group overflow-hidden rounded-2xl border border-navy/10 bg-panel/20">
-              <summary className="flex cursor-pointer list-none items-center gap-2 px-4 py-3 text-[12px] font-extrabold text-navy transition hover:bg-surface/30 motion-reduce:transition-none">
-                <ChevronDown size={14} className="shrink-0 text-mist transition-transform group-open:rotate-180 motion-reduce:transition-none" />
-                جزئیات ردیف‌های هزینه (AI، جست‌وجو، SEO، رزرو)
-              </summary>
-              <ul className="divide-y divide-navy/8 border-t border-navy/8 text-[11.5px] font-bold">
-                {e.items.map((it) => (
-                  <li key={it.step} className="flex items-center gap-2 px-4 py-2.5">
-                    <span className="min-w-0 flex-1 truncate text-navy">{it.label}{it.step.startsWith("ai_search:") || !it.model ? "" : <span className="ms-1 text-mist">· {shortModel(it.model)}</span>}</span>
-                    {it.calls > 1 && <span className="text-[10px] text-mist">{faNum(it.calls)} بار</span>}
-                    <span className="shrink-0 tabular-nums text-navy-deep" dir="ltr">{fmtUsd(it.usd)}</span>
-                  </li>
-                ))}
-              </ul>
-            </details>
-            {plan.dailyCapRemainingUsd != null && (
-              <p className={`rounded-xl px-3.5 py-2.5 text-[11px] font-bold leading-5 ${overCap ? "border border-gold/25 bg-gold/10 text-gold-deep" : "bg-surface/40 text-mist"}`}>
-                {overCap ? "ممکن است به سقف هزینهٔ امروز برسد و بعضی مرحله‌ها اجرا نشوند. " : ""}باقی‌ماندهٔ سقف روزانهٔ هوش مصنوعی: <b dir="ltr">{fmtUsd(plan.dailyCapRemainingUsd)}</b>
-              </p>
-            )}
-          </div>
+        <div className={`space-y-1 border-t border-navy/6 pt-2 ${recalc ? "pointer-events-none opacity-50" : ""}`}>
+          <details className="group border-b border-navy/6 py-2">
+            <summary className="flex cursor-pointer list-none items-center gap-2 py-1 text-[11.5px] font-extrabold text-navy">
+              <ChevronDown size={14} className="shrink-0 text-mist transition-transform group-open:rotate-180 motion-reduce:transition-none" />
+              جزئیات ردیف‌های هزینه
+            </summary>
+            <ul className="mt-2 space-y-1.5 text-[11px] font-bold">
+              {e.items.map((it) => (
+                <li key={it.step} className="flex items-center gap-2">
+                  <span className="min-w-0 flex-1 truncate text-navy">{it.label}{it.step.startsWith("ai_search:") || !it.model ? "" : <span className="ms-1 text-mist">· {shortModel(it.model)}</span>}</span>
+                  {it.calls > 1 && <span className="text-[10px] text-mist">{faNum(it.calls)}×</span>}
+                  <span className="shrink-0 tabular-nums text-navy-deep" dir="ltr">{fmtUsd(it.usd)}</span>
+                </li>
+              ))}
+            </ul>
+          </details>
 
           {plan.provider ? (
-            <p className="rounded-2xl border border-navy/10 bg-surface/30 px-4 py-3 text-[11.5px] font-bold leading-6 text-navy">
-              <Sparkles size={13} className="me-1.5 inline text-vio" />با «{plan.provider}» اجرا می‌شود؛ مدل‌ها: جست‌وجو «{(plan.searchModels ?? [])[0] ?? "—"}»، امتیازدهی «{plan.models?.scoring ?? "—"}». مدل هر نقش در تب «هوش مصنوعی» تنظیم می‌شود.
-            </p>
+            <details className="group border-b border-navy/6 py-2">
+              <summary className="flex cursor-pointer list-none items-center gap-2 py-1 text-[11.5px] font-extrabold text-navy">
+                <ChevronDown size={14} className="shrink-0 text-mist transition-transform group-open:rotate-180 motion-reduce:transition-none" />
+                ارائه‌دهندهٔ هوش مصنوعی
+              </summary>
+              <p className="mt-2 text-[11px] font-bold leading-6 text-navy">
+                با «{plan.provider}» اجرا می‌شود؛ مدل‌ها: جست‌وجو «{(plan.searchModels ?? [])[0] ?? "—"}»، امتیازدهی «{plan.models?.scoring ?? "—"}». مدل هر نقش در تب «هوش مصنوعی» تنظیم می‌شود.
+              </p>
+            </details>
           ) : (
-          <div className="overflow-hidden rounded-2xl border border-navy/10 bg-panel/15">
-            <div className="border-b border-navy/8 bg-surface/20 px-4 py-2">
-              <p className="text-[10px] font-extrabold text-mist">تنظیمات پیشرفته</p>
-            </div>
-            <div className="flex items-center gap-2 px-3 py-2.5 sm:px-4">
-              <button type="button" onClick={() => setModelsOpen((o) => !o)} aria-expanded={modelsOpen} className="flex min-w-0 flex-1 items-center gap-2 text-start text-[12px] font-extrabold text-navy">
-                <Sparkles size={13} className="shrink-0 text-vio" /> تغییر مدل‌ها برای این اجرا
-                {recalc && <Loader2 size={12} className="animate-spin text-mist" />}
-                <ChevronDown size={14} className={`ms-auto shrink-0 text-mist transition-transform motion-reduce:transition-none ${modelsOpen ? "rotate-180" : ""}`} />
-              </button>
-              <Tip text="هر تغییر برآورد هزینه را دوباره حساب می‌کند و برای دفعه‌های بعد هم پیش‌فرض خود شما می‌شود. مدل‌های «پیشنهادی» برای کارهای متنی سبک ارزان و مناسب‌اند." />
-            </div>
-            {modelsOpen && (
-              <ul className="divide-y divide-navy/8 border-t border-navy/10">
+          <details className="group border-b border-navy/6 py-2" open={modelsOpen} onToggle={(ev) => setModelsOpen(ev.currentTarget.open)}>
+            <summary className="flex cursor-pointer list-none items-center gap-2 py-1 text-[11.5px] font-extrabold text-navy">
+              <ChevronDown size={14} className="shrink-0 text-mist transition-transform group-open:rotate-180 motion-reduce:transition-none" />
+              <Sparkles size={13} className="text-vio" />
+              تغییر مدل‌ها برای این اجرا
+              {recalc && <Loader2 size={12} className="animate-spin text-mist" />}
+              <span className="ms-auto"><Tip text="هر تغییر برآورد هزینه را دوباره حساب می‌کند و برای دفعه‌های بعد هم پیش‌فرض خود شما می‌شود. مدل‌های «پیشنهادی» برای کارهای متنی سبک ارزان و مناسب‌اند." /></span>
+            </summary>
+              <ul className="mt-2 divide-y divide-navy/6">
                 <ModelRow label="جست‌وجوی فروشگاه" tip={`تا ۵ مدل با وب‌سرچ؛ هرکدام جدا جست‌وجو می‌کند و هزینهٔ خودش را دارد و مدلی که منبع وب نیاورد رد می‌شود.${canConfigure ? "" : " فقط مدیر می‌تواند آن را عوض کند."}`}
                   names={plan.searchModels ?? []} open={editing === "search"} onToggle={() => setEditing(editing === "search" ? null : "search")} disabled={!canConfigure}>
                   <ModelPicker hideNote value={plan.searchModels ?? []} onChange={(v) => void change({ search: v })} />
                 </ModelRow>
-                <li className="flex items-center gap-2 px-3 py-2 sm:px-4">
+                <li className="flex items-center gap-2 py-2">
                   <span className="min-w-0 flex-1 truncate text-[11.5px] font-extrabold text-navy">نتایج وب هر جست‌وجو</span>
                   <Tip text={`تعداد صفحه‌هایی که وب‌سرچ برای هر عبارت به مدل می‌دهد (${faNum(WEB_RESULTS_MIN)} تا ${faNum(WEB_RESULTS_MAX)}، پیش‌فرض ${faNum(WEB_RESULTS_DEFAULT)}). بیشتر یعنی فروشگاه‌های بیشتر و هزینهٔ بیشتر؛ هر عبارت جدا جست‌وجو می‌شود.${canConfigure ? "" : " فقط مدیر می‌تواند آن را عوض کند."}`} />
                   <Stepper value={plan.webResults ?? WEB_RESULTS_DEFAULT} min={WEB_RESULTS_MIN} max={WEB_RESULTS_MAX} disabled={!canConfigure} onChange={(n) => void change({ webResults: n === WEB_RESULTS_DEFAULT ? null : n })} />
@@ -468,12 +490,11 @@ function CostStep({ plan, focusModels, starting, skippedAll, onClose, onChangeMo
                   names={plan.models?.profile ? [plan.models.profile] : []} open={editing === "profile"} onToggle={() => setEditing(editing === "profile" ? null : "profile")}>
                   <ModelPicker single suggest={suggestedForPrep} value={plan.models?.profile ? [plan.models.profile] : []} onChange={(v) => { void change({ profile: v[0] ?? null }); if (v.length) setEditing(null); }} />
                 </ModelRow>
-                <li className="px-3 py-2.5 sm:px-4"><button type="button" onClick={() => void change({ reset: true })} className="text-[11px] font-black text-mist underline hover:text-navy">برگرداندن همهٔ مدل‌ها به پیش‌فرض سیستم</button></li>
+                <li className="py-2"><button type="button" onClick={() => void change({ reset: true })} className="text-[11px] font-black text-mist underline hover:text-navy">برگرداندن همهٔ مدل‌ها به پیش‌فرض سیستم</button></li>
               </ul>
-            )}
-          </div>
+          </details>
           )}
-        </>
+        </div>
       )}
     </div>
     </RequestModalLayout>
