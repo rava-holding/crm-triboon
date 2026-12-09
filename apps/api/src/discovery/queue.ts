@@ -38,6 +38,17 @@ export async function claimNextJob(db: Db): Promise<DiscoveryJob | null> {
   return job ?? null;
 }
 
+/** تکمیل enrichment کاندید — صف پایدار روی discovery_jobs (kind=candidate_enrichment). */
+export async function claimNextEnrichmentJob(db: Db): Promise<DiscoveryJob | null> {
+  const rows = await db.execute<{ id: number }>(sql`
+    update discovery_jobs set status = 'running', heartbeat_at = now(), attempts = attempts + 1
+    where id = (select id from discovery_jobs where status = 'queued' and kind = 'candidate_enrichment' order by id for update skip locked limit 1)
+    returning id`);
+  if (!rows[0]) return null;
+  const [job] = await db.select().from(discoveryJobs).where(eq(discoveryJobs.id, rows[0].id));
+  return job ?? null;
+}
+
 /**
  * کارهای رهاشده: لغوشده ← «لغو»؛ تلاش‌های تمام‌شده ← «ناموفق»؛ بقیه دوباره به صف.
  * منبع‌هایی که پیش‌تر تمام شده‌اند در `checkpoint` هستند و دوباره اجرا نمی‌شوند.

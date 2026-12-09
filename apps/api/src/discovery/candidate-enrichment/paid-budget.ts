@@ -5,14 +5,14 @@ import type { Db } from "../../db/client";
 import { fail } from "../../context";
 import { candidateEnrichmentPaidTokens } from "../../db/schema";
 import { buildEnrichmentPlanDigest, hashPaidApprovalToken } from "./plan-digest";
-import type { PaidApprovalPayload } from "./paid-approval";
+import type { PaidApprovalResolved } from "./paid-approval";
 import type { EnrichmentSectionId, EnrichmentPlanTotals } from "@triboon/shared";
 
 /** یک توکن فقط یک بار به job متصل می‌شود؛ replay مسدود است */
 export async function reservePaidApproval(
   db: Db,
   token: string,
-  parsed: PaidApprovalPayload,
+  parsed: PaidApprovalResolved,
   jobId: number,
   planDigest: string,
 ): Promise<void> {
@@ -32,7 +32,7 @@ export async function reservePaidApproval(
 }
 
 export function assertPlanDigestMatches(
-  parsed: PaidApprovalPayload,
+  parsed: PaidApprovalResolved,
   sections: EnrichmentSectionId[],
   totals: EnrichmentPlanTotals,
 ) {

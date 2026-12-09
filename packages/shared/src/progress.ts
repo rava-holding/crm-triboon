@@ -146,6 +146,10 @@ export interface JobOutcome {
   shortageReason: string | null;
   stopCode?: string | null;
   telemetry?: DiscoveryRunTelemetry;
+  /** سهمیهٔ وب (صف کل) پر شده؛ مستقل از تحلیل تکمیلی */
+  quotaMet?: boolean;
+  /** تحلیل تکمیلی (مثلاً insights) کامل نشده */
+  supplementalAnalysisIncomplete?: boolean;
 }
 
 export interface JobProgressCounts {

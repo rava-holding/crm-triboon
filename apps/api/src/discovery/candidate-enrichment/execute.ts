@@ -11,7 +11,8 @@ import { analyzeSeoInsights } from "../../scoring/seo-insights";
 import { attachSeoFacts } from "../../scoring/seo";
 import { refreshOpenPageScoreForDomain } from "../../scoring/seo-open-page-score-service";
 import { refreshBrokenLinkCheckForDomain } from "../../scoring/seo-broken-links-service";
-import type { PaidApprovalPayload } from "./paid-approval";
+import type { PaidApprovalResolved } from "./paid-approval";
+import type { SectionRunRow } from "./section-lease";
 import { chargePaidBudget } from "./paid-budget";
 import { ensureDiscoverySnapshot, patchSectionState, writeEnrichmentState } from "./state";
 import { mergeSeoAnalysisForSections } from "./facts-merge";
@@ -20,11 +21,13 @@ import type { CandidateRow } from "./access";
 export interface EnrichmentRunOptions {
   sections: EnrichmentSectionId[];
   force?: boolean;
-  paidApproval?: PaidApprovalPayload | null;
+  paidApproval?: PaidApprovalResolved | null;
   paidToken?: string | null;
   signal?: AbortSignal;
   jobId?: number;
   requestId: number;
+  sectionLeases?: Map<string, SectionRunRow>;
+  persistFacts?: (patch: Record<string, unknown>) => Promise<void>;
 }
 
 export interface EnrichmentRunResult {

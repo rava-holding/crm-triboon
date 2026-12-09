@@ -74,11 +74,12 @@ export function classifyCriterionOutcome(
   b: BreakdownItem,
   extra?: { seoNote?: string | null },
 ): { category: CriterionOutcomeCategory; statusLabel: string } {
-  const note = stripCalcSuffix(b.note);
+  const noteRaw = typeof b.note === "string" ? b.note : "";
+  const note = stripCalcSuffix(noteRaw);
   const raw = `${note} ${extra?.seoNote ?? ""}`;
 
   if (!b.skipped) {
-    if (b.note.includes("(امتیاز خنثی)")) return { category: "neutral", statusLabel: OUTCOME_CATEGORY_LABELS.neutral };
+    if (noteRaw.includes("(امتیاز خنثی)")) return { category: "neutral", statusLabel: OUTCOME_CATEGORY_LABELS.neutral };
     if (b.value === 0 && b.mode === "bonus") return { category: "negative", statusLabel: OUTCOME_CATEGORY_LABELS.negative };
     return { category: "computed", statusLabel: OUTCOME_CATEGORY_LABELS.computed };
   }

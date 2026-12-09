@@ -152,9 +152,11 @@ export function discoveryHasShortageReport(job: ShortageJobView, liveQueuedTotal
   if (!q) return false;
   if (q.gap > 0) return true;
   const prog = readJobProgress(job);
-  const stop = prog?.outcome?.stopCode ?? job.progress?.outcome?.stopCode;
+  const outcome = prog?.outcome ?? job.progress?.outcome;
+  if (outcome?.quotaMet === true && outcome.supplementalAnalysisIncomplete) return false;
+  const stop = outcome?.stopCode ?? null;
   if (stop && stop !== "target_met") return true;
-  return !!(prog?.outcome?.shortageReason ?? job.progress?.outcome?.shortageReason);
+  return !!(outcome?.shortageReason);
 }
 
 export function shouldAutoOpenShortageModal(

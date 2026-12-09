@@ -45,6 +45,30 @@ function useElapsed(startedAt: string, finishedAt: string | null, live: boolean)
   return (finishedAt ? new Date(finishedAt).getTime() : live ? now : Date.now()) - start;
 }
 
+function SupplyCounterRow({ p }: { p: JobProgress }) {
+  const c = p.counts;
+  const raw = Math.max(c.found ?? 0, p.outcome?.telemetry?.rawHits ?? 0);
+  const unique = Math.max(c.fresh ?? 0, c.found ?? 0, p.outcome?.telemetry?.uniqueDomains ?? 0);
+  const qualified = c.qualified ?? c.ranked ?? 0;
+  const saved = c.saved ?? p.outcome?.saved;
+  const requested = c.requested ?? p.outcome?.requested;
+  const cell = (label: string, value: string) => (
+    <div className="flex min-h-[3.25rem] flex-col justify-center rounded-xl border border-navy/10 bg-panel/60 px-2.5 py-2">
+      <p className="text-[9px] font-extrabold leading-4 text-mist">{label}</p>
+      <p className="text-[15px] font-black leading-none text-navy-deep tabular-nums">{value}</p>
+    </div>
+  );
+  return (
+    <div className="grid grid-cols-2 gap-2 sm:grid-cols-5" role="group" aria-label="شمارنده‌های کشف">
+      {cell("هدف", requested != null ? faNum(requested) : "—")}
+      {cell("نتایج خام", raw > 0 ? faNum(raw) : "—")}
+      {cell("دامنهٔ یکتا", unique > 0 ? faNum(unique) : "—")}
+      {cell("واجد شرایط", qualified > 0 ? faNum(qualified) : "—")}
+      {cell("ذخیره‌شده", saved != null ? faNum(saved) : "—")}
+    </div>
+  );
+}
+
 /* ---------- گرهٔ یک مرحله ---------- */
 /** زیرنویس گره: مدت مرحله وقتی تمام شده، یا وضعیتش. */
 function nodeHint(st: StageProgress): string | null {
@@ -471,6 +495,7 @@ export function DiscoveryStage({ job, onCancel, cancelling, metricsInParent = fa
   return (
     <motion.section initial={reduce ? false : { opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.3, ease: EASE }} aria-label="پیشرفت زندهٔ کشف"
       className="relative space-y-4 overflow-hidden rounded-3xl border border-vio/20 bg-gradient-to-b from-vio/[0.06] to-transparent p-4 sm:p-5">
+      <SupplyCounterRow p={p} />
       <header className="flex flex-wrap items-center gap-3">
         <h3 className="flex items-center gap-2 text-[13px] font-black text-navy-deep">
           {live ? <Loader2 size={14} className="animate-spin text-vio" /> : stopped ? <X size={14} className="text-rose-deep" /> : (

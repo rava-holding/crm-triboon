@@ -202,7 +202,7 @@ function SkipRow({ b, seoNote }: { b: BreakdownItem; seoNote?: string | null }) 
         <span className="text-[11px] font-extrabold text-navy">{b.label}</span>
         <span className={`rounded-full px-2 py-0.5 text-[9.5px] font-extrabold ${CATEGORY_TONE[category]}`}>{statusLabel}</span>
       </div>
-      <p className="mt-1 text-[10px] text-mist">{stripNote(b.note)} — در میانگین نیامد (نه صفر).</p>
+      <p className="mt-1 text-[10px] text-mist">{b.note ? stripNote(b.note) : "بدون توضیح"} — در میانگین نیامد (نه صفر).</p>
       <p className="mt-0.5 text-[9.5px] text-mist">{OUTCOME_CATEGORY_LABELS[category]}</p>
     </li>
   );

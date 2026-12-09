@@ -38,7 +38,7 @@ import { SeoDiscoveryScoreExplain } from "../SeoDiscoveryScoreExplain";
 import { SmartSalesPanel } from "../SmartSalesPanel";
 import { DiscoverySupplierInsights } from "../DiscoverySupplierInsights";
 import { SourceLogo } from "../SourceLogos";
-import { SupplierMetricRing } from "./SupplierMetricRing";
+import { SupplierScoreTriplet } from "./SupplierScoreTriplet";
 import { OpsHistoryChart } from "./OpsHistoryChart";
 import { CandidateEnrichmentPanel } from "./CandidateEnrichmentPanel";
 import { ProfessionalSalesBriefPanel } from "../ProfessionalSalesBriefPanel";
@@ -138,9 +138,6 @@ export function SupplierIntelligenceProfile({
   const tabListId = useId();
   const ds = kind === "web" ? web?.discoveryScores : null;
   const needFit = resolveNeedFitDisplay(ds, legacyScore);
-  const engVer = ds?.scoreFamilies?.scoringEngineVersion ?? null;
-  const seoFam = resolveFamilyMetricDisplay(ds?.scoreFamilies?.seoHealth, ds?.seoHealthScore ?? null, ds?.seoHealthStatus ?? "unknown", engVer);
-  const salesFam = resolveFamilyMetricDisplay(ds?.scoreFamilies?.salesOpportunity, ds?.salesOpportunityScore ?? null, ds?.salesOpportunityStatus ?? "unknown", engVer);
   const displayName = kind === "internal" ? internal!.name : web!.name !== web!.domain ? web!.name : web!.domain;
 
   const bd =
@@ -175,14 +172,15 @@ export function SupplierIntelligenceProfile({
               </Link>
             )}
           </div>
-          <div className="flex shrink-0 flex-wrap items-end gap-2 sm:gap-3">
-            <SupplierMetricRing score={needFit.showRing ? needFit.score : null} fallbackLabel={needFit.label} size={56} stroke={4} caption="تطابق نیاز" />
-            {features?.seoInsightsPhase2 && (
-              <>
-                <SupplierMetricRing score={seoFam.showRing ? seoFam.score : null} fallbackLabel={seoFam.label} size={48} stroke={3.5} caption="سلامت سئو" />
-                <SupplierMetricRing score={salesFam.showRing ? salesFam.score : null} fallbackLabel={salesFam.label} size={48} stroke={3.5} caption="فرصت فروش" />
-              </>
-            )}
+          <div className="flex shrink-0 flex-wrap items-start gap-2 sm:max-w-[min(100%,22rem)]">
+            <div className="min-w-[12rem] flex-1 sm:min-w-[14rem]">
+              <SupplierScoreTriplet
+                legacyScore={legacyScore}
+                discoveryScores={ds}
+                seoPhase2={!!features?.seoInsightsPhase2}
+                size="drawer"
+              />
+            </div>
             <div className="flex flex-col items-end gap-1">
               <DetailModeToggle />
               <button type="button" onClick={onClose} aria-label="بستن" className="grid size-8 place-items-center rounded-full bg-surface text-mist hover:text-navy">
@@ -613,7 +611,7 @@ function ScoringTab({
       {ds && (
         <section>
           <h4 className="mb-2 text-[11px] font-black text-navy-deep">شاخص‌های فاز ۲/۳</h4>
-          <SeoDiscoveryScoreExplain scores={ds} />
+          <SeoDiscoveryScoreExplain scores={ds} legacyScore={legacyScore} />
           {ds.scoreFamilies?.scoringEngineVersion === "v3" && (
             <details className="mt-3 rounded-lg bg-panel/80 p-2 text-[10px] font-bold text-mist">
               <summary className="cursor-pointer font-black text-navy">جزئیات فنی موتور</summary>
@@ -651,17 +649,22 @@ function ProfileStatusChips({
   const conf = ds.scoreFamilies?.needFit?.confidence ?? ds.analysisConfidence;
   const eng = formatDiscoveryEngineFlagState(!!liveV3, ds.scoreFamilies?.scoringEngineVersion ?? null);
   return (
-    <aside className="mt-3 flex flex-wrap gap-2 text-[10px] font-bold">
-      <Chip tone="mist">{confidencePercentLabel(conf, !!ds.scoreFamilies)}</Chip>
-      <Chip tone={barterChipTone(ds.barterEligibility)}>{BARTER_ELIGIBILITY_LABEL[ds.barterEligibility]}</Chip>
-      <Chip tone="mist">{eng.snapshotLabel}</Chip>
-      {eng.showMismatchHint && <Chip tone="gold">تفاوت تنظیم زنده و امتیازدهی کشف</Chip>}
-      {needFitUsesV3 && (
-        <HoverTip text="امتیاز عملیاتی ذخیره‌شده برای رتبه‌بندی در کشف">
-          <span><Chip tone="mist">اولویت عملیاتی {faNum(legacyOperational)}</Chip></span>
-        </HoverTip>
-      )}
-    </aside>
+    <details className="mt-3 rounded-xl border border-navy/8 bg-surface/40 px-3 py-2 text-[10px] font-bold">
+      <summary className="cursor-pointer list-none font-black text-mist [&::-webkit-details-marker]:hidden">
+        اطمینان، تهاتر و نسخهٔ موتور امتیازدهی
+      </summary>
+      <div className="mt-2 flex flex-wrap gap-2">
+        <Chip tone="mist">{confidencePercentLabel(conf, !!ds.scoreFamilies)}</Chip>
+        <Chip tone={barterChipTone(ds.barterEligibility)}>{BARTER_ELIGIBILITY_LABEL[ds.barterEligibility]}</Chip>
+        <Chip tone="mist">{eng.snapshotLabel}</Chip>
+        {eng.showMismatchHint && <Chip tone="gold">تفاوت تنظیم زنده و امتیازدهی کشف</Chip>}
+        {needFitUsesV3 && (
+          <HoverTip text="امتیاز عملیاتی legacy — جدا از سه خانوادهٔ اصلی">
+            <span><Chip tone="mist">عملیاتی {faNum(legacyOperational)}</Chip></span>
+          </HoverTip>
+        )}
+      </div>
+    </details>
   );
 }
 

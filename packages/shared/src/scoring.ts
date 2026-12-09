@@ -436,6 +436,7 @@ export function evalCriterion(c: Criterion, f: CandidateFacts): EvalResult {
       if (f.searchedSources != null && f.searchedSources < 2) return NA("فقط یک منبع جست‌وجو شد");
       const n = new Set(f.sources).size;
       if (!n) return { value: null, note: "منبعی نیست" };
+      if (n < 2) return NA("تنها در یک منبع دیده شد");
       const target = Math.max(2, p.target ?? 3);
       return { value: clamp01(n / target), note: `${n} منبع` };
     }

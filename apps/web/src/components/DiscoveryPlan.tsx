@@ -15,6 +15,7 @@ import {
   type DiscoveryGoalId,
   type DiscoveryRankBy,
 } from "@triboon/shared";
+import { RequestModalLayout } from "./RequestModalLayout";
 import { FormActions, HoverTip, Modal } from "./ui";
 import { shortModel } from "../lib/scoring";
 import { useCan } from "../lib/auth";
@@ -123,15 +124,28 @@ export function DiscoveryPlanModal({ plan, starting, phrases, focusModels = fals
     finally { setSaving(false); }
   }
 
+  const modalWide = "sm:max-w-[44rem]";
+
   return (
-    <Modal open={!!plan} onClose={onClose} label="آماده‌سازی کشف هوشمند" fixedChrome>
+    <Modal open={!!plan} onClose={onClose} label="آماده‌سازی کشف هوشمند" fixedChrome wide panelClassName={modalWide}>
       {step === "questions" && q ? (
+        <RequestModalLayout
+          title={q.question}
+          subtitle={p.reason && i === 0 ? p.reason : "برای دقیق‌تر جست‌وجو کردن، یکی از گزینه‌ها را انتخاب کنید."}
+          icon={<Sparkles size={18} className="text-vio" />}
+          onClose={onClose}
+          footer={(
+            <FormActions fixed>
+              <span className="self-center text-[10.5px] font-bold text-mist">{faNum(i + 1)} از {faNum(p.questions.length)}</span>
+              <button type="button" onClick={skipAll} className="btn-ghost ms-auto px-3 py-2 text-[11.5px]">بدون جواب ادامه بده</button>
+              {i > 0 && <button type="button" onClick={() => setI(i - 1)} className="btn-ghost px-3 py-2 text-[11.5px]">قبلی</button>}
+              {last
+                ? <button type="button" onClick={() => void submit()} disabled={!answered.length || saving} className="btn-triboon px-5 py-2 text-[12px] disabled:opacity-60">{saving ? <><Loader2 size={13} className="animate-spin" /> ثبت…</> : "ثبت و ادامه"}</button>
+                : <button type="button" onClick={() => setI(i + 1)} disabled={!canNext && !answered.length} className="btn-triboon px-5 py-2 text-[12px] disabled:opacity-60">{canNext ? "بعدی" : "رد کردن"} <ArrowLeft size={13} /></button>}
+            </FormActions>
+          )}
+        >
         <div className="space-y-4">
-          <header className="space-y-1 pe-10">
-            <p className="flex items-center gap-1.5 text-[10.5px] font-black text-vio"><Sparkles size={12} /> برای اینکه دقیق‌تر بگردم، چند سوال کوتاه</p>
-            <h3 className="text-[15px] font-black leading-7 text-navy-deep">{q.question}</h3>
-            {p.reason && i === 0 && <p className="text-[11px] font-bold leading-5 text-mist">{p.reason}</p>}
-          </header>
           <div role="radiogroup" aria-label={q.question} className="space-y-2">
             {[...q.options, { id: OTHER, label: "سایر…" }].map((o) => {
               const on = picked[q.id] === o.id;
@@ -148,21 +162,22 @@ export function DiscoveryPlanModal({ plan, starting, phrases, focusModels = fals
             )}
           </div>
           {error && <p className="rounded-xl bg-rose-soft/10 px-3 py-2 text-[11.5px] font-bold text-rose-deep">{error}</p>}
-          <FormActions>
-            <span className="self-center text-[10.5px] font-bold text-mist">{faNum(i + 1)} از {faNum(p.questions.length)}</span>
-            <button type="button" onClick={skipAll} className="btn-ghost ms-auto px-3 py-2 text-[11.5px]">بدون جواب ادامه بده</button>
-            {i > 0 && <button type="button" onClick={() => setI(i - 1)} className="btn-ghost px-3 py-2 text-[11.5px]">قبلی</button>}
-            {last
-              ? <button type="button" onClick={() => void submit()} disabled={!answered.length || saving} className="btn-triboon px-5 py-2 text-[12px] disabled:opacity-60">{saving ? <><Loader2 size={13} className="animate-spin" /> ثبت…</> : "ثبت و ادامه"}</button>
-              : <button type="button" onClick={() => setI(i + 1)} disabled={!canNext && !answered.length} className="btn-triboon px-5 py-2 text-[12px] disabled:opacity-60">{canNext ? "بعدی" : "رد کردن"} <ArrowLeft size={13} /></button>}
-          </FormActions>
         </div>
+        </RequestModalLayout>
       ) : step === "phrases" ? (
+        <RequestModalLayout
+          title="حالت کشف و عبارت‌های جست‌وجو"
+          subtitle={skippedAll ? "بدون پاسخ به سوال‌های روشن‌ساز؛ عبارت‌ها و حالت را بررسی کنید." : "حالت مناسب را انتخاب کنید و عبارت‌ها را ویرایش یا تکمیل کنید."}
+          icon={<Sparkles size={18} className="text-vio" />}
+          onClose={onClose}
+          footer={(
+            <FormActions fixed>
+              <button type="button" onClick={onClose} className="btn-ghost px-4 py-2 text-[12px]">لغو</button>
+              <button type="button" onClick={() => void savePhrases()} disabled={saving || phrases.suggesting || phrases.suggestingAppend} className="btn-triboon ms-auto px-5 py-2 text-[12px] disabled:opacity-60">{saving ? <><Loader2 size={13} className="animate-spin" /> ثبت…</> : <>ادامه به تأیید هزینه <ArrowLeft size={13} /></>}</button>
+            </FormActions>
+          )}
+        >
         <div className="space-y-4">
-          <header className="space-y-1 pe-10">
-            <p className="flex items-center gap-1.5 text-[10.5px] font-black text-vio"><Sparkles size={12} /> {skippedAll ? "بدون پاسخ به سوال‌ها" : "قدم بعدی"}</p>
-            <h3 className="text-[15px] font-black leading-7 text-navy-deep">با چه عبارت‌هایی تأمین‌کنندگان را جست‌وجو کنیم؟</h3>
-          </header>
           <ModePicker mode={p.analysisMode ?? "professional"} disabled={saving || !onChangeMode} onPick={async (mode) => {
             if (!onChangeMode) return;
             setSaving(true); setError(null);
@@ -170,6 +185,9 @@ export function DiscoveryPlanModal({ plan, starting, phrases, focusModels = fals
             catch (e) { setError(e instanceof Error ? e.message : "برآورد حالت تازه ناموفق بود"); }
             finally { setSaving(false); }
           }} />
+          <p className="rounded-2xl border border-gold/25 bg-gold/10 px-3.5 py-2.5 text-[11px] font-bold leading-6 text-gold-deep">
+            تحلیل عمیق SEO زمان تکمیل گزارش را افزایش می‌دهد؛ نتایج اولیه کشف و کاندیدهای ذخیره‌شده منتظر پایان SEO نمی‌مانند.
+          </p>
           <PhraseEditor ctl={phrases} autoFocus />
           {p.querySource === "rule" && p.queryReason && <p className="rounded-xl bg-gold/12 px-3 py-2 text-[11.5px] font-bold leading-6 text-gold-deep">{p.queryReason}</p>}
           {p.queryUsage ? (
@@ -179,11 +197,8 @@ export function DiscoveryPlanModal({ plan, starting, phrases, focusModels = fals
             </p>
           ) : null}
           {error && <p className="rounded-xl bg-rose-soft/10 px-3 py-2 text-[11.5px] font-bold text-rose-deep">{error}</p>}
-          <FormActions>
-            <button type="button" onClick={onClose} className="btn-ghost px-4 py-2 text-[12px]">لغو</button>
-            <button type="button" onClick={() => void savePhrases()} disabled={saving || phrases.suggesting} className="btn-triboon ms-auto px-5 py-2 text-[12px] disabled:opacity-60">{saving ? <><Loader2 size={13} className="animate-spin" /> ثبت…</> : <>ادامه <ArrowLeft size={13} /></>}</button>
-          </FormActions>
         </div>
+        </RequestModalLayout>
       ) : (
         <CostStep plan={p} focusModels={focusModels} starting={starting} skippedAll={skippedAll} onClose={onClose} onChangeModels={async (patch) => { const next = await onChangeModels(patch); setP(next); }} onChangeMode={onChangeMode ? async (mode) => { setP(await onChangeMode(mode)); } : undefined} onStart={(acceptedUsd) => onStart({ acceptedUsd, force: skippedAll })} />
       )}
@@ -212,16 +227,24 @@ function CreditBar({ p }: { p: NonNullable<PlanEstimate["provider"]> }) {
 
 function ModePicker({ mode, disabled, onPick }: { mode: DiscoveryAnalysisMode; disabled?: boolean; onPick: (mode: DiscoveryAnalysisMode) => void }) {
   return (
-    <div className="grid gap-2 sm:grid-cols-3" role="radiogroup" aria-label="حالت کشف">
+    <div className="grid gap-2.5 sm:grid-cols-3" role="radiogroup" aria-label="حالت کشف">
       {DISCOVERY_ANALYSIS_MODES.map((m) => {
         const ui = DISCOVERY_ANALYSIS_MODE_UI[m];
         const on = mode === m;
         return (
-          <button key={m} type="button" role="radio" aria-checked={on} disabled={disabled} onClick={() => onPick(m)}
-            className={`rounded-2xl border px-3 py-2.5 text-start transition disabled:opacity-60 ${on ? "border-vio bg-vio/10 ring-1 ring-vio/40" : "border-navy/12 bg-surface/40 hover:border-navy/25"}`}>
-            <span className="block text-[12px] font-black text-navy-deep">{ui.title}{ui.recommended ? " (پیشنهادی)" : ""}</span>
-            <span className="mt-1 block text-[10px] font-bold leading-5 text-mist">{ui.costHint}</span>
-          </button>
+          <HoverTip key={m} text={`${ui.depth} · ${ui.quality}`} side="top">
+            <button type="button" role="radio" aria-checked={on} disabled={disabled} onClick={() => onPick(m)}
+              className={`h-full rounded-2xl border px-3 py-3 text-start transition disabled:opacity-60 ${on ? "border-vio bg-vio/10 ring-1 ring-vio/40" : "border-navy/12 bg-surface/40 hover:border-navy/25"}`}>
+              <span className="flex items-center gap-1.5 text-[12.5px] font-black text-navy-deep">
+                {ui.title}{ui.recommended ? <span className="text-[10px] font-extrabold text-vio">پیشنهادی</span> : null}
+              </span>
+              <span className="mt-1.5 block text-[10px] font-bold leading-5 text-mist">{ui.depth}</span>
+              <span className="mt-2 flex flex-wrap gap-1.5 text-[9.5px] font-extrabold text-navy/80">
+                <span className="rounded-full bg-surface px-2 py-0.5">{ui.timeHint}</span>
+                <span className="rounded-full bg-surface px-2 py-0.5">{ui.costHint}</span>
+              </span>
+            </button>
+          </HoverTip>
         );
       })}
     </div>
@@ -239,6 +262,25 @@ function CostStep({ plan, focusModels, starting, skippedAll, onClose, onChangeMo
   const free = !e || e.usdTypical <= 0;
   const overCap = !free && plan.dailyCapRemainingUsd != null && e.usdMax > plan.dailyCapRemainingUsd;
   return (
+    <RequestModalLayout
+      title="تأیید هزینه و شروع کشف"
+      subtitle="قبل از شروع، تعداد هدف، منابع، عبارت‌ها و برآورد هزینه را بررسی کنید."
+      icon={<CircleDollarSign size={18} className="text-vio" />}
+      onClose={onClose}
+      footer={(
+        <FormActions fixed>
+          <button type="button" onClick={onClose} disabled={starting} className="btn-ghost px-4 py-2 text-[12px]">لغو</button>
+          {!free && e && e.usdMax > e.usdTypical + 0.00005 && (
+            <button type="button" onClick={() => onStart(e.usdMax)} disabled={starting || recalc} className="btn-ghost px-4 py-2 text-[12px] disabled:opacity-60">
+              تأیید سقف <span dir="ltr">{fmtUsd(e.usdMax)}</span>
+            </button>
+          )}
+          <button type="button" onClick={() => onStart(free || !e ? null : e.usdTypical)} disabled={starting || recalc} className="btn-triboon ms-auto min-h-11 px-5 py-2 text-[12px] disabled:opacity-60">
+            {starting ? <><Loader2 size={13} className="animate-spin" /> در حال شروع…</> : free ? "شروع کشف" : "تأیید بودجه و شروع"}
+          </button>
+        </FormActions>
+      )}
+    >
     <div className="space-y-4">
       {plan.continueUsesPriorSettings ? (
         <p className="rounded-2xl border border-vio/20 bg-vio/8 px-4 py-3 text-[11px] font-bold leading-6 text-navy">
@@ -246,13 +288,9 @@ function CostStep({ plan, focusModels, starting, skippedAll, onClose, onChangeMo
           {plan.gapRemaining != null ? <> · باقی‌ماندهٔ سهمیه: {faNum(plan.gapRemaining)}</> : null}.
         </p>
       ) : null}
-      <header className="flex items-center gap-3 pe-10">
-        <span className="grid size-11 shrink-0 place-items-center rounded-2xl bg-vio/10 text-vio"><CircleDollarSign size={20} /></span>
-        <div className="min-w-0 text-start">
-          <h3 className="text-[16px] font-black leading-6 text-navy-deep">{free ? "کشف آماده است" : "هزینهٔ احتمالی این کشف"}</h3>
-          <p className="text-[11.5px] font-bold leading-5 text-mist">{free ? "این اجرا هزینهٔ هوش مصنوعی ندارد." : "این مبلغ فقط برآورد است؛ هزینهٔ واقعی بعد از پایان کشف همین‌جا نوشته می‌شود."}</p>
-        </div>
-      </header>
+      <p className="rounded-xl bg-surface/60 px-3 py-2.5 text-[11.5px] font-bold leading-6 text-navy">
+        {free ? "این اجرا هزینهٔ هوش مصنوعی ندارد و آمادهٔ شروع است." : "مبلغ زیر برآورد است؛ هزینهٔ جست‌وجوی اصلی و تحلیل SEO تکمیلی جداگانه در جزئیات آمده‌اند."}
+      </p>
 
       {plan.analysisMode && (
         <div className="rounded-2xl border border-navy/10 bg-surface/50 p-3.5 text-[11px] font-bold leading-6 text-navy">
@@ -324,7 +362,7 @@ function CostStep({ plan, focusModels, starting, skippedAll, onClose, onChangeMo
             <ul className="divide-y divide-navy/8 border-t border-navy/10">
               {e.items.map((it) => (
                 <li key={it.step} className="flex items-center gap-2 px-3 py-2">
-                  <span className="min-w-0 flex-1 truncate text-navy">{it.label}{it.step.startsWith("ai_search:") ? "" : <span className="ms-1 text-mist">· {shortModel(it.model)}</span>}</span>
+                  <span className="min-w-0 flex-1 truncate text-navy">{it.label}{it.step.startsWith("ai_search:") || !it.model ? "" : <span className="ms-1 text-mist">· {shortModel(it.model)}</span>}</span>
                   {it.calls > 1 && <span className="text-[10px] text-mist">{faNum(it.calls)} بار</span>}
                   <span className="shrink-0 text-navy-deep" dir="ltr">{fmtUsd(it.usd)}</span>
                 </li>
@@ -383,19 +421,8 @@ function CostStep({ plan, focusModels, starting, skippedAll, onClose, onChangeMo
         </>
       )}
       {skippedAll && <p className="rounded-xl bg-gold/12 px-3 py-2 text-[11px] font-bold text-gold-deep">بدون پاسخ به سوال‌ها اجرا می‌شود؛ نتیجه ممکن است کلی‌تر باشد.</p>}
-
-      <FormActions>
-        <button type="button" onClick={onClose} disabled={starting} className="btn-ghost px-4 py-2 text-[12px]">لغو</button>
-        {!free && e && e.usdMax > e.usdTypical + 0.00005 && (
-          <button type="button" onClick={() => onStart(e.usdMax)} disabled={starting || recalc} className="btn-ghost px-4 py-2 text-[12px] disabled:opacity-60">
-            تأیید سقف بالا <span dir="ltr">{fmtUsd(e.usdMax)}</span>
-          </button>
-        )}
-        <button type="button" onClick={() => onStart(free || !e ? null : e.usdTypical)} disabled={starting || recalc} className="btn-triboon ms-auto px-5 py-2 text-[12px] disabled:opacity-60">
-          {starting ? <><Loader2 size={13} className="animate-spin" /> در حال شروع…</> : free ? "شروع کشف" : "تأیید بودجهٔ معمول و شروع"}
-        </button>
-      </FormActions>
     </div>
+    </RequestModalLayout>
   );
 }
 

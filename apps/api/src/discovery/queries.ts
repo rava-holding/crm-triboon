@@ -213,6 +213,18 @@ export async function suggestQueries(
       const added = mode === "complement" || mode === "append_one"
         ? queries.slice(existing.length)
         : undefined;
+      if (mode === "append_one" && (!added?.length)) {
+        return {
+          queries: existing,
+          dimensions: existing.map(classifyQueryDimension),
+          specific: true,
+          reason: typeof out.reason === "string" ? out.reason.slice(0, 300) : "مدل عبارت تازه‌ای پیشنهاد نداد",
+          source: "ai",
+          model,
+          usageRecordIds,
+          added: [],
+        };
+      }
       if (queries.length || !specific) {
         return {
           queries: queries.length ? queries : relevantFallbackQueries(r, target),
@@ -222,18 +234,26 @@ export async function suggestQueries(
       }
     } catch (e) {
       const why = e instanceof Error ? e.message : "هوش مصنوعی پاسخی نداد";
-      const queries = mode === "append_one"
-        ? mergeComplementQueries(existing, relevantFallbackQueries(r, 1)).slice(0, existing.length + 1)
-        : mode === "complement"
-          ? mergeComplementQueries(existing, relevantFallbackQueries(r, target))
-          : relevantFallbackQueries(r, target);
+      if (mode === "append_one") {
+        return {
+          queries: existing,
+          dimensions: existing.map(classifyQueryDimension),
+          specific: true,
+          reason: `ساخت عبارت ناموفق بود (${why})`,
+          source: "rule",
+          added: [],
+        };
+      }
+      const queries = mode === "complement"
+        ? mergeComplementQueries(existing, relevantFallbackQueries(r, target))
+        : relevantFallbackQueries(r, target);
       return {
         queries,
         dimensions: queries.map(classifyQueryDimension),
         specific: true,
         reason: `پیشنهاد مدل ناموفق بود (${why}). عبارت‌ها از روی عنوان نیاز ساخته شد.`,
         source: "rule",
-        added: mode === "complement" || mode === "append_one" ? queries.slice(existing.length) : undefined,
+        added: mode === "complement" ? queries.slice(existing.length) : undefined,
       };
     }
   }

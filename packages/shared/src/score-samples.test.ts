@@ -77,7 +77,7 @@ function legacyFinalScore(f: CandidateFacts): number {
     total += c.weight;
   }
   const base = total > 0 ? (weighted / total) * 100 : 0;
-  return Math.max(0, Math.min(100, Math.round(base * after.confidence)));
+  return Math.max(0, Math.min(100, Math.round(base * (after.confidence ?? 1))));
 }
 
 describe("score samples report", () => {
