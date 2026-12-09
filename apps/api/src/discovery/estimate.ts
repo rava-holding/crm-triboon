@@ -14,6 +14,7 @@ import { AI_MAX_PHRASES } from "./aisearch";
 import { buildQueryUsagePlan } from "./query-phrases";
 import { loadRequestForQuery } from "./queries";
 import { estimateAdaptiveCalls, preScoreCap } from "./adaptive";
+import { analysisExecutionClampPaidSeo } from "./pipeline-v2";
 import { loadKnownDomainsForRequest } from "./known";
 
 /**
@@ -127,7 +128,7 @@ export async function estimateDiscovery(deps: AppDeps, requestId: number, cfg: S
       expected = Math.max(10, Math.round((r?.n ?? 0) / lastJobs.length));
     }
     try { expected += (await collectInternalCandidates(deps, { requestId, cfg })).raws.length; } catch { /* برآورد بدون داخلی‌ها */ }
-    expected = Math.min(expected, 120, deepCap);
+    expected = Math.min(expected, cfg.maxResults, 120, deepCap);
     deepCount = expected;
     const batches = Math.ceil(expected / AI_BATCH);
     const sModel = opts.scoringModel ?? ai.model;
@@ -138,7 +139,7 @@ export async function estimateDiscovery(deps: AppDeps, requestId: number, cfg: S
   // تحقیق دربارهٔ شرکت‌ها: حالا پیش از امتیازدهی و برای همهٔ کاندیدهای مرحلهٔ سنگین (نه فقط چند برتر)
   const top = Number(await readSetting(db, "discovery.enrichTop"));
   const pModel = opts.profileModel ?? (await queryModelOverride(deps)) ?? ai.model;
-  if (top > 0) add("company_profile", "تحقیق دربارهٔ شرکت‌ها", pModel, deepCount, history("company_profile", pModel), byTokens(pModel, 3500, 450), 3950);
+  if (top > 0) add("company_profile", "تحقیق دربارهٔ شرکت‌ها", pModel, Math.min(deepCount, cfg.maxResults), history("company_profile", pModel), byTokens(pModel, 3500, 450), 3950);
 
   // ارائه‌دهندهٔ سفارشی فعال است: اجرا با مدل‌های نقش او انجام می‌شود (نه شناسه‌های OpenRouter)
   // و هزینه = میانگین واقعی همان «کار + مدل» یا (توکن × ضریب مدل × قیمت هر واحد)؛ بدون قیمت صفر
@@ -171,11 +172,13 @@ export async function estimateDiscovery(deps: AppDeps, requestId: number, cfg: S
   const tariff = Number(await readSetting(db, "discovery.usdPerSearchCredit"));
   const usdPerCredit = Number.isFinite(tariff) && tariff > 0 ? tariff : null;
   const oprOn = !!(await readSecret(deps, "seo.openPageRankKey"));
+  const rawExec = cfg.discoveryRun?.analysisExecution ?? null;
+  const execForCost = analysisExecutionClampPaidSeo(rawExec ?? undefined) ?? rawExec;
   const credits = plannedSearchCredits({
     googleSource: !!cfg.sources.google,
     googlePhrases,
     maxResults: cfg.maxResults,
-    exec: cfg.discoveryRun?.analysisExecution ?? null,
+    exec: execForCost,
     openPageRankConfigured: oprOn,
   });
   const addUsd = (step: string, label: string, usd: number) => {
@@ -188,6 +191,15 @@ export async function estimateDiscovery(deps: AppDeps, requestId: number, cfg: S
     addUsd("search_visibility", "دیده شدن در گوگل", credits.visibility * usdPerCredit);
     addUsd("search_brand", "جست‌وجوی برند", credits.brand * usdPerCredit);
     addUsd("search_retry", "حاشیهٔ یک تلاش مجدد جست‌وجو", credits.retry * usdPerCredit);
+  }
+  if (rawExec && (rawExec.googleKeywordMax > 0 || rawExec.brandMentionCheck || rawExec.offpagePhase5) && execForCost && (execForCost.googleKeywordMax === 0 && !execForCost.brandMentionCheck && !execForCost.offpagePhase5)) {
+    items.push({ step: "paid_seo_disabled", label: "رصد گوگل، برند و Off-page تطبیقی (غیرفعال در این اجرا)", model: "—", calls: 0, usd: 0, basis: "price" });
+  }
+  if (execForCost?.openPageScore) {
+    items.push({ step: "ops_external", label: "OpenPageScore برای فینالیست‌ها (خارج از بودجهٔ AI و Serper؛ سقف ۱۰ درخواست در دقیقه؛ تعرفهٔ دلاری در این سیستم ثبت نشده)", model: "—", calls: 0, usd: 0, basis: "price" });
+  }
+  if (execForCost?.brokenLinks) {
+    items.push({ step: "broken_links_direct", label: "لینک شکسته (درخواست مستقیم به سایت تأمین‌کننده؛ بدون اعتبار Serper و بدون مدل)", model: "—", calls: 0, usd: 0, basis: "price" });
   }
   addUsd("opr_reserve", "رزرو داخلی OpenPageRank", credits.oprCalls * OPEN_PAGE_RANK_USD_FLOOR);
   const aiSearch = items.find((i) => i.step.startsWith("ai_search"));

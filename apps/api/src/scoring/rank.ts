@@ -113,24 +113,26 @@ export async function attachSiteText(cfg: ScoringConfig, raws: RawCandidate[], l
 
 const AI_SYSTEM = discoveryScoreSystem;
 type AiCrit = { id: string; question: string };
-/** هر درخواست پرسش هوشمند چند فروشگاه می‌بیند؛ دسته‌های کوچک‌تر پاسخ دقیق‌تر و شکست محدودتر می‌دهند. */
-export const AI_BATCH = 10;
+/** دستهٔ کوچک‌تر تا timeout بیست‌ثانیه‌ای با حجم پاسخ جور باشد؛ شکست یک دسته بقیه را نمی‌اندازد. */
+export const AI_BATCH = 4;
 const AI_MAX_STORES = 120;
-const AI_PARALLEL = 3;
+const AI_PARALLEL = 2;
+const AI_SITE_CHARS = 240;
 const aiUserPrompt = (need: NeedContext, crit: AiCrit[], raws: RawCandidate[], withSite = true) => JSON.stringify({
   need: needForAi(need), criteria: crit,
   stores: raws.map((r, id) => ({
     id, name: r.name, domain: r.domain, evidence: r.evidence.slice(0, 3),
     activity: r.profileText?.slice(0, 300) || undefined, catalogProducts: r.catalogProducts?.length ? r.catalogProducts.slice(0, 8) : undefined,
-    site: withSite && r.siteText ? r.siteText.slice(0, 600) : undefined,
+    site: withSite && r.siteText ? r.siteText.slice(0, AI_SITE_CHARS) : undefined,
   })),
 });
 /** متن سایت‌ها گاهی دیوار آتش جلوی سرویس را فعال می‌کند؛ در این حالت یک بار بدون متن سایت پرسیده می‌شود. */
-async function askOnce(deps: AppDeps, purpose: string, need: NeedContext, crit: AiCrit[], raws: RawCandidate[], opts: { model?: string; timeoutMs?: number; requestId?: number; jobId?: number; signal?: AbortSignal }) {
+async function askOnce(deps: AppDeps, purpose: string, need: NeedContext, crit: AiCrit[], raws: RawCandidate[], opts: { model?: string; timeoutMs?: number; requestId?: number; jobId?: number; signal?: AbortSignal; budgetIdempotencyKey?: string; maxCompletionTokens?: number }) {
   try { return { ...(await chatJsonDetailed(deps, purpose, AI_SYSTEM, aiUserPrompt(need, crit, raws), opts)), siteOmitted: false }; }
   catch (e) {
     if (!(e instanceof AiError && e.blocked)) throw e;
-    return { ...(await chatJsonDetailed(deps, purpose, AI_SYSTEM, aiUserPrompt(need, crit, raws, false), opts)), siteOmitted: true };
+    const nosite = opts.budgetIdempotencyKey ? { ...opts, budgetIdempotencyKey: `${opts.budgetIdempotencyKey}|nosite` } : opts;
+    return { ...(await chatJsonDetailed(deps, purpose, AI_SYSTEM, aiUserPrompt(need, crit, raws, false), nosite)), siteOmitted: true };
   }
 }
 
@@ -138,7 +140,7 @@ async function askOnce(deps: AppDeps, purpose: string, need: NeedContext, crit: 
  * اگر مدل امتیازدهی بعد از تلاش‌های خودش (پاسخ خالی، timeout) باز هم جواب نداد، همان دسته با مدل دیگری (پشتیبان، مدل سبک یا مدل اصلی) پرسیده می‌شود
  * تا امتیاز کاندیدها به‌خاطر یک مدل خراب بی‌داده نماند.
  */
-async function askAi(deps: AppDeps, purpose: string, need: NeedContext, crit: AiCrit[], raws: RawCandidate[], opts: { model?: string; timeoutMs?: number; requestId?: number; jobId?: number; signal?: AbortSignal }) {
+async function askAi(deps: AppDeps, purpose: string, need: NeedContext, crit: AiCrit[], raws: RawCandidate[], opts: { model?: string; timeoutMs?: number; requestId?: number; jobId?: number; signal?: AbortSignal; budgetIdempotencyKey?: string; maxCompletionTokens?: number }) {
   const stickyScoring = purpose === "discovery_score" || purpose === "model_compare";
   const callOpts = stickyScoring
     ? {
@@ -208,6 +210,8 @@ export async function attachAiAnswers(deps: AppDeps, cfg: ScoringConfig, need: N
       try {
         const r = await askAi(deps, "discovery_score", need, questions, b.items, {
           requestId, jobId: extra.jobId, signal: extra.signal, model: scoreModel, timeoutMs: DISCOVERY_SCORE_TIMEOUT_MS(),
+          maxCompletionTokens: 480,
+          budgetIdempotencyKey: extra.jobId != null ? `ai|discovery_score|j${extra.jobId}|b${b.offset}` : undefined,
         });
         if (r.siteOmitted) siteOmitted = true;
         if (r.fallbackModel) { viaFallback++; fallbackName = r.fallbackModel; }

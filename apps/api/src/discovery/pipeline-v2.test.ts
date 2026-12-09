@@ -48,7 +48,8 @@ describe("analysisExecutionClampPaidSeo", () => {
       fetchSites: true,
     });
     expect(exec?.googleKeywordMax).toBe(0);
-    expect(exec?.openPageScore).toBe(false);
+    expect(exec?.openPageScore).toBe(true);
+    expect(exec?.brokenLinks).toBe(true);
     expect(exec?.offpagePhase5).toBe(false);
     expect(exec?.brandMentionCheck).toBe(false);
   });

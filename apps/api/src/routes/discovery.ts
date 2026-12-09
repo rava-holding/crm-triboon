@@ -30,6 +30,7 @@ import { loadNeedForManualRescore, needChangedSubstantially, readJobNeedSnapshot
 import { suggestFromLeads } from "../catalog/tagging";
 import { MAX_QUERIES } from "../discovery/queries";
 import { prepareDiscoveryJobSnapshot } from "../discovery/analysis-run-snapshot";
+import { analysisExecutionClampPaidSeo } from "../discovery/pipeline-v2";
 import { applyDiscoverySourceDefaults } from "../discovery/source-defaults";
 import { attachSeoFacts } from "../scoring/seo";
 import { attachSeoDiscoveryScores } from "../scoring/seo-discovery-scores";
@@ -252,6 +253,7 @@ export function discoveryRoutes(deps: AppDeps) {
       // با ارائه‌دهندهٔ سفارشی فعال، مدل هر مرحله را نقش‌های او تعیین می‌کند و انتخاب کاربر اثری ندارد
       const pv = (await aiConfig(deps))?.provider ?? null;
       const pvModel = (purpose: string) => providerModel(pv!, roleForPurpose(purpose));
+      const shownExec = analysisExecutionClampPaidSeo(cfg.discoveryRun?.analysisExecution) ?? cfg.discoveryRun?.analysisExecution ?? null;
       return c.json({
         provider: pv?.name ?? null,
         /** تعداد نتیجهٔ مؤثر این اجرا (برای مودال) */
@@ -260,7 +262,7 @@ export function discoveryRoutes(deps: AppDeps) {
         continueFromJobId: continueFromJobId ?? null,
         continueUsesPriorSettings,
         analysisMode: cfg.discoveryRun?.analysisMode ?? "standard",
-        analysisExecution: cfg.discoveryRun?.analysisExecution ?? null,
+        analysisExecution: shownExec,
         discoveryGoal: cfg.discoveryRun?.goal ?? null,
         discoveryRankBy: cfg.discoveryRun?.rankBy ?? null,
         mode: "builtin", vague: !plan.specific, reason: plan.reason, questions: questions?.questions ?? [], questionsSource: questions?.source ?? null,
@@ -269,7 +271,7 @@ export function discoveryRoutes(deps: AppDeps) {
           googleSource: !!cfg.sources.google,
           googlePhrases: queryUsage.google,
           maxResults: cfg.maxResults,
-          exec: cfg.discoveryRun?.analysisExecution ?? null,
+          exec: shownExec,
           openPageRankConfigured: !!(await readSecret(deps, "seo.openPageRankKey")),
         })),
         // مدل مؤثر هر مرحله (برای نمایش در انتخابگرها) و مدل‌های جست‌وجوی این اجرا

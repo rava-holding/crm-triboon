@@ -55,11 +55,11 @@ describe("initial phrases", () => {
     ];
     const mixed = composeInitialPhraseList(pool, ["مک بوک", "خرید عمده مک بوک", "واردکننده مک بوک"], 4);
     expect(mixed.source).toBe("rule");
-    expect(mixed.queries[0]).toBe("نمایندگی رسمی اپل");
+    expect(mixed.queries[0]).toBe("خرید عمده مک بوک");
     expect(mixed.queries).toContain("واردکننده مک بوک");
     expect(mixed.queries.filter((q) => q === "خرید عمده مک بوک")).toHaveLength(1);
     const only = composeInitialPhraseList(pool, ["مک بوک"], 2);
-    expect(only).toEqual({ queries: ["نمایندگی رسمی اپل", "خرید عمده مک بوک"], source: "ai" });
+    expect(only).toEqual({ queries: ["خرید عمده مک بوک", "نمایندگی رسمی اپل"], source: "ai" });
   });
 });
 

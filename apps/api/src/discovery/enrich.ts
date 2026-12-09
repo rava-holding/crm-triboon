@@ -10,7 +10,7 @@ import { fetchHtml, htmlToText } from "../scoring/site";
 import { htmlAnchors } from "../lib/safe-fetch";
 
 const FRESH_MS = 30 * 86_400_000;
-const CONCURRENCY = 3;
+const CONCURRENCY = 4;
 const MAX_PAGES = 4;
 /** بیشترین زمانی که یک کشف برای تحقیق شرکت‌ها صبر می‌کند */
 const NOW_BUDGET_MS = 150_000;
@@ -162,7 +162,7 @@ async function research(deps: AppDeps, domain: string, name: string, requestId?:
 
   let ai: { name?: unknown; summary?: unknown; activity?: unknown; foundedYear?: unknown; addresses?: unknown } = {};
   if (!opts?.skipPaidSources && await aiConfig(deps)) {
-    const { reply } = await chatJsonDetailed(deps, "company_profile", SYSTEM, JSON.stringify({ domain, nameSeen: name, sitePages: pages, otherSources: outside.slice(0, 5) }), { requestId, jobId, timeoutMs: 60_000, model: model ?? (await queryModelOverride(deps)) });
+    const { reply } = await chatJsonDetailed(deps, "company_profile", SYSTEM, JSON.stringify({ domain, nameSeen: name, sitePages: pages, otherSources: outside.slice(0, 5) }), { requestId, jobId, timeoutMs: 40_000, model: model ?? (await queryModelOverride(deps)) });
     ai = reply as typeof ai;
   }
   const str = (v: unknown, max: number) => (typeof v === "string" && v.trim() ? v.trim().slice(0, max) : null);

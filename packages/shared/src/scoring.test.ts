@@ -115,13 +115,27 @@ describe("scoring engine", () => {
 });
 
 describe("AI search source", () => {
-  it("keeps every source except AI search off by default; they turn on only when asked", () => {
-    const off = { torob: false, emalls: false, google: false, web: false, custom: false };
-    expect(defaultScoringConfig().sources).toMatchObject({ ...off, ai: true });
-    expect(sanitizeConfig({ sources: {} }).sources).toMatchObject(off);
-    // کانفیگ بدون sources (کلاینت API/MCP) پیش‌فرض می‌گیرد، نه «همه خاموش»
-    expect(sanitizeConfig({ criteria: [] }).sources).toMatchObject({ ...off, ai: true, aiModels: ["google/gemini-2.5-flash"] });
+  it("defaults to Google plus AI search; other sources stay off until asked", () => {
+    expect(defaultScoringConfig().sources).toMatchObject({
+      torob: false, emalls: false, google: true, web: false, custom: false, ai: true,
+    });
+    // بدون کلید sources، پیش‌فرض کامل می‌آید (گوگل روشن)
+    expect(sanitizeConfig({ criteria: [] }).sources).toMatchObject({
+      google: true, ai: true, aiModels: ["google/gemini-2.5-flash"], torob: false, web: false,
+    });
+    // آبجکت sources موجود ولی بدون google یعنی پروفایل ذخیره‌شدهٔ قدیمی؛ گوگل روشنِ پیش‌فرض روی آن نوشته نمی‌شود
+    expect(sanitizeConfig({ sources: {} }).sources).toMatchObject({ torob: false, emalls: false, google: false, web: false, custom: false });
+    expect(sanitizeConfig({ sources: { torob: true } }).sources.google).toBe(false);
     expect(sanitizeConfig({ sources: { torob: true, emalls: true, google: true } }).sources).toMatchObject({ torob: true, emalls: true, google: true, web: false });
+  });
+
+  it("keeps an explicit Google choice across overrides and does not treat the profile cap as the run default", () => {
+    const kept = applyOverrides(defaultScoringConfig(), { sources: { ai: true, aiModels: ["a/b-model"] } });
+    expect(kept.sources.google).toBe(true);
+    expect(kept.sources.aiModels).toEqual(["a/b-model"]);
+    expect(applyOverrides(defaultScoringConfig(), { sources: { google: false } }).sources.google).toBe(false);
+    expect(applyOverrides(defaultScoringConfig(), { maxResults: 25 }).maxResults).toBe(25);
+    expect(applyOverrides(defaultScoringConfig(), {}).maxResults).toBe(defaultScoringConfig().maxResults);
   });
 
   it("is on by default with one cheap model, but old profiles without the flag stay off", () => {
@@ -137,7 +151,7 @@ describe("AI search source", () => {
 
   it("merges per-run overrides and trusts ai:<model> sources", () => {
     const cfg = applyOverrides(defaultScoringConfig(), { sources: { ai: true, aiModels: ["a/b-model"] } });
-    expect(cfg.sources).toMatchObject({ ai: true, aiModels: ["a/b-model"], torob: false, google: false });
+    expect(cfg.sources).toMatchObject({ ai: true, aiModels: ["a/b-model"], torob: false, google: true });
     const crit = makeCriterion("source_trust", { id: "t", weight: 10 });
     const r = scoreCandidate({ ...cfg, criteria: [crit] }, { name: "x", domain: "x.ir", sources: ["ai:openai/gpt-4o"], rank: 0 });
     expect(r.breakdown[0].value).toBeGreaterThan(0);

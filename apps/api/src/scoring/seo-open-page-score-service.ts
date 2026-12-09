@@ -85,15 +85,19 @@ export async function refreshOpenPageScoreForDomain(
 
   const job = (async () => {
     const prior = await loadStored(deps, domain);
-    const gate = openPageScoreRateLimitCheck();
-    if (!gate.allowed) {
-      if (prior) return payloadToOpenPageScoreField(prior, { fromCache: true, note: `محدودیت نرخ provider — ${gate.retryAfterSec} ثانیه صبر کنید` });
-      return payloadToOpenPageScoreField(null, { note: `محدودیت نرخ provider — ${gate.retryAfterSec} ثانیه` });
-    }
-
     const fetchImpl = opts.fetchImpl ?? fetch;
     const fetchedAt = new Date().toISOString();
-    recordOpenPageScoreRequest();
+    const takeSlot = () => {
+      const slot = openPageScoreRateLimitCheck();
+      if (!slot.allowed) return slot;
+      recordOpenPageScoreRequest();
+      return slot;
+    };
+    const first = takeSlot();
+    if (!first.allowed) {
+      if (prior) return payloadToOpenPageScoreField(prior, { fromCache: true, note: `محدودیت نرخ provider — ${first.retryAfterSec} ثانیه صبر کنید` });
+      return payloadToOpenPageScoreField(null, { note: `محدودیت نرخ provider — ${first.retryAfterSec} ثانیه` });
+    }
 
     const rankRes = await fetchOpsRank(domain, fetchImpl);
     if (!rankRes.ok) {
@@ -108,7 +112,11 @@ export async function refreshOpenPageScoreForDomain(
       return payloadToOpenPageScoreField(nf);
     }
 
-    recordOpenPageScoreRequest();
+    const linksSlot = takeSlot();
+    if (!linksSlot.allowed) {
+      if (prior) return payloadToOpenPageScoreField(prior, { fromCache: true, note: `محدودیت نرخ provider — ${linksSlot.retryAfterSec} ثانیه صبر کنید` });
+      return payloadToOpenPageScoreField(null, { note: `محدودیت نرخ provider قبل از links — ${linksSlot.retryAfterSec} ثانیه` });
+    }
     const linksRes = await fetchOpsLinks(domain, fetchImpl);
     if (!linksRes.ok) {
       if (linksRes.retryAfterSec) recordOpenPageScore429(linksRes.retryAfterSec);
@@ -116,7 +124,11 @@ export async function refreshOpenPageScoreForDomain(
       return payloadToOpenPageScoreField(null, { note: linksRes.reason });
     }
 
-    recordOpenPageScoreRequest();
+    const histSlot = takeSlot();
+    if (!histSlot.allowed) {
+      if (prior) return payloadToOpenPageScoreField(prior, { fromCache: true, note: `محدودیت نرخ provider — ${histSlot.retryAfterSec} ثانیه صبر کنید` });
+      return payloadToOpenPageScoreField(null, { note: `محدودیت نرخ provider قبل از history — ${histSlot.retryAfterSec} ثانیه` });
+    }
     const histRes = await fetchOpsHistory(domain, fetchImpl);
     if (!histRes.ok) {
       if (histRes.retryAfterSec) recordOpenPageScore429(histRes.retryAfterSec);

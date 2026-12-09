@@ -283,10 +283,8 @@ export default function Discovery() {
       });
       if (phase2) {
         const rb = sortMode === "sales_opportunity" ? "sales_opportunity" as const : runRankBy;
-        if (rb !== "need_match") {
-          const c = compareDiscoveryByRunRank(wrap(a), wrap(b), rb);
-          if (c !== 0) return c;
-        }
+        const c = compareDiscoveryByRunRank(wrap(a), wrap(b), rb);
+        if (c !== 0) return c;
       } else if (sortMode === "sales_opportunity") {
         return compareDiscoveryBySalesOpportunity(wrap(a), wrap(b));
       }
@@ -1148,7 +1146,7 @@ function WebDiscovery({
   const queryModel = prefs.query ?? null;
   const runModels = { ...(prefs.scoring ? { scoring: prefs.scoring } : {}), ...(prefs.profile ? { profile: prefs.profile } : {}) };
   const modelsBody = (m: { scoring?: string; profile?: string } = runModels) => (m.scoring || m.profile ? { models: m } : {});
-  /** تعداد نتیجهٔ همین اجرا (مودال هزینه)؛ ذخیره نمی‌شود و هر بار به ۲۰ برمی‌گردد */
+  /** تعداد نتیجهٔ همین اجرا (مودال هزینه)؛ ذخیره نمی‌شود و هر بار به ۱۰ برمی‌گردد */
   const [resultCount, setResultCount] = useState(RESULT_COUNT_DEFAULT);
   const [analysisMode, setAnalysisMode] = useState<DiscoveryAnalysisMode>(overrides.discoveryRun?.analysisMode ?? "professional");
   useEffect(() => {
@@ -1383,17 +1381,27 @@ function WebDiscovery({
     },
     suggestAppendOne: async (existing) => {
       const gen = phraseAiGen.current;
+      const pause = (ms: number) => new Promise<void>((r) => { setTimeout(r, ms); });
       try {
-        const r = await callSuggest("append_one", existing);
-        if (gen !== phraseAiGen.current) return { phrase: null, reason: "درخواست لغو شد" };
-        if (r.source === "ai" && r.model) setUsedModel(r.model);
-        setLastAiErrorDetail(r.reasonDetail ?? null);
-        if (r.added?.[0]?.trim()) return { phrase: r.added[0].trim() };
-        return {
-          phrase: null,
-          reason: r.reason ?? "ساخت عبارت با AI الان انجام نشد؛ دوباره تلاش کنید یا دستی بنویسید.",
-          reasonDetail: r.reasonDetail ?? undefined,
-        };
+        for (let attempt = 0; attempt < 8; attempt++) {
+          const r = await callSuggest("append_one", existing);
+          if (gen !== phraseAiGen.current) return { phrase: null, reason: "درخواست لغو شد" };
+          if (r.added?.[0]?.trim()) {
+            if (r.source === "ai" && r.model) setUsedModel(r.model);
+            setLastAiErrorDetail(null);
+            return { phrase: r.added[0].trim() };
+          }
+          if (r.reasonDetail !== "pool_refill" || attempt === 7) {
+            setLastAiErrorDetail(r.reasonDetail ?? null);
+            return {
+              phrase: null,
+              reason: r.reason ?? "ساخت عبارت با AI الان انجام نشد؛ دوباره تلاش کنید یا دستی بنویسید.",
+              reasonDetail: r.reasonDetail ?? undefined,
+            };
+          }
+          await pause(2000);
+        }
+        return { phrase: null, reason: "عبارت‌ها در حال آماده‌سازی‌اند؛ چند ثانیه بعد دوباره یک عبارت اضافه می‌شود.", reasonDetail: "pool_refill" };
       } catch (e) {
         if (gen !== phraseAiGen.current) return { phrase: null, reason: "درخواست لغو شد" };
         const msg = e instanceof ApiError ? e.message : "خطای شبکه";

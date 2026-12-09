@@ -104,8 +104,9 @@ function isSeoEvidenceStale(analyzedAt: string | null | undefined, runAt: string
 
 function needFitUsableForSales(needFit: ScoreFamilyResult): boolean {
   if (needFit.status === "insufficient_evidence" || needFit.status === "legacy") return false;
-  if (needFit.status === "ok") return needFit.rawScore != null;
-  return needFit.displayScore != null && needFit.rawScore != null;
+  if (needFit.rawScore == null) return false;
+  if (needFit.status === "ok" || needFit.status === "provisional") return true;
+  return needFit.displayScore != null;
 }
 
 function coverageFromRows(rows: { weight: number; state: EvidenceState; countsTowardValidCoverage: boolean; countsTowardHistoricalCoverage: boolean }[]): {
@@ -162,10 +163,11 @@ export function computeNeedFitFamilyV3(
   );
   let status: ScoreFamilyStatus = "insufficient_evidence";
   let displayScore: number | null = null;
+  const aiPending = rows.some((r) => r.kind === "ai" && r.weight > 0 && (r.state === "not_checked" || r.state === "failed"));
   if (rawScore != null && cov.applicableCount > 0) {
     if (cov.validWeightedCoverage >= thresholds.needFitMinWeightedCoverage && cov.measuredCount >= thresholds.needFitMinMeasuredCount) {
-      status = cov.validWeightedCoverage >= 0.5 ? "ok" : "provisional";
-      displayScore = rawScore;
+      status = !aiPending && cov.validWeightedCoverage >= 0.5 ? "ok" : "provisional";
+      displayScore = aiPending ? null : rawScore;
     } else if (cov.measuredCount >= 1) {
       status = "provisional";
       displayScore = null;
@@ -316,6 +318,19 @@ function commercialScore(report: SeoAnalysisReport | null | undefined, deals: nu
   }
   if (deals != null && deals > 0) return { value: 65, state: "measured", note: "سابقه توافق" };
   if (partner) return { value: 60, state: "measured", note: "پارتنر" };
+  const pages = report?.multiPage?.value?.pages ?? [];
+  let product = false;
+  let cart = false;
+  let company = false;
+  for (const p of pages) {
+    const role = p.role;
+    const url = p.url.toLowerCase();
+    if (role === "product" || role === "category" || role === "service" || /\/(product|products|shop|item)\b|محصول/.test(url)) product = true;
+    if (role === "commercial" || /cart|checkout|basket|سبد|قیمت/.test(url)) cart = true;
+    if (role === "about" || role === "contact" || /about|contact|درباره|تماس/.test(url)) company = true;
+  }
+  if (product && (cart || company)) return { value: 62, state: "measured", note: "صفحه محصول و نشانه تجاری در سایت" };
+  if (product || cart) return { value: 55, state: "measured", note: "صفحه محصول یا مسیر خرید در سایت" };
   return { value: null, state: "not_checked", note: "شواهد تجاری مستقل نیامد" };
 }
 

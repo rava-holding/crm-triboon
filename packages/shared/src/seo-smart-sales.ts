@@ -148,6 +148,12 @@ export function buildSmartSalesRecommendation(input: SmartSalesInput): SmartSale
     nextAction = "اجرای تحلیل تکمیلی سئو (فاز ۱) یا امتیازدهی دوباره پس از خواندن سایت.";
     confidence = "low";
     complementary = [TRIBUNE_CONFIRMED_SEO_OFFERS.technicalAudit];
+  } else if (needs.includes("reportage_external_ready") && barter !== "disallowed") {
+    primaryService = TRIBUNE_CONFIRMED_SEO_OFFERS.reportageBarter;
+    rationale = "سیگنال تجاری مناسب و فاصلهٔ خدمات رسانه‌ای دیده شد؛ رپورتاژ و لینک‌سازی تریبون گام اصلی است.";
+    complementary = [TRIBUNE_CONFIRMED_SEO_OFFERS.onPageSeo, TRIBUNE_CONFIRMED_SEO_OFFERS.technicalAudit];
+    if (barter === "manager_review") limitations.push("تهاتر نیازمند تأیید مدیر است؛ در pitch صریحاً بگویید.");
+    if (barter === "unknown") limitations.push("وضعیت تهاتر نامشخص است و به‌معنی مجاز بودن تهاتر نیست.");
   } else if (needs.includes("technical_seo") && (pillar(input.discoveryScores, "technical") ?? 100) < TECH_WEAK) {
     primaryService = TRIBUNE_CONFIRMED_SEO_OFFERS.technicalAudit;
     rationale = "نمرهٔ تکنیکال پایین‌تر از آستانه است؛ رفع خطاهای پایه قبل از سرمایه‌گذاری روی محتوا و لینک منطقی‌تر است.";
