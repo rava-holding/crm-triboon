@@ -200,19 +200,20 @@ describe("candidate enrichment integration", () => {
     seoSpy.mockRestore();
   });
 
-  it("marks stale enrichment worker job as failed", async () => {
+  it("requeues stale enrichment worker job under max attempts", async () => {
     const [stale] = await db.insert(discoveryJobs).values({
       requestId: reqId,
       query: "enrichment:stale",
       kind: "candidate_enrichment",
       status: "running",
       active: false,
+      attempts: 1,
       heartbeatAt: new Date(Date.now() - 120_000),
-      checkpoint: { candidateId: candId, requestId: reqId },
+      checkpoint: { candidateId: candId, requestId: reqId, sections: ["open_page_score"] },
     }).returning({ id: discoveryJobs.id });
     const n = await reclaimStaleEnrichmentJobs(db);
     expect(n).toBeGreaterThan(0);
     const [row] = await db.select({ status: discoveryJobs.status }).from(discoveryJobs).where(eq(discoveryJobs.id, stale.id));
-    expect(row?.status).toBe("failed");
+    expect(row?.status).toBe("queued");
   });
 });

@@ -9,15 +9,26 @@ import type { AppDeps } from "../../context";
 import type { Db } from "../../db/client";
 import { fail } from "../../context";
 import { discoveryCandidates, discoveryJobs } from "../../db/schema";
-import { requestCancel, STALE_HEARTBEAT_MS } from "../queue";
+import { claimNextEnrichmentJob, MAX_ATTEMPTS, requestCancel, STALE_HEARTBEAT_MS } from "../queue";
 import { loadEnrichmentContext } from "./context";
 import { runCandidateEnrichment } from "./execute";
-import { verifyPaidApprovalToken } from "./paid-approval";
 import { rescoreCandidateFromEvidence } from "./rescore";
 import type { CandidateRow } from "./access";
 import { assertPlanDigestMatches, finalizePaidToken, reservePaidApproval } from "./paid-budget";
 import { buildEnrichmentPlanDigest } from "./plan-digest";
 import { mergeCandidateFactsAfterEnrichment } from "./facts-merge";
+import {
+  claimSectionRunForCandidate,
+  ensureSectionRunsQueued,
+  enrichmentWorkerId,
+  finishSectionRun,
+  heartbeatSectionRun,
+  isEnrichmentSectionLeasesEnabled,
+  reclaimExpiredSectionRuns,
+  releaseSectionRunsForJob,
+  sectionRunBlocksLeaseClaim,
+} from "./section-lease";
+import { enforcePaidApprovalOrganization, verifyPaidApprovalToken } from "./paid-approval";
 
 export interface EnrichmentJobCheckpoint {
   candidateId: number;
@@ -32,6 +43,22 @@ export interface EnrichmentJobCheckpoint {
 }
 
 const ACTIVE = ["queued", "running"] as const;
+const MAX_ENRICHMENT_LOCAL = 2;
+const enrichmentOwned = new Set<number>();
+
+/** یک بار صف enrichment را تا سقف هم‌زمانی محلی برمی‌دارد (بعد از ری‌استارت هم). */
+export async function workEnrichmentOnce(deps: AppDeps): Promise<void> {
+  while (enrichmentOwned.size < MAX_ENRICHMENT_LOCAL) {
+    const job = await claimNextEnrichmentJob(deps.db);
+    if (!job) return;
+    enrichmentOwned.add(job.id);
+    void processEnrichmentJob(deps, job.id).finally(() => enrichmentOwned.delete(job.id));
+  }
+}
+
+export function kickEnrichmentWorker(deps: AppDeps): Promise<void> {
+  return workEnrichmentOnce(deps).catch((e) => console.error("کارگر enrichment:", e));
+}
 
 export async function findActiveEnrichmentRun(deps: AppDeps, candidateId: number): Promise<number | null> {
   const rows = await deps.db.execute<{ id: number }>(sql`
@@ -42,15 +69,30 @@ export async function findActiveEnrichmentRun(deps: AppDeps, candidateId: number
   return rows[0]?.id ?? null;
 }
 
-/** jobهای enrichment رهاشده را failed می‌کند (کشف builtin را درگیر نمی‌کند) */
+/** jobهای enrichment رهاشده: لغو، سقف تلاش → failed؛ بقیه دوباره صف (sectionهای done حفظ، uncertain/dispatched دوباره HTTP نمی‌زند). */
 export async function reclaimStaleEnrichmentJobs(db: AppDeps["db"]): Promise<number> {
   const stale = sql`${discoveryJobs.kind} = 'candidate_enrichment' and ${discoveryJobs.status} = 'running'
     and coalesce(${discoveryJobs.heartbeatAt}, ${discoveryJobs.startedAt}) < now() - make_interval(secs => ${STALE_HEARTBEAT_MS / 1000})`;
-  const rows = await db.update(discoveryJobs).set({
+  const logLine = (m: string) => sql`${discoveryJobs.log} || ${JSON.stringify([m])}::jsonb`;
+  await db.update(discoveryJobs).set({
+    status: "cancelled",
+    finishedAt: new Date(),
+    log: logLine("تکمیل enrichment لغو شد"),
+  }).where(sql`${stale} and coalesce(${discoveryJobs.cancelRequested}, false)`);
+  await db.update(discoveryJobs).set({
     status: "failed",
     finishedAt: new Date(),
-    log: sql`${discoveryJobs.log} || ${JSON.stringify(["کارگر enrichment قطع شد؛ دوباره اجرا کنید"])}::jsonb`,
-  }).where(stale).returning({ id: discoveryJobs.id });
+    log: logLine("تکمیل enrichment پس از چند تلاش نیمه‌کاره متوقف شد"),
+  }).where(sql`${stale} and ${discoveryJobs.attempts} >= ${MAX_ATTEMPTS}`);
+  const rows = await db.update(discoveryJobs).set({
+    status: "queued",
+    finishedAt: null,
+    log: logLine("تکمیل enrichment نیمه‌کاره ماند؛ دوباره در صف قرار گرفت"),
+  }).where(sql`${stale} and ${discoveryJobs.attempts} < ${MAX_ATTEMPTS} and not coalesce(${discoveryJobs.cancelRequested}, false)`)
+    .returning({ id: discoveryJobs.id });
+  for (const row of rows) {
+    await releaseSectionRunsForJob(db, row.id);
+  }
   return rows.length;
 }
 
@@ -73,6 +115,7 @@ export async function enqueueCandidateEnrichment(
   const needsPaid = plan.sections.some((s) => args.sections.includes(s.id) && s.requiresPaidApproval && (s.completeness !== "complete" || args.force === true));
   if (needsPaid && !ENRICHMENT_PAID_EXECUTION_ENABLED) fail(403, "عملیات پولی enrichment برای این انتشار غیرفعال است");
   const planDigest = buildEnrichmentPlanDigest(args.sections, plan.totals);
+  const leasesOn = await isEnrichmentSectionLeasesEnabled(deps);
   let paidParsed = null;
   if (args.paidApprovalToken) {
     paidParsed = verifyPaidApprovalToken(deps, args.paidApprovalToken, {
@@ -80,7 +123,8 @@ export async function enqueueCandidateEnrichment(
       candidateId: row.id,
       requestId: row.requestId,
       sections: args.sections,
-    });
+    }, { requireV2: leasesOn && needsPaid });
+    if (paidParsed.v === 2) await enforcePaidApprovalOrganization(deps, paidParsed);
     assertPlanDigestMatches(paidParsed, args.sections, plan.totals);
     if (paidParsed.planDigest !== planDigest) fail(409, "برنامهٔ تکمیل نسبت به زمان تأیید تغییر کرده است");
   }
@@ -111,15 +155,33 @@ export async function enqueueCandidateEnrichment(
     if (args.paidApprovalToken && paidParsed) {
       await reservePaidApproval(tx as unknown as Db, args.paidApprovalToken, paidParsed, job.id, planDigest);
     }
+    if (leasesOn) {
+      await ensureSectionRunsQueued(tx as unknown as Db, {
+        candidateId: row.id,
+        sections: args.sections,
+        inputHash: planDigest,
+        jobId: job.id,
+      });
+    }
     return job.id;
   });
 
-  void processEnrichmentJob(deps, jobId).catch((e) => console.error("enrichment job failed", e));
+  void kickEnrichmentWorker(deps);
   return jobId;
 }
 
-async function persistCandidateFacts(deps: AppDeps, candidateId: number, patch: Record<string, unknown>) {
+async function persistCandidateFacts(
+  deps: AppDeps,
+  candidateId: number,
+  patch: Record<string, unknown>,
+  fence?: { runId: number; worker: string; fenceToken: string },
+) {
   await deps.db.transaction(async (tx) => {
+    if (fence) {
+      const { assertSectionRunFence } = await import("./section-lease");
+      const ok = await assertSectionRunFence(tx as unknown as Db, fence.runId, fence.worker, fence.fenceToken);
+      if (!ok) return;
+    }
     const [row] = await tx.select({ facts: discoveryCandidates.facts, score: discoveryCandidates.score }).from(discoveryCandidates)
       .where(eq(discoveryCandidates.id, candidateId)).for("update");
     if (!row) return;
@@ -145,15 +207,48 @@ export async function processEnrichmentJob(deps: AppDeps, jobId: number): Promis
 
   const cRow: CandidateRow = { ...row, facts: (row.facts ?? {}) as Record<string, unknown> };
   const ctx = await loadEnrichmentContext(deps, cRow);
+  const planForLease = buildEnrichmentCompletionPlan(ctx, ck.sections);
+  const leasesOn = await isEnrichmentSectionLeasesEnabled(deps);
+  if (leasesOn) await reclaimExpiredSectionRuns(deps.db);
+
   const paid = ck.paidToken
-    ? verifyPaidApprovalToken(deps, ck.paidToken, { userId: ck.userId, candidateId: ck.candidateId, requestId: ck.requestId, sections: ck.sections })
+    ? verifyPaidApprovalToken(deps, ck.paidToken, { userId: ck.userId, candidateId: ck.candidateId, requestId: ck.requestId, sections: ck.sections }, {
+      requireV2: leasesOn,
+    })
     : null;
+  if (paid?.v === 2) await enforcePaidApprovalOrganization(deps, paid);
+
+  const worker = enrichmentWorkerId();
+  const sectionLeases = new Map<string, import("./section-lease").SectionRunRow>();
+  if (leasesOn) {
+    const inputHash = buildEnrichmentPlanDigest(ck.sections, buildEnrichmentCompletionPlan(ctx, ck.sections).totals);
+    await ensureSectionRunsQueued(deps.db, { candidateId: ck.candidateId, sections: ck.sections, inputHash, jobId });
+    for (const section of ck.sections) {
+      const assess = planForLease.sections.find((s) => s.id === section);
+      if (assess?.completeness === "complete" && !ck.force) continue;
+      const block = await sectionRunBlocksLeaseClaim(deps.db, ck.candidateId, section);
+      if (block === "done" && !ck.force) continue;
+      if (block === "uncertain") continue;
+      const claim = await claimSectionRunForCandidate(deps.db, worker, ck.candidateId, section);
+      if (!claim) {
+        if (assess?.completeness === "complete" && !ck.force) continue;
+        if ((await sectionRunBlocksLeaseClaim(deps.db, ck.candidateId, section)) === "uncertain") continue;
+        fail(409, `بخش «${section}» اکنون قابل claim نیست`);
+      }
+      sectionLeases.set(section, claim);
+    }
+  }
 
   const ctrl = new AbortController();
   const pollCancel = setInterval(async () => {
     const [j] = await deps.db.select({ cancelRequested: discoveryJobs.cancelRequested }).from(discoveryJobs).where(eq(discoveryJobs.id, jobId));
     if (j?.cancelRequested) ctrl.abort();
     await deps.db.update(discoveryJobs).set({ heartbeatAt: new Date() }).where(eq(discoveryJobs.id, jobId));
+    if (leasesOn) {
+      for (const lease of sectionLeases.values()) {
+        await heartbeatSectionRun(deps.db, lease.id, worker, lease.fenceToken);
+      }
+    }
   }, 500);
 
   try {
@@ -165,13 +260,29 @@ export async function processEnrichmentJob(deps: AppDeps, jobId: number): Promis
       signal: ctrl.signal,
       jobId,
       requestId: ck.requestId,
+      sectionLeases: leasesOn ? sectionLeases : undefined,
+      persistFacts: async (patch) => {
+        const lease = sectionLeases.values().next().value;
+        await persistCandidateFacts(deps, ck.candidateId, patch, lease ? { runId: lease.id, worker, fenceToken: lease.fenceToken } : undefined);
+      },
     });
     ck.sectionResults = result.sections;
     let facts = result.facts;
     if (ck.rescore && !ctrl.signal.aborted) {
       facts = await rescoreCandidateFromEvidence(deps, { ...cRow, facts });
     }
-    await persistCandidateFacts(deps, ck.candidateId, facts);
+    const primaryLease = sectionLeases.values().next().value;
+    if (!leasesOn) await persistCandidateFacts(deps, ck.candidateId, facts);
+    else if (primaryLease) await persistCandidateFacts(deps, ck.candidateId, facts, { runId: primaryLease.id, worker, fenceToken: primaryLease.fenceToken });
+    if (leasesOn) {
+      for (const section of ck.sections) {
+        const lease = sectionLeases.get(section);
+        if (!lease) continue;
+        const st = result.sections[section]?.status;
+        const terminal = st === "done" ? "done" : st === "failed" ? "failed" : st === "cancelled" ? "cancelled" : st === "skipped" ? "done" : "failed";
+        await finishSectionRun(deps.db, lease.id, worker, lease.fenceToken, terminal as "done" | "failed" | "cancelled", result.sections[section]?.error ?? null);
+      }
+    }
     await deps.db.update(discoveryJobs).set({
       status: ctrl.signal.aborted ? "cancelled" : "done",
       finishedAt: new Date(),
@@ -180,6 +291,11 @@ export async function processEnrichmentJob(deps: AppDeps, jobId: number): Promis
     }).where(eq(discoveryJobs.id, jobId));
     await finalizePaidToken(deps, ck.paidToken, ctrl.signal.aborted ? "released" : "consumed");
   } catch (e) {
+    if (leasesOn) {
+      for (const lease of sectionLeases.values()) {
+        await finishSectionRun(deps.db, lease.id, worker, lease.fenceToken, ctrl.signal.aborted ? "cancelled" : "failed", e instanceof Error ? e.message : String(e));
+      }
+    }
     await deps.db.update(discoveryJobs).set({
       status: "failed",
       finishedAt: new Date(),

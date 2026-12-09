@@ -10,7 +10,6 @@ import { PRIORITY_LABELS, stageById, isActivePipelineLead, faNum, requestInfoGap
 import { api, ApiError } from "../lib/api";
 import { useConfirm } from "./ConfirmDialog";
 import { useApp } from "../lib/store";
-import { SourceLogo } from "./SourceLogos";
 import { NeedMoreInfo } from "./RequestExtras";
 import { Chip, Combobox, PRIORITY_TONE, Drawer, EmptyHint, FormActions, HoverTip, ListSkeleton, Modal } from "./ui";
 import { ScoringRunPanel, emptyOverrides, hasOverrides, useEffectiveConfig } from "./ScoringRunPanel";
@@ -38,8 +37,8 @@ import { DiscoveryShortageModal } from "./DiscoveryShortageModal";
 import { shouldAutoOpenShortageModal, type ShortageJobView } from "@triboon/shared";
 import { DiscoverySupplierInsights } from "./DiscoverySupplierInsights";
 import { SupplierIntelligenceProfile } from "./supplier-intelligence/SupplierIntelligenceProfile";
-import { SupplierMetricRing } from "./supplier-intelligence/SupplierMetricRing";
-import { resolveNeedFitDisplay, resolveFamilyMetricDisplay, buildStructuredRecommendationReason, scoreCoverageFromBreakdown } from "@triboon/shared";
+import { SupplierScoreTriplet } from "./supplier-intelligence/SupplierScoreTriplet";
+import { buildStructuredRecommendationReason, scoreCoverageFromBreakdown } from "@triboon/shared";
 
 type WebCand = WebState["candidates"][number];
 type AddedCand = WebState["added"][number];
@@ -169,11 +168,31 @@ export default function Discovery() {
   });
 
   // صف نتایج «کشف از وب» همین‌جا خوانده می‌شود تا با تأمین‌کننده‌های داخلی در یک فهرست بیاید
+  const [networkOnline, setNetworkOnline] = useState(() => typeof navigator === "undefined" || navigator.onLine);
+  useEffect(() => {
+    const up = () => {
+      setNetworkOnline(true);
+      if (requestId) void qc.invalidateQueries({ queryKey: ["discovery", requestId] });
+    };
+    const down = () => setNetworkOnline(false);
+    window.addEventListener("online", up);
+    window.addEventListener("offline", down);
+    return () => { window.removeEventListener("online", up); window.removeEventListener("offline", down); };
+  }, [requestId, qc]);
   const web = useQuery({
     queryKey: ["discovery", requestId],
     queryFn: () => api<WebState>(`/discovery/${requestId}`),
     enabled: !!requestId,
-    refetchInterval: (query) => { const d = query.state.data; return d?.job?.status === "running" || d?.job?.status === "queued" ? 1000 : d?.candidates.some((c) => c.profile?.status === "pending") ? 2500 : d?.job?.status === "waiting_agent" ? 5000 : false; },
+    refetchInterval: (query) => {
+      if (typeof navigator !== "undefined" && !navigator.onLine) return false;
+      const d = query.state.data;
+      const fails = query.state.fetchFailureCount ?? 0;
+      const backoff = 1 + Math.min(4, fails) * 0.35;
+      if (d?.job?.status === "running" || d?.job?.status === "queued") return Math.round(1000 * backoff);
+      if (d?.candidates.some((c) => c.profile?.status === "pending")) return Math.round(2500 * backoff);
+      if (d?.job?.status === "waiting_agent") return Math.round(5000 * backoff);
+      return false;
+    },
   });
   const scoringPreviewCandidate = useMemo(() => {
     const cand = (web.data?.candidates ?? []).find((c) => (c.breakdown?.filter((b) => !b.skipped && b.value != null).length ?? 0) >= 2);
@@ -613,16 +632,23 @@ export default function Discovery() {
       )}
 
       {showWorkspace && requestId && (
-        <WebDiscovery
-          requestId={requestId}
-          autoPrepare={prepareRequestId.current === requestId}
-          profileId={eff.profile?.id ?? null}
-          overrides={overrides}
-          q={web}
-          historyReportJobId={historyReportJobId}
-          onHistoryReportConsumed={() => setHistoryReportJobId(null)}
-          onScrollToResults={() => document.getElementById("discovery-results")?.scrollIntoView({ behavior: "smooth", block: "start" })}
-        />
+        <>
+          {!networkOnline && (
+            <p role="status" className="rounded-2xl border border-gold/30 bg-gold/10 px-4 py-2.5 text-[11px] font-bold leading-6 text-gold-deep">
+              اتصال اینترنت قطع است؛ آخرین وضعیت کشف روی صفحه باقی می‌ماند. با وصل شدن دوباره، به‌روزرسانی ادامه می‌یابد.
+            </p>
+          )}
+          <WebDiscovery
+            requestId={requestId}
+            autoPrepare={prepareRequestId.current === requestId}
+            profileId={eff.profile?.id ?? null}
+            overrides={overrides}
+            q={web}
+            historyReportJobId={historyReportJobId}
+            onHistoryReportConsumed={() => setHistoryReportJobId(null)}
+            onScrollToResults={() => document.getElementById("discovery-results")?.scrollIntoView({ behavior: "smooth", block: "start" })}
+          />
+        </>
       )}
 
       {/* فهرست واحد: تأمین‌کنندهٔ داخلی و نتیجهٔ کشف از وب با یک کارت و یک دکمهٔ «افزودن به پایپ‌لاین» */}
@@ -722,8 +748,8 @@ export default function Discovery() {
               const pipeRich = !!(sid && (web.data?.supplierContext?.pipelineBySupplier[sid]?.length ?? 0) > 0);
               const showPipeChip = inPipe !== null && !pipeRich;
               return (
-                <article key={it.key} className={`glass flex flex-col gap-2.5 rounded-2xl p-3.5 transition ${it.kind === "hidden" ? "opacity-85 ring-1 ring-navy/12" : it.kind === "rejected" ? "bg-rose-soft/[0.07] opacity-80 ring-1 ring-rose-soft/30" : inPipe !== null ? "bg-growth/[0.08] ring-1 ring-growth/35" : freshRun ? "bg-mint/[0.09] ring-1 ring-mint/45 dark:bg-mint/[0.12] dark:ring-mint/35" : on ? "ring-2 ring-mint/50" : ""}`}>
-                  <div className="flex items-start gap-3">
+                <article key={it.key} className={`glass flex flex-col gap-3 rounded-2xl p-3.5 transition ${it.kind === "hidden" ? "opacity-85 ring-1 ring-navy/12" : it.kind === "rejected" ? "bg-rose-soft/[0.07] opacity-80 ring-1 ring-rose-soft/30" : inPipe !== null ? "bg-growth/[0.08] ring-1 ring-growth/35" : freshRun ? "bg-mint/[0.09] ring-1 ring-mint/45 dark:bg-mint/[0.12] dark:ring-mint/35" : on ? "ring-2 ring-mint/50" : ""}`}>
+                  <div className="flex items-start gap-2.5">
                   {it.kind === "hidden" ? (
                     <span title="حذف‌شده از نتایج" className="grid size-6 shrink-0 place-items-center rounded-lg bg-navy/10 text-mist"><EyeOff size={14} /></span>
                   ) : it.kind === "rejected" ? (
@@ -782,78 +808,52 @@ export default function Discovery() {
                           {it.c.profile?.status === "pending" && <span className="inline-flex shrink-0 items-center gap-1 text-[10px] font-extrabold text-vio" aria-live="polite"><Loader2 size={10} className="animate-spin motion-reduce:animate-none" /> در حال تحقیق</span>}
                         </div>
                         {(it.c.name !== it.c.domain || it.c.city) && <div className="mt-0.5 truncate text-[11px] font-bold text-mist">{it.c.name !== it.c.domain ? it.c.name : ""}{it.c.name !== it.c.domain && it.c.city ? " · " : ""}{it.c.city}</div>}
-                        <div className="mt-1.5 flex flex-wrap items-center gap-1">
+                        <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[10px] font-bold text-mist">
                           {"origin" in it.c && it.c.origin && <Chip tone={it.c.origin === "this_run_web" ? "mint" : it.c.origin === "prior_run" ? "gold" : "mist"}>{DISCOVERY_ORIGIN_CARD_LABEL[it.c.origin]}</Chip>}
-                          {"runAt" in it.c && it.c.runAt && it.c.origin !== "internal" && (it.c.origin === "prior_run" || jobFilter != null) && (
-                            <HoverTip text={it.c.runByName ? `کشف‌کننده: ${it.c.runByName}` : "زمان این اجرای کشف"}>
-                              <span><Chip tone="mist">{fmtRunAt(it.c.runAt) ?? ""}</Chip></span>
-                            </HoverTip>
-                          )}
-                          {it.c.existing && it.c.origin !== "internal" && (it.c.barterWith.length ? <BarterBadges barterWith={it.c.barterWith} compact /> : <Chip tone="mist">موجود در CRM</Chip>)}
-                          {it.c.source.split("+").filter((src) => src !== "internal" && src !== "history").map((src) => (
-                            <span key={src} className="inline-flex max-w-full items-center gap-1 rounded-md bg-surface/70 px-1.5 py-0.5 text-[10px] font-bold text-mist"><SourceLogo source={src === "serpapi" ? "google" : src} size={11} /><span className="truncate">{sourceLabel(src)}</span></span>
-                          ))}
+                          {inPipe !== null && !pipeRich && <Chip tone="growth">پایپ‌لاین{inPipe ? ` · ${inPipe}` : ""}</Chip>}
+                          {it.c.existing && it.c.origin !== "internal" && (it.c.barterWith.length ? <BarterBadges barterWith={it.c.barterWith} compact /> : null)}
                           {it.c.evidenceReview?.status === "needs_review" && <Chip tone="gold">نیازمند بررسی</Chip>}
-                          {it.score === 0 && <span className="truncate text-[10px] font-extrabold text-rose-deep" title={it.c.aiReason ?? undefined}>{it.c.aiReason?.startsWith("رد شد") || it.c.aiReason?.startsWith("زیر حداقل") ? it.c.aiReason : "داده کافی برای امتیاز نبود"}</span>}
+                          {it.c.score === 0 && <span className="text-rose-deep" title={it.c.aiReason ?? undefined}>{it.c.aiReason?.startsWith("رد شد") || it.c.aiReason?.startsWith("زیر حداقل") ? it.c.aiReason : "امتیاز نامشخص"}</span>}
+                          {(() => {
+                            const srcs = it.c.source.split("+").filter((src) => src !== "internal" && src !== "history");
+                            if (!srcs.length) return null;
+                            const title = srcs.map(sourceLabel).join("، ");
+                            return <HoverTip text={title}><span className="cursor-help underline decoration-dotted">{faNum(srcs.length)} منبع</span></HoverTip>;
+                          })()}
+                          {"runAt" in it.c && it.c.runAt && it.c.origin === "prior_run" && (
+                            <span className="text-mist">{fmtRunAt(it.c.runAt)}</span>
+                          )}
                         </div>
                       </>
                     )}
                   </button>
                   <DiscoveryResultMenu title={cardName} items={menuItems} />
-                  <div className="flex shrink-0 flex-col items-center gap-0.5">
-                    {(() => {
-                      const nf = it.kind === "web" ? resolveNeedFitDisplay(it.c.discoveryScores, it.score) : { score: it.score > 0 ? it.score : null, label: it.score > 0 ? faNum(it.score) : "نامشخص", showRing: it.score > 0, legacyOperationalScore: it.score, usesV3NeedFit: false };
-                      const seo =
-                        it.kind === "web"
-                          ? resolveFamilyMetricDisplay(
-                              it.c.discoveryScores?.scoreFamilies?.seoHealth,
-                              it.c.discoveryScores?.seoHealthScore ?? null,
-                              it.c.discoveryScores?.seoHealthStatus ?? "unknown",
-                              it.c.discoveryScores?.scoreFamilies?.scoringEngineVersion ?? null,
-                            )
-                          : null;
-                      const sales =
-                        it.kind === "web"
-                          ? resolveFamilyMetricDisplay(
-                              it.c.discoveryScores?.scoreFamilies?.salesOpportunity,
-                              it.c.discoveryScores?.salesOpportunityScore ?? null,
-                              it.c.discoveryScores?.salesOpportunityStatus ?? "unknown",
-                              it.c.discoveryScores?.scoreFamilies?.scoringEngineVersion ?? null,
-                            )
-                          : null;
-                      return (
-                        <>
-                          <SupplierMetricRing score={nf.showRing ? nf.score : null} fallbackLabel={nf.label} size={44} stroke={4} caption="تطابق نیاز" />
-                          {it.kind === "web" && it.c.discoveryScores && web.data?.features?.seoInsightsPhase2 && (
-                            <div className="mt-1 space-y-0.5 text-center text-[8px] font-extrabold leading-3 text-mist">
-                              <div className="text-sky">سئو {seo!.label}</div>
-                              <div className="text-vio">فروش {sales!.label}</div>
-                            </div>
-                          )}
-                        </>
-                      );
-                    })()}
-                    {it.kind === "web" && it.c.breakdown && scoreCoverageFromBreakdown(it.c.breakdown).lowData && (
-                      <Chip tone="gold">داده محدود</Chip>
-                    )}
-                    {it.kind === "web" && !it.c.aiReason?.startsWith("رد") && (() => {
-                      const r = buildStructuredRecommendationReason(it.c.breakdown);
-                      return r ? <p className="mt-1 line-clamp-2 max-w-[5.5rem] text-center text-[8.5px] font-bold leading-3.5 text-mist sm:max-w-[7rem] sm:text-[9px]" title={r}>{r}</p> : null;
-                    })()}
-                    {hasStoredScoreBreakdown(it) && it.kind !== "rejected" && it.kind !== "added" && (
-                      <HoverTip text="جزئیات امتیاز و معیارها">
-                        <button
-                          type="button"
-                          aria-label="جزئیات امتیاز"
-                          onClick={(e) => { e.stopPropagation(); setDetail(it); }}
-                          className="mt-0.5 grid size-7 place-items-center rounded-full text-mist/80 transition hover:bg-surface hover:text-vio"
-                        >
-                          <BarChart3 size={13} strokeWidth={2.25} />
-                        </button>
-                      </HoverTip>
-                    )}
                   </div>
-                  </div>
+                  {it.kind === "web" && !it.c.aiReason?.startsWith("رد") && (() => {
+                    const r = buildStructuredRecommendationReason(it.c.breakdown);
+                    return r ? <p className="line-clamp-2 text-[10.5px] font-bold leading-5 text-navy/80">{r}</p> : null;
+                  })()}
+                  {it.kind === "web" ? (
+                    <SupplierScoreTriplet
+                      legacyScore={it.score}
+                      discoveryScores={it.c.discoveryScores}
+                      seoPhase2={!!web.data?.features?.seoInsightsPhase2}
+                    />
+                  ) : it.kind === "internal" ? (
+                    <SupplierScoreTriplet legacyScore={it.score} seoPhase2={false} />
+                  ) : null}
+                  {it.kind === "web" && it.c.breakdown && scoreCoverageFromBreakdown(it.c.breakdown).lowData && (
+                    <p className="text-[10px] font-bold text-gold-deep">پوشش دادهٔ امتیاز محدود است — جزئیات در نمای امتیازدهی</p>
+                  )}
+                  {hasStoredScoreBreakdown(it) && it.kind !== "rejected" && it.kind !== "added" && (
+                    <button
+                      type="button"
+                      onClick={() => setDetail(it)}
+                      className="btn-ghost w-full justify-center py-1.5 text-[10.5px] font-extrabold text-vio"
+                    >
+                      <BarChart3 size={13} /> جزئیات و امتیازدهی
+                    </button>
+                  )}
                   {it.kind !== "rejected" && it.kind !== "hidden" && (
                     <DiscoverySupplierInsights
                       domain={cardDomain}
@@ -1241,6 +1241,9 @@ function WebDiscovery({
   /** مرحلهٔ عبارت‌ها در مودال: ذخیره و برآورد دوباره (عبارت‌ها روی ساخت عبارت و هزینه اثر دارند). */
   const savePhrasesAndReplan = async () => {
     await saveQueries();
+    const normalized = queryText.trim();
+    const fromPlan = (plan?.queries ?? []).join("\n").trim();
+    if (plan && (normalized === fromPlan || normalized === savedQueries.trim())) return plan;
     await qc.invalidateQueries({ queryKey: ["discovery", requestId] });
     return api<DiscoveryPlanDto>(`/discovery/${requestId}/plan`, { method: "POST", body: planBody() });
   };
@@ -1274,7 +1277,10 @@ function WebDiscovery({
   });
   const suggestAppend = useMutation({
     mutationFn: (existing: string[]) => callSuggest("append_one", existing),
-    onSuccess: (r) => { if (r.source === "ai") setUsedModel(r.model ?? null); },
+    onSuccess: (r) => {
+      if (r.source === "ai") setUsedModel(r.model ?? null);
+      if (!r.added?.length) toast(r.reason ?? "عبارت تازه‌ای پیشنهاد نشد؛ ردیف خالی اضافه نمی‌شود", "info");
+    },
     onError: (e) => toast(e instanceof ApiError ? e.message : "ساخت عبارت انجام نشد", "danger"),
   });
   const [queryUsage, setQueryUsage] = useState<PhrasesCtl["queryUsage"]>(null);

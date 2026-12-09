@@ -9,6 +9,8 @@ import {
 } from "@triboon/shared";
 
 export interface PhrasesCtl {
+  /** پیام خطا/ناموفق بودن آخرین append_one (برای toast) */
+  appendOneError?: string | null;
   text: string;
   setText: (t: string) => void;
   model: string | null;
@@ -68,7 +70,7 @@ export function PhraseEditor({ ctl, autoFocus = false }: { ctl: PhrasesCtl; auto
     const existing = boxes.map((b) => b.trim()).filter(Boolean);
     if (!ctl.suggestAppendOne) { addEmpty(at); return; }
     const phrase = await ctl.suggestAppendOne(existing);
-    if (!phrase) { addEmpty(at); return; }
+    if (!phrase?.trim()) return;
     const trimmed = boxes.map((b) => b.trim());
     const next = trimmed.every(Boolean) ? [...trimmed, phrase] : [...existing, phrase];
     write(next.slice(0, MAX_PHRASES));
@@ -170,11 +172,17 @@ export function PhraseEditor({ ctl, autoFocus = false }: { ctl: PhrasesCtl; auto
         })}
       </ul>
 
-      <button type="button" onClick={() => void addWithAi(boxes.length)} disabled={boxes.length >= MAX_PHRASES || ctl.suggestingAppend}
-        className="btn-ghost px-3 py-1 text-[11px] disabled:opacity-50">
-        {ctl.suggestingAppend ? <Loader2 size={12} className="animate-spin" /> : <Plus size={12} />}
-        {ctl.suggestAppendOne ? "افزودن عبارت با AI" : "افزودن عبارت"}
-      </button>
+      <div className="flex flex-wrap gap-2">
+        <button type="button" onClick={() => addEmpty(boxes.length)} disabled={boxes.length >= MAX_PHRASES || ctl.suggestingAppend}
+          className="btn-ghost px-3 py-1.5 text-[11px] disabled:opacity-50">
+          <Plus size={12} /> افزودن دستی
+        </button>
+        <button type="button" onClick={() => void addWithAi(boxes.length)} disabled={boxes.length >= MAX_PHRASES || ctl.suggestingAppend || ctl.suggesting}
+          className="btn-ghost px-3 py-1.5 text-[11px] disabled:opacity-50">
+          {ctl.suggestingAppend ? <Loader2 size={12} className="animate-spin" /> : <Sparkles size={12} />}
+          افزودن با AI
+        </button>
+      </div>
 
       <div className="flex flex-col gap-1 text-[10.5px] font-bold text-mist">
         {ctl.usedModel && <span>آخرین پیشنهاد با مدل <span dir="ltr" className="font-extrabold text-navy">{ctl.usedModel}</span></span>}

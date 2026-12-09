@@ -1,7 +1,14 @@
 #!/usr/bin/env node
 /** Final Release Gate — Browser QA با Mock API (بدون هزینهٔ واقعی). */
 import { chromium, devices } from "playwright";
+import { execSync } from "node:child_process";
+import { mkdirSync } from "node:fs";
+import { join, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
 import { ME, REQUEST_DETAIL, REQUEST_ITEM, SCORING_PROFILE, CATALOG, LONG_QUERIES, SCENARIOS } from "./discovery-panel-fixtures.mjs";
+
+const shotDir = process.env.AUDIT_OUT ?? join(process.cwd(), "ux-audit-out", "shots", "final-release-gate");
+mkdirSync(shotDir, { recursive: true });
 
 const base = process.env.AUDIT_BASE ?? "http://127.0.0.1:5175";
 const problems = [];
@@ -39,8 +46,7 @@ function professionalPlan(step = "phrases") {
       usdMax: 0.28,
       usdMin: 0.07,
       basis: "price",
-      items: [{ label: "جست‌وجو Serper", usd: 0.009 }],
-      provider: "ai.starimg",
+      items: [{ step: "search:serper", label: "جست‌وجو Serper", model: "serper", calls: 9, usd: 0.009 }],
     },
     searchCredits: { estimate: 18, discovery: 9, offpage: 3, visibility: 3, brand: 2, retry: 1, remaining: 1400 },
     dailyCapRemainingUsd: 4.87,
@@ -102,12 +108,14 @@ function liveRunningPayload() {
   };
 }
 
-async function installBaseMocks(page, { discoveryGet, planHandler, startCountRef, discoveryGetCountRef }) {
+async function installBaseMocks(page, { discoveryGet, planHandler, startCountRef, discoveryGetCountRef, beforeDefault }) {
   await page.route("**/api/**", async (route) => {
     const url = new URL(route.request().url());
     const path = url.pathname.replace(/^.*\/api/, "");
     const method = route.request().method();
     const qs = url.search;
+
+    if (beforeDefault?.(path, method, route)) return;
 
     if (path === "/auth/me") return route.fulfill(json(ME));
     if (path === "/auth/login" && method === "POST") return route.fulfill(json(ME));
@@ -267,15 +275,15 @@ async function qaDiscoveryPhrases(browser, label, mobile) {
   const page = await ctx.newPage();
   const noop = { n: 0 };
   await installBaseMocks(page, {
-    discoveryGet: () => ({ mode: "builtin", searchQueries: LONG_QUERIES, job: null, candidates: [], rejected: [], added: [] }),
+    discoveryGet: () => ({ mode: "builtin", searchQueries: LONG_QUERIES.slice(0, 9), job: null, candidates: [], rejected: [], added: [] }),
     planHandler: () => professionalPlan(),
     startCountRef: noop,
     discoveryGetCountRef: noop,
   });
-  await page.goto(`${base}/discovery?request=252`);
+  await page.goto(`${base}/discovery?request=252`, { waitUntil: "networkidle" });
   await page.waitForSelector("text=کشف از وب", { timeout: 20_000 });
   await page.getByRole("button", { name: /شروع کشف/ }).click();
-  await page.waitForSelector("text=با چه عبارت", { timeout: 15_000 });
+  await page.waitForSelector("text=حالت کشف و عبارت", { timeout: 15_000 });
   const planDlg = page.getByRole("dialog", { name: "آماده‌سازی کشف هوشمند" });
   if (await planDlg.getByText(/Serper\/Google:/).isVisible().catch(() => false)) ok(`${label}: مودال عبارت — Google و تعداد عبارت`);
   else fail(`${label}: Serper/Google در مرحله عبارت نیست`);
@@ -287,19 +295,19 @@ async function qaDiscoveryCost(browser, label, mobile) {
   const page = await ctx.newPage();
   const noop = { n: 0 };
   await installBaseMocks(page, {
-    discoveryGet: () => SCENARIOS.failed(),
+    discoveryGet: () => ({ mode: "builtin", searchQueries: LONG_QUERIES.slice(0, 9), job: null, candidates: [], rejected: [], added: [] }),
     planHandler: () => professionalPlan(),
     startCountRef: noop,
     discoveryGetCountRef: noop,
   });
-  await page.goto(`${base}/discovery?request=252`);
+  await page.goto(`${base}/discovery?request=252`, { waitUntil: "networkidle" });
   await page.waitForSelector("text=کشف از وب", { timeout: 20_000 });
-  await page.getByRole("alert").getByText(/خطا دادند|نتیجه‌ای نداشت/).waitFor({ timeout: 15_000 });
-  const fixBtn = page.getByRole("button", { name: /انتخاب مدل دیگر/ });
-  if (!(await fixBtn.count())) { fail(`${label}: دکمهٔ رفع خطای کشف نیست`); await ctx.close(); return; }
-  await fixBtn.click();
+  await page.getByRole("button", { name: /شروع کشف/ }).click();
+  await page.waitForSelector("text=حالت کشف و عبارت", { timeout: 15_000 });
   const costDlg = page.getByRole("dialog", { name: "آماده‌سازی کشف هوشمند" });
-  await costDlg.getByText(/هزینهٔ احتمالی این کشف|کشف آماده است/).waitFor({ timeout: 20_000 });
+  const cont = costDlg.getByRole("button", { name: /ادامه به تأیید هزینه/ });
+  await cont.click();
+  await costDlg.getByText("تأیید هزینه و شروع کشف").waitFor({ timeout: 25_000 });
   const costModeRadios = costDlg.getByRole("radio", { name: /سریع|استاندارد|حرفه‌ای/ });
   if ((await costModeRadios.count()) === 0) ok(`${label}: حذف ModePicker تکراری در مودال هزینه`);
   else fail(`${label}: ModePicker تکراری در هزینه (${await costModeRadios.count()})`);
@@ -310,7 +318,112 @@ async function qaDiscoveryCost(browser, label, mobile) {
   else fail(`${label}: details هزینه نیست`);
   if (await costDlg.getByRole("button", { name: /تأیید بودجه|شروع کشف/ }).count()) ok(`${label}: فوتر ثابت مودال هزینه`);
   else fail(`${label}: دکمه شروع در فوتر نیست`);
+  if (!mobile) await page.screenshot({ path: join(shotDir, `discovery-cost-${label}.png`) });
   await ctx.close();
+}
+
+/** نتایج + Drawer جزئیات — همان شکل دادهٔ supplier-intelligence-qa */
+const MOCK_CANDIDATE = {
+  id: 9001,
+  jobId: 1,
+  origin: "this_run_web",
+  name: "پارسی کاغذ",
+  domain: "pars-kaghaz.ir",
+  city: "تهران",
+  source: "google",
+  score: 78,
+  aiReason: "یادداشت مدل — نباید دلیل اصلی باشد",
+  breakdown: [
+    { id: "pm", kind: "product_match", label: "تطابق محصول", mode: "bonus", weight: 40, value: 0.85, points: 34, note: "محصول دقیق در کاتالوگ", skipped: false },
+  ],
+  discoveryScores: {
+    seoHealthScore: 62,
+    seoHealthStatus: "ok",
+    salesOpportunityScore: 55,
+    salesOpportunityStatus: "provisional",
+    analysisCoverage: 0.72,
+    analysisConfidence: 0.68,
+    scoreFamilies: {
+      scoringEngineVersion: "v3",
+      needFit: { displayScore: 81, rawScore: 81, confidence: 0.74, status: "ok", weightedCoverage: 0.8, validWeightedCoverage: 0.75, measuredCount: 3, applicableCount: 4, criteriaBreakdown: [], evidenceSources: [], computedAt: "2026-06-01T12:00:00Z", engineVersion: "v3" },
+      seoHealth: { displayScore: 62, rawScore: 62, confidence: 0.65, status: "ok", weightedCoverage: 0.7, validWeightedCoverage: 0.65, measuredCount: 2, applicableCount: 4, criteriaBreakdown: [], evidenceSources: [], computedAt: "2026-06-01T12:00:00Z", engineVersion: "v3" },
+      salesOpportunity: { displayScore: 55, rawScore: 52, confidence: 0.6, status: "provisional", weightedCoverage: 0.5, validWeightedCoverage: 0.45, measuredCount: 2, applicableCount: 4, criteriaBreakdown: [], evidenceSources: [], computedAt: "2026-06-01T12:00:00Z", engineVersion: "v3" },
+      legacyNeedMatchScore: 78,
+      legacyConfidence: 0.9,
+      excluded: false,
+      excludedReason: null,
+      snapshot: { scoringEngineVersion: "v3", needFitEngineVersion: "v3", seoHealthEngineVersion: "v3", salesOpportunityEngineVersion: "v3", thresholds: {}, seoWeights: {}, disabledSeoDiscovery: [] },
+    },
+  },
+  profile: { domain: "pars-kaghaz.ir", status: "done", summary: "عمده‌فروش لوازم تحریر", activity: "پخش کاغذ", phones: ["02188776655"], emails: [], socials: [], addresses: [], sources: [], updatedAt: new Date().toISOString(), foundedYear: null },
+  existing: false,
+  barterWith: [],
+  openPageScore: null,
+  brokenLinkCheck: null,
+};
+
+const RESULTS_DISCOVERY_PAYLOAD = {
+  mode: "builtin",
+  features: { seoInsightsPhase2: true, seoInsightsPhase3: true, scoringEngineV3: true, openPageScoreEnabled: true },
+  defaultQueryModel: null,
+  searchQueries: REQUEST_DETAIL.searchQueries,
+  effectiveQueries: REQUEST_DETAIL.searchQueries.slice(0, 3),
+  groupCounts: { thisRun: 1, priorRun: 0, internal: 0, allPending: 1 },
+  job: null,
+  rejected: [],
+  added: [],
+  candidates: [MOCK_CANDIDATE],
+};
+
+async function installResultsMocks(page) {
+  await page.route("**/api/**", async (route) => {
+    const url = new URL(route.request().url());
+    const path = url.pathname.replace(/^.*\/api/, "");
+    const method = route.request().method();
+    if (path === "/auth/me") return route.fulfill(json(ME));
+    if (path === "/requests/252") return route.fulfill(json(REQUEST_DETAIL));
+    if (path === "/requests" && method === "GET") return route.fulfill(json([REQUEST_ITEM]));
+    if (path === "/requests/counts") return route.fulfill(json({ open: 1, unassigned: 0, mine: 1 }));
+    if (path === "/discovery/252") return route.fulfill(json(RESULTS_DISCOVERY_PAYLOAD));
+    if (path.match(/\/discovery\/252\/candidates\/9001\/enrichment/)) {
+      return route.fulfill(json({ enrichment: { sections: {}, discoveryScoreSnapshot: null }, plan: { sections: [], totals: { sectionsComplete: 0, freeOperations: 0, paidOperations: 0, maxRequests: 0 } }, activeRunId: null }));
+    }
+    if (path === "/scoring/profiles") return route.fulfill(json([SCORING_PROFILE]));
+    if (path === "/scoring/catalog") return route.fulfill(json(CATALOG));
+    if (path === "/scoring/preview" && method === "POST") return route.fulfill(json([]));
+    if (path === "/scoring/ai-models") return route.fulfill(json([]));
+    if (path === "/calls/queue") return route.fulfill(json({ due: [], later: [], fresh: [] }));
+    if (path === "/avatars") return route.fulfill(json([{ id: ME.id, name: ME.name, at: 1, photo: false, pick: 1 }]));
+    if (path === "/discovery/landing") return route.fulfill(json({ hasAny: true, lastRequestId: 252 }));
+    if (path === "/dev/status") return route.fulfill(json({ enabled: false }));
+    return route.fulfill(json({}, method === "GET" ? 404 : 204));
+  });
+}
+
+async function qaResultsTripletOnCard(browser) {
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const page = await ctx.newPage();
+  await installResultsMocks(page);
+  await page.goto(`${base}/discovery?request=252`, { waitUntil: "networkidle" });
+  await page.waitForSelector("text=pars-kaghaz.ir", { timeout: 25_000 });
+  if (await page.getByText("تطابق نیاز").first().isVisible().catch(() => false)) ok("desktop: SupplierScoreTriplet روی کارت");
+  else fail("desktop: triplet امتیاز روی کارت نیست");
+  await page.screenshot({ path: join(shotDir, "results-card-desktop.png") });
+  await ctx.close();
+}
+
+function qaSupplierDrawerScript() {
+  const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+  try {
+    execSync(`node scripts/supplier-intelligence-qa.mjs`, {
+      cwd: root,
+      env: { ...process.env, AUDIT_BASE: base, AUDIT_OUT: join(shotDir, "supplier-drawer") },
+      stdio: "pipe",
+    });
+    ok("Drawer جزئیات (supplier-intelligence-qa) — دسکتاپ/موبایل/تیره");
+  } catch (e) {
+    fail(`Drawer جزئیات (supplier-intelligence-qa): ${e.stderr?.toString?.() ?? e.message}`);
+  }
 }
 
 async function qaDiscoveryModals(browser) {
@@ -357,8 +470,10 @@ async function qaLiveProgressAndRefresh(browser) {
   try {
     await qaDiscoveryModals(browser);
     await qaLiveProgressAndRefresh(browser);
+    await qaResultsTripletOnCard(browser);
   } finally { await browser.close(); }
 }
+qaSupplierDrawerScript();
 
 if (problems.length) {
   console.error(`\nFAIL: ${problems.length} مورد`);

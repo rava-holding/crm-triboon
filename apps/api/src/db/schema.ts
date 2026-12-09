@@ -938,6 +938,49 @@ export const budgetReservations = pgTable("budget_reservations", {
   index("budget_reservations_scope_created_idx").on(t.scope, t.createdAt),
 ]);
 
+/** اجرای مستقل هر بخش enrichment — Claim/lease (v3.2 موج ۳) */
+export const enrichmentSectionRuns = pgTable("enrichment_section_runs", {
+  id: serial("id").primaryKey(),
+  candidateId: integer("candidate_id").notNull().references(() => discoveryCandidates.id, { onDelete: "cascade" }),
+  section: text("section").notNull(),
+  inputHash: text("input_hash").notNull(),
+  status: text("status").notNull().default("queued"),
+  owner: text("owner"),
+  fenceToken: uuid("fence_token"),
+  attempt: integer("attempt").notNull().default(0),
+  heartbeatAt: timestamp("heartbeat_at", { withTimezone: true }),
+  expiresAt: timestamp("expires_at", { withTimezone: true }),
+  notBefore: timestamp("not_before", { withTimezone: true }),
+  error: text("error"),
+  jobId: integer("job_id").references(() => discoveryJobs.id, { onDelete: "set null" }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  finishedAt: timestamp("finished_at", { withTimezone: true }),
+}, (t) => [
+  index("enrichment_section_runs_candidate_idx").on(t.candidateId),
+  index("enrichment_section_runs_job_idx").on(t.jobId),
+]);
+
+/** فهرست حسابرسی تماس‌های خارجی enrichment؛ کلید پول = budget_reservations.idempotency_key */
+export const enrichmentProviderCalls = pgTable("enrichment_provider_calls", {
+  id: serial("id").primaryKey(),
+  sectionRunId: integer("section_run_id").notNull().references(() => enrichmentSectionRuns.id, { onDelete: "cascade" }),
+  candidateId: integer("candidate_id").notNull(),
+  section: text("section").notNull(),
+  callIndex: integer("call_index").notNull(),
+  idempotencyKey: text("idempotency_key").notNull().unique(),
+  provider: text("provider"),
+  model: text("model"),
+  reservedUsd: numeric("reserved_usd", { precision: 12, scale: 6 }).notNull(),
+  dispatchState: text("dispatch_state").notNull().default("not_started"),
+  terminalState: text("terminal_state"),
+  dispatchedAt: timestamp("dispatched_at", { withTimezone: true }),
+  resultJson: jsonb("result_json").$type<unknown>(),
+  spentUsd: numeric("spent_usd", { precision: 12, scale: 6 }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  index("enrichment_provider_calls_section_run_idx").on(t.sectionRunId),
+]);
+
 /** مصرف یک‌بارهٔ مجوز عملیات پولی تکمیل کاندید */
 export const candidateEnrichmentPaidTokens = pgTable("candidate_enrichment_paid_tokens", {
   tokenHash: text("token_hash").primaryKey(),

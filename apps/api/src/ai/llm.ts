@@ -88,6 +88,8 @@ export async function pendingAiReservationUsd(db: Db, exceptKey?: string): Promi
 const LIGHT_AI_PURPOSES = new Set(["request_suggest", "query_gen", "clarify", "catalog_tag"]);
 /** جست‌وجوی وب با AI؛ fallback ناگهانی به مدل OpenRouter بدون وب‌سرچ ممنوع */
 const WEB_SEARCH_PURPOSES = new Set(["ai_search"]);
+/** امتیازدهی کشف؛ سوئیچ به OpenRouter/Haiku پس از خطای Provider ممنوع */
+const PROVIDER_STICKY_PURPOSES = new Set(["discovery_score", "model_compare"]);
 
 /** JSON را از پاسخ مدل بیرون می‌کشد (با یا بدون ‎```json). */
 export function parseJsonReply(text: string): unknown {
@@ -145,6 +147,7 @@ export async function chatJsonDetailed(deps: AppDeps, purpose: string, system: s
     const { noteProviderCircuitFailure } = await import("./provider-circuit");
     await noteProviderCircuitFailure(deps, provider.id, purpose, e.status, e.message);
     if (WEB_SEARCH_PURPOSES.has(purpose) && (e.blocked || e.status === 403 || e.status === 401)) throw e;
+    if (PROVIDER_STICKY_PURPOSES.has(purpose)) throw e;
     // همین درخواست بدون وقفه با OpenRouter تکرار می‌شود (opts.model اگر باشد شناسهٔ OpenRouter است)
     // opts.model اگر شناسهٔ خود ارائه‌دهنده است (مثل gpt-6-luna) روی OpenRouter وجود ندارد؛ در این حالت مدل پیش‌فرض OpenRouter استفاده می‌شود
     const fb = opts.model && Object.values(provider.models).includes(opts.model) ? { ...opts, model: undefined } : opts;

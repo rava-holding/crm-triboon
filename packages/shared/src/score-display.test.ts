@@ -26,15 +26,33 @@ describe("score-display", () => {
     const ai = used.find((b) => b.id === "ai_relevance" || b.kind === "ai")!;
     const sum = summarizeScoreCalculation(r.breakdown, r.score);
     expect(sum.reconstructionOk).toBe(true);
-    expect(pm.points + ai.points).toBeCloseTo(sum.sumBasePoints, 1);
-    expect(sum.adjustmentFactor).toBe(1);
-    expect(sum.unroundedComposite).toBeCloseTo(sum.sumBasePoints, 1);
+    const sumBase = sum.sumBasePoints!;
+    expect(pm.points! + ai.points!).toBeCloseTo(sumBase, 1);
+    expect(sum.adjustmentFactor).not.toBeNull();
+    expect(sum.adjustmentFactor!).toBe(1);
+    expect(sum.unroundedComposite!).toBeCloseTo(sumBase, 1);
     expect(r.score).toBe(sum.roundedFinal);
     expect(sum.roundedFinal).toBe(87);
     expect(pm.points).toBeCloseTo(52.5, 0.3);
     expect(ai.points).toBe(34.6);
     const fc = (p: number) => Math.round(p * (sum.adjustmentFactor ?? 1) * 10) / 10;
-    expect(fc(pm.points) + fc(ai.points)).toBeCloseTo(sum.sumBasePoints, 1);
+    expect(fc(pm.points!) + fc(ai.points!)).toBeCloseTo(sumBase, 1);
+  });
+
+  it("classifies computed criteria when note is missing", () => {
+    const item: BreakdownItem = {
+      id: "pm",
+      kind: "product_match",
+      label: "تطابق",
+      mode: "bonus",
+      weight: 10,
+      value: 0.8,
+      points: 8,
+      skipped: false,
+      note: "",
+    };
+    expect(classifyCriterionOutcome(item).category).toBe("computed");
+    expect(classifyCriterionOutcome({ ...item, note: undefined as unknown as string }).category).toBe("computed");
   });
 
   it("classifies skip reasons without guessing", () => {

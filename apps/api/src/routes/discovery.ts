@@ -4,6 +4,7 @@ import { Hono } from "hono";
 import { and, desc, eq, inArray, isNotNull, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { aiCriteria, applyOverrides, can, isDiscoveryLandingFresh, normalizeOpsQueryDomain, sanitizeConfig, squashKey, type BarterOrg, type ScoringOverrides, type SeoFacts, type SupplierDataSource, type SupplierEvidenceReview } from "@triboon/shared";
+import { applyBudgetReservationSettle } from "../discovery/budget-settle";
 import { barterRequests, companyProfiles, discoveryCandidates, discoveryJobs, discoverySourceRuns, leads, products, suppliers } from "../db/schema";
 import { assertCanManageDiscoveryResults, hideDiscoveryResults, hiddenDomainsForRequest, listHiddenDiscoveryResults, unhideDiscoveryByKeys } from "../lib/discovery-hide";
 import { fail, parseBody, type AppDeps, type AppEnv } from "../context";
@@ -171,11 +172,15 @@ export function discoveryRoutes(deps: AppDeps) {
       }
       await assertUsableSources(deps, runCfg);
       const seedQueries = resolveQueries(forQuery);
+      const pvStart = (await aiConfig(deps))?.provider ?? null;
+      const runModels = pvStart
+        ? { scoring: providerModel(pvStart, "main"), profile: providerModel(pvStart, "light") }
+        : (models?.scoring || models?.profile ? { scoring: models.scoring, profile: models.profile } : null);
       let jobId: number;
       try {
         jobId = await enqueueJob(db, {
           requestId, query: seedQueries[0] ?? forQuery.title, startedBy: c.var.user.id, profileId: enqueueProfileId, profileSnapshot: runCfg,
-          runModels: models?.scoring || models?.profile ? { scoring: models.scoring, profile: models.profile } : null,
+          runModels,
         });
       } catch (e) {
         if (e instanceof JobConflict) fail(409, e.message);
@@ -954,6 +959,15 @@ export function discoveryRoutes(deps: AppDeps) {
       });
       if (body.action === "approve") await Promise.all(claimedRows.map((r) => syncProfileContacts(deps, r.domain).catch(() => undefined)));
       return c.json({ decided: claimedRows.length, leadsCreated, skippedDnc });
+    })
+    .post("/budget-reservations/:key/settle", async (c) => {
+      if (!can(c.var.user.role, "settings.manage")) fail(403, "دسترسی مدیریت تنظیمات لازم است");
+      const key = decodeURIComponent(c.req.param("key"));
+      const body = await parseBody(c, z.object({
+        action: z.enum(["release_undispatched", "settle_known_cost"]),
+      }));
+      const result = await applyBudgetReservationSettle(deps, c.var.user.id, key, body.action);
+      return c.json(result);
     })
     .route("/", candidateEnrichmentRoutes(deps));
 }

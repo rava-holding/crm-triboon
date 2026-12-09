@@ -1,4 +1,4 @@
-import { buildSeoDiscoveryScoreExplanation, faNum, type SeoDiscoveryScores } from "@triboon/shared";
+import { buildSeoDiscoveryScoreExplanation, faNum, resolveNeedFitDisplay, type SeoDiscoveryScores } from "@triboon/shared";
 import { HoverTip } from "./ui";
 
 function Row({ label, score, share, contribution, status, note, missing }: {
@@ -44,8 +44,9 @@ function salesSummary(ex: ReturnType<typeof buildSeoDiscoveryScoreExplanation>):
   return lines;
 }
 
-export function SeoDiscoveryScoreExplain({ scores, compact }: { scores: SeoDiscoveryScores; compact?: boolean }) {
+export function SeoDiscoveryScoreExplain({ scores, compact, legacyScore }: { scores: SeoDiscoveryScores; compact?: boolean; legacyScore?: number }) {
   const ex = buildSeoDiscoveryScoreExplanation(scores);
+  const needFit = resolveNeedFitDisplay(scores, legacyScore ?? 0);
   const gap = compact ? "space-y-2" : "space-y-3";
   const sumContrib = (rows: typeof ex.seoHealthRows) =>
     Math.round(rows.filter((r) => r.inFormula).reduce((s, r) => s + r.contribution, 0));
@@ -56,6 +57,9 @@ export function SeoDiscoveryScoreExplain({ scores, compact }: { scores: SeoDisco
         <h5 className="text-[10.5px] font-black text-navy-deep">خلاصه برای کارشناس فروش</h5>
         <ul className="mt-1.5 list-disc space-y-1 ps-4 text-[11px] font-bold leading-5 text-navy/85">
           {salesSummary(ex).map((l) => <li key={l}>{l}</li>)}
+          {needFit.showRing && needFit.score != null && (
+            <li>تطابق با نیاز: {faNum(needFit.score)} — بر اساس معیارهای ذخیره‌شده در همین کشف.</li>
+          )}
           {ex.seoHealthScore != null && (
             <li>شاخص سلامت سئو: {faNum(ex.seoHealthScore)} — کیفیت فنی و محتوای سایت در تحلیل موجود.</li>
           )}

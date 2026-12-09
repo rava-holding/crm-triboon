@@ -8,6 +8,23 @@ import { sortRanked } from "./ranking";
 import { loadNeed, needForAi, type NeedContext } from "./need";
 import { fetchSites } from "./site";
 import { discoveryScoreSystem } from "../discovery/discovery-score-prompt";
+import { activeProvider, providerModel } from "../ai/providers";
+
+/** سقف زمان هر دستهٔ امتیازدهی؛ کل کشف را abort نمی‌کند (فقط همان batch قطع می‌شود). */
+export const DISCOVERY_SCORE_TIMEOUT_MS = () => Number(process.env.DISCOVERY_SCORE_TIMEOUT_MS ?? 20_000);
+
+/** مدل امتیازدهی: با ارائه‌دهندهٔ فعال همیشه مدل main همان Provider، نه queryModel یا OpenRouter. */
+export async function resolveDiscoveryScoreModel(deps: AppDeps, explicit?: string): Promise<string | undefined> {
+  const cfg = await aiConfig(deps);
+  const pv = cfg?.provider ?? (await activeProvider(deps));
+  if (pv) {
+    const main = providerModel(pv, "main");
+    if (explicit && Object.values(pv.models).some((m) => m?.trim() === explicit.trim())) return explicit;
+    return main || undefined;
+  }
+  return explicit?.trim() || cfg?.model;
+}
+
 
 /** کاندید خام کشف (وب یا ایجنت) پیش از امتیازدهی. */
 export interface RawCandidate {
@@ -122,9 +139,19 @@ async function askOnce(deps: AppDeps, purpose: string, need: NeedContext, crit: 
  * تا امتیاز کاندیدها به‌خاطر یک مدل خراب بی‌داده نماند.
  */
 async function askAi(deps: AppDeps, purpose: string, need: NeedContext, crit: AiCrit[], raws: RawCandidate[], opts: { model?: string; timeoutMs?: number; requestId?: number; jobId?: number; signal?: AbortSignal }) {
-  try { return { ...(await askOnce(deps, purpose, need, crit, raws, opts)), fallbackModel: null as string | null }; }
+  const stickyScoring = purpose === "discovery_score" || purpose === "model_compare";
+  const callOpts = stickyScoring
+    ? {
+      ...opts,
+      model: await resolveDiscoveryScoreModel(deps, opts.model),
+      timeoutMs: opts.timeoutMs ?? DISCOVERY_SCORE_TIMEOUT_MS(),
+      signal: AbortSignal.timeout(DISCOVERY_SCORE_TIMEOUT_MS()),
+    }
+    : opts;
+  try { return { ...(await askOnce(deps, purpose, need, crit, raws, callOpts)), fallbackModel: null as string | null }; }
   catch (e) {
     if (opts.signal?.aborted || !(e instanceof AiError) || e.blocked || (e.status != null && e.status >= 400 && e.status < 500 && e.status !== 429)) throw e;
+    if (stickyScoring) throw e;
     const cfg = await aiConfig(deps);
     const used = opts.model ?? cfg?.model;
     const alt = [cfg?.fallbackModel, await queryModelOverride(deps), cfg?.model].find((m): m is string => !!m && m !== used);
@@ -157,7 +184,7 @@ export function applyDiscoveryScoreReply(batch: RawCandidate[], criterionIds: re
  * معیارهای هوشمند (ai) با مدل زبانی سرور. همهٔ کاندیدها (تا ۱۲۰، به ترتیب بهترین) در دسته‌های ۲۰تایی و با ۳ دستهٔ هم‌زمان پرسیده می‌شوند؛
  * شکست یک دسته بقیه را نمی‌اندازد. اگر مدل تنظیم نباشد، معیار در محاسبه نمی‌آید.
  */
-export async function attachAiAnswers(deps: AppDeps, cfg: ScoringConfig, need: NeedContext, raws: RawCandidate[], log: (m: string) => void, requestId?: number, extra: { jobId?: number; signal?: AbortSignal; model?: string; /** سقف تعداد کاندیدی که از مدل پرسیده می‌شود (از تعداد نتیجهٔ خواسته‌شده) */ maxStores?: number; onProgress?: (done: number, total: number) => void } = {}): Promise<boolean> {
+export async function attachAiAnswers(deps: AppDeps, cfg: ScoringConfig, need: NeedContext, raws: RawCandidate[], log: (m: string) => void, requestId?: number, extra: { jobId?: number; signal?: AbortSignal; model?: string; /** سقف تعداد کاندیدی که از مدل پرسیده می‌شود (از تعداد نتیجهٔ خواسته‌شده) */ maxStores?: number; /** سقف زمان کل برای همهٔ batchها */ wallMs?: number; onProgress?: (done: number, total: number) => void } = {}): Promise<boolean> {
   const crit = aiCriteria(cfg);
   if (!crit.length || !raws.length) return false;
   if (!(await aiConfig(deps))) { log("معیار هوشمند تعریف شده ولی مدل زبانی تنظیم نیست؛ این معیار در امتیاز نیامد"); return false; }
@@ -169,13 +196,19 @@ export async function attachAiAnswers(deps: AppDeps, cfg: ScoringConfig, need: N
   const questions = crit.map((c) => ({ id: c.id, question: c.params.prompt || c.label }));
   const critIds = crit.map((c) => c.id);
   let applied = 0, failed = 0, siteOmitted = false, lastError = "", batchesDone = 0, viaFallback = 0, fallbackName = "";
+  const scoreModel = await resolveDiscoveryScoreModel(deps, extra.model);
+  const wallStart = Date.now();
+  const wallMs = extra.wallMs;
   let next = 0;
   await Promise.all(Array.from({ length: Math.min(AI_PARALLEL, batches.length) }, async () => {
     while (next < batches.length) {
+      if (wallMs != null && Date.now() - wallStart > wallMs) return;
       const b = batches[next++];
       if (extra.signal?.aborted) return;
       try {
-        const r = await askAi(deps, "discovery_score", need, questions, b.items, { requestId, jobId: extra.jobId, signal: extra.signal, model: extra.model });
+        const r = await askAi(deps, "discovery_score", need, questions, b.items, {
+          requestId, jobId: extra.jobId, signal: extra.signal, model: scoreModel, timeoutMs: DISCOVERY_SCORE_TIMEOUT_MS(),
+        });
         if (r.siteOmitted) siteOmitted = true;
         if (r.fallbackModel) { viaFallback++; fallbackName = r.fallbackModel; }
         applied += applyDiscoveryScoreReply(b.items, critIds, r.reply as AiReply);
@@ -186,6 +219,7 @@ export async function attachAiAnswers(deps: AppDeps, cfg: ScoringConfig, need: N
       extra.onProgress?.(++batchesDone, batches.length);
     }
   }));
+  if (wallMs != null && batchesDone < batches.length) log(`سقف زمان امتیازدهی (${faNum(Math.round(wallMs / 1000))} ثانیه)؛ ${faNum(batchesDone)} از ${faNum(batches.length)} دسته انجام شد`);
   if (siteOmitted) log("متن سایت‌ها به مدل نرسید (محدودیت سرویس)؛ امتیاز هوشمند برای بعضی دسته‌ها فقط با نام و نشانه‌ها داده شد");
   if (viaFallback) log(`مدل امتیازدهی پاسخ نداد؛ ${faNum(viaFallback)} دسته با «${fallbackName}» امتیاز گرفت`);
   if (failed) log(`هوش مصنوعی: ${faNum(failed)} از ${faNum(batches.length)} دسته پاسخ نداد (${lastError})`);
