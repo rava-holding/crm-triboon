@@ -182,6 +182,12 @@ export interface CandidateFacts {
   evidenceReview?: SupplierEvidenceReview;
   /** پوشش داده هنگام امتیازدهی (۰٫۵ تا ۱)؛ در facts ذخیره برای دیباگ/rescore */
   scoreConfidence?: number;
+  /** امتیاز لحظهٔ ذخیرهٔ اولیه؛ تحلیل بعدی این را عوض نمی‌کند */
+  evaluationInitial?: { score: number; breakdown: BreakdownItem[]; at: string };
+  /** امتیاز بعد از شواهد تکمیلی؛ جدا از ارزیابی اولیه */
+  evaluationSupplemental?: { score: number; at: string; discoveryScores?: import("./seo-discovery-scores").SeoDiscoveryScores | null };
+  openPageScoreSummary?: { status: string | null; score: number | null; referringDomains: number | null; note: string | null };
+  brokenLinkSummary?: { checked: number; confirmedBroken: number; temporary: number; healthy: number; note: string | null };
 }
 
 /** نتیجهٔ بررسی بک‌لینک/رپورتاژ یک دامنه (از وب‌سرچ + خواندن صفحه‌ها + Open PageRank) */
@@ -354,7 +360,7 @@ export function evalProductMatch(f: CandidateFacts): EvalResult {
   const textVal = f.textMatch != null ? clamp01(f.textMatch) : null;
 
   if (f.exactProduct) return { value: 1, note: "تطابق دقیق محصول" };
-  if (f.productNameMatch) return { value: 1, note: "تطابق نام محصول" };
+  if (f.productNameMatch) return { value: 0.72, note: "نام محصول در متن دیده شد؛ عرضهٔ قطعی تأیید نشد" };
   if (f.sameCategory) return { value: 0.6, note: "هم‌دسته" };
 
   if (f.sameGroup) {

@@ -60,7 +60,10 @@ export class ProgressTracker {
 
   private end(stage: DiscoveryStage, state: StageStateName, detail?: string) {
     const s = this.p.stages[stage];
-    s.state = state; s.endedAt = Date.now(); s.startedAt ??= s.endedAt;
+    const keepEnd = state === "done" && s.state === "done" && s.endedAt != null;
+    s.state = state;
+    if (!keepEnd) s.endedAt = Date.now();
+    s.startedAt ??= s.endedAt;
     if (detail !== undefined) s.detail = detail;
     if (this.current === stage) this.current = null;
     this.touch();

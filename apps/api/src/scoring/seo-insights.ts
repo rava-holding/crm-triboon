@@ -378,23 +378,23 @@ async function buildMultiPageOnPage(
   const links = analyzeInternalLinks(homeHtml, homeUrl);
   const picks = pickImportantPages(homeUrl, internalPathsFromLinkStats(links), { sitemapUrls: robotsSitemaps, needTerms, maxPages });
   const loaded: Parameters<typeof buildMultiPageAudit>[1] = [];
-  for (const pick of picks) {
-    if (signal?.aborted) break;
-  const page = pick.path === "/" || pick.url === homeUrl
-      ? getSeoSessionHome(domain) ?? { url: homeUrl, html: homeHtml, httpStatus: 200, fetchMs: null, source: "cache_home" as const }
-      : await fetchSeoSessionPage(domain, pick.url, { allowNetwork: true });
-    if (!page) {
-      loaded.push({ pick, html: "", url: pick.url, httpStatus: null, fetchMs: null, inaccessible: true });
-      continue;
+  const pageSlots = picks.map(() => null as Parameters<typeof buildMultiPageAudit>[1][number] | null);
+  let pageCursor = 0;
+  const pageWorkers = Math.min(3, picks.length);
+  await Promise.all(Array.from({ length: pageWorkers }, async () => {
+    while (pageCursor < picks.length) {
+      const idx = pageCursor++;
+      const pick = picks[idx];
+      if (!pick || signal?.aborted) return;
+      const page = pick.path === "/" || pick.url === homeUrl
+        ? getSeoSessionHome(domain) ?? { url: homeUrl, html: homeHtml, httpStatus: 200, fetchMs: null, source: "cache_home" as const }
+        : await fetchSeoSessionPage(domain, pick.url, { allowNetwork: true });
+      pageSlots[idx] = page
+        ? { pick, html: page.html, url: page.url, httpStatus: page.httpStatus, fetchMs: page.fetchMs }
+        : { pick, html: "", url: pick.url, httpStatus: null, fetchMs: null, inaccessible: true };
     }
-    loaded.push({
-      pick,
-      html: page.html,
-      url: page.url,
-      httpStatus: page.httpStatus,
-      fetchMs: page.fetchMs,
-    });
-  }
+  }));
+  for (const slot of pageSlots) if (slot) loaded.push(slot);
   const audit = buildMultiPageAudit(picks, loaded, maxPages);
   return { value: audit, kind: "documented", note: `${audit.limits.sampled} صفحه نمونه (سقف ${maxPages}) از sitemap و لینک داخلی` };
 }
@@ -669,31 +669,38 @@ export async function attachSeoInsights(
 
   const res: AttachSeoInsightsResult = { total: scope.length, ok: 0, skippedBudget: 0, failed: [] };
   let done = 0;
+  let cursor = 0;
   onProgress?.(0, scope.length);
-  for (const it of scope) {
-    onProgress?.(done, scope.length, it.domain ? `در حال تحلیل ${it.domain}` : undefined);
-    if (sig.aborted || budget.aborted) {
-      const why = budget.aborted && !signal?.aborted ? "بودجهٔ زمانی تحلیل سئو تمام شد" : "کشف لغو شد";
-      it.fail?.(why);
-      res.failed.push({ domain: it.domain, reason: why });
-      if (budget.aborted && !signal?.aborted) res.skippedBudget++;
-    } else {
-      try {
-        const report = await analyzeSeoInsights(deps, it, sig, meta, opts);
-        if (report.status === "error") {
-          res.failed.push({ domain: it.domain, reason: report.reason ?? "خطا" });
-          it.fail?.(report.reason ?? "تحلیل سئو ناموفق بود");
-        } else {
-          it.set(report);
-          res.ok++;
+  const workers = Math.min(3, scope.length);
+  await Promise.all(Array.from({ length: workers }, async () => {
+    while (cursor < scope.length) {
+      const it = scope[cursor++];
+      if (!it) return;
+      onProgress?.(done, scope.length, it.domain ? `در حال تحلیل ${it.domain}` : undefined);
+      if (sig.aborted || budget.aborted) {
+        const why = budget.aborted && !signal?.aborted ? "بودجهٔ زمانی تحلیل سئو تمام شد" : "کشف لغو شد";
+        it.fail?.(why);
+        res.failed.push({ domain: it.domain, reason: why });
+        if (budget.aborted && !signal?.aborted) res.skippedBudget++;
+      } else {
+        const itemSig = AbortSignal.any([sig, AbortSignal.timeout(45_000)]);
+        try {
+          const report = await analyzeSeoInsights(deps, it, itemSig, meta, opts);
+          if (report.status === "error") {
+            res.failed.push({ domain: it.domain, reason: report.reason ?? "خطا" });
+            it.fail?.(report.reason ?? "تحلیل سئو ناموفق بود");
+          } else {
+            it.set(report);
+            res.ok++;
+          }
+        } catch (e) {
+          const msg = e instanceof Error ? e.message : String(e);
+          res.failed.push({ domain: it.domain, reason: msg });
+          it.fail?.(msg);
         }
-      } catch (e) {
-        const msg = e instanceof Error ? e.message : String(e);
-        res.failed.push({ domain: it.domain, reason: msg });
-        it.fail?.(msg);
       }
+      onProgress?.(++done, scope.length);
     }
-    onProgress?.(++done, scope.length);
-  }
+  }));
   return res;
 }

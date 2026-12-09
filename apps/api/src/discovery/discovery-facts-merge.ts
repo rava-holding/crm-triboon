@@ -17,5 +17,9 @@ export function mergeDiscoveryRankedFactsForDbRefresh(
   if (prev.scoreEngineV3 && incoming.scoreEngineV3 == null) {
     merged.scoreEngineV3 = prev.scoreEngineV3;
   }
+  if (prev.evaluationInitial) merged.evaluationInitial = prev.evaluationInitial;
+  if (prev.evaluationSupplemental && incoming.evaluationSupplemental == null) {
+    merged.evaluationSupplemental = prev.evaluationSupplemental;
+  }
   return merged;
 }

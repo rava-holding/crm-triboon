@@ -39,7 +39,16 @@ Rules:
 - Respect title, products, constraints; do not drift to adjacent product families.
 - No near-duplicates, empty strings, or generic spam ("فروشگاه اینترنتی" alone).
 - Honour searchProfile and strategyHint in the user JSON.
-- If existingQueries is present, every new phrase must differ in meaning (not a paraphrase).`;
+- If existingQueries is present, every new phrase must differ in meaning (not a paraphrase).
+- Do not suggest installment buying (اقساط) or used, refurbished, or second-hand goods unless the need text explicitly asks for them.`;
+}
+
+const OFF_NEED_PHRASE = /اقساط|کارکرده|دست‌دوم|دست دوم|استوک/;
+
+/** عبارت اقساط یا کالای کارکرده فقط وقتی نیاز خودش همان را خواسته باشد. */
+export function phraseFitsNeed(text: string, needText: string): boolean {
+  if (!OFF_NEED_PHRASE.test(text)) return true;
+  return OFF_NEED_PHRASE.test(needText);
 }
 
 export type PhraseBatchFailure = "stuck_prior" | "dispatched_uncertain" | "pre_dispatch";
@@ -71,7 +80,13 @@ export function composeInitialPhraseList(
   count: number,
 ): { queries: string[]; source: "ai" | "rule" } {
   const cap = Math.max(0, Math.min(count, DISCOVERY_MAX_QUERIES));
-  const fromPool = filterUnusedPool(entries, []).map((e) => e.text).slice(0, cap);
+  const unused = filterUnusedPool(entries, []);
+  const fromPool: string[] = [];
+  for (let i = unused.length - 1; i >= 0 && fromPool.length < cap; i--) {
+    const t = unused[i].text;
+    if (fromPool.some((p) => squashKey(p) === squashKey(t) || isNearDuplicatePhrase(p, t))) continue;
+    fromPool.push(t);
+  }
   const rules = cleanDiscoveryQueries(rulePhrases, cap).filter((q) => !fromPool.some((p) => squashKey(p) === squashKey(q) || isNearDuplicatePhrase(p, q)));
   const queries = cleanDiscoveryQueries([...fromPool, ...rules], cap);
   const onlyPool = queries.length > 0 && queries.every((q) => fromPool.some((p) => squashKey(p) === squashKey(q)));
@@ -275,7 +290,8 @@ async function runOneBatch(
     });
     const out = reply as { queries?: unknown };
     const rawList = Array.isArray(out.queries) ? out.queries.filter((q): q is string => typeof q === "string") : [];
-    const fresh = cleanDiscoveryQueries(rawList, chunk + 4);
+    const needText = `${need.title} ${need.description ?? ""} ${need.products.map((p) => p.name).join(" ")}`;
+    const fresh = cleanDiscoveryQueries(rawList, chunk + 4).filter((text) => phraseFitsNeed(text, needText));
     const entries: PhrasePoolEntry[] = fresh.map((text) => ({ text, origin: "ai" as const }));
     await mergeBatchIntoPool(deps, requestId, cacheKey, visible, entries, usage.model || model);
     await commitBatchSeq(deps, requestId, cacheKey, batchSeq);
@@ -414,6 +430,20 @@ export async function appendOneFromPool(
 
   let popped = await dequeuePhraseAtomic(deps, requestId, cacheKey, visible);
   if (!popped) {
+    const [lockRow] = await deps.db.select({ refillLockedAt: discoveryPhrasePools.refillLockedAt }).from(discoveryPhrasePools)
+      .where(and(eq(discoveryPhrasePools.requestId, requestId), eq(discoveryPhrasePools.cacheKey, cacheKey)));
+    const busy = !!lockRow?.refillLockedAt && Date.now() - lockRow.refillLockedAt.getTime() < REFILL_LOCK_STALE_MS;
+    if (busy) {
+      return {
+        queries: visible,
+        dimensions: visible.map(classifyQueryDimension),
+        specific: true,
+        reason: "عبارت‌ها در حال آماده‌سازی‌اند؛ چند ثانیه بعد دوباره یک عبارت اضافه می‌شود.",
+        reasonDetail: "pool_refill",
+        source: "rule",
+        added: [],
+      };
+    }
     const warm = await warmPhrasePoolStep(deps, requestId, visible, { model: opts.model, jobId: opts.jobId });
     if (!warm.running) popped = await dequeuePhraseAtomic(deps, requestId, cacheKey, visible);
   }

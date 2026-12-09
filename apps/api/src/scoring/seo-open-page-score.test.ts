@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
-import { resetOpenPageScoreRateLimit } from "../integrations/open-page-score-rate-limit";
+import { recordOpenPageScoreRequest, resetOpenPageScoreRateLimit } from "../integrations/open-page-score-rate-limit";
 import { resetOpenPageScoreServiceState, refreshOpenPageScoreForDomain } from "./seo-open-page-score-service";
 import * as client from "../integrations/open-page-score-client";
 
@@ -107,6 +107,25 @@ describe("refreshOpenPageScoreForDomain", () => {
     const field = await refreshOpenPageScoreForDomain({ db } as unknown as import("../context").AppDeps, "shop.ir", { refresh: true, fetchImpl: async () => new Response("{}") });
     expect(field.value?.datasetVersion).toBe("old");
     expect(field.note).toMatch(/حفظ شد/);
+  });
+
+  it("does not start the next OpenPageScore call after the minute cap", async () => {
+    for (let i = 0; i < 9; i++) recordOpenPageScoreRequest();
+    const rank = vi.spyOn(client, "fetchOpsRank").mockResolvedValue({
+      ok: true,
+      kind: "ok",
+      data: {
+        domain: "shop.ir", match: "exact", release: "cc", openpage_score: 10, pagerank_score: 10, crawl_priority: 10,
+        domains_in: 1, domains_out: 0, in_latest: true, latest: { openpage_score: 10, pagerank_score: 10, crawl_priority: 10 },
+        average: { releases: 1, of: 1, periods: ["2026-10"] },
+      },
+    });
+    const links = vi.spyOn(client, "fetchOpsLinks");
+    const field = await refreshOpenPageScoreForDomain({ db: mockDb() } as unknown as import("../context").AppDeps, "cap.ir", { fetchImpl: async () => new Response("{}") });
+    expect(rank).toHaveBeenCalledTimes(1);
+    expect(links).not.toHaveBeenCalled();
+    expect(field.value).toBeNull();
+    expect(field.note).toMatch(/محدودیت نرخ/);
   });
 
   it("dedupes concurrent inflight", async () => {

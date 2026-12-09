@@ -47,8 +47,8 @@ function useElapsed(startedAt: string, finishedAt: string | null, live: boolean)
 
 function SupplyCounterRow({ p }: { p: JobProgress }) {
   const c = p.counts;
-  const raw = Math.max(c.found ?? 0, p.outcome?.telemetry?.rawHits ?? 0);
-  const unique = Math.max(c.fresh ?? 0, c.found ?? 0, p.outcome?.telemetry?.uniqueDomains ?? 0);
+  const raw = c.rawHits ?? p.outcome?.telemetry?.rawHits ?? 0;
+  const unique = p.outcome?.telemetry?.uniqueDomains ?? Math.max(c.fresh ?? 0, c.found ?? 0);
   const qualified = c.qualified ?? c.ranked ?? 0;
   const saved = c.saved ?? p.outcome?.saved;
   const requested = c.requested ?? p.outcome?.requested;
@@ -589,7 +589,14 @@ export function useDemoJob(enabled: boolean): StageJob | null {
     const recent = shops.slice(0, Math.min(shops.length, Math.max(1, Math.floor(found / 2)))).map(([name, domain], i) => ({ name, domain, source: i % 2 ? "ai:openai/gpt-5.6-luna" : "google" }));
     const progress: JobProgress = {
       stages: { history: st("history", 0, 1, "بررسی تأمین‌کننده‌های قبلی"), search: st("search", 1, 14, "۳ منبع در حال جست‌وجو", 3), merge: st("merge", 14, 19, "یکتاسازی بر اساس دامنه"), sites: st("sites", 19, 19, "", undefined, true), score: st("score", 19, 34, "پرسش هوشمند از مدل", 4), seo: st("seo", 34, 37, "جست‌وجوی رپورتاژ و بک‌لینک", 3), insights: st("insights", 37, 40, "تحلیل تکمیلی سئو", 5), save: st("save", 40, 46, supplementLive ? "دور تکمیلی" : "ذخیره در صف تأیید"), enrich: st("enrich", 46, 50, "تحقیق دربارهٔ شرکت‌های برتر") },
-      counts: { found, fresh, ranked: t >= 36 ? Math.max(found, shops.length) : 0, saved: savedLive, requested },
+      counts: { found, fresh, rawHits: found > 0 ? found * 2 + 1 : 0, ranked: t >= 36 ? Math.max(found, shops.length) : 0, qualified: t >= 36 ? Math.max(found, shops.length) : 0, saved: savedLive, requested },
+      seoInsightTracks: t >= 37 ? {
+        onPage: { state: t >= 40 ? "done" : "active", done: Math.min(4, Math.max(1, t - 36)), total: 4 },
+        openPageScore: { state: t >= 42 ? "done" : "active", detail: "در پس‌زمینه، بدون توقف ذخیره", done: 1, total: 4 },
+        brokenLinks: { state: t >= 44 ? "done" : "pending", done: t >= 44 ? 4 : 0, total: 4 },
+        googleVisibility: { state: "disabled", detail: "غیرفعال در این اجرا" },
+        brandMention: { state: "disabled", detail: "غیرفعال در این اجرا" },
+      } : undefined,
       adaptive: supplementLive ? { ephemeralQueries: ["عمده‌فروشی لوازم اداری"], complementCount: 1, supplementRound: Math.min(3, t - 37), supplementMax: 5, stopCode: null, stopMessage: null } : undefined,
       recent,
       top: t >= 36 ? shops.slice(0, 3).map(([name, domain], i) => ({ name, domain, score: 82 - i * 9 })) : [], costUsd: t > 3 ? 0.012 * t : 0, startedAt: now - t * 700, updatedAt: now,

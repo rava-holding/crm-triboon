@@ -188,6 +188,7 @@ export async function chatJsonDetailed(deps: AppDeps, purpose: string, system: s
     const { noteProviderCircuitFailure } = await import("./provider-circuit");
     await noteProviderCircuitFailure(deps, provider.id, purpose, e.status, e.message);
     if (WEB_SEARCH_PURPOSES.has(purpose) && (e.blocked || e.status === 403 || e.status === 401)) throw e;
+    if (e.timedOut) throw e;
     if (PROVIDER_STICKY_PURPOSES.has(purpose)) throw e;
     // همین درخواست بدون وقفه با OpenRouter تکرار می‌شود (opts.model اگر باشد شناسهٔ OpenRouter است)
     // opts.model اگر شناسهٔ خود ارائه‌دهنده است (مثل gpt-6-luna) روی OpenRouter وجود ندارد؛ در این حالت مدل پیش‌فرض OpenRouter استفاده می‌شود

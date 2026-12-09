@@ -65,10 +65,10 @@ describe("pipeline v2 integrated mock flow", () => {
       fetchSites: true,
     });
     expect(exec?.googleKeywordMax).toBe(0);
-    expect(exec?.openPageScore).toBe(false);
+    expect(exec?.openPageScore).toBe(true);
     expect(exec?.offpagePhase5).toBe(false);
     expect(exec?.brandMentionCheck).toBe(false);
-    expect(exec?.brokenLinks).toBe(false);
+    expect(exec?.brokenLinks).toBe(true);
 
     const dbFacts = {
       discoveryScores: { total: 72, scoreFamilies: { scoringEngineVersion: 3 } },

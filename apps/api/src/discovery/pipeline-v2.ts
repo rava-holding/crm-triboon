@@ -48,19 +48,17 @@ export function discoveryScoreWallMs(maxResults: number): number {
   return Math.min(90_000, Math.max(24_000, maxResults * 7_000));
 }
 
-/** تا فعال‌سازی مسیر پولی امن (موج ۳+)، تمام شاخه‌های SEO پولی حرفه‌ای بسته می‌مانند. */
+/** تا فعال‌سازی مسیر پولی امن، شاخه‌های پولی سئو (گوگل، برند، Off-page تطبیقی) بسته می‌مانند. OPS و لینک شکسته رایگان‌اند. */
 export function analysisExecutionClampPaidSeo(exec: DiscoveryAnalysisExecution | undefined): DiscoveryAnalysisExecution | undefined {
   if (!exec) return exec;
   if (exec.mode !== "professional") return exec;
   return {
     ...exec,
     googleKeywordMax: 0,
-    openPageScore: false,
     brandMentionCheck: false,
     offpagePhase5: false,
     offpageInitialQueries: 0,
     offpageAdaptiveExtra: 0,
-    brokenLinks: false,
   };
 }
 

@@ -63,7 +63,7 @@ export interface DiscoveryPlanDto {
   modelProblems?: Record<string, string>;
 }
 /** تغییر مدل برای همین اجرا؛ null = برگشت به پیش‌فرض */
-export const RESULT_COUNT_DEFAULT = 20;
+export const RESULT_COUNT_DEFAULT = 10;
 const RESULT_MIN = 5, RESULT_MAX = 200;
 export interface ModelsPatch { /** تعداد نتیجهٔ همین اجرا؛ ذخیره نمی‌شود */ resultCount?: number; query?: string | null; scoring?: string | null; profile?: string | null; search?: string[]; webResults?: number | null; /** همهٔ انتخاب‌های ذخیره‌شدهٔ کاربر پاک شود */ reset?: boolean }
 export interface BriefAnswerDto { question: string; answer: string }

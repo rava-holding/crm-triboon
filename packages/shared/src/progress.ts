@@ -164,6 +164,8 @@ export interface JobProgressCounts {
   saved?: number;
   requested?: number;
   internal?: number;
+  /** مجموع ردیف‌های نتایج جست‌وجو، جدا از دامنهٔ یکتا */
+  rawHits?: number;
 }
 
 export interface JobProgress {
