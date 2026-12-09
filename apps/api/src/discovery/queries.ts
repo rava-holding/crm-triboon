@@ -3,7 +3,7 @@ import { classifyQueryDimension, cleanDiscoveryQueries, DISCOVERY_DEFAULT_QUERY_
 import type { AppDeps } from "../context";
 import { aiConfig, chatJsonDetailed, queryModelOverride } from "../ai/llm";
 import { barterRequests, products } from "../db/schema";
-import { loadNeed, packNeedForAi, packNeedForAppendOne, type BriefAnswer, type NeedContext } from "../scoring/need";
+import { loadNeed, packNeedForAi, type BriefAnswer, type NeedContext } from "../scoring/need";
 import { readSetting } from "../routes/settings";
 import { inferNeedSearchProfile, strategyHintForPrompt } from "./need-strategy";
 export const MAX_QUERIES = DISCOVERY_MAX_QUERIES;
@@ -38,19 +38,7 @@ export interface QueryPlan {
   added?: string[];
 }
 
-/** هم‌تراز با request_suggest (۱۸s) که روی همان provider در Production سریع است */
-const QUERY_GEN_TIMEOUT_MS = { replace: 18_000, complement: 16_000, append_one: 18_000 } as const;
-
-const APPEND_ONE_SYSTEM = `Add ONE new Persian B2B supplier search phrase for Iranian trade discovery (manufacturers, importers, wholesalers, distributors — not consumer shopping).
-
-Reply JSON only: {"queries":["…"],"specific":true}
-Rules:
-- Exactly one phrase in queries.
-- Must be a different search intent from every string in existingQueries (no paraphrase).
-- Keep the core product/service from title; natural Iranian wording; English brand terms only when standard.
-- No duplicate stems; no empty generics.`;
-
-const APPEND_ONE_MAX_COMPLETION_TOKENS = 96;
+const QUERY_GEN_TIMEOUT_MS = { replace: 18_000, complement: 16_000 } as const;
 
 export function instantQueryPrefill(
   r: Pick<RequestForQuery, "title" | "product" | "kind" | "description" | "products" | "categoryKeywords">,
@@ -218,6 +206,15 @@ export async function suggestQueries(
   const vague = await ruleVagueReason(deps, r);
   const mode = opts.mode ?? "replace";
   const existing = cleanQueries(opts.existing ?? (mode === "complement" || mode === "append_one" ? r.searchQueries : []));
+  if (mode === "append_one") {
+    const { appendOneFromPool } = await import("./phrase-pool.js");
+    return appendOneFromPool(deps, requestId, r, existing, {
+      model: opts.model,
+      jobId: opts.jobId,
+      need: opts.need,
+      nonce: opts.nonce,
+    });
+  }
   const defaultCount = await readDefaultQueryCount(deps.db);
   const cfg = await aiConfig(deps);
   if (cfg) {
@@ -225,59 +222,39 @@ export async function suggestQueries(
     const enhancedQ = (await readSetting(deps.db, "discovery.enhancedQueryGen")) === true;
     const profile = inferNeedSearchProfile(r, r.purpose);
     const needCtx = opts.need ?? (await loadNeed(deps.db, requestId));
-    const appendOne = mode === "append_one";
     const complement = mode === "complement";
-    const userPayload = appendOne
-      ? { ...packNeedForAppendOne(needCtx, existing), searchProfile: profile, strategyHint: strategyHintForPrompt(profile) }
-      : {
-        ...packNeedForAi(needCtx),
-        searchProfile: profile,
-        strategyHint: strategyHintForPrompt(profile),
-        targetCount: complement ? Math.min(defaultCount, Math.max(1, MAX_QUERIES - existing.length)) : defaultCount,
-        ...(complement && existing.length ? { existingQueries: existing } : {}),
-      };
-    const target = appendOne ? 1 : (userPayload as { targetCount: number }).targetCount;
+    const userPayload = {
+      ...packNeedForAi(needCtx),
+      searchProfile: profile,
+      strategyHint: strategyHintForPrompt(profile),
+      targetCount: complement ? Math.min(defaultCount, Math.max(1, MAX_QUERIES - existing.length)) : defaultCount,
+      ...(complement && existing.length ? { existingQueries: existing } : {}),
+    };
+    const target = userPayload.targetCount as number;
     const nonce = opts.nonce?.trim();
     const timeoutMs = QUERY_GEN_TIMEOUT_MS[mode];
     const t0 = Date.now();
     try {
       const { reply, usage } = await chatJsonDetailed(deps, "query_gen",
-        appendOne ? APPEND_ONE_SYSTEM : queryGenSystem(enhancedQ, target, complement || appendOne),
+        queryGenSystem(enhancedQ, target, complement),
         JSON.stringify(userPayload),
         {
           requestId, jobId: opts.jobId, timeoutMs, model,
-          ...(appendOne ? { maxCompletionTokens: APPEND_ONE_MAX_COMPLETION_TOKENS } : {}),
           ...(nonce ? { budgetIdempotencyKey: `ai|query_gen|r${requestId}|${nonce.slice(0, 40)}` } : {}),
         });
       const effectiveModel = usage.model || model;
       const out = reply as { queries?: unknown; specific?: unknown; reason?: unknown };
       const rawList = Array.isArray(out.queries) ? out.queries.filter((q): q is string => typeof q === "string") : [];
       const fresh = cleanQueries(rawList);
-      let queries = (mode === "complement" || mode === "append_one") && existing.length
+      let queries = complement && existing.length
         ? mergeComplementQueries(existing, fresh)
-        : mode === "append_one" && existing.length === 0
-          ? fresh.slice(0, 1)
-          : fresh;
+        : fresh;
       if (mode === "replace" && queries.length < target) {
         queries = mergeComplementQueries(queries, relevantFallbackQueries(r, target));
       }
       const specific = out.specific !== false && !NOT_SEARCHABLE.has(squashKey(r.title));
       const usageRecordIds = usage.recordId ? [usage.recordId] : undefined;
-      const added = mode === "complement" || mode === "append_one"
-        ? queries.slice(existing.length)
-        : undefined;
-      if (mode === "append_one" && (!added?.length)) {
-        return {
-          queries: existing,
-          dimensions: existing.map(classifyQueryDimension),
-          specific: true,
-          reason: typeof out.reason === "string" ? out.reason.slice(0, 300) : "مدل عبارت تازه‌ای پیشنهاد نداد",
-          source: "ai",
-          model: effectiveModel,
-          usageRecordIds,
-          added: [],
-        };
-      }
+      const added = complement ? queries.slice(existing.length) : undefined;
       if (queries.length || !specific) {
         return {
           queries: queries.length ? queries : relevantFallbackQueries(r, target),
@@ -289,17 +266,6 @@ export async function suggestQueries(
       const why = e instanceof Error ? e.message : "هوش مصنوعی پاسخی نداد";
       const elapsedMs = Date.now() - t0;
       const tech = `${why} | elapsedMs=${elapsedMs} | mode=${mode} | providerModel=${model}`;
-      if (mode === "append_one") {
-        return {
-          queries: existing,
-          dimensions: existing.map(classifyQueryDimension),
-          specific: true,
-          reason: "ساخت عبارت با AI الان انجام نشد؛ دوباره تلاش کنید یا دستی بنویسید.",
-          reasonDetail: tech,
-          source: "rule",
-          added: [],
-        };
-      }
       const queries = mode === "complement"
         ? existing
         : relevantFallbackQueries(r, target);

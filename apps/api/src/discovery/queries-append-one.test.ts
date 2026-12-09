@@ -1,12 +1,19 @@
 import { describe, expect, it, vi } from "vitest";
-import { suggestQueries } from "./queries";
 import type { AppDeps } from "../context";
 
-vi.mock("../ai/llm", () => ({
-  aiConfig: vi.fn(async () => ({ model: "m", fallbackModel: "", key: "k", baseUrl: "http://x", capUsd: 1 })),
-  queryModelOverride: vi.fn(async () => "haiku"),
-  chatJsonDetailed: vi.fn(async () => { throw new Error("AI down"); }),
+vi.mock("./phrase-pool.js", () => ({
+  appendOneFromPool: vi.fn(async (_d, _id, _r, existing: string[]) => ({
+    queries: existing,
+    dimensions: [],
+    specific: true,
+    reason: "ساخت عبارت با AI الان انجام نشد؛ دوباره تلاش کنید یا دستی بنویسید.",
+    reasonDetail: "pool_empty_after_batch",
+    source: "rule",
+    added: [] as string[],
+  })),
 }));
+
+import { suggestQueries } from "./queries";
 
 vi.mock("../routes/settings", () => ({
   readSetting: vi.fn(async () => false),

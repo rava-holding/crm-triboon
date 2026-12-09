@@ -632,6 +632,17 @@ export const scoringProfiles = pgTable("scoring_profiles", {
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [uniqueIndex("scoring_profiles_default_uq").on(t.isDefault).where(sql`is_default`)]);
 
+/** مخزن عبارت‌های پیش‌ساخته برای append سریع در آماده‌سازی کشف (یک درخواست AI دسته‌ای). */
+export const discoveryPhrasePools = pgTable("discovery_phrase_pools", {
+  requestId: integer("request_id").notNull().references(() => barterRequests.id, { onDelete: "cascade" }),
+  cacheKey: text("cache_key").notNull(),
+  phrases: jsonb("phrases").$type<{ text: string; origin: "ai" | "rule" }[]>().notNull().default(sql`'[]'::jsonb`),
+  model: text("model"),
+  batchSeq: integer("batch_seq").notNull().default(0),
+  refillLockedAt: timestamp("refill_locked_at", { withTimezone: true }),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [primaryKey({ columns: [t.requestId, t.cacheKey] }), index("discovery_phrase_pools_request_idx").on(t.requestId)]);
+
 export const discoveryJobs = pgTable("discovery_jobs", {
   id: serial("id").primaryKey(),
   requestId: integer("request_id").notNull().references(() => barterRequests.id, { onDelete: "cascade" }),

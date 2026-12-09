@@ -1139,6 +1139,8 @@ function WebDiscovery({
   const savedQueries = (q.data?.searchQueries ?? []).join("\n");
   useEffect(() => { setQueryText(savedQueries); setVague(null); }, [requestId, savedQueries]);
   const [plan, setPlan] = useState<DiscoveryPlanDto | null>(null);
+  const queryTextRef = useRef(queryText);
+  queryTextRef.current = queryText;
   // مدل‌هایی که کاربر در کارت هزینه برای خودش انتخاب کرده از دفعهٔ بعد پیش‌فرض خودش است (ذخیره‌شده در مرورگر، به‌ازای کاربر)
   const me = useMe();
   const [prefs, setPrefsState] = useState<ModelPrefs>(() => readModelPrefs(me.id));
@@ -1219,6 +1221,29 @@ function WebDiscovery({
     },
     onError: (e) => toast(e instanceof ApiError ? e.message : "آماده‌سازی کشف ناموفق بود", "danger"),
   });
+  /** پر کردن تدریجی مخزن پنهان عبارت هنگام باز بودن مودال آماده‌سازی (بدون مسدود کردن UI). */
+  useEffect(() => {
+    if (!plan) return;
+    let cancelled = false;
+    const maxSteps = 8;
+    const pause = (ms: number) => new Promise<void>((r) => { setTimeout(r, ms); });
+    (async () => {
+      for (let step = 0; step < maxSteps && !cancelled; step++) {
+        const existing = queryTextRef.current.split("\n").map((l) => l.trim()).filter(Boolean);
+        try {
+          const w = await api<{ complete: boolean; running?: boolean; batchHalted?: boolean; poolSize: number; target: number }>(
+            `/discovery/${requestId}/phrase-pool/warm`,
+            { method: "POST", body: { existing, ...(queryModel ? { model: queryModel } : {}) } },
+          );
+          if (cancelled || w.complete || w.batchHalted) break;
+          await pause(w.running ? 900 : 500);
+        } catch {
+          break;
+        }
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [plan, requestId, queryModel]);
   /** جواب سوال‌ها روی نیاز ذخیره می‌شود و برنامهٔ تازه (با عبارت‌ها و برآورد تازه) برمی‌گردد. */
   /** تغییر مدل هر مرحله در مودال هزینه: وضعیت نگه داشته می‌شود و برآورد تازه برمی‌گردد. */
   const changeModels = async (patch: ModelsPatch) => {

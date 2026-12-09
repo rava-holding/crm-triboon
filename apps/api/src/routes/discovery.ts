@@ -345,6 +345,19 @@ export function discoveryRoutes(deps: AppDeps) {
       return c.json({ domain, status: "pending" }, 202);
     })
 
+    /** یک گام پر کردن مخزن پنهان عبارت (آماده‌سازی پس‌زمینه؛ بدون ذخیره روی نیاز). */
+    .post("/:requestId/phrase-pool/warm", async (c) => {
+      const requestId = intParam(c.req.param("requestId"));
+      if (!requestId) fail(404, "نیاز پیدا نشد");
+      const { existing, model } = await parseBody(c, z.object({
+        existing: z.array(z.string().max(120)).max(MAX_QUERIES),
+        model: z.string().trim().regex(/^[\w.\-:/@]{3,100}$/).optional(),
+      }));
+      const { warmPhrasePoolStep } = await import("../discovery/phrase-pool.js");
+      const out = await warmPhrasePoolStep(deps, requestId, existing, { model });
+      return c.json(out, out.running ? 202 : 200);
+    })
+
     /** پیشنهاد عبارت‌های جست‌وجو از روی مشخصات نیاز؛ ذخیره نمی‌کند. */
     .post("/:requestId/suggest-queries", async (c) => {
       const requestId = intParam(c.req.param("requestId"));
