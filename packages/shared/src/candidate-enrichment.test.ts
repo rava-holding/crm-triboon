@@ -43,6 +43,20 @@ describe("candidate enrichment plan", () => {
     expect(plan.totals.paidOperations).toBe(0);
   });
 
+  it("backlink incomplete not not_checked when discovery job ran seo pass", () => {
+    const plan = buildEnrichmentCompletionPlan({
+      domain: "b.ir",
+      facts: {
+        discoverySeoPass: { at: new Date(now).toISOString(), ok: 1, total: 10, budgetSkipped: 6, failedCount: 3 },
+        seoNote: "بودجهٔ زمانی مرحله تمام شد",
+      },
+      now,
+      flags: { webSearchConfigured: true },
+    });
+    const bl = plan.sections.find((s) => s.id === "backlink_evidence")!;
+    expect(bl.completeness).toBe("incomplete");
+  });
+
   it("requires paid approval for backlink when cache missing (legacy billing)", () => {
     const plan = buildEnrichmentCompletionPlan({
       domain: "b.ir",

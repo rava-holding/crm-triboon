@@ -47,6 +47,8 @@ export * from "./seo-google-keywords-pro";
 export * from "./professional-sales-brief";
 export * from "./discovery-analysis-mode";
 export * from "./discovery-seo-supplement-flags";
+export * from "./discovery-candidate-name";
+export * from "./discovery-domain-quality";
 export * from "./seo-panel-ai-review";
 export * from "./discovery-run-expectations";
 export * from "./candidate-enrichment-auto";

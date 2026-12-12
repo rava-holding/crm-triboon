@@ -362,7 +362,7 @@ function activityStatusFromCheck(r: SeoCheck, facts: SeoFacts | null | undefined
   return "failed";
 }
 
-export type SeoAttachMeta = Pick<SearchMeta, "jobId" | "requestId" | "searchDedupe"> & { phase5?: boolean };
+export type SeoAttachMeta = Pick<SearchMeta, "jobId" | "requestId" | "searchDedupe"> & { phase5?: boolean; stageBudgetMs?: number };
 
 export async function attachSeoFacts(deps: AppDeps, items: SeoFactItem[], signal?: AbortSignal, onProgress?: (done: number, total: number) => void, meta: SeoAttachMeta = {}): Promise<SeoRunResult> {
   const phase5 = meta.phase5 ?? (await readSetting(deps.db, "discovery.seoPhase5")) === true;
@@ -382,7 +382,8 @@ export async function attachSeoFacts(deps: AppDeps, items: SeoFactItem[], signal
     return a.order - b.order;
   });
 
-  const budget = AbortSignal.timeout(STAGE_BUDGET_MS);
+  const stageBudgetMs = meta.stageBudgetMs ?? STAGE_BUDGET_MS;
+  const budget = AbortSignal.timeout(stageBudgetMs);
   const sig = signal ? AbortSignal.any([signal, budget]) : budget;
   let next = 0;
   let done = 0;

@@ -64,6 +64,15 @@ export interface StageProgress {
   done?: number; total?: number;
   /** پیام‌های همین مرحله برای مرور بعد از پایان */
   notes: string[];
+  /** نتیجهٔ کیفی (مثلاً بک‌لینک ناقص با وجود state: done) */
+  outcome?: "complete" | "partial";
+}
+
+/** state نمایشی track تحلیل سئو — done وقتی شمارنده پر است */
+export function effectiveSeoInsightTrackState(tr: SeoInsightTrackProgress): SeoInsightTrackState {
+  if (tr.state === "failed") return "failed";
+  if (tr.total != null && tr.total > 0 && tr.done != null && tr.done >= tr.total) return "done";
+  return tr.state;
 }
 
 export interface ProgressShop { name: string; domain: string; source: string }

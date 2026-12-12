@@ -529,7 +529,16 @@ async function buildHtmlSections(
   const multiPageOn = exec?.multiPageOnPage === true || ((await readSetting(deps.db, "seo.multiPageOnPage")) === true && exec?.multiPageOnPage !== false);
   let multiPage = emptyMultiPageField();
   if (multiPageOn && home?.html) {
-    multiPage = await buildMultiPageOnPage(deps, domain, home.url, home.html, robots?.sitemapUrls ?? [], opts.needTerms ?? [], signal);
+    try {
+      multiPage = await buildMultiPageOnPage(deps, domain, home.url, home.html, robots?.sitemapUrls ?? [], opts.needTerms ?? [], signal);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : "خطا";
+      multiPage = {
+        value: null,
+        kind: "unavailable",
+        note: /URI malformed/i.test(msg) ? "مسیر یکی از صفحات sitemap برای fetch نامعتبر بود" : `نمونه‌گیری چندصفحه: ${msg.slice(0, 120)}`,
+      };
+    }
   }
   const body = { internal, technical, technologies, multiPage };
   const skipPersist = technicalEnhanceOn && robotsUnavailable;

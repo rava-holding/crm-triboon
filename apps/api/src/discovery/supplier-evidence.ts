@@ -1,4 +1,4 @@
-import { bestTextMatch, normalizeFa, type CandidateFacts, type SupplierDataSource, type SupplierEvidenceReview } from "@triboon/shared";
+import { bestTextMatch, discoveryDomainQualityReason, discoveryRejectReasonFa, normalizeFa, type CandidateFacts, type SupplierDataSource, type SupplierEvidenceReview } from "@triboon/shared";
 import type { NeedContext } from "../scoring/need";
 import type { RawCandidate } from "../scoring/rank";
 import { isMarketplace } from "./sources";
@@ -68,6 +68,10 @@ export function assessSupplierEvidence(raw: RawCandidate, facts: CandidateFacts,
   const inferred: string[] = [];
   if (isMarketplace(raw.domain)) {
     return { status: "needs_review", documentedNotes: ["دامنهٔ شناخته‌شده به‌عنوان بازارچه"], inferredNotes: [], hardReject: true };
+  }
+  const quality = discoveryDomainQualityReason(raw.domain, raw.evidence);
+  if (quality) {
+    return { status: "needs_review", documentedNotes: [discoveryRejectReasonFa(quality)], inferredNotes: [], hardReject: true };
   }
   const terms = needTerms(need);
   const inEvidence = raw.evidence?.length ? keywordHitsIn(raw.evidence.join(" "), terms) : false;

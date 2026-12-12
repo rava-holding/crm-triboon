@@ -223,6 +223,7 @@ export function SupplierIntelligenceProfile({
                 discoveryScores={ds}
                 seoPhase2={!!features?.seoInsightsPhase2}
                 size="drawer"
+                seoNote={kind === "web" ? web?.seoNote : undefined}
               />
             </div>
             <div className="flex flex-col items-end gap-1">
@@ -716,6 +717,11 @@ function ScoringTab({
               موتور {ds.scoreFamilies.scoringEngineVersion} · اعتبار need fit: {confidencePercentLabel(ds.scoreFamilies.needFit.confidence, true)}
             </p>
           )}
+          {enrichQ.data?.plan.sections.some((s) => s.id === "backlink_evidence" && s.completeness === "incomplete") && requestId && candidateId ? (
+            <p className="mt-2 text-[10px] font-bold text-vio">
+              بک‌لینک/رپورتاژ ناقص است — از منوی کاندید «تکمیل خودکار» یا تحلیل جامع همان نیاز را اجرا کنید.
+            </p>
+          ) : null}
         </CollapsibleBlock>
       )}
 

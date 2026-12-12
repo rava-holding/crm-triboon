@@ -1,4 +1,4 @@
-import { resolveFamilyMetricDisplay, resolveNeedFitDisplay, type SeoDiscoveryScores } from "@triboon/shared";
+import { familyMetricHint, resolveFamilyMetricDisplay, resolveNeedFitDisplay, type SeoDiscoveryScores } from "@triboon/shared";
 import { SupplierMetricRing } from "./SupplierMetricRing";
 
 /** سه خانوادهٔ امتیاز مستقل — کارت کشف و هدر جزئیات */
@@ -7,11 +7,13 @@ export function SupplierScoreTriplet({
   legacyScore,
   seoPhase2 = true,
   size = "card",
+  seoNote,
 }: {
   discoveryScores?: SeoDiscoveryScores | null;
   legacyScore: number;
   seoPhase2?: boolean;
   size?: "card" | "drawer";
+  seoNote?: string | null;
 }) {
   const needFit = resolveNeedFitDisplay(discoveryScores, legacyScore);
   const engVer = discoveryScores?.scoreFamilies?.scoringEngineVersion ?? null;
@@ -29,7 +31,12 @@ export function SupplierScoreTriplet({
   );
   const ring = size === "drawer" ? { main: 52, sub: 46, stroke: 4 } : { main: 42, sub: 38, stroke: 3.5 };
   const coverageNotes = discoveryScores?.breakdown?.coverageNotes?.filter(Boolean) ?? [];
-  const coverageHint = coverageNotes.slice(0, 2).join(" · ");
+  const seoFamily = discoveryScores?.scoreFamilies?.seoHealth;
+  const salesFamily = discoveryScores?.scoreFamilies?.salesOpportunity;
+  const googleOff = (discoveryScores?.weightsSnapshot?.seoHealth?.google ?? 1) <= 0;
+  const seoRingHint = familyMetricHint(seoFamily, "seoHealth", { seoNote, googleDisabled: googleOff });
+  const salesRingHint = familyMetricHint(salesFamily, "salesOpportunity");
+  const noteLine = [coverageNotes.slice(0, 1).join(" · ")].filter(Boolean).join(" · ");
 
   return (
     <div
@@ -44,16 +51,16 @@ export function SupplierScoreTriplet({
         <>
           <div className="flex flex-col items-center gap-0.5 border-x border-navy/6 px-0.5">
             <SupplierMetricRing score={seo.showRing ? seo.score : null} fallbackLabel={seo.label} size={ring.sub} stroke={ring.stroke - 0.5} caption="سلامت سئو" />
-            {seo.historicalLegacyNote ? <p className="max-w-[5.5rem] text-center text-[8px] font-semibold leading-3 text-mist/90">{seo.historicalLegacyNote}</p> : null}
+            {seoRingHint ? <p className="max-w-[6.5rem] text-center text-[8px] font-semibold leading-3 text-mist/90">{seoRingHint}</p> : seo.historicalLegacyNote ? <p className="max-w-[5.5rem] text-center text-[8px] font-semibold leading-3 text-mist/90">{seo.historicalLegacyNote}</p> : null}
           </div>
           <div className="flex flex-col items-center gap-0.5 px-0.5">
             <SupplierMetricRing score={sales.showRing ? sales.score : null} fallbackLabel={sales.label} size={ring.sub} stroke={ring.stroke - 0.5} caption="فرصت فروش" />
-            {sales.historicalLegacyNote ? <p className="max-w-[5.5rem] text-center text-[8px] font-semibold leading-3 text-mist/90">{sales.historicalLegacyNote}</p> : null}
+            {salesRingHint ? <p className="max-w-[6.5rem] text-center text-[8px] font-semibold leading-3 text-mist/90">{salesRingHint}</p> : sales.historicalLegacyNote ? <p className="max-w-[5.5rem] text-center text-[8px] font-semibold leading-3 text-mist/90">{sales.historicalLegacyNote}</p> : null}
           </div>
         </>
       ) : null}
-      {coverageHint ? (
-        <p className={`text-center text-[9px] font-semibold leading-3.5 text-mist ${seoPhase2 ? "col-span-3" : ""}`}>{coverageHint}</p>
+      {noteLine ? (
+        <p className={`text-center text-[9px] font-semibold leading-3.5 text-mist ${seoPhase2 ? "col-span-3" : ""}`}>{noteLine}</p>
       ) : null}
     </div>
   );

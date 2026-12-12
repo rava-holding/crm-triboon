@@ -28,6 +28,39 @@ export interface DiscoveryFamilyDisplay {
   showRing: boolean;
   /** وقتی عدد legacy در snapshot با v3 ناسازگار است */
   historicalLegacyNote: string | null;
+  /** توضیح کوتاه زیر حلقه (موقت / ناکافی) */
+  metricHint: string | null;
+}
+
+const SALES_INSUFFICIENT_HINT =
+  "عدد فروش به ظرفیت تجاری سایت یا دادهٔ رپورتاژ/بک‌لینک نیاز دارد؛ تطابق نیاز به‌تنهایی کافی نیست.";
+
+/** تا دو خط راهنما برای حلقهٔ موقت/ناکافی */
+export function familyMetricHint(
+  family: ScoreFamilyResult | undefined,
+  familyKey: "seoHealth" | "salesOpportunity",
+  extras?: { seoNote?: string | null; googleDisabled?: boolean },
+): string | null {
+  if (!family || family.status === "legacy" || family.status === "ok") return null;
+  const lines: string[] = [];
+  if (familyKey === "salesOpportunity" && family.status === "insufficient_evidence") {
+    const need = family.criteriaBreakdown?.find((c) => c.key === "needFit");
+    if (need?.state === "measured") lines.push(SALES_INSUFFICIENT_HINT);
+  }
+  if (familyKey === "seoHealth" && (family.status === "provisional" || family.status === "insufficient_evidence")) {
+    const prio = ["external", "google", "technical", "internal"] as const;
+    for (const key of prio) {
+      const row = family.criteriaBreakdown?.find((c) => c.key === key);
+      if (!row || (row.state !== "not_checked" && row.state !== "stale")) continue;
+      if (row.note?.trim()) lines.push(row.note.trim());
+      else if (key === "google" && extras?.googleDisabled) lines.push("رتبهٔ گوگل در این اجرا خاموش است");
+      else if (key === "external") lines.push("بک‌لینک/رپورتاژ هنوز کامل نیست");
+      if (lines.length >= 2) break;
+    }
+    const sn = extras?.seoNote?.trim();
+    if (lines.length < 2 && sn && /بودجه|خطا|سرویس|ناقص/i.test(sn)) lines.push(sn.split("\n")[0]!.slice(0, 140));
+  }
+  return lines.length ? lines.slice(0, 2).join(" · ") : null;
 }
 
 function legacyMismatchNote(
@@ -61,6 +94,7 @@ export function resolveDiscoveryFamilyDisplay(
       label,
       showRing: family.displayScore != null,
       historicalLegacyNote: legacyMismatchNote(family, legacyScore, true),
+      metricHint: familyMetricHint(family, familyKey),
     };
   }
 
@@ -70,5 +104,6 @@ export function resolveDiscoveryFamilyDisplay(
     label,
     showRing: legacyScore != null,
     historicalLegacyNote: null,
+    metricHint: null,
   };
 }

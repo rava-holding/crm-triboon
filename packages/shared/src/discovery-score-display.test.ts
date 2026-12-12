@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { formatDiscoverySubscoreDisplay, resolveDiscoveryFamilyDisplay } from "./discovery-score-display";
+import { familyMetricHint, formatDiscoverySubscoreDisplay, resolveDiscoveryFamilyDisplay } from "./discovery-score-display";
+import type { ScoreFamilyResult } from "./scoring-engine-v3";
 import type { SeoDiscoveryScores } from "./seo-discovery-scores";
 
 describe("discovery-score-display", () => {
@@ -38,5 +39,13 @@ describe("discovery-score-display", () => {
     expect(d.score).toBe(72);
     expect(d.label).toBe("۷۲");
     expect(d.historicalLegacyNote).toBeNull();
+  });
+
+  it("familyMetricHint explains sales insufficient with need fit", () => {
+    const family = {
+      status: "insufficient_evidence",
+      criteriaBreakdown: [{ key: "needFit", state: "measured", note: "", weight: 1, label: "n", value: 70, quality: 1 }],
+    } as ScoreFamilyResult;
+    expect(familyMetricHint(family, "salesOpportunity")).toMatch(/ظرفیت تجاری/);
   });
 });

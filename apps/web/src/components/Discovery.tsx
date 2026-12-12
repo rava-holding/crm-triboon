@@ -6,7 +6,8 @@ import { useNavigate, useSearchParams, Link } from "react-router";
 import { ArrowLeftRight, BarChart3, ChevronDown, CircleAlert, Pencil, Bookmark, CalendarClock, Check, CheckCheck, ClipboardList, Globe, Ban, EyeOff, ListChecks, ListPlus, Loader2, LogOut, Package, Radar, RefreshCw, Search, Undo2, Users, Wallet, X } from "lucide-react";
 import { DiscoveryResultMenu, type DiscoveryMenuItem } from "./DiscoveryResultMenu";
 import { UnpipelineModal } from "./UnpipelineModal";
-import { PRIORITY_LABELS, stageById, isActivePipelineLead, faNum, requestInfoGap, fmtShort, formatJalali, isoToJalali, aiCriteria, compareDiscoveryByRunRank, compareDiscoveryBySalesOpportunity, discoveryOriginSortTier, defaultScoringConfig, DISCOVERY_DEFAULT_QUERY_COUNT, DISCOVERY_MAX_QUERIES, DISCOVERY_RANK_LABELS, DISCOVERY_ORIGIN_CARD_LABEL, DISCOVERY_ORIGIN_FILTER_LABEL, hasDiscoveryNeedEvidence, mergeDiscoveryRunIntoOverrides, rankByFromMeta, squashKey, type BarterEligibilityStatus, type DiscoveryActiveOwner, type DiscoveryAnalysisMode, type DiscoveryGoalId, type DiscoveryJobHistoryItem, type DiscoveryLandingDto, type DiscoveryRunMeta, type BarterOrg, type BreakdownItem, type CandidateOrigin, type JobCostDetail, type JobProgress, type CandidateDto, type CompanyProfileDto, type RequestDetailDto, type RequestItemDto, type ScoringOverrides, type SeoAnalysisReport, type SeoBrokenLinkCheckField, type SeoDiscoveryScores, type SeoFacts, type SeoOpenPageScoreField, type SmartSalesRecommendation } from "@triboon/shared";
+import { PRIORITY_LABELS, stageById, isActivePipelineLead, faNum, requestInfoGap, fmtShort, formatJalali, isoToJalali, aiCriteria, compareDiscoveryByRunRank, compareDiscoveryBySalesOpportunity, discoveryOriginSortTier, defaultScoringConfig, DISCOVERY_DEFAULT_QUERY_COUNT, DISCOVERY_MAX_QUERIES, DISCOVERY_RANK_LABELS, DISCOVERY_ORIGIN_CARD_LABEL, DISCOVERY_ORIGIN_FILTER_LABEL,
+  DISCOVERY_ORIGIN_FILTER_HINT, hasDiscoveryNeedEvidence, mergeDiscoveryRunIntoOverrides, rankByFromMeta, squashKey, type BarterEligibilityStatus, type DiscoveryActiveOwner, type DiscoveryAnalysisMode, type DiscoveryGoalId, type DiscoveryJobHistoryItem, type DiscoveryLandingDto, type DiscoveryRunMeta, type BarterOrg, type BreakdownItem, type CandidateOrigin, type JobCostDetail, type JobProgress, type CandidateDto, type CompanyProfileDto, type RequestDetailDto, type RequestItemDto, type ScoringOverrides, type SeoAnalysisReport, type SeoBrokenLinkCheckField, type SeoDiscoveryScores, type SeoFacts, type SeoOpenPageScoreField, type SmartSalesRecommendation } from "@triboon/shared";
 import { api, ApiError } from "../lib/api";
 import { useConfirm } from "./ConfirmDialog";
 import { useApp } from "../lib/store";
@@ -681,17 +682,27 @@ export default function Discovery() {
             </span>
             {web.data && (
               <span className="flex flex-wrap gap-1">
-                {originFilter !== "hidden" && (["all", "this_run_web", "prior_run", "internal"] as const).map((k) => (
-                  <button key={k} type="button" onClick={() => setOriginFilter(k === "all" ? "all" : k)}
-                    className={`rounded-full px-2 py-0.5 text-[10px] font-black transition ${originFilter === k || (k === "all" && originFilter === "all") ? "bg-vio text-ink" : "bg-surface text-mist hover:text-navy"}`}>
-                    {k === "all" ? `همه (${faNum(displayCounts.all)})` : `${DISCOVERY_ORIGIN_FILTER_LABEL[k]} (${faNum(k === "this_run_web" ? displayCounts.thisRun : k === "prior_run" ? displayCounts.priorRun : displayCounts.internal)})`}
-                  </button>
-                ))}
+                {originFilter !== "hidden" && (["all", "this_run_web", "prior_run", "internal"] as const).map((k) => {
+                  const btn = (
+                    <button key={k} type="button" onClick={() => setOriginFilter(k === "all" ? "all" : k)}
+                      className={`rounded-full px-2 py-0.5 text-[10px] font-black transition ${originFilter === k || (k === "all" && originFilter === "all") ? "bg-vio text-ink" : "bg-surface text-mist hover:text-navy"}`}>
+                      {k === "all" ? `همه (${faNum(displayCounts.all)})` : `${DISCOVERY_ORIGIN_FILTER_LABEL[k]} (${faNum(k === "this_run_web" ? displayCounts.thisRun : k === "prior_run" ? displayCounts.priorRun : displayCounts.internal)})`}
+                    </button>
+                  );
+                  return k === "internal" ? (
+                    <HoverTip key={k} text={DISCOVERY_ORIGIN_FILTER_HINT.internal} side="top" arrow>
+                      {btn}
+                    </HoverTip>
+                  ) : btn;
+                })}
                 {(hiddenCount > 0 || originFilter === "hidden") && (
                   <button type="button" onClick={() => setOriginFilter(originFilter === "hidden" ? "all" : "hidden")}
                     className={`rounded-full px-2 py-0.5 text-[10px] font-black transition ${originFilter === "hidden" ? "bg-vio text-ink" : "bg-surface text-mist hover:text-navy"}`}>
                     حذف‌شده‌ها ({faNum(hiddenCount)})
                   </button>
+                )}
+                {displayCounts.internal > 0 && (eff.config?.maxResults ?? 0) >= 20 && (
+                  <p className="w-full basis-full text-[10px] font-bold leading-5 text-mist">{DISCOVERY_ORIGIN_FILTER_HINT.internal}</p>
                 )}
                 {(eff.config?.discoveryRun?.goalLabel || web.data.job?.extras?.discoveryRun?.goalLabel) && (
                   <span className="rounded-full bg-mint/15 px-2 py-0.5 text-[10px] font-black text-mint-deep" title={DISCOVERY_RANK_LABELS[(eff.config?.discoveryRun?.rankBy ?? web.data.job?.extras?.discoveryRun?.rankBy) as keyof typeof DISCOVERY_RANK_LABELS] ?? ""}>
@@ -862,6 +873,7 @@ export default function Discovery() {
                       legacyScore={it.score}
                       discoveryScores={it.c.discoveryScores}
                       seoPhase2={!!web.data?.features?.seoInsightsPhase2}
+                      seoNote={it.c.seoNote}
                     />
                   ) : it.kind === "internal" ? (
                     <SupplierScoreTriplet legacyScore={it.score} seoPhase2={false} />

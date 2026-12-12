@@ -38,6 +38,12 @@ export const DISCOVERY_ORIGIN_FILTER_LABEL: Record<CandidateOrigin, string> = {
   internal: "داخلی CRM",
 };
 
+export const DISCOVERY_ORIGIN_FILTER_HINT: Record<CandidateOrigin, string> = {
+  this_run_web: "نتایج همین اجرای کشف از وب",
+  prior_run: "کاندیداهای کشف قبلی برای همین نیاز",
+  internal: "تأمین‌کنندگان داخلی CRM سهمیهٔ نتایج وب این کشف را پر نمی‌کنند؛ برای پیشنهاد از پایگاه خودتان است.",
+};
+
 export const DISCOVERY_ORIGIN_CARD_LABEL: Record<CandidateOrigin, string> = {
   this_run_web: "تازه کشف‌شده",
   prior_run: "کشف قبلی",

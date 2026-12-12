@@ -1,6 +1,7 @@
 import { normalizeDomain, faNum } from "@triboon/shared";
 import type { AppDeps } from "../context";
 import { readSecret, readSetting } from "../routes/settings";
+import { normalizeDiscoveryCandidateName } from "@triboon/shared";
 import type { FoundShop } from "./sources";
 import { recordSearch } from "./search-usage";
 import {
@@ -28,7 +29,8 @@ export function hitsToShops(hits: WebHit[], source: string, query?: string): Fou
   for (const h of hits) {
     const domain = normalizeDomain(h.link);
     if (!domain || SOCIAL.test(domain) || out.has(domain)) continue;
-    out.set(domain, { name: h.title.replace(/\s+[-|–].*$/, "").trim().slice(0, 120) || domain, city: null, domain, source, evidence: h.title.slice(0, 200), ...(query ? { queries: [query] } : {}) });
+    const rawTitle = h.title.replace(/\s+[-|–].*$/, "").trim() || domain;
+    out.set(domain, { name: normalizeDiscoveryCandidateName(rawTitle, domain), city: null, domain, source, evidence: h.title.slice(0, 200), ...(query ? { queries: [query] } : {}) });
   }
   return [...out.values()];
 }

@@ -1,4 +1,5 @@
 import type { DiscoveryAnalysisExecution } from "./discovery-analysis-mode";
+import type { DiscoverySeoPassSnapshot } from "./discovery-seo-supplement-flags";
 import type { SeoAnalysisReport } from "./seo-analysis";
 import type { SeoDiscoveryScores } from "./seo-discovery-scores";
 import type { SeoBrokenLinkCheckField } from "./seo-broken-links";
@@ -102,6 +103,8 @@ export interface EnrichmentContextInput {
   seoFacts?: SeoFacts | null;
   seoAnalysis?: SeoAnalysisReport | null;
   seoAnalysisNote?: string | null;
+  seoNote?: string | null;
+  seoActivityStatus?: string | null;
   siteText?: string | null;
   openPageScore?: SeoOpenPageScoreField | null;
   brokenLinkCheck?: SeoBrokenLinkCheckField | null;
@@ -399,16 +402,22 @@ function assessSection(id: EnrichmentSectionId, ctx: EnrichmentContextInput): En
       };
     }
     case "backlink_evidence": {
+      const pass = ctx.facts.discoverySeoPass as DiscoverySeoPassSnapshot | undefined;
       const seo = ctx.seoFacts ?? (ctx.facts.seo as SeoFacts | undefined);
+      const seoNote = ctx.seoNote ?? (typeof ctx.facts.seoNote === "string" ? ctx.facts.seoNote : null);
+      const act = ctx.seoActivityStatus ?? (typeof ctx.facts.seoActivityStatus === "string" ? ctx.facts.seoActivityStatus : null);
+      const budgetSkipped = act === "budget_skipped" || (seoNote?.includes("بودجه") ?? false);
       const cached = seoCacheFresh(ctx.seoCheckCachedAt, now);
       const has = !!(seo && (seo.referringHosts != null || seo.reportageHosts != null || seo.samples?.length));
       const complete = has && cached;
       const stale = has && !cached;
       const canSearch = flags.webSearchConfigured || flags.reachEnabled;
+      const jobRan = !!(pass && pass.total > 0);
+      const ranButThin = budgetSkipped || (!has && !!(seoNote || act || jobRan));
       return {
         ...base,
-        completeness: complete ? "complete" : stale ? "stale" : seo ? "incomplete" : "not_checked",
-        source: has ? "facts" : cached ? "cache" : "none",
+        completeness: complete ? "complete" : stale ? "stale" : ranButThin || (jobRan && pass!.ok > 0 && !has) ? "incomplete" : seo ? "incomplete" : jobRan ? "incomplete" : "not_checked",
+        source: has ? "facts" : ranButThin ? "facts" : cached ? "cache" : "none",
         costClass: canSearch ? "paid_api" : "unavailable",
         recoverableFromCache: complete,
         requiresPaidApproval: !complete && !!canSearch,
@@ -420,7 +429,13 @@ function assessSection(id: EnrichmentSectionId, ctx: EnrichmentContextInput): En
               : null
             : 0,
         checkedAt: ctx.seoCheckCachedAt ?? null,
-        note: !canSearch ? "بدون جست‌وجوی وب/backlink اجرا نمی‌شود" : undefined,
+        note: budgetSkipped
+          ? (seoNote ?? "بررسی بک‌لینک به‌خاطر بودجهٔ مرحله ناقص ماند")
+          : ranButThin && seoNote
+            ? seoNote
+            : !canSearch
+              ? "بدون جست‌وجوی وب/backlink اجرا نمی‌شود"
+              : undefined,
       };
     }
     case "open_page_score": {

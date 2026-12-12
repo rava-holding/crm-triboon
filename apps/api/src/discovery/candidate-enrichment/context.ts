@@ -25,6 +25,8 @@ export async function loadEnrichmentContext(deps: AppDeps, row: CandidateRow): P
   const seoFacts = (facts.seo as SeoFacts | undefined) ?? undefined;
   const seoAnalysis = (facts.seoAnalysis as SeoAnalysisReport | undefined) ?? undefined;
   const seoAnalysisNote = typeof facts.seoAnalysisNote === "string" ? facts.seoAnalysisNote : null;
+  const seoNote = typeof facts.seoNote === "string" ? facts.seoNote : null;
+  const seoActivityStatus = typeof facts.seoActivityStatus === "string" ? facts.seoActivityStatus : null;
   const siteText = typeof facts.siteText === "string" ? facts.siteText : null;
 
   const openPageScoreEnabled = (await readSetting(deps.db, "seo.openPageScoreEnabled")) === true;
@@ -59,6 +61,8 @@ export async function loadEnrichmentContext(deps: AppDeps, row: CandidateRow): P
     seoFacts,
     seoAnalysis,
     seoAnalysisNote,
+    seoNote,
+    seoActivityStatus,
     siteText,
     openPageScore: ops.values().next().value ?? null,
     brokenLinkCheck: broken.values().next().value ?? null,

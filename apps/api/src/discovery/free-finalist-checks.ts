@@ -88,8 +88,9 @@ export async function runFreeFinalistChecks(
   if (rest.length && !signal?.aborted) {
     void runSlice(rest, false).catch(() => undefined);
   }
-  const done = out.size;
-  if (wantOps) onTrack?.("openPageScore", { state: done ? "done" : "skipped", done, total: domains.length, detail: rest.length ? `${rest.length} دامنه بعد از مهلت در پس‌زمینه` : undefined });
-  if (wantBroken) onTrack?.("brokenLinks", { state: done ? "done" : "skipped", done, total: domains.length, detail: rest.length ? `${rest.length} دامنه بعد از مهلت در پس‌زمینه` : undefined });
+  const done = claimed;
+  const bgDetail = rest.length ? `${rest.length} دامنه بعد از مهلت در پس‌زمینه` : undefined;
+  if (wantOps) onTrack?.("openPageScore", { state: "done", done, total: domains.length, detail: bgDetail });
+  if (wantBroken) onTrack?.("brokenLinks", { state: "done", done, total: domains.length, detail: bgDetail });
   return out;
 }

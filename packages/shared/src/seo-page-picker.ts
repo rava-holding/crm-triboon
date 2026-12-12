@@ -39,6 +39,23 @@ function normPath(pathname: string): string {
   return p.length > 200 ? p.slice(0, 200) : p;
 }
 
+/** URL قابل fetch برای pathname یونیکد (بدون URI malformed) */
+export function absolutePageUrl(origin: string, path: string): string {
+  try {
+    if (path === "/") return new URL("/", origin).href;
+    const segments = path.split("/").filter(Boolean).map((seg) => {
+      try {
+        return encodeURIComponent(decodeURIComponent(seg));
+      } catch {
+        return encodeURIComponent(seg);
+      }
+    });
+    return new URL(`/${segments.join("/")}`, origin).href;
+  } catch {
+    return origin.endsWith("/") ? `${origin}${path.replace(/^\//, "")}` : `${origin}${path.startsWith("/") ? path : `/${path}`}`;
+  }
+}
+
 function roleForPath(path: string): SeoPagePick["role"] {
   if (path === "/" ) return "home";
   if (CONTACT.test(path)) return "contact";
@@ -88,7 +105,7 @@ export function pickImportantPages(
     let score = role === "home" ? 100 : role === "product" || role === "service" ? 70 : role === "category" ? 55 : role === "contact" || role === "about" ? 45 : 30;
     if (source === "sitemap") score += 8;
     score += needBoost(path, titleHint, terms);
-    scored.push({ url: u.origin + path + (path === "/" ? "" : ""), path, role, score, source });
+    scored.push({ url: absolutePageUrl(u.origin, path), path, role, score, source });
   };
 
   add(homeUrl, "home");

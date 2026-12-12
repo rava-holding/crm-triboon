@@ -1,4 +1,42 @@
 import type { DiscoveryAnalysisExecution } from "./discovery-analysis-mode";
+import { faNum } from "./format";
+
+export interface DiscoverySeoStageCounts {
+  total: number;
+  ok: number;
+  budgetSkipped: number;
+  failedCount: number;
+}
+
+export type DiscoverySeoStageOutcome = "complete" | "partial";
+
+export function discoverySeoStageOutcome(c: DiscoverySeoStageCounts): DiscoverySeoStageOutcome {
+  if (c.total <= 0) return "complete";
+  if (c.ok >= c.total && c.budgetSkipped === 0 && c.failedCount === 0) return "complete";
+  return "partial";
+}
+
+export function formatDiscoverySeoStageDetail(
+  c: DiscoverySeoStageCounts & { withSignal?: number; cacheHits?: number; failedReasons?: string[] },
+): string {
+  const chunks: string[] = [`${faNum(c.ok)} از ${faNum(c.total)} بررسی شد`];
+  if (c.cacheHits) chunks.push(`${faNum(c.cacheHits)} از کش`);
+  if (c.withSignal != null && c.withSignal > 0) chunks.push(`${faNum(c.withSignal)} با نشانهٔ لینک یا رپورتاژ`);
+  if (c.failedCount > 0) chunks.push(`${faNum(c.failedCount)} خطای سرویس`);
+  if (c.budgetSkipped > 0) chunks.push(`${faNum(c.budgetSkipped)} بدون شروع (بودجه)`);
+  const why = c.failedReasons?.length ? `؛ ${[...new Set(c.failedReasons)].join("؛ ")}` : "";
+  const body = `${chunks.join(" · ")}${why}`;
+  return discoverySeoStageOutcome(c) === "partial" ? `ناقص: ${body}` : body;
+}
+
+/** خلاصهٔ اجرای بک‌لینک همان job روی facts کاندید */
+export interface DiscoverySeoPassSnapshot {
+  at: string;
+  ok: number;
+  total: number;
+  budgetSkipped: number;
+  failedCount: number;
+}
 
 export interface DiscoverySeoSupplementSettings {
   phase1Setting: boolean;
@@ -46,4 +84,16 @@ export function discoverySeoCheckTopForScoring(
     top = Math.min(poolSize, Math.max(1, insightsTarget || poolSize));
   }
   return Math.max(0, Math.min(poolSize, top));
+}
+
+/** بودجهٔ مرحلهٔ بک‌لینک/رپورتاژ برای تعداد کاندید (حرفه‌ای مقیاس‌پذیر) */
+export function discoverySeoStageBudgetMs(
+  exec: DiscoveryAnalysisExecution | undefined | null,
+  itemCount: number,
+): number {
+  const n = Math.max(0, itemCount);
+  if (exec?.mode === "professional") {
+    return Math.min(240_000, Math.max(90_000, n * 12_000));
+  }
+  return 90_000;
 }

@@ -162,7 +162,9 @@ export function CandidateEnrichmentPanel({ requestId, candidateId }: { requestId
               <span className="min-w-0 truncate text-navy-deep">{s.label}</span>
               <span className="flex shrink-0 items-center gap-1">
                 {running ? <Loader2 size={10} className="animate-spin text-vio" /> : null}
-                <Chip tone={s.completeness === "complete" ? "growth" : s.completeness === "failed" ? "rose" : "mist"}>{meta.label}</Chip>
+                <Chip tone={s.completeness === "complete" ? "growth" : s.completeness === "failed" ? "rose" : "mist"}>
+                  {running ? "تکمیل در پس‌زمینه" : meta.label}
+                </Chip>
               </span>
             </li>
           );

@@ -45,4 +45,14 @@ describe("supplier evidence (phase 3)", () => {
     const r = assessSupplierEvidence({ ...weak, domain: "digikala.com" }, { name: "دیجی‌کالا", domain: "digikala.com" }, need);
     expect(r.hardReject).toBe(true);
   });
+
+  it("aggregator directories hard-reject", () => {
+    const r = assessSupplierEvidence({ ...weak, domain: "avval.ir" }, { name: "اول", domain: "avval.ir" }, need);
+    expect(r.hardReject).toBe(true);
+  });
+
+  it("snappfood marketplace hard-rejects", () => {
+    const r = assessSupplierEvidence({ ...weak, domain: "snappfood.ir" }, { name: "اسنپ‌فود", domain: "snappfood.ir" }, need);
+    expect(r.hardReject).toBe(true);
+  });
 });

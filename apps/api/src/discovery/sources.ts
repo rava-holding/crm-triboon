@@ -19,11 +19,18 @@ async function mapLimit<T, R>(items: readonly T[], n: number, fn: (x: T) => Prom
 }
 
 /** بازارچه‌ها فروشگاه مستقل نیستند؛ از کاندیدها حذف می‌شوند. */
-export const MARKETPLACES = ["basalam.com", "digikala.com", "torob.com", "emalls.ir", "snappshop.ir", "divar.ir", "sheypoor.com", "amazon.com", "aliexpress.com"];
+export const MARKETPLACES = [
+  "basalam.com", "digikala.com", "torob.com", "emalls.ir", "snappshop.ir", "snappfood.ir",
+  "divar.ir", "sheypoor.com", "amazon.com", "aliexpress.com",
+];
+/** دایرکتوری / لیست آگهی — نه فروشگاه مستقل */
+export const AGGREGATOR_DOMAINS = ["avval.ir", "vista.ir", "niazerooz.com", "my.niazerooz.com", "sheypoor.com", "divar.ir"];
 /** دامنهٔ کشوری غیر ایران (bunnings.com.au) فروشندهٔ بازار ایران نیست؛ پسوندهای عمومی دوحرفی مستثنی‌اند. */
 const GENERIC_TLDS = new Set(["ir", "co", "io", "me", "ai", "tv", "cc", "to", "app"]);
 export const isForeignDomain = (domain: string) => { const tld = domain.split(".").pop() ?? ""; return tld.length === 2 && !GENERIC_TLDS.has(tld); };
 export const isMarketplace = (domain: string) => MARKETPLACES.some((m) => domain === m || domain.endsWith(`.${m}`));
+export const isAggregator = (domain: string) =>
+  AGGREGATOR_DOMAINS.some((m) => domain === m || domain.endsWith(`.${m}`) || domain.includes(`.${m}`));
 
 /** اگر آدرس یک ریدایرکتور باشد (relay.basalam.com/r?to=…)، مقصد واقعی را برمی‌گرداند. */
 function unwrap(u: string): string {

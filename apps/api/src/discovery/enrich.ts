@@ -265,7 +265,17 @@ export async function enrichMany(deps: AppDeps, items: { domain: string; name: s
 export async function enrichManyNow(
   deps: AppDeps,
   items: { domain: string; name: string }[],
-  opts: { requestId?: number; jobId?: number; model?: string; signal?: AbortSignal; onProgress?: (done: number, total: number) => void; budgetMs?: number; skipPaidSources?: boolean } = {},
+  opts: {
+    requestId?: number;
+    jobId?: number;
+    model?: string;
+    signal?: AbortSignal;
+    onProgress?: (done: number, total: number) => void;
+    budgetMs?: number;
+    skipPaidSources?: boolean;
+    /** متن سایت همان اجرا (قبل از flush به DB) */
+    siteTextByDomain?: Map<string, string>;
+  } = {},
 ) {
   if (!items.length) return 0;
   const domains = items.map((i) => i.domain);
@@ -278,9 +288,10 @@ export async function enrichManyNow(
   await deps.db.insert(companyProfiles).values(todo.map((t) => ({ domain: t.domain, name: t.name, status: "pending" })))
     .onConflictDoUpdate({ target: companyProfiles.domain, set: { status: "pending", error: null, updatedAt: new Date() } });
   const fallbacks = await loadSiteTextFallbacks(deps, todo.map((t) => t.domain), opts.requestId);
+  const mem = opts.siteTextByDomain;
   const enrichOne = (t: { domain: string; name: string }) => enrichDomain(deps, t.domain, t.name, opts.requestId, opts.model, opts.jobId, {
     skipPaidSources: opts.skipPaidSources,
-    siteTextFallback: fallbacks.get(t.domain) ?? null,
+    siteTextFallback: mem?.get(t.domain) ?? fallbacks.get(t.domain) ?? null,
   });
   let done = 0, i = 0;
   const deadline = Date.now() + (opts.budgetMs ?? DEFAULT_NOW_BUDGET_MS);

@@ -53,7 +53,13 @@ export async function fetchSeoSessionPage(
 
   const p = (async () => {
     const t0 = Date.now();
-    const page = await fetchHtml(url, { timeoutMs: opts.timeoutMs ?? 8000 });
+    let safeUrl = url;
+    try {
+      safeUrl = new URL(url).href;
+    } catch {
+      return null;
+    }
+    const page = await fetchHtml(safeUrl, { timeoutMs: opts.timeoutMs ?? 8000 }).catch(() => null);
     if (!page) return null;
     const row: SeoSessionPage = {
       url: page.url,

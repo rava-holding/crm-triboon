@@ -8,6 +8,7 @@ import {
   type   JobProgress,
   type JobProgressRunContext,
   type ProgressShop,
+  SEO_INSIGHT_TRACKS,
   type SeoInsightTrackId,
   type SeoInsightTrackProgress,
   type StageStateName,
@@ -69,7 +70,10 @@ export class ProgressTracker {
     if (this.current === stage) this.current = null;
     this.touch();
   }
-  finish(stage: DiscoveryStage, detail?: string) { this.end(stage, "done", detail); }
+  finish(stage: DiscoveryStage, detail?: string, opts?: { outcome?: "complete" | "partial" }) {
+    if (opts?.outcome) this.p.stages[stage].outcome = opts.outcome;
+    this.end(stage, "done", detail);
+  }
   skip(stage: DiscoveryStage, detail?: string) { this.end(stage, "skipped", detail); }
   fail(stage: DiscoveryStage, detail?: string) { this.end(stage, "failed", detail); }
 
@@ -83,7 +87,7 @@ export class ProgressTracker {
   /** مرحلهٔ باز (یا دوباره فعال) با پیشرفت شمارشی — برای کار چندبخشی مثل save در Pipeline V2. */
   pulse(stage: DiscoveryStage, done: number, total: number, detail?: string) {
     const s = this.p.stages[stage];
-    if (s.state === "skipped" || s.state === "failed") return;
+    if (s.state === "skipped" || s.state === "failed" || s.state === "done") return;
     if (s.state !== "active") this.start(stage, detail ?? s.detail ?? undefined);
     this.step(stage, done, Math.max(total, done, 1), detail);
   }
@@ -116,8 +120,27 @@ export class ProgressTracker {
 
   seoInsightTrack(id: SeoInsightTrackId, patch: Partial<SeoInsightTrackProgress>) {
     if (!this.p.seoInsightTracks) this.p.seoInsightTracks = {};
-    this.p.seoInsightTracks[id] = { ...(this.p.seoInsightTracks[id] ?? { state: "pending" }), ...patch };
+    const prev = this.p.seoInsightTracks[id] ?? { state: "pending" as const };
+    const merged: SeoInsightTrackProgress = { ...prev, ...patch };
+    if (merged.total != null && merged.total > 0 && merged.done != null && merged.done >= merged.total && merged.state !== "failed") {
+      merged.state = "done";
+    }
+    this.p.seoInsightTracks[id] = merged;
     this.touch();
+  }
+
+  /** trackهای باز را قبل از پایان مرحلهٔ insights می‌بندد */
+  finalizeSeoInsightTracks() {
+    if (!this.p.seoInsightTracks) return;
+    for (const id of SEO_INSIGHT_TRACKS) {
+      const t = this.p.seoInsightTracks[id];
+      if (!t || t.state === "disabled" || t.state === "skipped" || t.state === "done" || t.state === "failed") continue;
+      if (t.total != null && t.total > 0 && t.done != null && t.done >= t.total) {
+        this.seoInsightTrack(id, { state: "done", detail: t.detail });
+        continue;
+      }
+      this.seoInsightTrack(id, { state: "skipped", detail: t.detail ?? "پایان مرحلهٔ تحلیل" });
+    }
   }
 
   setRunContext(ctx: JobProgressRunContext) {
