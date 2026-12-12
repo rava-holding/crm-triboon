@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { enforceModeCostOrdering, syntheticOrderedTotals, type SyntheticCostInput } from "./estimate-synthetic";
+import { applyDiscoveryModeTypicalFloor, enforceModeCostOrdering, syntheticOrderedTotals, type SyntheticCostInput } from "./estimate-synthetic";
 
 describe("synthetic discovery cost ordering", () => {
   const input: SyntheticCostInput = {
@@ -26,6 +26,14 @@ describe("synthetic discovery cost ordering", () => {
   it("professional exceeds standard when Serper-heavy standard (like plan UI)", () => {
     const t = syntheticOrderedTotals(input);
     expect(t.professional).toBeGreaterThan(t.standard + 0.01);
+  });
+
+  it("applyDiscoveryModeTypicalFloor lifts professional above standard-like formula", () => {
+    const ordered = syntheticOrderedTotals(input);
+    const proFormula = 0.1696;
+    const stdFormula = 0.1825;
+    const floored = applyDiscoveryModeTypicalFloor("professional", proFormula, ordered, input, 0.05);
+    expect(floored).toBeGreaterThan(stdFormula);
   });
 
   it("enforceModeCostOrdering fixes inverted inputs", () => {

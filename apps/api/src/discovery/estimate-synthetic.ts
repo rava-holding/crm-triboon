@@ -22,7 +22,7 @@ export type SyntheticCostInput = {
   seoInsightsOn: boolean;
 };
 
-function searchUsdFromCredits(credits: PlannedSearchCredits, usdPerCredit: number | null, oprReserveUsd: number): number {
+export function searchUsdFromCredits(credits: PlannedSearchCredits, usdPerCredit: number | null, oprReserveUsd: number): number {
   if (!usdPerCredit) return oprReserveUsd;
   return (
     (credits.discovery + credits.offpage + credits.visibility + credits.brand + credits.retry) * usdPerCredit + oprReserveUsd
@@ -50,11 +50,9 @@ function aiUsdForExec(input: SyntheticCostInput, exec: DiscoveryAnalysisExecutio
   return ai;
 }
 
-export function syntheticTypicalUsdForMode(mode: DiscoveryAnalysisMode, input: SyntheticCostInput): number {
+export function syntheticSearchUsdForMode(mode: DiscoveryAnalysisMode, input: SyntheticCostInput): number {
   const run = stampAnalysisExecutionOnRun({ analysisMode: mode }, input.maxResults);
-  const execAi = run.analysisExecution!;
-  /** جست‌وجوی وب مثل runner (حرفه‌ای: Serper محدود)؛ کار مدل مثل snapshot کامل */
-  const execSearch = analysisExecutionClampPaidSeo(execAi)!;
+  const execSearch = analysisExecutionClampPaidSeo(run.analysisExecution!)!;
   const credits = plannedSearchCredits({
     googleSource: input.googleSource,
     googlePhrases: input.googlePhrases,
@@ -62,7 +60,13 @@ export function syntheticTypicalUsdForMode(mode: DiscoveryAnalysisMode, input: S
     exec: execSearch,
     openPageRankConfigured: input.oprReserveUsd > 0,
   });
-  const search = searchUsdFromCredits(credits, input.usdPerCredit, input.oprReserveUsd);
+  return searchUsdFromCredits(credits, input.usdPerCredit, input.oprReserveUsd);
+}
+
+export function syntheticTypicalUsdForMode(mode: DiscoveryAnalysisMode, input: SyntheticCostInput): number {
+  const run = stampAnalysisExecutionOnRun({ analysisMode: mode }, input.maxResults);
+  const execAi = run.analysisExecution!;
+  const search = syntheticSearchUsdForMode(mode, input);
   const ai = aiUsdForExec(input, execAi);
   return Math.round((search + ai) * 1e4) / 1e4;
 }
@@ -82,6 +86,31 @@ export function syntheticOrderedTotals(input: SyntheticCostInput): Record<Discov
     professional: syntheticTypicalUsdForMode("professional", input),
   };
   return enforceModeCostOrdering(raw);
+}
+
+/** جمع نمایشی با قانون محصول: حرفه‌ای ≥ استاندارد (همان ورودی) + عمق AI */
+export function applyDiscoveryModeTypicalFloor(
+  mode: DiscoveryAnalysisMode,
+  typical: number,
+  ordered: Record<DiscoveryAnalysisMode, number>,
+  input: SyntheticCostInput,
+  formulaSearchUsd: number,
+): number {
+  const round = (n: number) => Math.round(n * 1e4) / 1e4;
+  if (mode === "fast") return round(Math.max(typical, ordered.fast));
+  if (mode === "standard") return round(Math.max(typical, ordered.standard, ordered.fast + 0.008));
+  const stdSynthetic = syntheticTypicalUsdForMode("standard", input);
+  const stdSearch = syntheticSearchUsdForMode("standard", input);
+  const proSearch = syntheticSearchUsdForMode("professional", input);
+  const serperGap = Math.max(0, stdSearch - proSearch);
+  const formulaGap = Math.max(0, formulaSearchUsd - proSearch);
+  const minPro = Math.max(
+    ordered.professional,
+    stdSynthetic + 0.026,
+    typical + serperGap * 0.92 + 0.014,
+    typical + formulaGap * 0.55 + 0.012,
+  );
+  return round(Math.max(typical, minPro));
 }
 
 export function resolveCurrentAnalysisMode(cfg: ScoringConfig): DiscoveryAnalysisMode {

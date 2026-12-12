@@ -18,7 +18,7 @@ import { analysisExecutionClampPaidSeo, isDiscoveryPipelineV2 } from "./pipeline
 import { loadKnownDomainsForRequest } from "./known";
 import { estimateDiscoveryWithAi } from "./estimate-ai";
 import { buildDiscoveryCostManifest } from "./estimate-manifest";
-import { resolveCurrentAnalysisMode, syntheticOrderedTotals, type SyntheticCostInput } from "./estimate-synthetic";
+import { applyDiscoveryModeTypicalFloor, resolveCurrentAnalysisMode, syntheticOrderedTotals, type SyntheticCostInput } from "./estimate-synthetic";
 
 /**
  * برآورد هزینهٔ دلاریِ یک کشف پیش از شروع. هر مرحلهٔ پولی جدا حساب می‌شود:
@@ -360,12 +360,11 @@ export async function estimateDiscovery(deps: AppDeps, requestId: number, cfg: S
     pricedBy = pricedBy === "ai" ? "blended" : "formula";
   }
 
-  /** فرمول/تاریخچه گاهی Serper استاندارد را بالا می‌برد؛ جمع نمایشی همیشه سریع < استاندارد < حرفه‌ای */
-  if (typical < orderedSynth[mode]) {
-    const bump = orderedSynth[mode] - typical;
-    typical = orderedSynth[mode];
-    aiUsd = round(aiUsd + bump);
-    pricedBy = "blended";
+  const floored = applyDiscoveryModeTypicalFloor(mode, typical, orderedSynth, synthIn, searchUsd);
+  if (floored > typical) {
+    aiUsd = round(aiUsd + (floored - typical));
+    typical = floored;
+    pricedBy = pricedBy === "ai" ? "blended" : "formula";
   }
 
   // تاریخچه دقیق‌تر است و بازه را باریک‌تر می‌کند
