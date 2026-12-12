@@ -99,8 +99,9 @@ export function useRequestCatalogSuggest(opts: {
 
   const applySuggest = (r: SuggestResult, silent: boolean) => {
     clearAiSuggest();
-    setProposal(r.proposal ?? null);
-    setCategoryProposal(r.categoryProposal ?? null);
+    const catalogHit = r.products.length > 0;
+    setProposal(catalogHit ? null : (r.proposal ?? null));
+    let pendingCatProposal = r.categoryProposal ?? null;
     const addedIds: number[] = [];
     if (!productManual.current) {
       setPicked((cur) => {
@@ -111,17 +112,30 @@ export function useRequestCatalogSuggest(opts: {
       });
     }
     let cat = "";
-    if (!categoryManual.current && r.categoryId != null && !r.categoryProposal) {
-      cat = String(r.categoryId);
+    let autoNewCategory = false;
+    const productCatId = r.products.find((p) => p.categoryId != null)?.categoryId ?? null;
+    const resolvedCategoryId = r.categoryId ?? productCatId;
+    if (!categoryManual.current && resolvedCategoryId != null) {
+      cat = String(resolvedCategoryId);
       setCategoryId(cat);
-      pinCategoryOption(r.categoryId, r.categoryName ?? r.proposal?.categoryName);
+      pinCategoryOption(resolvedCategoryId, r.categoryName ?? r.proposal?.categoryName ?? null);
+      pendingCatProposal = null;
+    } else if (!categoryManual.current && pendingCatProposal?.name) {
+      const name = pendingCatProposal.name.trim();
+      if (name.length >= 2) {
+        setAcceptedNewCategory({ name, parentId: pendingCatProposal.parentId });
+        setCategoryId("");
+        autoNewCategory = true;
+        pendingCatProposal = null;
+      }
     }
+    setCategoryProposal(pendingCatProposal);
     aiSnapshot.current = { productIds: productManual.current ? [] : addedIds, categoryId: cat };
     setAiSuggestedProductIds(productManual.current ? [] : addedIds);
     setAiSuggestedCategoryId(cat ? Number(cat) : null);
-    if (cat && !categoryManual.current) setCategorySource("ai");
-    const ok = addedIds.length > 0 || !!cat || !!r.proposal || !!r.categoryProposal;
-    if (r.uncertain && !addedIds.length && !cat) {
+    if ((cat || autoNewCategory) && !categoryManual.current) setCategorySource("ai");
+    const ok = addedIds.length > 0 || !!cat || !!autoNewCategory || !!r.proposal || !!pendingCatProposal;
+    if (r.uncertain && !ok) {
       setSuggestFailed(true);
       setFailReason(r.reason ?? "پیشنهاد هوش مصنوعی ناموفق بود");
       setAiNote(r.reason ?? "نتیجهٔ قطعی نیست؛ دستی انتخاب کنید");
@@ -136,7 +150,9 @@ export function useRequestCatalogSuggest(opts: {
       if (!silent) toast(r.reason ?? "محصول مناسبی در کاتالوگ پیدا نشد؛ خودتان انتخاب کنید", "info");
       return;
     }
-    setAiNote(r.reason ?? "پیشنهاد هوش مصنوعی از روی عنوان و نوع نیاز");
+    setSuggestFailed(false);
+    setFailReason(null);
+    setAiNote(r.reason ?? (catalogHit ? "محصول و دسته از کاتالوگ پر شد" : "پیشنهاد هوش مصنوعی از روی عنوان و نوع نیاز"));
   };
 
   const suggest = useMutation({
