@@ -235,6 +235,12 @@ describe("crm_history criterion", () => {
     expect(scoreCandidate(defaultScoringConfig(), { ...web, crmCustomer: true }).score).toBeGreaterThan(base);
   });
 
+  it("explains when CRM integration is off", () => {
+    const row = crm({ ...web, crmIntegrationActive: false });
+    expect(row.skipped).toBe(true);
+    expect(row.note).toContain("اتصال به CRM تریبون برقرار نیست");
+  });
+
   it("survives sanitizeConfig", () => {
     const cfg = sanitizeConfig({ criteria: [makeCriterion("crm_history", { id: "crm_history", weight: 30 })] });
     expect(cfg.criteria).toHaveLength(1);

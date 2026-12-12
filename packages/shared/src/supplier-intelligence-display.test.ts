@@ -8,6 +8,7 @@ import {
   ENRICHMENT_PAID_UI_ENABLED,
   resolveNeedFitDisplay,
   buildScoreTimeline,
+  listUnverifiedOrWeakFindings,
 } from "./supplier-intelligence-display";
 import type { EnrichmentCompletionPlan } from "./candidate-enrichment";
 import type { BreakdownItem } from "./scoring";
@@ -114,14 +115,34 @@ describe("enrichmentRunPreview", () => {
     totals: { sectionsComplete: 0, sectionsActionable: 2, freeOperations: 1, paidOperations: 1, unknownCostOperations: 1, estimatedUsd: null, maxRequests: 3 },
   };
 
-  it("blocks paid with unknown cost", () => {
+  it("allows paid sections under discovery-aligned billing", () => {
     const r = enrichmentRunPreview(basePlan, ["google_visibility"]);
-    expect(r.canSubmit).toBe(false);
+    expect(r.canSubmit).toBe(true);
   });
 
   it("allows free sections", () => {
     const r = enrichmentRunPreview(basePlan, ["open_page_score"]);
     expect(r.canSubmit).toBe(true);
+  });
+});
+
+describe("listUnverifiedOrWeakFindings", () => {
+  it("explains CRM history when integration is unavailable", () => {
+    const bd: BreakdownItem[] = [
+      {
+        id: "crm_history",
+        kind: "crm_history",
+        label: "سابقه در CRM تریبون",
+        mode: "bonus",
+        weight: 15,
+        value: null,
+        points: 0,
+        skipped: true,
+        note: "اتصال به CRM تریبون برقرار نیست (در محاسبه نیامد)",
+      },
+    ];
+    const lines = listUnverifiedOrWeakFindings(bd);
+    expect(lines[0]).toContain("نیاز به اتصال CRM تریبون");
   });
 });
 

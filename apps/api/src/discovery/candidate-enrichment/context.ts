@@ -1,7 +1,14 @@
 import { eq } from "drizzle-orm";
-import type { EnrichmentContextInput, SeoAnalysisReport, SeoFacts } from "@triboon/shared";
+import {
+  ENRICHMENT_DISCOVERY_ALIGNED_BILLING,
+  type DiscoveryAnalysisExecution,
+  type EnrichmentContextInput,
+  type SeoAnalysisReport,
+  type SeoFacts,
+  sanitizeConfig,
+} from "@triboon/shared";
 import type { AppDeps } from "../../context";
-import { seoChecks } from "../../db/schema";
+import { discoveryJobs, seoChecks } from "../../db/schema";
 import { loadProfiles } from "../enrich";
 import { readSecret, readSetting } from "../../routes/settings";
 import { loadBrokenLinkCheckFields } from "../../scoring/seo-broken-links-service";
@@ -34,6 +41,17 @@ export async function loadEnrichmentContext(deps: AppDeps, row: CandidateRow): P
   const peek = await peekSeoCache(deps, row.domain);
   const [checkRow] = await deps.db.select({ checkedAt: seoChecks.checkedAt }).from(seoChecks).where(eq(seoChecks.domain, row.domain)).limit(1);
 
+  let discoveryExecution: DiscoveryAnalysisExecution | null = null;
+  if (row.jobId > 0) {
+    const [jobRow] = await deps.db
+      .select({ profileSnapshot: discoveryJobs.profileSnapshot })
+      .from(discoveryJobs)
+      .where(eq(discoveryJobs.id, row.jobId))
+      .limit(1);
+    const cfg = jobRow?.profileSnapshot ? sanitizeConfig(jobRow.profileSnapshot) : null;
+    discoveryExecution = cfg?.discoveryRun?.analysisExecution ?? null;
+  }
+
   return {
     domain: row.domain,
     facts,
@@ -53,6 +71,8 @@ export async function loadEnrichmentContext(deps: AppDeps, row: CandidateRow): P
       webSearchConfigured,
       aiProfileEnabled,
       usdPerSearchCredit: budgetPolicy.usdPerSearchCredit,
+      discoveryExecution,
+      discoveryAlignedBilling: ENRICHMENT_DISCOVERY_ALIGNED_BILLING && !!discoveryExecution,
     },
   };
 }

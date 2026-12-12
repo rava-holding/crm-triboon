@@ -99,6 +99,9 @@ export function classifyCriterionOutcome(
   if (/متن سایت خوانده نشد|شهر نامعلوم|منبعی نیست|متنی برای بررسی نبود|نشانه تعریف نشده|کلمه‌ای تعریف نشده|شهری تعریف نشده|داده‌ای نیست/i.test(note)) {
     return { category: "insufficient", statusLabel: OUTCOME_CATEGORY_LABELS.insufficient };
   }
+  if (/اتصال به CRM تریبون برقرار نیست/i.test(note)) {
+    return { category: "service_error", statusLabel: "نیاز به اتصال CRM تریبون" };
+  }
   if (/بررسی نشد|پاسخ هوشمند نیامده|در CRM سابقه‌ای نبود/i.test(note)) {
     return { category: "unchecked", statusLabel: OUTCOME_CATEGORY_LABELS.unchecked };
   }

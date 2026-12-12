@@ -958,6 +958,7 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   // سابقه در CRM تریبون فقط برای ۱۵ کاندید برتر پرسیده می‌شود (هر کدام یک تماس شبکه)؛ نتیجه معیار عادی پروفایل است و در ریز امتیاز می‌آید
   if (cfg.criteria.some((c) => c.enabled && c.kind === "crm_history")) {
     const crm = await getCrmAdapter(deps);
+    for (let i = 0; i < facts.length; i++) facts[i].crmIntegrationActive = crm.enabled;
     if (crm.enabled) {
       const top = rankAll(cfg, fresh, facts, { keepExcluded: true, tieBreakers: phase4TieBreak }).filter((t) => !t.excluded).slice(0, 15);
       await Promise.all(top.map(async (t) => {

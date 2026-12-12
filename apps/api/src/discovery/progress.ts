@@ -17,7 +17,7 @@ import { discoveryJobs } from "../db/schema";
 
 const FLUSH_MS = 400;
 const MAX_NOTES = 8;
-const MAX_RECENT = 8;
+const MAX_RECENT = 40;
 
 /**
  * پیشرفت زندهٔ یک کشف: مرحله‌ها، شمارنده‌ها و تیکر فروشگاه‌ها. نوشتن در دیتابیس throttle می‌شود

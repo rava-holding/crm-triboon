@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { DISCOVERY_STAGES, emptyJobProgress, type JobProgress } from "./progress";
-import { discoveryRadarLabel, discoverySupplyMetrics, discoveryTargetFraction } from "./discovery-live-display";
+import {
+  discoveryRadarLabel,
+  discoveryStagesSequentialGate,
+  discoverySupplyMetrics,
+  discoveryTargetFraction,
+} from "./discovery-live-display";
+import type { StageProgress } from "./progress";
 
 function progress(partial: Partial<JobProgress>): JobProgress {
   const base = emptyJobProgress();
@@ -31,6 +37,30 @@ describe("discoverySupplyMetrics", () => {
 
   it("keeps radar label on unique found", () => {
     const p = progress({ counts: { found: 10, fresh: 0, ranked: 10, saved: 10, requested: 20 } });
-    expect(discoveryRadarLabel(p)).toBe("یافت‌شده");
+    expect(discoveryRadarLabel(p)).toBe("سایت");
+  });
+
+  it("prefers telemetry unique domains over ranked/saved inflation", () => {
+    const p = progress({
+      counts: { found: 26, fresh: 20, ranked: 26, saved: 24, requested: 10 },
+      outcome: { requested: 10, saved: 24, telemetry: { uniqueDomains: 26, rawHits: 40 } as never },
+    });
+    expect(discoverySupplyMetrics(p).uniqueFound).toBe(26);
+  });
+});
+
+describe("discoveryStagesSequentialGate", () => {
+  const st = (state: StageProgress["state"]): StageProgress => ({ state, notes: [] });
+
+  it("forces later stages to pending if an earlier one is still running", () => {
+    const stages = Object.fromEntries(DISCOVERY_STAGES.map((k) => [k, st("pending")])) as JobProgress["stages"];
+    stages.history = st("done");
+    stages.search = st("done");
+    stages.merge = st("active");
+    stages.save = { ...st("done"), detail: "ok" };
+    const order = DISCOVERY_STAGES;
+    const view = discoveryStagesSequentialGate(stages, order);
+    expect(view.merge.state).toBe("active");
+    expect(view.save.state).toBe("pending");
   });
 });

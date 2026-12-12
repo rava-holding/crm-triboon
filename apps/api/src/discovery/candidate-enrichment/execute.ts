@@ -1,4 +1,5 @@
 import {
+  ENRICHMENT_DISCOVERY_ALIGNED_BILLING,
   ENRICHMENT_PAID_EXECUTION_ENABLED,
   buildEnrichmentCompletionPlan,
   type EnrichmentSectionId,
@@ -61,6 +62,7 @@ export async function runCandidateEnrichment(
   const chargePaid = async (id: EnrichmentSectionId) => {
     const a = plan.sections.find((s) => s.id === id)!;
     if (!a.requiresPaidApproval || (a.completeness === "complete" && !opts.force)) return;
+    if (ENRICHMENT_DISCOVERY_ALIGNED_BILLING && ctx.flags?.discoveryAlignedBilling) return;
     if (!ENRICHMENT_PAID_EXECUTION_ENABLED) throw new Error("عملیات پولی enrichment برای این انتشار غیرفعال است");
     if (a.estimatedUsd == null) throw new Error("هزینهٔ دلاری این بخش قطعی نیست");
     if (!opts.paidApproval || !opts.paidToken) throw new Error(`بخش «${a.label}» نیازمند تأیید عملیات پولی است`);
@@ -96,7 +98,7 @@ export async function runCandidateEnrichment(
         }
         if (needContact) patchSectionState(state, "contact_info", { status: "running" });
         await enrichDomain(deps, row.domain, row.name, opts.requestId, undefined, opts.jobId, {
-          skipPaidSources: !ENRICHMENT_PAID_EXECUTION_ENABLED,
+          skipPaidSources: !ENRICHMENT_PAID_EXECUTION_ENABLED && !(ENRICHMENT_DISCOVERY_ALIGNED_BILLING && ctx.flags?.discoveryAlignedBilling),
         });
         if (needCompany) finish("company_info", true);
         if (needContact) finish("contact_info", true);

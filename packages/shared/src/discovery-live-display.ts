@@ -1,6 +1,6 @@
-import { type JobProgress, normalizeProgress } from "./progress";
+import { type DiscoveryStage, type JobProgress, type StageProgress, normalizeProgress } from "./progress";
 
-/** شمارندهٔ واحد رادار و تیکر: یکتای یافت‌شده در کل اجرای جاری (بدون صفر شدن با fresh=0). */
+/** تعداد سایت/دامنهٔ یکتای یافت‌شده در جست‌وجو (نه ذخیره‌شده یا رتبه‌بندی‌شده). */
 export function discoverySupplyMetrics(p: JobProgress): {
   uniqueFound: number;
   saved: number | undefined;
@@ -10,11 +10,11 @@ export function discoverySupplyMetrics(p: JobProgress): {
   const c = norm.counts;
   const saved = c.saved ?? p.outcome?.saved;
   const requested = c.requested ?? p.outcome?.requested;
-  const found = c.found ?? 0;
-  const fresh = c.fresh ?? 0;
-  const ranked = c.ranked ?? 0;
-  const savedN = saved ?? 0;
-  const uniqueFound = Math.max(found, fresh, ranked, savedN);
+  const telemetryUnique = norm.outcome?.telemetry?.uniqueDomains;
+  const uniqueFound =
+    telemetryUnique != null && telemetryUnique > 0
+      ? telemetryUnique
+      : Math.max(c.found ?? 0, c.fresh ?? 0);
   return {
     uniqueFound,
     saved: saved ?? undefined,
@@ -23,7 +23,38 @@ export function discoverySupplyMetrics(p: JobProgress): {
 }
 
 export function discoveryRadarLabel(_p: JobProgress): string {
-  return "یافت‌شده";
+  return "سایت";
+}
+
+/** مراحل را برای UI خطی می‌کند تا مرحلهٔ بعدی قبل از تمام شدن قبلی «انجام شد» دیده نشود. */
+export function discoveryStagesSequentialGate(
+  stages: Record<DiscoveryStage, StageProgress>,
+  order: DiscoveryStage[],
+): Record<DiscoveryStage, StageProgress> {
+  const out = { ...stages };
+  let lastDoneIdx = -1;
+  for (let i = 0; i < order.length; i++) {
+    const st = stages[order[i]];
+    if (st.state === "done" || st.state === "skipped" || st.state === "failed") lastDoneIdx = i;
+    else break;
+  }
+  const clampFrom = lastDoneIdx + 2;
+  for (let i = clampFrom; i < order.length; i++) {
+    const s = order[i];
+    const st = stages[s];
+    if (st.state !== "pending" && st.state !== "skipped") {
+      out[s] = {
+        ...st,
+        state: "pending",
+        detail: undefined,
+        done: undefined,
+        total: undefined,
+        startedAt: undefined,
+        endedAt: undefined,
+      };
+    }
+  }
+  return out;
 }
 
 /** پیشرفت نسبت به سقف درخواستی؛ بیش از ۱۰۰٪ برای حلقه clamp می‌شود. */

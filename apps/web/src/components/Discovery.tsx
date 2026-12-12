@@ -39,7 +39,7 @@ import { shouldAutoOpenShortageModal, type ShortageJobView } from "@triboon/shar
 import { DiscoverySupplierInsights } from "./DiscoverySupplierInsights";
 import { SupplierIntelligenceProfile } from "./supplier-intelligence/SupplierIntelligenceProfile";
 import { SupplierScoreTriplet } from "./supplier-intelligence/SupplierScoreTriplet";
-import { buildStructuredRecommendationReason, scoreCoverageFromBreakdown } from "@triboon/shared";
+import { scoreCoverageFromBreakdown } from "@triboon/shared";
 
 type WebCand = WebState["candidates"][number];
 type AddedCand = WebState["added"][number];
@@ -560,26 +560,26 @@ export default function Discovery() {
   }
 
   return (
-    <div className="space-y-5">
-      <section className="glass rounded-3xl p-4 sm:p-5">
-        <div className="flex flex-wrap items-center gap-3">
+    <div className="space-y-4">
+      <section className="glass rounded-2xl px-3 py-2.5 sm:px-4 sm:py-3">
+        <div className="flex flex-wrap items-center gap-2 sm:gap-2.5">
           {(() => {
             const pick = (v: string) => v && setParams({ request: v }, { replace: true });
             const fixed = !!params.get("request") && !!r;
             return (
               <>
                 {fixed ? (
-                  <h2 className="min-w-0 truncate text-[16px] font-black text-navy-deep">{r!.title}</h2>
+                  <h2 className="min-w-0 truncate text-[15px] font-black text-navy-deep sm:text-[15.5px]">{r!.title}</h2>
                 ) : (
                   <div className="min-w-[220px] max-w-xs flex-1">
                     <Combobox value={String(requestId ?? "")} ariaLabel="نیاز" placeholder="انتخاب نیاز" onChange={pick} options={needOptions} />
                   </div>
                 )}
                 {showWorkspace && (
-                  <div className="ms-auto flex w-full items-center gap-2 sm:w-auto">
-                    <div className="relative min-w-0 flex-1 sm:w-72 sm:flex-none">
-                      <Search size={14} className="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 text-mist/60" />
-                      <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="جست‌وجو در نتایج (نام یا دامنه)…" aria-label="جست‌وجو در نتایج" className="field rounded-full! py-2! pr-10! text-[12px]" />
+                  <div className="ms-auto flex w-full items-center gap-1.5 sm:w-auto">
+                    <div className="relative min-w-0 flex-1 sm:w-64 sm:flex-none">
+                      <Search size={13} className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-mist/60" />
+                      <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="جست‌وجو در نتایج (نام یا دامنه)…" aria-label="جست‌وجو در نتایج" className="field rounded-full! py-1.5! pr-9! text-[11.5px]" />
                     </div>
                     {fixed && (
                       <HoverTip text="تغییر نیاز">
@@ -589,7 +589,7 @@ export default function Discovery() {
                     <ScoringRunPanel profileId={profileId} onProfile={setProfileId} overrides={overrides} onOverrides={setOverrides} requestTitle={r?.title} previewCandidate={scoringPreviewCandidate} scoringEngineV3={web.data?.features?.scoringEngineV3} />
                     {r && (
                       <HoverTip align="end" text="صفحهٔ پیگیری نیاز">
-                        <Link to={`/request/${r.id}`} aria-label="صفحهٔ پیگیری نیاز" className="grid size-9 place-items-center rounded-full bg-surface text-mist transition hover:bg-vio hover:text-ink"><ClipboardList size={15} /></Link>
+                        <Link to={`/request/${r.id}`} aria-label="صفحهٔ پیگیری نیاز" className="grid size-8 place-items-center rounded-full bg-surface text-mist transition hover:bg-vio hover:text-ink"><ClipboardList size={14} /></Link>
                       </HoverTip>
                     )}
                   </div>
@@ -599,7 +599,7 @@ export default function Discovery() {
           })()}
         </div>
         {showWorkspace && r && (
-          <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1.5 border-t border-navy/8 pt-3 text-[11.5px] font-bold text-mist">
+          <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-navy/6 pt-2 text-[10.5px] font-bold text-mist">
             {r.organization && <Chip tone="navy">{r.organization}</Chip>}
             {r.products.filter((p) => p.name !== r.title).map((p) => <Chip key={p.id} tone="mist">{p.name}</Chip>)}
             {r.category && <Chip tone="sky">{r.category}</Chip>}
@@ -842,10 +842,6 @@ export default function Discovery() {
                     <DiscoveryResultMenu title={cardName} items={menuItems} />
                   </div>
                   </div>
-                  {it.kind === "web" && !it.c.aiReason?.startsWith("رد") && (() => {
-                    const r = buildStructuredRecommendationReason(it.c.breakdown);
-                    return r ? <p className="line-clamp-2 text-[10.5px] font-bold leading-5 text-navy/80">{r}</p> : null;
-                  })()}
                   {it.kind === "web" ? (
                     <SupplierScoreTriplet
                       legacyScore={it.score}

@@ -2,10 +2,12 @@ import { Hono } from "hono";
 import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import {
+  ENRICHMENT_DISCOVERY_ALIGNED_BILLING,
   ENRICHMENT_PAID_EXECUTION_ENABLED,
   ENRICHMENT_SECTION_IDS,
   buildAutoEnrichmentSections,
   buildEnrichmentCompletionPlan,
+  enrichmentSectionsForDiscoveryExecution,
   parseEnrichmentSectionIds,
 } from "@triboon/shared";
 import type { AppDeps, AppEnv } from "../../context";
@@ -22,6 +24,18 @@ import { readEnrichmentState } from "./state";
 import { cancelEnrichmentJob, enqueueCandidateEnrichment, findActiveEnrichmentRun } from "./runner";
 
 const SectionsSchema = z.array(z.enum(ENRICHMENT_SECTION_IDS)).min(1);
+
+function assertSectionsInDiscoveryMode(
+  ctx: Awaited<ReturnType<typeof loadEnrichmentContext>>,
+  sections: import("@triboon/shared").EnrichmentSectionId[],
+) {
+  const exec = ctx.flags?.discoveryExecution;
+  if (!exec) return;
+  const allowed = new Set(enrichmentSectionsForDiscoveryExecution(exec));
+  if (sections.some((id) => !allowed.has(id))) {
+    fail(400, "بخش انتخاب‌شده در حالت کشف همین کاندید فعال نیست");
+  }
+}
 
 export function candidateEnrichmentRoutes(deps: AppDeps) {
   return new Hono<AppEnv>()
@@ -90,9 +104,14 @@ export function candidateEnrichmentRoutes(deps: AppDeps) {
       const parsed = buildAutoEnrichmentSections(ctx, { force: body.force });
       if (!parsed.length) return c.json({ jobId: null, sections: [], message: "بخش ناقصی برای اجرا نیست" });
       const plan = buildEnrichmentCompletionPlan(ctx, parsed);
+      assertSectionsInDiscoveryMode(ctx, parsed);
       const needsPaid = plan.sections.some((s) => parsed.includes(s.id) && s.requiresPaidApproval && (s.completeness !== "complete" || body.force === true));
-      if (needsPaid && !ENRICHMENT_PAID_EXECUTION_ENABLED) fail(403, "عملیات پولی enrichment برای این انتشار غیرفعال است");
-      if (needsPaid && !body.paidApprovalToken) fail(403, "عملیات پولی بدون تأیید مجاز نیست");
+      if (needsPaid && !ENRICHMENT_PAID_EXECUTION_ENABLED && !ENRICHMENT_DISCOVERY_ALIGNED_BILLING) {
+        fail(403, "عملیات پولی enrichment برای این انتشار غیرفعال است");
+      }
+      if (needsPaid && !body.paidApprovalToken && !ENRICHMENT_DISCOVERY_ALIGNED_BILLING) {
+        fail(403, "عملیات پولی بدون تأیید مجاز نیست");
+      }
       const jobId = await enqueueCandidateEnrichment(deps, row, {
         userId: c.var.user.id,
         sections: parsed,
@@ -117,9 +136,14 @@ export function candidateEnrichmentRoutes(deps: AppDeps) {
       const row = await assertCandidateOwned(deps, c.var.user, requestId, candidateId);
       const ctx = await loadEnrichmentContext(deps, row);
       const plan = buildEnrichmentCompletionPlan(ctx, parsed);
+      assertSectionsInDiscoveryMode(ctx, parsed);
       const needsPaid = plan.sections.some((s) => parsed.includes(s.id) && s.requiresPaidApproval && (s.completeness !== "complete" || body.force === true));
-      if (needsPaid && !ENRICHMENT_PAID_EXECUTION_ENABLED) fail(403, "عملیات پولی enrichment برای این انتشار غیرفعال است");
-      if (needsPaid && !body.paidApprovalToken) fail(403, "عملیات پولی بدون تأیید مجاز نیست");
+      if (needsPaid && !ENRICHMENT_PAID_EXECUTION_ENABLED && !ENRICHMENT_DISCOVERY_ALIGNED_BILLING) {
+        fail(403, "عملیات پولی enrichment برای این انتشار غیرفعال است");
+      }
+      if (needsPaid && !body.paidApprovalToken && !ENRICHMENT_DISCOVERY_ALIGNED_BILLING) {
+        fail(403, "عملیات پولی بدون تأیید مجاز نیست");
+      }
       const jobId = await enqueueCandidateEnrichment(deps, row, {
         userId: c.var.user.id,
         sections: parsed,

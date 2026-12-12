@@ -2,10 +2,10 @@ import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2, RefreshCw, Square, CheckSquare } from "lucide-react";
 import {
-  ENRICHMENT_COST_LABEL,
   ENRICHMENT_COMPLETENESS_LABEL,
-  ENRICHMENT_PAID_UI_ENABLED,
+  ENRICHMENT_DISCOVERY_ALIGNED_BILLING,
   enrichmentRunPreview,
+  enrichmentSectionCostBadge,
   enrichmentSectionSelectableForRun,
   faNum,
   type CandidateEnrichmentState,
@@ -73,8 +73,8 @@ export function CandidateEnrichmentPanel({ requestId, candidateId }: { requestId
         if (s.completeness === "complete") return false;
         if (s.completeness === "unavailable") return false;
         if (s.costClass === "from_facts" || s.costClass === "cache_free" || s.costClass === "free_allowed") return true;
-        if (s.requiresPaidApproval && s.costClass === "unknown_cost") return false;
-        return s.requiresPaidApproval && ENRICHMENT_PAID_UI_ENABLED;
+        if (s.requiresPaidApproval && s.costClass === "unknown_cost" && !ENRICHMENT_DISCOVERY_ALIGNED_BILLING) return false;
+        return s.requiresPaidApproval && ENRICHMENT_DISCOVERY_ALIGNED_BILLING;
       })
       .map((s) => s.id);
   }, [plan]);
@@ -156,14 +156,7 @@ export function CandidateEnrichmentPanel({ requestId, candidateId }: { requestId
   const startRun = async () => {
     if (!preview?.canSubmit || !plan) return;
     const sections = [...selected];
-    if (preview.needsPaidConfirm) {
-      const ok = await confirm.yes({
-        title: "تأیید عملیات پولی",
-        message: `این اجرا ممکن است هزینهٔ API داشته باشد. سقف درخواست: ${faNum(preview.selectedTotals.maxRequests)}. ادامه می‌دهید؟`,
-        confirmLabel: "تأیید و اجرا",
-        danger: true,
-      });
-      if (!ok) return;
+    if (preview.needsPaidConfirm && !ENRICHMENT_DISCOVERY_ALIGNED_BILLING) {
       toast("مسیر پولی در این نسخه غیرفعال است", "info");
       return;
     }
@@ -175,7 +168,7 @@ export function CandidateEnrichmentPanel({ requestId, candidateId }: { requestId
       toast("بخش ناقص قابل اجرایی نیست", "info");
       return;
     }
-    if (autoPreview.needsPaidConfirm) {
+    if (autoPreview.needsPaidConfirm && !ENRICHMENT_DISCOVERY_ALIGNED_BILLING) {
       toast("مسیر پولی در این نسخه غیرفعال است", "info");
       return;
     }
@@ -223,10 +216,13 @@ export function CandidateEnrichmentPanel({ requestId, candidateId }: { requestId
         <div>
           <h4 id="enrich-heading" className="text-[11px] font-black text-navy-deep">
             تکمیل اطلاعات
+            {plan.discoveryModeLabel ? (
+              <span className="ms-1.5 text-[10px] font-bold text-mist">· حالت کشف: {plan.discoveryModeLabel}</span>
+            ) : null}
           </h4>
           <p className="mt-0.5 text-[10px] font-bold leading-5 text-mist">
-            بخش‌های ناقص را انتخاب کنید؛ قبل از اجرا سقف درخواست و نوع عملیات (رایگان/پولی) نمایش داده می‌شود.
-            {!ENRICHMENT_PAID_UI_ENABLED && " عملیات پولی پس از تعریف تعرفه و تأیید بودجهٔ مدیریتی فعال می‌شود."}
+            فقط بخش‌هایی که در همین حالت کشف تعریف شده‌اند اینجا می‌آیند. هزینهٔ تخمینی بر پایهٔ مدل AI و جست‌وجوی وب است
+            (همان منطق شروع کشف).
           </p>
         </div>
       </div>
@@ -256,7 +252,7 @@ export function CandidateEnrichmentPanel({ requestId, candidateId }: { requestId
                     <Chip tone={s.completeness === "complete" ? "growth" : s.completeness === "failed" ? "rose" : s.completeness === "stale" ? "gold" : "mist"}>
                       {meta.label}
                     </Chip>
-                    <Chip tone="mist">{ENRICHMENT_COST_LABEL[s.costClass]}</Chip>
+                    <Chip tone={s.estimatedUsd && s.estimatedUsd > 0 ? "vio" : "mist"}>{enrichmentSectionCostBadge(s)}</Chip>
                     {s.recoverableFromCache && <Chip tone="sky">کش</Chip>}
                   </div>
                   <p className="mt-0.5 text-[10px] font-bold text-mist">{meta.hint}{s.note ? ` — ${s.note}` : ""}</p>
@@ -285,19 +281,15 @@ export function CandidateEnrichmentPanel({ requestId, candidateId }: { requestId
       {preview && selected.size > 0 && (
         <dl className="mt-3 grid grid-cols-2 gap-2 rounded-lg bg-surface/60 p-2 text-[10.5px] font-bold text-navy/85">
           <div>
-            <dt className="text-mist">عملیات رایگان</dt>
-            <dd>{faNum(preview.selectedTotals.freeOperations)}</dd>
-          </div>
-          <div>
-            <dt className="text-mist">عملیات پولی</dt>
-            <dd>{ENRICHMENT_PAID_UI_ENABLED ? faNum(preview.selectedTotals.paidOperations) : "غیرفعال"}</dd>
+            <dt className="text-mist">بخش انتخاب‌شده</dt>
+            <dd>{faNum(selected.size)}</dd>
           </div>
           <div>
             <dt className="text-mist">سقف درخواست</dt>
             <dd>{faNum(preview.selectedTotals.maxRequests)}</dd>
           </div>
-          <div>
-            <dt className="text-mist">هزینهٔ تخمینی</dt>
+          <div className="col-span-2">
+            <dt className="text-mist">هزینهٔ تخمینی (مدل / جست‌وجو)</dt>
             <dd>
               {preview.selectedTotals.estimatedUsd === null
                 ? preview.selectedTotals.unknownCostOperations > 0

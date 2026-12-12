@@ -10,6 +10,7 @@ import type {
   EnrichmentSectionCompleteness,
   EnrichmentSectionId,
 } from "./candidate-enrichment";
+import { ENRICHMENT_DISCOVERY_ALIGNED_BILLING } from "./candidate-enrichment";
 import {
   formatDiscoverySubscoreDisplay,
   resolveDiscoveryFamilyDisplay,
@@ -137,6 +138,26 @@ export function listPositiveProductEvidence(breakdown: BreakdownItem[] | null | 
   return [...new Set(out)].slice(0, 6);
 }
 
+function weakCriterionSummary(b: BreakdownItem): string | null {
+  const { category, statusLabel } = classifyCriterionOutcome(b);
+  const note = (typeof b.note === "string" ? b.note : "").replace(/\s*\([^)]*\)\s*$/u, "").trim();
+  if (b.kind === "crm_history" && b.skipped) {
+    if (/اتصال به CRM تریبون برقرار نیست/i.test(note)) {
+      return `${b.label}: نیاز به اتصال CRM تریبون — چون اتصال برقرار نیست بررسی نشده`;
+    }
+    if (/سابقهٔ مشتری یا خرید تأیید نشده/i.test(note)) return `${b.label}: ${note}`;
+    if (/خارج از سقف بررسی|هنوز از CRM پرسیده نشده/i.test(note)) return `${b.label}: ${note}`;
+    if (/نبود یا بررسی نشد/i.test(note)) {
+      return `${b.label}: نیاز به اتصال CRM تریبون — اتصال برقرار نیست یا هنوز بررسی نشده`;
+    }
+    if (note) return `${b.label}: ${note}`;
+  }
+  if (category === "unchecked" || category === "insufficient" || category === "timeout" || category === "service_error") {
+    return note && note.length > 4 ? `${b.label}: ${note}` : `${b.label}: ${statusLabel}`;
+  }
+  return null;
+}
+
 export function listUnverifiedOrWeakFindings(
   breakdown: BreakdownItem[] | null | undefined,
   evidenceReview?: { status: "strong" | "partial" | "needs_review" } | null,
@@ -145,10 +166,8 @@ export function listUnverifiedOrWeakFindings(
   if (evidenceReview?.status === "needs_review") out.push("اعتبارسنجی شواهد: نیازمند بررسی کارشناس");
   if (evidenceReview?.status === "partial") out.push("اعتبارسنجی شواهد: شواهد جزئی");
   for (const b of breakdown ?? []) {
-    const { category } = classifyCriterionOutcome(b);
-    if (category === "unchecked" || category === "insufficient" || category === "timeout" || category === "service_error") {
-      out.push(`${b.label}: ${classifyCriterionOutcome(b).statusLabel}`);
-    }
+    const line = weakCriterionSummary(b);
+    if (line) out.push(line);
     if (b.skipped && b.kind === "product_match") out.push(`${b.label}: هنوز تأیید نشده در ارزیابی`);
   }
   return [...new Set(out)].slice(0, 8);
@@ -214,8 +233,11 @@ export function filterEnrichmentPlan(
 
 export function enrichmentSectionSelectableForRun(s: EnrichmentSectionAssessment): boolean {
   if (s.completeness === "unavailable") return false;
-  if (s.requiresPaidApproval && !ENRICHMENT_PAID_UI_ENABLED) return false;
-  if (s.requiresPaidApproval && s.estimatedUsd === null) return false;
+  if (s.requiresPaidApproval && !ENRICHMENT_PAID_UI_ENABLED) {
+    if (ENRICHMENT_DISCOVERY_ALIGNED_BILLING) return true;
+    return false;
+  }
+  if (s.requiresPaidApproval && s.estimatedUsd === null && !ENRICHMENT_DISCOVERY_ALIGNED_BILLING) return false;
   return true;
 }
 
@@ -237,7 +259,11 @@ export function enrichmentRunPreview(
     return { canSubmit: false, blockReason: "بخش‌های انتخاب‌شده قابل اجرا نیستند یا کامل‌اند", needsPaidConfirm: false, selectedTotals: totals };
   }
   const needsPaid = runnable.some((s) => s.requiresPaidApproval);
-  if (needsPaid && (!ENRICHMENT_PAID_UI_ENABLED || totals.unknownCostOperations > 0 || totals.estimatedUsd === null)) {
+  if (
+    needsPaid &&
+  !ENRICHMENT_DISCOVERY_ALIGNED_BILLING &&
+    (!ENRICHMENT_PAID_UI_ENABLED || totals.unknownCostOperations > 0 || totals.estimatedUsd === null)
+  ) {
     return {
       canSubmit: false,
       blockReason: "عملیات پولی تا تعریف تعرفه و تأیید بودجهٔ مدیریتی در دسترس نیست",

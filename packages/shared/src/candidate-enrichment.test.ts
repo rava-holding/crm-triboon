@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { resolveDiscoveryAnalysisExecution } from "./discovery-analysis-mode";
 import { buildEnrichmentCompletionPlan, enrichmentDedupeKey, parseEnrichmentSectionIds } from "./candidate-enrichment";
 import { emptyGoogleSection, parseInternalSeo, buildTechnicalSection } from "./seo-analysis";
 
@@ -42,7 +43,7 @@ describe("candidate enrichment plan", () => {
     expect(plan.totals.paidOperations).toBe(0);
   });
 
-  it("requires paid approval for backlink when cache missing", () => {
+  it("requires paid approval for backlink when cache missing (legacy billing)", () => {
     const plan = buildEnrichmentCompletionPlan({
       domain: "b.ir",
       facts: {},
@@ -53,6 +54,24 @@ describe("candidate enrichment plan", () => {
     expect(bl.requiresPaidApproval).toBe(true);
     expect(bl.estimatedUsd).toBeNull();
     expect(plan.totals.unknownCostOperations).toBeGreaterThan(0);
+  });
+
+  it("shows only fast-mode sections and AI cost badges", () => {
+    const exec = resolveDiscoveryAnalysisExecution("fast", 10);
+    const plan = buildEnrichmentCompletionPlan({
+      domain: "c.ir",
+      facts: {},
+      now,
+      flags: { aiProfileEnabled: true, discoveryExecution: exec, discoveryAlignedBilling: true },
+    });
+    const ids = plan.sections.map((s) => s.id);
+    expect(ids).toEqual(expect.arrayContaining(["company_info", "contact_info", "on_page_seo"]));
+    expect(ids).not.toContain("backlink_evidence");
+    expect(ids).not.toContain("technical_seo");
+    expect(plan.discoveryModeLabel).toBe("سریع");
+    const onPage = plan.sections.find((s) => s.id === "on_page_seo")!;
+    expect(onPage.requiresPaidApproval).toBe(false);
+    expect(onPage.estimatedUsd).toBeGreaterThan(0);
   });
 
   it("dedupe key is stable", () => {

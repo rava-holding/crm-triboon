@@ -160,6 +160,8 @@ export interface CandidateFacts {
   daysSinceLastCall?: number | null; hasPhone?: boolean | null;
   /** در CRM تریبون مشتری/سابقه‌دار است؟ undefined = بررسی نشد یا CRM در دسترس نیست */
   crmCustomer?: boolean | null;
+  /** آیا اتصال CRM در زمان امتیازدهی فعال بود؟ */
+  crmIntegrationActive?: boolean | null;
   /** مقدار معیارهای هوشمند (مدل زبانی یا ایجنت کاربر) */
   external?: Record<string, { value: number; note?: string }>;
   /** فعالیت سئو: لینک‌ها و رپورتاژهای پیداشده از وب. undefined = بررسی نشد */
@@ -481,7 +483,10 @@ export function evalCriterion(c: Criterion, f: CandidateFacts): EvalResult {
     }
     case "crm_history":
       // فقط وقتی مشتری باشد می‌آید؛ «نبودن» یا نامعلوم‌بودن نباید امتیاز دیگران را رقیق کند
-      return f.crmCustomer ? { value: 1, note: "سابقه در CRM تریبون" } : NA("در CRM سابقه‌ای نبود یا بررسی نشد");
+      if (f.crmCustomer) return { value: 1, note: "سابقه در CRM تریبون" };
+      if (f.crmCustomer === false) return NA("در CRM سابقهٔ مشتری یا خرید تأیید نشده");
+      if (f.crmIntegrationActive === false) return NA("اتصال به CRM تریبون برقرار نیست");
+      return NA("برای این کاندید هنوز از CRM پرسیده نشده (خارج از سقف بررسی)");
     case "seo_activity": {
       if (!f.seo) return NA(f.seoNote ? `بررسی نشد: ${f.seoNote}` : "بررسی نشد");
       const v = seoValue(f.seo);

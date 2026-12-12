@@ -1,3 +1,4 @@
+import type { DiscoveryAnalysisExecution } from "./discovery-analysis-mode";
 import type { SeoAnalysisReport } from "./seo-analysis";
 import type { SeoDiscoveryScores } from "./seo-discovery-scores";
 import type { SeoBrokenLinkCheckField } from "./seo-broken-links";
@@ -56,6 +57,9 @@ export interface EnrichmentPlanTotals {
 export interface EnrichmentCompletionPlan {
   sections: EnrichmentSectionAssessment[];
   totals: EnrichmentPlanTotals;
+  /** حالت کشفی که این کاندید با آن پیدا شده */
+  discoveryMode?: import("./discovery-analysis-mode").DiscoveryAnalysisMode;
+  discoveryModeLabel?: string;
 }
 
 export interface EnrichmentSectionRunState {
@@ -112,7 +116,75 @@ export interface EnrichmentContextInput {
     aiProfileEnabled?: boolean;
     /** از تنظیمات مدیریتی؛ null = تعرفه نامشخص */
     usdPerSearchCredit?: number | null;
+    discoveryExecution?: DiscoveryAnalysisExecution | null;
+    /** تکمیل دستی با همان منطق هزینهٔ کشف — بدون گیت پولی جدا */
+    discoveryAlignedBilling?: boolean;
   };
+}
+
+/** تکمیل دستی پس از کشف — هزینه در منطق مدل/جست‌وجوی کشف */
+export const ENRICHMENT_DISCOVERY_ALIGNED_BILLING = true;
+
+export function enrichmentSectionsForDiscoveryExecution(
+  exec: DiscoveryAnalysisExecution | null | undefined,
+): EnrichmentSectionId[] {
+  if (!exec) return [...ENRICHMENT_SECTION_IDS];
+  const out: EnrichmentSectionId[] = ["company_info", "contact_info"];
+  if (exec.insightsTarget > 0) {
+    out.push("on_page_seo");
+    if (exec.technicalEnhance) out.push("technical_seo");
+  }
+  if (exec.seoCheckTop > 0) out.push("backlink_evidence");
+  if (exec.googleKeywordMax > 0) out.push("google_visibility");
+  if (exec.openPageScore) out.push("open_page_score");
+  if (exec.brokenLinks) out.push("broken_links");
+  return out;
+}
+
+export function enrichmentSectionTypicalUsd(id: EnrichmentSectionId): number {
+  switch (id) {
+    case "company_info":
+    case "contact_info":
+      return 0.012;
+    case "on_page_seo":
+      return 0.006;
+    case "technical_seo":
+      return 0.004;
+    case "google_visibility":
+      return 0.009;
+    case "backlink_evidence":
+      return 0.011;
+    case "open_page_score":
+    case "broken_links":
+      return 0.001;
+    default:
+      return 0.003;
+  }
+}
+
+export function applyDiscoveryBillingToSection(
+  s: EnrichmentSectionAssessment,
+  opts: { aiEnabled?: boolean; alignedBilling?: boolean },
+): EnrichmentSectionAssessment {
+  if (!opts.alignedBilling || s.completeness === "complete" || s.completeness === "unavailable") return s;
+  let next = { ...s };
+  if (opts.aiEnabled && (s.costClass === "free_allowed" || s.id === "on_page_seo" || s.id === "technical_seo")) {
+    const est = s.estimatedUsd && s.estimatedUsd > 0 ? s.estimatedUsd : enrichmentSectionTypicalUsd(s.id);
+    next = { ...next, costClass: "paid_api", estimatedUsd: est };
+  }
+  if (next.requiresPaidApproval && opts.alignedBilling) {
+    next = { ...next, requiresPaidApproval: false };
+  }
+  return next;
+}
+
+export function enrichmentSectionCostBadge(s: EnrichmentSectionAssessment): string {
+  if (s.completeness === "complete") return "از کشف/کش";
+  if (s.costClass === "unavailable") return "خارج از حالت";
+  if (s.recoverableFromCache && s.completeness === "stale") return "بازیابی کش";
+  if (s.estimatedUsd != null && s.estimatedUsd > 0) return `~$${s.estimatedUsd.toFixed(3)}`;
+  if (s.costClass === "paid_api") return "مدل / جست‌وجو";
+  return "مدل AI";
 }
 
 function reportFresh(report: SeoAnalysisReport | null | undefined, now: number): boolean {
@@ -301,8 +373,19 @@ function assessSection(id: EnrichmentSectionId, ctx: EnrichmentContextInput): En
 }
 
 export function buildEnrichmentCompletionPlan(ctx: EnrichmentContextInput, onlySections?: EnrichmentSectionId[]): EnrichmentCompletionPlan {
-  const ids = onlySections?.length ? onlySections : [...ENRICHMENT_SECTION_IDS];
-  const sections = ids.map((id) => assessSection(id, ctx));
+  const exec = ctx.flags?.discoveryExecution;
+  let ids = onlySections?.length ? onlySections : [...ENRICHMENT_SECTION_IDS];
+  if (exec) {
+    const allowed = new Set(enrichmentSectionsForDiscoveryExecution(exec));
+    ids = ids.filter((id) => allowed.has(id));
+  }
+  const billingOpts = {
+    aiEnabled: !!ctx.flags?.aiProfileEnabled,
+    alignedBilling: !!(ctx.flags?.discoveryAlignedBilling && ENRICHMENT_DISCOVERY_ALIGNED_BILLING),
+  };
+  const sections = ids
+    .map((id) => assessSection(id, ctx))
+    .map((s) => applyDiscoveryBillingToSection(s, billingOpts));
   let freeOperations = 0;
   let paidOperations = 0;
   let unknownCostOperations = 0;
@@ -331,6 +414,8 @@ export function buildEnrichmentCompletionPlan(ctx: EnrichmentContextInput, onlyS
       estimatedUsd: hasUnknownUsd ? null : estimatedUsdSum,
       maxRequests,
     },
+    discoveryMode: exec?.mode,
+    discoveryModeLabel: exec?.modeLabel,
   };
 }
 
