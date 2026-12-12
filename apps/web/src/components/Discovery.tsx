@@ -1482,7 +1482,9 @@ function WebDiscovery({
   }, [autoPrepare, q.isPending, q.data?.mode, q.data?.job?.status]);
   const changeAnalysisMode = async (mode: DiscoveryAnalysisMode) => {
     setAnalysisMode(mode);
-    return api<DiscoveryPlanDto>(`/discovery/${requestId}/plan`, { method: "POST", body: planBody({ analysisMode: mode }) });
+    const next = await api<DiscoveryPlanDto>(`/discovery/${requestId}/plan`, { method: "POST", body: planBody({ analysisMode: mode }) });
+    setPlan(next);
+    return next;
   };
 
   return (

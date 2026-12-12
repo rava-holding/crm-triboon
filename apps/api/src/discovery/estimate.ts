@@ -14,7 +14,7 @@ import { AI_MAX_PHRASES } from "./aisearch";
 import { buildQueryUsagePlan } from "./query-phrases";
 import { loadRequestForQuery } from "./queries";
 import { estimateAdaptiveCalls, preScoreCap } from "./adaptive";
-import { analysisExecutionClampPaidSeo } from "./pipeline-v2";
+import { analysisExecutionClampPaidSeo, isDiscoveryPipelineV2 } from "./pipeline-v2";
 import { loadKnownDomainsForRequest } from "./known";
 
 /**
@@ -114,10 +114,14 @@ export async function estimateDiscovery(deps: AppDeps, requestId: number, cfg: S
     }
   }
 
-  // امتیازدهی هوشمند: همهٔ کاندیدها در دسته‌های ۲۰تایی
+  // امتیازدهی هوشمند: همهٔ کاندیدها در دسته‌های ۲۰تایی (موتور v2 فقط فینالیست‌ها — سقف insightsTarget)
   /** کاندیدهای مراحل سنگین (بک‌لینک، تحقیق، امتیازدهی) از تعداد نتیجهٔ خواسته‌شده می‌آید، مثل runner */
   const deepCap = preScoreCap(cfg.maxResults);
   let deepCount = Math.min(DEFAULT_CANDIDATES, deepCap);
+  const rawExec = cfg.discoveryRun?.analysisExecution ?? null;
+  const pipelineV2 = await isDiscoveryPipelineV2(deps);
+  const insightsCap = rawExec ? Math.min(cfg.maxResults, rawExec.insightsTarget) : null;
+  const fetchSitesEst = !!(rawExec?.fetchSites ?? cfg.fetchSites);
   const crit = aiCriteria(cfg);
   if (crit.length) {
     const lastJobs = await db.select({ id: discoveryJobs.id }).from(discoveryJobs).where(eq(discoveryJobs.kind, "builtin")).orderBy(desc(discoveryJobs.id)).limit(20);
@@ -129,17 +133,45 @@ export async function estimateDiscovery(deps: AppDeps, requestId: number, cfg: S
     }
     try { expected += (await collectInternalCandidates(deps, { requestId, cfg })).raws.length; } catch { /* برآورد بدون داخلی‌ها */ }
     expected = Math.min(expected, cfg.maxResults, 120, deepCap);
+    if (pipelineV2 && insightsCap != null) expected = Math.min(expected, insightsCap);
     deepCount = expected;
     const batches = Math.ceil(expected / AI_BATCH);
     const sModel = opts.scoringModel ?? ai.model;
-    const perBatch = byTokens(sModel, 500 + AI_BATCH * (180 + (cfg.fetchSites ? 150 : 0)), AI_BATCH * crit.length * 45);
-    add("discovery_score", "امتیازدهی هوشمند کاندیدها", sModel, batches, history("discovery_score", sModel), perBatch, 500 + AI_BATCH * (180 + (cfg.fetchSites ? 150 : 0)) + AI_BATCH * crit.length * 45);
+    const siteTok = fetchSitesEst ? 150 : 0;
+    const perBatch = byTokens(sModel, 500 + AI_BATCH * (180 + siteTok), AI_BATCH * crit.length * 45);
+    add("discovery_score", "امتیازدهی هوشمند کاندیدها", sModel, batches, history("discovery_score", sModel), perBatch, 500 + AI_BATCH * (180 + siteTok) + AI_BATCH * crit.length * 45);
   }
 
-  // تحقیق دربارهٔ شرکت‌ها: حالا پیش از امتیازدهی و برای همهٔ کاندیدهای مرحلهٔ سنگین (نه فقط چند برتر)
-  const top = Number(await readSetting(db, "discovery.enrichTop"));
+  // تحقیق دربارهٔ شرکت‌ها: متناسب با سقف تحلیل حالت کشف وقتی snapshot اجرا دارد
+  const enrichTop = Number(await readSetting(db, "discovery.enrichTop"));
   const pModel = opts.profileModel ?? (await queryModelOverride(deps)) ?? ai.model;
-  if (top > 0) add("company_profile", "تحقیق دربارهٔ شرکت‌ها", pModel, Math.min(deepCount, cfg.maxResults), history("company_profile", pModel), byTokens(pModel, 3500, 450), 3950);
+  const profileCalls = enrichTop > 0
+    ? Math.min(deepCount, cfg.maxResults, enrichTop, insightsCap ?? cfg.maxResults)
+    : 0;
+  if (profileCalls > 0) add("company_profile", "تحقیق دربارهٔ شرکت‌ها", pModel, profileCalls, history("company_profile", pModel), byTokens(pModel, 3500, 450), 3950);
+
+  const seoInsightsOn = (await readSetting(db, "discovery.seoInsightsPhase1")) === true || (await readSetting(db, "discovery.seoInsightsPhase2")) === true;
+  if (seoInsightsOn && rawExec && insightsCap != null && insightsCap > 0) {
+    const pageMult = rawExec.multiPageOnPage ? Math.min(4, Math.max(1, rawExec.multiPageMax)) : 1;
+    const insightPasses = insightsCap * pageMult;
+    const enrichFactor = rawExec.enrichDepth === "full" ? 1.35 : rawExec.enrichDepth === "normal" ? 1.1 : 1;
+    const perInsight = byTokens(pModel, Math.round(1400 * enrichFactor * pageMult), Math.round(520 * enrichFactor));
+    add(
+      "seo_insights",
+      `تحلیل تکمیلی سئو (${rawExec.modeLabel})`,
+      pModel,
+      insightPasses,
+      null,
+      perInsight,
+      Math.round(1400 * enrichFactor * pageMult + 520 * enrichFactor),
+    );
+    if (rawExec.professionalSalesBrief) {
+      add("sales_brief", "خلاصهٔ فروش حرفه‌ای برای فینالیست‌ها", pModel, insightsCap, null, byTokens(pModel, 900, 280), 1180);
+    }
+    if (rawExec.technicalEnhance) {
+      add("technical_seo", "غنی‌سازی فنی سئو", pModel, Math.min(insightsCap, rawExec.seoCheckTop || insightsCap), null, byTokens(pModel, 1100, 320), 1420);
+    }
+  }
 
   // ارائه‌دهندهٔ سفارشی فعال است: اجرا با مدل‌های نقش او انجام می‌شود (نه شناسه‌های OpenRouter)
   // و هزینه = میانگین واقعی همان «کار + مدل» یا (توکن × ضریب مدل × قیمت هر واحد)؛ بدون قیمت صفر
@@ -172,7 +204,6 @@ export async function estimateDiscovery(deps: AppDeps, requestId: number, cfg: S
   const tariff = Number(await readSetting(db, "discovery.usdPerSearchCredit"));
   const usdPerCredit = Number.isFinite(tariff) && tariff > 0 ? tariff : null;
   const oprOn = !!(await readSecret(deps, "seo.openPageRankKey"));
-  const rawExec = cfg.discoveryRun?.analysisExecution ?? null;
   const execForCost = analysisExecutionClampPaidSeo(rawExec ?? undefined) ?? rawExec;
   const credits = plannedSearchCredits({
     googleSource: !!cfg.sources.google,

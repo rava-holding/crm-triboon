@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { ArrowLeft, Check, ChevronDown, CircleAlert, CircleDollarSign, Loader2, Sparkles } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, ChevronDown, CircleAlert, CircleDollarSign, Loader2, Sparkles } from "lucide-react";
 import {
   DISCOVERY_ANALYSIS_MODE_BLURB,
   DISCOVERY_ANALYSIS_MODE_HELP_DETAIL,
@@ -194,7 +194,7 @@ export function DiscoveryPlanModal({ plan, starting, phrases, focusModels = fals
         </div>
         </RequestModalLayout>
       ) : (
-        <CostStep plan={p} focusModels={focusModels} starting={starting} skippedAll={skippedAll} onClose={onClose} onChangeModels={async (patch) => { const next = await onChangeModels(patch); setP(next); }} onChangeMode={onChangeMode ? async (mode) => { setP(await onChangeMode(mode)); } : undefined} onStart={(acceptedUsd) => onStart({ acceptedUsd, force: skippedAll })} />
+        <CostStep plan={p} focusModels={focusModels} starting={starting} skippedAll={skippedAll} onClose={onClose} onBackToPhrases={() => setStep("phrases")} onChangeModels={async (patch) => { const next = await onChangeModels(patch); setP(next); }} onStart={(acceptedUsd) => onStart({ acceptedUsd, force: skippedAll })} />
       )}
     </Modal>
   );
@@ -240,8 +240,20 @@ function CreditBar({ p, showBar = true }: { p: NonNullable<PlanEstimate["provide
   );
 }
 
-function CostEstimateHero({ estimate: e, free, recalc }: { estimate: PlanEstimate; free: boolean; recalc: boolean }) {
+function CostEstimateHero({ estimate: e, free, recalc, searchCredits, analysisMode }: { estimate: PlanEstimate; free: boolean; recalc: boolean; searchCredits?: number | null; analysisMode?: DiscoveryAnalysisMode }) {
   if (free) {
+    const cred = searchCredits ?? 0;
+    if (cred > 0) {
+      return (
+        <p className="text-[12px] font-bold leading-6 text-navy">
+          برآورد هزینهٔ مدل هوش مصنوعی برای این اجرا صفر است؛ جست‌وجوی وب حدود <b>{faNum(cred)}</b> اعتبار مصرف می‌کند.
+          {analysisMode && analysisMode !== "fast" ? " حالت کشف انتخاب‌شده تحلیل عمیق‌تر (زمان بیشتر) دارد." : null}
+        </p>
+      );
+    }
+    if (analysisMode === "professional" || analysisMode === "standard") {
+      return <p className="text-[12px] font-bold leading-6 text-navy">هزینهٔ مدل هوش مصنوعی برآورد نشد؛ با منابع فعلی و تحلیل تکمیلی حالت کشف، آمادهٔ شروع است.</p>;
+    }
     return <p className="text-[12px] font-bold leading-6 text-navy">این اجرا هزینهٔ هوش مصنوعی ندارد و آمادهٔ شروع است.</p>;
   }
   const maxDiffers = e.usdMax > e.usdTypical + 0.00005;
@@ -317,7 +329,7 @@ function ModePicker({ mode, resultCount, disabled, onPick }: { mode: DiscoveryAn
   );
 }
 
-function CostStep({ plan, focusModels, starting, skippedAll, onClose, onChangeModels, onChangeMode, onStart }: { plan: DiscoveryPlanDto; focusModels: boolean; starting: boolean; skippedAll: boolean; onClose: () => void; onChangeModels: (patch: ModelsPatch) => Promise<void>; onChangeMode?: (mode: DiscoveryAnalysisMode) => Promise<void>; onStart: (acceptedUsd: number | null) => void }) {
+function CostStep({ plan, focusModels, starting, skippedAll, onClose, onBackToPhrases, onChangeModels, onStart }: { plan: DiscoveryPlanDto; focusModels: boolean; starting: boolean; skippedAll: boolean; onClose: () => void; onBackToPhrases?: () => void; onChangeModels: (patch: ModelsPatch) => Promise<void>; onStart: (acceptedUsd: number | null) => void }) {
   const e = plan.estimate;
   const canConfigure = useCan()("discovery.configure");
   const [modelsOpen, setModelsOpen] = useState(focusModels || !!plan.blockedModels?.length);
@@ -338,6 +350,11 @@ function CostStep({ plan, focusModels, starting, skippedAll, onClose, onChangeMo
       footerClassName="max-sm:px-3 max-sm:py-2 max-sm:pb-[max(0.35rem,env(safe-area-inset-bottom))]"
       footer={(
         <FormActions fixed className="max-sm:gap-1">
+          {onBackToPhrases ? (
+            <button type="button" onClick={onBackToPhrases} disabled={starting || recalc} className="btn-ghost flex items-center gap-1 px-3 py-2 text-[11.5px] max-sm:order-first max-sm:w-full max-sm:justify-center">
+              <ArrowRight size={13} /> برگشت به عبارت‌ها و حالت
+            </button>
+          ) : null}
           <button type="button" onClick={onClose} disabled={starting} className="btn-ghost px-4 py-2 text-[12px] max-sm:min-h-8 max-sm:border-0 max-sm:bg-transparent max-sm:px-1 max-sm:py-1 max-sm:text-[11px] max-sm:font-bold max-sm:text-mist max-sm:shadow-none max-sm:hover:bg-transparent">لغو</button>
           {!free && e && e.usdMax > e.usdTypical + 0.00005 && (
             <button type="button" onClick={() => onStart(e.usdMax)} disabled={starting || recalc} className="btn-ghost px-4 py-2 text-[12px] disabled:opacity-60 max-sm:min-h-9 max-sm:py-1.5 max-sm:text-[11px]">
@@ -376,7 +393,7 @@ function CostStep({ plan, focusModels, starting, skippedAll, onClose, onChangeMo
       )}
 
       <div className="space-y-3 border-b border-navy/6 pb-3">
-      {e ? <CostEstimateHero estimate={e} free={free} recalc={recalc} /> : null}
+      {e ? <CostEstimateHero estimate={e} free={free} recalc={recalc} searchCredits={plan.searchCredits?.estimate} analysisMode={plan.analysisMode} /> : null}
 
       <div className={`flex items-center gap-3 rounded-2xl bg-surface/45 px-3.5 py-2.5 ring-1 ring-inset ring-navy/10 ${recalc ? "pointer-events-none opacity-50" : ""}`}>
         <span className="min-w-0 flex-1 text-[12px] font-extrabold text-navy">تعداد نتیجه</span>
@@ -404,12 +421,8 @@ function CostStep({ plan, focusModels, starting, skippedAll, onClose, onChangeMo
               </SettingsSummaryRow>
             ) : null}
           </dl>
-          {(onChangeMode || !free) ? (
-            <p className="pt-0.5 text-[10px] font-bold leading-5 text-mist/90">
-              {onChangeMode ? "تغییر حالت کشف از مرحلهٔ عبارت‌های جست‌وجو امکان‌پذیر است." : null}
-              {onChangeMode && !free ? " " : null}
-              {!free ? "سقف بودجهٔ تأییدشده پس از برآورد همین اجرا ثبت می‌شود." : null}
-            </p>
+          {!free ? (
+            <p className="pt-0.5 text-[10px] font-bold leading-5 text-mist/90">سقف بودجهٔ تأییدشده پس از برآورد همین اجرا ثبت می‌شود.</p>
           ) : null}
         </div>
       ) : null}
