@@ -7,8 +7,9 @@ import { ArrowLeftRight, BarChart3, ChevronDown, CircleAlert, Pencil, Bookmark, 
 import { DiscoveryResultMenu, type DiscoveryMenuItem } from "./DiscoveryResultMenu";
 import { UnpipelineModal } from "./UnpipelineModal";
 import { PRIORITY_LABELS, stageById, isActivePipelineLead, faNum, requestInfoGap, fmtShort, formatJalali, isoToJalali, aiCriteria, compareDiscoveryByRunRank, compareDiscoveryBySalesOpportunity, discoveryOriginSortTier, defaultScoringConfig, DISCOVERY_DEFAULT_QUERY_COUNT, DISCOVERY_MAX_QUERIES, DISCOVERY_RANK_LABELS, DISCOVERY_ORIGIN_CARD_LABEL, DISCOVERY_ORIGIN_FILTER_LABEL,
-  DISCOVERY_ORIGIN_FILTER_HINT, hasDiscoveryNeedEvidence, mergeDiscoveryRunIntoOverrides, rankByFromMeta, squashKey, type BarterEligibilityStatus, type DiscoveryActiveOwner, type DiscoveryAnalysisMode, type DiscoveryGoalId, type DiscoveryJobHistoryItem, type DiscoveryLandingDto, type DiscoveryRunMeta, type BarterOrg, type BreakdownItem, type CandidateOrigin, type JobCostDetail, type JobProgress, type CandidateDto, type CompanyProfileDto, type RequestDetailDto, type RequestItemDto, type ScoringOverrides, type SeoAnalysisReport, type SeoBrokenLinkCheckField, type SeoDiscoveryScores, type SeoFacts, type SeoOpenPageScoreField, type SmartSalesRecommendation } from "@triboon/shared";
+  DISCOVERY_ORIGIN_FILTER_HINT, hasDiscoveryNeedEvidence, mergeDiscoveryRunIntoOverrides, rankByFromMeta, squashKey, type BarterEligibilityStatus, type DiscoveryActiveOwner, type DiscoveryAnalysisMode, type DiscoveryGoalId, type DiscoveryJobHistoryItem, type DiscoveryLandingDto, type DiscoveryRunFeedItem, type DiscoveryRunMeta, type BarterOrg, type BreakdownItem, type CandidateOrigin, type JobCostDetail, type JobProgress, type CandidateDto, type CompanyProfileDto, type RequestDetailDto, type RequestItemDto, type ScoringOverrides, type SeoAnalysisReport, type SeoBrokenLinkCheckField, type SeoDiscoveryScores, type SeoFacts, type SeoOpenPageScoreField, type SmartSalesRecommendation } from "@triboon/shared";
 import { api, ApiError } from "../lib/api";
+import { DISCOVERY_FEED_PREVIEW_RUNS } from "../lib/discovery-feed-preview";
 import { useConfirm } from "./ConfirmDialog";
 import { useApp } from "../lib/store";
 import { NeedMoreInfo } from "./RequestExtras";
@@ -109,6 +110,25 @@ function formatPipelineAddToast(r: LeadBatchResult): { text: string; tone: "succ
   return { text: "موردی اضافه نشد", tone: "info" };
 }
 
+function DiscoveryFeedRow({ run, onOpen, dimmed }: { run: DiscoveryRunFeedItem; onOpen?: () => void; dimmed?: boolean }) {
+  const d = parseJobInstant(run.at);
+  const when = d ? fmtPanelJalaliDateTime(d) : "—";
+  return (
+    <li>
+      <button
+        type="button"
+        onClick={() => onOpen?.()}
+        disabled={!onOpen}
+        className={`grid w-full grid-cols-1 gap-1 px-4 py-3 text-start transition sm:grid-cols-[minmax(0,1fr)_10.5rem_7rem] sm:items-center sm:gap-3 ${onOpen ? "hover:bg-vio/6" : "cursor-default opacity-90"} ${dimmed ? "opacity-75" : ""}`}
+      >
+        <span className="min-w-0 truncate text-[13px] font-black text-navy-deep">{run.title}</span>
+        <span className="shrink-0 text-[11px] font-bold text-mist sm:text-end">{when}</span>
+        <span className="shrink-0 truncate text-[11px] font-extrabold text-navy/85 sm:text-end">{run.startedByName ?? "سیستم"}</span>
+      </button>
+    </li>
+  );
+}
+
 export default function Discovery() {
   const [params, setParams] = useSearchParams();
   const qc = useQueryClient();
@@ -116,6 +136,7 @@ export default function Discovery() {
   const { toast, setOpenLead } = useApp();
   const [q, setQ] = useState("");
   const [debounced, setDebounced] = useState("");
+  const [feedQ, setFeedQ] = useState("");
   // کلید هر ردیف: «i:<supplierId>» برای داخلی و «w:<candidateId>» برای نتیجهٔ وب
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [detail, setDetail] = useState<ListItem | null>(null);
@@ -142,16 +163,13 @@ export default function Discovery() {
     queryKey: ["discovery", "landing"],
     queryFn: () => api<DiscoveryLandingDto>("/discovery/landing"),
     enabled: explicitRequestId === null,
-    staleTime: 60_000,
+    staleTime: 0,
+    refetchOnMount: "always",
     retry: 1,
   });
-  /** تا landing تمام نشود auto اعمال نمی‌شود — وگرنه صفحه اسکلتون می‌ماند */
-  const landingResolved = explicitRequestId !== null || !landing.isPending;
-  const autoRequestId = landingResolved ? (landing.data?.autoRequestId ?? null) : null;
-  const requestId = explicitRequestId ?? autoRequestId ?? undefined;
-  /** بدون ?request و بدون کشف تازه (≤۲ روز): فقط منوی انتخاب نیاز */
-  const pickerOnly = explicitRequestId === null && autoRequestId === null;
-  const showWorkspace = explicitRequestId !== null || autoRequestId !== null;
+  const requestId = explicitRequestId ?? undefined;
+  const showFeed = explicitRequestId === null;
+  const showWorkspace = explicitRequestId !== null;
   const req = useQuery({ queryKey: ["requests", requestId], queryFn: () => api<RequestDetailDto>(`/requests/${requestId}`), enabled: !!requestId });
   // پروفایل امتیازدهی انتخاب‌شده (به یاد می‌ماند) و تغییرات فقط برای همین جست‌وجو
   const [profileId, setProfileIdState] = useState<number | null>(() => { try { return Number(localStorage.getItem("discovery.profile")) || null; } catch { return null; } });
@@ -306,11 +324,6 @@ export default function Discovery() {
 
   // با تغییر نیاز، همه‌چیز مربوط به نیاز قبلی ریست می‌شود
   useEffect(() => { setPicked(new Set()); setDetail(null); setQ(""); setOverrides(emptyOverrides); setOriginFilter("all"); setJobFilter(null); setSortMode("default"); setBarterFilter("all"); }, [requestId]);
-  // کشف اخیر کاربر (حداکثر ۲ روز) در آدرس می‌آید؛ قدیمی‌تر یا بدون کشف = فقط منوی انتخاب
-  useEffect(() => {
-    if (explicitRequestId !== null || !landingResolved) return;
-    if (autoRequestId) setParams({ request: String(autoRequestId) }, { replace: true });
-  }, [explicitRequestId, landingResolved, autoRequestId, setParams]);
   // انتخاب‌هایی که دیگر در فهرست دیده نمی‌شوند (جست‌وجو/حداقل امتیاز) از انتخاب خارج می‌شوند
   useEffect(() => {
     if (cands.isPlaceholderData || web.isPending) return;
@@ -539,36 +552,84 @@ export default function Discovery() {
     );
   }
 
-  const pickerHint = !landingResolved
-    ? "نیازی را انتخاب کنید تا نتایج کشف یا شروع کشف جدید را ببینید."
-    : landing.data?.hasAny
-      ? "آخرین کشف شما بیش از دو روز پیش بوده؛ یک نیاز انتخاب کنید."
-      : "هنوز کشفی انجام نداده‌اید؛ یک نیاز انتخاب کنید و «شروع کشف» را بزنید.";
-
-  if (pickerOnly) {
+  if (showFeed) {
     const pick = (v: string) => v && setParams({ request: v }, { replace: true });
+    const forcePreview = import.meta.env.DEV && params.get("feedDemo") === "1";
+    const previewFeed =
+      forcePreview
+      || (import.meta.env.DEV && (landing.isError || (!landing.isPending && !landing.isError && (landing.data?.runs?.length ?? 0) === 0)));
+    const runs = previewFeed ? DISCOVERY_FEED_PREVIEW_RUNS : (landing.data?.runs ?? []);
+    const qNorm = feedQ.trim().toLowerCase();
+    const filteredRuns = qNorm
+      ? runs.filter((run) => {
+          const hay = `${run.title} ${run.startedByName ?? ""}`.toLowerCase();
+          return hay.includes(qNorm);
+        })
+      : runs;
     return (
-      <motion.div className="mx-auto max-w-lg space-y-6 py-6 sm:py-10" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }}>
-        <section className="glass rounded-3xl p-6 sm:p-8 text-center">
-          <motion.div className="mx-auto mb-4 grid size-14 place-items-center rounded-2xl bg-vio/15 text-vio" initial={{ scale: 0.92 }} animate={{ scale: 1 }}>
-            <Radar size={28} strokeWidth={2} />
-          </motion.div>
-          <h2 className="text-[17px] font-black text-navy-deep">کشف تأمین‌کننده</h2>
-          <p className="mt-2 text-[12.5px] font-bold leading-7 text-mist">{pickerHint}</p>
-          <div className="mx-auto mt-6 max-w-sm text-start">
-            <Combobox value="" ariaLabel="انتخاب نیاز برای کشف" placeholder="جست‌وجو یا انتخاب نیاز…" onChange={pick} options={needOptions} />
-          </div>
-          {landing.isFetching && !landing.isPending && (
-            <p className="mt-3 flex items-center justify-center gap-1.5 text-[10px] font-bold text-mist">
-              <Loader2 size={12} className="animate-spin" /> به‌روزرسانی…
-            </p>
-          )}
-        </section>
-        <p className="text-center text-[11px] font-bold text-mist">
-          <Link to="/request#new" className="text-vio hover:underline">ثبت نیاز جدید</Link>
-          <span className="mx-2 text-navy/20">·</span>
-          نیازهایی که قبلاً کشف داشته‌اند در فهرست بالا می‌آیند.
-        </p>
+      <motion.div className="w-full space-y-3" initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }}>
+        <h2 className="text-[17px] font-black text-navy-deep">کشف تأمین‌کننده</h2>
+        <div className="relative max-w-md">
+          <Search size={14} className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-mist/70" aria-hidden />
+          <input
+            value={feedQ}
+            onChange={(e) => setFeedQ(e.target.value)}
+            placeholder="جستجو در کشف‌ها…"
+            aria-label="جستجو در کشف‌ها"
+            className="field w-full rounded-xl! border-navy/10! bg-surface/50! py-2! pr-9! text-[12px]! shadow-none!"
+          />
+        </div>
+        {landing.isPending && !previewFeed ? (
+          <ListSkeleton rows={8} />
+        ) : (
+          <>
+            {previewFeed && (
+              <p className="text-[11px] font-bold text-gold-deep">
+                نمایش نمونه (دادهٔ آزمایشی — برای دادهٔ واقعی API را درست کنید یا <span className="text-mist">feedDemo=0</span>)
+              </p>
+            )}
+            {runs.length > 0 && (
+              <div
+                className="hidden px-4 text-[10px] font-black text-mist sm:grid sm:grid-cols-[minmax(0,1fr)_10.5rem_7rem] sm:gap-3"
+                aria-hidden
+              >
+                <span>نام نیاز</span>
+                <span className="text-end">تاریخ</span>
+                <span className="text-end">کشف‌کننده</span>
+              </div>
+            )}
+            <ol className="divide-y divide-navy/8 overflow-hidden rounded-xl border border-navy/8 bg-panel/35">
+              {filteredRuns.length > 0 ? (
+                filteredRuns.map((run) => (
+                  <DiscoveryFeedRow
+                    key={run.jobId}
+                    run={run}
+                    onOpen={() => (run.requestId > 0 ? pick(String(run.requestId)) : undefined)}
+                    dimmed={previewFeed && run.requestId <= 0}
+                  />
+                ))
+              ) : (
+                <li className="px-4 py-6 text-[12px] font-bold leading-7 text-mist">
+                  {runs.length === 0 ? (
+                    <>
+                      هنوز اجرای کشفی ثبت نشده.
+                      {" "}
+                      <Link to="/request" className="text-vio hover:underline">نیاز</Link>
+                      {" "}
+                      باز کنید و «شروع کشف» بزنید، یا
+                      {" "}
+                      <Link to="/request#new" className="text-vio hover:underline">نیاز جدید</Link>
+                      {" "}
+                      ثبت کنید.
+                    </>
+                  ) : (
+                    "با این جستجو کشفی پیدا نشد."
+                  )}
+                </li>
+              )}
+            </ol>
+          </>
+        )}
       </motion.div>
     );
   }
@@ -583,7 +644,10 @@ export default function Discovery() {
             return (
               <>
                 {fixed ? (
-                  <h2 className="min-w-0 truncate text-[15px] font-black text-navy-deep sm:text-[15.5px]">{r!.title}</h2>
+                  <div className="flex min-w-0 items-center gap-2">
+                    <Link to="/discovery" className="shrink-0 text-[10px] font-black text-vio hover:underline">همهٔ کشف‌ها</Link>
+                    <h2 className="min-w-0 truncate text-[15px] font-black text-navy-deep sm:text-[15.5px]">{r!.title}</h2>
+                  </div>
                 ) : (
                   <div className="min-w-[220px] max-w-xs flex-1">
                     <Combobox value={String(requestId ?? "")} ariaLabel="نیاز" placeholder="انتخاب نیاز" onChange={pick} options={needOptions} />

@@ -17,6 +17,7 @@ import { requestCancel } from "../discovery/queue";
 import { attachPreJobAiUsage, jobCostBreakdown } from "../discovery/job-cost";
 import { classifyCandidateOrigin } from "@triboon/shared";
 import { countQuotaDiscoveryCandidates } from "../discovery/known";
+import { loadDiscoveryFeed } from "../discovery/feed";
 import { loadDiscoveryJobsContext } from "../discovery/job-history";
 import { loadDiscoverySupplierContext } from "../discovery/supplier-context";
 import { searchModelProblems, sourcesAvailable, usableSources } from "../discovery/availability";
@@ -500,6 +501,7 @@ export function discoveryRoutes(deps: AppDeps) {
     /** آخرین کشف همین کاربر برای باز شدن پیش‌فرض صفحه (حداکثر ۲ روز). */
     .get("/landing", async (c) => {
       const userId = c.var.user.id;
+      const runs = await loadDiscoveryFeed(db, c.var.user);
       const [row] = await db
         .select({
           requestId: discoveryJobs.requestId,
@@ -509,14 +511,18 @@ export function discoveryRoutes(deps: AppDeps) {
         .where(eq(discoveryJobs.startedBy, userId))
         .orderBy(desc(sql`coalesce(${discoveryJobs.finishedAt}, ${discoveryJobs.startedAt})`))
         .limit(1);
-      if (!row) return c.json({ hasAny: false, lastRequestId: null, lastAt: null, autoRequestId: null });
-      const lastAt = row.lastAt.toISOString();
+      if (!row) {
+        return c.json({ hasAny: runs.length > 0, lastRequestId: null, lastAt: null, autoRequestId: null, runs });
+      }
+      const lastAtRaw = row.lastAt;
+      const lastAt = lastAtRaw instanceof Date ? lastAtRaw.toISOString() : new Date(String(lastAtRaw)).toISOString();
       const fresh = isDiscoveryLandingFresh(lastAt);
       return c.json({
         hasAny: true,
         lastRequestId: row.requestId,
         lastAt,
         autoRequestId: fresh ? row.requestId : null,
+        runs,
       });
     })
 
