@@ -184,7 +184,7 @@ export function DiscoveryPlanModal({ plan, starting, phrases, focusModels = fals
           )}
         >
         <div className="space-y-3">
-          <ModePicker mode={p.analysisMode ?? "professional"} resultCount={p.resultCount ?? RESULT_COUNT_DEFAULT} disabled={saving || !onChangeMode} onPick={async (mode) => {
+          <ModePicker mode={p.analysisMode ?? "fast"} resultCount={p.resultCount ?? RESULT_COUNT_DEFAULT} disabled={saving || !onChangeMode} onPick={async (mode) => {
             if (!onChangeMode) return;
             setSaving(true); setError(null);
             try { setP(await onChangeMode(mode)); }

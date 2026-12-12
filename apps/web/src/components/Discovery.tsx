@@ -1155,10 +1155,8 @@ function WebDiscovery({
   const modelsBody = (m: { scoring?: string; profile?: string } = runModels) => (m.scoring || m.profile ? { models: m } : {});
   /** تعداد نتیجهٔ همین اجرا (مودال هزینه)؛ ذخیره نمی‌شود و هر بار به ۱۰ برمی‌گردد */
   const [resultCount, setResultCount] = useState(RESULT_COUNT_DEFAULT);
-  const [analysisMode, setAnalysisMode] = useState<DiscoveryAnalysisMode>(overrides.discoveryRun?.analysisMode ?? "professional");
-  useEffect(() => {
-    if (overrides.discoveryRun?.analysisMode) setAnalysisMode(overrides.discoveryRun.analysisMode);
-  }, [overrides.discoveryRun?.analysisMode]);
+  /** حالت کشف فقط با انتخاب کاربر در مودال عوض می‌شود؛ پیش‌فرض همیشه «سریع» است (نه تنظیمات پروفایل). */
+  const [analysisMode, setAnalysisMode] = useState<DiscoveryAnalysisMode>("fast");
   const [shortageJob, setShortageJob] = useState<ShortageJobView | null>(null);
   const [shortageOpen, setShortageOpen] = useState(false);
   const [continueFromJobId, setContinueFromJobId] = useState<number | null>(null);
@@ -1213,7 +1211,7 @@ function WebDiscovery({
   });
   /** پیش از کشف: اگر نیاز مبهم است سوال می‌پرسد و اگر هزینه دارد برآورد دلاری نشان می‌دهد؛ وگرنه مستقیم شروع می‌شود. */
   const prepare = useMutation({
-    mutationFn: async () => { setContinueFromJobId(null); setResultCount(RESULT_COUNT_DEFAULT); await saveQueries(); return api<DiscoveryPlanDto>(`/discovery/${requestId}/plan`, { method: "POST", body: planBody({ resultCount: RESULT_COUNT_DEFAULT }) }); },
+    mutationFn: async () => { setContinueFromJobId(null); setResultCount(RESULT_COUNT_DEFAULT); setAnalysisMode("fast"); await saveQueries(); return api<DiscoveryPlanDto>(`/discovery/${requestId}/plan`, { method: "POST", body: planBody({ resultCount: RESULT_COUNT_DEFAULT, analysisMode: "fast" }) }); },
     onSuccess: (p) => {
       if (p.queries?.length) setQueryText(p.queries.join("\n"));
       setQueryUsage(p.queryUsage ?? null);
@@ -1461,6 +1459,7 @@ function WebDiscovery({
       return api<DiscoveryPlanDto>(`/discovery/${requestId}/plan`, { method: "POST", body: { ...planBody(), continueFromJobId: basisJobId } });
     },
     onSuccess: (p) => {
+      if (p.analysisMode) setAnalysisMode(p.analysisMode);
       if (p.queries?.length) setQueryText(p.queries.join("\n"));
       setQueryUsage((p as { queryUsage?: PhrasesCtl["queryUsage"] }).queryUsage ?? null);
       setShortageOpen(false);

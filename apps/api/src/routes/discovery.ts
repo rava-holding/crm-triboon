@@ -262,7 +262,7 @@ export function discoveryRoutes(deps: AppDeps) {
         gapRemaining,
         continueFromJobId: continueFromJobId ?? null,
         continueUsesPriorSettings,
-        analysisMode: cfg.discoveryRun?.analysisMode ?? "standard",
+        analysisMode: cfg.discoveryRun?.analysisMode ?? "fast",
         analysisExecution: shownExec,
         discoveryGoal: cfg.discoveryRun?.goal ?? null,
         discoveryRankBy: cfg.discoveryRun?.rankBy ?? null,
