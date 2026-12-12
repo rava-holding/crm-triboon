@@ -4,6 +4,7 @@ import { normalizeFa, squashKey, textMatchScore, type RequestKind } from "@tribo
 import type { AppDeps } from "../context";
 import { aiConfig, chatJsonDetailed, suggestModelOverride } from "../ai/llm";
 import { cleanCategoryName, findCategoryByNormalizedName } from "./category-resolve";
+import { materializeCatalogSuggestion } from "./materialize-suggest";
 
 const MIN_CONFIDENCE = 0.4;
 const MIN_CATEGORY_SCORE = 0.7;
@@ -284,6 +285,17 @@ async function suggestForRequestInner(deps: AppDeps, input: { title: string; kin
         reason: localCat.reason,
       };
     }
+    const gapName = cleanGenericName(input.title.trim());
+    if (gapName) {
+      return {
+        products: [],
+        proposal: { name: gapName, categoryId: localCat.id, categoryName: categoryDisplayName(cats, localCat.id) },
+        categoryId: localCat.id,
+        categoryName: categoryDisplayName(cats, localCat.id),
+        reason: localCat.reason,
+        uncertain: true,
+      };
+    }
   }
 
   if (!(await aiConfig(deps))) return null;
@@ -339,19 +351,20 @@ async function suggestForRequestInner(deps: AppDeps, input: { title: string; kin
   let products = chosen.map((x) => { const p = validProducts.get(x.productId)!; return { id: p.id, name: p.name, categoryId: p.category_id }; });
 
   let categoryId: number | null = null;
-  if (!uncertain && Number.isInteger(r.categoryId) && validCats.has(r.categoryId as number)) {
+  if (Number.isInteger(r.categoryId) && validCats.has(r.categoryId as number)) {
     categoryId = r.categoryId as number;
-  } else if (!uncertain && localCat && localCat.score >= MIN_CATEGORY_SCORE) {
+  } else if (localCat && localCat.score >= MIN_CATEGORY_SCORE) {
     categoryId = localCat.id;
-  } else if (!uncertain) {
+  } else {
     categoryId = products.find((p) => p.categoryId != null)?.categoryId ?? null;
   }
 
   let proposal: CatalogProposal | null = null;
   const fromTitle = input.title.split(/\s+/).filter((w) => w.length >= 2 && !/[0-9۰-۹٠-٩]/.test(w)).slice(0, 4).join(" ");
   const np = r.newProduct && typeof r.newProduct.name === "string" && r.newProduct.name.trim()
-    ? r.newProduct : (!products.length && fromTitle && !uncertain ? { name: fromTitle, categoryId: categoryId } : null);
-  if (!products.length && np && typeof np.name === "string" && !uncertain) {
+    ? r.newProduct
+    : (!products.length && fromTitle ? { name: fromTitle, categoryId: categoryId } : null);
+  if (!products.length && np && typeof np.name === "string") {
     const name = cleanGenericName(np.name);
     if (name) {
       const key = squashKey(name);
@@ -390,19 +403,25 @@ async function suggestForRequestInner(deps: AppDeps, input: { title: string; kin
 }
 
 /**
- * از روی عنوان و نوع نیاز، محصول و دسته را پیشنهاد می‌دهد؛ چیزی در DB ذخیره نمی‌شود تا ثبت نیاز.
- * اول تطابق محلی؛ حداکثر یک فراخوانی مدل؛ کش و deduplication برای عنوان یکسان.
+ * از روی عنوان و نوع نیاز، محصول و دسته را پیشنهاد می‌دهد.
+ * با actorId موارد جدید در کاتالوگ ثبت می‌شوند تا در انتخاب‌های بعدی هم بمانند.
  */
-export async function suggestForRequest(deps: AppDeps, input: { title: string; kind?: RequestKind | null; attempt?: number; forceAi?: boolean }): Promise<CatalogSuggestion | null> {
+export async function suggestForRequest(
+  deps: AppDeps,
+  input: { title: string; kind?: RequestKind | null; attempt?: number; forceAi?: boolean },
+  opts?: { actorId?: string },
+): Promise<CatalogSuggestion | null> {
   const key = `${squashKey(input.title.trim())}\0${input.kind ?? ""}\0${input.attempt ?? 0}\0${input.forceAi ? "ai" : "auto"}`;
   const cached = suggestCache.get(key);
   if (cached && Date.now() - cached.at < SUGGEST_CACHE_TTL_MS) return cached.value;
   const inflight = suggestInflight.get(key);
   if (inflight) return inflight;
 
-  const run = suggestForRequestInner(deps, input).then((value) => {
-    if (!value?.uncertain) suggestCache.set(key, { at: Date.now(), value });
-    return value;
+  const run = suggestForRequestInner(deps, input).then(async (value) => {
+    let out = value;
+    if (out && opts?.actorId) out = await materializeCatalogSuggestion(deps, out, input.title, opts.actorId);
+    if (!out?.uncertain) suggestCache.set(key, { at: Date.now(), value: out });
+    return out;
   }).finally(() => { suggestInflight.delete(key); });
   suggestInflight.set(key, run);
   return run;

@@ -48,7 +48,7 @@ export function catalogRoutes(deps: AppDeps) {
       return c.json(rows.map((r) => ({ id: r.id, name: r.name, parentId: r.parentId, ...(r.keywords?.length ? { keywords: r.keywords } : {}) })));
     })
 
-    /** پیشنهاد هوشمند محصول و دسته برای فرم نیاز (فقط از کاتالوگ؛ چیزی ذخیره نمی‌شود). */
+    /** پیشنهاد هوشمند محصول و دسته برای فرم نیاز؛ در صورت نبود در کاتالوگ، خودکار ثبت می‌شود. */
     .post("/suggest", requirePerm("requests.create"), async (c) => {
       const body = await parseBody(c, z.object({
         title: z.string().trim().min(2).max(200),
@@ -62,7 +62,7 @@ export function catalogRoutes(deps: AppDeps) {
         fail(409, "کلیدهای ذخیره‌شده با این سرور هم‌خوان نیستند (معمولاً بعد از عوض شدن APP_SECRET_KEY). در تنظیمات › هوش مصنوعی کلید OpenRouter و ارائه‌دهندهٔ فعال را دوباره ذخیره کنید.", { code: "ai_secret_decrypt" });
       }
       let out: Awaited<ReturnType<typeof suggestForRequest>>;
-      try { out = await suggestForRequest(deps, body); }
+      try { out = await suggestForRequest(deps, body, { actorId: c.var.user.id }); }
       catch (e) { fail(409, e instanceof Error ? e.message : "پیشنهاد هوش مصنوعی ناموفق بود"); }
       if (!out) fail(409, "هوش مصنوعی پیکربندی نشده؛ در تنظیمات › هوش مصنوعی کلید و مدل (یا ارائه‌دهندهٔ فعال) را تنظیم کنید.", { code: "ai_not_configured" });
       return c.json(out);

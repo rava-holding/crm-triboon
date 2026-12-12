@@ -161,14 +161,16 @@ describe.skipIf(!url)("request smart suggest (phase 2)", () => {
     expect(r.id).toBeTruthy();
   });
 
-  it("suggest alone does not insert categories into the database", async () => {
+  it("suggest materializes new category and product in the catalog", async () => {
     const [top] = await db.select().from(categories).where(isNull(categories.parentId)).limit(1);
     const before = (await db.select().from(categories)).length;
     aiReply = { products: [], categoryId: null, uncertain: false, newCategory: { name: "دستهٔ فقط پیشنهاد", parentId: top.id }, reason: "x" };
     mockAi();
     const r = await json(await suggest("کالای رندوم پیشنهاد دسته"));
-    expect(r.categoryProposal?.name).toBe("دستهٔ فقط پیشنهاد");
-    expect((await db.select().from(categories)).length).toBe(before);
+    expect(r.categoryProposal).toBeFalsy();
+    expect(r.categoryId).toBeTruthy();
+    expect((await db.select().from(categories)).length).toBeGreaterThan(before);
+    expect(r.products.length).toBeGreaterThan(0);
   });
 
   it("PUT details can attach newCategory on successful save", async () => {

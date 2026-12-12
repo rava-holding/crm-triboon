@@ -1,4 +1,4 @@
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import type { RequestKind } from "@triboon/shared";
 import { api, ApiError } from "./api";
@@ -49,6 +49,7 @@ export function useRequestCatalogSuggest(opts: {
   const [aiSuggestedProductIds, setAiSuggestedProductIds] = useState<number[]>([]);
   const [categorySource, setCategorySource] = useState<"none" | "ai" | "manual">(initialCategoryManual ? "manual" : "none");
 
+  const qc = useQueryClient();
   const titleAtBlur = useRef("");
   const aiSnapshot = useRef<{ productIds: number[]; categoryId: string } | null>(null);
   const productManual = useRef(initialProductManual);
@@ -166,6 +167,7 @@ export function useRequestCatalogSuggest(opts: {
       if (snapshot.title !== titleRef.current.trim() || snapshot.kind !== kindRef.current) return;
       setSuggestFailed(false);
       setFailReason(null);
+      if (r.products.length > 0 || r.categoryId != null) void qc.invalidateQueries({ queryKey: ["catalog"] });
       applySuggest(r, !!silent);
     },
     onError: (e, { silent, snapshot }) => {
