@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { ArrowLeft, Check, ChevronDown, CircleAlert, CircleDollarSign, Loader2, Sparkles } from "lucide-react";
 import {
   DISCOVERY_ANALYSIS_MODE_BLURB,
+  DISCOVERY_ANALYSIS_MODE_HELP_DETAIL,
   DISCOVERY_ANALYSIS_MODE_HELP_SHORT,
   DISCOVERY_ANALYSIS_MODE_LABELS,
   DISCOVERY_ANALYSIS_MODE_UI,
@@ -290,7 +291,7 @@ function ModePicker({ mode, resultCount, disabled, onPick }: { mode: DiscoveryAn
           const ui = DISCOVERY_ANALYSIS_MODE_UI[m];
           const on = mode === m;
           const label = DISCOVERY_ANALYSIS_MODE_LABELS[m];
-          const detail = discoveryAnalysisModeTooltip(m, resultCount);
+          const technicalDetail = discoveryAnalysisModeTooltip(m, resultCount);
           return (
             <div key={m} className={`flex min-w-0 items-stretch overflow-hidden rounded-lg ${on ? "bg-navy-deep/95 shadow-sm ring-1 ring-navy/20" : ""}`}>
               <button type="button" role="radio" aria-checked={on} disabled={disabled} onClick={() => onPick(m)}
@@ -301,9 +302,10 @@ function ModePicker({ mode, resultCount, disabled, onPick }: { mode: DiscoveryAn
               <HelpPopover
                 shortHint={DISCOVERY_ANALYSIS_MODE_HELP_SHORT[m]}
                 title={`حالت ${label}`}
-                detail={detail}
+                modeHelp={DISCOVERY_ANALYSIS_MODE_HELP_DETAIL[m]}
+                technicalDetail={technicalDetail}
+                modeKey={m}
                 label={`راهنمای حالت ${label}`}
-                className={on ? "text-ink/80 hover:text-ink" : ""}
               />
             </div>
           );

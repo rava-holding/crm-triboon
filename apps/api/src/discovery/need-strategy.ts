@@ -29,8 +29,8 @@ function corpus(req: RequestForQuery, purpose?: string | null): string {
 /** نوع نیاز را از متن و brief حدس می‌زند (قاعده‌محور، بدون مدل). */
 export function inferNeedSearchProfile(req: RequestForQuery, purpose?: string | null): NeedSearchProfile {
   const t = corpus(req, purpose);
-  if (MFG.test(t)) return "manufacturer";
   if (WHOLESALE.test(t) || ORG.test(t)) return /سازمان|سازمانی|اداری|شرکت/u.test(t) ? "organizational" : "wholesale";
+  if (MFG.test(t) && !/فروشگاه|فروش\s/u.test(t)) return "manufacturer";
   if (SERVICE.test(t)) return "service";
   if (SPECIAL.test(t) || (req.title.length > 45 && /\d/u.test(req.title))) return "specialized";
   if (req.product || (req.products?.length ?? 0) > 0) return "goods";
@@ -45,7 +45,7 @@ export function strategyHintForPrompt(profile: NeedSearchProfile): string {
     case "organizational": return "Prefer vendors used to organisational or corporate orders (invoice, volume, repeat supply).";
     case "service": return "Find service providers or installers with a clear service scope matching the need (not product shops).";
     case "specialized": return "Match technical specs, brand, model, and constraints from the title and brief exactly.";
-    case "goods": return "Find independent sellers of the concrete product; keep exact product meaning; add importer/agent/wholesale/manufacturer phrases only when plausible for this product; do not drift to adjacent product families.";
+    case "goods": return "Find independent sellers of the concrete product; keep exact product meaning; balance phrases across manufacturers, wholesalers, organisational B2B, and specialised shops/dealers when plausible; do not drift to adjacent product families.";
     default: return "Find independent Iranian-facing suppliers; preserve exact need semantics; pick channels that fit, not a fixed template.";
   }
 }
@@ -64,7 +64,12 @@ export function augmentQueriesForProfile(req: RequestForQuery, queries: string[]
   const base = req.product?.trim() || req.title.trim();
   switch (profile) {
     case "manufacturer":
-      if (base) add(`تولیدکننده ${base}`);
+      if (base) {
+        add(`تولیدکننده ${base}`);
+        add(`عمده ${base}`);
+        add(`${base} سازمانی`);
+        add(`فروشگاه ${base}`);
+      }
       break;
     case "wholesale":
       if (base) add(`عمده ${base}`);
@@ -81,7 +86,8 @@ export function augmentQueriesForProfile(req: RequestForQuery, queries: string[]
         add(`خرید عمده ${base}`);
         add(`واردکننده ${base}`);
         add(`تأمین‌کننده سازمانی ${base}`);
-        add(`فروش ${base} شرکتی`);
+        add(`فروشگاه تخصصی ${base}`);
+        add(`${base} خرید سازمانی`);
       }
       break;
     default:

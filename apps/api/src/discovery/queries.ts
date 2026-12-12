@@ -1,5 +1,16 @@
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
-import { classifyQueryDimension, cleanDiscoveryQueries, DISCOVERY_DEFAULT_QUERY_COUNT, DISCOVERY_MAX_QUERIES, isNearDuplicatePhrase, squashKey, type QueryDimension } from "@triboon/shared";
+import {
+  classifyQueryDimension,
+  cleanDiscoveryQueries,
+  DISCOVERY_DEFAULT_QUERY_COUNT,
+  DISCOVERY_MAX_QUERIES,
+  isNearDuplicatePhrase,
+  pickNextQueryChannel,
+  QUERY_CHANNEL_APPEND_HINT,
+  QUERY_PHRASE_DIMENSION_MIX,
+  squashKey,
+  type QueryDimension,
+} from "@triboon/shared";
 import type { AppDeps } from "../context";
 import { aiConfig, chatJsonDetailed, queryModelOverride } from "../ai/llm";
 import { barterRequests, products } from "../db/schema";
@@ -235,10 +246,11 @@ async function appendOneQueryAi(
   const enhancedQ = (await readSetting(deps.db, "discovery.enhancedQueryGen")) === true;
   const profile = inferNeedSearchProfile(r, r.purpose);
   const needCtx = opts.need ?? (await loadNeed(deps.db, requestId));
-  const userPayload = {
+  const userPayloadBase = {
     ...packNeedForAi(needCtx),
     searchProfile: profile,
     strategyHint: strategyHintForPrompt(profile),
+    phraseDimensionMix: QUERY_PHRASE_DIMENSION_MIX,
     targetCount: 1,
     existingQueries: existing,
   };
@@ -251,15 +263,19 @@ async function appendOneQueryAi(
 
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
     const attemptNonce = `${nonce}-try${attempt}`;
-    const payload =
-      attempt === 0
-        ? userPayload
-        : {
-            ...userPayload,
+    const nextChannel = pickNextQueryChannel(existing, attempt);
+    const payload = {
+      ...userPayloadBase,
+      appendOneChannel: nextChannel,
+      appendOneChannelHint: QUERY_CHANNEL_APPEND_HINT[nextChannel],
+      ...(attempt > 0
+        ? {
             appendOneRetry: true,
             rejectReason: "previous_phrase_empty_or_duplicate",
             instruction: "Output exactly ONE new Persian supplier-discovery phrase that is NOT a paraphrase of any existingQueries item (different role, channel, or wording).",
-          };
+          }
+        : {}),
+    };
     try {
       const { reply, usage } = await chatJsonDetailed(deps, "query_gen",
         queryGenSystem(enhancedQ, 1, true),
@@ -351,6 +367,7 @@ export async function suggestQueries(
       ...packNeedForAi(needCtx),
       searchProfile: profile,
       strategyHint: strategyHintForPrompt(profile),
+      phraseDimensionMix: QUERY_PHRASE_DIMENSION_MIX,
       targetCount: complement ? Math.min(defaultCount, Math.max(1, MAX_QUERIES - existing.length)) : defaultCount,
       ...(complement && existing.length ? { existingQueries: existing } : {}),
     };
