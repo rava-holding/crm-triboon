@@ -109,6 +109,10 @@ function formatPipelineAddToast(r: LeadBatchResult): { text: string; tone: "succ
   return { text: "موردی اضافه نشد", tone: "info" };
 }
 
+/** ستون‌ها از راست: نام · زمان · کشف‌کننده؛ فضای خالی فقط سمت چپ */
+const DISCOVERY_FEED_GRID =
+  "grid w-full grid-cols-1 gap-x-0 gap-y-0.5 sm:grid-cols-[minmax(0,max-content)_10.5rem_5.25rem_minmax(0,1fr)] sm:items-center sm:gap-x-3";
+
 function DiscoveryFeedRow({ run, onOpen, dimmed }: { run: DiscoveryRunFeedItem; onOpen?: () => void; dimmed?: boolean }) {
   const d = parseJobInstant(run.at);
   const when = d ? fmtPanelJalaliDateTime(d) : "—";
@@ -119,14 +123,19 @@ function DiscoveryFeedRow({ run, onOpen, dimmed }: { run: DiscoveryRunFeedItem; 
         type="button"
         onClick={() => onOpen?.()}
         disabled={!onOpen}
-        className={`flex w-full flex-col gap-1 px-3 py-2 text-start transition sm:flex-row sm:items-center sm:gap-4 ${onOpen ? "hover:bg-vio/6" : "cursor-default opacity-90"} ${dimmed ? "opacity-75" : ""}`}
+        className={`${DISCOVERY_FEED_GRID} px-3 py-2.5 text-start transition sm:py-2 ${onOpen ? "hover:bg-vio/6" : "cursor-default opacity-90"} ${dimmed ? "opacity-75" : ""}`}
       >
-        <span className="min-w-0 flex-1 truncate text-[13px] font-black text-navy-deep">{run.title}</span>
-        <span className="flex shrink-0 flex-wrap items-center gap-x-1.5 gap-y-0 text-[10.5px] font-bold leading-5 text-mist sm:justify-end sm:whitespace-nowrap">
+        <span className="max-w-full truncate text-[13px] font-black text-navy-deep sm:max-w-[min(18rem,42vw)]">{run.title}</span>
+        <time dateTime={run.at} className="hidden text-[11px] font-bold tabular-nums text-mist sm:block sm:text-end sm:whitespace-nowrap">
+          {when}
+        </time>
+        <span className="hidden truncate text-[11px] font-extrabold text-navy/80 sm:block sm:text-end">{who}</span>
+        <span className="hidden min-w-0 sm:block" aria-hidden />
+        <p className="text-[10.5px] font-bold leading-5 text-mist sm:hidden">
           <time dateTime={run.at}>{when}</time>
-          <span className="text-navy/20" aria-hidden>·</span>
-          <span className="max-w-[8rem] truncate font-extrabold text-navy/80 sm:max-w-[6.5rem]">{who}</span>
-        </span>
+          <span className="mx-1 text-navy/20" aria-hidden>·</span>
+          <span className="font-extrabold text-navy/80">{who}</span>
+        </p>
       </button>
     </li>
   );
@@ -591,7 +600,19 @@ export default function Discovery() {
                 نمایش نمونه (دادهٔ آزمایشی — برای دادهٔ واقعی API را درست کنید یا <span className="text-mist">feedDemo=0</span>)
               </p>
             )}
-            <ol className="divide-y divide-navy/8 overflow-hidden rounded-xl border border-navy/8 bg-panel/35">
+            <div className="overflow-hidden rounded-2xl border border-navy/8 bg-panel/35" dir="rtl">
+              {filteredRuns.length > 0 && (
+                <div
+                  className={`${DISCOVERY_FEED_GRID} border-b border-navy/8 px-3 py-2 text-[10px] font-black text-mist/95`}
+                  aria-hidden
+                >
+                  <span>نام نیاز</span>
+                  <span className="hidden text-end sm:block">تاریخ</span>
+                  <span className="hidden text-end sm:block">کشف‌کننده</span>
+                  <span className="hidden sm:block" />
+                </div>
+              )}
+              <ol className="divide-y divide-navy/8">
               {filteredRuns.length > 0 ? (
                 filteredRuns.map((run) => (
                   <DiscoveryFeedRow
@@ -620,7 +641,8 @@ export default function Discovery() {
                   )}
                 </li>
               )}
-            </ol>
+              </ol>
+            </div>
           </>
         )}
       </motion.div>
