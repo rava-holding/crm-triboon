@@ -409,7 +409,7 @@ function NewRequestForm({ onDirty, onCancel }: { onDirty: (d: boolean) => void; 
   const [purpose, setPurpose] = useState<Purpose>(saved?.purpose ?? "");
   const purposes = useQuery({ queryKey: ["purposes"], queryFn: () => api<PurposeDto[]>("/catalog/purposes"), staleTime: 5 * 60_000 });
   const [priority, setPriority] = useState<Priority>(saved?.priority ?? "medium");
-  const [kind, setKind] = useState<RequestKind | "">(saved?.kind ?? "");
+  const [kind, setKind] = useState<RequestKind | "">(saved?.kind || "goods");
   const [dueDate, setDueDate] = useState(saved?.dueDate ?? "");
   const [newPurpose, setNewPurpose] = useState<string | null>(null);
   const [orgId, setOrgId] = useState(saved?.orgId ?? "");
@@ -443,13 +443,13 @@ function NewRequestForm({ onDirty, onCancel }: { onDirty: (d: boolean) => void; 
   const dirty = !!(title.trim() || picked.length || categoryId || qty.trim() || value || orgId || description.trim() || links.length || files.length);
   useEffect(() => onDirty(dirty), [dirty, onDirty]);
   useDraftSave(draftKey, { title, products: picked, categoryId, qty, value, purpose, priority, kind, dueDate, orgId, description, links } satisfies Draft,
-    !(dirty || purpose || kind || dueDate || priority !== "medium"));
+    !(dirty || purpose || (kind && kind !== "goods") || dueDate || priority !== "medium"));
 
   const resetAll = () => {
     suggestCtl.resetSuggestState();
     setPinnedCategory(null);
     clearDraft(draftKey); setRestored(false);
-    setTitle(""); setPicked([]); setCategoryId(""); setQty(""); setValue(""); setPurpose(""); setPriority("medium"); setKind(""); setDueDate(""); setOrgId(""); setDescription(""); setLinks([]); setFiles([]);
+    setTitle(""); setPicked([]); setCategoryId(""); setQty(""); setValue(""); setPurpose(""); setPriority("medium"); setKind("goods"); setDueDate(""); setOrgId(""); setDescription(""); setLinks([]); setFiles([]);
   };
 
   const filters = useQuery({ queryKey: ["suppliers", "filters"], queryFn: () => api<SupplierFiltersDto>("/suppliers/filters"), staleTime: 10 * 60_000, enabled: ops });
