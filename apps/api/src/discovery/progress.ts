@@ -80,6 +80,14 @@ export class ProgressTracker {
     this.touch();
   }
 
+  /** مرحلهٔ باز (یا دوباره فعال) با پیشرفت شمارشی — برای کار چندبخشی مثل save در Pipeline V2. */
+  pulse(stage: DiscoveryStage, done: number, total: number, detail?: string) {
+    const s = this.p.stages[stage];
+    if (s.state === "skipped" || s.state === "failed") return;
+    if (s.state !== "active") this.start(stage, detail ?? s.detail ?? undefined);
+    this.step(stage, done, Math.max(total, done, 1), detail);
+  }
+
   /** پیام برای مرور بعد از پایان؛ بدون مرحله، به مرحلهٔ فعال اضافه می‌شود. */
   note(text: string, stage: DiscoveryStage | null = this.current) {
     if (!stage) return;

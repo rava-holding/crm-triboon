@@ -2,16 +2,22 @@ import type { NeedContext } from "./need";
 import type { RawCandidate } from "./rank";
 import { aiConfig, chatJsonDetailed, queryModelOverride } from "../ai/llm";
 import type { AppDeps } from "../context";
-import type { SeoPanelAiReview } from "@triboon/shared";
+import type { DiscoveryAnalysisExecution, SeoPanelAiReview } from "@triboon/shared";
+import { deriveSeoInsightsStatus, seoActivityStatusFromLegacy } from "@triboon/shared";
 
-const SYSTEM = `You review an Iranian supplier website for a specific procurement need. Input is structured evidence only (parsed HTML metrics, backlink search, AI need-fit scores) — NOT live web browse.
-Write concise Persian for sales users.
+const SYSTEM = `You write a Persian sales/SEO brief for Iranian B2B users reviewing a supplier website for a procurement need.
+Input is JSON: structured crawl metrics, backlink search results, and AI need-fit scores — not live browsing.
+
 Rules:
-- Never claim facts not present in JSON.
-- Distinguish "measured in our crawl" vs "not checked" vs "AI need-fit inference".
-- Backlinks/reportage counts are from limited search, not the whole web.
+- Write in clear Persian. Use JSON field checkManifest to see what WAS run vs not run.
+- If backlinkSearch.status is completed_no_evidence or referringHosts is 0 after search ran, say explicitly: «جست‌وجوی بک‌لینک/رپورتاژ انجام شد؛ در نتایج این اجرا لینکی ثبت نشد» — never imply we skipped search.
+- If insightsStatus is completed_no_evidence, say HTML/on-page analysis ran but documented evidence is thin (title/meta/H1), not «تحلیل نشده».
+- For commercial facts (price, inventory, tour dates): only claim them if siteTextExcerpt or seoAnalysis.internal mentions them; otherwise say «در متن خزیده‌شده ذکر نشده» — not «بررسی نشده» when crawl simply had no data.
+- openPageScore low means domain authority from Common Crawl is weak — explain briefly in Persian if present.
+- Never invent numbers. cautions only for real gaps in evidence, not for optional checks that were off in checkManifest.
+
 JSON only:
-{"summary":"2-3 sentences","onPage":"bullets as one paragraph","offPage":"...","needFitNote":"...","cautions":["..."]}`;
+{"summary":"2-3 sentences","onPage":"one short paragraph","offPage":"...","needFitNote":"...","cautions":["..."]}`;
 
 type AiReviewBody = {
   summary?: string;
@@ -21,7 +27,11 @@ type AiReviewBody = {
   cautions?: string[];
 };
 
-function evidencePack(need: NeedContext, raw: RawCandidate) {
+function evidencePack(
+  need: NeedContext,
+  raw: RawCandidate,
+  exec?: DiscoveryAnalysisExecution | null,
+) {
   const rep = raw.seoAnalysis;
   const ds = raw.discoveryScores;
   const aiNotes: { criterion: string; value: number; note?: string }[] = [];
@@ -30,22 +40,47 @@ function evidencePack(need: NeedContext, raw: RawCandidate) {
       if (v && typeof v.value === "number") aiNotes.push({ criterion: k, value: v.value, note: v.note });
     }
   }
+  const backlinkStatus = seoActivityStatusFromLegacy({
+    seoActivityStatus: raw.seoActivityStatus,
+    seo: raw.seo,
+    seoNote: raw.seoNote,
+  });
+  const insightsStatus = deriveSeoInsightsStatus(raw.seoAnalysis, raw.seoAnalysisNote);
+  const excerpt = raw.siteText?.replace(/\s+/g, " ").trim().slice(0, 2_400) ?? "";
   return {
     need: { title: need.title, description: need.description, brief: need.brief?.slice(0, 6), products: need.products?.slice(0, 8) },
     supplier: { name: raw.name, domain: raw.domain },
+    checkManifest: {
+      analysisMode: exec?.mode ?? null,
+      modeLabel: exec?.modeLabel ?? null,
+      multiPageOnPage: !!exec?.multiPageOnPage,
+      multiPageMax: exec?.multiPageMax ?? 0,
+      backlinkSearchRan: backlinkStatus !== "never_queued" && backlinkStatus !== "queued",
+      backlinkSearchStatus: backlinkStatus,
+      insightsRan: insightsStatus !== "never_queued" && insightsStatus !== "queued",
+      insightsStatus,
+    },
     siteTextChars: raw.siteText?.length ?? 0,
+    siteTextExcerpt: excerpt || null,
     seoAnalysis: rep
       ? {
           status: rep.status,
           internalTitle: rep.internal.title,
-          technical: rep.technical.httpStatus,
-          google: rep.google.keywords?.slice(0, 5),
-          external: rep.external.referringHosts,
+          technicalHttpStatus: rep.technical.httpStatus,
+          googleKeywords: rep.google.keywords?.slice(0, 5),
+          externalReferringHosts: rep.external.referringHosts,
         }
       : null,
     backlinkSearch: raw.seo
-      ? { referringHosts: raw.seo.referringHosts, reportageHosts: raw.seo.reportageHosts, samples: raw.seo.samples?.slice(0, 4) }
-      : null,
+      ? {
+          referringHosts: raw.seo.referringHosts,
+          reportageHosts: raw.seo.reportageHosts,
+          samples: raw.seo.samples?.slice(0, 4),
+          note: raw.seoNote ?? null,
+        }
+      : raw.seoNote
+        ? { note: raw.seoNote, referringHosts: 0, reportageHosts: 0 }
+        : null,
     discoveryScores: ds
       ? { seoHealth: ds.seoHealthScore, salesOpportunity: ds.salesOpportunityScore, families: ds.scoreFamilies }
       : null,
@@ -70,20 +105,20 @@ export async function attachSeoPanelAiReviewOne(
   deps: AppDeps,
   need: NeedContext,
   raw: RawCandidate,
-  opts?: { requestId?: number; jobId?: number; model?: string; signal?: AbortSignal },
+  opts?: { requestId?: number; jobId?: number; model?: string; signal?: AbortSignal; analysisExecution?: DiscoveryAnalysisExecution | null },
 ): Promise<void> {
   if (!(await aiConfig(deps))) return;
   if (opts?.signal?.aborted) return;
   if (!raw.seoAnalysis && !raw.seo && !raw.discoveryScores && !raw.siteText) return;
   try {
     const model = opts?.model ?? (await queryModelOverride(deps));
-    const { reply } = await chatJsonDetailed(deps, "seo_insights", SYSTEM, JSON.stringify(evidencePack(need, raw)), {
+    const { reply } = await chatJsonDetailed(deps, "seo_insights", SYSTEM, JSON.stringify(evidencePack(need, raw, opts?.analysisExecution)), {
       requestId: opts?.requestId,
       jobId: opts?.jobId,
       model,
       signal: opts?.signal,
-      timeoutMs: 50_000,
-      maxCompletionTokens: 700,
+      timeoutMs: 55_000,
+      maxCompletionTokens: 800,
       budgetIdempotencyKey: opts?.jobId != null ? `ai|seo_panel|j${opts.jobId}|${raw.domain}`.slice(0, 80) : undefined,
     });
     const review = toReview(reply as AiReviewBody);
@@ -97,7 +132,14 @@ export async function attachSeoPanelAiReviews(
   deps: AppDeps,
   raws: RawCandidate[],
   need: NeedContext,
-  opts?: { requestId?: number; jobId?: number; model?: string; signal?: AbortSignal; log?: (m: string) => void },
+  opts?: {
+    requestId?: number;
+    jobId?: number;
+    model?: string;
+    signal?: AbortSignal;
+    log?: (m: string) => void;
+    analysisExecution?: DiscoveryAnalysisExecution | null;
+  },
 ): Promise<number> {
   if (!raws.length) return 0;
   let ok = 0;

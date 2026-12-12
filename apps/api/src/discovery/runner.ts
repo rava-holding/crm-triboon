@@ -55,6 +55,10 @@ import { queueEnrichmentForDiscoveryJob } from "./candidate-enrichment/queue-aft
 import {
   evaluateSoftDeadline,
   JobSoftDeadline,
+  jobDeadlineHardCapMs,
+  jobDeadlineSoftMs,
+  PROFESSIONAL_JOB_DEADLINE_HARD_CAP_MS,
+  PROFESSIONAL_JOB_DEADLINE_SOFT_MS,
   progressSnapshotForDeadline,
 } from "./soft-deadline";
 import {
@@ -210,6 +214,17 @@ export async function drainQueue(deps: AppDeps, timeoutMs = 30_000) {
   }
 }
 
+function discoveryJobDeadlineConfig(job: DiscoveryJob): { soft: number; hard: number } {
+  const mode = (job.profileSnapshot as { discoveryRun?: { analysisExecution?: { mode?: string } } } | null)?.discoveryRun?.analysisExecution?.mode;
+  if (mode === "professional") {
+    return {
+      soft: Number(process.env.JOB_DEADLINE_PRO_SOFT_MS ?? PROFESSIONAL_JOB_DEADLINE_SOFT_MS),
+      hard: Number(process.env.JOB_DEADLINE_PRO_HARD_MS ?? PROFESSIONAL_JOB_DEADLINE_HARD_CAP_MS),
+    };
+  }
+  return { soft: jobDeadlineSoftMs(), hard: jobDeadlineHardCapMs() };
+}
+
 async function processJob(deps: AppDeps, job: DiscoveryJob) {
   const { db } = deps;
   const ctrl = new AbortController();
@@ -217,6 +232,7 @@ async function processJob(deps: AppDeps, job: DiscoveryJob) {
   // «attempts» نقش نشانهٔ حصار را دارد: اگر کار رهاشده و به کارگر دیگری داده شده باشد، نوشتن‌های این کارگر اثری ندارد
   const mine = and(eq(discoveryJobs.id, job.id), eq(discoveryJobs.attempts, job.attempts), eq(discoveryJobs.status, "running"));
   const wallStart = Date.now();
+  const jobDeadline = discoveryJobDeadlineConfig(job);
   const softClock = new JobSoftDeadline(wallStart, async () => {
     const tracker = trackers.get(job.id);
     const snap = progressSnapshotForDeadline(tracker?.p);
@@ -239,7 +255,7 @@ async function processJob(deps: AppDeps, job: DiscoveryJob) {
       return;
     }
     ctrl.abort(new JobStopped(`زمان کشف تمام شد (${decision.reason})`, false));
-  });
+  }, jobDeadline.soft, jobDeadline.hard);
   jobSoftDeadlines.set(job.id, softClock);
   softClock.arm();
   const beat = setInterval(() => {
@@ -904,7 +920,11 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
       tracker.step("enrich", 0, enrichCap);
       const enrichPool = phase3WeakFirst ? sortByWeakEvidence(work, (t) => t.raw) : work;
       const enrichOrder = enrichPool.slice(0, enrichCap);
-      const done = await enrichManyNow(deps, enrichOrder.map((t) => ({ domain: t.raw.domain, name: t.raw.name })), { requestId, jobId, model: job.runModels?.profile, signal, onProgress: (d) => tracker.step("enrich", d, enrichCap) });
+      const enrichBudgetMs = exec?.mode === "professional" ? 280_000 : 150_000;
+      const done = await enrichManyNow(deps, enrichOrder.map((t) => ({ domain: t.raw.domain, name: t.raw.name })), {
+        requestId, jobId, model: job.runModels?.profile, signal, budgetMs: enrichBudgetMs,
+        onProgress: (d) => tracker.step("enrich", d, enrichCap),
+      });
       log(done ? `تحقیق دربارهٔ ${faNum(done)} شرکت انجام شد` : "پروفایل همهٔ شرکت‌ها از قبل تازه بود");
       tracker.finish("enrich", done ? `${faNum(done)} شرکت تحقیق شد` : "همه قبلاً تحقیق شده بودند");
     };
@@ -1032,7 +1052,7 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
     pipelineEarlySaved = ins.saved;
     if (pipelineEarlySaved > 0) {
       tracker.counts({ saved: pipelineEarlySaved, ranked: qualifiedCount, qualified: qualifiedCount });
-      tracker.finish("save", `${faNum(pipelineEarlySaved)} کاندید در صف (قبل از تحلیل تکمیلی)`);
+      tracker.pulse("save", pipelineEarlySaved, saveTarget, `${faNum(pipelineEarlySaved)} در صف · ادامه تحلیل تخصصی`);
       log(`موتور سریع: ${faNum(pipelineEarlySaved)} تأمین‌کنندهٔ معتبر پیش از تحلیل‌های تخصصی ذخیره شد`);
     } else tracker.skip("save", "کاندیدی برای ذخیرهٔ سریع نبود");
     try {
@@ -1121,6 +1141,9 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
       tracker.fail("insights", `قطع شد: ${msg.slice(0, 80)}`);
       ranked = await patchRankedFacts(deps, ranked, requestId, buildOpts).catch(() => ranked);
     }
+  }
+  if (pipelineV2 && pipelineEarlySaved > 0) {
+    tracker.pulse("save", pipelineEarlySaved, saveTarget, `${faNum(pipelineEarlySaved)} در صف · نهایی‌سازی پس از سئو`);
   }
   if (fresh.length) {
     tracker.counts({ ranked: qualifiedCount, qualified: qualifiedCount });
@@ -1219,8 +1242,17 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
     applySavedYields(ranked.slice(0, savedCount), phraseYields);
     if (savedCount > 0) {
       tracker.counts({ saved: savedCount, ranked: qualifiedCount, qualified: qualifiedCount });
-      tracker.finish("save", `${faNum(savedCount)} کاندید در صف`);
+      tracker.pulse("save", savedCount, saveTarget, `${faNum(savedCount)} در صف · جمع‌بندی نهایی`);
     } else tracker.skip("save", "کاندیدی برای ذخیره نبود");
+  }
+  if (savedCount > 0 && tracker.p.stages.save.state === "active") {
+    const gap = Math.max(0, saveTarget - savedCount);
+    tracker.pulse(
+      "save",
+      savedCount,
+      saveTarget,
+      gap > 0 ? `${faNum(savedCount)} از ${faNum(saveTarget)} در صف · ${faNum(gap)} باقی‌مانده` : `${faNum(savedCount)} در صف · به‌روزرسانی جزئیات`,
+    );
   }
   if (pipelineV2 && savedCount > 0) {
     try { await refreshSavedRows(ranked, savedCount); } catch { /* به‌روزرسانی جزئیات اختیاری است */ }
@@ -1236,7 +1268,9 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   }
 
   const supplementRoundLimit = () => Math.min(supplementMax, suggestedSupplementRounds(requestedTotal, Math.max(0, saveTarget - savedCount)));
-  tracker.note(`جست‌وجوی تکمیلی تطبیقی: حداکثر ${faNum(supplementRoundLimit())} دور`, "save");
+  if (savedCount > 0 && saveTarget > savedCount && tracker.p.stages.save.state === "active") {
+    tracker.pulse("save", savedCount, saveTarget, `تکمیل سهمیه · حداکثر ${faNum(supplementRoundLimit())} دور جست‌وجو`);
+  }
 
   const shopsToSupplementRaws = (extraFound: FoundShop[], q: string): RawCandidate[] => {
     const extraBy = new Map<string, RawCandidate>();
@@ -1287,10 +1321,16 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
     }
     const gap = saveTarget - savedCount;
     if (gap <= 0) break;
+    if (tracker.p.stages.save.state === "active") {
+      tracker.pulse("save", savedCount, saveTarget, `تکمیل سهمیه · ${faNum(gap)} باقی‌مانده`);
+    }
     const drained = await tryDrainUnscoredFresh();
     if (drained > 0) {
       staleYieldRounds = 0;
       savedCount += drained;
+      if (tracker.p.stages.save.state === "active") {
+        tracker.pulse("save", savedCount, saveTarget, `${faNum(savedCount)} از ${faNum(saveTarget)} در صف`);
+      }
       if (savedCount >= saveTarget) break;
       await persistAdaptiveCk();
       continue;
@@ -1329,6 +1369,9 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
         staleYieldRounds = 0;
         const added = await ingestSupplementRaws(supplementRaws, "صفحهٔ بعدی گوگل");
         savedCount += added;
+        if (added > 0 && tracker.p.stages.save.state === "active") {
+          tracker.pulse("save", savedCount, saveTarget, `${faNum(savedCount)} از ${faNum(saveTarget)} در صف`);
+        }
         if (added === 0 && recordStaleRound(gap)) break;
         else if (added > 0) staleYieldRounds = 0;
         await persistAdaptiveCk();
@@ -1400,6 +1443,9 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
     staleYieldRounds = 0;
     const added = await ingestSupplementRaws(supplementRaws, "تکمیلی");
     savedCount += added;
+    if (added > 0 && tracker.p.stages.save.state === "active") {
+      tracker.pulse("save", savedCount, saveTarget, `${faNum(savedCount)} از ${faNum(saveTarget)} در صف`);
+    }
     if (added === 0 && recordStaleRound(gap)) break;
     else if (added > 0) staleYieldRounds = 0;
     await persistAdaptiveCk();
@@ -1473,6 +1519,7 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
     log(`هزینهٔ هوش مصنوعی این کشف $${cost.displayUsd.toFixed(4)}${estimated ? ` (برآورد ≈ $${estimated.toFixed(2)})` : ""}${searchNote}${detail}`);
   }
   if (savedCount > 0 && job.startedBy) {
+    tracker.pulse("save", savedCount, saveTarget, "ثبت نهایی و صف تکمیل خودکار");
     const cap = cfg.discoveryRun?.analysisExecution?.insightsTarget ?? cfg.maxResults;
     const q = await queueEnrichmentForDiscoveryJob(deps, {
       jobId,

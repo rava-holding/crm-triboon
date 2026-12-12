@@ -4,6 +4,9 @@ import type { JobProgress } from "@triboon/shared";
 export const JOB_DEADLINE_SOFT_MS = 8 * 60_000;
 /** سقف ایمنی کل از شروع job؛ تمدیدها از این عبور نمی‌کنند. */
 export const JOB_DEADLINE_HARD_CAP_MS = 12 * 60_000;
+/** مهلت نرم/سخت بلندتر برای حالت تحلیل حرفه‌ای */
+export const PROFESSIONAL_JOB_DEADLINE_SOFT_MS = 10 * 60_000;
+export const PROFESSIONAL_JOB_DEADLINE_HARD_CAP_MS = 16 * 60_000;
 /** هر تمدید کنترل‌شده. */
 export const JOB_DEADLINE_EXTENSION_MS = 90_000;
 export const JOB_DEADLINE_MAX_EXTENSIONS = 3;

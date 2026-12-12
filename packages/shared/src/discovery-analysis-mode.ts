@@ -60,7 +60,7 @@ export function discoveryAnalysisModeTooltip(
 ): string {
   const resolved = resolveDiscoveryAnalysisExecution(mode, maxResults, admin);
   const ex = mode === "professional"
-    ? { ...resolved, googleKeywordMax: 0, brandMentionCheck: false, offpagePhase5: false, offpageInitialQueries: 0, offpageAdaptiveExtra: 0 }
+    ? { ...resolved, googleKeywordMax: 0, brandMentionCheck: false }
     : resolved;
   const parts: string[] = [];
   if (ex.multiPageOnPage && ex.multiPageMax > 1) parts.push(`On-page چندصفحه (حداکثر ${ex.multiPageMax} URL)`);
@@ -80,7 +80,7 @@ export function discoveryAnalysisModeTooltip(
   if (ex.enrichDepth === "full") parts.push("تحقیق شرکت (کامل)");
   else if (ex.enrichDepth === "normal") parts.push("تحقیق شرکت (معمولی)");
   if (ex.insightsBudgetSec > 0 && mode !== "fast") parts.push(`بودجهٔ تکمیل گزارش حدود ${ex.insightsBudgetSec} ثانیه`);
-  if (mode === "professional") parts.push("رصد گوگل، ذکر برند و Off-page تطبیقی در این اجرا غیرفعال است");
+  if (mode === "professional") parts.push("رصد کلمه در گوگل و ذکر برند در این اجرا غیرفعال است (بک‌لینک و Off-page پایه فعال)");
   return parts.join(" · ");
 }
 
@@ -105,7 +105,7 @@ export const DISCOVERY_ANALYSIS_MODE_UI: Record<
   },
   professional: {
     title: "حرفه‌ای و جامع",
-    depth: "On-page چندصفحه، تکنیکال، بک‌لینک پایه، OPS، لینک شکسته و گزارش فروش. رصد گوگل و Off-page تطبیقی فعلاً غیرفعال",
+    depth: "On-page چندصفحه، تکنیکال، بک‌لینک/Off-page پایه، OPS، لینک شکسته و گزارش فروش؛ رصد کلمهٔ گوگل و ذکر برند در این نسخه خاموش",
     quality: "بیشترین عمق تحلیل و شواهد برای مذاکره",
     costHint: "بالاتر — متناسب با سقف نتیجه و عمق SEO",
     timeHint: "طولانی‌تر؛ موازی‌سازی در موتور",
@@ -194,7 +194,7 @@ const MODE_BASE: Record<DiscoveryAnalysisMode, Omit<DiscoveryAnalysisExecution, 
     brokenLinks: true,
     openPageScore: true,
     professionalSalesBrief: true,
-    insightsBudgetSec: 120,
+    insightsBudgetSec: 180,
     enrichDepth: "full",
     fetchSites: true,
   },

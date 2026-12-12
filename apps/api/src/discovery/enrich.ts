@@ -7,13 +7,16 @@ import { suggestSupplierProducts } from "../catalog/tagging";
 import { reachSearchGated } from "./reach-gated";
 import { readSetting } from "../routes/settings";
 import { fetchHtml, htmlToText } from "../scoring/site";
+import { buildHomeFetchUrls, loadSiteTextFallback, loadSiteTextFallbacks } from "./enrich-site-fallback";
+import type { ExtractedContacts } from "./enrich-contact-types";
 import { htmlAnchors } from "../lib/safe-fetch";
 
 const FRESH_MS = 30 * 86_400_000;
 const CONCURRENCY = 4;
 const MAX_PAGES = 4;
 /** بیشترین زمانی که یک کشف برای تحقیق شرکت‌ها صبر می‌کند */
-const NOW_BUDGET_MS = 150_000;
+const DEFAULT_NOW_BUDGET_MS = 150_000;
+const FETCH_TIMEOUT_MS = 12_000;
 
 const FA_DIGITS = "۰۱۲۳۴۵۶۷۸۹", AR_DIGITS = "٠١٢٣٤٥٦٧٨٩";
 const latinDigits = (s: string) => s.replace(/[۰-۹٠-٩]/g, (d) => String(FA_DIGITS.includes(d) ? FA_DIGITS.indexOf(d) : AR_DIGITS.indexOf(d)));
@@ -26,7 +29,12 @@ const SOCIALS: [string, RegExp][] = [
 /** لینک «اشتراک‌گذاری» صفحه، حساب خود شرکت نیست */
 const SHARE_LINK = /sharer|\/share|\/intent\/|shareArticle|[?&](text|url)=/i;
 
-export interface ExtractedContacts { phones: string[]; emails: string[]; socials: { platform: string; url: string }[]; subpages: string[] }
+export type { ExtractedContacts } from "./enrich-contact-types";
+
+function extractContactsFromPlainText(text: string, domain: string): ExtractedContacts {
+  const base = `https://${domain.replace(/^www\./, "")}/`;
+  return extractContacts(`<div>${text}</div>`, base);
+}
 
 const socialOf = (href: string) => {
   try {
@@ -130,17 +138,38 @@ async function syncDiscoveredName(deps: AppDeps, domain: string, name: string) {
   }
 }
 
-async function research(deps: AppDeps, domain: string, name: string, requestId?: number, model?: string, jobId?: number, opts?: { skipPaidSources?: boolean }) {
+async function research(
+  deps: AppDeps,
+  domain: string,
+  name: string,
+  requestId?: number,
+  model?: string,
+  jobId?: number,
+  opts?: { skipPaidSources?: boolean; siteTextFallback?: string | null },
+) {
   const all: ExtractedContacts = { phones: [], emails: [], socials: [], subpages: [] };
   const pages: { url: string; text: string }[] = [];
-  const queue = [`https://${domain}/`];
+  const seenFetch = new Set<string>();
+  const queue = [...buildHomeFetchUrls(domain)];
   for (let i = 0; i < queue.length && pages.length < MAX_PAGES; i++) {
-    const page = await fetchHtml(queue[i]);
+    const url = queue[i];
+    if (seenFetch.has(url)) continue;
+    seenFetch.add(url);
+    const page = await fetchHtml(url, { timeoutMs: FETCH_TIMEOUT_MS });
     if (!page) continue;
     pages.push({ url: page.url, text: htmlToText(page.html).slice(0, 3500) });
     const found = extractContacts(page.html, page.url);
     mergeInto(all, found);
     for (const s of found.subpages) if (!queue.includes(s) && queue.length < 8) queue.push(s);
+  }
+
+  const fallbackText = opts?.siteTextFallback?.trim() || null;
+  let usedDiscoveryTextFallback = false;
+  if (!pages.length && fallbackText && fallbackText.length >= 50) {
+    usedDiscoveryTextFallback = true;
+    const home = `https://${domain.replace(/^www\./i, "")}/`;
+    pages.push({ url: home, text: fallbackText.slice(0, 3500) });
+    mergeInto(all, extractContactsFromPlainText(fallbackText, domain));
   }
 
   // تحقیق دربارهٔ برند بیرون از سایت خودش؛ حساب اجتماعی فقط وقتی پذیرفته می‌شود که نتیجه به همین برند ربط داشته باشد
@@ -158,7 +187,10 @@ async function research(deps: AppDeps, domain: string, name: string, requestId?:
       else if (!h.url.includes(domain)) outside.push({ url: h.url, text: h.text.slice(0, 1200) });
     }
   }
-  if (!pages.length && !outside.length) throw new Error("سایت در دسترس نبود و چیزی دربارهٔ این برند پیدا نشد");
+  const hasSignals = all.phones.length > 0 || all.emails.length > 0 || all.socials.length > 0;
+  if (!pages.length && !outside.length && !hasSignals) {
+    throw new Error("سایت در دسترس نبود و چیزی دربارهٔ این برند پیدا نشد");
+  }
 
   let ai: { name?: unknown; summary?: unknown; activity?: unknown; foundedYear?: unknown; addresses?: unknown } = {};
   if (!opts?.skipPaidSources && await aiConfig(deps)) {
@@ -166,8 +198,12 @@ async function research(deps: AppDeps, domain: string, name: string, requestId?:
     ai = reply as typeof ai;
   }
   const str = (v: unknown, max: number) => (typeof v === "string" && v.trim() ? v.trim().slice(0, max) : null);
+  let summary = str(ai.summary, 1500);
+  if (!summary && usedDiscoveryTextFallback) {
+    summary = "خلاصهٔ خودکار از متن ذخیره‌شدهٔ کشف (دسترسی مستقیم به سایت ممکن نبود).";
+  }
   return {
-    status: "done", name: groundedProfileName(ai.name, name, domain, pages.map((p) => p.text)), summary: str(ai.summary, 1500), activity: str(ai.activity, 200),
+    status: "done", name: groundedProfileName(ai.name, name, domain, pages.map((p) => p.text)), summary, activity: str(ai.activity, 200),
     foundedYear: Number.isInteger(ai.foundedYear) ? (ai.foundedYear as number) : null,
     phones: all.phones, emails: all.emails, socials: all.socials,
     addresses: Array.isArray(ai.addresses) ? ai.addresses.filter((a) => typeof a?.text === "string" && a.text.trim()).slice(0, 30).map((a) => ({ label: str(a.label, 40), text: a.text.trim().slice(0, 400) })) : [],
@@ -176,9 +212,18 @@ async function research(deps: AppDeps, domain: string, name: string, requestId?:
 }
 
 /** تحقیق یک شرکت؛ شکست فقط روی همان پروفایل ثبت می‌شود و کشف را نگه نمی‌دارد. */
-export async function enrichDomain(deps: AppDeps, domain: string, name: string, requestId?: number, model?: string, jobId?: number, opts?: { skipPaidSources?: boolean }) {
+export async function enrichDomain(
+  deps: AppDeps,
+  domain: string,
+  name: string,
+  requestId?: number,
+  model?: string,
+  jobId?: number,
+  opts?: { skipPaidSources?: boolean; siteTextFallback?: string | null },
+) {
   try {
-    const row = await research(deps, domain, name, requestId, model, jobId, opts);
+    const siteTextFallback = opts?.siteTextFallback !== undefined ? opts.siteTextFallback : await loadSiteTextFallback(deps, domain, requestId);
+    const row = await research(deps, domain, name, requestId, model, jobId, { ...opts, siteTextFallback });
     await deps.db.update(companyProfiles).set(row).where(eq(companyProfiles.domain, domain));
     await syncDiscoveredName(deps, domain, row.name);
     await syncProfileContacts(deps, domain);
@@ -193,7 +238,7 @@ export async function enrichDomain(deps: AppDeps, domain: string, name: string, 
 }
 
 /** پروفایل‌های تازه را رد می‌کند و بقیه را با هم‌زمانی کم در پس‌زمینه می‌سازد. */
-export async function enrichMany(deps: AppDeps, items: { domain: string; name: string }[], opts: { requestId?: number; jobId?: number; force?: boolean; model?: string } = {}) {
+export async function enrichMany(deps: AppDeps, items: { domain: string; name: string }[], opts: { requestId?: number; jobId?: number; force?: boolean; model?: string; skipPaidSources?: boolean } = {}) {
   if (!items.length) return 0;
   const domains = items.map((i) => i.domain);
   const stale = new Date(Date.now() - FRESH_MS);
@@ -204,14 +249,24 @@ export async function enrichMany(deps: AppDeps, items: { domain: string; name: s
   if (!todo.length) return 0;
   await deps.db.insert(companyProfiles).values(todo.map((t) => ({ domain: t.domain, name: t.name, status: "pending" })))
     .onConflictDoUpdate({ target: companyProfiles.domain, set: { status: "pending", error: null, updatedAt: new Date() } });
+  const fallbacks = await loadSiteTextFallbacks(deps, todo.map((t) => t.domain), opts.requestId);
   void (async () => {
-    for (let i = 0; i < todo.length; i += CONCURRENCY) await Promise.all(todo.slice(i, i + CONCURRENCY).map((t) => enrichDomain(deps, t.domain, t.name, opts.requestId, opts.model, opts.jobId)));
+    for (let i = 0; i < todo.length; i += CONCURRENCY) {
+      await Promise.all(todo.slice(i, i + CONCURRENCY).map((t) => enrichDomain(deps, t.domain, t.name, opts.requestId, opts.model, opts.jobId, {
+        skipPaidSources: opts.skipPaidSources,
+        siteTextFallback: fallbacks.get(t.domain) ?? null,
+      })));
+    }
   })().catch((e) => console.error("ساخت پروفایل شرکت ناموفق:", e));
   return todo.length;
 }
 
 /** مثل enrichMany ولی تا پایان تحقیق صبر می‌کند (برای مرحلهٔ پیش از امتیازدهی کشف)؛ تعداد شرکت‌های تازه‌تحقیق‌شده را برمی‌گرداند. */
-export async function enrichManyNow(deps: AppDeps, items: { domain: string; name: string }[], opts: { requestId?: number; jobId?: number; model?: string; signal?: AbortSignal; onProgress?: (done: number, total: number) => void } = {}) {
+export async function enrichManyNow(
+  deps: AppDeps,
+  items: { domain: string; name: string }[],
+  opts: { requestId?: number; jobId?: number; model?: string; signal?: AbortSignal; onProgress?: (done: number, total: number) => void; budgetMs?: number; skipPaidSources?: boolean } = {},
+) {
   if (!items.length) return 0;
   const domains = items.map((i) => i.domain);
   const stale = new Date(Date.now() - FRESH_MS);
@@ -222,16 +277,23 @@ export async function enrichManyNow(deps: AppDeps, items: { domain: string; name
   if (!todo.length) return 0;
   await deps.db.insert(companyProfiles).values(todo.map((t) => ({ domain: t.domain, name: t.name, status: "pending" })))
     .onConflictDoUpdate({ target: companyProfiles.domain, set: { status: "pending", error: null, updatedAt: new Date() } });
+  const fallbacks = await loadSiteTextFallbacks(deps, todo.map((t) => t.domain), opts.requestId);
+  const enrichOne = (t: { domain: string; name: string }) => enrichDomain(deps, t.domain, t.name, opts.requestId, opts.model, opts.jobId, {
+    skipPaidSources: opts.skipPaidSources,
+    siteTextFallback: fallbacks.get(t.domain) ?? null,
+  });
   let done = 0, i = 0;
-  const deadline = Date.now() + NOW_BUDGET_MS;
+  const deadline = Date.now() + (opts.budgetMs ?? DEFAULT_NOW_BUDGET_MS);
   for (; i < todo.length; i += CONCURRENCY) {
     if (opts.signal?.aborted || Date.now() > deadline) break;
-    await Promise.all(todo.slice(i, i + CONCURRENCY).map(async (t) => { await enrichDomain(deps, t.domain, t.name, opts.requestId, opts.model, opts.jobId); opts.onProgress?.(++done, todo.length); }));
+    await Promise.all(todo.slice(i, i + CONCURRENCY).map(async (t) => { await enrichOne(t); opts.onProgress?.(++done, todo.length); }));
   }
   // بودجهٔ زمانی تمام شد (سایت‌های کند): بقیه مثل قبل در پس‌زمینه ادامه می‌دهند تا کشف بیش از این معطل نماند؛ لغو کشف آن‌ها را رها می‌کند
   if (i < todo.length && !opts.signal?.aborted) {
     const rest = todo.slice(i);
-    void (async () => { for (let k = 0; k < rest.length; k += CONCURRENCY) await Promise.all(rest.slice(k, k + CONCURRENCY).map((t) => enrichDomain(deps, t.domain, t.name, opts.requestId, opts.model, opts.jobId))); })().catch((e) => console.error("ساخت پروفایل شرکت ناموفق:", e));
+    void (async () => {
+      for (let k = 0; k < rest.length; k += CONCURRENCY) await Promise.all(rest.slice(k, k + CONCURRENCY).map((t) => enrichOne(t)));
+    })().catch((e) => console.error("ساخت پروفایل شرکت ناموفق:", e));
   } else if (opts.signal?.aborted) {
     await deps.db.update(companyProfiles).set({ status: "failed", error: "کشف لغو شد", updatedAt: new Date() }).where(and(inArray(companyProfiles.domain, todo.slice(i).map((t) => t.domain)), eq(companyProfiles.status, "pending")));
   }

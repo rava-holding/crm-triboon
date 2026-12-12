@@ -52,7 +52,7 @@ export function discoveryScoreWallMs(maxResults: number): number {
   return Math.min(90_000, Math.max(24_000, maxResults * 7_000));
 }
 
-/** تا فعال‌سازی مسیر پولی امن، شاخه‌های پولی سئو (گوگل، برند، Off-page تطبیقی) بسته می‌مانند. OPS و لینک شکسته رایگان‌اند. */
+/** در Pipeline V2 فقط APIهای پولیِ رصد گوگل/ذکر برند را می‌بندد؛ Off-page و بک‌لینک برای حالت حرفه‌ای فعال می‌ماند. */
 export function analysisExecutionClampPaidSeo(exec: DiscoveryAnalysisExecution | undefined): DiscoveryAnalysisExecution | undefined {
   if (!exec) return exec;
   if (exec.mode !== "professional") return exec;
@@ -60,9 +60,6 @@ export function analysisExecutionClampPaidSeo(exec: DiscoveryAnalysisExecution |
     ...exec,
     googleKeywordMax: 0,
     brandMentionCheck: false,
-    offpagePhase5: false,
-    offpageInitialQueries: 0,
-    offpageAdaptiveExtra: 0,
   };
 }
 

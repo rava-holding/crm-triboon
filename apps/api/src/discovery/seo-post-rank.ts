@@ -195,6 +195,7 @@ export async function runPostRankSeoSupplement(
         signal,
         model: args.scoringModel,
         log,
+        analysisExecution: exec,
       });
     }
   }

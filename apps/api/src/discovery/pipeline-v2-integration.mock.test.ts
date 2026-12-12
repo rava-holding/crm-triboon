@@ -66,7 +66,7 @@ describe("pipeline v2 integrated mock flow", () => {
     });
     expect(exec?.googleKeywordMax).toBe(0);
     expect(exec?.openPageScore).toBe(true);
-    expect(exec?.offpagePhase5).toBe(false);
+    expect(exec?.offpagePhase5).toBe(true);
     expect(exec?.brandMentionCheck).toBe(false);
     expect(exec?.brokenLinks).toBe(true);
 

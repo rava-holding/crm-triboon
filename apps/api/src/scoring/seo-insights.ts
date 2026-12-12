@@ -663,7 +663,8 @@ export async function attachSeoInsights(
   const configuredTop = Math.min(INSIGHTS_MAX_TOP, insightsCap, items.length);
   const scope = items.slice(0, configuredTop);
   const budgetSec = exec?.insightsBudgetSec ?? (Number(await readSetting(deps.db, "seo.insightsBudgetSec")) || 60);
-  const budgetMs = Math.max(15_000, Math.min(180_000, budgetSec * 1000));
+  const budgetCapMs = exec?.mode === "professional" ? 300_000 : 180_000;
+  const budgetMs = Math.max(15_000, Math.min(budgetCapMs, budgetSec * 1000));
   const budget = AbortSignal.timeout(budgetMs);
   const sig = signal ? AbortSignal.any([signal, budget]) : budget;
 

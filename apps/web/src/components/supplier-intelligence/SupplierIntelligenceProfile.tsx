@@ -472,12 +472,21 @@ function SeoTab({
           <dt className="text-[10px] text-mist">بک‌لینک / رپورتاژ</dt>
           <dd className="mt-0.5 text-[12px] font-black text-navy-deep">{actLabel}</dd>
           {sampleN > 0 ? <dd className="mt-0.5 text-[9.5px] text-mist">{faNum(sampleN)} نمونهٔ تأییدشده در صفحه</dd> : null}
+          {act === "completed_no_evidence" && web.seoFacts ? (
+            <dd className="mt-0.5 text-[9.5px] text-mist">
+              نتیجهٔ شمارش: {faNum(web.seoFacts.referringHosts ?? 0)} دامنه ارجاع · {faNum(web.seoFacts.reportageHosts ?? 0)} رپورتاژ
+            </dd>
+          ) : null}
           {act === "budget_skipped" ? <dd className="mt-0.5 text-[9.5px] text-gold-deep">در این اجرا به‌خاطر سقف زمان بررسی نشد — تکمیل خودکار یا کشف بعدی</dd> : null}
         </div>
         <div className="rounded-xl border border-navy/8 bg-panel/50 px-3 py-2">
           <dt className="text-[10px] text-mist">صفحهٔ اصلی (on-page)</dt>
           <dd className="mt-0.5 text-[12px] font-black text-navy-deep">{insLabel}</dd>
-          {opsScore != null ? <dd className="mt-0.5 text-[9.5px] text-mist">OPS: {faNum(opsScore)}/۱۰۰</dd> : null}
+          {opsScore != null ? (
+            <dd className="mt-0.5 text-[9.5px] text-mist">
+              OPS: {faNum(opsScore)}/۱۰۰ — اعتبار دامنه در Common Crawl (پایین بودن یعنی ضعیف، نه خطای تحلیل)
+            </dd>
+          ) : null}
         </div>
       </dl>
 
@@ -765,8 +774,8 @@ function seoActivityLabel(s: string): string {
     budget_skipped: "به‌خاطر محدودیت زمان/بودجه انجام نشد",
     cancelled: "لغو شده",
     failed: "خطا در جست‌وجو",
-    completed_no_evidence: "جست‌وجو انجام شد؛ نمونهٔ لینک پیدا نشد",
-    completed_with_evidence: "نمونهٔ بک‌لینک یا رپورتاژ یافت شد",
+    completed_no_evidence: "جست‌وجوی وب انجام شد؛ بک‌لینک/رپورتاژ در نتایج نبود",
+    completed_with_evidence: "جست‌وجو انجام شد؛ نمونهٔ بک‌لینک یا رپورتاژ یافت شد",
   };
   return m[s] ?? s;
 }
@@ -776,8 +785,8 @@ function seoInsightsLabel(s: string): string {
     never_queued: "هنوز تحلیل نشده",
     partial: "ناقص — بخشی از HTML/تکنیکال موجود است",
     failed: "تحلیل خطا داد",
-    completed_no_evidence: "تحلیل شد؛ شواهد مستند کم",
-    completed_with_evidence: "تحلیل با شواهد مستند",
+    completed_no_evidence: "تحلیل HTML انجام شد؛ شاخص مستند محدود (نه «انجام نشده»)",
+    completed_with_evidence: "تحلیل HTML با شواهد مستند کافی",
     budget_skipped: "به‌خاطر محدودیت کامل نشد",
     cancelled: "لغو شده",
     queued: "در صف",
