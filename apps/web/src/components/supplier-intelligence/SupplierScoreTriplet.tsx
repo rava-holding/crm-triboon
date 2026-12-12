@@ -1,4 +1,4 @@
-import { familyMetricHint, resolveFamilyMetricDisplay, resolveNeedFitDisplay, type SeoDiscoveryScores } from "@triboon/shared";
+import { familyMetricHint, resolveFamilyMetricDisplay, resolveNeedFitDisplay, resolveSalesOpportunityDisplay, type SeoDiscoveryScores } from "@triboon/shared";
 import { SupplierMetricRing } from "./SupplierMetricRing";
 
 /** سه خانوادهٔ امتیاز مستقل — کارت کشف و هدر جزئیات */
@@ -23,12 +23,13 @@ export function SupplierScoreTriplet({
     discoveryScores?.seoHealthStatus ?? "unknown",
     engVer,
   );
-  const sales = resolveFamilyMetricDisplay(
-    discoveryScores?.scoreFamilies?.salesOpportunity,
-    discoveryScores?.salesOpportunityScore ?? null,
-    discoveryScores?.salesOpportunityStatus ?? "unknown",
-    engVer,
-  );
+  const salesDisplay = resolveSalesOpportunityDisplay(discoveryScores);
+  const sales = {
+    score: salesDisplay.score,
+    label: salesDisplay.label,
+    showRing: salesDisplay.showRing,
+    historicalLegacyNote: salesDisplay.historicalLegacyNote,
+  };
   const ring = size === "drawer" ? { main: 52, sub: 46, stroke: 4 } : { main: 42, sub: 38, stroke: 3.5 };
   const coverageNotes = discoveryScores?.breakdown?.coverageNotes?.filter(Boolean) ?? [];
   const seoFamily = discoveryScores?.scoreFamilies?.seoHealth;

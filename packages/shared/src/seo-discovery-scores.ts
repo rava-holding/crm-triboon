@@ -368,11 +368,31 @@ export type DiscoverySortablePhase2 = {
   discoveryScores?: SeoDiscoveryScores | null;
 } & import("./discovery-display").DiscoverySortable;
 
+/** امتیاز مؤثر فرصت فروش برای نمایش و مرتب‌سازی — display v3، بعد raw، بعد legacy. */
+export function effectiveSalesOpportunityScore(ds: SeoDiscoveryScores | null | undefined): number | null {
+  if (!ds) return null;
+  const fam = ds.scoreFamilies?.salesOpportunity;
+  const v3 = ds.scoreFamilies?.scoringEngineVersion === "v3";
+  const needFitProxy = () => {
+    const needFit = ds.scoreFamilies?.needFit;
+    if (needFit?.displayScore != null) return clamp100(needFit.displayScore * 0.6);
+    if (needFit?.rawScore != null) return clamp100(needFit.rawScore * 0.6);
+    return null;
+  };
+  if (fam && v3 && fam.status !== "legacy") {
+    if (fam.displayScore != null) return fam.displayScore;
+    if (fam.rawScore != null) return fam.rawScore;
+    return needFitProxy();
+  }
+  if (ds.salesOpportunityScore != null) return ds.salesOpportunityScore;
+  const weighted = ds.breakdown?.salesOpportunity?.weighted;
+  if (weighted != null) return weighted;
+  return needFitProxy();
+}
+
 /** مرتب‌سازی بر اساس فرصت فروش؛ فقط وقتی فاز ۲ فعال است از UI فراخوانی شود. */
 function salesOpportunitySortValue(ds: DiscoverySortablePhase2["discoveryScores"]): number {
-  const v3 = ds?.scoreFamilies?.salesOpportunity;
-  if (v3) return v3.displayScore ?? -2;
-  return ds?.salesOpportunityScore ?? -1;
+  return effectiveSalesOpportunityScore(ds) ?? -2;
 }
 
 export function compareDiscoveryBySalesOpportunity(a: DiscoverySortablePhase2, b: DiscoverySortablePhase2): number {

@@ -171,7 +171,7 @@ export default function Discovery() {
   const [originFilter, setOriginFilter] = useState<"all" | CandidateOrigin | "hidden">("all");
   const [jobFilter, setJobFilter] = useState<number | null>(null);
   const [historyReportJobId, setHistoryReportJobId] = useState<number | null>(null);
-  const [sortMode, setSortMode] = useState<"default" | "sales_opportunity">("default");
+  const [sortMode, setSortMode] = useState<"default" | "sales_opportunity">("sales_opportunity");
   const [barterFilter, setBarterFilter] = useState<"all" | BarterEligibilityStatus>("all");
 
   useEffect(() => { const t = setTimeout(() => setDebounced(q.trim()), 300); return () => clearTimeout(t); }, [q]);
@@ -319,17 +319,21 @@ export default function Discovery() {
     const runRankBy = rankByFromMeta((eff.config?.discoveryRun ?? web.data?.job?.extras?.discoveryRun) as DiscoveryRunMeta | undefined);
     const originOf = (it: ListItem) => (it.kind === "web" ? it.c.origin : it.kind === "internal" ? "internal" as const : undefined);
     const sortable = [...visiblePending, ...visibleInternal, ...addedWeb.filter(matchBarter)].sort((a, b) => {
-      const tier = discoveryOriginSortTier(originOf(a)) - discoveryOriginSortTier(originOf(b));
-      if (tier !== 0) return tier;
       const wrap = (it: ListItem) => ({
         kind: it.kind === "internal" ? "internal" as const : it.kind === "added" ? "added" as const : "web" as const,
         score: it.score,
         origin: originOf(it),
         discoveryScores: it.kind === "web" ? it.c.discoveryScores : null,
       });
+      if (sortMode === "sales_opportunity" && phase2) {
+        const c = compareDiscoveryBySalesOpportunity(wrap(a), wrap(b));
+        if (c !== 0) return c;
+        return b.score - a.score;
+      }
+      const tier = discoveryOriginSortTier(originOf(a)) - discoveryOriginSortTier(originOf(b));
+      if (tier !== 0) return tier;
       if (phase2) {
-        const rb = sortMode === "sales_opportunity" ? "sales_opportunity" as const : runRankBy;
-        const c = compareDiscoveryByRunRank(wrap(a), wrap(b), rb);
+        const c = compareDiscoveryByRunRank(wrap(a), wrap(b), runRankBy);
         if (c !== 0) return c;
       } else if (sortMode === "sales_opportunity") {
         const c = compareDiscoveryBySalesOpportunity(wrap(a), wrap(b));
@@ -351,7 +355,7 @@ export default function Discovery() {
   const hiddenCount = web.data?.hidden?.length ?? 0;
 
   // با تغییر نیاز، همه‌چیز مربوط به نیاز قبلی ریست می‌شود
-  useEffect(() => { setPicked(new Set()); setDetail(null); setQ(""); setOverrides(emptyOverrides); setOriginFilter("all"); setJobFilter(null); setSortMode("default"); setBarterFilter("all"); }, [requestId]);
+  useEffect(() => { setPicked(new Set()); setDetail(null); setQ(""); setOverrides(emptyOverrides); setOriginFilter("all"); setJobFilter(null); setSortMode("sales_opportunity"); setBarterFilter("all"); }, [requestId]);
   // انتخاب‌هایی که دیگر در فهرست دیده نمی‌شوند (جست‌وجو/حداقل امتیاز) از انتخاب خارج می‌شوند
   useEffect(() => {
     if (cands.isPlaceholderData || web.isPending) return;

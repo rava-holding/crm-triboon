@@ -1,16 +1,16 @@
 import { useMemo } from "react";
-import { History, Loader2, UserRound } from "lucide-react";
+import { ChevronLeft, History, Loader2, UserRound } from "lucide-react";
 import { faNum, type DiscoveryActiveOwner, type DiscoveryJobHistoryItem } from "@triboon/shared";
 import { Chip } from "./ui";
 import { fmtPanelJalaliDateTime, parseJobInstant } from "./WebDiscoveryPanel";
 
 const STATUS: Record<string, { label: string; tone: "growth" | "vio" | "gold" | "rose" | "mist" }> = {
-  done: { label: "تمام‌شده", tone: "growth" },
+  done: { label: "تمام", tone: "growth" },
   running: { label: "در حال اجرا", tone: "vio" },
-  queued: { label: "در صف", tone: "vio" },
+  queued: { label: "صف", tone: "vio" },
   failed: { label: "ناموفق", tone: "rose" },
-  cancelled: { label: "لغوشده", tone: "mist" },
-  waiting_agent: { label: "منتظر ایجنت", tone: "gold" },
+  cancelled: { label: "لغو", tone: "mist" },
+  waiting_agent: { label: "ایجنت", tone: "gold" },
 };
 
 function fmtRunWhen(iso: string | null) {
@@ -45,27 +45,25 @@ export function DiscoveryHistoryPanel({
   if (!sorted.length && !activeOwners.length) return null;
 
   return (
-    <section dir="rtl" className="space-y-3" aria-label="کشف‌های این نیاز">
-      {activeOwners.length > 0 && (
-        <MotionOwners owners={activeOwners} />
-      )}
+    <section dir="rtl" className="space-y-2" aria-label="کشف‌های این نیاز">
+      {activeOwners.length > 0 && <MotionOwners owners={activeOwners} />}
       {sorted.length > 0 && (
-        <div className="space-y-2">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="flex items-center gap-1.5 text-[12px] font-black text-navy-deep">
-              <History size={14} className="text-vio" aria-hidden />
+        <div className="rounded-xl border border-navy/8 bg-panel/30">
+          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-navy/6 px-2.5 py-1.5">
+            <h3 className="flex items-center gap-1 text-[10.5px] font-black text-navy-deep">
+              <History size={12} className="text-vio" aria-hidden />
               کشف‌های این نیاز
-              <span className="text-[10px] font-bold text-mist">({faNum(sorted.length)})</span>
+              <span className="font-bold text-mist">({faNum(sorted.length)})</span>
             </h3>
             {selectedJobId != null && (
-              <button type="button" onClick={() => onSelectJob(null)} className="text-[10px] font-black text-vio underline">
-                نمایش همهٔ نتایج
+              <button type="button" onClick={() => onSelectJob(null)} className="text-[9.5px] font-black text-vio hover:underline">
+                همهٔ نتایج
               </button>
             )}
           </div>
-          <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+          <ul className="divide-y divide-navy/5">
             {sorted.map((run) => (
-              <DiscoveryRunCard
+              <DiscoveryRunRow
                 key={run.id}
                 run={run}
                 picked={selectedJobId === run.id}
@@ -82,21 +80,20 @@ export function DiscoveryHistoryPanel({
 
 function MotionOwners({ owners }: { owners: DiscoveryActiveOwner[] }) {
   return (
-    <div className="flex flex-wrap items-center gap-2 text-[10.5px] font-bold text-mist">
-      <UserRound size={12} className="text-vio" aria-hidden />
-      <span className="font-black text-navy-deep">الان روی نیاز:</span>
+    <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-bold text-mist">
+      <UserRound size={11} className="text-vio" aria-hidden />
+      <span className="font-black text-navy-deep">روی نیاز:</span>
       {owners.map((o) => (
-        <span key={o.id} className="rounded-full bg-growth/10 px-2 py-0.5 font-extrabold text-growth-deep">
+        <span key={o.id} className="rounded-full bg-growth/10 px-1.5 py-px font-extrabold text-growth-deep">
           {o.name}
-          {" "}
-          <span className="font-bold text-mist">({faNum(o.leadCount)} سرنخ)</span>
+          <span className="font-bold text-mist/90"> · {faNum(o.leadCount)} سرنخ</span>
         </span>
       ))}
     </div>
   );
 }
 
-function DiscoveryRunCard({
+function DiscoveryRunRow({
   run,
   picked,
   onSelect,
@@ -116,44 +113,61 @@ function DiscoveryRunCard({
 
   return (
     <li className="list-none">
-      <article
-        className={`flex h-full flex-col rounded-2xl border transition ${picked ? "border-vio/45 bg-vio/8 ring-1 ring-vio/15" : "border-navy/8 bg-panel/40 hover:border-vio/25"}`}
+      <div
+        className={`group flex items-center gap-2 px-2 py-1.5 text-start transition sm:gap-2.5 ${picked ? "bg-vio/10" : "hover:bg-surface/50"}`}
       >
         <button
           type="button"
           onClick={onSelect}
           aria-pressed={picked}
-          className="flex min-h-[4.5rem] flex-1 flex-col gap-2 p-3 text-start"
+          className="flex min-w-0 flex-1 items-center gap-2 text-start sm:gap-2.5"
         >
-          <div className="flex flex-wrap items-center gap-1.5">
-            <Chip tone={st.tone} className="shrink-0! px-2! py-0! text-[9.5px]!">
-              {live ? <Loader2 size={9} className="animate-spin motion-reduce:animate-none" /> : null}
-              {st.label}
-            </Chip>
-            {run.analysisModeLabel ? (
-              <span className="text-[10px] font-extrabold text-mist">{run.analysisModeLabel}</span>
-            ) : null}
-            {run.kind === "agent" ? <span className="text-[10px] font-bold text-vio">ایجنت</span> : null}
-          </div>
-          <p className="text-[12.5px] font-black leading-6 text-navy-deep">{runSummary(run)}</p>
-        </button>
-        <div className="flex items-end justify-between gap-2 border-t border-navy/6 px-3 py-2">
-          <p className="min-w-0 text-[10px] font-bold leading-5 text-mist">
-            {when}
-            <span className="mx-1 text-navy/20">·</span>
-            <span className="font-extrabold text-navy/80">{who}</span>
-          </p>
-          {showReport ? (
-            <button
-              type="button"
-              onClick={() => onOpenReport(run.id)}
-              className="shrink-0 rounded-full px-2 py-0.5 text-[9px] font-black text-vio hover:bg-vio/10"
-            >
-              گزارش
-            </button>
+          <Chip tone={st.tone} className="shrink-0! px-1.5! py-px! text-[9px]! leading-4!">
+            {live ? <Loader2 size={8} className="animate-spin motion-reduce:animate-none" /> : null}
+            {st.label}
+          </Chip>
+          {run.analysisModeLabel ? (
+            <span className="hidden shrink-0 text-[9.5px] font-extrabold text-mist sm:inline">{run.analysisModeLabel}</span>
           ) : null}
-        </div>
-      </article>
+          {run.kind === "agent" ? (
+            <span className="hidden shrink-0 text-[9px] font-bold text-vio sm:inline">MCP</span>
+          ) : null}
+          <span className={`min-w-0 flex-1 truncate text-[11px] font-black ${picked ? "text-vio" : "text-navy-deep"}`}>
+            {runSummary(run)}
+          </span>
+          <span className="hidden shrink-0 text-[9px] font-bold text-mist lg:inline">
+            {when}
+            <span className="mx-0.5 text-navy/15">·</span>
+            {who}
+          </span>
+          {picked ? (
+            <ChevronLeft size={12} className="shrink-0 text-vio opacity-80" aria-hidden />
+          ) : null}
+        </button>
+        {showReport ? (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onOpenReport(run.id);
+            }}
+            className="shrink-0 rounded-md px-1.5 py-0.5 text-[9px] font-black text-vio hover:bg-vio/12"
+          >
+            گزارش
+          </button>
+        ) : null}
+      </div>
+      <p className="px-2 pb-1 text-[9px] font-bold text-mist/90 lg:hidden">
+        {when}
+        <span className="mx-0.5 text-navy/15">·</span>
+        {who}
+        {run.analysisModeLabel ? (
+          <>
+            <span className="mx-0.5 text-navy/15">·</span>
+            {run.analysisModeLabel}
+          </>
+        ) : null}
+      </p>
     </li>
   );
 }

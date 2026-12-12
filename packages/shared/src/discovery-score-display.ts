@@ -1,5 +1,5 @@
 import { faNum } from "./format";
-import type { DiscoveryScoreAvailability, SeoDiscoveryScores } from "./seo-discovery-scores";
+import { effectiveSalesOpportunityScore, type DiscoveryScoreAvailability, type SeoDiscoveryScores } from "./seo-discovery-scores";
 import type { ScoreFamilyResult, ScoreFamilyStatus } from "./scoring-engine-v3";
 
 export interface FormatSubscoreOpts {
@@ -86,13 +86,20 @@ export function resolveDiscoveryFamilyDisplay(
   const engineV3 = scores?.scoreFamilies?.scoringEngineVersion === "v3";
 
   if (family && engineV3 && family.status !== "legacy") {
-    const label = formatDiscoverySubscoreDisplay(family.displayScore, legacyStatus, family.status, {
-      engineV3: true,
-    });
+    const score =
+      familyKey === "salesOpportunity"
+        ? effectiveSalesOpportunityScore(scores)
+        : family.displayScore;
+    const label =
+      score != null
+        ? faNum(score)
+        : formatDiscoverySubscoreDisplay(family.displayScore, legacyStatus, family.status, {
+            engineV3: true,
+          });
     return {
-      score: family.displayScore,
+      score,
       label,
-      showRing: family.displayScore != null,
+      showRing: score != null,
       historicalLegacyNote: legacyMismatchNote(family, legacyScore, true),
       metricHint: familyMetricHint(family, familyKey),
     };
