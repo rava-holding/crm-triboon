@@ -651,6 +651,7 @@ export default function Discovery() {
             </p>
           )}
           <WebDiscovery
+            key={requestId}
             requestId={requestId}
             autoPrepare={prepareRequestId.current === requestId}
             profileId={eff.profile?.id ?? null}
@@ -1165,6 +1166,14 @@ function WebDiscovery({
   const [shortageJob, setShortageJob] = useState<ShortageJobView | null>(null);
   const [shortageOpen, setShortageOpen] = useState(false);
   const [continueFromJobId, setContinueFromJobId] = useState<number | null>(null);
+  /** تعداد نتیجه و حالت کشف فقط برای یک اجرا است — با عوض شدن نیاز به ۱۰ / سریع برمی‌گردد */
+  useEffect(() => {
+    setResultCount(RESULT_COUNT_DEFAULT);
+    setAnalysisMode("fast");
+    setPlan(null);
+    setFixModels(false);
+    setContinueFromJobId(null);
+  }, [requestId]);
   const liveQuota = q.data?.quotaQueued ?? null;
   const prevJobStatus = useRef<string | null>(null);
   /** مدل‌های جست‌وجوی ذخیرهٔ کاربر، مگر در همین اجرا چیز دیگری در «سفارشی‌سازی» انتخاب شده باشد */
@@ -1205,7 +1214,16 @@ function WebDiscovery({
         },
       });
     },
-    onSuccess: () => { setVague(null); setPlan(null); setFixModels(false); setContinueFromJobId(null); setShortageOpen(false); return qc.invalidateQueries({ queryKey: ["discovery", requestId] }); },
+    onSuccess: () => {
+      setVague(null);
+      setPlan(null);
+      setFixModels(false);
+      setContinueFromJobId(null);
+      setShortageOpen(false);
+      setResultCount(RESULT_COUNT_DEFAULT);
+      setAnalysisMode("fast");
+      return qc.invalidateQueries({ queryKey: ["discovery", requestId] });
+    },
     onError: (e) => {
       // بین دیدن برآورد و شروع، هزینه خیلی بالا رفته: برآورد تازه را دوباره نشان می‌دهیم
       if (e instanceof ApiError && e.body?.needsConfirm && plan) { setPlan({ ...plan, vague: false, questions: [], needsConfirm: true, estimate: e.body.estimate as DiscoveryPlanDto["estimate"] }); toast("هزینهٔ احتمالی تغییر کرده؛ دوباره تأیید کنید", "info"); return; }
@@ -1555,7 +1573,7 @@ function WebDiscovery({
         onViewResults={() => { closeShortage(); onScrollToResults(); }}
         onContinueFill={shortageJob ? () => fillGapPrepare.mutate(shortageJob.id) : undefined}
       />
-      <DiscoveryPlanModal plan={plan} focusModels={fixModels} starting={start.isPending} phrases={phrases} onSavePhrases={savePhrasesAndReplan} onClose={() => { if (!start.isPending) { phraseAiGen.current++; setPlan(null); setFixModels(false); setContinueFromJobId(null); } }} onSubmitAnswers={saveBrief} onChangeModels={changeModels} onChangeMode={changeAnalysisMode} onStart={({ acceptedUsd, force }) => start.mutate({ force, acceptedUsd })} />
+      <DiscoveryPlanModal plan={plan} focusModels={fixModels} starting={start.isPending} phrases={phrases} onSavePhrases={savePhrasesAndReplan} onClose={() => { if (!start.isPending) { phraseAiGen.current++; setPlan(null); setFixModels(false); setContinueFromJobId(null); setResultCount(RESULT_COUNT_DEFAULT); setAnalysisMode("fast"); } }} onSubmitAnswers={saveBrief} onChangeModels={changeModels} onChangeMode={changeAnalysisMode} onStart={({ acceptedUsd, force }) => start.mutate({ force, acceptedUsd })} />
 
       <Modal open={editOpen} onClose={() => setEditOpen(false)} label="ویرایش عبارت‌های جست‌وجو">
         <div className="space-y-4">
