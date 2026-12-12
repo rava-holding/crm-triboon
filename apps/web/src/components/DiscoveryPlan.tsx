@@ -461,6 +461,12 @@ function CostStep({ plan, focusModels, starting, skippedAll, onClose, onBackToPh
       )}
     >
     <div className="space-y-3">
+      <div className={`flex items-center gap-3 rounded-2xl bg-surface/45 px-3.5 py-2.5 ring-1 ring-inset ring-navy/10 ${recalc ? "pointer-events-none opacity-50" : ""}`}>
+        <span className="min-w-0 flex-1 text-[12px] font-extrabold text-navy">تعداد نتیجه</span>
+        <Tip text={`حداکثر چند کاندید برتر در صف تأیید بیاید (${faNum(RESULT_MIN)} تا ${faNum(RESULT_MAX)}). عدد کمتر یعنی جست‌وجو و بررسی کوچک‌تر و ارزان‌تر؛ هر بار به ${faNum(RESULT_COUNT_DEFAULT)} برمی‌گردد.`} />
+        <Stepper value={plan.resultCount ?? RESULT_COUNT_DEFAULT} min={RESULT_MIN} max={RESULT_MAX} step={5} label="تعداد نتیجه" disabled={recalc || starting} onChange={(n) => void change({ resultCount: n })} />
+      </div>
+
       {(plan.continueUsesPriorSettings || !!plan.blockedModels?.length || skippedAll) && (
         <ul className="space-y-2 text-[11px] font-bold leading-5">
           {plan.continueUsesPriorSettings ? (
@@ -489,12 +495,6 @@ function CostStep({ plan, focusModels, starting, skippedAll, onClose, onBackToPh
 
       <div className="space-y-3 border-b border-navy/6 pb-3">
       {e ? <CostEstimateHero estimate={e} free={free} recalc={recalc} searchCredits={plan.searchCredits?.estimate} analysisMode={plan.analysisMode} /> : null}
-
-      <div className={`flex items-center gap-3 rounded-2xl bg-surface/45 px-3.5 py-2.5 ring-1 ring-inset ring-navy/10 ${recalc ? "pointer-events-none opacity-50" : ""}`}>
-        <span className="min-w-0 flex-1 text-[12px] font-extrabold text-navy">تعداد نتیجه</span>
-        <Tip text={`حداکثر چند کاندید برتر در صف تأیید بیاید (${faNum(RESULT_MIN)} تا ${faNum(RESULT_MAX)}). عدد کمتر یعنی جست‌وجو و بررسی کوچک‌تر و ارزان‌تر؛ هر بار به ${faNum(RESULT_COUNT_DEFAULT)} برمی‌گردد.`} />
-        <Stepper value={plan.resultCount ?? RESULT_COUNT_DEFAULT} min={RESULT_MIN} max={RESULT_MAX} step={5} label="تعداد نتیجه" disabled={recalc || starting} onChange={(n) => void change({ resultCount: n })} />
-      </div>
       </div>
 
       {plan.analysisMode ? (
