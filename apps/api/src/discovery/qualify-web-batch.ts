@@ -61,7 +61,7 @@ export async function qualifyWebBatch(deps: AppDeps, args: QualifyWebBatchArgs):
     const enrichOrder = (phase3WeakFirst ? sortByWeakEvidence(pre, (t) => t.raw) : pre).slice(0, enrichCap);
     if (enrichOrder.length) {
       const exec = cfg.discoveryRun?.analysisExecution;
-      const enrichBudgetMs = exec?.mode === "professional" ? 280_000 : 150_000;
+      const enrichBudgetMs = Math.min(600_000, Math.max(exec?.mode === "professional" ? 280_000 : 150_000, enrichCap * 35_000));
       await enrichManyNow(deps, enrichOrder.map((t) => ({ domain: t.raw.domain, name: t.raw.name })), {
         requestId, jobId, model: job.runModels?.profile, signal, budgetMs: enrichBudgetMs, onProgress: () => undefined,
       });

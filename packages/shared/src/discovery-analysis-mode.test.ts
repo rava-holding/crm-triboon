@@ -13,11 +13,13 @@ describe("discovery analysis modes", () => {
     expect(e.insightsTarget).toBe(3);
   });
 
-  it("discoveryEnrichPoolCap respects fast vs professional", () => {
+  it("discoveryEnrichPoolCap follows maxResults and enrichTop, not fast insights cap", () => {
     const fast = resolveDiscoveryAnalysisExecution("fast", 10);
     const pro = resolveDiscoveryAnalysisExecution("professional", 10);
-    expect(discoveryEnrichPoolCap(14, 10, fast, 12)).toBe(3);
+    expect(fast.insightsTarget).toBe(3);
+    expect(discoveryEnrichPoolCap(14, 10, fast, 12)).toBe(10);
     expect(discoveryEnrichPoolCap(14, 10, pro, 12)).toBe(10);
+    expect(discoveryEnrichPoolCap(25, 15, fast, 20)).toBe(15);
   });
 
   it("stamps snapshot", () => {

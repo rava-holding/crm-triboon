@@ -22,7 +22,7 @@ import { buildQueryUsagePlan, flattenReachSearches, formatGoogleSearchPhrase, pi
 import { discoveryUserMessage } from "./discovery-errors";
 import { type NeedContext } from "../scoring/need";
 import { resolveJobNeed } from "../scoring/need-snapshot";
-import { enrichManyNow, loadProfileNames } from "./enrich";
+import { enrichManyNow, enrichSavedCandidatesForJob, loadProfileNames } from "./enrich";
 import { collectInternalCandidates, INTERNAL_MAX } from "./history";
 import { inferRequestProducts } from "../catalog/suggest";
 import { attachSeoFacts } from "../scoring/seo";
@@ -938,7 +938,7 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
         const st = t.raw.siteText?.trim();
         if (st && st.length >= 50) siteTextByDomain.set(t.raw.domain, st);
       }
-      const enrichBudgetMs = exec?.mode === "professional" ? 280_000 : 150_000;
+      const enrichBudgetMs = Math.min(600_000, Math.max(exec?.mode === "professional" ? 280_000 : 150_000, enrichCap * 35_000));
       const done = await enrichManyNow(deps, enrichOrder.map((t) => ({ domain: t.raw.domain, name: t.raw.name })), {
         requestId, jobId, model: job.runModels?.profile, signal, budgetMs: enrichBudgetMs, siteTextByDomain,
         onProgress: (d) => tracker.step("enrich", d, enrichCap),
@@ -1508,12 +1508,11 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
 
   let queuedEnrichment = 0;
   if (savedCount > 0 && job.startedBy) {
-    const cap = cfg.discoveryRun?.analysisExecution?.insightsTarget ?? cfg.maxResults;
     queuedEnrichment = await queueEnrichmentForDiscoveryJob(deps, {
       jobId,
       requestId,
       userId: job.startedBy,
-      limit: Math.min(savedCount, cap > 0 ? cap : savedCount),
+      limit: savedCount,
     }).catch(() => 0);
     if (queuedEnrichment > 0) log(`تکمیل خودکار پس از کشف برای ${faNum(queuedEnrichment)} کاندید در صف پس‌زمینه`);
   }
@@ -1567,6 +1566,29 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   const searchNote = formatJobSearchCredits(cost) ? ` · جست‌وجوی وب: ${formatJobSearchCredits(cost)}` : "";
   if (cost.displayUsd > 0 || cost.aiUnknownTokens || estimated) {
     log(`هزینهٔ هوش مصنوعی این کشف $${cost.displayUsd.toFixed(4)}${estimated ? ` (برآورد ≈ $${estimated.toFixed(2)})` : ""}${searchNote}${detail}`);
+  }
+  const enrichTopFinal = Number(await readSetting(db, "discovery.enrichTop"));
+  if (savedCount > 0 && enrichTopFinal > 0 && !signal.aborted) {
+    try {
+      if (tracker.p.stages.enrich?.state !== "active") {
+        tracker.start("enrich", "تحقیق تماس و معرفی برای همهٔ نتایج این اجرا");
+        tracker.step("enrich", 0, savedCount);
+      }
+      const profileDone = await enrichSavedCandidatesForJob(deps, {
+        jobId,
+        requestId,
+        maxResults: saveTarget,
+        model: job.runModels?.profile,
+        signal,
+      });
+      const enrichMsg = profileDone > 0 ? `${faNum(profileDone)} شرکت تحقیق شد` : "همه از قبل آماده بودند";
+      if (tracker.p.stages.enrich?.state === "active") tracker.finish("enrich", enrichMsg);
+      if (profileDone > 0) log(`تماس و معرفی: ${faNum(profileDone)} شرکت در این اجرا تکمیل شد`);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : "خطا";
+      log(`تحقیق تماس و معرفی: ${msg}`);
+      if (tracker.p.stages.enrich?.state === "active") tracker.fail("enrich", msg);
+    }
   }
   await tracker.flush();
   await writing;
