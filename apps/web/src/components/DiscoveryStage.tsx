@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { Check, ChevronDown, FileSearch, Globe, GitMerge, History, Inbox, FlaskConical, Link2, Loader2, Minus, Radar, Sparkles, X } from "lucide-react";
-import { DISCOVERY_STAGES, DISCOVERY_STAGE_LABELS, SEO_INSIGHT_TRACKS, SEO_INSIGHT_TRACK_LABELS, discoveryStageUserHint, discoveryStagesSequentialGate, discoverySupplyMetrics, discoveryTargetFraction, faNum, fmtUsdExact, formatJobSearchCredits, normalizeProgress, type DiscoveryStage, type JobProgress, type JobProgressRunContext, type StageProgress } from "@triboon/shared";
+import { DISCOVERY_STAGES, DISCOVERY_STAGE_LABELS, SEO_INSIGHT_TRACKS, SEO_INSIGHT_TRACK_LABELS, discoveryRadarMetrics, discoveryStageUserHint, discoveryStagesSequentialGate, discoverySupplyMetrics, faNum, fmtUsdExact, formatJobSearchCredits, normalizeProgress, type DiscoveryStage, type JobProgress, type JobProgressRunContext, type StageProgress } from "@triboon/shared";
 import { CountUp, HoverTip, ScoreRing, colorFor } from "./ui";
 import { sourceLabel } from "../lib/scoring";
 
@@ -478,7 +478,7 @@ function Detail({
  * صحنهٔ کشف زنده: قطار مرحله‌ها، رادار با منبع‌های دورش، تیکر فروشگاه‌ها و جزئیات هر مرحله.
  * همهٔ عددها از progress واقعی runner می‌آیند. بعد از پایان به یک خلاصهٔ جمع‌وجور تبدیل می‌شود که با «مشاهدهٔ مراحل» باز می‌شود.
  */
-export function DiscoveryStage({ job, onCancel, cancelling, metricsInParent = false }: { job: StageJob; onCancel?: () => void; cancelling?: boolean; /** شاخص‌های KPI در پنل والد؛ از تکرار زمان/هزینه در خلاصه جلوگیری می‌شود */ metricsInParent?: boolean }) {
+export function DiscoveryStage({ job, onCancel, cancelling, metricsInParent = false, liveQueuedTotal = null }: { job: StageJob; onCancel?: () => void; cancelling?: boolean; /** شاخص‌های KPI در پنل والد؛ از تکرار زمان/هزینه در خلاصه جلوگیری می‌شود */ metricsInParent?: boolean; /** صف تأیید زنده از GET discovery (هم‌منبع KPI) */ liveQueuedTotal?: number | null }) {
   const reduce = !!useReducedMotion();
   const p = job.progress ? normalizeProgress(job.progress) : null;
   const live = job.status === "queued" || job.status === "running";
@@ -511,7 +511,7 @@ export function DiscoveryStage({ job, onCancel, cancelling, metricsInParent = fa
   const overall = job.status === "done" ? 1 : Math.min(1, (doneCount + (active ? Math.max(0.15, activeFrac) : 0)) / Math.max(1, visible.length));
   const justFinished = wasLive.current && !live && job.status === "done";
   const supply = discoverySupplyMetrics(p);
-  const targetFrac = discoveryTargetFraction(p);
+  const radar = discoveryRadarMetrics(p, job, liveQueuedTotal);
 
   /* خلاصهٔ جمع‌شده */
   if (!open && !live) {
@@ -565,9 +565,12 @@ export function DiscoveryStage({ job, onCancel, cancelling, metricsInParent = fa
         </span>
       </header>
       {p.runContext?.pledgeFa?.length ? (
-        <details dir="rtl" className="group rounded-2xl border border-vio/15 bg-vio/[0.04] px-3 py-2 text-right text-[10.5px] font-bold text-navy" open={live}>
-          <summary className="cursor-pointer list-none font-extrabold text-vio marker:content-none [&::-webkit-details-marker]:hidden">
-            این اجرا دقیقاً چه می‌کند؟ <span className="text-mist font-bold">({faNum(p.runContext.pledgeFa.length)} مورد)</span>
+        <details dir="rtl" className="group rounded-2xl border border-vio/15 bg-vio/[0.04] px-3 py-2 text-right text-[10.5px] font-bold text-navy">
+          <summary className="flex cursor-pointer list-none items-center justify-between gap-2 font-extrabold text-vio marker:content-none [&::-webkit-details-marker]:hidden">
+            <span>
+              این اجرا دقیقاً چه می‌کند؟ <span className="text-mist font-bold">({faNum(p.runContext.pledgeFa.length)} مورد)</span>
+            </span>
+            <ChevronDown size={14} className="shrink-0 text-vio/80 transition-transform group-open:rotate-180" aria-hidden />
           </summary>
           <ul className="mt-2 space-y-1.5 leading-6 text-navy/90" role="list">
             {p.runContext.pledgeFa.map((line, i) => (
@@ -624,7 +627,7 @@ export function DiscoveryStage({ job, onCancel, cancelling, metricsInParent = fa
       {/* نتایج زنده */}
       <div className="space-y-1">
         <div className="flex flex-col items-stretch gap-2 sm:flex-row sm:items-start sm:gap-3">
-          <Radar3 keys={keys} runs={runs} deliverable={supply.deliverable} scanPool={supply.uniqueFound} live={live} reduce={reduce} targetFrac={targetFrac} targetRequested={supply.requested} />
+          <Radar3 keys={keys} runs={runs} deliverable={radar.deliverable} scanPool={supply.uniqueFound} live={live} reduce={reduce} targetFrac={radar.targetFrac} targetRequested={radar.requested} />
           <Ticker p={p} stageView={stageView} />
         </div>
         {!live && (

@@ -3,6 +3,7 @@ import { DISCOVERY_STAGES, emptyJobProgress, type JobProgress } from "./progress
 import {
   discoveryRadarLabel,
   discoveryStagesSequentialGate,
+  discoveryRadarMetrics,
   discoverySupplyMetrics,
   discoveryTargetFraction,
 } from "./discovery-live-display";
@@ -34,6 +35,25 @@ describe("discoverySupplyMetrics", () => {
     expect(discoverySupplyMetrics(p).uniqueFound).toBe(26);
     expect(discoverySupplyMetrics(p).deliverable).toBe(24);
     expect(discoveryTargetFraction(p)).toBe(1);
+  });
+
+  it("radar metrics use quota queued total even when quotaTrusted is false", () => {
+    const p = progress({
+      counts: { requested: 10, saved: 5 },
+      outcome: { requested: 10, saved: 0 },
+    });
+    const job = { status: "done" as const, progress: p, partialRun: false };
+    const m = discoveryRadarMetrics(p, job, null);
+    expect(m.deliverable).toBe(5);
+  });
+
+  it("radar metrics prefer live queued total over stale progress counts", () => {
+    const p = progress({ counts: { found: 40, fresh: 30, requested: 10, saved: 0 } });
+    const job = { status: "running" as const, progress: p, partialRun: false };
+    const m = discoveryRadarMetrics(p, job, 3);
+    expect(m.deliverable).toBe(3);
+    expect(m.requested).toBe(10);
+    expect(m.targetFrac).toBeCloseTo(0.3);
   });
 
   it("target fraction follows deliverable not internal found pool", () => {

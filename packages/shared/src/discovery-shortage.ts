@@ -134,7 +134,34 @@ export function discoveryQuotaFromJob(
   job: ShortageProgressView,
   liveQueuedTotal?: number | null,
 ): DiscoveryQuotaSnapshot | null {
-  return discoveryQuotaFromOutcome(job.progress?.outcome, liveQueuedTotal);
+  const progress = job.progress
+    ? job.progress.stages
+      ? normalizeProgress(job.progress)
+      : job.progress
+    : null;
+  const fromOutcome = discoveryQuotaFromOutcome(progress?.outcome, liveQueuedTotal);
+  if (fromOutcome) return fromOutcome;
+
+  const requested = progress?.outcome?.requested ?? progress?.counts.requested;
+  if (requested == null || requested <= 0) return null;
+  if (liveQueuedTotal != null && liveQueuedTotal >= 0) {
+    return {
+      requested,
+      queuedTotal: liveQueuedTotal,
+      gap: Math.max(0, requested - liveQueuedTotal),
+      savedThisRun: progress?.outcome?.saved ?? progress?.counts.saved ?? null,
+      quotaTrusted: true,
+    };
+  }
+  const saved = progress?.outcome?.saved ?? progress?.counts.saved;
+  if (saved == null) return null;
+  return {
+    requested,
+    queuedTotal: saved,
+    gap: Math.max(0, requested - saved),
+    savedThisRun: saved,
+    quotaTrusted: false,
+  };
 }
 
 export function discoveryOutcomeFull(job: ShortageJobView, liveQueuedTotal?: number | null): boolean {

@@ -1,3 +1,4 @@
+import { discoveryQuotaFromJob, type ShortageProgressView } from "./discovery-shortage";
 import { type DiscoveryStage, type JobProgress, type StageProgress, normalizeProgress } from "./progress";
 
 /** تعداد واقعاً پردازش‌شده که در نتیجهٔ کشف به کاربر نشان داده می‌شود (معمولاً ذخیره در صف). */
@@ -72,4 +73,21 @@ export function discoveryTargetFraction(p: JobProgress): number | null {
   const { deliverable, requested } = discoverySupplyMetrics(p);
   if (requested == null || requested <= 0) return null;
   return Math.min(1, deliverable / requested);
+}
+
+/** عدد مرکز رادار و حلقهٔ پیشرفت: ترجیح صف زندهٔ DB (هم‌راستا با KPI) وگرنه counts.saved. */
+export function discoveryRadarMetrics(
+  p: JobProgress,
+  job?: ShortageProgressView | null,
+  liveQueuedTotal?: number | null,
+): { deliverable: number; requested: number | undefined; targetFrac: number | null } {
+  const supply = discoverySupplyMetrics(p);
+  const quota = job ? discoveryQuotaFromJob(job, liveQueuedTotal) : null;
+  const requested = quota?.requested ?? supply.requested;
+  let deliverable = supply.deliverable;
+  if (quota) deliverable = quota.queuedTotal;
+  else if (liveQueuedTotal != null && liveQueuedTotal >= 0) deliverable = liveQueuedTotal;
+  if (supply.deliverable > deliverable) deliverable = supply.deliverable;
+  const targetFrac = requested != null && requested > 0 ? Math.min(1, deliverable / requested) : null;
+  return { deliverable, requested, targetFrac };
 }

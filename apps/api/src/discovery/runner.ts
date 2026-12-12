@@ -1000,6 +1000,7 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
     if (droppedHard) log(`${faNum(droppedHard)} کاندید بازارچه پس از اعتبارسنجی کنار گذاشته شد`);
   }
   const qualifiedCount = ranked.length;
+  if (fresh.length) tracker.counts({ ranked: qualifiedCount, qualified: qualifiedCount });
   const acceptanceRate = fresh.length ? qualifiedCount / fresh.length : null;
   /** اسنپ‌شات قبل از تحلیل تکمیلی؛ برای partial save و deadline حفظ امتیاز رتبه‌بندی‌شده */
   rankedSnapshot = ranked;
@@ -1010,6 +1011,7 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
     const ins = await insertRanked(ranked, saveTarget);
     pipelineEarlySaved = ins.saved;
     if (pipelineEarlySaved > 0) {
+      tracker.counts({ saved: pipelineEarlySaved, ranked: qualifiedCount, qualified: qualifiedCount });
       tracker.finish("save", `${faNum(pipelineEarlySaved)} کاندید در صف (قبل از تحلیل تکمیلی)`);
       log(`موتور سریع: ${faNum(pipelineEarlySaved)} تأمین‌کنندهٔ معتبر پیش از تحلیل‌های تخصصی ذخیره شد`);
     } else tracker.skip("save", "کاندیدی برای ذخیرهٔ سریع نبود");
@@ -1177,14 +1179,17 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
       const ins = await insertRanked(ranked, saveTarget);
       savedCount = ins.saved;
       applySavedYields(ranked.slice(0, savedCount), phraseYields);
+      if (savedCount > 0) tracker.counts({ saved: savedCount, ranked: qualifiedCount, qualified: qualifiedCount });
     }
   } else if (savedCount === 0 && ranked.length) {
     tracker.start("save", "ذخیره در صف تأیید");
     const ins = await insertRanked(ranked, saveTarget);
     savedCount = ins.saved;
     applySavedYields(ranked.slice(0, savedCount), phraseYields);
-    if (savedCount > 0) tracker.finish("save", `${faNum(savedCount)} کاندید در صف`);
-    else tracker.skip("save", "کاندیدی برای ذخیره نبود");
+    if (savedCount > 0) {
+      tracker.counts({ saved: savedCount, ranked: qualifiedCount, qualified: qualifiedCount });
+      tracker.finish("save", `${faNum(savedCount)} کاندید در صف`);
+    } else tracker.skip("save", "کاندیدی برای ذخیره نبود");
   }
   if (pipelineV2 && savedCount > 0) {
     try { await refreshSavedRows(ranked, savedCount); } catch { /* به‌روزرسانی جزئیات اختیاری است */ }
