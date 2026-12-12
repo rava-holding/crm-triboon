@@ -132,6 +132,8 @@ export function DiscoveryStatusChip({ job, live, waiting }: { job: PanelJob | nu
 
 export interface PanelMetrics {
   suppliers: string;
+  /** ۰–۱ برای نوار پیشرفت ذخیره نسبت به سقف درخواست */
+  suppliersProgress: number | null;
   duration: string;
   aiCost: string;
   credits: string;
@@ -141,19 +143,24 @@ export interface PanelMetrics {
 export function computePanelMetrics(job: PanelJob | null | undefined, elapsedMs: number | null, liveQueuedTotal?: number | null): PanelMetrics {
   const dash = "—";
   if (!job) {
-    return { suppliers: dash, duration: dash, aiCost: dash, credits: dash, creditsSub: null };
+    return { suppliers: dash, suppliersProgress: null, duration: dash, aiCost: dash, credits: dash, creditsSub: null };
   }
 
   const prog = job.progress ? normalizeProgress(job.progress) : null;
   let suppliers = dash;
+  let suppliersProgress: number | null = null;
   if (prog) {
     const quota = discoveryQuotaFromJob(job, liveQueuedTotal);
-    if (quota) suppliers = `${faNum(quota.queuedTotal)} از ${faNum(quota.requested)}`;
-    else {
+    if (quota) {
+      suppliers = `${faNum(quota.queuedTotal)} از ${faNum(quota.requested)}`;
+      if (quota.requested > 0) suppliersProgress = Math.min(1, quota.queuedTotal / quota.requested);
+    } else {
       const saved = prog.outcome?.saved ?? prog.counts.saved;
       const req = prog.outcome?.requested ?? prog.counts.requested;
-      if (saved != null && req != null) suppliers = `${faNum(saved)} از ${faNum(req)}`;
-      else if (saved != null) suppliers = faNum(saved);
+      if (saved != null && req != null) {
+        suppliers = `${faNum(saved)} از ${faNum(req)}`;
+        if (req > 0) suppliersProgress = Math.min(1, saved / req);
+      } else if (saved != null) suppliers = faNum(saved);
     }
   } else if (job.runs?.length) {
     const found = job.runs.reduce((n, r) => n + (r.error ? 0 : r.found), 0);
@@ -179,34 +186,78 @@ export function computePanelMetrics(job: PanelJob | null | undefined, elapsedMs:
     else creditsSub = "بدون تفکیک";
   }
 
-  return { suppliers, duration, aiCost, credits, creditsSub };
+  return { suppliers, suppliersProgress, duration, aiCost, credits, creditsSub };
 }
 
-function KpiCard({ label, value, sub, dir, icon: Icon }: { label: string; value: string; sub?: string | null; dir?: "ltr" | "rtl"; icon: typeof Users }) {
+const KPI_TINT = {
+  growth: "bg-growth/12 text-growth-deep dark:bg-growth/18",
+  vio: "bg-vio/10 text-vio dark:bg-vio/16",
+  gold: "bg-gold/12 text-gold-deep dark:bg-gold/16",
+  mist: "bg-navy/6 text-mist dark:bg-mist/10 dark:text-mist",
+} as const;
+
+function KpiCard({
+  label,
+  value,
+  sub,
+  dir,
+  icon: Icon,
+  tint,
+  progress,
+}: {
+  label: string;
+  value: string;
+  sub?: string | null;
+  dir?: "ltr" | "rtl";
+  icon: typeof Users;
+  tint: keyof typeof KPI_TINT;
+  progress?: number | null;
+}) {
+  const empty = value === "—";
   return (
-    <div className="flex min-h-[4.5rem] flex-col rounded-2xl border border-navy/10 bg-surface/50 px-3 py-2">
-      <p className="flex items-center gap-1 text-[10px] font-extrabold leading-4 text-mist">
-        <Icon size={11} className="shrink-0 text-mist/80" strokeWidth={2.25} aria-hidden />
-        <span className="min-w-0">{label}</span>
-      </p>
+    <div className="relative flex min-w-0 flex-col justify-center gap-0.5 px-2 py-1.5 sm:px-2.5 sm:py-2">
+      <div className="flex items-center gap-1.5">
+        <span className={`grid size-5 shrink-0 place-items-center rounded-md ${KPI_TINT[tint]}`} aria-hidden>
+          <Icon size={10} strokeWidth={2.35} />
+        </span>
+        <p className="min-w-0 truncate text-[8.5px] font-extrabold leading-3 text-mist">{label}</p>
+      </div>
       <p
-        className={`mt-auto pt-1 text-[16px] font-black leading-none tracking-tight text-navy-deep ${dir === "ltr" ? "tabular-nums" : ""}`}
+        className={`ps-6 leading-none tracking-tight ${dir === "ltr" ? "tabular-nums" : ""} ${
+          empty ? "text-[12px] font-bold text-mist/40" : "text-[13px] font-black text-navy-deep sm:text-[14px]"
+        }`}
         dir={dir}
       >
         {value}
       </p>
-      {sub ? <p className="mt-1 text-[9.5px] font-bold leading-4 text-mist">{sub}</p> : <span className="mt-1 block min-h-[14px]" aria-hidden />}
+      {progress != null && progress > 0 ? (
+        <div className="ms-6 mt-0.5 h-px overflow-hidden rounded-full bg-navy/8 dark:bg-mist/12" role="presentation">
+          <div
+            className={`h-full rounded-full transition-[width] duration-500 ease-out ${tint === "growth" ? "bg-growth" : "bg-vio/70"}`}
+            style={{ width: `${Math.round(Math.min(1, progress) * 100)}%` }}
+          />
+        </div>
+      ) : null}
+      {sub ? <p className="ms-6 text-[8px] font-bold leading-snug text-mist/80">{sub}</p> : null}
     </div>
   );
 }
 
 export function DiscoveryKpiGrid({ metrics }: { metrics: PanelMetrics }) {
   return (
-    <div className="grid grid-cols-2 gap-2 sm:grid-cols-4" role="group" aria-label="شاخص‌های کشف">
-      <KpiCard label="تأمین‌کننده (ذخیره‌شده)" value={metrics.suppliers} icon={Users} />
-      <KpiCard label="مدت عملیات" value={metrics.duration} dir="ltr" icon={Clock} />
-      <KpiCard label="هزینهٔ AI" value={metrics.aiCost} dir="ltr" icon={CircleDollarSign} />
-      <KpiCard label="اعتبار جست‌وجو" value={metrics.credits} sub={metrics.creditsSub} icon={Search} />
+    <div className="light-inset grid grid-cols-2 gap-px overflow-hidden rounded-xl bg-navy/8 dark:bg-mist/10 sm:grid-cols-4" role="group" aria-label="شاخص‌های کشف">
+      <div className="bg-panel/95 dark:bg-panel/90">
+        <KpiCard label="ذخیره در صف" value={metrics.suppliers} icon={Users} tint="growth" progress={metrics.suppliersProgress} />
+      </div>
+      <div className="bg-panel/95 dark:bg-panel/90">
+        <KpiCard label="مدت اجرا" value={metrics.duration} dir="ltr" icon={Clock} tint="vio" />
+      </div>
+      <div className="bg-panel/95 dark:bg-panel/90">
+        <KpiCard label="هزینه AI" value={metrics.aiCost} dir="ltr" icon={CircleDollarSign} tint="gold" />
+      </div>
+      <div className="bg-panel/95 dark:bg-panel/90">
+        <KpiCard label="اعتبار جست‌وجو" value={metrics.credits} sub={metrics.creditsSub} icon={Search} tint="mist" />
+      </div>
     </div>
   );
 }

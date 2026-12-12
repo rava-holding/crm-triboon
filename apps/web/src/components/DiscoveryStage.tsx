@@ -189,7 +189,7 @@ function Radar3({
   }, [keys, runs, live]);
 
   const blips = useMemo(() => {
-    const n = Math.min(7, scanPool);
+    const n = Math.min(4, scanPool);
     if (n <= 0) return [];
     return Array.from({ length: n }, (_, i) => {
       const a = ((i * 1.618033988749895) % 1) * Math.PI * 2 - Math.PI / 2;
@@ -204,9 +204,9 @@ function Radar3({
     : `آماده برای نمایش: ${faNum(deliverable)}`;
 
   return (
-    <div className="discovery-radar relative mx-auto size-[152px] shrink-0 sm:size-[184px]" role="img" aria-label={aria}>
+    <div className={`discovery-radar relative mx-auto size-[96px] shrink-0 sm:size-[108px] ${live ? "pb-3.5" : ""}`} role="img" aria-label={aria}>
       <div
-        className={`pointer-events-none absolute inset-[8%] rounded-full bg-gradient-to-b from-vio/10 via-transparent to-growth/8 blur-xl dark:from-vio/14 dark:to-growth/10 ${live ? "opacity-80" : "opacity-55"}`}
+        className={`pointer-events-none absolute inset-[6%] rounded-full bg-gradient-to-b from-vio/8 via-transparent to-growth/6 blur-md dark:from-vio/12 dark:to-growth/8 ${live ? "opacity-70" : "opacity-40"}`}
         aria-hidden
       />
       <div className="relative size-full overflow-visible">
@@ -217,10 +217,10 @@ function Radar3({
               <stop offset="100%" stopColor="var(--color-growth)" />
             </linearGradient>
           </defs>
-          {Array.from({ length: 72 }, (_, i) => {
-            const a = (i / 72) * Math.PI * 2 - Math.PI / 2;
-            const major = i % 6 === 0;
-            const r0 = major ? RADAR_R - 6 : RADAR_R - 3;
+          {Array.from({ length: 36 }, (_, i) => {
+            const a = (i / 36) * Math.PI * 2 - Math.PI / 2;
+            const major = i % 3 === 0;
+            const r0 = major ? RADAR_R - 5 : RADAR_R - 2;
             const r1 = RADAR_R;
             return (
               <line
@@ -230,17 +230,17 @@ function Radar3({
                 x2={RADAR_C + Math.cos(a) * r1}
                 y2={RADAR_C + Math.sin(a) * r1}
                 stroke="currentColor"
-                className={major ? "text-navy/22 dark:text-mist/30" : "text-navy/10 dark:text-mist/15"}
-                strokeWidth={major ? 1.2 : 0.75}
+                className={major ? "text-navy/18 dark:text-mist/24" : "text-navy/8 dark:text-mist/12"}
+                strokeWidth={major ? 1 : 0.6}
               />
             );
           })}
-          {[34, 52, 70, 86].map((r) => (
-            <circle key={r} cx={RADAR_C} cy={RADAR_C} r={r} fill="none" stroke="currentColor" className="text-navy/8 dark:text-mist/12" strokeWidth="0.75" />
+          {[48, 78].map((r) => (
+            <circle key={r} cx={RADAR_C} cy={RADAR_C} r={r} fill="none" stroke="currentColor" className="text-navy/6 dark:text-mist/10" strokeWidth="0.6" />
           ))}
           <line x1={RADAR_C} y1={18} x2={RADAR_C} y2={202} stroke="currentColor" className="text-navy/6 dark:text-mist/10" strokeWidth="0.5" />
           <line x1={18} y1={RADAR_C} x2={202} y2={RADAR_C} stroke="currentColor" className="text-navy/6 dark:text-mist/10" strokeWidth="0.5" />
-          <circle cx={RADAR_C} cy={RADAR_C} r={RADAR_R} fill="none" stroke="currentColor" className="text-navy/10 dark:text-mist/18" strokeWidth="9" />
+          <circle cx={RADAR_C} cy={RADAR_C} r={RADAR_R} fill="none" stroke="currentColor" className="text-navy/10 dark:text-mist/16" strokeWidth="6" />
           {ringPct != null ? (
             <circle
               cx={RADAR_C}
@@ -248,7 +248,7 @@ function Radar3({
               r={RADAR_R}
               fill="none"
               stroke="url(#discoveryRadarProg)"
-              strokeWidth="9"
+              strokeWidth="6"
               strokeLinecap="round"
               pathLength={1}
               strokeDasharray={`${ringPct} 1`}
@@ -276,19 +276,19 @@ function Radar3({
             initial={reduce ? false : { scale: 1.08 }}
             animate={{ scale: 1 }}
             transition={{ duration: 0.4, ease: EASE }}
-            className={`grid aspect-square size-[62%] min-h-0 min-w-0 place-items-center rounded-full border border-vio/18 text-center shadow-[0_0_24px_-14px_var(--color-vio)] dark:border-vio/28 dark:shadow-[0_0_28px_-16px_var(--color-vio)] ${live ? "ring-1 ring-vio/12" : "ring-1 ring-growth/12"}`}
+            className={`grid aspect-square size-[56%] min-h-0 min-w-0 place-items-center rounded-full border border-vio/15 text-center shadow-[0_0_16px_-12px_var(--color-vio)] dark:border-vio/22 ${live ? "ring-1 ring-vio/10" : "ring-1 ring-growth/10"}`}
             style={{ background: "var(--radar-hub-bg)" }}
           >
-            <div className="flex w-[88%] flex-col items-center justify-center">
-              <div className="discovery-radar-count text-[clamp(1.65rem,4.5vw,1.95rem)] font-black leading-none tracking-tight tabular-nums">
+            <div className="flex w-[90%] flex-col items-center justify-center leading-none">
+              <div className="discovery-radar-count text-[clamp(1rem,3.2vw,1.15rem)] font-black tabular-nums">
                 <CountUp value={deliverable} />
               </div>
               {showTarget ? (
-                <p className="discovery-radar-meta mt-1 text-center text-[8.5px] font-extrabold leading-[1.35] sm:text-[9px]">
-                  از <span className="discovery-radar-target-num font-black">{faNum(targetRequested)}</span> درخواستی
+                <p className="discovery-radar-meta mt-0.5 text-center text-[7px] font-extrabold leading-tight">
+                  از <span className="discovery-radar-target-num font-black">{faNum(targetRequested)}</span>
                 </p>
               ) : (
-                <p className="discovery-radar-meta mt-1 text-center text-[8.5px] font-extrabold leading-[1.35] sm:text-[9px]">آمادهٔ نمایش</p>
+                <p className="discovery-radar-meta mt-0.5 text-center text-[7px] font-extrabold">آماده</p>
               )}
             </div>
           </motion.div>
@@ -296,20 +296,20 @@ function Radar3({
         {pins.map(({ k, r, state, x, y }) => (
           <HoverTip key={k} text={`${sourceLabel(k)}${r?.error ? `: ${r.error}` : r && r.found > 0 ? ` · ${faNum(r.found)}` : live ? " · در حال جست‌وجو" : ""}`} side="top">
             <span
-              className={`absolute z-10 grid size-7 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full border-2 text-[9px] font-black shadow-md transition-colors ${
-                state === "ok" ? "border-growth/50 bg-growth/20 text-growth-deep dark:bg-growth/25" : state === "fail" ? "border-rose-soft/50 bg-rose-soft/15 text-rose-deep" : "border-vio/40 bg-vio/12 text-vio"
+              className={`absolute z-10 grid size-5 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full border text-[7px] font-black shadow-sm transition-colors ${
+                state === "ok" ? "border-growth/45 bg-growth/18 text-growth-deep" : state === "fail" ? "border-rose-soft/45 bg-rose-soft/12 text-rose-deep" : "border-vio/35 bg-vio/10 text-vio"
               }`}
               style={{ left: `${(x / 220) * 100}%`, top: `${(y / 220) * 100}%` }}
             >
-              {state === "ok" ? faNum(r!.found) : state === "fail" ? <X size={11} strokeWidth={3} /> : <Loader2 size={11} className="animate-spin" />}
+              {state === "ok" ? <Check size={8} strokeWidth={3} /> : state === "fail" ? <X size={8} strokeWidth={3} /> : <Loader2 size={8} className="animate-spin" />}
             </span>
           </HoverTip>
         ))}
       </div>
       {live ? (
-        <p className="mt-1 flex items-center justify-center gap-1 text-[9px] font-extrabold text-vio sm:text-[9.5px]">
-          <Radar size={10} className="shrink-0 opacity-80" />
-          در حال اسکن منابع
+        <p className="pointer-events-none absolute -bottom-3 inset-x-0 flex items-center justify-center gap-0.5 text-[7.5px] font-extrabold text-vio/90">
+          <Radar size={8} className="shrink-0 opacity-75" aria-hidden />
+          اسکن
         </p>
       ) : null}
     </div>
@@ -317,35 +317,33 @@ function Radar3({
 }
 
 /* ---------- تیکر فروشگاه‌ها و برترین‌ها ---------- */
-function Ticker({ p, supplyCount, stageView }: { p: JobProgress; supplyCount: number; stageView: Record<DiscoveryStage, StageProgress> }) {
+function Ticker({ p, stageView }: { p: JobProgress; stageView: Record<DiscoveryStage, StageProgress> }) {
   const showTop = stageView.score.state === "done" && p.top.length > 0;
-  const items = showTop ? [] : [...p.recent].reverse();
+  const items = showTop ? [] : [...p.recent].reverse().slice(0, 4);
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col" aria-live="polite">
-      <h4 className="mb-2 flex shrink-0 flex-wrap items-center gap-1.5 text-[11px] font-black text-navy-deep">
-        {showTop ? <><Sparkles size={12} className="text-vio" /> برترین‌ها تا اینجا</> : <><Radar size={12} className="text-vio" /> سایت‌های یافت‌شده</>}
-        {supplyCount > 0 ? <span className="rounded-full bg-navy/6 px-2 py-0.5 text-[10px] font-extrabold text-navy">{faNum(supplyCount)}</span> : null}
+      <h4 className="mb-1 flex shrink-0 items-center gap-1 text-[9.5px] font-black text-navy-deep">
+        {showTop ? <><Sparkles size={10} className="text-vio" /> برترین‌ها</> : <><Radar size={10} className="text-vio" /> یافت‌شده</>}
       </h4>
-      <ul className="scroll-thin max-h-[min(14rem,38vh)] space-y-1.5 overflow-y-auto overscroll-contain pe-0.5">
+      <ul className="scroll-thin max-h-[min(7.25rem,22vh)] space-y-1 overflow-y-auto overscroll-contain pe-0.5">
         <AnimatePresence initial={false} mode="popLayout">
           {showTop
             ? p.top.map((t, i) => (
-              <motion.li layout key={`top-${t.domain}`} initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.12, duration: 0.3, ease: EASE }}
-                className="flex items-center gap-3 rounded-2xl border border-navy/10 bg-surface/50 px-3 py-1.5">
-                <ScoreRing score={t.score} size={36} stroke={4} />
-                <span className="min-w-0"><span className="block truncate text-[12px] font-extrabold text-navy-deep" dir="auto">{t.name}</span><span className="block truncate text-[10.5px] font-bold text-mist" dir="ltr">{t.domain}</span></span>
+              <motion.li layout key={`top-${t.domain}`} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.08, duration: 0.25, ease: EASE }}
+                className="flex items-center gap-2 rounded-xl border border-navy/8 bg-surface/40 px-2 py-1">
+                <ScoreRing score={t.score} size={28} stroke={3} />
+                <span className="min-w-0"><span className="block truncate text-[10.5px] font-extrabold text-navy-deep" dir="auto">{t.name}</span><span className="block truncate text-[9px] font-bold text-mist" dir="ltr">{t.domain}</span></span>
               </motion.li>
             ))
             : items.map((s) => (
-              <motion.li layout key={s.domain} initial={{ opacity: 0, y: -14, scale: 0.96 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, scale: 0.95 }} transition={{ duration: 0.3, ease: EASE }}
-                className="flex items-center gap-2.5 rounded-2xl border border-navy/10 bg-surface/50 px-3 py-1.5">
-                <span className="grid size-7 shrink-0 place-items-center rounded-full text-[11px] font-black text-white" style={{ background: colorFor(s.domain) }} aria-hidden>{(s.name || s.domain).trim().charAt(0).toUpperCase()}</span>
-                <span className="min-w-0 flex-1"><span className="block truncate text-[12px] font-extrabold text-navy-deep" dir="auto">{s.name || s.domain}</span><span className="block truncate text-[10.5px] font-bold text-mist" dir="ltr">{s.domain}</span></span>
-                <span className="shrink-0 rounded-full bg-navy/6 px-2 py-0.5 text-[9.5px] font-extrabold text-mist">{sourceLabel(s.source)}</span>
+              <motion.li layout key={s.domain} initial={{ opacity: 0, y: -8, scale: 0.98 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, scale: 0.98 }} transition={{ duration: 0.25, ease: EASE }}
+                className="flex items-center gap-2 rounded-xl border border-navy/8 bg-surface/40 px-2 py-1">
+                <span className="grid size-6 shrink-0 place-items-center rounded-full text-[9px] font-black text-white" style={{ background: colorFor(s.domain) }} aria-hidden>{(s.name || s.domain).trim().charAt(0).toUpperCase()}</span>
+                <span className="min-w-0 flex-1"><span className="block truncate text-[10.5px] font-extrabold text-navy-deep" dir="auto">{s.name || s.domain}</span><span className="block truncate text-[9px] font-bold text-mist" dir="ltr">{s.domain}</span></span>
               </motion.li>
             ))}
         </AnimatePresence>
-        {!showTop && items.length === 0 && <li className="rounded-2xl border border-dashed border-navy/15 px-3 py-3 text-center text-[11px] font-bold text-mist">منتظر اولین نتیجه…</li>}
+        {!showTop && items.length === 0 && <li className="rounded-xl border border-dashed border-navy/12 px-2 py-2 text-center text-[9.5px] font-bold text-mist">منتظر نتیجه…</li>}
       </ul>
     </div>
   );
@@ -540,10 +538,12 @@ export function DiscoveryStage({ job, onCancel, cancelling, metricsInParent = fa
     );
   }
 
+  const compact = metricsInParent;
+
   return (
     <motion.section initial={reduce ? false : { opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.3, ease: EASE }} aria-label="پیشرفت زندهٔ کشف"
-      className="relative space-y-4 overflow-hidden rounded-3xl border border-vio/20 bg-gradient-to-b from-vio/[0.06] to-transparent p-4 sm:p-5">
-      <SupplyCounterRow p={p} />
+      className={`relative overflow-hidden rounded-2xl border border-vio/18 bg-gradient-to-b from-vio/[0.05] to-transparent ${compact ? "space-y-2.5 p-3" : "space-y-4 rounded-3xl p-4 sm:p-5"}`}>
+      {!compact ? <SupplyCounterRow p={p} /> : null}
       <header className="flex flex-wrap items-center gap-3">
         <h3 className="flex items-center gap-2 text-[13px] font-black text-navy-deep">
           {live ? <Loader2 size={14} className="animate-spin text-vio" /> : stopped ? <X size={14} className="text-rose-deep" /> : (
@@ -622,10 +622,10 @@ export function DiscoveryStage({ job, onCancel, cancelling, metricsInParent = fa
       </div>
 
       {/* نتایج زنده */}
-      <div className="space-y-2">
-        <div className="flex flex-col items-stretch gap-3 sm:flex-row sm:items-center sm:gap-4">
+      <div className="space-y-1">
+        <div className="flex flex-col items-stretch gap-2 sm:flex-row sm:items-start sm:gap-3">
           <Radar3 keys={keys} runs={runs} deliverable={supply.deliverable} scanPool={supply.uniqueFound} live={live} reduce={reduce} targetFrac={targetFrac} targetRequested={supply.requested} />
-          <Ticker p={p} supplyCount={supply.uniqueFound} stageView={stageView} />
+          <Ticker p={p} stageView={stageView} />
         </div>
         {!live && (
           <p className="text-center text-[10.5px] font-bold text-mist">
