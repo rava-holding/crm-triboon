@@ -3,6 +3,7 @@ import {
   DISCOVERY_ANALYSIS_MODE_LABELS,
   can,
   sanitizeConfig,
+  squashKey,
   type DiscoveryRunFeedItem,
 } from "@triboon/shared";
 import type { AppEnv } from "../context";
@@ -33,18 +34,22 @@ function mapFeedRow(r: {
   };
 }
 
-/** آخرین اجرای هر نیاز — یک ردیف در فهرست اصلی. */
-export function dedupeDiscoveryFeedByRequest(items: DiscoveryRunFeedItem[], limit: number): DiscoveryRunFeedItem[] {
-  const seen = new Set<number>();
+/** آخرین کشف برای هر عنوان نیاز (نام نرمال‌شده) — یک ردیف در فهرست اصلی. */
+export function dedupeDiscoveryFeedForLanding(items: DiscoveryRunFeedItem[], limit: number): DiscoveryRunFeedItem[] {
+  const seen = new Set<string>();
   const out: DiscoveryRunFeedItem[] = [];
   for (const item of items) {
-    if (seen.has(item.requestId)) continue;
-    seen.add(item.requestId);
+    const key = squashKey(item.title);
+    if (seen.has(key)) continue;
+    seen.add(key);
     out.push(item);
     if (out.length >= limit) break;
   }
   return out;
 }
+
+/** @deprecated use dedupeDiscoveryFeedForLanding */
+export const dedupeDiscoveryFeedByRequest = dedupeDiscoveryFeedForLanding;
 
 export async function loadDiscoveryFeed(
   db: Db,
@@ -71,5 +76,5 @@ export async function loadDiscoveryFeed(
     .orderBy(desc(sql`coalesce(${discoveryJobs.finishedAt}, ${discoveryJobs.startedAt})`), desc(discoveryJobs.id))
     .limit(scanLimit);
 
-  return dedupeDiscoveryFeedByRequest(rows.map(mapFeedRow), limit);
+  return dedupeDiscoveryFeedForLanding(rows.map(mapFeedRow), limit);
 }

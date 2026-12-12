@@ -109,35 +109,50 @@ function formatPipelineAddToast(r: LeadBatchResult): { text: string; tone: "succ
   return { text: "موردی اضافه نشد", tone: "info" };
 }
 
-/** ستون‌ها از راست: نام · زمان · کشف‌کننده؛ فضای خالی فقط سمت چپ */
-const DISCOVERY_FEED_GRID =
-  "grid w-full grid-cols-1 gap-x-0 gap-y-0.5 sm:grid-cols-[minmax(0,max-content)_10.5rem_5.25rem_minmax(0,1fr)] sm:items-center sm:gap-x-3";
+function dedupeFeedByTitle(runs: DiscoveryRunFeedItem[]) {
+  const seen = new Set<string>();
+  const out: DiscoveryRunFeedItem[] = [];
+  for (const run of runs) {
+    const key = squashKey(run.title);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(run);
+  }
+  return out;
+}
 
 function DiscoveryFeedRow({ run, onOpen, dimmed }: { run: DiscoveryRunFeedItem; onOpen?: () => void; dimmed?: boolean }) {
   const d = parseJobInstant(run.at);
   const when = d ? fmtPanelJalaliDateTime(d) : "—";
   const who = run.startedByName ?? "سیستم";
+  const open = () => onOpen?.();
   return (
-    <li>
-      <button
-        type="button"
-        onClick={() => onOpen?.()}
-        disabled={!onOpen}
-        className={`${DISCOVERY_FEED_GRID} px-3 py-2.5 text-start transition sm:py-2 ${onOpen ? "hover:bg-vio/6" : "cursor-default opacity-90"} ${dimmed ? "opacity-75" : ""}`}
-      >
-        <span className="max-w-full truncate text-[13px] font-black text-navy-deep sm:max-w-[min(18rem,42vw)]">{run.title}</span>
-        <time dateTime={run.at} className="hidden text-[11px] font-bold tabular-nums text-mist sm:block sm:text-end sm:whitespace-nowrap">
+    <tr
+      className={`border-t border-navy/8 first:border-t-0 ${onOpen ? "cursor-pointer hover:bg-vio/6" : ""} ${dimmed ? "opacity-75" : ""}`}
+      onClick={onOpen ? open : undefined}
+      onKeyDown={onOpen ? (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); } } : undefined}
+      tabIndex={onOpen ? 0 : undefined}
+      role={onOpen ? "button" : undefined}
+    >
+      <th scope="row" className="px-3 py-2.5 text-start align-middle font-normal sm:py-2">
+        <span className="block truncate text-[13px] font-black text-navy-deep">{run.title}</span>
+      </th>
+      <td className="hidden px-3 py-2.5 text-center align-middle sm:table-cell sm:py-2">
+        <time dateTime={run.at} className="whitespace-nowrap text-[11px] font-bold tabular-nums text-mist">
           {when}
         </time>
-        <span className="hidden truncate text-[11px] font-extrabold text-navy/80 sm:block sm:text-end">{who}</span>
-        <span className="hidden min-w-0 sm:block" aria-hidden />
-        <p className="text-[10.5px] font-bold leading-5 text-mist sm:hidden">
+      </td>
+      <td className="hidden px-3 py-2.5 text-end align-middle sm:table-cell sm:py-2">
+        <span className="block truncate text-[11px] font-extrabold text-navy/85">{who}</span>
+      </td>
+      <td colSpan={2} className="px-3 py-2.5 text-end align-middle sm:hidden">
+        <p className="text-[10.5px] font-bold leading-5 text-mist">
           <time dateTime={run.at}>{when}</time>
           <span className="mx-1 text-navy/20" aria-hidden>·</span>
-          <span className="font-extrabold text-navy/80">{who}</span>
+          <span className="font-extrabold text-navy/85">{who}</span>
         </p>
-      </button>
-    </li>
+      </td>
+    </tr>
   );
 }
 
@@ -570,7 +585,7 @@ export default function Discovery() {
     const previewFeed =
       forcePreview
       || (import.meta.env.DEV && (landing.isError || (!landing.isPending && !landing.isError && (landing.data?.runs?.length ?? 0) === 0)));
-    const runs = previewFeed ? DISCOVERY_FEED_PREVIEW_RUNS : (landing.data?.runs ?? []);
+    const runs = dedupeFeedByTitle(previewFeed ? DISCOVERY_FEED_PREVIEW_RUNS : (landing.data?.runs ?? []));
     const qNorm = feedQ.trim().toLowerCase();
     const filteredRuns = qNorm
       ? runs.filter((run) => {
@@ -600,48 +615,53 @@ export default function Discovery() {
                 نمایش نمونه (دادهٔ آزمایشی — برای دادهٔ واقعی API را درست کنید یا <span className="text-mist">feedDemo=0</span>)
               </p>
             )}
-            <div className="overflow-hidden rounded-2xl border border-navy/8 bg-panel/35" dir="rtl">
-              {filteredRuns.length > 0 && (
-                <div
-                  className={`${DISCOVERY_FEED_GRID} border-b border-navy/8 px-3 py-2 text-[10px] font-black text-mist/95`}
-                  aria-hidden
-                >
-                  <span>نام نیاز</span>
-                  <span className="hidden text-end sm:block">تاریخ</span>
-                  <span className="hidden text-end sm:block">کشف‌کننده</span>
-                  <span className="hidden sm:block" />
-                </div>
-              )}
-              <ol className="divide-y divide-navy/8">
-              {filteredRuns.length > 0 ? (
-                filteredRuns.map((run) => (
-                  <DiscoveryFeedRow
-                    key={run.jobId}
-                    run={run}
-                    onOpen={() => (run.requestId > 0 ? pick(String(run.requestId)) : undefined)}
-                    dimmed={previewFeed && run.requestId <= 0}
-                  />
-                ))
-              ) : (
-                <li className="px-4 py-6 text-[12px] font-bold leading-7 text-mist">
-                  {runs.length === 0 ? (
-                    <>
-                      هنوز اجرای کشفی ثبت نشده.
-                      {" "}
-                      <Link to="/request" className="text-vio hover:underline">نیاز</Link>
-                      {" "}
-                      باز کنید و «شروع کشف» بزنید، یا
-                      {" "}
-                      <Link to="/request#new" className="text-vio hover:underline">نیاز جدید</Link>
-                      {" "}
-                      ثبت کنید.
-                    </>
+            <div className="overflow-x-auto overflow-y-hidden rounded-2xl border border-navy/8 bg-panel/35">
+              <table className="w-full min-w-[20rem] table-fixed border-collapse">
+                <colgroup>
+                  <col className="w-[34%]" />
+                  <col className="w-[46%]" />
+                  <col className="w-[20%]" />
+                </colgroup>
+                <thead className="hidden border-b border-navy/8 sm:table-header-group">
+                  <tr className="text-[10px] font-black text-mist">
+                    <th scope="col" className="px-3 py-2 text-start font-black">نام نیاز</th>
+                    <th scope="col" className="px-3 py-2 text-center font-black">تاریخ</th>
+                    <th scope="col" className="px-3 py-2 text-end font-black">کشف‌کننده</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredRuns.length > 0 ? (
+                    filteredRuns.map((run) => (
+                      <DiscoveryFeedRow
+                        key={run.jobId}
+                        run={run}
+                        onOpen={() => (run.requestId > 0 ? pick(String(run.requestId)) : undefined)}
+                        dimmed={previewFeed && run.requestId <= 0}
+                      />
+                    ))
                   ) : (
-                    "با این جستجو کشفی پیدا نشد."
+                    <tr>
+                      <td colSpan={3} className="px-4 py-6 text-[12px] font-bold leading-7 text-mist">
+                        {runs.length === 0 ? (
+                          <>
+                            هنوز اجرای کشفی ثبت نشده.
+                            {" "}
+                            <Link to="/request" className="text-vio hover:underline">نیاز</Link>
+                            {" "}
+                            باز کنید و «شروع کشف» بزنید، یا
+                            {" "}
+                            <Link to="/request#new" className="text-vio hover:underline">نیاز جدید</Link>
+                            {" "}
+                            ثبت کنید.
+                          </>
+                        ) : (
+                          "با این جستجو کشفی پیدا نشد."
+                        )}
+                      </td>
+                    </tr>
                   )}
-                </li>
-              )}
-              </ol>
+                </tbody>
+              </table>
             </div>
           </>
         )}
