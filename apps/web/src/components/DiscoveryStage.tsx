@@ -143,7 +143,8 @@ function sourcePinState(r: { found: number; error: string | null } | undefined, 
 function Radar3({
   keys,
   runs,
-  found,
+  deliverable,
+  scanPool,
   live,
   reduce,
   targetFrac,
@@ -151,25 +152,28 @@ function Radar3({
 }: {
   keys: string[];
   runs: Map<string, { found: number; error: string | null }>;
-  found: number;
+  /** تعداد بررسی‌شده که قرار است در نتیجه نشان داده شود */
+  deliverable: number;
+  /** فقط برای بلیپ‌های تزئینی رادار؛ به کاربر نمایش داده نمی‌شود */
+  scanPool: number;
   live: boolean;
   reduce: boolean;
   targetFrac?: number | null;
   targetRequested?: number;
 }) {
   const ringPct = targetFrac != null && targetFrac > 0 ? Math.min(1, targetFrac) : null;
-  const prevFound = useRef(found);
+  const prevDeliverable = useRef(deliverable);
   const [hitPulse, setHitPulse] = useState(false);
   useEffect(() => {
-    if (reduce || found <= prevFound.current) {
-      prevFound.current = found;
+    if (reduce || deliverable <= prevDeliverable.current) {
+      prevDeliverable.current = deliverable;
       return;
     }
     setHitPulse(true);
     const t = setTimeout(() => setHitPulse(false), 700);
-    prevFound.current = found;
+    prevDeliverable.current = deliverable;
     return () => clearTimeout(t);
-  }, [found, reduce]);
+  }, [deliverable, reduce]);
 
   const pins = useMemo(() => {
     const visible = keys
@@ -185,18 +189,19 @@ function Radar3({
   }, [keys, runs, live]);
 
   const blips = useMemo(() => {
-    const n = Math.min(7, found);
+    const n = Math.min(7, scanPool);
     if (n <= 0) return [];
     return Array.from({ length: n }, (_, i) => {
       const a = ((i * 1.618033988749895) % 1) * Math.PI * 2 - Math.PI / 2;
       const dist = 28 + (i % 4) * 12 + (i % 2) * 6;
       return { id: i, cx: RADAR_C + Math.cos(a) * dist, cy: RADAR_C + Math.sin(a) * dist };
     });
-  }, [found]);
-
-  const aria = `سایت یافت‌شده: ${faNum(found)}${targetRequested ? `، هدف ذخیره ${faNum(targetRequested)}` : ""}`;
+  }, [scanPool]);
 
   const showTarget = targetRequested != null && targetRequested > 0;
+  const aria = showTarget
+    ? `آماده برای نمایش: ${faNum(deliverable)} از ${faNum(targetRequested)}`
+    : `آماده برای نمایش: ${faNum(deliverable)}`;
 
   return (
     <div className="discovery-radar relative mx-auto size-[152px] shrink-0 sm:size-[184px]" role="img" aria-label={aria}>
@@ -267,7 +272,7 @@ function Radar3({
         )}
         <div className="absolute inset-0 grid place-items-center">
           <motion.div
-            key={found}
+            key={deliverable}
             initial={reduce ? false : { scale: 1.08 }}
             animate={{ scale: 1 }}
             transition={{ duration: 0.4, ease: EASE }}
@@ -276,15 +281,15 @@ function Radar3({
           >
             <div className="flex w-[88%] flex-col items-center justify-center">
               <div className="discovery-radar-count text-[clamp(1.65rem,4.5vw,1.95rem)] font-black leading-none tracking-tight tabular-nums">
-                <CountUp value={found} />
+                <CountUp value={deliverable} />
               </div>
-              <p className="discovery-radar-meta mt-1 text-center text-[8.5px] font-extrabold leading-[1.35] sm:text-[9px]">سایت یافت‌شده</p>
               {showTarget ? (
-                <p className="mt-0.5 text-center text-[8px] font-bold leading-snug sm:text-[8.5px]">
-                  <span className="discovery-radar-target-label">هدف در صف:</span>{" "}
-                  <span className="discovery-radar-target-num font-black">{faNum(targetRequested)}</span>
+                <p className="discovery-radar-meta mt-1 text-center text-[8.5px] font-extrabold leading-[1.35] sm:text-[9px]">
+                  از <span className="discovery-radar-target-num font-black">{faNum(targetRequested)}</span> درخواستی
                 </p>
-              ) : null}
+              ) : (
+                <p className="discovery-radar-meta mt-1 text-center text-[8.5px] font-extrabold leading-[1.35] sm:text-[9px]">آمادهٔ نمایش</p>
+              )}
             </div>
           </motion.div>
         </div>
@@ -582,6 +587,19 @@ export function DiscoveryStage({ job, onCancel, cancelling, metricsInParent = fa
         </motion.div>
       </div>
 
+      {/* وضعیت مرحلهٔ جاری — بالای قطار تا بدون اسکرول دیده شود */}
+      <AnimatePresence mode="wait" initial={false}>
+        <Detail
+          key={shown}
+          stage={shown}
+          st={stageView[shown]}
+          progress={p}
+          elapsedMs={elapsed}
+          runContext={p.runContext}
+          expanded={pinned === shown}
+        />
+      </AnimatePresence>
+
       {/* قطار مرحله‌ها */}
       <div className="relative">
         <ol className="grid grid-cols-4 gap-y-4 sm:[grid-template-columns:repeat(var(--n),minmax(0,1fr))]" style={{ "--n": visible.length } as React.CSSProperties}>
@@ -603,23 +621,12 @@ export function DiscoveryStage({ job, onCancel, cancelling, metricsInParent = fa
         </ol>
       </div>
 
-      {/* نتایج زنده + وضعیت مرحلهٔ جاری */}
+      {/* نتایج زنده */}
       <div className="space-y-2">
         <div className="flex flex-col items-stretch gap-3 sm:flex-row sm:items-center sm:gap-4">
-          <Radar3 keys={keys} runs={runs} found={supply.uniqueFound} live={live} reduce={reduce} targetFrac={targetFrac} targetRequested={supply.requested} />
+          <Radar3 keys={keys} runs={runs} deliverable={supply.deliverable} scanPool={supply.uniqueFound} live={live} reduce={reduce} targetFrac={targetFrac} targetRequested={supply.requested} />
           <Ticker p={p} supplyCount={supply.uniqueFound} stageView={stageView} />
         </div>
-        <AnimatePresence mode="wait" initial={false}>
-          <Detail
-            key={shown}
-            stage={shown}
-            st={stageView[shown]}
-            progress={p}
-            elapsedMs={elapsed}
-            runContext={p.runContext}
-            expanded={pinned === shown}
-          />
-        </AnimatePresence>
         {!live && (
           <p className="text-center text-[10.5px] font-bold text-mist">
             {faNum(doneCount)} از {faNum(visible.length)} مرحله انجام شد

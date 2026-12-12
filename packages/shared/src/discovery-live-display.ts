@@ -1,10 +1,19 @@
 import { type DiscoveryStage, type JobProgress, type StageProgress, normalizeProgress } from "./progress";
 
+/** تعداد واقعاً پردازش‌شده که در نتیجهٔ کشف به کاربر نشان داده می‌شود (معمولاً ذخیره در صف). */
+export function discoveryDeliverableCount(p: JobProgress): number {
+  const norm = normalizeProgress(p);
+  const c = norm.counts;
+  const saved = c.saved ?? norm.outcome?.saved;
+  return saved != null ? Math.max(0, saved) : 0;
+}
+
 /** تعداد سایت/دامنهٔ یکتای یافت‌شده در جست‌وجو (نه ذخیره‌شده یا رتبه‌بندی‌شده). */
 export function discoverySupplyMetrics(p: JobProgress): {
   uniqueFound: number;
   saved: number | undefined;
   requested: number | undefined;
+  deliverable: number;
 } {
   const norm = normalizeProgress(p);
   const c = norm.counts;
@@ -19,6 +28,7 @@ export function discoverySupplyMetrics(p: JobProgress): {
     uniqueFound,
     saved: saved ?? undefined,
     requested: requested ?? undefined,
+    deliverable: discoveryDeliverableCount(p),
   };
 }
 
@@ -59,7 +69,7 @@ export function discoveryStagesSequentialGate(
 
 /** پیشرفت نسبت به سقف درخواستی؛ بیش از ۱۰۰٪ برای حلقه clamp می‌شود. */
 export function discoveryTargetFraction(p: JobProgress): number | null {
-  const { uniqueFound, requested } = discoverySupplyMetrics(p);
+  const { deliverable, requested } = discoverySupplyMetrics(p);
   if (requested == null || requested <= 0) return null;
-  return Math.min(1, uniqueFound / requested);
+  return Math.min(1, deliverable / requested);
 }

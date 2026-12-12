@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { ExternalLink } from "lucide-react";
 import type {
   BrokenLinkOutcome,
   SeoAnalysisReport,
@@ -16,22 +17,82 @@ const KIND_LABEL: Record<SeoDataKind, string> = {
   unavailable: "ناموجود",
 };
 
+const KIND_HINT: Record<SeoDataKind, string> = {
+  documented: "مستقیماً از HTML یا جست‌وجوی ثبت‌شده",
+  inferred: "برآورد سیستم؛ برای تصمیم نهایی بازبینی دستی توصیه می‌شود",
+  unavailable: "هنوز داده‌ای جمع نشده",
+};
+
 const KIND_CLASS: Record<SeoDataKind, string> = {
   documented: "text-navy/85",
   inferred: "text-vio/90",
   unavailable: "text-mist",
 };
 
-function Row({ label, field, children }: { label: string; field?: SeoField<unknown>; children?: ReactNode }) {
+function siteOrigin(domain: string | null | undefined): string | null {
+  if (!domain?.trim()) return null;
+  const host = domain.trim().replace(/^https?:\/\//i, "").replace(/\/.*$/, "");
+  return host ? `https://${host}` : null;
+}
+
+function prettyPath(path: string): string {
+  let p = path;
+  try { p = decodeURIComponent(path); } catch { /* خام */ }
+  const oneLine = p.replace(/\s+/g, " ");
+  if (oneLine.length <= 80) return oneLine;
+  return `${oneLine.slice(0, 42)}…${oneLine.slice(-28)}`;
+}
+
+function absoluteUrl(origin: string | null, pathOrUrl: string): string | null {
+  if (!pathOrUrl.trim()) return null;
+  if (/^https?:\/\//i.test(pathOrUrl.trim())) return pathOrUrl.trim();
+  if (!origin) return null;
+  try {
+    return new URL(pathOrUrl.startsWith("/") ? pathOrUrl : `/${pathOrUrl}`, origin).href;
+  } catch {
+    return null;
+  }
+}
+
+function ExternalHref({ href, children, className }: { href: string; children: ReactNode; className?: string }) {
+  return (
+    <a href={href} target="_blank" rel="noopener noreferrer" dir="ltr" className={`inline-flex max-w-full items-center gap-1 break-all text-vio hover:underline ${className ?? ""}`}>
+      <ExternalLink size={11} className="shrink-0 opacity-80" aria-hidden />
+      {children}
+    </a>
+  );
+}
+
+function PathLinkList({ origin, paths, emptyLabel }: { origin: string | null; paths: string[]; emptyLabel?: string }) {
+  if (!paths.length) return emptyLabel ? <p className="text-[10px] font-bold text-mist">{emptyLabel}</p> : null;
+  return (
+    <ul className="mt-1 space-y-1.5">
+      {paths.map((path) => {
+        const href = absoluteUrl(origin, path);
+        const label = prettyPath(path);
+        return (
+          <li key={path} className="text-[10px] font-extrabold">
+            {href ? <ExternalHref href={href}>{label}</ExternalHref> : <span dir="ltr" className="break-all text-navy/85">{label}</span>}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+function Row({ label, field, children, hint }: { label: string; field?: SeoField<unknown>; children?: ReactNode; hint?: string }) {
   const kind = field?.kind ?? "documented";
   return (
-    <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 border-b border-navy/5 py-1.5 text-[10.5px]">
-      <span className="font-bold text-mist">{label}</span>
-      <div className={`min-w-0 flex-1 text-left font-extrabold ${KIND_CLASS[kind]}`} dir="auto">
-        {children ?? (field?.value != null && field.value !== "" ? String(field.value) : "—")}
-        <span className="mr-1.5 text-[9.5px] font-bold text-mist">({KIND_LABEL[kind]})</span>
-        {field?.note && <p className="mt-0.5 text-[9.5px] font-bold leading-4 text-mist">{field.note}</p>}
+    <div className="border-b border-navy/5 py-2 text-[10.5px]">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
+        <span className="font-bold text-mist">{label}</span>
+        <div className={`ms-auto min-w-0 max-w-full text-left font-extrabold ${KIND_CLASS[kind]}`} dir="auto">
+          {children ?? (field?.value != null && field.value !== "" ? String(field.value) : "—")}
+        </div>
       </div>
+      <p className="mt-0.5 text-[9px] font-bold leading-4 text-mist/90">
+        <span className="text-vio/80">[{KIND_LABEL[kind]}]</span> {field?.note?.trim() || hint || KIND_HINT[kind]}
+      </p>
     </div>
   );
 }
@@ -57,25 +118,25 @@ function BrokenLinkCheckBlock({ check }: { check: SeoBrokenLinkCheckField }) {
   return (
     <div className="space-y-2 rounded-xl border border-navy/8 bg-surface/40 px-3 py-2">
       {check.note && <p className="text-[9.5px] font-bold text-mist">{check.note}</p>}
-      <Row label="نوع داده" field={{ value: "مستند", kind: check.kind }} />
+      <Row label="نوع داده" field={{ value: "مستند", kind: check.kind }} hint="نتیجهٔ پروب مستقیم روی لینک‌های نمونه" />
       <Row label="زمان نمونه‌گیری" field={{ value: v.sampledAt, kind: check.kind }}>
         {new Date(v.sampledAt).toLocaleString("fa-IR")}
       </Row>
-      <Row label="لینک‌های بررسی‌شده" field={{ value: v.checkedCount, kind: check.kind }}>{faNum(v.checkedCount)}</Row>
-      <Row label="خراب تأیید‌شده" field={{ value: v.confirmedBrokenCount, kind: check.kind }}>
+      <Row label="لینک‌های بررسی‌شده" field={{ value: v.checkedCount, kind: check.kind }} hint="حداکثر ۵ لینک داخلی از صفحهٔ اصلی">{faNum(v.checkedCount)}</Row>
+      <Row label="خراب تأیید‌شده" field={{ value: v.confirmedBrokenCount, kind: check.kind }} hint="فقط خطاهای قطعی؛ ریدایرکت یا خطای موقت جدا شمرده می‌شوند">
         {faNum(v.confirmedBrokenCount)}
         {v.confirmedBrokenCount === 0 && (
-          <span className="mr-1 text-[9px] font-bold text-mist"> (صفر به‌معنی سلامت کل سایت نیست)</span>
+          <span className="mr-1 text-[9px] font-bold text-mist"> (صفر یعنی در این نمونه خرابی ندیدیم، نه تضمین کل سایت)</span>
         )}
       </Row>
       <p className="text-[9.5px] font-bold leading-4 text-mist/90">{v.sampleNote}</p>
       {v.probes.length > 0 && (
-        <ul className="space-y-1.5 text-[9.5px] font-bold text-navy/90" dir="ltr">
+        <ul className="space-y-2 text-[9.5px] font-bold text-navy/90">
           {v.probes.map((p) => (
-            <li key={`${p.url}-${p.observedAt}`} className="break-all">
-              {p.url}
-              <span className="mr-2 text-mist" dir="rtl">
-                · {BROKEN_OUTCOME_LABEL[p.outcome]}
+            <li key={`${p.url}-${p.observedAt}`}>
+              <ExternalHref href={p.url}>{prettyPath(p.url)}</ExternalHref>
+              <span className="mt-0.5 block text-[9px] font-bold text-mist" dir="rtl">
+                {BROKEN_OUTCOME_LABEL[p.outcome]}
                 {p.httpStatus != null ? ` · HTTP ${faNum(p.httpStatus)}` : ""}
               </span>
             </li>
@@ -102,15 +163,17 @@ function TechnicalEnhanceBlock({ enhance }: { enhance: SeoTechnicalEnhanceField 
           : `${faNum(v.redirectCount)} پرش${v.redirectLoop ? " · حلقه" : ""}${v.redirectChainLong ? " · زنجیرهٔ طولانی" : ""}`}
       </Row>
       {redirectKind === "documented" && v.redirectHops.length > 1 && (
-        <ul className="text-[9.5px] font-bold leading-4 text-mist" dir="ltr">
+        <ul className="text-[9.5px] font-bold leading-4 text-mist">
           {v.redirectHops.map((h, i) => (
-            <li key={`${h.url}-${i}`}>{faNum(h.status)} → {h.url}</li>
+            <li key={`${h.url}-${i}`}>
+              {faNum(h.status)} → <ExternalHref href={h.url}>{prettyPath(h.url)}</ExternalHref>
+            </li>
           ))}
         </ul>
       )}
       {v.canonicalDetail.value && (
         <Row label="آدرس کانونیکال" field={v.canonicalDetail}>
-          {v.canonicalDetail.value.hrefs.join(" · ") || "—"}
+          {v.canonicalDetail.value.hrefs.map((h) => prettyPath(h)).join(" · ") || "—"}
           {v.canonicalDetail.value.crossDomain ? " · بین‌دامنه‌ای" : ""}
           {v.canonicalDetail.value.multiple ? " · چندگانه" : ""}
         </Row>
@@ -144,11 +207,12 @@ function TechnicalEnhanceBlock({ enhance }: { enhance: SeoTechnicalEnhanceField 
   );
 }
 
-function Section({ title, children }: { title: string; children: ReactNode }) {
+function Section({ title, subtitle, children }: { title: string; subtitle?: string; children: ReactNode }) {
   return (
     <div>
-      <h5 className="mb-1.5 text-[10.5px] font-black text-navy-deep">{title}</h5>
-      <div className="rounded-xl border border-navy/8 bg-surface/40 px-3 py-1">{children}</div>
+      <h5 className="text-[10.5px] font-black text-navy-deep">{title}</h5>
+      {subtitle ? <p className="mt-0.5 text-[9.5px] font-bold leading-5 text-mist">{subtitle}</p> : null}
+      <div className="mt-1.5 rounded-xl border border-navy/8 bg-surface/40 px-3 py-1">{children}</div>
     </div>
   );
 }
@@ -164,25 +228,32 @@ export function BrokenLinkCheckPanel({
   refreshing?: boolean;
   disabled?: boolean;
 }) {
+  const pending = refreshing && !field?.value;
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h4 className="text-[10.5px] font-black tracking-wide text-mist">بررسی لینک‌های داخلی خراب (نمونه‌ای)</h4>
-        {onRefresh && (
+        {onRefresh && field?.value && (
           <button
             type="button"
             disabled={disabled || refreshing}
             onClick={onRefresh}
             className="inline-flex items-center gap-1 rounded-lg border border-navy/12 bg-surface px-2.5 py-1.5 text-[10px] font-extrabold text-navy hover:border-vio/30 disabled:opacity-50"
           >
-            {refreshing ? "…" : field?.value ? "به‌روزرسانی" : "اجرای بررسی"}
+            {refreshing ? "…" : "به‌روزرسانی"}
           </button>
         )}
       </div>
       <p className="text-[9.5px] font-bold leading-5 text-gold-deep">
-        حداکثر ۵ لینک داخلی از صفحهٔ اصلی (اولویت محصول/خدمت/تماس) — صفر مورد خراب به‌معنی سلامت کل سایت نیست.
+        حداکثر ۵ لینک داخلی از صفحهٔ اصلی (اولویت محصول، خدمت و تماس) — روی هر لینک نمونه می‌توانید کلیک کنید.
       </p>
-      {!field && <p className="text-[10.5px] font-bold text-mist">هنوز اجرا نشده — دکمهٔ بالا را بزنید.</p>}
+      {pending && (
+        <p className="flex items-center gap-2 text-[10.5px] font-bold text-vio">
+          <span className="size-3 animate-spin rounded-full border-2 border-vio/30 border-t-vio" aria-hidden />
+          در حال بررسی لینک‌های نمونه…
+        </p>
+      )}
+      {!field?.value && !pending && !refreshing && <p className="text-[10.5px] font-bold text-mist">در صف دریافت خودکار است.</p>}
       {field && <BrokenLinkCheckBlock check={field} />}
     </div>
   );
@@ -203,41 +274,49 @@ export function OpenPageScorePanel({
   const showScore = v?.status === "ok";
   const irDomains = v?.referringDomains.samples.filter((s) => s.domain.endsWith(".ir")) ?? [];
   const otherSamples = v?.referringDomains.samples.filter((s) => !s.domain.endsWith(".ir")) ?? [];
+  const pending = refreshing && !v;
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h4 className="text-[10.5px] font-black tracking-wide text-mist">اعتبار دامنه و دامنه‌های لینک‌دهنده</h4>
-        {onRefresh && (
+        {onRefresh && v && (
           <button
             type="button"
             disabled={disabled || refreshing}
             onClick={onRefresh}
             className="inline-flex items-center gap-1 rounded-lg border border-navy/12 bg-surface px-2.5 py-1.5 text-[10px] font-extrabold text-navy hover:border-vio/30 disabled:opacity-50"
           >
-            {refreshing ? "…" : "تحلیل تکمیلی"}
+            {refreshing ? "…" : "به‌روزرسانی"}
           </button>
         )}
       </div>
       <p className="text-[9.5px] font-bold leading-5 text-gold-deep">
-        این داده‌ها براساس گراف عمومی وب هستند و لزوماً نشان‌دهنده بک‌لینک فعال یا رپورتاژ تأییدشده نیستند.
+        این داده‌ها براساس گراف عمومی وب (Common Crawl) هستند؛ لزوماً بک‌لینک فعال یا رپورتاژ تأییدشده نیستند.
       </p>
       <div className="rounded-xl border border-navy/8 bg-surface/40 px-3 py-1">
-        {!field && <p className="py-2 text-[10.5px] font-bold text-mist">هنوز دریافت نشده — دکمهٔ تحلیل تکمیلی را بزنید.</p>}
-        {field && !v && <p className="py-2 text-[10.5px] font-bold text-mist">{field.note ?? "—"}</p>}
+        {pending && (
+          <p className="flex items-center gap-2 py-2 text-[10.5px] font-bold text-vio">
+            <span className="size-3 animate-spin rounded-full border-2 border-vio/30 border-t-vio" aria-hidden />
+            در حال دریافت دادهٔ اعتبار دامنه…
+          </p>
+        )}
+        {!field && !pending && !refreshing && <p className="py-2 text-[10.5px] font-bold text-mist">در صف دریافت خودکار است.</p>}
+        {field && !v && !pending && <p className="py-2 text-[10.5px] font-bold text-mist">{field.note ?? "—"}</p>}
         {v && (
           <>
             <Row label="منبع" field={{ value: OPS_SOURCE_LABEL, kind: "inferred" }} />
-            <Row label="وضعیت داده" field={field}>{v.status === "not_found" ? "در گراف اخیر یافت نشد" : showScore ? "موجود (تخمینی)" : "—"}</Row>
+            <Row label="وضعیت داده" field={field} hint="اگر در گراف اخیر نباشد، امتیاز صفر یا خالی است">
+              {v.status === "not_found" ? "در گراف اخیر یافت نشد" : showScore ? "موجود (تخمینی)" : "—"}
+            </Row>
             {showScore && (
               <>
-                <Row label="OpenPageScore" field={{ value: v.aggregated.openpageScore, kind: "inferred" }}>
-                  {v.aggregated.openpageScore != null ? `${faNum(v.aggregated.openpageScore)} / ۱۰۰` : "—"}
-                  <span className="mr-1 block text-[9px] font-bold text-mist">میانگین ۴ انتشار اخیر</span>
+                <Row label="OpenPageScore (میانگین)" field={{ value: v.aggregated.openpageScore, kind: "inferred" }} hint="میانگین ۴ انتشار اخیر؛ عدد بالاتر ≈ دامنه‌های بیشتر لینک داده‌اند">
+                  {v.aggregated.openpageScore != null ? `${faNum(v.aggregated.openpageScore)} از ۱۰۰` : "—"}
                 </Row>
-                <Row label="آخرین انتشار (OPS)" field={{ value: v.latest.openpageScore, kind: "inferred" }}>
-                  {v.latest.openpageScore != null ? `${faNum(v.latest.openpageScore)} / ۱۰۰` : "—"}
+                <Row label="آخرین انتشار" field={{ value: v.latest.openpageScore, kind: "inferred" }}>
+                  {v.latest.openpageScore != null ? `${faNum(v.latest.openpageScore)} از ۱۰۰` : "—"}
                 </Row>
-                <Row label="دامنه‌های لینک‌دهنده (آخرین انتشار)" field={{ value: v.latest.domainsIn, kind: "inferred" }}>
+                <Row label="تعداد دامنهٔ لینک‌دهنده" field={{ value: v.latest.domainsIn, kind: "inferred" }} hint="تخمین از آخرین انتشار OPS">
                   {v.latest.domainsIn != null ? faNum(v.latest.domainsIn) : "—"}
                 </Row>
                 <Row label="نسخه دیتاست" field={{ value: v.datasetVersion, kind: "inferred" }}>{v.datasetVersion ?? "—"}</Row>
@@ -247,10 +326,10 @@ export function OpenPageScorePanel({
                 {v.referringDomains.samples.length > 0 && (
                   <div className="border-t border-navy/8 py-2">
                     <p className="text-[10px] font-black text-mist">نمونه دامنه‌های لینک‌دهنده (قدرت‌مند در گراف)</p>
-                    <ul className="mt-1 space-y-1 text-[9.5px] font-bold text-navy/90" dir="ltr">
+                    <ul className="mt-1 space-y-1 text-[9.5px] font-bold text-navy/90">
                       {[...irDomains, ...otherSamples].slice(0, 12).map((s) => (
-                        <li key={s.domain} className="break-all">
-                          {s.domain}
+                        <li key={s.domain}>
+                          <ExternalHref href={`https://${s.domain}`}>{s.domain}</ExternalHref>
                           {s.openpageScore != null && <span className="mr-2 text-mist" dir="rtl"> · OPS {faNum(s.openpageScore)}</span>}
                           {s.lastSeen && <span className="text-mist" dir="rtl"> · {s.lastSeen}</span>}
                         </li>
@@ -265,7 +344,7 @@ export function OpenPageScorePanel({
                 )}
                 {v.history.length > 0 && (
                   <div className="border-t border-navy/8 py-2">
-                    <p className="text-[10px] font-black text-mist">تاریخچه تعداد لینک‌دهنده</p>
+                    <p className="text-[10px] font-black text-mist">روند تعداد لینک‌دهنده</p>
                     <p className="mt-1 text-[9.5px] font-bold text-navy/85">
                       {v.history.slice(-4).map((h) => `${h.period}: ${h.domainsIn != null ? faNum(h.domainsIn) : "—"}`).join(" · ")}
                     </p>
@@ -281,7 +360,17 @@ export function OpenPageScorePanel({
   );
 }
 
-export function SeoAnalysisPanel({ report, note }: { report: SeoAnalysisReport | null | undefined; note?: string | null }) {
+export function SeoAnalysisPanel({
+  report,
+  note,
+  siteDomain,
+}: {
+  report: SeoAnalysisReport | null | undefined;
+  note?: string | null;
+  /** دامنهٔ فروشگاه برای ساخت لینک کلیکی به صفحات داخلی */
+  siteDomain?: string | null;
+}) {
+  const origin = siteOrigin(siteDomain);
   if (!report && !note) return null;
   if (!report) {
     return (
@@ -292,53 +381,81 @@ export function SeoAnalysisPanel({ report, note }: { report: SeoAnalysisReport |
     );
   }
   const h = report.internal.headings.value;
+  const headingsHint =
+    h?.multipleH1
+      ? "چند تیتر H1 دیده شد — برای سئو معمولاً یک H1 اصلی توصیه می‌شود؛ ممکن است بخشی از اسکریپت یا بنر سایت باشد."
+      : h?.missingH1
+        ? "تیتر H1 در HTML دیده نشد — ممکن است با جاوااسکریپت ساخته شود."
+        : undefined;
   return (
     <div className="space-y-4">
       <h4 className="text-[10.5px] font-black tracking-wide text-mist">تحلیل سئو</h4>
       <p className="text-[9.5px] font-bold leading-5 text-mist">
-        برچسب «مستند» یعنی از HTML یا جست‌وجوی ثبت‌شده؛ «تخمینی» استنباط سیستم است؛ «ناموجود» یعنی هنوز داده‌ای جمع نشده.
+        هر ردیف: مقدار خوانده‌شده از سایت + برچسب کیفیت داده. «مستند» = از HTML همین اجرا؛ برای مسیرها می‌توانید مستقیماً باز کنید.
       </p>
       {report.reason && <p className="text-[10.5px] font-bold text-gold-deep">{report.reason}</p>}
-      <Section title="سئوی داخلی">
-        <Row label="عنوان (Title)" field={report.internal.title} />
-        <Row label="Meta Description" field={report.internal.metaDescription} />
-        <Row label="تیترها" field={report.internal.headings}>
+      <Section title="سئوی داخلی (On-Page)" subtitle="فقط صفحهٔ اصلی در زمان کشف خوانده شده؛ زیرصفحه‌ها در شمار لینک‌ها دیده می‌شوند.">
+        <Row label="عنوان صفحه (Title)" field={report.internal.title} hint="همان &lt;title&gt; در HTML — در تب مرورگر دیده می‌شود" />
+        <Row label="توضیح متا (Meta Description)" field={report.internal.metaDescription} hint="متن کوتاه زیر عنوان در نتایج گوگل؛ خالی بودن فرصت از دست‌رفته است" />
+        <Row label="تیترهای صفحه" field={report.internal.headings} hint={headingsHint}>
           {h ? (
-            <span>
-              H1: {h.h1.length ? h.h1.join(" · ") : "ندارد"}
-              {h.multipleH1 ? " (چند H1)" : ""}
-              {h.h2.length ? ` · H2: ${h.h2.slice(0, 3).join("، ")}` : ""}
-              {h.h3Count ? ` · H3: ${faNum(h.h3Count)}` : ""}
+            <span className="block text-left">
+              <span className="block">H1: {h.h1.length ? h.h1.join(" · ") : "ندارد"}</span>
+              {h.h2.length > 0 && <span className="mt-1 block text-[10px] font-bold text-navy/80">H2 (نمونه): {h.h2.slice(0, 4).join(" · ")}</span>}
+              {h.h3Count ? <span className="mt-0.5 block text-[9.5px] text-mist">تعداد H3: {faNum(h.h3Count)}</span> : null}
             </span>
           ) : "—"}
         </Row>
-        <Row label="حجم متن (کلمه)" field={report.internal.wordCount}>{report.internal.wordCount.value != null ? faNum(report.internal.wordCount.value) : "—"}</Row>
-        <Row label="لینک داخلی" field={report.internal.internalLinks}>{report.internal.internalLinks.value != null ? faNum(report.internal.internalLinks.value) : "—"}</Row>
+        <Row label="حجم متن (کلمه)" field={report.internal.wordCount} hint="تخمین از متن قابل‌دید در HTML (بدون اسکریپت)">
+          {report.internal.wordCount.value != null ? faNum(report.internal.wordCount.value) : "—"}
+        </Row>
+        <Row label="لینک داخلی" field={report.internal.internalLinks} hint="همهٔ لینک‌های همین دامنه در صفحهٔ اصلی">{report.internal.internalLinks.value != null ? faNum(report.internal.internalLinks.value) : "—"}</Row>
         <Row label="لینک خارجی" field={report.internal.externalLinks}>{report.internal.externalLinks.value != null ? faNum(report.internal.externalLinks.value) : "—"}</Row>
-        {(report.internal.commercialPaths.value?.length ?? 0) > 0 && <Row label="صفحات تجاری" field={report.internal.commercialPaths}>{report.internal.commercialPaths.value!.join("، ")}</Row>}
-        {(report.internal.productPaths.value?.length ?? 0) > 0 && <Row label="محصولات" field={report.internal.productPaths}>{report.internal.productPaths.value!.join("، ")}</Row>}
-        {(report.internal.servicePaths.value?.length ?? 0) > 0 && <Row label="خدمات" field={report.internal.servicePaths}>{report.internal.servicePaths.value!.join("، ")}</Row>}
+        {(report.internal.commercialPaths.value?.length ?? 0) > 0 && (
+          <PathGroup label="صفحات تجاری (مسیر)">
+            <PathLinkList origin={origin} paths={report.internal.commercialPaths.value!} />
+          </PathGroup>
+        )}
+        {(report.internal.productPaths.value?.length ?? 0) > 0 && (
+          <PathGroup label="صفحات محصول (مسیر)">
+            <PathLinkList origin={origin} paths={report.internal.productPaths.value!} />
+          </PathGroup>
+        )}
+        {(report.internal.servicePaths.value?.length ?? 0) > 0 && (
+          <PathGroup label="صفحات خدمات (مسیر)">
+            <PathLinkList origin={origin} paths={report.internal.servicePaths.value!} />
+          </PathGroup>
+        )}
       </Section>
-      <Section title="سئوی تکنیکال">
-        <Row label="HTTP" field={report.technical.httpStatus}>{report.technical.httpStatus.value != null ? faNum(report.technical.httpStatus.value) : "—"}</Row>
+      <Section title="سئوی تکنیکال" subtitle="وضعیت سرور و تگ‌های پایهٔ همان صفحهٔ اصلی.">
+        <Row label="کد HTTP" field={report.technical.httpStatus}>{report.technical.httpStatus.value != null ? faNum(report.technical.httpStatus.value) : "—"}</Row>
         <Row label="زمان دریافت HTML" field={report.technical.htmlFetchMs}>{report.technical.htmlFetchMs.value != null ? `${faNum(report.technical.htmlFetchMs.value)} ms` : "—"}</Row>
         <Row label="robots.txt" field={report.technical.robotsTxt}>
           {report.technical.robotsTxt.value
-            ? (report.technical.robotsTxt.value.disallowRoot ? "Disallow: / (کل سایت)" : "بدون مسدودیت کل")
+            ? (report.technical.robotsTxt.value.disallowRoot ? "Disallow: / (کل سایت برای ربات‌ها بسته)" : "محدودیت کل سطح ریشه دیده نشد")
             : "—"}
         </Row>
         <Row label="Sitemap" field={report.technical.sitemap}>
-          {report.technical.sitemap.value?.url
-            ? `${report.technical.sitemap.value.reachable ? "در دسترس" : "ناموفق"} — ${report.technical.sitemap.value.url}`
-            : "—"}
+          {report.technical.sitemap.value?.url ? (
+            report.technical.sitemap.value.reachable ? (
+              <ExternalHref href={report.technical.sitemap.value.url}>{prettyPath(report.technical.sitemap.value.url)}</ExternalHref>
+            ) : (
+              <span>{prettyPath(report.technical.sitemap.value.url)} (در دسترس نبود)</span>
+            )
+          ) : "یافت نشد"}
         </Row>
-        <Row label="Canonical" field={report.technical.canonical} />
+        <Row label="Canonical" field={report.technical.canonical}>
+          {report.technical.canonical.value ? (
+            absoluteUrl(origin, report.technical.canonical.value)
+              ? <ExternalHref href={absoluteUrl(origin, report.technical.canonical.value)!}>{prettyPath(report.technical.canonical.value)}</ExternalHref>
+              : prettyPath(report.technical.canonical.value)
+          ) : "—"}
+        </Row>
         <Row label="Schema" field={report.technical.schemaTypes}>{report.technical.schemaTypes.value?.length ? report.technical.schemaTypes.value.join("، ") : "—"}</Row>
         <Row label="Viewport موبایل" field={report.technical.mobileViewport}>{report.technical.mobileViewport.value === true ? "بله" : report.technical.mobileViewport.value === false ? "خیر" : "—"}</Row>
-        <Row label="PageSpeed (آینده)" field={report.technical.pageSpeedReady}>{report.technical.pageSpeedReady.value ? "آمادهٔ اتصال" : "غیرفعال"}</Row>
         {report.technical.technicalEnhance && <TechnicalEnhanceBlock enhance={report.technical.technicalEnhance} />}
       </Section>
-      <Section title="عملکرد در گوگل">
+      <Section title="عملکرد در گوگل" subtitle="جست‌وجوی واقعی برای کلمات استخراج‌شده از نیاز؛ «نبود در ۱۰ اول» نتیجهٔ منفی مستند است.">
         {report.google.keywords.length === 0 ? (
           <p className="py-2 text-[10.5px] font-bold text-mist">کلمهٔ تجاری استخراج نشد یا جست‌وجو انجام نشد.</p>
         ) : (
@@ -348,24 +465,26 @@ export function SeoAnalysisPanel({ report, note }: { report: SeoAnalysisReport |
                 <span className="text-navy-deep">{k.keyword}</span>
                 {" · "}
                 <span className={KIND_CLASS[k.kind]}>
-                  {k.outcome === "ranked" ? `موقعیت ${faNum(k.observedPosition!)}` : k.outcome === "not_in_serp" ? "در ۱۰ نتیجهٔ اول نبود" : "بررسی نشد"}
-                  ({KIND_LABEL[k.kind]}{k.outcome === "not_in_serp" ? " · منفی" : ""})
+                  {k.outcome === "ranked" ? `رتبهٔ مشاهده‌شده: ${faNum(k.observedPosition!)}` : k.outcome === "not_in_serp" ? "در ۱۰ نتیجهٔ اول نبود" : "بررسی نشد"}
                 </span>
                 <p className="text-[9.5px] font-bold text-mist">{k.note}</p>
               </li>
             ))}
           </ul>
         )}
-        <Row label="ترافیک ارگانیک" field={report.google.organicTraffic} />
+        <Row label="ترافیک ارگانیک" field={report.google.organicTraffic} hint="در این فاز وصل نشده — همیشه خالی" />
       </Section>
-      <Section title="سئوی خارجی">
+      <Section title="سئوی خارجی" subtitle="شمارش از جست‌وجوی بک‌لینک/رپورتاژ؛ با OPS اشتباه گرفته نشود.">
         <Row label="لینک‌دهنده" field={report.external.referringHosts}>{report.external.referringHosts.value != null ? faNum(report.external.referringHosts.value) : "—"}</Row>
         <Row label="رپورتاژ" field={report.external.reportageHosts}>{report.external.reportageHosts.value != null ? faNum(report.external.reportageHosts.value) : "—"}</Row>
         <Row label="دنبال‌شونده" field={report.external.followedHosts}>{report.external.followedHosts.value != null ? faNum(report.external.followedHosts.value) : "—"}</Row>
         {report.external.documented.length > 0 && (
-          <ul className="mt-2 space-y-1 text-[10px] font-bold text-navy/85">
+          <ul className="mt-2 space-y-1.5 text-[10px] font-bold text-navy/85">
             {report.external.documented.map((x) => (
-              <li key={x.label}>• {x.label}{x.url ? <a href={x.url} target="_blank" rel="noopener noreferrer" className="mr-1 text-vio hover:underline" dir="ltr"> لینک</a> : null}</li>
+              <li key={x.label}>
+                {x.label}
+                {x.url ? <> · <ExternalHref href={x.url}>باز کردن</ExternalHref></> : null}
+              </li>
             ))}
           </ul>
         )}
@@ -391,6 +510,15 @@ export function SeoAnalysisPanel({ report, note }: { report: SeoAnalysisReport |
           </ul>
         )}
       </Section>
+    </div>
+  );
+}
+
+function PathGroup({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="border-b border-navy/5 py-2 text-[10.5px]">
+      <p className="font-bold text-mist">{label}</p>
+      {children}
     </div>
   );
 }

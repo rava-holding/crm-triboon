@@ -132,11 +132,18 @@ export async function runCandidateEnrichment(
         { includeGoogle, includeBrandMention: includeGoogle },
       );
       const prev = facts.seoAnalysis as SeoAnalysisReport | undefined;
-      if (report.status !== "error") {
-        facts = { ...facts, seoAnalysis: mergeSeoAnalysisForSections(prev, report, seoToRun) };
-        for (const sid of seoToRun) finish(sid, true);
-      } else {
+      if (report.status === "error") {
         for (const sid of seoToRun) finish(sid, false, report.reason ?? "تحلیل سئو ناموفق بود");
+      } else {
+        facts = { ...facts, seoAnalysis: mergeSeoAnalysisForSections(prev, report, seoToRun) };
+        const partialMsg = report.status === "partial" ? (report.reason ?? "برخی زیربخش‌ها کامل نشد") : undefined;
+        for (const sid of seoToRun) {
+          if (report.status === "partial" && sid === "google_visibility" && !report.google?.keywords?.length) {
+            finish(sid, false, partialMsg ?? "کلمه‌ای در گوگل بررسی نشد");
+          } else {
+            finish(sid, true, partialMsg);
+          }
+        }
       }
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);

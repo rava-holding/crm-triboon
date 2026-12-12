@@ -230,6 +230,7 @@ function assessSection(id: EnrichmentSectionId, ctx: EnrichmentContextInput): En
       const done = profileComplete(ctx.profile, now);
       const pending = ctx.profile?.status === "pending";
       const failed = ctx.profile?.status === "failed";
+      const failNote = ctx.profile?.error?.trim();
       return {
         ...base,
         completeness: done ? "complete" : failed ? "failed" : pending ? "incomplete" : ctx.profile ? "stale" : "not_checked",
@@ -239,7 +240,15 @@ function assessSection(id: EnrichmentSectionId, ctx: EnrichmentContextInput): En
         requiresPaidApproval: !done && !!flags.aiProfileEnabled,
         estimatedRequests: done ? 0 : 1,
         estimatedUsd: !done && flags.aiProfileEnabled ? null : 0,
-        note: flags.crmUnavailable ? "اتصال CRM در این فاز غیرفعال است" : undefined,
+        note: failed && failNote
+          ? failNote
+          : flags.crmUnavailable && done
+            ? "شواهد تازه؛ اتصال CRM در این فاز غیرفعال است"
+            : failed
+              ? "تحقیق شرکت با خطا متوقف شد — دوباره «تحلیل جامع» را بزنید"
+              : !done && !ctx.profile
+                ? "هنوز خلاصهٔ شرکت از سایت/مدل ساخته نشده"
+                : undefined,
         checkedAt: ctx.profile?.updatedAt ?? null,
       };
     }
@@ -258,41 +267,114 @@ function assessSection(id: EnrichmentSectionId, ctx: EnrichmentContextInput): En
     }
     case "on_page_seo": {
       const rep = ctx.seoAnalysis;
-      const ok = rep?.status === "ok" && rep.internal && reportFresh(rep, now);
-      const stale = rep?.status === "ok" && rep.internal && !reportFresh(rep, now);
+      const extra = ctx.seoAnalysisNote?.trim();
+      if (!rep) {
+        return {
+          ...base,
+          completeness: "not_checked",
+          source: "none",
+          costClass: "free_allowed",
+          recoverableFromCache: false,
+          estimatedRequests: 1,
+          estimatedUsd: 0,
+          note: extra || "هنوز عنوان، متا و تیترهای صفحهٔ اصلی استخراج نشده",
+        };
+      }
+      if (rep.status === "error") {
+        return {
+          ...base,
+          completeness: "failed",
+          source: "none",
+          costClass: "free_allowed",
+          recoverableFromCache: false,
+          estimatedRequests: 1,
+          estimatedUsd: 0,
+          checkedAt: rep.analyzedAt ?? null,
+          note: rep.reason?.trim() || extra || "خواندن HTML صفحهٔ اصلی ناموفق بود (دسترسی، robots یا خطای شبکه)",
+        };
+      }
+      if (rep.status === "partial") {
+        return {
+          ...base,
+          completeness: "incomplete",
+          source: "facts",
+          costClass: "free_allowed",
+          recoverableFromCache: false,
+          estimatedRequests: 1,
+          estimatedUsd: 0,
+          checkedAt: rep.analyzedAt ?? null,
+          note: rep.reason?.trim() || extra || "بخشی از On-page استخراج شد؛ برای تکمیل دوباره اجرا کنید",
+        };
+      }
+      const ok = rep.status === "ok" && rep.internal && reportFresh(rep, now);
+      const stale = rep.status === "ok" && rep.internal && !reportFresh(rep, now);
       return {
         ...base,
-        completeness: ok ? "complete" : stale ? "stale" : rep ? "failed" : "not_checked",
-        source: ok || stale ? "facts" : "none",
+        completeness: ok ? "complete" : stale ? "stale" : "incomplete",
+        source: ok || stale || rep.internal ? "facts" : "none",
         costClass: "free_allowed",
         recoverableFromCache: ok,
         estimatedRequests: ok ? 0 : 1,
         estimatedUsd: 0,
-        checkedAt: rep?.analyzedAt ?? null,
+        checkedAt: rep.analyzedAt ?? null,
+        note: stale
+          ? `گزارش On-page قدیمی‌تر از ۳۰ روز است (${rep.analyzedAt?.slice(0, 10) ?? "—"})`
+          : !rep.internal
+            ? "گزارش بدون بخش داخلی — اجرای مجدد توصیه می‌شود"
+            : extra || undefined,
       };
     }
     case "technical_seo": {
       const rep = ctx.seoAnalysis;
-      const ok = rep?.status === "ok" && rep.technical && reportFresh(rep, now);
-      const stale = rep?.status === "ok" && rep.technical && !reportFresh(rep, now);
+      const extra = ctx.seoAnalysisNote?.trim();
+      if (!rep) {
+        return {
+          ...base,
+          completeness: "not_checked",
+          costClass: "free_allowed",
+          estimatedRequests: 1,
+          estimatedUsd: 0,
+          note: "وضعیت HTTP، robots و sitemap هنوز بررسی نشده",
+        };
+      }
+      if (rep.status === "error") {
+        return {
+          ...base,
+          completeness: "failed",
+          costClass: "free_allowed",
+          estimatedRequests: 1,
+          estimatedUsd: 0,
+          checkedAt: rep.analyzedAt ?? null,
+          note: rep.reason?.trim() || extra || "تحلیل تکنیکال ناموفق بود",
+        };
+      }
+      const ok = rep.status === "ok" && rep.technical && reportFresh(rep, now);
+      const stale = rep.status === "ok" && rep.technical && !reportFresh(rep, now);
       return {
         ...base,
-        completeness: ok ? "complete" : stale ? "stale" : rep ? "incomplete" : "not_checked",
-        source: ok || stale ? "facts" : "none",
+        completeness: ok ? "complete" : stale ? "stale" : "incomplete",
+        source: ok || stale ? "facts" : rep.technical ? "facts" : "none",
         costClass: "free_allowed",
+        recoverableFromCache: ok,
         estimatedRequests: ok ? 0 : 1,
         estimatedUsd: 0,
-        checkedAt: rep?.analyzedAt ?? null,
+        checkedAt: rep.analyzedAt ?? null,
+        note: rep.status === "partial"
+          ? (rep.reason?.trim() || "بخشی از شاخص‌های تکنیکال موجود است")
+          : stale
+            ? `گزارش تکنیکال قدیمی است (${rep.analyzedAt?.slice(0, 10) ?? "—"})`
+            : extra || undefined,
       };
     }
     case "google_visibility": {
       const rep = ctx.seoAnalysis;
-      const hasGoogle = !!(rep?.status === "ok" && rep.google?.keywords?.length);
-      const ok = hasGoogle && reportFresh(rep, now);
-      const stale = hasGoogle && !reportFresh(rep, now);
+      const hasGoogle = !!(rep && rep.status !== "error" && rep.google?.keywords?.length);
+      const ok = hasGoogle && rep && reportFresh(rep, now);
+      const stale = hasGoogle && rep && !reportFresh(rep, now);
+      const err = rep?.status === "error";
       return {
         ...base,
-        completeness: ok ? "complete" : stale ? "stale" : "not_checked",
+        completeness: ok ? "complete" : err ? "failed" : stale ? "stale" : hasGoogle ? "incomplete" : "not_checked",
         source: ok || stale ? "facts" : "none",
         costClass: flags.webSearchConfigured ? "paid_api" : "unavailable",
         recoverableFromCache: ok,
@@ -305,7 +387,15 @@ function assessSection(id: EnrichmentSectionId, ctx: EnrichmentContextInput): En
               : null
             : 0,
         checkedAt: rep?.analyzedAt ?? null,
-        note: !flags.webSearchConfigured ? "جست‌وجوی وب پیکربندی نشده" : undefined,
+        note: err
+          ? (rep?.reason?.trim() || "جست‌وجوی گوگل در تحلیل سئو خطا داد")
+          : !flags.webSearchConfigured
+            ? "جست‌وجوی وب پیکربندی نشده"
+            : !hasGoogle && rep?.status === "partial"
+              ? (rep.reason?.trim() || "کلمهٔ تجاری برای گوگل استخراج یا رتبه‌بندی نشد")
+              : !hasGoogle
+                ? "هنوز رتبهٔ کلمات در گوگل ثبت نشده"
+                : undefined,
       };
     }
     case "backlink_evidence": {

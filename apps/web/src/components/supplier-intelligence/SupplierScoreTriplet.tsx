@@ -31,14 +31,14 @@ export function SupplierScoreTriplet({
 
   return (
     <div
-      className="grid grid-cols-3 gap-1 rounded-xl border border-navy/8 bg-surface/40 p-2 sm:gap-2"
+      className={`grid gap-1 rounded-xl border border-navy/8 bg-surface/40 p-2 sm:gap-2 ${seoPhase2 ? "grid-cols-3" : "grid-cols-1"}`}
       role="group"
       aria-label="امتیازهای تأمین‌کننده"
     >
       <div className="flex flex-col items-center gap-0.5 px-0.5">
         <SupplierMetricRing score={needFit.showRing ? needFit.score : null} fallbackLabel={needFit.label} size={ring.main} stroke={ring.stroke} caption="تطابق نیاز" />
       </div>
-      {seoPhase2 && discoveryScores ? (
+      {seoPhase2 ? (
         <>
           <div className="flex flex-col items-center gap-0.5 border-x border-navy/6 px-0.5">
             <SupplierMetricRing score={seo.showRing ? seo.score : null} fallbackLabel={seo.label} size={ring.sub} stroke={ring.stroke - 0.5} caption="سلامت سئو" />
@@ -47,11 +47,7 @@ export function SupplierScoreTriplet({
             <SupplierMetricRing score={sales.showRing ? sales.score : null} fallbackLabel={sales.label} size={ring.sub} stroke={ring.stroke - 0.5} caption="فرصت فروش" />
           </div>
         </>
-      ) : (
-        <div className="col-span-2 flex items-center justify-center px-2 text-center text-[10px] font-bold leading-5 text-mist">
-          تحلیل سئو و فرصت فروش پس از کشف تکمیلی در دسترس است
-        </div>
-      )}
+      ) : null}
     </div>
   );
 }

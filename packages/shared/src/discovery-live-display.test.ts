@@ -29,10 +29,20 @@ describe("discoverySupplyMetrics", () => {
     expect(discoverySupplyMetrics(p).uniqueFound).toBe(22);
   });
 
-  it("shows real count above target while fraction caps at 100%", () => {
+  it("keeps unique found separate from deliverable saved count", () => {
     const p = progress({ counts: { found: 26, fresh: 0, ranked: 26, saved: 24, requested: 20 } });
     expect(discoverySupplyMetrics(p).uniqueFound).toBe(26);
+    expect(discoverySupplyMetrics(p).deliverable).toBe(24);
     expect(discoveryTargetFraction(p)).toBe(1);
+  });
+
+  it("target fraction follows deliverable not internal found pool", () => {
+    const p = progress({ counts: { found: 26, fresh: 20, ranked: 26, requested: 10 } });
+    expect(discoverySupplyMetrics(p).uniqueFound).toBe(26);
+    expect(discoverySupplyMetrics(p).deliverable).toBe(0);
+    expect(discoveryTargetFraction(p)).toBe(0);
+    const saved = progress({ counts: { found: 26, fresh: 0, saved: 6, requested: 10 } });
+    expect(discoveryTargetFraction(saved)).toBeCloseTo(0.6);
   });
 
   it("keeps radar label on unique found", () => {

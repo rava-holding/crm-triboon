@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { History, ListChecks, UserRound, Clock, ChevronLeft } from "lucide-react";
+import { ListChecks, UserRound, Clock, ChevronLeft } from "lucide-react";
 import {
   faNum,
   stageById,
@@ -81,12 +81,6 @@ function HistorySummaryRow({ history, onOpen }: { history: DiscoverySupplierHist
   const when = fmtAt(history.lastWebDiscoveryAt);
   return (
     <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-bold text-mist">
-      <Chip tone="gold">
-        <span className="inline-flex items-center gap-1">
-          <History size={10} aria-hidden />
-          {faNum(history.webDiscoveryCount)} کشف وب
-        </span>
-      </Chip>
       {when && (
         <span className="inline-flex items-center gap-1 text-navy/80">
           <Clock size={10} aria-hidden />

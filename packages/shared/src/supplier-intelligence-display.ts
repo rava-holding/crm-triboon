@@ -141,6 +141,18 @@ export function listPositiveProductEvidence(breakdown: BreakdownItem[] | null | 
 function weakCriterionSummary(b: BreakdownItem): string | null {
   const { category, statusLabel } = classifyCriterionOutcome(b);
   const note = (typeof b.note === "string" ? b.note : "").replace(/\s*\([^)]*\)\s*$/u, "").trim();
+  if (b.kind === "ai" && (category === "unchecked" || category === "insufficient" || /پاسخ هوشمند نیامده/i.test(note))) {
+    return "ارزیابی متن با هوش مصنوعی: هنوز برای این فروشگاه اجرا نشده یا جواب معتبر نرسیده — روی تطابق محصول و دادهٔ سایت تکیه کنید؛ در صورت نیاز «امتیازدهی دوباره» بزنید.";
+  }
+  if (b.kind === "multi_source" && (category === "unchecked" || category === "insufficient" || /یک منبع|تنها/i.test(note))) {
+    return "یافتن در چند منبع: فقط در یک منبع جست‌وجو (مثل ترب یا گوگل) دیده شده — در چند منبع بودن یعنی تصادفی نیست؛ با کشف بعدی یا منابع بیشتر تقویت می‌شود.";
+  }
+  if (b.kind === "seo_activity" && (b.skipped || category === "unchecked" || category === "insufficient")) {
+    if (/تنظیمات|فعال نیست|بررسی نشد/i.test(note)) {
+      return "بک‌لینک و رپورتاژ: در همین کشف بررسی نشده (محدودیت زمان یا خاموش بودن مرحله) — از تب «تحلیل سئو» می‌توانید جست‌وجو یا تکمیل انجام دهید. صفر شواهد ≠ نبود لینک در کل وب.";
+    }
+    return note && note.length > 4 ? `بک‌لینک و رپورتاژ: ${note}` : "بک‌لینک و رپورتاژ: هنوز شواهد کافی در این اجرا ثبت نشده — تکمیل در تب تحلیل سئو ممکن است.";
+  }
   if (b.kind === "crm_history" && b.skipped) {
     if (/اتصال به CRM تریبون برقرار نیست/i.test(note)) {
       return `${b.label}: نیاز به اتصال CRM تریبون — چون اتصال برقرار نیست بررسی نشده`;
@@ -178,12 +190,28 @@ export const ENRICHMENT_COMPLETENESS_LABEL: Record<
   { label: string; hint: string }
 > = {
   complete: { label: "کامل", hint: "شواهد تازه و قابل استفاده" },
-  incomplete: { label: "ناقص", hint: "بخشی از داده موجود است؛ تکمیل مفید است" },
-  stale: { label: "قدیمی", hint: "دادهٔ کش یا گزارش منقضی شده" },
-  not_checked: { label: "بررسی‌نشده", hint: "هنوز در این بخش ارزیابی نشده" },
-  failed: { label: "ناموفق", hint: "آخرین تلاش خطا داد یا نتیجهٔ معتبر نداشت" },
-  unavailable: { label: "غیرفعال", hint: "در تنظیمات یا اتصال فعلی در دسترس نیست" },
+  incomplete: { label: "ناقص", hint: "بخشی از داده موجود است؛ اجرای تکمیل بقیه را پر می‌کند" },
+  stale: { label: "قدیمی", hint: "دادهٔ کش یا گزارش منقضی شده؛ به‌روزرسانی توصیه می‌شود" },
+  not_checked: { label: "بررسی‌نشده", hint: "هنوز برای این بخش کاری انجام نشده" },
+  failed: { label: "خطا در آخرین تلاش", hint: "دلیل دقیق در خط زیر آمده است" },
+  unavailable: { label: "غیرفعال", hint: "در تنظیمات یا حالت کشف فعلی این بخش اجرا نمی‌شود" },
 };
+
+/** توضیح خوانا برای هر ردیف تکمیل — ترکیب وضعیت برنامه و آخرین اجرا */
+export function enrichmentSectionDisplayHint(
+  s: EnrichmentSectionAssessment,
+  run?: import("./candidate-enrichment").EnrichmentSectionRunState | null,
+): string {
+  const base = ENRICHMENT_COMPLETENESS_LABEL[s.completeness];
+  const parts: string[] = [];
+  if (s.note?.trim()) parts.push(s.note.trim());
+  else parts.push(base.hint);
+  if (run?.status === "running") parts.push("هم‌اکنون در حال اجرا…");
+  else if (run?.status === "queued") parts.push("در صف اجرای تکمیل…");
+  if (run?.error?.trim()) parts.push(`پیام سیستم: ${run.error.trim()}`);
+  else if (run?.status === "done" && run.fromCache) parts.push("آخرین بار از کش بازیابی شد (بدون درخواست تازه)");
+  return parts.join(" · ");
+}
 
 export const ENRICHMENT_COST_LABEL: Record<EnrichmentCostClass, string> = {
   from_facts: "از دادهٔ موجود",

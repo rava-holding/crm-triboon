@@ -170,7 +170,8 @@ export function analyzeInternalLinks(html: string, pageUrl: string): ParsedLinkS
     if (h === host) {
       internal++;
       const kind = classifyInternalPath(u.pathname);
-      const path = u.pathname.replace(/\/+$/, "") || "/";
+      let path = u.pathname.replace(/\/+$/, "") || "/";
+      try { path = decodeURIComponent(path); } catch { /* نگه‌داشتن خام */ }
       if (kind === "commercial") commercial.add(path);
       else if (kind === "product") product.add(path);
       else if (kind === "service") service.add(path);

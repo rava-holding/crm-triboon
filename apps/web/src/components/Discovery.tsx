@@ -39,7 +39,6 @@ import { shouldAutoOpenShortageModal, type ShortageJobView } from "@triboon/shar
 import { DiscoverySupplierInsights } from "./DiscoverySupplierInsights";
 import { SupplierIntelligenceProfile } from "./supplier-intelligence/SupplierIntelligenceProfile";
 import { SupplierScoreTriplet } from "./supplier-intelligence/SupplierScoreTriplet";
-import { scoreCoverageFromBreakdown } from "@triboon/shared";
 
 type WebCand = WebState["candidates"][number];
 type AddedCand = WebState["added"][number];
@@ -436,6 +435,21 @@ export default function Discovery() {
     },
     onError: (e) => toast(e instanceof ApiError ? e.message : "بررسی لینک خراب ناموفق بود", "danger"),
   });
+  const autoSeoChecksFor = useRef<string | null>(null);
+  useEffect(() => {
+    if (!detail) { autoSeoChecksFor.current = null; return; }
+    if (detail.kind !== "web" || !requestId) return;
+    const key = detail.key;
+    if (autoSeoChecksFor.current === key) return;
+    const feat = web.data?.features;
+    const c = detail.c;
+    const needOps = feat?.openPageScoreEnabled && !c.openPageScore?.value;
+    const needBroken = feat?.brokenLinkCheckEnabled && !c.brokenLinkCheck?.value;
+    if (!needOps && !needBroken) return;
+    autoSeoChecksFor.current = key;
+    if (needOps && !refreshOpenPageScore.isPending) refreshOpenPageScore.mutate({ candidateId: c.id, refresh: false });
+    if (needBroken && !refreshBrokenLinks.isPending) refreshBrokenLinks.mutate({ candidateId: c.id, refresh: false });
+  }, [detail, requestId, web.data?.features, refreshOpenPageScore, refreshBrokenLinks]);
   const rescore = useMutation({
     mutationFn: () => api<{ rescored: number; hidden: number; profile: string }>(`/discovery/${requestId}/rescore`, { method: "POST", body: { profileId: eff.profile?.id ?? null, refreshAi: false, ...(hasOverrides(overrides) ? { overrides } : {}) } }),
     onSuccess: (r) => { qc.invalidateQueries({ queryKey: ["discovery", requestId] }); toast(`${faNum(r.rescored)} نتیجهٔ وب با «${r.profile}» دوباره امتیاز گرفت${r.hidden ? ` · ${faNum(r.hidden)} مورد زیر حد یا رد‌شده` : ""}`, "success"); },
@@ -851,9 +865,6 @@ export default function Discovery() {
                   ) : it.kind === "internal" ? (
                     <SupplierScoreTriplet legacyScore={it.score} seoPhase2={false} />
                   ) : null}
-                  {it.kind === "web" && it.c.breakdown && scoreCoverageFromBreakdown(it.c.breakdown).lowData && (
-                    <p className="text-[10px] font-bold text-gold-deep">پوشش دادهٔ امتیاز محدود است — جزئیات در نمای امتیازدهی</p>
-                  )}
                   {it.kind !== "rejected" && it.kind !== "hidden" && (
                     <div onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
                       <DiscoverySupplierInsights

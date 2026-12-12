@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2, RefreshCw, Square, CheckSquare } from "lucide-react";
 import {
   ENRICHMENT_COMPLETENESS_LABEL,
   ENRICHMENT_DISCOVERY_ALIGNED_BILLING,
+  enrichmentSectionDisplayHint,
   enrichmentRunPreview,
   enrichmentSectionCostBadge,
   enrichmentSectionSelectableForRun,
@@ -37,6 +38,7 @@ export function CandidateEnrichmentPanel({ requestId, candidateId }: { requestId
   const confirm = useConfirm();
   const qc = useQueryClient();
   const [selected, setSelected] = useState<Set<EnrichmentSectionId>>(new Set());
+  const autoEnrichKey = useRef<string | null>(null);
 
   const status = useQuery({
     queryKey: ["candidate-enrichment", requestId, candidateId],
@@ -153,6 +155,33 @@ export function CandidateEnrichmentPanel({ requestId, candidateId }: { requestId
     onError: (e) => toast(e instanceof ApiError ? e.message : "لغو ناموفق بود", "danger"),
   });
 
+  /** بخش‌های خطا/ناقص/بررسی‌نشده را یک‌بار خودکار در صف می‌گذارد (بدون دیالوگ تأیید). */
+  useEffect(() => {
+    const key = `${requestId}:${candidateId}`;
+    if (!plan || activeRunId || runAuto.isPending || run.isPending) return;
+    if (autoEnrichKey.current === key) return;
+    const st = status.data?.enrichment.sections ?? {};
+    const needsWork = plan.sections.some((s) => {
+      if (s.completeness === "complete" || s.completeness === "unavailable") return false;
+      if (s.completeness === "failed" || s.completeness === "not_checked" || s.completeness === "incomplete" || s.completeness === "stale") return true;
+      return st[s.id]?.status === "failed";
+    });
+    if (!needsWork || !autoSectionIds.length) return;
+    if (autoPreview && !autoPreview.canSubmit && autoPreview.blockReason) return;
+    autoEnrichKey.current = key;
+    runAuto.mutate();
+  }, [
+    plan,
+    activeRunId,
+    autoPreview,
+    autoSectionIds.length,
+    candidateId,
+    requestId,
+    run.isPending,
+    runAuto,
+    status.data?.enrichment.sections,
+  ]);
+
   const startRun = async () => {
     if (!preview?.canSubmit || !plan) return;
     const sections = [...selected];
@@ -233,7 +262,10 @@ export function CandidateEnrichmentPanel({ requestId, candidateId }: { requestId
           const selectable = enrichmentSectionSelectableForRun(s);
           const on = selected.has(s.id);
           const live = sectionRun[s.id];
-          const runState = activeRunId ? runQ.data?.checkpoint?.sectionResults?.[s.id]?.status ?? live?.status : live?.status;
+          const checkpoint = activeRunId ? runQ.data?.checkpoint?.sectionResults?.[s.id] : undefined;
+          const runState = checkpoint?.status ?? live?.status;
+          const runErr = checkpoint?.error ?? live?.error;
+          const hint = enrichmentSectionDisplayHint(s, live);
           return (
             <li key={s.id} className="rounded-lg bg-surface/70 px-2.5 py-2 ring-1 ring-navy/6">
               <div className="flex items-start gap-2">
@@ -255,11 +287,12 @@ export function CandidateEnrichmentPanel({ requestId, candidateId }: { requestId
                     <Chip tone={s.estimatedUsd && s.estimatedUsd > 0 ? "vio" : "mist"}>{enrichmentSectionCostBadge(s)}</Chip>
                     {s.recoverableFromCache && <Chip tone="sky">کش</Chip>}
                   </div>
-                  <p className="mt-0.5 text-[10px] font-bold text-mist">{meta.hint}{s.note ? ` — ${s.note}` : ""}</p>
+                  <p className="mt-0.5 text-[10px] font-bold leading-5 text-mist">{hint}</p>
                   {runState && runState !== "idle" && (
-                    <p className="mt-1 text-[10px] font-extrabold text-vio">
+                    <p className={`mt-1 text-[10px] font-extrabold leading-5 ${runState === "failed" ? "text-rose-deep" : "text-vio"}`}>
                       وضعیت اجرا:{" "}
-                      {({ queued: "در صف", running: "در حال اجرا", done: "انجام شد", failed: "ناموفق", skipped: "رد شد", cancelled: "لغو" } as Record<string, string>)[runState] ?? runState}
+                      {({ queued: "در صف", running: "در حال اجرا", done: "انجام شد", failed: "خطا در اجرا", skipped: "رد شد (از قبل کامل بود)", cancelled: "لغو شد" } as Record<string, string>)[runState] ?? runState}
+                      {runErr?.trim() ? ` — ${runErr.trim()}` : ""}
                     </p>
                   )}
                 </div>
@@ -341,7 +374,7 @@ export function CandidateEnrichmentPanel({ requestId, candidateId }: { requestId
           اجرای انتخابی
         </button>
         <button type="button" disabled={runBusy} onClick={() => void retryFailed()} className="rounded-lg border border-navy/15 px-3 py-2 text-[11px] font-extrabold text-mist hover:text-navy">
-          Retry ناموفق‌ها
+          اجرای دوبارهٔ خطاها
         </button>
         {activeRunId && (
           <button type="button" disabled={cancel.isPending} onClick={() => cancel.mutate()} className="rounded-lg border border-navy/15 px-3 py-2 text-[11px] font-extrabold text-mist hover:text-rose-deep">
