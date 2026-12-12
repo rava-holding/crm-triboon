@@ -178,6 +178,7 @@ export interface CandidateFacts {
   smartSalesRecommendation?: import("./seo-smart-sales").SmartSalesRecommendation | null;
   professionalSalesBrief?: import("./professional-sales-brief").ProfessionalSalesBrief | null;
   professionalSalesBriefSource?: string | null;
+  seoPanelAiReview?: import("./seo-panel-ai-review").SeoPanelAiReview | null;
   /** برچسب منبع داده (فاز ۳؛ وقتی پرچم مربوط روشن بوده) */
   dataSources?: SupplierDataSource[];
   /** اعتبارسنجی نرم ارتباط با نیاز (فاز ۳) */

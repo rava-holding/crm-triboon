@@ -6,6 +6,7 @@ import { attachSeoDiscoveryScores } from "../scoring/seo-discovery-scores";
 import { attachScoreEngineV3ForRanked, isScoringEngineV3Enabled } from "../scoring/attach-score-engine-v3";
 import { attachSeoInsights, type AnalyzeSeoInsightsOpts } from "../scoring/seo-insights";
 import { attachSeoFacts } from "../scoring/seo";
+import { attachSeoPanelAiReviews } from "../scoring/seo-panel-ai-review";
 import { buildFacts, type Ranked, type RawCandidate } from "../scoring/rank";
 import type { BuildFactsOptions } from "../scoring/rank";
 import type { NeedContext } from "../scoring/need";
@@ -138,6 +139,7 @@ export async function runPostRankSeoSupplement(
     signal?: AbortSignal;
     jobNeed: NeedContext;
     buildOpts: BuildFactsOptions;
+    scoringModel?: string;
     log?: (m: string) => void;
     searchDedupe?: JobSearchDedupe;
     onInsightsProgress?: (done: number, total: number, detail?: string) => void;
@@ -186,6 +188,15 @@ export async function runPostRankSeoSupplement(
       jobId, requestId, signal, searchDedupe, onInsightsProgress, onSeoInsightTrack, insightsOpts, log,
       label: `تحلیل تکمیلی سئو (${exec?.modeLabel ?? "پیش‌فرض"})`,
     });
+    if (!signal?.aborted) {
+      await attachSeoPanelAiReviews(deps, targets.map((t) => t.raw), jobNeed, {
+        requestId,
+        jobId,
+        signal,
+        model: args.scoringModel,
+        log,
+      });
+    }
   }
 
   const gaps = findInsightsGapsInFinalSlice(ranked, cfg.maxResults, exec);
@@ -216,6 +227,9 @@ export async function runPostRankSeoSupplement(
       need: jobNeed,
       facts: scoreTargets.map((t) => t.facts),
       refreshV3: true,
+      jobId,
+      signal,
+      scoringModel: args.scoringModel,
     }).catch(() => undefined);
     ranked = rerankAfterSupplementalScores(cfg, ranked);
   } else if (!signal?.aborted && (await isScoringEngineV3Enabled(deps, cfg))) {

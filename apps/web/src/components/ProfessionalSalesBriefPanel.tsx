@@ -1,5 +1,4 @@
 import type { ProfessionalSalesBrief } from "@triboon/shared";
-import { faNum } from "@triboon/shared";
 import { Chip } from "./ui";
 
 export function ProfessionalSalesBriefPanel({ brief }: { brief: ProfessionalSalesBrief }) {
@@ -89,7 +88,7 @@ export function ProfessionalSalesBriefPanel({ brief }: { brief: ProfessionalSale
       )}
 
       <p className="text-[10px] font-bold text-mist">
-        موتور: {brief.aiMock.note} · نسخهٔ قواعد {faNum(brief.ruleVersion)}
+        {brief.aiMock.used ? "منبع: مدل پنل (از شواهد ساختاریافته)" : "منبع: قواعد پشتیبان"} — {brief.aiMock.note}
       </p>
     </section>
   );

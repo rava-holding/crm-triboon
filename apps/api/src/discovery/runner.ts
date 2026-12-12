@@ -815,7 +815,17 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
 
   const restampLocal = (list: ReturnType<typeof rankAll>) => {
     for (const t of list) {
-      t.facts = { ...t.facts, external: t.raw.external, seo: t.raw.seo ?? t.facts.seo, seoAnalysis: t.raw.seoAnalysis ?? t.facts.seoAnalysis };
+      t.facts = {
+        ...t.facts,
+        external: t.raw.external,
+        seo: t.raw.seo ?? t.facts.seo,
+        seoAnalysis: t.raw.seoAnalysis ?? t.facts.seoAnalysis,
+        discoveryScores: t.raw.discoveryScores ?? t.facts.discoveryScores,
+        seoPanelAiReview: t.raw.seoPanelAiReview ?? t.facts.seoPanelAiReview,
+        professionalSalesBrief: t.raw.professionalSalesBrief ?? t.facts.professionalSalesBrief,
+        professionalSalesBriefSource: t.raw.professionalSalesBriefSource ?? t.facts.professionalSalesBriefSource,
+        smartSalesRecommendation: t.raw.smartSalesRecommendation ?? t.facts.smartSalesRecommendation,
+      };
       const r = scoreCandidate(cfg, t.facts);
       if (r.excluded) continue;
       t.score = r.score;
@@ -1045,6 +1055,7 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
           onProgress: (done, total) => tracker.step("score", done, total, askLabel),
         });
         if (scored) aiScored = true;
+        else if (aiCriteria(cfg).length) log("هشدار: امتیازدهی هوشمند برای فینالیست‌ها کامل نشد؛ تطابق نیاز بدون پاسخ مدل باقی مانده است");
         restampLocal(finals);
         await refreshSavedRows(ranked, pipelineEarlySaved || saveTarget);
       }
@@ -1076,7 +1087,7 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
       const tail = ranked.slice(headCount);
       const [nextHead, free] = await Promise.all([
         runPostRankSeoSupplement(deps, {
-          ranked: head, cfg, requestId, jobId, signal, jobNeed, buildOpts, log, searchDedupe,
+          ranked: head, cfg, requestId, jobId, signal, jobNeed, buildOpts, scoringModel: job.runModels?.scoring, log, searchDedupe,
           onInsightsProgress: (d, t, detail) => tracker.step("insights", d, t, detail ?? "تحلیل جامع سئو"),
           onSeoInsightTrack: (id, patch) => tracker.seoInsightTrack(id, patch),
         }),

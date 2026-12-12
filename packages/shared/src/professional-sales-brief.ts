@@ -18,7 +18,7 @@ export interface ProfessionalSalesServiceRow {
   priority: "high" | "medium" | "low";
 }
 
-/** گزارش ساختاریافته برای فروش — Mock (بدون فراخوانی AI) */
+/** گزارش ساختاریافته برای فروش — پایهٔ قاعده‌محور؛ در API با مدل پنل غنی می‌شود */
 export interface ProfessionalSalesBrief {
   ruleVersion: 1;
   businessSummary: string;
@@ -29,7 +29,7 @@ export interface ProfessionalSalesBrief {
   needsConfirmation: string[];
   limitations: string[];
   smartSales: SmartSalesRecommendation;
-  aiMock: { used: false; note: string };
+  aiMock: { used: boolean; note: string };
 }
 
 export interface ProfessionalSalesBriefInput {

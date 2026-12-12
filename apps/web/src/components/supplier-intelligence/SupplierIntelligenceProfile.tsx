@@ -42,7 +42,7 @@ import { SupplierScoreTriplet } from "./SupplierScoreTriplet";
 import { OpsHistoryChart } from "./OpsHistoryChart";
 import { CandidateEnrichmentPanel } from "./CandidateEnrichmentPanel";
 import { ProfessionalSalesBriefPanel } from "../ProfessionalSalesBriefPanel";
-import type { SeoBrokenLinkCheckField, SeoOpenPageScoreField, SeoAnalysisReport, SeoFacts, SmartSalesRecommendation, BreakdownItem, SupplierDataSource, SupplierEvidenceReview, CompanyProfileDto, CandidateOrigin } from "@triboon/shared";
+import type { SeoBrokenLinkCheckField, SeoOpenPageScoreField, SeoAnalysisReport, SeoFacts, SeoPanelAiReview, SmartSalesRecommendation, BreakdownItem, SupplierDataSource, SupplierEvidenceReview, CompanyProfileDto, CandidateOrigin } from "@triboon/shared";
 
 export type WebCandidateView = {
   id: number;
@@ -63,6 +63,7 @@ export type WebCandidateView = {
   discoveryScores?: SeoDiscoveryScores | null;
   smartSalesRecommendation?: SmartSalesRecommendation | null;
   professionalSalesBrief?: ProfessionalSalesBrief | null;
+  seoPanelAiReview?: SeoPanelAiReview | null;
   openPageScore?: SeoOpenPageScoreField | null;
   brokenLinkCheck?: SeoBrokenLinkCheckField | null;
   foundBy?: { source: string; query: string }[];
@@ -444,6 +445,28 @@ function SeoTab({
       <p className="text-[9.5px] font-bold leading-5 text-mist">
         بک‌لینک و رپورتاژ با جست‌وجوی وب و باز کردن صفحهٔ لینک‌دهنده تأیید می‌شود (نه حدس مدل). تحلیل HTML صفحهٔ خود سایت جدا است؛ اگر «بررسی‌نشده» بود تکمیل خودکار یا اجرای بعدی آن را پر می‌کند.
       </p>
+
+      {web.seoPanelAiReview ? (
+        <ProfileSection title="مرور هوشمند پنل" subtitle="فقط از شواهد همین اجرا — بدون ساخت دادهٔ جدید" tone="success">
+          <p className="text-[11px] font-bold leading-6 text-navy-deep">{web.seoPanelAiReview.summary}</p>
+          {web.seoPanelAiReview.onPage ? (
+            <p className="mt-2 text-[10.5px] font-bold leading-5 text-navy/90"><span className="text-mist">On-page: </span>{web.seoPanelAiReview.onPage}</p>
+          ) : null}
+          {web.seoPanelAiReview.offPage ? (
+            <p className="mt-1 text-[10.5px] font-bold leading-5 text-navy/90"><span className="text-mist">بک‌لینک/رپورتاژ: </span>{web.seoPanelAiReview.offPage}</p>
+          ) : null}
+          {web.seoPanelAiReview.needFitNote ? (
+            <p className="mt-1 text-[10.5px] font-bold leading-5 text-navy/90"><span className="text-mist">تطابق نیاز: </span>{web.seoPanelAiReview.needFitNote}</p>
+          ) : null}
+          {web.seoPanelAiReview.cautions.length > 0 ? (
+            <ul className="mt-2 list-disc space-y-1 ps-4 text-[10px] font-bold text-gold-deep">
+              {web.seoPanelAiReview.cautions.map((c) => (
+                <li key={c}>{c}</li>
+              ))}
+            </ul>
+          ) : null}
+        </ProfileSection>
+      ) : null}
       <dl className="grid gap-2 text-[11px] font-bold sm:grid-cols-2">
         <div className="rounded-xl border border-navy/8 bg-panel/50 px-3 py-2">
           <dt className="text-[10px] text-mist">بک‌لینک / رپورتاژ</dt>

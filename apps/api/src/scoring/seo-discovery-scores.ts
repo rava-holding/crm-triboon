@@ -1,6 +1,5 @@
 import {
   applyV3ToDiscoveryScores,
-  buildProfessionalSalesBrief,
   buildSmartSalesRecommendation,
   professionalSalesBriefAllowed,
   computeScoreFamiliesV3,
@@ -25,6 +24,7 @@ import { readSetting } from "../routes/settings";
 import { loadNeed, type NeedContext } from "./need";
 import { withTextMatch } from "./facts";
 import type { RawCandidate } from "./rank";
+import { buildProfessionalSalesBriefWithAi } from "./professional-sales-brief-ai";
 
 const emptyPurchases = (): TribunePurchaseSnapshot => ({
   status: "unknown",
@@ -64,6 +64,9 @@ export async function attachSeoDiscoveryScores(
     facts?: CandidateFacts[];
     /** پس از insights برای به‌روزرسانی SEO/Sales v3 */
     refreshV3?: boolean;
+    jobId?: number;
+    signal?: AbortSignal;
+    scoringModel?: string;
   },
 ): Promise<void> {
   if (!raws.length) return;
@@ -76,8 +79,9 @@ export async function attachSeoDiscoveryScores(
   const cfg = opts?.scoringConfig ? sanitizeConfig(opts.scoringConfig) : undefined;
   const { weights: scoreWeights, disabled } = effectiveSeoDiscoveryWeights(cfg?.discoveryRun, globalWeights);
   const phase3 = (await readSetting(deps.db, "discovery.seoInsightsPhase3")) === true;
+  const phase2 = (await readSetting(deps.db, "discovery.seoInsightsPhase2")) === true;
   const execBrief = opts?.scoringConfig?.discoveryRun?.analysisExecution?.professionalSalesBrief === true;
-  const phase3Sales = phase3 || execBrief;
+  const phase3Sales = phase3 || execBrief || (v3On && phase2);
   const need = opts?.need ?? await loadNeed(deps.db, requestId);
   const domains = [...new Set(raws.map((r) => r.domain).filter(Boolean))];
   const dncByDomain = new Map<string, boolean>();
@@ -140,10 +144,15 @@ export async function attachSeoDiscoveryScores(
         discoveryScores: scores,
         multiPage: raw.seoAnalysis?.multiPage?.value ?? null,
       };
-      if (execBrief && professionalSalesBriefAllowed(briefInput)) {
-        const brief = buildProfessionalSalesBrief(briefInput);
-        (raw as { professionalSalesBrief?: ReturnType<typeof buildProfessionalSalesBrief>; professionalSalesBriefSource?: string }).professionalSalesBrief = brief;
-        (raw as { professionalSalesBriefSource?: string }).professionalSalesBriefSource = "discovery";
+      if (professionalSalesBriefAllowed(briefInput)) {
+        const brief = await buildProfessionalSalesBriefWithAi(deps, briefInput, {
+          requestId,
+          jobId: opts?.jobId,
+          signal: opts?.signal,
+          model: opts?.scoringModel,
+        });
+        raw.professionalSalesBrief = brief;
+        raw.professionalSalesBriefSource = brief.aiMock.used ? "discovery_ai" : "discovery";
       }
     }
   }

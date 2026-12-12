@@ -60,7 +60,14 @@ export async function discoveryScoreOnSavedSliceAfterInsert(args: SavedSliceDisc
 
 export function restampRankedFromFacts(cfg: ReturnType<typeof sanitizeConfig>, list: Ranked[]): void {
   for (const t of list) {
-    t.facts = { ...t.facts, external: t.raw.external, seo: t.raw.seo ?? t.facts.seo, seoAnalysis: t.raw.seoAnalysis ?? t.facts.seoAnalysis };
+    t.facts = {
+      ...t.facts,
+      external: t.raw.external,
+      seo: t.raw.seo ?? t.facts.seo,
+      seoAnalysis: t.raw.seoAnalysis ?? t.facts.seoAnalysis,
+      discoveryScores: t.raw.discoveryScores ?? t.facts.discoveryScores,
+      seoPanelAiReview: t.raw.seoPanelAiReview ?? t.facts.seoPanelAiReview,
+    };
     const r = scoreCandidate(cfg, t.facts);
     if (r.excluded) continue;
     t.score = r.score;

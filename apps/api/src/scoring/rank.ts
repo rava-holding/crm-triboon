@@ -52,6 +52,7 @@ export interface RawCandidate {
   smartSalesRecommendation?: import("@triboon/shared").SmartSalesRecommendation | null;
   professionalSalesBrief?: import("@triboon/shared").ProfessionalSalesBrief | null;
   professionalSalesBriefSource?: string | null;
+  seoPanelAiReview?: import("@triboon/shared").SeoPanelAiReview | null;
 }
 
 export interface Ranked {
@@ -92,6 +93,7 @@ export async function buildFacts(deps: AppDeps, requestId: number, raws: RawCand
       smartSalesRecommendation: r.smartSalesRecommendation ?? undefined,
       professionalSalesBrief: r.professionalSalesBrief ?? undefined,
       professionalSalesBriefSource: r.professionalSalesBriefSource ?? undefined,
+      seoPanelAiReview: r.seoPanelAiReview ?? undefined,
       contextText: r.profileText ?? null,
     };
     const inn = r.existingSupplierId ? internal.get(r.existingSupplierId) : undefined;
