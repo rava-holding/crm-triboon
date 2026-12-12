@@ -33,7 +33,8 @@ Rules:
 - categoryId must be an existing subcategory id when confident; null when unsure.
 - newProduct: only if NO catalog product fits — short generic Persian name (2-4 words), no brand/model/specs; pair with best subcategory id or null.
 - newCategory: only if NO existing category fits — short generic Persian subcategory name (2-4 words), parentId = existing top-level id or null for a new top; never invent numeric ids; never put brand/model in category names; avoid overly narrow or duplicate-sounding categories.
-- Set uncertain=true when the title is vague or could map to multiple categories; then categoryId should be null and explain in reason — do not force a wrong category.
+- Set uncertain=true only when no catalog product fits (confidence >= 0.4) and the title is vague; if you picked existing products, uncertain=false and explain nuance in reason only.
+- When catalog products match, do not set newProduct; use their categoryId for categoryId when confident.
 - Never output productId or categoryId that were not in the input lists.`;
 
 export type CategoryProposal = { name: string; parentId: number | null; parentName: string | null; uncertain?: boolean };
@@ -94,6 +95,42 @@ export function exactNameMatches<T extends { name: string }>(prods: T[], title: 
   const tierSubset = prods.filter((p) => squashKey(p.name) !== tKey && textMatchScore(p.name, title) >= 1 && productNameFitsTitle(squashKey(p.name), title));
   const byLen = (a: T, b: T) => a.name.length - b.name.length;
   return [...tierExact.sort(byLen), ...tierSubset.sort(byLen)].slice(0, MAX_PRODUCTS);
+}
+
+/** عنوان کوتاه داخل نام محصول کاتالوگ (مثلاً «هارد» → «هارد و SSD») بدون فراخوانی مدل. */
+export function catalogTitleStrongMatches(prods: ProdRow[], title: string): ProdRow[] {
+  const t = title.trim();
+  const tKey = squashKey(t);
+  if (tKey.length < 2) return [];
+  const ranked = prods
+    .map((p) => ({
+      p,
+      s: Math.max(textMatchScore(t, p.name), textMatchScore(t, ...(p.keywords ?? []), ...(p.ckw ?? []))),
+    }))
+    .filter(({ p, s }) => s >= 1 || squashKey(p.name).startsWith(`${tKey} `) || squashKey(p.name) === tKey)
+    .sort((a, b) => a.p.name.length - b.p.name.length || b.s - a.s);
+  const out: ProdRow[] = [];
+  for (const { p } of ranked) {
+    if (out.length >= MAX_PRODUCTS) break;
+    if (!out.some((x) => x.id === p.id)) out.push(p);
+  }
+  return out;
+}
+
+function suggestionFromProducts<T extends { id: number; name: string; category_id: number | null }>(
+  cats: CatRow[],
+  prods: T[],
+  title: string,
+  reason: string,
+) {
+  const fromProduct = prods.find((p) => p.category_id != null)?.category_id ?? null;
+  const categoryId = resolveSuggestCategoryId(cats, title, fromProduct);
+  return {
+    products: prods.map((p) => ({ id: p.id, name: p.name, categoryId: p.category_id })),
+    categoryId,
+    categoryName: categoryDisplayName(cats, categoryId),
+    reason,
+  };
 }
 
 function packagingParentId(cats: { id: number; name: string; parent_id: number | null }[]): number | null {
@@ -226,12 +263,14 @@ async function suggestForRequestInner(deps: AppDeps, input: { title: string; kin
       const alt = prods.find((p) => p.category_id === categoryId && squashKey(p.name) === tKey);
       if (alt) picked = [alt, ...exact.filter((p) => p.id !== alt.id)];
     }
-    return {
-      products: picked.slice(0, MAX_PRODUCTS).map((p) => ({ id: p.id, name: p.name, categoryId: p.category_id })),
-      categoryId,
-      categoryName: categoryDisplayName(cats, categoryId),
-      reason: "تطابق مستقیم با نام محصول",
-    };
+    return suggestionFromProducts(cats, picked.slice(0, MAX_PRODUCTS), input.title, "تطابق مستقیم با نام محصول");
+  }
+
+  if (!skipLocal) {
+    const strong = catalogTitleStrongMatches(prods, input.title);
+    if (strong.length) {
+      return suggestionFromProducts(cats, strong, input.title, "نزدیک‌ترین محصول در کاتالوگ (عنوان کوتاه)");
+    }
   }
 
   const localCat = skipLocal ? null : matchCategoryLocal(cats, input.title);
@@ -322,6 +361,7 @@ async function suggestForRequestInner(deps: AppDeps, input: { title: string; kin
       else products = [{ id: dup.id, name: dup.name, categoryId: dup.category_id }];
     }
   }
+  if (products.length) proposal = null;
 
   let categoryProposal: CategoryProposal | null = null;
   const built = buildCategoryProposal(cats, r.newCategory, uncertain);
@@ -334,15 +374,18 @@ async function suggestForRequestInner(deps: AppDeps, input: { title: string; kin
     }
   }
 
-  const finalCategoryId = uncertain ? null : (products.find((p) => p.categoryId != null)?.categoryId ?? categoryId);
+  const fromProducts = products.find((p) => p.categoryId != null)?.categoryId ?? null;
+  const partialCatalog = products.length > 0;
+  const effectiveUncertain = uncertain && !partialCatalog;
+  const finalCategoryId = fromProducts ?? (effectiveUncertain ? null : categoryId);
   return {
     proposal,
     categoryProposal,
     products,
     categoryId: finalCategoryId,
     categoryName: categoryDisplayName(cats, finalCategoryId),
-    reason: typeof r.reason === "string" && r.reason.trim() ? r.reason.trim().slice(0, 200) : (localCat && !uncertain ? localCat.reason : null),
-    uncertain: uncertain || undefined,
+    reason: typeof r.reason === "string" && r.reason.trim() ? r.reason.trim().slice(0, 200) : (localCat && !effectiveUncertain ? localCat.reason : null),
+    uncertain: effectiveUncertain || undefined,
   };
 }
 

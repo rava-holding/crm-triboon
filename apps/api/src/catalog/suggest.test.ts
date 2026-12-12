@@ -1,5 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { exactNameMatches, matchCategoryLocal, pickProductCandidates, resolveSuggestCategoryId } from "./suggest";
+import { catalogTitleStrongMatches, exactNameMatches, matchCategoryLocal, pickProductCandidates, resolveSuggestCategoryId } from "./suggest";
+
+describe("catalogTitleStrongMatches", () => {
+  const prods = [
+    { id: 10, name: "هارد و SSD", category_id: 5, keywords: [] as string[], ckw: null as string[] | null },
+    { id: 11, name: "لپ‌تاپ", category_id: 5, keywords: [] as string[], ckw: null },
+  ];
+  it("maps short title to shortest strong catalog name", () => {
+    expect(catalogTitleStrongMatches(prods, "هارد").map((p) => p.id)).toEqual([10]);
+  });
+});
 
 describe("exactNameMatches", () => {
   const prods = [

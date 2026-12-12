@@ -151,11 +151,10 @@ export function RequestNeedFormFields({
   }));
   const dueChip = dueShortcuts.find((o) => o.date === dueDate)?.value ?? "";
 
-  const catSource: "ai" | "manual" | null = suggestCtl.acceptedNewCategory
-    ? "manual"
-    : suggestCtl.categorySource === "ai"
+  const catSource: "ai" | "manual" | null =
+    suggestCtl.categorySource === "ai"
       ? "ai"
-      : suggestCtl.categorySource === "manual"
+      : suggestCtl.categorySource === "manual" || suggestCtl.acceptedNewCategory
         ? "manual"
         : null;
 
