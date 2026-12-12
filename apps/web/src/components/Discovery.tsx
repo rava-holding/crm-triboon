@@ -121,38 +121,39 @@ function dedupeFeedByTitle(runs: DiscoveryRunFeedItem[]) {
   return out;
 }
 
+/** همان الگوی ستون‌های «مدیریت نیازها» — بدون تیک و عملیات */
+const DISCOVERY_FEED_COLS = "minmax(0,1fr) minmax(10.5rem,1.25fr) 4.75rem";
+
 function DiscoveryFeedRow({ run, onOpen, dimmed }: { run: DiscoveryRunFeedItem; onOpen?: () => void; dimmed?: boolean }) {
   const d = parseJobInstant(run.at);
   const when = d ? fmtPanelJalaliDateTime(d) : "—";
   const who = run.startedByName ?? "سیستم";
-  const open = () => onOpen?.();
+  const rowCls = `group/row light-inset flex w-full flex-wrap items-center gap-x-3 gap-y-1 rounded-2xl p-3 text-start transition sm:px-4 md:grid md:[grid-template-columns:var(--cols)] ${onOpen ? "cursor-pointer hover:border-mint/30" : ""} ${dimmed ? "opacity-75" : ""}`;
+  const inner = (
+    <>
+      <span className="min-w-[140px] flex-1 truncate text-[13px] font-extrabold text-navy-deep group-hover/row:underline md:min-w-0 md:flex-none">{run.title}</span>
+      <time dateTime={run.at} className="hidden whitespace-nowrap text-[11px] font-bold tabular-nums text-mist md:block md:text-center">
+        {when}
+      </time>
+      <span className="hidden truncate text-[11px] font-extrabold text-navy/85 md:block md:text-end">{who}</span>
+      <p className="w-full text-[10.5px] font-bold leading-5 text-mist md:hidden">
+        <time dateTime={run.at}>{when}</time>
+        <span className="mx-1 text-navy/20" aria-hidden>·</span>
+        <span className="font-extrabold text-navy/85">{who}</span>
+      </p>
+    </>
+  );
+  if (onOpen) {
+    return (
+      <button type="button" role="row" className={rowCls} onClick={() => onOpen()}>
+        {inner}
+      </button>
+    );
+  }
   return (
-    <tr
-      className={`border-t border-navy/8 first:border-t-0 ${onOpen ? "cursor-pointer hover:bg-vio/6" : ""} ${dimmed ? "opacity-75" : ""}`}
-      onClick={onOpen ? open : undefined}
-      onKeyDown={onOpen ? (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); } } : undefined}
-      tabIndex={onOpen ? 0 : undefined}
-      role={onOpen ? "button" : undefined}
-    >
-      <th scope="row" className="px-3 py-2.5 text-start align-middle font-normal sm:py-2">
-        <span className="block truncate text-[13px] font-black text-navy-deep">{run.title}</span>
-      </th>
-      <td className="hidden px-3 py-2.5 text-center align-middle sm:table-cell sm:py-2">
-        <time dateTime={run.at} className="whitespace-nowrap text-[11px] font-bold tabular-nums text-mist">
-          {when}
-        </time>
-      </td>
-      <td className="hidden px-3 py-2.5 text-end align-middle sm:table-cell sm:py-2">
-        <span className="block truncate text-[11px] font-extrabold text-navy/85">{who}</span>
-      </td>
-      <td colSpan={2} className="px-3 py-2.5 text-end align-middle sm:hidden">
-        <p className="text-[10.5px] font-bold leading-5 text-mist">
-          <time dateTime={run.at}>{when}</time>
-          <span className="mx-1 text-navy/20" aria-hidden>·</span>
-          <span className="font-extrabold text-navy/85">{who}</span>
-        </p>
-      </td>
-    </tr>
+    <div role="row" className={rowCls}>
+      {inner}
+    </div>
   );
 }
 
@@ -594,78 +595,83 @@ export default function Discovery() {
         })
       : runs;
     return (
-      <motion.div className="w-full space-y-3" initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }}>
-        <h2 className="text-[17px] font-black text-navy-deep">کشف تأمین‌کننده</h2>
-        <div className="relative max-w-md">
-          <Search size={14} className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-mist/70" aria-hidden />
+      <motion.section
+        className="glass w-full rounded-3xl p-4 sm:p-6"
+        initial={{ opacity: 0, y: 6 }}
+        animate={{ opacity: 1, y: 0 }}
+        aria-labelledby="discovery-feed-title"
+      >
+        <header className="flex flex-wrap items-center gap-3">
+          <h2 id="discovery-feed-title" className="flex items-center gap-2 text-[16px] font-black text-navy-deep">
+            <Radar size={17} className="text-vio" aria-hidden />
+            کشف تأمین‌کننده
+            {runs.length > 0 && <span className="text-[12px] font-bold text-mist">({faNum(filteredRuns.length)})</span>}
+          </h2>
+        </header>
+
+        <div className="relative mt-4 min-w-[200px]">
+          <Search size={14} className="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 text-mist" aria-hidden />
           <input
             value={feedQ}
             onChange={(e) => setFeedQ(e.target.value)}
-            placeholder="جستجو در کشف‌ها…"
+            placeholder="جست‌وجوی عنوان نیاز یا نام کشف‌کننده"
             aria-label="جستجو در کشف‌ها"
-            className="field w-full rounded-xl! border-navy/10! bg-surface/50! py-2! pr-9! text-[12px]! shadow-none!"
+            className="field w-full rounded-full! py-2.5! pr-10! text-[12.5px]"
           />
         </div>
-        {landing.isPending && !previewFeed ? (
-          <ListSkeleton rows={8} />
-        ) : (
-          <>
-            {previewFeed && (
-              <p className="text-[11px] font-bold text-gold-deep">
-                نمایش نمونه (دادهٔ آزمایشی — برای دادهٔ واقعی API را درست کنید یا <span className="text-mist">feedDemo=0</span>)
-              </p>
-            )}
-            <div className="overflow-x-auto overflow-y-hidden rounded-2xl border border-navy/8 bg-panel/35">
-              <table className="w-full min-w-[20rem] table-fixed border-collapse">
-                <colgroup>
-                  <col className="w-[34%]" />
-                  <col className="w-[46%]" />
-                  <col className="w-[20%]" />
-                </colgroup>
-                <thead className="hidden border-b border-navy/8 sm:table-header-group">
-                  <tr className="text-[10px] font-black text-mist">
-                    <th scope="col" className="px-3 py-2 text-start font-black">نام نیاز</th>
-                    <th scope="col" className="px-3 py-2 text-center font-black">تاریخ</th>
-                    <th scope="col" className="px-3 py-2 text-end font-black">کشف‌کننده</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {filteredRuns.length > 0 ? (
-                    filteredRuns.map((run) => (
-                      <DiscoveryFeedRow
-                        key={run.jobId}
-                        run={run}
-                        onOpen={() => (run.requestId > 0 ? pick(String(run.requestId)) : undefined)}
-                        dimmed={previewFeed && run.requestId <= 0}
-                      />
-                    ))
-                  ) : (
-                    <tr>
-                      <td colSpan={3} className="px-4 py-6 text-[12px] font-bold leading-7 text-mist">
-                        {runs.length === 0 ? (
-                          <>
-                            هنوز اجرای کشفی ثبت نشده.
-                            {" "}
-                            <Link to="/request" className="text-vio hover:underline">نیاز</Link>
-                            {" "}
-                            باز کنید و «شروع کشف» بزنید، یا
-                            {" "}
-                            <Link to="/request#new" className="text-vio hover:underline">نیاز جدید</Link>
-                            {" "}
-                            ثبت کنید.
-                          </>
-                        ) : (
-                          "با این جستجو کشفی پیدا نشد."
-                        )}
-                      </td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </>
-        )}
-      </motion.div>
+
+        <div className={`mt-4 space-y-2 transition-opacity ${landing.isFetching ? "opacity-70" : ""}`}>
+          {landing.isPending && !previewFeed ? (
+            <ListSkeleton rows={6} />
+          ) : (
+            <>
+              {previewFeed && (
+                <p className="text-[11px] font-bold text-gold-deep">
+                  نمایش نمونه (دادهٔ آزمایشی — برای دادهٔ واقعی API را درست کنید یا <span className="text-mist">feedDemo=0</span>)
+                </p>
+              )}
+              {filteredRuns.length > 0 ? (
+                <div
+                  className="group/tbl space-y-2"
+                  role="table"
+                  style={{ "--cols": DISCOVERY_FEED_COLS } as React.CSSProperties}
+                >
+                  <div
+                    className="hidden items-center gap-x-3 px-3 text-[10.5px] font-black text-mist sm:px-4 md:grid md:[grid-template-columns:var(--cols)]"
+                    role="row"
+                  >
+                    <span role="columnheader">نام نیاز</span>
+                    <span role="columnheader" className="text-center">تاریخ</span>
+                    <span role="columnheader" className="text-end">کشف‌کننده</span>
+                  </div>
+                  {filteredRuns.map((run) => (
+                    <DiscoveryFeedRow
+                      key={run.jobId}
+                      run={run}
+                      onOpen={() => (run.requestId > 0 ? pick(String(run.requestId)) : undefined)}
+                      dimmed={previewFeed && run.requestId <= 0}
+                    />
+                  ))}
+                </div>
+              ) : runs.length === 0 ? (
+                <div className="space-y-3 py-6 text-center text-[12px] font-bold leading-7 text-mist">
+                  هنوز اجرای کشفی ثبت نشده.
+                  {" "}
+                  <Link to="/request" className="text-vio hover:underline">نیاز</Link>
+                  {" "}
+                  باز کنید و «شروع کشف» بزنید، یا
+                  {" "}
+                  <Link to="/request#new" className="text-vio hover:underline">نیاز جدید</Link>
+                  {" "}
+                  ثبت کنید.
+                </div>
+              ) : (
+                <EmptyHint icon={<Radar size={20} />} text="با این جستجو کشفی پیدا نشد." />
+              )}
+            </>
+          )}
+        </div>
+      </motion.section>
     );
   }
 
