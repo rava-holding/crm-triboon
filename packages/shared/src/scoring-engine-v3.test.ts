@@ -240,6 +240,20 @@ describe("scoring engine v3", () => {
     expect(f.seoHealth.displayScore).toBeNull();
   });
 
+  it("uses backlink seoFacts for external pillar when report missing", () => {
+    const f = computeScoreFamiliesV3({
+      cfg,
+      facts: { name: "a", domain: "a.ir" },
+      report: null,
+      seoFacts: { referringHosts: 2, reportageHosts: 1, samples: [], checkedAt: new Date().toISOString() },
+      purchases: purchasesUnknown(),
+    });
+    const ext = f.seoHealth.criteriaBreakdown.find((x) => x.key === "external");
+    expect(ext?.state).toBe("measured");
+    expect(ext?.value).not.toBeNull();
+    expect(["provisional", "insufficient_evidence"]).toContain(f.seoHealth.status);
+  });
+
   it("weak seo strong commercial still needs sales gates", () => {
     const weak: SeoAnalysisReport = {
       ...okReport(),

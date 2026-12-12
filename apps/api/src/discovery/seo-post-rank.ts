@@ -10,7 +10,7 @@ import { buildFacts, type Ranked, type RawCandidate } from "../scoring/rank";
 import type { BuildFactsOptions } from "../scoring/rank";
 import type { NeedContext } from "../scoring/need";
 import type { JobSearchDedupe } from "./job-search-dedupe";
-import { faNum } from "@triboon/shared";
+import { faNum, resolveDiscoverySeoSupplementFlags } from "@triboon/shared";
 import {
   findInsightsGapsInFinalSlice,
   pickInsightsTargetsFromRanked,
@@ -147,11 +147,21 @@ export async function runPostRankSeoSupplement(
   let { ranked } = args;
   const { cfg, requestId, jobId, signal, jobNeed, buildOpts, log, searchDedupe, onInsightsProgress, onSeoInsightTrack } = args;
   const exec = cfg.discoveryRun?.analysisExecution;
-  const phase1 = (await readSetting(deps.db, "discovery.seoInsightsPhase1")) === true;
+  const phase1Setting = (await readSetting(deps.db, "discovery.seoInsightsPhase1")) === true;
   const phase2 = (await readSetting(deps.db, "discovery.seoInsightsPhase2")) === true;
   const phase3 = (await readSetting(deps.db, "discovery.seoInsightsPhase3")) === true;
+  const v3On = await isScoringEngineV3Enabled(deps, cfg);
   const insightsTop = exec?.insightsTarget ?? (Number(await readSetting(deps.db, "seo.insightsTop")) || 0);
-  if (!phase1 && !phase2) return ranked;
+  const supplementFlags = resolveDiscoverySeoSupplementFlags({
+    phase1Setting,
+    phase2Setting: phase2,
+    phase3Setting: phase3,
+    scoringEngineV3: v3On,
+    insightsTarget: insightsTop,
+    analysisExecution: exec,
+  });
+  const phase1 = supplementFlags.phase1Effective;
+  if (!supplementFlags.runPostRankSupplement) return ranked;
   if (signal?.aborted) return ranked;
   if (insightsTop <= 0) return ranked;
 

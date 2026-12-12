@@ -4,6 +4,7 @@ import { DEFAULT_SEO_DISCOVERY_SCORE_WEIGHTS } from "./seo-discovery-score-confi
 import type { TribunePurchaseSnapshot } from "./seo-discovery-scores";
 import {
   scoreExternal,
+  scoreExternalFromSeoFacts,
   scoreGoogle,
   scoreInternal,
   scoreTechnical,
@@ -208,24 +209,32 @@ function pillarState(
   report: SeoAnalysisReport | null | undefined,
   seoFacts: SeoFacts | null | undefined,
 ): { state: EvidenceState; value: number | null; quality: EvidenceQuality; note: string } {
-  if (!report || report.status !== "ok") {
+  const reportUsable = !!report && (report.status === "ok" || report.status === "partial");
+  if (key === "external" && !reportUsable && seoFacts) {
+    const v = scoreExternalFromSeoFacts(seoFacts);
+    if (v != null) {
+      return { state: "measured", value: v, quality: "documented", note: "از جست‌وجوی بک‌لینک/رپورتاژ" };
+    }
+  }
+  if (!reportUsable) {
     return { state: "unavailable", value: null, quality: "unknown", note: "تحلیل تکمیلی موجود نیست" };
   }
+  const rep = report!;
   if (key === "google") {
-    const unchecked = report.google.keywords.every((k) => k.outcome === "unchecked" || k.kind === "unavailable");
+    const unchecked = rep.google.keywords.every((k) => k.outcome === "unchecked" || k.kind === "unavailable");
     if (unchecked) return { state: "not_checked", value: null, quality: "unknown", note: "جست‌وجوی گوگل انجام نشد" };
   }
-  if (key === "external" && !fieldUsable(report.external.referringHosts) && seoFacts == null) {
+  if (key === "external" && !fieldUsable(rep.external.referringHosts) && seoFacts == null) {
     return { state: "not_checked", value: null, quality: "unknown", note: "بک‌لینک بررسی نشده" };
   }
   const v =
     key === "internal"
-      ? scoreInternal(report)
+      ? scoreInternal(rep)
       : key === "technical"
-        ? scoreTechnical(report)
+        ? scoreTechnical(rep)
         : key === "external"
-          ? scoreExternal(report, seoFacts)
-          : scoreGoogle(report);
+          ? scoreExternal(rep, seoFacts)
+          : scoreGoogle(rep);
   if (v == null) return { state: "unavailable", value: null, quality: "unknown", note: "داده ناکافی" };
   return { state: "measured", value: v, quality: "documented", note: "" };
 }

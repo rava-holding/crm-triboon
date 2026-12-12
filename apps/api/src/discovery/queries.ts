@@ -257,7 +257,6 @@ async function appendOneQueryAi(
   const nonce = opts.nonce?.trim() || `append-${Date.now()}`;
   const t0 = Date.now();
   const maxAttempts = 3;
-  let lastUsage: Awaited<ReturnType<typeof chatJsonDetailed>>["usage"] | undefined;
   let lastModel = model;
   const usageIds: number[] = [];
 
@@ -289,7 +288,6 @@ async function appendOneQueryAi(
           budgetIdempotencyKey: `ai|append_one|r${requestId}|${attemptNonce}`.slice(0, 80),
           budgetNonce: attemptNonce,
         });
-      lastUsage = usage;
       lastModel = usage.model || model;
       if (usage.recordId) usageIds.push(usage.recordId);
       const out = reply as { queries?: unknown };

@@ -6,8 +6,8 @@ import { readSetting } from "../routes/settings";
 import { searchWeb, hitsToShops, discoveryWebSearchSupportsPagination, isSearchCreditExhaustedError } from "./websearch";
 import { reachSearchGated } from "./reach-gated";
 import { isForeignDomain, isMarketplace, searchEmalls, searchGenericPage, searchTorob, type FoundShop } from "./sources";
-import { aiCriteria, applyOverrides, discoveryEnrichPoolCap, discoveryRunPledgeBullets, emptyDiscoveryRejectStats, needsSiteText, parseSeoDiscoveryScoreWeights, prioritizeForSupplementalAnalysis, resolveJobBudgetCapUsd, sanitizeConfig, scoreCandidate, SCORING_ENGINE_VERSION, SEO_DISCOVERY_WEIGHT_SETTING_KEY, SEO_INSIGHT_TRACKS, stampScoringV3DiscoveryRun, effectiveSeoDiscoveryWeights, type DiscoveryAnalysisExecution, type DiscoveryRejectStats, type ScoringOverrides, type SeoInsightTrackId, faNum, formatJobSearchCredits } from "@triboon/shared";
-import { attachScoreEngineV3ForRanked, isScoringEngineV3Enabled } from "../scoring/attach-score-engine-v3";
+import { aiCriteria, applyOverrides, discoveryEnrichPoolCap, discoveryInsightsTargetCap, discoveryRunPledgeBullets, discoverySeoCheckTopForScoring, emptyDiscoveryRejectStats, needsSiteText, parseSeoDiscoveryScoreWeights, prioritizeForSupplementalAnalysis, resolveDiscoverySeoSupplementFlags, resolveJobBudgetCapUsd, sanitizeConfig, scoreCandidate, SCORING_ENGINE_VERSION, SEO_DISCOVERY_WEIGHT_SETTING_KEY, SEO_INSIGHT_TRACKS, stampScoringV3DiscoveryRun, effectiveSeoDiscoveryWeights, type DiscoveryAnalysisExecution, type DiscoveryRejectStats, type ScoringOverrides, type SeoInsightTrackId, faNum, formatJobSearchCredits } from "@triboon/shared";
+import { isScoringEngineV3Enabled } from "../scoring/attach-score-engine-v3";
 import { loadProfile } from "../scoring/profiles";
 import { aiConfig, queryModelOverride } from "../ai/llm";
 import { isProviderCircuitOpen, providerCircuitReason } from "../ai/provider-circuit";
@@ -51,6 +51,7 @@ import {
   siteFetchEnabled,
 } from "./pipeline-v2";
 import { mergeDiscoveryRankedFactsForDbRefresh } from "./discovery-facts-merge";
+import { queueEnrichmentForDiscoveryJob } from "./candidate-enrichment/queue-after-discovery";
 import {
   evaluateSoftDeadline,
   JobSoftDeadline,
@@ -826,7 +827,13 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   const runSitesSeoEnrich = async () => {
     const work = savedFinalists ?? pre;
     const exec = cfg.discoveryRun?.analysisExecution;
-    const siteOn = siteFetchEnabled(pipelineV2, exec, needsSiteText(cfg));
+    const phase2Scoring = (await readSetting(db, "discovery.seoInsightsPhase2")) === true;
+    const v3Scoring = await isScoringEngineV3Enabled(deps, cfg);
+    const scoringDepthRequired = phase2Scoring || v3Scoring;
+    const insightsCap = discoveryInsightsTargetCap(cfg.maxResults, exec);
+  const siteOn =
+      siteFetchEnabled(pipelineV2, exec, needsSiteText(cfg)) ||
+      (scoringDepthRequired && work.length > 0 && needsSiteText(cfg));
     const sitePool = pipelineV2 ? work.map((t) => t.raw) : fresh;
     if (sitePool.length && siteOn) {
       tracker.start("sites", "خواندن صفحهٔ اصلی سایت‌ها");
@@ -849,11 +856,14 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
       if (!work.length) { tracker.skip("seo", "فروشگاهی برای بررسی نبود"); return; }
       if (!cfg.criteria.some((c) => c.enabled && c.kind === "seo_activity")) { tracker.skip("seo", "این معیار در پروفایل امتیازدهی خاموش است"); return; }
       if (signal?.aborted) { tracker.skip("seo", "کشف لغو شد"); return; }
-      const seoTop = cfg.discoveryRun?.analysisExecution?.seoCheckTop ?? Number(await readSetting(db, "seo.checkTop"));
-      if (!(seoTop > 0)) { tracker.skip("seo", exec?.mode === "fast" ? "در حالت سریع بررسی بک‌لینک جداگانه انجام نمی‌شود" : "تعداد کاندید برای بررسی صفر است"); return; }
+      const settingSeoTop = Number(await readSetting(db, "seo.checkTop"));
+      const seoTop = discoverySeoCheckTopForScoring(exec, work.length, insightsCap, scoringDepthRequired, settingSeoTop);
+      if (!(seoTop > 0)) {
+        tracker.skip("seo", exec?.mode === "fast" && !scoringDepthRequired ? "در حالت سریع بررسی بک‌لینک جداگانه انجام نمی‌شود" : "تعداد کاندید برای بررسی صفر است");
+        return;
+      }
       tracker.start("seo", `بک‌لینک و رپورتاژ · تا ${faNum(Math.min(seoTop, work.length))} کاندید${exec?.modeLabel ? ` · ${exec.modeLabel}` : ""}`);
-      const seoCap = cfg.discoveryRun?.analysisExecution?.seoCheckTop;
-      const seoPre = seoCap != null ? work.slice(0, Math.max(0, seoCap)) : work;
+      const seoPre = work.slice(0, Math.max(0, seoTop));
       const r = await attachSeoFacts(deps, seoPre.map((t) => ({
         domain: t.raw.domain, name: t.raw.name,
         set: (s) => { t.raw.seo = s; },
@@ -1042,21 +1052,21 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
       log(`تحلیل پس از ذخیرهٔ سریع: ${e instanceof Error ? e.message : "خطا"}؛ نتایج ذخیره‌شده حفظ شدند`);
     }
   }
-  if (await isScoringEngineV3Enabled(deps, cfg)) {
-    try {
-      await attachScoreEngineV3ForRanked(deps, requestId, ranked, cfg, { includeLegacyPhase2: false });
-      await db.update(discoveryJobs).set({ profileSnapshot: cfg }).where(mine);
-    } catch (e) {
-      log(`موتور v3: ${e instanceof Error ? e.message : String(e)}`);
-    }
-  }
-  const insightsOn = (await readSetting(db, "discovery.seoInsightsPhase1")) === true || (await readSetting(db, "discovery.seoInsightsPhase2")) === true;
+  const insightExec = cfg.discoveryRun?.analysisExecution;
+  const insightsTopSetting = insightExec?.insightsTarget ?? (Number(await readSetting(db, "seo.insightsTop")) || 0);
+  const supplementFlags = resolveDiscoverySeoSupplementFlags({
+    phase1Setting: (await readSetting(db, "discovery.seoInsightsPhase1")) === true,
+    phase2Setting: (await readSetting(db, "discovery.seoInsightsPhase2")) === true,
+    phase3Setting: (await readSetting(db, "discovery.seoInsightsPhase3")) === true,
+    scoringEngineV3: await isScoringEngineV3Enabled(deps, cfg),
+    insightsTarget: insightsTopSetting,
+    analysisExecution: insightExec,
+  });
   if (!fresh.length) tracker.skip("insights", "فروشگاهی برای تحلیل نبود");
   else if (signal?.aborted) tracker.skip("insights", "کشف لغو شد");
-  else if (!insightsOn || !((cfg.discoveryRun?.analysisExecution?.insightsTarget ?? Number(await readSetting(db, "seo.insightsTop"))) > 0)) tracker.skip("insights", "تحلیل تکمیلی سئو در تنظیمات خاموش است");
+  else if (!supplementFlags.runPostRankSupplement || !(insightsTopSetting > 0)) tracker.skip("insights", "تحلیل تکمیلی سئو در تنظیمات خاموش است");
   else {
-    const insightExec = cfg.discoveryRun?.analysisExecution;
-    const insightsTop = insightExec?.insightsTarget ?? (Number(await readSetting(db, "seo.insightsTop")) || 0);
+    const insightsTop = insightsTopSetting;
     tracker.start("insights", `تحلیل جامع سئو${insightExec?.modeLabel ? ` · ${insightExec.modeLabel}` : ""}`);
     if (insightsTop > 0) tracker.step("insights", 0, Math.min(insightsTop, cfg.maxResults));
     seedSeoInsightTracks(tracker, insightExec);
@@ -1076,13 +1086,23 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
       const stampedAt = new Date().toISOString();
       for (const t of ranked.slice(0, headCount)) {
         const extra = free.get(t.raw.domain);
+        if (t.raw.discoveryScores) t.facts.discoveryScores = t.raw.discoveryScores;
         t.facts = {
           ...t.facts,
           ...(extra ?? {}),
           evaluationSupplemental: { at: stampedAt, score: t.score, discoveryScores: t.facts.discoveryScores ?? t.raw.discoveryScores ?? null },
         };
       }
-      const itop = (cfg.discoveryRun?.analysisExecution?.insightsTarget ?? Number(await readSetting(db, "seo.insightsTop"))) || 0;
+      const persistAfterInsights = pipelineV2 ? Math.max(pipelineEarlySaved, headCount) : headCount;
+      if (persistAfterInsights > 0) {
+        restampLocal(ranked.slice(0, persistAfterInsights));
+        try {
+          await refreshSavedRows(ranked, persistAfterInsights);
+        } catch {
+          /* به‌روزرسانی امتیاز پس از insights اختیاری است */
+        }
+      }
+      const itop = insightsTopSetting || 0;
       tracker.finish("insights", `برای ${faNum(Math.min(itop, ranked.filter((t) => !t.excluded).length))} کاندید نهایی (${cfg.discoveryRun?.analysisExecution?.modeLabel ?? "پیش‌فرض"})`);
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
@@ -1440,6 +1460,16 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   const searchNote = formatJobSearchCredits(cost) ? ` · جست‌وجوی وب: ${formatJobSearchCredits(cost)}` : "";
   if (cost.displayUsd > 0 || cost.aiUnknownTokens || estimated) {
     log(`هزینهٔ هوش مصنوعی این کشف $${cost.displayUsd.toFixed(4)}${estimated ? ` (برآورد ≈ $${estimated.toFixed(2)})` : ""}${searchNote}${detail}`);
+  }
+  if (savedCount > 0 && job.startedBy) {
+    const cap = cfg.discoveryRun?.analysisExecution?.insightsTarget ?? cfg.maxResults;
+    const q = await queueEnrichmentForDiscoveryJob(deps, {
+      jobId,
+      requestId,
+      userId: job.startedBy,
+      limit: Math.min(savedCount, cap > 0 ? cap : savedCount),
+    }).catch(() => 0);
+    if (q > 0) log(`تکمیل خودکار پس از کشف برای ${faNum(q)} کاندید در صف پس‌زمینه`);
   }
   await tracker.flush();
   await writing;

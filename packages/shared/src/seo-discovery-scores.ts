@@ -128,6 +128,22 @@ export function scoreTechnical(report: SeoAnalysisReport): number | null {
   return clamp100((pts / wSum) * 100);
 }
 
+/** بک‌لینک/رپورتاژ فقط از نتیجهٔ جست‌وجوی بک‌لینک — بدون گزارش on-page */
+export function scoreExternalFromSeoFacts(seoFacts: SeoFacts | null | undefined): number | null {
+  if (!seoFacts) return null;
+  const ref = seoFacts.referringHosts ?? null;
+  const rep = seoFacts.reportageHosts ?? null;
+  if (ref == null && rep == null) return null;
+  const refScore = ref === 0 ? 50 : clamp100(40 + Math.min(ref, 8) * 7);
+  const repScore = rep === 0 ? 45 : clamp100(35 + Math.min(rep, 5) * 12);
+  const parts = [
+    { weight: 0.55, value: refScore },
+    { weight: 0.45, value: repScore },
+  ];
+  const { score } = weightedAvg(parts.map((p, i) => ({ key: i === 0 ? "referring" : "reportage", weight: p.weight, value: p.value })));
+  return score;
+}
+
 export function scoreExternal(report: SeoAnalysisReport, seoFacts?: SeoFacts | null): number | null {
   const ext = report.external;
   const hosts = ext.referringHosts;
