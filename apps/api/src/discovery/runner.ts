@@ -6,7 +6,7 @@ import { readSetting } from "../routes/settings";
 import { searchWeb, hitsToShops, discoveryWebSearchSupportsPagination, isSearchCreditExhaustedError } from "./websearch";
 import { reachSearchGated } from "./reach-gated";
 import { isForeignDomain, isMarketplace, searchEmalls, searchGenericPage, searchTorob, type FoundShop } from "./sources";
-import { aiCriteria, applyOverrides, discoveryEnrichPoolCap, emptyDiscoveryRejectStats, needsSiteText, parseSeoDiscoveryScoreWeights, prioritizeForSupplementalAnalysis, resolveJobBudgetCapUsd, sanitizeConfig, scoreCandidate, SCORING_ENGINE_VERSION, SEO_DISCOVERY_WEIGHT_SETTING_KEY, SEO_INSIGHT_TRACKS, stampScoringV3DiscoveryRun, effectiveSeoDiscoveryWeights, type DiscoveryAnalysisExecution, type DiscoveryRejectStats, type ScoringOverrides, type SeoInsightTrackId, faNum, formatJobSearchCredits } from "@triboon/shared";
+import { aiCriteria, applyOverrides, discoveryEnrichPoolCap, discoveryRunPledgeBullets, emptyDiscoveryRejectStats, needsSiteText, parseSeoDiscoveryScoreWeights, prioritizeForSupplementalAnalysis, resolveJobBudgetCapUsd, sanitizeConfig, scoreCandidate, SCORING_ENGINE_VERSION, SEO_DISCOVERY_WEIGHT_SETTING_KEY, SEO_INSIGHT_TRACKS, stampScoringV3DiscoveryRun, effectiveSeoDiscoveryWeights, type DiscoveryAnalysisExecution, type DiscoveryRejectStats, type ScoringOverrides, type SeoInsightTrackId, faNum, formatJobSearchCredits } from "@triboon/shared";
 import { attachScoreEngineV3ForRanked, isScoringEngineV3Enabled } from "../scoring/attach-score-engine-v3";
 import { loadProfile } from "../scoring/profiles";
 import { aiConfig, queryModelOverride } from "../ai/llm";
@@ -112,13 +112,13 @@ function seedSeoInsightTracks(tracker: ProgressTracker, exec: DiscoveryAnalysisE
     return;
   }
   set("onPage", exec.multiPageOnPage || exec.enrichDepth !== "minimal" ? "pending" : "skipped", exec.multiPageOnPage ? `چندصفحه تا ${faNum(exec.multiPageMax)}` : "تک‌صفحه");
-  set("technical", exec.technicalEnhance ? "pending" : "skipped");
-  set("offPage", exec.offpagePhase5 || exec.offpageInitialQueries > 0 ? "pending" : "skipped");
-  set("backlinks", exec.offpageInitialQueries > 0 ? "pending" : "skipped");
-  set("brandMention", exec.brandMentionCheck ? "pending" : "disabled");
-  set("googleVisibility", exec.googleKeywordMax > 0 ? "pending" : "disabled");
-  set("openPageScore", exec.openPageScore ? "pending" : "disabled");
-  set("brokenLinks", exec.brokenLinks ? "pending" : "disabled");
+  set("technical", exec.technicalEnhance ? "pending" : "skipped", exec.technicalEnhance ? `حالت ${exec.modeLabel}` : "در این حالت خاموش");
+  set("offPage", exec.offpagePhase5 || exec.offpageInitialQueries > 0 ? "pending" : "skipped", exec.offpageInitialQueries > 0 ? "جست‌وجوی اولیه" : "در این اجرا شامل نمی‌شود");
+  set("backlinks", exec.offpageInitialQueries > 0 ? "pending" : "skipped", exec.seoCheckTop > 0 ? `تا ${faNum(exec.seoCheckTop)} کاندید` : undefined);
+  set("brandMention", exec.brandMentionCheck ? "pending" : "disabled", exec.brandMentionCheck ? undefined : "غیرفعال در این اجرا");
+  set("googleVisibility", exec.googleKeywordMax > 0 ? "pending" : "disabled", exec.googleKeywordMax > 0 ? undefined : "غیرفعال در این اجرا");
+  set("openPageScore", exec.openPageScore ? "pending" : "disabled", exec.openPageScore ? undefined : "در این حالت خاموش");
+  set("brokenLinks", exec.brokenLinks ? "pending" : "disabled", exec.brokenLinks ? undefined : "در این حالت خاموش");
 }
 
 /** لغو فوریِ کشفی که در همین فرایند اجرا می‌شود؛ false یعنی کار اینجا نیست (نمونهٔ دیگری آن را دارد یا تمام شده). */
@@ -341,11 +341,21 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   trackers.set(jobId, tracker);
   const runExecSnap = cfg.discoveryRun?.analysisExecution;
   if (runExecSnap) {
+    const enrichTopCfg = Number(await readSetting(db, "discovery.enrichTop")) || 0;
     tracker.setRunContext({
       analysisMode: runExecSnap.mode,
       analysisModeLabel: runExecSnap.modeLabel,
       insightsTarget: runExecSnap.insightsTarget,
       multiPageOnPage: runExecSnap.multiPageOnPage,
+      multiPageMax: runExecSnap.multiPageMax,
+      enrichDepth: runExecSnap.enrichDepth,
+      professionalSalesBrief: runExecSnap.professionalSalesBrief,
+      technicalEnhance: runExecSnap.technicalEnhance,
+      fetchSites: runExecSnap.fetchSites,
+      seoCheckTop: runExecSnap.seoCheckTop,
+      openPageScore: runExecSnap.openPageScore,
+      brokenLinks: runExecSnap.brokenLinks,
+      pledgeFa: discoveryRunPledgeBullets(runExecSnap, requestedTotal, enrichTopCfg),
     });
   }
   const lines: string[] = [...job.log];
@@ -824,7 +834,7 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
       const siteLimit = pipelineV2 ? Math.min(sitePool.length, MAX_PRE + 8) : INTERNAL_MAX + 40;
       await attachSiteText(cfg, siteOrder, log, siteLimit, (done, total) => tracker.step("sites", done, total));
       tracker.finish("sites");
-    } else tracker.skip("sites", sitePool.length ? "خواندن سایت‌ها در این حالت کشف خاموش است" : "فروشگاهی برای ادامه نبود");
+    } else tracker.skip("sites", sitePool.length ? `خواندن سایت در حالت ${exec?.modeLabel ?? "کشف"} خاموش است` : "فروشگاهی برای ادامه نبود");
     checkpoint();
     if (work.length) {
       const ds = work.map((t) => t.raw.domain), cut = new Date(Date.now() - 30 * 86_400_000);
@@ -839,8 +849,9 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
       if (!work.length) { tracker.skip("seo", "فروشگاهی برای بررسی نبود"); return; }
       if (!cfg.criteria.some((c) => c.enabled && c.kind === "seo_activity")) { tracker.skip("seo", "این معیار در پروفایل امتیازدهی خاموش است"); return; }
       if (signal?.aborted) { tracker.skip("seo", "کشف لغو شد"); return; }
-      if (!((cfg.discoveryRun?.analysisExecution?.seoCheckTop ?? Number(await readSetting(db, "seo.checkTop"))) > 0)) { tracker.skip("seo", "تعداد کاندید برای بررسی صفر است (تنظیمات)"); return; }
-      tracker.start("seo", "جست‌وجوی رپورتاژ و بک‌لینک");
+      const seoTop = cfg.discoveryRun?.analysisExecution?.seoCheckTop ?? Number(await readSetting(db, "seo.checkTop"));
+      if (!(seoTop > 0)) { tracker.skip("seo", exec?.mode === "fast" ? "در حالت سریع بررسی بک‌لینک جداگانه انجام نمی‌شود" : "تعداد کاندید برای بررسی صفر است"); return; }
+      tracker.start("seo", `بک‌لینک و رپورتاژ · تا ${faNum(Math.min(seoTop, work.length))} کاندید${exec?.modeLabel ? ` · ${exec.modeLabel}` : ""}`);
       const seoCap = cfg.discoveryRun?.analysisExecution?.seoCheckTop;
       const seoPre = seoCap != null ? work.slice(0, Math.max(0, seoCap)) : work;
       const r = await attachSeoFacts(deps, seoPre.map((t) => ({

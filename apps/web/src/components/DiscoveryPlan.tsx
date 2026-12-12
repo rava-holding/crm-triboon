@@ -7,6 +7,7 @@ import {
   DISCOVERY_ANALYSIS_MODE_LABELS,
   DISCOVERY_ANALYSIS_MODE_UI,
   DISCOVERY_ANALYSIS_MODES,
+  discoveryRunPledgeBullets,
   discoveryAnalysisModeTooltip,
   faNum,
   WEB_RESULTS_DEFAULT,
@@ -374,6 +375,24 @@ function ModePicker({ mode, resultCount, disabled, onPick }: { mode: DiscoveryAn
   );
 }
 
+function ModeRunPledge({ plan }: { plan: DiscoveryPlanDto }) {
+  const exec = plan.analysisExecution;
+  if (!exec || !plan.analysisMode) return null;
+  const bullets = discoveryRunPledgeBullets(exec, plan.resultCount ?? RESULT_COUNT_DEFAULT);
+  return (
+    <div className="rounded-2xl border border-growth/25 bg-growth/[0.06] px-3.5 py-3">
+      <p className="text-[11px] font-black text-growth-deep">
+        با «شروع کشف» این کارها برای حالت {DISCOVERY_ANALYSIS_MODE_LABELS[plan.analysisMode]} انجام می‌شود:
+      </p>
+      <ul className="mt-2 space-y-1.5 text-[10.5px] font-bold leading-5 text-navy">
+        {bullets.map((b) => (
+          <li key={b} className="flex gap-2"><Check size={12} className="mt-0.5 shrink-0 text-growth" aria-hidden /><span>{b}</span></li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 function CostStep({ plan, focusModels, starting, skippedAll, onClose, onBackToPhrases, onChangeModels, onStart }: { plan: DiscoveryPlanDto; focusModels: boolean; starting: boolean; skippedAll: boolean; onClose: () => void; onBackToPhrases?: () => void; onChangeModels: (patch: ModelsPatch) => Promise<void>; onStart: (acceptedUsd: number | null) => void }) {
   const e = plan.estimate;
   const canConfigure = useCan()("discovery.configure");
@@ -407,7 +426,13 @@ function CostStep({ plan, focusModels, starting, skippedAll, onClose, onBackToPh
             </button>
           )}
           <button type="button" onClick={() => onStart(free || !e ? null : e.usdTypical)} disabled={starting || recalc} className="btn-triboon ms-auto min-h-11 px-5 py-2 text-[12px] disabled:opacity-60 max-sm:ms-0 max-sm:w-full max-sm:min-h-10 max-sm:py-2.5">
-            {starting ? <><Loader2 size={13} className="animate-spin" /> در حال شروع…</> : free ? "شروع کشف" : "تأیید بودجه و شروع"}
+            {starting ? (
+              <><Loader2 size={13} className="animate-spin" /> در حال شروع…</>
+            ) : free ? (
+              <>شروع کشف{plan.analysisMode ? ` · ${DISCOVERY_ANALYSIS_MODE_LABELS[plan.analysisMode]}` : ""}</>
+            ) : (
+              "تأیید بودجه و شروع"
+            )}
           </button>
         </FormActions>
       )}
@@ -436,6 +461,8 @@ function CostStep({ plan, focusModels, starting, skippedAll, onClose, onBackToPh
           {skippedAll ? <li className="text-gold-deep">بدون پاسخ به سوال‌ها اجرا می‌شود؛ نتیجه ممکن است کلی‌تر باشد.</li> : null}
         </ul>
       )}
+
+      <ModeRunPledge plan={plan} />
 
       <div className="space-y-3 border-b border-navy/6 pb-3">
       {e ? <CostEstimateHero estimate={e} free={free} recalc={recalc} searchCredits={plan.searchCredits?.estimate} analysisMode={plan.analysisMode} /> : null}

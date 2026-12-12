@@ -174,6 +174,16 @@ export interface JobProgressRunContext {
   analysisModeLabel?: string;
   insightsTarget?: number;
   multiPageOnPage?: boolean;
+  multiPageMax?: number;
+  enrichDepth?: "minimal" | "normal" | "full";
+  professionalSalesBrief?: boolean;
+  technicalEnhance?: boolean;
+  fetchSites?: boolean;
+  seoCheckTop?: number;
+  openPageScore?: boolean;
+  brokenLinks?: boolean;
+  /** همان چیزی که کاربر در مودال دیده — برای هدر پیشرفت زنده */
+  pledgeFa?: string[];
 }
 
 export interface JobProgress {

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { Check, ChevronDown, FileSearch, Globe, GitMerge, History, Inbox, FlaskConical, Link2, Loader2, Minus, Radar, Sparkles, X } from "lucide-react";
-import { DISCOVERY_ANALYSIS_MODE_LABELS, DISCOVERY_STAGES, DISCOVERY_STAGE_LABELS, SEO_INSIGHT_TRACKS, SEO_INSIGHT_TRACK_LABELS, discoverySupplyMetrics, discoveryTargetFraction, faNum, fmtUsdExact, formatJobSearchCredits, normalizeProgress, type DiscoveryStage, type JobProgress, type JobProgressRunContext, type StageProgress } from "@triboon/shared";
+import { DISCOVERY_STAGES, DISCOVERY_STAGE_LABELS, SEO_INSIGHT_TRACKS, SEO_INSIGHT_TRACK_LABELS, discoveryStageUserHint, discoverySupplyMetrics, discoveryTargetFraction, faNum, fmtUsdExact, formatJobSearchCredits, normalizeProgress, type DiscoveryStage, type JobProgress, type JobProgressRunContext, type StageProgress } from "@triboon/shared";
 import { CountUp, HoverTip, ScoreRing, colorFor } from "./ui";
 import { sourceLabel } from "../lib/scoring";
 
@@ -79,38 +79,13 @@ function nodeHint(st: StageProgress): string | null {
   return null;
 }
 
-/** توضیح ساده و غیرفنی هر مرحله؛ برای score/insights/enrich عمق حالت کشف را می‌آورد */
-function stageHelp(stage: DiscoveryStage, ctx?: JobProgressRunContext): string {
-  const mode = ctx?.analysisModeLabel ?? (ctx?.analysisMode ? DISCOVERY_ANALYSIS_MODE_LABELS[ctx.analysisMode] : null);
-  const cap = ctx?.insightsTarget;
-  const base: Record<DiscoveryStage, string> = {
-    history: "تأمین‌کننده‌های داخلی که به این نیاز نزدیک‌اند شناسایی می‌شوند.",
-    search: "جست‌وجو در منابع وب و بازارگاه‌ها طبق عبارت‌های همین اجرا.",
-    merge: "نتایج تکراری ادغام و موارد قبلاً دیده‌شده حذف می‌شوند.",
-    sites: "صفحهٔ سایت خوانده می‌شود تا تطابق با نیاز اعتبارسنجی شود.",
-    enrich: "تحقیق شرکت، تماس و پروفایل با مدل هوش مصنوعی برای کاندیدهای منتخب.",
-    seo: "جست‌وجوی بک‌لینک و رپورتاژ (Off-page) برای کاندیدهای برتر.",
-    score: "امتیازدهی هوشمند و شاخص‌های فرصت فروش خدمات تریبون با مدل AI.",
-    insights: "تحلیل جامع سئو با مدل AI: On-page، تکنیکال، گوگل و شواهد Off-page.",
-    save: "نتایج واجد شرایط در صف تأیید ذخیره می‌شوند.",
-  };
-  if (!mode || !cap) return base[stage];
-  if (stage === "enrich") return `${base.enrich} در حالت ${mode} حداکثر ${faNum(cap)} شرکت برتر.`;
-  if (stage === "score") return `${base.score} در حالت ${mode} تا ${faNum(cap)} فینالیست ارزیابی می‌شود.`;
-  if (stage === "insights") {
-    const mp = ctx?.multiPageOnPage ? " · چندصفحه" : "";
-    return `${base.insights} در حالت ${mode} برای ${faNum(cap)} فینالیست${mp}.`;
-  }
-  return base[stage];
-}
-
 function Node({ stage, st, selected, onSelect, reduce, index, runContext, aiHeavy }: { stage: DiscoveryStage; st: StageProgress; selected: boolean; onSelect: () => void; reduce: boolean; index: number; runContext?: JobProgressRunContext; aiHeavy?: boolean }) {
   const Icon = ICONS[stage];
   const hint = nodeHint(st);
   const tone = st.state === "done" ? "border-growth bg-growth/15 text-growth-deep" : st.state === "failed" ? "border-rose-soft bg-rose-soft/15 text-rose-deep" : st.state === "active" ? "border-vio bg-vio/10 text-vio" : st.state === "skipped" ? "border-dashed border-navy/20 text-mist/70" : "border-navy/15 text-mist/60";
   return (
     <button type="button" onClick={onSelect} aria-pressed={selected} aria-label={`${DISCOVERY_STAGE_LABELS[stage]}: ${st.detail ?? st.state}`} className="group relative z-10 flex w-full min-w-0 flex-col items-center gap-1 outline-none">
-      <HoverTip text={stageHelp(stage, runContext)} side="top" arrow>
+      <HoverTip text={discoveryStageUserHint(stage, runContext)} side="top" arrow>
       <motion.span
         animate={st.state === "failed" && !reduce ? { x: [0, -4, 4, -3, 3, 0], opacity: 1, scale: 1 } : { x: 0, opacity: 1, scale: 1 }} transition={{ duration: 0.45, delay: st.state === "failed" ? 0 : index * 0.05 }}
         initial={reduce ? false : { opacity: 0, scale: 0.6 }} whileHover={reduce ? undefined : { scale: 1.08 }} whileTap={reduce ? undefined : { scale: 0.95 }}
@@ -425,7 +400,7 @@ function Detail({ stage, st, children, progress, elapsedMs, runContext }: { stag
         <span className={`rounded-full px-2 py-0.5 text-[9.5px] font-extrabold ${st.state === "done" ? "bg-growth/15 text-growth-deep" : st.state === "failed" ? "bg-rose-soft/15 text-rose-deep" : st.state === "active" ? "bg-vio/10 text-vio" : "bg-navy/6 text-mist"}`}>{badge}</span>
         {took != null && <span className="ms-auto text-[10.5px] font-bold text-mist">{fmtDur(took, true)}</span>}
       </div>
-      <p className="text-[10.5px] font-bold leading-5 text-mist">{stageHelp(stage, runContext)}</p>
+      <p className="text-[10.5px] font-bold leading-5 text-mist">{discoveryStageUserHint(stage, runContext)}</p>
       {st.detail && <p className="text-[11.5px] font-bold leading-5 text-navy">{st.detail}</p>}
       {st.state === "active" && (
         <div className="h-1.5 overflow-hidden rounded-full bg-navy/8" role="progressbar" aria-valuenow={pct ?? undefined} aria-valuemin={0} aria-valuemax={100}>
@@ -532,6 +507,18 @@ export function DiscoveryStage({ job, onCancel, cancelling, metricsInParent = fa
           {!live && <button type="button" onClick={() => setOpen(false)} className="text-[11px] font-black text-mist hover:text-navy">جمع کردن</button>}
         </span>
       </header>
+      {p.runContext?.pledgeFa?.length ? (
+        <details className="group rounded-2xl border border-vio/15 bg-vio/[0.04] px-3 py-2 text-[10.5px] font-bold text-navy" open={live}>
+          <summary className="cursor-pointer list-none font-extrabold text-vio marker:content-none [&::-webkit-details-marker]:hidden">
+            این اجرا دقیقاً چه می‌کند؟ <span className="text-mist font-bold">({faNum(p.runContext.pledgeFa.length)} مورد)</span>
+          </summary>
+          <ul className="mt-2 space-y-1 leading-5 text-navy/90">
+            {p.runContext.pledgeFa.map((line, i) => (
+              <li key={i} className="flex gap-2"><span className="text-vio" aria-hidden>•</span><span>{line}</span></li>
+            ))}
+          </ul>
+        </details>
+      ) : null}
 
       {/* نوار پیشرفت کلی */}
       <div className="h-1 overflow-hidden rounded-full bg-navy/8" role="progressbar" aria-label="پیشرفت کلی کشف" aria-valuenow={Math.round(overall * 100)} aria-valuemin={0} aria-valuemax={100}>

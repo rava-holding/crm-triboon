@@ -46,6 +46,7 @@ export * from "./seo-offpage-adaptive";
 export * from "./seo-google-keywords-pro";
 export * from "./professional-sales-brief";
 export * from "./discovery-analysis-mode";
+export * from "./discovery-run-expectations";
 export * from "./candidate-enrichment-auto";
 export * from "./crm-integration";
 export * from "./candidate-enrichment";
