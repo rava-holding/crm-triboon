@@ -1,11 +1,11 @@
 import { desc, eq, inArray, sql } from "drizzle-orm";
-import type { DiscoveryActiveOwner, DiscoveryJobHistoryItem } from "@triboon/shared";
+import { DISCOVERY_ANALYSIS_MODE_LABELS, sanitizeConfig, type DiscoveryActiveOwner, type DiscoveryJobHistoryItem } from "@triboon/shared";
 import type { Db } from "../db/client";
 import { discoveryJobs, users } from "../db/schema";
 
 export type DiscoveryJobsContext = {
   jobHistory: DiscoveryJobHistoryItem[];
-  jobsById: Record<number, { startedAt: string; finishedAt: string | null; startedByName: string | null; status: string }>;
+  jobsById: Record<number, { startedAt: string; finishedAt: string | null; startedByName: string | null; status: string; analysisModeLabel: string | null }>;
   activeOwners: DiscoveryActiveOwner[];
 };
 
@@ -18,6 +18,7 @@ export async function loadDiscoveryJobsContext(db: Db, requestId: number, limit 
       startedAt: discoveryJobs.startedAt,
       finishedAt: discoveryJobs.finishedAt,
       startedBy: discoveryJobs.startedBy,
+      profileSnapshot: discoveryJobs.profileSnapshot,
     })
     .from(discoveryJobs)
     .where(eq(discoveryJobs.requestId, requestId))
@@ -43,7 +44,13 @@ export async function loadDiscoveryJobsContext(db: Db, requestId: number, limit 
     : [];
   const countByJob = new Map(counts.map((c) => [c.job_id, c]));
 
-  const jobHistory: DiscoveryJobHistoryItem[] = jobs.map((j) => ({
+  const jobHistory: DiscoveryJobHistoryItem[] = jobs.map((j) => {
+    const snap = j.profileSnapshot ? sanitizeConfig(j.profileSnapshot) : null;
+    const mode = snap?.discoveryRun?.analysisMode;
+    const modeLabel =
+      snap?.discoveryRun?.analysisExecution?.modeLabel
+      ?? (mode ? DISCOVERY_ANALYSIS_MODE_LABELS[mode] : null);
+  return {
     id: j.id,
     status: j.status,
     kind: j.kind,
@@ -53,12 +60,20 @@ export async function loadDiscoveryJobsContext(db: Db, requestId: number, limit 
     pendingCount: countByJob.get(j.id)?.pending ?? 0,
     pipelineCount: countByJob.get(j.id)?.approved ?? 0,
     resultCount: countByJob.get(j.id)?.total ?? 0,
-  }));
+    analysisModeLabel: modeLabel,
+  };
+  });
 
   const jobsById = Object.fromEntries(
     jobHistory.map((j) => [
       j.id,
-      { startedAt: j.startedAt, finishedAt: j.finishedAt, startedByName: j.startedByName, status: j.status },
+      {
+        startedAt: j.startedAt,
+        finishedAt: j.finishedAt,
+        startedByName: j.startedByName,
+        status: j.status,
+        analysisModeLabel: j.analysisModeLabel ?? null,
+      },
     ]),
   ) as DiscoveryJobsContext["jobsById"];
 

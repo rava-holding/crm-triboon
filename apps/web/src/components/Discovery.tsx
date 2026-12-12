@@ -231,9 +231,8 @@ export default function Discovery() {
       };
     }
     const hiddenSuppliers = new Set((web.data?.hidden ?? []).map((h) => h.supplierId).filter(Boolean) as string[]);
-    const settling = web.data?.job?.status === "running" || web.data?.job?.status === "queued";
     const pending: ListItem[] = [];
-    for (const c of settling ? [] : web.data?.candidates ?? []) {
+    for (const c of web.data?.candidates ?? []) {
       if (jobFilter != null && c.jobId !== jobFilter) continue;
       if (have.has(c.domain) || !matchesSearch(c.domain, c.name)) continue;
       if (!hasDiscoveryNeedEvidence({ score: c.score, breakdown: c.breakdown, profile: c.profile, evidenceReview: c.evidenceReview })) continue;
@@ -846,7 +845,8 @@ export default function Discovery() {
                         </div>
                         {(it.c.name !== it.c.domain || it.c.city) && <div className="mt-0.5 truncate text-[11px] font-bold text-mist">{it.c.name !== it.c.domain ? it.c.name : ""}{it.c.name !== it.c.domain && it.c.city ? " · " : ""}{it.c.city}</div>}
                         <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[10px] font-bold text-mist">
-                          {"origin" in it.c && it.c.origin && <Chip tone={it.c.origin === "this_run_web" ? "mint" : it.c.origin === "prior_run" ? "gold" : "mist"}>{DISCOVERY_ORIGIN_CARD_LABEL[it.c.origin]}</Chip>}
+                          {"origin" in it.c && it.c.origin === "this_run_web" && <Chip tone="mint">{DISCOVERY_ORIGIN_CARD_LABEL.this_run_web}</Chip>}
+                          {"origin" in it.c && it.c.origin === "internal" && <Chip tone="mist">{DISCOVERY_ORIGIN_CARD_LABEL.internal}</Chip>}
                           {inPipe !== null && !pipeRich && <Chip tone="growth">پایپ‌لاین{inPipe ? ` · ${inPipe}` : ""}</Chip>}
                           {it.c.existing && it.c.origin !== "internal" && (it.c.barterWith.length ? <BarterBadges barterWith={it.c.barterWith} compact /> : null)}
                           {it.c.evidenceReview?.status === "needs_review" && <Chip tone="gold">نیازمند بررسی</Chip>}

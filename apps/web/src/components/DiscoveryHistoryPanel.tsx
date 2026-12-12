@@ -121,6 +121,7 @@ export function DiscoveryHistoryPanel({
                         <span className="font-bold">کشف‌کننده:</span>{" "}
                         <span className="font-extrabold text-navy/90">{run.startedByName ?? "سیستم"}</span>
                         {run.kind === "agent" ? <span className="text-vio"> · ایجنت</span> : null}
+                        {run.analysisModeLabel ? <span className="text-mist"> · {run.analysisModeLabel}</span> : null}
                       </span>
                       <span className="flex min-w-0 flex-wrap items-center gap-1 font-extrabold">
                         {run.resultCount > 0 && (

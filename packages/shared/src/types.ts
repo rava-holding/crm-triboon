@@ -309,6 +309,8 @@ export interface DiscoveryJobHistoryItem {
   pipelineCount: number;
   /** کل نتایج ثبت‌شده در این اجرا (هر وضعیتی) */
   resultCount: number;
+  /** برچسب کوتاه حالت کشف (سریع / استاندارد / حرفه‌ای) */
+  analysisModeLabel?: string | null;
 }
 
 /** یک بار دیده شدن دامنه در کشف وب (نه سطر داخلی CRM) */

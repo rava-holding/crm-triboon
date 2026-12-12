@@ -107,10 +107,21 @@ async function resolveContinueFromJob(deps: AppDeps, requestId: number, continue
     fail(409, "محتوای نیاز از زمان اجرای مرجع تغییر کرده است؛ تکمیل کسری با snapshot قبلی ممکن نیست. یک کشف تازه بزنید.");
   }
   const cfg = sanitizeConfig(basis.profileSnapshot);
-  const queued = await countQuotaDiscoveryCandidates(db, requestId);
-  const gap = Math.max(0, cfg.maxResults - queued);
-  if (gap <= 0) fail(409, "سهمیهٔ این نیاز از قبل تکمیل شده است؛ کسری باقی نمانده");
-  return { basis, cfg, gap, queued, profileId: basis.profileId, usesPriorSnapshot: true as const };
+  const [jobRow] = await db
+    .select({ n: sql<number>`count(*)::int` })
+    .from(discoveryCandidates)
+    .where(
+      and(
+        eq(discoveryCandidates.requestId, requestId),
+        eq(discoveryCandidates.jobId, continueFromJobId),
+        inArray(discoveryCandidates.status, ["pending", "approved", "saved"]),
+      ),
+    );
+  const jobQueued = jobRow?.n ?? 0;
+  const gap = Math.max(0, cfg.maxResults - jobQueued);
+  if (gap <= 0) fail(409, "این اجرا به تعداد هدف خود رسیده؛ کسری برای تکمیل نیست");
+  const cfgContinue = { ...cfg, maxResults: gap };
+  return { basis, cfg: cfgContinue, gap, queued: jobQueued, profileId: basis.profileId, usesPriorSnapshot: true as const };
 }
 
 async function assertOpenRequest(deps: AppDeps, requestId: number) {

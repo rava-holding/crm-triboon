@@ -39,10 +39,10 @@ describe("discovery shortage quota", () => {
   it("22/30 with gap 8", () => {
     const outcome = {
       requested: 30,
-      saved: 3,
+      saved: 22,
       shortageReason: "به سقف تلاش تکمیلی رسیدیم",
       stopCode: "round_cap",
-      telemetry: { gap: 8, priorQueued: 19, savedThisRun: 3, uniqueDomains: 22, rawHits: 60, qualified: 25, reject: emptyDiscoveryRejectStats(), searchPhrasesMain: 4, searchPhrasesSupplement: 2, searchPagesExtra: 1 },
+      telemetry: { gap: 8, priorQueued: 0, savedThisRun: 22, uniqueDomains: 22, rawHits: 60, qualified: 25, reject: emptyDiscoveryRejectStats(), searchPhrasesMain: 4, searchPhrasesSupplement: 2, searchPagesExtra: 1 },
     };
     const q = discoveryQuotaFromOutcome(outcome)!;
     expect(q.queuedTotal).toBe(22);
