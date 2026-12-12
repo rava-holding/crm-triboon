@@ -1305,7 +1305,7 @@ function WebDiscovery({
   const callSuggest = (mode: "replace" | "complement" | "append_one", existing?: string[]) => api<SuggestOut>(`/discovery/${requestId}/suggest-queries`, {
     method: "POST",
     body: {
-      ...(queryModel ? { model: queryModel } : {}), mode, nonce: String(Date.now()),
+      ...(queryModel ? { model: queryModel } : {}), mode, nonce: `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
       existing: mode === "complement" || mode === "append_one" ? (existing ?? queryText.split("\n").map((l) => l.trim()).filter(Boolean)) : undefined,
     },
   });

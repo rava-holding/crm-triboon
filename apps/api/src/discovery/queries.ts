@@ -63,6 +63,21 @@ export function mergeComplementQueries(existing: string[], fresh: string[]): str
   return [...existing, ...added.slice(0, cap)];
 }
 
+/** تک‌عبارت: اول ضد تکرار نزدیک؛ اگر مدل فقط نزدیکِ تکراری داد، همان عبارت با تفاوت جزئی پذیرفته می‌شود (سپس retry در appendOneQueryAi). */
+export function mergeAppendOneQueries(existing: string[], fresh: string[]): { merged: string[]; added: string[] } {
+  const cap = MAX_QUERIES - existing.length;
+  if (cap <= 0) return { merged: existing, added: [] };
+  const normalized = cleanDiscoveryQueries(fresh, Math.max(1, cap));
+  const strict = normalized.filter((q) => !existing.some((x) => squashKey(x) === squashKey(q) || isNearDuplicatePhrase(q, x)));
+  let picked = strict.slice(0, 1);
+  if (!picked.length) {
+    picked = normalized.filter((q) => !existing.some((x) => squashKey(x) === squashKey(q))).slice(0, 1);
+  }
+  if (!picked.length) return { merged: existing, added: [] };
+  const merged = [...existing, ...picked];
+  return { merged, added: picked };
+}
+
 export const resolveQueries = (r: Pick<RequestForQuery, "title" | "product" | "searchQueries" | "products">): string[] =>
   r.searchQueries.length ? cleanQueries(r.searchQueries)
     : cleanQueries([r.title || r.product || "", ...(r.products ?? []).flatMap((p) => [p.name, ...p.keywords.slice(0, 2)])]);
@@ -229,58 +244,82 @@ async function appendOneQueryAi(
   };
   const nonce = opts.nonce?.trim() || `append-${Date.now()}`;
   const t0 = Date.now();
-  try {
-    const { reply, usage } = await chatJsonDetailed(deps, "query_gen",
-      queryGenSystem(enhancedQ, 1, true),
-      JSON.stringify(userPayload),
-      {
-        requestId,
-        jobId: opts.jobId,
-        timeoutMs: QUERY_GEN_TIMEOUT_MS.append_one,
-        model,
-        reasoning: { enabled: false },
-        budgetIdempotencyKey: `ai|append_one|r${requestId}|${nonce.slice(0, 48)}`,
-      });
-    const out = reply as { queries?: unknown };
-    const fresh = cleanQueries(Array.isArray(out.queries) ? out.queries.filter((q): q is string => typeof q === "string") : []);
-    const merged = mergeComplementQueries(existing, fresh);
-    const added = merged.slice(existing.length);
-    if (added.length) {
+  const maxAttempts = 3;
+  let lastUsage: Awaited<ReturnType<typeof chatJsonDetailed>>["usage"] | undefined;
+  let lastModel = model;
+  const usageIds: number[] = [];
+
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    const attemptNonce = `${nonce}-try${attempt}`;
+    const payload =
+      attempt === 0
+        ? userPayload
+        : {
+            ...userPayload,
+            appendOneRetry: true,
+            rejectReason: "previous_phrase_empty_or_duplicate",
+            instruction: "Output exactly ONE new Persian supplier-discovery phrase that is NOT a paraphrase of any existingQueries item (different role, channel, or wording).",
+          };
+    try {
+      const { reply, usage } = await chatJsonDetailed(deps, "query_gen",
+        queryGenSystem(enhancedQ, 1, true),
+        JSON.stringify(payload),
+        {
+          requestId,
+          jobId: opts.jobId,
+          timeoutMs: QUERY_GEN_TIMEOUT_MS.append_one,
+          model,
+          reasoning: { enabled: false },
+          budgetIdempotencyKey: `ai|append_one|r${requestId}|${attemptNonce}`.slice(0, 80),
+          budgetNonce: attemptNonce,
+        });
+      lastUsage = usage;
+      lastModel = usage.model || model;
+      if (usage.recordId) usageIds.push(usage.recordId);
+      const out = reply as { queries?: unknown };
+      const fresh = cleanQueries(Array.isArray(out.queries) ? out.queries.filter((q): q is string => typeof q === "string") : []);
+      const { merged, added } = mergeAppendOneQueries(existing, fresh);
+      if (added.length) {
+        return {
+          queries: merged,
+          dimensions: merged.map(classifyQueryDimension),
+          specific: true,
+          reason: null,
+          source: "ai",
+          model: lastModel,
+          usageRecordIds: usageIds.length ? usageIds : undefined,
+          added,
+        };
+      }
+      if (attempt < maxAttempts - 1) continue;
+    } catch (e) {
+      const why = e instanceof Error ? e.message : "هوش مصنوعی پاسخی نداد";
+      if (attempt < maxAttempts - 1 && !/کلید|پیکربندی|هم‌خوان|401|403/.test(why)) continue;
       return {
-        queries: merged,
-        dimensions: merged.map(classifyQueryDimension),
+        queries: existing,
+        dimensions: existing.map(classifyQueryDimension),
         specific: true,
-        reason: null,
-        source: "ai",
-        model: usage.model || model,
-        usageRecordIds: usage.recordId ? [usage.recordId] : undefined,
-        added,
+        reason: /کلید|پیکربندی|هم‌خوان|401|403/.test(why)
+          ? "کلید یا مدل هوش مصنوعی مشکل دارد؛ تنظیمات › هوش مصنوعی را بررسی کنید."
+          : "ساخت عبارت با AI الان انجام نشد؛ دوباره تلاش کنید یا دستی بنویسید.",
+        reasonDetail: `${why} | elapsedMs=${Date.now() - t0}`,
+        source: "rule",
+        added: [],
       };
     }
-    return {
-      queries: existing,
-      dimensions: existing.map(classifyQueryDimension),
-      specific: true,
-      reason: "مدل عبارت جدیدی پیشنهاد نداد؛ دستی بنویسید یا دوباره تلاش کنید.",
-      reasonDetail: "ai_empty_list",
-      source: "ai",
-      model: usage.model || model,
-      added: [],
-    };
-  } catch (e) {
-    const why = e instanceof Error ? e.message : "هوش مصنوعی پاسخی نداد";
-    return {
-      queries: existing,
-      dimensions: existing.map(classifyQueryDimension),
-      specific: true,
-      reason: /کلید|پیکربندی|هم‌خوان|401|403/.test(why)
-        ? "کلید یا مدل هوش مصنوعی مشکل دارد؛ تنظیمات › هوش مصنوعی را بررسی کنید."
-        : "ساخت عبارت با AI الان انجام نشد؛ دوباره تلاش کنید یا دستی بنویسید.",
-      reasonDetail: `${why} | elapsedMs=${Date.now() - t0}`,
-      source: "rule",
-      added: [],
-    };
   }
+
+  return {
+    queries: existing,
+    dimensions: existing.map(classifyQueryDimension),
+    specific: true,
+    reason: "مدل عبارت جدیدی پیشنهاد نداد؛ دستی بنویسید یا دوباره تلاش کنید.",
+    reasonDetail: `ai_empty_or_duplicate_after_${maxAttempts}_attempts`,
+    source: "ai",
+    model: lastModel,
+    usageRecordIds: usageIds.length ? usageIds : undefined,
+    added: [],
+  };
 }
 
 export async function suggestQueries(
