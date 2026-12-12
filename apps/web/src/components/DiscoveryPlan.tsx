@@ -27,6 +27,8 @@ import { PhraseEditor, type PhrasesCtl } from "./PhraseEditor";
 /** خروجی `POST /discovery/:id/plan`: آیا نیاز مبهم است (سوال‌های چندگزینه‌ای) و کشف چند دلار خرج دارد. */
 export interface PlanEstimate {
   usdMin: number; usdTypical: number; usdMax: number; basis: "history" | "price";
+  aiUsdTypical?: number;
+  searchUsdTypical?: number;
   items: { step: string; label: string; model: string; calls: number; usd: number; basis: "history" | "price" | "default" }[];
   /** وقتی ارائه‌دهندهٔ سفارشی فعال است: موجودی و مصرف تقریبی این کشف */
   provider?: { name: string; balance: number | null; balancePeak: number | null; balancePct: number | null; unitsEstimate: number; priced: boolean };
@@ -240,7 +242,22 @@ function CreditBar({ p, showBar = true }: { p: NonNullable<PlanEstimate["provide
   );
 }
 
+function planEstimateSplit(e: PlanEstimate): { ai: number; search: number; total: number } {
+  if (e.aiUsdTypical != null && e.searchUsdTypical != null) {
+    return { ai: e.aiUsdTypical, search: e.searchUsdTypical, total: e.usdTypical };
+  }
+  let ai = 0;
+  let search = 0;
+  for (const it of e.items) {
+    if (!(it.usd > 0)) continue;
+    if (it.step.startsWith("search_") || it.step === "opr_reserve") search += it.usd;
+    else if (it.calls > 0 || it.step === "ai_retry") ai += it.usd;
+  }
+  return { ai, search, total: e.usdTypical };
+}
+
 function CostEstimateHero({ estimate: e, free, recalc, searchCredits, analysisMode }: { estimate: PlanEstimate; free: boolean; recalc: boolean; searchCredits?: number | null; analysisMode?: DiscoveryAnalysisMode }) {
+  const split = planEstimateSplit(e);
   if (free) {
     const cred = searchCredits ?? 0;
     if (cred > 0) {
@@ -257,19 +274,30 @@ function CostEstimateHero({ estimate: e, free, recalc, searchCredits, analysisMo
     return <p className="text-[12px] font-bold leading-6 text-navy">این اجرا هزینهٔ هوش مصنوعی ندارد و آمادهٔ شروع است.</p>;
   }
   const maxDiffers = e.usdMax > e.usdTypical + 0.00005;
+  const showSplit = split.search > 0.00005 && split.ai > 0.00005;
   return (
     <div className={`text-start ${recalc ? "pointer-events-none opacity-50" : ""}`}>
-      <p className="text-[10px] font-extrabold tracking-wide text-mist">برآورد هوش مصنوعی</p>
+      <p className="text-[10px] font-extrabold tracking-wide text-mist">جمع برآورد این اجرا</p>
       <div className="mt-1 flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
-        <p className="text-[34px] font-black leading-none tracking-tight text-navy-deep tabular-nums sm:text-[36px]" dir="ltr">≈ {fmtUsd(e.usdTypical)}</p>
+        <p className="text-[34px] font-black leading-none tracking-tight text-navy-deep tabular-nums sm:text-[36px]" dir="ltr">≈ {fmtUsd(split.total)}</p>
         {maxDiffers ? (
           <p className="text-[12px] font-bold text-mist">
             سقف احتمالی <span className="text-navy-deep tabular-nums" dir="ltr">{fmtUsd(e.usdMax)}</span>
           </p>
         ) : null}
       </div>
+      {showSplit ? (
+        <p className="mt-1.5 text-[11px] font-bold leading-6 text-navy">
+          شامل: مدل <span dir="ltr" className="tabular-nums text-navy-deep">{fmtUsd(split.ai)}</span>
+          <span className="text-mist"> · </span>
+          جست‌وجوی وب <span dir="ltr" className="tabular-nums text-navy-deep">{fmtUsd(split.search)}</span>
+          {searchCredits != null && searchCredits > 0 ? (
+            <span className="text-mist"> ({faNum(searchCredits)} اعتبار)</span>
+          ) : null}
+        </p>
+      ) : null}
       <p className="mt-2 max-w-xl text-[11px] font-bold leading-[1.55] text-mist">
-        برآورد است؛ هزینهٔ جست‌وجوی وب و تحلیل SEO تکمیلی در خلاصهٔ اعتبار و جزئیات ردیف‌ها آمده است.
+        برآورد است؛ جزئیات در ردیف‌های هزینه و اعتبار جست‌وجو پایین است. حالت کشف روی سهم مدل (تحلیل تکمیلی و تعداد فینالیست) اثر دارد.
         {e.basis === "history" ? " مبنا: مصرف واقعی کشف‌های قبلی." : " مبنا: قیمت مدل‌ها و تعرفهٔ جست‌وجو."}
       </p>
     </div>

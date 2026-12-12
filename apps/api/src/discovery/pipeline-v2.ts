@@ -7,7 +7,11 @@ export async function isDiscoveryPipelineV2(deps: AppDeps): Promise<boolean> {
   const env = process.env.DISCOVERY_PIPELINE_V2;
   if (env === "0" || env === "false") return false;
   if (env === "1" || env === "true") return true;
-  return (await readSetting(deps.db, "discovery.pipelineV2")) === true;
+  try {
+    return (await readSetting(deps.db, "discovery.pipelineV2")) === true;
+  } catch {
+    return false;
+  }
 }
 
 /** سقف استخر تحلیل متناسب با سهمیه؛ بدون کف ثابت ۱۰ برای درخواست‌های کوچک. */

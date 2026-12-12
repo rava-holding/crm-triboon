@@ -25,11 +25,37 @@ import { loadKnownDomainsForRequest } from "./known";
 export interface EstimateItem { step: string; label: string; model: string; calls: number; usd: number; basis: "history" | "price" | "default" }
 export interface Estimate {
   usdMin: number; usdTypical: number; usdMax: number;
+  /** جمع ردیف‌های مدل (بدون Serper) */
+  aiUsdTypical: number;
+  /** جمع ردیف‌های جست‌وجوی وب (Serper و رزرو OPR) */
+  searchUsdTypical: number;
   /** history = دست‌کم یک مرحله از مصرف واقعی؛ price = فقط از قیمت مدل */
   basis: "history" | "price";
   items: EstimateItem[];
   /** پر است وقتی ارائه‌دهندهٔ سفارشی فعال است: موجودی و مصرف تقریبی این کشف برای نوار پیشرفت */
   provider?: { name: string; balance: number | null; balancePeak: number | null; balancePct: number | null; unitsEstimate: number; priced: boolean };
+}
+
+/** نقش «کار» برای قیمت‌گذاری و تاریخچه — برخی مراحل سئو مثل تحقیق شرکت با مدل سبک اجرا می‌شوند */
+export function estimateBillingPurpose(step: string): string {
+  if (step.startsWith("ai_search")) return "ai_search";
+  if (step === "seo_insights" || step === "sales_brief" || step === "technical_seo" || step === "site_pages") return "company_profile";
+  return step;
+}
+
+export function isSearchEstimateStep(step: string): boolean {
+  return step.startsWith("search_") || step === "opr_reserve";
+}
+
+export function splitEstimateUsd(items: EstimateItem[]): { aiUsd: number; searchUsd: number } {
+  let ai = 0;
+  let search = 0;
+  for (const it of items) {
+    if (!(it.usd > 0)) continue;
+    if (isSearchEstimateStep(it.step)) search += it.usd;
+    else if (it.calls > 0 || it.step === "ai_retry") ai += it.usd;
+  }
+  return { aiUsd: round(ai), searchUsd: round(search) };
 }
 
 /** حداقل ردیف مصرف واقعی برای اعتماد به میانگین تاریخی */
@@ -51,7 +77,7 @@ const fillTpl = (tpl: string, product: string) => tpl.replace(/\{product\}/g, pr
 export async function estimateDiscovery(deps: AppDeps, requestId: number, cfg: ScoringConfig, opts: { phrases?: number; queryList?: string[]; generateQueries?: boolean; queryModel?: string; scoringModel?: string; profileModel?: string } = {}): Promise<Estimate> {
   const { db } = deps;
   const ai = await aiConfig(deps);
-  if (!ai) return { usdMin: 0, usdTypical: 0, usdMax: 0, basis: "price", items: [] };
+  if (!ai) return { usdMin: 0, usdTypical: 0, usdMax: 0, aiUsdTypical: 0, searchUsdTypical: 0, basis: "price", items: [] };
   const models = new Map((await listAiModels(deps)).map((m) => [m.id, m]));
   const price = (model: string) => { const m = models.get(model); return m && m.promptPerM != null && m.completionPerM != null ? { prompt: m.promptPerM, completion: m.completionPerM } : FALLBACK_PRICE; };
   const byTokens = (model: string, promptTokens: number, completionTokens: number) => { const p = price(model); return (promptTokens * p.prompt + completionTokens * p.completion) / 1e6; };
@@ -135,11 +161,24 @@ export async function estimateDiscovery(deps: AppDeps, requestId: number, cfg: S
     expected = Math.min(expected, cfg.maxResults, 120, deepCap);
     if (pipelineV2 && insightsCap != null) expected = Math.min(expected, insightsCap);
     deepCount = expected;
-    const batches = Math.ceil(expected / AI_BATCH);
+    const scoreN = Math.max(1, expected);
     const sModel = opts.scoringModel ?? ai.model;
     const siteTok = fetchSitesEst ? 150 : 0;
-    const perBatch = byTokens(sModel, 500 + AI_BATCH * (180 + siteTok), AI_BATCH * crit.length * 45);
-    add("discovery_score", "امتیازدهی هوشمند کاندیدها", sModel, batches, history("discovery_score", sModel), perBatch, 500 + AI_BATCH * (180 + siteTok) + AI_BATCH * crit.length * 45);
+    const critTok = crit.length * 45;
+    const perCand = byTokens(sModel, 220 + siteTok, critTok);
+    const overhead = byTokens(sModel, 420, 0);
+    const perScoreCall = perCand + overhead / scoreN;
+    const scoreHist = history("discovery_score", sModel);
+    const histPerCand = scoreHist != null ? scoreHist / AI_BATCH : null;
+    add(
+      "discovery_score",
+      "امتیازدهی هوشمند کاندیدها",
+      sModel,
+      scoreN,
+      histPerCand,
+      perScoreCall,
+      220 + siteTok + critTok + Math.round(420 / scoreN),
+    );
   }
 
   // تحقیق دربارهٔ شرکت‌ها: متناسب با سقف تحلیل حالت کشف وقتی snapshot اجرا دارد
@@ -152,24 +191,24 @@ export async function estimateDiscovery(deps: AppDeps, requestId: number, cfg: S
 
   const seoInsightsOn = (await readSetting(db, "discovery.seoInsightsPhase1")) === true || (await readSetting(db, "discovery.seoInsightsPhase2")) === true;
   if (seoInsightsOn && rawExec && insightsCap != null && insightsCap > 0) {
-    const pageMult = rawExec.multiPageOnPage ? Math.min(4, Math.max(1, rawExec.multiPageMax)) : 1;
+    const pageMult = rawExec.multiPageOnPage ? Math.min(8, Math.max(1, rawExec.multiPageMax)) : 1;
     const insightPasses = insightsCap * pageMult;
-    const enrichFactor = rawExec.enrichDepth === "full" ? 1.35 : rawExec.enrichDepth === "normal" ? 1.1 : 1;
-    const perInsight = byTokens(pModel, Math.round(1400 * enrichFactor * pageMult), Math.round(520 * enrichFactor));
-    add(
-      "seo_insights",
-      `تحلیل تکمیلی سئو (${rawExec.modeLabel})`,
-      pModel,
-      insightPasses,
-      null,
-      perInsight,
-      Math.round(1400 * enrichFactor * pageMult + 520 * enrichFactor),
-    );
+    const enrichFactor = rawExec.enrichDepth === "full" ? 1.4 : rawExec.enrichDepth === "normal" ? 1.12 : 1;
+    const profHist = history("company_profile", pModel);
+    const promptBase = Math.round(1200 * enrichFactor * (0.65 + pageMult * 0.09));
+    const compBase = Math.round(480 * enrichFactor);
+    const perInsight = byTokens(pModel, promptBase, compBase);
+    add("seo_insights", `تحلیل تکمیلی سئو (${rawExec.modeLabel})`, pModel, insightPasses, profHist, perInsight, promptBase + compBase);
     if (rawExec.professionalSalesBrief) {
-      add("sales_brief", "خلاصهٔ فروش حرفه‌ای برای فینالیست‌ها", pModel, insightsCap, null, byTokens(pModel, 900, 280), 1180);
+      add("sales_brief", "خلاصهٔ فروش حرفه‌ای برای فینالیست‌ها", pModel, insightsCap, profHist, byTokens(pModel, 950, 300), 1250);
     }
     if (rawExec.technicalEnhance) {
-      add("technical_seo", "غنی‌سازی فنی سئو", pModel, Math.min(insightsCap, rawExec.seoCheckTop || insightsCap), null, byTokens(pModel, 1100, 320), 1420);
+      const techN = Math.min(insightsCap, rawExec.seoCheckTop > 0 ? rawExec.seoCheckTop : insightsCap);
+      add("technical_seo", "غنی‌سازی فنی سئو", pModel, techN, profHist, byTokens(pModel, 1150, 340), 1490);
+    }
+    if (pageMult > 1) {
+      const extraPages = insightsCap * (pageMult - 1);
+      add("site_pages", "خواندن صفحات اضافهٔ سایت (On-page)", pModel, extraPages, profHist, byTokens(pModel, 650, 120), 770);
     }
   }
 
@@ -182,16 +221,16 @@ export async function estimateDiscovery(deps: AppDeps, requestId: number, cfg: S
     let units = 0;
     for (let k = items.length - 1; k >= 0; k--) {
       const it = items[k];
-      const purpose = it.step.startsWith("ai_search") ? "ai_search" : it.step;
+      const billPurpose = estimateBillingPurpose(it.step);
       // فقط یک جست‌وجوی هوش مصنوعی اجرا می‌شود (runner فقط مدل اول را می‌گیرد)
-      if (purpose === "ai_search" && k !== seenSearch) { items.splice(k, 1); continue; }
-      const model = providerModel(p, roleForPurpose(purpose));
+      if (billPurpose === "ai_search" && k !== seenSearch) { items.splice(k, 1); continue; }
+      const model = providerModel(p, roleForPurpose(billPurpose));
       const mult = await modelMultiplier(p, model);
       const itUnits = creditUnits((tokensOf.get(it.step) ?? 0) * it.calls, mult);
       units += itUnits;
-      const hist = history(purpose, model);
+      const hist = history(billPurpose, model);
       const usd = hist != null ? hist * it.calls : unitsToUsd(p, itUnits);
-      items[k] = { ...it, model, usd: round(usd), basis: hist != null ? "history" : "price", ...(purpose === "ai_search" ? { step: `ai_search:${model}`, label: `جست‌وجوی هوش مصنوعی «${model}»` } : {}) };
+      items[k] = { ...it, model, usd: round(usd), basis: hist != null ? "history" : "price", ...(billPurpose === "ai_search" ? { step: `ai_search:${model}`, label: `جست‌وجوی هوش مصنوعی «${model}»` } : {}) };
     }
     // موجودی تازه (کش ۶۰ ثانیه، مهلت ۳ ثانیه)؛ در خطا همان مقدار ذخیره‌شده
     let [row] = await db.select({ balance: aiProviders.lastBalance, peak: aiProviders.balancePeak, at: aiProviders.lastBalanceAt }).from(aiProviders).where(eq(aiProviders.id, p.id));
@@ -238,11 +277,21 @@ export async function estimateDiscovery(deps: AppDeps, requestId: number, cfg: S
     addUsd("ai_retry", "حاشیهٔ یک فراخوانی مجدد جست‌وجوی هوش مصنوعی", aiSearch.usd / aiSearch.calls);
   }
 
-  const typical = round(items.reduce((s, i) => s + i.usd, 0));
+  const { aiUsd, searchUsd } = splitEstimateUsd(items);
+  const typical = round(aiUsd + searchUsd);
   const fromHistory = items.some((i) => i.basis === "history");
   // تاریخچه دقیق‌تر است و بازه را باریک‌تر می‌کند
   const [lo, hi] = fromHistory ? [0.7, 1.6] : [0.5, 2];
-  return { usdMin: round(typical * lo), usdTypical: typical, usdMax: round(typical * hi), basis: fromHistory ? "history" : "price", items, ...(provider ? { provider } : {}) };
+  return {
+    usdMin: round(typical * lo),
+    usdTypical: typical,
+    usdMax: round(typical * hi),
+    aiUsdTypical: aiUsd,
+    searchUsdTypical: searchUsd,
+    basis: fromHistory ? "history" : "price",
+    items,
+    ...(provider ? { provider } : {}),
+  };
 }
 
 /** باقی‌ماندهٔ سقف هزینهٔ روزانهٔ هوش مصنوعی؛ null یعنی سقفی تنظیم نشده. */

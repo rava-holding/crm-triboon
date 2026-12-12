@@ -21,7 +21,8 @@ export interface AiProviderRoute {
 /** هر کار هوش مصنوعی از کدام نقش مدل استفاده می‌کند */
 export function roleForPurpose(purpose: string): ProviderRole {
   switch (purpose) {
-    case "query_gen": case "clarify": case "company_profile": case "catalog_tag": return "light";
+    case "query_gen": case "clarify": case "company_profile": case "catalog_tag":
+    case "seo_insights": case "sales_brief": case "technical_seo": return "light";
     case "request_suggest": return "suggest";
     case "ai_search": return "search";
     default: return "main";
