@@ -151,7 +151,14 @@ export function PhraseEditor({ ctl, autoFocus = false }: { ctl: PhrasesCtl; auto
         {boxes.map((b, i) => {
           const trimmed = b.trim();
           const dim = trimmed ? classifyQueryDimension(trimmed) : null;
-          const showDim = dim && dim !== "product" && dim !== "general";
+              const dimTag =
+                dim === "manufacturer" ? "تولید"
+                  : dim === "wholesale" ? "عمده"
+                    : dim === "organizational" ? "سازمانی"
+                      : dim === "supplier" ? "فروش"
+                        : dim === "service" ? "خدمت"
+                          : null;
+              const showDim = !!dimTag;
           const warn = trimmed && dupIdx.has(i);
           return (
             <li key={i} className="flex items-center gap-1">
@@ -163,9 +170,9 @@ export function PhraseEditor({ ctl, autoFocus = false }: { ctl: PhrasesCtl; auto
                 }}
                 className={`field field-phrase min-w-0 flex-1 py-1.5! text-[11.5px] ${warn ? "!border-gold/50 !shadow-none" : ""}`}
                 placeholder={i === 0 ? "مثلاً: مک‌بوک / MacBook" : "عمده، واردات، B2B…"} />
-              {showDim && (
+                  {showDim && dim && dimTag && (
                 <span className={`hidden shrink-0 rounded px-1.5 py-0.5 text-[8.5px] font-extrabold sm:inline ${dimClass[dim] ?? ""}`}>
-                  {dim === "wholesale" ? "عمده" : dim === "organizational" ? "سازمانی" : dim === "manufacturer" ? "تولید" : dim === "supplier" ? "تأمین" : dim}
+                  {dimTag}
                 </span>
               )}
               <button type="button" onClick={() => remove(i)} disabled={boxes.length === 1 && !b} aria-label={`حذف عبارت ${i + 1}`}

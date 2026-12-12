@@ -688,8 +688,9 @@ function placeFloating(anchor: HTMLElement, panelH: number, width: number, gap =
   return { top, left, w, up, transform: up ? "translateY(-100%)" as const : undefined };
 }
 
-export function Popover({ open, onClose, anchor, children, width = 400, label }: {
+export function Popover({ open, onClose, anchor, children, width = 400, label, surfaceClassName = "" }: {
   open: boolean; onClose: () => void; anchor: React.RefObject<HTMLElement | null>; children: ReactNode; width?: number; label?: string;
+  surfaceClassName?: string;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ top: number; left: number; w: number; up?: boolean } | null>(null);
@@ -725,7 +726,7 @@ export function Popover({ open, onClose, anchor, children, width = 400, label }:
   if (!open || !pos) return null;
   return createPortal(
     <div ref={box} role="dialog" aria-label={label} style={{ position: "fixed", top: pos.top, left: pos.left, width: pos.w, zIndex: 150, ...(pos.up ? { transform: "translateY(-100%)" } : {}) }}
-      className="popover max-h-[min(70vh,22rem)] overflow-y-auto scroll-thin rounded-2xl border border-navy/12 bg-panel p-3 shadow-[0_18px_50px_-12px_rgba(0,0,0,0.5)]">
+      className={`popover max-h-[min(70vh,22rem)] overflow-y-auto scroll-thin rounded-2xl border bg-panel p-3 shadow-[0_18px_50px_-12px_rgba(0,0,0,0.5)] ${surfaceClassName || "border-navy/12"}`}>
       {children}
     </div>,
     document.body,
@@ -733,33 +734,86 @@ export function Popover({ open, onClose, anchor, children, width = 400, label }:
 }
 
 /** راهنمای قابل کلیک/لمس: Tooltip کوتاه + Popover برای جزئیات (Design System) */
+const helpPopoverModeFrame: Record<string, string> = {
+  fast: "border-mint/35 bg-mint/[0.07]",
+  standard: "border-sky/35 bg-sky/[0.07]",
+  professional: "border-gold/40 bg-gold/[0.08]",
+};
+
+const helpPopoverModeBorder: Record<string, string> = {
+  fast: "border-mint/45 ring-2 ring-mint/15",
+  standard: "border-sky/45 ring-2 ring-sky/15",
+  professional: "border-gold/50 ring-2 ring-gold/20",
+};
+
 export function HelpPopover({
   shortHint,
   title,
   detail,
+  modeHelp,
   label = "راهنما",
   className = "",
+  modeKey,
+  technicalDetail,
 }: {
   shortHint: string;
   title?: string;
-  detail: string;
+  detail?: string;
+  modeHelp?: { what: string; research: string; costTime: string; when: string };
   label?: string;
   className?: string;
+  /** برای انتخابگر حالت کشف — کادر پاپ‌اور به همان حالت رنگ می‌گیرد */
+  modeKey?: "fast" | "standard" | "professional";
+  technicalDetail?: string;
 }) {
   const [open, setOpen] = useState(false);
   const btn = useRef<HTMLButtonElement>(null);
+  const frame = modeKey ? helpPopoverModeFrame[modeKey] : "border-navy/12 bg-panel";
   return (
     <>
       <HoverTip text={shortHint}>
         <button ref={btn} type="button" aria-label={label} aria-expanded={open}
           onClick={(e) => { e.stopPropagation(); setOpen((o) => !o); }}
-          className={`grid size-6 shrink-0 place-items-center rounded-md text-mist transition hover:bg-surface hover:text-navy ${className}`}>
-          <CircleHelp size={13} />
+          className={`grid size-6 shrink-0 place-items-center rounded-md text-gold transition hover:text-gold-deep dark:text-gold dark:hover:text-gold ${className}`}>
+          <CircleHelp size={14} strokeWidth={2.25} className="text-gold dark:text-gold" />
         </button>
       </HoverTip>
-      <Popover open={open} onClose={() => setOpen(false)} anchor={btn} width={320} label={title ?? label}>
-        {title && <p className="mb-1.5 text-[11.5px] font-black text-navy-deep">{title}</p>}
-        <p className="text-[11px] font-bold leading-6 text-navy">{detail}</p>
+      <Popover open={open} onClose={() => setOpen(false)} anchor={btn} width={modeKey ? 360 : 320} label={title ?? label}
+        surfaceClassName={modeKey ? helpPopoverModeBorder[modeKey] : ""}>
+        <div className={`-m-3 mb-0 rounded-t-2xl border-b p-3 ${frame}`}>
+          {title && <p className="text-[12px] font-black text-navy-deep">{title}</p>}
+          {modeKey && <p className="mt-1 text-[10px] font-extrabold text-mist">این توضیح مخصوص دکمهٔ «؟» همین ستون است — نه حالت‌های دیگر.</p>}
+        </div>
+        <div className="space-y-2.5 pt-3">
+          {modeHelp ? (
+            <>
+              <section>
+                <h4 className="text-[10px] font-black text-mist">کاربرد</h4>
+                <p className="mt-0.5 text-[11px] font-bold leading-6 text-navy">{modeHelp.what}</p>
+              </section>
+              <section>
+                <h4 className="text-[10px] font-black text-mist">عمق تحقیق</h4>
+                <p className="mt-0.5 text-[11px] font-bold leading-6 text-navy">{modeHelp.research}</p>
+              </section>
+              <section className="rounded-xl border border-gold/25 bg-gold/[0.06] px-2.5 py-2 dark:bg-gold/[0.09]">
+                <h4 className="text-[10px] font-black text-gold-deep dark:text-gold">هزینه و زمان</h4>
+                <p className="mt-0.5 text-[11px] font-bold leading-6 text-navy">{modeHelp.costTime}</p>
+              </section>
+              <section>
+                <h4 className="text-[10px] font-black text-mist">کی مناسب است؟</h4>
+                <p className="mt-0.5 text-[11px] font-bold leading-6 text-navy">{modeHelp.when}</p>
+              </section>
+            </>
+          ) : detail ? (
+            <p className="text-[11px] font-bold leading-6 text-navy">{detail}</p>
+          ) : null}
+          {technicalDetail ? (
+            <details className="mt-2.5 rounded-xl border border-navy/10 bg-surface/40 px-2.5 py-2">
+              <summary className="cursor-pointer text-[10px] font-extrabold text-mist">جزئیات فنی تحلیل</summary>
+              <p className="mt-1.5 text-[10px] font-bold leading-5 text-navy/85">{technicalDetail}</p>
+            </details>
+          ) : null}
+        </div>
       </Popover>
     </>
   );

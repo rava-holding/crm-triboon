@@ -10,6 +10,7 @@ const WHOLE = /عمده|پخش|توزیع|b2b|عمده‌فروش|توزیع‌�
 const ORG = /سازمان|سازمانی|شرکت‌ها|قراردادی/i;
 const SVC = /خدمات|نصب|تعمیر|راه‌اندازی|پیمانکار|اجرا|پشتیبانی/i;
 const SUP = /تأمین|تامین|تامین‌کننده|تأمین‌کننده/i;
+const SHOP = /فروشگاه|فروش\s|نمایندگی|retail/i;
 
 export function classifyQueryDimension(q: string): QueryDimension {
   const t = normalizeFa(q);
@@ -17,9 +18,54 @@ export function classifyQueryDimension(q: string): QueryDimension {
   if (WHOLE.test(t)) return "wholesale";
   if (SVC.test(t)) return "service";
   if (ORG.test(t)) return "organizational";
-  if (SUP.test(t)) return "supplier";
+  if (SHOP.test(t) || SUP.test(t)) return "supplier";
   return "product";
 }
+
+/** کانال کشف برای چرخش عبارت‌های تکمیلی (تولید / عمده / سازمانی / فروشگاه) */
+export type QueryDiscoveryChannel = "manufacturer" | "wholesale" | "organizational" | "shop";
+
+const QUERY_CHANNELS: QueryDiscoveryChannel[] = ["manufacturer", "wholesale", "organizational", "shop"];
+
+export function queryDiscoveryChannel(q: string): QueryDiscoveryChannel | null {
+  const d = classifyQueryDimension(q);
+  if (d === "manufacturer") return "manufacturer";
+  if (d === "wholesale") return "wholesale";
+  if (d === "organizational") return "organizational";
+  if (d === "supplier") return "shop";
+  return null;
+}
+
+/** کم‌نماینده‌ترین کانال در فهرست موجود — برای «ساخت با AI» یک عبارت از همان دسته ساخته می‌شود. */
+export function pickNextQueryChannel(existing: readonly string[], attempt = 0): QueryDiscoveryChannel {
+  const counts = new Map<QueryDiscoveryChannel, number>(QUERY_CHANNELS.map((c) => [c, 0]));
+  for (const q of existing) {
+    const ch = queryDiscoveryChannel(q);
+    if (ch) counts.set(ch, (counts.get(ch) ?? 0) + 1);
+  }
+  let best: QueryDiscoveryChannel = "wholesale";
+  let min = Infinity;
+  for (const ch of QUERY_CHANNELS) {
+    const n = counts.get(ch) ?? 0;
+    if (n < min) {
+      min = n;
+      best = ch;
+    }
+  }
+  const baseIdx = Math.max(0, QUERY_CHANNELS.indexOf(best));
+  const shift = ((attempt % QUERY_CHANNELS.length) + QUERY_CHANNELS.length) % QUERY_CHANNELS.length;
+  return QUERY_CHANNELS[(baseIdx + shift) % QUERY_CHANNELS.length]!;
+}
+
+export const QUERY_CHANNEL_APPEND_HINT: Record<QueryDiscoveryChannel, string> = {
+  manufacturer: "This phrase MUST target manufacturers, factories, or brand owners (تولیدکننده، کارخانه، سازنده) — not shops only.",
+  wholesale: "This phrase MUST target wholesale, distribution, or bulk B2B (عمده، پخش، توزیع، عمده‌فروش).",
+  organizational: "This phrase MUST target organisational or corporate procurement (خرید سازمانی، تأمین شرکت‌ها، پروژه ساختمانی، قرارداد سازمانی).",
+  shop: "This phrase MUST target specialised shops, dealers, or retailers (فروشگاه تخصصی، نمایندگی فروش، فروشگاه اینترنتی تخصصی) — independent sellers, not generic marketplaces.",
+};
+
+export const QUERY_PHRASE_DIMENSION_MIX =
+  "Across the full phrase list, balance discovery channels: manufacturers/factories, wholesalers/distributors (عمده/پخش), organisational B2B (سازمانی), and specialised shops or dealers (فروشگاه/فروش). Do NOT make every phrase manufacturer-only unless the need explicitly targets factories alone.";
 
 export const dimensionLabelFa: Record<QueryDimension, string> = {
   product: "محصول",
