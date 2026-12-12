@@ -441,11 +441,15 @@ function SeoTab({
   <div className="space-y-3">
       {requestId && web.id ? <CandidateEnrichmentPanel requestId={requestId} candidateId={web.id} /> : null}
 
+      <p className="text-[9.5px] font-bold leading-5 text-mist">
+        بک‌لینک و رپورتاژ با جست‌وجوی وب و باز کردن صفحهٔ لینک‌دهنده تأیید می‌شود (نه حدس مدل). تحلیل HTML صفحهٔ خود سایت جدا است؛ اگر «بررسی‌نشده» بود تکمیل خودکار یا اجرای بعدی آن را پر می‌کند.
+      </p>
       <dl className="grid gap-2 text-[11px] font-bold sm:grid-cols-2">
         <div className="rounded-xl border border-navy/8 bg-panel/50 px-3 py-2">
           <dt className="text-[10px] text-mist">بک‌لینک / رپورتاژ</dt>
           <dd className="mt-0.5 text-[12px] font-black text-navy-deep">{actLabel}</dd>
-          {sampleN > 0 ? <dd className="mt-0.5 text-[9.5px] text-mist">{faNum(sampleN)} نمونهٔ ثبت‌شده</dd> : null}
+          {sampleN > 0 ? <dd className="mt-0.5 text-[9.5px] text-mist">{faNum(sampleN)} نمونهٔ تأییدشده در صفحه</dd> : null}
+          {act === "budget_skipped" ? <dd className="mt-0.5 text-[9.5px] text-gold-deep">در این اجرا به‌خاطر سقف زمان بررسی نشد — تکمیل خودکار یا کشف بعدی</dd> : null}
         </div>
         <div className="rounded-xl border border-navy/8 bg-panel/50 px-3 py-2">
           <dt className="text-[10px] text-mist">صفحهٔ اصلی (on-page)</dt>

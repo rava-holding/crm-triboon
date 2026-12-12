@@ -12,9 +12,9 @@ import { opsCacheFresh, type SeoOpenPageScorePayload } from "./seo-open-page-sco
 export const ENRICHMENT_SECTION_IDS = [
   "company_info",
   "contact_info",
+  "backlink_evidence",
   "on_page_seo",
   "technical_seo",
-  "backlink_evidence",
   "google_visibility",
   "open_page_score",
   "broken_links",
@@ -130,11 +130,11 @@ export function enrichmentSectionsForDiscoveryExecution(
 ): EnrichmentSectionId[] {
   if (!exec) return [...ENRICHMENT_SECTION_IDS];
   const out: EnrichmentSectionId[] = ["company_info", "contact_info"];
+  if (exec.seoCheckTop > 0) out.push("backlink_evidence");
   if (exec.insightsTarget > 0) {
     out.push("on_page_seo");
     if (exec.technicalEnhance) out.push("technical_seo");
   }
-  if (exec.seoCheckTop > 0) out.push("backlink_evidence");
   if (exec.googleKeywordMax > 0) out.push("google_visibility");
   if (exec.openPageScore) out.push("open_page_score");
   if (exec.brokenLinks) out.push("broken_links");

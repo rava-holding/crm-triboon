@@ -5,6 +5,7 @@ import { readSetting } from "../routes/settings";
 import { attachSeoDiscoveryScores } from "../scoring/seo-discovery-scores";
 import { attachScoreEngineV3ForRanked, isScoringEngineV3Enabled } from "../scoring/attach-score-engine-v3";
 import { attachSeoInsights, type AnalyzeSeoInsightsOpts } from "../scoring/seo-insights";
+import { attachSeoFacts } from "../scoring/seo";
 import { buildFacts, type Ranked, type RawCandidate } from "../scoring/rank";
 import type { BuildFactsOptions } from "../scoring/rank";
 import type { NeedContext } from "../scoring/need";
@@ -47,6 +48,40 @@ function insightsOptsFromExecution(exec: DiscoveryAnalysisExecution | undefined,
     productLabels: jobNeed.products?.map((p) => p.name).filter(Boolean).slice(0, 6),
     analysisExecution: exec,
   };
+}
+
+/** قبل از تحلیل HTML، بک‌لینک/رپورتاژ را برای فینالیست‌های بدون `seo` پر می‌کند تا بخش خارجی گزارش خالی نماند. */
+async function ensureBacklinkFactsForTargets(
+  deps: AppDeps,
+  targets: Ranked[],
+  args: {
+    seoCheckTop: number;
+    signal?: AbortSignal;
+    jobId: number;
+    requestId: number;
+    searchDedupe?: JobSearchDedupe;
+    phase5: boolean;
+    log?: (m: string) => void;
+  },
+): Promise<void> {
+  if (!(args.seoCheckTop > 0) || !targets.length) return;
+  const slice = targets.slice(0, Math.min(args.seoCheckTop, targets.length));
+  const missing = slice.filter((t) => !t.raw.seo);
+  if (!missing.length) return;
+  if (args.log) args.log(`تکمیل بک‌لینک برای ${faNum(missing.length)} فروشگاه قبل از تحلیل سئو`);
+  await attachSeoFacts(
+    deps,
+    missing.map((t) => ({
+      domain: t.raw.domain,
+      name: t.raw.name,
+      set: (s) => { t.raw.seo = s; },
+      fail: (why) => { t.raw.seoNote = why; },
+      setStatus: (st) => { t.raw.seoActivityStatus = st; },
+    })),
+    args.signal,
+    undefined,
+    { jobId: args.jobId, requestId: args.requestId, searchDedupe: args.searchDedupe, phase5: args.phase5 },
+  );
 }
 
 async function runInsightsPass(
@@ -124,6 +159,18 @@ export async function runPostRankSeoSupplement(
   const targets = pickInsightsTargetsFromRanked(ranked, insightsTop);
   if (!targets.length) return ranked;
 
+  const seoCheckTop = exec?.seoCheckTop ?? 0;
+  const phase5 = exec?.offpagePhase5 ?? (await readSetting(deps.db, "discovery.seoPhase5")) === true;
+  await ensureBacklinkFactsForTargets(deps, targets, {
+    seoCheckTop,
+    signal,
+    jobId,
+    requestId,
+    searchDedupe,
+    phase5,
+    log,
+  });
+
   if (phase1) {
     await runInsightsPass(deps, targets, {
       jobId, requestId, signal, searchDedupe, onInsightsProgress, onSeoInsightTrack, insightsOpts, log,
@@ -133,6 +180,15 @@ export async function runPostRankSeoSupplement(
 
   const gaps = findInsightsGapsInFinalSlice(ranked, cfg.maxResults, exec);
   if (phase1 && gaps.length && !signal?.aborted) {
+    await ensureBacklinkFactsForTargets(deps, gaps, {
+      seoCheckTop,
+      signal,
+      jobId,
+      requestId,
+      searchDedupe,
+      phase5,
+      log,
+    });
     await runInsightsPass(deps, gaps, {
       jobId, requestId, signal, searchDedupe,
       onInsightsProgress: (d, t, detail) => onInsightsProgress?.(targets.length + d, targets.length + t, detail),

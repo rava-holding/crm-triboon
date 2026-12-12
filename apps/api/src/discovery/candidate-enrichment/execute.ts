@@ -113,6 +113,36 @@ export async function runCandidateEnrichment(
     if (opts.sections.includes("contact_info")) skipSection("contact_info");
   }
 
+  const runBacklinkEvidence = opts.sections.includes("backlink_evidence") && !skipUnlessForced("backlink_evidence");
+  if (runBacklinkEvidence && !opts.signal?.aborted) {
+    patchSectionState(state, "backlink_evidence", { status: "running" });
+    try {
+      await chargePaid("backlink_evidence");
+      let setSeo: SeoFacts | null = null;
+      let err: string | undefined;
+      await attachSeoFacts(
+        deps,
+        [{
+          domain: row.domain,
+          name: row.name,
+          set: (s) => { setSeo = s; },
+          fail: (r) => { err = r; },
+        }],
+        opts.signal,
+        undefined,
+        { requestId: opts.requestId, jobId: opts.jobId },
+      );
+      if (setSeo) {
+        facts = { ...facts, seo: setSeo };
+        finish("backlink_evidence", true);
+      } else finish("backlink_evidence", false, err ?? "بررسی بک‌لینک ناموفق بود");
+    } catch (e) {
+      finish("backlink_evidence", false, e instanceof Error ? e.message : String(e));
+    }
+  } else if (opts.sections.includes("backlink_evidence")) {
+    skipSection("backlink_evidence");
+  }
+
   const seoToRun = opts.sections.filter((s) => SEO_INSIGHTS_SECTIONS.includes(s) && !skipUnlessForced(s));
   for (const sid of opts.sections.filter((s) => SEO_INSIGHTS_SECTIONS.includes(s) && skipUnlessForced(s))) {
     skipSection(sid);
@@ -152,7 +182,7 @@ export async function runCandidateEnrichment(
   }
 
   for (const id of opts.sections) {
-    if (SEO_INSIGHTS_SECTIONS.includes(id) || id === "company_info" || id === "contact_info") continue;
+    if (SEO_INSIGHTS_SECTIONS.includes(id) || id === "company_info" || id === "contact_info" || id === "backlink_evidence") continue;
     if (opts.signal?.aborted) {
       patchSectionState(state, id, { status: "cancelled", finishedAt: new Date().toISOString() });
       outSections[id] = { status: "cancelled" };
@@ -170,27 +200,7 @@ export async function runCandidateEnrichment(
     patchSectionState(state, id, { status: "running" });
 
     try {
-      if (id === "backlink_evidence") {
-        await chargePaid(id);
-        let setSeo: SeoFacts | null = null;
-        let err: string | undefined;
-        await attachSeoFacts(
-          deps,
-          [{
-            domain: row.domain,
-            name: row.name,
-            set: (s) => { setSeo = s; },
-            fail: (r) => { err = r; },
-          }],
-          opts.signal,
-          undefined,
-          { requestId: opts.requestId, jobId: opts.jobId },
-        );
-        if (setSeo) {
-          facts = { ...facts, seo: setSeo };
-          finish(id, true);
-        } else finish(id, false, err ?? "بررسی بک‌لینک ناموفق بود");
-      } else if (id === "open_page_score") {
+      if (id === "open_page_score") {
         const field = await refreshOpenPageScoreForDomain(deps, row.domain, { refresh: opts.force === true });
         finish(id, field.kind !== "unavailable", field.note ?? undefined, field.note?.includes("کش") ?? false);
       } else if (id === "broken_links") {
