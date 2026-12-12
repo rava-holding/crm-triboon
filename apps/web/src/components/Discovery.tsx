@@ -6,7 +6,7 @@ import { useNavigate, useSearchParams, Link } from "react-router";
 import { ArrowLeftRight, BarChart3, ChevronDown, CircleAlert, Pencil, Bookmark, CalendarClock, Check, CheckCheck, ClipboardList, Globe, Ban, EyeOff, ListChecks, ListPlus, Loader2, LogOut, Package, Radar, RefreshCw, Search, Undo2, Users, Wallet, X } from "lucide-react";
 import { DiscoveryResultMenu, type DiscoveryMenuItem } from "./DiscoveryResultMenu";
 import { UnpipelineModal } from "./UnpipelineModal";
-import { PRIORITY_LABELS, stageById, isActivePipelineLead, faNum, requestInfoGap, fmtShort, formatJalali, isoToJalali, aiCriteria, compareDiscoveryByRunRank, compareDiscoveryBySalesOpportunity, discoveryOriginSortTier, defaultScoringConfig, DISCOVERY_MAX_QUERIES, DISCOVERY_RANK_LABELS, DISCOVERY_ORIGIN_CARD_LABEL, DISCOVERY_ORIGIN_FILTER_LABEL, hasDiscoveryNeedEvidence, mergeDiscoveryRunIntoOverrides, rankByFromMeta, squashKey, type BarterEligibilityStatus, type DiscoveryActiveOwner, type DiscoveryAnalysisMode, type DiscoveryGoalId, type DiscoveryJobHistoryItem, type DiscoveryLandingDto, type DiscoveryRunMeta, type BarterOrg, type BreakdownItem, type CandidateOrigin, type JobCostDetail, type JobProgress, type CandidateDto, type CompanyProfileDto, type RequestDetailDto, type RequestItemDto, type ScoringOverrides, type SeoAnalysisReport, type SeoBrokenLinkCheckField, type SeoDiscoveryScores, type SeoFacts, type SeoOpenPageScoreField, type SmartSalesRecommendation } from "@triboon/shared";
+import { PRIORITY_LABELS, stageById, isActivePipelineLead, faNum, requestInfoGap, fmtShort, formatJalali, isoToJalali, aiCriteria, compareDiscoveryByRunRank, compareDiscoveryBySalesOpportunity, discoveryOriginSortTier, defaultScoringConfig, DISCOVERY_DEFAULT_QUERY_COUNT, DISCOVERY_MAX_QUERIES, DISCOVERY_RANK_LABELS, DISCOVERY_ORIGIN_CARD_LABEL, DISCOVERY_ORIGIN_FILTER_LABEL, hasDiscoveryNeedEvidence, mergeDiscoveryRunIntoOverrides, rankByFromMeta, squashKey, type BarterEligibilityStatus, type DiscoveryActiveOwner, type DiscoveryAnalysisMode, type DiscoveryGoalId, type DiscoveryJobHistoryItem, type DiscoveryLandingDto, type DiscoveryRunMeta, type BarterOrg, type BreakdownItem, type CandidateOrigin, type JobCostDetail, type JobProgress, type CandidateDto, type CompanyProfileDto, type RequestDetailDto, type RequestItemDto, type ScoringOverrides, type SeoAnalysisReport, type SeoBrokenLinkCheckField, type SeoDiscoveryScores, type SeoFacts, type SeoOpenPageScoreField, type SmartSalesRecommendation } from "@triboon/shared";
 import { api, ApiError } from "../lib/api";
 import { useConfirm } from "./ConfirmDialog";
 import { useApp } from "../lib/store";
@@ -1232,9 +1232,37 @@ function WebDiscovery({
       toast(e instanceof ApiError ? e.message : "شروع نشد", "danger");
     },
   });
+  /** هر «شروع کشف» تازه: عبارت‌ها دوباره به پیش‌فرض (۷) — نه لیست ویرایش‌شدهٔ اجرای قبل */
+  const resetPhrasesForFreshDiscovery = async () => {
+    phraseAiGen.current += 1;
+    let queries: string[] = [];
+    try {
+      const suggested = await api<{ queries: string[] }>(`/discovery/${requestId}/suggest-queries`, {
+        method: "POST",
+        body: { mode: "replace", ...(queryModel ? { model: queryModel } : {}) },
+      });
+      queries = suggested.queries.slice(0, DISCOVERY_DEFAULT_QUERY_COUNT);
+    } catch {
+      queries = [];
+    }
+    if (queries.length) {
+      const saved = await api<{ searchQueries: string[] }>(`/discovery/${requestId}/queries`, { method: "PUT", body: { queries } });
+      setQueryText(saved.searchQueries.join("\n"));
+      return;
+    }
+    await api(`/discovery/${requestId}/queries`, { method: "PUT", body: { queries: [] } });
+    setQueryText("");
+  };
+
   /** پیش از کشف: اگر نیاز مبهم است سوال می‌پرسد و اگر هزینه دارد برآورد دلاری نشان می‌دهد؛ وگرنه مستقیم شروع می‌شود. */
   const prepare = useMutation({
-    mutationFn: async () => { setContinueFromJobId(null); setResultCount(RESULT_COUNT_DEFAULT); setAnalysisMode("fast"); await saveQueries(); return api<DiscoveryPlanDto>(`/discovery/${requestId}/plan`, { method: "POST", body: planBody({ resultCount: RESULT_COUNT_DEFAULT, analysisMode: "fast" }) }); },
+    mutationFn: async () => {
+      setContinueFromJobId(null);
+      setResultCount(RESULT_COUNT_DEFAULT);
+      setAnalysisMode("fast");
+      await resetPhrasesForFreshDiscovery();
+      return api<DiscoveryPlanDto>(`/discovery/${requestId}/plan`, { method: "POST", body: planBody({ resultCount: RESULT_COUNT_DEFAULT, analysisMode: "fast" }) });
+    },
     onSuccess: (p) => {
       if (p.queries?.length) setQueryText(p.queries.join("\n"));
       setQueryUsage(p.queryUsage ?? null);

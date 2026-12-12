@@ -178,7 +178,7 @@ export function DiscoveryPlanModal({ plan, starting, phrases, focusModels = fals
       ) : step === "phrases" ? (
         <RequestModalLayout
           title="حالت کشف و عبارت‌های جست‌وجو"
-          subtitle={skippedAll ? "بدون پاسخ به سوال‌های روشن‌ساز؛ حالت و فهرست عبارت‌ها را بررسی کنید." : "حالت کشف را بگذارید و فهرست عبارت‌ها را ویرایش یا تکمیل کنید."}
+          subtitle={skippedAll ? "بدون پاسخ به سوال‌های روشن‌ساز؛ حالت و فهرست عبارت‌ها را بررسی کنید." : undefined}
           icon={<Sparkles size={18} className="text-vio" />}
           onClose={onClose}
           footer={(
