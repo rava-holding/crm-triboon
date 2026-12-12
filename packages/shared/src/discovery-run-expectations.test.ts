@@ -10,6 +10,12 @@ describe("discoveryRunPledgeBullets", () => {
     expect(bullets.some((b) => b.includes("گزارش فروش حرفه‌ای"))).toBe(true);
   });
 
+  it("enrich pledge matches requested result count when enabled", () => {
+    const exec = resolveDiscoveryAnalysisExecution("fast", 25);
+    const bullets = discoveryRunPledgeBullets(exec, 25, 1);
+    expect(bullets.some((b) => b.includes("۲۵ شرکت") && b.includes("تحقیق شرکت"))).toBe(true);
+  });
+
   it("fast skips heavy seo stages in pledge", () => {
     const run = stampAnalysisExecutionOnRun({ analysisMode: "fast" }, 10);
     const bullets = discoveryRunPledgeBullets(run.analysisExecution, 10);

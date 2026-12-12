@@ -341,7 +341,7 @@ export async function enrichSavedCandidatesForJob(
       ),
     );
   if (!rows.length) return 0;
-  const cap = Math.min(rows.length, Math.max(0, args.maxResults), enrichTop);
+  const cap = Math.min(rows.length, Math.max(0, args.maxResults));
   const items = rows.slice(0, cap);
   const budgetMs = Math.min(600_000, Math.max(120_000, items.length * 42_000));
   return enrichManyNow(deps, items, {

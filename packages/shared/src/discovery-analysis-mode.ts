@@ -259,7 +259,7 @@ export function discoveryInsightsTargetCap(
   return Math.min(Math.max(0, maxResults), Math.max(0, exec.insightsTarget));
 }
 
-/** تعداد شرکت‌هایی که تحقیق پروفایل (تماس و معرفی) در یک اجرا می‌زند — تا سقف نتایج همان کشف و enrichTop؛ مستقل از سقف تحلیل سئو (insightsTarget). */
+/** تعداد شرکت‌هایی که تحقیق پروفایل (تماس و معرفی) در یک اجرا می‌زند — همهٔ نتایج ذخیره‌شده تا maxResults؛ enrichTop فقط خاموش/روشن (۰ = خاموش). */
 export function discoveryEnrichPoolCap(
   poolSize: number,
   maxResults: number,
@@ -267,8 +267,7 @@ export function discoveryEnrichPoolCap(
   enrichTop: number,
 ): number {
   if (enrichTop <= 0 || poolSize <= 0) return 0;
-  const savedCap = Math.min(poolSize, Math.max(0, maxResults));
-  return Math.min(savedCap, Math.max(0, enrichTop));
+  return Math.min(poolSize, Math.max(0, maxResults));
 }
 
 /** snapshot اجرا از قبل فریز شده — worker نباید سقف‌های admin را دوباره اعمال کند */

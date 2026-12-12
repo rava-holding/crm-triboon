@@ -20,6 +20,9 @@ describe("discovery analysis modes", () => {
     expect(discoveryEnrichPoolCap(14, 10, fast, 12)).toBe(10);
     expect(discoveryEnrichPoolCap(14, 10, pro, 12)).toBe(10);
     expect(discoveryEnrichPoolCap(25, 15, fast, 20)).toBe(15);
+    expect(discoveryEnrichPoolCap(30, 25, fast, 10)).toBe(25);
+    expect(discoveryEnrichPoolCap(10, 25, fast, 10)).toBe(10);
+    expect(discoveryEnrichPoolCap(25, 25, fast, 0)).toBe(0);
   });
 
   it("stamps snapshot", () => {

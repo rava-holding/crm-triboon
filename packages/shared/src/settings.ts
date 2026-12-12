@@ -84,7 +84,7 @@ export const SETTINGS: SettingDef[] = [
     hint: "جست‌وجو (Exa) و خواندن صفحه (Jina) برای ابزارهای web_search/web_read و کشف خودکار. آدرس‌ها و عبارت‌های جست‌وجو به این سرویس‌های خارجی فرستاده می‌شود.",
   },
   { key: "discovery.extraSearchUrl", section: "discovery", label: "منبع سفارشی (اختیاری)", type: "url", default: "", hint: "آدرس صفحهٔ نتایج هر سایت با {q}؛ دامنه‌های بیرونی لینک‌ها کاندید می‌شوند. خالی = غیرفعال." },
-  { key: "discovery.enrichTop", section: "discovery", label: "تعداد کاندید برای تحقیق دربارهٔ شرکت", type: "number", default: 20, min: 0, hint: "برای هر اجرای کشف، تماس و معرفی تا این سقف (و تا تعداد نتایج همان اجرا) قبل از اتمام کشف تکمیل می‌شود. ۰ = خاموش." },
+  { key: "discovery.enrichTop", section: "discovery", label: "تحقیق تماس و معرفی پس از کشف", type: "number", default: 1, min: 0, hint: "هر مقدار بزرگ‌تر از ۰ یعنی فعال: برای همهٔ نتایج ذخیره‌شدهٔ همان اجرا (تا «تعداد نتیجه» همان کشف) قبل از اتمام، تماس و معرفی تکمیل می‌شود. ۰ = خاموش." },
   { key: "discovery.savePartialOnDeadline", section: "discovery", label: "ذخیرهٔ نتایج هنگام اتمام زمان کشف", type: "boolean", default: false, hint: "اگر کشف به مهلت ۸ دقیقه خورد ولی کاندیدهای امتیازدار آماده بودند، همان‌ها ذخیره می‌شوند (با هشدار در لاگ)." },
   { key: "discovery.expandSavedBuyQuery", section: "discovery", label: "تنوع عبارت وقتی فقط «خرید …» ذخیره شده", type: "boolean", default: false, hint: "بدون تغییر مدل ساخت عبارت: عبارات مکمل از عنوان/محصول به همان عبارت اصلی اضافه می‌شوند." },
   { key: "discovery.enhancedAiSearchPrompt", section: "discovery", label: "پرامپت بهبودیافتهٔ جست‌وجوی هوشمند (فاز ۲)", type: "boolean", default: false, hint: "استراتژی نیاز-aware و تأکید بر ارتباط و شواهد؛ بدون تغییر مدل. خاموش = همان رفتار قبل از فاز ۲." },
