@@ -317,7 +317,12 @@ export async function estimateDiscovery(deps: AppDeps, requestId: number, cfg: S
 
   let aiSummaryFa: string | undefined;
   let pricedBy: Estimate["pricedBy"] = "formula";
-  const aiEstimateOn = (await readSetting(db, "discovery.aiCostEstimate")) !== false;
+  let aiEstimateOn = true;
+  try {
+    aiEstimateOn = (await readSetting(db, "discovery.aiCostEstimate")) !== false;
+  } catch {
+    aiEstimateOn = true;
+  }
   if (aiEstimateOn && rawExec) {
     const reachOn = !!(await readSetting(db, "reach.enabled"));
     const manifest = buildDiscoveryCostManifest({
