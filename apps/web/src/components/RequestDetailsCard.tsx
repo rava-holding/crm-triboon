@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useState } from "react";
 import { useSearchParams } from "react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useConfirm } from "./ConfirmDialog";
@@ -14,8 +14,20 @@ import { RequestNeedFormFields } from "./RequestNeedFormFields";
 import { Chip, FormActions, Modal, PRIORITY_TONE } from "./ui";
 import { AttachmentGrid, FilePicker, PendingFiles, type LinkItem } from "./RequestExtras";
 
+export type RequestDetailsCardHandle = { start: () => void };
+
+/** آیا بخش نمایش مشخصات (زیر جداکننده) باید دیده شود؟ */
+export function requestDetailsVisible(r: RequestDetailDto) {
+  const empty = !r.description && r.links.length === 0 && r.attachments.length === 0;
+  return r.canEdit || !empty;
+}
+
 /** توضیحات، لینک‌ها و پیوست‌های نیاز؛ با دسترسی ویرایش، محصول/شرکت/مقدار هم همین‌جا عوض می‌شود. */
-export function RequestDetailsCard({ r }: { r: RequestDetailDto }) {
+export const RequestDetailsCard = forwardRef<RequestDetailsCardHandle, {
+  r: RequestDetailDto;
+  embedded?: boolean;
+  showEditButton?: boolean;
+}>(function RequestDetailsCard({ r, embedded = false, showEditButton = true }, ref) {
   const qc = useQueryClient();
   const { toast } = useApp();
   const can = useCan();
@@ -72,13 +84,14 @@ export function RequestDetailsCard({ r }: { r: RequestDetailDto }) {
   const refresh = () => { for (const k of ["requests", "dashboard", "leads"]) qc.invalidateQueries({ queryKey: [k] }); };
 
   const [params, setParams] = useSearchParams();
-  const start = () => {
+  const start = useCallback(() => {
     setTitle(r.title); setPicked(r.products); setCategoryId(r.categoryId ? String(r.categoryId) : ""); setOrgId(r.organizationId ? String(r.organizationId) : ""); setQty(r.quantity ?? "");
     setValue(r.estimatedValue ? fmtInput(String(r.estimatedValue)) : ""); setDescription(r.description ?? ""); setPriority(r.priority); setKind(r.kind ?? ""); setDueDate(r.dueDate ?? ""); setLinks(r.links); setFiles([]); setErr(null);
     setPinnedCategory(null);
     suggestCtl.resetSuggestState(r.products.length > 0, !!r.categoryId);
     setEditing(true);
-  };
+  }, [r, suggestCtl]);
+  useImperativeHandle(ref, () => ({ start }), [start]);
   useEffect(() => {
     if (params.get("edit") !== "1") return;
     if (r.canEdit) start();
@@ -130,106 +143,120 @@ export function RequestDetailsCard({ r }: { r: RequestDetailDto }) {
     return { value: String(o.id), label: o.name };
   };
 
-  const empty = !r.description && r.links.length === 0 && r.attachments.length === 0;
-  if (!r.canEdit && empty) return null;
+  if (!requestDetailsVisible(r)) return null;
+
+  const readBody = (
+    <div className="space-y-4">
+      <dl className="flex flex-wrap gap-x-6 gap-y-2 text-[12px] font-bold">
+        <div className="flex items-center gap-1.5"><dt className="text-mist">اولویت:</dt><dd><Chip tone={PRIORITY_TONE[r.priority]}>{PRIORITY_LABELS[r.priority]}</Chip></dd></div>
+        <div className="flex items-center gap-1.5"><dt className="text-mist">نوع:</dt><dd className="text-navy">{r.kind ? REQUEST_KIND_LABELS[r.kind] : "—"}</dd></div>
+        <div className="flex items-center gap-1.5"><dt className="text-mist">مهلت تحویل:</dt><dd className="text-navy">{r.dueDate ? faNum(formatJalali(isoToJalali(r.dueDate))) : "—"}</dd></div>
+      </dl>
+      <div>
+        <div className="mb-1 text-[11px] font-black text-mist">توضیحات</div>
+        {r.description ? <p className="whitespace-pre-wrap text-[12.5px] font-bold leading-7 text-navy">{r.description}</p> : <p className="text-[11.5px] font-bold text-mist">توضیحاتی ثبت نشده.</p>}
+      </div>
+      {r.links.length > 0 && (
+        <div>
+          <div className="mb-1.5 text-[11px] font-black text-mist">لینک کالا در سایت نمونه</div>
+          <ul className="space-y-1.5">
+            {r.links.map((l) => (
+              <li key={l.url} className="flex items-center gap-2 text-[12px] font-bold">
+                <Link2 size={14} className="shrink-0 text-mist" />
+                <a href={l.url} target="_blank" rel="noopener noreferrer nofollow" dir="ltr" className="min-w-0 truncate text-navy hover:text-mint-deep">{l.title || l.url}</a>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {r.attachments.length > 0 && (
+        <div>
+          <div className="mb-1.5 text-[11px] font-black text-mist">پیوست‌ها</div>
+          <AttachmentGrid items={r.attachments} canDelete={r.canEdit} onDelete={removeFile} />
+        </div>
+      )}
+    </div>
+  );
+
+  const editModal = (
+    <Modal open={editing} onClose={() => void closeEdit()} wide fixedChrome label="ویرایش مشخصات نیاز">
+      <form onSubmit={(e) => { e.preventDefault(); if (!save.isPending && title.trim().length >= 2) save.mutate(); }} className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <RequestModalLayout
+          title="ویرایش مشخصات نیاز"
+          subtitle={<>نیاز <span className="text-navy-deep">«{r.title}»</span></>}
+          icon={<SquarePen size={18} />}
+          onClose={() => void closeEdit()}
+          footer={(
+            <FormActions fixed>
+              <button type="submit" data-testid="request-form-submit" disabled={save.isPending || title.trim().length < 2} className="btn-triboon min-h-11 flex-1 justify-center gap-1.5 py-2.5 text-[12.5px] disabled:opacity-50">
+                <Save size={14} /> {save.isPending ? "در حال ذخیره…" : "ذخیره"}
+              </button>
+              <button type="button" onClick={() => void closeEdit()} className="btn-ghost min-h-11 flex-1 px-4 py-2.5 text-[12px] sm:max-w-[9.5rem] sm:flex-none">انصراف</button>
+            </FormActions>
+          )}
+        >
+          <RequestNeedFormFields
+            mode="edit"
+            ops={ops}
+            title={title}
+            titleError={err?.fields?.title}
+            kind={kind}
+            priority={priority}
+            picked={picked}
+            categoryId={categoryId}
+            categories={categoryRows}
+            qty={qty}
+            value={value}
+            dueDate={dueDate}
+            description={description}
+            links={links}
+            files={files}
+            orgId={orgId}
+            orgOptions={(filters.data?.organizations ?? []).map((o) => ({ value: String(o.id), label: o.name }))}
+            onOrgChange={setOrgId}
+            onCreateOrg={createOrg}
+            suggestCtl={suggestCtl}
+            onPriorityChange={setPriority}
+            onPickProducts={suggestCtl.pickProducts}
+            onQtyChange={setQty}
+            onValueChange={(v) => setValue(fmtInput(v))}
+            onDueDateChange={setDueDate}
+            onDescriptionChange={setDescription}
+            onLinksChange={setLinks}
+            onFilesAdd={(f) => setFiles((x) => [...x, ...f])}
+            onFileRemove={(i) => setFiles((f) => f.filter((_, j) => j !== i))}
+            addProposal={addProposal}
+            globalError={err}
+            attachmentsExtra={(
+              <>
+                <AttachmentGrid items={r.attachments} canDelete onDelete={removeFile} />
+                <FilePicker files={[...files, ...Array(r.attachments.length) as File[]]} onAdd={(f) => setFiles((x) => [...x, ...f])} busy={save.isPending} />
+                <PendingFiles files={files} onRemove={(i) => setFiles((f) => f.filter((_, j) => j !== i))} />
+              </>
+            )}
+          />
+        </RequestModalLayout>
+      </form>
+    </Modal>
+  );
+
+  if (embedded) {
+    return (
+      <>
+        {readBody}
+        {editModal}
+      </>
+    );
+  }
 
   return (
     <section className="glass rounded-3xl p-5">
       <header className="mb-3 flex items-center gap-2">
         <h3 className="text-[14px] font-black text-navy-deep">مشخصات و پیوست‌ها</h3>
-        {r.canEdit && <button onClick={start} className="btn-ghost ms-auto px-3.5 py-1.5 text-[11.5px]"><Pencil size={13} /> ویرایش</button>}
+        {r.canEdit && showEditButton && <button type="button" onClick={start} className="btn-ghost ms-auto px-3.5 py-1.5 text-[11.5px]"><Pencil size={13} /> ویرایش</button>}
       </header>
-
-      <div className="space-y-4">
-        <dl className="flex flex-wrap gap-x-6 gap-y-2 text-[12px] font-bold">
-          <div className="flex items-center gap-1.5"><dt className="text-mist">اولویت:</dt><dd><Chip tone={PRIORITY_TONE[r.priority]}>{PRIORITY_LABELS[r.priority]}</Chip></dd></div>
-          <div className="flex items-center gap-1.5"><dt className="text-mist">نوع:</dt><dd className="text-navy">{r.kind ? REQUEST_KIND_LABELS[r.kind] : "—"}</dd></div>
-          <div className="flex items-center gap-1.5"><dt className="text-mist">مهلت تحویل:</dt><dd className="text-navy">{r.dueDate ? faNum(formatJalali(isoToJalali(r.dueDate))) : "—"}</dd></div>
-        </dl>
-        <div>
-          <div className="mb-1 text-[11px] font-black text-mist">توضیحات</div>
-          {r.description ? <p className="whitespace-pre-wrap text-[12.5px] font-bold leading-7 text-navy">{r.description}</p> : <p className="text-[11.5px] font-bold text-mist">توضیحاتی ثبت نشده.</p>}
-        </div>
-        {r.links.length > 0 && (
-          <div>
-            <div className="mb-1.5 text-[11px] font-black text-mist">لینک کالا در سایت نمونه</div>
-            <ul className="space-y-1.5">
-              {r.links.map((l) => (
-                <li key={l.url} className="flex items-center gap-2 text-[12px] font-bold">
-                  <Link2 size={14} className="shrink-0 text-mist" />
-                  <a href={l.url} target="_blank" rel="noopener noreferrer nofollow" dir="ltr" className="min-w-0 truncate text-navy hover:text-mint-deep">{l.title || l.url}</a>
-                </li>
-              ))}
-            </ul>
-          </div>
-        )}
-        {r.attachments.length > 0 && (
-          <div>
-            <div className="mb-1.5 text-[11px] font-black text-mist">پیوست‌ها</div>
-            <AttachmentGrid items={r.attachments} canDelete={r.canEdit} onDelete={removeFile} />
-          </div>
-        )}
-      </div>
-
-      <Modal open={editing} onClose={() => void closeEdit()} wide fixedChrome label="ویرایش مشخصات نیاز">
-        <form onSubmit={(e) => { e.preventDefault(); if (!save.isPending && title.trim().length >= 2) save.mutate(); }} className="flex min-h-0 min-w-0 flex-1 flex-col">
-          <RequestModalLayout
-            title="ویرایش مشخصات نیاز"
-            subtitle={<>نیاز <span className="text-navy-deep">«{r.title}»</span></>}
-            icon={<SquarePen size={18} />}
-            onClose={() => void closeEdit()}
-            footer={(
-              <FormActions fixed>
-                <button type="submit" data-testid="request-form-submit" disabled={save.isPending || title.trim().length < 2} className="btn-triboon min-h-11 flex-1 justify-center gap-1.5 py-2.5 text-[12.5px] disabled:opacity-50">
-                  <Save size={14} /> {save.isPending ? "در حال ذخیره…" : "ذخیره"}
-                </button>
-                <button type="button" onClick={() => void closeEdit()} className="btn-ghost min-h-11 flex-1 px-4 py-2.5 text-[12px] sm:max-w-[9.5rem] sm:flex-none">انصراف</button>
-              </FormActions>
-            )}
-          >
-            <RequestNeedFormFields
-              mode="edit"
-              ops={ops}
-              title={title}
-              titleError={err?.fields?.title}
-              kind={kind}
-              priority={priority}
-              picked={picked}
-              categoryId={categoryId}
-              categories={categoryRows}
-              qty={qty}
-              value={value}
-              dueDate={dueDate}
-              description={description}
-              links={links}
-              files={files}
-              orgId={orgId}
-              orgOptions={(filters.data?.organizations ?? []).map((o) => ({ value: String(o.id), label: o.name }))}
-              onOrgChange={setOrgId}
-              onCreateOrg={createOrg}
-              suggestCtl={suggestCtl}
-              onPriorityChange={setPriority}
-              onPickProducts={suggestCtl.pickProducts}
-              onQtyChange={setQty}
-              onValueChange={(v) => setValue(fmtInput(v))}
-              onDueDateChange={setDueDate}
-              onDescriptionChange={setDescription}
-              onLinksChange={setLinks}
-              onFilesAdd={(f) => setFiles((x) => [...x, ...f])}
-              onFileRemove={(i) => setFiles((f) => f.filter((_, j) => j !== i))}
-              addProposal={addProposal}
-              globalError={err}
-              attachmentsExtra={(
-                <>
-                  <AttachmentGrid items={r.attachments} canDelete onDelete={removeFile} />
-                  <FilePicker files={[...files, ...Array(r.attachments.length) as File[]]} onAdd={(f) => setFiles((x) => [...x, ...f])} busy={save.isPending} />
-                  <PendingFiles files={files} onRemove={(i) => setFiles((f) => f.filter((_, j) => j !== i))} />
-                </>
-              )}
-            />
-          </RequestModalLayout>
-        </form>
-      </Modal>
+      {readBody}
+      {editModal}
     </section>
   );
-}
+});

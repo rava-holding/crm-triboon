@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { can } from "./roles";
+import { can, homePath } from "./roles";
 import { settingByKey, SETTINGS, validateSettingValue } from "./settings";
 import { fmtInput, parseToman } from "./format";
 
@@ -38,6 +38,12 @@ describe("rbac", () => {
     expect(can("admin", "settings.manage")).toBe(true);
     expect(can("manager", "settings.manage")).toBe(false);
     expect(can("manager", "settings.view")).toBe(true);
+  });
+  it("hides dashboard from specialists and sends them to the call queue", () => {
+    expect(can("specialist", "dashboard.view")).toBe(false);
+    expect(can("manager", "dashboard.view")).toBe(true);
+    expect(homePath("specialist")).toBe("/calls");
+    expect(homePath("manager")).toBe("/");
   });
 });
 

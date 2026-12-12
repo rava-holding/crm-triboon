@@ -2,6 +2,7 @@ import { useState, type FormEvent } from "react";
 import { motion } from "framer-motion";
 import { Eye, EyeOff, LogIn, TimerOff } from "lucide-react";
 import { Link, Navigate, useLocation, useNavigate } from "react-router";
+import { homePath, type Role } from "@triboon/shared";
 import { useLogin, useMeQuery } from "../lib/auth";
 import { ApiError } from "../lib/api";
 import { Field, ThemeToggle, TriboonLockup } from "../components/ui";
@@ -11,17 +12,19 @@ export default function LoginPage() {
   const login = useLogin();
   const navigate = useNavigate();
   const state = useLocation().state as { from?: string; expired?: boolean } | null;
-  const from = state?.from ?? "/";
+  const rawFrom = state?.from;
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [show, setShow] = useState(false);
   const [caps, setCaps] = useState(false);
 
-  if (me) return <Navigate to={from} replace />;
+  const loginDest = (role: Role) => (rawFrom && rawFrom !== "/" ? rawFrom : homePath(role));
+
+  if (me) return <Navigate to={loginDest(me.role)} replace />;
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    login.mutate({ username, password }, { onSuccess: () => navigate(from, { replace: true }) });
+    login.mutate({ username, password }, { onSuccess: (u) => navigate(loginDest(u.role), { replace: true }) });
   };
   const err = login.error instanceof ApiError ? login.error : null;
 
