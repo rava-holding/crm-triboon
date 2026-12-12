@@ -50,7 +50,7 @@ export async function unpipelineLead(tx: Tx, leadId: string, actorId: string, op
 /** بازفعال‌سازی سرنخ بایگانی‌شده برای همان نیاز/تأمین‌کننده؛ یا ساخت سرنخ تازه. */
 export async function ensureActiveLead(
   tx: Tx,
-  opts: { requestId: number; supplierId: string; ownerId: string; actorId: string },
+  opts: { requestId: number; supplierId: string; ownerId: string; actorId: string; /** فقط برای insert تازه؛ پیش‌فرض queued */ stageOnNew?: import("@triboon/shared").ActiveStageId },
 ): Promise<{ id: string; reactivated: boolean; created: boolean }> {
   const [existing] = await tx.select().from(leads).where(and(eq(leads.requestId, opts.requestId), eq(leads.supplierId, opts.supplierId))).for("update");
   if (existing) {
@@ -70,9 +70,10 @@ export async function ensureActiveLead(
     await recordLeadEvents(tx, events);
     return { id: existing.id, reactivated: true, created: false };
   }
+  const stageOnNew = opts.stageOnNew ?? "queued";
   const [row] = await tx.insert(leads).values({
-    requestId: opts.requestId, supplierId: opts.supplierId, ownerId: opts.ownerId, stage: "queued",
+    requestId: opts.requestId, supplierId: opts.supplierId, ownerId: opts.ownerId, stage: stageOnNew,
   }).returning({ id: leads.id });
-  await recordLeadEvents(tx, [{ leadId: row.id, requestId: opts.requestId, type: "created", toStage: "queued", toOwner: opts.ownerId, actorId: opts.actorId }]);
+  await recordLeadEvents(tx, [{ leadId: row.id, requestId: opts.requestId, type: "created", toStage: stageOnNew, toOwner: opts.ownerId, actorId: opts.actorId }]);
   return { id: row.id, reactivated: false, created: true };
 }

@@ -91,7 +91,11 @@ const CreateBody = z.object({
     parentId: z.number().int().positive().nullable().optional(),
   }).optional(),
 });
-const AddLeadsBody = z.object({ supplierIds: z.array(z.string().uuid("شناسه نامعتبر است")).min(1, "حداقل یک تأمین‌کننده انتخاب کنید").max(50) });
+const AddLeadStage = z.enum(["queued", "contacted", "negotiating", "meeting", "draft"]);
+const AddLeadsBody = z.object({
+  supplierIds: z.array(z.string().uuid("شناسه نامعتبر است")).min(1, "حداقل یک تأمین‌کننده انتخاب کنید").max(50),
+  stage: AddLeadStage.optional(),
+});
 
 export const ARCHIVED_MSG = "این نیاز آرشیو شده است؛ ابتدا از آرشیو درش بیاورید";
 
@@ -694,13 +698,19 @@ export function requestRoutes(deps: AppDeps) {
       if (known.length !== new Set(body.supplierIds).size) fail(400, "تأمین‌کننده‌ای پیدا نشد");
       const blocked = new Set(known.filter((k) => k.dnc).map((k) => k.id));
       body.supplierIds = body.supplierIds.filter((sid) => !blocked.has(sid));
-      if (!body.supplierIds.length) return c.json({ added: 0, skipped: blocked.size, reactivated: 0, created: 0, skippedActive: 0, skippedDnc: blocked.size }, 201);
+      if (!body.supplierIds.length) {
+        return c.json({ added: 0, skipped: blocked.size, reactivated: 0, created: 0, skippedActive: 0, skippedDnc: blocked.size, leads: [] }, 201);
+      }
       // سرنخ تازه به مسئول نیاز می‌رسد؛ اگر نیاز اساین نشده، به کسی که اضافه می‌کند
       const ownerId = reqRow?.assigneeId ?? c.var.user.id;
+      const stageOnNew = body.stage;
       const outcomes = await db.transaction(async (tx) => {
         const out: { id: string; supplierId: string; created: boolean; reactivated: boolean }[] = [];
         for (const supplierId of body.supplierIds) {
-          const r = await ensureActiveLead(tx, { requestId: id, supplierId, ownerId, actorId: c.var.user.id });
+          const r = await ensureActiveLead(tx, {
+            requestId: id, supplierId, ownerId, actorId: c.var.user.id,
+            ...(stageOnNew && { stageOnNew }),
+          });
           out.push({ ...r, supplierId, created: r.created });
         }
         return out;
@@ -717,7 +727,14 @@ export function requestRoutes(deps: AppDeps) {
       const skippedActive = outcomes.filter((o) => !o.created && !o.reactivated).length;
       const reactivated = outcomes.filter((o) => o.reactivated).length;
       const created = outcomes.filter((o) => o.created).length;
-      return c.json({ added: added.length, skipped: skippedActive + blocked.size, reactivated, created, skippedActive, skippedDnc: blocked.size }, 201);
+      const leadIds = added.map((l) => l.id);
+      const leadRows = leadIds.length
+        ? await db.select({ id: leads.id, supplierId: leads.supplierId, ownerId: leads.ownerId, stage: leads.stage }).from(leads).where(inArray(leads.id, leadIds))
+        : [];
+      return c.json({
+        added: added.length, skipped: skippedActive + blocked.size, reactivated, created, skippedActive, skippedDnc: blocked.size,
+        leads: leadRows.map((l) => ({ id: l.id, supplierId: l.supplierId, ownerId: l.ownerId, stage: l.stage })),
+      }, 201);
     });
 }
 

@@ -7,11 +7,11 @@ import { AnimatePresence, motion } from "framer-motion";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router";
 import {
-  ArrowLeft, CalendarClock, CircleAlert, Clock, Coins, MessageSquare, ExternalLink, GitMerge, GripVertical, MoreVertical, UserPlus, PhoneCall, Trophy, UserRound, X, XCircle,
+  ArrowLeft, CalendarClock, CircleAlert, Clock, Coins, MessageSquare, ExternalLink, GitMerge, GripVertical, MoreVertical, Plus, UserPlus, PhoneCall, Trophy, UserRound, X, XCircle,
 } from "lucide-react";
 import {
   LOST_REASONS, OUTCOME_LABELS, STAGES, faNum, fmtDate, addDaysIso, fmtFollowUp, fmtShort, fmtTime, fmtToman, followUpTone, fmtAgo, tehranIsoDate, stageById,
-  type BoardDto, type CallOutcome, type DashboardDto, type DealDto, type LeadCardDto, type RequestItemDto, type StageId,
+  type ActiveStageId, type BoardDto, type CallOutcome, type DashboardDto, type DealDto, type LeadCardDto, type RequestItemDto, type StageId,
 } from "@triboon/shared";
 import { api, ApiError } from "../lib/api";
 import { useCan, useMe } from "../lib/auth";
@@ -21,12 +21,13 @@ import { DealFormModal, type DealFormTarget } from "./DealForm";
 import { atTehran } from "../lib/followup";
 import { LogCallModal, NoteModal, type LogCallTarget } from "./LogCallModal";
 import { DealLinesSummary } from "../pages/Deals";
-import { AddSupplierForm, ContactForm } from "../pages/Suppliers";
+import { AddSupplierForm, ContactForm, type AddSupplierDone } from "../pages/Suppliers";
 import { assigneeSelectOptions, useAssignees } from "../lib/assignees";
 import { Avatar, Chip, colorFor, DetailModeToggle, Drawer, EmptyHint, HoverTip, Modal, PhoneActions, Select, initialOf, useDetailMode } from "./ui";
 import { LeadCollaborationPanel } from "./LeadCollaboration";
 
 const dateOf = (iso: string | null) => (iso ? new Date(iso) : null);
+const COLUMN_ADD_STAGES = new Set<StageId>(["queued", "contacted", "negotiating", "meeting", "draft"]);
 const invalidate = (qc: ReturnType<typeof useQueryClient>, leadId?: string) => {
   for (const k of ["leads", "dashboard", "requests", "calls", "discovery"]) qc.invalidateQueries({ queryKey: [k] });
   if (leadId) qc.invalidateQueries({ queryKey: ["leads", "timeline", leadId] });
@@ -73,7 +74,7 @@ export default function Pipeline() {
   const [overStage, setOverStage] = useState<StageId | null>(null);
   const [menuFor, setMenuFor] = useState<string | null>(null);
   const { request, layer } = useStageMove();
-  const [addSupplier, setAddSupplier] = useState(false);
+  const [addTarget, setAddTarget] = useState<{ stage: ActiveStageId } | null>(null);
 
   type View = "board" | "list" | "requests";
   const [view, setViewState] = useState<View>(() => { try { const v = localStorage.getItem("pipeline.view"); return v === "list" || v === "requests" ? v : "board"; } catch { return "board"; } });
@@ -105,6 +106,13 @@ export default function Pipeline() {
   const active = cols ? STAGES.filter((s) => s.id !== "won" && s.id !== "lost").reduce((n, s) => n + cols[s.id].total, 0) : 0;
   const talkValue = cols ? cols.negotiating.value + cols.draft.value : 0;
 
+  const onPipelineAddDone = (result: AddSupplierDone) => {
+    setAddTarget(null);
+    if (result.requestId) setRequestId(result.requestId);
+    setOwnerId("");
+    if (result.leadId) setOpenLead(result.leadId);
+  };
+
   const onDrop = (e: DragEvent, stage: StageId) => {
     e.preventDefault();
     const id = e.dataTransfer.getData("text/plain") || dragging;
@@ -127,7 +135,7 @@ export default function Pipeline() {
        </div>
        <div className="mt-3.5 border-t border-navy/8 pt-3.5">
         <PipelineToolbar view={view} onView={setView} meId={me.id} meName={me.name} owners={board.data?.owners ?? []}
-          ownerId={ownerId} onOwner={setOwnerId} requests={reqOptions} requestId={requestId} onRequest={setRequestId} onAddSupplier={() => setAddSupplier(true)} />
+          ownerId={ownerId} onOwner={setOwnerId} requests={reqOptions} requestId={requestId} onRequest={setRequestId} />
        </div>
       </section>
 
@@ -147,6 +155,8 @@ export default function Pipeline() {
             {STAGES.map((stage) => {
               const col = cols[stage.id];
               const isOver = overStage === stage.id;
+              const canAddHere = COLUMN_ADD_STAGES.has(stage.id);
+              const openAdd = () => canAddHere && setAddTarget({ stage: stage.id as ActiveStageId });
               return (
                 <section
                   key={stage.id}
@@ -162,6 +172,14 @@ export default function Pipeline() {
                     <h3 className="text-[12.5px] font-black text-navy-deep">{stage.title}</h3>
                     <span className="rounded-full bg-panel/90 px-2 py-0.5 text-[10px] font-black tabular-nums" style={{ color: stage.color }}>{faNum(col.total)}</span>
                     <span className="mr-auto text-[9.5px] font-bold text-mist tabular-nums">{col.value > 0 ? fmtShort(col.value) : ""}</span>
+                    {canAddHere && (
+                      <HoverTip text={`افزودن به ${stage.title}`} align="end">
+                        <button type="button" onClick={openAdd} aria-label={`افزودن تأمین‌کننده به ${stage.title}`}
+                          className="grid size-6 shrink-0 place-items-center rounded-full text-mist transition hover:bg-vio/12 hover:text-vio">
+                          <Plus size={15} strokeWidth={2.5} />
+                        </button>
+                      </HoverTip>
+                    )}
                     <HoverTip text={stage.guide} align="end">
                       <button type="button" aria-label={`راهنمای مرحلهٔ ${stage.title}`} className="grid size-6 shrink-0 place-items-center rounded-full text-mist transition hover:bg-surface hover:text-navy-deep"><CircleAlert size={14} /></button>
                     </HoverTip>
@@ -183,8 +201,17 @@ export default function Pipeline() {
                       <p className="px-1 py-1 text-center text-[10px] font-bold text-mist">{faNum(col.total - col.cards.length)} مورد دیگر — از فیلتر کارشناس استفاده کنید</p>
                     )}
                     {col.cards.length === 0 && (
-                      <EmptyHint icon={stage.id === "won" ? <Trophy size={22} /> : stage.id === "lost" ? <XCircle size={22} /> : <GripVertical size={22} />}
-                        text={isOver ? "رها کنید" : "کارتی اینجا نیست — بکشید و رها کنید"} />
+                      <EmptyHint
+                        icon={stage.id === "won" ? <Trophy size={22} /> : stage.id === "lost" ? <XCircle size={22} /> : <GripVertical size={22} />}
+                        text={isOver ? "رها کنید" : canAddHere ? "کارتی اینجا نیست — کلیک کنید یا بکشید و رها کنید" : "کارتی اینجا نیست — بکشید و رها کنید"}
+                        onClick={!isOver && canAddHere ? openAdd : undefined}
+                      />
+                    )}
+                    {canAddHere && (
+                      <button type="button" onClick={openAdd}
+                        className="mt-1 flex w-full items-center justify-center gap-1.5 rounded-xl border border-transparent py-2 text-[11px] font-extrabold text-mist transition hover:border-navy/12 hover:bg-surface/60 hover:text-vio">
+                        <Plus size={13} strokeWidth={2.5} /> افزودن تأمین‌کننده
+                      </button>
                     )}
                   </div>
                 </section>
@@ -193,8 +220,15 @@ export default function Pipeline() {
           </div>
         </div>
       )}
-      <Modal open={addSupplier} onClose={() => setAddSupplier(false)} wide label="افزودن تأمین‌کننده">
-        {addSupplier && <AddSupplierForm initialRequestId={requestId} onDone={() => setAddSupplier(false)} />}
+      <Modal open={!!addTarget} onClose={() => setAddTarget(null)} wide label="افزودن تأمین‌کننده">
+        {addTarget && (
+          <AddSupplierForm
+            pipelineMode
+            initialRequestId={requestId}
+            initialStage={addTarget.stage}
+            onDone={onPipelineAddDone}
+          />
+        )}
       </Modal>
       {layer}
     </div>
