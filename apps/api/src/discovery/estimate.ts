@@ -16,6 +16,9 @@ import { loadRequestForQuery } from "./queries";
 import { estimateAdaptiveCalls, preScoreCap } from "./adaptive";
 import { analysisExecutionClampPaidSeo, isDiscoveryPipelineV2 } from "./pipeline-v2";
 import { loadKnownDomainsForRequest } from "./known";
+import { estimateDiscoveryWithAi } from "./estimate-ai";
+import { buildDiscoveryCostManifest } from "./estimate-manifest";
+import { resolveCurrentAnalysisMode, syntheticOrderedTotals, type SyntheticCostInput } from "./estimate-synthetic";
 
 /**
  * برآورد هزینهٔ دلاریِ یک کشف پیش از شروع. هر مرحلهٔ پولی جدا حساب می‌شود:
@@ -31,6 +34,9 @@ export interface Estimate {
   searchUsdTypical: number;
   /** history = دست‌کم یک مرحله از مصرف واقعی؛ price = فقط از قیمت مدل */
   basis: "history" | "price";
+  /** خلاصهٔ فارسی برآورد هوش مصنوعی (پنل هزینه) */
+  aiSummaryFa?: string;
+  pricedBy?: "formula" | "ai" | "blended";
   items: EstimateItem[];
   /** پر است وقتی ارائه‌دهندهٔ سفارشی فعال است: موجودی و مصرف تقریبی این کشف برای نوار پیشرفت */
   provider?: { name: string; balance: number | null; balancePeak: number | null; balancePct: number | null; unitsEstimate: number; priced: boolean };
@@ -277,18 +283,85 @@ export async function estimateDiscovery(deps: AppDeps, requestId: number, cfg: S
     addUsd("ai_retry", "حاشیهٔ یک فراخوانی مجدد جست‌وجوی هوش مصنوعی", aiSearch.usd / aiSearch.calls);
   }
 
-  const { aiUsd, searchUsd } = splitEstimateUsd(items);
-  const typical = round(aiUsd + searchUsd);
+  let { aiUsd, searchUsd } = splitEstimateUsd(items);
+  let typical = round(aiUsd + searchUsd);
   const fromHistory = items.some((i) => i.basis === "history");
+
+  const aiSearchItem = items.find((i) => i.step.startsWith("ai_search"));
+  const scoreItem = items.find((i) => i.step === "discovery_score");
+  const profileItem = items.find((i) => i.step === "company_profile");
+  const insightItem = items.find((i) => i.step === "seo_insights");
+  const scoringPerCall =
+    scoreItem && scoreItem.calls > 0 ? scoreItem.usd / scoreItem.calls : byTokens(opts.scoringModel ?? ai.model, 370, 90);
+  const profilePerCall =
+    profileItem && profileItem.calls > 0 ? profileItem.usd / profileItem.calls : byTokens(pModel, 3500, 450);
+  const insightPerPass =
+    insightItem && insightItem.calls > 0 ? insightItem.usd / insightItem.calls : byTokens(pModel, 1400, 520);
+  const synthIn: SyntheticCostInput = {
+    maxResults: cfg.maxResults,
+    googlePhrases,
+    googleSource: !!cfg.sources.google,
+    enrichTop,
+    usdPerCredit,
+    oprReserveUsd: credits.oprCalls * OPEN_PAGE_RANK_USD_FLOOR,
+    aiSearchUsd: aiSearchItem?.usd ?? 0,
+    queryGenUsd: items.find((i) => i.step === "query_gen")?.usd ?? 0,
+    scoringUsdPerCall: scoringPerCall,
+    profileUsdPerCall: profilePerCall,
+    insightUsdPerPass: insightPerPass,
+    seoInsightsOn,
+  };
+  const orderedSynth = syntheticOrderedTotals(synthIn);
+  const mode = resolveCurrentAnalysisMode(cfg);
+  const synthFloor = orderedSynth[mode];
+
+  let aiSummaryFa: string | undefined;
+  let pricedBy: Estimate["pricedBy"] = "formula";
+  const aiEstimateOn = (await readSetting(db, "discovery.aiCostEstimate")) !== false;
+  if (aiEstimateOn && rawExec) {
+    const reachOn = !!(await readSetting(db, "reach.enabled"));
+    const manifest = buildDiscoveryCostManifest({
+      cfg,
+      modeLabel: rawExec.modeLabel,
+      execAi: rawExec,
+      execSearch: execForCost ?? rawExec,
+      credits,
+      usdPerCredit,
+      formulaUsdTypical: typical,
+      formulaUsdByMode: orderedSynth,
+      googlePhrases,
+      reachOn,
+      itemsFa: items.filter((i) => i.usd > 0).map((i) => `${i.label}: حدود $${i.usd} (${i.calls} فراخوانی)`),
+    });
+    const aiEst = await estimateDiscoveryWithAi(deps, manifest);
+    if (aiEst) {
+      aiSummaryFa = aiEst.summaryFa;
+      pricedBy = "ai";
+      typical = Math.max(typical, aiEst.usdTypical, synthFloor);
+      aiUsd = Math.max(aiUsd, aiEst.aiUsd);
+      searchUsd = Math.max(searchUsd, aiEst.searchUsd);
+      if (typical > round(aiUsd + searchUsd)) aiUsd = round(typical - searchUsd);
+    }
+  }
+
+  if (typical < synthFloor) {
+    const bump = synthFloor - typical;
+    typical = synthFloor;
+    aiUsd = round(aiUsd + bump);
+    pricedBy = pricedBy === "ai" ? "blended" : "formula";
+  }
+
   // تاریخچه دقیق‌تر است و بازه را باریک‌تر می‌کند
   const [lo, hi] = fromHistory ? [0.7, 1.6] : [0.5, 2];
   return {
     usdMin: round(typical * lo),
     usdTypical: typical,
     usdMax: round(typical * hi),
-    aiUsdTypical: aiUsd,
-    searchUsdTypical: searchUsd,
+    aiUsdTypical: round(aiUsd),
+    searchUsdTypical: round(searchUsd),
     basis: fromHistory ? "history" : "price",
+    ...(aiSummaryFa ? { aiSummaryFa } : {}),
+    pricedBy,
     items,
     ...(provider ? { provider } : {}),
   };

@@ -1,0 +1,31 @@
+import { describe, expect, it } from "vitest";
+import { enforceModeCostOrdering, syntheticOrderedTotals, type SyntheticCostInput } from "./estimate-synthetic";
+
+describe("synthetic discovery cost ordering", () => {
+  const input: SyntheticCostInput = {
+    maxResults: 10,
+    googlePhrases: 7,
+    googleSource: true,
+    enrichTop: 10,
+    usdPerCredit: 0.012,
+    oprReserveUsd: 0,
+    aiSearchUsd: 0.04,
+    queryGenUsd: 0.002,
+    scoringUsdPerCall: 0.006,
+    profileUsdPerCall: 0.01,
+    insightUsdPerPass: 0.0035,
+    seoInsightsOn: true,
+  };
+
+  it("orders fast < standard < professional", () => {
+    const t = syntheticOrderedTotals(input);
+    expect(t.fast).toBeLessThan(t.standard);
+    expect(t.standard).toBeLessThan(t.professional);
+  });
+
+  it("enforceModeCostOrdering fixes inverted inputs", () => {
+    const fixed = enforceModeCostOrdering({ fast: 0.2, standard: 0.15, professional: 0.1 });
+    expect(fixed.fast).toBeLessThan(fixed.standard);
+    expect(fixed.standard).toBeLessThan(fixed.professional);
+  });
+});

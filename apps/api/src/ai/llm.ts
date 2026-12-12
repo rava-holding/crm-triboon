@@ -96,7 +96,7 @@ export async function pendingAiReservationUsd(db: Db, exceptKey?: string): Promi
   return Number(r?.total ?? 0);
 }
 
-const LIGHT_AI_PURPOSES = new Set(["request_suggest", "query_gen", "clarify", "catalog_tag"]);
+const LIGHT_AI_PURPOSES = new Set(["request_suggest", "query_gen", "clarify", "catalog_tag", "discovery_estimate"]);
 /** جست‌وجوی وب با AI؛ fallback ناگهانی به مدل OpenRouter بدون وب‌سرچ ممنوع */
 const WEB_SEARCH_PURPOSES = new Set(["ai_search"]);
 /** امتیازدهی کشف؛ سوئیچ به OpenRouter/Haiku پس از خطای Provider ممنوع */

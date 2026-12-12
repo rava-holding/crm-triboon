@@ -29,6 +29,8 @@ export interface PlanEstimate {
   usdMin: number; usdTypical: number; usdMax: number; basis: "history" | "price";
   aiUsdTypical?: number;
   searchUsdTypical?: number;
+  aiSummaryFa?: string;
+  pricedBy?: "formula" | "ai" | "blended";
   items: { step: string; label: string; model: string; calls: number; usd: number; basis: "history" | "price" | "default" }[];
   /** وقتی ارائه‌دهندهٔ سفارشی فعال است: موجودی و مصرف تقریبی این کشف */
   provider?: { name: string; balance: number | null; balancePeak: number | null; balancePct: number | null; unitsEstimate: number; priced: boolean };
@@ -191,6 +193,17 @@ export function DiscoveryPlanModal({ plan, starting, phrases, focusModels = fals
             catch (e) { setError(e instanceof Error ? e.message : "برآورد حالت تازه ناموفق بود"); }
             finally { setSaving(false); }
           }} />
+          {p.estimate && p.estimate.usdTypical > 0 ? (
+            <div className="rounded-2xl border border-vio/15 bg-vio/[0.06] px-3 py-2.5">
+              <p className="text-[10px] font-extrabold text-mist">برآورد تقریبی همین حالت</p>
+              <p className="mt-0.5 text-[22px] font-black leading-none text-navy-deep tabular-nums" dir="ltr">≈ {fmtUsd(planEstimateSplit(p.estimate).total)}</p>
+              {p.estimate.aiSummaryFa ? (
+                <p className="mt-1.5 text-[10.5px] font-bold leading-5 text-navy">{p.estimate.aiSummaryFa}</p>
+              ) : (
+                <p className="mt-1 text-[10px] font-bold leading-5 text-mist">با تغییر حالت به‌روز می‌شود؛ در مرحلهٔ بعد جزئیات کامل را می‌بینید.</p>
+              )}
+            </div>
+          ) : null}
           <PhraseEditor ctl={phrases} autoFocus />
           {error && <p className="rounded-xl bg-rose-soft/10 px-3 py-2 text-[11.5px] font-bold text-rose-deep">{error}</p>}
         </div>
@@ -296,8 +309,12 @@ function CostEstimateHero({ estimate: e, free, recalc, searchCredits, analysisMo
           ) : null}
         </p>
       ) : null}
+      {e.aiSummaryFa ? (
+        <p className="mt-2 max-w-xl text-[11px] font-bold leading-[1.55] text-navy">{e.aiSummaryFa}</p>
+      ) : null}
       <p className="mt-2 max-w-xl text-[11px] font-bold leading-[1.55] text-mist">
         برآورد است؛ جزئیات در ردیف‌های هزینه و اعتبار جست‌وجو پایین است. حالت کشف روی سهم مدل (تحلیل تکمیلی و تعداد فینالیست) اثر دارد.
+        {e.pricedBy === "ai" || e.pricedBy === "blended" ? " جمع با برآورد هوش مصنوعی از روی کارهای همین اجرا تنظیم شده." : null}
         {e.basis === "history" ? " مبنا: مصرف واقعی کشف‌های قبلی." : " مبنا: قیمت مدل‌ها و تعرفهٔ جست‌وجو."}
       </p>
     </div>
