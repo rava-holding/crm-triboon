@@ -312,7 +312,10 @@ export async function estimateDiscovery(deps: AppDeps, requestId: number, cfg: S
     seoInsightsOn,
   };
   const orderedSynth = syntheticOrderedTotals(synthIn);
-  const mode = resolveCurrentAnalysisMode(cfg);
+  const mode =
+    rawExec?.mode === "fast" || rawExec?.mode === "standard" || rawExec?.mode === "professional"
+      ? rawExec.mode
+      : resolveCurrentAnalysisMode(cfg);
   const synthFloor = orderedSynth[mode];
 
   let aiSummaryFa: string | undefined;
@@ -342,7 +345,8 @@ export async function estimateDiscovery(deps: AppDeps, requestId: number, cfg: S
     if (aiEst) {
       aiSummaryFa = aiEst.summaryFa;
       pricedBy = "ai";
-      typical = Math.max(typical, aiEst.usdTypical, synthFloor);
+      const aiTypical = Math.max(aiEst.usdTypical, synthFloor);
+      typical = Math.max(typical, aiTypical);
       aiUsd = Math.max(aiUsd, aiEst.aiUsd);
       searchUsd = Math.max(searchUsd, aiEst.searchUsd);
       if (typical > round(aiUsd + searchUsd)) aiUsd = round(typical - searchUsd);
@@ -354,6 +358,14 @@ export async function estimateDiscovery(deps: AppDeps, requestId: number, cfg: S
     typical = synthFloor;
     aiUsd = round(aiUsd + bump);
     pricedBy = pricedBy === "ai" ? "blended" : "formula";
+  }
+
+  /** فرمول/تاریخچه گاهی Serper استاندارد را بالا می‌برد؛ جمع نمایشی همیشه سریع < استاندارد < حرفه‌ای */
+  if (typical < orderedSynth[mode]) {
+    const bump = orderedSynth[mode] - typical;
+    typical = orderedSynth[mode];
+    aiUsd = round(aiUsd + bump);
+    pricedBy = "blended";
   }
 
   // تاریخچه دقیق‌تر است و بازه را باریک‌تر می‌کند

@@ -8,7 +8,7 @@ Rules:
 - usdTypical is the expected total (AI models + paid web search).
 - aiUsd + searchUsd should approximate usdTypical.
 - For the SAME job, faster/shallower modes must cost LESS than deeper modes (fast < standard < professional).
-- Prefer manifest formulaUsdByMode as anchors; adjust only if manifest lineItems justify it.
+- Prefer manifest formulaUsdByMode as anchors; usdTypical for a mode MUST be >= formulaUsdByMode[that mode] and professional > standard > fast.
 - summaryFa: at most 2 short Persian sentences for the user (no English in summaryFa).
 Respond with JSON only:
 {"usdTypical":number,"usdMin":number,"usdMax":number,"aiUsd":number,"searchUsd":number,"summaryFa":string}`;

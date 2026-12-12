@@ -23,6 +23,11 @@ describe("synthetic discovery cost ordering", () => {
     expect(t.standard).toBeLessThan(t.professional);
   });
 
+  it("professional exceeds standard when Serper-heavy standard (like plan UI)", () => {
+    const t = syntheticOrderedTotals(input);
+    expect(t.professional).toBeGreaterThan(t.standard + 0.01);
+  });
+
   it("enforceModeCostOrdering fixes inverted inputs", () => {
     const fixed = enforceModeCostOrdering({ fast: 0.2, standard: 0.15, professional: 0.1 });
     expect(fixed.fast).toBeLessThan(fixed.standard);

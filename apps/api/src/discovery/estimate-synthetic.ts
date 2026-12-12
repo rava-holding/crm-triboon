@@ -52,16 +52,18 @@ function aiUsdForExec(input: SyntheticCostInput, exec: DiscoveryAnalysisExecutio
 
 export function syntheticTypicalUsdForMode(mode: DiscoveryAnalysisMode, input: SyntheticCostInput): number {
   const run = stampAnalysisExecutionOnRun({ analysisMode: mode }, input.maxResults);
-  const exec = analysisExecutionClampPaidSeo(run.analysisExecution!)!;
+  const execAi = run.analysisExecution!;
+  /** جست‌وجوی وب مثل runner (حرفه‌ای: Serper محدود)؛ کار مدل مثل snapshot کامل */
+  const execSearch = analysisExecutionClampPaidSeo(execAi)!;
   const credits = plannedSearchCredits({
     googleSource: input.googleSource,
     googlePhrases: input.googlePhrases,
     maxResults: input.maxResults,
-    exec,
+    exec: execSearch,
     openPageRankConfigured: input.oprReserveUsd > 0,
   });
   const search = searchUsdFromCredits(credits, input.usdPerCredit, input.oprReserveUsd);
-  const ai = aiUsdForExec(input, exec);
+  const ai = aiUsdForExec(input, execAi);
   return Math.round((search + ai) * 1e4) / 1e4;
 }
 
@@ -69,7 +71,7 @@ export function syntheticTypicalUsdForMode(mode: DiscoveryAnalysisMode, input: S
 export function enforceModeCostOrdering(totals: Record<DiscoveryAnalysisMode, number>): Record<DiscoveryAnalysisMode, number> {
   const fast = Math.max(0, totals.fast);
   const standard = Math.max(totals.standard, fast + 0.008);
-  const professional = Math.max(totals.professional, standard + 0.012);
+  const professional = Math.max(totals.professional, standard + 0.028);
   return { fast, standard, professional };
 }
 
