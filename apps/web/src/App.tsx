@@ -3,9 +3,9 @@ import { AnimatePresence, motion } from "framer-motion";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter, Link, Navigate, Route, Routes, useLocation } from "react-router";
 import { Compass } from "lucide-react";
-import type { Permission } from "@triboon/shared";
+import { homePath, type Permission } from "@triboon/shared";
 import { AppProvider } from "./lib/store";
-import { RequireAuth, useCan } from "./lib/auth";
+import { RequireAuth, useCan, useMe } from "./lib/auth";
 import { Shell } from "./components/Shell";
 import Dashboard from "./components/Dashboard";
 import Discovery from "./components/Discovery";
@@ -32,19 +32,21 @@ const queryClient = new QueryClient({
 /** صفحه‌ای که نقش کاربر اجازه‌اش را ندارد، به اولین صفحهٔ مجاز می‌رود. */
 function Guard({ perm, children }: { perm: Permission; children: React.ReactNode }) {
   const can = useCan();
+  const me = useMe();
   if (can(perm)) return <>{children}</>;
-  return <Navigate to={can("dashboard.view") ? "/" : "/request"} replace />;
+  return <Navigate to={homePath(me.role)} replace />;
 }
 
 /** آدرس اشتباه یا قدیمی: به‌جای پرش بی‌صدا به داشبورد، توضیح و راه برگشت. */
 function NotFound() {
   const { pathname } = useLocation();
+  const me = useMe();
   return (
     <div className="glass mx-auto mt-6 max-w-md space-y-3 rounded-3xl p-8 text-center">
       <span className="mx-auto grid size-12 place-items-center rounded-2xl bg-surface text-mist"><Compass size={22} /></span>
       <h2 className="text-[16px] font-black text-navy-deep">این صفحه پیدا نشد</h2>
       <p className="text-[12px] font-bold leading-6 text-mist">آدرس <span dir="ltr" className="ltr font-mono">{pathname}</span> در پنل وجود ندارد یا جابه‌جا شده است.</p>
-      <Link to="/" className="btn-triboon px-5 py-2.5 text-[12.5px]">رفتن به صفحهٔ اصلی</Link>
+      <Link to={homePath(me.role)} className="btn-triboon px-5 py-2.5 text-[12.5px]">رفتن به صفحهٔ اصلی</Link>
     </div>
   );
 }

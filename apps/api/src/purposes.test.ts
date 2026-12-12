@@ -34,14 +34,15 @@ describe.skipIf(!url)("request purposes (integration)", () => {
   });
   afterAll(async () => { await close(); });
 
-  it("ships the defaults (the fallback «unknown» stays hidden); specialists add (deduped), only admin edits; inactive purposes are rejected", async () => {
+  it("ships the defaults (the fallback «unknown» stays hidden); only admin adds (deduped) and edits; inactive purposes are rejected", async () => {
     const list = await json(await call("/catalog/purposes", { cookie: sara }));
-    expect(list.map((p: any) => p.key)).toEqual(["internal_need", "revenue", "personal"]);
+    expect(list.map((p: any) => p.label)).toEqual(["تریبون (روزمره)", "تریبون (مدیا)", "تریبون (هدیه)", "طلاجات", "کوشا کالا", "گپ جی پی تی", "مدیا فکتوری", "آراکو"]);
 
-    const add = await call("/catalog/purposes", { method: "POST", cookie: sara, body: { label: "تبلیغات برند" } });
+    expect((await call("/catalog/purposes", { method: "POST", cookie: sara, body: { label: "تبلیغات برند" } })).status).toBe(403);
+    const add = await call("/catalog/purposes", { method: "POST", cookie: admin, body: { label: "تبلیغات برند" } });
     expect(add.status).toBe(201);
     const created = await json(add);
-    const again = await json(await call("/catalog/purposes", { method: "POST", cookie: sara, body: { label: "تبلیغات  برند" } }));
+    const again = await json(await call("/catalog/purposes", { method: "POST", cookie: admin, body: { label: "تبلیغات  برند" } }));
     expect(again).toMatchObject({ key: created.key, existing: true });
 
     const r = await call("/requests", { method: "POST", cookie: sara, body: { title: "بنر تبلیغاتی", purpose: created.key } });

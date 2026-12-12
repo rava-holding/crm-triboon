@@ -7,7 +7,7 @@ import {
 import { Link, useLocation, useNavigate } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 import {
-  REQUEST_STATUS_LABELS, ROLE_LABELS, faNum, fmtFollowUp, followUpTone,
+  homePath, REQUEST_STATUS_LABELS, ROLE_LABELS, faNum, fmtFollowUp, followUpTone,
   type Permission, type QueueDto, type RequestCountsDto, type RequestItemDto, type SupplierListDto,
 } from "@triboon/shared";
 import { api } from "../lib/api";
@@ -110,6 +110,11 @@ function BadgePill({ b, dot = false }: { b: Badge; dot?: boolean }) {
   );
 }
 
+function HomeLink({ children, className }: { children: ReactNode; className?: string }) {
+  const me = useMe();
+  return <Link to={homePath(me.role)} aria-label="تریبون — صفحهٔ اصلی" className={className}>{children}</Link>;
+}
+
 const COLLAPSE_KEY = "tb_sidebar_collapsed";
 
 function useCollapsed() {
@@ -187,21 +192,12 @@ function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => 
   return (
     <aside aria-label="منوی کناری" className={`fixed inset-y-0 right-0 z-40 hidden flex-col border-l border-navy/8 bg-panel/80 backdrop-blur-xl transition-[width] duration-300 lg:flex ${collapsed ? "w-[84px]" : "w-[216px]"}`}>
       <div className={`flex shrink-0 items-center pt-5 [@media(max-height:760px)]:pt-3 ${collapsed ? "flex-col gap-3 px-3 pb-3" : "justify-between px-5 pb-4 [@media(max-height:760px)]:pb-2.5"}`}>
-        <Link to="/" aria-label="تریبون — صفحهٔ اصلی" className="rounded-xl">{collapsed ? <TriboonMark size={36} /> : <TriboonLockup />}</Link>
+        <HomeLink className="rounded-xl">{collapsed ? <TriboonMark size={36} /> : <TriboonLockup />}</HomeLink>
         <button onClick={onToggle} title={collapsed ? "باز کردن منو" : "جمع کردن منو"} aria-label={collapsed ? "باز کردن منو" : "جمع کردن منو"} aria-expanded={!collapsed}
           className="grid size-8 shrink-0 place-items-center rounded-full text-mist transition hover:bg-surface/70 hover:text-navy">
           {collapsed ? <PanelRightOpen size={16} /> : <PanelRightClose size={16} />}
         </button>
       </div>
-
-      {can("requests.create") && (
-        <div className={`shrink-0 pb-2 ${collapsed ? "grid place-items-center" : "px-4"}`}>
-          <Link to="/request#new" {...tipProps("ثبت نیاز جدید")} aria-label={collapsed ? "ثبت نیاز جدید" : undefined}
-            className={`btn-triboon whitespace-nowrap ${collapsed ? "size-11" : "w-full py-2.5 text-[12.5px]"}`}>
-            <Plus size={16} strokeWidth={2.6} />{!collapsed && "ثبت نیاز جدید"}
-          </Link>
-        </div>
-      )}
 
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pb-3 [scrollbar-width:thin]">
         <nav aria-label="منوی اصلی">
@@ -328,7 +324,7 @@ function Topbar() {
   return (
     <header className="sticky top-0 z-50 border-b border-navy/8 bg-ink-2/70 backdrop-blur-xl">
       <div className="mx-auto flex max-w-[1440px] items-center gap-3 px-4 py-3 sm:px-6 lg:px-8">
-        <Link to="/" aria-label="تریبون — صفحهٔ اصلی" className="shrink-0 rounded-xl lg:hidden"><TriboonMark size={32} /></Link>
+        <HomeLink className="shrink-0 rounded-xl lg:hidden"><TriboonMark size={32} /></HomeLink>
         <div className="min-w-0">
           <h1 className="truncate text-[15px] font-black text-navy-deep sm:text-base">{p.label}</h1>
           <p className="hidden truncate text-[10.5px] font-bold text-mist sm:block">{p.sub}</p>
