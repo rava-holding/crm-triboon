@@ -112,17 +112,21 @@ function formatPipelineAddToast(r: LeadBatchResult): { text: string; tone: "succ
 function DiscoveryFeedRow({ run, onOpen, dimmed }: { run: DiscoveryRunFeedItem; onOpen?: () => void; dimmed?: boolean }) {
   const d = parseJobInstant(run.at);
   const when = d ? fmtPanelJalaliDateTime(d) : "—";
+  const who = run.startedByName ?? "سیستم";
   return (
     <li>
       <button
         type="button"
         onClick={() => onOpen?.()}
         disabled={!onOpen}
-        className={`grid w-full grid-cols-1 gap-1 px-4 py-3 text-start transition sm:grid-cols-[minmax(0,1fr)_10.5rem_7rem] sm:items-center sm:gap-3 ${onOpen ? "hover:bg-vio/6" : "cursor-default opacity-90"} ${dimmed ? "opacity-75" : ""}`}
+        className={`flex w-full flex-col gap-1 px-3 py-2 text-start transition sm:flex-row sm:items-center sm:gap-4 ${onOpen ? "hover:bg-vio/6" : "cursor-default opacity-90"} ${dimmed ? "opacity-75" : ""}`}
       >
-        <span className="min-w-0 truncate text-[13px] font-black text-navy-deep">{run.title}</span>
-        <span className="shrink-0 text-[11px] font-bold text-mist sm:text-end">{when}</span>
-        <span className="shrink-0 truncate text-[11px] font-extrabold text-navy/85 sm:text-end">{run.startedByName ?? "سیستم"}</span>
+        <span className="min-w-0 flex-1 truncate text-[13px] font-black text-navy-deep">{run.title}</span>
+        <span className="flex shrink-0 flex-wrap items-center gap-x-1.5 gap-y-0 text-[10.5px] font-bold leading-5 text-mist sm:justify-end sm:whitespace-nowrap">
+          <time dateTime={run.at}>{when}</time>
+          <span className="text-navy/20" aria-hidden>·</span>
+          <span className="max-w-[8rem] truncate font-extrabold text-navy/80 sm:max-w-[6.5rem]">{who}</span>
+        </span>
       </button>
     </li>
   );
@@ -586,16 +590,6 @@ export default function Discovery() {
               <p className="text-[11px] font-bold text-gold-deep">
                 نمایش نمونه (دادهٔ آزمایشی — برای دادهٔ واقعی API را درست کنید یا <span className="text-mist">feedDemo=0</span>)
               </p>
-            )}
-            {runs.length > 0 && (
-              <div
-                className="hidden px-4 text-[10px] font-black text-mist sm:grid sm:grid-cols-[minmax(0,1fr)_10.5rem_7rem] sm:gap-3"
-                aria-hidden
-              >
-                <span>نام نیاز</span>
-                <span className="text-end">تاریخ</span>
-                <span className="text-end">کشف‌کننده</span>
-              </div>
             )}
             <ol className="divide-y divide-navy/8 overflow-hidden rounded-xl border border-navy/8 bg-panel/35">
               {filteredRuns.length > 0 ? (
