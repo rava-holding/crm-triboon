@@ -80,19 +80,22 @@ function PathLinkList({ origin, paths, emptyLabel }: { origin: string | null; pa
   );
 }
 
-function Row({ label, field, children, hint }: { label: string; field?: SeoField<unknown>; children?: ReactNode; hint?: string }) {
+function Row({ label, field, children, hint, compact }: { label: string; field?: SeoField<unknown>; children?: ReactNode; hint?: string; compact?: boolean }) {
   const kind = field?.kind ?? "documented";
+  const note = field?.note?.trim() || hint || KIND_HINT[kind];
   return (
-    <div className="border-b border-navy/5 py-2 text-[10.5px]">
+    <div className="border-b border-navy/5 py-1.5 text-[10px] sm:py-2 sm:text-[10.5px]">
       <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
         <span className="font-bold text-mist">{label}</span>
-        <div className={`ms-auto min-w-0 max-w-full text-left font-extrabold ${KIND_CLASS[kind]}`} dir="auto">
+        <div className={`ms-auto min-w-0 max-w-[58%] text-left font-extrabold ${KIND_CLASS[kind]}`} dir="auto">
           {children ?? (field?.value != null && field.value !== "" ? String(field.value) : "—")}
         </div>
       </div>
-      <p className="mt-0.5 text-[9px] font-bold leading-4 text-mist/90">
-        <span className="text-vio/80">[{KIND_LABEL[kind]}]</span> {field?.note?.trim() || hint || KIND_HINT[kind]}
-      </p>
+      {!compact && note ? (
+        <p className="mt-0.5 text-[9px] font-bold leading-4 text-mist/90">
+          <span className="text-vio/80">[{KIND_LABEL[kind]}]</span> {note}
+        </p>
+      ) : null}
     </div>
   );
 }
@@ -222,18 +225,21 @@ export function BrokenLinkCheckPanel({
   onRefresh,
   refreshing,
   disabled,
+  autoOnly,
 }: {
   field?: SeoBrokenLinkCheckField | null;
   onRefresh?: () => void;
   refreshing?: boolean;
   disabled?: boolean;
+  /** فقط نمایش؛ دریافت خودکار از کشف */
+  autoOnly?: boolean;
 }) {
   const pending = refreshing && !field?.value;
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h4 className="text-[10.5px] font-black tracking-wide text-mist">بررسی لینک‌های داخلی خراب (نمونه‌ای)</h4>
-        {onRefresh && field?.value && (
+        <h4 className="text-[10.5px] font-black tracking-wide text-mist">لینک‌های خراب (نمونه)</h4>
+        {!autoOnly && onRefresh && field?.value && (
           <button
             type="button"
             disabled={disabled || refreshing}
@@ -244,9 +250,9 @@ export function BrokenLinkCheckPanel({
           </button>
         )}
       </div>
-      <p className="text-[9.5px] font-bold leading-5 text-gold-deep">
-        حداکثر ۵ لینک داخلی از صفحهٔ اصلی (اولویت محصول، خدمت و تماس) — روی هر لینک نمونه می‌توانید کلیک کنید.
-      </p>
+      {!autoOnly ? (
+        <p className="text-[9.5px] font-bold leading-5 text-mist">۵ لینک نمونه از صفحهٔ اصلی — خودکار با باز کردن جزئیات.</p>
+      ) : null}
       {pending && (
         <p className="flex items-center gap-2 text-[10.5px] font-bold text-vio">
           <span className="size-3 animate-spin rounded-full border-2 border-vio/30 border-t-vio" aria-hidden />
@@ -264,11 +270,13 @@ export function OpenPageScorePanel({
   onRefresh,
   refreshing,
   disabled,
+  autoOnly,
 }: {
   field?: SeoOpenPageScoreField | null;
   onRefresh?: () => void;
   refreshing?: boolean;
   disabled?: boolean;
+  autoOnly?: boolean;
 }) {
   const v = field?.value;
   const showScore = v?.status === "ok";
@@ -278,8 +286,8 @@ export function OpenPageScorePanel({
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h4 className="text-[10.5px] font-black tracking-wide text-mist">اعتبار دامنه و دامنه‌های لینک‌دهنده</h4>
-        {onRefresh && v && (
+        <h4 className="text-[10.5px] font-black tracking-wide text-mist">اعتبار دامنه (OPS)</h4>
+        {!autoOnly && onRefresh && v && (
           <button
             type="button"
             disabled={disabled || refreshing}
@@ -290,9 +298,7 @@ export function OpenPageScorePanel({
           </button>
         )}
       </div>
-      <p className="text-[9.5px] font-bold leading-5 text-gold-deep">
-        این داده‌ها براساس گراف عمومی وب (Common Crawl) هستند؛ لزوماً بک‌لینک فعال یا رپورتاژ تأییدشده نیستند.
-      </p>
+      {!autoOnly ? <p className="text-[9.5px] font-bold leading-5 text-mist">از گراف عمومی وب — خودکار پر می‌شود.</p> : null}
       <div className="rounded-xl border border-navy/8 bg-surface/40 px-3 py-1">
         {pending && (
           <p className="flex items-center gap-2 py-2 text-[10.5px] font-bold text-vio">
@@ -364,11 +370,13 @@ export function SeoAnalysisPanel({
   report,
   note,
   siteDomain,
+  compact,
 }: {
   report: SeoAnalysisReport | null | undefined;
   note?: string | null;
   /** دامنهٔ فروشگاه برای ساخت لینک کلیکی به صفحات داخلی */
   siteDomain?: string | null;
+  compact?: boolean;
 }) {
   const origin = siteOrigin(siteDomain);
   if (!report && !note) return null;
@@ -388,16 +396,13 @@ export function SeoAnalysisPanel({
         ? "تیتر H1 در HTML دیده نشد — ممکن است با جاوااسکریپت ساخته شود."
         : undefined;
   return (
-    <div className="space-y-4">
-      <h4 className="text-[10.5px] font-black tracking-wide text-mist">تحلیل سئو</h4>
-      <p className="text-[9.5px] font-bold leading-5 text-mist">
-        هر ردیف: مقدار خوانده‌شده از سایت + برچسب کیفیت داده. «مستند» = از HTML همین اجرا؛ برای مسیرها می‌توانید مستقیماً باز کنید.
-      </p>
-      {report.reason && <p className="text-[10.5px] font-bold text-gold-deep">{report.reason}</p>}
-      <Section title="سئوی داخلی (On-Page)" subtitle="فقط صفحهٔ اصلی در زمان کشف خوانده شده؛ زیرصفحه‌ها در شمار لینک‌ها دیده می‌شوند.">
-        <Row label="عنوان صفحه (Title)" field={report.internal.title} hint="همان &lt;title&gt; در HTML — در تب مرورگر دیده می‌شود" />
-        <Row label="توضیح متا (Meta Description)" field={report.internal.metaDescription} hint="متن کوتاه زیر عنوان در نتایج گوگل؛ خالی بودن فرصت از دست‌رفته است" />
-        <Row label="تیترهای صفحه" field={report.internal.headings} hint={headingsHint}>
+    <div className="space-y-3">
+      {!compact && <h4 className="text-[10.5px] font-black tracking-wide text-mist">تحلیل سئو</h4>}
+      {report.reason && <p className="text-[10px] font-bold text-gold-deep">{report.reason}</p>}
+      <Section title="سئوی داخلی" subtitle={compact ? undefined : "صفحهٔ اصلی در زمان کشف"}>
+        <Row compact={compact} label="عنوان (Title)" field={report.internal.title} />
+        <Row compact={compact} label="توضیح متا" field={report.internal.metaDescription} />
+        <Row compact={compact} label="تیترهای صفحه" field={report.internal.headings} hint={headingsHint}>
           {h ? (
             <span className="block text-left">
               <span className="block">H1: {h.h1.length ? h.h1.join(" · ") : "ندارد"}</span>
@@ -406,11 +411,11 @@ export function SeoAnalysisPanel({
             </span>
           ) : "—"}
         </Row>
-        <Row label="حجم متن (کلمه)" field={report.internal.wordCount} hint="تخمین از متن قابل‌دید در HTML (بدون اسکریپت)">
+        <Row compact={compact} label="حجم متن" field={report.internal.wordCount}>
           {report.internal.wordCount.value != null ? faNum(report.internal.wordCount.value) : "—"}
         </Row>
-        <Row label="لینک داخلی" field={report.internal.internalLinks} hint="همهٔ لینک‌های همین دامنه در صفحهٔ اصلی">{report.internal.internalLinks.value != null ? faNum(report.internal.internalLinks.value) : "—"}</Row>
-        <Row label="لینک خارجی" field={report.internal.externalLinks}>{report.internal.externalLinks.value != null ? faNum(report.internal.externalLinks.value) : "—"}</Row>
+        <Row compact={compact} label="لینک داخلی" field={report.internal.internalLinks}>{report.internal.internalLinks.value != null ? faNum(report.internal.internalLinks.value) : "—"}</Row>
+        <Row compact={compact} label="لینک خارجی" field={report.internal.externalLinks}>{report.internal.externalLinks.value != null ? faNum(report.internal.externalLinks.value) : "—"}</Row>
         {(report.internal.commercialPaths.value?.length ?? 0) > 0 && (
           <PathGroup label="صفحات تجاری (مسیر)">
             <PathLinkList origin={origin} paths={report.internal.commercialPaths.value!} />
@@ -427,9 +432,87 @@ export function SeoAnalysisPanel({
           </PathGroup>
         )}
       </Section>
-      <Section title="سئوی تکنیکال" subtitle="وضعیت سرور و تگ‌های پایهٔ همان صفحهٔ اصلی.">
+      {compact ? (
+        <details className="rounded-xl border border-navy/8 bg-surface/40 px-3 py-1">
+          <summary className="cursor-pointer py-2 text-[10.5px] font-black text-navy-deep">تکنیکال، گوگل و خارجی</summary>
+          <div className="space-y-3 border-t border-navy/6 pt-2 pb-1">
+      <Section title="تکنیکال" subtitle={compact ? undefined : "سرور و تگ‌های صفحهٔ اصلی"}>
+        <Row compact={compact} label="کد HTTP" field={report.technical.httpStatus}>{report.technical.httpStatus.value != null ? faNum(report.technical.httpStatus.value) : "—"}</Row>
+        <Row compact={compact} label="زمان HTML" field={report.technical.htmlFetchMs}>{report.technical.htmlFetchMs.value != null ? `${faNum(report.technical.htmlFetchMs.value)} ms` : "—"}</Row>
+        <Row compact={compact} label="robots.txt" field={report.technical.robotsTxt}>
+          {report.technical.robotsTxt.value
+            ? (report.technical.robotsTxt.value.disallowRoot ? "Disallow: / (کل سایت برای ربات‌ها بسته)" : "محدودیت کل سطح ریشه دیده نشد")
+            : "—"}
+        </Row>
+        <Row compact={compact} label="Sitemap" field={report.technical.sitemap}>
+          {report.technical.sitemap.value?.url ? (
+            report.technical.sitemap.value.reachable ? (
+              <ExternalHref href={report.technical.sitemap.value.url}>{prettyPath(report.technical.sitemap.value.url)}</ExternalHref>
+            ) : (
+              <span>{prettyPath(report.technical.sitemap.value.url)} (در دسترس نبود)</span>
+            )
+          ) : "یافت نشد"}
+        </Row>
+        <Row compact={compact} label="Canonical" field={report.technical.canonical}>
+          {report.technical.canonical.value ? (
+            absoluteUrl(origin, report.technical.canonical.value)
+              ? <ExternalHref href={absoluteUrl(origin, report.technical.canonical.value)!}>{prettyPath(report.technical.canonical.value)}</ExternalHref>
+              : prettyPath(report.technical.canonical.value)
+          ) : "—"}
+        </Row>
+        <Row compact={compact} label="Schema" field={report.technical.schemaTypes}>{report.technical.schemaTypes.value?.length ? report.technical.schemaTypes.value.join("، ") : "—"}</Row>
+        <Row compact={compact} label="Viewport" field={report.technical.mobileViewport}>{report.technical.mobileViewport.value === true ? "بله" : report.technical.mobileViewport.value === false ? "خیر" : "—"}</Row>
+        {report.technical.technicalEnhance && <TechnicalEnhanceBlock enhance={report.technical.technicalEnhance} />}
+      </Section>
+      <Section title="گوگل" subtitle={compact ? undefined : "رتبهٔ کلمات استخراج‌شده از نیاز"}>
+        {report.google.keywords.length === 0 ? (
+          <p className="py-2 text-[10.5px] font-bold text-mist">کلمهٔ تجاری استخراج نشد یا جست‌وجو انجام نشد.</p>
+        ) : (
+          <ul className="space-y-2 py-1">
+            {report.google.keywords.map((k) => (
+              <li key={k.keyword} className="text-[10.5px] font-bold leading-5">
+                <span className="text-navy-deep">{k.keyword}</span>
+                {" · "}
+                <span className={KIND_CLASS[k.kind]}>
+                  {k.outcome === "ranked" ? `رتبهٔ مشاهده‌شده: ${faNum(k.observedPosition!)}` : k.outcome === "not_in_serp" ? "در ۱۰ نتیجهٔ اول نبود" : "بررسی نشد"}
+                </span>
+                <p className="text-[9.5px] font-bold text-mist">{k.note}</p>
+              </li>
+            ))}
+          </ul>
+        )}
+        {compact ? null : <Row label="ترافیک ارگانیک" field={report.google.organicTraffic} />}
+      </Section>
+      <Section title="خارجی" subtitle={compact ? undefined : "بک‌لینک و رپورتاژ از جست‌وجو"}>
+        <Row compact={compact} label="لینک‌دهنده" field={report.external.referringHosts}>{report.external.referringHosts.value != null ? faNum(report.external.referringHosts.value) : "—"}</Row>
+        <Row compact={compact} label="رپورتاژ" field={report.external.reportageHosts}>{report.external.reportageHosts.value != null ? faNum(report.external.reportageHosts.value) : "—"}</Row>
+        <Row compact={compact} label="دنبال‌شونده" field={report.external.followedHosts}>{report.external.followedHosts.value != null ? faNum(report.external.followedHosts.value) : "—"}</Row>
+        {report.external.documented.length > 0 && (
+          <ul className="mt-2 space-y-1.5 text-[10px] font-bold text-navy/85">
+            {report.external.documented.map((x) => (
+              <li key={x.label}>
+                {x.label}
+                {x.url ? <> · <ExternalHref href={x.url}>باز کردن</ExternalHref></> : null}
+              </li>
+            ))}
+          </ul>
+        )}
+        {report.external.inferred.length > 0 && (
+          <ul className="mt-2 space-y-1 text-[10px] font-bold text-vio/90">
+            {report.external.inferred.map((x) => (
+              <li key={x.label}>↪ {x.label} <span className="text-mist">(تخمینی)</span></li>
+            ))}
+          </ul>
+        )}
+        {report.external.brandMention.value && <Row compact={compact} label="برند" field={report.external.brandMention}>{report.external.brandMention.value.note}</Row>}
+      </Section>
+          </div>
+        </details>
+      ) : (
+        <>
+      <Section title="تکنیکال" subtitle="سرور و تگ‌های صفحهٔ اصلی">
         <Row label="کد HTTP" field={report.technical.httpStatus}>{report.technical.httpStatus.value != null ? faNum(report.technical.httpStatus.value) : "—"}</Row>
-        <Row label="زمان دریافت HTML" field={report.technical.htmlFetchMs}>{report.technical.htmlFetchMs.value != null ? `${faNum(report.technical.htmlFetchMs.value)} ms` : "—"}</Row>
+        <Row label="زمان HTML" field={report.technical.htmlFetchMs}>{report.technical.htmlFetchMs.value != null ? `${faNum(report.technical.htmlFetchMs.value)} ms` : "—"}</Row>
         <Row label="robots.txt" field={report.technical.robotsTxt}>
           {report.technical.robotsTxt.value
             ? (report.technical.robotsTxt.value.disallowRoot ? "Disallow: / (کل سایت برای ربات‌ها بسته)" : "محدودیت کل سطح ریشه دیده نشد")
@@ -452,10 +535,10 @@ export function SeoAnalysisPanel({
           ) : "—"}
         </Row>
         <Row label="Schema" field={report.technical.schemaTypes}>{report.technical.schemaTypes.value?.length ? report.technical.schemaTypes.value.join("، ") : "—"}</Row>
-        <Row label="Viewport موبایل" field={report.technical.mobileViewport}>{report.technical.mobileViewport.value === true ? "بله" : report.technical.mobileViewport.value === false ? "خیر" : "—"}</Row>
+        <Row label="Viewport" field={report.technical.mobileViewport}>{report.technical.mobileViewport.value === true ? "بله" : report.technical.mobileViewport.value === false ? "خیر" : "—"}</Row>
         {report.technical.technicalEnhance && <TechnicalEnhanceBlock enhance={report.technical.technicalEnhance} />}
       </Section>
-      <Section title="عملکرد در گوگل" subtitle="جست‌وجوی واقعی برای کلمات استخراج‌شده از نیاز؛ «نبود در ۱۰ اول» نتیجهٔ منفی مستند است.">
+      <Section title="گوگل" subtitle="رتبهٔ کلمات استخراج‌شده از نیاز">
         {report.google.keywords.length === 0 ? (
           <p className="py-2 text-[10.5px] font-bold text-mist">کلمهٔ تجاری استخراج نشد یا جست‌وجو انجام نشد.</p>
         ) : (
@@ -472,9 +555,9 @@ export function SeoAnalysisPanel({
             ))}
           </ul>
         )}
-        <Row label="ترافیک ارگانیک" field={report.google.organicTraffic} hint="در این فاز وصل نشده — همیشه خالی" />
+        <Row label="ترافیک ارگانیک" field={report.google.organicTraffic} />
       </Section>
-      <Section title="سئوی خارجی" subtitle="شمارش از جست‌وجوی بک‌لینک/رپورتاژ؛ با OPS اشتباه گرفته نشود.">
+      <Section title="خارجی" subtitle="بک‌لینک و رپورتاژ از جست‌وجو">
         <Row label="لینک‌دهنده" field={report.external.referringHosts}>{report.external.referringHosts.value != null ? faNum(report.external.referringHosts.value) : "—"}</Row>
         <Row label="رپورتاژ" field={report.external.reportageHosts}>{report.external.reportageHosts.value != null ? faNum(report.external.reportageHosts.value) : "—"}</Row>
         <Row label="دنبال‌شونده" field={report.external.followedHosts}>{report.external.followedHosts.value != null ? faNum(report.external.followedHosts.value) : "—"}</Row>
@@ -495,8 +578,11 @@ export function SeoAnalysisPanel({
             ))}
           </ul>
         )}
-        {report.external.brandMention.value && <Row label="نام برند + دامنه" field={report.external.brandMention}>{report.external.brandMention.value.note}</Row>}
+        {report.external.brandMention.value && <Row label="برند" field={report.external.brandMention}>{report.external.brandMention.value.note}</Row>}
       </Section>
+        </>
+      )}
+      {!compact && (
       <Section title="ابزارهای شناسایی‌شده">
         {(report.technologies.value?.length ?? 0) === 0 ? (
           <p className="py-2 text-[10.5px] font-bold text-mist">ابزار شناخته‌شده‌ای در HTML دیده نشد.</p>
@@ -510,6 +596,7 @@ export function SeoAnalysisPanel({
           </ul>
         )}
       </Section>
+      )}
     </div>
   );
 }

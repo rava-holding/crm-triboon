@@ -89,27 +89,33 @@ export type InternalCandidateView = {
 type TabId = "summary" | "seo" | "history" | "scoring";
 
 const TABS: { id: TabId; label: string; guide: string }[] = [
-  {
-    id: "summary",
-    label: "خلاصه",
-    guide: "آنچه برای تصمیم لازم است: راه تماس، چرا پیشنهاد شده، شواهد قوی و مواردی که هنوز قطعی نیست (رد خودکار نیست).",
-  },
-  {
-    id: "seo",
-    label: "تحلیل سئو",
-    guide: "وضعیت صفحه، بک‌لینک، اعتبار دامنه و تکمیل خودکار بخش‌های ناقص — هر ردیف توضیح فارسی دارد.",
-  },
-  {
-    id: "history",
-    label: "سوابق",
-    guide: "رابطه با تریبون، پایپ‌لاین، خرید خدمات، تهاتر و اینکه از کجا و با چه جست‌وجویی پیدا شده.",
-  },
-  {
-    id: "scoring",
-    label: "امتیازدهی",
-    guide: "معنی هر عدد: تطابق نیاز، سلامت سئو، فرصت فروش خدمات تریبون و جزئیات معیارهای پشت امتیاز.",
-  },
+  { id: "summary", label: "خلاصه", guide: "تماس، دلیل پیشنهاد، شواهد قوی و موارد باز برای بررسی." },
+  { id: "seo", label: "تحلیل سئو", guide: "وضعیت کلی؛ جزئیات در کشوها — تکمیل ناقص‌ها خودکار است." },
+  { id: "history", label: "سوابق", guide: "پایپ‌لاین، خرید از تریبون، تهاتر و منبع کشف." },
+  { id: "scoring", label: "امتیازدهی", guide: "معنی سه عدد بالا و جزئیات معیارها." },
 ];
+
+function CollapsibleBlock({
+  title,
+  hint,
+  children,
+  defaultOpen = false,
+}: {
+  title: string;
+  hint?: string;
+  children: ReactNode;
+  defaultOpen?: boolean;
+}) {
+  return (
+    <details className="group rounded-xl border border-navy/8 bg-surface/35" open={defaultOpen}>
+      <summary className="cursor-pointer list-none px-3 py-2.5 text-[11px] font-black text-navy-deep [&::-webkit-details-marker]:hidden">
+        <span>{title}</span>
+        {hint ? <span className="ms-2 text-[10px] font-bold text-mist">{hint}</span> : null}
+      </summary>
+      <div className="border-t border-navy/6 px-3 py-3">{children}</div>
+    </details>
+  );
+}
 
 function ProfileSection({
   title,
@@ -146,8 +152,6 @@ export function SupplierIntelligenceProfile({
   supplierId,
   domain,
   onOpenLead,
-  onRefreshOps,
-  onRefreshBroken,
   opsRefreshing,
   brokenRefreshing,
   onClose,
@@ -168,8 +172,6 @@ export function SupplierIntelligenceProfile({
   supplierId: string | null;
   domain: string | null;
   onOpenLead: (leadId: string | null) => void;
-  onRefreshOps?: () => void;
-  onRefreshBroken?: () => void;
   opsRefreshing?: boolean;
   brokenRefreshing?: boolean;
   onClose: () => void;
@@ -267,7 +269,7 @@ export function SupplierIntelligenceProfile({
         )}
         {tab === "seo" && kind === "web" && web && (
           <div role="tabpanel" id={`${tabListId}-panel-seo`} className="space-y-4">
-            <SeoTab web={web} features={features} requestId={requestId} onRefreshOps={onRefreshOps} onRefreshBroken={onRefreshBroken} opsRefreshing={opsRefreshing} brokenRefreshing={brokenRefreshing} />
+            <SeoTab web={web} features={features} requestId={requestId} opsRefreshing={opsRefreshing} brokenRefreshing={brokenRefreshing} />
           </div>
         )}
         {tab === "seo" && kind === "internal" && <p className="text-[11px] font-bold text-mist">تحلیل سئو برای تأمین‌کنندگان داخلی در همین نما نیست.</p>}
@@ -305,10 +307,7 @@ function SummaryTab({
 
   return (
     <>
-      <ProfileSection
-        title="معرفی و تماس"
-        subtitle="شماره، ایمیل و شبکه‌های اجتماعی از سایت یا تحقیق شرکت — برای تماس مستقیم از همین‌جا استفاده کنید."
-      >
+      <ProfileSection title="تماس و معرفی">
         {kind === "web" ? (
           web?.profile ? <CompanyProfile profile={web.profile} requestId={requestId} /> : <StartResearch domain={web!.domain} name={web!.name} requestId={requestId} />
         ) : (
@@ -317,23 +316,16 @@ function SummaryTab({
       </ProfileSection>
 
       {kind === "internal" && internal!.products.length > 0 && (
-        <ProfileSection title="محصولات و خدمات" subtitle="ثبت‌شده در CRM داخلی برای این تأمین‌کننده.">
+        <ProfileSection title="محصولات و خدمات">
           <div className="flex flex-wrap gap-1.5">{internal!.products.map((p) => <Chip key={p} tone="mist">{p}</Chip>)}</div>
         </ProfileSection>
       )}
 
-      <ProfileSection
-        title="چرا این فروشگاه پیشنهاد شده؟"
-        subtitle="جمع‌بندی از معیارهای امتیازدهی ذخیره‌شده هنگام کشف — نه متن آزاد مدل."
-        tone={reason ? "success" : "default"}
-      >
+      <ProfileSection title="چرا پیشنهاد شده؟" tone={reason ? "success" : "default"}>
         {reason ? (
-          <>
-            <p className="text-[12.5px] font-bold leading-7 text-navy/90">{reason}</p>
-            <p className="mt-2 text-[10px] font-bold text-mist">این جمله یعنی مهم‌ترین نقطه‌های قوت در ارزیابی خودکار بوده‌اند؛ جزئیات هر معیار در تب «امتیازدهی» است.</p>
-          </>
+          <p className="text-[12.5px] font-bold leading-7 text-navy/90">{reason}</p>
         ) : (
-          <p className="text-[11.5px] font-bold text-mist">خلاصهٔ خودکار از معیارها ساخته نشد — تب امتیازدهی را ببینید یا امتیازدهی دوباره انجام دهید.</p>
+          <p className="text-[11.5px] font-bold text-mist">خلاصهٔ خودکار نیست — تب امتیازدهی را ببینید.</p>
         )}
         {kind === "web" && web?.aiReason && !web.aiReason.startsWith("رد") && (
           <details className="mt-3 rounded-xl bg-surface/60 p-2.5 text-[10.5px] font-bold text-mist">
@@ -344,7 +336,7 @@ function SummaryTab({
       </ProfileSection>
 
       {evidence.length > 0 && (
-        <ProfileSection title="شواهد مثبت تطابق با نیاز" subtitle="مواردی که در ارزیابی امتیاز گرفته‌اند یا در متن/سایت دیده شده‌اند.">
+        <ProfileSection title="شواهد مثبت">
           <ul className="space-y-2 text-[11px] font-bold leading-6 text-navy/85">
             {evidence.map((e) => (
               <li key={e} className="flex gap-2">
@@ -357,11 +349,7 @@ function SummaryTab({
       )}
 
       {weak.length > 0 && (
-        <ProfileSection
-          title="هنوز قطعی نیست (نیاز به بررسی یا تکمیل)"
-          subtitle="این‌ها رد کردن فروشگاه نیست — یعنی دادهٔ کافی برای آن معیار نبوده یا هنوز اجرا نشده. با تکمیل سئو یا تماس دستی می‌توانید شفاف کنید."
-          tone="warn"
-        >
+        <ProfileSection title="نیاز به بررسی (قطعی نیست)" tone="warn">
           <ul className="space-y-2 text-[11px] font-bold leading-6 text-gold-deep">
             {weak.map((w) => (
               <li key={w} className="flex gap-2">
@@ -373,13 +361,13 @@ function SummaryTab({
         </ProfileSection>
       )}
       {kind === "web" && web?.evidenceReview?.documentedNotes?.length ? (
-        <ProfileSection title="یادداشت‌های اعتبارسنجی مستند" subtitle="ثبت‌شده توسط سیستم هنگام بررسی شواهد.">
+        <CollapsibleBlock title="یادداشت‌های اعتبارسنجی">
           <ul className="space-y-1.5 text-[11px] font-bold leading-6 text-navy/85">
             {web.evidenceReview.documentedNotes.map((n) => (
               <li key={n}>• {n}</li>
             ))}
           </ul>
-        </ProfileSection>
+        </CollapsibleBlock>
       ) : null}
 
       {kind === "internal" && (
@@ -404,14 +392,13 @@ function SummaryTab({
       )}
 
       {kind === "web" && (web?.dataSources?.filter((d) => d.present).length ?? 0) > 0 && (
-        <section>
-          <h4 className="mb-2 text-[11px] font-black text-mist">منابع داده در امتیازدهی</h4>
+        <CollapsibleBlock title="منابع دادهٔ امتیاز" hint={`${faNum(web!.dataSources!.filter((d) => d.present).length)} مورد`}>
           <div className="flex flex-wrap gap-1.5">
             {web!.dataSources!.filter((d) => d.present).map((d) => (
               <Chip key={d.id} tone={d.id === "ai_scoring" ? "vio" : "mist"}>{d.label}</Chip>
             ))}
           </div>
-        </section>
+        </CollapsibleBlock>
       )}
       {kind === "web" && web?.agentLog && (
         <details className="rounded-xl border border-navy/8 bg-surface/40 p-3 text-[10.5px] font-bold text-navy">
@@ -434,16 +421,12 @@ function SeoTab({
   web,
   features,
   requestId,
-  onRefreshOps,
-  onRefreshBroken,
   opsRefreshing,
   brokenRefreshing,
 }: {
   web: WebCandidateView;
   features?: { openPageScoreEnabled?: boolean; brokenLinkCheckEnabled?: boolean };
   requestId?: number;
-  onRefreshOps?: () => void;
-  onRefreshBroken?: () => void;
   opsRefreshing?: boolean;
   brokenRefreshing?: boolean;
 }) {
@@ -451,49 +434,54 @@ function SeoTab({
   const ins = deriveSeoInsightsStatus(web.seoAnalysis, web.seoAnalysisNote);
   const actLabel = seoActivityLabel(act);
   const insLabel = seoInsightsLabel(ins);
-
-  const actHelp = seoActivityHelp(act);
-  const insHelp = seoInsightsHelp(ins);
+  const sampleN = web.seoFacts?.samples?.length ?? 0;
+  const opsScore = web.openPageScore?.value?.aggregated.openpageScore;
 
   return (
-    <>
-      <ProfileSection title="وضعیت کلی سئو" subtitle="خلاصهٔ قبل از جزئیات؛ اگر «بررسی‌نشده» است، پایین پنل «تکمیل اطلاعات» خودکار اجرا می‌شود.">
-        <dl className="grid gap-3 text-[11px] font-bold sm:grid-cols-2">
-          <div className="rounded-lg bg-panel/60 p-2.5">
-            <dt className="text-mist">بک‌لینک و رپورتاژ در وب</dt>
-            <dd className="mt-1 text-[12px] font-black text-navy-deep">{actLabel}</dd>
-            <dd className="mt-1 text-[10px] font-bold leading-5 text-mist">{actHelp}</dd>
-          </div>
-          <div className="rounded-lg bg-panel/60 p-2.5">
-            <dt className="text-mist">سئوی داخلی و تکنیکال (صفحهٔ اصلی)</dt>
-            <dd className="mt-1 text-[12px] font-black text-navy-deep">{insLabel}</dd>
-            <dd className="mt-1 text-[10px] font-bold leading-5 text-mist">{insHelp}</dd>
-          </div>
-        </dl>
-      </ProfileSection>
-
-      {(web.seoAnalysis || web.seoAnalysisNote) && <SeoAnalysisPanel report={web.seoAnalysis} note={web.seoAnalysisNote} siteDomain={web.domain} />}
-
-      <BacklinkBlock web={web} />
-
-      {features?.openPageScoreEnabled && (
-        <section>
-          <OpenPageScorePanel field={web.openPageScore} refreshing={!!opsRefreshing} disabled={!requestId} onRefresh={onRefreshOps ?? (() => {})} />
-          {web.openPageScore?.value?.history?.length ? (
-            <div className="mt-2">
-              <h5 className="mb-2 text-[10.5px] font-black text-mist">تاریخچه دامنه‌های لینک‌دهنده (OPS)</h5>
-              <OpsHistoryChart history={web.openPageScore.value.history} />
-            </div>
-          ) : null}
-        </section>
-      )}
-
-      {features?.brokenLinkCheckEnabled && (
-        <BrokenLinkCheckPanel field={web.brokenLinkCheck} refreshing={!!brokenRefreshing} disabled={!requestId} onRefresh={onRefreshBroken ?? (() => {})} />
-      )}
-
+  <div className="space-y-3">
       {requestId && web.id ? <CandidateEnrichmentPanel requestId={requestId} candidateId={web.id} /> : null}
-    </>
+
+      <dl className="grid gap-2 text-[11px] font-bold sm:grid-cols-2">
+        <div className="rounded-xl border border-navy/8 bg-panel/50 px-3 py-2">
+          <dt className="text-[10px] text-mist">بک‌لینک / رپورتاژ</dt>
+          <dd className="mt-0.5 text-[12px] font-black text-navy-deep">{actLabel}</dd>
+          {sampleN > 0 ? <dd className="mt-0.5 text-[9.5px] text-mist">{faNum(sampleN)} نمونهٔ ثبت‌شده</dd> : null}
+        </div>
+        <div className="rounded-xl border border-navy/8 bg-panel/50 px-3 py-2">
+          <dt className="text-[10px] text-mist">صفحهٔ اصلی (on-page)</dt>
+          <dd className="mt-0.5 text-[12px] font-black text-navy-deep">{insLabel}</dd>
+          {opsScore != null ? <dd className="mt-0.5 text-[9.5px] text-mist">OPS: {faNum(opsScore)}/۱۰۰</dd> : null}
+        </div>
+      </dl>
+
+      {(web.seoAnalysis || web.seoAnalysisNote) && (
+        <CollapsibleBlock title="جزئیات گزارش HTML" hint="عنوان، متا، تکنیکال، گوگل">
+          <SeoAnalysisPanel report={web.seoAnalysis} note={web.seoAnalysisNote} siteDomain={web.domain} compact />
+        </CollapsibleBlock>
+      )}
+
+      {(features?.openPageScoreEnabled || features?.brokenLinkCheckEnabled) && (
+        <CollapsibleBlock title="اعتبار دامنه و لینک‌های نمونه" hint="خودکار">
+          <div className="space-y-4">
+            {features?.openPageScoreEnabled && (
+              <OpenPageScorePanel field={web.openPageScore} refreshing={!!opsRefreshing} disabled={!requestId} autoOnly />
+            )}
+            {features?.brokenLinkCheckEnabled && (
+              <BrokenLinkCheckPanel field={web.brokenLinkCheck} refreshing={!!brokenRefreshing} disabled={!requestId} autoOnly />
+            )}
+            {web.openPageScore?.value?.history?.length ? (
+              <OpsHistoryChart history={web.openPageScore.value.history} />
+            ) : null}
+          </div>
+        </CollapsibleBlock>
+      )}
+
+      {(web.seoFacts?.samples?.length ?? 0) > 0 || web.seoNote ? (
+        <CollapsibleBlock title="نمونه‌های بک‌لینک و رپورتاژ" hint={sampleN ? `${faNum(sampleN)} مورد` : undefined}>
+          <BacklinkBlock web={web} compact />
+        </CollapsibleBlock>
+      ) : null}
+    </div>
   );
 }
 
@@ -502,44 +490,29 @@ function relTypeLabel(rel?: string) {
   return rel ? m[rel] ?? rel : "نامشخص";
 }
 
-function BacklinkBlock({ web }: { web: WebCandidateView }) {
+function BacklinkBlock({ web, compact }: { web: WebCandidateView; compact?: boolean }) {
   const samples = web.seoFacts?.samples ?? [];
   return (
-    <section className="rounded-2xl border border-navy/8 bg-surface/35 p-4">
-      <h4 className="text-[11.5px] font-black text-navy-deep">شواهد بک‌لینک و رپورتاژ</h4>
-      <p className="mt-1 text-[10px] font-bold leading-5 text-mist">
-        نمونه‌ها از جست‌وجوی وب و HTML لینک‌دهنده؛ با OPS (Common Crawl) اشتباه گرفته نشوند.
-      </p>
+    <div className="text-[11px] font-bold text-navy/90">
       {web.seoNote && !web.seoFacts && (
-        <p className="mt-2 text-[11px] font-bold text-gold-deep">{web.seoNote.includes("موقتاً") ? web.seoNote : `داده‌ای جمع نشده: ${web.seoNote}`}</p>
+        <p className="mb-2 text-[10.5px] font-bold text-gold-deep">{web.seoNote.includes("موقتاً") ? web.seoNote : web.seoNote}</p>
       )}
       {samples.length > 0 && (
-        <ul className="mt-3 space-y-3">
+        <ul className="space-y-2">
           {samples.map((s) => (
-            <li key={`${s.host}:${s.url}`} className="rounded-xl bg-panel/70 p-3 text-[11px] font-bold leading-5 text-navy/90">
-              <div className="flex flex-wrap items-center gap-2">
+            <li key={`${s.host}:${s.url}`} className="rounded-lg bg-panel/60 px-2.5 py-2 leading-5">
+              <div className="flex flex-wrap items-center gap-1.5">
                 <span className="font-black text-navy-deep">{s.host}</span>
                 <Chip tone={s.type === "reportage" ? "vio" : "mist"}>{s.type === "reportage" ? "رپورتاژ" : "لینک"}</Chip>
-                {s.activity && <Chip tone="sky">{s.activity === "reportage" ? "فعالیت: رپورتاژ" : "فعالیت: بک‌لینک"}</Chip>}
-                <Chip tone="mist">{relTypeLabel(s.rel)}</Chip>
+                {!compact && <Chip tone="mist">{relTypeLabel(s.rel)}</Chip>}
               </div>
-              <div className="mt-2 space-y-1">
-                <p><span className="text-mist">صفحه لینک‌دهنده: </span><a href={s.url} target="_blank" rel="noopener noreferrer" dir="ltr" className="break-all text-vio hover:underline">{s.url}</a></p>
-                {s.targetUrl && (
-                  <p>
-                    <span className="text-mist">مقصد: </span>
-                    <a href={s.targetUrl} target="_blank" rel="noopener noreferrer" dir="ltr" className="break-all text-vio hover:underline">{s.targetUrl}</a>
-                  </p>
-                )}
-                {(s.anchorText != null && s.anchorText !== "") && <p><span className="text-mist">متن لنگر: </span>{s.anchorText}</p>}
-                {s.articleTitle && <p><span className="text-mist">عنوان مقاله: </span>{s.articleTitle}</p>}
-                {s.publicationDate && <p><span className="text-mist">تاریخ انتشار: </span>{s.publicationDate}</p>}
-              </div>
+              <a href={s.url} target="_blank" rel="noopener noreferrer" dir="ltr" className="mt-1 block break-all text-[10px] text-vio hover:underline">{s.url}</a>
+              {!compact && (s.anchorText != null && s.anchorText !== "") && <p className="mt-1 text-[10px] text-mist">لنگر: {s.anchorText}</p>}
             </li>
           ))}
         </ul>
       )}
-    </section>
+    </div>
   );
 }
 
@@ -566,19 +539,19 @@ function HistoryTab({
   const crmPending = shouldShowCrmTriboonPending(purchases);
 
   return (
-    <div className="space-y-4">
-      <ProfileSection title="پایپ‌لاین و روابط فعلی" subtitle="اگر این تأمین‌کننده قبلاً سرنخ یا قرارداد داشته، اینجا دیده می‌شود.">
+    <div className="space-y-3">
+      <ProfileSection title="پایپ‌لاین">
         <DiscoverySupplierInsights domain={domain} supplierId={supplierId} context={supplierContext} onOpenLead={onOpenLead} />
       </ProfileSection>
       {kind === "internal" && (
-        <ProfileSection title="سابقه تماس داخلی" subtitle="از CRM عملیاتی تیم شما.">
+        <ProfileSection title="تماس داخلی">
           <p className="text-[11px] font-bold text-navy/85">
             {internal!.calls ? `${faNum(internal!.answered ?? 0)} از ${faNum(internal!.calls)} تماس پاسخ داده` : "بدون سابقهٔ تماس"}
-            {internal!.deals ? ` · ${faNum(internal!.deals)} توافق ثبت‌شده` : ""}
+            {internal!.deals ? ` · ${faNum(internal!.deals)} توافق` : ""}
           </p>
         </ProfileSection>
       )}
-      <ProfileSection title="خرید از تریبون (CRM رسمی)" subtitle="فقط خریدهای تأییدشده از CRM تریبون — جدا از شواهد سئو.">
+      <ProfileSection title="خرید از تریبون">
         {crmPending ? (
           <CrmTriboonPendingBanner />
         ) : purchases?.status === "none" ? (
@@ -593,13 +566,13 @@ function HistoryTab({
         )}
       </ProfileSection>
       {ds && (
-        <ProfileSection title="صلاحیت تهاتر (بارتری)" subtitle="بر اساس لیست‌ها و سیاست تهاتر تریبون، نه فقط امتیاز عددی.">
+        <ProfileSection title="تهاتر">
           <Chip tone={barterChipTone(ds.barterEligibility)}>{BARTER_ELIGIBILITY_LABEL[ds.barterEligibility]}</Chip>
           <p className="mt-2 text-[10.5px] font-bold leading-6 text-navy/75">{ds.barterReason}</p>
         </ProfileSection>
       )}
       {kind === "web" && (web?.foundBy?.length ?? 0) > 0 && (
-        <ProfileSection title="با چه جست‌وجویی پیدا شد؟" subtitle="عبارت‌هایی که در همان اجرای کشف منجر به دیدن این دامنه شدند.">
+        <CollapsibleBlock title="جست‌وجوی کشف" hint={`${faNum([...new Set(web!.foundBy!.map((f) => f.query))].length)} عبارت`}>
           <ul className="space-y-1.5 text-[10.5px] font-bold text-mist">
             {[...new Map(web!.foundBy!.map((f) => [f.query, f.source])).entries()].map(([q, src]) => (
               <li key={q} className="flex flex-wrap items-center gap-1.5">
@@ -608,10 +581,10 @@ function HistoryTab({
               </li>
             ))}
           </ul>
-        </ProfileSection>
+        </CollapsibleBlock>
       )}
       {kind === "web" && web?.source && (
-        <ProfileSection title="کانال‌های کشف" subtitle="موتور جست‌وجو یا دایرکتوری‌هایی که این نتیجه از آن‌ها آمده.">
+        <CollapsibleBlock title="کانال‌های کشف">
           <div className="flex flex-wrap gap-1">
             {web!.source.split("+").filter((src) => src !== "internal" && src !== "history").map((src) => (
               <span key={src} className="inline-flex items-center gap-1 rounded-md bg-surface/70 px-1.5 py-0.5 text-[10px] font-bold text-mist">
@@ -620,7 +593,7 @@ function HistoryTab({
               </span>
             ))}
           </div>
-        </ProfileSection>
+        </CollapsibleBlock>
       )}
     </div>
   );
@@ -659,7 +632,7 @@ function ScoringTab({
   return (
     <>
       {timeline.length > 1 && (
-        <ProfileSection title="تغییر امتیاز بعد از تکمیل اطلاعات" subtitle="مقایسهٔ لحظهٔ کشف با بعد از اجرای تکمیل در تب تحلیل سئو." tone="warn">
+        <ProfileSection title="تغییر امتیاز پس از تکمیل خودکار" tone="warn">
           <ul className="space-y-2 text-[11px] font-bold leading-6 text-navy/85">
             {timeline.map((t) => (
               <li key={t.kind + (t.at ?? "")}>
@@ -673,55 +646,45 @@ function ScoringTab({
           </ul>
         </ProfileSection>
       )}
-      <ProfileSection
-        title="سه شاخص اصلی"
-        subtitle="هر شاخص مستقل است: می‌توانید تطابق بالا ولی سئو ضعیف داشته باشید — قبل از پیشنهاد تهاتر هر سه را ببینید."
-      >
-        <dl className="grid gap-3 sm:grid-cols-3 text-[11px] font-bold">
+      <ProfileSection title="سه شاخص (همان اعداد بالای کارت)">
+        <dl className="grid gap-2 sm:grid-cols-3 text-[11px] font-bold">
           <div className="rounded-lg bg-panel/60 p-2.5">
-            <dt className="text-mist">تطابق با نیاز</dt>
+            <dt className="text-mist">تطابق نیاز</dt>
             <dd className="mt-1 text-[13px] font-black text-navy-deep">{needFit.label}</dd>
-            <dd className="mt-1 text-[10px] font-bold leading-5 text-mist">چقدر محصول/خدمت و سیگنال سایت با نیاز ثبت‌شده هم‌خوان است.</dd>
             {needFit.usesV3NeedFit && (
-              <dd className="mt-1 text-[10px] text-mist">امتیاز لیست (قدیمی): {faNum(needFit.legacyOperationalScore)}</dd>
+              <dd className="mt-1 text-[10px] text-mist">عملیاتی: {faNum(needFit.legacyOperationalScore)}</dd>
             )}
           </div>
           <div className="rounded-lg bg-panel/60 p-2.5">
             <dt className="text-mist">سلامت سئو</dt>
             <dd className="mt-1 text-[13px] font-black text-navy-deep">{seoFam.label}</dd>
-            <dd className="mt-1 text-[10px] font-bold leading-5 text-mist">On-page، تکنیکال و شواهد خارجی — وقتی داده نیست «نامشخص» نشان می‌دهد نه صفر قطعی.</dd>
           </div>
           <div className="rounded-lg bg-panel/60 p-2.5">
-            <dt className="text-mist">فرصت فروش خدمات تریبون</dt>
+            <dt className="text-mist">فرصت فروش</dt>
             <dd className="mt-1 text-[13px] font-black text-navy-deep">{salesFam.label}</dd>
-            <dd className="mt-1 text-[10px] font-bold leading-5 text-mist">پتانسیل فروش رپورتاژ، بک‌لینک و خدمات سئو به این فروشگاه.</dd>
           </div>
         </dl>
       </ProfileSection>
 
       {bd?.length ? (
-        <ProfileSection title="جزئیات معیارهای امتیاز" subtitle="هر ردیف یک سوال ارزیابی است؛ توضیح کوتاه کنار هر معیار در لیست بازشونده.">
+        <CollapsibleBlock title="ریز معیارهای امتیاز" hint={`${faNum(bd.length)} مورد`} defaultOpen>
           <ScoreExplain score={legacyScore} breakdown={bd} dataSources={kind === "web" ? web?.dataSources : undefined} seoNote={kind === "web" ? web?.seoNote : undefined} />
-          <p className="mt-2 text-[10px] font-bold text-mist">عدد حلقهٔ بالای کارت همان «امتیاز عملیاتی» برای مرتب‌سازی لیست است.</p>
-        </ProfileSection>
+        </CollapsibleBlock>
       ) : null}
 
       {ds && (
-        <ProfileSection title="شاخص‌های پیشرفته (فاز ۲ و ۳)" subtitle="تفکیک دقیق‌تر برای تیم فروش و سئو.">
+        <CollapsibleBlock title="شاخص‌های پیشرفته سئو/فروش">
           <SeoDiscoveryScoreExplain scores={ds} legacyScore={legacyScore} />
           {ds.scoreFamilies?.scoringEngineVersion === "v3" && (
-            <details className="mt-3 rounded-lg bg-panel/80 p-2 text-[10px] font-bold text-mist">
-              <summary className="cursor-pointer font-black text-navy">جزئیات فنی موتور</summary>
-              <p className="mt-2">نسخه: {ds.scoreFamilies.scoringEngineVersion}</p>
-              <p>زمان need fit: {ds.scoreFamilies.needFit.computedAt}</p>
-              <p>اعتبار شواهد need fit: {confidencePercentLabel(ds.scoreFamilies.needFit.confidence, true)}</p>
-            </details>
+            <p className="mt-2 text-[10px] font-bold text-mist">
+              موتور {ds.scoreFamilies.scoringEngineVersion} · اعتبار need fit: {confidencePercentLabel(ds.scoreFamilies.needFit.confidence, true)}
+            </p>
           )}
-        </ProfileSection>
+        </CollapsibleBlock>
       )}
 
       {kind === "web" && web?.evidenceReview && (
-        <ProfileSection title="قدرت کلی شواهد" subtitle="جمع‌بندی سیستم از کیفیت منابع و تطابق — مستقل از یک معیار تنها.">
+        <ProfileSection title="قدرت شواهد">
           <p className="text-[12px] font-extrabold text-navy-deep">
             {web.evidenceReview.status === "strong"
               ? "شواهد قوی — می‌توان با اطمینان بیشتری پیش رفت"
@@ -781,17 +744,6 @@ function seoActivityLabel(s: string): string {
   return m[s] ?? s;
 }
 
-function seoActivityHelp(s: string): string {
-  const m: Record<string, string> = {
-    never_queued: "در این کشف مرحلهٔ جست‌وجوی بک‌لینک اجرا نشده — از تکمیل اطلاعات می‌توانید فعالش کنید.",
-    completed_with_evidence: "حداقل یک صفحهٔ لینک‌دهنده در نتایج دیده شد؛ جزئیات در بخش شواهد پایین همین تب.",
-    completed_no_evidence: "جست‌وجو انجام شد ولی نمونه ثبت نشد — معادل «هیچ بک‌لینکی در دنیا نیست» نیست.",
-    failed: "جست‌وجو یا خواندن صفحه خطا داد؛ دوباره تکمیل یا امتیازدهی را امتحان کنید.",
-    budget_skipped: "به‌خاطر سقف زمانی کشف همهٔ کاندیدها بررسی نشدند.",
-  };
-  return m[s] ?? "وضعیت ثبت‌شده در facts همین کاندید.";
-}
-
 function seoInsightsLabel(s: string): string {
   const m: Record<string, string> = {
     never_queued: "هنوز تحلیل نشده",
@@ -804,14 +756,4 @@ function seoInsightsLabel(s: string): string {
     queued: "در صف",
   };
   return m[s] ?? s;
-}
-
-function seoInsightsHelp(s: string): string {
-  const m: Record<string, string> = {
-    never_queued: "صفحهٔ اصلی هنوز برای عنوان، متا و تیترها خوانده نشده.",
-    completed_with_evidence: "گزارش On-page در بخش پایین قابل مشاهده است.",
-    partial: "بعضی فیلدها خالی‌اند — تکمیل خودکار در پایین تب را ببینید.",
-    failed: "خواندن سایت یا پردازش HTML مشکل داشت؛ دلیل در گزارش یا تکمیل اطلاعات می‌آید.",
-  };
-  return m[s] ?? "بر اساس آخرین گزارش seoAnalysis ذخیره‌شده.";
 }

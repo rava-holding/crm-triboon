@@ -932,8 +932,6 @@ export default function Discovery() {
               internal={detail.kind === "internal" ? { supplierId: detail.c.supplierId, name: detail.c.name, domain: detail.c.domain, score: detail.c.score, scoreBreakdown: detail.c.scoreBreakdown, products: detail.c.products, calls: detail.c.calls, answered: detail.c.answered, deals: detail.c.deals } : undefined}
               opsRefreshing={refreshOpenPageScore.isPending}
               brokenRefreshing={refreshBrokenLinks.isPending}
-              onRefreshOps={detail.kind === "web" ? () => refreshOpenPageScore.mutate({ candidateId: detail.c.id, refresh: !!detail.c.openPageScore?.value }) : undefined}
-              onRefreshBroken={detail.kind === "web" ? () => refreshBrokenLinks.mutate({ candidateId: detail.c.id, refresh: !!detail.c.brokenLinkCheck?.value }) : undefined}
             />
             <footer className="border-t border-navy/8 p-4 sm:p-5">
               {pipelineStage(detail) === null ? (
