@@ -38,7 +38,7 @@ export interface QueryPlan {
   added?: string[];
 }
 
-const QUERY_GEN_TIMEOUT_MS = { replace: 18_000, complement: 16_000 } as const;
+const QUERY_GEN_TIMEOUT_MS = { replace: 18_000, complement: 16_000, append_one: 20_000 } as const;
 
 export function instantQueryPrefill(
   r: Pick<RequestForQuery, "title" | "product" | "kind" | "description" | "products" | "categoryKeywords">,
@@ -197,6 +197,92 @@ function queryGenSystem(enhanced: boolean, targetCount: number, complement: bool
 
 export type SuggestQueriesMode = "replace" | "complement" | "append_one";
 
+/** یک عبارت تازه با همان مدل «کارهای سبک» پنل هوش مصنوعی؛ بدون صف مخزن. */
+async function appendOneQueryAi(
+  deps: AppDeps,
+  requestId: number,
+  r: RequestForQuery,
+  existing: string[],
+  opts: { model?: string; jobId?: number; need?: NeedContext; nonce?: string },
+): Promise<QueryPlan> {
+  const cfg = await aiConfig(deps);
+  if (!cfg) {
+    return {
+      queries: existing,
+      dimensions: existing.map(classifyQueryDimension),
+      specific: true,
+      reason: "هوش مصنوعی پیکربندی نشده؛ در تنظیمات › هوش مصنوعی کلید و مدل را تنظیم کنید.",
+      source: "rule",
+      added: [],
+    };
+  }
+  const model = opts.model ?? (await queryModelOverride(deps)) ?? cfg.model;
+  const enhancedQ = (await readSetting(deps.db, "discovery.enhancedQueryGen")) === true;
+  const profile = inferNeedSearchProfile(r, r.purpose);
+  const needCtx = opts.need ?? (await loadNeed(deps.db, requestId));
+  const userPayload = {
+    ...packNeedForAi(needCtx),
+    searchProfile: profile,
+    strategyHint: strategyHintForPrompt(profile),
+    targetCount: 1,
+    existingQueries: existing,
+  };
+  const nonce = opts.nonce?.trim() || `append-${Date.now()}`;
+  const t0 = Date.now();
+  try {
+    const { reply, usage } = await chatJsonDetailed(deps, "query_gen",
+      queryGenSystem(enhancedQ, 1, true),
+      JSON.stringify(userPayload),
+      {
+        requestId,
+        jobId: opts.jobId,
+        timeoutMs: QUERY_GEN_TIMEOUT_MS.append_one,
+        model,
+        reasoning: { enabled: false },
+        budgetIdempotencyKey: `ai|append_one|r${requestId}|${nonce.slice(0, 48)}`,
+      });
+    const out = reply as { queries?: unknown };
+    const fresh = cleanQueries(Array.isArray(out.queries) ? out.queries.filter((q): q is string => typeof q === "string") : []);
+    const merged = mergeComplementQueries(existing, fresh);
+    const added = merged.slice(existing.length);
+    if (added.length) {
+      return {
+        queries: merged,
+        dimensions: merged.map(classifyQueryDimension),
+        specific: true,
+        reason: null,
+        source: "ai",
+        model: usage.model || model,
+        usageRecordIds: usage.recordId ? [usage.recordId] : undefined,
+        added,
+      };
+    }
+    return {
+      queries: existing,
+      dimensions: existing.map(classifyQueryDimension),
+      specific: true,
+      reason: "مدل عبارت جدیدی پیشنهاد نداد؛ دستی بنویسید یا دوباره تلاش کنید.",
+      reasonDetail: "ai_empty_list",
+      source: "ai",
+      model: usage.model || model,
+      added: [],
+    };
+  } catch (e) {
+    const why = e instanceof Error ? e.message : "هوش مصنوعی پاسخی نداد";
+    return {
+      queries: existing,
+      dimensions: existing.map(classifyQueryDimension),
+      specific: true,
+      reason: /کلید|پیکربندی|هم‌خوان|401|403/.test(why)
+        ? "کلید یا مدل هوش مصنوعی مشکل دارد؛ تنظیمات › هوش مصنوعی را بررسی کنید."
+        : "ساخت عبارت با AI الان انجام نشد؛ دوباره تلاش کنید یا دستی بنویسید.",
+      reasonDetail: `${why} | elapsedMs=${Date.now() - t0}`,
+      source: "rule",
+      added: [],
+    };
+  }
+}
+
 export async function suggestQueries(
   deps: AppDeps,
   requestId: number,
@@ -207,8 +293,7 @@ export async function suggestQueries(
   const mode = opts.mode ?? "replace";
   const existing = cleanQueries(opts.existing ?? (mode === "complement" || mode === "append_one" ? r.searchQueries : []));
   if (mode === "append_one") {
-    const { appendOneFromPool } = await import("./phrase-pool.js");
-    return appendOneFromPool(deps, requestId, r, existing, {
+    return appendOneQueryAi(deps, requestId, r, existing, {
       model: opts.model,
       jobId: opts.jobId,
       need: opts.need,

@@ -6,7 +6,9 @@ import type { Db } from "../db/client";
 import { settings } from "../db/schema";
 import { fail, parseBody, type AppDeps, type AppEnv } from "../context";
 import { audit } from "../lib/audit";
-import { decryptSecret, encryptSecret } from "../lib/secrets";
+import { tryDecryptPayload } from "../lib/secrets";
+import { encryptSecret } from "../lib/secrets";
+import { secretEnvFallback } from "../ai/credentials";
 import { requireAuth, requirePerm } from "../auth/middleware";
 
 /** مقدار یک تنظیم غیرمحرمانه، یا مقدار پیش‌فرض. */
@@ -21,7 +23,11 @@ export async function readSetting(db: Db, key: string) {
 export async function readSecret(deps: AppDeps, key: string): Promise<string | null> {
   if (settingByKey(key)?.type !== "secret") throw new Error(`not a secret setting: ${key}`);
   const [row] = await deps.db.select({ ct: settings.secretCiphertext }).from(settings).where(eq(settings.key, key));
-  return row?.ct ? decryptSecret(row.ct, deps.secretKey) : null;
+  if (row?.ct) {
+    const d = tryDecryptPayload(row.ct, deps.secretKey);
+    if (d.ok) return d.plain;
+  }
+  return secretEnvFallback(key);
 }
 
 const PutBody = z.object({ value: z.unknown() });
@@ -36,7 +42,17 @@ export function settingRoutes(deps: AppDeps) {
       const out: SettingDto[] = SETTINGS.map((def) => {
         const row = byKey.get(def.key);
         if (def.type === "secret") {
-          return { def, value: null, isSet: !!row?.secretCiphertext, updatedAt: row?.updatedAt.toISOString() ?? null };
+          const ct = row?.secretCiphertext ?? null;
+          const dec = tryDecryptPayload(ct, deps.secretKey);
+          const secretStale = !!ct && !dec.ok;
+          const envFallback = secretEnvFallback(def.key);
+          return {
+            def,
+            value: null,
+            isSet: dec.ok || (!!envFallback && !ct),
+            secretStale: secretStale || undefined,
+            updatedAt: row?.updatedAt.toISOString() ?? null,
+          };
         }
         return {
           def, value: (row?.value as SettingDto["value"] | undefined) ?? def.default,

@@ -6,7 +6,7 @@ import { useNavigate, useSearchParams, Link } from "react-router";
 import { ArrowLeftRight, BarChart3, ChevronDown, CircleAlert, Pencil, Bookmark, CalendarClock, Check, CheckCheck, ClipboardList, Globe, Ban, EyeOff, ListChecks, ListPlus, Loader2, LogOut, Package, Radar, RefreshCw, Search, Undo2, Users, Wallet, X } from "lucide-react";
 import { DiscoveryResultMenu, type DiscoveryMenuItem } from "./DiscoveryResultMenu";
 import { UnpipelineModal } from "./UnpipelineModal";
-import { PRIORITY_LABELS, stageById, isActivePipelineLead, faNum, requestInfoGap, fmtShort, formatJalali, isoToJalali, aiCriteria, compareDiscoveryListItems, compareDiscoveryByRunRank, compareDiscoveryBySalesOpportunity, defaultScoringConfig, DISCOVERY_MAX_QUERIES, DISCOVERY_RANK_LABELS, DISCOVERY_ORIGIN_CARD_LABEL, DISCOVERY_ORIGIN_FILTER_LABEL, hasDiscoveryNeedEvidence, mergeDiscoveryRunIntoOverrides, rankByFromMeta, squashKey, type BarterEligibilityStatus, type DiscoveryActiveOwner, type DiscoveryAnalysisMode, type DiscoveryGoalId, type DiscoveryJobHistoryItem, type DiscoveryLandingDto, type DiscoveryRunMeta, type BarterOrg, type BreakdownItem, type CandidateOrigin, type JobCostDetail, type JobProgress, type CandidateDto, type CompanyProfileDto, type RequestDetailDto, type RequestItemDto, type ScoringOverrides, type SeoAnalysisReport, type SeoBrokenLinkCheckField, type SeoDiscoveryScores, type SeoFacts, type SeoOpenPageScoreField, type SmartSalesRecommendation } from "@triboon/shared";
+import { PRIORITY_LABELS, stageById, isActivePipelineLead, faNum, requestInfoGap, fmtShort, formatJalali, isoToJalali, aiCriteria, compareDiscoveryByRunRank, compareDiscoveryBySalesOpportunity, discoveryOriginSortTier, defaultScoringConfig, DISCOVERY_MAX_QUERIES, DISCOVERY_RANK_LABELS, DISCOVERY_ORIGIN_CARD_LABEL, DISCOVERY_ORIGIN_FILTER_LABEL, hasDiscoveryNeedEvidence, mergeDiscoveryRunIntoOverrides, rankByFromMeta, squashKey, type BarterEligibilityStatus, type DiscoveryActiveOwner, type DiscoveryAnalysisMode, type DiscoveryGoalId, type DiscoveryJobHistoryItem, type DiscoveryLandingDto, type DiscoveryRunMeta, type BarterOrg, type BreakdownItem, type CandidateOrigin, type JobCostDetail, type JobProgress, type CandidateDto, type CompanyProfileDto, type RequestDetailDto, type RequestItemDto, type ScoringOverrides, type SeoAnalysisReport, type SeoBrokenLinkCheckField, type SeoDiscoveryScores, type SeoFacts, type SeoOpenPageScoreField, type SmartSalesRecommendation } from "@triboon/shared";
 import { api, ApiError } from "../lib/api";
 import { useConfirm } from "./ConfirmDialog";
 import { useApp } from "../lib/store";
@@ -47,8 +47,6 @@ type RejectedCand = WebState["rejected"][number];
 type HiddenCand = NonNullable<WebState["hidden"]>[number];
 type ListItem = { key: string; kind: "internal"; score: number; domain: string | null; c: CandidateDto } | { key: string; kind: "web"; score: number; domain: string | null; c: WebCand } | { key: string; kind: "added"; score: number; domain: string | null; c: AddedCand } | { key: string; kind: "rejected"; score: number; domain: string | null; c: RejectedCand } | { key: string; kind: "hidden"; score: number; domain: string | null; c: HiddenCand };
 
-const hasStoredScoreBreakdown = (it: ListItem) =>
-  (it.kind === "web" && (it.c.breakdown?.length ?? 0) > 0) || (it.kind === "internal" && (it.c.scoreBreakdown?.length ?? 0) > 0);
 /** مرحلهٔ پایپ‌لاین فقط برای سرنخ باز (نه بایگانی، نه توافق/شکست) */
 const pipelineStage = (it: ListItem): string | null => {
   const leadId = "leadId" in it.c ? it.c.leadId : null;
@@ -274,11 +272,14 @@ export default function Discovery() {
     const visiblePending = pending.filter((it) => it.kind === "web" && matchOrigin(it.c.origin) && matchBarter(it));
     const visibleInternal = originFilter === "all" || originFilter === "internal" ? internalRows.filter(matchBarter) : [];
     const runRankBy = rankByFromMeta((eff.config?.discoveryRun ?? web.data?.job?.extras?.discoveryRun) as DiscoveryRunMeta | undefined);
+    const originOf = (it: ListItem) => (it.kind === "web" ? it.c.origin : it.kind === "internal" ? "internal" as const : undefined);
     const sortable = [...visiblePending, ...visibleInternal, ...addedWeb.filter(matchBarter)].sort((a, b) => {
+      const tier = discoveryOriginSortTier(originOf(a)) - discoveryOriginSortTier(originOf(b));
+      if (tier !== 0) return tier;
       const wrap = (it: ListItem) => ({
         kind: it.kind === "internal" ? "internal" as const : it.kind === "added" ? "added" as const : "web" as const,
         score: it.score,
-        origin: it.kind === "web" ? it.c.origin : it.kind === "internal" ? "internal" as const : undefined,
+        origin: originOf(it),
         discoveryScores: it.kind === "web" ? it.c.discoveryScores : null,
       });
       if (phase2) {
@@ -286,12 +287,10 @@ export default function Discovery() {
         const c = compareDiscoveryByRunRank(wrap(a), wrap(b), rb);
         if (c !== 0) return c;
       } else if (sortMode === "sales_opportunity") {
-        return compareDiscoveryBySalesOpportunity(wrap(a), wrap(b));
+        const c = compareDiscoveryBySalesOpportunity(wrap(a), wrap(b));
+        if (c !== 0) return c;
       }
-      return compareDiscoveryListItems(
-        { kind: a.kind === "internal" ? "internal" : a.kind === "added" ? "added" : "web", score: a.score, origin: a.kind === "web" ? a.c.origin : a.kind === "internal" ? "internal" : undefined },
-        { kind: b.kind === "internal" ? "internal" : b.kind === "added" ? "added" : "web", score: b.score, origin: b.kind === "web" ? b.c.origin : b.kind === "internal" ? "internal" : undefined },
-      );
+      return b.score - a.score;
     });
     const sortedRejected = [...rejectedWeb].sort((a, b) => b.score - a.score);
     return { items: [...sortable, ...sortedRejected], displayCounts };
@@ -746,8 +745,21 @@ export default function Discovery() {
               const cardDomain = it.domain ?? (it.kind === "web" ? it.c.domain : null);
               const pipeRich = !!(sid && (web.data?.supplierContext?.pipelineBySupplier[sid]?.length ?? 0) > 0);
               const showPipeChip = inPipe !== null && !pipeRich;
+              const openResultCard = () => {
+                if (it.kind === "rejected" || it.kind === "hidden") return;
+                if (inPipe !== null) openLeadDetail(leadIdOf(it));
+                else setDetail(it);
+              };
+              const cardInteractive = it.kind !== "rejected" && it.kind !== "hidden";
               return (
-                <article key={it.key} className={`glass flex flex-col gap-3 rounded-2xl p-3.5 transition ${it.kind === "hidden" ? "opacity-85 ring-1 ring-navy/12" : it.kind === "rejected" ? "bg-rose-soft/[0.07] opacity-80 ring-1 ring-rose-soft/30" : inPipe !== null ? "bg-growth/[0.08] ring-1 ring-growth/35" : freshRun ? "bg-mint/[0.09] ring-1 ring-mint/45 dark:bg-mint/[0.12] dark:ring-mint/35" : on ? "ring-2 ring-mint/50" : ""}`}>
+                <article
+                  key={it.key}
+                  role={cardInteractive ? "button" : undefined}
+                  tabIndex={cardInteractive ? 0 : undefined}
+                  onClick={cardInteractive ? openResultCard : undefined}
+                  onKeyDown={cardInteractive ? (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openResultCard(); } } : undefined}
+                  className={`glass flex flex-col gap-3 rounded-2xl p-3.5 transition ${cardInteractive ? "cursor-pointer hover:ring-1 hover:ring-vio/25" : ""} ${it.kind === "hidden" ? "opacity-85 ring-1 ring-navy/12" : it.kind === "rejected" ? "bg-rose-soft/[0.07] opacity-80 ring-1 ring-rose-soft/30" : inPipe !== null ? "bg-growth/[0.08] ring-1 ring-growth/35" : freshRun ? "bg-mint/[0.09] ring-1 ring-mint/45 dark:bg-mint/[0.12] dark:ring-mint/35" : on ? "ring-2 ring-mint/50" : ""}`}
+                >
                   <div className="flex items-start gap-2.5">
                   {it.kind === "hidden" ? (
                     <span title="حذف‌شده از نتایج" className="grid size-6 shrink-0 place-items-center rounded-lg bg-navy/10 text-mist"><EyeOff size={14} /></span>
@@ -756,12 +768,12 @@ export default function Discovery() {
                   ) : inPipe !== null ? (
                     <span title="به پایپ‌لاین اضافه شده" className="grid size-6 shrink-0 place-items-center rounded-lg bg-growth/20 text-growth-deep"><ListChecks size={14} /></span>
                   ) : (
-                    <button onClick={() => toggle(it.key)} aria-label="انتخاب" aria-pressed={on}
+                    <button type="button" onClick={(e) => { e.stopPropagation(); toggle(it.key); }} aria-label="انتخاب" aria-pressed={on}
                       className={`grid size-6 shrink-0 place-items-center rounded-lg border-2 transition ${on ? "border-mint bg-mint text-white" : "border-navy/25 bg-panel text-transparent hover:border-mint"}`}>
                       <Check size={14} />
                     </button>
                   )}
-                  <button onClick={() => (inPipe !== null ? openLeadDetail("leadId" in it.c ? it.c.leadId : null) : it.kind !== "rejected" && it.kind !== "hidden" && setDetail(it))} title={inPipe !== null ? "جزئیات سرنخ در پایپ‌لاین" : undefined} className="min-w-0 flex-1 text-start">
+                  <div className="min-w-0 flex-1 text-start">
                     {it.kind === "rejected" ? (
                       <>
                         <div className="truncate text-[13px] font-black text-navy-deep" dir="ltr">{it.c.domain}</div>
@@ -825,8 +837,10 @@ export default function Discovery() {
                         </div>
                       </>
                     )}
-                  </button>
-                  <DiscoveryResultMenu title={cardName} items={menuItems} />
+                  </div>
+                  <div onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
+                    <DiscoveryResultMenu title={cardName} items={menuItems} />
+                  </div>
                   </div>
                   {it.kind === "web" && !it.c.aiReason?.startsWith("رد") && (() => {
                     const r = buildStructuredRecommendationReason(it.c.breakdown);
@@ -844,23 +858,16 @@ export default function Discovery() {
                   {it.kind === "web" && it.c.breakdown && scoreCoverageFromBreakdown(it.c.breakdown).lowData && (
                     <p className="text-[10px] font-bold text-gold-deep">پوشش دادهٔ امتیاز محدود است — جزئیات در نمای امتیازدهی</p>
                   )}
-                  {hasStoredScoreBreakdown(it) && it.kind !== "rejected" && it.kind !== "added" && (
-                    <button
-                      type="button"
-                      onClick={() => setDetail(it)}
-                      className="btn-ghost w-full justify-center py-1.5 text-[10.5px] font-extrabold text-vio"
-                    >
-                      <BarChart3 size={13} /> جزئیات و امتیازدهی
-                    </button>
-                  )}
                   {it.kind !== "rejected" && it.kind !== "hidden" && (
-                    <DiscoverySupplierInsights
-                      domain={cardDomain}
-                      supplierId={sid}
-                      context={web.data?.supplierContext}
-                      onOpenLead={openLeadDetail}
-                      compact
-                    />
+                    <div onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
+                      <DiscoverySupplierInsights
+                        domain={cardDomain}
+                        supplierId={sid}
+                        context={web.data?.supplierContext}
+                        onOpenLead={openLeadDetail}
+                        compact
+                      />
+                    </div>
                   )}
                 </article>
               );
@@ -1381,32 +1388,28 @@ function WebDiscovery({
     },
     suggestAppendOne: async (existing) => {
       const gen = phraseAiGen.current;
-      const pause = (ms: number) => new Promise<void>((r) => { setTimeout(r, ms); });
       try {
-        for (let attempt = 0; attempt < 8; attempt++) {
-          const r = await callSuggest("append_one", existing);
-          if (gen !== phraseAiGen.current) return { phrase: null, reason: "درخواست لغو شد" };
-          if (r.added?.[0]?.trim()) {
-            if (r.source === "ai" && r.model) setUsedModel(r.model);
-            setLastAiErrorDetail(null);
-            return { phrase: r.added[0].trim() };
-          }
-          if (r.reasonDetail !== "pool_refill" || attempt === 7) {
-            setLastAiErrorDetail(r.reasonDetail ?? null);
-            return {
-              phrase: null,
-              reason: r.reason ?? "ساخت عبارت با AI الان انجام نشد؛ دوباره تلاش کنید یا دستی بنویسید.",
-              reasonDetail: r.reasonDetail ?? undefined,
-            };
-          }
-          await pause(2000);
+        const r = await callSuggest("append_one", existing);
+        if (gen !== phraseAiGen.current) return { phrase: null, reason: "درخواست لغو شد" };
+        if (r.added?.[0]?.trim()) {
+          if (r.source === "ai" && r.model) setUsedModel(r.model);
+          setLastAiErrorDetail(null);
+          return { phrase: r.added[0].trim() };
         }
-        return { phrase: null, reason: "عبارت‌ها در حال آماده‌سازی‌اند؛ چند ثانیه بعد دوباره یک عبارت اضافه می‌شود.", reasonDetail: "pool_refill" };
+        setLastAiErrorDetail(r.reasonDetail ?? null);
+        return {
+          phrase: null,
+          reason: r.reason ?? "ساخت عبارت با AI الان انجام نشد؛ دوباره تلاش کنید یا دستی بنویسید.",
+          reasonDetail: r.reasonDetail ?? undefined,
+        };
       } catch (e) {
         if (gen !== phraseAiGen.current) return { phrase: null, reason: "درخواست لغو شد" };
-        const msg = e instanceof ApiError ? e.message : "خطای شبکه";
+        let msg = e instanceof ApiError ? e.message : "خطای شبکه";
+        if (e instanceof ApiError && (e.body as { code?: string } | undefined)?.code === "ai_secret_decrypt") {
+          msg = "کلید هوش مصنوعی با سرور هم‌خوان نیست؛ در تنظیمات › هوش مصنوعی کلید را دوباره ذخیره کنید.";
+        }
         setLastAiErrorDetail(msg);
-        return { phrase: null, reason: "ساخت عبارت با AI الان انجام نشد؛ دوباره تلاش کنید یا دستی بنویسید.", reasonDetail: msg };
+        return { phrase: null, reason: msg, reasonDetail: msg };
       }
     },
     suggestingReplace: suggest.isPending && suggestMode === "replace",

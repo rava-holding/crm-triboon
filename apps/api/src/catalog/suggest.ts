@@ -2,8 +2,7 @@ import { eq, sql } from "drizzle-orm";
 import { barterRequests, requestProducts } from "../db/schema";
 import { normalizeFa, squashKey, textMatchScore, type RequestKind } from "@triboon/shared";
 import type { AppDeps } from "../context";
-import { aiConfig, chatJsonDetailed, queryModelOverride } from "../ai/llm";
-import { readSetting } from "../routes/settings";
+import { aiConfig, chatJsonDetailed, suggestModelOverride } from "../ai/llm";
 import { cleanCategoryName, findCategoryByNormalizedName } from "./category-resolve";
 
 const MIN_CONFIDENCE = 0.4;
@@ -210,13 +209,14 @@ function buildCategoryProposal(
   };
 }
 
-async function suggestForRequestInner(deps: AppDeps, input: { title: string; kind?: RequestKind | null; attempt?: number }): Promise<CatalogSuggestion | null> {
+async function suggestForRequestInner(deps: AppDeps, input: { title: string; kind?: RequestKind | null; attempt?: number; forceAi?: boolean }): Promise<CatalogSuggestion | null> {
   const { db } = deps;
   const prods = await db.execute<ProdRow>(sql`
     select p.id, p.name, p.category_id, p.keywords, c.keywords ckw from products p left join categories c on c.id = p.category_id`);
   const cats = await db.execute<CatRow>(sql`select id, name, parent_id, keywords from categories order by sort_order, id`);
 
-  const exact = exactNameMatches(prods, input.title);
+  const skipLocal = input.forceAi === true;
+  const exact = skipLocal ? [] : exactNameMatches(prods, input.title);
   if (exact.length) {
     const fromProduct = exact.find((p) => p.category_id != null)?.category_id ?? null;
     const categoryId = resolveSuggestCategoryId(cats, input.title, fromProduct);
@@ -234,7 +234,7 @@ async function suggestForRequestInner(deps: AppDeps, input: { title: string; kin
     };
   }
 
-  const localCat = matchCategoryLocal(cats, input.title);
+  const localCat = skipLocal ? null : matchCategoryLocal(cats, input.title);
   if (localCat && localCat.score >= MIN_CATEGORY_SCORE) {
     const inCat = productsInCategory(prods, localCat.id, input.title);
     if (inCat.length) {
@@ -268,7 +268,7 @@ async function suggestForRequestInner(deps: AppDeps, input: { title: string; kin
     }), {
       timeoutMs: 18_000,
       reasoning: { enabled: false },
-      model: (String(await readSetting(db, "ai.suggestModel") ?? "").trim() || await queryModelOverride(deps)),
+      model: await suggestModelOverride(deps),
       budgetIdempotencyKey: `suggest|${squashKey(input.title)}|${input.kind ?? ""}|a${attempt}`,
     }));
   } catch (e) {
@@ -350,8 +350,8 @@ async function suggestForRequestInner(deps: AppDeps, input: { title: string; kin
  * از روی عنوان و نوع نیاز، محصول و دسته را پیشنهاد می‌دهد؛ چیزی در DB ذخیره نمی‌شود تا ثبت نیاز.
  * اول تطابق محلی؛ حداکثر یک فراخوانی مدل؛ کش و deduplication برای عنوان یکسان.
  */
-export async function suggestForRequest(deps: AppDeps, input: { title: string; kind?: RequestKind | null; attempt?: number }): Promise<CatalogSuggestion | null> {
-  const key = `${squashKey(input.title.trim())}\0${input.kind ?? ""}\0${input.attempt ?? 0}`;
+export async function suggestForRequest(deps: AppDeps, input: { title: string; kind?: RequestKind | null; attempt?: number; forceAi?: boolean }): Promise<CatalogSuggestion | null> {
+  const key = `${squashKey(input.title.trim())}\0${input.kind ?? ""}\0${input.attempt ?? 0}\0${input.forceAi ? "ai" : "auto"}`;
   const cached = suggestCache.get(key);
   if (cached && Date.now() - cached.at < SUGGEST_CACHE_TTL_MS) return cached.value;
   const inflight = suggestInflight.get(key);

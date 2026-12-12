@@ -141,7 +141,7 @@ export function RequestNeedFormFields({
         : title.trim().length > 0 && title.trim().length < MIN_SUGGEST_TITLE
           ? `حداقل ${MIN_SUGGEST_TITLE} حرف برای پیشنهاد خودکار`
           : title.trim().length >= MIN_SUGGEST_TITLE
-            ? "با خروج از این فیلد پیشنهاد هوشمند خودکار اجرا می‌شود"
+            ? "با خروج از فیلد پیشنهاد سریع (محلی) اجرا می‌شود؛ برای تحلیل با مدل پنل، «پیشنهاد هوشمند» را بزنید"
             : undefined;
 
   const dueShortcuts = [["7", "تا یک هفته"], ["14", "تا دو هفته"], ["30", "تا یک ماه"]].map(([n, label]) => ({
@@ -190,7 +190,7 @@ export function RequestNeedFormFields({
             failReason={suggestCtl.failReason}
             aiNote={suggestCtl.aiNote}
             titleReady={suggestCtl.titleReady}
-            onRetry={() => suggestCtl.runSuggest(false, true)}
+            onRetry={() => suggestCtl.runSuggest(false, { force: true, forceAi: true })}
           />
         </Field>
         </div>
@@ -209,11 +209,21 @@ export function RequestNeedFormFields({
 
       <FormSection title="کاتالوگ و دسته‌بندی" subtitle="محصول و دسته به تطابق تأمین‌کننده کمک می‌کند؛ همه اختیاری‌اند." icon={<Package size={16} />}>
         <div className={`grid gap-3 ${ops ? "lg:grid-cols-2" : ""}`}>
-          {ops && (
+          {(ops || picked.length > 0) && (
             <Field label="محصولات" tip="از کاتالوگ انتخاب کنید تا تأمین‌کننده‌های مرتبط دقیق‌تر پیدا شوند." hint="اختیاری · چند محصول" optional>
-              <ProductPicker value={picked} onChange={onPickProducts} />
-              <ProductCategoryPick productId={picked.at(-1)?.id ?? null} />
-              {suggestCtl.proposal && (
+              {ops ? (
+                <>
+                  <ProductPicker value={picked} onChange={onPickProducts} />
+                  <ProductCategoryPick productId={picked.at(-1)?.id ?? null} />
+                </>
+              ) : picked.length > 0 ? (
+                <ul className="mt-1 space-y-1 rounded-xl border border-navy/8 bg-surface/40 px-3 py-2" data-testid="suggest-picked-products-readonly">
+                  {picked.map((p) => (
+                    <li key={p.id} className="text-[11.5px] font-bold text-navy-deep">{p.name}</li>
+                  ))}
+                </ul>
+              ) : null}
+              {suggestCtl.proposal && ops && (
                 <ProductProposalCard
                   name={suggestCtl.propName}
                   onNameChange={suggestCtl.setPropName}

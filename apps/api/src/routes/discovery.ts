@@ -31,6 +31,7 @@ import { suggestFromLeads } from "../catalog/tagging";
 import { MAX_QUERIES } from "../discovery/queries";
 import { prepareDiscoveryJobSnapshot } from "../discovery/analysis-run-snapshot";
 import { analysisExecutionClampPaidSeo } from "../discovery/pipeline-v2";
+import { aiCredentialsHealth } from "../ai/credentials";
 import { applyDiscoverySourceDefaults } from "../discovery/source-defaults";
 import { attachSeoFacts } from "../scoring/seo";
 import { attachSeoDiscoveryScores } from "../scoring/seo-discovery-scores";
@@ -364,6 +365,10 @@ export function discoveryRoutes(deps: AppDeps) {
     .post("/:requestId/suggest-queries", async (c) => {
       const requestId = intParam(c.req.param("requestId"));
       if (!requestId) fail(404, "نیاز پیدا نشد");
+      const aiHealth = await aiCredentialsHealth(deps);
+      if (aiHealth === "stale") {
+        fail(409, "کلیدهای ذخیره‌شده با این سرور هم‌خوان نیستند؛ در تنظیمات › هوش مصنوعی کلید OpenRouter (یا ارائه‌دهنده) را دوباره ذخیره کنید.", { code: "ai_secret_decrypt" });
+      }
       const r = await loadRequestForQuery(deps, requestId);
       if (!r) fail(404, "نیاز پیدا نشد");
       const { model, mode, existing, nonce } = await parseBody(c, z.object({

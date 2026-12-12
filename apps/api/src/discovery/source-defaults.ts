@@ -1,6 +1,6 @@
 import { userExplicitlyDisabledAiSearch, userExplicitlyDisabledGoogle, userExplicitlySetGoogle, type ScoringConfig, type ScoringOverrides } from "@triboon/shared";
 import type { AppDeps } from "../context";
-import { sourcesAvailable } from "./availability";
+import { sourcesAvailable, usableSources } from "./availability";
 
 /**
  * پیش از snapshot/برآورد: Serper/Google را منبع اصلی می‌کند مگر کاربر صریحاً خاموش کرده باشد.
@@ -20,6 +20,12 @@ export async function applyDiscoverySourceDefaults(
   }
   if (userExplicitlyDisabledAiSearch(overrides)) {
     sources = { ...sources, ai: false, aiModels: [] };
+  } else if (!avail.ai && sources.ai) {
+    sources = { ...sources, ai: false, aiModels: [] };
   }
-  return sources === cfg.sources ? cfg : { ...cfg, sources };
+  let out: ScoringConfig = sources === cfg.sources ? cfg : { ...cfg, sources };
+  if (usableSources(out, avail).length === 0 && avail.torob) {
+    out = { ...out, sources: { ...out.sources, torob: true } };
+  }
+  return out;
 }

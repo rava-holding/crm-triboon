@@ -2,7 +2,7 @@ import { and, eq, sql } from "drizzle-orm";
 import type { AppDeps } from "../context";
 import { aiProviders } from "../db/schema";
 import { audit } from "../lib/audit";
-import { decryptSecret } from "../lib/secrets";
+import { tryDecryptPayload } from "../lib/secrets";
 
 /** نقش‌های مدل در ارائه‌دهندهٔ سفارشی؛ نقش خالی به main برمی‌گردد */
 export const PROVIDER_ROLES = ["main", "light", "suggest", "search"] as const;
@@ -34,8 +34,10 @@ export const providerModel = (p: Pick<AiProviderRoute, "models">, role: Provider
 export async function activeProvider(deps: AppDeps): Promise<AiProviderRoute | null> {
   const [row] = await deps.db.select().from(aiProviders).where(eq(aiProviders.status, "active")).limit(1);
   if (!row?.secretCiphertext) return null;
+  const dec = tryDecryptPayload(row.secretCiphertext, deps.secretKey);
+  if (!dec.ok) return null;
   const route: AiProviderRoute = {
-    id: row.id, name: row.name, baseUrl: row.baseUrl.replace(/\/+$/, ""), key: decryptSecret(row.secretCiphertext, deps.secretKey),
+    id: row.id, name: row.name, baseUrl: row.baseUrl.replace(/\/+$/, ""), key: dec.plain,
     models: row.models, webSearch: row.webSearch === "none" ? "none" : "tools", balancePath: row.balancePath,
     usdPerMillion: row.usdPerMillion === null ? null : Number(row.usdPerMillion),
     reasoningEffort: row.reasoningEffort === "low" || row.reasoningEffort === "medium" || row.reasoningEffort === "high" ? row.reasoningEffort : null,

@@ -36,4 +36,17 @@ describe("applyDiscoverySourceDefaults", () => {
     expect(out.sources.google).toBe(false);
     spy.mockRestore();
   });
+
+  it("falls back to torob when profile sources are on but none are available", async () => {
+    const mod = await import("./availability");
+    const spy = vi.spyOn(mod, "sourcesAvailable").mockResolvedValue({ torob: true, emalls: false, google: false, web: false, custom: false, ai: false });
+    const cfg = {
+      ...defaultScoringConfig(),
+      sources: { ...defaultScoringConfig().sources, torob: false, google: true, ai: true, aiModels: ["x/m"] },
+    };
+    const out = await applyDiscoverySourceDefaults(deps, cfg, {});
+    expect(out.sources.torob).toBe(true);
+    expect(out.sources.ai).toBe(false);
+    spy.mockRestore();
+  });
 });

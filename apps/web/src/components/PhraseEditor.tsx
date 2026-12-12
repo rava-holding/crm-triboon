@@ -138,9 +138,7 @@ export function PhraseEditor({ ctl, autoFocus = false }: { ctl: PhrasesCtl; auto
     setFocusAt(Math.min(next.length - 1, i + parts.length - 1));
   };
 
-  const u = ctl.queryUsage;
   const manyPhrases = lines.length > 18;
-  const listCount = lines.length + (pendingRow ? 1 : 0);
 
   return (
     <div className="space-y-2">
@@ -188,12 +186,6 @@ export function PhraseEditor({ ctl, autoFocus = false }: { ctl: PhrasesCtl; auto
               <button type="button" onClick={retryPending} className="btn-ghost px-2 py-1 text-[10.5px]">تلاش دوباره</button>
               <button type="button" onClick={manualFromPending} className="btn-ghost px-2 py-1 text-[10.5px]">افزودن دستی</button>
             </div>
-            {pendingRow.detail && (
-              <details className="mt-1.5 text-[10px] font-bold text-mist">
-                <summary className="cursor-pointer list-none text-gold-deep/90">جزئیات فنی</summary>
-                <p className="mt-1 break-words font-mono text-[9.5px]" dir="ltr">{pendingRow.detail}</p>
-              </details>
-            )}
           </li>
         )}
       </ul>
@@ -204,9 +196,10 @@ export function PhraseEditor({ ctl, autoFocus = false }: { ctl: PhrasesCtl; auto
           <Plus size={13} /> افزودن دستی
         </button>
         <button type="button" onClick={() => void buildWithAi()}
-          disabled={lines.length >= MAX_PHRASES || pendingRow?.kind === "loading"}
-          className="btn-ghost px-3 py-1.5 text-[11px] disabled:opacity-50">
-          <Sparkles size={13} /> ساخت با AI
+          disabled={lines.length >= MAX_PHRASES || pendingRow?.kind === "loading" || !ctl.suggestAppendOne}
+          className="inline-flex items-center gap-1.5 rounded-full border border-mint/40 bg-mint/10 px-3 py-1.5 text-[11px] font-extrabold text-mint-deep transition hover:bg-mint/20 disabled:cursor-not-allowed disabled:opacity-50">
+          {pendingRow?.kind === "loading" ? <Loader2 size={13} className="animate-spin" /> : <Sparkles size={13} />}
+          ساخت با AI
         </button>
         {ctl.complementBusy && (
           <span className="flex items-center gap-1 text-[10px] font-bold text-mist">
@@ -267,26 +260,9 @@ export function PhraseEditor({ ctl, autoFocus = false }: { ctl: PhrasesCtl; auto
         </div>
       )}
 
-      <details className="rounded-lg border border-navy/10 bg-surface/30 px-2.5 py-1.5 text-[10px] font-bold text-mist">
-        <summary className="cursor-pointer list-none text-[10.5px] font-extrabold text-navy/80">جزئیات فنی</summary>
-        <div className="mt-1.5 space-y-1 leading-5">
-          <p>تعداد در فهرست: {faNum(listCount)}{pendingRow ? " (شامل ردیف AI)" : ""}</p>
-          {ctl.usedModel && <p>آخرین مدل AI: <span dir="ltr" className="text-navy">{ctl.usedModel}</span></p>}
-          {u && u.total > 0 && (
-            <p>
-              برآورد منابع جست‌وجو: گوگل {faNum(u.google)} · وب AI {faNum(u.ai)}
-              {(u.torob > 0 || u.emalls > 0) && <> · ترب/ایمالز {faNum(u.torob)}</>}
-              {u.reach > 0 && <> · Exa {faNum(u.reach)}</>}
-            </p>
-          )}
-          {ctl.lastAiErrorDetail && (
-            <p className="break-words font-mono text-[9.5px]" dir="ltr">{ctl.lastAiErrorDetail}</p>
-          )}
-          {manyPhrases && <p className="text-gold-deep">بیش از ۱۸ عبارت: جست‌وجوی وب زمان‌برتر می‌شود.</p>}
-          {!lines.length && <p>خالی بماند، در آماده‌سازی از نیاز ساخته می‌شود.</p>}
-          <p className="text-[9.5px] text-mist/90">«ساخت با AI» همیشه یک عبارت جدید به انتهای فهرست اضافه می‌کند.</p>
-        </div>
-      </details>
+      {manyPhrases && (
+        <p className="text-[10px] font-bold leading-5 text-gold-deep">بیش از ۱۸ عبارت: جست‌وجوی وب زمان‌برتر می‌شود.</p>
+      )}
 
       {ctl.vagueReason !== null && (
         <p className="rounded-lg bg-gold/12 px-3 py-1.5 text-[10.5px] font-bold leading-5 text-gold-deep">
