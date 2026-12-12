@@ -80,7 +80,7 @@ const round = (n: number) => Math.round(n * 1e4) / 1e4;
 
 const fillTpl = (tpl: string, product: string) => tpl.replace(/\{product\}/g, product).trim();
 
-export async function estimateDiscovery(deps: AppDeps, requestId: number, cfg: ScoringConfig, opts: { phrases?: number; queryList?: string[]; generateQueries?: boolean; queryModel?: string; scoringModel?: string; profileModel?: string } = {}): Promise<Estimate> {
+export async function estimateDiscovery(deps: AppDeps, requestId: number, cfg: ScoringConfig, opts: { phrases?: number; queryList?: string[]; generateQueries?: boolean; queryModel?: string; scoringModel?: string; profileModel?: string; /** تعویض حالت کشف در مودال — برآورد فرمولی بدون فراخوانی مدل هزینه */ skipAiCostEstimate?: boolean } = {}): Promise<Estimate> {
   const { db } = deps;
   const ai = await aiConfig(deps);
   if (!ai) return { usdMin: 0, usdTypical: 0, usdMax: 0, aiUsdTypical: 0, searchUsdTypical: 0, basis: "price", items: [] };
@@ -326,7 +326,7 @@ export async function estimateDiscovery(deps: AppDeps, requestId: number, cfg: S
   } catch {
     aiEstimateOn = true;
   }
-  if (aiEstimateOn && rawExec) {
+  if (aiEstimateOn && rawExec && !opts.skipAiCostEstimate) {
     const reachOn = !!(await readSetting(db, "reach.enabled"));
     const manifest = buildDiscoveryCostManifest({
       cfg,

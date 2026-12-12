@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { memo, useEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowLeft, ArrowRight, Check, ChevronDown, CircleAlert, CircleDollarSign, Loader2, Sparkles } from "lucide-react";
 import {
   DISCOVERY_ANALYSIS_MODE_BLURB,
@@ -100,13 +100,15 @@ export function DiscoveryPlanModal({ plan, starting, phrases, focusModels = fals
   const [other, setOther] = useState<Record<string, string>>({});
   const [skippedAll, setSkippedAll] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [modeLoading, setModeLoading] = useState(false);
+  const modeReq = useRef(0);
   const [error, setError] = useState<string | null>(null);
 
   // هر بار که مودال باز می‌شود از اول شروع می‌کنیم؛ تازه‌شدن برنامه وسط کار (مثلاً برآورد جدید) مرحلهٔ فعلی را به‌هم نمی‌زند
   const open = !!plan;
   useEffect(() => {
     setStep(focusModels ? "cost" : plan?.vague && plan.questions.length ? "questions" : "phrases");
-    setI(0); setPicked({}); setOther({}); setSkippedAll(false); setSaving(false); setError(null);
+    setI(0); setPicked({}); setOther({}); setSkippedAll(false); setSaving(false); setModeLoading(false); modeReq.current = 0; setError(null);
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (plan) setP(plan); }, [plan]);
 
@@ -187,16 +189,32 @@ export function DiscoveryPlanModal({ plan, starting, phrases, focusModels = fals
           )}
         >
         <div className="space-y-3">
-          <ModePicker mode={p.analysisMode ?? "fast"} resultCount={p.resultCount ?? RESULT_COUNT_DEFAULT} disabled={saving || !onChangeMode} onPick={async (mode) => {
-            if (!onChangeMode) return;
-            setSaving(true); setError(null);
-            try { setP(await onChangeMode(mode)); }
-            catch (e) { setError(e instanceof Error ? e.message : "برآورد حالت تازه ناموفق بود"); }
-            finally { setSaving(false); }
-          }} />
+          <ModePicker
+            mode={p.analysisMode ?? "fast"}
+            resultCount={p.resultCount ?? RESULT_COUNT_DEFAULT}
+            loading={modeLoading}
+            disabled={!onChangeMode}
+            onPick={(mode) => {
+              if (!onChangeMode || mode === (p.analysisMode ?? "fast")) return;
+              const req = ++modeReq.current;
+              setP((prev) => (prev ? { ...prev, analysisMode: mode } : prev));
+              setModeLoading(true);
+              setError(null);
+              void onChangeMode(mode)
+                .then((next) => { if (modeReq.current === req) setP(next); })
+                .catch((e) => {
+                  if (modeReq.current !== req) return;
+                  setError(e instanceof Error ? e.message : "برآورد حالت تازه ناموفق بود");
+                })
+                .finally(() => { if (modeReq.current === req) setModeLoading(false); });
+            }}
+          />
           {p.estimate && p.estimate.usdTypical > 0 ? (
-            <div className="rounded-2xl border border-vio/15 bg-vio/[0.06] px-3 py-2.5">
-              <p className="text-[10px] font-extrabold text-mist">برآورد تقریبی همین حالت</p>
+            <div className={`rounded-2xl border border-vio/15 bg-vio/[0.06] px-3 py-2.5 transition-opacity ${modeLoading ? "opacity-75" : ""}`}>
+              <p className="flex items-center gap-1.5 text-[10px] font-extrabold text-mist">
+                برآورد تقریبی همین حالت
+                {modeLoading ? <Loader2 size={11} className="animate-spin text-vio" aria-hidden /> : null}
+              </p>
               <p className="mt-0.5 text-[22px] font-black leading-none text-navy-deep tabular-nums" dir="ltr">≈ {fmtUsd(planEstimateSplit(p.estimate).total)}</p>
               {p.estimate.aiSummaryFa ? (
                 <p className="mt-1.5 text-[10.5px] font-bold leading-5 text-navy">{p.estimate.aiSummaryFa}</p>
@@ -341,10 +359,10 @@ function activeSourceChips(s: NonNullable<DiscoveryPlanDto["activeSources"]>): s
   return out;
 }
 
-function ModePicker({ mode, resultCount, disabled, onPick }: { mode: DiscoveryAnalysisMode; resultCount: number; disabled?: boolean; onPick: (mode: DiscoveryAnalysisMode) => void }) {
+const ModePicker = memo(function ModePicker({ mode, resultCount, disabled, loading, onPick }: { mode: DiscoveryAnalysisMode; resultCount: number; disabled?: boolean; loading?: boolean; onPick: (mode: DiscoveryAnalysisMode) => void }) {
   return (
     <div className="space-y-1.5">
-      <div className="grid w-full grid-cols-3 gap-0.5 rounded-xl border border-navy/12 bg-surface/50 p-0.5" role="radiogroup" aria-label="حالت کشف">
+      <div className="grid w-full grid-cols-3 gap-0.5 rounded-xl border border-navy/12 bg-surface/50 p-0.5" role="radiogroup" aria-label="حالت کشف" aria-busy={loading || undefined}>
         {DISCOVERY_ANALYSIS_MODES.map((m) => {
           const ui = DISCOVERY_ANALYSIS_MODE_UI[m];
           const on = mode === m;
@@ -353,9 +371,10 @@ function ModePicker({ mode, resultCount, disabled, onPick }: { mode: DiscoveryAn
           return (
             <div key={m} className={`flex min-w-0 items-stretch overflow-hidden rounded-lg ${on ? "bg-navy-deep/95 shadow-sm ring-1 ring-navy/20" : ""}`}>
               <button type="button" role="radio" aria-checked={on} disabled={disabled} onClick={() => onPick(m)}
-                className={`flex min-w-0 flex-1 items-center justify-center gap-0.5 px-1.5 py-2 text-center text-[11px] font-black transition disabled:opacity-60 sm:text-[11.5px] ${on ? "text-ink" : "text-navy/75 hover:bg-surface/80"}`}>
+                className={`flex min-w-0 flex-1 items-center justify-center gap-0.5 px-1.5 py-2 text-center text-[11px] font-black transition active:scale-[0.98] disabled:opacity-60 sm:text-[11.5px] ${on ? "text-ink" : "text-navy/75 hover:bg-surface/80"}`}>
                 <span className="truncate">{label}</span>
                 {ui.recommended && on ? <span className="text-[9px] font-extrabold opacity-80">★</span> : null}
+                {loading && on ? <Loader2 size={10} className="ms-0.5 shrink-0 animate-spin opacity-90" aria-hidden /> : null}
               </button>
               <HelpPopover
                 shortHint={DISCOVERY_ANALYSIS_MODE_HELP_SHORT[m]}
@@ -373,7 +392,7 @@ function ModePicker({ mode, resultCount, disabled, onPick }: { mode: DiscoveryAn
       <p className="text-[10px] font-bold leading-5 text-mist/90">تحلیل SEO عمیق‌تر زمان تکمیل گزارش را بیشتر می‌کند؛ نتایج اولیه کشف منتظر پایان SEO نمی‌مانند.</p>
     </div>
   );
-}
+});
 
 function ModeRunPledge({ plan }: { plan: DiscoveryPlanDto }) {
   const exec = plan.analysisExecution;

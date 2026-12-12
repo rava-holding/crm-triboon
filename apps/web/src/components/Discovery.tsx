@@ -1486,7 +1486,10 @@ function WebDiscovery({
   }, [autoPrepare, q.isPending, q.data?.mode, q.data?.job?.status]);
   const changeAnalysisMode = async (mode: DiscoveryAnalysisMode) => {
     setAnalysisMode(mode);
-    const next = await api<DiscoveryPlanDto>(`/discovery/${requestId}/plan`, { method: "POST", body: planBody({ analysisMode: mode }) });
+    const next = await api<DiscoveryPlanDto>(`/discovery/${requestId}/plan`, {
+      method: "POST",
+      body: { ...planBody({ analysisMode: mode }), reestimateOnly: true },
+    });
     setPlan(next);
     return next;
   };

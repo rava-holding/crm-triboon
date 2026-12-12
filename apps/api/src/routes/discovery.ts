@@ -219,7 +219,7 @@ export function discoveryRoutes(deps: AppDeps) {
     .post("/:requestId/plan", async (c) => {
       const requestId = intParam(c.req.param("requestId"));
       if (!requestId) fail(404, "نیاز پیدا نشد");
-      const { profileId, overrides: rawOverrides, mode, queryModel, models, continueFromJobId } = await parseBody(c, z.object({ profileId: z.number().int().positive().nullable().optional(), overrides: OverridesSchema.optional(), mode: z.enum(["builtin", "agent"]).optional(), queryModel: QueryModel, models: RunModels, continueFromJobId: z.number().int().positive().optional() }));
+      const { profileId, overrides: rawOverrides, mode, queryModel, models, continueFromJobId, reestimateOnly } = await parseBody(c, z.object({ profileId: z.number().int().positive().nullable().optional(), overrides: OverridesSchema.optional(), mode: z.enum(["builtin", "agent"]).optional(), queryModel: QueryModel, models: RunModels, continueFromJobId: z.number().int().positive().optional(), reestimateOnly: z.boolean().optional() }));
       let overrides = rawOverrides && !can(c.var.user.role, "discovery.configure") ? { ...rawOverrides, sources: undefined } : rawOverrides;
       await assertOpenRequest(deps, requestId);
       await assertRequestDiscoveryVisible(deps, c.var.user, requestId);
@@ -243,14 +243,14 @@ export function discoveryRoutes(deps: AppDeps) {
       await assertUsableSources(deps, cfg);
       const problems = await searchModelProblems(db);
       const plan = await prepareQueries(deps, requestId, forQuery, false, { model: queryModel, prefillOnly: !forQuery.searchQueries.length });
-      const questions = plan.specific ? null : await generateQuestions(deps, requestId, forQuery, plan.reason, { model: queryModel });
+      const questions = plan.specific || reestimateOnly ? null : await generateQuestions(deps, requestId, forQuery, plan.reason, { model: queryModel });
       const seedQ = plan.queries[0] ?? forQuery.title;
       const webQueries = [...plan.queries, ...cfg.extraQueries.map((t) => t.replace(/\{product\}/g, seedQ).trim()).filter(Boolean)];
       const reachOn = !!(await readSetting(db, "reach.enabled"));
       const queryUsage = buildQueryUsagePlan(plan.queries, webQueries, forQuery, {
         torob: !!cfg.sources.torob, emalls: !!(cfg.sources.emalls && (await readSetting(db, "discovery.emallsEnabled"))), google: !!cfg.sources.google, reach: !!(cfg.sources.web && reachOn), ai: !!(cfg.sources.ai && cfg.sources.aiModels.length),
       });
-      const estimate = await estimateDiscovery(deps, requestId, cfg, { phrases: plan.queries.length || undefined, queryList: plan.queries, generateQueries: !plan.specific, queryModel, scoringModel: models?.scoring, profileModel: models?.profile });
+      const estimate = await estimateDiscovery(deps, requestId, cfg, { phrases: plan.queries.length || undefined, queryList: plan.queries, generateQueries: !plan.specific, queryModel, scoringModel: models?.scoring, profileModel: models?.profile, skipAiCostEstimate: !!reestimateOnly });
       // با ارائه‌دهندهٔ سفارشی فعال، مدل هر مرحله را نقش‌های او تعیین می‌کند و انتخاب کاربر اثری ندارد
       const pv = (await aiConfig(deps))?.provider ?? null;
       const pvModel = (purpose: string) => providerModel(pv!, roleForPurpose(purpose));
