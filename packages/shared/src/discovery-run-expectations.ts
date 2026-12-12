@@ -12,46 +12,57 @@ export function discoveryRunPledgeBullets(
   if (!exec) return ["اجرای کشف با تنظیمات پیش‌فرض سیستم."];
   const bullets: string[] = [];
   const finalists = Math.min(maxResults, exec.insightsTarget);
-  bullets.push(`حالت ${exec.modeLabel}: تحلیل هوشمند روی تا ${faNum(finalists)} فینالیست برتر`);
+  const finalistPhrase = `${faNum(finalists)} فینالیست برتر`;
 
-  if (exec.fetchSites) bullets.push("خواندن صفحهٔ سایت برای اعتبارسنجی تطابق با نیاز");
-  else bullets.push("در این حالت صفحهٔ سایت فقط در صورت نیاز معیارها واکشی سبک می‌شود");
+  bullets.push(
+    `بعد از جست‌وجوی وب، روی ${finalistPhrase} امتیازدهی هوشمند و تحلیل تکمیلی انجام می‌شود (نه روی همهٔ نتایج خام).`,
+  );
+
+  if (exec.fetchSites) {
+    bullets.push("صفحهٔ اصلی سایت کاندیدها خوانده می‌شود تا ببینیم با نیاز شما جور است یا نه.");
+  } else {
+    bullets.push("واکشی گستردهٔ صفحهٔ سایت انجام نمی‌شود؛ فقط در صورت لزوم، متن سبک از سایت گرفته می‌شود.");
+  }
 
   if (exec.seoCheckTop > 0) {
-    bullets.push(`جست‌وجوی بک‌لینک و رپورتاژ برای ${faNum(Math.min(maxResults, exec.seoCheckTop))} کاندید`);
+    const seoN = Math.min(maxResults, exec.seoCheckTop);
+    bullets.push(`برای ${faNum(seoN)} کاندید اول، بک‌لینک و رپورتاژ در وب جست‌وجو می‌شود.`);
   } else {
-    bullets.push("بدون مرحلهٔ جداگانهٔ بک‌لینک/رپورتاژ (حالت سریع)");
+    bullets.push("مرحلهٔ جداگانهٔ جست‌وجوی بک‌لینک و رپورتاژ در این حالت اجرا نمی‌شود.");
   }
 
   const enrichCap = discoveryEnrichPoolCap(maxResults, maxResults, exec, enrichTop);
   if (enrichCap > 0) {
     const depth =
       exec.enrichDepth === "full" ? "عمیق" : exec.enrichDepth === "normal" ? "معمولی" : "خلاصه";
-    bullets.push(`تحقیق شرکت و تماس با AI (${depth}) · حداکثر ${faNum(enrichCap)} شرکت`);
+    bullets.push(`تحقیق شرکت و راه‌های تماس با مدل AI (${depth}) برای ${faNum(enrichCap)} شرکت.`);
   }
 
-  bullets.push("امتیازدهی و شاخص‌های فرصت فروش خدمات تریبون با مدل AI");
+  bullets.push("شاخص فرصت فروش خدمات تریبون و امتیاز نهایی با مدل AI محاسبه می‌شود.");
 
   if (finalists <= 0) {
-    bullets.push("تحلیل تکمیلی سئو روی فینالیست‌ها در این حالت انجام نمی‌شود");
+    bullets.push("تحلیل تکمیلی سئو روی فینالیست‌ها در این حالت فعال نیست.");
     return bullets;
   }
 
   if (exec.multiPageOnPage && exec.multiPageMax > 1) {
-    bullets.push(`تحلیل جامع سئو: On-page چندصفحه (تا ${faNum(exec.multiPageMax)} URL از هر سایت)`);
+    bullets.push(
+      `تحلیل سئو On-page برای هر فینالیست: حداکثر ${faNum(exec.multiPageMax)} صفحه از سایتش.`,
+    );
   } else {
-    bullets.push("تحلیل سئو: On-page تک‌صفحه برای فینالیست‌ها");
+    bullets.push(`تحلیل سئو On-page تک‌صفحه برای همان ${finalistPhrase}.`);
   }
 
-  if (exec.technicalEnhance) bullets.push("بررسی Technical SEO (HTML و ساختار)");
-  if (exec.professionalSalesBrief) bullets.push("گزارش فروش حرفه‌ای آمادهٔ مذاکره");
-  if (exec.openPageScore) bullets.push("امتیاز OpenPageScore");
-  if (exec.brokenLinks) bullets.push("لینک‌های شکسته (درخواست مستقیم به سایت)");
-  if (exec.googleKeywordMax > 0) bullets.push(`رصد دیده‌شدن در گوگل (تا ${faNum(exec.googleKeywordMax)} کلمه)`);
-  else if (exec.mode === "professional") {
-    bullets.push("رصد پولی گوگل، ذکر برند و Off-page تطبیقی در این اجرا غیرفعال است");
+  if (exec.technicalEnhance) bullets.push("بررسی سئوی فنی (HTML، ساختار و موارد تکنیکال).");
+  if (exec.professionalSalesBrief) bullets.push("گزارش فروش حرفه‌ای برای آماده‌سازی تماس و مذاکره.");
+  if (exec.openPageScore) bullets.push("امتیاز OpenPageScore برای فینالیست‌ها.");
+  if (exec.brokenLinks) bullets.push("بررسی لینک‌های شکسته با درخواست مستقیم به سایت تأمین‌کننده.");
+  if (exec.googleKeywordMax > 0) {
+    bullets.push(`رصد دیده‌شدن در گوگل با حداکثر ${faNum(exec.googleKeywordMax)} کلمهٔ کلیدی برای هر فینالیست.`);
+  } else if (exec.mode === "professional") {
+    bullets.push("رصد پولی گوگل، ذکر برند و Off-page تطبیقی در این نسخهٔ اجرا خاموش است.");
   }
-  if (exec.brandMentionCheck) bullets.push("بررسی اشاره به برند در وب");
+  if (exec.brandMentionCheck) bullets.push("جست‌وجوی اشاره به نام برند در وب.");
 
   return bullets;
 }
@@ -76,19 +87,19 @@ export function discoveryStageUserHint(stage: DiscoveryStage, ctx?: JobProgressR
         : `در حالت ${mode} واکشی گستردهٔ سایت خاموش است؛ معیارها با شواهد موجود ارزیابی می‌شوند.`;
     case "seo":
       return seoTop > 0
-        ? `بررسی بک‌لینک و رپورتاژ برای تا ${faNum(seoTop)} کاندید برتر — بخشی از Off-page همین اجرا.`
+        ? `بررسی بک‌لینک و رپورتاژ برای ${faNum(seoTop)} کاندید برتر — بخشی از Off-page همین اجرا.`
         : "در این حالت مرحلهٔ بک‌لینک جداگانه انجام نمی‌شود.";
     case "enrich": {
       const depth =
         ctx?.enrichDepth === "full" ? "عمیق" : ctx?.enrichDepth === "normal" ? "معمولی" : "خلاصه";
       return cap > 0
-        ? `تحقیق شرکت، تماس و پروفایل با AI (${depth}) · تا ${faNum(cap)} شرکت در حالت ${mode}.`
+        ? `تحقیق شرکت، تماس و پروفایل با AI (${depth}) · ${faNum(cap)} شرکت در حالت ${mode}.`
         : `تحقیق شرکت با AI در حالت ${mode}.`;
     }
     case "score":
       return ctx?.professionalSalesBrief
-        ? `امتیازدهی هوشمند، فرصت فروش و آماده‌سازی گزارش مذاکره برای تا ${faNum(cap)} فینالیست (${mode}).`
-        : `امتیازدهی هوشمند و شاخص فرصت فروش تریبون برای تا ${faNum(cap)} فینالیست (${mode}).`;
+        ? `امتیازدهی هوشمند، فرصت فروش و آماده‌سازی گزارش مذاکره برای ${faNum(cap)} فینالیست (${mode}).`
+        : `امتیازدهی هوشمند و شاخص فرصت فروش تریبون برای ${faNum(cap)} فینالیست (${mode}).`;
     case "insights":
       if (cap <= 0) return "تحلیل تکمیلی سئو در این اجرا فعال نیست.";
       return mp

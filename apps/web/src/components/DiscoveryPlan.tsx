@@ -378,15 +378,19 @@ function ModePicker({ mode, resultCount, disabled, onPick }: { mode: DiscoveryAn
 function ModeRunPledge({ plan }: { plan: DiscoveryPlanDto }) {
   const exec = plan.analysisExecution;
   if (!exec || !plan.analysisMode) return null;
+  const modeLabel = DISCOVERY_ANALYSIS_MODE_LABELS[plan.analysisMode];
   const bullets = discoveryRunPledgeBullets(exec, plan.resultCount ?? RESULT_COUNT_DEFAULT);
   return (
-    <div className="rounded-2xl border border-growth/25 bg-growth/[0.06] px-3.5 py-3">
-      <p className="text-[11px] font-black text-growth-deep">
-        با «شروع کشف» این کارها برای حالت {DISCOVERY_ANALYSIS_MODE_LABELS[plan.analysisMode]} انجام می‌شود:
+    <div dir="rtl" className="rounded-2xl border border-growth/25 bg-growth/[0.06] px-3.5 py-3 text-right">
+      <p className="text-[11.5px] font-black leading-6 text-growth-deep">
+        با زدن «شروع کشف» در حالت <span className="text-navy-deep">{modeLabel}</span> این مراحل برای همین نیاز اجرا می‌شود:
       </p>
-      <ul className="mt-2 space-y-1.5 text-[10.5px] font-bold leading-5 text-navy">
-        {bullets.map((b) => (
-          <li key={b} className="flex gap-2"><Check size={12} className="mt-0.5 shrink-0 text-growth" aria-hidden /><span>{b}</span></li>
+      <ul className="mt-2.5 space-y-2 text-[11px] font-bold leading-6 text-navy" role="list">
+        {bullets.map((b, i) => (
+          <li key={i} className="flex items-start gap-2.5">
+            <Check size={13} className="mt-1 shrink-0 text-growth" aria-hidden />
+            <span className="min-w-0 flex-1 text-pretty">{b}</span>
+          </li>
         ))}
       </ul>
     </div>

@@ -508,13 +508,16 @@ export function DiscoveryStage({ job, onCancel, cancelling, metricsInParent = fa
         </span>
       </header>
       {p.runContext?.pledgeFa?.length ? (
-        <details className="group rounded-2xl border border-vio/15 bg-vio/[0.04] px-3 py-2 text-[10.5px] font-bold text-navy" open={live}>
+        <details dir="rtl" className="group rounded-2xl border border-vio/15 bg-vio/[0.04] px-3 py-2 text-right text-[10.5px] font-bold text-navy" open={live}>
           <summary className="cursor-pointer list-none font-extrabold text-vio marker:content-none [&::-webkit-details-marker]:hidden">
             این اجرا دقیقاً چه می‌کند؟ <span className="text-mist font-bold">({faNum(p.runContext.pledgeFa.length)} مورد)</span>
           </summary>
-          <ul className="mt-2 space-y-1 leading-5 text-navy/90">
+          <ul className="mt-2 space-y-1.5 leading-6 text-navy/90" role="list">
             {p.runContext.pledgeFa.map((line, i) => (
-              <li key={i} className="flex gap-2"><span className="text-vio" aria-hidden>•</span><span>{line}</span></li>
+              <li key={i} className="flex items-start gap-2.5">
+                <span className="mt-0.5 shrink-0 text-vio" aria-hidden>✓</span>
+                <span className="min-w-0 flex-1 text-pretty">{line}</span>
+              </li>
             ))}
           </ul>
         </details>
