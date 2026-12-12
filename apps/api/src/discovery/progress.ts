@@ -5,7 +5,8 @@ import {
   type JobAdaptiveMeta,
   type JobCostDetail,
   type JobOutcome,
-  type JobProgress,
+  type   JobProgress,
+  type JobProgressRunContext,
   type ProgressShop,
   type SeoInsightTrackId,
   type SeoInsightTrackProgress,
@@ -108,6 +109,11 @@ export class ProgressTracker {
   seoInsightTrack(id: SeoInsightTrackId, patch: Partial<SeoInsightTrackProgress>) {
     if (!this.p.seoInsightTracks) this.p.seoInsightTracks = {};
     this.p.seoInsightTracks[id] = { ...(this.p.seoInsightTracks[id] ?? { state: "pending" }), ...patch };
+    this.touch();
+  }
+
+  setRunContext(ctx: JobProgressRunContext) {
+    this.p.runContext = ctx;
     this.touch();
   }
 

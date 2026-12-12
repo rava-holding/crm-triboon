@@ -250,6 +250,26 @@ export function stampAnalysisExecutionOnRun(
   return { ...meta, analysisMode: mode, analysisExecution };
 }
 
+/** سقف کاندیدهایی که تحلیل تکمیلی / امتیازدهی AI روی آن‌ها انجام می‌شود */
+export function discoveryInsightsTargetCap(
+  maxResults: number,
+  exec: DiscoveryAnalysisExecution | undefined | null,
+): number {
+  if (!exec) return Math.max(0, maxResults);
+  return Math.min(Math.max(0, maxResults), Math.max(0, exec.insightsTarget));
+}
+
+/** تعداد شرکت‌هایی که تحقیق پروفایل در یک اجرا می‌زند — متناسب با حالت کشف و تنظیم enrichTop */
+export function discoveryEnrichPoolCap(
+  poolSize: number,
+  maxResults: number,
+  exec: DiscoveryAnalysisExecution | undefined | null,
+  enrichTop: number,
+): number {
+  if (enrichTop <= 0 || poolSize <= 0) return 0;
+  return Math.min(poolSize, discoveryInsightsTargetCap(maxResults, exec), Math.max(0, enrichTop));
+}
+
 /** snapshot اجرا از قبل فریز شده — worker نباید سقف‌های admin را دوباره اعمال کند */
 export function isAnalysisExecutionFrozen(meta: DiscoveryRunMeta | undefined): boolean {
   const ex = meta?.analysisExecution;

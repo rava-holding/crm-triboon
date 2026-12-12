@@ -4,7 +4,7 @@ import type { JobSearchDedupe } from "./job-search-dedupe";
 import { readSetting } from "../routes/settings";
 import { enrichManyNow, loadProfileNames } from "./enrich";
 import { attachSeoFacts } from "../scoring/seo";
-import { needsSiteText, prioritizeForSupplementalAnalysis, sanitizeConfig } from "@triboon/shared";
+import { discoveryEnrichPoolCap, needsSiteText, prioritizeForSupplementalAnalysis, sanitizeConfig } from "@triboon/shared";
 import type { NeedContext } from "../scoring/need";
 import { attachAiAnswers, attachSiteText, buildFacts, rankAll, type RawCandidate } from "../scoring/rank";
 import { applyPhase3Facts, sortByWeakEvidence } from "./supplier-evidence";
@@ -55,9 +55,13 @@ export async function qualifyWebBatch(deps: AppDeps, args: QualifyWebBatchArgs):
       setStatus: (st) => { t.raw.seoActivityStatus = st; },
     })), signal, undefined, { jobId, requestId, searchDedupe });
   }
-  if (!signal.aborted && Number(await readSetting(deps.db, "discovery.enrichTop")) > 0) {
-    const enrichOrder = phase3WeakFirst ? sortByWeakEvidence(pre, (t) => t.raw) : pre;
-    await enrichManyNow(deps, enrichOrder.map((t) => ({ domain: t.raw.domain, name: t.raw.name })), { requestId, jobId, model: job.runModels?.profile, signal, onProgress: () => undefined });
+  const enrichTop = Number(await readSetting(deps.db, "discovery.enrichTop"));
+  if (!signal.aborted && enrichTop > 0) {
+    const enrichCap = discoveryEnrichPoolCap(pre.length, cfg.maxResults, cfg.discoveryRun?.analysisExecution, enrichTop);
+    const enrichOrder = (phase3WeakFirst ? sortByWeakEvidence(pre, (t) => t.raw) : pre).slice(0, enrichCap);
+    if (enrichOrder.length) {
+      await enrichManyNow(deps, enrichOrder.map((t) => ({ domain: t.raw.domain, name: t.raw.name })), { requestId, jobId, model: job.runModels?.profile, signal, onProgress: () => undefined });
+    }
   }
   const profileNames = await loadProfileNames(deps, raws.map((r) => r.domain));
   for (const r of raws) r.name = profileNames.get(r.domain) ?? r.name;

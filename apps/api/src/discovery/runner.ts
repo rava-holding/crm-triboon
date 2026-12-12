@@ -6,7 +6,7 @@ import { readSetting } from "../routes/settings";
 import { searchWeb, hitsToShops, discoveryWebSearchSupportsPagination, isSearchCreditExhaustedError } from "./websearch";
 import { reachSearchGated } from "./reach-gated";
 import { isForeignDomain, isMarketplace, searchEmalls, searchGenericPage, searchTorob, type FoundShop } from "./sources";
-import { aiCriteria, applyOverrides, emptyDiscoveryRejectStats, needsSiteText, parseSeoDiscoveryScoreWeights, prioritizeForSupplementalAnalysis, resolveJobBudgetCapUsd, sanitizeConfig, scoreCandidate, SCORING_ENGINE_VERSION, SEO_DISCOVERY_WEIGHT_SETTING_KEY, SEO_INSIGHT_TRACKS, stampScoringV3DiscoveryRun, effectiveSeoDiscoveryWeights, type DiscoveryAnalysisExecution, type DiscoveryRejectStats, type ScoringOverrides, type SeoInsightTrackId, faNum, formatJobSearchCredits } from "@triboon/shared";
+import { aiCriteria, applyOverrides, discoveryEnrichPoolCap, emptyDiscoveryRejectStats, needsSiteText, parseSeoDiscoveryScoreWeights, prioritizeForSupplementalAnalysis, resolveJobBudgetCapUsd, sanitizeConfig, scoreCandidate, SCORING_ENGINE_VERSION, SEO_DISCOVERY_WEIGHT_SETTING_KEY, SEO_INSIGHT_TRACKS, stampScoringV3DiscoveryRun, effectiveSeoDiscoveryWeights, type DiscoveryAnalysisExecution, type DiscoveryRejectStats, type ScoringOverrides, type SeoInsightTrackId, faNum, formatJobSearchCredits } from "@triboon/shared";
 import { attachScoreEngineV3ForRanked, isScoringEngineV3Enabled } from "../scoring/attach-score-engine-v3";
 import { loadProfile } from "../scoring/profiles";
 import { aiConfig, queryModelOverride } from "../ai/llm";
@@ -339,6 +339,15 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
 
   const tracker = new ProgressTracker(db, jobId, mine);
   trackers.set(jobId, tracker);
+  const runExecSnap = cfg.discoveryRun?.analysisExecution;
+  if (runExecSnap) {
+    tracker.setRunContext({
+      analysisMode: runExecSnap.mode,
+      analysisModeLabel: runExecSnap.modeLabel,
+      insightsTarget: runExecSnap.insightsTarget,
+      multiPageOnPage: runExecSnap.multiPageOnPage,
+    });
+  }
   const lines: string[] = [...job.log];
   // لاگ حین اجرا ذخیره می‌شود تا کاربر پیشرفت را ببیند و با خرابی سرور از بین نرود
   let writing: Promise<unknown> = Promise.resolve();
@@ -855,10 +864,16 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
     const runEnrich = async () => {
       if (!work.length) { tracker.skip("enrich", "شرکتی برای تحقیق نبود"); return; }
       if (signal?.aborted) { tracker.skip("enrich", "کشف لغو شد"); return; }
-      if (!(Number(await readSetting(db, "discovery.enrichTop")) > 0)) { tracker.skip("enrich", "تحقیق شرکت‌ها در تنظیمات خاموش است"); return; }
-      tracker.start("enrich", "تحقیق دربارهٔ شرکت‌ها");
-      const enrichOrder = phase3WeakFirst ? sortByWeakEvidence(work, (t) => t.raw) : work;
-      const done = await enrichManyNow(deps, enrichOrder.map((t) => ({ domain: t.raw.domain, name: t.raw.name })), { requestId, jobId, model: job.runModels?.profile, signal, onProgress: (d, t) => tracker.step("enrich", d, t) });
+      const enrichTop = Number(await readSetting(db, "discovery.enrichTop"));
+      if (!(enrichTop > 0)) { tracker.skip("enrich", "تحقیق شرکت‌ها در تنظیمات خاموش است"); return; }
+      const enrichCap = discoveryEnrichPoolCap(work.length, cfg.maxResults, exec, enrichTop);
+      if (enrichCap <= 0) { tracker.skip("enrich", "سقف تحقیق شرکت برای این حالت کشف صفر است"); return; }
+      const modeNote = exec?.modeLabel ? ` · ${exec.modeLabel}` : "";
+      tracker.start("enrich", `تحقیق شرکت با هوش مصنوعی${modeNote}`);
+      tracker.step("enrich", 0, enrichCap);
+      const enrichPool = phase3WeakFirst ? sortByWeakEvidence(work, (t) => t.raw) : work;
+      const enrichOrder = enrichPool.slice(0, enrichCap);
+      const done = await enrichManyNow(deps, enrichOrder.map((t) => ({ domain: t.raw.domain, name: t.raw.name })), { requestId, jobId, model: job.runModels?.profile, signal, onProgress: (d) => tracker.step("enrich", d, enrichCap) });
       log(done ? `تحقیق دربارهٔ ${faNum(done)} شرکت انجام شد` : "پروفایل همهٔ شرکت‌ها از قبل تازه بود");
       tracker.finish("enrich", done ? `${faNum(done)} شرکت تحقیق شد` : "همه قبلاً تحقیق شده بودند");
     };
@@ -905,7 +920,11 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
 
   if (!pipelineV2) await runSitesSeoEnrich();
   checkpoint();
-  if (fresh.length) tracker.start("score", "امتیازدهی هوشمند");
+  const scoreCapHint = runExecSnap?.insightsTarget ?? cfg.maxResults;
+  if (fresh.length) {
+    tracker.start("score", `امتیازدهی و تحلیل فرصت فروش${runExecSnap?.modeLabel ? ` · ${runExecSnap.modeLabel}` : ""}`);
+    if (pipelineV2 && scoreCapHint > 0) tracker.step("score", 0, Math.min(scoreCapHint, saveTarget || cfg.maxResults));
+  }
   else tracker.skip("score", "فروشگاهی برای امتیازدهی نبود");
   let aiScored = false;
   if (pipelineV2) log("امتیاز اولیه با شواهد موجود ثبت می‌شود؛ پرسش هوشمند بعد از ذخیره فقط برای فینالیست‌هاست");
@@ -1022,8 +1041,11 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   else if (signal?.aborted) tracker.skip("insights", "کشف لغو شد");
   else if (!insightsOn || !((cfg.discoveryRun?.analysisExecution?.insightsTarget ?? Number(await readSetting(db, "seo.insightsTop"))) > 0)) tracker.skip("insights", "تحلیل تکمیلی سئو در تنظیمات خاموش است");
   else {
-    tracker.start("insights", "تحلیل تکمیلی سئو");
-    seedSeoInsightTracks(tracker, cfg.discoveryRun?.analysisExecution);
+    const insightExec = cfg.discoveryRun?.analysisExecution;
+    const insightsTop = insightExec?.insightsTarget ?? (Number(await readSetting(db, "seo.insightsTop")) || 0);
+    tracker.start("insights", `تحلیل جامع سئو${insightExec?.modeLabel ? ` · ${insightExec.modeLabel}` : ""}`);
+    if (insightsTop > 0) tracker.step("insights", 0, Math.min(insightsTop, cfg.maxResults));
+    seedSeoInsightTracks(tracker, insightExec);
     try {
       const headCount = pipelineV2 && pipelineEarlySaved > 0 ? pipelineEarlySaved : ranked.length;
       const head = ranked.slice(0, headCount);

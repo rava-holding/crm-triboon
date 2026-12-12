@@ -168,8 +168,18 @@ export interface JobProgressCounts {
   rawHits?: number;
 }
 
+/** زمینهٔ حالت کشف برای نمایش زنده (از snapshot اجرا) */
+export interface JobProgressRunContext {
+  analysisMode?: import("./discovery-analysis-mode").DiscoveryAnalysisMode;
+  analysisModeLabel?: string;
+  insightsTarget?: number;
+  multiPageOnPage?: boolean;
+}
+
 export interface JobProgress {
   stages: Record<DiscoveryStage, StageProgress>;
+  /** حالت کشف همین اجرا — برای صحنهٔ پیشرفت و تولتیپ مراحل AI */
+  runContext?: JobProgressRunContext;
   /** زیرمراحل تحلیل جامع سئو — فقط وقتی مرحلهٔ insights فعال است */
   seoInsightTracks?: Partial<Record<SeoInsightTrackId, SeoInsightTrackProgress>>;
   counts: JobProgressCounts;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isAnalysisExecutionFrozen, resolveDiscoveryAnalysisExecution, stampAnalysisExecutionOnRun } from "./discovery-analysis-mode";
+import { discoveryEnrichPoolCap, isAnalysisExecutionFrozen, resolveDiscoveryAnalysisExecution, stampAnalysisExecutionOnRun } from "./discovery-analysis-mode";
 
 describe("discovery analysis modes", () => {
   it("professional covers maxResults for insights", () => {
@@ -11,6 +11,13 @@ describe("discovery analysis modes", () => {
   it("fast limits insights", () => {
     const e = resolveDiscoveryAnalysisExecution("fast", 30);
     expect(e.insightsTarget).toBe(3);
+  });
+
+  it("discoveryEnrichPoolCap respects fast vs professional", () => {
+    const fast = resolveDiscoveryAnalysisExecution("fast", 10);
+    const pro = resolveDiscoveryAnalysisExecution("professional", 10);
+    expect(discoveryEnrichPoolCap(14, 10, fast, 12)).toBe(3);
+    expect(discoveryEnrichPoolCap(14, 10, pro, 12)).toBe(10);
   });
 
   it("stamps snapshot", () => {

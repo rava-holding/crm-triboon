@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { Check, ChevronDown, FileSearch, Globe, GitMerge, History, Inbox, FlaskConical, Link2, Loader2, Minus, Radar, Sparkles, X } from "lucide-react";
-import { DISCOVERY_STAGES, DISCOVERY_STAGE_LABELS, SEO_INSIGHT_TRACKS, SEO_INSIGHT_TRACK_LABELS, discoverySupplyMetrics, discoveryTargetFraction, faNum, fmtUsdExact, formatJobSearchCredits, normalizeProgress, type DiscoveryStage, type JobProgress, type StageProgress } from "@triboon/shared";
+import { DISCOVERY_ANALYSIS_MODE_LABELS, DISCOVERY_STAGES, DISCOVERY_STAGE_LABELS, SEO_INSIGHT_TRACKS, SEO_INSIGHT_TRACK_LABELS, discoverySupplyMetrics, discoveryTargetFraction, faNum, fmtUsdExact, formatJobSearchCredits, normalizeProgress, type DiscoveryStage, type JobProgress, type JobProgressRunContext, type StageProgress } from "@triboon/shared";
 import { CountUp, HoverTip, ScoreRing, colorFor } from "./ui";
 import { sourceLabel } from "../lib/scoring";
 
@@ -79,26 +79,38 @@ function nodeHint(st: StageProgress): string | null {
   return null;
 }
 
-/** توضیح ساده و غیرفنی هر مرحله، برای تولتیپ هنگام هاور */
-const STAGE_HELP: Record<DiscoveryStage, string> = {
-  history: "تأمین‌کننده‌های داخلی که به این نیاز نزدیک‌اند شناسایی می‌شوند.",
-  search: "جست‌وجو در منابع وب و بازارگاه‌ها طبق عبارت‌های همین اجرا.",
-  merge: "نتایج تکراری ادغام و موارد قبلاً دیده‌شده حذف می‌شوند.",
-  sites: "صفحهٔ سایت خوانده می‌شود تا تطابق با نیاز اعتبارسنجی شود.",
-  enrich: "تحقیق شرکت، تماس و پروفایل برای کاندیدهای منتخب.",
-  seo: "جست‌وجوی بک‌لینک و رپورتاژ (Off-page) برای کاندیدهای برتر.",
-  score: "امتیازدهی هوشمند و شاخص‌های فرصت فروش خدمات تریبون.",
-  insights: "تحلیل جامع سئو: On-page، تکنیکال، گوگل و شواهد Off-page.",
-  save: "نتایج واجد شرایط در صف تأیید ذخیره می‌شوند.",
-};
+/** توضیح ساده و غیرفنی هر مرحله؛ برای score/insights/enrich عمق حالت کشف را می‌آورد */
+function stageHelp(stage: DiscoveryStage, ctx?: JobProgressRunContext): string {
+  const mode = ctx?.analysisModeLabel ?? (ctx?.analysisMode ? DISCOVERY_ANALYSIS_MODE_LABELS[ctx.analysisMode] : null);
+  const cap = ctx?.insightsTarget;
+  const base: Record<DiscoveryStage, string> = {
+    history: "تأمین‌کننده‌های داخلی که به این نیاز نزدیک‌اند شناسایی می‌شوند.",
+    search: "جست‌وجو در منابع وب و بازارگاه‌ها طبق عبارت‌های همین اجرا.",
+    merge: "نتایج تکراری ادغام و موارد قبلاً دیده‌شده حذف می‌شوند.",
+    sites: "صفحهٔ سایت خوانده می‌شود تا تطابق با نیاز اعتبارسنجی شود.",
+    enrich: "تحقیق شرکت، تماس و پروفایل با مدل هوش مصنوعی برای کاندیدهای منتخب.",
+    seo: "جست‌وجوی بک‌لینک و رپورتاژ (Off-page) برای کاندیدهای برتر.",
+    score: "امتیازدهی هوشمند و شاخص‌های فرصت فروش خدمات تریبون با مدل AI.",
+    insights: "تحلیل جامع سئو با مدل AI: On-page، تکنیکال، گوگل و شواهد Off-page.",
+    save: "نتایج واجد شرایط در صف تأیید ذخیره می‌شوند.",
+  };
+  if (!mode || !cap) return base[stage];
+  if (stage === "enrich") return `${base.enrich} در حالت ${mode} حداکثر ${faNum(cap)} شرکت برتر.`;
+  if (stage === "score") return `${base.score} در حالت ${mode} تا ${faNum(cap)} فینالیست ارزیابی می‌شود.`;
+  if (stage === "insights") {
+    const mp = ctx?.multiPageOnPage ? " · چندصفحه" : "";
+    return `${base.insights} در حالت ${mode} برای ${faNum(cap)} فینالیست${mp}.`;
+  }
+  return base[stage];
+}
 
-function Node({ stage, st, selected, onSelect, reduce, index }: { stage: DiscoveryStage; st: StageProgress; selected: boolean; onSelect: () => void; reduce: boolean; index: number }) {
+function Node({ stage, st, selected, onSelect, reduce, index, runContext, aiHeavy }: { stage: DiscoveryStage; st: StageProgress; selected: boolean; onSelect: () => void; reduce: boolean; index: number; runContext?: JobProgressRunContext; aiHeavy?: boolean }) {
   const Icon = ICONS[stage];
   const hint = nodeHint(st);
   const tone = st.state === "done" ? "border-growth bg-growth/15 text-growth-deep" : st.state === "failed" ? "border-rose-soft bg-rose-soft/15 text-rose-deep" : st.state === "active" ? "border-vio bg-vio/10 text-vio" : st.state === "skipped" ? "border-dashed border-navy/20 text-mist/70" : "border-navy/15 text-mist/60";
   return (
     <button type="button" onClick={onSelect} aria-pressed={selected} aria-label={`${DISCOVERY_STAGE_LABELS[stage]}: ${st.detail ?? st.state}`} className="group relative z-10 flex w-full min-w-0 flex-col items-center gap-1 outline-none">
-      <HoverTip text={STAGE_HELP[stage]} side="top" arrow>
+      <HoverTip text={stageHelp(stage, runContext)} side="top" arrow>
       <motion.span
         animate={st.state === "failed" && !reduce ? { x: [0, -4, 4, -3, 3, 0], opacity: 1, scale: 1 } : { x: 0, opacity: 1, scale: 1 }} transition={{ duration: 0.45, delay: st.state === "failed" ? 0 : index * 0.05 }}
         initial={reduce ? false : { opacity: 0, scale: 0.6 }} whileHover={reduce ? undefined : { scale: 1.08 }} whileTap={reduce ? undefined : { scale: 0.95 }}
@@ -120,7 +132,10 @@ function Node({ stage, st, selected, onSelect, reduce, index }: { stage: Discove
         </AnimatePresence>
       </motion.span>
       </HoverTip>
-      <span className={`max-w-full truncate text-[10.5px] font-extrabold transition-colors ${st.state === "active" ? "text-navy-deep" : st.state === "pending" || st.state === "skipped" ? "text-mist" : "text-navy"}`}>{DISCOVERY_STAGE_LABELS[stage]}</span>
+      <span className={`flex max-w-full items-center justify-center gap-0.5 truncate text-[10.5px] font-extrabold transition-colors ${st.state === "active" ? "text-navy-deep" : st.state === "pending" || st.state === "skipped" ? "text-mist" : "text-navy"}`}>
+        {aiHeavy ? <Sparkles size={10} className="shrink-0 text-vio" aria-hidden /> : null}
+        <span className="truncate">{DISCOVERY_STAGE_LABELS[stage]}</span>
+      </span>
       <AnimatePresence mode="wait" initial={false}>
         {hint && <motion.span key={hint} initial={reduce ? false : { opacity: 0, y: 3 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.2 }}
           className={`text-[9.5px] font-bold tabular-nums ${st.state === "failed" ? "text-rose-deep" : st.state === "active" ? "text-vio" : "text-mist/80"}`}>{hint}</motion.span>}
@@ -399,7 +414,7 @@ function SeoInsightTracksPanel({ tracks, costUsd, costDetail, elapsedMs }: {
   );
 }
 
-function Detail({ stage, st, children, progress, elapsedMs }: { stage: DiscoveryStage; st: StageProgress; children?: ReactNode; progress?: JobProgress; elapsedMs?: number }) {
+function Detail({ stage, st, children, progress, elapsedMs, runContext }: { stage: DiscoveryStage; st: StageProgress; children?: ReactNode; progress?: JobProgress; elapsedMs?: number; runContext?: JobProgressRunContext }) {
   const took = st.startedAt && st.endedAt ? st.endedAt - st.startedAt : null;
   const pct = st.total ? Math.round(((st.done ?? 0) / st.total) * 100) : null;
   const badge = { pending: "در انتظار", active: "در حال انجام", done: "انجام شد", skipped: "رد شد", failed: "خطا" }[st.state];
@@ -410,6 +425,7 @@ function Detail({ stage, st, children, progress, elapsedMs }: { stage: Discovery
         <span className={`rounded-full px-2 py-0.5 text-[9.5px] font-extrabold ${st.state === "done" ? "bg-growth/15 text-growth-deep" : st.state === "failed" ? "bg-rose-soft/15 text-rose-deep" : st.state === "active" ? "bg-vio/10 text-vio" : "bg-navy/6 text-mist"}`}>{badge}</span>
         {took != null && <span className="ms-auto text-[10.5px] font-bold text-mist">{fmtDur(took, true)}</span>}
       </div>
+      <p className="text-[10.5px] font-bold leading-5 text-mist">{stageHelp(stage, runContext)}</p>
       {st.detail && <p className="text-[11.5px] font-bold leading-5 text-navy">{st.detail}</p>}
       {st.state === "active" && (
         <div className="h-1.5 overflow-hidden rounded-full bg-navy/8" role="progressbar" aria-valuenow={pct ?? undefined} aria-valuemin={0} aria-valuemax={100}>
@@ -506,6 +522,9 @@ export function DiscoveryStage({ job, onCancel, cancelling, metricsInParent = fa
           )}
           {job.status === "queued" ? "در صف کشف…" : live ? "کشف در حال انجام است" : job.status === "cancelled" ? "کشف لغو شد" : job.status === "failed" ? "کشف ناموفق بود" : job.partialRun ? "کشف ناقص (مهلت زمانی)" : "کشف تمام شد"}
         </h3>
+        {p.runContext?.analysisModeLabel ? (
+          <span className="rounded-full bg-vio/12 px-2.5 py-0.5 text-[10px] font-extrabold text-vio">حالت {p.runContext.analysisModeLabel}{p.runContext.insightsTarget != null ? ` · ${faNum(p.runContext.insightsTarget)} فینالیست AI` : ""}</span>
+        ) : null}
         {!metricsInParent && <span className="rounded-full bg-navy/6 px-2.5 py-0.5 text-[10.5px] font-extrabold tabular-nums text-navy" dir="ltr">{clock(elapsed)}</span>}
         {!metricsInParent && (p.costUsd > 0 || p.costDetail) && <span className="text-[10.5px] font-bold text-mist">هزینه تا اینجا <b dir="ltr" className="text-navy">{usd(p.costUsd, p.costDetail)}</b></span>}
         <span className="ms-auto flex items-center gap-2">
@@ -534,7 +553,7 @@ export function DiscoveryStage({ job, onCancel, cancelling, metricsInParent = fa
                     {p.stages[s].state === "active" && !reduce && <span className="absolute inset-y-0 w-1/3 rounded-full bg-vio/60" style={{ animation: "indeterminate 1.4s ease-in-out infinite" }} />}
                   </span>
                 )}
-                <Node stage={s} index={i} st={p.stages[s]} selected={shown === s} reduce={reduce} onSelect={() => setPinned(pinned === s ? null : s)} />
+                <Node stage={s} index={i} st={p.stages[s]} selected={shown === s} reduce={reduce} runContext={p.runContext} aiHeavy={s === "score" || s === "insights" || s === "enrich"} onSelect={() => setPinned(pinned === s ? null : s)} />
               </li>
             );
           })}
@@ -558,7 +577,7 @@ export function DiscoveryStage({ job, onCancel, cancelling, metricsInParent = fa
       </p>
 
       <AnimatePresence mode="wait" initial={false}>
-        <Detail key={shown} stage={shown} st={p.stages[shown]} progress={p} elapsedMs={elapsed} />
+        <Detail key={shown} stage={shown} st={p.stages[shown]} progress={p} elapsedMs={elapsed} runContext={p.runContext} />
       </AnimatePresence>
     </motion.section>
   );
