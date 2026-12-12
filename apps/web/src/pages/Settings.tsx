@@ -677,7 +677,13 @@ function SettingRow({ setting, editable }: { setting: SettingDto; editable: bool
 
   return (
     <form onSubmit={submit}>
-      <Field label={def.label} hint={def.type === "secret" ? (setting.isSet ? "تنظیم شده" : "تنظیم نشده") : def.hint} error={err}>
+      <Field
+        label={def.label}
+        hint={def.type === "secret"
+          ? (setting.secretStale ? "کلید قدیمی با این سرور باز نمی‌شود — مقدار جدید را وارد و ذخیره کنید" : setting.isSet ? "تنظیم شده" : "تنظیم نشده")
+          : def.hint}
+        error={err}
+      >
         <div className="flex gap-2">
           {def.type === "select" ? (
             <Select value={String(value)} onChange={setValue} disabled={!editable} options={def.options!} />

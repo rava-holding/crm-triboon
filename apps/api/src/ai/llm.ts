@@ -3,6 +3,7 @@ import { and, eq, gte, isNull, ne, sql } from "drizzle-orm";
 import type { Db } from "../db/client";
 import { aiUsage, budgetReservations } from "../db/schema";
 import type { AppDeps } from "../context";
+import { secretEnvFallback } from "./credentials";
 import { readSecret, readSetting } from "../routes/settings";
 import { activeProvider, citationsFromText, markProviderExhausted, providerCostUsd, providerModel, roleForPurpose, type AiProviderRoute } from "./providers";
 
@@ -30,7 +31,7 @@ export async function aiConfig(deps: AppDeps): Promise<AiConfig | null> {
 
 /** تنظیمات خود OpenRouter (پشتیبانِ ارائه‌دهندهٔ سفارشی و منبع فهرست مدل‌ها) */
 export async function openRouterConfig(deps: AppDeps): Promise<AiConfig | null> {
-  const key = await readSecret(deps, "ai.openrouterApiKey");
+  const key = (await readSecret(deps, "ai.openrouterApiKey")) ?? secretEnvFallback("ai.openrouterApiKey");
   const model = String(await readSetting(deps.db, "ai.model") ?? "").trim();
   if (!key || !model) return null;
   const relay = String(await readSetting(deps.db, "ai.relayUrl") ?? "").trim().replace(/\/+$/, "");
@@ -41,6 +42,16 @@ export async function openRouterConfig(deps: AppDeps): Promise<AiConfig | null> 
 /** مدل مخصوص ساخت عبارت‌ها و سوال‌های روشن‌ساز (ai.queryModel)؛ undefined یعنی همان مدل اصلی. */
 export async function queryModelOverride(deps: AppDeps): Promise<string | undefined> {
   return String(await readSetting(deps.db, "ai.queryModel") ?? "").trim() || undefined;
+}
+
+/** مدل دکمهٔ «پیشنهاد هوشمند» در فرم نیاز (ai.suggestModel)؛ خالی = کارهای سبک، باز هم خالی = مدل اصلی. */
+export async function suggestModelOverride(deps: AppDeps): Promise<string | undefined> {
+  const dedicated = String(await readSetting(deps.db, "ai.suggestModel") ?? "").trim();
+  if (dedicated) return dedicated;
+  const light = await queryModelOverride(deps);
+  if (light) return light;
+  const main = String(await readSetting(deps.db, "ai.model") ?? "").trim();
+  return main || undefined;
 }
 
 /** خطای سرویس هوش مصنوعی را به پیام فارسیِ قابل‌اقدام تبدیل می‌کند؛ متن فنی ته پیام می‌ماند. */

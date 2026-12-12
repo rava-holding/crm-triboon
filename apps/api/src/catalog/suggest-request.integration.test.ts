@@ -68,6 +68,17 @@ describe.skipIf(!url)("request smart suggest (phase 2)", () => {
     expect(aiCalls).toBe(0);
   });
 
+  it("forceAi skips local exact match and calls the configured model", async () => {
+    const [mic] = await db.select({ id: products.id, categoryId: products.categoryId, name: products.name }).from(products).where(eq(products.name, "میکروفون"));
+    await call("/settings/ai.suggestModel", { method: "PUT", cookie: admin, body: { value: "x/m" } });
+    aiReply = { products: [{ productId: mic.id, confidence: 0.9 }], categoryId: mic.categoryId, uncertain: false, reason: "از مدل" };
+    mockAi();
+    const r = await json(await call("/catalog/suggest", { method: "POST", cookie: sara, body: { title: `خرید ${mic.name} برای استودیو`, kind: "goods", forceAi: true } }));
+    expect(aiCalls).toBe(1);
+    expect(r.products.map((p: { id: number }) => p.id)).toContain(mic.id);
+    expect(lastAiBody).toContain('"model":"x/m"');
+  });
+
   it("category keyword / synonym match via local path when possible", async () => {
     const [sub] = await db.select().from(categories).where(eq(categories.name, "تجهیزات صدا"));
     await db.update(categories).set({ keywords: ["میکروفون", "اسپیکر"] }).where(eq(categories.id, sub.id));

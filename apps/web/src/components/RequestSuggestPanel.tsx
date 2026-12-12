@@ -1,4 +1,5 @@
 import { Loader2, Plus, RefreshCw, Sparkles } from "lucide-react";
+import { Link } from "react-router";
 import { faNum } from "@triboon/shared";
 import { MIN_SUGGEST_TITLE } from "../lib/use-request-catalog-suggest";
 import type { useRequestCatalogSuggest } from "../lib/use-request-catalog-suggest";
@@ -41,9 +42,14 @@ export function RequestSuggestStatus({
           {pending ? <Loader2 size={12} className="animate-spin" /> : suggestFailed ? <RefreshCw size={12} /> : <Sparkles size={12} />}
           {suggestFailed ? "تلاش دوباره" : pending ? "در حال پیشنهاد…" : "پیشنهاد هوشمند"}
         </button>
-        {pending && <span className="text-[10.5px] font-bold text-mist">محصول و دسته از روی عنوان تحلیل می‌شود</span>}
+        {pending && <span className="text-[10.5px] font-bold text-mist">مدل پنل هوش مصنوعی محصول و دسته را از روی عنوان پر می‌کند…</span>}
         {!pending && suggestFailed && (
-          <span className="text-[10.5px] font-bold text-rose-deep">{failReason || "پیشنهاد ناموفق بود؛ می‌توانید دستی ادامه دهید یا دوباره تلاش کنید."}</span>
+          <span className="text-[10.5px] font-bold leading-5 text-rose-deep">
+            {failReason || "پیشنهاد ناموفق بود؛ می‌توانید دستی ادامه دهید یا دوباره تلاش کنید."}
+            {failReason && /تنظیمات|پیکربندی|هم‌خوان/.test(failReason) ? (
+              <>{" "}<Link to="/settings/ai" className="font-extrabold underline">باز کردن پنل هوش مصنوعی</Link></>
+            ) : null}
+          </span>
         )}
         {!pending && !suggestFailed && aiNote && <span className="min-w-0 text-[10.5px] font-bold leading-5 text-mist">{aiNote}</span>}
         {!pending && titleLen > 0 && titleLen < MIN_SUGGEST_TITLE && (

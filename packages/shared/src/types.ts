@@ -53,6 +53,8 @@ export interface SettingDto {
   value: string | number | boolean | null;
   /** فقط برای secret: آیا مقداری ذخیره شده است. */
   isSet: boolean;
+  /** ciphertext هست ولی با APP_SECRET_KEY فعلی باز نمی‌شود؛ باید دوباره ذخیره شود. */
+  secretStale?: boolean;
   updatedAt: string | null;
 }
 

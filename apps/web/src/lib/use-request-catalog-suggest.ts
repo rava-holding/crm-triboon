@@ -16,7 +16,7 @@ export type SuggestResult = {
   categoryProposal?: { name: string; parentId: number | null; parentName: string | null; uncertain?: boolean } | null;
 };
 
-type Snapshot = { title: string; kind: RequestKind | ""; seq: number; attempt: number };
+type Snapshot = { title: string; kind: RequestKind | ""; seq: number; attempt: number; forceAi: boolean };
 
 export function useRequestCatalogSuggest(opts: {
   title: string;
@@ -59,7 +59,7 @@ export function useRequestCatalogSuggest(opts: {
   const kindRef = useRef(kind);
   const attemptRef = useRef(0);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const queuedRef = useRef<{ silent: boolean; force: boolean } | null>(null);
+  const queuedRef = useRef<{ silent: boolean; force: boolean; forceAi: boolean } | null>(null);
   titleRef.current = title;
   kindRef.current = kind;
   useEffect(() => () => { if (debounceRef.current) clearTimeout(debounceRef.current); }, []);
@@ -141,7 +141,10 @@ export function useRequestCatalogSuggest(opts: {
 
   const suggest = useMutation({
     mutationFn: ({ snapshot }: { silent?: boolean; snapshot: Snapshot }) =>
-      api<SuggestResult>("/catalog/suggest", { method: "POST", body: { title: snapshot.title, kind: snapshot.kind || null, attempt: snapshot.attempt } }),
+      api<SuggestResult>("/catalog/suggest", {
+        method: "POST",
+        body: { title: snapshot.title, kind: snapshot.kind || null, attempt: snapshot.attempt, forceAi: snapshot.forceAi || undefined },
+      }),
     onSuccess: (r, { silent, snapshot }) => {
       if (snapshot.seq !== suggestSeq.current) return;
       if (snapshot.title !== titleRef.current.trim() || snapshot.kind !== kindRef.current) return;
@@ -152,7 +155,12 @@ export function useRequestCatalogSuggest(opts: {
     onError: (e, { silent, snapshot }) => {
       if (snapshot.seq !== suggestSeq.current) return;
       if (snapshot.title !== titleRef.current.trim() || snapshot.kind !== kindRef.current) return;
-      const msg = e instanceof ApiError ? e.message : "پیشنهاد گرفته نشد";
+      let msg = e instanceof ApiError ? e.message : "پیشنهاد گرفته نشد";
+      if (e instanceof ApiError && (e.body as { code?: string } | undefined)?.code === "ai_not_configured") {
+        msg = "هوش مصنوعی در تنظیمات پیکربندی نشده؛ از بخش «هوش مصنوعی» کلید و مدل را تنظیم کنید.";
+      } else if (e instanceof ApiError && (e.body as { code?: string } | undefined)?.code === "ai_secret_decrypt") {
+        msg = "کلید API با سرور هم‌خوان نیست؛ در تنظیمات › هوش مصنوعی کلید را دوباره ذخیره کنید.";
+      }
       setSuggestFailed(true);
       setFailReason(msg);
       setAiNote(msg);
@@ -162,7 +170,7 @@ export function useRequestCatalogSuggest(opts: {
       const next = queuedRef.current;
       if (!next) return;
       queuedRef.current = null;
-      queueMicrotask(() => runSuggest(next.silent, next.force));
+      queueMicrotask(() => runSuggest(next.silent, { force: next.force, forceAi: next.forceAi }));
     },
   });
 
@@ -170,18 +178,20 @@ export function useRequestCatalogSuggest(opts: {
   const clearDebounce = () => {
     if (debounceRef.current) { clearTimeout(debounceRef.current); debounceRef.current = null; }
   };
-  const runSuggest = (silent: boolean, force = false) => {
+  const runSuggest = (silent: boolean, opts: { force?: boolean; forceAi?: boolean } = {}) => {
+    const force = opts.force === true;
+    const forceAi = opts.forceAi === true;
     const t = titleRef.current.trim();
     const k = kindRef.current;
     if (t.length < MIN_SUGGEST_TITLE) return;
-    if (suggest.isPending) { queuedRef.current = { silent, force }; return; }
+    if (suggest.isPending) { queuedRef.current = { silent, force, forceAi }; return; }
     if (force) attemptRef.current = Math.min(20, attemptRef.current + 1);
-    const key = `${t}\0${k}\0${attemptRef.current}`;
+    const key = `${t}\0${k}\0${attemptRef.current}\0${forceAi ? "ai" : "auto"}`;
     if (!force && key === lastSuggestedKey.current && (aiSnapshot.current || categoryProposal || proposal)) return;
     lastSuggestedKey.current = key;
     titleAtBlur.current = t;
     const seq = suggestSeq.current;
-    suggest.mutate({ silent, snapshot: { title: t, kind: k, seq, attempt: attemptRef.current } });
+    suggest.mutate({ silent, snapshot: { title: t, kind: k, seq, attempt: attemptRef.current, forceAi } });
   };
 
   const onTitleChange = (v: string) => {
@@ -196,12 +206,12 @@ export function useRequestCatalogSuggest(opts: {
       attemptRef.current = 0;
     }
     clearDebounce();
-    if (v.trim().length >= MIN_SUGGEST_TITLE) debounceRef.current = setTimeout(() => { debounceRef.current = null; runSuggest(true, true); }, 450);
+    if (v.trim().length >= MIN_SUGGEST_TITLE) debounceRef.current = setTimeout(() => { debounceRef.current = null; runSuggest(true, { force: true, forceAi: false }); }, 450);
   };
 
   const onTitleBlur = () => {
     if (titleRef.current.trim().length < MIN_SUGGEST_TITLE) return;
-    if (debounceRef.current) { clearDebounce(); runSuggest(true); }
+    if (debounceRef.current) { clearDebounce(); runSuggest(true, { forceAi: false }); }
   };
 
   const onKindChange = (v: RequestKind | "") => {
@@ -213,7 +223,7 @@ export function useRequestCatalogSuggest(opts: {
     clearAiSuggest();
     lastSuggestedKey.current = "";
     attemptRef.current = 0;
-    if (titleRef.current.trim().length >= MIN_SUGGEST_TITLE) runSuggest(true, true);
+    if (titleRef.current.trim().length >= MIN_SUGGEST_TITLE) runSuggest(true, { force: true, forceAi: false });
   };
 
   const pickProducts = (list: ProductLite[]) => {

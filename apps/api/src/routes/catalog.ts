@@ -6,6 +6,7 @@ import { barterRequests, categories, organizations, productAliases, products, re
 import { fail, parseBody, type AppDeps, type AppEnv } from "../context";
 import { audit } from "../lib/audit";
 import { requireAuth, requirePerm } from "../auth/middleware";
+import { aiCredentialsHealth } from "../ai/credentials";
 import { suggestForRequest } from "../catalog/suggest";
 import { seedCatalog } from "../db/seed-catalog";
 import { REQUEST_KINDS } from "@triboon/shared";
@@ -49,11 +50,21 @@ export function catalogRoutes(deps: AppDeps) {
 
     /** پیشنهاد هوشمند محصول و دسته برای فرم نیاز (فقط از کاتالوگ؛ چیزی ذخیره نمی‌شود). */
     .post("/suggest", requirePerm("requests.create"), async (c) => {
-      const body = await parseBody(c, z.object({ title: z.string().trim().min(2).max(200), kind: z.enum(REQUEST_KINDS).nullable().optional(), attempt: z.number().int().min(0).max(20).optional() }));
+      const body = await parseBody(c, z.object({
+        title: z.string().trim().min(2).max(200),
+        kind: z.enum(REQUEST_KINDS).nullable().optional(),
+        attempt: z.number().int().min(0).max(20).optional(),
+        /** true = مستقیم از مدل پنل هوش مصنوعی (بدون میانبر تطابق محلی) */
+        forceAi: z.boolean().optional(),
+      }));
+      const aiHealth = await aiCredentialsHealth(deps);
+      if (aiHealth === "stale") {
+        fail(409, "کلیدهای ذخیره‌شده با این سرور هم‌خوان نیستند (معمولاً بعد از عوض شدن APP_SECRET_KEY). در تنظیمات › هوش مصنوعی کلید OpenRouter و ارائه‌دهندهٔ فعال را دوباره ذخیره کنید.", { code: "ai_secret_decrypt" });
+      }
       let out: Awaited<ReturnType<typeof suggestForRequest>>;
       try { out = await suggestForRequest(deps, body); }
       catch (e) { fail(409, e instanceof Error ? e.message : "پیشنهاد هوش مصنوعی ناموفق بود"); }
-      if (!out) fail(409, "مدل هوش مصنوعی در تنظیمات انتخاب نشده است");
+      if (!out) fail(409, "هوش مصنوعی پیکربندی نشده؛ در تنظیمات › هوش مصنوعی کلید و مدل (یا ارائه‌دهندهٔ فعال) را تنظیم کنید.", { code: "ai_not_configured" });
       return c.json(out);
     })
 

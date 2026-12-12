@@ -19,9 +19,22 @@ export function encryptSecret(plain: string, key: Buffer): string {
 }
 
 export function decryptSecret(payload: string, key: Buffer): string {
+  const r = tryDecryptPayload(payload, key);
+  if (!r.ok) throw new Error(r.reason === "stale" ? "Unable to authenticate data" : "قالب secret نامعتبر است");
+  return r.plain;
+}
+
+/** رمزگشایی بدون پرتاب؛ stale یعنی ciphertext با APP_SECRET_KEY فعلی باز نمی‌شود. */
+export function tryDecryptPayload(payload: string | null | undefined, key: Buffer): { ok: true; plain: string } | { ok: false; reason: "missing" | "format" | "stale" } {
+  if (!payload) return { ok: false, reason: "missing" };
   const [v, ivB64, tagB64, ctB64] = payload.split(":");
-  if (v !== "v1" || !ivB64 || !tagB64 || ctB64 === undefined) throw new Error("قالب secret نامعتبر است");
-  const decipher = createDecipheriv("aes-256-gcm", key, Buffer.from(ivB64, "base64"));
-  decipher.setAuthTag(Buffer.from(tagB64, "base64"));
-  return Buffer.concat([decipher.update(Buffer.from(ctB64, "base64")), decipher.final()]).toString("utf8");
+  if (v !== "v1" || !ivB64 || !tagB64 || ctB64 === undefined) return { ok: false, reason: "format" };
+  try {
+    const decipher = createDecipheriv("aes-256-gcm", key, Buffer.from(ivB64, "base64"));
+    decipher.setAuthTag(Buffer.from(tagB64, "base64"));
+    const plain = Buffer.concat([decipher.update(Buffer.from(ctB64, "base64")), decipher.final()]).toString("utf8");
+    return { ok: true, plain };
+  } catch {
+    return { ok: false, reason: "stale" };
+  }
 }
