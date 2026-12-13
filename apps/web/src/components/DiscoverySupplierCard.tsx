@@ -178,7 +178,7 @@ export function DiscoverySupplierCard({
         </div>
 
         <div className="flex min-w-0 items-center gap-2.5">
-          <div className="hidden size-10 shrink-0 place-items-center rounded-xl bg-surface/60 text-vio @sm:grid">
+          <div className="grid size-7 shrink-0 place-items-center rounded-xl bg-surface/60 text-vio @sm:size-10">
             {domain ? <SiteFavicon domain={domain} size={26} /> : <Building2 size={19} />}
           </div>
           <div className="min-w-0 space-y-0.5">
