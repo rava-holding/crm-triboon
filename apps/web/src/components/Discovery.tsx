@@ -38,6 +38,7 @@ import { DiscoveryShortageModal } from "./DiscoveryShortageModal";
 import { shouldAutoOpenShortageModal, type ShortageJobView } from "@triboon/shared";
 import { SupplierIntelligenceProfile } from "./supplier-intelligence/SupplierIntelligenceProfile";
 import { DiscoverySupplierCard } from "./DiscoverySupplierCard";
+import { discoverySupplierRowHeaderClass } from "./discovery-supplier-row-grid";
 import { DiscoveryLiveScoringPanel, type LiveScoringCandidate } from "./DiscoveryLiveScoringPanel";
 
 type WebCand = WebState["candidates"][number];
@@ -897,7 +898,17 @@ export default function Discovery() {
             />
           ) : (
           <div className="flex flex-col gap-3 lg:flex-row lg:items-start">
-            <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+            <div className="flex min-w-0 flex-1 flex-col gap-1">
+            <div className={`glass hidden overflow-x-auto rounded-lg border border-navy/[0.06] md:block ${discoverySupplierRowHeaderClass}`} dir="rtl" aria-hidden>
+              <span />
+              <span>تأمین‌کننده</span>
+              <span>تماس</span>
+              <span>کشف</span>
+              <span>پایپ‌لاین</span>
+              <span />
+              <span>سئو</span>
+              <span>تطابق</span>
+            </div>
             {items.map((it) => {
               const on = picked.has(it.key);
               const inPipe = pipelineStage(it);
