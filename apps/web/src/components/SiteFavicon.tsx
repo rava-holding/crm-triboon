@@ -1,34 +1,34 @@
-import { useMemo, useState } from "react";
+import { useState } from "react";
 
-/** لوگوی کوچک سایت از پروکسی API؛ lazy، با حرف اول دامنه به‌عنوان fallback. */
-export function SiteFavicon({ domain, size = 22, className = "" }: { domain: string; size?: number; className?: string }) {
-  const [failed, setFailed] = useState(false);
-  const letter = useMemo(() => (domain.replace(/^www\./i, "")[0] ?? "?").toUpperCase(), [domain]);
-  const src = `/api/site-favicon?domain=${encodeURIComponent(domain)}`;
+type Props = { domain: string; size?: number; className?: string };
 
-  if (failed) {
-    return (
-      <span
-        className={`grid shrink-0 place-items-center rounded-lg bg-navy/8 text-[10px] font-black text-navy/70 ${className}`}
-        style={{ width: size, height: size }}
-        aria-hidden
-      >
-        {letter}
-      </span>
-    );
-  }
+export function SiteFavicon(props: Props) {
+  return <Icon key={props.domain} {...props} />;
+}
 
+/** حرف دامنه تا بارگذاری موفق یا در نبود آیکون، بدون جابه‌جایی محتوا. */
+function Icon({ domain, size = 22, className = "" }: Props) {
+  const [state, setState] = useState<"loading" | "ready" | "failed">("loading");
   return (
-    <img
-      src={src}
-      alt=""
-      width={size}
-      height={size}
-      loading="lazy"
-      decoding="async"
-      onError={() => setFailed(true)}
-      className={`shrink-0 rounded-lg bg-white object-contain ring-1 ring-navy/10 ${className}`}
+    <span
+      className={`relative grid shrink-0 place-items-center overflow-hidden rounded-lg bg-vio/10 text-xs font-black text-vio ring-1 ring-navy/10 ${className}`}
       style={{ width: size, height: size }}
-    />
+      aria-hidden
+    >
+      {state !== "ready" && (domain.replace(/^www\./i, "")[0] ?? "?").toUpperCase()}
+      {state !== "failed" && (
+        <img
+          src={`/api/site-favicon?domain=${encodeURIComponent(domain)}`}
+          alt=""
+          width={size}
+          height={size}
+          loading="lazy"
+          decoding="async"
+          onLoad={() => setState("ready")}
+          onError={() => setState("failed")}
+          className={`absolute inset-0 size-full bg-white object-contain ${state === "ready" ? "" : "opacity-0"}`}
+        />
+      )}
+    </span>
   );
 }
