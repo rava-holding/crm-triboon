@@ -110,6 +110,18 @@ export class ProgressTracker {
     this.touch();
   }
 
+  recordFinalized(rows: NonNullable<JobProgress["finalized"]>, requested: number) {
+    const saved = this.p.finalized ??= [];
+    const domains = new Set(saved.map((row) => row.domain));
+    for (const { domain, name } of rows) {
+      if (domains.has(domain)) continue;
+      domains.add(domain);
+      saved.push({ domain, name });
+    }
+    this.counts({ saved: saved.length, requested });
+    return saved.length;
+  }
+
   counts(patch: Partial<JobProgress["counts"]>) { Object.assign(this.p.counts, patch); this.touch(); }
   cost(usd: number, detail?: JobCostDetail) {
     this.p.costUsd = Math.round(usd * 1e6) / 1e6;

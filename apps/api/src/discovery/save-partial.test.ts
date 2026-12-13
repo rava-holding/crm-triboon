@@ -57,6 +57,8 @@ describe.skipIf(!url)("savePartialOnDeadline", () => {
     expect(cands).toHaveLength(1);
     const [j] = await db.select().from(discoveryJobs).where(eq(discoveryJobs.id, job.id));
     expect(j.status).toBe("done");
+    expect(j.progress?.finalized).toEqual([{ name: "فروش", domain: "shop.ir" }]);
+    expect(j.progress?.counts.saved).toBe(1);
   });
 
   it("job 54 class: does not save when ranked is empty", async () => {
