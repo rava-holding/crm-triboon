@@ -42,6 +42,10 @@ describe("pickMarketplaceQueries", () => {
 });
 
 describe("pickAiSearchQueries", () => {
+  it("deduplicates equivalent Persian phrases even below the limit", () => {
+    expect(pickAiSearchQueries(["  میز اداری ", "ميز اداري", "میز اداری", "", "فروش میز"])).toEqual(["میز اداری", "فروش میز"]);
+  });
+
   it("spreads dimensions instead of first eight", () => {
     const ai = pickAiSearchQueries(deskPhrases, 8);
     expect(ai).toHaveLength(8);

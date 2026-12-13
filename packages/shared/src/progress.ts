@@ -183,6 +183,8 @@ export interface JobProgressCounts {
 
 /** زمینهٔ حالت کشف برای نمایش زنده (از snapshot اجرا) */
 export interface JobProgressRunContext {
+  /** عبارت‌های شروع‌شده در جست‌وجوی اصلی مدل، مستقل از پیشنهادهای اولیه و تکمیل کسری. */
+  aiSearch?: { phrases: string[]; skippedForQuota?: boolean };
   analysisMode?: import("./discovery-analysis-mode").DiscoveryAnalysisMode;
   analysisModeLabel?: string;
   insightsTarget?: number;

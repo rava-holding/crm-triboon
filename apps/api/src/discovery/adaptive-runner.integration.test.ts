@@ -120,6 +120,7 @@ describe.skipIf(!url)("adaptive discovery runner integration", () => {
 
   afterEach(() => {
     vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
     searches = {};
     queryGenCalls = 0;
     searchCalls = 0;
@@ -150,6 +151,31 @@ describe.skipIf(!url)("adaptive discovery runner integration", () => {
     const tel = (job.progress as { outcome?: { telemetry?: { gap?: number; qualified?: number } } })?.outcome?.telemetry;
     expect(tel?.gap).toBe(0);
     expect(tel?.qualified).toBeGreaterThanOrEqual(3);
+  });
+
+  it.each([true, false])("counts only new usable Google domains when deciding whether to skip AI (enough=%s)", async (enough) => {
+    vi.stubEnv("DISCOVERY_PIPELINE_V2", "1");
+    mockNetwork();
+    const [row] = await db.execute<{ id: number }>(sql`insert into barter_requests (code, title, status, search_queries, created_by)
+      values (${"AD-G-" + Number(enough)}, 'محصول آزمایشی', 'open', ARRAY['محصول آزمایشی']::text[], (select id from users limit 1)) returning id`);
+    const cfg = aiOnly(3);
+    cfg.sources.google = true;
+    const hosts = ["alpha.ir", "beta.ir", "gamma.ir", "delta.ir", enough ? "epsilon.ir" : "digikala.com", "alpha.ir"];
+    const found = hosts.map((domain) => ({ domain, name: domain, city: null, source: "google", evidence: "محصول آزمایشی" }));
+    searches.default = { cite: ["https://modelshop.ir/"], shops: [{ name: "فروشگاه", domain: "modelshop.ir" }] };
+    const job = await runQueued(row.id, cfg, { checkpoint: { sources: { google: { found, ms: 1 } } } });
+    const progress = job.progress as import("@triboon/shared").JobProgress;
+    expect(progress.stages.search.state).toBe("done");
+    expect(progress.stages.search.done).toBe(progress.stages.search.total);
+    expect(progress.counts.found).toBe(5);
+    expect(progress.recent.map((s) => s.domain)).not.toContain("digikala.com");
+    if (enough) {
+      expect(searchCalls).toBe(0);
+      expect(progress.runContext?.aiSearch?.skippedForQuota).toBe(true);
+    } else {
+      expect(searchCalls).toBeGreaterThan(0);
+      expect(progress.runContext?.aiSearch?.phrases).toContain("محصول آزمایشی");
+    }
   });
 
   it("first run: shortage may trigger complement once", async () => {
