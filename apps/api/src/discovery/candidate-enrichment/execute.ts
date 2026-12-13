@@ -136,7 +136,7 @@ export async function runCandidateEnrichment(
         }],
         opts.signal,
         undefined,
-        { requestId: opts.requestId, jobId: opts.jobId, registry: seoRegistry },
+        { requestId: opts.requestId, jobId: opts.jobId, registry: seoRegistry, purpose: "enrichment_offpage" },
       );
       if (setSeo) {
         facts = { ...facts, seo: setSeo };

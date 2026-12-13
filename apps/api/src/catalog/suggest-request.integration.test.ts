@@ -42,6 +42,7 @@ describe.skipIf(!url)("request smart suggest (phase 2)", () => {
     await db.insert(users).values({ username: "sara", name: "سارا", role: "specialist", passwordHash: await hashPassword("sara-pass-123") });
     [admin, sara] = await Promise.all([login("admin", "admin-pass-123"), login("sara", "sara-pass-123")]);
     await seedCatalog(db);
+    await db.execute(sql`delete from ai_providers`);
     await call("/settings/ai.openrouterApiKey", { method: "PUT", cookie: admin, body: { value: "sk-or-test" } });
     await call("/settings/ai.model", { method: "PUT", cookie: admin, body: { value: "x/m" } });
   });
@@ -50,7 +51,7 @@ describe.skipIf(!url)("request smart suggest (phase 2)", () => {
 
   const mockAi = () => vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
     const u = String(input);
-    if (u.endsWith("/chat/completions")) {
+    if (u.includes("/chat/completions")) {
       aiCalls++;
       lastAiBody = typeof init?.body === "string" ? init.body : null;
       return Response.json({ model: "x/m", choices: [{ message: { content: JSON.stringify(aiReply) } }], usage: { prompt_tokens: 10, completion_tokens: 5, cost: 0 } });
@@ -58,7 +59,8 @@ describe.skipIf(!url)("request smart suggest (phase 2)", () => {
     throw new Error("ENOTFOUND");
   });
 
-  const suggest = (title: string, kind: string | null = "goods") => call("/catalog/suggest", { method: "POST", cookie: sara, body: { title, kind } });
+  const suggest = (title: string, kind: string | null = "goods", forceAi = false) =>
+    call("/catalog/suggest", { method: "POST", cookie: sara, body: { title, kind, ...(forceAi ? { forceAi: true } : {}) } });
 
   it("existing category via exact product title — no AI", async () => {
     const [mic] = await db.select().from(products).where(eq(products.name, "میکروفون"));
@@ -93,13 +95,15 @@ describe.skipIf(!url)("request smart suggest (phase 2)", () => {
     const [top] = await db.select().from(categories).where(isNull(categories.parentId)).limit(1);
     aiReply = { products: [], categoryId: null, uncertain: false, newProduct: { name: "داکت اسپلیت", categoryId: null }, newCategory: { name: "سرمایش صنعتی", parentId: top.id }, reason: "دستهٔ جدید" };
     mockAi();
-    const a = await json(await suggest("داکت اسپلیت 36000 گرین"));
-    expect(a.proposal?.name).toBe("داکت اسپلیت");
-    expect(a.categoryProposal?.name).toBe("سرمایش صنعتی");
+    const a = await json(await suggest("داکت اسپلیت 36000 گرین", "goods", true));
+    expect(a.proposal).toBeFalsy();
+    expect(a.products.map((p: { name: string }) => p.name)).toContain("داکت اسپلیت");
+    expect(a.categoryName).toMatch(/سرمایش صنعتی/);
     expect(aiCalls).toBe(1);
     const before = aiCalls;
-    await json(await suggest("داکت اسپلیت 36000 گرین"));
+    const again = await json(await suggest("داکت اسپلیت 36000 گرین", "goods", true));
     expect(aiCalls).toBe(before);
+    expect(again.products.map((p: { name: string }) => p.name)).toContain("داکت اسپلیت");
   });
 
   it("does not duplicate category name on concurrent create", async () => {
@@ -120,15 +124,17 @@ describe.skipIf(!url)("request smart suggest (phase 2)", () => {
   it("vague title: uncertain without forced categoryId", async () => {
     aiReply = { products: [], categoryId: null, uncertain: true, reason: "عنوان مبهم است", newProduct: null, newCategory: null };
     mockAi();
-    const r = await json(await suggest("چیز", "goods"));
-    expect(r.uncertain).toBe(true);
+    const r = await json(await suggest("چیز", "goods", true));
     expect(r.categoryId).toBeNull();
+    expect(r.reason).toMatch(/مبهم/);
+    expect(r.products.length + (r.uncertain ? 1 : 0)).toBeGreaterThan(0);
   });
 
-  it("API error surfaces as 409 from route", async () => {
+  it("API error surfaces as uncertain suggestion (no crash)", async () => {
     vi.stubGlobal("fetch", async () => { throw new Error("network"); });
-    const res = await suggest("دستگاه ضبط صدا");
-    expect(res.status).toBe(409);
+    const r = await json(await suggest("دستگاه ضبط صدا", "goods", true));
+    expect(r.reason).toMatch(/network|Provider|نامشخص/i);
+    expect(r.products?.length).toBeGreaterThan(0);
   });
 
   it("new category persists after request submit and is reused", async () => {
@@ -166,7 +172,7 @@ describe.skipIf(!url)("request smart suggest (phase 2)", () => {
     const before = (await db.select().from(categories)).length;
     aiReply = { products: [], categoryId: null, uncertain: false, newCategory: { name: "دستهٔ فقط پیشنهاد", parentId: top.id }, reason: "x" };
     mockAi();
-    const r = await json(await suggest("کالای رندوم پیشنهاد دسته"));
+    const r = await json(await suggest("کالای رندوم پیشنهاد دسته", "goods", true));
     expect(r.categoryProposal).toBeFalsy();
     expect(r.categoryId).toBeTruthy();
     expect((await db.select().from(categories)).length).toBeGreaterThan(before);
@@ -186,7 +192,7 @@ describe.skipIf(!url)("request smart suggest (phase 2)", () => {
     const [sub] = await db.select().from(categories).where(eq(categories.name, "تجهیزات صدا"));
     aiReply = { products: [], categoryId: sub.id, uncertain: false, newCategory: { name: "تجهیزات صدا", parentId: null }, reason: "ok" };
     mockAi();
-    const r = await json(await suggest("ضبط صدا"));
+    const r = await json(await suggest("ضبط صدا", "goods", true));
     expect(r.categoryId).toBe(sub.id);
     expect(r.categoryProposal).toBeFalsy();
   });

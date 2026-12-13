@@ -1,12 +1,19 @@
 import type { DiscoveryRunMeta } from "./discovery-scoring-goals";
 
-export const DISCOVERY_ANALYSIS_MODES = ["fast", "standard", "professional"] as const;
+export const DISCOVERY_ANALYSIS_MODES = ["fast", "standard", "professional", "smart"] as const;
 export type DiscoveryAnalysisMode = (typeof DISCOVERY_ANALYSIS_MODES)[number];
+
+export const DEFAULT_DISCOVERY_ANALYSIS_MODE: DiscoveryAnalysisMode = "smart";
+
+export function isSmartDiscoveryAnalysisMode(mode: DiscoveryAnalysisMode | undefined | null): boolean {
+  return mode === "smart";
+}
 
 export const DISCOVERY_ANALYSIS_MODE_LABELS: Record<DiscoveryAnalysisMode, string> = {
   fast: "سریع",
   standard: "استاندارد",
   professional: "حرفه‌ای",
+  smart: "کشف هوشمند",
 };
 
 /** یک جملهٔ کاربردی زیر انتخابگر (بدون جزئیات فنی) */
@@ -14,6 +21,7 @@ export const DISCOVERY_ANALYSIS_MODE_BLURB: Record<DiscoveryAnalysisMode, string
   fast: "برای غربال اولیه و لیست کوتاه؛ کمترین زمان تا نتایج کشف.",
   standard: "تعادل سرعت و عمق تحلیل برای بیشتر نیازهای روزمره.",
   professional: "بیشترین عمق تحلیل و گزارش؛ مناسب تصمیم نهایی و مذاکره.",
+  smart: "جست‌وجو، تطابق محصول، تحقیق شرکت و بک‌لینک اولیه برای همهٔ نتایج نهایی.",
 };
 
 /** راهنمای یک‌خطی برای آیکون کمک (Tooltip) */
@@ -21,6 +29,7 @@ export const DISCOVERY_ANALYSIS_MODE_HELP_SHORT: Record<DiscoveryAnalysisMode, s
   fast: "کلیک برای توضیح حالت «سریع» — غربال اولیه با کمترین زمان و هزینه.",
   standard: "کلیک برای توضیح حالت «استاندارد» — تعادل سرعت، هزینه و عمق تحلیل.",
   professional: "کلیک برای توضیح حالت «حرفه‌ای» — بیشترین عمق گزارش و سئو برای تصمیم نهایی.",
+  smart: "کشف هوشمند — تطابق محصول، تحقیق و بک‌لینک اولیه بدون سئوی خودکار.",
 };
 
 /** بلوک‌های راهنمای شفاف در پاپ‌اور کنار هر حالت کشف */
@@ -50,6 +59,12 @@ export const DISCOVERY_ANALYSIS_MODE_HELP_DETAIL: Record<DiscoveryAnalysisMode, 
     costTime: "هزینهٔ هوش مصنوعی و زمان اجرا بیشتر است؛ دقیقاً چون تحقیق و تحلیل تکمیلی گسترده‌تر از دو حالت دیگر است.",
     when: "قبل از مذاکره جدی، تهاتر با مبلغ بالا، یا وقتی باید با شواهد فنی و فروش به مدیر/طرف مقابل توضیح دهید.",
   },
+  smart: {
+    what: "کشف یکپارچه از وب با تطابق واقعی محصول، تحقیق شرکت و تماس، و بک‌لینک اولیه برای هر تأمین‌کنندهٔ نهایی.",
+    research: "تحقیق کامل روی همهٔ نتایج ذخیره‌شده؛ تحلیل سئوی جامع فقط با دکمهٔ روی کارت.",
+    costTime: "متناسب با تعداد نتیجه و بک‌لینک در بودجهٔ تأییدشده.",
+    when: "پیش‌فرض کشف جدید تریبون.",
+  },
 };
 
 /** توضیح تخصصی حالت — فقط قابلیت‌هایی که در snapshot اجرا واقعاً فعال‌اند */
@@ -58,6 +73,9 @@ export function discoveryAnalysisModeTooltip(
   maxResults: number,
   admin: DiscoveryAnalysisAdminLimits = {},
 ): string {
+  if (mode === "smart") {
+    return "واکشی سایت · تحقیق شرکت برای همهٔ فینالیست‌ها · بک‌لینک و رپورتاژ اولیه · بدون On-page و تحلیل جامع سئو";
+  }
   const resolved = resolveDiscoveryAnalysisExecution(mode, maxResults, admin);
   const ex = mode === "professional"
     ? { ...resolved, googleKeywordMax: 0, brandMentionCheck: false }
@@ -109,6 +127,14 @@ export const DISCOVERY_ANALYSIS_MODE_UI: Record<
     quality: "بیشترین عمق تحلیل و شواهد برای مذاکره",
     costHint: "بالاتر — متناسب با سقف نتیجه و عمق SEO",
     timeHint: "طولانی‌تر؛ موازی‌سازی در موتور",
+    recommended: true,
+  },
+  smart: {
+    title: "کشف هوشمند",
+    depth: "تطابق محصول، تحقیق شرکت، بک‌لینک اولیه؛ بدون سئوی خودکار",
+    quality: "تعادل کیفیت، سرعت و هزینه برای اکثر کشف‌ها",
+    costHint: "بر اساس تعداد نتیجه و بک‌لینک در بودجهٔ تأییدشده",
+    timeHint: "متناسب با تعداد تأمین‌کننده",
     recommended: true,
   },
 };
@@ -198,10 +224,29 @@ const MODE_BASE: Record<DiscoveryAnalysisMode, Omit<DiscoveryAnalysisExecution, 
     enrichDepth: "full",
     fetchSites: true,
   },
+  smart: {
+    seoCheckTop: 0,
+    multiPageOnPage: false,
+    multiPageMax: 1,
+    technicalEnhance: false,
+    offpagePhase5: false,
+    offpageInitialQueries: 3,
+    offpageAdaptiveExtra: 0,
+    googleKeywordMax: 0,
+    brandMentionCheck: false,
+    brokenLinks: false,
+    openPageScore: false,
+    professionalSalesBrief: false,
+    insightsBudgetSec: 0,
+    enrichDepth: "full",
+    fetchSites: true,
+  },
 };
 
 export function parseDiscoveryAnalysisMode(raw: unknown): DiscoveryAnalysisMode {
-  return DISCOVERY_ANALYSIS_MODES.includes(raw as DiscoveryAnalysisMode) ? (raw as DiscoveryAnalysisMode) : "standard";
+  return DISCOVERY_ANALYSIS_MODES.includes(raw as DiscoveryAnalysisMode)
+    ? (raw as DiscoveryAnalysisMode)
+    : DEFAULT_DISCOVERY_ANALYSIS_MODE;
 }
 
 export function resolveDiscoveryAnalysisExecution(
@@ -214,9 +259,10 @@ export function resolveDiscoveryAnalysisExecution(
     ? Math.min(maxResults, admin.insightsCap)
     : maxResults;
   const insightsTarget = mode === "fast" ? Math.min(3, cap) : cap;
+  const modeLabel = mode === "smart" ? "کشف هوشمند" : DISCOVERY_ANALYSIS_MODE_LABELS[mode];
   return {
     mode,
-    modeLabel: DISCOVERY_ANALYSIS_MODE_LABELS[mode],
+    modeLabel,
     insightsTarget: Math.max(0, Math.min(60, insightsTarget)),
     seoCheckTop: admin.seoCheckTop ?? base.seoCheckTop,
     multiPageOnPage: base.multiPageOnPage,

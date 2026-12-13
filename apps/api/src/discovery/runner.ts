@@ -6,8 +6,8 @@ import { readSetting } from "../routes/settings";
 import { searchWeb, hitsToShops, discoveryWebSearchSupportsPagination, isSearchCreditExhaustedError } from "./websearch";
 import { reachSearchGated } from "./reach-gated";
 import { isForeignDomain, isMarketplace, searchEmalls, searchGenericPage, searchTorob, type FoundShop } from "./sources";
-import { aiCriteria, applyOverrides, discoveryEnrichPoolCap, discoveryInsightsTargetCap, discoveryRunPledgeBullets, discoverySeoCheckTopForScoring, discoverySeoStageBudgetMs, discoverySeoStageOutcome, emptyDiscoveryRejectStats, formatDiscoverySeoStageDetail, needsSiteText, normalizeDiscoveryCandidateName, parseSeoDiscoveryScoreWeights, prioritizeForSupplementalAnalysis, resolveDiscoverySeoSupplementFlags, resolveJobBudgetCapUsd, discoveryAllowsAutomaticSeo, sanitizeConfig, scoreCandidate, SCORING_ENGINE_VERSION, SEO_DISCOVERY_WEIGHT_SETTING_KEY, SEO_INSIGHT_TRACKS, stampScoringV3DiscoveryRun, effectiveSeoDiscoveryWeights, shouldRejectDiscoveryCandidate, type DiscoveryAnalysisExecution, type DiscoveryRejectStats, type DiscoverySeoPassSnapshot, type ScoringOverrides, type SeoInsightTrackId, faNum, formatJobSearchCredits } from "@triboon/shared";
-import { isScoringEngineV3Enabled } from "../scoring/attach-score-engine-v3";
+import { aiCriteria, applyOverrides, discoveryAllowsInitialBacklinkResearch, discoveryEnrichPoolCap, discoveryInsightsTargetCap, discoveryRunPledgeBullets, discoverySeoCheckTopForScoring, discoverySeoStageBudgetMs, discoverySeoStageOutcome, emptyDiscoveryRejectStats, formatDiscoverySeoStageDetail, isSmartDiscoveryAnalysisMode, needsSiteText, normalizeDiscoveryCandidateName, parseSeoDiscoveryScoreWeights, prioritizeForSupplementalAnalysis, resolveDiscoverySeoSupplementFlags, resolveJobBudgetCapUsd, discoveryAllowsAutomaticSeo, sanitizeConfig, scoreCandidate, SCORING_ENGINE_VERSION, SEO_DISCOVERY_WEIGHT_SETTING_KEY, SEO_INSIGHT_TRACKS, stampScoringV3DiscoveryRun, effectiveSeoDiscoveryWeights, shouldRejectDiscoveryCandidate, type DiscoveryAnalysisExecution, type DiscoveryRejectStats, type DiscoverySeoPassSnapshot, type ScoringOverrides, type SeoInsightTrackId, faNum, formatJobSearchCredits } from "@triboon/shared";
+import { attachScoreEngineV3ForRanked, isScoringEngineV3Enabled } from "../scoring/attach-score-engine-v3";
 import { loadProfile } from "../scoring/profiles";
 import { aiConfig, queryModelOverride } from "../ai/llm";
 import { isProviderCircuitOpen, providerCircuitReason } from "../ai/provider-circuit";
@@ -34,7 +34,8 @@ import { freezeAnalysisExecutionOnConfig, isAnalysisExecutionFrozen } from "./an
 import { attachAiAnswers, attachSiteText, buildFacts, rankAll, type RawCandidate } from "../scoring/rank";
 import { qualifyWebBatch } from "./qualify-web-batch";
 import { discoveryScoreOnSavedSliceAfterInsert } from "./saved-slice-discovery-score";
-import { filterRankedForPartialSaveAdmission, filterRankedForV2Admission } from "./v2-qualify-admission";
+import { filterRankedForPartialSaveAdmission, filterRankedForSmartAdmission, filterRankedForV2Admission } from "./v2-qualify-admission";
+import { sortRankedForFinalistAdmission } from "../scoring/ranking";
 import { applyPhase3Facts, sortByWeakEvidence } from "./supplier-evidence";
 import { heartbeatMs, claimNextJob, enqueueJob, reclaimStaleJobs, type DiscoveryJob } from "./queue";
 export { enqueueJob, requestCancel } from "./queue";
@@ -885,7 +886,47 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
       log(`از حافظهٔ ۳۰روزهٔ کشف‌های قبلی: متن سایت ${faNum(st[0].n)}، بک‌لینک ${faNum(sk[0].n)}، پروفایل شرکت ${faNum(cp[0].n)} از ${faNum(work.length)} کاندید (دوباره گرفته نمی‌شود)`);
     }
     const runSeo = async () => {
-      if (!discoveryAllowsAutomaticSeo()) { tracker.skip("seo", "تحلیل سئو فقط با دکمهٔ روی کارت انجام می‌شود"); return; }
+      const analysisMode = cfg.discoveryRun?.analysisMode ?? exec?.mode;
+      if (!discoveryAllowsAutomaticSeo()) {
+        if (!discoveryAllowsInitialBacklinkResearch(analysisMode)) {
+          tracker.skip("seo", "تحلیل سئو فقط با دکمهٔ روی کارت انجام می‌شود");
+          return;
+        }
+        if (!work.length) { tracker.skip("seo", "فروشگاهی برای بررسی نبود"); return; }
+        if (signal?.aborted) { tracker.skip("seo", "کشف لغو شد"); return; }
+        tracker.start("seo", `بک‌لینک و رپورتاژ اولیه · ${faNum(work.length)} تأمین‌کننده`);
+        const seoPre = work;
+        const r = await attachSeoFacts(deps, seoPre.map((t) => ({
+          domain: t.raw.domain, name: t.raw.name,
+          set: (s) => { t.raw.seo = s; },
+          fail: (why) => { t.raw.seoNote = why; },
+          setStatus: (st) => { t.raw.seoActivityStatus = st; },
+        })), signal, (done, total) => tracker.step("seo", done, total, "جست‌وجوی رپورتاژ و بک‌لینک"), {
+          jobId, requestId, searchDedupe,
+          phase5: false,
+          purpose: "discovery_backlink",
+          stageBudgetMs: discoverySeoStageBudgetMs(exec, seoPre.length),
+        });
+        const counts = { total: r.total, ok: r.ok, budgetSkipped: r.budgetSkipped, failedCount: r.failed.length };
+        const seoOutcome = discoverySeoStageOutcome(counts);
+        const why = [...new Set(r.failed.map((f) => f.reason))].join("؛ ");
+        lastDiscoverySeoPass = { at: new Date().toISOString(), ...counts };
+        const seoDetail = formatDiscoverySeoStageDetail({
+          ...counts,
+          withSignal: r.withSignal,
+          cacheHits: r.cacheHits,
+          failedReasons: r.failed.map((f) => f.reason),
+        });
+        if (r.noSearch) tracker.skip("seo", "جست‌وجوی وب در تنظیمات فعال نیست؛ رپورتاژ بررسی نشد");
+        else if (r.total && !r.ok) tracker.fail("seo", `هیچ‌کدام از ${faNum(r.total)} فروشگاه بررسی نشد: ${why}`);
+        else {
+          for (const reason of [...new Set(r.failed.map((f) => f.reason))]) tracker.note(`خطای سرویس: ${reason}`, "seo");
+          tracker.finish("seo", seoDetail, { outcome: seoOutcome });
+        }
+        if (r.failed.length) log(`بک‌لینک اولیه: ${faNum(r.failed.length)} از ${faNum(r.total)} فروشگاه خطای سرویس داشت (${why})`);
+        if (r.budgetSkipped) log(`بک‌لینک: ${faNum(r.budgetSkipped)} فروشگاه به‌خاطر اتمام بودجه شروع نشد`);
+        return;
+      }
       if (!work.length) { tracker.skip("seo", "فروشگاهی برای بررسی نبود"); return; }
       if (!cfg.criteria.some((c) => c.enabled && c.kind === "seo_activity")) { tracker.skip("seo", "این معیار در پروفایل امتیازدهی خاموش است"); return; }
       if (signal?.aborted) { tracker.skip("seo", "کشف لغو شد"); return; }
@@ -944,7 +985,7 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
         const st = t.raw.siteText?.trim();
         if (st && st.length >= 50) siteTextByDomain.set(t.raw.domain, st);
       }
-      const enrichBudgetMs = Math.min(600_000, Math.max(exec?.mode === "professional" ? 280_000 : 150_000, enrichCap * 35_000));
+      const enrichBudgetMs = Math.min(600_000, Math.max(exec?.mode === "professional" || exec?.mode === "smart" ? 280_000 : 150_000, enrichCap * 35_000));
       const done = await enrichManyNow(deps, enrichOrder.map((t) => ({ domain: t.raw.domain, name: t.raw.name })), {
         requestId, jobId, model: job.runModels?.profile, signal, budgetMs: enrichBudgetMs, siteTextByDomain,
         onProgress: (d) => tracker.step("enrich", d, enrichCap),
@@ -963,7 +1004,12 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
         }
       }
     };
-    await Promise.all([runSeo(), runEnrich()]);
+    if (exec?.mode === "smart") {
+      await runEnrich();
+      await runSeo();
+    } else {
+      await Promise.all([runSeo(), runEnrich()]);
+    }
     const profileNames = await loadProfileNames(deps, fresh.map((r) => r.domain));
     for (const r of fresh) r.name = profileNames.get(r.domain) ?? r.name;
   };
@@ -1042,7 +1088,9 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
     const crm = await getCrmAdapter(deps);
     for (let i = 0; i < facts.length; i++) facts[i].crmIntegrationActive = crm.enabled;
     if (crm.enabled) {
-      const top = rankAll(cfg, fresh, facts, { keepExcluded: true, tieBreakers: phase4TieBreak }).filter((t) => !t.excluded).slice(0, 15);
+      const smartModeCrm = isSmartDiscoveryAnalysisMode(cfg.discoveryRun?.analysisMode);
+      const crmSlice = smartModeCrm ? Math.max(1, saveTarget) : 15;
+      const top = rankAll(cfg, fresh, facts, { keepExcluded: true, tieBreakers: phase4TieBreak }).filter((t) => !t.excluded).slice(0, crmSlice);
       await Promise.all(top.map(async (t) => {
         const i = fresh.indexOf(t.raw);
         try {
@@ -1071,9 +1119,13 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
     }
   }
   if (fresh.length) tracker.finish("score", `${faNum(rankAll(cfg, fresh, facts, rankOpts).length)} کاندید با امتیاز`);
-  let ranked = pipelineV2
-    ? filterRankedForV2Admission(cfg, rankAll(cfg, fresh, facts, { ...rankOpts, keepExcluded: true }))
-    : rankAll(cfg, fresh, facts, rankOpts);
+  const smartMode = isSmartDiscoveryAnalysisMode(cfg.discoveryRun?.analysisMode);
+  const rankedAll = rankAll(cfg, fresh, facts, { ...rankOpts, keepExcluded: true });
+  let ranked = smartMode
+    ? sortRankedForFinalistAdmission(filterRankedForSmartAdmission(cfg, rankedAll), phase4TieBreak)
+    : pipelineV2
+      ? filterRankedForV2Admission(cfg, rankedAll)
+      : rankAll(cfg, fresh, facts, rankOpts);
   if (phase3Check) {
     const before = ranked.length;
     ranked = ranked.filter((t) => !facts[fresh.indexOf(t.raw)]?.evidenceReview?.hardReject);
@@ -1088,9 +1140,50 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   rankedSnapshot = ranked;
   snapshotAiScored = aiScored;
   let pipelineEarlySaved = 0;
-  if (pipelineV2 && ranked.length && saveTarget > 0) {
+  if (smartMode && ranked.length && saveTarget > 0) {
+    const poolN = Math.min(ranked.length, Math.max(saveTarget, saveTarget * 2));
+    savedFinalists = ranked.slice(0, poolN);
+    try {
+      await runSitesSeoEnrich();
+      ranked = await patchRankedFacts(deps, ranked, requestId, buildOpts);
+      if (phase3Labels || phase3Check) {
+        ranked.forEach((t) => {
+          const i = fresh.indexOf(t.raw);
+          if (i >= 0) applyPhase3Facts(t.raw, t.facts, jobNeed, { labels: phase3Labels, check: phase3Check });
+        });
+      }
+      const finals = ranked.slice(0, saveTarget);
+      if (!(await overBudget()) && finals.length) {
+        const scored = await attachAiAnswers(deps, cfg, jobNeed, finals.map((t) => t.raw), log, requestId, {
+          jobId, signal, model: job.runModels?.scoring, maxStores: finals.length,
+          wallMs: discoveryScoreWallMs(finals.length),
+          onProgress: (done, total) => tracker.step("score", done, total, askLabel),
+        });
+        if (scored) aiScored = true;
+        else if (aiCriteria(cfg).length) log("هشدار: امتیازدهی هوشمند برای فینالیست‌ها کامل نشد");
+        restampLocal(finals);
+        for (const f of finals) {
+          const idx = ranked.findIndex((r) => r.raw.domain === f.raw.domain);
+          if (idx >= 0) ranked[idx] = f;
+        }
+        ranked = sortRankedForFinalistAdmission(ranked.filter((t) => !t.excluded), phase4TieBreak);
+        const phase2Scoring = (await readSetting(db, "discovery.seoInsightsPhase2")) === true;
+        if (await isScoringEngineV3Enabled(deps, cfg)) {
+          await attachScoreEngineV3ForRanked(deps, requestId, ranked.slice(0, saveTarget), cfg, { includeLegacyPhase2: phase2Scoring }).catch(() => undefined);
+        }
+      }
+    } catch (e) {
+      log(`مسیر کشف هوشمند: ${e instanceof Error ? e.message : "خطا"}؛ با امتیاز موجود ادامه می‌یابد`);
+    }
+    rankedSnapshot = ranked;
+    snapshotAiScored = aiScored;
+  }
+  if (pipelineV2 && ranked.length && saveTarget > 0 && !smartMode) {
     tracker.start("save", "ذخیرهٔ سریع نتایج معتبر");
-    const ins = await insertRanked(ranked, saveTarget);
+    const toSaveEarly = smartMode
+      ? sortRankedForFinalistAdmission(ranked.filter((t) => !t.excluded), phase4TieBreak)
+      : ranked;
+    const ins = await insertRanked(toSaveEarly, saveTarget);
     pipelineEarlySaved = ins.saved;
     if (pipelineEarlySaved > 0) {
       tracker.counts({ saved: pipelineEarlySaved, ranked: qualifiedCount, qualified: qualifiedCount });
@@ -1120,6 +1213,11 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
         else if (aiCriteria(cfg).length) log("هشدار: امتیازدهی هوشمند برای فینالیست‌ها کامل نشد؛ تطابق نیاز بدون پاسخ مدل باقی مانده است");
         restampLocal(finals);
         await refreshSavedRows(ranked, pipelineEarlySaved || saveTarget);
+        ranked = sortRankedForFinalistAdmission(ranked, phase4TieBreak);
+        const phase2Scoring = (await readSetting(db, "discovery.seoInsightsPhase2")) === true;
+        if (await isScoringEngineV3Enabled(deps, cfg)) {
+          await attachScoreEngineV3ForRanked(deps, requestId, finals, cfg, { includeLegacyPhase2: phase2Scoring }).catch(() => undefined);
+        }
       }
     } catch (e) {
       log(`تحلیل پس از ذخیرهٔ سریع: ${e instanceof Error ? e.message : "خطا"}؛ نتایج ذخیره‌شده حفظ شدند`);
@@ -1190,6 +1288,9 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
     tracker.pulse("save", pipelineEarlySaved, saveTarget, `${faNum(pipelineEarlySaved)} در صف · نهایی‌سازی پس از سئو`);
   }
   if (fresh.length) {
+    ranked = smartMode
+      ? sortRankedForFinalistAdmission(ranked.filter((t) => !t.excluded), phase4TieBreak)
+      : sortRankedForFinalistAdmission(ranked, phase4TieBreak);
     tracker.counts({ ranked: qualifiedCount, qualified: qualifiedCount });
     tracker.top(ranked.slice(0, 3).map((r) => ({ name: r.raw.name, domain: r.raw.domain, score: r.score })));
     await syncCost();
@@ -1274,14 +1375,20 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
     if (ranked.length) tracker.start("save", "ذخیره در صف تأیید");
     else tracker.skip("save", "کاندیدی برای ذخیره نبود");
     if (ranked.length) {
-      const ins = await insertRanked(ranked, saveTarget);
+      const toSave = smartMode
+        ? sortRankedForFinalistAdmission(ranked.filter((t) => !t.excluded), phase4TieBreak)
+        : ranked;
+      const ins = await insertRanked(toSave, saveTarget);
       savedCount = ins.saved;
       applySavedYields(ranked.slice(0, savedCount), phraseYields);
       if (savedCount > 0) tracker.counts({ saved: savedCount, ranked: qualifiedCount, qualified: qualifiedCount });
     }
   } else if (savedCount === 0 && ranked.length) {
     tracker.start("save", "ذخیره در صف تأیید");
-    const ins = await insertRanked(ranked, saveTarget);
+    const toSave = smartMode
+      ? sortRankedForFinalistAdmission(ranked.filter((t) => !t.excluded), phase4TieBreak)
+      : ranked;
+    const ins = await insertRanked(toSave, saveTarget);
     savedCount = ins.saved;
     applySavedYields(ranked.slice(0, savedCount), phraseYields);
     if (savedCount > 0) {

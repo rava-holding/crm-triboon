@@ -150,7 +150,10 @@ export function parseDiscoveryRunMeta(raw: unknown): DiscoveryRunMeta | undefine
   const goalLabel = typeof o.goalLabel === "string" ? o.goalLabel.slice(0, 80) : undefined;
   const scoringEngineVersion = o.scoringEngineVersion === "v3" || o.scoringEngineVersion === "legacy" ? o.scoringEngineVersion : undefined;
   const scoringV3 = o.scoringV3 && typeof o.scoringV3 === "object" ? (o.scoringV3 as import("./scoring-engine-v3-config").ScoringV3RunSnapshot) : undefined;
-  const analysisMode = o.analysisMode === "fast" || o.analysisMode === "standard" || o.analysisMode === "professional" ? o.analysisMode : undefined;
+  const analysisMode =
+    o.analysisMode === "fast" || o.analysisMode === "standard" || o.analysisMode === "professional" || o.analysisMode === "smart"
+      ? o.analysisMode
+      : undefined;
   const analysisExecution = o.analysisExecution && typeof o.analysisExecution === "object"
     ? (o.analysisExecution as import("./discovery-analysis-mode").DiscoveryAnalysisExecution)
     : undefined;

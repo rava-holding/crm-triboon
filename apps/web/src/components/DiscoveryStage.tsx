@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { AlertCircle, Check, ChevronDown, FileSearch, Globe, GitMerge, History, Inbox, FlaskConical, Link2, Loader2, Minus, Radar, Sparkles, X } from "lucide-react";
-import { DISCOVERY_STAGES, DISCOVERY_STAGE_LABELS, SEO_INSIGHT_TRACKS, SEO_INSIGHT_TRACK_LABELS, discoveryRadarMetrics, discoveryStageUserHint, discoveryStagesSequentialGate, discoverySupplyMetrics, effectiveSeoInsightTrackState, faNum, fmtUsdExact, formatJobSearchCredits, normalizeProgress, type DiscoveryStage, type JobProgress, type JobProgressRunContext, type StageProgress } from "@triboon/shared";
+import { DISCOVERY_STAGES, DISCOVERY_STAGE_LABELS, SEO_INSIGHT_TRACKS, SEO_INSIGHT_TRACK_LABELS, discoveryProgressStageLabel, discoveryProgressStageOrder, discoveryRadarMetrics, discoveryStageUserHint, discoveryStagesSequentialGate, discoverySupplyMetrics, effectiveSeoInsightTrackState, faNum, fmtUsdExact, formatJobSearchCredits, normalizeProgress, type DiscoveryStage, type JobProgress, type JobProgressRunContext, type StageProgress } from "@triboon/shared";
 import { CountUp, HoverTip, ScoreRing, colorFor } from "./ui";
 import { sourceLabel } from "../lib/scoring";
 
@@ -86,14 +86,15 @@ function nodeHint(st: StageProgress, stage?: DiscoveryStage): string | null {
   return null;
 }
 
-function Node({ stage, st, selected, onSelect, reduce, index, runContext, aiHeavy }: { stage: DiscoveryStage; st: StageProgress; selected: boolean; onSelect: () => void; reduce: boolean; index: number; runContext?: JobProgressRunContext; aiHeavy?: boolean }) {
+function Node({ stage, st, selected, onSelect, reduce, index, runContext, aiHeavy, smartRun }: { stage: DiscoveryStage; st: StageProgress; selected: boolean; onSelect: () => void; reduce: boolean; index: number; runContext?: JobProgressRunContext; aiHeavy?: boolean; smartRun?: boolean }) {
+  const stageTitle = discoveryProgressStageLabel(stage, !!smartRun);
   const Icon = ICONS[stage];
   const hint = nodeHint(st, stage);
   const incomplete = stageLooksIncomplete(stage, st);
   const donePartial = st.state === "done" && incomplete;
   const tone = donePartial ? "border-gold/50 bg-gold/12 text-gold-deep" : st.state === "done" ? "border-growth bg-growth/15 text-growth-deep" : st.state === "failed" ? "border-rose-soft bg-rose-soft/15 text-rose-deep" : st.state === "active" ? "border-vio bg-vio/10 text-vio" : st.state === "skipped" ? "border-dashed border-navy/20 text-mist/70" : "border-navy/15 text-mist/60";
   return (
-    <button type="button" onClick={onSelect} aria-pressed={selected} aria-label={`${DISCOVERY_STAGE_LABELS[stage]}: ${st.detail ?? st.state}`} className="group relative z-10 flex w-full min-w-0 flex-col items-center gap-1 outline-none">
+    <button type="button" onClick={onSelect} aria-pressed={selected} aria-label={`${stageTitle}: ${st.detail ?? st.state}`} className="group relative z-10 flex w-full min-w-0 flex-col items-center gap-1 outline-none">
       <HoverTip text={discoveryStageUserHint(stage, runContext)} side="top" arrow>
       <motion.span
         animate={st.state === "failed" && !reduce ? { x: [0, -4, 4, -3, 3, 0], opacity: 1, scale: 1 } : { x: 0, opacity: 1, scale: 1 }} transition={{ duration: 0.45, delay: st.state === "failed" ? 0 : index * 0.05 }}
@@ -120,7 +121,7 @@ function Node({ stage, st, selected, onSelect, reduce, index, runContext, aiHeav
       </HoverTip>
       <span className={`flex max-w-full items-center justify-center gap-0.5 truncate text-[10.5px] font-extrabold transition-colors ${st.state === "active" ? "text-navy-deep" : st.state === "pending" || st.state === "skipped" ? "text-mist" : "text-navy"}`}>
         {aiHeavy ? <Sparkles size={10} className="shrink-0 text-vio" aria-hidden /> : null}
-        <span className="truncate">{DISCOVERY_STAGE_LABELS[stage]}{incomplete ? " · ناقص" : ""}</span>
+        <span className="truncate">{stageTitle}{incomplete ? " · ناقص" : ""}</span>
       </span>
       <AnimatePresence mode="wait" initial={false}>
         {hint && <motion.span key={hint} initial={reduce ? false : { opacity: 0, y: 3 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.2 }}
@@ -442,7 +443,7 @@ function Detail({
     >
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
         {st.state === "active" ? <Loader2 size={12} className="shrink-0 animate-spin text-vio" aria-hidden /> : null}
-        <h5 className="text-[11.5px] font-black text-navy-deep">{DISCOVERY_STAGE_LABELS[stage]}</h5>
+        <h5 className="text-[11.5px] font-black text-navy-deep">{discoveryProgressStageLabel(stage, runContext?.analysisMode === "smart")}</h5>
         <span
           className={`rounded-full px-1.5 py-px text-[9px] font-extrabold ${st.state === "done" ? "bg-growth/15 text-growth-deep" : st.state === "failed" ? "bg-rose-soft/15 text-rose-deep" : st.state === "active" ? "bg-vio/10 text-vio" : "bg-navy/6 text-mist"}`}
         >
@@ -510,7 +511,12 @@ export function DiscoveryStage({ job, onCancel, cancelling, metricsInParent = fa
   const keys = useMemo(() => [...new Set([...(job.planned ?? []), ...runs.keys()])], [job.planned, runs]);
   if (!p) return null;
 
-  const visible = DISCOVERY_STAGES.filter((s) => p.stages[s].state !== "skipped");
+  const smartRun = p.runContext?.analysisMode === "smart";
+  const stageOrder = discoveryProgressStageOrder(smartRun);
+  const visible = stageOrder.filter((s) => {
+    if (smartRun && s === "insights") return false;
+    return p.stages[s].state !== "skipped";
+  });
   const stageView = discoveryStagesSequentialGate(p.stages, visible);
   const active = visible.find((s) => stageView[s].state === "active");
   const lastTouched = [...visible].reverse().find((s) => stageView[s].state !== "pending");
@@ -629,7 +635,7 @@ export function DiscoveryStage({ job, onCancel, cancelling, metricsInParent = fa
                     {st.state === "active" && !reduce && <span className="absolute inset-y-0 w-1/3 rounded-full bg-vio/60" style={{ animation: "indeterminate 1.4s ease-in-out infinite" }} />}
                   </span>
                 )}
-                <Node stage={s} index={i} st={st} selected={shown === s} reduce={reduce} runContext={p.runContext} aiHeavy={s === "score" || s === "insights" || s === "enrich"} onSelect={() => setPinned(pinned === s ? null : s)} />
+                <Node stage={s} index={i} st={st} selected={shown === s} reduce={reduce} runContext={p.runContext} smartRun={smartRun} aiHeavy={s === "score" || s === "insights" || s === "enrich"} onSelect={() => setPinned(pinned === s ? null : s)} />
               </li>
             );
           })}

@@ -89,8 +89,12 @@ export interface JobCostDetail {
   searchCredits: number;
   /** اعتبار جست‌وجوی وب برای کشف تأمین‌کننده (purpose=discovery) */
   searchCreditsDiscovery?: number;
+  /** بک‌لینک اولیهٔ کشف (purpose=discovery_backlink) */
+  searchCreditsDiscoveryBacklink?: number;
   /** اعتبار جست‌وجوی وب برای بک‌لینک و رپورتاژ (purpose=seo) */
   searchCreditsSeo?: number;
+  /** Serper تحلیل انتخابی Off-page (purpose=enrichment_offpage) */
+  searchCreditsEnrichmentOffpage?: number;
   /** جست‌وجوی تحلیل تکمیلی (purpose=seo_insights) */
   searchCreditsSeoInsights?: number;
   /** ردیف‌های cache_hit در search_usage همین job */

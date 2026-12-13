@@ -37,7 +37,7 @@ describe("synthetic discovery cost ordering", () => {
   });
 
   it("enforceModeCostOrdering fixes inverted inputs", () => {
-    const fixed = enforceModeCostOrdering({ fast: 0.2, standard: 0.15, professional: 0.1 });
+    const fixed = enforceModeCostOrdering({ fast: 0.2, standard: 0.15, professional: 0.1, smart: 0.05 });
     expect(fixed.fast).toBeLessThan(fixed.standard);
     expect(fixed.standard).toBeLessThan(fixed.professional);
   });

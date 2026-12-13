@@ -478,6 +478,18 @@ async function buildHtmlSections(
   }
 
   if (!home || !home.html) return { error: home ? `صفحهٔ اصلی HTTP ${home.status}` : "صفحهٔ اصلی در دسترس نبود" };
+  const registryEarly = await loadSeoToolRegistry(deps);
+  if (isToolEnabled(registryEarly, "playwright_render") && home.html.length < 2800 && !home.fromCache) {
+    try {
+      const { renderHtml } = await import("../lib/render");
+      const rendered = await renderHtml(home.url, { timeoutMs: 25_000 });
+      if (rendered?.html && rendered.html.length > home.html.length) {
+        home = { ...home, html: rendered.html.slice(0, 1_500_000) };
+      }
+    } catch {
+      /* رندر اختیاری */
+    }
+  }
   const internal = parseInternalSeo(home.html, home.url);
   const robots = robotsBundle
     ? (robotsEval

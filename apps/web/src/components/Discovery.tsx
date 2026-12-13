@@ -1,12 +1,12 @@
 import { motion } from "framer-motion";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { useNavigate, useSearchParams, Link } from "react-router";
-import { ArrowLeftRight, BarChart3, ChevronDown, CircleAlert, Pencil, Bookmark, CalendarClock, Check, CheckCheck, ClipboardList, Globe, EyeOff, ListChecks, ListPlus, Loader2, LogOut, Package, Radar, RefreshCw, Search, Undo2, Users, Wallet, X } from "lucide-react";
+import { ArrowLeftRight, BarChart3, ChevronDown, CircleAlert, Pencil, Bookmark, CalendarClock, Check, CheckCheck, ClipboardList, Globe, EyeOff, ListChecks, ListPlus, Loader2, LogOut, Package, Radar, RefreshCw, Search, SlidersHorizontal, Undo2, Users, Wallet, X } from "lucide-react";
 import { type DiscoveryMenuItem } from "./DiscoveryResultMenu";
 import { UnpipelineModal } from "./UnpipelineModal";
 import { PRIORITY_LABELS, stageById, isActivePipelineLead, faNum, requestInfoGap, fmtShort, formatJalali, isoToJalali, aiCriteria, compareDiscoveryByRunRank, compareDiscoveryBySalesOpportunity, discoveryOriginSortTier, defaultScoringConfig, DISCOVERY_DEFAULT_QUERY_COUNT, DISCOVERY_MAX_QUERIES, DISCOVERY_RANK_LABELS, DISCOVERY_ORIGIN_FILTER_LABEL,
-  DISCOVERY_ORIGIN_FILTER_HINT, hasDiscoveryNeedEvidence, mergeDiscoveryRunIntoOverrides, squashKey, type BarterEligibilityStatus, type DiscoveryActiveOwner, type DiscoveryAnalysisMode, type DiscoveryGoalId, type DiscoveryJobHistoryItem, type DiscoveryLandingDto, type DiscoveryRunFeedItem, type BarterOrg, type BreakdownItem, type CandidateOrigin, type JobCostDetail, type JobProgress, type CandidateDto, type CompanyProfileDto, type RequestDetailDto, type RequestItemDto, type ScoringOverrides, type SeoAnalysisReport, type SeoBrokenLinkCheckField, type SeoDiscoveryScores, type SeoFacts, type SeoOpenPageScoreField, type SmartSalesRecommendation } from "@triboon/shared";
+  DISCOVERY_ORIGIN_FILTER_HINT, breakdownSupportsLiveScoring, hasDiscoveryNeedEvidence, mergeDiscoveryRunIntoOverrides, squashKey, type BarterEligibilityStatus, type DiscoveryActiveOwner, type DiscoveryAnalysisMode, type DiscoveryGoalId, type DiscoveryJobHistoryItem, type DiscoveryLandingDto, type DiscoveryRunFeedItem, type BarterOrg, type BreakdownItem, type CandidateOrigin, type JobCostDetail, type JobProgress, type CandidateDto, type CompanyProfileDto, type RequestDetailDto, type RequestItemDto, type ScoringOverrides, type SeoAnalysisReport, type SeoBrokenLinkCheckField, type SeoDiscoveryScores, type SeoFacts, type SeoOpenPageScoreField, type SmartSalesRecommendation } from "@triboon/shared";
 import { api, ApiError } from "../lib/api";
 import { DISCOVERY_FEED_PREVIEW_RUNS } from "../lib/discovery-feed-preview";
 import { useConfirm } from "./ConfirmDialog";
@@ -38,6 +38,7 @@ import { DiscoveryShortageModal } from "./DiscoveryShortageModal";
 import { shouldAutoOpenShortageModal, type ShortageJobView } from "@triboon/shared";
 import { SupplierIntelligenceProfile } from "./supplier-intelligence/SupplierIntelligenceProfile";
 import { DiscoverySupplierCard } from "./DiscoverySupplierCard";
+import { DiscoveryLiveScoringPanel, type LiveScoringCandidate } from "./DiscoveryLiveScoringPanel";
 
 type WebCand = WebState["candidates"][number];
 type AddedCand = WebState["added"][number];
@@ -197,6 +198,15 @@ export default function Discovery() {
   const [profileId, setProfileIdState] = useState<number | null>(() => { try { return Number(localStorage.getItem("discovery.profile")) || null; } catch { return null; } });
   const setProfileId = (id: number) => { setProfileIdState(id); try { localStorage.setItem("discovery.profile", String(id)); } catch { /* ذخیره‌سازی در دسترس نیست */ } };
   const [overrides, setOverrides] = useState<ScoringOverrides>(emptyOverrides);
+  const [livePanelOpen, setLivePanelOpen] = useState(false);
+  const [liveView, setLiveView] = useState<{ scores: Map<number, number | null>; reasons: Map<number, string>; order: number[] }>(() => ({
+    scores: new Map(),
+    reasons: new Map(),
+    order: [],
+  }));
+  const onLiveViewChange = useCallback((view: { scores: Map<number, number | null>; reasons: Map<number, string>; order: number[] }) => {
+    setLiveView(view);
+  }, []);
   const eff = useEffectiveConfig(profileId, overrides);
   const cands = useQuery({
     queryKey: ["requests", requestId, "candidates", debounced, eff.profile?.id, eff.profile?.version, JSON.stringify(overrides)],
@@ -245,6 +255,20 @@ export default function Discovery() {
       discoveryScores: cand.discoveryScores ?? null,
       seoFacts: cand.seoFacts,
     };
+  }, [web.data?.candidates]);
+  const liveScoringCandidates = useMemo((): LiveScoringCandidate[] => {
+    return (web.data?.candidates ?? [])
+      .filter((c) => breakdownSupportsLiveScoring(c.breakdown))
+      .map((c) => ({
+        id: c.id,
+        name: c.name,
+        domain: c.domain,
+        source: c.source,
+        breakdown: c.breakdown,
+        seoAnalysis: c.seoAnalysis,
+        discoveryScores: c.discoveryScores ?? null,
+        seoFacts: c.seoFacts,
+      }));
   }, [web.data?.candidates]);
   const { items, displayCounts } = useMemo(() => {
     const have = new Set<string>();
@@ -338,8 +362,20 @@ export default function Discovery() {
       return b.score - a.score;
     });
     const sortedRejected = [...rejectedWeb].sort((a, b) => b.score - a.score);
-    return { items: [...sortable, ...sortedRejected], displayCounts };
-  }, [web.data?.job?.status, web.data?.candidates, web.data?.added, web.data?.rejected, web.data?.hidden, web.data?.features, web.data?.job?.extras, cands.data, debounced, originFilter, jobFilter, sortMode, barterFilter, eff.config?.discoveryRun]);
+    let ordered = sortable;
+    if (livePanelOpen && liveView.order.length) {
+      const rank = new Map(liveView.order.map((id, i) => [id, i]));
+      ordered = [...sortable].sort((a, b) => {
+        const ai = a.kind === "web" ? rank.get(a.c.id) : undefined;
+        const bi = b.kind === "web" ? rank.get(b.c.id) : undefined;
+        if (ai != null && bi != null) return ai - bi;
+        if (ai != null) return -1;
+        if (bi != null) return 1;
+        return 0;
+      });
+    }
+    return { items: [...ordered, ...sortedRejected], displayCounts };
+  }, [web.data?.job?.status, web.data?.candidates, web.data?.added, web.data?.rejected, web.data?.hidden, web.data?.features, web.data?.job?.extras, cands.data, debounced, originFilter, jobFilter, sortMode, barterFilter, eff.config?.discoveryRun, livePanelOpen, liveView.order]);
 
   // ردیف‌های اضافه‌شده به پایپ‌لاین قابل انتخاب نیستند
   const selectable = useMemo(() => {
@@ -705,7 +741,22 @@ export default function Discovery() {
                         <span><Combobox value={String(requestId ?? "")} ariaLabel="تغییر نیاز" placeholder="انتخاب نیاز" onChange={pick} options={needOptions} iconTrigger={<ArrowLeftRight size={14} />} /></span>
                       </HoverTip>
                     )}
-                    <ScoringRunPanel profileId={profileId} onProfile={setProfileId} overrides={overrides} onOverrides={setOverrides} requestTitle={r?.title} previewCandidate={scoringPreviewCandidate} scoringEngineV3={web.data?.features?.scoringEngineV3} />
+                    {liveScoringCandidates.length > 0 && (
+                      <HoverTip text="معیارهای امتیاز (زنده)">
+                        <button
+                          type="button"
+                          aria-label="معیارهای امتیاز"
+                          aria-pressed={livePanelOpen}
+                          onClick={() => setLivePanelOpen((o) => !o)}
+                          className={`grid size-8 place-items-center rounded-full transition ${livePanelOpen ? "bg-vio text-ink" : "bg-surface text-mist hover:bg-vio hover:text-ink"}`}
+                        >
+                          <SlidersHorizontal size={14} />
+                        </button>
+                      </HoverTip>
+                    )}
+                    {liveScoringCandidates.length === 0 && (
+                      <ScoringRunPanel profileId={profileId} onProfile={setProfileId} overrides={overrides} onOverrides={setOverrides} requestTitle={r?.title} previewCandidate={scoringPreviewCandidate} scoringEngineV3={web.data?.features?.scoringEngineV3} />
+                    )}
                     {r && (
                       <HoverTip align="end" text="صفحهٔ پیگیری نیاز">
                         <Link to={`/request/${r.id}`} aria-label="صفحهٔ پیگیری نیاز" className="grid size-8 place-items-center rounded-full bg-surface text-mist transition hover:bg-vio hover:text-ink"><ClipboardList size={14} /></Link>
@@ -852,7 +903,8 @@ export default function Discovery() {
               }
             />
           ) : (
-          <div className="grid gap-2.5 md:grid-cols-2 xl:grid-cols-3">
+          <div className="flex flex-col gap-3 lg:flex-row lg:items-start">
+            <div className="flex min-w-0 flex-1 flex-col gap-1.5">
             {items.map((it) => {
               const on = picked.has(it.key);
               const inPipe = pipelineStage(it);
@@ -907,9 +959,21 @@ export default function Discovery() {
                   interactive={cardInteractive}
                   onToggleSelect={() => toggle(it.key)}
                   onOpen={openResultCard}
+                  liveScore={it.kind === "web" && livePanelOpen ? liveView.scores.get(it.c.id) ?? null : undefined}
+                  liveReason={it.kind === "web" && livePanelOpen ? liveView.reasons.get(it.c.id) ?? null : undefined}
                 />
               );
             })}
+            </div>
+            {livePanelOpen && (
+              <DiscoveryLiveScoringPanel
+                open={livePanelOpen}
+                onOpenChange={setLivePanelOpen}
+                cfg={eff.config}
+                candidates={liveScoringCandidates}
+                onLiveViewChange={onLiveViewChange}
+              />
+            )}
           </div>
           )}
         </>
@@ -1191,15 +1255,15 @@ function WebDiscovery({
   const modelsBody = (m: { scoring?: string; profile?: string } = runModels) => (m.scoring || m.profile ? { models: m } : {});
   /** تعداد نتیجهٔ همین اجرا (مودال هزینه)؛ ذخیره نمی‌شود و هر بار به ۱۰ برمی‌گردد */
   const [resultCount, setResultCount] = useState(RESULT_COUNT_DEFAULT);
-  /** حالت کشف فقط با انتخاب کاربر در مودال عوض می‌شود؛ پیش‌فرض همیشه «سریع» است (نه تنظیمات پروفایل). */
-  const [analysisMode, setAnalysisMode] = useState<DiscoveryAnalysisMode>("fast");
+  /** کشف جدید فقط «کشف هوشمند» است. */
+  const [analysisMode, setAnalysisMode] = useState<DiscoveryAnalysisMode>("smart");
   const [shortageJob, setShortageJob] = useState<ShortageJobView | null>(null);
   const [shortageOpen, setShortageOpen] = useState(false);
   const [continueFromJobId, setContinueFromJobId] = useState<number | null>(null);
   /** تعداد نتیجه و حالت کشف فقط برای یک اجرا است — با عوض شدن نیاز به ۱۰ / سریع برمی‌گردد */
   useEffect(() => {
     setResultCount(RESULT_COUNT_DEFAULT);
-    setAnalysisMode("fast");
+    setAnalysisMode("smart");
     setPlan(null);
     setFixModels(false);
     setContinueFromJobId(null);
@@ -1251,7 +1315,7 @@ function WebDiscovery({
       setContinueFromJobId(null);
       setShortageOpen(false);
       setResultCount(RESULT_COUNT_DEFAULT);
-      setAnalysisMode("fast");
+      setAnalysisMode("smart");
       return qc.invalidateQueries({ queryKey: ["discovery", requestId] });
     },
     onError: (e) => {
@@ -1289,9 +1353,9 @@ function WebDiscovery({
     mutationFn: async () => {
       setContinueFromJobId(null);
       setResultCount(RESULT_COUNT_DEFAULT);
-      setAnalysisMode("fast");
+      setAnalysisMode("smart");
       await resetPhrasesForFreshDiscovery();
-      return api<DiscoveryPlanDto>(`/discovery/${requestId}/plan`, { method: "POST", body: planBody({ resultCount: RESULT_COUNT_DEFAULT, analysisMode: "fast" }) });
+      return api<DiscoveryPlanDto>(`/discovery/${requestId}/plan`, { method: "POST", body: planBody({ resultCount: RESULT_COUNT_DEFAULT, analysisMode: "smart" }) });
     },
     onSuccess: (p) => {
       if (p.queries?.length) setQueryText(p.queries.join("\n"));
@@ -1630,7 +1694,7 @@ function WebDiscovery({
         onViewResults={() => { closeShortage(); onScrollToResults(); }}
         onContinueFill={shortageJob ? () => fillGapPrepare.mutate(shortageJob.id) : undefined}
       />
-      <DiscoveryPlanModal plan={plan} focusModels={fixModels} starting={start.isPending} phrases={phrases} onSavePhrases={savePhrasesAndReplan} onClose={() => { if (!start.isPending) { phraseAiGen.current++; setPlan(null); setFixModels(false); setContinueFromJobId(null); setResultCount(RESULT_COUNT_DEFAULT); setAnalysisMode("fast"); } }} onSubmitAnswers={saveBrief} onChangeModels={changeModels} onChangeMode={changeAnalysisMode} onStart={({ acceptedUsd, force }) => start.mutate({ force, acceptedUsd })} />
+      <DiscoveryPlanModal plan={plan} focusModels={fixModels} starting={start.isPending} phrases={phrases} onSavePhrases={savePhrasesAndReplan} onClose={() => { if (!start.isPending) { phraseAiGen.current++; setPlan(null); setFixModels(false); setContinueFromJobId(null); setResultCount(RESULT_COUNT_DEFAULT); setAnalysisMode("smart"); } }} onSubmitAnswers={saveBrief} onChangeModels={changeModels} onChangeMode={changeAnalysisMode} onStart={({ acceptedUsd, force }) => start.mutate({ force, acceptedUsd })} />
 
       <Modal open={editOpen} onClose={() => setEditOpen(false)} label="ویرایش عبارت‌های جست‌وجو">
         <div className="space-y-4">

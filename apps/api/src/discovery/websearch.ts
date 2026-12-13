@@ -37,7 +37,7 @@ export function hitsToShops(hits: WebHit[], source: string, query?: string): Fou
 
 /** جست‌وجوی خام (بدون پیشوند «خرید») با API رسمی؛ خروجی لینک و عنوان. */
 export interface SearchMeta {
-  purpose?: "seo" | "seo_insights" | "discovery" | "test";
+  purpose?: "seo" | "seo_insights" | "discovery" | "discovery_backlink" | "enrichment_offpage" | "test";
   requestId?: number | null;
   jobId?: number | null;
   excludeDomains?: string[];

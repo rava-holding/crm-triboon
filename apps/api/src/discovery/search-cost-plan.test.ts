@@ -30,6 +30,20 @@ describe("planned search credits", () => {
     expect(plan.serper).toBe((plan.offpage + plan.visibility + plan.brand) * 2);
   });
 
+  it("smart mode budgets initial backlink serper credits per finalist", () => {
+    const exec = resolveDiscoveryAnalysisExecution("smart", 10);
+    const plan = plannedSearchCredits({
+      googleSource: true,
+      googlePhrases: 8,
+      maxResults: 10,
+      exec,
+      openPageRankConfigured: false,
+      analysisMode: "smart",
+    });
+    expect(plan.discoveryBacklink).toBe(30);
+    expect(plan.discovery).toBe(8);
+  });
+
   it("fast mode does not invent serper credits", () => {
     const exec = resolveDiscoveryAnalysisExecution("fast", 5);
     const plan = plannedSearchCredits({

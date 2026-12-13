@@ -110,6 +110,15 @@ describe("passesProductRelevanceGate / scoreCandidate", () => {
     expect(scoreCandidate(cfg, f).excluded).toBe(false);
   });
 
+  it("کشف هوشمند: ai روشن و بدون پاسخ مدل از گیت رد می‌شود", () => {
+    const smartCfg = {
+      ...cfg,
+      discoveryRun: { analysisMode: "smart" as const },
+    };
+    const f: CandidateFacts = { name: "فروشگاه", domain: "s.ir", sources: ["google"], searchedSources: 2, evidenceTextMatch: 0.7 };
+    expect(passesProductRelevanceGate(smartCfg, f)).toBe(false);
+  });
+
   it("فروشنده وب بدون کاتالوگ و بدون مدل: مانند قبل حذف نمی‌شود", () => {
     const f: CandidateFacts = { name: "فروشگاه", domain: "s.ir", sources: ["google"], searchedSources: 2 };
     expect(scoreCandidate(cfg, f).excluded).toBe(false);

@@ -165,7 +165,8 @@ export async function estimateDiscovery(deps: AppDeps, requestId: number, cfg: S
     }
     try { expected += (await collectInternalCandidates(deps, { requestId, cfg })).raws.length; } catch { /* برآورد بدون داخلی‌ها */ }
     expected = Math.min(expected, cfg.maxResults, 120, deepCap);
-    if (pipelineV2 && insightsCap != null) expected = Math.min(expected, insightsCap);
+    if (pipelineV2 && insightsCap != null && rawExec?.mode !== "smart") expected = Math.min(expected, insightsCap);
+    if (rawExec?.mode === "smart") expected = Math.min(expected, cfg.maxResults);
     deepCount = expected;
     const scoreN = Math.max(1, expected);
     const sModel = opts.scoringModel ?? ai.model;
@@ -250,12 +251,14 @@ export async function estimateDiscovery(deps: AppDeps, requestId: number, cfg: S
   const usdPerCredit = Number.isFinite(tariff) && tariff > 0 ? tariff : null;
   const oprOn = !!(await readSecret(deps, "seo.openPageRankKey"));
   const execForCost = analysisExecutionClampPaidSeo(rawExec ?? undefined) ?? rawExec;
+  const analysisMode = rawExec?.mode ?? resolveCurrentAnalysisMode(cfg);
   const credits = plannedSearchCredits({
     googleSource: !!cfg.sources.google,
     googlePhrases,
     maxResults: cfg.maxResults,
     exec: execForCost,
     openPageRankConfigured: oprOn,
+    analysisMode,
   });
   const addUsd = (step: string, label: string, usd: number) => {
     if (!(usd > 0)) return;
@@ -263,7 +266,10 @@ export async function estimateDiscovery(deps: AppDeps, requestId: number, cfg: S
   };
   if (usdPerCredit) {
     addUsd("search_discovery", "جست‌وجوی گوگل عبارت‌ها", credits.discovery * usdPerCredit);
-    addUsd("search_offpage", "آف‌پیج و بک‌لینک", credits.offpage * usdPerCredit);
+    if (credits.discoveryBacklink > 0) {
+      addUsd("search_discovery_backlink", "بک‌لینک و رپورتاژ اولیهٔ کشف هوشمند", credits.discoveryBacklink * usdPerCredit);
+    }
+    addUsd("search_offpage", "آف‌پیج و بک‌لینک (سئوی خودکار)", credits.offpage * usdPerCredit);
     addUsd("search_visibility", "دیده شدن در گوگل", credits.visibility * usdPerCredit);
     addUsd("search_brand", "جست‌وجوی برند", credits.brand * usdPerCredit);
     addUsd("search_retry", "حاشیهٔ یک تلاش مجدد جست‌وجو", credits.retry * usdPerCredit);

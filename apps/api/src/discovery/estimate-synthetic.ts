@@ -25,19 +25,22 @@ export type SyntheticCostInput = {
 export function searchUsdFromCredits(credits: PlannedSearchCredits, usdPerCredit: number | null, oprReserveUsd: number): number {
   if (!usdPerCredit) return oprReserveUsd;
   return (
-    (credits.discovery + credits.offpage + credits.visibility + credits.brand + credits.retry) * usdPerCredit + oprReserveUsd
+    (credits.discovery + credits.discoveryBacklink + credits.offpage + credits.visibility + credits.brand + credits.retry) *
+      usdPerCredit +
+    oprReserveUsd
   );
 }
 
 function aiUsdForExec(input: SyntheticCostInput, exec: DiscoveryAnalysisExecution): number {
   const { maxResults, enrichTop, scoringUsdPerCall, profileUsdPerCall, insightUsdPerPass, seoInsightsOn } = input;
-  const insights = Math.min(maxResults, exec.insightsTarget);
+  const insights =
+    exec.mode === "smart" ? maxResults : Math.min(maxResults, exec.insightsTarget);
   const scoreN = Math.max(1, insights);
   let ai = input.queryGenUsd + input.aiSearchUsd + scoringUsdPerCall * scoreN;
   const profileCalls =
     enrichTop > 0 ? Math.min(scoreN, maxResults, enrichTop, insights) : 0;
   ai += profileUsdPerCall * profileCalls;
-  if (seoInsightsOn && insights > 0) {
+  if (seoInsightsOn && insights > 0 && exec.mode !== "smart") {
     const pageMult = exec.multiPageOnPage ? Math.min(8, Math.max(1, exec.multiPageMax)) : 1;
     ai += insightUsdPerPass * insights * pageMult;
     if (exec.professionalSalesBrief) ai += insightUsdPerPass * 0.75 * insights;
@@ -71,12 +74,13 @@ export function syntheticTypicalUsdForMode(mode: DiscoveryAnalysisMode, input: S
   return Math.round((search + ai) * 1e4) / 1e4;
 }
 
-/** ترتیب منطقی سریع ≤ استاندارد ≤ حرفه‌ای روی برآورد سبک (بدون DB) */
+/** ترتیب منطقی سریع ≤ استاندارد ≤ حرفه‌ای روی برآورد سبک (بدون DB). کشف هوشمند کف مصنوعی ندارد. */
 export function enforceModeCostOrdering(totals: Record<DiscoveryAnalysisMode, number>): Record<DiscoveryAnalysisMode, number> {
   const fast = Math.max(0, totals.fast);
   const standard = Math.max(totals.standard, fast + 0.008);
   const professional = Math.max(totals.professional, standard + 0.028);
-  return { fast, standard, professional };
+  const smart = Math.max(0, totals.smart);
+  return { fast, standard, professional, smart };
 }
 
 export function syntheticOrderedTotals(input: SyntheticCostInput): Record<DiscoveryAnalysisMode, number> {
@@ -84,6 +88,7 @@ export function syntheticOrderedTotals(input: SyntheticCostInput): Record<Discov
     fast: syntheticTypicalUsdForMode("fast", input),
     standard: syntheticTypicalUsdForMode("standard", input),
     professional: syntheticTypicalUsdForMode("professional", input),
+    smart: syntheticTypicalUsdForMode("smart", input),
   };
   return enforceModeCostOrdering(raw);
 }
@@ -97,6 +102,7 @@ export function applyDiscoveryModeTypicalFloor(
   formulaSearchUsd: number,
 ): number {
   const round = (n: number) => Math.round(n * 1e4) / 1e4;
+  if (mode === "smart") return round(Math.max(typical, ordered.smart));
   if (mode === "fast") return round(Math.max(typical, ordered.fast));
   if (mode === "standard") return round(Math.max(typical, ordered.standard, ordered.fast + 0.008));
   const stdSynthetic = syntheticTypicalUsdForMode("standard", input);
@@ -115,5 +121,5 @@ export function applyDiscoveryModeTypicalFloor(
 
 export function resolveCurrentAnalysisMode(cfg: ScoringConfig): DiscoveryAnalysisMode {
   const m = cfg.discoveryRun?.analysisMode;
-  return m === "fast" || m === "standard" || m === "professional" ? m : "fast";
+  return m === "fast" || m === "standard" || m === "professional" || m === "smart" ? m : "smart";
 }

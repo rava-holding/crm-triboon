@@ -126,6 +126,7 @@ export function passesProductRelevanceGate(cfg: ScoringConfig, f: CandidateFacts
   // بدون ai فعال، نبود/نادیده‌گیری امتیاز = عبور legacy تا زمان امتیازدهی یا سیاست بعدی.
   const aiEnabled = cfg.criteria.some((c) => c.enabled && c.kind === "ai");
   if (aiEnabled && ai != null) return ai >= AI_RELEVANCE_VOUCH_MIN;
+  if (aiEnabled && ai == null && cfg.discoveryRun?.analysisMode === "smart") return false;
   return true;
 }
 

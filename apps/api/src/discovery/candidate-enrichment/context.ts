@@ -1,6 +1,5 @@
 import { eq } from "drizzle-orm";
 import {
-  ENRICHMENT_DISCOVERY_ALIGNED_BILLING,
   type DiscoveryAnalysisExecution,
   type EnrichmentContextInput,
   type SeoAnalysisReport,
@@ -76,7 +75,7 @@ export async function loadEnrichmentContext(deps: AppDeps, row: CandidateRow): P
       aiProfileEnabled,
       usdPerSearchCredit: budgetPolicy.usdPerSearchCredit,
       discoveryExecution,
-      discoveryAlignedBilling: ENRICHMENT_DISCOVERY_ALIGNED_BILLING && !!discoveryExecution,
+      discoveryAlignedBilling: false,
     },
   };
 }

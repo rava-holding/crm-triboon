@@ -60,6 +60,11 @@ export function filterRankedForV2Admission(cfg: ScoringConfig, ranked: Ranked[])
   return ranked.filter((t) => passesQualifyMinScoreAdmission(cfg, t, true));
 }
 
+/** کشف هوشمند: بدون defer AI؛ فقط امتیاز و گیت محصول. */
+export function filterRankedForSmartAdmission(cfg: ScoringConfig, ranked: Ranked[]): Ranked[] {
+  return ranked.filter((t) => !t.excluded && t.score >= cfg.minScore);
+}
+
 function withoutHardReject(ranked: Ranked[]): Ranked[] {
   return ranked.filter((t) => !t.facts?.evidenceReview?.hardReject);
 }

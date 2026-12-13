@@ -10,6 +10,16 @@ export function discoveryRunPledgeBullets(
   enrichTop = 1,
 ): string[] {
   if (!exec) return ["اجرای کشف با تنظیمات پیش‌فرض سیستم."];
+  if (exec.mode === "smart") {
+    const n = Math.max(1, maxResults);
+    return [
+      "فهم نیاز و نوع کالا از عنوان نیاز، بدون حدس تماس.",
+      `جست‌وجوی وب و پالایش؛ فقط تأمین‌کنندگانی که شواهد عرضهٔ محصول دارند وارد فینالیست می‌شوند.`,
+      `تحقیق شرکت و تماس برای همهٔ ${faNum(n)} نتیجهٔ نهایی.`,
+      `بک‌لینک و رپورتاژ اولیه برای همان ${faNum(n)} نتیجه، داخل بودجهٔ تأییدشده.`,
+      "امتیاز تطابق نیاز و رتبه‌بندی پس از تحقیق؛ تحلیل سئوی جامع فقط با دکمهٔ روی کارت.",
+    ];
+  }
   const bullets: string[] = [];
   const finalists = Math.min(maxResults, exec.insightsTarget);
   const finalistPhrase = `${faNum(finalists)} فینالیست برتر`;
@@ -69,6 +79,31 @@ export function discoveryRunPledgeBullets(
 
 /** توضیح کاربرپسند هر مرحلهٔ قطار — متناسب با snapshot همین اجرا */
 export function discoveryStageUserHint(stage: DiscoveryStage, ctx?: JobProgressRunContext): string {
+  const smart = ctx?.analysisMode === "smart" || ctx?.analysisModeLabel === "کشف هوشمند";
+  if (smart) {
+    switch (stage) {
+      case "history":
+        return "تأمین‌کنندگان داخلی و نزدیک‌ترین سوابق تهاتر برای همین نیاز.";
+      case "search":
+        return "جست‌وجوی گوگل و منابع فعال با عبارت‌های شما.";
+      case "merge":
+        return "ادغام نتایج تکراری و حذف دامنه‌های قبلاً دیده‌شده.";
+      case "sites":
+        return "خواندن صفحه و اعتبارسنجی تطابق محصول با نیاز.";
+      case "enrich":
+        return "تحقیق شرکت، شهر و راه‌های تماس واقعی (بدون حدس).";
+      case "seo":
+        return "بک‌لینک و رپورتاژ اولیه برای همهٔ فینالیست‌ها در بودجهٔ همین کشف.";
+      case "score":
+        return "امتیاز تطابق نیاز و مرتب‌سازی نهایی کارت‌ها.";
+      case "save":
+        return "تکمیل کسری در صورت نیاز و ذخیره در صف تأیید.";
+      case "insights":
+        return "تحلیل سئو فقط با درخواست روی کارت.";
+      default:
+        break;
+    }
+  }
   const mode = ctx?.analysisModeLabel ?? "کشف";
   const cap = ctx?.insightsTarget ?? 0;
   const mp = ctx?.multiPageOnPage && (ctx.multiPageMax ?? 1) > 1;
