@@ -18,7 +18,7 @@ describe("discoverySupplyMetrics", () => {
   it("does not drop to zero when fresh is 0 but found is positive", () => {
     const p = progress({
       counts: { found: 18, fresh: 0, ranked: 6, requested: 20 },
-      stages: Object.fromEntries(DISCOVERY_STAGES.map((k) => [k, { state: "done", notes: [] }])) as unknown as JobProgress["stages"],
+      stages: Object.fromEntries(DISCOVERY_STAGES.map((k) => [k, { state: "done" as const, notes: [] }])) as unknown as JobProgress["stages"],
     });
     expect(discoverySupplyMetrics(p).uniqueFound).toBe(18);
   });
@@ -39,8 +39,8 @@ describe("discoverySupplyMetrics", () => {
 
   it("radar metrics use quota queued total even when quotaTrusted is false", () => {
     const p = progress({
-      counts: { requested: 10, saved: 5 },
-      outcome: { requested: 10, saved: 0 },
+      counts: { found: 0, fresh: 0, ranked: 0, requested: 10, saved: 5 },
+      outcome: { requested: 10, saved: 0, shortageReason: null },
     });
     const job = { status: "done" as const, progress: p, partialRun: false };
     const m = discoveryRadarMetrics(p, job, null);
@@ -48,7 +48,7 @@ describe("discoverySupplyMetrics", () => {
   });
 
   it("radar metrics while running use this job saved count not total queue size", () => {
-    const p = progress({ counts: { found: 40, fresh: 30, requested: 10, saved: 3 } });
+    const p = progress({ counts: { found: 40, fresh: 30, ranked: 40, requested: 10, saved: 3 } });
     const job = { status: "running" as const, progress: p, partialRun: false };
     const m = discoveryRadarMetrics(p, job, 12);
     expect(m.deliverable).toBe(3);
@@ -61,7 +61,7 @@ describe("discoverySupplyMetrics", () => {
     expect(discoverySupplyMetrics(p).uniqueFound).toBe(26);
     expect(discoverySupplyMetrics(p).deliverable).toBe(0);
     expect(discoveryTargetFraction(p)).toBe(0);
-    const saved = progress({ counts: { found: 26, fresh: 0, saved: 6, requested: 10 } });
+    const saved = progress({ counts: { found: 26, fresh: 0, ranked: 26, saved: 6, requested: 10 } });
     expect(discoveryTargetFraction(saved)).toBeCloseTo(0.6);
   });
 
@@ -73,7 +73,7 @@ describe("discoverySupplyMetrics", () => {
   it("prefers telemetry unique domains over ranked/saved inflation", () => {
     const p = progress({
       counts: { found: 26, fresh: 20, ranked: 26, saved: 24, requested: 10 },
-      outcome: { requested: 10, saved: 24, telemetry: { uniqueDomains: 26, rawHits: 40 } as never },
+      outcome: { requested: 10, saved: 24, shortageReason: null, telemetry: { uniqueDomains: 26, rawHits: 40 } as never },
     });
     expect(discoverySupplyMetrics(p).uniqueFound).toBe(26);
   });
@@ -88,8 +88,7 @@ describe("discoveryStagesSequentialGate", () => {
     stages.search = st("done");
     stages.merge = st("active");
     stages.save = { ...st("done"), detail: "ok" };
-    const order = DISCOVERY_STAGES;
-    const view = discoveryStagesSequentialGate(stages, order);
+    const view = discoveryStagesSequentialGate(stages, [...DISCOVERY_STAGES]);
     expect(view.merge.state).toBe("active");
     expect(view.save.state).toBe("pending");
   });

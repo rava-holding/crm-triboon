@@ -17,7 +17,8 @@ describe("seo-tool-registry", () => {
     expect(isToolEnabled(DEFAULT_SEO_TOOL_REGISTRY, "ahrefs_dr")).toBe(true);
     expect(isToolEnabled(DEFAULT_SEO_TOOL_REGISTRY, "crawlee_crawl")).toBe(false);
     expect(isToolEnabled(DEFAULT_SEO_TOOL_REGISTRY, "openpagescore")).toBe(true);
-    expect(isToolEnabled(DEFAULT_SEO_TOOL_REGISTRY, "google_psi")).toBe(true);
+    expect(isToolEnabled(DEFAULT_SEO_TOOL_REGISTRY, "google_psi")).toBe(false);
+    expect(isToolEnabled(parseSeoToolRegistry({ ...DEFAULT_SEO_TOOL_REGISTRY, tools: { ...DEFAULT_SEO_TOOL_REGISTRY.tools, google_psi: { enabled: true, priority: 20 } } }), "google_psi")).toBe(true);
   });
 
   it("category off disables tools", () => {

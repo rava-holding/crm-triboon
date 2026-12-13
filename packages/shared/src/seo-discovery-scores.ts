@@ -90,6 +90,7 @@ function weightedAvg(parts: { key: string; weight: number; value: number | null 
 }
 
 export function scoreInternal(report: SeoAnalysisReport): number | null {
+  if (!report.internal) return null;
   const t = report.internal.title;
   const d = report.internal.metaDescription;
   const h = report.internal.headings.value;
@@ -119,6 +120,7 @@ export function scoreInternal(report: SeoAnalysisReport): number | null {
 
 export function scoreTechnical(report: SeoAnalysisReport): number | null {
   const tech = report.technical;
+  if (!tech) return null;
   const bits: { w: number; ok: boolean | null }[] = [
     { w: 20, ok: fieldUsable(tech.httpStatus) ? tech.httpStatus.value != null && tech.httpStatus.value >= 200 && tech.httpStatus.value < 400 : null },
     { w: 15, ok: fieldUsable(tech.mobileViewport) ? tech.mobileViewport.value === true : null },
@@ -151,6 +153,7 @@ export function scoreExternalFromSeoFacts(seoFacts: SeoFacts | null | undefined)
 
 export function scoreLinkEvidence(report: SeoAnalysisReport, seoFacts?: SeoFacts | null): number | null {
   const ext = report.external;
+  if (!ext) return null;
   const hosts = ext.referringHosts;
   if (!fieldUsable(hosts) && seoFacts == null) return null;
   const ref = fieldUsable(hosts) ? hosts.value : seoFacts?.referringHosts ?? null;
@@ -184,6 +187,7 @@ export function scoreExternalComposite(report: SeoAnalysisReport, seoFacts?: Seo
 }
 
 export function scoreGoogle(report: SeoAnalysisReport): number | null {
+  if (!report.google?.keywords?.length) return null;
   const rows = report.google.keywords.filter((k) => k.kind === "documented" || k.outcome === "ranked" || k.outcome === "not_in_serp");
   if (!rows.length) return null;
   const per = rows.map((k) => {
@@ -196,24 +200,24 @@ export function scoreGoogle(report: SeoAnalysisReport): number | null {
 }
 
 function pillarCoverage(report: SeoAnalysisReport | null | undefined, seoFacts?: SeoFacts | null): { coverage: number; confidence: number; notes: string[] } {
-  if (!report || report.status !== "ok") return { coverage: 0, confidence: 0, notes: ["تحلیل تکمیلی سئو موجود نیست یا ناموفق بود"] };
+  if (!report || report.status === "error") return { coverage: 0, confidence: 0, notes: ["تحلیل تکمیلی سئو موجود نیست یا ناموفق بود"] };
   const pillars = [
-    scoreInternal(report) != null,
-    scoreTechnical(report) != null,
-    scoreExternal(report, seoFacts) != null,
-    scoreGoogle(report) != null,
+    report.internal ? scoreInternal(report) != null : false,
+    report.technical ? scoreTechnical(report) != null : false,
+    report.external ? scoreExternal(report, seoFacts) != null : false,
+    report.google ? scoreGoogle(report) != null : false,
   ];
   const coverage = pillars.filter(Boolean).length / 4;
   const documented = [
-    report.internal.title.kind === "documented",
-    report.technical.httpStatus.kind === "documented",
-    report.external.referringHosts.kind === "documented",
-    report.google.keywords.some((k) => k.kind === "documented"),
+    report.internal?.title?.kind === "documented",
+    report.technical?.httpStatus?.kind === "documented",
+    report.external?.referringHosts?.kind === "documented",
+    report.google?.keywords?.some((k) => k.kind === "documented") ?? false,
   ].filter(Boolean).length;
   const confidence = documented / 4;
   const notes: string[] = [];
   if (coverage < 0.5) notes.push("پوشش تحلیل کمتر از نیمی از ابعاد سئو است؛ امتیازها موقت یا نامشخص اعلام می‌شوند");
-  if (fieldUsable(report.external.referringHosts) && report.external.referringHosts.value === 0) {
+  if (report.external && fieldUsable(report.external.referringHosts) && report.external.referringHosts.value === 0) {
     notes.push("صفر بک‌لینک در بررسی انجام‌شده؛ معادل نبود بک‌لینک در کل وب نیست");
   }
   return { coverage, confidence, notes };
@@ -354,10 +358,9 @@ export function computeSeoDiscoveryScores(input: ComputeSeoDiscoveryScoresInput)
     salesStatus = purchases.status === "unknown" && tribuneServiceGap == null ? "provisional" : "ok";
     salesScore = salesParts.score;
   } else if (needFit != null) {
-    salesStatus = "provisional";
-    salesScore = clamp100(needFit * 0.6);
-    fallbackUsed = true;
-    fallbackNote = "معیارهای دیگر فرصت فروش داده نداشتند؛ امتیاز از ۶۰٪ تطابق نیاز محاسبه شد.";
+    salesStatus = "unknown";
+    salesScore = null;
+    fallbackNote = "فرصت فروش بدون شواهد تجاری یا شکاف خدمات محاسبه نمی‌شود.";
   }
 
   const barter = evaluateBarterEligibility({ rules: barterRules, purchases, doNotContact: input.doNotContact });
@@ -394,36 +397,30 @@ export type DiscoverySortablePhase2 = {
   discoveryScores?: SeoDiscoveryScores | null;
 } & import("./discovery-display").DiscoverySortable;
 
-/** امتیاز مؤثر فرصت فروش برای نمایش و مرتب‌سازی — display v3، بعد raw، بعد legacy. */
+/** امتیاز مؤثر فرصت فروش. نبود شواهد یعنی null، نه صفر و نه کسر تطابق نیاز. */
 export function effectiveSalesOpportunityScore(ds: SeoDiscoveryScores | null | undefined): number | null {
   if (!ds) return null;
   const fam = ds.scoreFamilies?.salesOpportunity;
-  const v3 = ds.scoreFamilies?.scoringEngineVersion === "v3";
-  const needFitProxy = () => {
-    const needFit = ds.scoreFamilies?.needFit;
-    if (needFit?.displayScore != null) return clamp100(needFit.displayScore * 0.6);
-    if (needFit?.rawScore != null) return clamp100(needFit.rawScore * 0.6);
-    return null;
-  };
-  if (fam && v3 && fam.status !== "legacy") {
-    if (fam.displayScore != null) return fam.displayScore;
-    if (fam.rawScore != null) return fam.rawScore;
-    return needFitProxy();
+  if (fam && fam.status !== "legacy") {
+    if (fam.status === "insufficient_evidence" || fam.displayScore == null) return null;
+    return fam.displayScore;
   }
   if (ds.salesOpportunityScore != null) return ds.salesOpportunityScore;
   const weighted = ds.breakdown?.salesOpportunity?.weighted;
   if (weighted != null) return weighted;
-  return needFitProxy();
+  return null;
 }
 
-/** مرتب‌سازی بر اساس فرصت فروش؛ فقط وقتی فاز ۲ فعال است از UI فراخوانی شود. */
-function salesOpportunitySortValue(ds: DiscoverySortablePhase2["discoveryScores"]): number {
-  return effectiveSalesOpportunityScore(ds) ?? -2;
+function salesOpportunitySortValue(ds: DiscoverySortablePhase2["discoveryScores"]): number | null {
+  return effectiveSalesOpportunityScore(ds);
 }
 
 export function compareDiscoveryBySalesOpportunity(a: DiscoverySortablePhase2, b: DiscoverySortablePhase2): number {
   const sa = salesOpportunitySortValue(a.discoveryScores);
   const sb = salesOpportunitySortValue(b.discoveryScores);
+  if (sa == null && sb == null) return 0;
+  if (sa == null) return 1;
+  if (sb == null) return -1;
   if (sa !== sb) return sb - sa;
-  return b.score - a.score;
+  return 0;
 }

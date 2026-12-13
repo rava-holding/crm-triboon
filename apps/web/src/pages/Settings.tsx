@@ -55,12 +55,16 @@ export default function SettingsPage() {
       <aside className="space-y-3 lg:sticky lg:top-24 lg:space-y-2 lg:rounded-3xl lg:border lg:border-navy/8 lg:bg-panel/60 lg:p-2">
         <div className="relative">
           <Search size={14} className="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 text-mist/70" />
-          <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="جست‌وجو در همهٔ تنظیمات"
-            placeholder="جست‌وجو" className="field rounded-full! py-2.5! pr-10! text-[12.5px] lg:rounded-xl! lg:py-2! lg:text-[12px]" />
+          <input type="search" name="settings-nav-search" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="جست‌وجو در همهٔ تنظیمات"
+            placeholder="جست‌وجو" autoComplete="off" autoCorrect="off" spellCheck={false} data-1p-ignore="true" data-lpignore="true" data-form-type="other"
+            className="field rounded-full! py-2.5! pr-10! pl-8! text-[12.5px] lg:rounded-xl! lg:py-2! lg:text-[12px]" />
+          {query ? (
+            <button type="button" aria-label="پاک کردن جست‌وجو" onClick={() => setQuery("")} className="absolute left-2 top-1/2 -translate-y-1/2 rounded-full px-1 text-[12px] font-black text-mist hover:text-navy">×</button>
+          ) : null}
         </div>
       <nav ref={navRef} aria-label="بخش‌های تنظیمات"
         className="relative flex gap-1.5 overflow-x-auto scroll-smooth [scrollbar-width:none] lg:flex-col lg:gap-0.5 lg:overflow-visible [&::-webkit-scrollbar]:hidden">
-        {tabs.map((t) => (
+        {(nq ? tabHits : tabs).map((t) => (
           <NavLink key={t.to} to={t.to}
             className={({ isActive }) => `group relative flex shrink-0 items-center gap-2.5 rounded-full px-4 py-2 text-[12px] font-extrabold transition lg:gap-3 lg:rounded-xl lg:px-3 lg:py-2.5 lg:text-[12.5px] ${
               isActive ? "bg-mint/10 text-mint-deep" : "text-navy/75 hover:bg-surface/70 hover:text-navy-deep"}`}>
@@ -74,23 +78,9 @@ export default function SettingsPage() {
       </nav>
       </aside>
       <div className="min-w-0">
-      {nq ? (
-        <div className="space-y-4">
-          {tabHits.length > 0 && (
-            <section className="glass rounded-3xl p-4 sm:p-5">
-              <h2 className="mb-3 text-[14px] font-black text-navy-deep">بخش‌های تنظیمات</h2>
-              <div className="flex flex-wrap gap-2">
-                {tabHits.map((t) => (
-                  <NavLink key={t.to} to={t.to} onClick={() => setQuery("")} className="flex items-center gap-2 rounded-full bg-surface px-4 py-2 text-[12px] font-extrabold text-navy hover:bg-mint/10 hover:text-mint-deep">
-                    <t.icon size={15} /> {t.label}
-                  </NavLink>
-                ))}
-              </div>
-            </section>
-          )}
-          {can("settings.view") ? <GeneralTab query={query} quiet={tabHits.length > 0} /> : tabHits.length === 0 && <EmptyHint icon={<Search size={20} />} text={`تنظیمی با «${query.trim()}» پیدا نشد.`} />}
-        </div>
-      ) : (
+      {nq && tabHits.length === 0 ? (
+        <p className="mb-3 text-[12px] font-bold text-mist">بخشی با این عبارت در منو نیست. صفحهٔ باز عوض نمی‌شود.</p>
+      ) : null}
       <Routes>
         <Route index element={<Navigate to={tabs[0].to} replace />} />
         {can("users.manage") && <Route path="users" element={<UsersTab />} />}
@@ -107,7 +97,6 @@ export default function SettingsPage() {
         {can("settings.view") && <Route path="deletions" element={<DeletedItemsTab />} />}
         <Route path="*" element={<Navigate to={tabs[0].to} replace />} />
       </Routes>
-      )}
       </div>
       </div>
     </div>

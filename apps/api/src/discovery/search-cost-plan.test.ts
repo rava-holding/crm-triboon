@@ -12,7 +12,17 @@ describe("planned search credits", () => {
       maxResults: 5,
       exec,
       openPageRankConfigured: true,
+      includeAutomaticSeo: true,
     });
+    const discoveryOnly = plannedSearchCredits({
+      googleSource: false,
+      googlePhrases: 3,
+      maxResults: 5,
+      exec,
+      openPageRankConfigured: true,
+    });
+    expect(discoveryOnly.offpage).toBe(0);
+    expect(discoveryOnly.serper).toBe(0);
     expect(plan.discovery).toBe(0);
     expect(plan.offpage).toBe(5 * 3);
     expect(plan.visibility).toBe(5 * exec.googleKeywordMax);

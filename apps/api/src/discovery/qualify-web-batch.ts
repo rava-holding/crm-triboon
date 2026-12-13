@@ -4,7 +4,7 @@ import type { JobSearchDedupe } from "./job-search-dedupe";
 import { readSetting } from "../routes/settings";
 import { enrichManyNow, loadProfileNames } from "./enrich";
 import { attachSeoFacts } from "../scoring/seo";
-import { discoveryEnrichPoolCap, needsSiteText, prioritizeForSupplementalAnalysis, sanitizeConfig } from "@triboon/shared";
+import { discoveryAllowsAutomaticSeo, discoveryEnrichPoolCap, needsSiteText, prioritizeForSupplementalAnalysis, sanitizeConfig } from "@triboon/shared";
 import type { NeedContext } from "../scoring/need";
 import { attachAiAnswers, attachSiteText, buildFacts, rankAll, type RawCandidate } from "../scoring/rank";
 import { applyPhase3Facts, sortByWeakEvidence } from "./supplier-evidence";
@@ -47,7 +47,7 @@ export async function qualifyWebBatch(deps: AppDeps, args: QualifyWebBatchArgs):
   if (needsSiteText(cfg)) await attachSiteText(cfg, raws, log, Math.min(40, raws.length), () => undefined);
   const pre = prioritizeForSupplementalAnalysis(cfg, rankAll(cfg, raws, await buildFacts(deps, requestId, raws, buildOpts), { keepExcluded: true }).filter((t) => !t.excluded)).slice(0, maxPre);
   const seoCheckCap = cfg.discoveryRun?.analysisExecution?.seoCheckTop ?? Number(await readSetting(deps.db, "seo.checkTop"));
-  if (cfg.criteria.some((c) => c.enabled && c.kind === "seo_activity") && !signal.aborted && seoCheckCap > 0) {
+  if (discoveryAllowsAutomaticSeo() && cfg.criteria.some((c) => c.enabled && c.kind === "seo_activity") && !signal.aborted && seoCheckCap > 0) {
     await attachSeoFacts(deps, (cfg.discoveryRun?.analysisExecution ? pre.slice(0, Math.max(0, cfg.discoveryRun.analysisExecution.seoCheckTop)) : pre).map((t) => ({
       domain: t.raw.domain, name: t.raw.name,
       set: (s) => { t.raw.seo = s; },
@@ -81,7 +81,7 @@ export async function qualifyWebBatch(deps: AppDeps, args: QualifyWebBatchArgs):
   let ranked = rankAll(cfg, raws, facts, rankOpts);
   if (phase3Check) ranked = ranked.filter((t) => !facts[raws.indexOf(t.raw)]?.evidenceReview?.hardReject);
   ranked = ranked.filter((t) => passesQualifyMinScoreAdmission(cfg, t, !!deferDiscoveryScore));
-  if (ranked.length && !signal.aborted) {
+  if (discoveryAllowsAutomaticSeo() && ranked.length && !signal.aborted) {
     ranked = await runPostRankSeoSupplement(deps, {
       ranked, cfg, requestId, jobId, signal, jobNeed, buildOpts, log, searchDedupe,
     });

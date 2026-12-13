@@ -26,7 +26,7 @@ describe("discovery-score-display", () => {
     expect(d.historicalLegacyNote).toMatch(/۱۰۰/);
   });
 
-  it("sales shows rawScore when v3 display withheld", () => {
+  it("sales hides rawScore when v3 display is withheld", () => {
     const scores = {
       salesOpportunityScore: null,
       salesOpportunityStatus: "unknown",
@@ -36,9 +36,9 @@ describe("discovery-score-display", () => {
       },
     } as unknown as SeoDiscoveryScores;
     const d = resolveDiscoveryFamilyDisplay(scores, "salesOpportunity");
-    expect(d.score).toBe(55);
-    expect(d.label).toBe("۵۵");
-    expect(d.showRing).toBe(true);
+    expect(d.score).toBeNull();
+    expect(d.showRing).toBe(false);
+    expect(d.label).toBe("شواهد ناکافی");
   });
 
   it("resolveDiscoveryFamilyDisplay uses v3 display when ok", () => {
@@ -58,9 +58,11 @@ describe("discovery-score-display", () => {
 
   it("familyMetricHint explains sales insufficient with need fit", () => {
     const family = {
+      displayScore: null,
+      rawScore: null,
       status: "insufficient_evidence",
       criteriaBreakdown: [{ key: "needFit", state: "measured", note: "", weight: 1, label: "n", value: 70, quality: 1 }],
-    } as ScoreFamilyResult;
+    } as unknown as ScoreFamilyResult;
     expect(familyMetricHint(family, "salesOpportunity")).toMatch(/ظرفیت تجاری/);
   });
 });

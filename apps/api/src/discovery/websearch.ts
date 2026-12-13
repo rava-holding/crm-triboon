@@ -160,7 +160,14 @@ export async function rawWebSearch(deps: AppDeps, q: string, signal?: AbortSigna
     }
   };
 
-  const exec = async (): Promise<{ provider: string; hits: WebHit[] }> => once(0);
+  const exec = async (): Promise<{ provider: string; hits: WebHit[] }> => {
+    try {
+      return await once(0);
+    } catch (e) {
+      if (e instanceof HeldSearchError && e.retryable) return once(1);
+      throw e;
+    }
+  };
 
   const pending = exec().catch((e) => {
     meta.searchDedupe?.delete(dedupeKey);

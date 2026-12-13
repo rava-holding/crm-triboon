@@ -15,8 +15,9 @@ import { ensureActiveLead } from "../lib/lead-pipeline";
 import { JobConflict, cancelOwnedJob, enqueueJob, kickWorker } from "../discovery/runner";
 import { requestCancel } from "../discovery/queue";
 import { attachPreJobAiUsage, jobCostBreakdown } from "../discovery/job-cost";
-import { classifyCandidateOrigin } from "@triboon/shared";
+import { classifyCandidateOrigin, discoveryAllowsAutomaticSeo } from "@triboon/shared";
 import { countQuotaDiscoveryCandidates } from "../discovery/known";
+import { loadDiscoveryFeed } from "../discovery/feed";
 import { loadDiscoveryJobsContext } from "../discovery/job-history";
 import { loadDiscoverySupplierContext } from "../discovery/supplier-context";
 import { searchModelProblems, sourcesAvailable, usableSources } from "../discovery/availability";
@@ -107,21 +108,11 @@ async function resolveContinueFromJob(deps: AppDeps, requestId: number, continue
     fail(409, "محتوای نیاز از زمان اجرای مرجع تغییر کرده است؛ تکمیل کسری با snapshot قبلی ممکن نیست. یک کشف تازه بزنید.");
   }
   const cfg = sanitizeConfig(basis.profileSnapshot);
-  const [jobRow] = await db
-    .select({ n: sql<number>`count(*)::int` })
-    .from(discoveryCandidates)
-    .where(
-      and(
-        eq(discoveryCandidates.requestId, requestId),
-        eq(discoveryCandidates.jobId, continueFromJobId),
-        inArray(discoveryCandidates.status, ["pending", "approved", "saved"]),
-      ),
-    );
-  const jobQueued = jobRow?.n ?? 0;
-  const gap = Math.max(0, cfg.maxResults - jobQueued);
+  const queuedTotal = await countQuotaDiscoveryCandidates(db, requestId);
+  const gap = Math.max(0, cfg.maxResults - queuedTotal);
   if (gap <= 0) fail(409, "این اجرا به تعداد هدف خود رسیده؛ کسری برای تکمیل نیست");
   const cfgContinue = { ...cfg, maxResults: gap };
-  return { basis, cfg: cfgContinue, gap, queued: jobQueued, profileId: basis.profileId, usesPriorSnapshot: true as const };
+  return { basis, cfg: cfgContinue, gap, queued: queuedTotal, profileId: basis.profileId, usesPriorSnapshot: true as const };
 }
 
 async function assertOpenRequest(deps: AppDeps, requestId: number) {
@@ -497,9 +488,16 @@ export function discoveryRoutes(deps: AppDeps) {
       return c.json({ days, rows });
     })
 
+    /** فید کشف برای لندینگ و انتخاب نیاز — با محدودهٔ سازمانی بر اساس نقش. */
+    .get("/feed", async (c) => {
+      const runs = await loadDiscoveryFeed(db, c.var.user);
+      return c.json({ runs });
+    })
+
     /** آخرین کشف همین کاربر برای باز شدن پیش‌فرض صفحه (حداکثر ۲ روز). */
     .get("/landing", async (c) => {
       const userId = c.var.user.id;
+      const runs = await loadDiscoveryFeed(db, c.var.user);
       const [row] = await db
         .select({
           requestId: discoveryJobs.requestId,
@@ -509,14 +507,18 @@ export function discoveryRoutes(deps: AppDeps) {
         .where(eq(discoveryJobs.startedBy, userId))
         .orderBy(desc(sql`coalesce(${discoveryJobs.finishedAt}, ${discoveryJobs.startedAt})`))
         .limit(1);
-      if (!row) return c.json({ hasAny: false, lastRequestId: null, lastAt: null, autoRequestId: null });
-      const lastAt = row.lastAt.toISOString();
+      if (!row) {
+        return c.json({ hasAny: runs.length > 0, lastRequestId: null, lastAt: null, autoRequestId: null, runs });
+      }
+      const lastAtRaw = row.lastAt;
+      const lastAt = lastAtRaw instanceof Date ? lastAtRaw.toISOString() : new Date(String(lastAtRaw)).toISOString();
       const fresh = isDiscoveryLandingFresh(lastAt);
       return c.json({
         hasAny: true,
         lastRequestId: row.requestId,
         lastAt,
         autoRequestId: fresh ? row.requestId : null,
+        runs,
       });
     })
 
@@ -663,8 +665,7 @@ export function discoveryRoutes(deps: AppDeps) {
       const liveNeed = await loadNeedForManualRescore(deps, requestId);
       if (noAnswer.length) await attachAiAnswers(deps, cfg, liveNeed, noAnswer, () => undefined, requestId).catch(() => false);
       const rescoreFactsOpts = { need: liveNeed };
-      if (cfg.criteria.some((x) => x.enabled && x.kind === "seo_activity")) {
-        // فقط برای کاندیدهای برتر فعلی و فقط آن‌هایی که هنوز بررسی نشده‌اند (نتیجه ۷ روز کش است)
+      if (discoveryAllowsAutomaticSeo() && cfg.criteria.some((x) => x.enabled && x.kind === "seo_activity")) {
         const order = rankAll(cfg, raws, await buildFacts(deps, requestId, raws, rescoreFactsOpts), { keepExcluded: true }).filter((t) => !t.excluded && !t.raw.seo);
         await attachSeoFacts(deps, order.map((t) => ({ domain: t.raw.domain, name: t.raw.name, set: (s) => { t.raw.seo = s; }, fail: (why) => { t.raw.seoNote = why; } })));
       }

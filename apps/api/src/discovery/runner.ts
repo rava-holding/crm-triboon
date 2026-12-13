@@ -6,7 +6,7 @@ import { readSetting } from "../routes/settings";
 import { searchWeb, hitsToShops, discoveryWebSearchSupportsPagination, isSearchCreditExhaustedError } from "./websearch";
 import { reachSearchGated } from "./reach-gated";
 import { isForeignDomain, isMarketplace, searchEmalls, searchGenericPage, searchTorob, type FoundShop } from "./sources";
-import { aiCriteria, applyOverrides, discoveryEnrichPoolCap, discoveryInsightsTargetCap, discoveryRunPledgeBullets, discoverySeoCheckTopForScoring, discoverySeoStageBudgetMs, discoverySeoStageOutcome, emptyDiscoveryRejectStats, formatDiscoverySeoStageDetail, needsSiteText, normalizeDiscoveryCandidateName, parseSeoDiscoveryScoreWeights, prioritizeForSupplementalAnalysis, resolveDiscoverySeoSupplementFlags, resolveJobBudgetCapUsd, sanitizeConfig, scoreCandidate, SCORING_ENGINE_VERSION, SEO_DISCOVERY_WEIGHT_SETTING_KEY, SEO_INSIGHT_TRACKS, stampScoringV3DiscoveryRun, effectiveSeoDiscoveryWeights, shouldRejectDiscoveryCandidate, type DiscoveryAnalysisExecution, type DiscoveryRejectStats, type DiscoverySeoPassSnapshot, type ScoringOverrides, type SeoInsightTrackId, faNum, formatJobSearchCredits } from "@triboon/shared";
+import { aiCriteria, applyOverrides, discoveryEnrichPoolCap, discoveryInsightsTargetCap, discoveryRunPledgeBullets, discoverySeoCheckTopForScoring, discoverySeoStageBudgetMs, discoverySeoStageOutcome, emptyDiscoveryRejectStats, formatDiscoverySeoStageDetail, needsSiteText, normalizeDiscoveryCandidateName, parseSeoDiscoveryScoreWeights, prioritizeForSupplementalAnalysis, resolveDiscoverySeoSupplementFlags, resolveJobBudgetCapUsd, discoveryAllowsAutomaticSeo, sanitizeConfig, scoreCandidate, SCORING_ENGINE_VERSION, SEO_DISCOVERY_WEIGHT_SETTING_KEY, SEO_INSIGHT_TRACKS, stampScoringV3DiscoveryRun, effectiveSeoDiscoveryWeights, shouldRejectDiscoveryCandidate, type DiscoveryAnalysisExecution, type DiscoveryRejectStats, type DiscoverySeoPassSnapshot, type ScoringOverrides, type SeoInsightTrackId, faNum, formatJobSearchCredits } from "@triboon/shared";
 import { isScoringEngineV3Enabled } from "../scoring/attach-score-engine-v3";
 import { loadProfile } from "../scoring/profiles";
 import { aiConfig, queryModelOverride } from "../ai/llm";
@@ -269,11 +269,16 @@ async function processJob(deps: AppDeps, job: DiscoveryJob) {
     await runJob(deps, job, ctrl.signal);
   } catch (e) {
     const stop = e instanceof JobStopped ? e : null;
-    await trackers.get(job.id)?.abort(!stop, e instanceof Error ? e.message.slice(0, 160) : undefined).catch(() => undefined);
+    let cancelled = stop?.cancelled === true;
+    if (!cancelled) {
+      const [cancelRow] = await db.select({ cancel: discoveryJobs.cancelRequested }).from(discoveryJobs).where(eq(discoveryJobs.id, job.id)).limit(1);
+      if (cancelRow?.cancel) cancelled = true;
+    }
+    await trackers.get(job.id)?.abort(!stop && !cancelled, e instanceof Error ? e.message.slice(0, 160) : undefined).catch(() => undefined);
     try {
-      const detail = stop ? stop.message : `خطا: ${e instanceof Error ? e.message : String(e)}`;
-      const userLine = discoveryUserMessage(e, { cancelled: stop?.cancelled });
-      await db.update(discoveryJobs).set({ status: stop?.cancelled ? "cancelled" : "failed", finishedAt: new Date(), log: sql`${discoveryJobs.log} || ${JSON.stringify([detail, userLine])}::jsonb` }).where(mine);
+      const detail = cancelled ? "کشف لغو شد" : stop ? stop.message : `خطا: ${e instanceof Error ? e.message : String(e)}`;
+      const userLine = discoveryUserMessage(e, { cancelled });
+      await db.update(discoveryJobs).set({ status: cancelled ? "cancelled" : "failed", finishedAt: new Date(), log: sql`${discoveryJobs.log} || ${JSON.stringify([detail, userLine])}::jsonb` }).where(mine);
     } catch (err) { console.error("ثبت پایان کشف ناموفق بود:", err); }
   } finally {
     softClock.dispose();
@@ -344,7 +349,7 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
       await db.update(discoveryJobs).set({ profileSnapshot: cfg }).where(mineEarly).catch(() => undefined);
     }
   }
-  /** تعداد تأمین‌کنندهٔ تازهٔ هدف این اجرا (نه سقف تجمعی صف نیاز). */
+  /** تعداد تأمین‌کنندهٔ تازهٔ هدف این اجرا (نه سقف تجمعی صف نیاز). تکمیل کسری از API با maxResults=gap همان snapshot را می‌رساند. */
   const requestedTotal = cfg.maxResults;
   const priorQueued = await countQuotaDiscoveryCandidates(db, requestId);
   const saveTarget = Math.max(0, requestedTotal);
@@ -880,6 +885,7 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
       log(`از حافظهٔ ۳۰روزهٔ کشف‌های قبلی: متن سایت ${faNum(st[0].n)}، بک‌لینک ${faNum(sk[0].n)}، پروفایل شرکت ${faNum(cp[0].n)} از ${faNum(work.length)} کاندید (دوباره گرفته نمی‌شود)`);
     }
     const runSeo = async () => {
+      if (!discoveryAllowsAutomaticSeo()) { tracker.skip("seo", "تحلیل سئو فقط با دکمهٔ روی کارت انجام می‌شود"); return; }
       if (!work.length) { tracker.skip("seo", "فروشگاهی برای بررسی نبود"); return; }
       if (!cfg.criteria.some((c) => c.enabled && c.kind === "seo_activity")) { tracker.skip("seo", "این معیار در پروفایل امتیازدهی خاموش است"); return; }
       if (signal?.aborted) { tracker.skip("seo", "کشف لغو شد"); return; }
@@ -1129,7 +1135,8 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
     insightsTarget: insightsTopSetting,
     analysisExecution: insightExec,
   });
-  if (!fresh.length) tracker.skip("insights", "فروشگاهی برای تحلیل نبود");
+  if (!discoveryAllowsAutomaticSeo()) tracker.skip("insights", "تحلیل سئو فقط با درخواست روی کارت انجام می‌شود");
+  else if (!fresh.length) tracker.skip("insights", "فروشگاهی برای تحلیل نبود");
   else if (signal?.aborted) tracker.skip("insights", "کشف لغو شد");
   else if (!supplementFlags.runPostRankSupplement || !(insightsTopSetting > 0)) tracker.skip("insights", "تحلیل تکمیلی سئو در تنظیمات خاموش است");
   else {

@@ -4,6 +4,7 @@ import {
   buildEnrichmentCompletionPlan,
   type EnrichmentContextInput,
 } from "./candidate-enrichment";
+import { stripAutomaticDiscoverySeoSections } from "./discovery-seo-policy";
 import { ENRICHMENT_PAID_UI_ENABLED } from "./supplier-intelligence-display";
 
 /** بخش‌های ناقص قابل اجرا — بدون تکرار کامل و بدون خرید دادهٔ معتبر */
@@ -27,5 +28,5 @@ export function buildAutoEnrichmentSections(
     if (s.requiresPaidApproval && s.costClass === "unknown_cost" && !ENRICHMENT_DISCOVERY_ALIGNED_BILLING) continue;
     if (s.requiresPaidApproval && (ENRICHMENT_PAID_UI_ENABLED || ENRICHMENT_DISCOVERY_ALIGNED_BILLING)) out.push(s.id);
   }
-  return out;
+  return stripAutomaticDiscoverySeoSections(out);
 }

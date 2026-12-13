@@ -89,8 +89,8 @@ export const SEO_TOOL_CATALOG: SeoToolCatalogEntry[] = [
   {
     id: "crawlee_crawl",
     category: "on_page",
-    labelFa: "Crawlee",
-    purposeFa: "خزش چندصفحه‌ای با همان محدودیت SSRF (در صورت فعال‌سازی امن)",
+    labelFa: "خزش محدود داخلی",
+    purposeFa: "خزش چندصفحه‌ای با safeFetch و Cheerio؛ کتابخانهٔ Crawlee نیست",
     signal: "content",
     costKind: "free",
     costNoteFa: "محلی؛ سقف صفحه از تنظیمات",
@@ -181,13 +181,13 @@ export const SEO_TOOL_CATALOG: SeoToolCatalogEntry[] = [
     id: "google_psi",
     category: "technical",
     labelFa: "Google PageSpeed Insights",
-    purposeFa: "سرعت و Lighthouse از API رسمی PSI",
+    purposeFa: "سرعت و Lighthouse از API رسمی PSI؛ اختیاری و بدون کلید بقیهٔ ابزارها را متوقف نمی‌کند",
     signal: "field_performance",
     costKind: "quota",
-    costNoteFa: "کلید رایگان Google",
+    costNoteFa: "کلید رایگان Google؛ فعلاً اختیاری",
     needsSecretKey: "seo.pageSpeedApiKey",
     docsUrl: "https://developers.google.com/speed/docs/insights/v5/get-started",
-    defaultEnabled: true,
+    defaultEnabled: false,
     defaultPriority: 20,
     operationalStatus: "ready",
   },
@@ -200,7 +200,7 @@ export const SEO_TOOL_CATALOG: SeoToolCatalogEntry[] = [
     costKind: "quota",
     costNoteFa: "همراه PageSpeed Insights",
     needsSecretKey: "seo.pageSpeedApiKey",
-    defaultEnabled: true,
+    defaultEnabled: false,
     defaultPriority: 25,
     operationalStatus: "ready",
   },
@@ -214,7 +214,7 @@ export const SEO_TOOL_CATALOG: SeoToolCatalogEntry[] = [
     costNoteFa: "کلید CrUX API",
     needsSecretKey: "seo.cruxApiKey",
     docsUrl: "https://developer.chrome.com/docs/crux/api",
-    defaultEnabled: true,
+    defaultEnabled: false,
     defaultPriority: 30,
     operationalStatus: "ready",
   },
@@ -299,9 +299,9 @@ export function isToolEnabled(registry: SeoToolRegistryState, toolId: string): b
   return registry.tools[toolId]?.enabled === true;
 }
 
-/** آیا اجرای خودکار سئو در کشف از رجیستری فعال است — فقط بعد از customized و automatic */
-export function isAutomaticSeoExecution(registry: SeoToolRegistryState): boolean {
-  return registry.customized === true && registry.executionMode === "automatic";
+/** کشف هیچ‌وقت سئو را خودکار اجرا نمی‌کند؛ حتی اگر رجیستری روی automatic باشد. */
+export function isAutomaticSeoExecution(_registry: SeoToolRegistryState): boolean {
+  return false;
 }
 
 /** ابزارهای یک دسته که روشن‌اند، به ترتیب اولویت */

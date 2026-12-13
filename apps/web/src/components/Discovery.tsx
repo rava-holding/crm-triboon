@@ -1,14 +1,14 @@
 import { motion } from "framer-motion";
-import { BarterBadges } from "./BarterBadges";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { useNavigate, useSearchParams, Link } from "react-router";
-import { ArrowLeftRight, BarChart3, ChevronDown, CircleAlert, Pencil, Bookmark, CalendarClock, Check, CheckCheck, ClipboardList, Globe, Ban, EyeOff, ListChecks, ListPlus, Loader2, LogOut, Package, Radar, RefreshCw, Search, Undo2, Users, Wallet, X } from "lucide-react";
-import { DiscoveryResultMenu, type DiscoveryMenuItem } from "./DiscoveryResultMenu";
+import { ArrowLeftRight, BarChart3, ChevronDown, CircleAlert, Pencil, Bookmark, CalendarClock, Check, CheckCheck, ClipboardList, Globe, EyeOff, ListChecks, ListPlus, Loader2, LogOut, Package, Radar, RefreshCw, Search, Undo2, Users, Wallet, X } from "lucide-react";
+import { type DiscoveryMenuItem } from "./DiscoveryResultMenu";
 import { UnpipelineModal } from "./UnpipelineModal";
-import { PRIORITY_LABELS, stageById, isActivePipelineLead, faNum, requestInfoGap, fmtShort, formatJalali, isoToJalali, aiCriteria, compareDiscoveryByRunRank, compareDiscoveryBySalesOpportunity, discoveryOriginSortTier, defaultScoringConfig, DISCOVERY_DEFAULT_QUERY_COUNT, DISCOVERY_MAX_QUERIES, DISCOVERY_RANK_LABELS, DISCOVERY_ORIGIN_CARD_LABEL, DISCOVERY_ORIGIN_FILTER_LABEL,
-  DISCOVERY_ORIGIN_FILTER_HINT, hasDiscoveryNeedEvidence, mergeDiscoveryRunIntoOverrides, rankByFromMeta, squashKey, type BarterEligibilityStatus, type DiscoveryActiveOwner, type DiscoveryAnalysisMode, type DiscoveryGoalId, type DiscoveryJobHistoryItem, type DiscoveryLandingDto, type DiscoveryRunMeta, type BarterOrg, type BreakdownItem, type CandidateOrigin, type JobCostDetail, type JobProgress, type CandidateDto, type CompanyProfileDto, type RequestDetailDto, type RequestItemDto, type ScoringOverrides, type SeoAnalysisReport, type SeoBrokenLinkCheckField, type SeoDiscoveryScores, type SeoFacts, type SeoOpenPageScoreField, type SmartSalesRecommendation } from "@triboon/shared";
+import { PRIORITY_LABELS, stageById, isActivePipelineLead, faNum, requestInfoGap, fmtShort, formatJalali, isoToJalali, aiCriteria, compareDiscoveryByRunRank, compareDiscoveryBySalesOpportunity, discoveryOriginSortTier, defaultScoringConfig, DISCOVERY_DEFAULT_QUERY_COUNT, DISCOVERY_MAX_QUERIES, DISCOVERY_RANK_LABELS, DISCOVERY_ORIGIN_FILTER_LABEL,
+  DISCOVERY_ORIGIN_FILTER_HINT, hasDiscoveryNeedEvidence, mergeDiscoveryRunIntoOverrides, squashKey, type BarterEligibilityStatus, type DiscoveryActiveOwner, type DiscoveryAnalysisMode, type DiscoveryGoalId, type DiscoveryJobHistoryItem, type DiscoveryLandingDto, type DiscoveryRunFeedItem, type BarterOrg, type BreakdownItem, type CandidateOrigin, type JobCostDetail, type JobProgress, type CandidateDto, type CompanyProfileDto, type RequestDetailDto, type RequestItemDto, type ScoringOverrides, type SeoAnalysisReport, type SeoBrokenLinkCheckField, type SeoDiscoveryScores, type SeoFacts, type SeoOpenPageScoreField, type SmartSalesRecommendation } from "@triboon/shared";
 import { api, ApiError } from "../lib/api";
+import { DISCOVERY_FEED_PREVIEW_RUNS } from "../lib/discovery-feed-preview";
 import { useConfirm } from "./ConfirmDialog";
 import { useApp } from "../lib/store";
 import { NeedMoreInfo } from "./RequestExtras";
@@ -36,9 +36,8 @@ import {
 import { DiscoveryHistoryPanel } from "./DiscoveryHistoryPanel";
 import { DiscoveryShortageModal } from "./DiscoveryShortageModal";
 import { shouldAutoOpenShortageModal, type ShortageJobView } from "@triboon/shared";
-import { DiscoverySupplierInsights } from "./DiscoverySupplierInsights";
 import { SupplierIntelligenceProfile } from "./supplier-intelligence/SupplierIntelligenceProfile";
-import { SupplierScoreTriplet } from "./supplier-intelligence/SupplierScoreTriplet";
+import { DiscoverySupplierCard } from "./DiscoverySupplierCard";
 
 type WebCand = WebState["candidates"][number];
 type AddedCand = WebState["added"][number];
@@ -75,10 +74,6 @@ const leadOwnerOf = (it: ListItem): string | null => {
   if ("leadOwnerName" in it.c && it.c.leadOwnerName) return it.c.leadOwnerName;
   return null;
 };
-const fmtRunAt = (iso: string | null | undefined) => {
-  const d = parseJobInstant(iso ?? null);
-  return d ? fmtPanelJalaliDateTime(d) : null;
-};
 const supplierIdOf = (it: ListItem): string | null => {
   if (it.kind === "internal") return it.c.supplierId;
   if (it.kind === "added") return it.c.supplierId ?? null;
@@ -108,6 +103,54 @@ function formatPipelineAddToast(r: LeadBatchResult): { text: string; tone: "succ
   return { text: "موردی اضافه نشد", tone: "info" };
 }
 
+function dedupeFeedByTitle(runs: DiscoveryRunFeedItem[]) {
+  const seen = new Set<string>();
+  const out: DiscoveryRunFeedItem[] = [];
+  for (const run of runs) {
+    const key = squashKey(run.title);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(run);
+  }
+  return out;
+}
+
+/** همان الگوی ستون‌های «مدیریت نیازها» — بدون تیک و عملیات */
+const DISCOVERY_FEED_COLS = "minmax(0,1fr) minmax(10.5rem,1.25fr) 4.75rem";
+
+function DiscoveryFeedRow({ run, onOpen, dimmed }: { run: DiscoveryRunFeedItem; onOpen?: () => void; dimmed?: boolean }) {
+  const d = parseJobInstant(run.at);
+  const when = d ? fmtPanelJalaliDateTime(d) : "—";
+  const who = run.startedByName ?? "سیستم";
+  const rowCls = `group/row light-inset flex w-full flex-wrap items-center gap-x-3 gap-y-1 rounded-2xl p-3 text-start transition sm:px-4 md:grid md:[grid-template-columns:var(--cols)] ${onOpen ? "cursor-pointer hover:border-mint/30" : ""} ${dimmed ? "opacity-75" : ""}`;
+  const inner = (
+    <>
+      <span className="min-w-[140px] flex-1 truncate text-[13px] font-extrabold text-navy-deep group-hover/row:underline md:min-w-0 md:flex-none">{run.title}</span>
+      <time dateTime={run.at} className="hidden whitespace-nowrap text-[11px] font-bold tabular-nums text-mist md:block md:text-center">
+        {when}
+      </time>
+      <span className="hidden truncate text-[11px] font-extrabold text-navy/85 md:block md:text-end">{who}</span>
+      <p className="w-full text-[10.5px] font-bold leading-5 text-mist md:hidden">
+        <time dateTime={run.at}>{when}</time>
+        <span className="mx-1 text-navy/20" aria-hidden>·</span>
+        <span className="font-extrabold text-navy/85">{who}</span>
+      </p>
+    </>
+  );
+  if (onOpen) {
+    return (
+      <button type="button" role="row" className={rowCls} onClick={() => onOpen()}>
+        {inner}
+      </button>
+    );
+  }
+  return (
+    <div role="row" className={rowCls}>
+      {inner}
+    </div>
+  );
+}
+
 export default function Discovery() {
   const [params, setParams] = useSearchParams();
   const qc = useQueryClient();
@@ -115,13 +158,14 @@ export default function Discovery() {
   const { toast, setOpenLead } = useApp();
   const [q, setQ] = useState("");
   const [debounced, setDebounced] = useState("");
+  const [feedQ, setFeedQ] = useState("");
   // کلید هر ردیف: «i:<supplierId>» برای داخلی و «w:<candidateId>» برای نتیجهٔ وب
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [detail, setDetail] = useState<ListItem | null>(null);
   const [originFilter, setOriginFilter] = useState<"all" | CandidateOrigin | "hidden">("all");
   const [jobFilter, setJobFilter] = useState<number | null>(null);
   const [historyReportJobId, setHistoryReportJobId] = useState<number | null>(null);
-  const [sortMode, setSortMode] = useState<"default" | "sales_opportunity">("sales_opportunity");
+  const [sortMode, setSortMode] = useState<"default" | "sales_opportunity">("default");
   const [barterFilter, setBarterFilter] = useState<"all" | BarterEligibilityStatus>("all");
 
   useEffect(() => { const t = setTimeout(() => setDebounced(q.trim()), 300); return () => clearTimeout(t); }, [q]);
@@ -141,16 +185,13 @@ export default function Discovery() {
     queryKey: ["discovery", "landing"],
     queryFn: () => api<DiscoveryLandingDto>("/discovery/landing"),
     enabled: explicitRequestId === null,
-    staleTime: 60_000,
+    staleTime: 0,
+    refetchOnMount: "always",
     retry: 1,
   });
-  /** تا landing تمام نشود auto اعمال نمی‌شود — وگرنه صفحه اسکلتون می‌ماند */
-  const landingResolved = explicitRequestId !== null || !landing.isPending;
-  const autoRequestId = landingResolved ? (landing.data?.autoRequestId ?? null) : null;
-  const requestId = explicitRequestId ?? autoRequestId ?? undefined;
-  /** بدون ?request و بدون کشف تازه (≤۲ روز): فقط منوی انتخاب نیاز */
-  const pickerOnly = explicitRequestId === null && autoRequestId === null;
-  const showWorkspace = explicitRequestId !== null || autoRequestId !== null;
+  const requestId = explicitRequestId ?? undefined;
+  const showFeed = explicitRequestId === null;
+  const showWorkspace = explicitRequestId !== null;
   const req = useQuery({ queryKey: ["requests", requestId], queryFn: () => api<RequestDetailDto>(`/requests/${requestId}`), enabled: !!requestId });
   // پروفایل امتیازدهی انتخاب‌شده (به یاد می‌ماند) و تغییرات فقط برای همین جست‌وجو
   const [profileId, setProfileIdState] = useState<number | null>(() => { try { return Number(localStorage.getItem("discovery.profile")) || null; } catch { return null; } });
@@ -269,7 +310,7 @@ export default function Discovery() {
     const matchOrigin = (o?: CandidateOrigin) => originFilter === "all" || o === originFilter;
     const visiblePending = pending.filter((it) => it.kind === "web" && matchOrigin(it.c.origin) && matchBarter(it));
     const visibleInternal = originFilter === "all" || originFilter === "internal" ? internalRows.filter(matchBarter) : [];
-    const runRankBy = rankByFromMeta((eff.config?.discoveryRun ?? web.data?.job?.extras?.discoveryRun) as DiscoveryRunMeta | undefined);
+    const listRankBy = sortMode === "sales_opportunity" ? "sales_opportunity" as const : "need_match" as const;
     const originOf = (it: ListItem) => (it.kind === "web" ? it.c.origin : it.kind === "internal" ? "internal" as const : undefined);
     const sortable = [...visiblePending, ...visibleInternal, ...addedWeb.filter(matchBarter)].sort((a, b) => {
       const wrap = (it: ListItem) => ({
@@ -281,12 +322,14 @@ export default function Discovery() {
       if (sortMode === "sales_opportunity" && phase2) {
         const c = compareDiscoveryBySalesOpportunity(wrap(a), wrap(b));
         if (c !== 0) return c;
+        const need = compareDiscoveryByRunRank(wrap(a), wrap(b), "need_match");
+        if (need !== 0) return need;
         return b.score - a.score;
       }
       const tier = discoveryOriginSortTier(originOf(a)) - discoveryOriginSortTier(originOf(b));
       if (tier !== 0) return tier;
       if (phase2) {
-        const c = compareDiscoveryByRunRank(wrap(a), wrap(b), runRankBy);
+        const c = compareDiscoveryByRunRank(wrap(a), wrap(b), listRankBy);
         if (c !== 0) return c;
       } else if (sortMode === "sales_opportunity") {
         const c = compareDiscoveryBySalesOpportunity(wrap(a), wrap(b));
@@ -308,12 +351,7 @@ export default function Discovery() {
   const hiddenCount = web.data?.hidden?.length ?? 0;
 
   // با تغییر نیاز، همه‌چیز مربوط به نیاز قبلی ریست می‌شود
-  useEffect(() => { setPicked(new Set()); setDetail(null); setQ(""); setOverrides(emptyOverrides); setOriginFilter("all"); setJobFilter(null); setSortMode("sales_opportunity"); setBarterFilter("all"); }, [requestId]);
-  // کشف اخیر کاربر (حداکثر ۲ روز) در آدرس می‌آید؛ قدیمی‌تر یا بدون کشف = فقط منوی انتخاب
-  useEffect(() => {
-    if (explicitRequestId !== null || !landingResolved) return;
-    if (autoRequestId) setParams({ request: String(autoRequestId) }, { replace: true });
-  }, [explicitRequestId, landingResolved, autoRequestId, setParams]);
+  useEffect(() => { setPicked(new Set()); setDetail(null); setQ(""); setOverrides(emptyOverrides); setOriginFilter("all"); setJobFilter(null); setSortMode("default"); setBarterFilter("all"); }, [requestId]);
   // انتخاب‌هایی که دیگر در فهرست دیده نمی‌شوند (جست‌وجو/حداقل امتیاز) از انتخاب خارج می‌شوند
   useEffect(() => {
     if (cands.isPlaceholderData || web.isPending) return;
@@ -542,37 +580,98 @@ export default function Discovery() {
     );
   }
 
-  const pickerHint = !landingResolved
-    ? "نیازی را انتخاب کنید تا نتایج کشف یا شروع کشف جدید را ببینید."
-    : landing.data?.hasAny
-      ? "آخرین کشف شما بیش از دو روز پیش بوده؛ یک نیاز انتخاب کنید."
-      : "هنوز کشفی انجام نداده‌اید؛ یک نیاز انتخاب کنید و «شروع کشف» را بزنید.";
-
-  if (pickerOnly) {
+  if (showFeed) {
     const pick = (v: string) => v && setParams({ request: v }, { replace: true });
+    const forcePreview = import.meta.env.DEV && params.get("feedDemo") === "1";
+    const previewFeed =
+      forcePreview
+      || (import.meta.env.DEV && (landing.isError || (!landing.isPending && !landing.isError && (landing.data?.runs?.length ?? 0) === 0)));
+    const runs = dedupeFeedByTitle(previewFeed ? DISCOVERY_FEED_PREVIEW_RUNS : (landing.data?.runs ?? []));
+    const qNorm = feedQ.trim().toLowerCase();
+    const filteredRuns = qNorm
+      ? runs.filter((run) => {
+          const hay = `${run.title} ${run.startedByName ?? ""}`.toLowerCase();
+          return hay.includes(qNorm);
+        })
+      : runs;
     return (
-      <motion.div className="mx-auto max-w-lg space-y-6 py-6 sm:py-10" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }}>
-        <section className="glass rounded-3xl p-6 sm:p-8 text-center">
-          <motion.div className="mx-auto mb-4 grid size-14 place-items-center rounded-2xl bg-vio/15 text-vio" initial={{ scale: 0.92 }} animate={{ scale: 1 }}>
-            <Radar size={28} strokeWidth={2} />
-          </motion.div>
-          <h2 className="text-[17px] font-black text-navy-deep">کشف تأمین‌کننده</h2>
-          <p className="mt-2 text-[12.5px] font-bold leading-7 text-mist">{pickerHint}</p>
-          <div className="mx-auto mt-6 max-w-sm text-start">
-            <Combobox value="" ariaLabel="انتخاب نیاز برای کشف" placeholder="جست‌وجو یا انتخاب نیاز…" onChange={pick} options={needOptions} />
-          </div>
-          {landing.isFetching && !landing.isPending && (
-            <p className="mt-3 flex items-center justify-center gap-1.5 text-[10px] font-bold text-mist">
-              <Loader2 size={12} className="animate-spin" /> به‌روزرسانی…
-            </p>
+      <motion.section
+        className="glass w-full rounded-3xl p-4 sm:p-6"
+        initial={{ opacity: 0, y: 6 }}
+        animate={{ opacity: 1, y: 0 }}
+        aria-labelledby="discovery-feed-title"
+      >
+        <header className="flex flex-wrap items-center gap-3">
+          <h2 id="discovery-feed-title" className="flex items-center gap-2 text-[16px] font-black text-navy-deep">
+            <Radar size={17} className="text-vio" aria-hidden />
+            کشف تأمین‌کننده
+            {runs.length > 0 && <span className="text-[12px] font-bold text-mist">({faNum(filteredRuns.length)})</span>}
+          </h2>
+        </header>
+
+        <div className="relative mt-4 min-w-[200px]">
+          <Search size={14} className="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 text-mist" aria-hidden />
+          <input
+            value={feedQ}
+            onChange={(e) => setFeedQ(e.target.value)}
+            placeholder="جست‌وجوی عنوان نیاز یا نام کشف‌کننده"
+            aria-label="جستجو در کشف‌ها"
+            className="field w-full rounded-full! py-2.5! pr-10! text-[12.5px]"
+          />
+        </div>
+
+        <div className={`mt-4 space-y-2 transition-opacity ${landing.isFetching ? "opacity-70" : ""}`}>
+          {landing.isPending && !previewFeed ? (
+            <ListSkeleton rows={6} />
+          ) : (
+            <>
+              {previewFeed && (
+                <p className="text-[11px] font-bold text-gold-deep">
+                  نمایش نمونه (دادهٔ آزمایشی — برای دادهٔ واقعی API را درست کنید یا <span className="text-mist">feedDemo=0</span>)
+                </p>
+              )}
+              {filteredRuns.length > 0 ? (
+                <div
+                  className="group/tbl space-y-2"
+                  role="table"
+                  style={{ "--cols": DISCOVERY_FEED_COLS } as React.CSSProperties}
+                >
+                  <div
+                    className="hidden items-center gap-x-3 px-3 text-[10.5px] font-black text-mist sm:px-4 md:grid md:[grid-template-columns:var(--cols)]"
+                    role="row"
+                  >
+                    <span role="columnheader">نام نیاز</span>
+                    <span role="columnheader" className="text-center">تاریخ</span>
+                    <span role="columnheader" className="text-end">کشف‌کننده</span>
+                  </div>
+                  {filteredRuns.map((run) => (
+                    <DiscoveryFeedRow
+                      key={run.jobId}
+                      run={run}
+                      onOpen={() => (run.requestId > 0 ? pick(String(run.requestId)) : undefined)}
+                      dimmed={previewFeed && run.requestId <= 0}
+                    />
+                  ))}
+                </div>
+              ) : runs.length === 0 ? (
+                <div className="space-y-3 py-6 text-center text-[12px] font-bold leading-7 text-mist">
+                  هنوز اجرای کشفی ثبت نشده.
+                  {" "}
+                  <Link to="/request" className="text-vio hover:underline">نیاز</Link>
+                  {" "}
+                  باز کنید و «شروع کشف» بزنید، یا
+                  {" "}
+                  <Link to="/request#new" className="text-vio hover:underline">نیاز جدید</Link>
+                  {" "}
+                  ثبت کنید.
+                </div>
+              ) : (
+                <EmptyHint icon={<Radar size={20} />} text="با این جستجو کشفی پیدا نشد." />
+              )}
+            </>
           )}
-        </section>
-        <p className="text-center text-[11px] font-bold text-mist">
-          <Link to="/request#new" className="text-vio hover:underline">ثبت نیاز جدید</Link>
-          <span className="mx-2 text-navy/20">·</span>
-          نیازهایی که قبلاً کشف داشته‌اند در فهرست بالا می‌آیند.
-        </p>
-      </motion.div>
+        </div>
+      </motion.section>
     );
   }
 
@@ -586,7 +685,10 @@ export default function Discovery() {
             return (
               <>
                 {fixed ? (
-                  <h2 className="min-w-0 truncate text-[15px] font-black text-navy-deep sm:text-[15.5px]">{r!.title}</h2>
+                  <div className="flex min-w-0 items-center gap-2">
+                    <Link to="/discovery" className="shrink-0 text-[10px] font-black text-vio hover:underline">همهٔ کشف‌ها</Link>
+                    <h2 className="min-w-0 truncate text-[15px] font-black text-navy-deep sm:text-[15.5px]">{r!.title}</h2>
+                  </div>
                 ) : (
                   <div className="min-w-[220px] max-w-xs flex-1">
                     <Combobox value={String(requestId ?? "")} ariaLabel="نیاز" placeholder="انتخاب نیاز" onChange={pick} options={needOptions} />
@@ -715,7 +817,7 @@ export default function Discovery() {
                   <>
                     <button type="button" onClick={() => setSortMode(sortMode === "sales_opportunity" ? "default" : "sales_opportunity")}
                       className={`rounded-full px-2 py-0.5 text-[10px] font-black transition ${sortMode === "sales_opportunity" ? "bg-vio text-ink" : "bg-surface text-mist hover:text-navy"}`}>
-                      {sortMode === "sales_opportunity" ? "مرتب‌سازی: فرصت فروش" : "مرتب‌سازی پیش‌فرض"}
+                      {sortMode === "sales_opportunity" ? "مرتب‌سازی: فرصت فروش" : "مرتب‌سازی: تطابق نیاز"}
                     </button>
                     {(["all", "allowed", "manager_review", "disallowed", "unknown"] as const).map((k) => (
                       <button key={k} type="button" onClick={() => setBarterFilter(k)}
@@ -770,129 +872,42 @@ export default function Discovery() {
                 ...(canManageResults ? [{ key: "hide", label: "حذف از نتایج کشف", icon: <EyeOff size={15} />, danger: true, onSelect: () => void askHideMany([it]) }] : []),
               ];
               const sid = resolveSupplierId(it);
-              const cardDomain = it.domain ?? (it.kind === "web" ? it.c.domain : null);
               const pipeRich = !!(sid && (web.data?.supplierContext?.pipelineBySupplier[sid]?.length ?? 0) > 0);
-              const showPipeChip = inPipe !== null && !pipeRich;
               const openResultCard = () => {
                 if (it.kind === "rejected" || it.kind === "hidden") return;
                 if (inPipe !== null) openLeadDetail(leadIdOf(it));
                 else setDetail(it);
               };
               const cardInteractive = it.kind !== "rejected" && it.kind !== "hidden";
+              const cardKind =
+                it.kind === "web" ? "web"
+                  : it.kind === "internal" ? "internal"
+                    : it.kind === "added" ? "added"
+                      : it.kind === "rejected" ? "rejected"
+                        : "hidden";
               return (
-                <article
+                <DiscoverySupplierCard
                   key={it.key}
-                  role={cardInteractive ? "button" : undefined}
-                  tabIndex={cardInteractive ? 0 : undefined}
-                  onClick={cardInteractive ? openResultCard : undefined}
-                  onKeyDown={cardInteractive ? (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openResultCard(); } } : undefined}
-                  className={`glass flex flex-col gap-3 rounded-2xl p-3.5 transition ${cardInteractive ? "cursor-pointer hover:ring-1 hover:ring-vio/25" : ""} ${it.kind === "hidden" ? "opacity-85 ring-1 ring-navy/12" : it.kind === "rejected" ? "bg-rose-soft/[0.07] opacity-80 ring-1 ring-rose-soft/30" : inPipe !== null ? "bg-growth/[0.08] ring-1 ring-growth/35" : freshRun ? "bg-mint/[0.09] ring-1 ring-mint/45 dark:bg-mint/[0.12] dark:ring-mint/35" : on ? "ring-2 ring-mint/50" : ""}`}
-                >
-                  <div className="flex items-start gap-2.5">
-                  {it.kind === "hidden" ? (
-                    <span title="حذف‌شده از نتایج" className="grid size-6 shrink-0 place-items-center rounded-lg bg-navy/10 text-mist"><EyeOff size={14} /></span>
-                  ) : it.kind === "rejected" ? (
-                    <span title="رد شده" className="grid size-6 shrink-0 place-items-center rounded-lg bg-rose-soft/20 text-rose-deep"><Ban size={14} /></span>
-                  ) : inPipe !== null ? (
-                    <span title="به پایپ‌لاین اضافه شده" className="grid size-6 shrink-0 place-items-center rounded-lg bg-growth/20 text-growth-deep"><ListChecks size={14} /></span>
-                  ) : (
-                    <button type="button" onClick={(e) => { e.stopPropagation(); toggle(it.key); }} aria-label="انتخاب" aria-pressed={on}
-                      className={`grid size-6 shrink-0 place-items-center rounded-lg border-2 transition ${on ? "border-mint bg-mint text-white" : "border-navy/25 bg-panel text-transparent hover:border-mint"}`}>
-                      <Check size={14} />
-                    </button>
-                  )}
-                  <div className="min-w-0 flex-1 text-start">
-                    {it.kind === "rejected" ? (
-                      <>
-                        <div className="truncate text-[13px] font-black text-navy-deep" dir="ltr">{it.c.domain}</div>
-                        <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                          <Chip tone="rose">رد شده</Chip>
-                          <span className="truncate text-[10px] font-bold text-mist">{it.c.name}{it.c.city ? ` · ${it.c.city}` : ""}</span>
-                        </div>
-                      </>
-                    ) : it.kind === "hidden" ? (
-                      <>
-                        {it.c.domain ? <div className="truncate text-[13px] font-black text-navy-deep" dir="ltr">{it.c.domain}</div> : <div className="truncate text-[13px] font-black text-navy-deep">{it.c.name}</div>}
-                        <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                          <Chip tone="mist">حذف‌شده از نتایج</Chip>
-                          {isActivePipelineLead(it.c.leadId, it.c.leadStage) && <Chip tone="growth">در پایپ‌لاین · {stageById(it.c.leadStage!).title}</Chip>}
-                          <span className="truncate text-[10px] font-bold text-mist">{it.c.name}{it.c.city ? ` · ${it.c.city}` : ""}</span>
-                        </div>
-                      </>
-                    ) : it.kind === "added" ? (
-                      <>
-                        <div className="truncate text-[13px] font-black text-navy-deep" dir="ltr">{it.c.domain}</div>
-                        <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                          {showPipeChip
-                            ? <Chip tone="growth">در پایپ‌لاین{inPipe ? ` · ${inPipe}` : ""} ↗</Chip>
-                            : inPipe === null ? <Chip tone="mist">خارج از پایپ‌لاین · قابل افزودن مجدد</Chip> : null}
-                          {!pipeRich && leadOwnerOf(it) && <Chip tone="sky">مسئول: {leadOwnerOf(it)}</Chip>}
-                          <span className="truncate text-[10px] font-bold text-mist">{it.c.name}{it.c.city ? ` · ${it.c.city}` : ""}</span>
-                        </div>
-                      </>
-                    ) : it.kind === "internal" ? (
-                      <>
-                        <div className="truncate text-[13px] font-black text-navy-deep">{it.c.name}</div>
-                        <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                          {showPipeChip ? <Chip tone="growth">در پایپ‌لاین · {inPipe} ↗</Chip> : !pipeRich && !inPipe ? <Chip tone="mist">داخلی</Chip> : null}
-                          {!pipeRich && leadOwnerOf(it) && <Chip tone="sky">مسئول: {leadOwnerOf(it)}</Chip>}
-                          {it.c.deals > 0 && <Chip tone="gold">{faNum(it.c.deals)} توافق قبلی</Chip>}
-                          <span className="text-[10px] font-bold text-mist">{it.c.calls ? `${faNum(it.c.answered)} از ${faNum(it.c.calls)} تماس پاسخ داده` : "بدون سابقهٔ تماس"}</span>
-                        </div>
-                      </>
-                    ) : (
-                      <>
-                        <div className="flex items-baseline gap-2">
-                          <span className="truncate text-[13px] font-black text-navy-deep" dir="ltr">{it.c.domain}</span>
-                          {it.c.profile?.status === "pending" && <span className="inline-flex shrink-0 items-center gap-1 text-[10px] font-extrabold text-vio" aria-live="polite"><Loader2 size={10} className="animate-spin motion-reduce:animate-none" /> در حال تحقیق</span>}
-                        </div>
-                        {(it.c.name !== it.c.domain || it.c.city) && <div className="mt-0.5 truncate text-[11px] font-bold text-mist">{it.c.name !== it.c.domain ? it.c.name : ""}{it.c.name !== it.c.domain && it.c.city ? " · " : ""}{it.c.city}</div>}
-                        <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[10px] font-bold text-mist">
-                          {"origin" in it.c && it.c.origin === "this_run_web" && <Chip tone="mint">{DISCOVERY_ORIGIN_CARD_LABEL.this_run_web}</Chip>}
-                          {"origin" in it.c && it.c.origin === "internal" && <Chip tone="mist">{DISCOVERY_ORIGIN_CARD_LABEL.internal}</Chip>}
-                          {inPipe !== null && !pipeRich && <Chip tone="growth">پایپ‌لاین{inPipe ? ` · ${inPipe}` : ""}</Chip>}
-                          {it.c.existing && it.c.origin !== "internal" && (it.c.barterWith.length ? <BarterBadges barterWith={it.c.barterWith} compact /> : null)}
-                          {it.c.evidenceReview?.status === "needs_review" && <Chip tone="gold">نیازمند بررسی</Chip>}
-                          {it.c.score === 0 && <span className="text-rose-deep" title={it.c.aiReason ?? undefined}>{it.c.aiReason?.startsWith("رد شد") || it.c.aiReason?.startsWith("زیر حداقل") ? it.c.aiReason : "امتیاز نامشخص"}</span>}
-                          {(() => {
-                            const srcs = it.c.source.split("+").filter((src) => src !== "internal" && src !== "history");
-                            if (!srcs.length) return null;
-                            const title = srcs.map(sourceLabel).join("، ");
-                            return <HoverTip text={title}><span className="cursor-help underline decoration-dotted">{faNum(srcs.length)} منبع</span></HoverTip>;
-                          })()}
-                          {"runAt" in it.c && it.c.runAt && it.c.origin === "prior_run" && (
-                            <span className="text-mist">{fmtRunAt(it.c.runAt)}</span>
-                          )}
-                        </div>
-                      </>
-                    )}
-                  </div>
-                  <div onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
-                    <DiscoveryResultMenu title={cardName} items={menuItems} />
-                  </div>
-                  </div>
-                  {it.kind === "web" ? (
-                    <SupplierScoreTriplet
-                      legacyScore={it.score}
-                      discoveryScores={it.c.discoveryScores}
-                      seoPhase2={!!web.data?.features?.seoInsightsPhase2}
-                      seoNote={it.c.seoNote}
-                    />
-                  ) : it.kind === "internal" ? (
-                    <SupplierScoreTriplet legacyScore={it.score} seoPhase2={false} />
-                  ) : null}
-                  {it.kind !== "rejected" && it.kind !== "hidden" && (
-                    <div onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
-                      <DiscoverySupplierInsights
-                        domain={cardDomain}
-                        supplierId={sid}
-                        context={web.data?.supplierContext}
-                        onOpenLead={openLeadDetail}
-                        compact
-                      />
-                    </div>
-                  )}
-                </article>
+                  kind={cardKind}
+                  score={it.score}
+                  web={it.kind === "web" ? it.c : undefined}
+                  internal={it.kind === "internal" ? it.c : undefined}
+                  added={it.kind === "added" ? it.c : undefined}
+                  rejected={it.kind === "rejected" ? it.c : undefined}
+                  hidden={it.kind === "hidden" ? it.c : undefined}
+                  selected={on}
+                  freshRun={freshRun}
+                  pipelineLabel={inPipe}
+                  pipeRich={pipeRich}
+                  leadOwner={leadOwnerOf(it)}
+                  requestId={requestId ?? null}
+                  seoPhase2={!!web.data?.features?.seoInsightsPhase2}
+                  cardName={cardName}
+                  menuItems={menuItems}
+                  interactive={cardInteractive}
+                  onToggleSelect={() => toggle(it.key)}
+                  onOpen={openResultCard}
+                />
               );
             })}
           </div>

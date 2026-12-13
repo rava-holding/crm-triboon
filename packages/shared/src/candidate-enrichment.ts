@@ -538,3 +538,41 @@ export function parseEnrichmentSectionIds(raw: unknown): EnrichmentSectionId[] |
   }
   return [...new Set(out)];
 }
+export const SEO_ANALYSIS_PARTS = ["on_page", "off_page", "technical"] as const;
+export type SeoAnalysisPart = (typeof SEO_ANALYSIS_PARTS)[number];
+
+/** بخش‌های enrichment برای تحلیل درخواستی. ابزارهای گوگل داخل این نقشه نیستند. */
+export function enrichmentSectionsForSeoParts(parts: readonly SeoAnalysisPart[]): EnrichmentSectionId[] {
+  const out: EnrichmentSectionId[] = [];
+  const add = (id: EnrichmentSectionId) => {
+    if (!out.includes(id)) out.push(id);
+  };
+  for (const part of parts) {
+    if (part === "on_page") add("on_page_seo");
+    if (part === "off_page") {
+      add("backlink_evidence");
+      add("open_page_score");
+    }
+    if (part === "technical") {
+      add("technical_seo");
+      add("broken_links");
+    }
+  }
+  return out;
+}
+
+/** ابزار اعتباری بدون مجوز اجرا نمی‌شود و بخش رایگان همان درخواست حذف نمی‌شود. */
+export function partitionSeoRunSections(
+  requested: readonly EnrichmentSectionId[],
+  assessments: readonly { id: EnrichmentSectionId; requiresPaidApproval: boolean }[],
+  allowPaid: boolean,
+): { run: EnrichmentSectionId[]; skippedPaid: EnrichmentSectionId[] } {
+  const paid = new Set(assessments.filter((a) => a.requiresPaidApproval).map((a) => a.id));
+  const run: EnrichmentSectionId[] = [];
+  const skippedPaid: EnrichmentSectionId[] = [];
+  for (const id of requested) {
+    if (paid.has(id) && !allowPaid) skippedPaid.push(id);
+    else run.push(id);
+  }
+  return { run, skippedPaid };
+}

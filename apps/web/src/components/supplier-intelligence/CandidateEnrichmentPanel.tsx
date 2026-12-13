@@ -1,17 +1,14 @@
-import { useEffect, useMemo, useRef } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2 } from "lucide-react";
 import {
   ENRICHMENT_COMPLETENESS_LABEL,
-  ENRICHMENT_DISCOVERY_ALIGNED_BILLING,
-  enrichmentRunPreview,
   faNum,
   type CandidateEnrichmentState,
   type EnrichmentCompletionPlan,
   type EnrichmentSectionId,
 } from "@triboon/shared";
-import { api, ApiError } from "../../lib/api";
-import { useApp } from "../../lib/store";
+import { api } from "../../lib/api";
 import { Chip } from "../ui";
 
 type EnrichmentApi = {
@@ -28,9 +25,7 @@ type RunStatus = {
 
 /** وضعیت تکمیل خودکار — بدون دکمهٔ اجرا؛ ناقص‌ها در پس‌زمینه پر می‌شوند. */
 export function CandidateEnrichmentPanel({ requestId, candidateId }: { requestId: number; candidateId: number }) {
-  const { toast } = useApp();
   const qc = useQueryClient();
-  const runGeneration = useRef(0);
 
   const status = useQuery({
     queryKey: ["candidate-enrichment", requestId, candidateId],
@@ -50,7 +45,6 @@ export function CandidateEnrichmentPanel({ requestId, candidateId }: { requestId
   useEffect(() => {
     const st = runQ.data?.status;
     if (st === "done" || st === "failed" || st === "cancelled") {
-      runGeneration.current += 1;
       void qc.invalidateQueries({ queryKey: ["candidate-enrichment", requestId, candidateId] });
       void qc.invalidateQueries({ queryKey: ["discovery", requestId] });
     }
@@ -58,64 +52,6 @@ export function CandidateEnrichmentPanel({ requestId, candidateId }: { requestId
 
   const plan = status.data?.plan;
   const sectionRun = status.data?.enrichment.sections ?? {};
-
-  const autoSectionIds = useMemo((): EnrichmentSectionId[] => {
-    if (!plan) return [];
-    return plan.sections
-      .filter((s) => {
-        if (s.completeness === "complete" || s.completeness === "unavailable") return false;
-        if (s.costClass === "from_facts" || s.costClass === "cache_free" || s.costClass === "free_allowed") return true;
-        if (s.requiresPaidApproval && s.costClass === "unknown_cost" && !ENRICHMENT_DISCOVERY_ALIGNED_BILLING) return false;
-        return s.requiresPaidApproval && ENRICHMENT_DISCOVERY_ALIGNED_BILLING;
-      })
-      .map((s) => s.id);
-  }, [plan]);
-
-  const autoPreview = useMemo(
-    () => (plan && autoSectionIds.length ? enrichmentRunPreview(plan, autoSectionIds) : null),
-    [autoSectionIds, plan],
-  );
-
-  const runAuto = useMutation({
-    mutationFn: () =>
-      api<{ jobId: number | null; sections: EnrichmentSectionId[] }>(
-        `/discovery/${requestId}/candidates/${candidateId}/enrichment/run-auto`,
-        { method: "POST", body: { rescore: true } },
-      ),
-    onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: ["candidate-enrichment", requestId, candidateId] });
-    },
-    onError: (e) => toast(e instanceof ApiError ? e.message : "تکمیل خودکار ناموفق بود", "danger"),
-  });
-
-  const pendingGen = useRef(-1);
-  useEffect(() => {
-    if (!plan || activeRunId || runAuto.isPending) return;
-    const needsWork = plan.sections.some((s) => {
-      if (s.completeness === "complete" || s.completeness === "unavailable") return false;
-      if (["failed", "not_checked", "incomplete", "stale"].includes(s.completeness)) return true;
-      return sectionRun[s.id]?.status === "failed";
-    });
-    if (!needsWork || !autoSectionIds.length) return;
-    if (autoPreview && !autoPreview.canSubmit && autoPreview.blockReason) return;
-    if (pendingGen.current === runGeneration.current) return;
-    pendingGen.current = runGeneration.current;
-    runAuto.mutate();
-  }, [
-    plan,
-    activeRunId,
-    autoPreview,
-    autoSectionIds.length,
-    candidateId,
-    requestId,
-    runAuto,
-    sectionRun,
-  ]);
-
-  useEffect(() => {
-    pendingGen.current = -1;
-    runGeneration.current = 0;
-  }, [candidateId, requestId]);
 
   if (status.isLoading) {
     return (
@@ -126,7 +62,7 @@ export function CandidateEnrichmentPanel({ requestId, candidateId }: { requestId
   }
   if (status.isError || !plan) return null;
 
-  const busy = !!activeRunId || runAuto.isPending;
+  const busy = !!activeRunId;
   const completeN = plan.sections.filter((s) => s.completeness === "complete").length;
   const totalN = plan.sections.length;
 
@@ -147,7 +83,7 @@ export function CandidateEnrichmentPanel({ requestId, candidateId }: { requestId
         ) : completeN >= totalN ? (
           <Chip tone="growth">کامل</Chip>
         ) : (
-          <span className="text-[9.5px] font-bold text-mist">بخش‌های ناقص در پس‌زمینه پر می‌شوند</span>
+          <span className="text-[9.5px] font-bold text-mist">تحلیل سئو خودکار نیست؛ از دکمهٔ روی کارت شروع می‌شود</span>
         )}
       </div>
       <ul className="mt-2 grid gap-1 sm:grid-cols-2">
@@ -163,7 +99,7 @@ export function CandidateEnrichmentPanel({ requestId, candidateId }: { requestId
               <span className="flex shrink-0 items-center gap-1">
                 {running ? <Loader2 size={10} className="animate-spin text-vio" /> : null}
                 <Chip tone={s.completeness === "complete" ? "growth" : s.completeness === "failed" ? "rose" : "mist"}>
-                  {running ? "تکمیل در پس‌زمینه" : meta.label}
+                  {running ? "در حال اجرا" : meta.label}
                 </Chip>
               </span>
             </li>

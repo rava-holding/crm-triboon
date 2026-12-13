@@ -1,16 +1,21 @@
 import { describe, expect, it } from "vitest";
 import { scoreExternalComposite, scoreLinkEvidence } from "./seo-discovery-scores";
-import type { SeoAnalysisReport, SeoFacts } from "./scoring";
+import type { SeoFacts } from "./scoring";
+import type { SeoAnalysisReport } from "./seo-analysis";
 
 const emptyReport = (): SeoAnalysisReport => ({
   status: "ok",
   analyzedAt: new Date().toISOString(),
-  internal: { title: { value: "t", kind: "documented" }, metaDescription: { value: null, kind: "unavailable" }, headings: { value: { h1: ["h"], h2: [], missingH1: false, multipleH1: false }, kind: "documented" } },
+  internal: {} as SeoAnalysisReport["internal"],
   technical: {} as SeoAnalysisReport["technical"],
-  google: { keywords: [] },
+  google: { keywords: [], organicTraffic: { value: null, kind: "unavailable" } },
   external: {
     referringHosts: { value: 2, kind: "documented" },
     reportageHosts: { value: 0, kind: "documented" },
+    followedHosts: { value: null, kind: "unavailable" },
+    documented: [],
+    inferred: [],
+    brandMention: { value: null, kind: "unavailable" },
   },
   technologies: { value: [], kind: "documented" },
 });

@@ -26,9 +26,11 @@ export function plannedSearchCredits(input: {
   maxResults: number;
   exec: DiscoveryAnalysisExecution | null;
   openPageRankConfigured: boolean;
+  /** پیش‌فرض خاموش: برآورد کشف شامل بک‌لینک و سئوی خودکار نیست. */
+  includeAutomaticSeo?: boolean;
 }): PlannedSearchCredits {
   const maxResults = Math.max(0, Math.floor(input.maxResults));
-  const exec = input.exec;
+  const exec = input.includeAutomaticSeo ? input.exec : null;
   const discovery = input.googleSource ? Math.max(0, Math.floor(input.googlePhrases)) : 0;
   const seoN = exec && exec.seoCheckTop > 0 ? Math.min(maxResults, exec.seoCheckTop) : 0;
   const insightN = exec && exec.insightsTarget > 0 ? Math.min(maxResults, exec.insightsTarget) : 0;

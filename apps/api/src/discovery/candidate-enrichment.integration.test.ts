@@ -17,7 +17,7 @@ import { resetOpenPageScoreServiceState } from "../scoring/seo-open-page-score-s
 import { processEnrichmentJob, reclaimStaleEnrichmentJobs } from "./candidate-enrichment/runner";
 import { issuePaidApprovalToken } from "./candidate-enrichment/paid-approval";
 import { buildEnrichmentPlanDigest } from "./candidate-enrichment/plan-digest";
-import { buildEnrichmentCompletionPlan } from "@triboon/shared";
+import { buildEnrichmentCompletionPlan, enrichmentDedupeKey } from "@triboon/shared";
 
 const url = process.env.TEST_DATABASE_URL;
 
@@ -108,7 +108,7 @@ describe.skipIf(!url)("candidate enrichment integration", () => {
     const [j2] = await db.insert(discoveryJobs).values({ requestId: other.id, status: "done", query: "q", finishedAt: new Date(), active: false }).returning({ id: discoveryJobs.id });
     const [c2] = await db.insert(discoveryCandidates).values({ jobId: j2.id, requestId: other.id, name: "z", domain: "z.ir", source: "google", score: 1 }).returning({ id: discoveryCandidates.id });
     expect((await call(`/discovery/${reqId}/candidates/${c2.id}/enrichment`, { cookie: admin })).status).toBe(404);
-    const runRes = await call(`/discovery/${reqId}/candidates/${candId}/enrichment/run`, { method: "POST", cookie: admin, body: { sections: ["open_page_score"] } });
+    const runRes = await call(`/discovery/${reqId}/candidates/${candId}/enrichment/run`, { method: "POST", cookie: admin, body: { sections: ["company_info"] } });
     const { jobId: eid } = await json(runRes) as { jobId: number };
     expect((await call(`/discovery/${reqId}/candidates/${candId}/enrichment/runs/${eid + 9999}`, { cookie: admin })).status).toBe(404);
     expect((await call(`/discovery/${reqId}/candidates/${c2.id}/enrichment/runs/${eid}/cancel`, {
@@ -121,7 +121,7 @@ describe.skipIf(!url)("candidate enrichment integration", () => {
     await drainActiveEnrichment();
     expect((await call(`/discovery/${reqId}/candidates/${candId}/enrichment/run`, {
       method: "POST", cookie: admin, body: { sections: ["google_visibility"], force: true },
-    })).status).toBe(403);
+    })).status).toBe(400);
   });
 
   it("blocks paid approval and direct run even with a signed token", async () => {
@@ -147,7 +147,7 @@ describe.skipIf(!url)("candidate enrichment integration", () => {
     const run = await call(`/discovery/${reqId}/candidates/${candId}/enrichment/run`, {
       method: "POST", cookie: admin, body: { sections: ["google_visibility"], force: true, paidApprovalToken: token },
     });
-    expect(run.status).toBe(403);
+    expect(run.status).toBe(400);
     expect(spy).not.toHaveBeenCalled();
     spy.mockRestore();
   });
@@ -161,8 +161,8 @@ describe.skipIf(!url)("candidate enrichment integration", () => {
     vi.spyOn(ops, "fetchOpsLinks").mockResolvedValue({ ok: true, data: { total: 0, domains: [] } });
     vi.spyOn(ops, "fetchOpsHistory").mockResolvedValue({ ok: true, data: { points: [] } });
 
-    const runRes = await call(`/discovery/${reqId}/candidates/${candId}/enrichment/run`, {
-      method: "POST", cookie: admin, body: { sections: ["on_page_seo"], force: true },
+    const runRes = await call(`/discovery/${reqId}/candidates/${candId}/seo-analysis`, {
+      method: "POST", cookie: admin, body: { parts: ["on_page"], force: true },
     });
     const { jobId: eid } = await json(runRes) as { jobId: number };
     await processEnrichmentJob(deps, eid);
@@ -184,8 +184,8 @@ describe.skipIf(!url)("candidate enrichment integration", () => {
     vi.spyOn(ops, "fetchOpsLinks").mockResolvedValue({ ok: true, data: { total: 0, domains: [] } });
     vi.spyOn(ops, "fetchOpsHistory").mockResolvedValue({ ok: true, data: { points: [] } });
 
-    const runRes = await call(`/discovery/${reqId}/candidates/${candId}/enrichment/run`, {
-      method: "POST", cookie: admin, body: { sections: ["open_page_score", "broken_links"] },
+    const runRes = await call(`/discovery/${reqId}/candidates/${candId}/seo-analysis`, {
+      method: "POST", cookie: admin, body: { parts: ["off_page", "technical"] },
     });
     const { jobId: eid } = await json(runRes) as { jobId: number };
     await processEnrichmentJob(deps, eid);
@@ -197,7 +197,62 @@ describe.skipIf(!url)("candidate enrichment integration", () => {
     seoSpy.mockRestore();
   });
 
+  it("seo-analysis: plan, run on_page, cancel queued retry, refresh technical", async () => {
+    await drainActiveEnrichment();
+    const insights = await import("../scoring/seo-insights");
+    const spy = vi.spyOn(insights, "analyzeSeoInsights");
+    const ops = await import("../integrations/open-page-score-client");
+    vi.spyOn(ops, "fetchOpsRank").mockResolvedValue({ ok: true, kind: "not_found" });
+    vi.spyOn(ops, "fetchOpsLinks").mockResolvedValue({ ok: true, data: { total: 0, domains: [] } });
+    vi.spyOn(ops, "fetchOpsHistory").mockResolvedValue({ ok: true, data: { points: [] } });
+
+    expect((await call(`/discovery/${reqId}/candidates/${candId}/seo-analysis/plan`, { cookie: admin })).status).toBe(200);
+
+    const runRes = await call(`/discovery/${reqId}/candidates/${candId}/seo-analysis`, {
+      method: "POST", cookie: admin, body: { parts: ["on_page"], force: true },
+    });
+    expect(runRes.status).toBe(202);
+    const { jobId: eid } = await json(runRes) as { jobId: number };
+    await processEnrichmentJob(deps, eid);
+    expect((await db.select({ status: discoveryJobs.status }).from(discoveryJobs).where(eq(discoveryJobs.id, eid)))[0]?.status).toBe("done");
+    expect(spy).toHaveBeenCalled();
+
+    const [adminRow] = await db.select({ id: users.id }).from(users).where(eq(users.username, "admin"));
+    const dedupeKey = enrichmentDedupeKey(candId, ["on_page_seo"]);
+    const [queuedJob] = await db.insert(discoveryJobs).values({
+      requestId: reqId,
+      query: "enrichment:queued-cancel",
+      kind: "candidate_enrichment",
+      status: "queued",
+      active: false,
+      startedBy: adminRow!.id,
+      checkpoint: {
+        candidateId: candId,
+        requestId: reqId,
+        sections: ["on_page_seo"],
+        dedupeKey,
+        userId: adminRow!.id,
+        force: false,
+        rescore: false,
+      },
+    }).returning({ id: discoveryJobs.id });
+    const qid = queuedJob.id;
+    expect((await call(`/discovery/${reqId}/candidates/${candId}/enrichment/runs/${qid}/cancel`, { method: "POST", cookie: admin, body: {} })).status).toBe(200);
+    expect((await db.select({ status: discoveryJobs.status }).from(discoveryJobs).where(eq(discoveryJobs.id, qid)))[0]?.status).toBe("cancelled");
+
+    const { jobId: rid } = await json(await call(`/discovery/${reqId}/candidates/${candId}/seo-analysis`, {
+      method: "POST", cookie: admin, body: { parts: ["technical"], force: true },
+    })) as { jobId: number };
+    await processEnrichmentJob(deps, rid);
+    expect((await db.select({ status: discoveryJobs.status }).from(discoveryJobs).where(eq(discoveryJobs.id, rid)))[0]?.status).toBe("done");
+    spy.mockRestore();
+    await drainActiveEnrichment();
+    await new Promise((r) => setTimeout(r, 200));
+    await drainActiveEnrichment();
+  });
+
   it("requeues stale enrichment worker job under max attempts", async () => {
+    await drainActiveEnrichment();
     const [stale] = await db.insert(discoveryJobs).values({
       requestId: reqId,
       query: "enrichment:stale",

@@ -223,12 +223,11 @@ export function mergeDiscoveryRunIntoOverrides(
 
 const composite = (need: number, sales: number | null) => (sales == null ? need : need * 0.5 + sales * 0.5);
 
-function needFitSortValue(row: DiscoverySortablePhase2): number {
+function needFitSortValue(row: DiscoverySortablePhase2): number | null {
   const fam = row.discoveryScores?.scoreFamilies?.needFit;
   if (!fam) return row.score;
-  if (fam.displayScore != null) return fam.displayScore;
-  if (fam.rawScore != null) return fam.rawScore;
-  return row.score;
+  if (fam.status === "insufficient_evidence" || fam.displayScore == null) return null;
+  return fam.displayScore;
 }
 
 /** مرتب‌سازی قطعی بر اساس اولویت انتخاب‌شده در snapshot همان اجرا. */
@@ -240,6 +239,9 @@ export function compareDiscoveryByRunRank(
   if (rankBy === "sales_opportunity") return compareDiscoveryBySalesOpportunity(a, b);
   const needA = needFitSortValue(a);
   const needB = needFitSortValue(b);
+  if (needA == null && needB == null) return 0;
+  if (needA == null) return 1;
+  if (needB == null) return -1;
   const salesA = a.discoveryScores?.salesOpportunityScore ?? null;
   const salesB = b.discoveryScores?.salesOpportunityScore ?? null;
   if (rankBy === "balanced") {

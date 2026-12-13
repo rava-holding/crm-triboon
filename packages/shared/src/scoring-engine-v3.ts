@@ -221,10 +221,11 @@ function pillarState(
   }
   const rep = report!;
   if (key === "google") {
-    const unchecked = rep.google.keywords.every((k) => k.outcome === "unchecked" || k.kind === "unavailable");
+    const keywords = rep.google?.keywords ?? [];
+    const unchecked = keywords.length === 0 || keywords.every((k) => k.outcome === "unchecked" || k.kind === "unavailable");
     if (unchecked) return { state: "not_checked", value: null, quality: "unknown", note: "جست‌وجوی گوگل انجام نشد" };
   }
-  if (key === "external" && !fieldUsable(rep.external.referringHosts) && seoFacts == null) {
+  if (key === "external" && (!rep.external || !fieldUsable(rep.external.referringHosts)) && seoFacts == null) {
     return { state: "not_checked", value: null, quality: "unknown", note: "بک‌لینک بررسی نشده" };
   }
   const v =
