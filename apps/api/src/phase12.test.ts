@@ -86,6 +86,10 @@ describe.skipIf(!url)("company profiles", () => {
     const p = await waitProfile("shop.ir");
     expect(p).toMatchObject({ status: "done", name: "شاپ", foundedYear: 1390, addresses: [{ label: "دفتر مرکزی", text: "تهران، خیابان ولیعصر، پلاک ۱" }] });
     expect(p.phones).toEqual(expect.arrayContaining(["02188776655", "09121234567", "02144556677", "02122334455"]));
+    expect(p.phoneSources).toMatchObject({
+      "02188776655": "https://shop.ir/",
+      "02122334455": "https://shop.ir/contact-us",
+    });
     expect(p.socials.map((s: any) => s.platform).sort()).toEqual(["instagram", "linkedin", "telegram"]);
     expect(p.sources.length).toBeGreaterThanOrEqual(2);
     expect(aiCalls).toBe(1);

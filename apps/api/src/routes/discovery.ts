@@ -331,7 +331,7 @@ export function discoveryRoutes(deps: AppDeps) {
       if (!domain) fail(400, "دامنه نامعتبر است");
       const row = {
         status: "done", name: body.name || null, summary: body.summary, activity: body.activity || null, foundedYear: body.foundedYear ?? null,
-        phones: body.phones ?? [], emails: body.emails ?? [], socials: body.socials ?? [], addresses: body.addresses ?? [], sources: body.sources ?? [],
+        phones: body.phones ?? [], phoneSources: {}, emails: body.emails ?? [], socials: body.socials ?? [], addresses: body.addresses ?? [], sources: body.sources ?? [],
         error: null, updatedAt: new Date(),
       };
       await db.insert(companyProfiles).values({ domain, ...row }).onConflictDoUpdate({ target: companyProfiles.domain, set: row });
@@ -754,7 +754,9 @@ export function discoveryRoutes(deps: AppDeps) {
       const rejected = rejectedAll.filter((x) => visible(x.domain));
       const forQuery = await loadRequestForQuery(deps, requestId);
       const allDomains = [...new Set([...candidatesVis, ...addedRowsVis, ...rejected].map((x) => x.domain))];
-      const profiles = await loadProfiles(deps, allDomains);
+      const internals = ((job?.checkpoint as { internals?: { name: string; domain: string; city: string | null }[] } | null)?.internals) ?? [];
+      const cardDomains = [...new Set([...allDomains, ...hideSet, ...internals.map((i) => i.domain).filter(Boolean)])];
+      const profiles = await loadProfiles(deps, cardDomains);
       const verifiedNames = await loadProfileNames(deps, allDomains);
       const shownName = (domain: string, fallback: string) => verifiedNames.get(domain) ?? fallback;
       const quotaQueued = await countQuotaDiscoveryCandidates(db, requestId);
@@ -776,7 +778,6 @@ export function discoveryRoutes(deps: AppDeps) {
       }
       const latestJobId = job?.id ?? null;
       const costDetail = job ? await jobCostBreakdown(deps, job.id) : null;
-      const internals = ((job?.checkpoint as { internals?: { name: string; domain: string; city: string | null }[] } | null)?.internals) ?? [];
       const originOf = (jobId: number, source: string, existingId: string | null) => classifyCandidateOrigin(jobId, latestJobId, source, existingId);
       const pendingThis = candidatesVis.filter((x) => originOf(x.jobId, x.source, x.existingSupplierId) === "this_run_web");
       const pendingPrior = candidatesVis.filter((x) => originOf(x.jobId, x.source, x.existingSupplierId) === "prior_run");
@@ -796,7 +797,12 @@ export function discoveryRoutes(deps: AppDeps) {
         const byDom = await db.select({ id: suppliers.id, domain: suppliers.domain }).from(suppliers).where(inArray(suppliers.domain, allDomains));
         for (const s of byDom) supplierIdSet.add(s.id);
       }
-      const supplierContext = await loadDiscoverySupplierContext(db, requestId, allDomains, [...supplierIdSet]);
+      const supplierContext = await loadDiscoverySupplierContext(db, requestId, cardDomains, [...supplierIdSet]);
+      // Web candidates already carry their own profile. Keep the remaining cards lightweight.
+      const webDomains = new Set(candidatesVis.map((x) => x.domain));
+      const contactsByDomain = Object.fromEntries([...profiles]
+        .filter(([domain, p]) => !webDomains.has(domain) && p.status === "done" && (p.phones.length || p.emails.length))
+        .map(([domain, { phones, phoneSources, emails }]) => [domain, { phones, phoneSources, emails }]));
       return c.json({
         mode: String(await readSetting(db, "discovery.mode")),
         features: { seoInsightsPhase2, seoInsightsPhase3, scoringEngineV3, openPageScoreEnabled, brokenLinkCheckEnabled },
@@ -829,7 +835,7 @@ export function discoveryRoutes(deps: AppDeps) {
           startedAt: job.startedAt.toISOString(), finishedAt: job.finishedAt?.toISOString() ?? null,
           startedByName: jobStartedName,
         } : null,
-        added, rejected: rejected.map((x) => ({ ...x, name: shownName(x.domain, x.name) })), hidden, supplierContext,
+        added, rejected: rejected.map((x) => ({ ...x, name: shownName(x.domain, x.name) })), hidden, supplierContext, contactsByDomain,
         candidates: candidatesVis.map((x) => {
           const f = (x.facts ?? {}) as { foundBy?: { source: string; query: string }[]; dataSources?: SupplierDataSource[]; evidenceReview?: SupplierEvidenceReview; seo?: SeoFacts; seoNote?: string | null; seoAnalysis?: import("@triboon/shared").SeoAnalysisReport | null; seoAnalysisNote?: string | null; discoveryScores?: import("@triboon/shared").SeoDiscoveryScores | null; smartSalesRecommendation?: import("@triboon/shared").SmartSalesRecommendation | null; professionalSalesBrief?: import("@triboon/shared").ProfessionalSalesBrief | null; professionalSalesBriefSource?: string | null; seoPanelAiReview?: import("@triboon/shared").SeoPanelAiReview | null };
           const origin = originOf(x.jobId, x.source, x.existingSupplierId);
