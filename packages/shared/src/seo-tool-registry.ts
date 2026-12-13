@@ -251,6 +251,71 @@ export function clampOnPageMaxPages(n: number): number {
   return Math.max(1, Math.min(20, Math.floor(n)));
 }
 
+/** ادغام patch روی رجیستری فعلی (برای ذخیرهٔ هم‌زمان چند تب / چند کلیک). */
+export function mergeSeoToolRegistryPatch(
+  current: SeoToolRegistryState,
+  patch: Partial<SeoToolRegistryState>,
+): SeoToolRegistryState {
+  const tools = { ...current.tools };
+  if (patch.tools && typeof patch.tools === "object") {
+    for (const [id, row] of Object.entries(patch.tools)) {
+      if (!seoToolById(id) || !row || typeof row !== "object") continue;
+      const r = row as { enabled?: boolean; priority?: number };
+      tools[id] = {
+        enabled: r.enabled === true,
+        priority: Number.isFinite(r.priority) ? Math.floor(r.priority!) : tools[id]?.priority ?? 50,
+      };
+    }
+  }
+  return parseSeoToolRegistry({
+    ...current,
+    customized: true,
+    orchestratorMode: patch.orchestratorMode ?? current.orchestratorMode,
+    onPageMaxPages: patch.onPageMaxPages ?? current.onPageMaxPages,
+    analysisSiteCap: patch.analysisSiteCap ?? current.analysisSiteCap,
+    ahrefsDrVersion: patch.ahrefsDrVersion ?? current.ahrefsDrVersion,
+    executionMode: patch.executionMode ?? current.executionMode,
+    categories: { ...current.categories, ...(patch.categories ?? {}) },
+    tools,
+  });
+}
+
+export function diffSeoToolRegistryPatch(
+  base: SeoToolRegistryState,
+  next: SeoToolRegistryState,
+): Partial<SeoToolRegistryState> {
+  const patch: Partial<SeoToolRegistryState> = {
+    customized: true,
+    executionMode: "on_demand",
+  };
+  const categories = { ...base.categories };
+  let catChanged = false;
+  for (const cat of SEO_TOOL_CATEGORIES) {
+    if (base.categories[cat] !== next.categories[cat]) {
+      (categories as Record<SeoToolCategory, boolean>)[cat] = next.categories[cat];
+      catChanged = true;
+    }
+  }
+  if (catChanged) patch.categories = categories;
+
+  const tools: SeoToolRegistryState["tools"] = {};
+  const ids = new Set([...Object.keys(base.tools), ...Object.keys(next.tools)]);
+  for (const id of ids) {
+    const b = base.tools[id];
+    const n = next.tools[id];
+    if ((b?.enabled === true) !== (n?.enabled === true) || (b?.priority ?? 50) !== (n?.priority ?? 50)) {
+      tools[id] = { enabled: n?.enabled === true, priority: n?.priority ?? b?.priority ?? 50 };
+    }
+  }
+  if (Object.keys(tools).length) patch.tools = tools;
+
+  if (base.orchestratorMode !== next.orchestratorMode) patch.orchestratorMode = next.orchestratorMode;
+  if (base.onPageMaxPages !== next.onPageMaxPages) patch.onPageMaxPages = next.onPageMaxPages;
+  if (base.analysisSiteCap !== next.analysisSiteCap) patch.analysisSiteCap = next.analysisSiteCap;
+  if (base.ahrefsDrVersion !== next.ahrefsDrVersion) patch.ahrefsDrVersion = next.ahrefsDrVersion;
+  return patch;
+}
+
 export function parseSeoToolRegistry(raw: unknown): SeoToolRegistryState {
   const d = DEFAULT_SEO_TOOL_REGISTRY;
   if (!raw || typeof raw !== "object") return { ...d, tools: { ...d.tools } };

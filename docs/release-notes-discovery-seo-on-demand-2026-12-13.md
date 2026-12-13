@@ -11,7 +11,16 @@
 | Production پیش از انتشار (پشتیبان) | `04063b6ef390f41cadeed2414a755c790db653db` |
 | Tag پشتیبان | `prod-backup-20251213` |
 | برنچ توسعه | `cursor/discovery-seo-on-demand` |
-| Tag نهایی (پس از merge به `main`) | `v3.2.0-discovery-seo-on-demand` |
+| `main` پس از merge | `5f96a47b580371dbb76e8d7e31583f7118b9df29` |
+| Tag نهایی | `v3.2.0-discovery-seo-on-demand` |
+| SHA روی سرور (`.deployed-commit`) | همان commit دیپلوی از `main` |
+| بکاپ DB پیش از دیپلوی | `~/backups/pre-deploy-20261213-115627.dump` (سرور production) |
+
+## Hotfix مرکز ابزار سئو (`v3.2.1-seo-hub-hotfix`)
+
+- سوییچ‌های ابزار/دسته از پیش‌نویس رجیستری + ذخیرهٔ merge تراکنشی (`PUT` با `merge: true`) برای رقابت چند تب.
+- ورود کلید API فقط پس از کلیک؛ جلوگیری از Autofill؛ منوی تنظیمات با فیلتر خالی پنهان نمی‌شود.
+- خواندن `seo.toolRegistry` هم به‌صورت رشته JSON و هم شیء jsonb.
 
 ## تصمیمات محصول
 
