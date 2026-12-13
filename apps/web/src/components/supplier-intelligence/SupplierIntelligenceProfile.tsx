@@ -221,7 +221,7 @@ export function SupplierIntelligenceProfile({
               <SupplierScoreTriplet
                 legacyScore={legacyScore}
                 discoveryScores={ds}
-                seoPhase2={!!features?.seoInsightsPhase2}
+                seoPhase2={!!features?.seoInsightsPhase2 && !features?.scoringEngineV3}
                 size="drawer"
                 seoNote={kind === "web" ? web?.seoNote : undefined}
               />
@@ -316,6 +316,16 @@ function SummaryTab({
           <p className="text-[11.5px] font-bold text-navy">{internal!.name}</p>
         )}
       </ProfileSection>
+
+      {kind === "web" && (web?.seoFacts || web?.seoNote) && (
+        <ProfileSection title="بک‌لینک و رپورتاژ (همین کشف)" subtitle="شمارش از جست‌وجو — نه تحلیل تخصصی کارت">
+          <p className="text-[11.5px] font-bold leading-6 text-navy-deep">
+            {web.seoFacts
+              ? `${faNum(web.seoFacts.referringHosts ?? 0)} دامنهٔ ارجاع · ${faNum(web.seoFacts.reportageHosts ?? 0)} رپورتاژ`
+              : (web.seoNote ?? "بررسی انجام شد")}
+          </p>
+        </ProfileSection>
+      )}
 
       {kind === "internal" && internal!.products.length > 0 && (
         <ProfileSection title="محصولات و خدمات">

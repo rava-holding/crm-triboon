@@ -246,7 +246,8 @@ describe.skipIf(!url)("smart catalog (integration)", () => {
     const ok = await attachAiAnswers(deps, defaultScoringConfig(), await loadNeed(db, r.id), raws, () => undefined, r.id);
     expect(ok).toBe(true);
     const user = JSON.parse(bodies[0].messages[1].content);
-    expect(user.need).toMatchObject({ title: "ظروف پخت‌وپز", products: [{ name: "قابلمه", keywords: ["دیگ"] }], category: { path: "خانه › آشپزخانه" } });
+    expect(user.need.essentials).toMatchObject({ title: "ظروف پخت‌وپز", products: [{ name: "قابلمه", keywords: ["دیگ"] }] });
+    expect(user.need.category).toMatchObject({ path: "خانه › آشپزخانه" });
     expect(user.stores[0]).toMatchObject({ activity: "فروش ظروف آشپزخانه", catalogProducts: ["قابلمه"] });
   });
 });

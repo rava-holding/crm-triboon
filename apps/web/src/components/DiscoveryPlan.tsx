@@ -6,7 +6,6 @@ import {
   DISCOVERY_ANALYSIS_MODE_HELP_SHORT,
   DISCOVERY_ANALYSIS_MODE_LABELS,
   DISCOVERY_ANALYSIS_MODE_UI,
-  DISCOVERY_ANALYSIS_MODES,
   discoveryRunPledgeBullets,
   discoveryAnalysisModeTooltip,
   faNum,
@@ -177,7 +176,7 @@ export function DiscoveryPlanModal({ plan, starting, phrases, focusModels = fals
         </RequestModalLayout>
       ) : step === "phrases" ? (
         <RequestModalLayout
-          title="حالت کشف و عبارت‌های جست‌وجو"
+          title="کشف هوشمند و عبارت‌های جست‌وجو"
           subtitle={skippedAll ? "بدون پاسخ به سوال‌های روشن‌ساز؛ حالت و فهرست عبارت‌ها را بررسی کنید." : undefined}
           icon={<Sparkles size={18} className="text-vio" />}
           onClose={onClose}
@@ -190,12 +189,12 @@ export function DiscoveryPlanModal({ plan, starting, phrases, focusModels = fals
         >
         <div className="space-y-3">
           <ModePicker
-            mode={p.analysisMode ?? "fast"}
+            mode={p.analysisMode ?? "smart"}
             resultCount={p.resultCount ?? RESULT_COUNT_DEFAULT}
             loading={modeLoading}
             disabled={!onChangeMode}
             onPick={(mode) => {
-              if (!onChangeMode || mode === (p.analysisMode ?? "fast")) return;
+              if (!onChangeMode || mode === (p.analysisMode ?? "smart")) return;
               const req = ++modeReq.current;
               setP((prev) => (prev ? { ...prev, analysisMode: mode } : prev));
               setModeLoading(true);
@@ -212,14 +211,14 @@ export function DiscoveryPlanModal({ plan, starting, phrases, focusModels = fals
           {p.estimate && p.estimate.usdTypical > 0 ? (
             <div className={`rounded-2xl border border-vio/15 bg-vio/[0.06] px-3 py-2.5 transition-opacity ${modeLoading ? "opacity-75" : ""}`}>
               <p className="flex items-center gap-1.5 text-[10px] font-extrabold text-mist">
-                برآورد تقریبی همین حالت
+                برآورد تقریبی کشف هوشمند
                 {modeLoading ? <Loader2 size={11} className="animate-spin text-vio" aria-hidden /> : null}
               </p>
               <p className="mt-0.5 text-[22px] font-black leading-none text-navy-deep tabular-nums" dir="ltr">≈ {fmtUsd(planEstimateSplit(p.estimate).total)}</p>
               {p.estimate.aiSummaryFa ? (
                 <p className="mt-1.5 text-[10.5px] font-bold leading-5 text-navy">{p.estimate.aiSummaryFa}</p>
               ) : (
-                <p className="mt-1 text-[10px] font-bold leading-5 text-mist">با تغییر حالت به‌روز می‌شود؛ در مرحلهٔ بعد جزئیات کامل را می‌بینید.</p>
+                <p className="mt-1 text-[10px] font-bold leading-5 text-mist">با تغییر تعداد نتیجه به‌روز می‌شود؛ در مرحلهٔ بعد جزئیات کامل را می‌بینید.</p>
               )}
             </div>
           ) : null}
@@ -296,14 +295,11 @@ function CostEstimateHero({ estimate: e, free, recalc, searchCredits, analysisMo
       return (
         <p className="text-[12px] font-bold leading-6 text-navy">
           برآورد هزینهٔ مدل هوش مصنوعی برای این اجرا صفر است؛ جست‌وجوی وب حدود <b>{faNum(cred)}</b> اعتبار مصرف می‌کند.
-          {analysisMode && analysisMode !== "fast" ? " حالت کشف انتخاب‌شده تحلیل عمیق‌تر (زمان بیشتر) دارد." : null}
+          {analysisMode === "smart" ? " شامل تحقیق شرکت و بک‌لینک اولیه برای هر فینالیست در بودجهٔ تأییدشده است." : null}
         </p>
       );
     }
-    if (analysisMode === "professional" || analysisMode === "standard") {
-      return <p className="text-[12px] font-bold leading-6 text-navy">هزینهٔ مدل هوش مصنوعی برآورد نشد؛ با منابع فعلی و تحلیل تکمیلی حالت کشف، آمادهٔ شروع است.</p>;
-    }
-    return <p className="text-[12px] font-bold leading-6 text-navy">این اجرا هزینهٔ هوش مصنوعی ندارد و آمادهٔ شروع است.</p>;
+    return <p className="text-[12px] font-bold leading-6 text-navy">این اجرا هزینهٔ هوش مصنوعی برآوردشده ندارد و آمادهٔ شروع است.</p>;
   }
   const maxDiffers = e.usdMax > e.usdTypical + 0.00005;
   const showSplit = split.search > 0.00005 && split.ai > 0.00005;
@@ -362,8 +358,8 @@ function activeSourceChips(s: NonNullable<DiscoveryPlanDto["activeSources"]>): s
 const ModePicker = memo(function ModePicker({ mode, resultCount, disabled, loading, onPick }: { mode: DiscoveryAnalysisMode; resultCount: number; disabled?: boolean; loading?: boolean; onPick: (mode: DiscoveryAnalysisMode) => void }) {
   return (
     <div className="space-y-1.5">
-      <div className="grid w-full grid-cols-3 gap-0.5 rounded-xl border border-navy/12 bg-surface/50 p-0.5" role="radiogroup" aria-label="حالت کشف" aria-busy={loading || undefined}>
-        {DISCOVERY_ANALYSIS_MODES.map((m) => {
+      <div className="grid w-full grid-cols-1 gap-0.5 rounded-xl border border-navy/12 bg-surface/50 p-0.5" role="radiogroup" aria-label="حالت کشف" aria-busy={loading || undefined}>
+        {(["smart"] as const satisfies readonly DiscoveryAnalysisMode[]).map((m) => {
           const ui = DISCOVERY_ANALYSIS_MODE_UI[m];
           const on = mode === m;
           const label = DISCOVERY_ANALYSIS_MODE_LABELS[m];
@@ -389,7 +385,7 @@ const ModePicker = memo(function ModePicker({ mode, resultCount, disabled, loadi
         })}
       </div>
       <p className="text-[10.5px] font-bold leading-5 text-navy/85">{DISCOVERY_ANALYSIS_MODE_BLURB[mode]}</p>
-      <p className="text-[10px] font-bold leading-5 text-mist/90">تحلیل SEO عمیق‌تر زمان تکمیل گزارش را بیشتر می‌کند؛ نتایج اولیه کشف منتظر پایان SEO نمی‌مانند.</p>
+      <p className="text-[10px] font-bold leading-5 text-mist/90">تحلیل سئوی تخصصی فقط با دکمهٔ روی کارت است؛ کشف خودکار آن را اجرا نمی‌کند.</p>
     </div>
   );
 });
@@ -452,7 +448,7 @@ function CostStep({ plan, focusModels, starting, skippedAll, onClose, onBackToPh
             {starting ? (
               <><Loader2 size={13} className="animate-spin" /> در حال شروع…</>
             ) : free ? (
-              <>شروع کشف{plan.analysisMode ? ` · ${DISCOVERY_ANALYSIS_MODE_LABELS[plan.analysisMode]}` : ""}</>
+              <>شروع کشف هوشمند</>
             ) : (
               "تأیید بودجه و شروع"
             )}

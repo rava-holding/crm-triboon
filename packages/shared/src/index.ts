@@ -25,6 +25,8 @@ export * from "./seo-discovery-score-config";
 export * from "./seo-smart-sales";
 export * from "./discovery-display";
 export * from "./discovery-live-display";
+export * from "./discovery-live-scoring";
+export * from "./discovery-smart-progress";
 export * from "./discovery-queries";
 export * from "./discovery-sources";
 export * from "./discovery-landing";

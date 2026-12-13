@@ -70,14 +70,15 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
  */
 type SearchResult = { hits: WebHit[]; ok: number; lastError?: string };
 
-async function searchHits(deps: AppDeps, queries: string[], signal?: AbortSignal, phase5 = false, meta: Pick<SearchMeta, "jobId" | "requestId" | "searchDedupe"> = {}): Promise<SearchResult | "no_search"> {
+async function searchHits(deps: AppDeps, queries: string[], signal?: AbortSignal, phase5 = false, meta: Pick<SearchMeta, "jobId" | "requestId" | "searchDedupe" | "purpose"> = {}): Promise<SearchResult | "no_search"> {
   const provider = String(await readSetting(deps.db, "discovery.webSearchProvider"));
   const reach = (await readSetting(deps.db, "reach.enabled")) === true;
   const hasKey = provider !== "none" && !!(await readSecret(deps, "discovery.webSearchKey"));
   if (!hasKey && !reach) return "no_search";
   const engines: ((q: string) => Promise<WebHit[]>)[] = [];
-  if (hasKey) engines.push(async (q) => (await rawWebSearch(deps, q, signal, { purpose: "seo", jobId: meta.jobId, requestId: meta.requestId, searchDedupe: meta.searchDedupe })).hits);
-  if (reach) engines.push(async (q) => (await reachSearchGated(deps, q, SEARCH_LIMIT, { purpose: "seo", jobId: meta.jobId, requestId: meta.requestId })).filter((i) => i.url).map((i) => ({ link: i.url!, title: i.title ?? "" })));
+  const purpose = meta.purpose ?? "seo";
+  if (hasKey) engines.push(async (q) => (await rawWebSearch(deps, q, signal, { purpose, jobId: meta.jobId, requestId: meta.requestId, searchDedupe: meta.searchDedupe })).hits);
+  if (reach) engines.push(async (q) => (await reachSearchGated(deps, q, SEARCH_LIMIT, { purpose, jobId: meta.jobId, requestId: meta.requestId })).filter((i) => i.url).map((i) => ({ link: i.url!, title: i.title ?? "" })));
   const out: WebHit[] = [];
   let ok = 0;
   let lastError = "";
@@ -199,7 +200,7 @@ export async function peekSeoCache(deps: AppDeps, rawDomain: string | null): Pro
   return null;
 }
 
-export type SeoActivityMeta = Pick<SearchMeta, "jobId" | "requestId" | "searchDedupe"> & { registry?: SeoToolRegistryState };
+export type SeoActivityMeta = Pick<SearchMeta, "jobId" | "requestId" | "searchDedupe" | "purpose"> & { registry?: SeoToolRegistryState };
 
 export async function checkSeoActivity(deps: AppDeps, rawDomain: string | null, brand: string, signal?: AbortSignal, phase5 = false, meta: SeoActivityMeta = {}): Promise<SeoCheck> {
   const domain = rawDomain ? normalizeDomain(rawDomain) : null;
@@ -393,7 +394,7 @@ function activityStatusFromCheck(r: SeoCheck, facts: SeoFacts | null | undefined
   return "failed";
 }
 
-export type SeoAttachMeta = Pick<SearchMeta, "jobId" | "requestId" | "searchDedupe"> & { phase5?: boolean; stageBudgetMs?: number; registry?: SeoToolRegistryState };
+export type SeoAttachMeta = Pick<SearchMeta, "jobId" | "requestId" | "searchDedupe" | "purpose"> & { phase5?: boolean; stageBudgetMs?: number; registry?: SeoToolRegistryState };
 
 export async function attachSeoFacts(deps: AppDeps, items: SeoFactItem[], signal?: AbortSignal, onProgress?: (done: number, total: number) => void, meta: SeoAttachMeta = {}): Promise<SeoRunResult> {
   const phase5 = meta.phase5 ?? (await readSetting(deps.db, "discovery.seoPhase5")) === true;

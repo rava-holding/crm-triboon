@@ -1,4 +1,4 @@
-import type { DiscoveryAnalysisExecution } from "@triboon/shared";
+import { isSmartDiscoveryAnalysisMode, type DiscoveryAnalysisExecution, type DiscoveryAnalysisMode } from "@triboon/shared";
 
 /** تعداد عبارت اولیهٔ آف‌پیج در `planInitialOffpageQueries` — نه حدس. */
 export const OFFPAGE_INITIAL_QUERIES = 3;
@@ -6,6 +6,8 @@ export const OFFPAGE_INITIAL_QUERIES = 3;
 export interface PlannedSearchCredits {
   /** عبارت‌های کشف وقتی منبع گوگل روشن است */
   discovery: number;
+  /** بک‌لینک اولیهٔ کشف هوشمند (۳ جست‌وجو برای هر فینالیست در صورت نبود کش) */
+  discoveryBacklink: number;
   offpage: number;
   visibility: number;
   brand: number;
@@ -28,10 +30,16 @@ export function plannedSearchCredits(input: {
   openPageRankConfigured: boolean;
   /** پیش‌فرض خاموش: برآورد کشف شامل بک‌لینک و سئوی خودکار نیست. */
   includeAutomaticSeo?: boolean;
+  /** برای برآورد کشف هوشمند */
+  analysisMode?: DiscoveryAnalysisMode | null;
 }): PlannedSearchCredits {
   const maxResults = Math.max(0, Math.floor(input.maxResults));
   const exec = input.includeAutomaticSeo ? input.exec : null;
   const discovery = input.googleSource ? Math.max(0, Math.floor(input.googlePhrases)) : 0;
+  const discoveryBacklink =
+    isSmartDiscoveryAnalysisMode(input.analysisMode ?? input.exec?.mode)
+      ? maxResults * OFFPAGE_INITIAL_QUERIES
+      : 0;
   const seoN = exec && exec.seoCheckTop > 0 ? Math.min(maxResults, exec.seoCheckTop) : 0;
   const insightN = exec && exec.insightsTarget > 0 ? Math.min(maxResults, exec.insightsTarget) : 0;
   const offpageBase = exec && exec.offpageInitialQueries > 0 && seoN > 0 ? seoN * OFFPAGE_INITIAL_QUERIES : 0;
@@ -39,10 +47,11 @@ export function plannedSearchCredits(input: {
   const offpage = offpageBase + offpageExtra;
   const visibility = exec && exec.googleKeywordMax > 0 && insightN > 0 ? insightN * exec.googleKeywordMax : 0;
   const brand = exec?.brandMentionCheck && insightN > 0 ? insightN : 0;
-  const planned = discovery + offpage + visibility + brand;
+  const planned = discovery + discoveryBacklink + offpage + visibility + brand;
   const oprCalls = input.openPageRankConfigured && seoN > 0 ? seoN : 0;
   return {
     discovery,
+    discoveryBacklink,
     offpage,
     visibility,
     brand,

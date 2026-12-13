@@ -751,12 +751,14 @@ const helpPopoverModeFrame: Record<string, string> = {
   fast: "border-mint/35 bg-mint/[0.07]",
   standard: "border-sky/35 bg-sky/[0.07]",
   professional: "border-gold/40 bg-gold/[0.08]",
+  smart: "border-growth/40 bg-growth/[0.08]",
 };
 
 const helpPopoverModeBorder: Record<string, string> = {
   fast: "border-mint/45 ring-2 ring-mint/15",
   standard: "border-sky/45 ring-2 ring-sky/15",
   professional: "border-gold/50 ring-2 ring-gold/20",
+  smart: "border-growth/50 ring-2 ring-growth/20",
 };
 
 export function HelpPopover({
@@ -776,7 +778,7 @@ export function HelpPopover({
   label?: string;
   className?: string;
   /** برای انتخابگر حالت کشف — کادر پاپ‌اور به همان حالت رنگ می‌گیرد */
-  modeKey?: "fast" | "standard" | "professional";
+  modeKey?: "fast" | "standard" | "professional" | "smart";
   technicalDetail?: string;
 }) {
   const [open, setOpen] = useState(false);

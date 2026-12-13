@@ -45,3 +45,20 @@ export function sortRanked(list: Ranked[], tieBreakers: boolean): Ranked[] {
     return compareRankedTie(a, b);
   });
 }
+
+export function productMatchSortValue(r: Ranked): number {
+  const pm = r.breakdown.find((b) => b.kind === "product_match" && b.mode === "bonus" && !b.skipped);
+  return pm?.value ?? -1;
+}
+
+/** انتخاب فینالیست: تطابق محصول، سپس امتیاز عملیاتی، سپس tie-breakers. */
+export function sortRankedForFinalistAdmission(list: Ranked[], tieBreakers: boolean): Ranked[] {
+  return [...list].sort((a, b) => {
+    const pmA = productMatchSortValue(a);
+    const pmB = productMatchSortValue(b);
+    if (pmB !== pmA) return pmB - pmA;
+    if (b.score !== a.score) return b.score - a.score;
+    if (!tieBreakers) return 0;
+    return compareRankedTie(a, b);
+  });
+}

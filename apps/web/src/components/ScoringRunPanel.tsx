@@ -8,7 +8,6 @@ import {
   DEFAULT_SEO_DISCOVERY_SCORE_WEIGHTS,
   DISCOVERY_ANALYSIS_MODE_LABELS,
   DISCOVERY_ANALYSIS_MODE_UI,
-  DISCOVERY_ANALYSIS_MODES,
   DISCOVERY_GOAL_HINTS,
   DISCOVERY_GOAL_LABELS,
   DISCOVERY_RANK_BY,
@@ -281,7 +280,7 @@ export function ScoringRunPanel({ profileId, onProfile, overrides, onOverrides, 
   const shares = useMemo(() => (draftConfig ? weightShares(draftConfig) : {}), [draftConfig]);
   const appliedDirty = hasOverrides(overrides);
   const sessionDirty = !overridesEqual(draft, baselineRef.current);
-  const analysisMode: DiscoveryAnalysisMode = draft.discoveryRun?.analysisMode ?? draftConfig?.discoveryRun?.analysisMode ?? "professional";
+  const analysisMode: DiscoveryAnalysisMode = draft.discoveryRun?.analysisMode ?? draftConfig?.discoveryRun?.analysisMode ?? "smart";
   const currentGoal = draft.discoveryRun?.goal ?? draftConfig?.discoveryRun?.goal ?? "balanced";
   const rankBy: DiscoveryRankBy = draft.discoveryRun?.rankBy ?? draftConfig?.discoveryRun?.rankBy ?? "need_match";
   const seoLocal: SeoDiscoveryScoreWeights = useMemo(() => {
@@ -311,7 +310,7 @@ export function ScoringRunPanel({ profileId, onProfile, overrides, onOverrides, 
   const openModal = () => {
     const seeded = overrides.discoveryRun?.analysisMode
       ? overrides
-      : mergeDiscoveryRunIntoOverrides(overrides, { analysisMode: "professional" });
+      : mergeDiscoveryRunIntoOverrides(overrides, { analysisMode: "smart" });
     baselineRef.current = seeded;
     setDraft(seeded);
     const openedSeo = (() => {
@@ -453,34 +452,19 @@ export function ScoringRunPanel({ profileId, onProfile, overrides, onOverrides, 
 
         <div ref={scrollRef} className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain px-4 py-4 sm:px-5">
           <section aria-labelledby="discovery-mode-heading">
-            <h4 id="discovery-mode-heading" className="text-[12.5px] font-black text-navy-deep">عمق تحلیل کشف</h4>
-            <p className="mt-0.5 text-[10.5px] font-bold leading-5 text-mist">حالت موتور برای همین اجرا؛ در زمان تأیید و شروع در snapshot ثبت می‌شود.</p>
-            <div className="mt-3 grid grid-cols-1 gap-3 lg:grid-cols-3">
-              {DISCOVERY_ANALYSIS_MODES.map((mode) => {
-                const ui = DISCOVERY_ANALYSIS_MODE_UI[mode];
-                const on = analysisMode === mode;
-                return (
-                  <button
-                    key={mode}
-                    type="button"
-                    aria-pressed={on}
-                    onClick={() => patchDraft(mergeDiscoveryRunIntoOverrides(draft, { analysisMode: mode, goal: markCustom(currentGoal) }))}
-                    className={`flex w-full flex-col rounded-2xl border-2 p-3.5 text-start transition ${on ? "border-vio bg-vio/10 ring-1 ring-vio/25" : "border-navy/10 bg-surface/30 hover:border-navy/18"}`}
-                  >
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-[12px] font-black text-navy-deep">{ui.title}</span>
-                      {ui.recommended && <span className="rounded-full bg-mint/15 px-2 py-0.5 text-[9px] font-extrabold text-mint-deep">پیشنهادی</span>}
-                      {on && <CheckCircle2 size={18} className="ms-auto text-mint-deep" aria-hidden />}
-                    </div>
-                    <p className="mt-2 text-[10px] font-bold leading-5 text-mist"><span className="text-navy">عمق:</span> {ui.depth}</p>
-                    <p className="mt-1 text-[10px] font-bold leading-5 text-mist"><span className="text-navy">کیفیت:</span> {ui.quality}</p>
-                    <p className="mt-1 text-[10px] font-bold leading-5 text-mist"><span className="text-navy">هزینه:</span> {ui.costHint}</p>
-                    <p className="mt-1 text-[10px] font-bold leading-5 text-mist"><span className="text-navy">زمان:</span> {ui.timeHint}</p>
-                  </button>
-                );
-              })}
+            <h4 id="discovery-mode-heading" className="text-[12.5px] font-black text-navy-deep">کشف هوشمند</h4>
+            <p className="mt-0.5 text-[10.5px] font-bold leading-5 text-mist">
+              اجرای جدید فقط با حالت کشف هوشمند ثبت می‌شود؛ تحقیق شرکت، بک‌لینک اولیه و تطابق محصول در بودجهٔ تأییدشده. تحلیل سئوی تخصصی جداگانه از کارت است.
+            </p>
+            <div className="mt-3 rounded-2xl border-2 border-vio bg-vio/10 p-3.5 ring-1 ring-vio/25">
+              <p className="text-[12px] font-black text-navy-deep">{DISCOVERY_ANALYSIS_MODE_UI.smart.title}</p>
+              <p className="mt-2 text-[10px] font-bold leading-5 text-mist">{DISCOVERY_ANALYSIS_MODE_UI.smart.depth}</p>
             </div>
-            <p className="mt-2 text-[10px] font-bold text-mist">حالت فعال: {DISCOVERY_ANALYSIS_MODE_LABELS[analysisMode]}</p>
+            {analysisMode !== "smart" ? (
+              <p className="mt-2 text-[10px] font-bold text-gold-deep">
+                این صفحه حالت تاریخی «{DISCOVERY_ANALYSIS_MODE_LABELS[analysisMode]}» را از snapshot نشان می‌دهد؛ اجرای تازه همچنان کشف هوشمند است.
+              </p>
+            ) : null}
           </section>
 
           <section className="mt-5" aria-labelledby="discovery-goal-heading">

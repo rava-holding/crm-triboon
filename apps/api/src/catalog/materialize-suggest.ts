@@ -41,27 +41,32 @@ export async function materializeCatalogSuggestion(
   let proposal = s.proposal ?? null;
   const categoryProposal = s.categoryProposal ?? null;
 
-  if (categoryProposal?.name?.trim()) {
-    const cat = await findOrCreateCategory(db, { name: categoryProposal.name.trim(), parentId: categoryProposal.parentId });
-    if (!categoryId) categoryId = cat.id;
-    if (!cat.existing) {
-      await audit(db, { actorId, action: "create", entity: "category", entityId: String(cat.id), after: { name: cat.name, parentId: cat.parentId, via: "suggest" } });
-    }
-  }
-
-  if (!products.length) {
-    const fromTitle = title.split(/\s+/).filter((w) => w.length >= 2 && !/[0-9۰-۹٠-٩]/.test(w)).slice(0, 4).join(" ");
-    const productName = proposal?.name?.trim() || cleanGenericName(fromTitle) || cleanGenericName(title.trim());
-    const cid = proposal?.categoryId ?? categoryId ?? null;
-    if (productName) {
-      const prod = await findOrCreateProduct(db, { name: productName, categoryId: cid });
-      products = [{ id: prod.id, name: prod.name, categoryId: prod.categoryId }];
-      if (!categoryId && prod.categoryId != null) categoryId = prod.categoryId;
-      if (!prod.existing) {
-        await audit(db, { actorId, action: "create", entity: "product", entityId: String(prod.id), after: { name: prod.name, categoryId: prod.categoryId, via: "suggest" } });
+  const needsWrite = Boolean(categoryProposal?.name?.trim() || (!products.length && (proposal?.name?.trim() || cleanGenericName(title))));
+  if (needsWrite) {
+    await db.transaction(async (tx) => {
+      if (categoryProposal?.name?.trim()) {
+        const cat = await findOrCreateCategory(tx, { name: categoryProposal.name.trim(), parentId: categoryProposal.parentId });
+        if (!categoryId) categoryId = cat.id;
+        if (!cat.existing) {
+          await audit(tx, { actorId, action: "create", entity: "category", entityId: String(cat.id), after: { name: cat.name, parentId: cat.parentId, via: "suggest" } });
+        }
       }
-      proposal = null;
-    }
+
+      if (!products.length) {
+        const fromTitle = title.split(/\s+/).filter((w) => w.length >= 2 && !/[0-9۰-۹٠-٩]/.test(w)).slice(0, 4).join(" ");
+        const productName = proposal?.name?.trim() || cleanGenericName(fromTitle) || cleanGenericName(title.trim());
+        const cid = proposal?.categoryId ?? categoryId ?? null;
+        if (productName) {
+          const prod = await findOrCreateProduct(tx, { name: productName, categoryId: cid });
+          products = [{ id: prod.id, name: prod.name, categoryId: prod.categoryId }];
+          if (!categoryId && prod.categoryId != null) categoryId = prod.categoryId;
+          if (!prod.existing) {
+            await audit(tx, { actorId, action: "create", entity: "product", entityId: String(prod.id), after: { name: prod.name, categoryId: prod.categoryId, via: "suggest" } });
+          }
+          proposal = null;
+        }
+      }
+    });
   }
 
   const needsPersist = (s.proposal || s.categoryProposal) && (products.length > 0 || categoryId != null);
