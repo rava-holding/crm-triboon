@@ -15,6 +15,7 @@ import { DiscoveryResultMenu, type DiscoveryMenuItem } from "./DiscoveryResultMe
 import { Chip, HoverTip } from "./ui";
 import { resolveNeedFitDisplay } from "@triboon/shared";
 import { SupplierMetricRing } from "./supplier-intelligence/SupplierMetricRing";
+import { SiteFavicon } from "./SiteFavicon";
 import { SeoAnalysisButton } from "./SeoAnalysisButton";
 import { sourceLabel } from "../lib/scoring";
 
@@ -170,64 +171,63 @@ export function DiscoverySupplierCard({
       tabIndex={interactive ? 0 : undefined}
       onClick={interactive ? onOpen : undefined}
       onKeyDown={interactive ? (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onOpen(); } } : undefined}
-      className={`glass flex flex-col gap-2 rounded-xl border border-navy/[0.06] px-3 py-2.5 transition sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-3 sm:gap-y-1 ${interactive ? "cursor-pointer hover:border-vio/20 hover:shadow-sm" : ""} ${ring}`}
+      className={`glass grid grid-cols-[auto_minmax(0,1fr)_2.75rem_auto] items-center gap-x-2 gap-y-1 rounded-xl border border-navy/[0.06] px-2.5 py-2 transition sm:grid-cols-[auto_minmax(0,1fr)_2.75rem_1fr_auto] sm:gap-x-2.5 ${interactive ? "cursor-pointer hover:border-vio/20 hover:shadow-sm" : ""} ${ring}`}
     >
-      <div className="flex min-w-0 flex-1 items-start gap-2.5 sm:items-center">
+      <div className="row-span-2 flex shrink-0 items-start sm:row-span-1 sm:items-center">
         {kind === "hidden" ? (
-          <span title="حذف‌شده" className="grid size-7 shrink-0 place-items-center rounded-lg bg-navy/10 text-mist"><EyeOff size={14} /></span>
+          <span title="حذف‌شده" className="grid size-7 place-items-center rounded-lg bg-navy/10 text-mist"><EyeOff size={14} /></span>
         ) : kind === "rejected" ? (
-          <span title="رد شده" className="grid size-7 shrink-0 place-items-center rounded-lg bg-rose-soft/20 text-rose-deep"><Ban size={14} /></span>
+          <span title="رد شده" className="grid size-7 place-items-center rounded-lg bg-rose-soft/20 text-rose-deep"><Ban size={14} /></span>
         ) : inPipe ? (
-          <span title="در پایپ‌لاین" className="grid size-7 shrink-0 place-items-center rounded-lg bg-growth/20 text-growth-deep"><ListChecks size={14} /></span>
+          <span title="در پایپ‌لاین" className="grid size-7 place-items-center rounded-lg bg-growth/20 text-growth-deep"><ListChecks size={14} /></span>
         ) : (
           <button
             type="button"
             onClick={(e) => { e.stopPropagation(); onToggleSelect(); }}
             aria-label="انتخاب"
             aria-pressed={selected}
-            className={`grid size-7 shrink-0 place-items-center rounded-lg border-2 transition ${selected ? "border-mint bg-mint text-white" : "border-navy/20 bg-panel text-transparent hover:border-mint"}`}
+            className={`grid size-7 place-items-center rounded-lg border-2 transition ${selected ? "border-mint bg-mint text-white" : "border-navy/20 bg-panel text-transparent hover:border-mint"}`}
           >
             <Check size={14} />
           </button>
         )}
+      </div>
 
+      <div className="col-span-2 flex min-w-0 items-start gap-2 sm:col-span-1 sm:items-center">
+        {domain && kind !== "internal" ? <SiteFavicon domain={domain} size={22} /> : null}
         <div className="min-w-0 flex-1 text-start">
           {domain && kind !== "internal" ? (
-            <div className="truncate text-[14px] font-black leading-snug text-navy-deep" dir="ltr">{domain}</div>
+            <div className="truncate text-[13.5px] font-black leading-snug text-navy-deep" dir="ltr">{domain}</div>
           ) : (
-            <div className="truncate text-[14px] font-black leading-snug text-navy-deep">{displayName}</div>
+            <div className="truncate text-[13.5px] font-black leading-snug text-navy-deep">{displayName}</div>
           )}
           {(displayName !== domain || city) && domain && (
-            <div className="mt-0.5 truncate text-[11px] font-bold text-mist">
+            <div className="truncate text-[10.5px] font-bold text-mist">
               {displayName !== domain ? displayName : ""}
               {displayName !== domain && city ? " · " : ""}
               {city ?? ""}
             </div>
           )}
           {kind === "web" && web!.profile?.status === "pending" && (
-            <p className="mt-1 inline-flex items-center gap-1 text-[10px] font-extrabold text-vio">
+            <p className="inline-flex items-center gap-1 text-[9.5px] font-extrabold text-vio">
               <Loader2 size={10} className="animate-spin motion-reduce:animate-none" /> تحقیق شرکت
             </p>
           )}
           {contact && (
-            <p className="mt-1 truncate text-[10.5px] font-bold text-navy/80" dir="ltr">{contact}</p>
+            <p className="truncate text-[10px] font-bold text-navy/80" dir="ltr">{contact}</p>
           )}
-        </div>
-
-        <div className="ms-auto flex shrink-0 items-center gap-1.5 sm:ms-0" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
-          {kind === "web" && requestId ? (
-            <SeoAnalysisButton
-              requestId={requestId}
-              candidateId={web!.id}
-              analyzedAt={web!.seoAnalysis?.analyzedAt ?? null}
-              onViewStored={interactive ? onOpen : undefined}
-            />
-          ) : null}
-          <DiscoveryResultMenu title={cardName} items={menuItems} />
         </div>
       </div>
 
-      <div className="flex w-full flex-wrap items-center gap-1 text-[9.5px] font-bold sm:w-auto sm:flex-1 sm:min-w-[8rem]">
+      <div className="flex shrink-0 items-center justify-center self-center sm:col-start-3" onClick={(e) => e.stopPropagation()}>
+        {kind === "web" ? (
+          <SupplierMetricRing score={needFit.showRing ? needFit.score : null} fallbackLabel={needFit.label} size={36} stroke={3.25} caption="تطابق نیاز" />
+        ) : kind === "internal" ? (
+          <SupplierMetricRing score={score} fallbackLabel={String(score)} size={36} stroke={3.25} caption="تطابق نیاز" />
+        ) : null}
+      </div>
+
+      <div className="col-span-2 flex flex-wrap items-center gap-1 text-[9.5px] font-bold sm:col-span-1 sm:row-span-2 sm:col-start-4 sm:row-start-1">
         {kind === "web" && web!.origin === "this_run_web" && <Chip tone="mint">{DISCOVERY_ORIGIN_CARD_LABEL.this_run_web}</Chip>}
         {kind === "web" && web!.origin === "prior_run" && <Chip tone="mist">اجرا قبلی</Chip>}
         {kind === "internal" && <Chip tone="mist">داخلی</Chip>}
@@ -252,15 +252,19 @@ export function DiscoverySupplierCard({
       </div>
 
       {reasonLine ? (
-        <p className="w-full basis-full text-[10px] font-bold leading-5 text-mist line-clamp-1 sm:order-last">{reasonLine}</p>
+        <p className="col-span-full text-[10px] font-bold leading-5 text-mist line-clamp-1">{reasonLine}</p>
       ) : null}
 
-      <div className="flex shrink-0 items-center justify-end sm:ms-auto" onClick={(e) => e.stopPropagation()}>
-        {kind === "web" ? (
-          <SupplierMetricRing score={needFit.showRing ? needFit.score : null} fallbackLabel={needFit.label} size={40} stroke={3.5} caption="تطابق نیاز" />
-        ) : kind === "internal" ? (
-          <SupplierMetricRing score={score} fallbackLabel={String(score)} size={40} stroke={3.5} caption="تطابق نیاز" />
+      <div className="col-span-2 flex shrink-0 items-center justify-end gap-1 sm:col-span-1 sm:col-start-5 sm:row-start-1" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
+        {kind === "web" && requestId ? (
+          <SeoAnalysisButton
+            requestId={requestId}
+            candidateId={web!.id}
+            analyzedAt={web!.seoAnalysis?.analyzedAt ?? null}
+            onViewStored={interactive ? onOpen : undefined}
+          />
         ) : null}
+        <DiscoveryResultMenu title={cardName} items={menuItems} />
       </div>
     </article>
   );

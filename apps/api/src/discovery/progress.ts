@@ -55,6 +55,10 @@ export class ProgressTracker {
 
   start(stage: DiscoveryStage, detail?: string) {
     const s = this.p.stages[stage];
+    if (s.state === "done") {
+      if (detail) this.note(detail, stage);
+      return;
+    }
     s.state = "active"; s.startedAt = Date.now(); s.endedAt = undefined; s.detail = detail; s.done = undefined; s.total = undefined;
     this.current = stage;
     this.touch();
@@ -90,6 +94,12 @@ export class ProgressTracker {
     if (s.state === "skipped" || s.state === "failed" || s.state === "done") return;
     if (s.state !== "active") this.start(stage, detail ?? s.detail ?? undefined);
     this.step(stage, done, Math.max(total, done, 1), detail);
+  }
+
+  /** به‌روزرسانی جملهٔ مرحله بدون تغییر state (مثلاً کار تکمیلی پس از save). */
+  detail(stage: DiscoveryStage, text: string) {
+    this.p.stages[stage].detail = text;
+    this.touch();
   }
 
   /** پیام برای مرور بعد از پایان؛ بدون مرحله، به مرحلهٔ فعال اضافه می‌شود. */

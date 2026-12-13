@@ -43,17 +43,42 @@ export function discoveryStagesSequentialGate(
   order: DiscoveryStage[],
 ): Record<DiscoveryStage, StageProgress> {
   const out = { ...stages };
-  let lastDoneIdx = -1;
+  let maxDoneIdx = -1;
+  let activeIdx = -1;
   for (let i = 0; i < order.length; i++) {
     const st = stages[order[i]];
+    if (st.state === "active") activeIdx = i;
+    if (st.state === "done" || st.state === "skipped" || st.state === "failed") maxDoneIdx = i;
+  }
+  if (activeIdx >= 0 && activeIdx < maxDoneIdx) {
+    const regressed = order[activeIdx];
+    const was = stages[regressed];
+    out[regressed] = {
+      ...was,
+      state: "done",
+      detail: was.detail ?? "تکمیل شد",
+      done: was.total ?? was.done,
+    };
+    activeIdx = -1;
+  }
+  let lastDoneIdx = -1;
+  for (let i = 0; i < order.length; i++) {
+    const st = out[order[i]];
     if (st.state === "done" || st.state === "skipped" || st.state === "failed") lastDoneIdx = i;
     else break;
+  }
+  for (let i = 0; i < order.length; i++) {
+    const st = out[order[i]];
+    if (st.state === "done" && st.outcome === "partial") continue;
+    if (st.state === "done" && st.total != null && st.total > 0 && (st.done ?? 0) < st.total) {
+      out[order[i]] = { ...st, state: "active", detail: st.detail ?? "در حال انجام…" };
+    }
   }
   const clampFrom = lastDoneIdx + 2;
   for (let i = clampFrom; i < order.length; i++) {
     const s = order[i];
-    const st = stages[s];
-    if (st.state !== "pending" && st.state !== "skipped") {
+    const st = out[s];
+    if (st.state === "active" || st.state === "failed") {
       out[s] = {
         ...st,
         state: "pending",
