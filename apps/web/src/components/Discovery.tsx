@@ -1671,7 +1671,7 @@ function WebDiscovery({
         </p>
       )}
       {showStage && stageJob && (
-        <DiscoveryStage job={stageJob as never} metricsInParent liveQueuedTotal={liveQuota} onCancel={demoJob ? undefined : () => cancelTask.mutate()} cancelling={cancelTask.isPending} />
+        <DiscoveryStage job={stageJob} metricsInParent onCancel={demoJob ? undefined : () => cancelTask.mutate()} cancelling={cancelTask.isPending} />
       )}
       {job && <PartialRunNotice job={job} />}
       <CompactResearchBanner candidates={q.data?.candidates ?? []} />
