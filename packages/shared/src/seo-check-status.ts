@@ -21,7 +21,7 @@ export type SeoInsightsStatus =
 
 export function seoActivityStatusFromLegacy(f: {
   seoActivityStatus?: SeoActivityStatus | null;
-  seo?: { referringHosts?: number; reportageHosts?: number; samples?: unknown[] } | null;
+  seo?: { referringHosts?: number | null; reportageHosts?: number | null; samples?: unknown[] } | null;
   seoNote?: string | null;
 }): SeoActivityStatus {
   if (f.seoActivityStatus) return f.seoActivityStatus;

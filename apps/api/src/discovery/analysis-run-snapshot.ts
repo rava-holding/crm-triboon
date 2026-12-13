@@ -11,6 +11,7 @@ import {
 } from "@triboon/shared";
 import type { AppDeps } from "../context";
 import { readSetting } from "../routes/settings";
+import { loadSeoToolRegistry } from "../seo-tools/load-registry";
 
 export async function loadAnalysisAdminLimits(deps: AppDeps): Promise<DiscoveryAnalysisAdminLimits> {
   const n = async (key: string) => Math.max(0, Number(await readSetting(deps.db, key)) || 0);
@@ -37,7 +38,11 @@ export async function freezeAnalysisExecutionOnConfig(deps: AppDeps, cfg: Scorin
     return cfg;
   }
   const limits = await loadAnalysisAdminLimits(deps);
-  const discoveryRun = stampAnalysisExecutionOnRun(cfg.discoveryRun, cfg.maxResults, limits);
+  const seoToolRegistry = await loadSeoToolRegistry(deps);
+  const discoveryRun = {
+    ...stampAnalysisExecutionOnRun(cfg.discoveryRun, cfg.maxResults, limits),
+    seoToolRegistry,
+  };
   if (cfg.fetchSites == null && discoveryRun.analysisExecution?.fetchSites) {
     return { ...cfg, fetchSites: true, discoveryRun };
   }

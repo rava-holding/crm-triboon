@@ -109,7 +109,12 @@ export function scoreInternal(report: SeoAnalysisReport): number | null {
     if (!h.missingH1 && !h.multipleH1) pts += 25;
     if ((h.h1?.length ?? 0) > 0) pts += 15;
   }
-  return max ? clamp100((pts / max) * 100) : null;
+  let score = max ? clamp100((pts / max) * 100) : null;
+  const mp = report.multiPage?.value;
+  if (score != null && mp?.duplicateTitles?.length) {
+    score = clamp100(score - Math.min(12, mp.duplicateTitles.length * 4));
+  }
+  return score;
 }
 
 export function scoreTechnical(report: SeoAnalysisReport): number | null {
@@ -134,8 +139,8 @@ export function scoreExternalFromSeoFacts(seoFacts: SeoFacts | null | undefined)
   const ref = seoFacts.referringHosts ?? null;
   const rep = seoFacts.reportageHosts ?? null;
   if (ref == null && rep == null) return null;
-  const refScore = ref === 0 ? 50 : clamp100(40 + Math.min(ref, 8) * 7);
-  const repScore = rep === 0 ? 45 : clamp100(35 + Math.min(rep, 5) * 12);
+  const refScore = ref == null ? null : ref === 0 ? 50 : clamp100(40 + Math.min(ref, 8) * 7);
+  const repScore = rep == null ? null : rep === 0 ? 45 : clamp100(35 + Math.min(rep, 5) * 12);
   const parts = [
     { weight: 0.55, value: refScore },
     { weight: 0.45, value: repScore },
@@ -144,7 +149,7 @@ export function scoreExternalFromSeoFacts(seoFacts: SeoFacts | null | undefined)
   return score;
 }
 
-export function scoreExternal(report: SeoAnalysisReport, seoFacts?: SeoFacts | null): number | null {
+export function scoreLinkEvidence(report: SeoAnalysisReport, seoFacts?: SeoFacts | null): number | null {
   const ext = report.external;
   const hosts = ext.referringHosts;
   if (!fieldUsable(hosts) && seoFacts == null) return null;
@@ -158,6 +163,23 @@ export function scoreExternal(report: SeoAnalysisReport, seoFacts?: SeoFacts | n
     { weight: 0.45, value: repScore },
   ];
   const { score } = weightedAvg(parts.map((p, i) => ({ key: i === 0 ? "referring" : "reportage", weight: p.weight, value: p.value })));
+  return score;
+}
+
+/** @deprecated alias */
+export const scoreExternal = scoreLinkEvidence;
+
+export function scoreExternalComposite(report: SeoAnalysisReport, seoFacts?: SeoFacts | null): number | null {
+  const link = scoreLinkEvidence(report, seoFacts);
+  const opr = seoFacts?.opr != null ? clamp100((seoFacts.opr / 10) * 100) : null;
+  const dr = seoFacts?.ahrefsDr != null ? clamp100(seoFacts.ahrefsDr) : null;
+  const ops = seoFacts?.opsProfileScore != null ? clamp100(seoFacts.opsProfileScore) : null;
+  const { score } = weightedAvg([
+    { key: "link_evidence", weight: 0.4, value: link },
+    { key: "opr", weight: 0.2, value: opr },
+    { key: "ahrefs_dr", weight: 0.2, value: dr },
+    { key: "ops_profile", weight: 0.2, value: ops },
+  ]);
   return score;
 }
 
@@ -266,7 +288,11 @@ export function computeSeoDiscoveryScores(input: ComputeSeoDiscoveryScoresInput)
 
   const internal = report ? scoreInternal(report) : null;
   const technical = report ? scoreTechnical(report) : null;
-  const external = report ? scoreExternal(report, seoFacts) : null;
+  const external = report
+    ? (seoFacts && (seoFacts.ahrefsDr != null || seoFacts.opsProfileScore != null)
+      ? scoreExternalComposite(report, seoFacts)
+      : scoreLinkEvidence(report, seoFacts))
+    : null;
   const google = report ? scoreGoogle(report) : null;
 
   const healthParts = weightedAvg([

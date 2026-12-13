@@ -20,12 +20,9 @@ import { buildEnrichmentPlanDigest } from "./candidate-enrichment/plan-digest";
 import { buildEnrichmentCompletionPlan } from "@triboon/shared";
 
 const url = process.env.TEST_DATABASE_URL;
-if (!url) {
-  throw new Error("TEST_DATABASE_URL required for candidate-enrichment.integration.test.ts");
-}
 
-describe("candidate enrichment integration", () => {
-  const { db, close } = createDb(url);
+describe.skipIf(!url)("candidate enrichment integration", () => {
+  const { db, close } = createDb(url!);
   const secretKey = randomBytes(32);
   const deps = { db, secretKey, secureCookies: false };
   const app = createApp(deps);

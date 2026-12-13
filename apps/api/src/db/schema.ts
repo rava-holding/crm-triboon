@@ -920,6 +920,21 @@ export const seoOpenPageScore = pgTable("seo_open_page_score", {
   checkedAt: timestamp("checked_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
+/** لاگ اجرای ابزارهای سئو (تست اتصال و کشف) — برای سلامت در مرکز ابزار */
+export const seoToolRuns = pgTable("seo_tool_runs", {
+  id: bigserial("id", { mode: "number" }).primaryKey(),
+  toolId: text("tool_id").notNull(),
+  domain: text("domain"),
+  status: text("status").notNull(),
+  httpStatus: integer("http_status"),
+  errorCode: text("error_code"),
+  message: text("message"),
+  durationMs: integer("duration_ms"),
+  at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  index("seo_tool_runs_tool_at_idx").on(t.toolId, t.at),
+]);
+
 /** کش بررسی لینک داخلی خراب (دستی) — ۷ روز */
 export const seoBrokenLinkChecks = pgTable("seo_broken_link_checks", {
   domain: text("domain").primaryKey(),

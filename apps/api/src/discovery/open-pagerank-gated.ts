@@ -13,10 +13,19 @@ import {
 
 const OPR_PROBE_DOMAIN = "example.com";
 
-function parseOprResponse(body: {
+type OprBulkBody = {
+  results?: { domain?: string; found?: boolean; open_page_rank?: number | null }[];
   response?: { status_code?: number; domain?: string; page_rank_decimal?: number | null }[];
-}): Map<string, number> {
+};
+
+function parseOprResponse(body: OprBulkBody): Map<string, number> {
   const out = new Map<string, number>();
+  for (const r of body.results ?? []) {
+    if (r.domain && r.found && typeof r.open_page_rank === "number") {
+      out.set(r.domain.toLowerCase().replace(/^www\./, ""), Math.round(r.open_page_rank * 10) / 10);
+    }
+  }
+  if (out.size) return out;
   for (const r of body.response ?? []) {
     if (r.status_code === 200 && r.domain && typeof r.page_rank_decimal === "number") {
       out.set(r.domain.toLowerCase().replace(/^www\./, ""), Math.round(r.page_rank_decimal * 10) / 10);
@@ -120,13 +129,19 @@ async function runOpenPageRank(
 }
 
 async function requestOpenPageRank(apiKey: string, domains: string[], signal?: AbortSignal): Promise<{ ok: boolean; status: number; scores: Map<string, number> }> {
-  const url = new URL("https://openpagerank.com/api/v1.0/getPageRank");
-  for (const d of domains.slice(0, 100)) url.searchParams.append("domains[]", d);
-  const res = await fetch(url, {
-    headers: { "API-OPR": apiKey },
-    signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(10_000)]) : AbortSignal.timeout(10_000),
+  const uniq = [...new Set(domains.map((d) => d.toLowerCase().replace(/^www\./, "")))].filter(Boolean).slice(0, 100);
+  const res = await fetch("https://openpagerank.keywordseverywhere.com/v1/domains/bulk", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      "Content-Type": "application/json",
+      Accept: "application/json",
+    },
+    body: JSON.stringify({ domains: uniq, include_history: false }),
+    signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(15_000)]) : AbortSignal.timeout(15_000),
   });
+  if (res.status === 401 || res.status === 403) return { ok: false, status: res.status, scores: new Map() };
   if (!res.ok) return { ok: false, status: res.status, scores: new Map() };
-  const d = (await res.json()) as { response?: { status_code?: number; domain?: string; page_rank_decimal?: number | null }[] };
+  const d = (await res.json()) as OprBulkBody;
   return { ok: true, status: res.status, scores: parseOprResponse(d) };
 }

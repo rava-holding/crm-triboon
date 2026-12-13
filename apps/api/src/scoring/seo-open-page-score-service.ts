@@ -8,6 +8,8 @@ import {
   recordOpenPageScoreRequest,
 } from "../integrations/open-page-score-rate-limit";
 import { readSetting } from "../routes/settings";
+import { loadSeoToolRegistry } from "../seo-tools/load-registry";
+import { isToolEnabled } from "@triboon/shared";
 import {
   buildOpsNotFoundPayload,
   buildOpsPayloadFromApi,
@@ -43,8 +45,14 @@ async function saveStored(deps: AppDeps, domain: string, payload: SeoOpenPageSco
     });
 }
 
+async function opsEnabled(deps: AppDeps): Promise<boolean> {
+  const reg = await loadSeoToolRegistry(deps);
+  if (reg.customized) return isToolEnabled(reg, "openpagescore");
+  return (await readSetting(deps.db, "seo.openPageScoreEnabled")) === true;
+}
+
 export async function loadOpenPageScoreFields(deps: AppDeps, domains: string[]): Promise<Map<string, SeoOpenPageScoreField>> {
-  const enabled = (await readSetting(deps.db, "seo.openPageScoreEnabled")) === true;
+  const enabled = await opsEnabled(deps);
   const out = new Map<string, SeoOpenPageScoreField>();
   if (!enabled || !domains.length) return out;
   const keys = [...new Set(domains.map((d) => normalizeOpsQueryDomain(d)).filter((d): d is string => !!d))];
@@ -63,8 +71,8 @@ export async function refreshOpenPageScoreForDomain(
   rawDomain: string,
   opts: { refresh?: boolean; fetchImpl?: OpsFetchLike } = {},
 ): Promise<SeoOpenPageScoreField> {
-  const enabled = (await readSetting(deps.db, "seo.openPageScoreEnabled")) === true;
-  if (!enabled) return payloadToOpenPageScoreField(null, { note: "قابلیت OpenPageScore در تنظیمات خاموش است" });
+  const enabled = await opsEnabled(deps);
+  if (!enabled) return payloadToOpenPageScoreField(null, { note: "ابزار OpenPageScore در مرکز سئو خاموش است" });
 
   const domain = normalizeOpsQueryDomain(rawDomain);
   if (!domain) return payloadToOpenPageScoreField(null, { note: "دامنهٔ نامعتبر" });

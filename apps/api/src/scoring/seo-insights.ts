@@ -29,6 +29,7 @@ import {
   type SeoAnalysisTechnology,
   type SeoFacts,
   type SeoField,
+  isToolEnabled,
 } from "@triboon/shared";
 import { and, eq } from "drizzle-orm";
 import type { AppDeps } from "../context";
@@ -39,6 +40,11 @@ import { safeFetch } from "../lib/safe-fetch";
 import { fetchHtml, getCachedHomeHtml } from "./site";
 import { fetchSeoSessionPage, getSeoSessionHome } from "./seo-page-session";
 import { createRedirectFollowGuard, type RobotsHostLoader } from "./seo-broken-links-probe";
+import { loadSeoToolRegistry } from "../seo-tools/load-registry";
+import { shouldRunOnPageCategory, shouldRunTechnicalCategory } from "../seo-tools/gates";
+import { runRegistryTechnicalExternal } from "../seo-tools/technical-external";
+import { cheerioPageTitle } from "../seo-tools/cheerio-html";
+import { safeBoundedCrawl } from "../seo-tools/safe-bounded-crawl";
 
 const REPORT_TTL = 30 * 86_400_000;
 const KEYWORD_TTL = 24 * 3600_000;
@@ -142,8 +148,8 @@ function buildExternalFromSeo(seo: SeoFacts | null | undefined, seoNote: string 
     ? "صفر در بررسی انجام‌شده؛ معادل نبود بک‌لینک در کل وب نیست"
     : undefined;
   return {
-    referringHosts: field(checked ? seo!.referringHosts : null, hostsKind, zeroRefNote ?? unavailNote),
-    reportageHosts: field(checked ? seo!.reportageHosts : null, hostsKind, checked && seo!.reportageHosts === 0 ? "صفر رپورتاژ در بررسی محدود؛ نتیجهٔ منفی مستند" : undefined),
+    referringHosts: field(checked ? (seo!.referringHosts ?? null) : null, hostsKind, zeroRefNote ?? unavailNote),
+    reportageHosts: field(checked ? (seo!.reportageHosts ?? null) : null, hostsKind, checked && seo!.reportageHosts === 0 ? "صفر رپورتاژ در بررسی محدود؛ نتیجهٔ منفی مستند" : undefined),
     followedHosts: field(checked ? (seo!.followedHosts ?? null) : null, hostsKind),
     documented,
     inferred,
@@ -366,17 +372,34 @@ async function brandMentionCheck(deps: AppDeps, domain: string, brand: string, s
 }
 
 async function buildMultiPageOnPage(
-  _deps: AppDeps,
+  deps: AppDeps,
   domain: string,
   homeUrl: string,
   homeHtml: string,
   robotsSitemaps: string[],
   needTerms: string[],
   signal?: AbortSignal,
+  maxPages = 8,
 ): Promise<import("@triboon/shared").SeoField<import("@triboon/shared").SeoMultiPageAudit | null>> {
-  const maxPages = 8;
+  const cap = Math.max(1, Math.min(20, maxPages));
+  const reg = await loadSeoToolRegistry(deps);
   const links = analyzeInternalLinks(homeHtml, homeUrl);
-  const picks = pickImportantPages(homeUrl, internalPathsFromLinkStats(links), { sitemapUrls: robotsSitemaps, needTerms, maxPages });
+  let extraPaths: string[] = [];
+  if (isToolEnabled(reg, "crawlee_crawl")) {
+    const crawl = await safeBoundedCrawl(homeUrl, { maxPages: Math.min(cap, 6), signal });
+    extraPaths = crawl.urls.map((u) => {
+      try {
+        return new URL(u).pathname || "/";
+      } catch {
+        return "/";
+      }
+    });
+  }
+  const picks = pickImportantPages(
+    homeUrl,
+    [...internalPathsFromLinkStats(links), ...extraPaths],
+    { sitemapUrls: robotsSitemaps, needTerms, maxPages: cap },
+  );
   const loaded: Parameters<typeof buildMultiPageAudit>[1] = [];
   const pageSlots = picks.map(() => null as Parameters<typeof buildMultiPageAudit>[1][number] | null);
   let pageCursor = 0;
@@ -395,8 +418,15 @@ async function buildMultiPageOnPage(
     }
   }));
   for (const slot of pageSlots) if (slot) loaded.push(slot);
-  const audit = buildMultiPageAudit(picks, loaded, maxPages);
-  return { value: audit, kind: "documented", note: `${audit.limits.sampled} صفحه نمونه (سقف ${maxPages}) از sitemap و لینک داخلی` };
+  let audit = buildMultiPageAudit(picks, loaded, cap);
+  if (isToolEnabled(reg, "cheerio_parse")) {
+    const titles = loaded.map((p) => cheerioPageTitle(p.html)).filter(Boolean) as string[];
+    const dup = [...new Set(titles.filter((t, i) => titles.indexOf(t) !== i))];
+    if (dup.length) {
+      audit = { ...audit, duplicateTitles: [...new Set([...(audit.duplicateTitles ?? []), ...dup])] };
+    }
+  }
+  return { value: audit, kind: "documented", note: `${audit.limits.sampled} صفحه نمونه (سقف ${cap}) از sitemap و لینک داخلی` };
 }
 
 async function buildHtmlSections(
@@ -404,7 +434,7 @@ async function buildHtmlSections(
   domain: string,
   pageSpeedReady: boolean,
   signal?: AbortSignal,
-  opts: { needTerms?: string[]; analysisExecution?: import("@triboon/shared").DiscoveryAnalysisExecution } = {},
+  opts: { needTerms?: string[]; analysisExecution?: import("@triboon/shared").DiscoveryAnalysisExecution; onPageMaxPages?: number } = {},
 ): Promise<(PersistedBody & { multiPage?: import("@triboon/shared").SeoField<import("@triboon/shared").SeoMultiPageAudit | null> }) | { error: string; partial?: PersistedBody }> {
   const exec = opts.analysisExecution;
   const technicalEnhanceOn = exec?.technicalEnhance === true || ((await readSetting(deps.db, "seo.technicalEnhance")) === true && exec?.technicalEnhance !== false);
@@ -530,7 +560,16 @@ async function buildHtmlSections(
   let multiPage = emptyMultiPageField();
   if (multiPageOn && home?.html) {
     try {
-      multiPage = await buildMultiPageOnPage(deps, domain, home.url, home.html, robots?.sitemapUrls ?? [], opts.needTerms ?? [], signal);
+      multiPage = await buildMultiPageOnPage(
+        deps,
+        domain,
+        home.url,
+        home.html,
+        robots?.sitemapUrls ?? [],
+        opts.needTerms ?? [],
+        signal,
+        opts.onPageMaxPages ?? exec?.multiPageMax ?? 8,
+      );
     } catch (e) {
       const msg = e instanceof Error ? e.message : "خطا";
       multiPage = {
@@ -540,6 +579,25 @@ async function buildHtmlSections(
       };
     }
   }
+  const registry = await loadSeoToolRegistry(deps);
+  if (registry.customized) {
+    if (shouldRunTechnicalCategory(registry)) {
+      const ext = await runRegistryTechnicalExternal(deps, registry, home.url, domain, signal);
+      if (ext.pageSpeedReady) technical.pageSpeedReady = ext.pageSpeedReady;
+      if (ext.psiPerformance != null || ext.psiSeo != null) {
+        const bits = [
+          ext.psiPerformance != null ? `عملکرد ${ext.psiPerformance}` : null,
+          ext.psiSeo != null ? `سئو ${ext.psiSeo}` : null,
+          ext.cruxAvailable === true ? "CrUX: دادهٔ میدانی هست" : ext.cruxAvailable === false ? "CrUX: دادهٔ میدانی نیست" : null,
+        ].filter(Boolean).join(" · ");
+        if (bits) technical.pageSpeedReady = { value: true, kind: "documented", note: bits };
+      }
+    }
+    if (!shouldRunOnPageCategory(registry)) {
+      multiPage = emptyMultiPageField();
+    }
+  }
+
   const body = { internal, technical, technologies, multiPage };
   const skipPersist = technicalEnhanceOn && robotsUnavailable;
   if (!skipPersist) await savePersistedBody(deps, domain, { internal, technical, technologies });
@@ -554,6 +612,7 @@ export type AnalyzeSeoInsightsOpts = {
   needPhrases?: string[];
   productLabels?: string[];
   analysisExecution?: import("@triboon/shared").DiscoveryAnalysisExecution;
+  onPageMaxPages?: number;
   onSeoInsightTrack?: (id: import("@triboon/shared").SeoInsightTrackId, patch: Partial<import("@triboon/shared").SeoInsightTrackProgress>) => void;
 };
 
@@ -588,6 +647,7 @@ export async function analyzeSeoInsights(
   const html = await buildHtmlSections(deps, domain, pageSpeedReady, signal, {
     needTerms: [...(opts.needPhrases ?? []), ...(opts.productLabels ?? [])],
     analysisExecution: opts.analysisExecution,
+    onPageMaxPages: opts.onPageMaxPages,
   });
   if ("error" in html) {
     track?.("onPage", { state: "failed", domain, detail: html.error.slice(0, 120) });
