@@ -159,7 +159,7 @@ describe.skipIf(!url)("smart discovery full run (mock provider)", () => {
     };
     const plan = await json(await req(`/api/discovery/${requestId}/plan`, { method: "POST", cookie: admin, body: { overrides } }));
     expect(plan.analysisMode).toBe("smart");
-    expect(isSmartDiscoveryAnalysisMode(plan.analysisMode as string)).toBe(true);
+    expect(isSmartDiscoveryAnalysisMode(plan.analysisMode as "smart")).toBe(true);
     expect(plan.needsConfirm === true || plan.estimate).toBeTruthy();
 
     const est = plan.estimate as { usdTypical?: number } | null;
@@ -193,7 +193,7 @@ describe.skipIf(!url)("smart discovery full run (mock provider)", () => {
 
     const rows = await db.select({ domain: discoveryCandidates.domain, facts: discoveryCandidates.facts }).from(discoveryCandidates).where(eq(discoveryCandidates.requestId, requestId));
     for (const row of rows) {
-      const facts = row.facts as { seoAnalysis?: { status?: string; google?: unknown }; enrichment?: unknown; siteText?: string } | null;
+      const facts = row.facts as { seoAnalysis?: { status?: string; google?: unknown; analyzedAt?: string }; enrichment?: unknown; siteText?: string } | null;
       expect(facts?.seoAnalysis?.google).toBeFalsy();
       expect(facts?.seoAnalysis?.analyzedAt).toBeFalsy();
     }
