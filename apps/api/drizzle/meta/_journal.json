@@ -491,6 +491,13 @@
       "when": 1797192000000,
       "tag": "0069_profile_phone_sources",
       "breakpoints": true
+    },
+    {
+      "idx": 70,
+      "version": "7",
+      "when": 1797194400000,
+      "tag": "0070_lead_won_estimate",
+      "breakpoints": true
     }
   ]
 }

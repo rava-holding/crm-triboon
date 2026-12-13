@@ -275,8 +275,30 @@ export interface LeadCardDto {
   ownerId: string | null; owner: string | null; nextFollowUpAt: string | null;
   calls: number; lastCallAt: string | null; estimatedValue: number | null; loseReason: string | null;
   winProbability?: number | null;
+  /** آیا حداقل یک توافق ثبت‌شده برای این سرنخ وجود دارد */
+  hasDeal?: boolean;
+  /** مبلغ تقریبی توافق در لحظهٔ موفق‌شدن (تومان) */
+  wonEstimatedAmount?: number | null;
+  /** خلاصهٔ کوتاه توافق در لحظهٔ موفق‌شدن */
+  wonNote?: string | null;
   /** جلسهٔ فعال (در انتظار تعیین زمان یا برنامه‌ریزی‌شده) تازه‌ترین؛ برای نشان کارت */
   meeting: { status: MeetingStatus; scheduledAt: string | null } | null;
+}
+/** سرنخ موفق‌شده که هنوز جزئیات توافقش ثبت نشده است (صف «در انتظار ثبت جزئیات» در بخش توافق‌ها). */
+export interface PendingDealDto {
+  leadId: string;
+  supplierId: string;
+  supplierName: string;
+  requestId: number;
+  requestCode: string;
+  requestTitle: string;
+  organization: string | null;
+  ownerId: string | null;
+  owner: string | null;
+  wonAt: string | null;
+  wonEstimatedAmount: number | null;
+  wonNote: string | null;
+  estimatedValue: number | null;
 }
 export interface LeadMeetingDto {
   id: number; status: MeetingStatus; scheduledAt: string | null; notes: string | null; result: string | null;

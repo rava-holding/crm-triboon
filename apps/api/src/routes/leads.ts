@@ -12,6 +12,7 @@ import { requireAuth, requirePerm } from "../auth/middleware";
 import { LEAD_SELECT, assertAssignable, toLeadCard, type LeadRow } from "./requests";
 import { loadDeals } from "./deals";
 import { validFollowUp } from "./calls";
+import { readSetting } from "./settings";
 import { buildUnpipelinePreview, validateAndUnpipelineLead } from "../lib/unpipeline";
 import { leadHistoryExists, unpipelineLead } from "../lib/lead-pipeline";
 import { countStaleLeads, runArchiveStale, type ArchiveStaleOpts } from "../lib/archive-stale";
@@ -24,6 +25,8 @@ const stageInput = z.preprocess((v) => (v === "new" ? "queued" : v), z.enum(STAG
 const PatchBody = z.object({
   stage: stageInput.optional(),
   loseReason: z.string().trim().min(2).max(200).optional(),
+  wonEstimatedAmount: z.number().int().positive().max(1e13).nullable().optional(),
+  wonNote: z.string().trim().max(500).nullable().optional(),
   ownerId: z.string().refine(isUuid, "شناسهٔ کارشناس نامعتبر است").nullable().optional(),
   winProbability: z.number().int().min(0).max(100).nullable().optional(),
 });
@@ -94,11 +97,11 @@ export function leadRoutes(deps: AppDeps) {
       if (!isUuid(id)) fail(404, "سرنخ پیدا نشد");
       const [row] = await db.execute<LeadRow>(sql`${LEAD_SELECT} where l.id = ${id}`);
       if (!row) fail(404, "سرنخ پیدا نشد");
-      const [contactRows, calls, lostNote, supRow, notes] = await Promise.all([
+      const [contactRows, calls, lostNote, supRow, notes, noAnswerDaysRaw] = await Promise.all([
         db.execute<{ id: string; name: string | null; role: string | null; phone: string | null; phone_raw: string | null; channel: string }>(sql`
           select id, name, role, phone, phone_raw, channel from contacts where supplier_id = ${row.supplier_id} order by (phone is not null) desc, id`),
-        db.execute<{ id: string; called_at: string | null; outcome: string; note: string | null; by: string | null; contact: string | null }>(sql`
-          select cl.id, cl.called_at, cl.outcome, cl.note, u.name by, ct.name contact from call_logs cl
+        db.execute<{ id: string; called_at: string | null; outcome: string; note: string | null; contact_id: string | null; by: string | null; contact: string | null }>(sql`
+          select cl.id, cl.called_at, cl.outcome, cl.note, cl.contact_id, u.name by, ct.name contact from call_logs cl
           left join users u on u.id = cl.user_id left join contacts ct on ct.id = cl.contact_id
           where cl.lead_id = ${id} order by cl.called_at desc nulls last, cl.id desc limit 30`),
         db.select({ n: leads.loseNote }).from(leads).where(eq(leads.id, id)),
@@ -107,12 +110,16 @@ export function leadRoutes(deps: AppDeps) {
           select n.id, n.created_at, n.kind, n.channel, n.direction, n.body, u.name by, ct.name contact from lead_notes n
           left join users u on u.id = n.user_id left join contacts ct on ct.id = n.contact_id
           where n.lead_id = ${id} order by n.created_at desc limit 30`),
+        readSetting(db, "calls.noAnswerFollowUpDays"),
       ]);
       const deal = await loadDeals(db, eq(sql`deals.lead_id`, id));
+      const noAnswerFollowUpDays = Number(noAnswerDaysRaw);
       return c.json({
         ...toLeadCard(row),
         loseNote: lostNote[0]?.n ?? null,
         supplierNotes: supRow[0]?.notes ?? null,
+        lastCalledContactId: calls.find((k) => k.contact_id)?.contact_id ?? null,
+        noAnswerFollowUpDays: Number.isFinite(noAnswerFollowUpDays) ? noAnswerFollowUpDays : 2,
         contacts: contactRows.map((ct) => ({ id: ct.id, name: ct.name, role: ct.role, phone: ct.phone, phoneRaw: ct.phone_raw, phoneDisplay: ct.phone ? formatPhone(ct.phone) : null, channel: ct.channel })),
         activity: [
           ...calls.map((k) => ({ id: `c${k.id}`, kind: "call" as const, at: toIso(k.called_at), outcome: k.outcome, channel: null, direction: null, text: k.note, by: k.by, contact: k.contact })),
@@ -248,7 +255,7 @@ export function leadRoutes(deps: AppDeps) {
       return c.json({ ok: true });
     })
 
-    /** جابه‌جایی مرحله / تغییر کارشناس. «موفق» فقط با ثبت توافق (POST /deals) ممکن است. */
+    /** جابه‌جایی مرحله / تغییر کارشناس. «موفق» مستقل از ثبت جزئیات توافق ممکن است؛ برگرداندنِ موفق فقط تا پیش از ثبت توافق مجاز است. */
     .patch("/:id", async (c) => {
       const id = c.req.param("id");
       if (!isUuid(id)) fail(404, "سرنخ پیدا نشد");
@@ -257,27 +264,41 @@ export function leadRoutes(deps: AppDeps) {
       if (!lead) fail(404, "سرنخ پیدا نشد");
       if (body.ownerId !== undefined && !can(c.var.user.role, "requests.assign")) fail(403, "فقط مدیر می‌تواند مسئول سرنخ را عوض کند");
       if (body.ownerId) await assertAssignable(db, body.ownerId);
-      if (body.stage === "won") fail(400, "برای موفق‌کردن، توافق را ثبت کنید", { stage: "ثبت توافق لازم است" });
-      if (lead.stage === "won" && body.stage) fail(400, "سرنخ دارای توافق ثبت‌شده را نمی‌شود برگرداند", { stage: "توافق ثبت شده" });
+      if (lead.stage === "won" && body.stage && body.stage !== "won") {
+        const [existingDeal] = await db.select({ id: deals.id }).from(deals).where(eq(deals.leadId, id)).limit(1);
+        if (existingDeal) fail(400, "سرنخ دارای توافق ثبت‌شده را نمی‌شود برگرداند", { stage: "توافق ثبت شده" });
+      }
       if (body.stage === "lost" && !body.loseReason) fail(400, "دلیل شکست را وارد کنید", { loseReason: "الزامی است" });
+      const leavingWon = lead.stage === "won" && !!body.stage && body.stage !== "won";
       await db.transaction(async (tx) => {
       await tx.update(leads).set({
         ...(body.stage ? {
           stage: body.stage,
           loseReason: body.stage === "lost" ? body.loseReason! : null,
+          ...(body.stage === "won" ? { loseNote: null, nextFollowUpAt: null } : {}),
           ...(body.stage === "lost" ? { nextFollowUpAt: null } : {}),
+          ...(leavingWon ? { wonEstimatedAmount: null, wonNote: null } : {}),
         } : {}),
+        ...(!leavingWon && body.wonEstimatedAmount !== undefined ? { wonEstimatedAmount: body.wonEstimatedAmount } : {}),
+        ...(!leavingWon && body.wonNote !== undefined ? { wonNote: body.wonNote || null } : {}),
         ...(body.ownerId !== undefined ? { ownerId: body.ownerId } : {}),
         ...(body.winProbability !== undefined ? { winProbability: body.winProbability } : {}),
       }).where(eq(leads.id, id));
       const events = [];
-      if (body.stage && body.stage !== lead.stage) events.push({ leadId: id, requestId: lead.requestId, type: "stage" as const, fromStage: lead.stage, toStage: body.stage, actorId: c.var.user.id, note: body.loseReason ?? null });
+      if (body.stage && body.stage !== lead.stage) {
+        const stageNote = body.stage === "lost"
+          ? (body.loseReason ?? null)
+          : body.stage === "won"
+            ? (body.wonNote || null)
+            : null;
+        events.push({ leadId: id, requestId: lead.requestId, type: "stage" as const, fromStage: lead.stage, toStage: body.stage, actorId: c.var.user.id, note: stageNote });
+      }
       if (body.ownerId !== undefined && body.ownerId !== lead.ownerId) events.push({ leadId: id, requestId: lead.requestId, type: "owner" as const, fromOwner: lead.ownerId, toOwner: body.ownerId, actorId: c.var.user.id });
       if (body.winProbability !== undefined && body.winProbability !== lead.winProbability) {
         events.push({ leadId: id, requestId: lead.requestId, type: "probability" as const, actorId: c.var.user.id, note: body.winProbability == null ? "cleared" : String(body.winProbability) });
       }
       await recordLeadEvents(tx, events);
-      await audit(tx, { actorId: c.var.user.id, action: "update", entity: "lead", entityId: id, before: { stage: lead.stage, ownerId: lead.ownerId, winProbability: lead.winProbability }, after: body });
+      await audit(tx, { actorId: c.var.user.id, action: "update", entity: "lead", entityId: id, before: { stage: lead.stage, ownerId: lead.ownerId, winProbability: lead.winProbability, wonEstimatedAmount: lead.wonEstimatedAmount, wonNote: lead.wonNote }, after: body });
       });
       return c.json({ ok: true });
     })

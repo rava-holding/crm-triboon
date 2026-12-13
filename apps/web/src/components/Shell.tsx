@@ -8,7 +8,7 @@ import { Link, useLocation, useNavigate } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 import {
   homePath, REQUEST_STATUS_LABELS, ROLE_LABELS, faNum, fmtFollowUp, followUpTone,
-  type Permission, type QueueDto, type RequestCountsDto, type RequestItemDto, type SupplierListDto,
+  type PendingDealDto, type Permission, type QueueDto, type RequestCountsDto, type RequestItemDto, type SupplierListDto,
 } from "@triboon/shared";
 import { api } from "../lib/api";
 import { useApp, useDetailTitle, VIEW_PATHS, type ViewId } from "../lib/store";
@@ -87,6 +87,7 @@ function useBadges(): Partial<Record<ViewId, Badge>> {
   const can = useCan();
   const queue = useDueQueue();
   const counts = useQuery({ queryKey: ["requests", "counts"], queryFn: () => api<RequestCountsDto>("/requests/counts"), enabled: can("pipeline.work"), refetchInterval: 120_000 });
+  const pendingDeals = useQuery({ queryKey: ["deals", "pending"], queryFn: () => api<PendingDealDto[]>("/deals/pending"), enabled: can("deals.view"), refetchInterval: 60_000 });
   const out: Partial<Record<ViewId, Badge>> = {};
   const due = queue.data?.due ?? [];
   if (due.length) {
@@ -96,6 +97,9 @@ function useBadges(): Partial<Record<ViewId, Badge>> {
   const c = counts.data;
   if (c && can("requests.assign") && c.unassigned) out.request = { n: c.unassigned, tone: "gold", label: `${faNum(c.unassigned)} نیاز باز بدون مسئول` };
   else if (c && !can("requests.assign") && c.mine) out.request = { n: c.mine, tone: "mist", label: `${faNum(c.mine)} نیاز باز به شما سپرده شده` };
+  if (pendingDeals.data?.length) {
+    out.deals = { n: pendingDeals.data.length, tone: "gold", label: `${faNum(pendingDeals.data.length)} توافق در انتظار ثبت جزئیات` };
+  }
   return out;
 }
 

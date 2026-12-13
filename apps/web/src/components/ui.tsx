@@ -990,12 +990,12 @@ const TgGlyph = ({ size = 15 }: { size?: number }) => (
 );
 
 /** تماس تلفنی + واتساپ + تلگرام برای یک شمارهٔ نرمال‌شده؛ واتساپ و تلگرام در اپ یا مرورگر باز می‌شوند. */
-export function PhoneActions({ phone, display, size = "md", className = "" }: { phone: string; display?: string | null; size?: "sm" | "md"; className?: string }) {
+export function PhoneActions({ phone, display, size = "md", className = "", onDial }: { phone: string; display?: string | null; size?: "sm" | "md"; className?: string; onDial?: () => void }) {
   const btn = size === "sm" ? "size-7" : "size-9";
   const stop = (e: React.MouseEvent) => e.stopPropagation();
   return (
     <span className={`inline-flex items-center gap-1.5 ${className}`} onClick={stop}>
-      <a href={`tel:+98${phone.slice(1)}`} dir="ltr" title="تماس تلفنی"
+      <a href={`tel:+98${phone.slice(1)}`} dir="ltr" title="تماس تلفنی" onClick={() => onDial?.()}
         className={`inline-flex items-center gap-1.5 rounded-full font-extrabold ${size === "sm" ? "min-h-7 px-1 text-[12px] text-vio hover:underline" : "btn-triboon px-4 py-2 text-[12.5px]"}`}>
         <Phone size={size === "sm" ? 13 : 14} /> {display ?? phone}
       </a>
@@ -1031,12 +1031,19 @@ export function MultiChips({ value, onChange, options, ariaLabel }: { value: str
  * در یک portal با موقعیت ثابت رسم می‌شود تا زیر پنجره‌های شناور (Modal/Drawer با overflow) نرود و بریده نشود؛
  * اگر پایین جا نبود به بالای دکمه می‌رود و از لبه‌های صفحه بیرون نمی‌زند. `align` فقط برای سازگاری با کدهای قبلی است.
  */
-export function HoverTip({ text, children, side, arrow }: { text: string; children: ReactElement<{ "aria-describedby"?: string }>; align?: "center" | "start" | "end"; /** top: همیشه بالای عنصر؛ پیش‌فرض خودکار */ side?: "top"; /** پیکان کوچک از کادر به سمت عنصر */ arrow?: boolean }) {
+export function HoverTip({ text, children, side, arrow, delay = 0 }: { text: string; children: ReactElement<{ "aria-describedby"?: string }>; align?: "center" | "start" | "end"; /** top: همیشه بالای عنصر؛ پیش‌فرض خودکار */ side?: "top"; /** پیکان کوچک از کادر به سمت عنصر */ arrow?: boolean; /** تأخیر نمایش به میلی‌ثانیه */ delay?: number }) {
   const id = useId();
   const host = useRef<HTMLSpanElement>(null);
+  const timer = useRef<number | null>(null);
   const [tip, setTip] = useState<{ x: number; y: number; up: boolean; ax: number } | null>(null);
   const long = text.length > 48;
-  const show = () => {
+  const clearTimer = () => {
+    if (timer.current !== null) {
+      window.clearTimeout(timer.current);
+      timer.current = null;
+    }
+  };
+  const openNow = () => {
     const el = host.current;
     if (!el || el.querySelector("[aria-expanded=true]")) return; // دکمه‌ای که پنل خودش را باز کرده نیازی به توضیح ندارد
     const r = el.getBoundingClientRect();
@@ -1050,10 +1057,19 @@ export function HoverTip({ text, children, side, arrow }: { text: string; childr
     const x = Math.min(Math.max(cx, half + 8), window.innerWidth - half - 8);
     setTip({ x, y: up ? r.top - gap : r.bottom + gap, up, ax: cx - x });
   };
-  const hide = () => setTip(null);
+  const show = () => {
+    clearTimer();
+    if (delay > 0) timer.current = window.setTimeout(openNow, delay);
+    else openNow();
+  };
+  const hide = () => {
+    clearTimer();
+    setTip(null);
+  };
+  useEffect(() => clearTimer, []);
   useEffect(() => {
     if (!tip) return;
-    const key = (e: KeyboardEvent) => { if (e.key === "Escape") setTip(null); };
+    const key = (e: KeyboardEvent) => { if (e.key === "Escape") hide(); };
     window.addEventListener("scroll", hide, true);
     window.addEventListener("keydown", key);
     return () => { window.removeEventListener("scroll", hide, true); window.removeEventListener("keydown", key); };

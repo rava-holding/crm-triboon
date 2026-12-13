@@ -145,11 +145,15 @@ export type LeadRow = {
   id: string; stage: StageId; supplier_id: string; supplier: string; domain: string | null; request_id: number; request_code: string;
   request_title: string; organization: string | null; owner_id: string | null; owner: string | null; next_follow_up_at: string | null;
   calls: number; last_call_at: string | null; estimated_value: string | null; lose_reason: string | null; win_probability: number | null;
+  has_deal: boolean; won_estimated_amount: string | null; won_note: string | null;
   meeting: { status: MeetingStatus; at: string | null } | null;
 };
 export const LEAD_SELECT = sql`
   select l.id, l.stage, s.id supplier_id, s.name supplier, s.domain, r.id request_id, r.code request_code, r.title request_title,
-         o.name organization, l.owner_id, u.name owner, l.next_follow_up_at, l.lose_reason, l.win_probability, r.estimated_value::text,
+         o.name organization, l.owner_id, u.name owner, l.next_follow_up_at, l.lose_reason, l.win_probability,
+         l.won_estimated_amount::text won_estimated_amount, l.won_note,
+         exists (select 1 from deals d where d.lead_id = l.id) has_deal,
+         r.estimated_value::text,
          (select count(*)::int from call_logs cl where cl.lead_id = l.id) calls,
          (select max(called_at) from call_logs cl where cl.supplier_id = s.id) last_call_at,
          (select jsonb_build_object('status', m.status, 'at', m.scheduled_at) from lead_meetings m
@@ -164,6 +168,9 @@ export const toLeadCard = (r: LeadRow): LeadCardDto => ({
   requestId: r.request_id, requestCode: r.request_code, requestTitle: r.request_title, organization: r.organization,
   ownerId: r.owner_id, owner: r.owner, nextFollowUpAt: toIso(r.next_follow_up_at), calls: r.calls, lastCallAt: toIso(r.last_call_at),
   estimatedValue: r.estimated_value ? Number(r.estimated_value) : null, loseReason: r.lose_reason, winProbability: r.win_probability ?? null,
+  hasDeal: !!r.has_deal,
+  wonEstimatedAmount: r.won_estimated_amount ? Number(r.won_estimated_amount) : null,
+  wonNote: r.won_note ?? null,
   meeting: r.meeting ? { status: r.meeting.status, scheduledAt: toIso(r.meeting.at) } : null,
 });
 

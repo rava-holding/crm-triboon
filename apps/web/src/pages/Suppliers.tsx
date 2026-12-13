@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { UserPlus, ArrowRight, Ban, Sparkles, ChevronDown, X, ExternalLink, Handshake, Merge, Pencil, Phone, PhoneCall, Plus, Search, Trash2, Wallet } from "lucide-react";
+import { Building2, UserPlus, UserRound, ArrowRight, Ban, Sparkles, ChevronDown, X, ExternalLink, Handshake, Merge, Pencil, Phone, PhoneCall, Plus, Search, Trash2, Wallet } from "lucide-react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import {
   CREDIT_LABELS, faNum, normalizeDomain, fmtDate, fmtInput, fmtShort, fmtToman, fmtTime, formatJalali, isoToJalali, parseToman, periodLabel, fmtAgo, fmtFollowUp, stageById, type ActiveStageId,
@@ -483,15 +483,56 @@ function SupplierEditForm({ s, onDone }: { s: SupplierDetailDto; onDone: () => v
 }
 
 /** افزودن یا اصلاح مخاطب (نام، سمت، شماره). */
+type ContactTitle = "mr" | "ms" | "";
+const TITLE_PREFIX: Record<Exclude<ContactTitle, "">, string> = { mr: "آقای", ms: "خانم" };
+
+function parseContactInitial(edit?: SupplierDetailDto["contacts"][number]): {
+  kind: "person" | "company";
+  title: ContactTitle;
+  name: string;
+  companyLabel: string;
+  role: string;
+  phone: string;
+} {
+  const rawName = (edit?.name ?? "").trim();
+  const phone = edit?.phone ?? edit?.phoneRaw ?? "";
+  const role = edit?.role ?? "";
+  if (edit && (rawName === "تلفن شرکت" || (!rawName && !!phone))) {
+    return { kind: "company", title: "", name: "", companyLabel: rawName === "تلفن شرکت" ? "" : rawName, role: "", phone };
+  }
+  if (/^(?:آقای|آقا)\s+/.test(rawName)) {
+    return { kind: "person", title: "mr", name: rawName.replace(/^(?:آقای|آقا)\s+/, "").trim(), companyLabel: "", role, phone };
+  }
+  if (/^(?:سرکار\s+)?خانم\s+/.test(rawName)) {
+    return { kind: "person", title: "ms", name: rawName.replace(/^(?:سرکار\s+)?خانم\s+/, "").trim(), companyLabel: "", role, phone };
+  }
+  return { kind: "person", title: "", name: rawName, companyLabel: "", role, phone };
+}
+
+function stripTitlePrefix(name: string): string {
+  return name.trim().replace(/^(?:آقای|آقا|(?:سرکار\s+)?خانم)\s+/, "").trim();
+}
+
 export function ContactForm({ supplierId, edit, onDone }: { supplierId: string; edit?: SupplierDetailDto["contacts"][number]; onDone: () => void }) {
   const qc = useQueryClient();
   const { toast } = useApp();
-  const [f, setF] = useState({ name: edit?.name ?? "", role: edit?.role ?? "", phone: edit?.phone ?? edit?.phoneRaw ?? "" });
+  const [f, setF] = useState(() => parseContactInitial(edit));
   const [err, setErr] = useState<ApiError | null>(null);
   const save = useMutation({
-    mutationFn: () => api<{ existing?: boolean }>(edit ? `/suppliers/${supplierId}/contacts/${edit.id}` : `/suppliers/${supplierId}/contacts`, {
-      method: edit ? "PATCH" : "POST", body: { name: f.name.trim() || null, role: f.role.trim() || null, phone: f.phone.trim() || null },
-    }),
+    mutationFn: () => {
+      const cleanName = stripTitlePrefix(f.name);
+      const finalName = f.kind === "company"
+        ? (f.companyLabel.trim() || "تلفن شرکت")
+        : (f.title ? `${TITLE_PREFIX[f.title]} ${cleanName}` : cleanName);
+      return api<{ existing?: boolean }>(edit ? `/suppliers/${supplierId}/contacts/${edit.id}` : `/suppliers/${supplierId}/contacts`, {
+        method: edit ? "PATCH" : "POST",
+        body: {
+          name: finalName || null,
+          role: f.kind === "person" ? (f.role.trim() || null) : null,
+          phone: f.phone.trim() || null,
+        },
+      });
+    },
     onSuccess: (r) => {
       for (const k of ["suppliers", "calls", "leads", "contacts"]) qc.invalidateQueries({ queryKey: [k] });
       toast(r.existing ? "این شماره از قبل برای همین تأمین‌کننده ثبت بود" : edit ? "مخاطب ذخیره شد" : "مخاطب افزوده شد", r.existing ? "info" : "success");
@@ -499,20 +540,88 @@ export function ContactForm({ supplierId, edit, onDone }: { supplierId: string; 
     },
     onError: (e) => setErr(e instanceof ApiError ? e : new ApiError(0, "ذخیره نشد")),
   });
-  const set = (k: keyof typeof f, v: string) => setF((x) => ({ ...x, [k]: v }));
+  const canSave = f.kind === "company"
+    ? !!f.phone.trim()
+    : !!f.title && !!stripTitlePrefix(f.name) && !!f.phone.trim();
   return (
-    <form className="space-y-3.5" onSubmit={(e) => { e.preventDefault(); setErr(null); save.mutate(); }}>
+    <form className="space-y-3.5" onSubmit={(e) => { e.preventDefault(); if (!canSave) return; setErr(null); save.mutate(); }}>
       <h3 className="pe-10 text-[15px] font-black text-navy-deep">{edit ? "ویرایش مخاطب" : "افزودن مخاطب"}</h3>
-      <div className="grid gap-3 sm:grid-cols-2">
-        <Field label="نام" required error={err?.fields?.name}><input value={f.name} onChange={(e) => set("name", e.target.value)} className="field" autoFocus placeholder="مثلاً آقای احمدی" /></Field>
-        <Field label="سمت" hint="اختیاری"><input value={f.role} onChange={(e) => set("role", e.target.value)} className="field" placeholder="مثلاً مدیر فروش" /></Field>
+      <div className="inline-flex w-full items-center gap-1 rounded-xl bg-surface/75 p-1" role="tablist" aria-label="نوع مخاطب">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={f.kind === "person"}
+          onClick={() => setF((x) => ({ ...x, kind: "person" }))}
+          className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-[11.5px] font-extrabold transition ${
+            f.kind === "person" ? "bg-panel text-navy-deep shadow-xs" : "text-mist hover:text-navy"
+          }`}
+        >
+          <UserRound size={13} /> شخص
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={f.kind === "company"}
+          onClick={() => setF((x) => ({ ...x, kind: "company" }))}
+          className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-[11.5px] font-extrabold transition ${
+            f.kind === "company" ? "bg-panel text-navy-deep shadow-xs" : "text-mist hover:text-navy"
+          }`}
+        >
+          <Building2 size={13} /> شمارهٔ شرکت
+        </button>
       </div>
-      <Field label="شمارهٔ تماس" required hint="موبایل یا ثابت" error={err?.fields?.phone}>
-        <input value={f.phone} onChange={(e) => set("phone", e.target.value)} dir="ltr" inputMode="tel" className="field text-left" placeholder="۰۹۱۲…" />
-      </Field>
+
+      {f.kind === "person" ? (
+        <>
+          <div className="grid gap-3 sm:grid-cols-[auto_1fr]">
+            <Field label="عنوان" required>
+              <div className="inline-flex h-[42px] items-center gap-1 rounded-xl border border-navy/12 bg-surface/60 p-1" role="radiogroup" aria-label="جنسیت">
+                {([["mr", "آقای"], ["ms", "خانم"]] as const).map(([val, label]) => {
+                  const active = f.title === val;
+                  return (
+                    <button
+                      key={val}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      onClick={() => setF((x) => ({ ...x, title: val }))}
+                      className={`h-full rounded-lg px-3.5 text-[12px] font-extrabold transition ${
+                        active ? "bg-vio text-ink shadow-xs" : "text-mist hover:text-navy"
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
+            </Field>
+            <Field label="نام" required error={err?.fields?.name}>
+              <input value={f.name} onChange={(e) => setF((x) => ({ ...x, name: e.target.value }))} className="field" autoFocus placeholder="مثلاً احمدی" />
+            </Field>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="شمارهٔ تماس" required hint="موبایل یا ثابت" error={err?.fields?.phone}>
+              <input value={f.phone} onChange={(e) => setF((x) => ({ ...x, phone: e.target.value }))} dir="ltr" inputMode="tel" className="field text-left" placeholder="۰۹۱۲…" />
+            </Field>
+            <Field label="سمت" hint="اختیاری">
+              <input value={f.role} onChange={(e) => setF((x) => ({ ...x, role: e.target.value }))} className="field" placeholder="مثلاً مدیر فروش" />
+            </Field>
+          </div>
+        </>
+      ) : (
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label="شمارهٔ تماس" required hint="تلفن ثابت یا موبایل شرکت" error={err?.fields?.phone}>
+            <input value={f.phone} onChange={(e) => setF((x) => ({ ...x, phone: e.target.value }))} dir="ltr" inputMode="tel" className="field text-left" autoFocus placeholder="۰۲۱۸۸۷۷…" />
+          </Field>
+          <Field label="بخش / عنوان" hint="اختیاری">
+            <input value={f.companyLabel} onChange={(e) => setF((x) => ({ ...x, companyLabel: e.target.value }))} className="field" placeholder="مثلاً دفتر مرکزی یا فروش" />
+          </Field>
+        </div>
+      )}
+
       {err && !err.fields && <p role="alert" className="rounded-xl bg-rose-soft/10 px-3 py-2 text-[11.5px] font-bold text-rose-deep">{err.message}</p>}
       <div className="flex gap-2.5">
-        <button disabled={save.isPending || !f.name.trim() || !f.phone.trim()} className="btn-triboon flex-1 justify-center py-2.5 text-[12.5px] disabled:opacity-50">{save.isPending ? "در حال ذخیره…" : "ذخیره"}</button>
+        <button disabled={save.isPending || !canSave} className="btn-triboon flex-1 justify-center py-2.5 text-[12.5px] disabled:opacity-50">{save.isPending ? "در حال ذخیره…" : "ذخیره"}</button>
         <button type="button" onClick={onDone} className="btn-ghost px-5 py-2.5 text-[12.5px]">انصراف</button>
       </div>
     </form>
