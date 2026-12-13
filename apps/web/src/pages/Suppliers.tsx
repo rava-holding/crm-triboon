@@ -20,7 +20,7 @@ import { AccountMiniCard } from "./Accounts";
 import { useConfirm } from "../components/ConfirmDialog";
 import { LINK_SOURCE_LABEL, ProductPicker, SuggestionChip, type ProductLite } from "../components/CatalogParts";
 import { CompanyProfile } from "../components/CompanyProfile";
-import { Chip, ChipChoice, colorFor, EmptyHint, Field, FormActions, HoverTip, Modal, PhoneActions, Select as UiSelect, initialOf } from "../components/ui";
+import { Chip, Combobox, colorFor, EmptyHint, Field, FormActions, HoverTip, Modal, PhoneActions, Select as UiSelect, initialOf } from "../components/ui";
 
 /* ---------- فهرست ---------- */
 export function SuppliersPage() {
@@ -704,6 +704,7 @@ export function AddSupplierForm({
   const qc = useQueryClient();
   const { toast } = useApp();
   const me = useMe();
+  const can = useCan();
   // پیش‌نویس: با قطع اینترنت یا بستن اتفاقی پنجره، چیزی که تایپ شده از بین نمی‌رود
   const draftKey = `add-supplier:${me.id}`;
   type Draft = { f: { name: string; domain: string; city: string; notes: string }; people: DraftContact[]; requestId: string; prods?: ProductLite[] };
@@ -731,6 +732,19 @@ export function AddSupplierForm({
   });
   const existing = dup.data?.items.find((s) => s.domain === domainKey);
   const reqs = useQuery({ queryKey: ["requests", "pipeline-picker"], queryFn: () => api<RequestItemDto[]>("/requests?status=active&limit=200"), staleTime: 60_000 });
+  const [createdReq, setCreatedReq] = useState<{ value: string; label: string } | null>(null);
+  const reqOptions = [
+    ...(reqs.data ?? []).map((r) => ({ value: String(r.id), label: r.title })),
+    ...(createdReq && !(reqs.data ?? []).some((r) => String(r.id) === createdReq.value) ? [createdReq] : []),
+  ];
+  const createRequest = async (title: string) => {
+    const r = await api<RequestItemDto>("/requests", { method: "POST", body: { title } });
+    await qc.invalidateQueries({ queryKey: ["requests"] });
+    const opt = { value: String(r.id), label: r.title };
+    setCreatedReq(opt);
+    toast(`نیاز «${r.title}» ثبت شد`, "success");
+    return opt;
+  };
 
   const filled = people.filter((c) => c.name.trim() || c.phone.trim());
   const needRequired = !!pipelineMode;
@@ -807,26 +821,31 @@ export function AddSupplierForm({
       <fieldset className="space-y-3.5">
         <legend className="mb-1 text-[11px] font-black text-vio">مشخصات شرکت</legend>
         {pipelineMode ? (
-          <SupplierNamePipelineLookup
-            name={f.name}
-            onNameChange={(v) => { set("name", v); if (selectedExisting) setSelectedExisting(null); }}
-            selected={selectedExisting}
-            onSelect={setSelectedExisting}
-            onClear={() => { setSelectedExisting(null); set("name", ""); }}
-            error={err?.fields?.name}
-          />
-        ) : (
-          <Field label="نام تأمین‌کننده" required error={err?.fields?.name}><input value={f.name} onChange={(e) => set("name", e.target.value)} className="field" autoFocus placeholder="مثلاً فروشگاه گل‌های ایران" /></Field>
-        )}
-        {!linkExisting && (
-          <div className={`grid gap-3 ${pipelineMode ? "" : "sm:grid-cols-2"}`}>
-            <Field label="دامنهٔ وب‌سایت" hint="اختیاری" error={err?.fields?.domain && err.status !== 409 ? err.fields.domain : undefined}>
-              <input value={f.domain} onChange={(e) => set("domain", e.target.value)} dir="ltr" className="field text-left" placeholder="example.ir" />
-            </Field>
-            {!pipelineMode && (
-              <Field label="شهر" hint="اختیاری"><input value={f.city} onChange={(e) => set("city", e.target.value)} className="field" placeholder="مثلاً تهران" /></Field>
+          <div className={`grid gap-3 ${linkExisting ? "" : "sm:grid-cols-2"}`}>
+            <SupplierNamePipelineLookup
+              name={f.name}
+              onNameChange={(v) => { set("name", v); if (selectedExisting) setSelectedExisting(null); }}
+              selected={selectedExisting}
+              onSelect={setSelectedExisting}
+              onClear={() => { setSelectedExisting(null); set("name", ""); }}
+              error={err?.fields?.name}
+            />
+            {!linkExisting && (
+              <Field label="دامنهٔ وب‌سایت" hint="اختیاری" error={err?.fields?.domain && err.status !== 409 ? err.fields.domain : undefined}>
+                <input value={f.domain} onChange={(e) => set("domain", e.target.value)} dir="ltr" className="field text-left" placeholder="example.ir" />
+              </Field>
             )}
           </div>
+        ) : (
+          <>
+            <Field label="نام تأمین‌کننده" required error={err?.fields?.name}><input value={f.name} onChange={(e) => set("name", e.target.value)} className="field" autoFocus placeholder="مثلاً فروشگاه گل‌های ایران" /></Field>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field label="دامنهٔ وب‌سایت" hint="اختیاری" error={err?.fields?.domain && err.status !== 409 ? err.fields.domain : undefined}>
+                <input value={f.domain} onChange={(e) => set("domain", e.target.value)} dir="ltr" className="field text-left" placeholder="example.ir" />
+              </Field>
+              <Field label="شهر" hint="اختیاری"><input value={f.city} onChange={(e) => set("city", e.target.value)} className="field" placeholder="مثلاً تهران" /></Field>
+            </div>
+          </>
         )}
         {!linkExisting && existing && (
           <p role="alert" className="flex flex-wrap items-center gap-x-2 rounded-xl bg-gold/12 px-3 py-2 text-[11.5px] font-bold text-gold-deep">
@@ -840,6 +859,31 @@ export function AddSupplierForm({
         {!pipelineMode && (
           <Field label="یادداشت" hint="اختیاری"><textarea value={f.notes} onChange={(e) => set("notes", e.target.value)} rows={2} className="field resize-none" placeholder="چه محصولی دارد؟ از کجا معرفی شده؟" /></Field>
         )}
+      </fieldset>
+
+      <fieldset className="space-y-1.5">
+        <legend className="mb-1 text-[11px] font-black text-vio">افزودن به پایپ‌لاین</legend>
+        <Field label="نیاز" required={needRequired} optional={!needRequired} error={needRequired && !requestId && err?.message === "نیاز را انتخاب کنید" ? err.message : undefined}>
+          <Combobox
+            value={requestId}
+            onChange={(v) => setRequestId(v)}
+            ariaLabel="نیاز"
+            placeholder={needRequired ? "نیاز را انتخاب یا تایپ کنید" : "بدون نیاز (فقط ثبت در فهرست)"}
+            emptyLabel={!needRequired ? "بدون نیاز (فقط ثبت در فهرست)" : undefined}
+            disabled={needLocked}
+            openOnHover={false}
+            createNoun="نیاز"
+            onCreate={can("requests.create") ? createRequest : undefined}
+            options={reqOptions}
+          />
+        </Field>
+        <p className="text-[10.5px] font-bold text-mist">
+          {pipelineMode
+            ? linkExisting
+              ? `با تأیید، همان تأمین‌کننده در مرحلهٔ «${stageTitle}» روی تخته ظاهر می‌شود.`
+              : `با ثبت، سرنخ در مرحلهٔ «${stageTitle}» همان نیاز روی تخته پایپ‌لاین ظاهر می‌شود.`
+            : "با انتخاب نیاز، تأمین‌کننده مستقیم در مرحلهٔ «در صف تماس» همان نیاز قرار می‌گیرد."}
+        </p>
       </fieldset>
 
       {!linkExisting && <fieldset className="space-y-2.5">
@@ -857,38 +901,13 @@ export function AddSupplierForm({
               <input value={c.name} onChange={(e) => setPerson(i, { name: e.target.value })} className="field" placeholder="نام (مثلاً آقای احمدی)" aria-label="نام مخاطب" />
               <input value={c.role} onChange={(e) => setPerson(i, { role: e.target.value })} className="field" placeholder="سمت (مثلاً مدیر فروش)" aria-label="سمت مخاطب" />
             </div>
-            <div className="mt-2.5 flex items-center gap-2">
-              <input value={c.phone} onChange={(e) => setPerson(i, { phone: e.target.value })} dir="ltr" inputMode="tel" className="field flex-1 text-left" placeholder="۰۹۱۲…" aria-label="شمارهٔ تماس" />
-              <div className="w-40 shrink-0"><ChipChoice value={c.channel} onChange={(v) => setPerson(i, { channel: v as "tel" | "whatsapp" })} ariaLabel="کانال" options={[{ value: "tel", label: "تماس" }, { value: "whatsapp", label: "واتساپ" }]} /></div>
+            <div className="mt-2.5">
+              <input value={c.phone} onChange={(e) => setPerson(i, { phone: e.target.value })} dir="ltr" inputMode="tel" className="field w-full text-left" placeholder="۰۹۱۲…" aria-label="شمارهٔ تماس" />
             </div>
             {phoneErr(i) && <p role="alert" className="mt-1.5 text-[11px] font-bold text-rose-deep">شمارهٔ این مخاطب معتبر نیست</p>}
           </div>
         ))}
       </fieldset>}
-
-      <fieldset className="space-y-1.5">
-        <legend className="mb-1 text-[11px] font-black text-vio">افزودن به پایپ‌لاین</legend>
-        <Field label="نیاز" required={needRequired} optional={!needRequired} error={needRequired && !requestId && err?.message === "نیاز را انتخاب کنید" ? err.message : undefined}>
-          <UiSelect
-            value={requestId}
-            onChange={setRequestId}
-            ariaLabel="نیاز"
-            placeholder={needRequired ? "نیاز را انتخاب کنید" : "بدون نیاز (فقط ثبت در فهرست)"}
-            disabled={needLocked}
-            options={[
-              ...(!needRequired ? [{ value: "", label: "بدون نیاز (فقط ثبت در فهرست)" }] : []),
-              ...(reqs.data ?? []).map((r) => ({ value: String(r.id), label: r.title })),
-            ]}
-          />
-        </Field>
-        <p className="text-[10.5px] font-bold text-mist">
-          {pipelineMode
-            ? linkExisting
-              ? `با تأیید، همان تأمین‌کننده در مرحلهٔ «${stageTitle}» روی تخته ظاهر می‌شود.`
-              : `با ثبت، سرنخ در مرحلهٔ «${stageTitle}» همان نیاز روی تخته پایپ‌لاین ظاهر می‌شود.`
-            : "با انتخاب نیاز، تأمین‌کننده مستقیم در مرحلهٔ «در صف تماس» همان نیاز قرار می‌گیرد."}
-        </p>
-      </fieldset>
 
       {err && !err.fields?.name && !Object.keys(err.fields ?? {}).some((k) => k.startsWith("contacts.")) && !err.fields?.phone && <p role="alert" className="rounded-xl bg-rose-soft/10 px-3 py-2 text-[11.5px] font-bold text-rose-deep">{err.message}{err.status === 409 && err.fields?.domain && <Link to={`/suppliers/${err.fields.domain}`} className="ms-2 underline">باز کردن</Link>}</p>}
       <FormActions>

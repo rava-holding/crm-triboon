@@ -1,4 +1,5 @@
-import { useMemo, useState, type DragEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent } from "react";
+import { createPortal } from "react-dom";
 import { LeadMeetings } from "./LeadMeetings";
 import { PipelineList } from "./PipelineList";
 import { PipelineRequests } from "./PipelineRequests";
@@ -7,11 +8,11 @@ import { AnimatePresence, motion } from "framer-motion";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router";
 import {
-  ArrowLeft, CalendarClock, CircleAlert, Clock, Coins, MessageSquare, ExternalLink, GitMerge, GripVertical, MoreVertical, Plus, UserPlus, PhoneCall, Trophy, UserRound, X, XCircle,
+  Archive, ArrowLeft, CalendarClock, Check, ChevronLeft, CircleAlert, Clock, Coins, MessageSquare, ExternalLink, GitMerge, GripVertical, MoreHorizontal, Plus, Trash2, UserPlus, PhoneCall, Trophy, UserRound, X, XCircle,
 } from "lucide-react";
 import {
   LOST_REASONS, OUTCOME_LABELS, STAGES, faNum, fmtDate, addDaysIso, fmtFollowUp, fmtShort, fmtTime, fmtToman, followUpTone, fmtAgo, tehranIsoDate, stageById,
-  type ActiveStageId, type BoardDto, type CallOutcome, type DashboardDto, type DealDto, type LeadCardDto, type RequestItemDto, type StageId,
+  type ActiveStageId, type BoardDto, type CallOutcome, type DealDto, type LeadCardDto, type RequestItemDto, type StageId,
 } from "@triboon/shared";
 import { api, ApiError } from "../lib/api";
 import { useCan, useMe } from "../lib/auth";
@@ -25,6 +26,114 @@ import { AddSupplierForm, ContactForm, type AddSupplierDone } from "../pages/Sup
 import { assigneeSelectOptions, useAssignees } from "../lib/assignees";
 import { Avatar, Chip, colorFor, DetailModeToggle, Drawer, EmptyHint, HoverTip, Modal, PhoneActions, Select, initialOf, useDetailMode } from "./ui";
 import { LeadCollaborationPanel } from "./LeadCollaboration";
+import { UnpipelineModal } from "./UnpipelineModal";
+import { useConfirm } from "./ConfirmDialog";
+
+const STAGE_PALETTE = [
+  { hex: "#64748b", label: "خاکستری" },
+  { hex: "#d97706", label: "کهربایی" },
+  { hex: "#ea580c", label: "نارنجی" },
+  { hex: "#e11d48", label: "قرمز" },
+  { hex: "#db2777", label: "صورتی" },
+  { hex: "#a21caf", label: "ارغوانی" },
+  { hex: "#6d3fc0", label: "بنفش" },
+  { hex: "#2563eb", label: "آبی" },
+  { hex: "#0284c7", label: "فیروزه‌ای" },
+  { hex: "#0d9488", label: "سبز آبی" },
+  { hex: "#007d6b", label: "سبز" },
+  { hex: "#65a30d", label: "زیتونی" },
+] as const;
+
+const STAGE_COLORS_KEY = "pipeline.stageColors";
+function readStageColors(): Partial<Record<StageId, string>> {
+  try { return JSON.parse(localStorage.getItem(STAGE_COLORS_KEY) || "{}") as Partial<Record<StageId, string>>; } catch { return {}; }
+}
+
+function StageColorDot({ color, defaultColor, title, onPick }: {
+  color: string; defaultColor: string; title: string; onPick: (hex: string | null) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
+  const btn = useRef<HTMLButtonElement>(null);
+  const box = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    if (!open || !btn.current) { setPos(null); return; }
+    const r = btn.current.getBoundingClientRect();
+    const w = 188;
+    setPos({ top: r.bottom + 8, left: Math.max(8, Math.min(r.right - w, window.innerWidth - w - 8)) });
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: Event) => {
+      if (e.target instanceof Node && (btn.current?.contains(e.target) || box.current?.contains(e.target))) return;
+      setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
+    window.addEventListener("pointerdown", close, true);
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("scroll", close, true);
+    return () => {
+      window.removeEventListener("pointerdown", close, true);
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("scroll", close, true);
+    };
+  }, [open]);
+
+  return (
+    <>
+      <HoverTip text={`تغییر رنگ «${title}»`}>
+        <button
+          ref={btn}
+          type="button"
+          onClick={() => setOpen((v) => !v)}
+          aria-label={`تغییر رنگ ستون ${title}`}
+          className="grid size-5 shrink-0 place-items-center rounded-full transition hover:bg-navy/10"
+        >
+          <span className="size-2.5 rounded-full shadow-sm ring-1 ring-black/10" style={{ background: color }} />
+        </button>
+      </HoverTip>
+      {open && pos && createPortal(
+        <div
+          ref={box}
+          style={{ position: "fixed", top: pos.top, left: pos.left, zIndex: 200 }}
+          className="w-[188px] rounded-2xl border border-navy/14 bg-panel p-2.5 shadow-[0_14px_38px_-10px_rgba(0,0,0,0.45)]"
+        >
+          <p className="mb-2 text-[10px] font-black text-mist">رنگ ستون «{title}»</p>
+          <div className="grid grid-cols-6 gap-1.5">
+            {STAGE_PALETTE.map((c) => {
+              const active = color.toLowerCase() === c.hex.toLowerCase();
+              return (
+                <button
+                  key={c.hex}
+                  type="button"
+                  title={c.label}
+                  aria-label={c.label}
+                  onClick={() => { onPick(c.hex); setOpen(false); }}
+                  className={`grid size-6 place-items-center rounded-full transition hover:scale-110 ${active ? "ring-2 ring-navy-deep ring-offset-2 ring-offset-panel" : ""}`}
+                  style={{ background: c.hex }}
+                >
+                  {active && <Check size={11} strokeWidth={3} className="text-white" />}
+                </button>
+              );
+            })}
+          </div>
+          {color !== defaultColor && (
+            <button
+              type="button"
+              onClick={() => { onPick(null); setOpen(false); }}
+              className="mt-2.5 w-full rounded-lg border border-navy/10 py-1 text-[10.5px] font-extrabold text-mist transition hover:bg-surface hover:text-navy"
+            >
+              بازگشت به رنگ پیش‌فرض
+            </button>
+          )}
+        </div>,
+        document.body,
+      )}
+    </>
+  );
+}
 
 const dateOf = (iso: string | null) => (iso ? new Date(iso) : null);
 const COLUMN_ADD_STAGES = new Set<StageId>(["queued", "contacted", "negotiating", "meeting", "draft"]);
@@ -64,9 +173,11 @@ export function useStageMove() {
 }
 
 export default function Pipeline() {
-  const { setOpenLead } = useApp();
+  const { setOpenLead, toast } = useApp();
   const can = useCan();
   const me = useMe();
+  const qc = useQueryClient();
+  const confirm = useConfirm();
   const canSeeAll = can("settings.view");
   // کارشناس به‌طور پیش‌فرض فقط کارت‌های خودش را می‌بیند؛ مدیر کل تیم را
   const [ownerId, setOwnerId] = useState(canSeeAll ? "" : me.id);
@@ -75,6 +186,49 @@ export default function Pipeline() {
   const [menuFor, setMenuFor] = useState<string | null>(null);
   const { request, layer } = useStageMove();
   const [addTarget, setAddTarget] = useState<{ stage: ActiveStageId } | null>(null);
+  const [archiveLeadId, setArchiveLeadId] = useState<string | null>(null);
+  const [quickCall, setQuickCall] = useState<LogCallTarget | null>(null);
+  const [stageColors, setStageColors] = useState<Partial<Record<StageId, string>>>(readStageColors);
+  const pickStageColor = (id: StageId, hex: string | null) => {
+    setStageColors((prev) => {
+      const next = { ...prev };
+      if (hex) next[id] = hex; else delete next[id];
+      try { localStorage.setItem(STAGE_COLORS_KEY, JSON.stringify(next)); } catch { /* ignore */ }
+      return next;
+    });
+  };
+  const colorOfStage = (s: (typeof STAGES)[number]) => stageColors[s.id] ?? s.color;
+  const softOfStage = (s: (typeof STAGES)[number]) =>
+    stageColors[s.id] ? `color-mix(in srgb, ${stageColors[s.id]} 8%, transparent)` : s.soft;
+
+  const deleteLead = useMutation({
+    mutationFn: (id: string) => api(`/leads/${id}`, { method: "DELETE" }),
+    onSuccess: (_d, id) => {
+      invalidate(qc, id);
+      toast("سرنخ حذف شد", "success");
+    },
+    onError: (e) => toast(e instanceof ApiError ? e.message : "حذف انجام نشد", "danger"),
+  });
+
+  const openQuickCall = async (d: LeadCardDto) => {
+    let contacts: { id: string; label: string }[] = [];
+    try {
+      const detail = await api<LeadDetail>(`/leads/${d.id}`);
+      contacts = detail.contacts.map((c) => ({ id: c.id, label: [c.name, c.phoneDisplay].filter(Boolean).join(" — ") || "بدون نام" }));
+    } catch { /* با فهرست خالی باز می‌شود و کاربر می‌تواند مخاطب اضافه کند */ }
+    setQuickCall({ leadId: d.id, supplierId: d.supplierId, title: `${d.supplierName} — ${d.requestTitle}`, contacts });
+  };
+
+  const onDeleteLead = async (d: LeadCardDto) => {
+    setMenuFor(null);
+    const ok = await confirm.yes({
+      title: "حذف دائم سرنخ؟",
+      message: `کارت «${d.supplierName}» از نیاز «${d.requestTitle}» برای همیشه حذف می‌شود. اگر فقط می‌خواهید از تخته خارج شود و سابقه بماند، از «آرشیو» استفاده کنید.`,
+      confirmLabel: "حذف دائم",
+      danger: true,
+    });
+    if (ok) deleteLead.mutate(d.id);
+  };
 
   type View = "board" | "list" | "requests";
   const [view, setViewState] = useState<View>(() => { try { const v = localStorage.getItem("pipeline.view"); return v === "list" || v === "requests" ? v : "board"; } catch { return "board"; } });
@@ -94,17 +248,12 @@ export default function Pipeline() {
     queryKey: ["leads", "board", ownerId, boardView, requestId],
     queryFn: () => api<BoardDto>(`/leads/board?${[ownerId ? `ownerId=${ownerId}` : "", requestId ? `requestId=${requestId}` : "", boardView === "list" ? "limit=400" : ""].filter(Boolean).join("&")}`),
   });
-  const dash = useQuery({ queryKey: ["dashboard"], queryFn: () => api<DashboardDto>("/dashboard"), enabled: can("dashboard.view") });
-
   const cols = board.data?.columns;
   const cardById = useMemo(() => {
     const m = new Map<string, LeadCardDto>();
     if (cols) for (const c of Object.values(cols)) for (const card of c.cards) m.set(card.id, card);
     return m;
   }, [cols]);
-
-  const active = cols ? STAGES.filter((s) => s.id !== "won" && s.id !== "lost").reduce((n, s) => n + cols[s.id].total, 0) : 0;
-  const talkValue = cols ? cols.negotiating.value + cols.draft.value : 0;
 
   const onPipelineAddDone = (result: AddSupplierDone) => {
     setAddTarget(null);
@@ -123,20 +272,9 @@ export default function Pipeline() {
 
   return (
     <div className="space-y-4">
-      <section className="glass rounded-3xl px-5 py-4">
-       <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
-        <Stat label="کارت فعال" value={faNum(active)} color="var(--color-vio)" />
-        <Divider />
-        <Stat label="ارزش در مذاکره" value={talkValue > 0 ? fmtShort(talkValue) : "—"} color="var(--color-gold-deep)" />
-        <Divider />
-        <Stat label="پیگیری سررسیده" value={dash.data ? faNum(dash.data.kpis.dueNow) : "—"} color="#c8193f" />
-        <Divider />
-        <Stat label="توافق ماه" value={dash.data ? `${faNum(dash.data.kpis.monthDeals)} · ${fmtShort(dash.data.kpis.monthDealsValue)}` : "—"} color="var(--color-growth)" />
-       </div>
-       <div className="mt-3.5 border-t border-navy/8 pt-3.5">
+      <section className="glass rounded-3xl px-5 py-3.5">
         <PipelineToolbar view={view} onView={setView} meId={me.id} meName={me.name} owners={board.data?.owners ?? []}
           ownerId={ownerId} onOwner={setOwnerId} requests={reqOptions} requestId={requestId} onRequest={setRequestId} />
-       </div>
       </section>
 
       {cols && view !== "requests" && (ownerId || requestId) && STAGES.every((st) => cols[st.id].total === 0) && (
@@ -157,21 +295,28 @@ export default function Pipeline() {
               const isOver = overStage === stage.id;
               const canAddHere = COLUMN_ADD_STAGES.has(stage.id);
               const openAdd = () => canAddHere && setAddTarget({ stage: stage.id as ActiveStageId });
+              const stColor = colorOfStage(stage);
+              const stSoft = softOfStage(stage);
               return (
                 <section
                   key={stage.id}
                   onDragOver={(e) => { e.preventDefault(); setOverStage(stage.id); }}
                   onDragLeave={() => setOverStage((s) => (s === stage.id ? null : s))}
                   onDrop={(e) => onDrop(e, stage.id)}
-                  className={`flex h-full w-[280px] shrink-0 snap-start flex-col rounded-2xl border transition-all duration-200 sm:w-[292px] ${
+                  className={`flex h-full w-[238px] shrink-0 snap-start flex-col rounded-2xl border transition-all duration-200 sm:w-[248px] ${
                     isOver ? "scale-[1.015] border-mint/50 bg-mint/[0.04] shadow-lg" : "border-navy/8 bg-panel/55"}`}
-                  style={{ background: isOver ? undefined : stage.soft }}
+                  style={{ background: isOver ? undefined : stSoft }}
                 >
-                  <header className="flex items-center gap-2 px-3.5 pb-2.5 pt-3.5">
-                    <span className="size-2.5 rounded-full shadow-sm" style={{ background: stage.color }} />
-                    <h3 className="text-[12.5px] font-black text-navy-deep">{stage.title}</h3>
-                    <span className="rounded-full bg-panel/90 px-2 py-0.5 text-[10px] font-black tabular-nums" style={{ color: stage.color }}>{faNum(col.total)}</span>
-                    <span className="mr-auto text-[9.5px] font-bold text-mist tabular-nums">{col.value > 0 ? fmtShort(col.value) : ""}</span>
+                  <header className="flex items-center gap-1.5 px-3 pb-2 pt-3">
+                    <StageColorDot
+                      color={stColor}
+                      defaultColor={stage.color}
+                      title={stage.title}
+                      onPick={(hex) => pickStageColor(stage.id, hex)}
+                    />
+                    <h3 className="whitespace-nowrap text-[12px] font-black text-navy-deep">{stage.title}</h3>
+                    <span className="shrink-0 rounded-full bg-panel/90 px-1.5 py-0.5 text-[10px] font-black tabular-nums" style={{ color: stColor }}>{faNum(col.total)}</span>
+                    <span className="mr-auto min-w-0 truncate text-[9.5px] font-bold text-mist tabular-nums">{col.value > 0 ? fmtShort(col.value) : ""}</span>
                     {canAddHere && (
                       <HoverTip text={`افزودن به ${stage.title}`} align="end">
                         <button type="button" onClick={openAdd} aria-label={`افزودن تأمین‌کننده به ${stage.title}`}
@@ -188,12 +333,16 @@ export default function Pipeline() {
                   <div className="scroll-thin min-h-0 flex-1 space-y-2 overflow-y-auto px-2.5 pb-3">
                     <AnimatePresence>
                       {col.cards.map((d) => (
-                        <LeadCard key={d.id} lead={d} stageColor={stage.color}
+                        <LeadCard key={d.id} lead={d} stageColor={stColor} stageColors={stageColors}
                           dragging={dragging === d.id} menuOpen={menuFor === d.id}
+                          canDelete={can("leads.delete") || (d.calls === 0 && !d.meeting)}
                           onMenuToggle={() => setMenuFor((m) => (m === d.id ? null : d.id))} onMenuClose={() => setMenuFor(null)}
                           onDragStart={(e) => { e.dataTransfer.setData("text/plain", d.id); e.dataTransfer.effectAllowed = "move"; setDragging(d.id); }}
                           onDragEnd={() => { setDragging(null); setOverStage(null); }}
                           onMove={(s) => { setMenuFor(null); request(d, s); }}
+                          onQuickCall={() => { setMenuFor(null); void openQuickCall(d); }}
+                          onArchive={() => { setMenuFor(null); setArchiveLeadId(d.id); }}
+                          onDelete={() => void onDeleteLead(d)}
                           onOpen={() => setOpenLead(d.id)} />
                       ))}
                     </AnimatePresence>
@@ -230,77 +379,174 @@ export default function Pipeline() {
           />
         )}
       </Modal>
+      <UnpipelineModal
+        leadId={archiveLeadId}
+        open={!!archiveLeadId}
+        onClose={() => setArchiveLeadId(null)}
+        onDone={() => {
+          const id = archiveLeadId;
+          setArchiveLeadId(null);
+          invalidate(qc, id ?? undefined);
+        }}
+      />
+      <LogCallModal target={quickCall} onClose={() => setQuickCall(null)} />
       {layer}
     </div>
   );
 }
 
-function Stat({ label, value, color }: { label: string; value: string; color: string }) {
-  return (
-    <div>
-      <div className="text-[9.5px] font-black text-mist">{label}</div>
-      <div className="mt-0.5 text-[13.5px] font-black tabular-nums" style={{ color }}>{value}</div>
-    </div>
-  );
-}
-const Divider = () => <span className="hidden h-8 w-px bg-navy/10 sm:block" />;
-
 /* ---------- کارت ---------- */
-function LeadCard({ lead: d, stageColor, dragging, menuOpen, onMenuToggle, onMenuClose, onDragStart, onDragEnd, onMove, onOpen }: {
-  lead: LeadCardDto; stageColor: string; dragging: boolean; menuOpen: boolean;
+function LeadCard({ lead: d, stageColor, stageColors, dragging, menuOpen, canDelete, onMenuToggle, onMenuClose, onDragStart, onDragEnd, onMove, onQuickCall, onArchive, onDelete, onOpen }: {
+  lead: LeadCardDto; stageColor: string; stageColors: Partial<Record<StageId, string>>; dragging: boolean; menuOpen: boolean; canDelete: boolean;
   onMenuToggle: () => void; onMenuClose: () => void;
-  onDragStart: (e: DragEvent) => void; onDragEnd: () => void; onMove: (s: StageId) => void; onOpen: () => void;
+  onDragStart: (e: DragEvent) => void; onDragEnd: () => void;
+  onMove: (s: StageId) => void; onQuickCall: () => void; onArchive: () => void; onDelete: () => void; onOpen: () => void;
 }) {
   const follow = dateOf(d.nextFollowUpAt);
   const tone = followUpTone(follow);
   const isWon = d.stage === "won";
   const isLost = d.stage === "lost";
   const overdue = tone === "overdue" && !isWon && !isLost;
+  const [moveOpen, setMoveOpen] = useState(false);
+  const [menuPos, setMenuPos] = useState<{ top: number; left: number; subFlip: boolean } | null>(null);
+  const menuBtn = useRef<HTMLButtonElement>(null);
+  const menuBox = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    if (!menuOpen || !menuBtn.current) { setMenuPos(null); return; }
+    const r = menuBtn.current.getBoundingClientRect();
+    const w = 176;
+    const left = Math.max(8, Math.min(r.left, window.innerWidth - w - 8));
+    const top = Math.min(r.bottom + 6, window.innerHeight - 160);
+    setMenuPos({ top, left, subFlip: left < 180 });
+  }, [menuOpen]);
+
+  useEffect(() => {
+    if (!menuOpen) { setMoveOpen(false); return; }
+    const onPointerDown = (e: PointerEvent) => {
+      if (e.target instanceof Node && (menuBtn.current?.contains(e.target) || menuBox.current?.contains(e.target))) return;
+      setMoveOpen(false);
+      onMenuClose();
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") { setMoveOpen(false); onMenuClose(); }
+    };
+    const onScroll = (e: Event) => {
+      if (e.target instanceof Node && menuBox.current?.contains(e.target)) return;
+      setMoveOpen(false);
+      onMenuClose();
+    };
+    window.addEventListener("pointerdown", onPointerDown, true);
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("scroll", onScroll, true);
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown, true);
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("scroll", onScroll, true);
+    };
+  }, [menuOpen, onMenuClose]);
   return (
     <div draggable onDragStart={onDragStart} onDragEnd={onDragEnd} onClick={onOpen}
       role="button" tabIndex={0} aria-label={`باز کردن ${d.supplierName}`}
       onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); onOpen(); } }}
-      className={`drag-card group relative cursor-pointer rounded-xl border bg-panel p-3 shadow-sm transition-shadow hover:shadow-md focus-visible:outline-2 focus-visible:outline-mint ${dragging ? "drag-ghost" : ""} ${
+      className={`drag-card group relative cursor-pointer rounded-xl border bg-panel p-3 shadow-sm transition-shadow hover:shadow-md focus-visible:outline-2 focus-visible:outline-mint ${dragging ? "drag-ghost" : ""} ${menuOpen ? "z-30" : ""} ${
         isWon ? "border-growth/35" : isLost ? "border-rose-soft/25 opacity-75" : overdue ? "border-navy/10 border-s-2 border-s-rose-soft hover:border-mint/30" : "border-navy/10 hover:border-mint/30"}`}>
+      {/* نوار اکشن شناور به سبک ClickUp روی هاور کارت */}
+      <div
+        className={`absolute left-2 top-2 z-20 flex items-center gap-0.5 rounded-lg border border-navy/12 bg-panel/95 p-0.5 shadow-sm backdrop-blur-sm transition-opacity ${
+          menuOpen ? "opacity-100" : "opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100"
+        }`}
+        onClick={(e) => e.stopPropagation()}
+      >
+        {!isWon && (
+          <HoverTip text="توافق موفق" align="end">
+            <button type="button" onClick={() => onMove("won")} aria-label="توافق موفق"
+              className="grid size-6.5 place-items-center rounded-md text-mist transition hover:bg-growth/15 hover:text-growth">
+              <Check size={14} strokeWidth={2.4} />
+            </button>
+          </HoverTip>
+        )}
+        {!isWon && !isLost && (
+          <HoverTip text="ثبت تماس سریع" align="end">
+            <button type="button" onClick={onQuickCall} aria-label="ثبت تماس سریع"
+              className="grid size-6.5 place-items-center rounded-md text-mist transition hover:bg-mint/12 hover:text-mint">
+              <PhoneCall size={13} />
+            </button>
+          </HoverTip>
+        )}
+        <div className="relative">
+          <HoverTip text="اقدامات بیشتر" align="end">
+            <button ref={menuBtn} type="button" onClick={onMenuToggle} aria-label="اقدامات بیشتر"
+              className={`grid size-6.5 place-items-center rounded-md transition ${
+                menuOpen ? "bg-surface text-navy-deep" : "text-mist hover:bg-surface hover:text-navy"
+              }`}>
+              <MoreHorizontal size={14} />
+            </button>
+          </HoverTip>
+          {menuOpen && menuPos && createPortal(
+            <motion.div
+              ref={menuBox}
+              initial={{ opacity: 0, y: -6, scale: 0.96 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              style={{ position: "fixed", top: menuPos.top, left: menuPos.left, zIndex: 200 }}
+              onClick={(e) => e.stopPropagation()}
+              className="w-44 rounded-xl border border-navy/14 bg-panel p-1.5 shadow-[0_14px_38px_-10px_rgba(0,0,0,0.45)]"
+            >
+              <div
+                className="relative"
+                onMouseEnter={() => setMoveOpen(true)}
+                onMouseLeave={() => setMoveOpen(false)}
+              >
+                <button
+                  type="button"
+                  onClick={() => setMoveOpen((v) => !v)}
+                  aria-expanded={moveOpen}
+                  aria-haspopup="menu"
+                  className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-[11px] font-extrabold text-navy transition ${moveOpen ? "bg-surface/80" : "hover:bg-surface/80"}`}
+                >
+                  <span className="flex-1 text-start">انتقال به</span>
+                  <ChevronLeft size={13} className="text-mist" />
+                </button>
+                {moveOpen && (
+                  <div className={`absolute top-0 z-10 ${menuPos.subFlip ? "left-full pl-1.5" : "right-full pr-1.5"}`}>
+                    <div className="w-40 rounded-xl border border-navy/14 bg-panel p-1.5 shadow-[0_14px_38px_-10px_rgba(0,0,0,0.45)]">
+                      {STAGES.filter((s) => s.id !== d.stage).map((s) => (
+                        <button key={s.id} type="button" onClick={() => { setMoveOpen(false); onMove(s.id); }}
+                          className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-[11px] font-extrabold text-navy transition hover:bg-surface/80">
+                          <span className="size-2 rounded-full" style={{ background: stageColors[s.id] ?? s.color }} /> {s.title}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+              <div className="my-1.5 border-t border-navy/10" />
+              <button type="button" onClick={() => { setMoveOpen(false); onArchive(); }}
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-[11px] font-extrabold text-navy transition hover:bg-surface/80">
+                <Archive size={13} className="text-mist" /> آرشیو
+              </button>
+              {canDelete && (
+                <button type="button" onClick={() => { setMoveOpen(false); onDelete(); }}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-[11px] font-extrabold text-rose-deep transition hover:bg-rose-soft/12">
+                  <Trash2 size={13} /> حذف دائم
+                </button>
+              )}
+            </motion.div>,
+            document.body,
+          )}
+        </div>
+      </div>
       <motion.div layout initial={{ opacity: 0, y: 14, scale: 0.97 }} animate={{ opacity: 1, y: 0, scale: 1 }} transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}>
         {isWon && <span className="absolute inset-x-0 top-0 h-0.5 rounded-t-xl bg-growth" />}
         {isLost && <span className="absolute inset-x-0 top-0 h-0.5 rounded-t-xl bg-rose-soft/70" />}
-        <div className="flex items-start gap-2">
-          <div className="min-w-0 flex-1 text-start">
-            <div className="flex items-center gap-1.5">
-              <h4 className="truncate text-[12px] font-black text-navy-deep" dir="ltr">{d.supplierName}</h4>
-            </div>
-            <p className="mt-0.5 truncate text-[10px] font-bold text-mist">{d.requestTitle}</p>
-            {d.meeting && (
-              <p className="mt-1 flex items-center gap-1 text-[9.5px] font-extrabold text-sky-soft">
-                <CalendarClock size={10} /> {d.meeting.scheduledAt ? `جلسه: ${fmtDate(new Date(d.meeting.scheduledAt))} ${fmtTime(new Date(d.meeting.scheduledAt))}` : "جلسه: زمان‌بندی نشده"}
-              </p>
-            )}
-          </div>
-          {/* منوی انتقال جدا از «باز کردن کارت» است؛ کلیک داخلش نباید کشو را باز کند */}
-          <div className="relative shrink-0" onClick={(e) => e.stopPropagation()}>
-            <button onClick={onMenuToggle} aria-label="انتقال"
-              className="grid size-6.5 place-items-center rounded-lg text-mist transition hover:bg-surface hover:text-navy sm:opacity-0 sm:group-hover:opacity-100">
-              <MoreVertical size={14} />
-            </button>
-            <AnimatePresence>
-              {menuOpen && (
-                <>
-                  <button className="fixed inset-0 z-20 cursor-default" onClick={onMenuClose} aria-label="بستن منو" />
-                  <motion.div initial={{ opacity: 0, y: -6, scale: 0.96 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: -6, scale: 0.96 }}
-                    className="glass-strong absolute left-0 top-full z-30 mt-1 w-44 rounded-xl p-1.5">
-                    <p className="px-2.5 pb-1 pt-1.5 text-[9px] font-black text-mist">انتقال به…</p>
-                    {STAGES.filter((s) => s.id !== d.stage).map((s) => (
-                      <button key={s.id} onClick={() => onMove(s.id)}
-                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-[11px] font-extrabold text-navy transition hover:bg-surface/80">
-                        <span className="size-2 rounded-full" style={{ background: s.color }} /> {s.title}
-                      </button>
-                    ))}
-                  </motion.div>
-                </>
-              )}
-            </AnimatePresence>
-          </div>
+        <div className="min-w-0 text-start">
+          <h4 className="truncate text-right text-[12px] font-black text-navy-deep" dir="auto">{d.supplierName}</h4>
+          <p className="mt-0.5 truncate text-[10px] font-bold text-mist">{d.requestTitle}</p>
+          {d.meeting && (
+            <p className="mt-1 flex items-center gap-1 text-[9.5px] font-extrabold text-sky-soft">
+              <CalendarClock size={10} /> {d.meeting.scheduledAt ? `جلسه: ${fmtDate(new Date(d.meeting.scheduledAt))} ${fmtTime(new Date(d.meeting.scheduledAt))}` : "جلسه: زمان‌بندی نشده"}
+            </p>
+          )}
         </div>
         <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
           {d.organization && <span className="rounded-md px-1.5 py-0.5 text-[9px] font-black" style={{ background: stageColor + "1a", color: stageColor }}>{d.organization}</span>}
@@ -392,7 +638,7 @@ function LeadDrawer({ leadId }: { leadId: string }) {
             <button onClick={() => setOpenLead(null)} className="grid size-8 place-items-center rounded-full bg-panel/80 text-mist transition hover:text-navy" aria-label="بستن"><X size={15} /></button>
           </span>
         </div>
-        <h3 className="mt-3 truncate text-[20px] font-black leading-tight text-navy-deep" dir="ltr">{d.supplierName}</h3>
+        <h3 className="mt-3 truncate text-right text-[20px] font-black leading-tight text-navy-deep" dir="auto">{d.supplierName}</h3>
         <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-bold text-mist">
           <Link to={`/suppliers/${d.supplierId}`} onClick={() => setOpenLead(null)} className="flex items-center gap-1 text-vio hover:underline"><ExternalLink size={11} /> صفحهٔ تأمین‌کننده</Link>
           {d.domain && d.domain !== d.supplierName && <a href={`https://${d.domain}`} target="_blank" rel="noopener noreferrer" className="hover:text-navy" dir="ltr">{d.domain}</a>}

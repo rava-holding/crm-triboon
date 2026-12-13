@@ -97,6 +97,13 @@ body {
   color: var(--color-navy-deep);
 }
 
+@layer base {
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]) {
+    cursor: pointer;
+  }
+}
+
 .ltr {
   direction: ltr;
   unicode-bidi: isolate;

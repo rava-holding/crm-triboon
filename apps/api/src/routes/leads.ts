@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { desc, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import { can, formatPhone, normalizeStage, STAGES, type LeadMeetingDto, type MeetingStatus, type ActiveStageId, type BoardDto, type StageId } from "@triboon/shared";
-import { contacts, leadMeetings, leadNotes, leads, users } from "../db/schema";
+import { callLogs, contacts, deals, leadMeetings, leadNotes, leads, users } from "../db/schema";
 import { fail, parseBody, type AppDeps, type AppEnv } from "../context";
 import { audit } from "../lib/audit";
 import { recordLeadEvents } from "../lib/lead-events";
@@ -13,7 +13,7 @@ import { LEAD_SELECT, assertAssignable, toLeadCard, type LeadRow } from "./reque
 import { loadDeals } from "./deals";
 import { validFollowUp } from "./calls";
 import { buildUnpipelinePreview, validateAndUnpipelineLead } from "../lib/unpipeline";
-import { unpipelineLead } from "../lib/lead-pipeline";
+import { leadHistoryExists, unpipelineLead } from "../lib/lead-pipeline";
 import { countStaleLeads, runArchiveStale, type ArchiveStaleOpts } from "../lib/archive-stale";
 import { mountLeadCollab } from "./lead-collab";
 
@@ -345,6 +345,32 @@ export function leadRoutes(deps: AppDeps) {
       await db.transaction(async (tx) => {
         await validateAndUnpipelineLead(tx, c.var.user, id, body);
         await unpipelineLead(tx, id, c.var.user.id, { reason: body.reason });
+      });
+      return c.json({ ok: true });
+    })
+
+    /** حذف دائم سرنخ از پایپ‌لاین (توافق‌دارها ممنوع؛ تماس‌ها روی تأمین‌کننده حفظ می‌شوند). */
+    .delete("/:id", async (c) => {
+      const id = c.req.param("id");
+      if (!isUuid(id)) fail(404, "سرنخ پیدا نشد");
+      await db.transaction(async (tx) => {
+        const [lead] = await tx.select().from(leads).where(eq(leads.id, id)).for("update");
+        if (!lead) fail(404, "سرنخ پیدا نشد");
+        if (!can(c.var.user.role, "leads.delete")) {
+          const hadHistory = await leadHistoryExists(tx, id);
+          if (hadHistory) fail(403, "فقط مدیران می‌توانند سرنخ دارای سابقه را حذف دائم کنند؛ از آرشیو استفاده کنید");
+        }
+        const [dealRow] = await tx.select({ id: deals.id }).from(deals).where(eq(deals.leadId, id)).limit(1);
+        if (dealRow) fail(409, "برای این سرنخ توافق ثبت شده است و قابل حذف دائم نیست");
+        await tx.update(callLogs).set({ leadId: null }).where(eq(callLogs.leadId, id));
+        await audit(tx, {
+          actorId: c.var.user.id, action: "delete", entity: "lead", entityId: id,
+          before: {
+            requestId: lead.requestId, supplierId: lead.supplierId, stage: lead.stage,
+            ownerId: lead.ownerId, archivedAt: lead.archivedAt?.toISOString() ?? null,
+          },
+        });
+        await tx.delete(leads).where(eq(leads.id, id));
       });
       return c.json({ ok: true });
     });

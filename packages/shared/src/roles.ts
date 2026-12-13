@@ -15,6 +15,8 @@ export const PERMISSIONS = {
   "dashboard.view": ["admin", "manager", "finance"],
   "requests.create": ["admin", "manager", "specialist", "org_member"],
   "pipeline.work": ["admin", "manager", "specialist"],
+  /** حذف دائم سرنخ از پایپ‌لاین (کارشناس فقط سرنخ بدون سابقه را می‌تواند حذف کند) */
+  "leads.delete": ["admin", "manager"],
   /** شمارهٔ تماس و مخاطبان تأمین‌کننده؛ شرکت‌های گروه هرگز نمی‌بینند. */
   "suppliers.contacts.view": ["admin", "manager", "specialist"],
   /** اساین نیاز/سرنخ به یک نفر و تغییر مسئول */
