@@ -1,7 +1,16 @@
 import { Hono } from "hono";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
-import { settingByKey, SETTINGS, validateSettingValue, type SettingDto } from "@triboon/shared";
+import {
+  DEFAULT_SEO_TOOL_REGISTRY,
+  mergeSeoToolRegistryPatch,
+  settingByKey,
+  SETTINGS,
+  validateSettingValue,
+  type SettingDto,
+} from "@triboon/shared";
+import { sql } from "drizzle-orm";
+import { registryFromSettingValue } from "../seo-tools/load-registry";
 import type { Db } from "../db/client";
 import { settings } from "../db/schema";
 import { fail, parseBody, type AppDeps, type AppEnv } from "../context";
@@ -30,7 +39,7 @@ export async function readSecret(deps: AppDeps, key: string): Promise<string | n
   return secretEnvFallback(key);
 }
 
-const PutBody = z.object({ value: z.unknown() });
+const PutBody = z.object({ value: z.unknown(), merge: z.boolean().optional() });
 
 export function settingRoutes(deps: AppDeps) {
   const { db } = deps;
@@ -65,7 +74,49 @@ export function settingRoutes(deps: AppDeps) {
       const def = settingByKey(c.req.param("key"));
       if (!def) fail(404, "تنظیم پیدا نشد");
       if (def.type === "secret" && c.var.token) fail(403, "کلیدهای محرمانه فقط از داخل پنل تغییر می‌کنند");
-      const { value } = await parseBody(c, PutBody);
+      const body = await parseBody(c, PutBody);
+      const { value, merge: mergePatch } = body;
+
+      if (def.key === "seo.toolRegistry" && mergePatch === true) {
+        let partial: unknown = value;
+        if (typeof value === "string" && value.trim()) {
+          try {
+            partial = JSON.parse(value);
+          } catch {
+            fail(400, "رجیستری ابزار سئو نامعتبر است", { value: "نامعتبر" });
+          }
+        }
+        if (!partial || typeof partial !== "object") fail(400, "مقدار نامعتبر", { value: "نامعتبر" });
+
+        const [before] = await db.select().from(settings).where(eq(settings.key, def.key));
+        const merged = await db.transaction(async (tx) => {
+          await tx.execute(sql`select key from settings where key = ${def.key} for update`);
+          const [curRow] = await tx.select({ value: settings.value }).from(settings).where(eq(settings.key, def.key));
+          const current =
+            registryFromSettingValue(curRow?.value) ??
+            ({ ...DEFAULT_SEO_TOOL_REGISTRY, tools: { ...DEFAULT_SEO_TOOL_REGISTRY.tools } });
+          const next = mergeSeoToolRegistryPatch(current, partial as Partial<import("@triboon/shared").SeoToolRegistryState>);
+          const stored = JSON.stringify(next);
+          await tx
+            .insert(settings)
+            .values({ key: def.key, value: stored, secretCiphertext: null, updatedBy: c.var.user.id, updatedAt: new Date() })
+            .onConflictDoUpdate({
+              target: settings.key,
+              set: { value: stored, updatedBy: c.var.user.id, updatedAt: new Date() },
+            });
+          return next;
+        });
+        await audit(db, {
+          actorId: c.var.user.id,
+          action: "update",
+          entity: "setting",
+          entityId: def.key,
+          before: before?.value ?? null,
+          after: merged,
+        });
+        return c.json({ ok: true });
+      }
+
       const v = validateSettingValue(def, value);
       if (!v.ok) fail(400, v.error, { value: v.error });
       // کلید API با فاصله یا کاراکتر فارسی به هدر Authorization نمی‌رسد و خطای گنگ می‌دهد؛ همین‌جا رد می‌شود

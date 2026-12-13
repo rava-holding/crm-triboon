@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type SyntheticEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   SEO_ANALYSIS_SITE_CAPS,
@@ -10,6 +10,8 @@ import {
   type SeoToolCategory,
   type SeoToolRegistryState,
   type SettingDto,
+  diffSeoToolRegistryPatch,
+  SEO_TOOL_CATEGORIES,
   faNum,
   fmtDate,
   fmtTime,
@@ -134,6 +136,8 @@ function connectionTone(c: ConnectionState): "growth" | "gold" | "rose" | "mist"
   return "mist";
 }
 
+const AUTOFILL_INPUT_TYPES = new Set(["insertReplacementText", "insertFromPasswordManager"]);
+
 function CardSecretKey({
   setting,
   editable,
@@ -145,18 +149,56 @@ function CardSecretKey({
 }) {
   const qc = useQueryClient();
   const { toast } = useApp();
+  const [editing, setEditing] = useState(false);
   const [value, setValue] = useState("");
-  useEffect(() => setValue(""), [setting?.isSet]);
+  const [userEntered, setUserEntered] = useState(false);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const inputId = setting ? `seo-hub-key-${setting.def.key.replace(/\./g, "-")}` : "seo-hub-key";
+
+  useEffect(() => {
+    setEditing(false);
+    setValue("");
+    setUserEntered(false);
+  }, [setting?.isSet, setting?.def.key]);
+
   const save = useMutation({
     mutationFn: (v: string | null) =>
       setting ? api(`/settings/${setting.def.key}`, { method: "PUT", body: { value: v } }) : Promise.reject(),
     onSuccess: () => {
+      setEditing(false);
       setValue("");
+      setUserEntered(false);
       qc.invalidateQueries({ queryKey: ["settings"] });
       qc.invalidateQueries({ queryKey: ["seo-tools-hub"] });
       toast("کلید ذخیره شد", "success");
     },
+    onError: (e) => toast(e instanceof ApiError ? e.message : "ذخیره کلید انجام نشد", "danger"),
   });
+
+  const openEditor = () => {
+    setEditing(true);
+    setValue("");
+    setUserEntered(false);
+    window.requestAnimationFrame(() => {
+      const el = inputRef.current;
+      if (!el) return;
+      el.readOnly = true;
+      el.focus();
+    });
+  };
+
+  const acceptInput = (e: SyntheticEvent<HTMLInputElement>) => {
+    const it = (e.nativeEvent as InputEvent).inputType;
+    if (it && AUTOFILL_INPUT_TYPES.has(it)) {
+      setValue("");
+      setUserEntered(false);
+      return;
+    }
+    const v = e.currentTarget.value;
+    setValue(v);
+    setUserEntered(true);
+  };
+
   if (!setting) return null;
   return (
     <div className="mt-3 space-y-2 rounded-xl border border-navy/8 bg-surface/50 p-3">
@@ -169,42 +211,68 @@ function CardSecretKey({
         )}
       </div>
       <p className="text-[10px] font-bold leading-5 text-mist">{setting.def.hint}</p>
-      <input
-        type="password"
-        name="seo-api-key"
-        dir="ltr"
-        autoComplete="off"
-        autoCorrect="off"
-        spellCheck={false}
-        data-1p-ignore="true"
-        data-lpignore="true"
-        data-form-type="other"
-        className="field text-left text-[12px]"
-        placeholder={setting.isSet ? "•••••••• (ذخیره‌شده)" : "کلید API"}
-        value={value}
-        onChange={(e) => setValue(e.target.value)}
-        disabled={!editable || save.isPending}
-      />
-      <div className="flex flex-wrap gap-2">
-        <button
-          type="button"
-          disabled={!editable || !value.trim() || save.isPending}
-          className="btn-ghost px-3 py-1 text-[10.5px] disabled:opacity-50"
-          onClick={() => value.trim() && save.mutate(value.trim())}
-        >
-          ذخیره کلید
+      <p className="text-[10.5px] font-extrabold text-navy-deep">
+        وضعیت کلید:{" "}
+        <span className={setting.isSet ? "text-growth-deep" : "text-mist"}>{setting.isSet ? "ذخیره شده" : "ذخیره نشده"}</span>
+      </p>
+      {!editing ? (
+        <button type="button" disabled={!editable} className="btn-ghost px-3 py-1 text-[10.5px] disabled:opacity-50" onClick={openEditor}>
+          {setting.isSet ? "تغییر کلید" : "افزودن کلید"}
         </button>
-        {setting.isSet && (
-          <button
-            type="button"
+      ) : (
+        <>
+          <input
+            ref={inputRef}
+            id={inputId}
+            type="text"
+            dir="ltr"
+            readOnly
+            autoComplete="off"
+            autoCorrect="off"
+            spellCheck={false}
+            inputMode="text"
+            data-1p-ignore="true"
+            data-lpignore="true"
+            data-form-type="other"
+            data-bwignore="true"
+            aria-label={setting.def.label}
+            className="field text-left text-[12px] [-webkit-text-security:disc]"
+            placeholder="کلید API را دستی وارد کنید"
+            value={value}
+            onFocus={() => { if (inputRef.current) inputRef.current.readOnly = false; }}
+            onBeforeInput={(e) => {
+              const it = (e.nativeEvent as InputEvent).inputType;
+              if (it && AUTOFILL_INPUT_TYPES.has(it)) e.preventDefault();
+            }}
+            onInput={acceptInput}
+            onChange={acceptInput}
             disabled={!editable || save.isPending}
-            className="btn-ghost px-3 py-1 text-[10.5px] text-rose-soft disabled:opacity-50"
-            onClick={() => save.mutate(null)}
-          >
-            پاک کردن
-          </button>
-        )}
-      </div>
+          />
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              disabled={!editable || !userEntered || !value.trim() || save.isPending}
+              className="btn-ghost px-3 py-1 text-[10.5px] disabled:opacity-50"
+              onClick={() => value.trim() && save.mutate(value.trim())}
+            >
+              ذخیره کلید
+            </button>
+            <button type="button" disabled={save.isPending} className="btn-ghost px-3 py-1 text-[10.5px]" onClick={() => { setEditing(false); setValue(""); setUserEntered(false); }}>
+              انصراف
+            </button>
+            {setting.isSet && (
+              <button
+                type="button"
+                disabled={!editable || save.isPending}
+                className="btn-ghost px-3 py-1 text-[10.5px] text-rose-soft disabled:opacity-50"
+                onClick={() => save.mutate(null)}
+              >
+                پاک کردن
+              </button>
+            )}
+          </div>
+        </>
+      )}
     </div>
   );
 }
@@ -241,6 +309,7 @@ function ToolCard({
   onToggleLighthouse?: (on: boolean) => void;
 }) {
   const switchDisabled = !editable || !catOn || !tool.operational || tool.operationalStatus === "blocked";
+  const registryOn = reg.tools[tool.id]?.enabled === true;
   const isSerper = tool.id === "serper_search";
   const secretKey = tool.needsSecretKey ?? (isSerper ? "discovery.webSearchKey" : undefined);
 
@@ -254,7 +323,7 @@ function ToolCard({
         <div className="flex items-center gap-2">
           <span className="text-[10px] font-extrabold text-mist">فعال</span>
           <Switch
-            on={tool.enabled}
+            on={registryOn}
             disabled={switchDisabled}
             label={`فعال بودن ${tool.labelFa}`}
             onChange={(v) => onToggle(tool.id, v)}
@@ -263,7 +332,7 @@ function ToolCard({
       </div>
 
       <div className="mt-3 flex flex-wrap gap-2">
-        <Badge tone={tool.enabled ? "growth" : "mist"}>{tool.enabled ? "روشن" : "خاموش"}</Badge>
+        <Badge tone={registryOn ? "growth" : "mist"}>{registryOn ? "روشن" : "خاموش"}</Badge>
         <Badge tone={connectionTone(tool.connection)}>اتصال: {CONN_FA[tool.connection]}</Badge>
         <Badge tone={tool.readiness === "ready" ? "growth" : "gold"}>{READINESS_FA[tool.readiness]}</Badge>
         <Badge tone="navy">{COST_FA[tool.costKind] ?? tool.costKind}</Badge>
@@ -276,7 +345,7 @@ function ToolCard({
           <span className="text-[10.5px] font-extrabold text-navy">Lighthouse (همان پاسخ PSI)</span>
           <Switch
             on={psiLighthouseOn === true}
-            disabled={switchDisabled || !tool.enabled}
+            disabled={switchDisabled || !registryOn}
             label="Lighthouse از PSI"
             onChange={onToggleLighthouse}
           />
@@ -375,18 +444,122 @@ export function SeoToolHub({ editable }: { editable: boolean }) {
   const hub = useQuery({ queryKey: ["seo-tools-hub"], queryFn: () => api<HubDto>("/integrations/seo-tools") });
   const [draft, setDraft] = useState<SeoToolRegistryState | null>(null);
   const draftRef = useRef<SeoToolRegistryState | null>(null);
-  const save = useMutation({
-    mutationFn: (registry: SeoToolRegistryState) =>
-      api("/settings/seo.toolRegistry", { method: "PUT", body: { value: JSON.stringify({ ...registry, customized: true }) } }),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["seo-tools-hub"] });
-      qc.invalidateQueries({ queryKey: ["settings"] });
+  const pendingSaveRef = useRef<SeoToolRegistryState | null>(null);
+  const saveBaseRef = useRef<SeoToolRegistryState | null>(null);
+  const drainingSaveRef = useRef(false);
+  const [savePending, setSavePending] = useState(false);
+  const [saveError, setSaveError] = useState<unknown>(null);
+
+  const serverReg = useMemo(() => {
+    if (!hub.data) return null;
+    return { ...hub.data.registry, executionMode: "on_demand" as const };
+  }, [hub.data]);
+
+  useEffect(() => {
+    if (!serverReg) return;
+    if (!saveBaseRef.current && !draftRef.current) {
+      saveBaseRef.current = structuredClone(serverReg);
+    }
+  }, [serverReg]);
+
+  const patchHasChanges = (patch: Partial<SeoToolRegistryState>) =>
+    !!(patch.tools && Object.keys(patch.tools).length) ||
+    !!(patch.categories && SEO_TOOL_CATEGORIES.some((c) => patch.categories![c] !== undefined)) ||
+    patch.orchestratorMode != null ||
+    patch.onPageMaxPages != null ||
+    patch.analysisSiteCap != null ||
+    patch.ahrefsDrVersion != null;
+
+  const drainRegistrySaves = useCallback(async () => {
+    if (drainingSaveRef.current) return;
+    drainingSaveRef.current = true;
+    setSavePending(true);
+    try {
+      while (pendingSaveRef.current) {
+        const snapshot = pendingSaveRef.current;
+        pendingSaveRef.current = null;
+        const base = saveBaseRef.current ?? snapshot;
+        const patch = diffSeoToolRegistryPatch(base, snapshot);
+        if (!patchHasChanges(patch)) continue;
+        try {
+          await api("/settings/seo.toolRegistry", {
+            method: "PUT",
+            body: { merge: true, value: JSON.stringify(patch) },
+          });
+          setSaveError(null);
+          const fresh = await api<HubDto>("/integrations/seo-tools");
+          const synced = { ...fresh.registry, executionMode: "on_demand" as const };
+          saveBaseRef.current = structuredClone(synced);
+          if (draftRef.current === snapshot) {
+            draftRef.current = synced;
+            setDraft(synced);
+          }
+          await qc.invalidateQueries({ queryKey: ["seo-tools-hub"] });
+          await qc.invalidateQueries({ queryKey: ["settings"] });
+        } catch (e) {
+          setSaveError(e);
+          draftRef.current = null;
+          setDraft(null);
+          saveBaseRef.current = serverReg ? structuredClone(serverReg) : null;
+          pendingSaveRef.current = null;
+          break;
+        }
+      }
+    } finally {
+      drainingSaveRef.current = false;
+      const more = pendingSaveRef.current !== null;
+      setSavePending(more);
+      if (more) void drainRegistrySaves();
+    }
+  }, [qc, serverReg]);
+
+  const patch = useCallback(
+    (next: SeoToolRegistryState) => {
+      if (!editable) return;
+      const frozen = { ...next, executionMode: "on_demand" as const, customized: true };
+      draftRef.current = frozen;
+      setDraft(frozen);
+      pendingSaveRef.current = frozen;
+      setSavePending(true);
+      void drainRegistrySaves();
     },
-    onError: () => {
-      draftRef.current = null;
-      setDraft(null);
+    [editable, drainRegistrySaves],
+  );
+
+  const setCategory = useCallback(
+    (cat: SeoToolCategory, on: boolean) => {
+      const base = draftRef.current ?? serverReg;
+      if (!base) return;
+      patch({ ...base, categories: { ...base.categories, [cat]: on } });
     },
-  });
+    [patch, serverReg],
+  );
+
+  const setTool = useCallback(
+    (id: string, enabled: boolean) => {
+      const base = draftRef.current ?? serverReg;
+      if (!base) return;
+      let tools = { ...base.tools };
+      if (id === "google_lighthouse" && enabled) {
+        tools = {
+          ...tools,
+          google_psi: { ...tools.google_psi, enabled: true },
+          google_lighthouse: { ...tools.google_lighthouse, enabled: true },
+        };
+      } else if (id === "google_psi" && !enabled) {
+        tools = {
+          ...tools,
+          google_psi: { ...tools.google_psi, enabled: false },
+          google_lighthouse: { ...tools.google_lighthouse, enabled: false },
+        };
+      } else {
+        tools = { ...tools, [id]: { ...tools[id], enabled } };
+      }
+      patch({ ...base, tools });
+    },
+    [patch, serverReg],
+  );
+
   const test = useMutation({
     mutationFn: ({ id, confirmPaid }: { id: string; confirmPaid?: boolean }) =>
       api<{ ok: boolean; message: string; ms?: number }>(`/integrations/seo-tools/${encodeURIComponent(id)}/test`, {
@@ -411,39 +584,7 @@ export function SeoToolHub({ editable }: { editable: boolean }) {
   if (hub.isError) return <p className="text-[12px] font-extrabold text-rose-soft">{(hub.error as Error).message}</p>;
 
   const data = hub.data!;
-  const serverReg = { ...data.registry, executionMode: "on_demand" as const };
-  const reg = draft ?? serverReg;
-
-  const patch = (next: SeoToolRegistryState) => {
-    if (!editable) return;
-    const frozen = { ...next, executionMode: "on_demand" as const, customized: true };
-    draftRef.current = frozen;
-    setDraft(frozen);
-    save.mutate(frozen);
-  };
-
-  const setCategory = (cat: SeoToolCategory, on: boolean) => patch({ ...reg, categories: { ...reg.categories, [cat]: on } });
-
-  const setTool = (id: string, enabled: boolean) => {
-    const base = draftRef.current ?? reg;
-    let tools = { ...base.tools };
-    if (id === "google_lighthouse" && enabled) {
-      tools = {
-        ...tools,
-        google_psi: { ...tools.google_psi, enabled: true },
-        google_lighthouse: { ...tools.google_lighthouse, enabled: true },
-      };
-    } else if (id === "google_psi" && !enabled) {
-      tools = {
-        ...tools,
-        google_psi: { ...tools.google_psi, enabled: false },
-        google_lighthouse: { ...tools.google_lighthouse, enabled: false },
-      };
-    } else {
-      tools = { ...tools, [id]: { ...tools[id], enabled } };
-    }
-    patch({ ...base, tools });
-  };
+  const reg = draft ?? serverReg!;
 
   const runTest = (id: string, needsPaidConfirm?: boolean) => {
     if (needsPaidConfirm) {
@@ -496,8 +637,8 @@ export function SeoToolHub({ editable }: { editable: boolean }) {
           <p className="text-[10px] font-black text-mist">سیاست اجرا</p>
           <p className="mt-1 text-[12px] font-extrabold text-navy-deep">{EXEC_FA[reg.executionMode]}</p>
           <p className="mt-1 text-[10px] font-bold text-mist">کشف جدید سئو را خودکار اجرا نمی‌کند. ابزارهای گوگل اختیاری‌اند.</p>
-          {save.isPending && <p className="mt-1 text-[10px] font-bold text-navy">در حال ذخیره…</p>}
-          {save.isError && <p className="mt-1 text-[10px] font-bold text-rose-soft">ذخیره نشد. وضعیت قبلی برگشت.</p>}
+          {savePending && <p className="mt-1 text-[10px] font-bold text-navy">در حال ذخیره…</p>}
+          {saveError != null ? <p className="mt-1 text-[10px] font-bold text-rose-soft">ذخیره نشد. وضعیت قبلی برگشت.</p> : null}
         </div>
       </div>
 
@@ -527,7 +668,7 @@ export function SeoToolHub({ editable }: { editable: boolean }) {
             <span className="text-[10.5px] font-black text-mist">حالت اجرا</span>
             <select
               className="field text-[12px]"
-              disabled={!editable || save.isPending}
+              disabled={!editable || savePending}
               value={reg.executionMode}
               onChange={(e) => patch({ ...reg, executionMode: e.target.value as SeoExecutionMode })}
             >
@@ -542,7 +683,7 @@ export function SeoToolHub({ editable }: { editable: boolean }) {
             <span className="text-[10.5px] font-black text-mist">ارکستر</span>
             <select
               className="field text-[12px]"
-              disabled={!editable || save.isPending}
+              disabled={!editable || savePending}
               value={reg.orchestratorMode}
               onChange={(e) => patch({ ...reg, orchestratorMode: e.target.value as SeoOrchestratorMode })}
             >
@@ -560,7 +701,7 @@ export function SeoToolHub({ editable }: { editable: boolean }) {
               min={1}
               max={20}
               className="field text-[12px]"
-              disabled={!editable || save.isPending}
+              disabled={!editable || savePending}
               value={reg.onPageMaxPages}
               onChange={(e) => patch({ ...reg, onPageMaxPages: Number(e.target.value) || 8 })}
             />
@@ -569,7 +710,7 @@ export function SeoToolHub({ editable }: { editable: boolean }) {
             <span className="text-[10.5px] font-black text-mist">سقف صف تحلیل</span>
             <select
               className="field text-[12px]"
-              disabled={!editable || save.isPending}
+              disabled={!editable || savePending}
               value={reg.analysisSiteCap}
               onChange={(e) => patch({ ...reg, analysisSiteCap: Number(e.target.value) as 20 | 50 | 200 })}
             >
@@ -584,7 +725,7 @@ export function SeoToolHub({ editable }: { editable: boolean }) {
             <span className="text-[10.5px] font-black text-mist">نسخهٔ Ahrefs DR</span>
             <select
               className="field text-[12px]"
-              disabled={!editable || save.isPending}
+              disabled={!editable || savePending}
               value={reg.ahrefsDrVersion}
               onChange={(e) => patch({ ...reg, ahrefsDrVersion: e.target.value === "dr4" ? "dr4" : "dr3" })}
             >
@@ -601,12 +742,15 @@ export function SeoToolHub({ editable }: { editable: boolean }) {
         )}
       </details>
 
-      {save.isPending && (
+      {savePending && (
         <p className="flex items-center gap-2 text-[11px] font-bold text-mint-deep">
           <Loader2 size={14} className="animate-spin" /> در حال ذخیره…
         </p>
       )}
-      {save.error instanceof ApiError && <p className="text-[11px] font-extrabold text-rose-soft">{save.error.message}</p>}
+      {saveError instanceof ApiError && <p className="text-[11px] font-extrabold text-rose-soft">{saveError.message}</p>}
+      {saveError != null && !(saveError instanceof ApiError) ? (
+        <p className="text-[11px] font-extrabold text-rose-soft">ذخیره نشد. وضعیت قبلی برگشت.</p>
+      ) : null}
 
       <div className="glass rounded-3xl p-2 sm:p-3">
         <TabsPanel
@@ -616,7 +760,7 @@ export function SeoToolHub({ editable }: { editable: boolean }) {
           catOn={catOn}
           setCategory={setCategory}
           editable={editable}
-          savePending={save.isPending}
+          savePending={savePending}
           reg={reg}
           tabTools={tabTools}
           lighthouseOn={lighthouseOn}
