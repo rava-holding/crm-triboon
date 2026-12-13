@@ -22,6 +22,7 @@ import { Avatar, Chip, EmptyHint, Field, Modal, Select, colorFor, ListSkeleton }
 export default function SettingsPage() {
   const can = useCan();
   const [query, setQuery] = useState("");
+  const settingsSearchUserEdited = useRef(false);
   const { pathname } = useLocation();
   const navRef = useRef<HTMLElement>(null);
   // تب فعال همیشه وسط نوار بیاید تا تب‌های دو طرفش دیده شوند
@@ -32,6 +33,9 @@ export default function SettingsPage() {
     const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     el.scrollIntoView({ inline: "center", block: "nearest", behavior: reduce ? "auto" : "smooth" });
   }, [pathname]);
+  useEffect(() => {
+    if (!settingsSearchUserEdited.current && query.trim()) setQuery("");
+  }, [pathname, query]);
   const tabs = [
     can("users.manage") && { to: "/settings/users", label: "کاربران و نقش‌ها", icon: Users, keywords: "کاربر نقش دسترسی مجوز سازمان رمز ورود دعوت" },
     can("settings.manage") && { to: "/settings/purposes", label: "هدف‌های نیاز", icon: Tags, keywords: "هدف نیاز دسته‌بندی فرم نیاز" },
@@ -48,6 +52,7 @@ export default function SettingsPage() {
   ].filter(Boolean) as { to: string; label: string; icon: typeof Users; keywords: string }[];
   const nq = norm(query);
   const tabHits = nq ? tabs.filter((t) => norm(`${t.label} ${t.keywords}`).includes(nq)) : [];
+  const navTabs = nq && tabHits.length === 0 ? tabs : nq ? tabHits : tabs;
 
   return (
     <div className="space-y-5">
@@ -55,16 +60,19 @@ export default function SettingsPage() {
       <aside className="space-y-3 lg:sticky lg:top-24 lg:space-y-2 lg:rounded-3xl lg:border lg:border-navy/8 lg:bg-panel/60 lg:p-2">
         <div className="relative">
           <Search size={14} className="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 text-mist/70" />
-          <input type="search" name="settings-nav-search" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="جست‌وجو در همهٔ تنظیمات"
-            placeholder="جست‌وجو" autoComplete="off" autoCorrect="off" spellCheck={false} data-1p-ignore="true" data-lpignore="true" data-form-type="other"
+          <input type="text" role="search" id="settings-page-filter" value={query}
+            onChange={(e) => { settingsSearchUserEdited.current = true; setQuery(e.target.value); }}
+            aria-label="جست‌وجو در بخش‌های تنظیمات"
+            placeholder="جست‌وجو در منو" autoComplete="off" autoCorrect="off" spellCheck={false}
+            data-1p-ignore="true" data-lpignore="true" data-form-type="other" data-bwignore="true"
             className="field rounded-full! py-2.5! pr-10! pl-8! text-[12.5px] lg:rounded-xl! lg:py-2! lg:text-[12px]" />
           {query ? (
-            <button type="button" aria-label="پاک کردن جست‌وجو" onClick={() => setQuery("")} className="absolute left-2 top-1/2 -translate-y-1/2 rounded-full px-1 text-[12px] font-black text-mist hover:text-navy">×</button>
+            <button type="button" aria-label="پاک کردن جست‌وجو" onClick={() => { settingsSearchUserEdited.current = false; setQuery(""); }} className="absolute left-2 top-1/2 -translate-y-1/2 rounded-full px-1 text-[12px] font-black text-mist hover:text-navy">×</button>
           ) : null}
         </div>
       <nav ref={navRef} aria-label="بخش‌های تنظیمات"
         className="relative flex gap-1.5 overflow-x-auto scroll-smooth [scrollbar-width:none] lg:flex-col lg:gap-0.5 lg:overflow-visible [&::-webkit-scrollbar]:hidden">
-        {(nq ? tabHits : tabs).map((t) => (
+        {navTabs.map((t) => (
           <NavLink key={t.to} to={t.to}
             className={({ isActive }) => `group relative flex shrink-0 items-center gap-2.5 rounded-full px-4 py-2 text-[12px] font-extrabold transition lg:gap-3 lg:rounded-xl lg:px-3 lg:py-2.5 lg:text-[12.5px] ${
               isActive ? "bg-mint/10 text-mint-deep" : "text-navy/75 hover:bg-surface/70 hover:text-navy-deep"}`}>
