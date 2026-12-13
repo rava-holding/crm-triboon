@@ -326,7 +326,7 @@ export async function enrichManyNow(
 /** تحقیق تماس و معرفی برای همهٔ کاندیدهای ذخیره‌شدهٔ همین اجرای کشف (قبل از اتمام job). */
 export async function enrichSavedCandidatesForJob(
   deps: AppDeps,
-  args: { jobId: number; requestId: number; maxResults: number; model?: string; signal?: AbortSignal },
+  args: { jobId: number; requestId: number; maxResults: number; model?: string; signal?: AbortSignal; onProgress?: (done: number, total: number) => void },
 ): Promise<number> {
   const enrichTop = Number(await readSetting(deps.db, "discovery.enrichTop"));
   if (!(enrichTop > 0)) return 0;
@@ -352,7 +352,7 @@ export async function enrichSavedCandidatesForJob(
     budgetMs,
     waitAll: true,
     force: true,
-    onProgress: () => undefined,
+    onProgress: args.onProgress ?? (() => undefined),
   });
 }
 

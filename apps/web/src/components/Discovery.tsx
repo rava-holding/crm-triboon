@@ -5,7 +5,7 @@ import { useNavigate, useSearchParams, Link } from "react-router";
 import { ArrowLeftRight, BarChart3, ChevronDown, CircleAlert, Pencil, Bookmark, CalendarClock, Check, CheckCheck, ClipboardList, Globe, EyeOff, ListChecks, ListPlus, Loader2, LogOut, Package, Radar, RefreshCw, Search, SlidersHorizontal, Undo2, Users, Wallet, X } from "lucide-react";
 import { type DiscoveryMenuItem } from "./DiscoveryResultMenu";
 import { UnpipelineModal } from "./UnpipelineModal";
-import { PRIORITY_LABELS, stageById, isActivePipelineLead, faNum, requestInfoGap, fmtShort, formatJalali, isoToJalali, aiCriteria, compareDiscoveryByRunRank, compareDiscoveryBySalesOpportunity, discoveryOriginSortTier, defaultScoringConfig, DISCOVERY_DEFAULT_QUERY_COUNT, DISCOVERY_MAX_QUERIES, DISCOVERY_RANK_LABELS, DISCOVERY_ORIGIN_FILTER_LABEL,
+import { PRIORITY_LABELS, stageById, isActivePipelineLead, faNum, requestInfoGap, fmtShort, formatJalali, isoToJalali, aiCriteria, compareDiscoveryByRunRank, compareDiscoveryBySalesOpportunity, defaultScoringConfig, DISCOVERY_DEFAULT_QUERY_COUNT, DISCOVERY_MAX_QUERIES, DISCOVERY_RANK_LABELS, DISCOVERY_ORIGIN_FILTER_LABEL,
   DISCOVERY_ORIGIN_FILTER_HINT, breakdownSupportsLiveScoring, hasDiscoveryNeedEvidence, mergeDiscoveryRunIntoOverrides, squashKey, type BarterEligibilityStatus, type DiscoveryActiveOwner, type DiscoveryAnalysisMode, type DiscoveryGoalId, type DiscoveryJobHistoryItem, type DiscoveryLandingDto, type DiscoveryRunFeedItem, type BarterOrg, type BreakdownItem, type CandidateOrigin, type JobCostDetail, type JobProgress, type CandidateDto, type CompanyProfileDto, type RequestDetailDto, type RequestItemDto, type ScoringOverrides, type SeoAnalysisReport, type SeoBrokenLinkCheckField, type SeoDiscoveryScores, type SeoFacts, type SeoOpenPageScoreField, type SmartSalesRecommendation } from "@triboon/shared";
 import { api, ApiError } from "../lib/api";
 import { DISCOVERY_FEED_PREVIEW_RUNS } from "../lib/discovery-feed-preview";
@@ -336,10 +336,17 @@ export default function Discovery() {
     const visibleInternal = originFilter === "all" || originFilter === "internal" ? internalRows.filter(matchBarter) : [];
     const listRankBy = sortMode === "sales_opportunity" ? "sales_opportunity" as const : "need_match" as const;
     const originOf = (it: ListItem) => (it.kind === "web" ? it.c.origin : it.kind === "internal" ? "internal" as const : undefined);
+    const effectiveScore = (it: ListItem) => {
+      if (it.kind === "web" && livePanelOpen) {
+        const live = liveView.scores.get(it.c.id);
+        if (live != null) return live;
+      }
+      return it.score;
+    };
     const sortable = [...visiblePending, ...visibleInternal, ...addedWeb.filter(matchBarter)].sort((a, b) => {
       const wrap = (it: ListItem) => ({
         kind: it.kind === "internal" ? "internal" as const : it.kind === "added" ? "added" as const : "web" as const,
-        score: it.score,
+        score: effectiveScore(it),
         origin: originOf(it),
         discoveryScores: it.kind === "web" ? it.c.discoveryScores : null,
       });
@@ -348,33 +355,19 @@ export default function Discovery() {
         if (c !== 0) return c;
         const need = compareDiscoveryByRunRank(wrap(a), wrap(b), "need_match");
         if (need !== 0) return need;
-        return b.score - a.score;
+        return effectiveScore(b) - effectiveScore(a);
       }
-      const tier = discoveryOriginSortTier(originOf(a)) - discoveryOriginSortTier(originOf(b));
-      if (tier !== 0) return tier;
-      if (phase2) {
+      if (phase2 && sortMode === "default") {
         const c = compareDiscoveryByRunRank(wrap(a), wrap(b), listRankBy);
         if (c !== 0) return c;
       } else if (sortMode === "sales_opportunity") {
         const c = compareDiscoveryBySalesOpportunity(wrap(a), wrap(b));
         if (c !== 0) return c;
       }
-      return b.score - a.score;
+      return effectiveScore(b) - effectiveScore(a);
     });
-    const sortedRejected = [...rejectedWeb].sort((a, b) => b.score - a.score);
-    let ordered = sortable;
-    if (livePanelOpen && liveView.order.length) {
-      const rank = new Map(liveView.order.map((id, i) => [id, i]));
-      ordered = [...sortable].sort((a, b) => {
-        const ai = a.kind === "web" ? rank.get(a.c.id) : undefined;
-        const bi = b.kind === "web" ? rank.get(b.c.id) : undefined;
-        if (ai != null && bi != null) return ai - bi;
-        if (ai != null) return -1;
-        if (bi != null) return 1;
-        return 0;
-      });
-    }
-    return { items: [...ordered, ...sortedRejected], displayCounts };
+    const sortedRejected = [...rejectedWeb].sort((a, b) => effectiveScore(b) - effectiveScore(a));
+    return { items: [...sortable, ...sortedRejected], displayCounts };
   }, [web.data?.job?.status, web.data?.candidates, web.data?.added, web.data?.rejected, web.data?.hidden, web.data?.features, web.data?.job?.extras, cands.data, debounced, originFilter, jobFilter, sortMode, barterFilter, eff.config?.discoveryRun, livePanelOpen, liveView.order]);
 
   // ردیف‌های اضافه‌شده به پایپ‌لاین قابل انتخاب نیستند

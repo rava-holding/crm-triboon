@@ -30,6 +30,7 @@ import { leadRoutes } from "./routes/leads";
 import { creditRoutes } from "./routes/credits";
 import { catalogRoutes } from "./routes/catalog";
 import { avatarRoutes } from "./routes/avatars";
+import { siteFaviconRoutes } from "./routes/site-favicon";
 import { scoringRoutes } from "./routes/scoring";
 import { accountRoutes } from "./routes/accounts";
 import { portalRoutes } from "./routes/portal";
@@ -64,6 +65,7 @@ export function createApp(deps: AppDeps) {
   app.route("/credits", creditRoutes(deps));
   app.route("/catalog", catalogRoutes(deps));
   app.route("/avatars", avatarRoutes(deps));
+  app.route("/site-favicon", siteFaviconRoutes(deps));
   app.route("/scoring", scoringRoutes(deps));
   app.route("/accounts", accountRoutes(deps));
   app.route("/portal", portalRoutes(deps));

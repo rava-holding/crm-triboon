@@ -1683,25 +1683,30 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   }
   const enrichTopFinal = Number(await readSetting(db, "discovery.enrichTop"));
   if (savedCount > 0 && enrichTopFinal > 0 && !signal.aborted) {
+    const supplementalLabel = "تکمیل تحقیق تماس و معرفی";
     try {
-      if (tracker.p.stages.enrich?.state !== "active") {
-        tracker.start("enrich", "تحقیق تماس و معرفی برای همهٔ نتایج این اجرا");
-        tracker.step("enrich", 0, savedCount);
-      }
+      const reportSupplemental = (done: number, total: number) => {
+        const detail = `${supplementalLabel} · ${faNum(done)} از ${faNum(total)}`;
+        if (tracker.p.stages.save.state === "active") tracker.pulse("save", done, total, detail);
+        else tracker.detail("save", detail);
+      };
+      reportSupplemental(0, savedCount);
       const profileDone = await enrichSavedCandidatesForJob(deps, {
         jobId,
         requestId,
         maxResults: saveTarget,
         model: job.runModels?.profile,
         signal,
+        onProgress: (done, total) => reportSupplemental(done, total),
       });
       const enrichMsg = profileDone > 0 ? `${faNum(profileDone)} شرکت تحقیق شد` : "همه از قبل آماده بودند";
-      if (tracker.p.stages.enrich?.state === "active") tracker.finish("enrich", enrichMsg);
+      reportSupplemental(profileDone > 0 ? profileDone : savedCount, savedCount);
+      tracker.note(`${supplementalLabel}: ${enrichMsg}`, "save");
       if (profileDone > 0) log(`تماس و معرفی: ${faNum(profileDone)} شرکت در این اجرا تکمیل شد`);
     } catch (e) {
       const msg = e instanceof Error ? e.message : "خطا";
       log(`تحقیق تماس و معرفی: ${msg}`);
-      if (tracker.p.stages.enrich?.state === "active") tracker.fail("enrich", msg);
+      tracker.note(`${supplementalLabel}: ${msg}`, "save");
     }
   }
   await tracker.flush();

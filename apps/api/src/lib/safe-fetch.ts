@@ -111,12 +111,14 @@ export interface SafeResponse {
   url: string;
   contentType: string;
   text: string;
+  /** وقتی asBuffer=true باشد پر می‌شود (متن خالی) */
+  body?: Buffer;
   location: string | null;
   /** فقط وقتی captureRedirects=true در درخواست باشد */
   redirectTrace?: SafeFetchRedirectTrace;
 }
 
-function once(u: URL, opts: { timeoutMs: number; maxBytes: number; accept: string; signal?: AbortSignal }): Promise<SafeResponse> {
+function once(u: URL, opts: { timeoutMs: number; maxBytes: number; accept: string; signal?: AbortSignal; asBuffer?: boolean }): Promise<SafeResponse> {
   return new Promise((resolve, reject) => {
     if (opts.signal?.aborted) return reject(opts.signal.reason ?? new Error("aborted"));
     const req = (u.protocol === "https:" ? httpsRequest : httpRequest)(u, {
@@ -131,7 +133,17 @@ function once(u: URL, opts: { timeoutMs: number; maxBytes: number; accept: strin
       const stream = enc === "gzip" ? res.pipe(createGunzip()) : enc === "deflate" ? res.pipe(createInflate()) : enc === "br" ? res.pipe(createBrotliDecompress()) : res;
       const chunks: Buffer[] = [];
       let size = 0, done = false;
-      const finish = () => { if (done) return; done = true; req.destroy(); resolve({ status, url: u.toString(), contentType, text: Buffer.concat(chunks).toString("utf8"), location }); };
+      const finish = () => {
+        if (done) return;
+        done = true;
+        req.destroy();
+        const buf = Buffer.concat(chunks);
+        resolve({
+          status, url: u.toString(), contentType, location,
+          text: opts.asBuffer ? "" : buf.toString("utf8"),
+          body: opts.asBuffer ? buf : undefined,
+        });
+      };
       stream.on("data", (c: Buffer) => { if (done) return; chunks.push(c); size += c.length; if (size >= opts.maxBytes) finish(); });
       stream.on("end", finish);
       stream.on("error", (e) => { if (!done) { done = true; reject(e); } });
@@ -188,11 +200,13 @@ export async function safeFetch(
     beforeFollowRedirect?: (nextUrl: URL, fromUrl: URL) => boolean | Promise<boolean>;
     /** قبل از هر hop (شامل ریدایرکت) — false یعنی توقف */
     beforeHttpAttempt?: () => boolean;
+    /** برای تصویر/آیکون — بدنه به‌صورت باینری */
+    asBuffer?: boolean;
   } = {},
 ): Promise<SafeResponse> {
   let cur = parsePublicUrl(raw);
   const startedUrl = cur.toString();
-  const o = { timeoutMs: opts.timeoutMs ?? 10_000, maxBytes: opts.maxBytes ?? 1_500_000, accept: opts.accept ?? "text/html,application/json;q=0.9,*/*;q=0.5", signal: opts.signal };
+  const o = { timeoutMs: opts.timeoutMs ?? 10_000, maxBytes: opts.maxBytes ?? 1_500_000, accept: opts.accept ?? "text/html,application/json;q=0.9,*/*;q=0.5", signal: opts.signal, asBuffer: opts.asBuffer === true };
   const capture = opts.captureRedirects === true;
   const hops: RedirectHopRecord[] = [];
   const seen = new Set<string>();
