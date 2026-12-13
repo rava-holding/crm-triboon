@@ -273,6 +273,9 @@ export async function enrichManyNow(
     onProgress?: (done: number, total: number) => void;
     budgetMs?: number;
     skipPaidSources?: boolean;
+    /** تا پایان همهٔ آیتم‌ها صبر می‌کند (بدون رها کردن در پس‌زمینه) */
+    waitAll?: boolean;
+    force?: boolean;
     /** متن سایت همان اجرا (قبل از flush به DB) */
     siteTextByDomain?: Map<string, string>;
   } = {},
@@ -282,7 +285,14 @@ export async function enrichManyNow(
   const stale = new Date(Date.now() - FRESH_MS);
   const known = await deps.db.select({ domain: companyProfiles.domain, name: companyProfiles.name, status: companyProfiles.status, updatedAt: companyProfiles.updatedAt }).from(companyProfiles).where(inArray(companyProfiles.domain, domains));
   await Promise.all(known.filter((p) => p.status === "done" && p.name).map((p) => syncDiscoveredName(deps, p.domain, p.name!)));
-  const fresh = new Set(known.filter((p) => p.status === "pending" || (p.status === "done" && p.updatedAt > stale)).map((p) => p.domain));
+  const skipFresh = opts.waitAll || opts.force;
+  const fresh = new Set(
+    known
+      .filter((p) =>
+        skipFresh ? p.status === "done" && p.updatedAt > stale : p.status === "pending" || (p.status === "done" && p.updatedAt > stale),
+      )
+      .map((p) => p.domain),
+  );
   const todo = items.filter((i) => !fresh.has(i.domain));
   if (!todo.length) return 0;
   await deps.db.insert(companyProfiles).values(todo.map((t) => ({ domain: t.domain, name: t.name, status: "pending" })))
@@ -294,21 +304,56 @@ export async function enrichManyNow(
     siteTextFallback: mem?.get(t.domain) ?? fallbacks.get(t.domain) ?? null,
   });
   let done = 0, i = 0;
-  const deadline = Date.now() + (opts.budgetMs ?? DEFAULT_NOW_BUDGET_MS);
+  const waitAll = opts.waitAll === true;
+  const deadline = waitAll ? Number.MAX_SAFE_INTEGER : Date.now() + (opts.budgetMs ?? DEFAULT_NOW_BUDGET_MS);
   for (; i < todo.length; i += CONCURRENCY) {
     if (opts.signal?.aborted || Date.now() > deadline) break;
     await Promise.all(todo.slice(i, i + CONCURRENCY).map(async (t) => { await enrichOne(t); opts.onProgress?.(++done, todo.length); }));
   }
-  // بودجهٔ زمانی تمام شد (سایت‌های کند): بقیه مثل قبل در پس‌زمینه ادامه می‌دهند تا کشف بیش از این معطل نماند؛ لغو کشف آن‌ها را رها می‌کند
-  if (i < todo.length && !opts.signal?.aborted) {
+  if (waitAll && i < todo.length && opts.signal?.aborted) {
+    await deps.db.update(companyProfiles).set({ status: "failed", error: "کشف لغو شد", updatedAt: new Date() }).where(and(inArray(companyProfiles.domain, todo.slice(i).map((t) => t.domain)), eq(companyProfiles.status, "pending")));
+  } else if (!waitAll && i < todo.length && !opts.signal?.aborted) {
     const rest = todo.slice(i);
     void (async () => {
       for (let k = 0; k < rest.length; k += CONCURRENCY) await Promise.all(rest.slice(k, k + CONCURRENCY).map((t) => enrichOne(t)));
     })().catch((e) => console.error("ساخت پروفایل شرکت ناموفق:", e));
-  } else if (opts.signal?.aborted) {
+  } else if (!waitAll && opts.signal?.aborted) {
     await deps.db.update(companyProfiles).set({ status: "failed", error: "کشف لغو شد", updatedAt: new Date() }).where(and(inArray(companyProfiles.domain, todo.slice(i).map((t) => t.domain)), eq(companyProfiles.status, "pending")));
   }
   return done;
+}
+
+/** تحقیق تماس و معرفی برای همهٔ کاندیدهای ذخیره‌شدهٔ همین اجرای کشف (قبل از اتمام job). */
+export async function enrichSavedCandidatesForJob(
+  deps: AppDeps,
+  args: { jobId: number; requestId: number; maxResults: number; model?: string; signal?: AbortSignal },
+): Promise<number> {
+  const enrichTop = Number(await readSetting(deps.db, "discovery.enrichTop"));
+  if (!(enrichTop > 0)) return 0;
+  const rows = await deps.db
+    .select({ domain: discoveryCandidates.domain, name: discoveryCandidates.name })
+    .from(discoveryCandidates)
+    .where(
+      and(
+        eq(discoveryCandidates.jobId, args.jobId),
+        eq(discoveryCandidates.requestId, args.requestId),
+        inArray(discoveryCandidates.status, ["pending", "approved", "saved"]),
+      ),
+    );
+  if (!rows.length) return 0;
+  const cap = Math.min(rows.length, Math.max(0, args.maxResults));
+  const items = rows.slice(0, cap);
+  const budgetMs = Math.min(600_000, Math.max(120_000, items.length * 42_000));
+  return enrichManyNow(deps, items, {
+    requestId: args.requestId,
+    jobId: args.jobId,
+    model: args.model,
+    signal: args.signal,
+    budgetMs,
+    waitAll: true,
+    force: true,
+    onProgress: () => undefined,
+  });
 }
 
 /** بعد از هر کشف: کاندیدهای برتر تا سقف تنظیم‌شده. */

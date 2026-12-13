@@ -463,7 +463,7 @@ function CostStep({ plan, focusModels, starting, skippedAll, onClose, onBackToPh
     <div className="space-y-3">
       <div className={`flex items-center gap-3 rounded-2xl bg-surface/45 px-3.5 py-2.5 ring-1 ring-inset ring-navy/10 ${recalc ? "pointer-events-none opacity-50" : ""}`}>
         <span className="min-w-0 flex-1 text-[12px] font-extrabold text-navy">تعداد نتیجه</span>
-        <Tip text={`حداکثر چند کاندید برتر در صف تأیید بیاید (${faNum(RESULT_MIN)} تا ${faNum(RESULT_MAX)}). عدد کمتر یعنی جست‌وجو و بررسی کوچک‌تر و ارزان‌تر؛ هر بار به ${faNum(RESULT_COUNT_DEFAULT)} برمی‌گردد.`} />
+        <Tip text={`چند دامنهٔ تازه در این اجرا پیدا و در صف بیاید (${faNum(RESULT_MIN)} تا ${faNum(RESULT_MAX)}). به کشف‌های قبلی اضافه می‌شود؛ همان دامنه دوباره پیشنهاد نمی‌شود. هر بار به ${faNum(RESULT_COUNT_DEFAULT)} برمی‌گردد.`} />
         <Stepper value={plan.resultCount ?? RESULT_COUNT_DEFAULT} min={RESULT_MIN} max={RESULT_MAX} step={5} label="تعداد نتیجه" disabled={recalc || starting} onChange={(n) => void change({ resultCount: n })} />
       </div>
 

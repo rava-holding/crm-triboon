@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Boxes, Calculator, Check, CircleAlert, Loader2, FileSpreadsheet, Tags, Radar, KeyRound, Percent, Plug, Pencil, Plus, Search, ShieldCheck, SlidersHorizontal, Sparkles, Trash2, Users } from "lucide-react";
+import { Boxes, Calculator, Check, CircleAlert, Loader2, FileSpreadsheet, Gauge, Tags, Radar, KeyRound, Percent, Plug, Pencil, Plus, Search, ShieldCheck, SlidersHorizontal, Sparkles, Trash2, Users } from "lucide-react";
 import { DeletedItemsTab } from "./DeletedItemsSettings";
 import { NavLink, Navigate, Route, Routes, useLocation } from "react-router";
 import {
@@ -14,6 +14,7 @@ import { ListsTab } from "./ListsTab";
 import { RulesTab, SchemesTab } from "./CommissionSettings";
 import { McpTab } from "./McpSettings";
 import { AiProviders } from "../components/AiProviders";
+import { SeoToolHub } from "../components/SeoToolHub";
 import { ScoringTab } from "./ScoringSettings";
 import { CatalogTab } from "./CatalogSettings";
 import { Avatar, Chip, EmptyHint, Field, Modal, Select, colorFor, ListSkeleton } from "../components/ui";
@@ -41,7 +42,8 @@ export default function SettingsPage() {
     can("pipeline.work") && { to: "/settings/scoring", label: "کشف و امتیازدهی", icon: Radar, keywords: "کشف امتیاز پروفایل معیار وزن منبع ترب ایمالز گوگل" },
     can("mcp.use") && { to: "/settings/mcp", label: "MCP و توکن‌ها", icon: Plug, keywords: "mcp توکن ایجنت دستیار claude اتصال" },
     can("settings.view") && { to: "/settings/ai", label: "هوش مصنوعی", icon: Sparkles, keywords: "هوش مصنوعی مدل openrouter ارائه‌دهنده کلید api starimg لونا مصرف هزینه توکن" },
-    can("settings.view") && { to: "/settings/general", label: "پیکربندی", icon: SlidersHorizontal, keywords: "پیکربندی تنظیمات عمومی تماس پول تسویه کشف وب ایمیل smtp crm سئو off-page openpagerank اعتبار دامنه" },
+    can("settings.view") && { to: "/settings/seo-tools", label: "ابزارهای سئو", icon: Gauge, keywords: "سئو seo openpagerank ahrefs pagespeed crux on-page off-page technical مرکز ابزار" },
+    can("settings.view") && { to: "/settings/general", label: "پیکربندی", icon: SlidersHorizontal, keywords: "پیکربندی تنظیمات عمومی تماس پول تسویه کشف وب ایمیل smtp crm" },
     can("settings.view") && { to: "/settings/deletions", label: "حذف‌شده‌ها", icon: Trash2, keywords: "حذف بایگانی ابطال ادغام سجل لاگ audit" },
   ].filter(Boolean) as { to: string; label: string; icon: typeof Users; keywords: string }[];
   const nq = norm(query);
@@ -100,6 +102,7 @@ export default function SettingsPage() {
         {can("catalog.manage") && <Route path="catalog" element={<CatalogTab />} />}
         {can("deals.view") && <Route path="lists" element={<ListsTab />} />}
         {can("settings.view") && <Route path="ai" element={<GeneralTab only={["ai"]} />} />}
+        {can("settings.view") && <Route path="seo-tools" element={<SeoToolsSettingsTab editable={can("settings.manage")} />} />}
         {can("settings.view") && <Route path="general" element={<GeneralTab skip={["ai"]} />} />}
         {can("settings.view") && <Route path="deletions" element={<DeletedItemsTab />} />}
         <Route path="*" element={<Navigate to={tabs[0].to} replace />} />
@@ -303,6 +306,22 @@ function UserForm({ user, orgs, self, onDone }: { user: UserDto | null; orgs: Or
   );
 }
 
+function SeoToolsSettingsTab({ editable }: { editable: boolean }) {
+  return (
+    <div className="max-w-5xl space-y-4">
+      <SeoToolHub editable={editable} />
+    </div>
+  );
+}
+
+const SEO_HUB_SETTING_KEYS = new Set([
+  "seo.toolRegistry",
+  "seo.openPageRankKey",
+  "seo.ahrefsApiKey",
+  "seo.pageSpeedApiKey",
+  "seo.cruxApiKey",
+]);
+
 /* ---------- پیکربندی عمومی ---------- */
 /** برای جست‌وجو: ی/ک عربی، نیم‌فاصله و بزرگی حروف نادیده گرفته می‌شود. */
 const norm = (t: string) => t.toLowerCase().replace(/ي/g, "ی").replace(/ك/g, "ک").replace(/[\u200c\s]+/g, "");
@@ -318,7 +337,7 @@ function GeneralTab({ query = "", quiet = false, only, skip }: { query?: string;
   const nq = norm(query);
   const matches = (s: SettingDto) => !nq || norm(`${s.def.label} ${s.def.hint ?? ""} ${s.def.key}`).includes(nq);
   // اگر عنوان بخش بخورد، همهٔ تنظیم‌های همان بخش نشان داده می‌شود
-  const rows = (sec: SettingSection) => q.data.filter((s) => s.def.section === sec && (!nq || norm(SETTING_SECTIONS[sec]).includes(nq) || matches(s)));
+  const rows = (sec: SettingSection) => q.data.filter((s) => s.def.section === sec && !SEO_HUB_SETTING_KEYS.has(s.def.key) && (!nq || norm(SETTING_SECTIONS[sec]).includes(nq) || matches(s)));
   const sections = (Object.keys(SETTING_SECTIONS) as SettingSection[]).filter((sec) => (!only || only.includes(sec)) && !skip?.includes(sec) && (!nq || rows(sec).length > 0));
   // کارت‌های تست و گزارش وقتی جست‌وجو فعال است هم می‌آیند، به شرط آنکه عنوان بخش یا کلیدواژهٔ کارت بخورد
   const showCards = (sec: SettingSection, kw: string) => !nq || norm(`${SETTING_SECTIONS[sec]} ${kw}`).includes(nq);
@@ -337,16 +356,7 @@ function GeneralTab({ query = "", quiet = false, only, skip }: { query?: string;
         <section key={sec} className="glass rounded-3xl p-4 sm:p-5">
           <h2 className="mb-3 text-[14px] font-black text-navy-deep">{SETTING_SECTIONS[sec]}</h2>
           <div className="space-y-4">
-            {rows(sec).map((s) => s.def.key === "seo.openPageRankKey" ? (
-              <div key={s.def.key} className="space-y-3 rounded-2xl border border-navy/10 bg-surface/40 p-3">
-                <div>
-                  <h3 className="text-[12.5px] font-black text-navy-deep">سئو — Off-page</h3>
-                  <p className="mt-1 text-[10.5px] font-bold leading-5 text-mist">کلید OpenPageRank برای امتیاز اعتبار دامنه. پس از ذخیره، مقدار کلید نشان داده نمی‌شود.</p>
-                </div>
-                <SettingRow setting={s} editable={editable} />
-                <OpenPageRankTest editable={editable} />
-              </div>
-            ) : (
+            {rows(sec).map((s) => (
               <SettingRow key={s.def.key} setting={s} editable={editable} />
             ))}
             {(sec === "ai" || sec === "crm") && showCards(sec, "تست اتصال مصرف") && <TestConnection kind={sec} editable={editable} />}
@@ -511,26 +521,6 @@ function SearchUsageReport({ editable }: { editable: boolean }) {
           )}
         </div>
       )}
-    </div>
-  );
-}
-
-/** تست اتصال OpenPageRank فقط با کلیک مدیر؛ باز شدن تنظیمات درخواستی نمی‌فرستد. */
-function OpenPageRankTest({ editable }: { editable: boolean }) {
-  const test = useMutation({
-    mutationFn: () => api<{ ok: boolean; configured: boolean; message: string; ms?: number }>("/integrations/open-pagerank/test", { method: "POST" }),
-  });
-  const err = test.error instanceof ApiError ? test.error.message : undefined;
-  return (
-    <div className="rounded-2xl bg-surface/50 p-3" aria-live="polite">
-      <div className="flex flex-wrap items-center gap-3">
-        <button type="button" onClick={() => test.mutate()} disabled={!editable || test.isPending} className="btn-ghost px-4 py-2 text-[11.5px] disabled:opacity-50">
-          {test.isPending ? "در حال تست…" : "تست اتصال"}
-        </button>
-        {test.data && <span className={`text-[11.5px] font-extrabold ${test.data.ok ? "text-growth-deep" : "text-rose-soft"}`}>{test.data.message}{test.data.ms ? ` · ${faNum(test.data.ms)} میلی‌ثانیه` : ""}</span>}
-        {err && <span className="text-[11.5px] font-extrabold text-rose-soft">{err}</span>}
-      </div>
-      <p className="mt-2 text-[10.5px] font-bold text-mist">فقط با کلیک شما یک درخواست محدود به OpenPageRank می‌رود. باز کردن این صفحه تست را اجرا نمی‌کند.</p>
     </div>
   );
 }

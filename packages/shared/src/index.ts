@@ -50,6 +50,8 @@ export * from "./discovery-seo-supplement-flags";
 export * from "./discovery-candidate-name";
 export * from "./discovery-domain-quality";
 export * from "./seo-panel-ai-review";
+export * from "./seo-tool-registry";
+export * from "./seo-tool-enrichment";
 export * from "./discovery-run-expectations";
 export * from "./candidate-enrichment-auto";
 export * from "./crm-integration";

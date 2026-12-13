@@ -8,6 +8,7 @@ import { rawWebSearch } from "../discovery/websearch";
 import { searchUsageSummary, serperBalance, resetSerperBalanceCache } from "../discovery/search-usage";
 import { reachSearchGated } from "../discovery/reach-gated";
 import { testOpenPageRankConnection } from "../discovery/open-pagerank-gated";
+import { buildSeoToolsHubDto, testSeoToolById } from "../seo-tools/hub";
 import { and, desc, eq, sql } from "drizzle-orm";
 import { aiUsage, barterRequests, discoveryCandidates, discoveryJobs } from "../db/schema";
 import { aiCriteria, sanitizeConfig } from "@triboon/shared";
@@ -107,6 +108,15 @@ export function integrationRoutes(deps: AppDeps) {
       const t0 = Date.now();
       const result = await testOpenPageRankConnection(deps, c.req.raw.signal);
       return c.json({ ...result, ms: Date.now() - t0 });
+    })
+
+    .get("/seo-tools", requirePerm("settings.view"), async (c) => c.json(await buildSeoToolsHubDto(deps)))
+
+    .post("/seo-tools/:id/test", requirePerm("settings.manage"), async (c) => {
+      const id = c.req.param("id");
+      const body = (await c.req.json().catch(() => ({}))) as { confirmPaid?: boolean };
+      const result = await testSeoToolById(deps, id, c.req.raw.signal, { confirmPaid: body.confirmPaid === true });
+      return c.json(result);
     })
 
     .post("/search/test", requirePerm("settings.manage"), async (c) => {

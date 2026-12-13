@@ -7,7 +7,7 @@ import type { DiscoveryStage, JobProgressRunContext } from "./progress";
 export function discoveryRunPledgeBullets(
   exec: DiscoveryAnalysisExecution | null | undefined,
   maxResults: number,
-  enrichTop = 10,
+  enrichTop = 1,
 ): string[] {
   if (!exec) return ["اجرای کشف با تنظیمات پیش‌فرض سیستم."];
   const bullets: string[] = [];

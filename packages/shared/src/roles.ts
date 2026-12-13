@@ -11,7 +11,8 @@ export const ROLE_LABELS: Record<Role, string> = {
 };
 
 export const PERMISSIONS = {
-  "dashboard.view": ["admin", "manager", "finance", "specialist"],
+  /** کارشناس فعلاً داشبورد ندارد؛ ورود مستقیم به صف تماس. */
+  "dashboard.view": ["admin", "manager", "finance"],
   "requests.create": ["admin", "manager", "specialist", "org_member"],
   "pipeline.work": ["admin", "manager", "specialist"],
   /** شمارهٔ تماس و مخاطبان تأمین‌کننده؛ شرکت‌های گروه هرگز نمی‌بینند. */
@@ -47,5 +48,12 @@ export type Permission = keyof typeof PERMISSIONS;
 
 export const can = (role: Role, perm: Permission) =>
   (PERMISSIONS[perm] as readonly Role[]).includes(role);
+
+/** صفحهٔ اصلی پس از ورود یا کلیک روی لوگو. */
+export const homePath = (role: Role): string => {
+  if (can(role, "dashboard.view")) return "/";
+  if (can(role, "pipeline.work")) return "/calls";
+  return "/request";
+};
 
 export const isRole = (v: unknown): v is Role => typeof v === "string" && (ROLES as readonly string[]).includes(v);

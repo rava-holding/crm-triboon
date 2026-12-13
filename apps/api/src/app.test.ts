@@ -151,9 +151,9 @@ describe.skipIf(!url)("api (integration)", () => {
     vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
       const href = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
       seen.push(href);
-      expect(new Headers(init?.headers).get("API-OPR")).toBe(plain);
+      expect(new Headers(init?.headers).get("Authorization")).toBe(`Bearer ${plain}`);
       expect(href).not.toContain(plain);
-      return Response.json({ response: [{ status_code: 200, domain: "example.com", page_rank_decimal: 5 }] });
+      return Response.json({ results: [{ domain: "example.com", found: true, open_page_rank: 5 }] });
     });
     try {
       expect((await call("/integrations/open-pagerank/test", { method: "POST", cookie: mgr, body: {} })).status).toBe(403);
@@ -162,7 +162,14 @@ describe.skipIf(!url)("api (integration)", () => {
       const body = await ok.json() as { ok: boolean };
       expect(body.ok).toBe(true);
       expect(JSON.stringify(body)).not.toContain(plain);
-      expect(seen.some((u) => u.includes("openpagerank.com"))).toBe(true);
+      expect(seen.some((u) => u.includes("openpagerank.keywordseverywhere.com"))).toBe(true);
+
+      expect((await call("/integrations/seo-tools", { cookie: mgr })).status).toBe(403);
+      const hub = await call("/integrations/seo-tools", { cookie: admin });
+      expect(hub.status).toBe(200);
+      const hubBody = await hub.json() as { tools: { id: string }[] };
+      expect(hubBody.tools.some((t) => t.id === "open_pagerank")).toBe(true);
+      expect((await call("/integrations/seo-tools/open_pagerank/test", { method: "POST", cookie: mgr, body: {} })).status).toBe(403);
 
       await call("/settings/seo.openPageRankKey", { method: "PUT", cookie: admin, body: { value: null } });
       seen.length = 0;

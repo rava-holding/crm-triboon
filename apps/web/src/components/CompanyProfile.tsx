@@ -64,8 +64,8 @@ function FailedResearch({ profile, requestId }: { profile: CompanyProfileDto; re
 }
 
 /**
- * شرکتی که هنوز پروفایل ندارد: بعد از هر کشف فقط چند کاندید برتر (تنظیم «تعداد کاندید برای تحقیق») خودکار تحقیق می‌شوند؛
- * برای بقیه این کارت دیده می‌شود. با کلیک، تحقیق در پس‌زمینه شروع می‌شود و همین‌جا به «در حال تحقیق…» و بعد نتیجه تبدیل می‌شود.
+ * وقتی تحقیق خودکار کشف هنوز انجام نشده یا ناموفق بوده (مثلاً قبل از دیپلوی یا خطای مدل):
+ * با کلیک تحقیق دستی در پس‌زمینه شروع می‌شود.
  */
 export function StartResearch({ domain, name, requestId }: { domain: string; name?: string | null; requestId?: number }) {
   const qc = useQueryClient();

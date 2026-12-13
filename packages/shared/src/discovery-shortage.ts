@@ -34,7 +34,7 @@ export type DiscoveryShortageKind =
 
 export interface DiscoveryQuotaSnapshot {
   requested: number;
-  /** معتبر در صف همین نیاز (تجمیعی، نه فقط این اجرا) */
+  /** تعداد ذخیره‌شده در همین اجرا (یا برآورد از gap) */
   queuedTotal: number;
   gap: number;
   savedThisRun: number | null;
@@ -101,22 +101,22 @@ export function discoveryQuotaFromOutcome(
       quotaTrusted: true,
     };
   }
-  if (tel?.priorQueued != null && tel.savedThisRun != null) {
-    const queuedTotal = tel.priorQueued + tel.savedThisRun;
+  if (tel?.savedThisRun != null) {
+    const saved = tel.savedThisRun;
     return {
       requested,
-      queuedTotal,
-      gap: Math.max(0, requested - queuedTotal),
-      savedThisRun: tel.savedThisRun,
+      queuedTotal: saved,
+      gap: Math.max(0, requested - saved),
+      savedThisRun: saved,
       quotaTrusted: true,
     };
   }
-  if (liveQueuedTotal != null && liveQueuedTotal >= 0) {
+  if (liveQueuedTotal != null && liveQueuedTotal >= 0 && outcome.saved != null) {
     return {
       requested,
-      queuedTotal: liveQueuedTotal,
-      gap: Math.max(0, requested - liveQueuedTotal),
-      savedThisRun: outcome.saved ?? null,
+      queuedTotal: outcome.saved,
+      gap: Math.max(0, requested - outcome.saved),
+      savedThisRun: outcome.saved,
       quotaTrusted: true,
     };
   }
@@ -144,12 +144,13 @@ export function discoveryQuotaFromJob(
 
   const requested = progress?.outcome?.requested ?? progress?.counts.requested;
   if (requested == null || requested <= 0) return null;
-  if (liveQueuedTotal != null && liveQueuedTotal >= 0) {
+  if (progress?.outcome?.saved != null) {
+    const saved = progress.outcome.saved;
     return {
       requested,
-      queuedTotal: liveQueuedTotal,
-      gap: Math.max(0, requested - liveQueuedTotal),
-      savedThisRun: progress?.outcome?.saved ?? progress?.counts.saved ?? null,
+      queuedTotal: saved,
+      gap: Math.max(0, requested - saved),
+      savedThisRun: saved,
       quotaTrusted: true,
     };
   }

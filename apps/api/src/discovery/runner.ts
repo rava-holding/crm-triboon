@@ -22,7 +22,7 @@ import { buildQueryUsagePlan, flattenReachSearches, formatGoogleSearchPhrase, pi
 import { discoveryUserMessage } from "./discovery-errors";
 import { type NeedContext } from "../scoring/need";
 import { resolveJobNeed } from "../scoring/need-snapshot";
-import { enrichManyNow, loadProfileNames } from "./enrich";
+import { enrichManyNow, enrichSavedCandidatesForJob, loadProfileNames } from "./enrich";
 import { collectInternalCandidates, INTERNAL_MAX } from "./history";
 import { inferRequestProducts } from "../catalog/suggest";
 import { attachSeoFacts } from "../scoring/seo";
@@ -344,9 +344,10 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
       await db.update(discoveryJobs).set({ profileSnapshot: cfg }).where(mineEarly).catch(() => undefined);
     }
   }
+  /** تعداد تأمین‌کنندهٔ تازهٔ هدف این اجرا (نه سقف تجمعی صف نیاز). */
   const requestedTotal = cfg.maxResults;
   const priorQueued = await countQuotaDiscoveryCandidates(db, requestId);
-  const saveTarget = Math.max(0, requestedTotal - priorQueued);
+  const saveTarget = Math.max(0, requestedTotal);
   const resolvePreScoreCap = (gap: number, pool: number, rate: number | null) =>
     pipelineV2
       ? effectivePreScoreCapV2(requestedTotal, gap, pool, rate)
@@ -398,10 +399,8 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   if (job.attempts > 1) log(`ادامهٔ کشف (تلاش ${faNum(job.attempts)})`);
   if (needAwareNote) log(needAwareNote);
   log(`عبارت‌های جست‌وجو (${faNum(queries.length)}): ${queries.join("، ")}`);
-  if (priorQueued > 0) {
-    log(saveTarget > 0
-      ? `تکمیل کسری: ${faNum(priorQueued)} از ${faNum(requestedTotal)} در صف است؛ هدف این اجرا ${faNum(saveTarget)} تأمین‌کنندهٔ تازه`
-      : `تأمین‌کنندهٔ وب: ${faNum(priorQueued)} از ${faNum(requestedTotal)} در صف است؛ جست‌وجوی بیرونی برای سهمیهٔ جدید لازم نیست`);
+  if (priorQueued > 0 && saveTarget > 0) {
+    log(`در صف از کشف‌های قبل: ${faNum(priorQueued)} · هدف این اجرا: ${faNum(saveTarget)} دامنهٔ تازه`);
   }
 
   const jobWallStart = Date.now();
@@ -939,7 +938,7 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
         const st = t.raw.siteText?.trim();
         if (st && st.length >= 50) siteTextByDomain.set(t.raw.domain, st);
       }
-      const enrichBudgetMs = exec?.mode === "professional" ? 280_000 : 150_000;
+      const enrichBudgetMs = Math.min(600_000, Math.max(exec?.mode === "professional" ? 280_000 : 150_000, enrichCap * 35_000));
       const done = await enrichManyNow(deps, enrichOrder.map((t) => ({ domain: t.raw.domain, name: t.raw.name })), {
         requestId, jobId, model: job.runModels?.profile, signal, budgetMs: enrichBudgetMs, siteTextByDomain,
         onProgress: (d) => tracker.step("enrich", d, enrichCap),
@@ -1242,7 +1241,7 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
         ranked: Math.max(tracker.p.counts.ranked ?? 0, nextSaved),
         qualified: (tracker.p.counts.qualified ?? qualifiedCount) + supRanked.length,
       });
-      log(`${label}: ${faNum(added)} کاندید تازه ذخیره شد (جمع این اجرا ${faNum(nextSaved)} از ${faNum(saveTarget)}؛ کل صف ${faNum(priorQueued + nextSaved)} از ${faNum(requestedTotal)})`);
+      log(`${label}: ${faNum(added)} کاندید تازه ذخیره شد (جمع این اجرا ${faNum(nextSaved)} از ${faNum(saveTarget)})`);
     }
     return added;
   };
@@ -1298,7 +1297,7 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   if (savedCount > 0) tracker.counts({ saved: savedCount, ranked: Math.max(tracker.p.counts.ranked ?? 0, qualifiedCount), qualified: qualifiedCount });
   savedCount += await tryDrainUnscoredFresh();
 
-  if (saveTarget > 0 && significantShortage(priorQueued + savedCount, requestedTotal) && !signal.aborted && adaptiveStop !== "budget") {
+  if (saveTarget > 0 && significantShortage(savedCount, saveTarget) && !signal.aborted && adaptiveStop !== "budget") {
     await runComplementOnce("پس از جست‌وجوی اصلی");
     for (const p of ephemeralQueries) {
       if (!phraseYields.has(p)) phraseYields.set(p, initPhraseYields([p], new Set([p])).get(p)!);
@@ -1489,34 +1488,31 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
     await persistAdaptiveCk();
   }
 
-  const totalInQueue = priorQueued + savedCount;
-  if (saveTarget <= 0 || totalInQueue >= requestedTotal) adaptiveStop = adaptiveStop ?? "target_met";
-  else if (savedCount >= saveTarget) adaptiveStop = adaptiveStop ?? "target_met";
+  if (saveTarget <= 0 || savedCount >= saveTarget) adaptiveStop = adaptiveStop ?? "target_met";
   else if (!adaptiveStop && supplementRound >= supplementRoundLimit()) adaptiveStop = "round_cap";
 
   let shortageReason: string | null = null;
-  if (totalInQueue < requestedTotal) {
+  if (saveTarget > 0 && savedCount < saveTarget) {
     const stop = adaptiveStop as AdaptiveStopCode | null;
     if (stop) {
-      shortageReason = stopMessageFa(stop, { saved: totalInQueue, requested: requestedTotal });
+      shortageReason = stopMessageFa(stop, { saved: savedCount, requested: saveTarget });
     } else if (ranked.length === 0 && supplementRound === 0 && savedCount === 0) {
       shortageReason = "جست‌وجو نتیجهٔ وب واجد شرایط نیاورد";
     } else if (dropped > 0) {
-      shortageReason = `پس از فیلتر پروفایل فقط ${faNum(totalInQueue)} مورد در صف است (حداقل امتیاز ${faNum(cfg.minScore)})`;
+      shortageReason = `پس از فیلتر پروفایل فقط ${faNum(savedCount)} از ${faNum(saveTarget)} هدف این اجرا ذخیره شد (حداقل امتیاز ${faNum(cfg.minScore)})`;
     } else {
-      shortageReason = "با جست‌وجوی اصلی و تکمیلی به تعداد درخواستی نرسیدیم";
+      shortageReason = "با جست‌وجوی اصلی و تکمیلی به تعداد درخواستی این اجرا نرسیدیم";
     }
-    log(`سهمیهٔ وب: ${faNum(totalInQueue)} از ${faNum(requestedTotal)} در صف — این اجرا ${faNum(savedCount)} تازه — ${shortageReason}`);
-  } else if (ranked.length < 3) log("نتیجهٔ وب کم بود؛ برای دامنه‌های بیشتر دوباره کشف بزنید");
+    log(`این اجرا: ${faNum(savedCount)} از ${faNum(saveTarget)} تازه — ${shortageReason}`);
+  } else if (ranked.length < 3 && saveTarget > 0) log("نتیجهٔ وب کم بود؛ برای دامنه‌های بیشتر دوباره کشف بزنید");
 
   let queuedEnrichment = 0;
   if (savedCount > 0 && job.startedBy) {
-    const cap = cfg.discoveryRun?.analysisExecution?.insightsTarget ?? cfg.maxResults;
     queuedEnrichment = await queueEnrichmentForDiscoveryJob(deps, {
       jobId,
       requestId,
       userId: job.startedBy,
-      limit: Math.min(savedCount, cap > 0 ? cap : savedCount),
+      limit: savedCount,
     }).catch(() => 0);
     if (queuedEnrichment > 0) log(`تکمیل خودکار پس از کشف برای ${faNum(queuedEnrichment)} کاندید در صف پس‌زمینه`);
   }
@@ -1537,7 +1533,7 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
     searchPhrasesMain: runStats.searchPhrasesMain,
     searchPhrasesSupplement: runStats.searchPhrasesSupplement,
     searchPagesExtra: runStats.searchPagesExtra,
-    gap: Math.max(0, requestedTotal - totalInQueue),
+    gap: Math.max(0, saveTarget - savedCount),
     priorQueued,
     savedThisRun: savedCount,
   };
@@ -1547,12 +1543,12 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
     supplementRound,
     supplementMax: supplementRoundLimit(),
     stopCode: adaptiveStop,
-    stopMessage: adaptiveStop ? stopMessageFa(adaptiveStop, { saved: totalInQueue, requested: requestedTotal }) : null,
+    stopMessage: adaptiveStop ? stopMessageFa(adaptiveStop, { saved: savedCount, requested: saveTarget }) : null,
     searchPagesExtra: runStats.searchPagesExtra,
   });
   const insightsStage = tracker.p.stages.insights?.state;
   const supplementalAnalysisIncomplete = insightsStage === "failed" || insightsStage === "active";
-  const quotaMet = totalInQueue >= requestedTotal && requestedTotal > 0;
+  const quotaMet = savedCount >= saveTarget && saveTarget > 0;
   tracker.outcome({
     requested: requestedTotal,
     saved: savedCount,
@@ -1570,6 +1566,29 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   const searchNote = formatJobSearchCredits(cost) ? ` · جست‌وجوی وب: ${formatJobSearchCredits(cost)}` : "";
   if (cost.displayUsd > 0 || cost.aiUnknownTokens || estimated) {
     log(`هزینهٔ هوش مصنوعی این کشف $${cost.displayUsd.toFixed(4)}${estimated ? ` (برآورد ≈ $${estimated.toFixed(2)})` : ""}${searchNote}${detail}`);
+  }
+  const enrichTopFinal = Number(await readSetting(db, "discovery.enrichTop"));
+  if (savedCount > 0 && enrichTopFinal > 0 && !signal.aborted) {
+    try {
+      if (tracker.p.stages.enrich?.state !== "active") {
+        tracker.start("enrich", "تحقیق تماس و معرفی برای همهٔ نتایج این اجرا");
+        tracker.step("enrich", 0, savedCount);
+      }
+      const profileDone = await enrichSavedCandidatesForJob(deps, {
+        jobId,
+        requestId,
+        maxResults: saveTarget,
+        model: job.runModels?.profile,
+        signal,
+      });
+      const enrichMsg = profileDone > 0 ? `${faNum(profileDone)} شرکت تحقیق شد` : "همه از قبل آماده بودند";
+      if (tracker.p.stages.enrich?.state === "active") tracker.finish("enrich", enrichMsg);
+      if (profileDone > 0) log(`تماس و معرفی: ${faNum(profileDone)} شرکت در این اجرا تکمیل شد`);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : "خطا";
+      log(`تحقیق تماس و معرفی: ${msg}`);
+      if (tracker.p.stages.enrich?.state === "active") tracker.fail("enrich", msg);
+    }
   }
   await tracker.flush();
   await writing;

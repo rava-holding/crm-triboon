@@ -259,15 +259,15 @@ export function discoveryInsightsTargetCap(
   return Math.min(Math.max(0, maxResults), Math.max(0, exec.insightsTarget));
 }
 
-/** تعداد شرکت‌هایی که تحقیق پروفایل در یک اجرا می‌زند — متناسب با حالت کشف و تنظیم enrichTop */
+/** تعداد شرکت‌هایی که تحقیق پروفایل (تماس و معرفی) در یک اجرا می‌زند — همهٔ نتایج ذخیره‌شده تا maxResults؛ enrichTop فقط خاموش/روشن (۰ = خاموش). */
 export function discoveryEnrichPoolCap(
   poolSize: number,
   maxResults: number,
-  exec: DiscoveryAnalysisExecution | undefined | null,
+  _exec: DiscoveryAnalysisExecution | undefined | null,
   enrichTop: number,
 ): number {
   if (enrichTop <= 0 || poolSize <= 0) return 0;
-  return Math.min(poolSize, discoveryInsightsTargetCap(maxResults, exec), Math.max(0, enrichTop));
+  return Math.min(poolSize, Math.max(0, maxResults));
 }
 
 /** snapshot اجرا از قبل فریز شده — worker نباید سقف‌های admin را دوباره اعمال کند */

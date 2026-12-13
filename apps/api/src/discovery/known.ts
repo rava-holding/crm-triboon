@@ -2,7 +2,7 @@ import { and, eq, inArray, sql } from "drizzle-orm";
 import type { AppDeps } from "../context";
 import { discoveryCandidates, discoveryResultHides } from "../db/schema";
 
-/** کاندیداهای فعال در صف کشف همین نیاز (سهمیهٔ کل را پر می‌کنند). */
+/** تعداد کاندیداهای فعال در صف کشف همین نیاز (فقط برای آمار؛ سقف هر اجرا جداگانه است). */
 export async function countQuotaDiscoveryCandidates(db: AppDeps["db"], requestId: number): Promise<number> {
   const [row] = await db
     .select({ n: sql<number>`count(*)::int` })

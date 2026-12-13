@@ -47,10 +47,10 @@ describe("discoverySupplyMetrics", () => {
     expect(m.deliverable).toBe(5);
   });
 
-  it("radar metrics prefer live queued total over stale progress counts", () => {
-    const p = progress({ counts: { found: 40, fresh: 30, requested: 10, saved: 0 } });
+  it("radar metrics while running use this job saved count not total queue size", () => {
+    const p = progress({ counts: { found: 40, fresh: 30, requested: 10, saved: 3 } });
     const job = { status: "running" as const, progress: p, partialRun: false };
-    const m = discoveryRadarMetrics(p, job, 3);
+    const m = discoveryRadarMetrics(p, job, 12);
     expect(m.deliverable).toBe(3);
     expect(m.requested).toBe(10);
     expect(m.targetFrac).toBeCloseTo(0.3);

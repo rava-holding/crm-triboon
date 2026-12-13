@@ -26,6 +26,21 @@ describe("discovery-score-display", () => {
     expect(d.historicalLegacyNote).toMatch(/۱۰۰/);
   });
 
+  it("sales shows rawScore when v3 display withheld", () => {
+    const scores = {
+      salesOpportunityScore: null,
+      salesOpportunityStatus: "unknown",
+      scoreFamilies: {
+        scoringEngineVersion: "v3",
+        salesOpportunity: { displayScore: null, rawScore: 55, status: "insufficient_evidence" },
+      },
+    } as unknown as SeoDiscoveryScores;
+    const d = resolveDiscoveryFamilyDisplay(scores, "salesOpportunity");
+    expect(d.score).toBe(55);
+    expect(d.label).toBe("۵۵");
+    expect(d.showRing).toBe(true);
+  });
+
   it("resolveDiscoveryFamilyDisplay uses v3 display when ok", () => {
     const scores = {
       salesOpportunityScore: 40,

@@ -12,6 +12,7 @@ import type { BuildFactsOptions } from "../scoring/rank";
 import type { NeedContext } from "../scoring/need";
 import type { JobSearchDedupe } from "./job-search-dedupe";
 import { faNum, resolveDiscoverySeoSupplementFlags } from "@triboon/shared";
+import { effectiveInsightsTop } from "../seo-tools/gates";
 import {
   findInsightsGapsInFinalSlice,
   pickInsightsTargetsFromRanked,
@@ -40,14 +41,19 @@ export async function patchRankedFacts(
   }));
 }
 
-function insightsOptsFromExecution(exec: DiscoveryAnalysisExecution | undefined, jobNeed: NeedContext): AnalyzeSeoInsightsOpts {
-  if (!exec) return {};
+function insightsOptsFromExecution(
+  exec: DiscoveryAnalysisExecution | undefined,
+  jobNeed: NeedContext,
+  registry?: import("@triboon/shared").SeoToolRegistryState,
+): AnalyzeSeoInsightsOpts {
+  if (!exec) return { onPageMaxPages: registry?.customized ? registry.onPageMaxPages : undefined };
   return {
     includeGoogle: exec.googleKeywordMax > 0,
     includeBrandMention: exec.brandMentionCheck,
     needPhrases: jobNeed.searchQueries?.slice(0, 4),
     productLabels: jobNeed.products?.map((p) => p.name).filter(Boolean).slice(0, 6),
     analysisExecution: exec,
+    onPageMaxPages: registry?.customized ? registry.onPageMaxPages : exec.multiPageMax ?? undefined,
   };
 }
 
@@ -62,6 +68,7 @@ async function ensureBacklinkFactsForTargets(
     requestId: number;
     searchDedupe?: JobSearchDedupe;
     phase5: boolean;
+    registry?: import("@triboon/shared").SeoToolRegistryState;
     log?: (m: string) => void;
   },
 ): Promise<void> {
@@ -81,7 +88,7 @@ async function ensureBacklinkFactsForTargets(
     })),
     args.signal,
     undefined,
-    { jobId: args.jobId, requestId: args.requestId, searchDedupe: args.searchDedupe, phase5: args.phase5 },
+    { jobId: args.jobId, requestId: args.requestId, searchDedupe: args.searchDedupe, phase5: args.phase5, registry: args.registry },
   );
 }
 
@@ -153,7 +160,9 @@ export async function runPostRankSeoSupplement(
   const phase2 = (await readSetting(deps.db, "discovery.seoInsightsPhase2")) === true;
   const phase3 = (await readSetting(deps.db, "discovery.seoInsightsPhase3")) === true;
   const v3On = await isScoringEngineV3Enabled(deps, cfg);
-  const insightsTop = exec?.insightsTarget ?? (Number(await readSetting(deps.db, "seo.insightsTop")) || 0);
+  const reg = cfg.discoveryRun?.seoToolRegistry;
+  let insightsTop = exec?.insightsTarget ?? (Number(await readSetting(deps.db, "seo.insightsTop")) || 0);
+  if (reg?.customized) insightsTop = effectiveInsightsTop(reg, insightsTop);
   const supplementFlags = resolveDiscoverySeoSupplementFlags({
     phase1Setting,
     phase2Setting: phase2,
@@ -167,7 +176,7 @@ export async function runPostRankSeoSupplement(
   if (signal?.aborted) return ranked;
   if (insightsTop <= 0) return ranked;
 
-  const insightsOpts = insightsOptsFromExecution(exec, jobNeed);
+  const insightsOpts = insightsOptsFromExecution(exec, jobNeed, reg);
   const targets = pickInsightsTargetsFromRanked(ranked, insightsTop);
   if (!targets.length) return ranked;
 
@@ -180,6 +189,7 @@ export async function runPostRankSeoSupplement(
     requestId,
     searchDedupe,
     phase5,
+    registry: reg,
     log,
   });
 

@@ -18,6 +18,8 @@ import { chargePaidBudget } from "./paid-budget";
 import { ensureDiscoverySnapshot, patchSectionState, writeEnrichmentState } from "./state";
 import { mergeSeoAnalysisForSections } from "./facts-merge";
 import type { CandidateRow } from "./access";
+import { loadSeoToolRegistry } from "../../seo-tools/load-registry";
+import { registryAllowsEnrichmentSection } from "@triboon/shared";
 
 export interface EnrichmentRunOptions {
   sections: EnrichmentSectionId[];
@@ -45,7 +47,11 @@ export async function runCandidateEnrichment(
   ctx: EnrichmentContextInput,
   opts: EnrichmentRunOptions,
 ): Promise<EnrichmentRunResult> {
-  const plan = buildEnrichmentCompletionPlan(ctx, opts.sections);
+  const seoRegistry = await loadSeoToolRegistry(deps);
+  const allowedSections = seoRegistry.customized
+    ? opts.sections.filter((s) => registryAllowsEnrichmentSection(seoRegistry, s))
+    : opts.sections;
+  const plan = buildEnrichmentCompletionPlan(ctx, allowedSections);
   let facts = { ...row.facts };
   const state = ensureDiscoverySnapshot(facts);
   facts = writeEnrichmentState(facts, state);
@@ -113,7 +119,7 @@ export async function runCandidateEnrichment(
     if (opts.sections.includes("contact_info")) skipSection("contact_info");
   }
 
-  const runBacklinkEvidence = opts.sections.includes("backlink_evidence") && !skipUnlessForced("backlink_evidence");
+  const runBacklinkEvidence = allowedSections.includes("backlink_evidence") && !skipUnlessForced("backlink_evidence");
   if (runBacklinkEvidence && !opts.signal?.aborted) {
     patchSectionState(state, "backlink_evidence", { status: "running" });
     try {
@@ -130,7 +136,7 @@ export async function runCandidateEnrichment(
         }],
         opts.signal,
         undefined,
-        { requestId: opts.requestId, jobId: opts.jobId },
+        { requestId: opts.requestId, jobId: opts.jobId, registry: seoRegistry },
       );
       if (setSeo) {
         facts = { ...facts, seo: setSeo };
@@ -143,8 +149,8 @@ export async function runCandidateEnrichment(
     skipSection("backlink_evidence");
   }
 
-  const seoToRun = opts.sections.filter((s) => SEO_INSIGHTS_SECTIONS.includes(s) && !skipUnlessForced(s));
-  for (const sid of opts.sections.filter((s) => SEO_INSIGHTS_SECTIONS.includes(s) && skipUnlessForced(s))) {
+  const seoToRun = allowedSections.filter((s) => SEO_INSIGHTS_SECTIONS.includes(s) && !skipUnlessForced(s));
+  for (const sid of allowedSections.filter((s) => SEO_INSIGHTS_SECTIONS.includes(s) && skipUnlessForced(s))) {
     skipSection(sid);
   }
   if (seoToRun.length && !opts.signal?.aborted) {
@@ -159,7 +165,11 @@ export async function runCandidateEnrichment(
         { domain: row.domain, name: row.name, siteText: ctx.siteText, seo, seoNote },
         opts.signal,
         { requestId: opts.requestId, jobId: opts.jobId },
-        { includeGoogle, includeBrandMention: includeGoogle },
+        {
+          includeGoogle,
+          includeBrandMention: includeGoogle,
+          onPageMaxPages: seoRegistry.customized ? seoRegistry.onPageMaxPages : undefined,
+        },
       );
       const prev = facts.seoAnalysis as SeoAnalysisReport | undefined;
       if (report.status === "error") {

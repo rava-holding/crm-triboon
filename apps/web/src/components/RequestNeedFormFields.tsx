@@ -47,8 +47,6 @@ function CollapsibleExtras({ children, defaultOpen = false }: { children: ReactN
   );
 }
 
-const MAIN_PURPOSES = ["internal_need", "revenue", "personal"];
-
 export function RequestNeedFormFields({
   mode,
   ops,
@@ -75,6 +73,7 @@ export function RequestNeedFormFields({
   setNewPurpose,
   onAddPurpose,
   onPurposePick,
+  purposeCanCreate,
   suggestCtl,
   onPriorityChange,
   onPickProducts,
@@ -116,6 +115,8 @@ export function RequestNeedFormFields({
   setNewPurpose?: (v: string | null) => void;
   onAddPurpose?: () => void;
   onPurposePick?: (key: Purpose | "") => void;
+  /** ساخت هدف جدید در کاتالوگ — فقط مدیر (`settings.manage`). */
+  purposeCanCreate?: boolean;
   suggestCtl: SuggestCtl;
   onPriorityChange: (p: Priority) => void;
   onPickProducts: (list: ProductLite[]) => void;
@@ -341,9 +342,6 @@ export function RequestNeedFormFields({
           <Field label="هدف" hint="اختیاری" optional>
             {(() => {
               const all = purposes;
-              const main = all.filter((p) => MAIN_PURPOSES.includes(p.key));
-              const extras = all.filter((p) => !MAIN_PURPOSES.includes(p.key));
-              const shown = [...main, ...extras.filter((p) => p.key === purpose)];
               const open = newPurpose !== null;
               const chip = (p: PurposeDto, afterPick?: () => void) => (
                 <button
@@ -360,25 +358,22 @@ export function RequestNeedFormFields({
               return (
                 <>
                   <div className="flex flex-wrap gap-1.5" role="group" aria-label="هدف نیاز">
-                    {shown.map((p) => chip(p))}
-                    {(ops || extras.length > 0) && (
+                    {all.map((p) => chip(p))}
+                    {purposeCanCreate && (
                       <button type="button" onClick={() => setNewPurpose(open ? null : "")} aria-expanded={open}
                         className="flex items-center gap-1 rounded-full border border-dashed border-navy/25 px-3 py-1.5 text-[11.5px] font-extrabold text-navy/70 transition hover:text-navy">
-                        {ops ? "هدف جدید" : "سایر"}
+                        هدف جدید
                       </button>
                     )}
                   </div>
-                  {open && (
+                  {open && purposeCanCreate && (
                     <div className="mt-2 space-y-2 rounded-2xl border border-navy/10 bg-surface/40 p-3">
-                      {extras.length > 0 && <div className="flex flex-wrap gap-1.5">{extras.map((p) => chip(p, () => setNewPurpose(null)))}</div>}
-                      {ops && (
-                        <div className="flex items-center gap-1.5">
-                          <input autoFocus value={newPurpose ?? ""} onChange={(e) => setNewPurpose(e.target.value)} maxLength={40} placeholder="نام هدفِ جدید"
-                            onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void onAddPurpose(); } if (e.key === "Escape") setNewPurpose(null); }}
-                            className="field w-44 !py-1.5 text-[11.5px]" />
-                          <button type="button" onClick={() => void onAddPurpose()} disabled={(newPurpose ?? "").trim().length < 2} className="btn-triboon px-3 py-1.5 text-[11.5px] disabled:opacity-50">ساخت و انتخاب</button>
-                        </div>
-                      )}
+                      <div className="flex items-center gap-1.5">
+                        <input autoFocus value={newPurpose ?? ""} onChange={(e) => setNewPurpose(e.target.value)} maxLength={40} placeholder="نام هدفِ جدید"
+                          onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void onAddPurpose(); } if (e.key === "Escape") setNewPurpose(null); }}
+                          className="field w-44 !py-1.5 text-[11.5px]" />
+                        <button type="button" onClick={() => void onAddPurpose()} disabled={(newPurpose ?? "").trim().length < 2} className="btn-triboon px-3 py-1.5 text-[11.5px] disabled:opacity-50">ساخت و انتخاب</button>
+                      </div>
                     </div>
                   )}
                 </>

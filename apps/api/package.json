@@ -26,6 +26,7 @@
     "@hono/node-server": "^2.1.5",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@triboon/shared": "workspace:*",
+    "cheerio": "1.0.0",
     "drizzle-orm": "^0.45.4",
     "exceljs": "^4.4.0",
     "hono": "^4.13.14",

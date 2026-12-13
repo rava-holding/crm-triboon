@@ -261,7 +261,7 @@ export function catalogRoutes(deps: AppDeps) {
       return c.json(c.req.query("all") === "1" ? all : all.filter((p) => p.active));
     })
 
-    .post("/purposes", requirePerm("pipeline.work"), async (c) => {
+    .post("/purposes", requirePerm("settings.manage"), async (c) => {
       const body = await parseBody(c, z.object({ label: z.string().trim().min(2, "نام هدف را وارد کنید").max(40) }));
       const key = squashKey(body.label);
       const all = await db.select().from(requestPurposes);

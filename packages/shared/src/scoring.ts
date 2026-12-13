@@ -196,13 +196,17 @@ export interface CandidateFacts {
 /** نتیجهٔ بررسی بک‌لینک/رپورتاژ یک دامنه (از وب‌سرچ + خواندن صفحه‌ها + Open PageRank) */
 export interface SeoFacts {
   /** تعداد سایت‌های خارجیِ سرمقاله‌ای (بدون تجمیع‌گر و پلتفرم) که صفحه‌شان در متن اصلی به دامنه لینک واقعی دارد */
-  referringHosts: number;
-  /** از این‌ها، چندتا رپورتاژ/محتوای حمایت‌شده بودند (نشانهٔ قوی در صفحه یا rel="sponsored") */
-  reportageHosts: number;
+  /** null = جست‌وجوی لینک انجام نشده؛ ۰ = جست‌وجو شد و لینکی ثبت نشد */
+  referringHosts?: number | null;
+  reportageHosts?: number | null;
   /** از referringHosts چندتا لینک «دنبال‌شونده» (بدون nofollow/sponsored/ugc) دارند؛ دادهٔ قدیمی ندارد */
   followedHosts?: number;
   /** نمرهٔ Open PageRank از ۰ تا ۱۰؛ null = نامعلوم */
   opr?: number | null;
+  /** Domain Rating Ahrefs ۰–۱۰۰؛ مستقل از opr */
+  ahrefsDr?: number | null;
+  /** امتیاز OpenPageScore ۰–۱۰۰؛ مستقل از opr و DR */
+  opsProfileScore?: number | null;
   /** میانگین Open PageRank لینک‌دهنده‌های دنبال‌شونده (فقط با کلید OPR) */
   linkingOpr?: number | null;
   /** نمونه‌ها به‌عنوان شاهد */
@@ -230,11 +234,13 @@ export interface SeoFacts {
 
 /** مقدار ۰ تا ۱ فعالیت سئو از روی شمارش‌ها: لینک دنبال‌شونده تمام‌وزن، nofollow نصف؛ رپورتاژ تأییدشده جدا؛ اعتبار دامنه (و لینک‌دهنده‌ها) در صورت وجود. */
 export function seoValue(s: SeoFacts): number {
-  const followed = Math.min(s.referringHosts, s.followedHosts ?? s.referringHosts);
-  const effective = followed + 0.5 * Math.max(0, s.referringHosts - followed);
+  const referring = s.referringHosts ?? 0;
+  const reportage = s.reportageHosts ?? 0;
+  const followed = Math.min(referring, s.followedHosts ?? referring);
+  const effective = followed + 0.5 * Math.max(0, referring - followed);
   const opr = s.opr != null ? clamp01(s.opr / 10) : 0;
   const authority = s.linkingOpr != null ? 0.1 * opr + 0.1 * clamp01(s.linkingOpr / 10) : 0.2 * opr;
-  return clamp01(0.5 * clamp01(effective / 5) + 0.3 * clamp01(s.reportageHosts / 2) + authority);
+  return clamp01(0.5 * clamp01(effective / 5) + 0.3 * clamp01(reportage / 2) + authority);
 }
 
 export interface BreakdownItem {
@@ -491,11 +497,16 @@ export function evalCriterion(c: Criterion, f: CandidateFacts): EvalResult {
     case "seo_activity": {
       if (!f.seo) return NA(f.seoNote ? `بررسی نشد: ${f.seoNote}` : "بررسی نشد");
       const v = seoValue(f.seo);
-      const { referringHosts: n, reportageHosts: r } = f.seo;
-      if (!n && !r && f.seo.opr == null) return { value: 0, note: "لینک یا رپورتاژی پیدا نشد" };
+      const n = f.seo.referringHosts;
+      const r = f.seo.reportageHosts;
+      if ((n == null || n === 0) && (r == null || r === 0) && f.seo.opr == null) return { value: 0, note: "لینک یا رپورتاژی پیدا نشد" };
       const ex = (f.seo.samples ?? []).slice(0, 3).map((x) => (x.type === "reportage" ? `${x.host} ‹رپورتاژ›` : x.host)).join("، ");
       const fl = f.seo.followedHosts;
-      return { value: v, note: `${n} سایت لینک‌دهنده${fl != null && fl < n ? ` (${fl} دنبال‌شونده)` : ""}${r ? `، ${r} رپورتاژ تأییدشده` : ""}${f.seo.opr != null ? `، OPR ${f.seo.opr}` : ""}${ex ? ` (${ex})` : ""}` };
+      const nLabel = n == null ? "—" : String(n);
+      return {
+        value: v,
+        note: `${nLabel} سایت لینک‌دهنده${n != null && fl != null && fl < n ? ` (${fl} دنبال‌شونده)` : ""}${r ? `، ${r} رپورتاژ تأییدشده` : ""}${f.seo.opr != null ? `، OPR ${f.seo.opr}` : ""}${ex ? ` (${ex})` : ""}`,
+      };
     }
     case "ai": {
       const e = f.external?.[c.id];

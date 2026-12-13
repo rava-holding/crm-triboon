@@ -84,9 +84,12 @@ export function discoveryRadarMetrics(
   const supply = discoverySupplyMetrics(p);
   const quota = job ? discoveryQuotaFromJob(job, liveQueuedTotal) : null;
   const requested = quota?.requested ?? supply.requested;
+  const live = job?.status === "running" || job?.status === "queued";
   let deliverable = supply.deliverable;
-  if (quota) deliverable = quota.queuedTotal;
-  else if (liveQueuedTotal != null && liveQueuedTotal >= 0) deliverable = liveQueuedTotal;
+  if (!live) {
+    if (quota) deliverable = quota.queuedTotal;
+    else if (liveQueuedTotal != null && liveQueuedTotal >= 0) deliverable = liveQueuedTotal;
+  }
   if (supply.deliverable > deliverable) deliverable = supply.deliverable;
   const targetFrac = requested != null && requested > 0 ? Math.min(1, deliverable / requested) : null;
   return { deliverable, requested, targetFrac };

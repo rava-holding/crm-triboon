@@ -32,6 +32,8 @@ export interface DiscoveryRunMeta {
   analysisMode?: import("./discovery-analysis-mode").DiscoveryAnalysisMode;
   /** تصمیم نهایی سقف‌ها هنگام شروع کشف */
   analysisExecution?: import("./discovery-analysis-mode").DiscoveryAnalysisExecution;
+  /** snapshot مرکز ابزار سئو هنگام شروع کشف */
+  seoToolRegistry?: import("./seo-tool-registry").SeoToolRegistryState;
 }
 
 export const DISCOVERY_GOAL_HINTS: Record<DiscoveryGoalId, string> = {

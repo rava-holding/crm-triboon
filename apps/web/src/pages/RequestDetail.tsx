@@ -1,7 +1,7 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "react-router";
-import { Archive, ArchiveRestore, ArrowRight, GitMerge, LayoutGrid, PhoneCall, Radar, CircleDot, CheckCircle2, Loader, XCircle, SearchX, Trash2, UserRound, UserRoundPlus } from "lucide-react";
+import { Archive, ArchiveRestore, ArrowRight, GitMerge, LayoutGrid, Pencil, PhoneCall, Radar, CircleDot, CheckCircle2, Loader, XCircle, SearchX, Trash2, UserRound, UserRoundPlus } from "lucide-react";
 import {
   REQUEST_STATUSES, REQUEST_STATUS_LABELS, STAGES, faNum, fmtDate, fmtShort, fmtTime, fmtAgo, fmtFollowUp, formatRequestProgress, stageById,
   type RequestDetailDto, type RequestStatus, type TimelineItemDto,
@@ -12,7 +12,7 @@ import { useCan } from "../lib/auth";
 import { useApp, usePageTitle } from "../lib/store";
 import { useConfirm } from "../components/ConfirmDialog";
 import { Avatar, Chip, colorFor, EmptyHint, HoverTip, Select } from "../components/ui";
-import { RequestDetailsCard } from "../components/RequestDetailsCard";
+import { RequestDetailsCard, requestDetailsVisible, type RequestDetailsCardHandle } from "../components/RequestDetailsCard";
 import { NeedMoreInfo } from "../components/RequestExtras";
 
 /** آیکون و رنگ دکمهٔ وضعیت؛ با تغییر وضعیت عوض می‌شود. */
@@ -36,6 +36,7 @@ export default function RequestDetailPage() {
   const canAssign = can("requests.assign");
   const assignees = useAssignees();
   const confirm = useConfirm();
+  const detailsRef = useRef<RequestDetailsCardHandle>(null);
 
   const q = useQuery({ queryKey: ["requests", "detail", id], queryFn: () => api<RequestDetailDto>(`/requests/${id}`), retry: false });
   usePageTitle(q.data ? q.data.title : null);
@@ -106,6 +107,7 @@ export default function RequestDetailPage() {
   }
   const r = q.data;
   const cards = r.leadCards ?? [];
+  const showDetails = requestDetailsVisible(r);
   /** اگر سرنخ باز با مالک دیگر هست، صریح بپرسد سرنخ‌ها هم منتقل شوند یا نه (بدون دکمهٔ مبهم OK/Cancel). */
   const changeAssignee = async (v: string) => {
     if (!v || v === r.assigneeId) return;
@@ -172,6 +174,14 @@ export default function RequestDetailPage() {
                 <Link to={`/pipeline?request=${r.id}`} aria-label="مشاهده در پایپ‌لاین" className="grid size-9 place-items-center rounded-full bg-surface text-mist transition hover:bg-vio hover:text-ink"><LayoutGrid size={15} /></Link>
               </HoverTip>
             )}
+            {r.canEdit && (
+              <HoverTip align="end" text="ویرایش مشخصات نیاز">
+                <button type="button" aria-label="ویرایش مشخصات نیاز" onClick={() => detailsRef.current?.start()}
+                  className="flex items-center gap-1.5 rounded-full bg-surface px-3 py-1.5 text-[11px] font-extrabold text-navy transition hover:bg-vio hover:text-ink">
+                  <Pencil size={14} /> ویرایش
+                </button>
+              </HoverTip>
+            )}
             {ops && !r.archivedAt && (
               <HoverTip align="end" text="کشف تأمین‌کننده">
                 <Link to={`/discovery?request=${r.id}`} aria-label="کشف تأمین‌کننده" className="grid size-9 place-items-center rounded-full bg-surface text-mist transition hover:bg-vio hover:text-ink"><Radar size={15} /></Link>
@@ -207,9 +217,19 @@ export default function RequestDetailPage() {
             <Stat label="کل سرنخ‌ها" n={r.leads.total} /><Stat label="در جریان" n={r.leads.active} /><Stat label="توافق" n={r.leads.won} /><Stat label="شکست" n={r.leads.lost} />
           </div>
         ))}
-      </section>
 
-      <RequestDetailsCard key={`${r.id}-${r.title}-${r.productId}-${r.attachments.length}`} r={r} />
+        {showDetails && (
+          <div className="mt-4 border-t border-navy/8 pt-4">
+            <RequestDetailsCard
+              key={`${r.id}-${r.title}-${r.productId}-${r.attachments.length}`}
+              ref={detailsRef}
+              r={r}
+              embedded
+              showEditButton={false}
+            />
+          </div>
+        )}
+      </section>
 
       {ops && (
         <div className="grid gap-5 xl:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">

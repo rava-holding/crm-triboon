@@ -70,10 +70,10 @@ describe("OpenPageRank key", () => {
     vi.mocked(readSecret).mockResolvedValue(SECRET);
     vi.stubGlobal("fetch", async (input: string | URL, init?: RequestInit) => {
       const href = typeof input === "string" ? input : input.href;
-      expect(href).toContain("openpagerank.com");
+      expect(href).toContain("openpagerank.keywordseverywhere.com");
       expect(href).not.toContain(SECRET);
-      expect(new Headers(init?.headers).get("API-OPR")).toBe(SECRET);
-      return Response.json({ response: [{ status_code: 200, domain: "shop.example", page_rank_decimal: 2.5 }] });
+      expect(new Headers(init?.headers).get("Authorization")).toBe(`Bearer ${SECRET}`);
+      return Response.json({ results: [{ domain: "shop.example", found: true, open_page_rank: 2.5 }] });
     });
     const scores = await openPageRankGated(deps, ["Shop.example"]);
     expect(scores.get("shop.example")).toBe(2.5);

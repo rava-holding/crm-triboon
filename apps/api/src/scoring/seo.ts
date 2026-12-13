@@ -26,6 +26,10 @@ import {
 } from "@triboon/shared";
 import { htmlLinks, htmlToPlainText, mainContentHtml, pageHeadings, safeFetch } from "../lib/safe-fetch";
 import { seoChecks } from "../db/schema";
+import type { SeoToolRegistryState } from "@triboon/shared";
+import { loadSeoToolRegistry } from "../seo-tools/load-registry";
+import { enrichSeoFactsOffpageBatch } from "../seo-tools/offpage-enrich";
+import { shouldRunOpenPageRank, shouldRunSerperLinkSearch } from "../seo-tools/gates";
 
 /* ---------- بررسی بک‌لینک / رپورتاژ یک دامنه ----------
  * وب‌سرچ برای صفحه‌هایی که از دامنه حرف می‌زنند → خواندن «متن اصلی» صفحه (بدون منو/فوتر/سایدبار) و تأیید لینک واقعی (href) با rel →
@@ -108,7 +112,17 @@ async function searchHits(deps: AppDeps, queries: string[], signal?: AbortSignal
 }
 
 /** نمرهٔ Open PageRank چند دامنه در یک درخواست (تا ۱۰۰)؛ بدون کلید یا با خطا، نقشهٔ خالی. */
-async function openPageRank(deps: AppDeps, domains: string[], signal?: AbortSignal, jobId?: number | null): Promise<Map<string, number>> {
+async function openPageRank(
+  deps: AppDeps,
+  domains: string[],
+  signal?: AbortSignal,
+  jobId?: number | null,
+  registry?: SeoToolRegistryState,
+): Promise<Map<string, number>> {
+  const reg = registry ?? (await loadSeoToolRegistry(deps));
+  if (!shouldRunOpenPageRank(reg)) return new Map();
+  const hasKey = !!(await readSecret(deps, "seo.openPageRankKey"));
+  if (!hasKey) return new Map();
   try {
     return await openPageRankGated(deps, domains, signal, jobId);
   } catch {
@@ -185,9 +199,12 @@ export async function peekSeoCache(deps: AppDeps, rawDomain: string | null): Pro
   return null;
 }
 
-export async function checkSeoActivity(deps: AppDeps, rawDomain: string | null, brand: string, signal?: AbortSignal, phase5 = false, meta: Pick<SearchMeta, "jobId" | "requestId" | "searchDedupe"> = {}): Promise<SeoCheck> {
+export type SeoActivityMeta = Pick<SearchMeta, "jobId" | "requestId" | "searchDedupe"> & { registry?: SeoToolRegistryState };
+
+export async function checkSeoActivity(deps: AppDeps, rawDomain: string | null, brand: string, signal?: AbortSignal, phase5 = false, meta: SeoActivityMeta = {}): Promise<SeoCheck> {
   const domain = rawDomain ? normalizeDomain(rawDomain) : null;
   if (!domain) return { facts: null, status: "error", reason: "دامنه نامعتبر است" };
+  const registry = meta.registry ?? (await loadSeoToolRegistry(deps));
   const cachedOnly = await peekSeoCache(deps, domain);
   if (cachedOnly) return cachedOnly;
   if (phase5) {
@@ -199,6 +216,20 @@ export async function checkSeoActivity(deps: AppDeps, rawDomain: string | null, 
   }
   const name = brand.replace(/["']/g, "").trim().slice(0, 60);
   const label = domain.split(".")[0];
+  const runSerper = shouldRunSerperLinkSearch(registry);
+  if (!runSerper) {
+    const oprMap = await openPageRank(deps, [domain], signal, meta.jobId, registry);
+    const domainOpr = oprMap.get(domain) ?? null;
+    const facts: SeoFacts = { opr: domainOpr };
+    const check: SeoCheck = { facts, status: "ok" };
+    cache.set(domain, { at: Date.now(), check });
+    try {
+      await deps.db.insert(seoChecks).values({ domain, facts, checkedAt: new Date() })
+        .onConflictDoUpdate({ target: seoChecks.domain, set: { facts, checkedAt: new Date() } });
+    } catch { /* optional */ }
+    return check;
+  }
+
   const queries = planInitialOffpageQueries(domain, name || label);
   const adaptiveState = phase5 ? createOffpageAdaptiveState() : null;
   const usedQueries = new Set(queries);
@@ -297,7 +328,7 @@ export async function checkSeoActivity(deps: AppDeps, rawDomain: string | null, 
   if (phase5 && !pageEntries.length && found.hits.length) {
     inferred.push("نتیجهٔ جست‌وجو بود ولی میزبان ویرایشی معتبر برای بررسی نماند");
   }
-  const opr = await openPageRank(deps, [domain, ...followedHosts], signal, meta.jobId);
+  const opr = await openPageRank(deps, [domain, ...followedHosts], signal, meta.jobId, registry);
   const linkOprs = followedHosts.map((x) => opr.get(x)).filter((x): x is number => x != null);
   const domainOpr = opr.get(domain);
   if (phase5 && domainOpr != null) inferred.push(`OPR دامنه (تخمین اعتبار): ${domainOpr}`);
@@ -362,10 +393,13 @@ function activityStatusFromCheck(r: SeoCheck, facts: SeoFacts | null | undefined
   return "failed";
 }
 
-export type SeoAttachMeta = Pick<SearchMeta, "jobId" | "requestId" | "searchDedupe"> & { phase5?: boolean; stageBudgetMs?: number };
+export type SeoAttachMeta = Pick<SearchMeta, "jobId" | "requestId" | "searchDedupe"> & { phase5?: boolean; stageBudgetMs?: number; registry?: SeoToolRegistryState };
 
 export async function attachSeoFacts(deps: AppDeps, items: SeoFactItem[], signal?: AbortSignal, onProgress?: (done: number, total: number) => void, meta: SeoAttachMeta = {}): Promise<SeoRunResult> {
   const phase5 = meta.phase5 ?? (await readSetting(deps.db, "discovery.seoPhase5")) === true;
+  const registry = meta.registry ?? (await loadSeoToolRegistry(deps));
+  const runMeta = { ...meta, registry };
+  const appliedFacts = new Map<string, { it: SeoFactItem; facts: SeoFacts }>();
   const res: SeoRunResult = { total: items.length, ok: 0, withSignal: 0, budgetSkipped: 0, cancelled: 0, failed: [], noSearch: false, cacheHits: 0 };
   if (!items.length) return res;
 
@@ -410,6 +444,8 @@ export async function attachSeoFacts(deps: AppDeps, items: SeoFactItem[], signal
 
       if (row.cached?.status === "ok" && row.cached.facts) {
         finishCached(row);
+        const dom = it.domain ? normalizeDomain(it.domain) : null;
+        if (dom) appliedFacts.set(dom, { it, facts: row.cached.facts });
         onProgress?.(++done, rows.length);
         continue;
       }
@@ -430,9 +466,11 @@ export async function attachSeoFacts(deps: AppDeps, items: SeoFactItem[], signal
         continue;
       }
 
-      const r = await checkSeoActivity(deps, it.domain, it.name, sig, phase5, meta);
+      const r = await checkSeoActivity(deps, it.domain, it.name, sig, phase5, runMeta);
       if (r.status === "ok" && r.facts) {
         applySeoActivityStatus(it, activityStatusFromCheck(r, r.facts), r.facts);
+        const dom = it.domain ? normalizeDomain(it.domain) : null;
+        if (dom) appliedFacts.set(dom, { it, facts: r.facts });
         res.ok++;
         if (r.facts.referringHosts || r.facts.reportageHosts) res.withSignal++;
       } else if (r.status === "no_search") {
@@ -449,5 +487,23 @@ export async function attachSeoFacts(deps: AppDeps, items: SeoFactItem[], signal
   };
 
   await Promise.all(Array.from({ length: Math.min(workers, rows.length) }, worker));
+
+  if (appliedFacts.size) {
+    await enrichSeoFactsOffpageBatch(
+      deps,
+      [...appliedFacts.keys()],
+      (d, patch) => {
+        const row = appliedFacts.get(d);
+        if (!row) return;
+        const merged = { ...row.facts, ...patch };
+        row.it.set(merged);
+        appliedFacts.set(d, { ...row, facts: merged });
+      },
+      registry,
+      signal,
+      { phase5 },
+    );
+  }
+
   return res;
 }

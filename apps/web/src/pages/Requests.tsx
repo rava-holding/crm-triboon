@@ -394,6 +394,7 @@ function NewRequestForm({ onDirty, onCancel }: { onDirty: (d: boolean) => void; 
   const { toast } = useApp();
   const can = useCan();
   const ops = can("pipeline.work");
+  const purposeCanCreate = can("settings.manage");
 
   const me = useMe();
   const draftKey = `new-request:${me.id}`;
@@ -577,6 +578,7 @@ function NewRequestForm({ onDirty, onCancel }: { onDirty: (d: boolean) => void; 
           setNewPurpose={setNewPurpose}
           onAddPurpose={addPurpose}
           onPurposePick={setPurpose}
+          purposeCanCreate={purposeCanCreate}
           suggestCtl={suggestCtl}
           onPriorityChange={setPriority}
           onPickProducts={pickProducts}
