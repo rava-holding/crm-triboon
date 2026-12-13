@@ -483,9 +483,6 @@ export default function Discovery() {
           candidates: old.candidates.map((c) => (c.id === vars.candidateId ? { ...c, openPageScore: data.openPageScore } : c)),
         };
       });
-      if (detail?.kind === "web" && detail.c.id === vars.candidateId) {
-        setDetail({ ...detail, c: { ...detail.c, openPageScore: data.openPageScore } });
-      }
     },
     onError: (e) => toast(e instanceof ApiError ? e.message : "دریافت OpenPageScore ناموفق بود", "danger"),
   });
@@ -500,9 +497,6 @@ export default function Discovery() {
           candidates: old.candidates.map((c) => (c.id === vars.candidateId ? { ...c, brokenLinkCheck: data.brokenLinkCheck } : c)),
         };
       });
-      if (detail?.kind === "web" && detail.c.id === vars.candidateId) {
-        setDetail({ ...detail, c: { ...detail.c, brokenLinkCheck: data.brokenLinkCheck } });
-      }
     },
     onError: (e) => toast(e instanceof ApiError ? e.message : "بررسی لینک خراب ناموفق بود", "danger"),
   });
@@ -579,6 +573,10 @@ export default function Discovery() {
     return null;
   };
   const toggle = (key: string) => setPicked((s) => { const n = new Set(s); if (n.has(key)) n.delete(key); else n.add(key); return n; });
+  // Keep the open profile in sync with research, SEO and scoring updates.
+  const currentWeb = detail?.kind === "web"
+    ? web.data?.candidates.find((c) => c.id === detail.c.id) ?? detail.c
+    : undefined;
   const r = req.data;
   const canManageResults = !!r?.canEdit;
 
@@ -1015,11 +1013,12 @@ export default function Discovery() {
       )}
 
       <Drawer open={!!detail} onClose={() => setDetail(null)} profile>
-        {detail && (detail.kind === "web" || detail.kind === "internal") && (
+        {detail && (detail.kind === "web" || detail.kind === "internal" || detail.kind === "added") && (
           <>
             <SupplierIntelligenceProfile
-              kind={detail.kind}
-              legacyScore={detail.score}
+              key={detail.key}
+              kind={detail.kind === "web" ? "web" : "internal"}
+              legacyScore={currentWeb?.score ?? detail.score}
               requestId={requestId}
               features={web.data?.features}
               supplierContext={web.data?.supplierContext}
@@ -1027,30 +1026,32 @@ export default function Discovery() {
               domain={detail.domain ?? (detail.kind === "web" ? detail.c.domain : null)}
               onOpenLead={openLeadDetail}
               onClose={() => setDetail(null)}
-              web={detail.kind === "web" ? { ...detail.c, dataSources: detail.c.dataSources as import("@triboon/shared").SupplierDataSource[] | undefined, supplierId: supplierIdOf(detail), leadId: leadIdOf(detail), leadStage: ("leadStage" in detail.c ? detail.c.leadStage : null) as string | null } : undefined}
-              internal={detail.kind === "internal" ? { supplierId: detail.c.supplierId, name: detail.c.name, domain: detail.c.domain, score: detail.c.score, scoreBreakdown: detail.c.scoreBreakdown, products: detail.c.products, calls: detail.c.calls, answered: detail.c.answered, deals: detail.c.deals } : undefined}
+              web={currentWeb ? { ...currentWeb, dataSources: currentWeb.dataSources as import("@triboon/shared").SupplierDataSource[] | undefined } : undefined}
+              internal={detail.kind === "internal" ? detail.c : detail.kind === "added" ? { ...detail.c, products: [] } : undefined}
               opsRefreshing={refreshOpenPageScore.isPending}
               brokenRefreshing={refreshBrokenLinks.isPending}
             />
-            <footer className="border-t border-navy/8 p-4 sm:p-5">
-              {pipelineStage(detail) === null ? (
-                <button onClick={() => approve.mutate([detail.key])} disabled={approve.isPending} className="btn-triboon min-h-11 w-full justify-center py-3 text-[13px]">
+            <footer className="shrink-0 border-t border-navy/10 bg-panel px-4 py-3 pb-[max(.75rem,env(safe-area-inset-bottom))] sm:flex sm:items-center sm:justify-between sm:gap-4 sm:px-6 sm:py-4">
+              <div className="sm:order-last">
+              {detail.kind === "added" && !detail.c.supplierId ? null : pipelineStage(detail) === null ? (
+                <button onClick={() => approve.mutate([detail.key])} disabled={approve.isPending || save.isPending || reject.isPending} className="btn-triboon min-h-11 w-full justify-center px-5 py-3 text-[13px]">
                   <ListPlus size={15} /> افزودن به پایپ‌لاین
                 </button>
               ) : (
                 <button type="button" onClick={() => openLeadDetail(leadIdOf(detail))} className="btn-triboon w-full justify-center py-3 text-[12.5px]">جزئیات سرنخ در پایپ‌لاین</button>
               )}
-              <div className="mt-2 flex items-center justify-between">
+              </div>
+              <div className="mt-2 flex flex-wrap items-center justify-between gap-2 sm:mt-0 sm:gap-5">
                 <HoverTip text="پایپ‌لاین همین نیاز را باز می‌کند؛ تأمین‌کننده‌هایی که اضافه کرده‌اید آنجا پیگیری می‌شوند." align="start">
                   <button onClick={() => navigate(`/pipeline?request=${requestId}`)} className="text-[11px] font-extrabold text-mist hover:text-navy">رفتن به پایپ‌لاین</button>
                 </HoverTip>
                 {detail.kind === "web" && (
                   <span className="flex items-center gap-3">
                     <HoverTip text="بدون سرنخ ساختن به فهرست تأمین‌کننده‌ها اضافه می‌شود و از صف این نیاز بیرون می‌رود؛ برای نیازهای دیگر هم پیشنهاد می‌شود و تحقیق شرکت برایش انجام می‌شود." align="end">
-                      <button onClick={() => save.mutate([detail.c.id])} disabled={save.isPending} className="text-[11px] font-extrabold text-mist hover:text-mint-deep">ذخیره برای بعد</button>
+                      <button onClick={() => save.mutate([detail.c.id])} disabled={save.isPending || approve.isPending || reject.isPending} className="inline-flex min-h-8 items-center gap-1 text-xs font-bold text-vio hover:underline"><Bookmark size={14} /> ذخیره برای بعد</button>
                     </HoverTip>
                     <HoverTip text="نامناسب بودن این فروشگاه برای همین نیاز ثبت می‌شود؛ از صف بیرون می‌رود و در کشف‌های بعدیِ همین نیاز دوباره پیشنهاد نمی‌شود." align="end">
-                      <button onClick={() => void askReject([detail.c.id])} className="text-[11px] font-extrabold text-mist hover:text-rose-soft">رد این فروشگاه</button>
+                      <button onClick={() => void askReject([detail.c.id])} disabled={save.isPending || approve.isPending || reject.isPending} className="min-h-8 text-xs font-bold text-rose-deep hover:underline">رد این فروشگاه</button>
                     </HoverTip>
                   </span>
                 )}
