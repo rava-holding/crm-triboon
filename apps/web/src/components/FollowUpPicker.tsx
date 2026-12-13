@@ -3,6 +3,7 @@ import { CalendarClock, ChevronDown } from "lucide-react";
 import { fmtDate, tehranIsoDate } from "@triboon/shared";
 import { AUTO, DAY_PRESETS, HOUR_PRESETS, NONE, atTehran, eveningPreset, followLabel, timeLabel, type FollowUp } from "../lib/followup";
 import { JalaliDateInput } from "./JalaliDateInput";
+import { TimeInput } from "./TimeInput";
 
 const chip = (on: boolean) => `rounded-full border px-3 py-1.5 text-[11.5px] font-extrabold transition ${on ? "border-mint bg-mint text-white" : "border-navy/12 bg-panel text-navy/80 hover:border-mint/50"}`;
 
@@ -48,7 +49,7 @@ export function FollowUpPicker({ value, onChange, autoLabel = "پیش‌فرض",
           {custom && (
             <div className="grid gap-2 sm:grid-cols-[1fr_120px_auto]">
               <JalaliDateInput value={day} onChange={setDay} showPeriod={false} />
-              <input type="time" value={time} onChange={(e) => setTime(e.target.value)} dir="ltr" aria-label="ساعت" className="field text-center" />
+              <TimeInput value={time} onChange={setTime} ariaLabel="ساعت" />
               <button type="button" disabled={!customOk} className="btn-triboon px-4 text-[12px] disabled:opacity-50"
                 onClick={() => { const at = atTehran(day, time); pick({ k: "at", at, label: `در ${fmtDate(new Date(at))} ${timeLabel(at)}` }); }}>تأیید</button>
             </div>

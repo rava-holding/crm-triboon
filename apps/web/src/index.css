@@ -43,6 +43,21 @@
   --ease-spring-soft: cubic-bezier(0.3, 1.2, 0.4, 1);
 }
 
+/* متغیرهایی که مستقیم با var(...) در مراحل پایپ‌لاین استفاده می‌شوند در Tailwind v4 حذف نشوند */
+:root {
+  --color-mist: #5b6472;
+  --color-mint: #c8193f;
+  --color-mint-deep: #a01130;
+  --color-vio: #0b3d59;
+  --color-growth: #007d6b;
+  --color-gold: #f59e0b;
+  --color-gold-deep: #a35004;
+  --color-rose-soft: #e11d48;
+  --color-sky-soft: #3d6b8c;
+  --color-violet: #6d3fc0;
+  --color-fuchsia: #a21caf;
+}
+
 /* ---------- حالت تیره: همان توکن‌ها با مقدار تیره ---------- */
 .dark {
   --color-ink: #0f1923;
@@ -95,6 +110,13 @@ body {
 ::selection {
   background: rgba(200, 25, 63, 0.18);
   color: var(--color-navy-deep);
+}
+
+@layer base {
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]) {
+    cursor: pointer;
+  }
 }
 
 .ltr {

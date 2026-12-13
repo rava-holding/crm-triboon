@@ -214,7 +214,7 @@ function Entries({ period }: { period: string }) {
         <article key={e.id} className="glass rounded-2xl p-4">
           <div className="flex flex-wrap items-center gap-3">
             <div className="min-w-0 flex-1">
-              <div className="truncate text-[13px] font-black text-navy-deep" dir="ltr">{e.supplier}</div>
+              <div className="truncate text-right text-[13px] font-black text-navy-deep" dir="auto">{e.supplier}</div>
               <p className="mt-0.5 text-[10.5px] font-bold text-mist">
                 {faNum(formatJalali(isoToJalali(e.dealDate)))} · {e.payee} · پایه {fmtToman(e.base)} · پرداخت‌کننده: {PAYER_LABEL[e.payer]}
               </p>
@@ -248,7 +248,7 @@ function OverrideForm({ entry, onDone }: { entry: EntryDto; onDone: () => void }
   return (
     <form className="space-y-3.5" onSubmit={(e) => { e.preventDefault(); setErr(null); save.mutate({ amount: Number(amount), reason }); }}>
       <h3 className="text-[15px] font-black text-navy-deep">تغییر دستی کمیسیون</h3>
-      <p className="text-[11.5px] font-bold leading-6 text-mist" dir="ltr">{entry.supplier}</p>
+      <p className="text-right text-[11.5px] font-bold leading-6 text-mist" dir="auto">{entry.supplier}</p>
       <p className="text-[11.5px] font-bold text-mist">پیشنهاد قواعد: {exact(entry.suggested)} تومان</p>
       <Field label="مبلغ کمیسیون (تومان، می‌تواند اعشار داشته باشد)"><input value={amount} onChange={(e) => setAmount(e.target.value)} dir="ltr" inputMode="decimal" className="field text-left" /></Field>
       <Field label="دلیل" required><input value={reason} onChange={(e) => setReason(e.target.value)} className="field" placeholder="مثلاً: توافق ویژه با مدیریت" /></Field>

@@ -323,14 +323,16 @@ function Topbar() {
   const p = view ? PAGES[view] : { label: "صفحه پیدا نشد", sub: "آدرس واردشده در پنل وجود ندارد" };
   return (
     <header className="sticky top-0 z-50 border-b border-navy/8 bg-ink-2/70 backdrop-blur-xl">
-      <div className="mx-auto flex max-w-[1440px] items-center gap-3 px-4 py-3 sm:px-6 lg:px-8">
-        <HomeLink className="shrink-0 rounded-xl lg:hidden"><TriboonMark size={32} /></HomeLink>
-        <div className="min-w-0">
-          <h1 className="truncate text-[15px] font-black text-navy-deep sm:text-base">{p.label}</h1>
-          <p className="hidden truncate text-[10.5px] font-bold text-mist sm:block">{p.sub}</p>
+      <div className="mx-auto flex max-w-[1440px] items-center gap-3 px-4 py-3 sm:px-6 md:grid md:grid-cols-[1fr_auto_1fr] lg:px-8">
+        <div className="flex min-w-0 items-center gap-3">
+          <HomeLink className="shrink-0 rounded-xl lg:hidden"><TriboonMark size={32} /></HomeLink>
+          <div className="min-w-0">
+            <h1 className="truncate text-[15px] font-black text-navy-deep sm:text-base">{p.label}</h1>
+            <p className="hidden truncate text-[10.5px] font-bold text-mist sm:block">{p.sub}</p>
+          </div>
         </div>
-        <div className="ms-auto flex shrink-0 items-center gap-2">
-          <div className="hidden md:block"><Finder shortcut /></div>
+        <div className="hidden justify-self-center md:block"><Finder shortcut /></div>
+        <div className="ms-auto flex shrink-0 items-center justify-end gap-2 md:ms-0">
           <ThemeToggle />
           <NotifBell />
           <span className="lg:hidden"><UserMenu /></span>

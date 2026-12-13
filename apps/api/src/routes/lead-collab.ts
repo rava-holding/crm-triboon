@@ -10,7 +10,7 @@ import { fetchLeadThread, fetchLeadTimeline } from "../lib/lead-timeline";
 import { audit } from "../lib/audit";
 import type { LeadTimelineFilter } from "@triboon/shared";
 
-const FILTERS = ["all", "system", "team", "call", "message", "note", "meeting", "stage"] as const;
+const FILTERS = ["all", "content", "system", "team", "call", "message", "note", "meeting", "stage"] as const;
 
 const CommentBody = z.object({
   body: z.string().trim().min(1, "متن را بنویسید").max(3000),

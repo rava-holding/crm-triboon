@@ -215,7 +215,7 @@ function QueueRow({ item, active, onActivate, follow, onFollow, note, onNote, no
       <div className="flex flex-wrap items-start gap-x-4 gap-y-2">
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
-            <Link to={`/suppliers/${item.supplier.id}`} className="truncate text-[14px] font-black text-navy-deep hover:text-mint-deep" dir="ltr">
+            <Link to={`/suppliers/${item.supplier.id}`} className="truncate text-[14px] font-black text-navy-deep hover:text-mint-deep" dir="auto">
               {item.supplier.name}
             </Link>
             {item.supplier.domain && (

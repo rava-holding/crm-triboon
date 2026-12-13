@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { desc, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import { can, formatPhone, normalizeStage, STAGES, type LeadMeetingDto, type MeetingStatus, type ActiveStageId, type BoardDto, type StageId } from "@triboon/shared";
-import { contacts, leadMeetings, leadNotes, leads, users } from "../db/schema";
+import { callLogs, contacts, deals, leadMeetings, leadNotes, leads, suppliers, users } from "../db/schema";
 import { fail, parseBody, type AppDeps, type AppEnv } from "../context";
 import { audit } from "../lib/audit";
 import { recordLeadEvents } from "../lib/lead-events";
@@ -13,7 +13,7 @@ import { LEAD_SELECT, assertAssignable, toLeadCard, type LeadRow } from "./reque
 import { loadDeals } from "./deals";
 import { validFollowUp } from "./calls";
 import { buildUnpipelinePreview, validateAndUnpipelineLead } from "../lib/unpipeline";
-import { unpipelineLead } from "../lib/lead-pipeline";
+import { leadHistoryExists, unpipelineLead } from "../lib/lead-pipeline";
 import { countStaleLeads, runArchiveStale, type ArchiveStaleOpts } from "../lib/archive-stale";
 import { mountLeadCollab } from "./lead-collab";
 
@@ -25,6 +25,7 @@ const PatchBody = z.object({
   stage: stageInput.optional(),
   loseReason: z.string().trim().min(2).max(200).optional(),
   ownerId: z.string().refine(isUuid, "شناسهٔ کارشناس نامعتبر است").nullable().optional(),
+  winProbability: z.number().int().min(0).max(100).nullable().optional(),
 });
 
 const MeetingCreate = z.object({ scheduledAt: z.string().datetime().nullable().optional(), notes: z.string().trim().max(2000).nullable().optional() });
@@ -93,14 +94,15 @@ export function leadRoutes(deps: AppDeps) {
       if (!isUuid(id)) fail(404, "سرنخ پیدا نشد");
       const [row] = await db.execute<LeadRow>(sql`${LEAD_SELECT} where l.id = ${id}`);
       if (!row) fail(404, "سرنخ پیدا نشد");
-      const [contactRows, calls, lostNote, notes] = await Promise.all([
-        db.execute<{ id: string; name: string | null; phone: string | null; channel: string }>(sql`
-          select id, name, phone, channel from contacts where supplier_id = ${row.supplier_id} order by (phone is not null) desc, id`),
+      const [contactRows, calls, lostNote, supRow, notes] = await Promise.all([
+        db.execute<{ id: string; name: string | null; role: string | null; phone: string | null; phone_raw: string | null; channel: string }>(sql`
+          select id, name, role, phone, phone_raw, channel from contacts where supplier_id = ${row.supplier_id} order by (phone is not null) desc, id`),
         db.execute<{ id: string; called_at: string | null; outcome: string; note: string | null; by: string | null; contact: string | null }>(sql`
           select cl.id, cl.called_at, cl.outcome, cl.note, u.name by, ct.name contact from call_logs cl
           left join users u on u.id = cl.user_id left join contacts ct on ct.id = cl.contact_id
           where cl.lead_id = ${id} order by cl.called_at desc nulls last, cl.id desc limit 30`),
         db.select({ n: leads.loseNote }).from(leads).where(eq(leads.id, id)),
+        db.select({ notes: suppliers.notes }).from(suppliers).where(eq(suppliers.id, row.supplier_id)),
         db.execute<{ id: number; created_at: string; kind: string; channel: string | null; direction: string | null; body: string; by: string | null; contact: string | null }>(sql`
           select n.id, n.created_at, n.kind, n.channel, n.direction, n.body, u.name by, ct.name contact from lead_notes n
           left join users u on u.id = n.user_id left join contacts ct on ct.id = n.contact_id
@@ -110,7 +112,8 @@ export function leadRoutes(deps: AppDeps) {
       return c.json({
         ...toLeadCard(row),
         loseNote: lostNote[0]?.n ?? null,
-        contacts: contactRows.map((ct) => ({ id: ct.id, name: ct.name, phone: ct.phone, phoneDisplay: ct.phone ? formatPhone(ct.phone) : null, channel: ct.channel })),
+        supplierNotes: supRow[0]?.notes ?? null,
+        contacts: contactRows.map((ct) => ({ id: ct.id, name: ct.name, role: ct.role, phone: ct.phone, phoneRaw: ct.phone_raw, phoneDisplay: ct.phone ? formatPhone(ct.phone) : null, channel: ct.channel })),
         activity: [
           ...calls.map((k) => ({ id: `c${k.id}`, kind: "call" as const, at: toIso(k.called_at), outcome: k.outcome, channel: null, direction: null, text: k.note, by: k.by, contact: k.contact })),
           ...notes.map((n) => ({ id: `n${n.id}`, kind: n.kind as "message" | "note", at: toIso(n.created_at), outcome: null, channel: n.channel, direction: n.direction, text: n.body, by: n.by, contact: n.contact })),
@@ -265,12 +268,16 @@ export function leadRoutes(deps: AppDeps) {
           ...(body.stage === "lost" ? { nextFollowUpAt: null } : {}),
         } : {}),
         ...(body.ownerId !== undefined ? { ownerId: body.ownerId } : {}),
+        ...(body.winProbability !== undefined ? { winProbability: body.winProbability } : {}),
       }).where(eq(leads.id, id));
       const events = [];
       if (body.stage && body.stage !== lead.stage) events.push({ leadId: id, requestId: lead.requestId, type: "stage" as const, fromStage: lead.stage, toStage: body.stage, actorId: c.var.user.id, note: body.loseReason ?? null });
       if (body.ownerId !== undefined && body.ownerId !== lead.ownerId) events.push({ leadId: id, requestId: lead.requestId, type: "owner" as const, fromOwner: lead.ownerId, toOwner: body.ownerId, actorId: c.var.user.id });
+      if (body.winProbability !== undefined && body.winProbability !== lead.winProbability) {
+        events.push({ leadId: id, requestId: lead.requestId, type: "probability" as const, actorId: c.var.user.id, note: body.winProbability == null ? "cleared" : String(body.winProbability) });
+      }
       await recordLeadEvents(tx, events);
-      await audit(tx, { actorId: c.var.user.id, action: "update", entity: "lead", entityId: id, before: { stage: lead.stage, ownerId: lead.ownerId }, after: body });
+      await audit(tx, { actorId: c.var.user.id, action: "update", entity: "lead", entityId: id, before: { stage: lead.stage, ownerId: lead.ownerId, winProbability: lead.winProbability }, after: body });
       });
       return c.json({ ok: true });
     })
@@ -345,6 +352,32 @@ export function leadRoutes(deps: AppDeps) {
       await db.transaction(async (tx) => {
         await validateAndUnpipelineLead(tx, c.var.user, id, body);
         await unpipelineLead(tx, id, c.var.user.id, { reason: body.reason });
+      });
+      return c.json({ ok: true });
+    })
+
+    /** حذف دائم سرنخ از پایپ‌لاین (توافق‌دارها ممنوع؛ تماس‌ها روی تأمین‌کننده حفظ می‌شوند). */
+    .delete("/:id", async (c) => {
+      const id = c.req.param("id");
+      if (!isUuid(id)) fail(404, "سرنخ پیدا نشد");
+      await db.transaction(async (tx) => {
+        const [lead] = await tx.select().from(leads).where(eq(leads.id, id)).for("update");
+        if (!lead) fail(404, "سرنخ پیدا نشد");
+        if (!can(c.var.user.role, "leads.delete")) {
+          const hadHistory = await leadHistoryExists(tx, id);
+          if (hadHistory) fail(403, "فقط مدیران می‌توانند سرنخ دارای سابقه را حذف دائم کنند؛ از آرشیو استفاده کنید");
+        }
+        const [dealRow] = await tx.select({ id: deals.id }).from(deals).where(eq(deals.leadId, id)).limit(1);
+        if (dealRow) fail(409, "برای این سرنخ توافق ثبت شده است و قابل حذف دائم نیست");
+        await tx.update(callLogs).set({ leadId: null }).where(eq(callLogs.leadId, id));
+        await audit(tx, {
+          actorId: c.var.user.id, action: "delete", entity: "lead", entityId: id,
+          before: {
+            requestId: lead.requestId, supplierId: lead.supplierId, stage: lead.stage,
+            ownerId: lead.ownerId, archivedAt: lead.archivedAt?.toISOString() ?? null,
+          },
+        });
+        await tx.delete(leads).where(eq(leads.id, id));
       });
       return c.json({ ok: true });
     });

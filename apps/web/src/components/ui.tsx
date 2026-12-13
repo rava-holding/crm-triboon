@@ -288,7 +288,7 @@ export type DetailMode = "drawer" | "modal";
 const MODE_KEY = "tb_detail_mode";
 const modeListeners = new Set<() => void>();
 const readMode = (): DetailMode => {
-  try { return localStorage.getItem(MODE_KEY) === "modal" ? "modal" : "drawer"; } catch { return "drawer"; }
+  try { return localStorage.getItem(MODE_KEY) === "drawer" ? "drawer" : "modal"; } catch { return "modal"; }
 };
 let modeCache = readMode();
 export function setDetailMode(m: DetailMode) {
@@ -355,7 +355,7 @@ export function Drawer({ open, onClose, children, wide = false, profile = false 
             animate={{ x: 0, y: 0 }}
             exit={{ x: "100%", y: 0 }}
             transition={{ type: "spring", stiffness: 320, damping: 34 }}
-            className={`fixed inset-y-0 start-0 z-[86] flex w-full flex-col overflow-hidden bg-ink shadow-2xl sm:border-s sm:border-navy/10 max-sm:inset-x-0 max-sm:top-10 max-sm:rounded-t-3xl max-sm:pb-[env(safe-area-inset-bottom)] pe-[max(0.75rem,env(safe-area-inset-left))] ps-[max(0.75rem,env(safe-area-inset-right))] ${profile ? "max-w-[min(680px,100vw)]" : "max-w-[min(460px,100vw)]"}`}
+            className={`fixed inset-y-0 start-0 z-[86] flex w-full flex-col overflow-hidden bg-ink shadow-2xl sm:border-e sm:border-navy/10 max-sm:inset-x-0 max-sm:top-10 max-sm:rounded-t-3xl max-sm:pb-[env(safe-area-inset-bottom)] ${profile ? "max-w-[min(680px,100vw)]" : "max-w-[min(480px,100vw)]"}`}
           >
             {children}
           </motion.aside>
@@ -385,11 +385,24 @@ export function SectionLabel({ children, tone = "mint" }: { children: ReactNode;
   );
 }
 
-export function EmptyHint({ icon, text }: { icon: ReactNode; text: string }) {
-  return (
-    <div className="grid place-items-center gap-2 rounded-2xl border-2 border-dashed border-navy/12 px-4 py-8 text-center">
+export function EmptyHint({ icon, text, onClick, className = "" }: { icon: ReactNode; text: string; onClick?: () => void; className?: string }) {
+  const inner = (
+    <>
       <span className="text-mist/50">{icon}</span>
       <p className="text-[11.5px] font-bold text-mist">{text}</p>
+    </>
+  );
+  if (onClick) {
+    return (
+      <button type="button" onClick={onClick}
+        className={`grid w-full place-items-center gap-2 rounded-2xl border-2 border-dashed border-navy/12 px-4 py-8 text-center transition hover:border-mint/35 hover:bg-mint/[0.04] focus-visible:outline-2 focus-visible:outline-mint ${className}`}>
+        {inner}
+      </button>
+    );
+  }
+  return (
+    <div className={`grid place-items-center gap-2 rounded-2xl border-2 border-dashed border-navy/12 px-4 py-8 text-center ${className}`}>
+      {inner}
     </div>
   );
 }
@@ -550,7 +563,7 @@ function popLeft(r: DOMRect, width: number) {
 
 export type SelectOption = { value: string; label: string; description?: string; avatar?: string };
 
-export function Select({ value, onChange, options, placeholder = "انتخاب کنید", disabled, ariaLabel, pill = false, className = "", iconTrigger, openOnHover = true }: {
+export function Select({ value, onChange, options, placeholder = "انتخاب کنید", disabled, ariaLabel, pill = false, className = "", iconTrigger, openOnHover = false }: {
   value: string;
   onChange: (v: string) => void;
   options: SelectOption[];

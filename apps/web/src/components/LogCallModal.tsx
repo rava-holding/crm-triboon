@@ -110,7 +110,7 @@ function LogCallForm({ target, onClose }: { target: LogCallTarget; onClose: () =
             <div className="mt-2 grid gap-2 rounded-2xl border border-vio/25 bg-vio/[0.05] p-3 sm:grid-cols-[1fr_1fr_auto]">
               <input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="نام (مثلاً: آقای رضایی)" className="field text-[12.5px]" aria-label="نام مخاطب" autoFocus />
               <input value={newPhone} onChange={(e) => setNewPhone(e.target.value)} dir="ltr" inputMode="tel" placeholder="۰۹۱۲…" className="field text-left text-[12.5px]" aria-label="شمارهٔ مخاطب" />
-              <button type="button" disabled={!newName.trim() && !newPhone.trim()} className="btn-triboon px-4 text-[12px] disabled:opacity-50"
+              <button type="button" disabled={!newName.trim() || !newPhone.trim()} className="btn-triboon px-4 text-[12px] disabled:opacity-50"
                 onClick={() => void addContact(newName.trim() || null, newPhone.trim() || null).then(() => { setAdding(false); setNewName(""); setNewPhone(""); }).catch((e) => toast(e instanceof ApiError ? e.message : "اضافه نشد", "danger"))}>افزودن</button>
             </div>
           )}

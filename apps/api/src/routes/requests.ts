@@ -91,7 +91,11 @@ const CreateBody = z.object({
     parentId: z.number().int().positive().nullable().optional(),
   }).optional(),
 });
-const AddLeadsBody = z.object({ supplierIds: z.array(z.string().uuid("شناسه نامعتبر است")).min(1, "حداقل یک تأمین‌کننده انتخاب کنید").max(50) });
+const AddLeadStage = z.enum(["queued", "contacted", "negotiating", "meeting", "draft"]);
+const AddLeadsBody = z.object({
+  supplierIds: z.array(z.string().uuid("شناسه نامعتبر است")).min(1, "حداقل یک تأمین‌کننده انتخاب کنید").max(50),
+  stage: AddLeadStage.optional(),
+});
 
 export const ARCHIVED_MSG = "این نیاز آرشیو شده است؛ ابتدا از آرشیو درش بیاورید";
 
@@ -140,12 +144,12 @@ export const toRequestItem = (r: ReqRow): RequestItemDto => ({
 export type LeadRow = {
   id: string; stage: StageId; supplier_id: string; supplier: string; domain: string | null; request_id: number; request_code: string;
   request_title: string; organization: string | null; owner_id: string | null; owner: string | null; next_follow_up_at: string | null;
-  calls: number; last_call_at: string | null; estimated_value: string | null; lose_reason: string | null;
+  calls: number; last_call_at: string | null; estimated_value: string | null; lose_reason: string | null; win_probability: number | null;
   meeting: { status: MeetingStatus; at: string | null } | null;
 };
 export const LEAD_SELECT = sql`
   select l.id, l.stage, s.id supplier_id, s.name supplier, s.domain, r.id request_id, r.code request_code, r.title request_title,
-         o.name organization, l.owner_id, u.name owner, l.next_follow_up_at, l.lose_reason, r.estimated_value::text,
+         o.name organization, l.owner_id, u.name owner, l.next_follow_up_at, l.lose_reason, l.win_probability, r.estimated_value::text,
          (select count(*)::int from call_logs cl where cl.lead_id = l.id) calls,
          (select max(called_at) from call_logs cl where cl.supplier_id = s.id) last_call_at,
          (select jsonb_build_object('status', m.status, 'at', m.scheduled_at) from lead_meetings m
@@ -159,7 +163,7 @@ export const toLeadCard = (r: LeadRow): LeadCardDto => ({
   id: r.id, stage: r.stage, supplierId: r.supplier_id, supplierName: r.supplier, domain: r.domain,
   requestId: r.request_id, requestCode: r.request_code, requestTitle: r.request_title, organization: r.organization,
   ownerId: r.owner_id, owner: r.owner, nextFollowUpAt: toIso(r.next_follow_up_at), calls: r.calls, lastCallAt: toIso(r.last_call_at),
-  estimatedValue: r.estimated_value ? Number(r.estimated_value) : null, loseReason: r.lose_reason,
+  estimatedValue: r.estimated_value ? Number(r.estimated_value) : null, loseReason: r.lose_reason, winProbability: r.win_probability ?? null,
   meeting: r.meeting ? { status: r.meeting.status, scheduledAt: toIso(r.meeting.at) } : null,
 });
 
@@ -694,13 +698,19 @@ export function requestRoutes(deps: AppDeps) {
       if (known.length !== new Set(body.supplierIds).size) fail(400, "تأمین‌کننده‌ای پیدا نشد");
       const blocked = new Set(known.filter((k) => k.dnc).map((k) => k.id));
       body.supplierIds = body.supplierIds.filter((sid) => !blocked.has(sid));
-      if (!body.supplierIds.length) return c.json({ added: 0, skipped: blocked.size, reactivated: 0, created: 0, skippedActive: 0, skippedDnc: blocked.size }, 201);
+      if (!body.supplierIds.length) {
+        return c.json({ added: 0, skipped: blocked.size, reactivated: 0, created: 0, skippedActive: 0, skippedDnc: blocked.size, leads: [] }, 201);
+      }
       // سرنخ تازه به مسئول نیاز می‌رسد؛ اگر نیاز اساین نشده، به کسی که اضافه می‌کند
       const ownerId = reqRow?.assigneeId ?? c.var.user.id;
+      const stageOnNew = body.stage;
       const outcomes = await db.transaction(async (tx) => {
         const out: { id: string; supplierId: string; created: boolean; reactivated: boolean }[] = [];
         for (const supplierId of body.supplierIds) {
-          const r = await ensureActiveLead(tx, { requestId: id, supplierId, ownerId, actorId: c.var.user.id });
+          const r = await ensureActiveLead(tx, {
+            requestId: id, supplierId, ownerId, actorId: c.var.user.id,
+            ...(stageOnNew && { stageOnNew }),
+          });
           out.push({ ...r, supplierId, created: r.created });
         }
         return out;
@@ -717,7 +727,14 @@ export function requestRoutes(deps: AppDeps) {
       const skippedActive = outcomes.filter((o) => !o.created && !o.reactivated).length;
       const reactivated = outcomes.filter((o) => o.reactivated).length;
       const created = outcomes.filter((o) => o.created).length;
-      return c.json({ added: added.length, skipped: skippedActive + blocked.size, reactivated, created, skippedActive, skippedDnc: blocked.size }, 201);
+      const leadIds = added.map((l) => l.id);
+      const leadRows = leadIds.length
+        ? await db.select({ id: leads.id, supplierId: leads.supplierId, ownerId: leads.ownerId, stage: leads.stage }).from(leads).where(inArray(leads.id, leadIds))
+        : [];
+      return c.json({
+        added: added.length, skipped: skippedActive + blocked.size, reactivated, created, skippedActive, skippedDnc: blocked.size,
+        leads: leadRows.map((l) => ({ id: l.id, supplierId: l.supplierId, ownerId: l.ownerId, stage: l.stage })),
+      }, 201);
     });
 }
 

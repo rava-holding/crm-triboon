@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, CalendarClock, ChevronDown, Search } from "lucide-react";
 import { STAGES, faNum, fmtDate, fmtShort, followUpTone, fmtFollowUp, stageById, type BoardDto, type LeadCardDto, type StageId } from "@triboon/shared";
 import { Avatar, colorFor, EmptyHint } from "./ui";
@@ -115,12 +115,21 @@ function Row({ l, menuOpen, onMenu, onOpen, onMove }: { l: LeadCardDto; menuOpen
   const closedLead = l.stage === "won" || l.stage === "lost";
   const st = stageById(l.stage);
   const overdue = !closedLead && tone === "overdue";
+  const menuWrap = useRef<HTMLTableCellElement>(null);
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onDown = (e: PointerEvent) => { if (e.target instanceof Node && menuWrap.current?.contains(e.target)) return; onMenu(false); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onMenu(false); };
+    window.addEventListener("pointerdown", onDown, true);
+    window.addEventListener("keydown", onKey);
+    return () => { window.removeEventListener("pointerdown", onDown, true); window.removeEventListener("keydown", onKey); };
+  }, [menuOpen, onMenu]);
   return (
     <tr onClick={onOpen} className={`group cursor-pointer transition-colors hover:bg-mint/[0.05] ${closedLead ? "opacity-75" : ""}`}>
       <td className={`border-b border-navy/6 py-2.5 ps-5 pe-3 ${overdue ? "border-s-[3px] border-s-rose-soft/70" : ""}`}>
         <div className="flex items-center gap-2">
           <span className="size-2 shrink-0 rounded-full" style={{ background: st.color }} />
-          <span className="max-w-[210px] truncate text-[12.5px] font-black text-navy-deep" dir="ltr">{l.supplierName}</span>
+          <span className="max-w-[210px] truncate text-[12.5px] font-black text-navy-deep" dir="auto">{l.supplierName}</span>
         </div>
       </td>
       <td className="border-b border-navy/6 px-3 py-2.5">
@@ -131,20 +140,17 @@ function Row({ l, menuOpen, onMenu, onOpen, onMove }: { l: LeadCardDto; menuOpen
       <td className="border-b border-navy/6 px-3 py-2.5">
         {l.owner ? <span className="flex items-center gap-2 text-[11.5px] font-bold text-navy"><Avatar name={l.owner} color={colorFor(l.owner)} size={22} />{l.owner}</span> : <span className="text-[11px] font-bold text-mist">—</span>}
       </td>
-      <td className="relative border-b border-navy/6 px-3 py-2.5" onClick={(e) => e.stopPropagation()}>
+      <td ref={menuWrap} className="relative border-b border-navy/6 px-3 py-2.5" onClick={(e) => e.stopPropagation()}>
         <button onClick={() => onMenu(!menuOpen)} className="rounded-md px-2.5 py-1 text-[10.5px] font-black transition hover:brightness-95" style={{ background: st.soft, color: st.color }}>{st.title}</button>
         {menuOpen && (
-          <>
-            <button className="fixed inset-0 z-20 cursor-default" onClick={() => onMenu(false)} aria-label="بستن" />
-            <div className="glass-strong absolute right-3 top-full z-30 mt-1 w-44 rounded-xl p-1.5">
-              <p className="px-2.5 pb-1 pt-1.5 text-[9px] font-black text-mist">انتقال به…</p>
-              {STAGES.filter((s) => s.id !== l.stage).map((s) => (
-                <button key={s.id} onClick={() => onMove(s.id)} className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-[11px] font-extrabold text-navy transition hover:bg-surface/80">
-                  <span className="size-2 rounded-full" style={{ background: s.color }} /> {s.title}
-                </button>
-              ))}
-            </div>
-          </>
+          <div className="absolute right-3 top-full z-30 mt-1 w-44 rounded-xl border border-navy/14 bg-panel p-1.5 shadow-[0_14px_38px_-10px_rgba(0,0,0,0.45)]">
+            <p className="px-2.5 pb-1 pt-1.5 text-[9px] font-black text-mist">انتقال به…</p>
+            {STAGES.filter((s) => s.id !== l.stage).map((s) => (
+              <button key={s.id} onClick={() => onMove(s.id)} className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-[11px] font-extrabold text-navy transition hover:bg-surface/80">
+                <span className="size-2 rounded-full" style={{ background: s.color }} /> {s.title}
+              </button>
+            ))}
+          </div>
         )}
       </td>
       <td className="border-b border-navy/6 px-3 py-2.5">

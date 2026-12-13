@@ -259,6 +259,8 @@ export const leads = pgTable("leads", {
   archivedAt: timestamp("archived_at", { withTimezone: true }),
   loseReason: text("lose_reason"),
   loseNote: text("lose_note"),
+  /** احتمال موفقیت سرنخ (۰ تا ۱۰۰؛ معمولاً ۲۵، ۵۰، ۷۵، ۹۰ یا null) */
+  winProbability: integer("win_probability"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [
   uniqueIndex("leads_request_supplier_uq").on(t.requestId, t.supplierId),

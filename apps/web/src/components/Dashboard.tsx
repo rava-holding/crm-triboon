@@ -100,7 +100,7 @@ export default function Dashboard() {
                     <Avatar name={l.supplierName} color={st.color} size={36} />
                     <span className="min-w-0 flex-1">
                       <span className="flex min-w-0 items-center gap-2">
-                        <span className="truncate text-[12.5px] font-extrabold text-navy-deep" dir="ltr">{l.supplierName}</span>
+                        <span className="truncate text-[12.5px] font-extrabold text-navy-deep" dir="auto">{l.supplierName}</span>
                         <Chip tone={tone === "overdue" ? "rose" : tone === "today" ? "gold" : "sky"} className="shrink-0 whitespace-nowrap">{fmtFollowUp(at)}</Chip>
                       </span>
                       <span className="mt-0.5 block truncate text-[10.5px] font-bold text-mist">{l.requestTitle}{l.owner ? ` · ${l.owner}` : ""}</span>

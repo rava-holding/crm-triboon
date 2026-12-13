@@ -71,7 +71,7 @@ export function AccountsPage() {
                   <div className="flex min-w-0 items-center gap-3">
                     <span className="grid size-10 shrink-0 place-items-center rounded-xl text-[15px] font-black uppercase text-white" style={{ background: colorFor(r.supplier.name) }}>{initialOf(r.supplier.name)}</span>
                     <div className="min-w-0">
-                      <div className="truncate text-[13px] font-black text-navy-deep" dir="ltr">{r.supplier.name}</div>
+                      <div className="truncate text-right text-[13px] font-black text-navy-deep" dir="auto">{r.supplier.name}</div>
                       <div className="mt-0.5 flex flex-wrap gap-1">
                         {r.summary.openDisputes > 0 && <Chip tone="rose"><ShieldAlert size={10} /> {faNum(r.summary.openDisputes)} مغایرت</Chip>}
                         {r.summary.expiringSoon > 0 && <Chip tone="gold"><CalendarClock size={10} /> {faNum(r.summary.expiringSoon)} در حال انقضا</Chip>}
@@ -171,7 +171,7 @@ export function AccountDetailPage() {
       <section className="glass flex flex-wrap items-center gap-3 rounded-3xl p-4 sm:p-5">
         <span className="grid size-12 place-items-center rounded-2xl text-[19px] font-black uppercase text-white" style={{ background: colorFor(a.supplier.name) }}>{initialOf(a.supplier.name)}</span>
         <div className="min-w-0 flex-1">
-          <h2 className="truncate text-xl font-black text-navy-deep" dir="ltr">{a.supplier.name}</h2>
+          <h2 className="truncate text-right text-xl font-black text-navy-deep" dir="auto">{a.supplier.name}</h2>
           <Link to={`/suppliers/${a.supplier.id}`} className="flex items-center gap-1 text-[11.5px] font-bold text-vio hover:underline"><ExternalLink size={11} /> صفحهٔ تأمین‌کننده و تاریخچهٔ تماس</Link>
         </div>
         {can("accounts.manage") && <button onClick={() => setFacilityForm({})} className="btn-triboon px-4 py-2.5 text-[12px]"><Plus size={14} /> تعهد تازه</button>}

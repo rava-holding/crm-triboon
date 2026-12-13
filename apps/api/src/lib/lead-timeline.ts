@@ -23,6 +23,7 @@ function eventTitle(r: { type: string; from_stage: string | null; to_stage: stri
     case "follow_up": return { title: "تعیین پیگیری", detail: r.note ?? null };
     case "snooze": return { title: "به تعویق پیگیری", detail: r.note ?? null };
     case "contact": return { title: "افزودن مخاطب", detail: r.note ?? null };
+    case "probability": return { title: "تغییر احتمال موفقیت", detail: r.note ?? null };
     default: return { title: r.type, detail: r.note };
   }
 }
@@ -306,6 +307,7 @@ export async function fetchLeadThread(
 
 const matchesFilter = (type: string, src: "system" | "comment", filter: LeadTimelineFilter) => {
   if (filter === "all") return true;
+  if (filter === "content") return src === "comment" || type === "call" || type === "message" || type === "note" || type === "team_note" || type === "meeting";
   if (filter === "team") return src === "comment";
   if (filter === "system") return src === "system";
   if (filter === "call") return type === "call";
