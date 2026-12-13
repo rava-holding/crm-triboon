@@ -3,8 +3,8 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tansta
 import { UserPlus, ArrowRight, Ban, Sparkles, ChevronDown, X, ExternalLink, Handshake, Merge, Pencil, Phone, PhoneCall, Plus, Search, Trash2, Wallet } from "lucide-react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import {
-  CREDIT_LABELS, faNum, normalizeDomain, fmtDate, fmtInput, fmtShort, fmtToman, fmtTime, formatJalali, isoToJalali, parseToman, periodLabel, fmtAgo, fmtFollowUp, stageById,
-  type CreditBalanceDto, type CreditKind, type DealDto, type RequestItemDto, type SupplierDetailDto, type SupplierFiltersDto, type SupplierListDto,
+  CREDIT_LABELS, faNum, normalizeDomain, fmtDate, fmtInput, fmtShort, fmtToman, fmtTime, formatJalali, isoToJalali, parseToman, periodLabel, fmtAgo, fmtFollowUp, stageById, type ActiveStageId,
+  type CreditBalanceDto, type CreditKind, type DealDto, type RequestItemDto, type SupplierDetailDto, type SupplierFiltersDto, type SupplierListDto, type SupplierListItem,
 } from "@triboon/shared";
 import { api, ApiError } from "../lib/api";
 import { OUTCOME_TONE, outcomeLabel } from "../lib/outcomes";
@@ -170,7 +170,7 @@ export function SuppliersPage() {
           <button disabled={page >= pages} onClick={() => setParams((p) => { const n = new URLSearchParams(p); n.set("page", String(page + 1)); return n; })} className="btn-ghost px-4 py-2 disabled:opacity-40">بعدی</button>
         </div>
       )}
-      <Modal open={adding} onClose={() => setAdding(false)} wide>{adding && <AddSupplierForm onDone={(id) => { setAdding(false); navigate(`/suppliers/${id}`); }} />}</Modal>
+      <Modal open={adding} onClose={() => setAdding(false)} wide>{adding && <AddSupplierForm onDone={({ supplierId }) => { setAdding(false); navigate(`/suppliers/${supplierId}`); }} />}</Modal>
     </div>
   );
 }
@@ -543,7 +543,164 @@ function ConsumeButton({ supplierId, kind, max }: { supplierId: string; kind: Cr
 type DraftContact = { name: string; role: string; phone: string; channel: "tel" | "whatsapp" };
 const emptyContact = (): DraftContact => ({ name: "", role: "", phone: "", channel: "tel" });
 
-export function AddSupplierForm({ onDone, initialRequestId }: { onDone: (id: string) => void; initialRequestId?: number | null }) {
+export type AddSupplierDone = { supplierId: string; leadId?: string; requestId?: number };
+
+type AddLeadsResponse = {
+  added: number;
+  skipped: number;
+  skippedActive: number;
+  skippedDnc: number;
+  leads: { id: string; supplierId: string; ownerId: string; stage: string }[];
+};
+
+const PIPELINE_LOOKUP_LIMIT = 8;
+
+/** جست‌وجوی تأمین‌کنندهٔ موجود — فقط مودال پایپ‌لاین */
+function SupplierNamePipelineLookup({
+  name,
+  onNameChange,
+  selected,
+  onSelect,
+  onClear,
+  error,
+}: {
+  name: string;
+  onNameChange: (v: string) => void;
+  selected: SupplierListItem | null;
+  onSelect: (s: SupplierListItem) => void;
+  onClear: () => void;
+  error?: string;
+}) {
+  const wrap = useRef<HTMLDivElement>(null);
+  const [open, setOpen] = useState(false);
+  const [dq, setDq] = useState(name);
+  const [debounced, setDebounced] = useState("");
+
+  useEffect(() => setDq(name), [name]);
+  useEffect(() => {
+    const t = setTimeout(() => setDebounced(dq.trim()), 300);
+    return () => clearTimeout(t);
+  }, [dq]);
+
+  useEffect(() => {
+    if (!open) return;
+    const down = (e: MouseEvent) => { if (!wrap.current?.contains(e.target as Node)) setOpen(false); };
+    const key = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
+    document.addEventListener("mousedown", down);
+    document.addEventListener("keydown", key);
+    return () => { document.removeEventListener("mousedown", down); document.removeEventListener("keydown", key); };
+  }, [open]);
+
+  const found = useQuery({
+    queryKey: ["suppliers", "pipeline-name", debounced],
+    queryFn: () => api<SupplierListDto>(`/suppliers?q=${encodeURIComponent(debounced)}`),
+    enabled: debounced.length >= 2 && !selected,
+    staleTime: 10_000,
+  });
+  const hits = (found.data?.items ?? []).slice(0, PIPELINE_LOOKUP_LIMIT);
+  const showList = open && !selected && debounced.length >= 2 && (found.isFetching || hits.length > 0);
+
+  if (selected) {
+    return (
+      <div className="rounded-2xl border border-vio/25 bg-vio/8 px-3.5 py-3">
+        <p className="text-[11px] font-black text-vio">متصل به تأمین‌کنندهٔ موجود</p>
+        <p className="mt-1 text-[13px] font-black text-navy-deep">{selected.name}</p>
+        <p className="mt-0.5 text-[10.5px] font-bold text-mist">
+          {[selected.domain, selected.city, selected.phone].filter(Boolean).join(" · ")}
+        </p>
+        <div className="mt-2.5 flex flex-wrap items-center gap-2">
+          <Link to={`/suppliers/${selected.id}`} className="text-[11px] font-extrabold text-vio underline">باز کردن پرونده</Link>
+          <button type="button" onClick={onClear} className="text-[11px] font-extrabold text-mist underline hover:text-navy-deep">تأمین‌کنندهٔ دیگر</button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div ref={wrap} className="relative space-y-0">
+      <Field label="نام تأمین‌کننده" required error={error}>
+        <input
+          value={dq}
+          onChange={(e) => { onNameChange(e.target.value); setDq(e.target.value); setOpen(true); }}
+          onFocus={() => setOpen(true)}
+          className="field"
+          autoFocus
+          placeholder="مثلاً فروشگاه گل‌های ایران"
+          autoComplete="off"
+          role="combobox"
+          aria-expanded={showList}
+          aria-haspopup="listbox"
+        />
+      </Field>
+      {showList && (
+        <ul role="listbox" className="absolute inset-x-0 top-full z-20 mt-1 max-h-52 overflow-y-auto rounded-2xl border border-navy/12 bg-panel py-1 shadow-lg">
+          {found.isFetching && hits.length === 0 && (
+            <li className="px-3 py-2 text-[11px] font-bold text-mist">در حال جست‌وجو…</li>
+          )}
+          {!found.isFetching && hits.length === 0 && (
+            <li className="px-3 py-2 text-[11px] font-bold text-mist">تأمین‌کننده‌ای پیدا نشد — می‌توانید جدید ثبت کنید</li>
+          )}
+          {hits.map((s) => {
+            const sub = [s.domain, s.city, s.phone].filter(Boolean).join(" · ");
+            const dnc = s.doNotContact;
+            return (
+              <li key={s.id} role="option" aria-disabled={dnc}>
+                {dnc ? (
+                  <HoverTip text="تماس نگیرید — به پایپ‌لاین اضافه نمی‌شود">
+                    <div className="flex cursor-not-allowed items-center justify-between gap-2 px-3 py-2 opacity-55">
+                      <div className="min-w-0 text-start">
+                        <div className="truncate text-[12px] font-black text-navy-deep">{s.name}</div>
+                        {sub && <div className="truncate text-[10px] font-bold text-mist" dir="ltr">{sub}</div>}
+                      </div>
+                      <span className="shrink-0 rounded-full bg-rose-soft/15 px-2 py-0.5 text-[9px] font-black text-rose-deep">تماس نگیرید</span>
+                    </div>
+                  </HoverTip>
+                ) : (
+                  <button
+                    type="button"
+                    className="flex w-full items-center gap-2 px-3 py-2 text-start transition hover:bg-surface/80"
+                    onClick={() => { onSelect(s); setOpen(false); onNameChange(s.name); setDq(s.name); }}
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate text-[12px] font-black text-navy-deep">{s.name}</div>
+                      {sub && <div className="truncate text-[10px] font-bold text-mist" dir="ltr">{sub}</div>}
+                    </div>
+                  </button>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+async function postRequestLeads(requestId: string, supplierId: string, stage?: ActiveStageId): Promise<AddLeadsResponse> {
+  return api<AddLeadsResponse>(`/requests/${requestId}/leads`, {
+    method: "POST",
+    body: { supplierIds: [supplierId], ...(stage ? { stage } : {}) },
+  });
+}
+
+function assertLeadsAdded(res: AddLeadsResponse) {
+  if (res.added > 0 && res.leads.length) return;
+  if (res.skippedDnc > 0) throw new ApiError(409, "تماس نگیرید برای این تأمین‌کننده فعال است");
+  if (res.skippedActive > 0) throw new ApiError(409, "این تأمین‌کننده از قبل در پایپ‌لاین این نیاز است");
+  throw new ApiError(409, "سرنخ به پایپ‌لاین اضافه نشد");
+}
+
+export function AddSupplierForm({
+  onDone,
+  initialRequestId,
+  initialStage = "queued",
+  pipelineMode,
+}: {
+  onDone: (result: AddSupplierDone) => void;
+  initialRequestId?: number | null;
+  initialStage?: ActiveStageId;
+  pipelineMode?: boolean;
+}) {
   const qc = useQueryClient();
   const { toast } = useApp();
   const me = useMe();
@@ -555,6 +712,7 @@ export function AddSupplierForm({ onDone, initialRequestId }: { onDone: (id: str
   const [people, setPeople] = useState<DraftContact[]>(saved?.people?.length ? saved.people : [emptyContact()]);
   const [prods, setProds] = useState<ProductLite[]>(saved?.prods ?? []);
   const [requestId, setRequestId] = useState(initialRequestId ? String(initialRequestId) : (saved?.requestId ?? ""));
+  const [selectedExisting, setSelectedExisting] = useState<SupplierListItem | null>(null);
   const [restored, setRestored] = useState(!!saved);
   const blank = !f.name.trim() && !f.domain.trim() && !f.city.trim() && !f.notes.trim() && people.every((c) => !c.name.trim() && !c.phone.trim() && !c.role.trim()) && prods.length === 0;
   useDraftSave(draftKey, { f, people, requestId, prods } satisfies Draft, blank);
@@ -575,8 +733,20 @@ export function AddSupplierForm({ onDone, initialRequestId }: { onDone: (id: str
   const reqs = useQuery({ queryKey: ["requests", "pipeline-picker"], queryFn: () => api<RequestItemDto[]>("/requests?status=active&limit=200"), staleTime: 60_000 });
 
   const filled = people.filter((c) => c.name.trim() || c.phone.trim());
+  const needRequired = !!pipelineMode;
+  const needLocked = pipelineMode && !!initialRequestId;
+  const stageTitle = stageById(initialStage).title;
+
+  const linkExisting = !!(pipelineMode && selectedExisting);
+
   const save = useMutation({
     mutationFn: async () => {
+      if (needRequired && !requestId) throw new ApiError(400, "نیاز را انتخاب کنید");
+      if (linkExisting && selectedExisting) {
+        const added = await postRequestLeads(requestId, selectedExisting.id, initialStage);
+        assertLeadsAdded(added);
+        return { supplierId: selectedExisting.id, leadId: added.leads[0]?.id, requestId: Number(requestId), linked: true as const };
+      }
       const r = await api<{ id: string }>("/suppliers", {
         method: "POST",
         body: {
@@ -585,16 +755,35 @@ export function AddSupplierForm({ onDone, initialRequestId }: { onDone: (id: str
           ...(prods.length && { productIds: prods.map((p) => p.id) }),
         },
       });
-      if (requestId) await api(`/requests/${requestId}/leads`, { method: "POST", body: { supplierIds: [r.id] } });
-      return r;
+      let leadId: string | undefined;
+      if (requestId) {
+        const added = await postRequestLeads(requestId, r.id, pipelineMode ? initialStage : undefined);
+        if (pipelineMode) assertLeadsAdded(added);
+        leadId = added.leads?.[0]?.id;
+      }
+      return { supplierId: r.id, leadId, requestId: requestId ? Number(requestId) : undefined, linked: false as const };
     },
     onSuccess: (r) => {
       clearDraft(draftKey);
+      setSelectedExisting(null);
       for (const k of ["suppliers", "leads", "requests", "contacts"]) qc.invalidateQueries({ queryKey: [k] });
-      toast(requestId ? "تأمین‌کننده افزوده و به پایپ‌لاین نیاز اضافه شد" : "تأمین‌کننده افزوده شد", "success");
-      onDone(r.id);
+      const msg = r.linked
+        ? `به پایپ‌لاین در مرحلهٔ «${stageTitle}» وصل شد`
+        : r.requestId
+          ? pipelineMode
+            ? `تأمین‌کننده در مرحلهٔ «${stageTitle}» اضافه شد`
+            : "تأمین‌کننده افزوده و به پایپ‌لاین نیاز اضافه شد"
+          : "تأمین‌کننده افزوده شد";
+      toast(msg, "success");
+      onDone(r);
     },
-    onError: (e) => setErr(e instanceof ApiError ? e : new ApiError(0, "ثبت نشد")),
+    onError: (e) => {
+      const ae = e instanceof ApiError ? e : new ApiError(0, "ثبت نشد");
+      setErr(ae);
+      if (pipelineMode && (ae.status === 409 || ae.message.includes("پایپ‌لاین") || ae.message.includes("تماس نگیرید"))) {
+        toast(ae.message, "danger");
+      }
+    },
   });
   const phoneErr = (i: number) => err?.fields?.[`contacts.${i}.phone`];
 
@@ -602,7 +791,11 @@ export function AddSupplierForm({ onDone, initialRequestId }: { onDone: (id: str
     <form className="space-y-5" onSubmit={(e) => { e.preventDefault(); setErr(null); save.mutate(); }}>
       <div className="pe-10">
         <h3 className="text-[15px] font-black text-navy-deep">افزودن تأمین‌کننده</h3>
-        <p className="mt-0.5 text-[11px] font-bold text-mist">فقط نام لازم است؛ هرچه بیشتر بدانید، امتیازدهی و پیگیری دقیق‌تر می‌شود.</p>
+        <p className="mt-0.5 text-[11px] font-bold text-mist">
+          {pipelineMode
+            ? "نام را تایپ کنید؛ اگر در سیستم بود مستقیم به پایپ‌لاین وصل می‌شود."
+            : "فقط نام لازم است؛ هرچه بیشتر بدانید، امتیازدهی و پیگیری دقیق‌تر می‌شود."}
+        </p>
       </div>
       {restored && (
         <div role="status" className="flex items-center gap-3 rounded-xl bg-gold/10 px-3 py-2 text-[11.5px] font-bold text-gold-deep">
@@ -613,24 +806,43 @@ export function AddSupplierForm({ onDone, initialRequestId }: { onDone: (id: str
 
       <fieldset className="space-y-3.5">
         <legend className="mb-1 text-[11px] font-black text-vio">مشخصات شرکت</legend>
-        <Field label="نام" required error={err?.fields?.name}><input value={f.name} onChange={(e) => set("name", e.target.value)} className="field" autoFocus placeholder="مثلاً فروشگاه گل‌های ایران" /></Field>
-        <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="دامنهٔ وب‌سایت" hint="اختیاری" error={err?.fields?.domain && err.status !== 409 ? err.fields.domain : undefined}>
-            <input value={f.domain} onChange={(e) => set("domain", e.target.value)} dir="ltr" className="field text-left" placeholder="example.ir" />
-          </Field>
-          <Field label="شهر" hint="اختیاری"><input value={f.city} onChange={(e) => set("city", e.target.value)} className="field" placeholder="مثلاً تهران" /></Field>
-        </div>
-        {existing && (
+        {pipelineMode ? (
+          <SupplierNamePipelineLookup
+            name={f.name}
+            onNameChange={(v) => { set("name", v); if (selectedExisting) setSelectedExisting(null); }}
+            selected={selectedExisting}
+            onSelect={setSelectedExisting}
+            onClear={() => { setSelectedExisting(null); set("name", ""); }}
+            error={err?.fields?.name}
+          />
+        ) : (
+          <Field label="نام تأمین‌کننده" required error={err?.fields?.name}><input value={f.name} onChange={(e) => set("name", e.target.value)} className="field" autoFocus placeholder="مثلاً فروشگاه گل‌های ایران" /></Field>
+        )}
+        {!linkExisting && (
+          <div className={`grid gap-3 ${pipelineMode ? "" : "sm:grid-cols-2"}`}>
+            <Field label="دامنهٔ وب‌سایت" hint="اختیاری" error={err?.fields?.domain && err.status !== 409 ? err.fields.domain : undefined}>
+              <input value={f.domain} onChange={(e) => set("domain", e.target.value)} dir="ltr" className="field text-left" placeholder="example.ir" />
+            </Field>
+            {!pipelineMode && (
+              <Field label="شهر" hint="اختیاری"><input value={f.city} onChange={(e) => set("city", e.target.value)} className="field" placeholder="مثلاً تهران" /></Field>
+            )}
+          </div>
+        )}
+        {!linkExisting && existing && (
           <p role="alert" className="flex flex-wrap items-center gap-x-2 rounded-xl bg-gold/12 px-3 py-2 text-[11.5px] font-bold text-gold-deep">
             این دامنه قبلاً با نام «{existing.name}» ثبت شده است.
             <Link to={`/suppliers/${existing.id}`} className="underline">باز کردن تأمین‌کنندهٔ موجود</Link>
           </p>
         )}
-        <Field label="محصولات" hint="اختیاری؛ امتیاز «تطابق محصول» در کشف از همین‌ها می‌آید"><ProductPicker value={prods} onChange={setProds} /></Field>
-        <Field label="یادداشت" hint="اختیاری"><textarea value={f.notes} onChange={(e) => set("notes", e.target.value)} rows={2} className="field resize-none" placeholder="چه محصولی دارد؟ از کجا معرفی شده؟" /></Field>
+        {!pipelineMode && (
+          <Field label="محصولات" hint="اختیاری؛ امتیاز «تطابق محصول» در کشف از همین‌ها می‌آید"><ProductPicker value={prods} onChange={setProds} /></Field>
+        )}
+        {!pipelineMode && (
+          <Field label="یادداشت" hint="اختیاری"><textarea value={f.notes} onChange={(e) => set("notes", e.target.value)} rows={2} className="field resize-none" placeholder="چه محصولی دارد؟ از کجا معرفی شده؟" /></Field>
+        )}
       </fieldset>
 
-      <fieldset className="space-y-2.5">
+      {!linkExisting && <fieldset className="space-y-2.5">
         <legend className="mb-1 flex w-full items-center justify-between text-[11px] font-black text-vio">
           <span>مخاطب‌ها</span>
           <button type="button" onClick={() => setPeople((l) => (l.length < 10 ? [...l, emptyContact()] : l))} className="inline-flex items-center gap-1 rounded-full bg-vio/8 px-2.5 py-1 text-[10.5px] font-extrabold text-vio transition hover:bg-vio/14"><Plus size={12} /> مخاطب دیگر</button>
@@ -652,18 +864,44 @@ export function AddSupplierForm({ onDone, initialRequestId }: { onDone: (id: str
             {phoneErr(i) && <p role="alert" className="mt-1.5 text-[11px] font-bold text-rose-deep">شمارهٔ این مخاطب معتبر نیست</p>}
           </div>
         ))}
-      </fieldset>
+      </fieldset>}
 
       <fieldset className="space-y-1.5">
         <legend className="mb-1 text-[11px] font-black text-vio">افزودن به پایپ‌لاین</legend>
-        <UiSelect value={requestId} onChange={setRequestId} ariaLabel="نیاز" placeholder="بدون نیاز (فقط ثبت در فهرست)"
-          options={[{ value: "", label: "بدون نیاز (فقط ثبت در فهرست)" }, ...(reqs.data ?? []).map((r) => ({ value: String(r.id), label: r.title }))]} />
-        <p className="text-[10.5px] font-bold text-mist">با انتخاب نیاز، تأمین‌کننده مستقیم در مرحلهٔ «جدید» همان نیاز قرار می‌گیرد.</p>
+        <Field label="نیاز" required={needRequired} optional={!needRequired} error={needRequired && !requestId && err?.message === "نیاز را انتخاب کنید" ? err.message : undefined}>
+          <UiSelect
+            value={requestId}
+            onChange={setRequestId}
+            ariaLabel="نیاز"
+            placeholder={needRequired ? "نیاز را انتخاب کنید" : "بدون نیاز (فقط ثبت در فهرست)"}
+            disabled={needLocked}
+            options={[
+              ...(!needRequired ? [{ value: "", label: "بدون نیاز (فقط ثبت در فهرست)" }] : []),
+              ...(reqs.data ?? []).map((r) => ({ value: String(r.id), label: r.title })),
+            ]}
+          />
+        </Field>
+        <p className="text-[10.5px] font-bold text-mist">
+          {pipelineMode
+            ? linkExisting
+              ? `با تأیید، همان تأمین‌کننده در مرحلهٔ «${stageTitle}» روی تخته ظاهر می‌شود.`
+              : `با ثبت، سرنخ در مرحلهٔ «${stageTitle}» همان نیاز روی تخته پایپ‌لاین ظاهر می‌شود.`
+            : "با انتخاب نیاز، تأمین‌کننده مستقیم در مرحلهٔ «در صف تماس» همان نیاز قرار می‌گیرد."}
+        </p>
       </fieldset>
 
       {err && !err.fields?.name && !Object.keys(err.fields ?? {}).some((k) => k.startsWith("contacts.")) && !err.fields?.phone && <p role="alert" className="rounded-xl bg-rose-soft/10 px-3 py-2 text-[11.5px] font-bold text-rose-deep">{err.message}{err.status === 409 && err.fields?.domain && <Link to={`/suppliers/${err.fields.domain}`} className="ms-2 underline">باز کردن</Link>}</p>}
       <FormActions>
-        <button disabled={save.isPending || f.name.trim().length < 2 || !!existing} className="btn-triboon flex-1 justify-center py-3 text-[13px] disabled:opacity-50">{save.isPending ? "در حال ثبت…" : "ثبت تأمین‌کننده"}</button>
+        <button
+          disabled={
+            save.isPending
+            || (needRequired && !requestId)
+            || (linkExisting ? !selectedExisting : f.name.trim().length < 2 || !!existing)
+          }
+          className="btn-triboon flex-1 justify-center py-3 text-[13px] disabled:opacity-50"
+        >
+          {save.isPending ? "در حال ثبت…" : pipelineMode ? "افزودن به پایپ‌لاین" : "ثبت تأمین‌کننده"}
+        </button>
       </FormActions>
     </form>
   );

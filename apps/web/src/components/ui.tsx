@@ -385,11 +385,24 @@ export function SectionLabel({ children, tone = "mint" }: { children: ReactNode;
   );
 }
 
-export function EmptyHint({ icon, text }: { icon: ReactNode; text: string }) {
-  return (
-    <div className="grid place-items-center gap-2 rounded-2xl border-2 border-dashed border-navy/12 px-4 py-8 text-center">
+export function EmptyHint({ icon, text, onClick, className = "" }: { icon: ReactNode; text: string; onClick?: () => void; className?: string }) {
+  const inner = (
+    <>
       <span className="text-mist/50">{icon}</span>
       <p className="text-[11.5px] font-bold text-mist">{text}</p>
+    </>
+  );
+  if (onClick) {
+    return (
+      <button type="button" onClick={onClick}
+        className={`grid w-full place-items-center gap-2 rounded-2xl border-2 border-dashed border-navy/12 px-4 py-8 text-center transition hover:border-mint/35 hover:bg-mint/[0.04] focus-visible:outline-2 focus-visible:outline-mint ${className}`}>
+        {inner}
+      </button>
+    );
+  }
+  return (
+    <div className={`grid place-items-center gap-2 rounded-2xl border-2 border-dashed border-navy/12 px-4 py-8 text-center ${className}`}>
+      {inner}
     </div>
   );
 }

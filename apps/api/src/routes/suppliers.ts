@@ -147,10 +147,10 @@ export function supplierRoutes(deps: AppDeps) {
 
       const [{ total }] = await db.execute<{ total: number }>(sql`select count(*)::int total from suppliers s ${cond}`);
       const rows = await db.execute<{
-        id: string; name: string; domain: string | null; do_not_contact: boolean; is_partner: boolean; yek: boolean; tri: boolean;
+        id: string; name: string; domain: string | null; city: string | null; do_not_contact: boolean; is_partner: boolean; yek: boolean; tri: boolean;
         calls: number; answered: number; last_at: string | null; products: string[]; phone: string | null; contacts: number; deals: number;
       }>(sql`
-        select s.id, s.name, s.domain, s.do_not_contact, (s.partner_info is not null) is_partner, ${YEK} yek, ${TRI} tri,
+        select s.id, s.name, s.domain, s.city, s.do_not_contact, (s.partner_info is not null) is_partner, ${YEK} yek, ${TRI} tri,
                coalesce(k.calls, 0) calls, coalesce(k.answered, 0) answered, k.last_at,
                array(select p.name from supplier_products sp join products p on p.id = sp.product_id
                      where sp.supplier_id = s.id order by p.name limit 3) products,
@@ -169,7 +169,7 @@ export function supplierRoutes(deps: AppDeps) {
       return c.json({
         total, page, pageSize: PAGE_SIZE,
         items: rows.map((r) => ({
-          id: r.id, name: r.name, domain: r.domain, doNotContact: r.do_not_contact, isPartner: r.is_partner, barterWith: barterWith(r.tri, r.yek),
+          id: r.id, name: r.name, domain: r.domain, city: r.city, doNotContact: r.do_not_contact, isPartner: r.is_partner, barterWith: barterWith(r.tri, r.yek),
           calls: r.calls, answered: r.answered, lastCallAt: toIso(r.last_at),
           products: r.products, phone: r.phone ? formatPhone(r.phone) : null, phoneRaw: r.phone, contacts: r.contacts, deals: r.deals,
         })),

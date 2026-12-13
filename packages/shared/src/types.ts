@@ -72,6 +72,7 @@ export interface SupplierListItem {
   id: string;
   name: string;
   domain: string | null;
+  city?: string | null;
   doNotContact: boolean;
   isPartner: boolean;
   /** قبلاً با کدام سازمان‌ها تهاتر شده (خالی = سابقه ندارد) */
