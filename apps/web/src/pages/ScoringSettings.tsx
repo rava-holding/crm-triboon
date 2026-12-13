@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronDown, Copy, FlaskConical, Globe, Layers, Lock, Plus, Save, Star, Trash2, Undo2 } from "lucide-react";
 import {
@@ -151,7 +151,6 @@ function ProfileEditor({ profile, catalog, canEdit, onSaved }: { profile: Scorin
 
   const addKind = (kind: CriterionKind) => patch({ criteria: [...cfg.criteria, makeCriterion(kind)] });
   const addPreset = (key: string) => { const p = catalog.presets.find((x) => x.key === key); if (p) patch({ criteria: [...cfg.criteria, { ...p.criterion, id: makeCriterion("keyword").id }], ...(p.criterion.kind === "site_signal" || p.criterion.params.scopes?.includes("site") ? { fetchSites: true } : {}) }); };
-  const [addOpen, setAddOpen] = useState(false);
   const bonusTotal = cfg.criteria.filter((c) => c.enabled && c.mode === "bonus").reduce((n, c) => n + c.weight, 0);
 
   return (
@@ -169,20 +168,7 @@ function ProfileEditor({ profile, catalog, canEdit, onSaved }: { profile: Scorin
           <h3 className="text-[14px] font-black text-navy-deep">معیارهای امتیاز</h3>
           <span className="text-[10.5px] font-bold text-mist">وزن‌ها نسبی‌اند؛ مجموعشان لازم نیست ۱۰۰ باشد، خودکار به درصد تبدیل می‌شود.</span>
           {canEdit && (
-            <div className="relative ms-auto">
-              <button onClick={() => setAddOpen((o) => !o)} className="btn-triboon px-4 py-2 text-[12px]"><Plus size={14} /> افزودن معیار <ChevronDown size={13} /></button>
-              {addOpen && (
-                <>
-                  <button className="fixed inset-0 z-20 cursor-default" onClick={() => setAddOpen(false)} aria-label="بستن" />
-                  <div className="glass-strong scroll-thin absolute left-0 top-full z-30 mt-2 max-h-96 w-72 overflow-y-auto rounded-2xl p-2">
-                    <p className="px-2 pb-1 pt-1 text-[9.5px] font-black text-mist">نمونه‌های آماده</p>
-                    {catalog.presets.map((p) => <button key={p.key} onClick={() => { addPreset(p.key); setAddOpen(false); }} className="block w-full rounded-lg px-2.5 py-1.5 text-start text-[11.5px] font-extrabold text-navy hover:bg-surface/80">{p.title}</button>)}
-                    <p className="px-2 pb-1 pt-3 text-[9.5px] font-black text-mist">از نوع معیار</p>
-                    {catalog.kinds.map((k) => <button key={k.kind} onClick={() => { addKind(k.kind); setAddOpen(false); }} className="block w-full rounded-lg px-2.5 py-1.5 text-start hover:bg-surface/80"><span className="text-[11.5px] font-extrabold text-navy">{k.label}</span><span className="block text-[9.5px] font-bold leading-4 text-mist">{k.hint}</span></button>)}
-                  </div>
-                </>
-              )}
-            </div>
+            <AddCriterionMenu catalog={catalog} onPreset={addPreset} onKind={addKind} />
           )}
         </header>
 
@@ -433,7 +419,7 @@ function Lab({ cfg }: { cfg: ScoringConfig }) {
               <li key={r.supplierId} className="light-inset rounded-2xl p-3">
                 <button className="flex w-full items-center gap-3 text-start" onClick={() => setOpen(open === r.supplierId ? null : r.supplierId)}>
                   <ScoreRing score={r.score} size={40} stroke={3.5} />
-                  <span className="min-w-0 flex-1"><span className="block truncate text-[12.5px] font-black text-navy-deep" dir="ltr">{r.name}</span><span className="text-[10.5px] font-bold text-mist">{r.calls ? `${faNum(r.answered)} از ${faNum(r.calls)} تماس پاسخ` : "بدون سابقهٔ تماس"}{r.deals ? ` · ${faNum(r.deals)} توافق` : ""}</span></span>
+                  <span className="min-w-0 flex-1"><span className="block truncate text-right text-[12.5px] font-black text-navy-deep" dir="auto">{r.name}</span><span className="text-[10.5px] font-bold text-mist">{r.calls ? `${faNum(r.answered)} از ${faNum(r.calls)} تماس پاسخ` : "بدون سابقهٔ تماس"}{r.deals ? ` · ${faNum(r.deals)} توافق` : ""}</span></span>
                   <ChevronDown size={14} className={`text-mist transition-transform ${open === r.supplierId ? "rotate-180" : ""}`} />
                 </button>
                 {open === r.supplierId && (
@@ -447,5 +433,37 @@ function Lab({ cfg }: { cfg: ScoringConfig }) {
         )
       )}
     </section>
+  );
+}
+
+function AddCriterionMenu({
+  catalog, onPreset, onKind,
+}: {
+  catalog: { presets: { key: string; title: string }[]; kinds: { kind: CriterionKind; label: string; hint: string }[] };
+  onPreset: (key: string) => void;
+  onKind: (kind: CriterionKind) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const wrap = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: PointerEvent) => { if (e.target instanceof Node && wrap.current?.contains(e.target)) return; setOpen(false); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
+    window.addEventListener("pointerdown", onDown, true);
+    window.addEventListener("keydown", onKey);
+    return () => { window.removeEventListener("pointerdown", onDown, true); window.removeEventListener("keydown", onKey); };
+  }, [open]);
+  return (
+    <div ref={wrap} className="relative ms-auto">
+      <button type="button" onClick={() => setOpen((o) => !o)} className="btn-triboon px-4 py-2 text-[12px]"><Plus size={14} /> افزودن معیار <ChevronDown size={13} /></button>
+      {open && (
+        <div className="scroll-thin absolute left-0 top-full z-30 mt-2 max-h-96 w-72 overflow-y-auto rounded-2xl border border-navy/14 bg-panel p-2 shadow-[0_14px_38px_-10px_rgba(0,0,0,0.45)]">
+          <p className="px-2 pb-1 pt-1 text-[9.5px] font-black text-mist">نمونه‌های آماده</p>
+          {catalog.presets.map((p) => <button key={p.key} type="button" onClick={() => { onPreset(p.key); setOpen(false); }} className="block w-full rounded-lg px-2.5 py-1.5 text-start text-[11.5px] font-extrabold text-navy hover:bg-surface/80">{p.title}</button>)}
+          <p className="px-2 pb-1 pt-3 text-[9.5px] font-black text-mist">از نوع معیار</p>
+          {catalog.kinds.map((k) => <button key={k.kind} type="button" onClick={() => { onKind(k.kind); setOpen(false); }} className="block w-full rounded-lg px-2.5 py-1.5 text-start hover:bg-surface/80"><span className="text-[11.5px] font-extrabold text-navy">{k.label}</span><span className="block text-[9.5px] font-bold leading-4 text-mist">{k.hint}</span></button>)}
+        </div>
+      )}
+    </div>
   );
 }

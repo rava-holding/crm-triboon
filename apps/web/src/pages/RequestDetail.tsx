@@ -268,7 +268,7 @@ export default function RequestDetailPage() {
                 return (
                   <div key={l.id} className="light-inset flex flex-wrap items-center gap-2.5 rounded-2xl p-3">
                     <button onClick={() => setOpenLead(l.id)} className="min-w-0 flex-1 text-start">
-                      <div className="truncate text-[12.5px] font-extrabold text-navy-deep" dir="ltr">{l.supplierName}</div>
+                      <div className="truncate text-right text-[12.5px] font-extrabold text-navy-deep" dir="auto">{l.supplierName}</div>
                       <div className="mt-0.5 flex items-center gap-1.5 text-[10.5px] font-bold text-mist">
                         <PhoneCall size={10} /> {faNum(l.calls)} تماس{l.lastCallAt && ` · آخرین ${fmtAgo(l.lastCallAt)}`}
                         {l.nextFollowUpAt && ` · پیگیری ${fmtFollowUp(new Date(l.nextFollowUpAt))}`}
@@ -301,7 +301,7 @@ export default function RequestDetailPage() {
               {timelineShown.map((t, i) => (
                 <li key={i} className={`relative pr-6 ${t.important ? "" : "opacity-75"}`}>
                   <span className={`absolute right-0 top-1 size-[15px] rounded-full border bg-panel ${t.kind === "call" ? "border-vio/40" : t.important ? "border-mint/40" : "border-navy/20"}`} />
-                  <p className="text-[11.5px] font-bold leading-5 text-navy" dir="auto">{t.supplier && <b className="text-navy-deep" dir="ltr">{t.supplier} — </b>}{t.text}</p>
+                  <p className="text-[11.5px] font-bold leading-5 text-navy" dir="auto">{t.supplier && <b className="text-navy-deep" dir="auto">{t.supplier} — </b>}{t.text}</p>
                   <p className="mt-0.5 text-[9.5px] font-bold text-mist">{fmtDate(new Date(t.at))} · {fmtTime(new Date(t.at))}{t.by ? ` · ${t.by}` : ""}{t.via === "mcp" ? " · از طریق MCP" : ""}</p>
                 </li>
               ))}

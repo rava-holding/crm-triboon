@@ -144,12 +144,12 @@ export const toRequestItem = (r: ReqRow): RequestItemDto => ({
 export type LeadRow = {
   id: string; stage: StageId; supplier_id: string; supplier: string; domain: string | null; request_id: number; request_code: string;
   request_title: string; organization: string | null; owner_id: string | null; owner: string | null; next_follow_up_at: string | null;
-  calls: number; last_call_at: string | null; estimated_value: string | null; lose_reason: string | null;
+  calls: number; last_call_at: string | null; estimated_value: string | null; lose_reason: string | null; win_probability: number | null;
   meeting: { status: MeetingStatus; at: string | null } | null;
 };
 export const LEAD_SELECT = sql`
   select l.id, l.stage, s.id supplier_id, s.name supplier, s.domain, r.id request_id, r.code request_code, r.title request_title,
-         o.name organization, l.owner_id, u.name owner, l.next_follow_up_at, l.lose_reason, r.estimated_value::text,
+         o.name organization, l.owner_id, u.name owner, l.next_follow_up_at, l.lose_reason, l.win_probability, r.estimated_value::text,
          (select count(*)::int from call_logs cl where cl.lead_id = l.id) calls,
          (select max(called_at) from call_logs cl where cl.supplier_id = s.id) last_call_at,
          (select jsonb_build_object('status', m.status, 'at', m.scheduled_at) from lead_meetings m
@@ -163,7 +163,7 @@ export const toLeadCard = (r: LeadRow): LeadCardDto => ({
   id: r.id, stage: r.stage, supplierId: r.supplier_id, supplierName: r.supplier, domain: r.domain,
   requestId: r.request_id, requestCode: r.request_code, requestTitle: r.request_title, organization: r.organization,
   ownerId: r.owner_id, owner: r.owner, nextFollowUpAt: toIso(r.next_follow_up_at), calls: r.calls, lastCallAt: toIso(r.last_call_at),
-  estimatedValue: r.estimated_value ? Number(r.estimated_value) : null, loseReason: r.lose_reason,
+  estimatedValue: r.estimated_value ? Number(r.estimated_value) : null, loseReason: r.lose_reason, winProbability: r.win_probability ?? null,
   meeting: r.meeting ? { status: r.meeting.status, scheduledAt: toIso(r.meeting.at) } : null,
 });
 

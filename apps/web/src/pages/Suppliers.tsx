@@ -131,7 +131,7 @@ export function SuppliersPage() {
                       <span className="grid size-10 shrink-0 place-items-center rounded-xl text-[15px] font-black uppercase text-white" style={{ background: colorFor(s.name) }} aria-hidden>{initialOf(s.name)}</span>
                       <div className="min-w-0">
                         <div className="flex min-w-0 items-center gap-1.5">
-                          <span className="truncate text-[13px] font-black text-navy-deep" dir="ltr">{s.name}</span>
+                          <span className="truncate text-[13px] font-black text-navy-deep" dir="auto">{s.name}</span>
                           <BarterBadges barterWith={s.barterWith} compact />
                           {s.doNotContact && <Chip tone="rose" className="shrink-0"><Ban size={10} /> تماس نگیرید</Chip>}
                         </div>
@@ -504,15 +504,15 @@ export function ContactForm({ supplierId, edit, onDone }: { supplierId: string; 
     <form className="space-y-3.5" onSubmit={(e) => { e.preventDefault(); setErr(null); save.mutate(); }}>
       <h3 className="pe-10 text-[15px] font-black text-navy-deep">{edit ? "ویرایش مخاطب" : "افزودن مخاطب"}</h3>
       <div className="grid gap-3 sm:grid-cols-2">
-        <Field label="نام" error={err?.fields?.name}><input value={f.name} onChange={(e) => set("name", e.target.value)} className="field" autoFocus placeholder="مثلاً آقای احمدی" /></Field>
+        <Field label="نام" required error={err?.fields?.name}><input value={f.name} onChange={(e) => set("name", e.target.value)} className="field" autoFocus placeholder="مثلاً آقای احمدی" /></Field>
         <Field label="سمت" hint="اختیاری"><input value={f.role} onChange={(e) => set("role", e.target.value)} className="field" placeholder="مثلاً مدیر فروش" /></Field>
       </div>
-      <Field label="شمارهٔ تماس" hint="موبایل یا ثابت" error={err?.fields?.phone}>
+      <Field label="شمارهٔ تماس" required hint="موبایل یا ثابت" error={err?.fields?.phone}>
         <input value={f.phone} onChange={(e) => set("phone", e.target.value)} dir="ltr" inputMode="tel" className="field text-left" placeholder="۰۹۱۲…" />
       </Field>
       {err && !err.fields && <p role="alert" className="rounded-xl bg-rose-soft/10 px-3 py-2 text-[11.5px] font-bold text-rose-deep">{err.message}</p>}
       <div className="flex gap-2.5">
-        <button disabled={save.isPending || (!f.name.trim() && !f.phone.trim())} className="btn-triboon flex-1 justify-center py-2.5 text-[12.5px] disabled:opacity-50">{save.isPending ? "در حال ذخیره…" : "ذخیره"}</button>
+        <button disabled={save.isPending || !f.name.trim() || !f.phone.trim()} className="btn-triboon flex-1 justify-center py-2.5 text-[12.5px] disabled:opacity-50">{save.isPending ? "در حال ذخیره…" : "ذخیره"}</button>
         <button type="button" onClick={onDone} className="btn-ghost px-5 py-2.5 text-[12.5px]">انصراف</button>
       </div>
     </form>

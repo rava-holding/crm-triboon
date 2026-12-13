@@ -252,11 +252,29 @@ export interface RequestItemDto {
 export interface RequestPageDto { items: RequestItemDto[]; total: number; limit: number; offset: number }
 /** نیازهای باز برای نشان منو */
 export interface RequestCountsDto { open: number; unassigned: number; mine: number }
+export const WIN_PROBABILITIES = [
+  { value: 25, label: "کم", color: "#64748b" },
+  { value: 50, label: "متوسط", color: "#d97706" },
+  { value: 75, label: "زیاد", color: "#0284c7" },
+  { value: 90, label: "بسیار زیاد", color: "#007d6b" },
+] as const;
+
+export function winProbabilityInfo(v: number | null | undefined) {
+  if (v == null) return null;
+  const exact = WIN_PROBABILITIES.find((p) => p.value === v);
+  if (exact) return exact;
+  if (v >= 85) return { value: v, label: "بسیار زیاد", color: "#007d6b" };
+  if (v >= 65) return { value: v, label: "زیاد", color: "#0284c7" };
+  if (v >= 40) return { value: v, label: "متوسط", color: "#d97706" };
+  return { value: v, label: "کم", color: "#64748b" };
+}
+
 export interface LeadCardDto {
   id: string; stage: StageId; supplierId: string; supplierName: string; domain: string | null;
   requestId: number; requestCode: string; requestTitle: string; organization: string | null;
   ownerId: string | null; owner: string | null; nextFollowUpAt: string | null;
   calls: number; lastCallAt: string | null; estimatedValue: number | null; loseReason: string | null;
+  winProbability?: number | null;
   /** جلسهٔ فعال (در انتظار تعیین زمان یا برنامه‌ریزی‌شده) تازه‌ترین؛ برای نشان کارت */
   meeting: { status: MeetingStatus; scheduledAt: string | null } | null;
 }
@@ -363,7 +381,7 @@ export interface TimelineItemDto {
   important: boolean;
 }
 
-export type LeadTimelineFilter = "all" | "system" | "team" | "call" | "message" | "note" | "meeting" | "stage";
+export type LeadTimelineFilter = "all" | "content" | "system" | "team" | "call" | "message" | "note" | "meeting" | "stage";
 
 export interface LeadTimelineCallCardDto {
   outcome: string;

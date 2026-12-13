@@ -6,7 +6,7 @@ type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 
 export interface LeadEventInput {
   leadId: string; requestId: number;
-  type: "created" | "stage" | "owner" | "deal" | "meeting" | "archived" | "unarchived" | "follow_up" | "snooze" | "contact";
+  type: "created" | "stage" | "owner" | "deal" | "meeting" | "archived" | "unarchived" | "follow_up" | "snooze" | "contact" | "probability";
   fromStage?: string | null; toStage?: string | null; fromOwner?: string | null; toOwner?: string | null;
   actorId: string | null; note?: string | null;
 }

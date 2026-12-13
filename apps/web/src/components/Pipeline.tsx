@@ -8,19 +8,20 @@ import { AnimatePresence, motion } from "framer-motion";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router";
 import {
-  Archive, ArrowLeft, CalendarClock, Check, ChevronLeft, CircleAlert, Clock, Coins, MessageSquare, ExternalLink, GitMerge, GripVertical, MoreHorizontal, Plus, Trash2, UserPlus, PhoneCall, Trophy, UserRound, X, XCircle,
+  Archive, ArrowLeft, CalendarClock, Check, ChevronDown, ChevronLeft, CircleAlert, CircleDot, Coins, ExternalLink, FileText, Gauge, GitMerge, GripVertical, MoreHorizontal, Pencil, Plus, Trash2, UserPlus, PhoneCall, Trophy, UserRound, X, XCircle,
 } from "lucide-react";
 import {
-  LOST_REASONS, OUTCOME_LABELS, STAGES, faNum, fmtDate, addDaysIso, fmtFollowUp, fmtShort, fmtTime, fmtToman, followUpTone, fmtAgo, tehranIsoDate, stageById,
+  LOST_REASONS, STAGES, WIN_PROBABILITIES, faNum, fmtDate, addDaysIso, fmtFollowUp, fmtShort, fmtTime, fmtToman, followUpTone, tehranIsoDate, stageById, winProbabilityInfo,
   type ActiveStageId, type BoardDto, type CallOutcome, type DealDto, type LeadCardDto, type RequestItemDto, type StageId,
 } from "@triboon/shared";
 import { api, ApiError } from "../lib/api";
 import { useCan, useMe } from "../lib/auth";
 import { useApp } from "../lib/store";
-import { OUTCOME_TONE } from "../lib/outcomes";
 import { DealFormModal, type DealFormTarget } from "./DealForm";
 import { atTehran } from "../lib/followup";
-import { LogCallModal, NoteModal, type LogCallTarget } from "./LogCallModal";
+import { JalaliDateInput } from "./JalaliDateInput";
+import { TimeInput } from "./TimeInput";
+import { LogCallModal, type LogCallTarget } from "./LogCallModal";
 import { DealLinesSummary } from "../pages/Deals";
 import { AddSupplierForm, ContactForm, type AddSupplierDone } from "../pages/Suppliers";
 import { assigneeSelectOptions, useAssignees } from "../lib/assignees";
@@ -67,6 +68,7 @@ function StageColorDot({ color, defaultColor, title, onPick }: {
   useEffect(() => {
     if (!open) return;
     const close = (e: Event) => {
+      if (e.target instanceof Element && e.target.closest('[aria-label="تقویم شمسی"]')) return;
       if (e.target instanceof Node && (btn.current?.contains(e.target) || box.current?.contains(e.target))) return;
       setOpen(false);
     };
@@ -138,9 +140,24 @@ function StageColorDot({ color, defaultColor, title, onPick }: {
 const dateOf = (iso: string | null) => (iso ? new Date(iso) : null);
 const COLUMN_ADD_STAGES = new Set<StageId>(["queued", "contacted", "negotiating", "meeting", "draft"]);
 const invalidate = (qc: ReturnType<typeof useQueryClient>, leadId?: string) => {
-  for (const k of ["leads", "dashboard", "requests", "calls", "discovery"]) qc.invalidateQueries({ queryKey: [k] });
-  if (leadId) qc.invalidateQueries({ queryKey: ["leads", "timeline", leadId] });
+  for (const k of ["leads", "dashboard", "requests", "calls", "discovery"]) qc.invalidateQueries({ queryKey: [k], refetchType: "all" });
+  if (leadId) qc.invalidateQueries({ queryKey: ["leads", "timeline", leadId], refetchType: "all" });
 };
+
+function patchLeadInBoardCache(qc: ReturnType<typeof useQueryClient>, leadId: string, patch: Partial<LeadCardDto>) {
+  qc.setQueriesData<BoardDto>({ queryKey: ["leads", "board"] }, (old) => {
+    if (!old) return old;
+    const nextCols = { ...old.columns };
+    for (const st of Object.keys(nextCols) as ActiveStageId[]) {
+      const col = nextCols[st];
+      if (col.cards.some((c) => c.id === leadId)) {
+        nextCols[st] = { ...col, cards: col.cards.map((c) => (c.id === leadId ? { ...c, ...patch } : c)) };
+      }
+    }
+    return { ...old, columns: nextCols };
+  });
+  qc.setQueryData<LeadDetail>(["leads", "detail", leadId], (old) => (old ? { ...old, ...patch } : old));
+}
 
 /* ---------- حرکت بین مرحله‌ها (مشترک بین تخته و کشو) ---------- */
 export function useStageMove() {
@@ -316,7 +333,7 @@ export default function Pipeline() {
                     />
                     <h3 className="whitespace-nowrap text-[12px] font-black text-navy-deep">{stage.title}</h3>
                     <span className="shrink-0 rounded-full bg-panel/90 px-1.5 py-0.5 text-[10px] font-black tabular-nums" style={{ color: stColor }}>{faNum(col.total)}</span>
-                    <span className="mr-auto min-w-0 truncate text-[9.5px] font-bold text-mist tabular-nums">{col.value > 0 ? fmtShort(col.value) : ""}</span>
+                    <span className="mr-auto" />
                     {canAddHere && (
                       <HoverTip text={`افزودن به ${stage.title}`} align="end">
                         <button type="button" onClick={openAdd} aria-label={`افزودن تأمین‌کننده به ${stage.title}`}
@@ -550,18 +567,26 @@ function LeadCard({ lead: d, stageColor, stageColors, dragging, menuOpen, canDel
         </div>
         <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
           {d.organization && <span className="rounded-md px-1.5 py-0.5 text-[9px] font-black" style={{ background: stageColor + "1a", color: stageColor }}>{d.organization}</span>}
+          {!isWon && !isLost && (() => {
+            const prob = winProbabilityInfo(d.winProbability);
+            return prob ? (
+              <span className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[9px] font-black tabular-nums" style={{ background: prob.color + "1a", color: prob.color }}>
+                <span className="size-1.5 rounded-full" style={{ background: prob.color }} /> {faNum(prob.value)}٪
+              </span>
+            ) : null;
+          })()}
           {isLost && d.loseReason && <Chip tone="rose">{d.loseReason}</Chip>}
         </div>
-        <div className="mt-2.5 flex items-center justify-between border-t border-navy/6 pt-2">
-          <div className="flex items-center gap-2">
+        <div className="mt-2.5 flex items-center justify-between gap-1.5 border-t border-navy/6 pt-2">
+          <div className="flex min-w-0 items-center gap-1.5">
             {d.owner && <Avatar name={d.owner} color={colorFor(d.owner)} size={20} />}
-            <span className="flex items-center gap-1 text-[9.5px] font-bold text-mist"><PhoneCall size={10} /> {faNum(d.calls)}</span>
-            {d.estimatedValue ? <span className="text-[10px] font-black tabular-nums text-navy">{fmtShort(d.estimatedValue)}</span> : null}
+            <span className="flex shrink-0 items-center gap-0.5 text-[9.5px] font-bold text-mist"><PhoneCall size={10} /> {faNum(d.calls)}</span>
+            {d.estimatedValue ? <span className="truncate text-[10px] font-black tabular-nums text-navy">{fmtShort(d.estimatedValue)}</span> : null}
           </div>
           {!isWon && !isLost && follow && (
-            <span className={`flex items-center gap-1 rounded-full px-2 py-0.5 text-[9px] font-black ${
+            <span className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-2 py-0.5 text-[9px] font-black ${
               tone === "overdue" ? "bg-rose-soft/10 text-rose-deep" : tone === "today" ? "bg-gold/15 text-gold-deep" : "bg-surface text-mist"}`}>
-              <CalendarClock size={9.5} /> {fmtFollowUp(follow)}
+              <CalendarClock size={9.5} className="shrink-0" /> {fmtFollowUp(follow)}
             </span>
           )}
         </div>
@@ -582,36 +607,54 @@ export function LeadLayer() {
 
 interface LeadDetail extends LeadCardDto {
   loseNote: string | null;
-  contacts: { id: string; name: string | null; phone: string | null; phoneDisplay: string | null; channel: string }[];
+  supplierNotes: string | null;
+  contacts: { id: string; name: string | null; role: string | null; phone: string | null; phoneRaw: string | null; phoneDisplay: string | null; channel: "tel" | "whatsapp" | "meet" }[];
   callLog: { id: number; at: string | null; outcome: CallOutcome; note: string | null; by: string | null; contact: string | null }[];
   activity: { id: string; kind: "call" | "message" | "note"; at: string | null; outcome: CallOutcome | null; channel: string | null; direction: string | null; text: string | null; by: string | null; contact: string | null }[];
   deals: DealDto[];
 }
 
 function LeadDrawer({ leadId }: { leadId: string }) {
-  const { setOpenLead } = useApp();
+  const { setOpenLead, toast } = useApp();
   const can = useCan();
+  const confirm = useConfirm();
   const detailMode = useDetailMode();
   const splitNarrow = detailMode === "drawer";
   const [mobileTab, setMobileTab] = useState<"actions" | "chat">("actions");
   const { request, layer } = useStageMove();
   const [call, setCall] = useState<LogCallTarget | null>(null);
-  const [addContact, setAddContact] = useState(false);
+  const [contactModal, setContactModal] = useState<{ edit?: LeadDetail["contacts"][number] } | null>(null);
   const [allContacts, setAllContacts] = useState(false);
-  const [noteTarget, setNote] = useState<LogCallTarget | null>(null);
   const qcDrawer = useQueryClient();
-  const { toast } = useApp();
   const assignees = useAssignees();
   const inv = () => invalidate(qcDrawer, leadId);
+  const removeContact = useMutation({
+    mutationFn: ({ supplierId, cid }: { supplierId: string; cid: string }) => api(`/suppliers/${supplierId}/contacts/${cid}`, { method: "DELETE" }),
+    onSuccess: () => { inv(); qcDrawer.invalidateQueries({ queryKey: ["suppliers"] }); qcDrawer.invalidateQueries({ queryKey: ["contacts"] }); toast("مخاطب حذف شد", "success"); },
+    onError: (e) => toast(e instanceof ApiError ? e.message : "حذف انجام نشد", "danger"),
+  });
   const snooze = useMutation({
-    mutationFn: (a: { minutes?: number; at?: string }) => api(`/leads/${leadId}/snooze`, { method: "POST", body: a }),
-    onSuccess: () => { inv(); qcDrawer.invalidateQueries({ queryKey: ["calls"] }); toast("پیگیری به تعویق افتاد", "success"); },
+    mutationFn: (a: { minutes?: number; at?: string }) => api<{ nextFollowUpAt: string }>(`/leads/${leadId}/snooze`, { method: "POST", body: a }),
+    onSuccess: (res) => {
+      if (res?.nextFollowUpAt) patchLeadInBoardCache(qcDrawer, leadId, { nextFollowUpAt: res.nextFollowUpAt });
+      inv();
+      qcDrawer.invalidateQueries({ queryKey: ["calls"] });
+      toast("پیگیری به تعویق افتاد", "success");
+    },
     onError: (e) => toast(e instanceof ApiError ? e.message : "انجام نشد", "danger"),
   });
   const reassign = useMutation({
     mutationFn: (ownerId: string) => api(`/leads/${leadId}`, { method: "PATCH", body: { ownerId } }),
     onSuccess: () => { inv(); toast("کارشناس سرنخ عوض شد", "success"); },
     onError: (e) => toast(e instanceof ApiError ? e.message : "انجام نشد", "danger"),
+  });
+  const setProbability = useMutation({
+    mutationFn: (winProbability: number | null) => api(`/leads/${leadId}`, { method: "PATCH", body: { winProbability } }),
+    onSuccess: (_res, winProbability) => {
+      patchLeadInBoardCache(qcDrawer, leadId, { winProbability });
+      inv();
+    },
+    onError: (e) => toast(e instanceof ApiError ? e.message : "ذخیره نشد", "danger"),
   });
   const q = useQuery({ queryKey: ["leads", "detail", leadId], queryFn: () => api<LeadDetail>(`/leads/${leadId}`) });
   if (q.isPending) return <p className="p-8 text-center text-[12px] font-bold text-mist">در حال بارگذاری…</p>;
@@ -628,96 +671,159 @@ function LeadDrawer({ leadId }: { leadId: string }) {
 
   return (
     <>
-      <header className="border-b border-navy/8 px-5 pb-4 pt-4" style={{ background: `linear-gradient(180deg, ${st.soft}, transparent)` }}>
-        <div className="flex items-center gap-2">
-          <span className="inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-black text-white" style={{ background: st.color }}>
-            {d.stage === "won" ? <Trophy size={11} /> : d.stage === "lost" ? <XCircle size={11} /> : <span className="size-1.5 rounded-full bg-white/90" />} {st.title}
-          </span>
-          <span className="ms-auto flex items-center gap-2">
-            <DetailModeToggle />
-            <button onClick={() => setOpenLead(null)} className="grid size-8 place-items-center rounded-full bg-panel/80 text-mist transition hover:text-navy" aria-label="بستن"><X size={15} /></button>
-          </span>
+      <header className="flex items-start justify-between gap-3 border-b border-navy/8 px-5 py-3.5" style={{ background: `linear-gradient(180deg, ${st.soft}, transparent)` }}>
+        <div className="min-w-0 flex-1">
+          <h3 className="truncate text-right text-[19px] font-black leading-tight text-navy-deep" dir="auto">{d.supplierName}</h3>
+          <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-bold text-mist">
+            <Link to={`/suppliers/${d.supplierId}`} onClick={() => setOpenLead(null)} className="flex items-center gap-1 text-vio hover:underline"><ExternalLink size={11} /> صفحهٔ تأمین‌کننده</Link>
+            {d.domain && d.domain !== d.supplierName && <a href={`https://${d.domain}`} target="_blank" rel="noopener noreferrer" className="hover:text-navy" dir="ltr">{d.domain}</a>}
+          </div>
         </div>
-        <h3 className="mt-3 truncate text-right text-[20px] font-black leading-tight text-navy-deep" dir="auto">{d.supplierName}</h3>
-        <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-bold text-mist">
-          <Link to={`/suppliers/${d.supplierId}`} onClick={() => setOpenLead(null)} className="flex items-center gap-1 text-vio hover:underline"><ExternalLink size={11} /> صفحهٔ تأمین‌کننده</Link>
-          {d.domain && d.domain !== d.supplierName && <a href={`https://${d.domain}`} target="_blank" rel="noopener noreferrer" className="hover:text-navy" dir="ltr">{d.domain}</a>}
-        </div>
+        <span className="flex shrink-0 items-center gap-2">
+          <DetailModeToggle />
+          <button onClick={() => setOpenLead(null)} className="grid size-8 place-items-center rounded-full bg-panel/80 text-mist transition hover:text-navy" aria-label="بستن"><X size={15} /></button>
+        </span>
       </header>
 
-      {(splitNarrow || typeof window !== "undefined") && (
-        <div className="flex shrink-0 gap-1 border-b border-navy/8 bg-panel px-3 py-2 sm:hidden">
-          {([["actions", "اقدامات"], ["chat", "گفتگو"]] as const).map(([k, l]) => (
-            <button key={k} type="button" onClick={() => setMobileTab(k)} aria-pressed={mobileTab === k}
-              className={`flex-1 rounded-full py-2 text-[11px] font-extrabold ${mobileTab === k ? "bg-vio text-ink" : "bg-surface text-mist"}`}>{l}</button>
-          ))}
-        </div>
-      )}
-      {splitNarrow && (
-        <div className="flex shrink-0 gap-1 border-b border-navy/8 bg-panel px-3 py-2 max-sm:hidden">
-          {([["actions", "اقدامات"], ["chat", "گفتگو"]] as const).map(([k, l]) => (
-            <button key={k} type="button" onClick={() => setMobileTab(k)} aria-pressed={mobileTab === k}
-              className={`flex-1 rounded-full py-2 text-[11px] font-extrabold ${mobileTab === k ? "bg-vio text-ink" : "bg-surface text-mist"}`}>{l}</button>
-          ))}
-        </div>
-      )}
-      <div className="flex min-h-0 flex-1 flex-col sm:flex-row-reverse">
-        <div className={`${splitNarrow || mobileTab === "actions" ? "flex" : "hidden"} ${!splitNarrow ? "sm:flex" : ""} min-h-0 min-w-0 flex-1 flex-col sm:max-w-[55%] sm:flex-[55]`}>
-      <div className="scroll-thin min-h-0 flex-1 space-y-4 overflow-y-auto p-5">
-        {/* ۱) وضعیت: آخرین اقدام و موعد پیگیری، تا فروشنده بداند کار کجا مانده */}
-        <section aria-label="وضعیت" className="space-y-2.5">
-          {(() => {
-            const last = d.activity[0];
-            const KIND = { call: "تماس", message: "پیام", note: "یادداشت" } as const;
-            const CH: Record<string, string> = { whatsapp: "واتساپ", telegram: "تلگرام", sms: "پیامک", email: "ایمیل", other: "" };
-            return (
-              <div className="rounded-2xl border border-navy/8 bg-surface/50 p-3.5">
-                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[10.5px] font-black text-mist">
-                  {last ? <>آخرین اقدام: <span className="text-navy">{KIND[last.kind]}{last.kind === "message" && last.channel ? ` ${CH[last.channel]}` : ""}{last.kind === "message" ? (last.direction === "in" ? " (دریافتی)" : " (ارسالی)") : ""}</span></> : "آخرین اقدام"}
-                  {last?.at && <span>· {fmtAgo(last.at)} · {fmtDate(new Date(last.at))}</span>}
-                  {last?.by && <span>· {last.by}</span>}
-                </div>
-                {last ? (
-                  <div className="mt-2">
-                    {last.kind === "call" && last.outcome && <Chip tone={OUTCOME_TONE[last.outcome]}>{OUTCOME_LABELS[last.outcome]}</Chip>}
-                    {last.text && <p className="mt-1.5 text-[13px] font-bold leading-6 text-navy-deep">«{last.text}»</p>}
-                    {last.contact && <p className="mt-1 text-[10.5px] font-bold text-mist">با {last.contact}</p>}
-                  </div>
-                ) : <p className="mt-1.5 text-[12.5px] font-bold text-mist">هنوز اقدامی ثبت نشده — اولین تماس را بگیرید.</p>}
-              </div>
-            );
-          })()}
-          <div className="grid grid-cols-2 gap-2.5">
-            <StatTile icon={<CalendarClock size={13} />} label="پیگیری بعدی" value={closed ? "—" : fmtFollowUp(follow) ?? "تعیین نشده"} warn={!closed && followUpTone(follow) === "overdue"} />
-            <StatTile icon={<PhoneCall size={13} />} label="کل تماس‌ها" value={faNum(d.calls)} />
+      <div className={`flex shrink-0 gap-1 border-b border-navy/8 bg-panel px-3 py-2 ${splitNarrow ? "" : "sm:hidden"}`}>
+        {([["actions", "اقدامات"], ["chat", "گفتگو"]] as const).map(([k, l]) => (
+          <button key={k} type="button" onClick={() => setMobileTab(k)} aria-pressed={mobileTab === k}
+            className={`flex-1 rounded-full py-2 text-[11px] font-extrabold transition ${mobileTab === k ? "bg-vio text-ink" : "bg-surface text-mist hover:text-navy"}`}>{l}</button>
+        ))}
+      </div>
+      <div className={`flex min-h-0 flex-1 flex-col ${splitNarrow ? "" : "sm:flex-row"}`}>
+        <div className={`${mobileTab === "actions" ? "flex" : "hidden"} ${splitNarrow ? "" : "sm:flex sm:max-w-[62%] sm:flex-[62]"} min-h-0 min-w-0 flex-1 flex-col`}>
+      <div className="scroll-thin min-h-0 flex-1 space-y-5 overflow-y-auto p-5">
+        {/* ۱) گرید مشخصات کلیدی به سبک ClickUp */}
+        <section aria-label="مشخصات سرنخ" className="grid gap-x-6 gap-y-2.5 sm:grid-cols-2">
+          {/* وضعیت (Status + مرحله بعد + تیک توافق موفق) */}
+          <div className="flex items-center gap-3 min-h-8">
+            <span className="flex w-22 shrink-0 items-center gap-1.5 text-[11px] font-extrabold text-mist"><CircleDot size={13} /> وضعیت</span>
+            <LeadStatusControl
+              stage={d.stage}
+              next={next}
+              closed={closed}
+              canWork={can("pipeline.work")}
+              canDeals={can("deals.manage")}
+              onSelect={(s) => request(d, s)}
+            />
           </div>
-          {!closed && can("pipeline.work") && (
-            <div className="flex flex-wrap items-center gap-1.5 text-[10.5px] font-extrabold text-mist">
-              <Clock size={12} /> به تعویق بیندازید:
-              {([[30, "۳۰ دقیقه"], [60, "۱ ساعت"], [180, "۳ ساعت"], [0, "فردا صبح"]] as const).map(([m, l]) => (
-                <button key={l} type="button" disabled={snooze.isPending} onClick={() => snooze.mutate(m ? { minutes: m } : { at: atTehran(addDaysIso(tehranIsoDate(new Date()), 1), "10:00") })}
-                  className="rounded-full border border-navy/12 bg-panel px-3 py-1 text-navy/80 transition hover:border-mint/50 hover:text-mint-deep disabled:opacity-50">{l}</button>
-              ))}
+
+          {/* مسئول */}
+          <div className="flex items-center gap-3 min-h-8">
+            <span className="flex w-22 shrink-0 items-center gap-1.5 text-[11px] font-extrabold text-mist"><UserRound size={13} /> مسئول</span>
+            <div className="min-w-0 flex-1">
+              {can("requests.assign") && !closed ? (
+                <Select pill value={d.ownerId ?? ""} ariaLabel="کارشناس" placeholder="بدون کارشناس" onChange={(v) => v && reassign.mutate(v)}
+                  options={assigneeSelectOptions(assignees.data, { id: d.ownerId, name: d.owner }, "بدون کارشناس")} />
+              ) : (
+                <span className="inline-flex items-center gap-1.5 text-[12px] font-extrabold text-navy-deep">
+                  {d.owner && <Avatar name={d.owner} color={colorFor(d.owner)} size={20} />}
+                  {d.owner ?? "بدون کارشناس"}
+                </span>
+              )}
             </div>
-          )}
+          </div>
+
+          {/* پیگیری بعدی */}
+          <div className="flex items-center gap-3 min-h-8">
+            <span className="flex w-22 shrink-0 items-center gap-1.5 text-[11px] font-extrabold text-mist"><CalendarClock size={13} /> پیگیری بعدی</span>
+            <FollowUpField
+              follow={follow}
+              closed={closed}
+              canWork={can("pipeline.work")}
+              busy={snooze.isPending}
+              onSnooze={(a, onDone) => snooze.mutate(a, { onSuccess: onDone })}
+            />
+          </div>
+
+          {/* نیاز */}
+          <div className="flex items-center gap-3 min-h-8">
+            <span className="flex w-22 shrink-0 items-center gap-1.5 text-[11px] font-extrabold text-mist"><GitMerge size={13} /> نیاز</span>
+            <Link to={`/request/${d.requestId}`} onClick={() => setOpenLead(null)} className="group flex min-w-0 flex-1 items-center gap-1 text-[12px] font-extrabold text-navy-deep transition hover:text-vio">
+              <span className="truncate">{d.requestTitle}</span>
+              {d.organization && <span className="shrink-0 text-[10.5px] font-bold text-mist">· {d.organization}</span>}
+              <ArrowLeft size={12} className="shrink-0 text-mist transition group-hover:-translate-x-0.5 group-hover:text-vio" />
+            </Link>
+          </div>
+
+          {/* احتمال موفقیت */}
+          <div className="flex items-center gap-3 min-h-8">
+            <span className="flex w-22 shrink-0 items-center gap-1.5 text-[11px] font-extrabold text-mist"><Gauge size={13} /> احتمال موفقیت</span>
+            <WinProbabilityField
+              value={d.winProbability ?? null}
+              disabled={closed || !can("pipeline.work") || setProbability.isPending}
+              onChange={(v) => setProbability.mutate(v)}
+            />
+          </div>
+
+          {/* ارزش برآوردی (در صورت وجود) */}
+          {d.estimatedValue ? (
+            <div className="flex items-center gap-3 min-h-8">
+              <span className="flex w-22 shrink-0 items-center gap-1.5 text-[11px] font-extrabold text-mist"><Coins size={13} /> ارزش</span>
+              <span className="text-[12px] font-extrabold text-navy-deep tabular-nums">{fmtShort(d.estimatedValue)}</span>
+            </div>
+          ) : null}
         </section>
+
+        {/* ۲) یادداشت کلی مشتری (ذخیرهٔ خودکار روی پروفایل تأمین‌کننده) */}
+        <SupplierNoteBox
+          key={d.supplierId}
+          supplierId={d.supplierId}
+          leadId={leadId}
+          initialNotes={d.supplierNotes ?? ""}
+          editable={can("pipeline.work")}
+        />
 
         {/* ۲) مهم‌ترین کار بعدی: با چه کسی و با چه شماره‌ای تماس بگیرد */}
         <section aria-label="تماس">
           <div className="mb-2 flex items-center justify-between">
             <h4 className="text-[11px] font-black text-navy">تماس بگیرید</h4>
-            <button type="button" onClick={() => setAddContact(true)} className="inline-flex items-center gap-1 rounded-full bg-vio/8 px-2.5 py-1 text-[10.5px] font-extrabold text-vio transition hover:bg-vio/14"><UserPlus size={12} /> افزودن مخاطب</button>
+            {can("pipeline.work") && (
+              <button type="button" onClick={() => setContactModal({})} className="inline-flex items-center gap-1 rounded-full bg-vio/8 px-2.5 py-1 text-[10.5px] font-extrabold text-vio transition hover:bg-vio/14"><UserPlus size={12} /> افزودن مخاطب</button>
+            )}
           </div>
           {d.contacts.length === 0 && <p className="rounded-2xl border border-dashed border-navy/15 p-4 text-center text-[12px] font-bold text-mist">مخاطبی ثبت نشده؛ هنگام «ثبت تماس» می‌توانید مخاطب اضافه کنید.</p>}
           <ul className="space-y-2">
             {d.contacts.slice(0, allContacts ? 12 : 3).map((c, i) => (
-              <li key={c.id} className={`flex items-center gap-3 rounded-2xl border p-3 ${i === 0 ? "border-mint/40 bg-mint/[0.05]" : "border-navy/8 bg-panel"}`}>
+              <li key={c.id} className={`group flex items-center gap-2.5 rounded-2xl border p-3 ${i === 0 ? "border-mint/40 bg-mint/[0.05]" : "border-navy/8 bg-panel"}`}>
                 <span className="grid size-9 shrink-0 place-items-center rounded-full bg-surface text-[13px] font-black text-navy">{initialOf(c.name ?? "؟")}</span>
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-[13px] font-extrabold text-navy-deep">{c.name ?? "بدون نام"}</span>
+                  <span className="flex items-center gap-1.5">
+                    <span className="truncate text-[13px] font-extrabold text-navy-deep">{c.name ?? "بدون نام"}</span>
+                    {c.role && <span className="truncate text-[10.5px] font-bold text-mist">· {c.role}</span>}
+                  </span>
                   {!c.phone && <span className="text-[11px] font-bold text-mist">{c.channel === "whatsapp" ? "واتس‌اپ" : c.channel === "meet" ? "گوگل میت" : "بدون شماره"}</span>}
                 </span>
                 {c.phone && <PhoneActions phone={c.phone} display={c.phoneDisplay} />}
+                {can("pipeline.work") && (
+                  <span className="flex shrink-0 items-center gap-0.5">
+                    <HoverTip text="ویرایش مخاطب">
+                      <button type="button" onClick={() => setContactModal({ edit: c })} aria-label={`ویرایش ${c.name ?? "مخاطب"}`}
+                        className="grid size-7 place-items-center rounded-full text-mist transition hover:bg-surface hover:text-navy">
+                        <Pencil size={13} />
+                      </button>
+                    </HoverTip>
+                    <HoverTip text="حذف مخاطب">
+                      <button
+                        type="button"
+                        disabled={removeContact.isPending}
+                        onClick={async () => {
+                          if (await confirm.yes({
+                            title: "مخاطب حذف شود؟",
+                            message: `«${c.name ?? c.phoneDisplay ?? "بدون نام"}» از مخاطب‌های ${d.supplierName} حذف می‌شود.`,
+                            confirmLabel: "حذف مخاطب",
+                            danger: true,
+                          })) removeContact.mutate({ supplierId: d.supplierId, cid: c.id });
+                        }}
+                        aria-label={`حذف ${c.name ?? "مخاطب"}`}
+                        className="grid size-7 place-items-center rounded-full text-mist transition hover:bg-rose-soft/12 hover:text-rose-deep disabled:opacity-50"
+                      >
+                        <Trash2 size={13} />
+                      </button>
+                    </HoverTip>
+                  </span>
+                )}
               </li>
             ))}
             {d.contacts.length > 3 && <li className="text-center"><button type="button" onClick={() => setAllContacts((v) => !v)} className="text-[11.5px] font-extrabold text-vio hover:underline">{allContacts ? "نمایش کمتر" : `نمایش ${faNum(d.contacts.length - 3)} مخاطب دیگر`}</button></li>}
@@ -726,29 +832,6 @@ function LeadDrawer({ leadId }: { leadId: string }) {
 
         {/* جلسه‌ها: چندتا برای هر سرنخ؛ مرحلهٔ «جلسه» با ثبت اولین جلسه می‌آید */}
         <LeadMeetings leadId={leadId} closed={closed} />
-
-        {/* ۳) زمینه: کم‌استفاده‌تر، فشرده */}
-        <section aria-label="زمینه" className="divide-y divide-navy/6 rounded-2xl border border-navy/8 bg-panel">
-          <Link to={`/request/${d.requestId}`} onClick={() => setOpenLead(null)} className="group flex items-center gap-2.5 px-3.5 py-2.5 transition hover:bg-surface/60">
-            <GitMerge size={14} className="shrink-0 text-vio" />
-            <span className="text-[10.5px] font-black text-mist">نیاز</span>
-            <span className="min-w-0 flex-1 truncate text-[12px] font-extrabold text-navy-deep">{d.requestTitle}{d.organization && <span className="font-bold text-mist"> · {d.organization}</span>}</span>
-            <ArrowLeft size={13} className="shrink-0 text-mist transition group-hover:-translate-x-0.5" />
-          </Link>
-          <div className="flex items-center gap-2.5 px-3.5 py-2">
-            <UserRound size={14} className="shrink-0 text-mist" />
-            <span className="text-[10.5px] font-black text-mist">کارشناس</span>
-            <span className="ms-auto min-w-0">
-              {can("requests.assign") && !closed ? (
-                <Select pill value={d.ownerId ?? ""} ariaLabel="کارشناس" placeholder="بدون کارشناس" onChange={(v) => v && reassign.mutate(v)}
-                  options={assigneeSelectOptions(assignees.data, { id: d.ownerId, name: d.owner }, "بدون کارشناس")} />
-              ) : <span className="text-[12px] font-extrabold text-navy-deep">{d.owner ?? "بدون کارشناس"}</span>}
-            </span>
-          </div>
-          {d.estimatedValue ? (
-            <div className="flex items-center gap-2.5 px-3.5 py-2.5"><Coins size={14} className="shrink-0 text-mist" /><span className="text-[10.5px] font-black text-mist">ارزش برآوردی</span><span className="ms-auto text-[12px] font-extrabold text-navy-deep">{fmtShort(d.estimatedValue)}</span></div>
-          ) : null}
-        </section>
 
         {d.deals.map((deal) => (
           <div key={deal.id} className="rounded-2xl border border-growth/30 bg-growth/6 p-4">
@@ -766,43 +849,408 @@ function LeadDrawer({ leadId }: { leadId: string }) {
       </div>
 
       {!closed && can("pipeline.work") && (
-        <footer className="shrink-0 space-y-2 border-t border-navy/8 bg-panel p-4">
-          <button onClick={() => setCall({ leadId: d.id, supplierId: d.supplierId, title: `${d.supplierName} — ${d.requestTitle}`, contacts: contactOptions })} className="btn-triboon w-full justify-center py-3.5 text-[14px]">
+        <footer className="shrink-0 border-t border-navy/8 bg-panel px-5 py-3">
+          <button onClick={() => setCall({ leadId: d.id, supplierId: d.supplierId, title: `${d.supplierName} — ${d.requestTitle}`, contacts: contactOptions })} className="btn-triboon w-full justify-center py-3 text-[13.5px]">
             <PhoneCall size={16} /> ثبت تماس
           </button>
-          <div className="grid grid-cols-2 gap-2">
-            <button onClick={() => setNote({ leadId: d.id, supplierId: d.supplierId, title: `${d.supplierName} — ${d.requestTitle}`, contacts: contactOptions })} className="btn-ghost justify-center py-2.5 text-[12px]"><MessageSquare size={14} /> پیام یا یادداشت</button>
-            {next ? <button onClick={() => request(d, next.id)} className="btn-ghost justify-center py-2.5 text-[12px]">مرحله بعد: {next.title} <ArrowLeft size={13} /></button> : <span />}
-          </div>
-          {can("deals.manage") && (
-            <div className="grid grid-cols-2 gap-2">
-              <button onClick={() => request(d, "won")} className="btn-ghost justify-center border-growth/40 py-2 text-[11.5px] text-growth-deep! hover:border-growth!"><Trophy size={14} /> ثبت توافق</button>
-              <button onClick={() => request(d, "lost")} className="rounded-full border border-rose-soft/30 bg-rose-soft/5 py-2 text-[11.5px] font-extrabold text-rose-deep transition hover:bg-rose-soft/12"><XCircle size={13} className="ml-1 inline" /> ثبت شکست</button>
-            </div>
-          )}
         </footer>
       )}
         </div>
-        <div className={`${splitNarrow || mobileTab === "chat" ? "flex" : "hidden"} ${!splitNarrow ? "sm:flex" : ""} min-h-0 min-w-0 flex-1 sm:max-w-[45%] sm:flex-[45]`}>
-          <LeadCollaborationPanel leadId={leadId} enabled />
+        <div className={`${mobileTab === "chat" ? "flex" : "hidden"} ${splitNarrow ? "" : "sm:flex sm:max-w-[38%] sm:flex-[38]"} min-h-0 min-w-0 flex-1`}>
+          <LeadCollaborationPanel leadId={leadId} enabled={!splitNarrow || mobileTab === "chat"} />
         </div>
       </div>
       <LogCallModal target={call} onClose={() => setCall(null)} />
-      <NoteModal target={noteTarget} onClose={() => setNote(null)} />
-      <Modal open={addContact} onClose={() => setAddContact(false)} label="افزودن مخاطب">
-        {addContact && <ContactForm supplierId={d.supplierId} onDone={() => setAddContact(false)} />}
+      <Modal open={!!contactModal} onClose={() => setContactModal(null)} label={contactModal?.edit ? "ویرایش مخاطب" : "افزودن مخاطب"}>
+        {contactModal && <ContactForm supplierId={d.supplierId} edit={contactModal.edit} onDone={() => setContactModal(null)} />}
       </Modal>
       {layer}
     </>
   );
 }
 
-function StatTile({ icon, label, value, warn = false }: { icon: React.ReactNode; label: string; value: string; warn?: boolean }) {
+/* ---------- کنترل ترکیبی وضعیت (سبک ClickUp: مرحله + مرحله بعد + تیک توافق) ---------- */
+function LeadStatusControl({
+  stage, next, closed, canWork, canDeals, onSelect,
+}: {
+  stage: StageId; next: (typeof STAGES)[number] | null; closed: boolean;
+  canWork: boolean; canDeals: boolean; onSelect: (s: StageId) => void;
+}) {
+  const st = stageById(stage);
+  const [open, setOpen] = useState(false);
+  const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
+  const btn = useRef<HTMLButtonElement>(null);
+  const box = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    if (!open || !btn.current) { setPos(null); return; }
+    const r = btn.current.getBoundingClientRect();
+    const w = 188;
+    setPos({ top: r.bottom + 6, left: Math.max(8, Math.min(r.right - w, window.innerWidth - w - 8)) });
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: Event) => {
+      if (e.target instanceof Element && e.target.closest('[aria-label="تقویم شمسی"]')) return;
+      if (e.target instanceof Node && (btn.current?.contains(e.target) || box.current?.contains(e.target))) return;
+      setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
+    window.addEventListener("pointerdown", close, true);
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("scroll", close, true);
+    return () => {
+      window.removeEventListener("pointerdown", close, true);
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("scroll", close, true);
+    };
+  }, [open]);
+
+  const showNext = !closed && canWork && !!next;
   return (
-    <div className={`rounded-2xl border p-3 ${warn ? "border-rose-soft/30 bg-rose-soft/[0.07]" : "border-navy/8 bg-surface/50"}`}>
-      <div className={`flex items-center gap-1.5 text-[10px] font-black ${warn ? "text-rose-deep" : "text-mist"}`}>{icon} {label}</div>
-      <div className={`mt-1.5 truncate text-[13.5px] font-black ${warn ? "text-rose-deep" : "text-navy-deep"}`}>{value}</div>
+    <div className="flex items-center gap-1.5">
+      <div className="inline-flex items-stretch overflow-hidden rounded-lg shadow-xs" style={{ background: st.color }}>
+        <button
+          ref={btn}
+          type="button"
+          disabled={!canWork}
+          onClick={() => setOpen((v) => !v)}
+          aria-expanded={open}
+          aria-haspopup="menu"
+          className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-black text-white transition hover:brightness-105 disabled:cursor-default"
+        >
+          {stage === "won" ? <Trophy size={11} /> : stage === "lost" ? <XCircle size={11} /> : <span className="size-1.5 rounded-full bg-white/90" />}
+          <span>{st.title}</span>
+          {canWork && <ChevronDown size={12} className="opacity-80" />}
+        </button>
+        {showNext && (
+          <HoverTip text={`مرحله بعد: ${next.title}`}>
+            <button
+              type="button"
+              onClick={() => onSelect(next.id)}
+              aria-label={`مرحله بعد: ${next.title}`}
+              className="grid place-items-center border-s border-white/25 px-1.5 text-white transition hover:bg-black/15"
+            >
+              <ChevronLeft size={13} strokeWidth={2.6} />
+            </button>
+          </HoverTip>
+        )}
+      </div>
+      {!closed && canDeals && (
+        <HoverTip text="توافق موفق">
+          <button
+            type="button"
+            onClick={() => onSelect("won")}
+            aria-label="توافق موفق"
+            className="grid size-7 place-items-center rounded-lg border border-navy/12 bg-surface/70 text-mist transition hover:border-growth hover:bg-growth hover:text-white"
+          >
+            <Check size={14} strokeWidth={2.6} />
+          </button>
+        </HoverTip>
+      )}
+      {open && pos && createPortal(
+        <div
+          ref={box}
+          style={{ position: "fixed", top: pos.top, left: pos.left, zIndex: 200 }}
+          className="w-[188px] rounded-xl border border-navy/14 bg-panel p-1.5 shadow-[0_14px_38px_-10px_rgba(0,0,0,0.45)]"
+        >
+          {STAGES.map((s) => {
+            const active = s.id === stage;
+            const disabled = (s.id === "won" || s.id === "lost") && !canDeals;
+            return (
+              <button
+                key={s.id}
+                type="button"
+                disabled={disabled}
+                onClick={() => { setOpen(false); if (!active) onSelect(s.id); }}
+                className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-[11px] font-extrabold transition disabled:opacity-40 ${
+                  active ? "bg-surface text-navy-deep" : "text-navy hover:bg-surface/80"
+                }`}
+              >
+                <span className="size-2 rounded-full" style={{ background: s.color }} />
+                <span className="flex-1 text-start">{s.title}</span>
+                {active && <Check size={12} className="text-vio" />}
+              </button>
+            );
+          })}
+        </div>,
+        document.body,
+      )}
     </div>
+  );
+}
+
+/* ---------- فیلد کلیکی پیگیری بعدی (پاپ‌اور تعویق سریع + تقویم شمسی و ساعت) ---------- */
+function FollowUpField({
+  follow, closed, canWork, busy, onSnooze,
+}: {
+  follow: Date | null; closed: boolean; canWork: boolean; busy: boolean;
+  onSnooze: (a: { minutes?: number; at?: string }, onDone: () => void) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [day, setDay] = useState(() => tehranIsoDate(follow ?? new Date()));
+  const [time, setTime] = useState("10:00");
+  const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
+  const btn = useRef<HTMLButtonElement>(null);
+  const box = useRef<HTMLDivElement>(null);
+
+  const overdue = !closed && followUpTone(follow) === "overdue";
+  const label = closed ? "—" : fmtFollowUp(follow) ?? "تعیین نشده";
+  const customOk = !!day && /^\d{2}:\d{2}$/.test(time) && new Date(atTehran(day, time)).getTime() > Date.now() - 60_000;
+
+  useLayoutEffect(() => {
+    if (!open || !btn.current) { setPos(null); return; }
+    const r = btn.current.getBoundingClientRect();
+    const w = 296;
+    setPos({ top: r.bottom + 6, left: Math.max(8, Math.min(r.right - w, window.innerWidth - w - 8)) });
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: Event) => {
+      if (e.target instanceof Element && e.target.closest('[aria-label="تقویم شمسی"]')) return;
+      if (e.target instanceof Node && (btn.current?.contains(e.target) || box.current?.contains(e.target))) return;
+      setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
+    window.addEventListener("pointerdown", close, true);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("pointerdown", close, true);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
+  if (closed || !canWork) {
+    return <span className="text-[12px] font-extrabold text-mist">{label}</span>;
+  }
+
+  return (
+    <>
+      <button
+        ref={btn}
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        className={`inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-[12px] font-extrabold transition ${
+          overdue
+            ? "bg-rose-soft/10 text-rose-deep hover:bg-rose-soft/18"
+            : follow
+              ? "text-navy-deep hover:bg-surface"
+              : "text-mist hover:bg-surface hover:text-navy"
+        }`}
+      >
+        <span>{label}</span>
+        <ChevronDown size={12} className="opacity-60" />
+      </button>
+      {open && pos && createPortal(
+        <div
+          ref={box}
+          style={{ position: "fixed", top: pos.top, left: pos.left, zIndex: 200 }}
+          className="w-[296px] space-y-2.5 rounded-2xl border border-navy/14 bg-panel p-3 shadow-[0_14px_38px_-10px_rgba(0,0,0,0.45)]"
+        >
+          <p className="text-[10px] font-black text-mist">تعیین سریع پیگیری</p>
+          <div className="flex flex-wrap gap-1.5">
+            {([[30, "۳۰ دقیقه"], [60, "۱ ساعت"], [0, "فردا صبح"]] as const).map(([m, l]) => (
+              <button
+                key={l}
+                type="button"
+                disabled={busy}
+                onClick={() => onSnooze(m ? { minutes: m } : { at: atTehran(addDaysIso(tehranIsoDate(new Date()), 1), "10:00") }, () => setOpen(false))}
+                className="rounded-full border border-navy/12 bg-surface/60 px-3 py-1 text-[11px] font-extrabold text-navy transition hover:border-mint/50 hover:text-mint-deep disabled:opacity-50"
+              >
+                {l}
+              </button>
+            ))}
+          </div>
+          <div className="border-t border-navy/10 pt-2.5">
+            <p className="mb-1.5 text-[10px] font-black text-mist">انتخاب تاریخ و ساعت دلخواه</p>
+            <div className="space-y-2">
+              <div className="grid grid-cols-[1fr_88px] gap-2">
+                <JalaliDateInput value={day} onChange={setDay} showPeriod={false} />
+                <TimeInput value={time} onChange={setTime} ariaLabel="ساعت پیگیری" />
+              </div>
+              <button
+                type="button"
+                disabled={!customOk || busy}
+                onClick={() => onSnooze({ at: atTehran(day, time) }, () => setOpen(false))}
+                className="btn-triboon w-full justify-center py-2 text-[11.5px] disabled:opacity-50"
+              >
+                ثبت
+              </button>
+            </div>
+          </div>
+        </div>,
+        document.body,
+      )}
+    </>
+  );
+}
+
+/* ---------- انتخابگر احتمال موفقیت (۴ سطح رنگی + درصد معادل) ---------- */
+function WinProbabilityField({
+  value, disabled, onChange,
+}: {
+  value: number | null; disabled: boolean; onChange: (v: number | null) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
+  const btn = useRef<HTMLButtonElement>(null);
+  const box = useRef<HTMLDivElement>(null);
+  const current = winProbabilityInfo(value);
+
+  useLayoutEffect(() => {
+    if (!open || !btn.current) { setPos(null); return; }
+    const r = btn.current.getBoundingClientRect();
+    const w = 188;
+    setPos({ top: r.bottom + 6, left: Math.max(8, Math.min(r.right - w, window.innerWidth - w - 8)) });
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: Event) => {
+      if (e.target instanceof Element && e.target.closest('[aria-label="تقویم شمسی"]')) return;
+      if (e.target instanceof Node && (btn.current?.contains(e.target) || box.current?.contains(e.target))) return;
+      setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
+    window.addEventListener("pointerdown", close, true);
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("scroll", close, true);
+    return () => {
+      window.removeEventListener("pointerdown", close, true);
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("scroll", close, true);
+    };
+  }, [open]);
+
+  return (
+    <>
+      <button
+        ref={btn}
+        type="button"
+        disabled={disabled}
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        aria-haspopup="listbox"
+        className={`inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-[12px] font-extrabold transition disabled:cursor-default ${
+          current ? "hover:brightness-95" : "text-mist hover:bg-surface hover:text-navy"
+        }`}
+        style={current ? { background: current.color + "18", color: current.color } : undefined}
+      >
+        {current ? (
+          <>
+            <span className="size-2 rounded-full" style={{ background: current.color }} />
+            <span>{current.label} · {faNum(current.value)}٪</span>
+          </>
+        ) : (
+          <span>تعیین نشده</span>
+        )}
+        {!disabled && <ChevronDown size={12} className="opacity-65" />}
+      </button>
+      {open && pos && createPortal(
+        <div
+          ref={box}
+          role="listbox"
+          style={{ position: "fixed", top: pos.top, left: pos.left, zIndex: 200 }}
+          className="w-[188px] rounded-xl border border-navy/14 bg-panel p-1.5 shadow-[0_14px_38px_-10px_rgba(0,0,0,0.45)]"
+        >
+          {WIN_PROBABILITIES.map((p) => {
+            const active = value === p.value;
+            return (
+              <button
+                key={p.value}
+                type="button"
+                role="option"
+                aria-selected={active}
+                onClick={() => { setOpen(false); if (!active) onChange(p.value); }}
+                className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-[11.5px] font-extrabold transition ${
+                  active ? "bg-surface text-navy-deep" : "text-navy hover:bg-surface/80"
+                }`}
+              >
+                <span className="size-2 rounded-full" style={{ background: p.color }} />
+                <span className="flex-1 text-start">{p.label}</span>
+                <span className="text-[10.5px] font-bold text-mist tabular-nums">{faNum(p.value)}٪</span>
+                {active && <Check size={12} className="text-vio" />}
+              </button>
+            );
+          })}
+          {value != null && (
+            <>
+              <div className="my-1 border-t border-navy/10" />
+              <button
+                type="button"
+                onClick={() => { setOpen(false); onChange(null); }}
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-[11px] font-bold text-mist transition hover:bg-surface hover:text-navy"
+              >
+                تعیین نشده
+              </button>
+            </>
+          )}
+        </div>,
+        document.body,
+      )}
+    </>
+  );
+}
+
+/* ---------- یادداشت کلی مشتری (ذخیرهٔ خودکار روی suppliers.notes) ---------- */
+function SupplierNoteBox({
+  supplierId, leadId, initialNotes, editable,
+}: {
+  supplierId: string; leadId: string; initialNotes: string; editable: boolean;
+}) {
+  const qc = useQueryClient();
+  const { toast } = useApp();
+  const [val, setVal] = useState(initialNotes);
+  const [savedAt, setSavedAt] = useState<number>(0);
+  const lastSaved = useRef(initialNotes);
+
+  useEffect(() => {
+    setVal(initialNotes);
+    lastSaved.current = initialNotes;
+  }, [initialNotes]);
+
+  const save = useMutation({
+    mutationFn: (notes: string) => api(`/suppliers/${supplierId}`, { method: "PATCH", body: { notes: notes.trim() || null } }),
+    onSuccess: (_d, notes) => {
+      lastSaved.current = notes;
+      setSavedAt(Date.now());
+      qc.invalidateQueries({ queryKey: ["leads", "detail", leadId] });
+      qc.invalidateQueries({ queryKey: ["suppliers"] });
+    },
+    onError: (e) => toast(e instanceof ApiError ? e.message : "ذخیره یادداشت انجام نشد", "danger"),
+  });
+
+  const onBlur = () => {
+    if (!editable || val.trim() === lastSaved.current.trim()) return;
+    save.mutate(val);
+  };
+
+  return (
+    <section aria-label="یادداشت کلی مشتری" className="rounded-2xl border border-navy/10 bg-surface/35 p-3 transition-colors focus-within:border-vio/40 focus-within:bg-panel">
+      <div className="mb-1.5 flex items-center justify-between gap-2">
+        <span className="flex items-center gap-1.5 text-[11px] font-black text-navy">
+          <FileText size={13} className="text-mist" /> یادداشت کلی مشتری
+        </span>
+        {save.isPending ? (
+          <span className="text-[10px] font-bold text-mist">در حال ذخیره…</span>
+        ) : savedAt > 0 && val.trim() === lastSaved.current.trim() ? (
+          <span className="inline-flex items-center gap-0.5 text-[10px] font-extrabold text-growth"><Check size={11} /> ذخیره شد</span>
+        ) : null}
+      </div>
+      <textarea
+        value={val}
+        onChange={(e) => setVal(e.target.value)}
+        onBlur={onBlur}
+        readOnly={!editable}
+        rows={2}
+        maxLength={3000}
+        placeholder="توضیحات یا یادداشت کلی دربارهٔ این تأمین‌کننده بنویسید…"
+        className="w-full resize-y bg-transparent text-[12px] font-bold leading-6 text-navy-deep placeholder:text-mist/70 focus:outline-none"
+      />
+    </section>
   );
 }
 

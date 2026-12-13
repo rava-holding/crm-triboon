@@ -45,7 +45,7 @@ export function SupplierPicker({ onPick }: { onPick: (s: { id: string; name: str
         {res.data?.items.map((s) => (
           <button key={s.id} type="button" onClick={() => onPick({ id: s.id, name: s.name })}
             className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-start text-[12.5px] font-bold text-navy hover:bg-surface/70">
-            <span dir="ltr" className="truncate">{s.name}</span>
+            <span dir="auto" className="truncate">{s.name}</span>
             {s.domain && s.domain !== s.name && <span className="text-[10.5px] text-mist" dir="ltr">{s.domain}</span>}
           </button>
         ))}
@@ -154,7 +154,7 @@ function DealFormBody({ target, onClose }: { target: DealFormTarget; onClose: ()
       ) : (
         <div className="flex items-center gap-3 rounded-2xl border border-growth/30 bg-growth/[0.07] px-4 py-3">
           <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-growth text-[14px] font-black uppercase text-white">{initialOf(supplier.name)}</span>
-          <span className="min-w-0 flex-1"><span className="block text-[10px] font-black text-growth-deep">تأمین‌کننده</span><span className="block truncate text-[14px] font-black text-navy-deep" dir="ltr">{supplier.name}</span></span>
+          <span className="min-w-0 flex-1"><span className="block text-[10px] font-black text-growth-deep">تأمین‌کننده</span><span className="block truncate text-right text-[14px] font-black text-navy-deep" dir="auto">{supplier.name}</span></span>
           {!editing && !target.supplier && <button type="button" onClick={() => setSupplier(null)} className="text-[11px] font-extrabold text-mist hover:text-navy">تغییر</button>}
         </div>
       )}
