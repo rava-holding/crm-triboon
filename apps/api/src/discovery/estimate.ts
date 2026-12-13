@@ -195,7 +195,7 @@ export async function estimateDiscovery(deps: AppDeps, requestId: number, cfg: S
     : 0;
   if (profileCalls > 0) add("company_profile", "تحقیق دربارهٔ شرکت‌ها", pModel, profileCalls, history("company_profile", pModel), byTokens(pModel, 3500, 450), 3950);
 
-  const seoInsightsOn = (await readSetting(db, "discovery.seoInsightsPhase1")) === true || (await readSetting(db, "discovery.seoInsightsPhase2")) === true;
+  const seoInsightsOn = false;
   if (seoInsightsOn && rawExec && insightsCap != null && insightsCap > 0) {
     const pageMult = rawExec.multiPageOnPage ? Math.min(8, Math.max(1, rawExec.multiPageMax)) : 1;
     const insightPasses = insightsCap * pageMult;

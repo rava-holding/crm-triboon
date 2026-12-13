@@ -83,7 +83,7 @@ describe.skipIf(!url)("OPR idempotency and lease recovery", () => {
     let calls = 0;
     vi.stubGlobal("fetch", async (input: string | URL) => {
       const href = typeof input === "string" ? input : input instanceof URL ? input.href : String(input);
-      if (href.includes("openpagerank.com")) {
+      if (href.includes("openpagerank")) {
         calls++;
         await new Promise((r) => setTimeout(r, 60));
         return Response.json({

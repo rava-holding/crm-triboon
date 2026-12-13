@@ -15,9 +15,9 @@ describe("discovery mode cost shape", () => {
     const stdExec = analysisExecutionClampPaidSeo(base("standard").discoveryRun!.analysisExecution!)!;
     const fastPlan = plannedSearchCredits({ googleSource: true, googlePhrases: 7, maxResults: 10, exec: fastExec, openPageRankConfigured: false });
     const stdPlan = plannedSearchCredits({ googleSource: true, googlePhrases: 7, maxResults: 10, exec: stdExec, openPageRankConfigured: false });
-    expect(stdPlan.serper).toBeGreaterThan(fastPlan.serper);
     expect(fastPlan.offpage).toBe(0);
-    expect(stdPlan.offpage).toBeGreaterThan(0);
+    expect(stdPlan.offpage).toBe(0);
+    expect(stdPlan.serper).toBe(fastPlan.serper);
   });
 
   it("insights target differs between fast and professional at same quota", () => {

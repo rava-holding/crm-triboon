@@ -27,7 +27,12 @@ export function mergeSeoAnalysisForSections(
   if (wantGoogle && reportSectionOk(next, "google")) base.google = next.google;
   if (wantGoogle && next.external) base.external = next.external;
   base.analyzedAt = next.analyzedAt;
-  base.status = next.status;
+  const full =
+    reportSectionOk(base, "internal")
+    && reportSectionOk(base, "technical")
+    && reportSectionOk(base, "google")
+    && !!base.external;
+  base.status = full && next.status === "ok" ? "ok" : "partial";
   return base;
 }
 

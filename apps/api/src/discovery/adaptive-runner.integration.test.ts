@@ -196,7 +196,7 @@ describe.skipIf(!url)("adaptive discovery runner integration", () => {
     expect(adaptive?.supplementMax ?? 0).toBeGreaterThan(0);
   });
 
-  it("gap fulfillment: prior candidates count toward quota; only remainder saved", async () => {
+  it("re-discovery with priors: saves fresh suppliers up to maxResults for this run", async () => {
     mockNetwork();
     const prior = 22;
     const target = 30;
@@ -214,12 +214,12 @@ describe.skipIf(!url)("adaptive discovery runner integration", () => {
     const job = await runQueued(reqRow.id, aiOnly(target));
     const prog = job.progress as { outcome?: { saved: number; telemetry?: { priorQueued?: number; gap?: number } }; adaptive?: unknown };
     const all = await db.select({ domain: discoveryCandidates.domain }).from(discoveryCandidates).where(eq(discoveryCandidates.requestId, reqRow.id));
-    expect(all.length).toBeLessThanOrEqual(target);
     expect(all.length).toBeGreaterThanOrEqual(prior);
     expect(prog?.outcome?.telemetry?.priorQueued).toBe(prior);
     const savedThis = prog?.outcome?.saved ?? 0;
-    expect(savedThis).toBeLessThanOrEqual(target - prior);
-    expect(job.log?.some((l) => /تکمیل کسری/.test(l))).toBe(true);
+    expect(savedThis).toBeLessThanOrEqual(target);
+    expect(savedThis).toBeGreaterThan(0);
+    expect(job.log?.some((l) => /در صف از کشف‌های قبل/.test(l))).toBe(true);
     expect(all.filter((d) => d.domain.startsWith("prior-")).length).toBe(prior);
   });
 

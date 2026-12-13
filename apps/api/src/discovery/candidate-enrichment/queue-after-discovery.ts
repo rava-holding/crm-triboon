@@ -33,7 +33,8 @@ export async function queueEnrichmentForDiscoveryJob(
     };
     try {
       const ctx = await loadEnrichmentContext(deps, asRow);
-      const sections = buildAutoEnrichmentSections(ctx);
+      const seoAuto = new Set(["backlink_evidence", "on_page_seo", "technical_seo", "google_visibility", "open_page_score", "broken_links"]);
+      const sections = buildAutoEnrichmentSections(ctx).filter((id) => !seoAuto.has(id));
       if (!sections.length) continue;
       await enqueueCandidateEnrichment(deps, asRow, {
         userId: args.userId,

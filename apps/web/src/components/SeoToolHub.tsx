@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   SEO_ANALYSIS_SITE_CAPS,
@@ -111,9 +111,11 @@ const COST_FA: Record<string, string> = {
   quota: "سهمیه",
 };
 
-function Badge({ tone, children }: { tone: "mint" | "gold" | "rose" | "mist" | "navy"; children: React.ReactNode }) {
+function Badge({ tone, children }: { tone: "mint" | "gold" | "rose" | "mist" | "navy" | "growth"; children: React.ReactNode }) {
   const cls =
-    tone === "mint"
+    tone === "growth"
+      ? "bg-growth/15 text-growth-deep"
+      : tone === "mint"
       ? "bg-mint/12 text-mint-deep"
       : tone === "gold"
         ? "bg-gold/15 text-gold-deep"
@@ -125,8 +127,8 @@ function Badge({ tone, children }: { tone: "mint" | "gold" | "rose" | "mist" | "
   return <span className={`inline-flex rounded-full px-2.5 py-0.5 text-[10px] font-extrabold ${cls}`}>{children}</span>;
 }
 
-function connectionTone(c: ConnectionState): "mint" | "gold" | "rose" | "mist" {
-  if (c === "ok") return "mint";
+function connectionTone(c: ConnectionState): "growth" | "gold" | "rose" | "mist" {
+  if (c === "ok") return "growth";
   if (c === "needs_key") return "gold";
   if (c === "error") return "rose";
   return "mist";
@@ -169,7 +171,14 @@ function CardSecretKey({
       <p className="text-[10px] font-bold leading-5 text-mist">{setting.def.hint}</p>
       <input
         type="password"
+        name="seo-api-key"
         dir="ltr"
+        autoComplete="off"
+        autoCorrect="off"
+        spellCheck={false}
+        data-1p-ignore="true"
+        data-lpignore="true"
+        data-form-type="other"
         className="field text-left text-[12px]"
         placeholder={setting.isSet ? "•••••••• (ذخیره‌شده)" : "کلید API"}
         value={value}
@@ -254,9 +263,9 @@ function ToolCard({
       </div>
 
       <div className="mt-3 flex flex-wrap gap-2">
-        <Badge tone={tool.enabled ? "mint" : "mist"}>{tool.enabled ? "روشن" : "خاموش"}</Badge>
+        <Badge tone={tool.enabled ? "growth" : "mist"}>{tool.enabled ? "روشن" : "خاموش"}</Badge>
         <Badge tone={connectionTone(tool.connection)}>اتصال: {CONN_FA[tool.connection]}</Badge>
-        <Badge tone={tool.readiness === "ready" ? "mint" : "gold"}>{READINESS_FA[tool.readiness]}</Badge>
+        <Badge tone={tool.readiness === "ready" ? "growth" : "gold"}>{READINESS_FA[tool.readiness]}</Badge>
         <Badge tone="navy">{COST_FA[tool.costKind] ?? tool.costKind}</Badge>
       </div>
 
@@ -364,12 +373,18 @@ export function SeoToolHub({ editable }: { editable: boolean }) {
   const [testMsg, setTestMsg] = useState<{ id: string; ok: boolean; message: string } | null>(null);
   const settingsQ = useQuery({ queryKey: ["settings"], queryFn: () => api<SettingDto[]>("/settings") });
   const hub = useQuery({ queryKey: ["seo-tools-hub"], queryFn: () => api<HubDto>("/integrations/seo-tools") });
+  const [draft, setDraft] = useState<SeoToolRegistryState | null>(null);
+  const draftRef = useRef<SeoToolRegistryState | null>(null);
   const save = useMutation({
     mutationFn: (registry: SeoToolRegistryState) =>
       api("/settings/seo.toolRegistry", { method: "PUT", body: { value: JSON.stringify({ ...registry, customized: true }) } }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["seo-tools-hub"] });
       qc.invalidateQueries({ queryKey: ["settings"] });
+    },
+    onError: () => {
+      draftRef.current = null;
+      setDraft(null);
     },
   });
   const test = useMutation({
@@ -396,17 +411,22 @@ export function SeoToolHub({ editable }: { editable: boolean }) {
   if (hub.isError) return <p className="text-[12px] font-extrabold text-rose-soft">{(hub.error as Error).message}</p>;
 
   const data = hub.data!;
-  const reg = { ...data.registry, executionMode: data.registry.executionMode ?? "on_demand" };
+  const serverReg = { ...data.registry, executionMode: "on_demand" as const };
+  const reg = draft ?? serverReg;
 
   const patch = (next: SeoToolRegistryState) => {
     if (!editable) return;
-    save.mutate(next);
+    const frozen = { ...next, executionMode: "on_demand" as const, customized: true };
+    draftRef.current = frozen;
+    setDraft(frozen);
+    save.mutate(frozen);
   };
 
   const setCategory = (cat: SeoToolCategory, on: boolean) => patch({ ...reg, categories: { ...reg.categories, [cat]: on } });
 
   const setTool = (id: string, enabled: boolean) => {
-    let tools = { ...reg.tools };
+    const base = draftRef.current ?? reg;
+    let tools = { ...base.tools };
     if (id === "google_lighthouse" && enabled) {
       tools = {
         ...tools,
@@ -422,7 +442,7 @@ export function SeoToolHub({ editable }: { editable: boolean }) {
     } else {
       tools = { ...tools, [id]: { ...tools[id], enabled } };
     }
-    patch({ ...reg, tools });
+    patch({ ...base, tools });
   };
 
   const runTest = (id: string, needsPaidConfirm?: boolean) => {
@@ -459,7 +479,7 @@ export function SeoToolHub({ editable }: { editable: boolean }) {
         <div className="glass rounded-2xl p-4">
           <p className="text-[10px] font-black text-mist">اتصال</p>
           <p className="mt-2 flex flex-wrap gap-1.5 text-[10px] font-extrabold">
-            <Badge tone="mint">{faNum(data.summary.connection.ok)} متصل</Badge>
+            <Badge tone="growth">{faNum(data.summary.connection.ok)} متصل</Badge>
             <Badge tone="gold">{faNum(data.summary.connection.needs_key)} کلید</Badge>
             <Badge tone="rose">{faNum(data.summary.connection.error)} خطا</Badge>
             <Badge tone="mist">{faNum(data.summary.connection.untested)} تست نشده</Badge>
@@ -468,26 +488,26 @@ export function SeoToolHub({ editable }: { editable: boolean }) {
         <div className="glass rounded-2xl p-4">
           <p className="text-[10px] font-black text-mist">آمادگی استفاده</p>
           <p className="mt-2 flex flex-wrap gap-1.5">
-            <Badge tone="mint">{faNum(data.summary.readiness.ready)} آماده</Badge>
+            <Badge tone="growth">{faNum(data.summary.readiness.ready)} آماده</Badge>
             <Badge tone="gold">{faNum(data.summary.readiness.not_ready)} در انتظار تست</Badge>
           </p>
         </div>
         <div className="glass rounded-2xl p-4">
           <p className="text-[10px] font-black text-mist">سیاست اجرا</p>
           <p className="mt-1 text-[12px] font-extrabold text-navy-deep">{EXEC_FA[reg.executionMode]}</p>
-          {!data.executionModeWiredToDiscovery && (
-            <p className="mt-1 text-[10px] font-bold text-mist">هنوز به runner کشف وصل نشده است.</p>
-          )}
+          <p className="mt-1 text-[10px] font-bold text-mist">کشف جدید سئو را خودکار اجرا نمی‌کند. ابزارهای گوگل اختیاری‌اند.</p>
+          {save.isPending && <p className="mt-1 text-[10px] font-bold text-navy">در حال ذخیره…</p>}
+          {save.isError && <p className="mt-1 text-[10px] font-bold text-rose-soft">ذخیره نشد. وضعیت قبلی برگشت.</p>}
         </div>
       </div>
 
       <div
         className={`flex flex-wrap items-center justify-between gap-3 rounded-2xl border px-4 py-3 ${
-          data.aiProviderReady ? "border-mint/25 bg-mint/8" : "border-gold/30 bg-gold/10"
+          data.aiProviderReady ? "border-growth/30 bg-growth/10" : "border-gold/30 bg-gold/10"
         }`}
       >
         <div className="flex items-center gap-2">
-          <Sparkles size={18} className={data.aiProviderReady ? "text-mint-deep" : "text-gold-deep"} />
+          <Sparkles size={18} className={data.aiProviderReady ? "text-growth-deep" : "text-gold-deep"} />
           <span className="text-[11px] font-extrabold text-navy-deep">
             هوش مصنوعی پنل: {data.aiProviderReady ? `فعال (${data.aiProviderName ?? "ارائه‌دهنده"})` : "غیرفعال — جمع‌بندی گزارش سئو تولید نمی‌شود"}
           </span>

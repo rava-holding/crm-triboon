@@ -8,7 +8,15 @@ import {
   buildAutoEnrichmentSections,
   buildEnrichmentCompletionPlan,
   enrichmentSectionsForDiscoveryExecution,
+  enrichmentSectionsForSeoParts,
   parseEnrichmentSectionIds,
+  partitionSeoRunSections,
+  SEO_ANALYSIS_PARTS,
+  enrichmentRunPreview,
+  enabledToolsInCategory,
+  isExplicitSeoEnrichmentSection,
+  stripAutomaticDiscoverySeoSections,
+  type SeoAnalysisPart,
 } from "@triboon/shared";
 import type { AppDeps, AppEnv } from "../../context";
 import { fail, parseBody } from "../../context";
@@ -22,6 +30,7 @@ import { issuePaidApprovalToken, validatePaidSectionsNeeded } from "./paid-appro
 import { buildEnrichmentPlanDigest } from "./plan-digest";
 import { readEnrichmentState } from "./state";
 import { cancelEnrichmentJob, enqueueCandidateEnrichment, findActiveEnrichmentRun } from "./runner";
+import { loadSeoToolRegistry } from "../../seo-tools/load-registry";
 
 const SectionsSchema = z.array(z.enum(ENRICHMENT_SECTION_IDS)).min(1);
 
@@ -35,6 +44,24 @@ function assertSectionsInDiscoveryMode(
   if (sections.some((id) => !allowed.has(id))) {
     fail(400, "بخش انتخاب‌شده در حالت کشف همین کاندید فعال نیست");
   }
+}
+
+function rejectManualSeoEnrichmentSections(sections: import("@triboon/shared").EnrichmentSectionId[]) {
+  if (sections.some(isExplicitSeoEnrichmentSection)) {
+    fail(400, "تحلیل سئو فقط از دکمهٔ «تحلیل سئو» روی کارت شروع می‌شود");
+  }
+}
+
+function parseSeoAnalysisParts(raw: string | undefined): SeoAnalysisPart[] {
+  if (!raw?.trim()) return [...SEO_ANALYSIS_PARTS];
+  const set = new Set(SEO_ANALYSIS_PARTS);
+  const parts = raw.split(",").map((s) => s.trim()).filter(Boolean);
+  const out: SeoAnalysisPart[] = [];
+  for (const p of parts) {
+    if (!set.has(p as SeoAnalysisPart)) fail(400, "بخش تحلیل سئو نامعتبر");
+    out.push(p as SeoAnalysisPart);
+  }
+  return out.length ? out : [...SEO_ANALYSIS_PARTS];
 }
 
 export function candidateEnrichmentRoutes(deps: AppDeps) {
@@ -101,7 +128,7 @@ export function candidateEnrichmentRoutes(deps: AppDeps) {
       }));
       const row = await assertCandidateOwned(deps, c.var.user, requestId, candidateId);
       const ctx = await loadEnrichmentContext(deps, row);
-      const parsed = buildAutoEnrichmentSections(ctx, { force: body.force });
+      const parsed = stripAutomaticDiscoverySeoSections(buildAutoEnrichmentSections(ctx, { force: body.force }));
       if (!parsed.length) return c.json({ jobId: null, sections: [], message: "بخش ناقصی برای اجرا نیست" });
       const plan = buildEnrichmentCompletionPlan(ctx, parsed);
       assertSectionsInDiscoveryMode(ctx, parsed);
@@ -133,6 +160,7 @@ export function candidateEnrichmentRoutes(deps: AppDeps) {
       }));
       const parsed = parseEnrichmentSectionIds(body.sections);
       if (!parsed) fail(400, "بخش‌های نامعتبر");
+      rejectManualSeoEnrichmentSections(parsed);
       const row = await assertCandidateOwned(deps, c.var.user, requestId, candidateId);
       const ctx = await loadEnrichmentContext(deps, row);
       const plan = buildEnrichmentCompletionPlan(ctx, parsed);
@@ -153,7 +181,66 @@ export function candidateEnrichmentRoutes(deps: AppDeps) {
       });
       return c.json({ jobId }, 202);
     })
-    .get("/:requestId/candidates/:candidateId/enrichment/runs/:jobId", async (c) => {
+    .get("/:requestId/candidates/:candidateId/seo-analysis/plan", async (c) => {
+      const requestId = intParam(c.req.param("requestId"));
+      const candidateId = intParam(c.req.param("candidateId"));
+      if (!requestId || !candidateId) fail(404, "یافت نشد");
+      const row = await assertCandidateOwned(deps, c.var.user, requestId, candidateId);
+      const parts = parseSeoAnalysisParts(c.req.query("parts"));
+      const requested = enrichmentSectionsForSeoParts(parts);
+      const ctx = await loadEnrichmentContext(deps, row);
+      const plan = buildEnrichmentCompletionPlan(ctx, requested);
+      const preview = enrichmentRunPreview(plan, requested);
+      const allowPaid = ENRICHMENT_PAID_EXECUTION_ENABLED;
+      const { run, skippedPaid } = partitionSeoRunSections(requested, plan.sections, allowPaid);
+      const enrichment = readEnrichmentState(row.facts ?? {});
+      const activeRunId = await findActiveEnrichmentRun(deps, candidateId);
+      const facts = row.facts as { seoAnalysis?: { analyzedAt?: string } | null } | null;
+      const registry = await loadSeoToolRegistry(deps);
+      return c.json({
+        parts,
+        sections: plan.sections.filter((s) => requested.includes(s.id)),
+        runSections: run,
+        skippedPaid,
+        preview,
+        enrichment,
+        activeRunId,
+        analyzedAt: facts?.seoAnalysis?.analyzedAt ?? null,
+        enabledTools: {
+          on_page: enabledToolsInCategory(registry, "on_page").map((t) => ({ id: t.id, label: t.labelFa })),
+          off_page: enabledToolsInCategory(registry, "off_page").map((t) => ({ id: t.id, label: t.labelFa })),
+          technical: enabledToolsInCategory(registry, "technical").map((t) => ({ id: t.id, label: t.labelFa })),
+        },
+      });
+    })
+    .post("/:requestId/candidates/:candidateId/seo-analysis", async (c) => {
+      const requestId = intParam(c.req.param("requestId"));
+      const candidateId = intParam(c.req.param("candidateId"));
+      if (!requestId || !candidateId) fail(404, "یافت نشد");
+      const body = await parseBody(c, z.object({
+        parts: z.array(z.enum(SEO_ANALYSIS_PARTS)).min(1),
+        force: z.boolean().optional(),
+        paidApprovalToken: z.string().min(10).optional(),
+      }));
+      const requested = enrichmentSectionsForSeoParts(body.parts);
+      const row = await assertCandidateOwned(deps, c.var.user, requestId, candidateId);
+      const active = await findActiveEnrichmentRun(deps, candidateId);
+      if (active && !body.force) return c.json({ jobId: active, reused: true, sections: requested, skippedPaid: [] });
+      const ctx = await loadEnrichmentContext(deps, row);
+      const plan = buildEnrichmentCompletionPlan(ctx, requested);
+      const allowPaid = ENRICHMENT_PAID_EXECUTION_ENABLED && !!body.paidApprovalToken;
+      const { run, skippedPaid } = partitionSeoRunSections(requested, plan.sections, allowPaid);
+      if (!run.length) fail(403, "بخش‌های انتخاب‌شده به مجوز بودجهٔ ابزار اعتباری نیاز دارند و بدون آن اجرا نمی‌شوند");
+      const jobId = await enqueueCandidateEnrichment(deps, row, {
+        userId: c.var.user.id,
+        sections: run,
+        paidApprovalToken: allowPaid ? body.paidApprovalToken ?? null : null,
+        force: body.force,
+        rescore: true,
+      });
+      return c.json({ jobId, sections: run, skippedPaid, reused: false }, 202);
+    })
+        .get("/:requestId/candidates/:candidateId/enrichment/runs/:jobId", async (c) => {
       const requestId = intParam(c.req.param("requestId"));
       const candidateId = intParam(c.req.param("candidateId"));
       const jobId = intParam(c.req.param("jobId"));

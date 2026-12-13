@@ -1,3 +1,4 @@
+try { process.loadEnvFile(new URL("../../../.env", import.meta.url).pathname); } catch { /* optional */ }
 import { randomBytes } from "node:crypto";
 import { chmodSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

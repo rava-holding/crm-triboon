@@ -109,7 +109,7 @@ export async function buildSeoToolsHubDto(deps: AppDeps) {
 
   return {
     registry,
-    executionModeWiredToDiscovery: false,
+    executionModeWiredToDiscovery: true,
     orchestratorPlan: {
       mode: registry.orchestratorMode,
       onPage: plan.onPage.map((x) => x.id),

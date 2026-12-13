@@ -245,7 +245,7 @@ describe("scoring engine v3", () => {
       cfg,
       facts: { name: "a", domain: "a.ir" },
       report: null,
-      seoFacts: { referringHosts: 2, reportageHosts: 1, samples: [], checkedAt: new Date().toISOString() },
+      seoFacts: { referringHosts: 2, reportageHosts: 1, samples: [] },
       purchases: purchasesUnknown(),
     });
     const ext = f.seoHealth.criteriaBreakdown.find((x) => x.key === "external");
