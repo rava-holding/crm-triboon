@@ -7,7 +7,7 @@ import { createApp } from "./app";
 import { createDb } from "./db/client";
 import { runMigrations } from "./db/migrate";
 import { seed } from "./db/seed";
-import { discoveryCandidates, discoveryJobs, products } from "./db/schema";
+import { discoveryCandidates, discoveryJobs } from "./db/schema";
 import { collectInternalCandidates } from "./discovery/history";
 import { checkSeoActivity, clearSeoCache } from "./scoring/seo";
 import { seoChecks } from "./db/schema";
@@ -84,7 +84,8 @@ describe.skipIf(!url)("barter history (integration)", () => {
   });
 
   it("a request without a product takes the catalog product named in its title, so a shared generic word (کارت) no longer pulls in unrelated suppliers", async () => {
-    const [gpu, gift] = await db.insert(products).values([{ name: "کارت گرافیک" }, { name: "کارت هدیه" }]).returning();
+    const gpu = await json(await call("/catalog/products", { method: "POST", cookie: admin, body: { name: "کارت گرافیک" } }));
+    const gift = await json(await call("/catalog/products", { method: "POST", cookie: admin, body: { name: "کارت هدیه" } }));
     const gpuShop = await json(await call("/suppliers", { method: "POST", cookie: admin, body: { name: "گرافیک شاپ", domain: "gpu-shop.ir", productIds: [gpu.id] } }));
     const giftShop = await json(await call("/suppliers", { method: "POST", cookie: admin, body: { name: "کادومون", domain: "kadomoon-t.ir", yektanetBarter: true, productIds: [gift.id] } }));
     const req = await json(await call("/requests", { method: "POST", cookie: admin, body: { title: "کارت گرافیک AMD Radeon RX 9070 GRE" } }));
