@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { instantQueryPrefill, relevantFallbackQueries } from "./queries";
+import { cleanGeneratedQueries, instantQueryPrefill, relevantFallbackQueries } from "./queries";
 
 describe("instant query prefill", () => {
   it("شامل نقش‌های تأمین و کلیدواژهٔ کاتالوگ می‌شود", () => {
@@ -17,4 +17,21 @@ describe("instant query prefill", () => {
     expect(q.some((x) => /MacBook/i.test(x))).toBe(true);
     expect(instantQueryPrefill(r, 8).length).toBeGreaterThanOrEqual(5);
   });
+});
+it("keeps location and model even with broader catalog terms", () => {
+  const title = "کارت گرافیک RX 9070 شیراز";
+  const phrases = relevantFallbackQueries({ title, product: "کارت گرافیک", categoryKeywords: ["قطعات"] }, 12);
+  expect(phrases.length).toBeGreaterThan(2);
+  expect(phrases.every((q) => q.includes("9070") && q.includes("شیراز"))).toBe(true);
+});
+
+it("targets service providers without unrelated product channels", () => {
+  const phrases = relevantFallbackQueries({ title: "طراحی سایت برای شرکت کمک رسان", product: null }, 12);
+  expect(phrases.join(" ")).toContain("پیمانکار");
+  expect(phrases.join(" ")).not.toMatch(/اپل|MacBook|واردکننده|عمده|کارخانه/);
+});
+
+it("cleans numbered model output and drops generic and URL-only searches", () => {
+  expect(cleanGeneratedQueries(["۱. پخش برنج", "پخش برنج", "خرید آنلاین", "https://example.org", "123", "• نصب کولر"]))
+    .toEqual(["پخش برنج", "نصب کولر"]);
 });
