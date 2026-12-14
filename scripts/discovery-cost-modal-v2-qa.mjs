@@ -77,7 +77,9 @@ async function installMocks(page) {
     }
     if (path === "/discovery/252/plan" && method === "POST") {
       const body = route.request().postDataJSON();
-      if (body.overrides?.maxResults !== 20) return route.fulfill(json(plan));
+      const n = body.overrides?.maxResults ?? 10;
+      assert.ok(n >= 1 && n <= 30);
+      if (n !== 20) return route.fulfill(json({ ...plan, resultCount: n }));
       assert.equal(body.reestimateOnly, true);
       if (!failed) {
         failed = true;
@@ -126,6 +128,28 @@ try {
     await dlg.screenshot({ path: join(out, `cost-${width}.png`), animations: "disabled" });
     assert.ok(await dlg.getByTestId("request-form-scroll").evaluate((el) => el.scrollWidth <= el.clientWidth + 1));
     const start = dlg.getByRole("button", { name: /تأیید و شروع/ });
+    const section = dlg.getByRole("region", { name: "تعداد سایت‌های جدید" });
+    assert.deepEqual(await section.locator("button[aria-pressed]").allTextContents(),
+      ["۵ سایت", "۱۰ سایت", "۱۵ سایت", "۲۰ سایت", "۲۵ سایت", "۳۰ سایت"]);
+    if (width === 1280) {
+      const group = section.getByRole("group", { name: "تعداد نتیجه" });
+      const more = group.getByRole("button", { name: "بیشتر" });
+      const less = group.getByRole("button", { name: "کمتر" });
+      await section.getByText("۳۰ سایت").click();
+      await group.getByText("۳۰", { exact: true }).waitFor();
+      assert.ok(await more.isDisabled());
+      await section.getByText("۵ سایت", { exact: true }).click();
+      await group.getByText("۵", { exact: true }).waitFor();
+      for (const n of ["۴", "۳", "۲", "۱"]) {
+        await less.click();
+        await group.getByText(n, { exact: true }).waitFor();
+      }
+      assert.ok(await less.isDisabled());
+      await more.click();
+      await group.getByText("۲", { exact: true }).waitFor();
+      await section.getByText("۱۰ سایت").click();
+      await group.getByText("۱۰", { exact: true }).waitFor();
+    }
     await dlg.getByRole("button", { name: "۲۰ سایت" }).click();
     await dlg.getByRole("alert").waitFor();
     assert.ok(await start.isDisabled());

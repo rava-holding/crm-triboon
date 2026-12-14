@@ -67,7 +67,7 @@ export interface DiscoveryPlanDto {
 }
 /** تغییر مدل برای همین اجرا؛ null = برگشت به پیش‌فرض */
 export const RESULT_COUNT_DEFAULT = 10;
-const RESULT_MIN = 5, RESULT_MAX = 200;
+const RESULT_MIN = 1, RESULT_MAX = 30;
 export interface ModelsPatch { /** تعداد نتیجهٔ همین اجرا؛ ذخیره نمی‌شود */ resultCount?: number; query?: string | null; scoring?: string | null; profile?: string | null; search?: string[]; webResults?: number | null; /** همهٔ انتخاب‌های ذخیره‌شدهٔ کاربر پاک شود */ reset?: boolean }
 export interface BriefAnswerDto { question: string; answer: string }
 
@@ -449,10 +449,10 @@ function CostStep({ plan, focusModels, starting, skippedAll, onClose, onBackToPh
         <section className="space-y-2.5" aria-label="تعداد سایت‌های جدید">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h4 className="text-[13px] font-black text-navy-deep">چند سایت جدید پیدا کنیم؟</h4>
-            <Stepper value={count} min={RESULT_MIN} max={RESULT_MAX} step={5} label="تعداد نتیجه" disabled={recalc || starting} onChange={(n) => void change({ resultCount: n })} />
+            <Stepper value={count} min={RESULT_MIN} max={RESULT_MAX} step={1} label="تعداد نتیجه" disabled={recalc || starting} onChange={(n) => void change({ resultCount: n })} />
           </div>
-          <div className="grid grid-cols-4 gap-1.5">
-            {[5, 10, 20, 50].map((n) => (
+          <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-6">
+            {[5, 10, 15, 20, 25, 30].map((n) => (
               <button type="button" key={n} aria-pressed={count === n} disabled={recalc || starting}
                 onClick={() => { if (n !== count) void change({ resultCount: n }); }}
                 className={`min-h-10 rounded-xl border text-[12px] font-extrabold transition disabled:opacity-60 ${count === n ? "border-mint-deep bg-mint/10 text-mint-deep dark:text-rose-deep ring-1 ring-mint-deep" : "border-navy/12 bg-panel text-navy hover:bg-surface dark:border-navy/25"}`}>
