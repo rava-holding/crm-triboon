@@ -13,12 +13,18 @@ export function CompanyProfile({ profile, requestId, discovery = false }: { prof
   if (profile.status === "pending") return <p className="flex items-center gap-1.5 text-[11px] font-bold text-mist"><Loader2 size={12} className="animate-spin" /> در حال تحقیق دربارهٔ این شرکت…</p>;
   if (profile.status === "failed") return <FailedResearch profile={profile} requestId={requestId} />;
   const empty = !profile.summary && !profile.phones.length && !profile.emails.length && !profile.socials.length && !profile.addresses.length;
-  if (empty) return <p className="text-[11px] font-bold text-mist">اطلاعاتی از این شرکت پیدا نشد.</p>;
-  const phoneSources = (profile as CompanyProfileDto & { phoneSources?: Record<string, string> }).phoneSources;
+  if (!discovery && empty) return <p className="text-[11px] font-bold text-mist">اطلاعاتی از این شرکت پیدا نشد.</p>;
+  const { phoneSources, siteReviewed } = profile as CompanyProfileDto & { phoneSources?: Record<string, string>; siteReviewed?: boolean };
+  const missing = [
+    !profile.phones.length && "شماره تماس", !profile.addresses.length && "نشانی",
+    !profile.emails.length && "ایمیل", !profile.socials.length && "پیام‌رسان یا شبکهٔ اجتماعی",
+  ].filter(Boolean);
+  const links = profile.socials.filter((s) => /^https?:\/\//i.test(s.url));
   return (
-    <div className={discovery ? "space-y-3 text-[13px] font-medium leading-7 text-navy" : "space-y-2.5 text-[11.5px] font-bold leading-6 text-navy"}>
+    <div className={discovery ? "min-w-0 space-y-3 text-[13px] font-medium leading-7 text-navy [overflow-wrap:anywhere]" : "space-y-2.5 text-[11.5px] font-bold leading-6 text-navy"}>
       {(profile.activity || profile.foundedYear) && <p className="text-[10.5px] text-mist">{[profile.activity, profile.foundedYear && `سال شروع: ${profile.foundedYear}`].filter(Boolean).join(" · ")}</p>}
       {profile.summary && <p>{profile.summary}</p>}
+      {discovery && !profile.summary && !profile.activity && <p className="text-xs text-mist">اطلاعات کافی برای معرفی فعالیت در دسترس نبود.</p>}
       {discovery && (profile.phones.length > 0 || profile.emails.length > 0) && (
         <div className="grid gap-2 sm:grid-cols-2">
           {profile.phones.map((phone) => {
@@ -32,7 +38,7 @@ export function CompanyProfile({ profile, requestId, discovery = false }: { prof
             );
           })}
           {profile.emails.map((email) => (
-            <a key={email} href={`mailto:${email}`} className="flex items-center gap-2 rounded-xl bg-vio/6 px-3 py-2 font-bold text-vio hover:underline">
+            <a key={email} href={`mailto:${email}`} className="flex min-w-0 items-center gap-2 rounded-xl bg-vio/6 px-3 py-2 font-bold text-vio hover:underline">
               <Mail size={15} className="shrink-0" /><bdi dir="ltr">{email}</bdi>
             </a>
           ))}
@@ -50,14 +56,33 @@ export function CompanyProfile({ profile, requestId, discovery = false }: { prof
           {profile.emails.map((e) => <a key={e} href={`mailto:${e}`} dir="ltr" className="text-mint-deep hover:underline">{e}</a>)}
         </div>
       )}
-      {profile.socials.length > 0 && (
+      {profile.addresses.map((a, i) => {
+        const { source } = a as typeof a & { source?: string };
+        return (
+          <div key={i} className={discovery ? "flex items-start gap-2 rounded-xl bg-surface/60 px-3 py-2" : "flex gap-1.5"}>
+            <MapPin size={15} className="mt-1.5 shrink-0 text-mist" />
+            <p className="min-w-0 flex-1">
+              {a.label && <b className="font-extrabold">{a.label} · </b>}{a.text}
+              {discovery && source && /^https?:\/\//i.test(source) && (
+                <a className="ms-2 inline-flex items-center gap-1 text-[11px] font-bold text-vio hover:underline" href={source}
+                  target="_blank" rel="noopener noreferrer">منبع نشانی <ExternalLink size={11} /></a>
+              )}
+            </p>
+          </div>
+        );
+      })}
+      {links.length > 0 && (
         <div className="flex flex-wrap gap-1.5">
-          {profile.socials.map((s) => <a key={s.url} href={s.url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 rounded-full bg-surface px-2.5 py-0.5 text-[10.5px] font-extrabold text-navy hover:text-mint-deep">{SOCIAL_LABELS[s.platform] ?? s.platform} <ExternalLink size={10} /></a>)}
+          {links.map((s) => <a key={s.url} href={s.url} title={s.url} target="_blank" rel="noopener noreferrer"
+            className="inline-flex min-h-8 max-w-full items-center gap-1 rounded-full bg-surface px-3 py-1 text-[11.5px] font-extrabold text-navy hover:text-vio hover:underline">
+            {SOCIAL_LABELS[s.platform] ?? s.platform} <ExternalLink size={11} /></a>)}
         </div>
       )}
-      {profile.addresses.map((a, i) => (
-        <p key={i} className="flex gap-1.5"><MapPin size={13} className="mt-1 shrink-0 text-mist" /><span>{a.label && <b className="font-black">{a.label}: </b>}{a.text}</span></p>
-      ))}
+      {discovery && missing.length > 0 && (
+        <p className="border-t border-navy/10 pt-2 text-[11px] font-medium leading-5 text-mist">
+          {missing.join("، ")} {siteReviewed ? "در صفحات بررسی‌شده پیدا نشد." : "در اطلاعات موجود ثبت نشده است."}
+        </p>
+      )}
       {discovery && profile.sources.length > 0 ? (
         <details className="text-xs font-bold text-mist">
           <summary className="cursor-pointer py-1">منابع معرفی شرکت</summary>

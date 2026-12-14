@@ -13,9 +13,10 @@ try {
     origin: i ? "prior_run" : "this_run_web", barterWith: [], breakdown: [], city: i ? "اصفهان" : "تهران",
     runAt: "2026-12-11T09:05:00Z", runByName: "سارا کریمی",
     aiReason: i ? null : "خدمات تبلیغات دیجیتال و انتشار رپورتاژ آگهی با نیاز ثبت‌شده هم‌خوانی دارد.",
-    profile: { status: "done", phones: i ? ["02112345678", "02122334455"] : ["02112345678"],
+    profile: { status: "done", phones: i ? [] : ["02112345678", "02122334455"], siteReviewed: true,
       phoneSources: i ? {} : { "02112345678": "https://aftab.example/contact" },
-      domain: i ? "aban.example" : "aftab.example", socials: [], addresses: [], sources: [],
+      domain: i ? "aban.example" : "aftab.example", socials: i ? [] : [{ platform: "telegram", url: "https://t.me/brand" }, { platform: "whatsapp", url: "https://wa.me/989121234567" }, { platform: "bale", url: "https://ble.ir/brand" }],
+      addresses: i ? [] : [{ label: "دفتر مرکزی", text: "تهران، میدان ونک، پلاک ۵", source: "https://aftab.example/contact" }], sources: ["https://aftab.example/contact"],
       summary: "این مجموعه در زمینهٔ تبلیغات دیجیتال، مشاورهٔ رسانه و انتشار رپورتاژ فعالیت دارد.", emails: [i ? "contact-sales-service@aban.example" : "info@aftab.example"] },
     seoAnalysis: i ? { status: "ok", analyzedAt: "2026-12-12T10:00:00Z" } : null,
   }));
@@ -59,6 +60,9 @@ try {
   await open("رسانهٔ آفتاب");
   await dialog.locator('a[href="tel:02112345678"]').waitFor();
   await page.evaluate(() => document.fonts.ready);
+  await dialog.locator('a[href="tel:02122334455"]').waitFor();
+  await dialog.getByRole("link", {name:"منبع نشانی"}).waitFor();
+  for (const label of ["تلگرام", "واتس‌اپ", "بله"]) await dialog.getByRole("link", {name:label}).waitFor();
   await shot("profile");
   await dialog.getByRole("tab", {name: "خلاصه"}).focus();
   await page.keyboard.press("ArrowLeft");
@@ -73,6 +77,10 @@ try {
       await shot("profile-" + width + "-" + label);
     }
   }
+  await close();
+  await open("فروشگاه آبان");
+  await dialog.getByText(/شماره تماس، نشانی.*در صفحات بررسی‌شده پیدا نشد/).waitFor();
+  await shot("missing-contact");
   await close();
   await open("گروه تبلیغاتی آرمان");
   await dialog.getByText("مدیر فروش").waitFor();
