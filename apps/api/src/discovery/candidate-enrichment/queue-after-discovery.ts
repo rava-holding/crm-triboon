@@ -6,7 +6,7 @@ import { loadEnrichmentContext } from "./context";
 import { enqueueCandidateEnrichment } from "./runner";
 import type { CandidateRow } from "./access";
 
-/** پس از اتمام کشف: تکمیل خودکار بخش‌های ناقص برای هر کاندید ذخیره‌شده (on-page، بک‌لینک، …) */
+/** پس از اتمام کشف: تکمیل خودکار اطلاعات شرکت و تماس برای نتایج ذخیره‌شده */
 export async function queueEnrichmentForDiscoveryJob(
   deps: AppDeps,
   args: { jobId: number; requestId: number; userId: string; limit: number },

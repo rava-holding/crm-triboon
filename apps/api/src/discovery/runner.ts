@@ -879,6 +879,9 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
     }
   };
 
+  const smartMode = isSmartDiscoveryAnalysisMode(cfg.discoveryRun?.analysisMode ?? cfg.discoveryRun?.analysisExecution?.mode);
+  // Include supplemental batches in the job-level stage, not just the last batch.
+  const evidenceTotals = { total: 0, ok: 0, budgetSkipped: 0, failedCount: 0, cacheHits: 0, withSignal: 0 };
   const runSitesSeoEnrich = async () => {
     const work = savedFinalists ?? pre;
     const exec = cfg.discoveryRun?.analysisExecution;
@@ -889,7 +892,7 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   const siteOn =
       siteFetchEnabled(pipelineV2, exec, needsSiteText(cfg)) ||
       (scoringDepthRequired && work.length > 0 && needsSiteText(cfg));
-    const sitePool = pipelineV2 ? work.map((t) => t.raw) : fresh;
+    const sitePool = pipelineV2 || smartMode ? work.map((t) => t.raw) : fresh;
     if (sitePool.length && siteOn) {
       tracker.start("sites", "خواندن صفحهٔ اصلی سایت‌ها");
       const siteOrder = phase3WeakFirst && sitePool.length > 1 ? sortByWeakEvidence(sitePool, (r) => r) : sitePool;
@@ -917,30 +920,33 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
         if (!work.length) { tracker.skip("seo", "فروشگاهی برای بررسی نبود"); return; }
         if (signal?.aborted) { tracker.skip("seo", "کشف لغو شد"); return; }
         tracker.start("seo", `بک‌لینک و رپورتاژ اولیه · ${faNum(work.length)} تأمین‌کننده`);
-        const seoPre = work;
-        const r = await attachSeoFacts(deps, seoPre.map((t) => ({
+        const r = await attachSeoFacts(deps, work.map((t) => ({
           domain: t.raw.domain, name: t.raw.name,
-          set: (s) => { t.raw.seo = s; },
+          set: (s) => { t.raw.seo = s; t.raw.seoNote = null; },
           fail: (why) => { t.raw.seoNote = why; },
           setStatus: (st) => { t.raw.seoActivityStatus = st; },
-        })), signal, (done, total) => tracker.step("seo", done, total, "جست‌وجوی رپورتاژ و بک‌لینک"), {
+        })), signal, (done, total) => tracker.step("seo", evidenceTotals.total + done, evidenceTotals.total + total, "جست‌وجوی رپورتاژ و بک‌لینک"), {
           jobId, requestId, searchDedupe,
           phase5: false,
           purpose: "discovery_backlink",
-          stageBudgetMs: discoverySeoStageBudgetMs(exec, seoPre.length),
+          stageBudgetMs: discoverySeoStageBudgetMs(exec, work.length),
         });
-        const counts = { total: r.total, ok: r.ok, budgetSkipped: r.budgetSkipped, failedCount: r.failed.length };
+        evidenceTotals.total += r.total;
+        evidenceTotals.ok += r.ok;
+        evidenceTotals.budgetSkipped += r.budgetSkipped;
+        evidenceTotals.failedCount += r.failed.length;
+        evidenceTotals.cacheHits += r.cacheHits;
+        evidenceTotals.withSignal += r.withSignal;
+        const counts = { ...evidenceTotals };
         const seoOutcome = discoverySeoStageOutcome(counts);
         const why = [...new Set(r.failed.map((f) => f.reason))].join("؛ ");
         lastDiscoverySeoPass = { at: new Date().toISOString(), ...counts };
         const seoDetail = formatDiscoverySeoStageDetail({
           ...counts,
-          withSignal: r.withSignal,
-          cacheHits: r.cacheHits,
           failedReasons: r.failed.map((f) => f.reason),
         });
         if (r.noSearch) tracker.skip("seo", "جست‌وجوی وب در تنظیمات فعال نیست؛ رپورتاژ بررسی نشد");
-        else if (r.total && !r.ok) tracker.fail("seo", `هیچ‌کدام از ${faNum(r.total)} فروشگاه بررسی نشد: ${why}`);
+        else if (!counts.ok) tracker.fail("seo", seoDetail);
         else {
           for (const reason of [...new Set(r.failed.map((f) => f.reason))]) tracker.note(`خطای سرویس: ${reason}`, "seo");
           tracker.finish("seo", seoDetail, { outcome: seoOutcome });
@@ -1027,8 +1033,8 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
       }
     };
     if (exec?.mode === "smart") {
-      await runEnrich();
-      await runSeo();
+      try { await runEnrich(); }
+      finally { if (!signal.aborted) await runSeo(); }
     } else {
       await Promise.all([runSeo(), runEnrich()]);
     }
@@ -1036,7 +1042,7 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
     for (const r of fresh) r.name = profileNames.get(r.domain) ?? r.name;
   };
 
-  const insertRanked = async (list: ReturnType<typeof rankAll>, cap: number) => {
+  const insertBatch = async (list: ReturnType<typeof rankAll>, cap: number) => {
     const remaining = Math.max(0, saveTarget - (tracker.p.finalized?.length ?? 0));
     const slice = list.slice(0, Math.min(cap, remaining));
     if (!slice.length) return { saved: 0, conflicts: 0, inserted: [] };
@@ -1063,6 +1069,21 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
     }
   };
 
+  // Commit before publishing a domain. A conflict consumes no slot and triggers no research.
+  const insertRanked: typeof insertBatch = async (list, cap) => {
+    if (!smartMode) return insertBatch(list, cap);
+    const inserted: typeof list = [];
+    let conflicts = 0;
+    for (const item of list) {
+      if (signal.aborted || inserted.length >= cap || (tracker.p.finalized?.length ?? 0) >= saveTarget) break;
+      const result = await insertBatch([item], 1);
+      conflicts += result.conflicts;
+      inserted.push(...result.inserted);
+      if (adaptiveStop === "save_error") break;
+    }
+    return { saved: inserted.length, conflicts, inserted };
+  };
+
   const refreshSavedRows = async (list: ReturnType<typeof rankAll>, cap: number) => {
     for (const t of list.slice(0, cap)) {
       const [existing] = await db.select({ facts: discoveryCandidates.facts }).from(discoveryCandidates)
@@ -1086,7 +1107,7 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
     }
   };
 
-  if (!pipelineV2) await runSitesSeoEnrich();
+  if (!pipelineV2 && !smartMode) await runSitesSeoEnrich();
   checkpoint();
   const scoreCapHint = runExecSnap?.insightsTarget ?? cfg.maxResults;
   if (fresh.length) {
@@ -1148,7 +1169,7 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
     }
   }
   if (fresh.length) tracker.finish("score", `${faNum(rankAll(cfg, fresh, facts, rankOpts).length)} کاندید با امتیاز`);
-  const smartMode = isSmartDiscoveryAnalysisMode(cfg.discoveryRun?.analysisMode);
+
   const rankedAll = rankAll(cfg, fresh, facts, { ...rankOpts, keepExcluded: true });
   let ranked = smartMode
     ? sortRankedForFinalistAdmission(filterRankedForSmartAdmission(cfg, rankedAll), phase4TieBreak)
@@ -1170,8 +1191,13 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   snapshotAiScored = aiScored;
   let pipelineEarlySaved = 0;
   if (smartMode && ranked.length && saveTarget > 0) {
-    const poolN = Math.min(ranked.length, Math.max(saveTarget, saveTarget * 2));
-    savedFinalists = ranked.slice(0, poolN);
+    const admitted = await insertRanked(ranked, saveTarget - resumedCount);
+    pipelineEarlySaved = admitted.saved;
+    applySavedYields(admitted.inserted, phraseYields);
+    // Scoring can reorder the committed finalists, but must not replace them with unresearched rows.
+    ranked = admitted.inserted;
+    savedFinalists = ranked;
+    rankedSnapshot = ranked;
     try {
       await runSitesSeoEnrich();
       ranked = await patchRankedFacts(deps, ranked, requestId, buildOpts);
@@ -1206,13 +1232,11 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
     }
     rankedSnapshot = ranked;
     snapshotAiScored = aiScored;
+    if (pipelineEarlySaved) tracker.start("save", "به‌روزرسانی نتایج نهایی");
   }
   if (pipelineV2 && ranked.length && saveTarget > 0 && !smartMode) {
     tracker.start("save", "ذخیرهٔ سریع نتایج معتبر");
-    const toSaveEarly = smartMode
-      ? sortRankedForFinalistAdmission(ranked.filter((t) => !t.excluded), phase4TieBreak)
-      : ranked;
-    const ins = await insertRanked(toSaveEarly, saveTarget);
+    const ins = await insertRanked(ranked, saveTarget);
     pipelineEarlySaved = ins.saved;
     if (pipelineEarlySaved > 0) {
       tracker.counts({ saved: resumedCount + pipelineEarlySaved, ranked: qualifiedCount, qualified: qualifiedCount });
@@ -1349,6 +1373,11 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
     if (!supRanked.length) return 0;
     applyRankedFreshYields(supRanked, phraseYields, cfg.minScore);
     const { saved: added, inserted: savedSlice } = await insertRanked(supRanked, saveTarget - savedCount);
+    if (smartMode && savedSlice.length) {
+      savedFinalists = savedSlice;
+      await runSitesSeoEnrich();
+      await refreshSavedRows(savedSlice, savedSlice.length);
+    }
     await discoveryScoreOnSavedSliceAfterInsert({
       pipelineV2,
       added,
@@ -1399,24 +1428,18 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   checkpoint();
   applyRankedFreshYields(ranked, phraseYields, cfg.minScore);
   let savedCount = resumedCount + pipelineEarlySaved;
-  if (!pipelineV2) {
+  if (!pipelineV2 && !smartMode) {
     if (ranked.length) tracker.start("save", "ذخیره در صف تأیید");
     else tracker.skip("save", "کاندیدی برای ذخیره نبود");
     if (ranked.length) {
-      const toSave = smartMode
-        ? sortRankedForFinalistAdmission(ranked.filter((t) => !t.excluded), phase4TieBreak)
-        : ranked;
-      const ins = await insertRanked(toSave, saveTarget);
+      const ins = await insertRanked(ranked, saveTarget);
       savedCount += ins.saved;
       applySavedYields(ins.inserted, phraseYields);
       if (savedCount > 0) tracker.counts({ saved: savedCount, ranked: qualifiedCount, qualified: qualifiedCount });
     }
-  } else if (pipelineEarlySaved === 0 && savedCount < saveTarget && ranked.length) {
+  } else if (!smartMode && pipelineEarlySaved === 0 && savedCount < saveTarget && ranked.length) {
     tracker.start("save", "ذخیره در صف تأیید");
-    const toSave = smartMode
-      ? sortRankedForFinalistAdmission(ranked.filter((t) => !t.excluded), phase4TieBreak)
-      : ranked;
-    const ins = await insertRanked(toSave, saveTarget);
+    const ins = await insertRanked(ranked, saveTarget);
     savedCount += ins.saved;
     applySavedYields(ins.inserted, phraseYields);
     if (savedCount > 0) {
@@ -1433,7 +1456,7 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
       gap > 0 ? `${faNum(savedCount)} از ${faNum(saveTarget)} در صف · ${faNum(gap)} باقی‌مانده` : `${faNum(savedCount)} در صف · به‌روزرسانی جزئیات`,
     );
   }
-  if (pipelineV2 && savedCount > 0) {
+  if ((pipelineV2 || smartMode) && savedCount > 0) {
     try { await refreshSavedRows(ranked, savedCount); } catch { /* به‌روزرسانی جزئیات اختیاری است */ }
   }
   if (savedCount > 0) tracker.counts({ saved: savedCount, ranked: Math.max(tracker.p.counts.ranked ?? 0, qualifiedCount), qualified: qualifiedCount });

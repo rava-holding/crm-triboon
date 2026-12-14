@@ -45,7 +45,7 @@ import { HTTPException } from "hono/http-exception";
 import { enrichMany, enrichTopCandidates, loadProfileNames, loadProfiles, syncProfileContacts } from "../discovery/enrich";
 import { candidateEnrichmentRoutes } from "../discovery/candidate-enrichment/routes";
 import { loadBrokenLinkCheckFields, refreshBrokenLinkCheckForDomain } from "../scoring/seo-broken-links-service";
-import { loadOpenPageScoreFields, refreshOpenPageScoreForDomain } from "../scoring/seo-open-page-score-service";
+import { opsEnabled, loadOpenPageScoreFields, refreshOpenPageScoreForDomain } from "../scoring/seo-open-page-score-service";
 import type { SeoBrokenLinkCheckField, SeoOpenPageScoreField } from "@triboon/shared";
 import { normalizeBrokenLinkDomain } from "@triboon/shared";
 import { suggestSupplierProducts } from "../catalog/tagging";
@@ -786,7 +786,7 @@ export function discoveryRoutes(deps: AppDeps) {
       const seoInsightsPhase2 = (await readSetting(db, "discovery.seoInsightsPhase2")) === true;
       const seoInsightsPhase3 = (await readSetting(db, "discovery.seoInsightsPhase3")) === true;
       const scoringEngineV3 = (await readSetting(db, "discovery.scoringEngineV3")) === true;
-      const openPageScoreEnabled = (await readSetting(db, "seo.openPageScoreEnabled")) === true;
+      const openPageScoreEnabled = await opsEnabled(deps);
       const brokenLinkCheckEnabled = (await readSetting(db, "seo.brokenLinkCheck")) === true;
       const opsByDomain = openPageScoreEnabled ? await loadOpenPageScoreFields(deps, allDomains) : new Map<string, SeoOpenPageScoreField>();
       const brokenByDomain = brokenLinkCheckEnabled ? await loadBrokenLinkCheckFields(deps, allDomains) : new Map<string, SeoBrokenLinkCheckField>();
@@ -844,6 +844,7 @@ export function discoveryRoutes(deps: AppDeps) {
           return {
             id: x.id, jobId: x.jobId, origin, runAt, runByName: runMeta?.startedByName ?? null,
             name: shownName(x.domain, x.name), domain: x.domain, city: x.city, source: x.source, evidence: x.evidence, score: x.score, aiReason: x.aiReason, agentLog: x.agentLog,
+            seoSections: (x.facts?.enrichment as import("@triboon/shared").CandidateEnrichmentState | undefined)?.sections ?? {},
             foundBy: f.foundBy ?? [], dataSources: f.dataSources, evidenceReview: f.evidenceReview, seoFacts: f.seo ?? null, seoNote: f.seoNote ?? null, seoAnalysis: f.seoAnalysis ?? null, seoAnalysisNote: f.seoAnalysisNote ?? null, discoveryScores: f.discoveryScores ?? null, smartSalesRecommendation: f.smartSalesRecommendation ?? null, professionalSalesBrief: f.professionalSalesBrief ?? null, professionalSalesBriefSource: f.professionalSalesBriefSource ?? null, seoPanelAiReview: f.seoPanelAiReview ?? null,
             existing: !!x.existingSupplierId, barterWith: x.existingSupplierId ? barter.get(x.existingSupplierId) ?? [] : [], breakdown: x.breakdown ?? null, profile: profiles.get(x.domain) ?? null,
             openPageScore: openPageScoreEnabled ? opsByDomain.get(normalizeOpsQueryDomain(x.domain) ?? "") ?? null : null,

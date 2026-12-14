@@ -56,7 +56,7 @@ export async function qualifyWebBatch(deps: AppDeps, args: QualifyWebBatchArgs):
     })), signal, undefined, { jobId, requestId, searchDedupe });
   }
   const enrichTop = Number(await readSetting(deps.db, "discovery.enrichTop"));
-  if (!signal.aborted && enrichTop > 0) {
+  if (cfg.discoveryRun?.analysisMode !== "smart" && !signal.aborted && enrichTop > 0) {
     const enrichCap = discoveryEnrichPoolCap(pre.length, cfg.maxResults, cfg.discoveryRun?.analysisExecution, enrichTop);
     const enrichOrder = (phase3WeakFirst ? sortByWeakEvidence(pre, (t) => t.raw) : pre).slice(0, enrichCap);
     if (enrichOrder.length) {

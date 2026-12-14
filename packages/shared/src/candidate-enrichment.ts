@@ -111,6 +111,9 @@ export interface EnrichmentContextInput {
   seoCheckCachedAt?: string | null;
   now?: number;
   flags?: {
+    manualSeo?: boolean;
+    disabledSections?: EnrichmentSectionId[];
+    domainMetrics?: boolean;
     crmUnavailable?: boolean;
     openPageScoreEnabled?: boolean;
     brokenLinkCheckEnabled?: boolean;
@@ -227,6 +230,24 @@ function assessSection(id: EnrichmentSectionId, ctx: EnrichmentContextInput): En
     estimatedRequests: 0,
     estimatedUsd: 0 as number | null,
   };
+
+  const result = (ctx.facts.enrichment as CandidateEnrichmentState | undefined)?.sections?.[id];
+  if (flags.manualSeo) {
+    if (flags.disabledSections?.includes(id)) {
+      return { ...base, completeness: "unavailable", costClass: "unavailable", note: "ابزار این بخش در تنظیمات خاموش است" };
+    }
+    if (id === "backlink_evidence" && (ctx.seoFacts?.referringHosts != null || ctx.seoFacts?.samples?.length || flags.domainMetrics)) {
+      return { ...base, completeness: result?.status === "done" ? "complete" : "not_checked",
+        source: ctx.seoFacts ? "facts" : "none", costClass: "free_allowed",
+        estimatedRequests: flags.domainMetrics ? 2 : 0, note: "تحلیل شواهد موجود و اعتبار دامنه بدون جست‌وجوی اعتباری" };
+    }
+    if (id === "on_page_seo" || id === "technical_seo") {
+      if (result?.status === "done" && ctx.seoAnalysis && ctx.seoAnalysis.status !== "error") {
+        return { ...base, completeness: "complete", source: "facts", costClass: "from_facts", checkedAt: result.finishedAt };
+      }
+      return { ...base, completeness: result?.status === "failed" ? "failed" : "not_checked", costClass: "free_allowed", estimatedRequests: 1 };
+    }
+  }
 
   switch (id) {
     case "company_info": {
@@ -446,7 +467,7 @@ function assessSection(id: EnrichmentSectionId, ctx: EnrichmentContextInput): En
       const fresh = payload && opsCacheFresh(payload.fetchedAt, payload.status);
       return {
         ...base,
-        completeness: fresh && payload?.status === "ok" ? "complete" : payload ? "stale" : "not_checked",
+        completeness: (!flags.manualSeo || result?.status === "done") && fresh && payload?.status === "ok" ? "complete" : payload ? "stale" : "not_checked",
         source: payload ? "cache" : "none",
         costClass: "free_allowed",
         recoverableFromCache: !!fresh,
@@ -463,7 +484,7 @@ function assessSection(id: EnrichmentSectionId, ctx: EnrichmentContextInput): En
       const fresh = payload && brokenLinkCacheFresh(payload.sampledAt, now);
       return {
         ...base,
-        completeness: fresh ? "complete" : payload ? "stale" : "not_checked",
+        completeness: (!flags.manualSeo || result?.status === "done") && fresh ? "complete" : payload ? "stale" : "not_checked",
         source: payload ? "cache" : "none",
         costClass: "free_allowed",
         recoverableFromCache: !!fresh,

@@ -2,6 +2,7 @@
  * Phase 4 — تکمیل مستقل کاندیدا (DB ایزوله، mock خارجی، fileParallelism سراسری خاموش).
  */
 try { process.loadEnvFile(new URL("../../../.env", import.meta.url).pathname); } catch { /* optional */ }
+import { defaultScoringConfig, resolveDiscoveryAnalysisExecution } from "@triboon/shared";
 import { randomBytes } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { eq, sql } from "drizzle-orm";
@@ -249,6 +250,31 @@ describe.skipIf(!url)("candidate enrichment integration", () => {
     await drainActiveEnrichment();
     await new Promise((r) => setTimeout(r, 200));
     await drainActiveEnrichment();
+  });
+
+  it("allows isolated manual SEO even when smart discovery disabled automatic SEO", async () => {
+    await drainActiveEnrichment();
+    const config = defaultScoringConfig();
+    config.discoveryRun = { analysisMode: "smart", analysisExecution: resolveDiscoveryAnalysisExecution("smart", 7) };
+    await db.update(discoveryJobs).set({ profileSnapshot: config }).where(eq(discoveryJobs.id, discoveryJobId));
+    const [candidate] = await db.insert(discoveryCandidates).values({
+      jobId: discoveryJobId, requestId: reqId, domain: "manual-seo.ir", source: "google", score: 71,
+      name: "نمونه", facts: { seo: { referringHosts: 3, reportageHosts: 1, samples: [] } },
+    }).returning();
+    const path = `/discovery/${reqId}/candidates/${candidate.id}/seo-analysis`;
+    for (const parts of ["off_page", "technical", "on_page", "off_page,technical"]) {
+      const plan = await json(await call(path + "/plan?parts=" + parts, { cookie: admin }));
+      expect(plan.preview).toMatchObject({ canSubmit: true });
+    }
+    const html = vi.spyOn(await import("../scoring/seo-insights"), "analyzeSeoInsights");
+    const result = await json(await call(path, { method: "POST", cookie: admin, body: { parts: ["off_page"] } }));
+    expect(result.sections).toEqual(["backlink_evidence", "open_page_score"]);
+    await processEnrichmentJob(deps, Number(result.jobId));
+    expect(html).not.toHaveBeenCalled();
+    html.mockRestore();
+    const [updated] = await db.select().from(discoveryCandidates).where(eq(discoveryCandidates.id, candidate.id));
+    expect(updated.facts?.seoAnalysis).toBeFalsy();
+    expect(updated.facts?.enrichment).toMatchObject({ sections: { backlink_evidence: { status: "done" } } });
   });
 
   it("requeues stale enrichment worker job under max attempts", async () => {

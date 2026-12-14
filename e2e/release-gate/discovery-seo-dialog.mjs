@@ -24,6 +24,7 @@ try {
     "/auth/me": { id: "1", name: "کارشناس", role: "admin", username: "admin" },
     "/requests": [request], "/requests/5": request, "/requests/counts": {}, "/calls/queue": { due: [], later: [] },
     "/discovery/5": {
+      features: { openPageScoreEnabled: true, brokenLinkCheckEnabled: true },
       supplierContext: { pipelineBySupplier: {}, historyByDomain: {
         "aftab.example": { webDiscoveryCount: 2, runs: [], lastWebDiscoveryAt: "2026-12-12T10:15:00Z", lastWebDiscoveryBy: "رضا اکبری" },
       } },
@@ -41,6 +42,7 @@ try {
   await page.route("**/api/**", async (route) => {
     const url = new URL(route.request().url());
     const path = url.pathname.slice(4);
+    if (path.endsWith("/open-page-score") || path.endsWith("/broken-links")) posts.push(path);
     if (path.endsWith("/enrichment")) return route.fulfill({ json: { activeRunId: null, enrichment: { sections: {} }, plan: { sections: [], totals: {} } } });
     if (path.endsWith("/seo-analysis/plan")) {
       const parts = url.searchParams.get("parts").split(",");
@@ -130,6 +132,21 @@ try {
   await shot("seo-blocked", dialog);
   assert.equal(posts.length, 1);
   await page.keyboard.press("Escape");
+  blocked = false;
+  status = "running";
+  await first.getByRole("button", { name: "رسانهٔ آفتاب", exact: true }).click();
+  await page.getByRole("tab", { name: "تحلیل سئو" }).click();
+  await page.getByText("بک‌لینک و رپورتاژ آگهی", { exact: true }).waitFor();
+  await shot("seo-tab");
+  assert.equal(posts.length, 1);
+  assert.equal(await page.getByText("مشاهدهٔ گزارش").count(), 0);
+  await page.getByRole("button", { name: "تحلیل سئوی خارجی", exact: true }).click();
+  await dialog.getByText("رایگان").waitFor();
+  assert.equal(await dialog.getByRole("checkbox", { checked: true }).count(), 1);
+  assert(await dialog.getByRole("checkbox", { name: "سئوی خارجی" }).isChecked());
+  await Promise.all([page.waitForResponse(r => r.url().endsWith("/seo-analysis")), submit.click()]);
+  assert.deepEqual(posts[1].parts, ["off_page"]);
+  await page.reload({ waitUntil: "domcontentloaded" });
   await page.getByRole("button", { name: /حذف‌شده‌ها/ }).click();
   await cards.filter({ hasText: "فروشگاه باران" }).waitFor();
   assert.deepEqual(errors, []);

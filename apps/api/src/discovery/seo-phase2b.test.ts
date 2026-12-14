@@ -136,6 +136,15 @@ describe("seo phase 2b pipeline helpers", () => {
     expect(items.every((it) => it.setStatus.mock.calls.some((c) => c[0] === "budget_skipped"))).toBe(true);
   });
 
+  it("records a successful empty backlink search as zero, not a provider error", async () => {
+    vi.stubGlobal("fetch", async () => Response.json({ organic: [] }));
+    const item = { domain: "clean-example.ir", name: "نمونه", set: vi.fn(), setStatus: vi.fn() };
+    const result = await attachSeoFacts(deps, [item], undefined, undefined, { purpose: "discovery_backlink" });
+    expect(result).toMatchObject({ ok: 1, failed: [], withSignal: 0 });
+    expect(item.set).toHaveBeenCalledWith(expect.objectContaining({ referringHosts: 0, reportageHosts: 0 }));
+    expect(item.setStatus).toHaveBeenCalledWith("completed_no_evidence");
+  });
+
   it("peekSeoCache returns without fetch", async () => {
     const hit = await peekSeoCache(deps, "none.ir");
     expect(hit).toBeNull();

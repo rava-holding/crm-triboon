@@ -32,6 +32,10 @@ import { readEnrichmentState } from "./state";
 import { cancelEnrichmentJob, enqueueCandidateEnrichment, findActiveEnrichmentRun } from "./runner";
 import { loadSeoToolRegistry } from "../../seo-tools/load-registry";
 
+function enabledSeoSections(plan: ReturnType<typeof buildEnrichmentCompletionPlan>) {
+  return plan.sections.filter((s) => s.completeness !== "unavailable" && s.costClass !== "unavailable").map((s) => s.id);
+}
+
 const SectionsSchema = z.array(z.enum(ENRICHMENT_SECTION_IDS)).min(1);
 
 function assertSectionsInDiscoveryMode(
@@ -188,11 +192,11 @@ export function candidateEnrichmentRoutes(deps: AppDeps) {
       const row = await assertCandidateOwned(deps, c.var.user, requestId, candidateId);
       const parts = parseSeoAnalysisParts(c.req.query("parts"));
       const requested = enrichmentSectionsForSeoParts(parts);
-      const ctx = await loadEnrichmentContext(deps, row);
+      const ctx = await loadEnrichmentContext(deps, row, true);
       const plan = buildEnrichmentCompletionPlan(ctx, requested);
-      const preview = enrichmentRunPreview(plan, requested);
-      const allowPaid = ENRICHMENT_PAID_EXECUTION_ENABLED;
-      const { run, skippedPaid } = partitionSeoRunSections(requested, plan.sections, allowPaid);
+
+      const enabled = enabledSeoSections(plan);
+      const { run, skippedPaid } = partitionSeoRunSections(enabled, plan.sections, false);
       const enrichment = readEnrichmentState(row.facts ?? {});
       const activeRunId = await findActiveEnrichmentRun(deps, candidateId);
       const facts = row.facts as { seoAnalysis?: { analyzedAt?: string } | null } | null;
@@ -202,7 +206,10 @@ export function candidateEnrichmentRoutes(deps: AppDeps) {
         sections: plan.sections.filter((s) => requested.includes(s.id)),
         runSections: run,
         skippedPaid,
-        preview,
+        preview: run.length ? enrichmentRunPreview(plan, run) : {
+          ...enrichmentRunPreview(plan, []),
+          blockReason: skippedPaid.length ? "جست‌وجوی تازه به مجوز اعتباری نیاز دارد." : "ابزاری برای این انتخاب فعال نیست. تنظیمات ابزارهای سئو را بررسی کنید.",
+        },
         enrichment,
         activeRunId,
         analyzedAt: facts?.seoAnalysis?.analyzedAt ?? null,
@@ -226,10 +233,12 @@ export function candidateEnrichmentRoutes(deps: AppDeps) {
       const row = await assertCandidateOwned(deps, c.var.user, requestId, candidateId);
       const active = await findActiveEnrichmentRun(deps, candidateId);
       if (active && !body.force) return c.json({ jobId: active, reused: true, sections: requested, skippedPaid: [] });
-      const ctx = await loadEnrichmentContext(deps, row);
+      const ctx = await loadEnrichmentContext(deps, row, true);
       const plan = buildEnrichmentCompletionPlan(ctx, requested);
       const allowPaid = ENRICHMENT_PAID_EXECUTION_ENABLED && !!body.paidApprovalToken;
-      const { run, skippedPaid } = partitionSeoRunSections(requested, plan.sections, allowPaid);
+      const enabled = enabledSeoSections(plan);
+      const { run, skippedPaid } = partitionSeoRunSections(enabled, plan.sections, allowPaid);
+      if (!enabled.length) fail(400, "ابزار فعالی برای این بخش وجود ندارد");
       if (!run.length) fail(403, "بخش‌های انتخاب‌شده به مجوز بودجهٔ ابزار اعتباری نیاز دارند و بدون آن اجرا نمی‌شوند");
       const jobId = await enqueueCandidateEnrichment(deps, row, {
         userId: c.var.user.id,
