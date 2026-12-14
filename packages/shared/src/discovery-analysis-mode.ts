@@ -61,7 +61,7 @@ export const DISCOVERY_ANALYSIS_MODE_HELP_DETAIL: Record<DiscoveryAnalysisMode, 
   },
   smart: {
     what: "پیدا کردن سایت‌های مرتبط و رتبه‌بندی بر اساس شواهد عرضهٔ محصول.",
-    research: "تحقیق شرکت و تحلیل سئو را برای هر سایت جداگانه شروع کنید.",
+    research: "بررسی اولیهٔ بک‌لینک و رپورتاژ خودکار است. تحقیق شرکت و تحلیل کامل سئو را از کارت شروع کنید.",
     costTime: "متناسب با تعداد نتیجه و عبارت‌های جست‌وجو در بودجهٔ تأییدشده.",
     when: "پیش‌فرض کشف جدید تریبون.",
   },
@@ -74,7 +74,7 @@ export function discoveryAnalysisModeTooltip(
   admin: DiscoveryAnalysisAdminLimits = {},
 ): string {
   if (mode === "smart") {
-    return "جست‌وجو و رتبه‌بندی · تحقیق شرکت و تحلیل سئو به انتخاب شما";
+    return "جست‌وجو، رتبه‌بندی و بررسی اولیهٔ بک‌لینک و رپورتاژ · تحقیق شرکت و تحلیل کامل سئو به انتخاب شما";
   }
   const resolved = resolveDiscoveryAnalysisExecution(mode, maxResults, admin);
   const ex = mode === "professional"

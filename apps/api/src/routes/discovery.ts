@@ -94,6 +94,7 @@ async function resolveContinueFromJob(deps: AppDeps, requestId: number, continue
       profileSnapshot: discoveryJobs.profileSnapshot,
       requestId: discoveryJobs.requestId,
       checkpoint: discoveryJobs.checkpoint,
+      progress: discoveryJobs.progress,
     })
     .from(discoveryJobs)
     .where(and(eq(discoveryJobs.id, continueFromJobId), eq(discoveryJobs.requestId, requestId)));
@@ -109,7 +110,10 @@ async function resolveContinueFromJob(deps: AppDeps, requestId: number, continue
     fail(409, "محتوای نیاز از زمان اجرای مرجع تغییر کرده است؛ تکمیل کسری با snapshot قبلی ممکن نیست. یک کشف تازه بزنید.");
   }
   const cfg = sanitizeConfig(basis.profileSnapshot);
-  const queuedTotal = await countQuotaDiscoveryCandidates(db, requestId);
+  // Modern targets count new domains per run. Later top-ups also consume this gap.
+  const tel = basis.progress?.outcome?.telemetry;
+  const perRun = tel && tel.savedThisRun != null && tel.savedThisRun + tel.gap === cfg.maxResults;
+  const queuedTotal = await countQuotaDiscoveryCandidates(db, requestId, perRun ? basis.id : undefined);
   const gap = Math.max(0, cfg.maxResults - queuedTotal);
   if (gap <= 0) fail(409, "این اجرا به تعداد هدف خود رسیده؛ کسری برای تکمیل نیست");
   // Older runs without a mode are displayed as smart. Use the same policy for
