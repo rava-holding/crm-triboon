@@ -163,14 +163,14 @@ export function DiscoverySupplierCard({
 
   return (
     <article dir="rtl" onClick={interactive ? onOpen : undefined}
-      className={`rounded-2xl border bg-panel text-start shadow-sm transition [overflow-wrap:anywhere] ${border} ${interactive ? "cursor-pointer hover:shadow-md focus-within:ring-2 focus-within:ring-vio/30" : ""}`}>
+      className={`rounded-2xl border bg-panel text-start shadow-sm transition [overflow-wrap:anywhere] ${border} ${interactive ? "cursor-pointer hover:shadow-md focus-within:ring-2 focus-within:ring-vio/30 dark:focus-within:ring-vio/60" : ""}`}>
       <div className={discoverySupplierRowGridClass}>
         <div className="grid place-items-center text-mist">
           {marker ?? (
             <button type="button" aria-label={`انتخاب ${name}`} aria-pressed={selected}
               onClick={(e) => { e.stopPropagation(); onToggleSelect(); }}
               className="grid size-8 place-items-center rounded-lg hover:bg-surface">
-              <span className={`grid size-5 place-items-center rounded-md border transition ${selected ? "border-mint bg-mint text-white" : "border-mist/50 bg-panel text-transparent"}`}>
+              <span className={`grid size-5 place-items-center rounded-md border transition ${selected ? "border-mint bg-mint text-white" : "border-mist/50 dark:border-mist/80 bg-panel text-transparent"}`}>
                 <Check size={14} strokeWidth={3} />
               </span>
             </button>

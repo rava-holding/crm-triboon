@@ -148,7 +148,7 @@ function Selection({ picked, onPick, plan, start, lastAt, onViewStored, onClose 
         </div>
       </div>
       <footer className="flex shrink-0 items-center gap-3 border-t border-navy/10 px-4 py-3 max-[360px]:gap-2 sm:px-6 sm:py-4">
-        <button type="button" disabled={!canStart} className="btn-triboon min-h-11 flex-1 whitespace-nowrap px-2 text-[13px] sm:px-4 sm:text-sm" onClick={() => start.mutate()}>
+        <button type="button" disabled={!canStart} className="btn-triboon dark:hover:bg-rose-700! min-h-11 flex-1 whitespace-nowrap px-2 text-[13px] sm:px-4 sm:text-sm" onClick={() => start.mutate()}>
           {start.isPending ? <Loader2 className="animate-spin motion-reduce:animate-none" size={18} /> : <ScanSearch size={18} />}
           شروع تحلیل {picked.length > 0 && `(${faNum(picked.length)} بخش)`}
         </button>
@@ -189,9 +189,9 @@ function Run({ run, start, cancel, onClose, onConfigure, onViewStored, failed, f
       </ul>}
       {cancel.error && !finished && <p role="alert" className="text-sm text-rose-deep">لغو تحلیل ناموفق بود.</p>}
       <div className="flex flex-wrap justify-center gap-2 text-sm">
-        {run.isError ? <button type="button" className="btn-triboon px-5 py-3" onClick={() => void run.refetch()}>دریافت دوبارهٔ وضعیت</button>
+        {run.isError ? <button type="button" className="btn-triboon dark:hover:bg-rose-700! px-5 py-3" onClick={() => void run.refetch()}>دریافت دوبارهٔ وضعیت</button>
           : finished ? <>
-            {onViewStored && status === "done" && <button type="button" className="btn-triboon px-5 py-3" onClick={onViewStored}>مشاهده در پروفایل <ArrowUpLeft size={16} /></button>}
+            {onViewStored && status === "done" && <button type="button" className="btn-triboon dark:hover:bg-rose-700! px-5 py-3" onClick={onViewStored}>مشاهده در پروفایل <ArrowUpLeft size={16} /></button>}
             <button type="button" className="btn-ghost px-5 py-3" onClick={onConfigure}>{failed ? "تلاش مجدد" : "انتخاب بخش‌ها"}</button>
           </> : <>
             <button type="button" className="btn-ghost px-5 py-3" onClick={onClose}>بستن پنجره</button>
@@ -218,7 +218,7 @@ export function SeoAnalysisDialog(props: Props) {
   return createPortal(
     <dialog ref={ref} dir="rtl" aria-label={`تحلیل سئو برای ${props.name || props.domain}`}
       onCancel={props.onClose} onClick={(e) => { if (e.target === e.currentTarget) props.onClose(); }}
-      className="m-auto w-[min(34rem,calc(100%-1.5rem))] max-h-none max-w-none overflow-hidden rounded-3xl bg-panel p-0 text-navy shadow-2xl backdrop:bg-slate-950/50 backdrop:backdrop-blur-[4px]">
+      className="m-auto w-[min(34rem,calc(100%-1.5rem))] max-h-none max-w-none overflow-hidden rounded-3xl bg-panel p-0 text-navy shadow-2xl dark:ring-1 dark:ring-navy/15 backdrop:bg-slate-950/50 backdrop:backdrop-blur-[4px]">
       <div className="flex max-h-[90dvh] max-[360px]:max-h-[95dvh] flex-col text-start [overflow-wrap:anywhere]">
         <header className="relative flex shrink-0 items-center gap-3 overflow-hidden bg-linear-to-l from-[#003544] to-[#006b70] p-4 text-white sm:px-6 sm:py-5">
           <svg aria-hidden viewBox="0 0 200 90" className="pointer-events-none absolute bottom-0 left-0 h-full opacity-25 [mask-image:linear-gradient(to_right,transparent_15%,black_42%,transparent)]" fill="none" stroke="#77ffe3" strokeWidth="2">

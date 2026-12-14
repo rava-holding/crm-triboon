@@ -4,7 +4,7 @@ import { chromium } from "playwright";
 
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
 try {
-  const page = await browser.newPage({ viewport: { width: 1366, height: 850 } });
+  const page = await browser.newPage({ colorScheme: process.env.THEME === "dark" ? "dark" : "light", viewport: { width: 1366, height: 850 } });
   page.setDefaultTimeout(20000);
   const errors = [];
   page.on("pageerror", (e) => { errors.push(e); console.error(e); });
@@ -64,6 +64,7 @@ try {
   });
 
   await page.goto((process.env.BASE_URL ?? "http://127.0.0.1:5173") + "/discovery?request=5", { waitUntil: "domcontentloaded", timeout: 60000 });
+  assert.equal(await page.locator("html").evaluate((root) => root.classList.contains("dark")), process.env.THEME === "dark");
   const cards = page.locator("article");
   const first = cards.filter({ hasText: "رسانهٔ آفتاب" });
   await cards.filter({ hasText: "گروه تبلیغاتی آرمان" }).waitFor();
@@ -126,6 +127,7 @@ try {
   await cards.nth(1).getByRole("button", { name: /تحلیل سئو/ }).click();
   await dialog.getByText(/بدون مجوز اعتباری/).waitFor();
   assert(await submit.isDisabled());
+  await shot("seo-blocked", dialog);
   assert.equal(posts.length, 1);
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: /حذف‌شده‌ها/ }).click();
