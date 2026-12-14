@@ -28,6 +28,10 @@ const mergeInto = (all: ExtractedContacts, one: ExtractedContacts) => {
 };
 
 export const toProfileDto = (p: typeof companyProfiles.$inferSelect): CompanyProfileDto => ({
+  siteReviewed: p.status === "done" && p.sources.some((source) => {
+    try { return new URL(source).hostname.replace(/^www\./, "") === p.domain.replace(/^www\./, ""); }
+    catch { return false; }
+  }),
   domain: p.domain, status: p.status as CompanyProfileDto["status"], name: p.name, summary: p.summary, activity: p.activity, foundedYear: p.foundedYear,
   phones: p.phones, phoneSources: p.phoneSources, emails: p.emails, socials: p.socials, addresses: p.addresses, sources: p.sources, error: p.error, updatedAt: p.updatedAt.toISOString(),
 });

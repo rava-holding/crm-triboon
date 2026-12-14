@@ -71,9 +71,13 @@ function Contact({ item, contact }: { item: SupplierItem; contact?: ContactInfo 
   const [phone, ...others] = info?.phones ?? [];
   const email = info?.emails[0];
   const internal = item.kind === "internal" ? item.c : null;
-  if (!phone && !email && !internal?.calls && !internal?.deals) return null;
+  const missingPhone = !phone && profile?.status === "done"
+    ? profile.siteReviewed ? "شماره‌ای در سایت پیدا نشد" : "شماره‌ای ثبت نشده"
+    : !phone && profile?.status === "failed" ? "بررسی سایت کامل نشد" : null;
+  if (!phone && !email && !missingPhone && !internal?.calls && !internal?.deals) return null;
   return (
     <div className="space-y-1.5 text-xs font-bold">
+      {missingPhone && <span className="flex items-center gap-1.5 text-[11px] font-medium leading-5 text-mist"><Phone size={13} className="shrink-0" />{missingPhone}</span>}
       {phone && <PhoneLine phone={phone} source={info?.phoneSources?.[phone]} />}
       {!!others.length && (
         <details onClick={(e) => e.stopPropagation()} className="space-y-1.5">

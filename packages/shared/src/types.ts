@@ -283,6 +283,7 @@ export interface LeadMeetingDto {
   createdAt: string; updatedAt: string; createdBy: string | null;
 }
 export interface CompanyProfileDto {
+  siteReviewed?: boolean;
   /** نخستین صفحه‌ای که هر شماره در آن دیده شد. شمارهٔ دستی یا بدون سند لینک ندارد. */
   phoneSources?: Record<string, string>;
   domain: string; status: "pending" | "done" | "failed"; name: string | null; summary: string | null; activity: string | null; foundedYear: number | null;
