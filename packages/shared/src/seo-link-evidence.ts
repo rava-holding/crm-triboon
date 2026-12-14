@@ -1,6 +1,6 @@
 /* شواهد تکمیلی لینک از HTML صفحهٔ لینک‌دهنده — بدون شبکه */
 
-import { classifyRel, hasReportageSignal, registrableDomain, type LinkKind } from "./seo";
+import { isNonEditorialHost, classifyRel, hasReportageSignal, registrableDomain, type LinkKind } from "./seo";
 
 export type SeoPublicationDateSource =
   | "article:published_time"
@@ -79,10 +79,16 @@ export function parsePublicationDateFromHtml(html: string): { date: string | nul
 
 export interface HtmlLinkLike { href: string; label: string; rel: string | null }
 
-const hostOf = (u: string) => {
-  try { return new URL(u).hostname.toLowerCase().replace(/^www\./, ""); } catch { return ""; }
-};
-const isSameHost = (host: string, domain: string) => host === domain || host.endsWith(`.${domain}`) || domain.endsWith(`.${host}`);
+/** Only external publishers count, including after following an HTTP redirect. */
+export function editorialHost(raw: string, domain: string): string | null {
+  try {
+    const url = new URL(raw);
+    if (!/^https?:$/.test(url.protocol) || url.username || url.password) return null;
+    const host = registrableDomain(url.hostname);
+    if (!host.includes(".") || host === registrableDomain(domain) || isNonEditorialHost(host)) return null;
+    return host;
+  } catch { return null; }
+}
 
 export function extractLinkEvidenceFromMain(opts: {
   mainHtml: string;
@@ -99,10 +105,10 @@ export function extractLinkEvidenceFromMain(opts: {
   let bestRel: LinkKind | null = null;
   let bestHref: string | null = null;
   let bestAnchor: string | null = null;
-  for (const l of opts.links) {
-    let targetHost: string | null = null;
-    try { targetHost = hostOf(new URL(l.href, opts.pageUrl).href); } catch { continue; }
-    if (!targetHost || !isSameHost(targetHost, domain)) continue;
+  for (const l of editorialHost(opts.pageUrl, domain) ? opts.links : []) {
+    let url: URL;
+    try { url = new URL(l.href, opts.pageUrl); } catch { continue; }
+    if (!/^https?:$/.test(url.protocol) || url.username || url.password || registrableDomain(url.hostname) !== domain) continue;
     const kind = classifyRel(l.rel);
     if (kind === "sponsored") { bestRel = "sponsored"; bestHref = l.href; bestAnchor = stripTags(l.label).slice(0, 200) || null; break; }
     if (bestRel === null || REL_RANK[kind] < REL_RANK[bestRel]) {
@@ -122,10 +128,9 @@ export function extractLinkEvidenceFromMain(opts: {
   try { targetUrl = new URL(bestHref, opts.pageUrl).href; } catch { targetUrl = bestHref; }
   const title = opts.pageTitle ?? null;
   const heading = opts.pageHeading ?? null;
-  const serpTitle = opts.strictPageSignals ? "" : (opts.serpTitle ?? "");
   const pub = parsePublicationDateFromHtml(opts.mainHtml);
   const reportage = bestRel === "sponsored" || hasReportageSignal({
-    title: opts.strictPageSignals ? title : (serpTitle || title),
+    title,
     heading,
     url: opts.pageUrl,
     articleText: opts.articleText ?? "",
@@ -134,7 +139,7 @@ export function extractLinkEvidenceFromMain(opts: {
   if (!reportage) {
     let path = "";
     try { path = decodeURIComponent(new URL(opts.pageUrl).pathname).toLowerCase(); } catch { path = ""; }
-    if (/\/(reportage|advertorial|sponsored|رپورتاژ)/i.test(path)) advertorialKind = "probable";
+    if (/\/(reportage|advertorial|sponsored|رپورتاژ)/i.test(path) || (!opts.strictPageSignals && hasReportageSignal({ title: opts.serpTitle }))) advertorialKind = "probable";
   }
   return {
     linked: true,

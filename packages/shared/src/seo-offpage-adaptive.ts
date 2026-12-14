@@ -23,16 +23,16 @@ export function planInitialOffpageQueries(domain: string, brand: string): string
   const name = brand.replace(/["']/g, "").trim().slice(0, 60);
   const label = domain.split(".")[0];
   return [
-    `"${domain}" رپورتاژ`,
-    `"${domain}" معرفی بک‌لینک`,
-    name && name !== domain ? `"${name}" رپورتاژ آگهی` : `"${label}" رپورتاژ آگهی`,
+    `"${domain}" -site:${domain}`,
+    `"${domain}" رپورتاژ -site:${domain}`,
+    `"${name && name !== domain ? name : label}" "رپورتاژ آگهی" -site:${domain}`,
   ];
 }
 
 export function planSupplementalOffpageQueries(domain: string, brand: string, activityHint?: string): string[] {
   const name = brand.replace(/["']/g, "").trim().slice(0, 40);
   const act = (activityHint ?? "").trim().slice(0, 40);
-  const out: string[] = [`"${domain}" site:${domain}`, `"${domain}" لینک`];
+  const out: string[] = [`"${domain}" "محتوای حمایت شده" -site:${domain}`, `"${domain}" معرفی -site:${domain}`];
   if (name) out.push(`"${name}" معرفی`);
   if (act) out.push(`"${name || domain}" ${act}`);
   return out.slice(0, 4);

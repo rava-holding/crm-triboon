@@ -42,11 +42,20 @@ export function classifyRel(rel: string | null | undefined): LinkKind {
  * نشانهٔ قوی رپورتاژ/محتوای پولی در خود صفحهٔ لینک‌دهنده: عنوان، تیتر، مسیر URL یا ابتدای متن مقاله.
  * «اسپانسر» یا «حمایت شده» تنها کافی نیست (برچسب تبلیغ منو و بنر هم همین را دارد).
  */
-const STRONG_REPORTAGE = /رپورتاژ|advertorial|sponsored[\s-]*(post|content)|guest[\s-]*post|paid[\s-]*(post|article)|پست\s*مهمان|(محتوا|مطلب|مقاله)ی?\s*(حمایت|اسپانسر)\s*شده|مقاله\s*تبلیغاتی/i;
+const STRONG_REPORTAGE = /ری?پ[وُ]?رتاژ|advertorial|sponsored[\s-]*(post|content)|guest[\s-]*post|paid[\s-]*(post|article)|پست\s*مهمان|(محتوا|مطلب|مقاله)ی?\s*(حمایت|اسپانسر)\s*شده|مقاله\s*تبلیغاتی/i;
 export function hasReportageSignal(parts: { title?: string | null; heading?: string | null; url?: string | null; articleText?: string | null }): boolean {
   let path = "";
   try { path = parts.url ? decodeURIComponent(new URL(parts.url).pathname) : ""; } catch { path = parts.url ?? ""; }
-  return [parts.title, parts.heading, path, (parts.articleText ?? "").slice(0, 3000)].some((s) => !!s && STRONG_REPORTAGE.test(s));
+  // An article about buying ads or writing advertorials is not itself a disclosure.
+  const signals = [parts.title, parts.heading, path, parts.articleText?.slice(0, 3000)];
+  return signals.some((s) => {
+    if (!s) return false;
+    const text = s.replace(/[‌_\-]+/g, " ").replace(/ي/g, "ی");
+    const withoutTopics = text
+      .replace(/(?:خرید|قیمت|تعرفه|هزینه|آموزش|نحوه|سفارش|فروش|نوشتن|نگارش|تولید|مزایای|اصول)(?:\s+\S+){0,2}\s+ری?پ[وُ]?رتاژ/gu, "")
+      .replace(/ری?پ[وُ]?رتاژ(?:\s+آگهی)?\s+چیست/gu, "");
+    return STRONG_REPORTAGE.test(withoutTopics);
+  });
 }
 
 export type SeoMediaType = "news" | "blog" | "magazine" | "directory" | "unknown";
