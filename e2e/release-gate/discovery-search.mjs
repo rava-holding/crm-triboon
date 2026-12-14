@@ -16,7 +16,7 @@ try {
   ];
   const pending = { state: "pending", notes: [] };
   const progress = {
-    startedAt: now, updatedAt: now, recent, top: [], costUsd: 0,
+    startedAt: now, updatedAt: now, recent, top: [], costUsd: 0, finalized: [],
     runContext: { analysisMode: "smart", analysisModeLabel: "کشف هوشمند",
       pledgeFa: ["بررسی منابع فعال این نیاز و حذف نتایج تکراری"],
       aiSearch: { phrases: ["رسانه‌های تخصصی ایران", "انتشار آگهی", "تبلیغات دیجیتال سازمانی"] } },
@@ -32,7 +32,7 @@ try {
   const responses = {
     "/auth/me": { id: "1", name: "کارشناس", role: "admin", username: "admin" },
     "/requests": [request], "/requests/5": request, "/requests/counts": {}, "/calls/queue": { due: [], later: [] },
-    "/discovery/5": { mode: "builtin", job, searchQueries: [], effectiveQueries: [request.title], candidates: [], added: [], rejected: [], hidden: [] },
+    "/discovery/5": { mode: "builtin", job, quotaQueued: 45, searchQueries: [], effectiveQueries: [request.title], candidates: [], added: [], rejected: [], hidden: [] },
     "/scoring/profiles": [{ id: 1, name: "پیش‌فرض", config: { criteria: [], sources: {} } }],
     "/scoring/catalog": { kinds: [], siteSignals: [], templates: [], presets: [] },
   };
@@ -66,7 +66,28 @@ try {
   await stage.getByText(/گزارش این مرحله/).click();
   await stage.getByText("گزارش نمونهٔ جست‌وجو").waitFor();
 
+  const radar = stage.getByRole("region", { name: "رادار کشف" });
+  await radar.getByRole("img", { name: "۰ از ۱۰ سایت نهایی" }).waitFor();
+  await radar.evaluate((el) => {
+    const gauge = el.querySelector('[role="img"]');
+    window.radarFrames = [];
+    new MutationObserver(() => window.radarFrames.push(gauge.getAttribute("aria-label"))).observe(gauge, { attributes: true, attributeFilter: ["aria-label"] });
+  });
+  const saved = Array.from({ length: 10 }, (_, n) => ({ domain: "shop" + n + ".example", name: "نتیجه " + (n + 1) }));
+  progress.finalized = saved.slice(0, 7);
+  progress.counts.saved = 7;
+  await radar.getByRole("img", { name: "۷ از ۱۰ سایت نهایی" }).waitFor();
+  await radar.getByText("shop6.example").waitFor();
+  await page.setViewportSize({ width: 1366, height: 1100 });
+  if (process.env.SHOTS) await stage.screenshot({ path: process.env.SHOTS + "/radar.png" });
+  progress.finalized = saved;
+  progress.counts.saved = 10;
+  await radar.getByRole("img", { name: "۱۰ از ۱۰ سایت نهایی" }).waitFor();
+  assert.deepEqual(await page.evaluate(() => window.radarFrames), saved.map((_, n) => (n + 1).toLocaleString("fa-IR") + " از ۱۰ سایت نهایی"));
+  await radar.getByText("shop9.example").waitFor();
   job.status = "done";
+  progress.finalized = saved.slice(0, 7);
+  progress.counts.saved = 7;
   job.finishedAt = new Date().toISOString();
   job.planned = ["google"];
   progress.runContext.aiSearch = { phrases: [], skippedForQuota: true };
@@ -74,6 +95,7 @@ try {
   progress.top = [{ ...recent[1], score: 90 }];
   await page.reload({ waitUntil: "domcontentloaded" });
   await page.getByRole("button", { name: /مشاهدهٔ مراحل/ }).click();
+  await radar.getByRole("img", { name: "۷ از ۱۰ سایت نهایی" }).waitFor();
   await stage.getByText("بالاترین امتیازها").waitFor();
   await stage.getByRole("button", { name: /جست‌وجو/ }).click();
   await stage.getByText(/گوگل به تعداد کافی/).waitFor();

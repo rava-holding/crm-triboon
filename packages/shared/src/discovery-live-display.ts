@@ -1,4 +1,3 @@
-import { discoveryQuotaFromJob, type ShortageProgressView } from "./discovery-shortage";
 import { type DiscoveryStage, type JobProgress, type StageProgress, normalizeProgress } from "./progress";
 
 /** تعداد واقعاً پردازش‌شده که در نتیجهٔ کشف به کاربر نشان داده می‌شود (معمولاً ذخیره در صف). */
@@ -100,22 +99,11 @@ export function discoveryTargetFraction(p: JobProgress): number | null {
   return Math.min(1, deliverable / requested);
 }
 
-/** عدد مرکز رادار و حلقهٔ پیشرفت: ترجیح صف زندهٔ DB (هم‌راستا با KPI) وگرنه counts.saved. */
-export function discoveryRadarMetrics(
-  p: JobProgress,
-  job?: ShortageProgressView | null,
-  liveQueuedTotal?: number | null,
-): { deliverable: number; requested: number | undefined; targetFrac: number | null } {
-  const supply = discoverySupplyMetrics(p);
-  const quota = job ? discoveryQuotaFromJob(job, liveQueuedTotal) : null;
-  const requested = quota?.requested ?? supply.requested;
-  const live = job?.status === "running" || job?.status === "queued";
-  let deliverable = supply.deliverable;
-  if (!live) {
-    if (quota) deliverable = quota.queuedTotal;
-    else if (liveQueuedTotal != null && liveQueuedTotal >= 0) deliverable = liveQueuedTotal;
-  }
-  if (supply.deliverable > deliverable) deliverable = supply.deliverable;
+/** مرکز رادار فقط نتیجه‌های ذخیره‌شده در اجرای فعلی را می‌شمارد. */
+export function discoveryRadarMetrics(p: JobProgress) {
+  const { requested, deliverable: fallback } = discoverySupplyMetrics(p);
+  // Only this run's committed web candidates. Older snapshots have counts but no domain list.
+  const deliverable = p.finalized?.length ?? fallback;
   const targetFrac = requested != null && requested > 0 ? Math.min(1, deliverable / requested) : null;
   return { deliverable, requested, targetFrac };
 }

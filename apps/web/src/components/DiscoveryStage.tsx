@@ -1,16 +1,18 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { AlertCircle, Check, ChevronDown, FileSearch, Globe, GitMerge, History, Inbox, FlaskConical, Link2, Loader2, Radar, Sparkles, X } from "lucide-react";
-import { DISCOVERY_STAGES, DISCOVERY_STAGE_LABELS, SEO_INSIGHT_TRACKS, SEO_INSIGHT_TRACK_LABELS, discoveryProgressStageLabel, discoveryProgressStageOrder, discoveryRadarMetrics, discoveryStageUserHint, discoveryStagesSequentialGate, discoverySupplyMetrics, effectiveSeoInsightTrackState, faNum, fmtUsdExact, formatJobSearchCredits, normalizeProgress, type DiscoveryStage, type JobProgress, type JobProgressRunContext, type StageProgress } from "@triboon/shared";
+import { DISCOVERY_STAGES, DISCOVERY_STAGE_LABELS, SEO_INSIGHT_TRACKS, SEO_INSIGHT_TRACK_LABELS, discoveryProgressStageLabel, discoveryProgressStageOrder, discoveryRadarMetrics, discoveryStageUserHint, discoveryStagesSequentialGate, effectiveSeoInsightTrackState, faNum, fmtUsdExact, formatJobSearchCredits, normalizeProgress, type DiscoveryStage, type JobProgress, type JobProgressRunContext, type StageProgress } from "@triboon/shared";
 import { SiteFavicon } from "./SiteFavicon";
-import { CountUp, HoverTip, ScoreRing } from "./ui";
+import { DiscoveryRadar, useFinalizedCount } from "./DiscoveryRadar";
+import { ScoreRing } from "./ui";
 import { sourceLabel } from "../lib/scoring";
 
 /** آنچه صحنه از یک کشف لازم دارد (زیرمجموعهٔ پاسخ GET /discovery/:id). */
 export interface StageJob {
+  id?: number;
   status: "queued" | "running" | "done" | "failed" | "waiting_agent" | "cancelled";
   startedAt: string; finishedAt: string | null;
-  progress: JobProgress | null;
+  progress?: JobProgress | null;
   runs?: { source: string; found: number; error: string | null }[];
   planned?: string[];
   partialRun?: boolean;
@@ -124,192 +126,6 @@ function Burst() {
   );
 }
 
-/* ---------- رادار مرکزی (بصری) — شمارنده از props عملکردی همان قبلی است ---------- */
-const RADAR_C = 110;
-const RADAR_R = 98;
-
-function sourcePinState(r: { found: number; error: string | null } | undefined, live: boolean): "ok" | "fail" | "run" | "hide" {
-  if (!r) return live ? "run" : "hide";
-  if (r.error) return "fail";
-  return "ok";
-}
-
-function Radar3({
-  keys,
-  runs,
-  deliverable,
-  scanPool,
-  live,
-  reduce,
-  targetFrac,
-  targetRequested,
-}: {
-  keys: string[];
-  runs: Map<string, { found: number; error: string | null }>;
-  /** تعداد بررسی‌شده که قرار است در نتیجه نشان داده شود */
-  deliverable: number;
-  /** فقط برای بلیپ‌های تزئینی رادار؛ به کاربر نمایش داده نمی‌شود */
-  scanPool: number;
-  live: boolean;
-  reduce: boolean;
-  targetFrac?: number | null;
-  targetRequested?: number;
-}) {
-  const ringPct = targetFrac != null && targetFrac > 0 ? Math.min(1, targetFrac) : null;
-  const prevDeliverable = useRef(deliverable);
-  const [hitPulse, setHitPulse] = useState(false);
-  useEffect(() => {
-    if (reduce || deliverable <= prevDeliverable.current) {
-      prevDeliverable.current = deliverable;
-      return;
-    }
-    setHitPulse(true);
-    const t = setTimeout(() => setHitPulse(false), 700);
-    prevDeliverable.current = deliverable;
-    return () => clearTimeout(t);
-  }, [deliverable, reduce]);
-
-  const pins = useMemo(() => {
-    const visible = keys
-      .map((k, i) => ({ k, i, r: runs.get(k), state: sourcePinState(runs.get(k), live) }))
-      .filter((x) => x.state !== "hide");
-    const n = visible.length || 1;
-    return visible.map((x, idx) => {
-      const deg = -90 + (360 / n) * idx;
-      const rad = (deg * Math.PI) / 180;
-      const rr = RADAR_R - 8;
-      return { ...x, x: RADAR_C + Math.cos(rad) * rr, y: RADAR_C + Math.sin(rad) * rr, deg };
-    });
-  }, [keys, runs, live]);
-
-  const blips = useMemo(() => {
-    const n = Math.min(4, scanPool);
-    if (n <= 0) return [];
-    return Array.from({ length: n }, (_, i) => {
-      const a = ((i * 1.618033988749895) % 1) * Math.PI * 2 - Math.PI / 2;
-      const dist = 28 + (i % 4) * 12 + (i % 2) * 6;
-      return { id: i, cx: RADAR_C + Math.cos(a) * dist, cy: RADAR_C + Math.sin(a) * dist };
-    });
-  }, [scanPool]);
-
-  const showTarget = targetRequested != null && targetRequested > 0;
-  const aria = showTarget
-    ? `آماده برای نمایش: ${faNum(deliverable)} از ${faNum(targetRequested)}`
-    : `آماده برای نمایش: ${faNum(deliverable)}`;
-
-  return (
-    <div className={`discovery-radar relative mx-auto size-[124px] shrink-0 ${live ? "pb-3.5" : ""}`} role="img" aria-label={aria}>
-      <div
-        className={`pointer-events-none absolute inset-[6%] rounded-full bg-gradient-to-b from-vio/8 via-transparent to-growth/6 blur-md dark:from-vio/12 dark:to-growth/8 ${live ? "opacity-70" : "opacity-40"}`}
-        aria-hidden
-      />
-      <div className="relative size-full overflow-visible">
-        <svg viewBox="0 0 220 220" className="size-full overflow-visible" aria-hidden>
-          <defs>
-            <linearGradient id="discoveryRadarProg" x1="20%" y1="80%" x2="80%" y2="20%">
-              <stop offset="0%" stopColor="var(--color-vio)" />
-              <stop offset="100%" stopColor="var(--color-growth)" />
-            </linearGradient>
-          </defs>
-          {Array.from({ length: 36 }, (_, i) => {
-            const a = (i / 36) * Math.PI * 2 - Math.PI / 2;
-            const major = i % 3 === 0;
-            const r0 = major ? RADAR_R - 5 : RADAR_R - 2;
-            const r1 = RADAR_R;
-            return (
-              <line
-                key={i}
-                x1={RADAR_C + Math.cos(a) * r0}
-                y1={RADAR_C + Math.sin(a) * r0}
-                x2={RADAR_C + Math.cos(a) * r1}
-                y2={RADAR_C + Math.sin(a) * r1}
-                stroke="currentColor"
-                className={major ? "text-navy/18 dark:text-mist/24" : "text-navy/8 dark:text-mist/12"}
-                strokeWidth={major ? 1 : 0.6}
-              />
-            );
-          })}
-          {[48, 78].map((r) => (
-            <circle key={r} cx={RADAR_C} cy={RADAR_C} r={r} fill="none" stroke="currentColor" className="text-navy/6 dark:text-mist/10" strokeWidth="0.6" />
-          ))}
-          <line x1={RADAR_C} y1={18} x2={RADAR_C} y2={202} stroke="currentColor" className="text-navy/6 dark:text-mist/10" strokeWidth="0.5" />
-          <line x1={18} y1={RADAR_C} x2={202} y2={RADAR_C} stroke="currentColor" className="text-navy/6 dark:text-mist/10" strokeWidth="0.5" />
-          <circle cx={RADAR_C} cy={RADAR_C} r={RADAR_R} fill="none" stroke="currentColor" className="text-navy/10 dark:text-mist/16" strokeWidth="6" />
-          {ringPct != null ? (
-            <circle
-              cx={RADAR_C}
-              cy={RADAR_C}
-              r={RADAR_R}
-              fill="none"
-              stroke="url(#discoveryRadarProg)"
-              strokeWidth="6"
-              strokeLinecap="round"
-              pathLength={1}
-              strokeDasharray={`${ringPct} 1`}
-              transform={`rotate(-90 ${RADAR_C} ${RADAR_C})`}
-            />
-          ) : null}
-          {blips.map((b) => (
-            <g key={b.id}>
-              <circle cx={b.cx} cy={b.cy} r="5" className="fill-vio/25" />
-              <circle cx={b.cx} cy={b.cy} r="2.2" className="fill-mint dark:fill-growth shadow-sm" />
-            </g>
-          ))}
-        </svg>
-        {live && !reduce && (
-          <div className="pointer-events-none absolute inset-[3%] overflow-hidden rounded-full" aria-hidden>
-            <div className="radar-sweep-smooth absolute inset-[6%] rounded-full bg-[conic-gradient(from_0deg,transparent_0deg,transparent_292deg,color-mix(in_oklab,var(--color-vio)_36%,transparent)_360deg)] opacity-70 dark:opacity-75" />
-          </div>
-        )}
-        {hitPulse && !reduce && (
-          <span className="discovery-radar-found-pulse pointer-events-none absolute inset-[18%] rounded-full border-2 border-growth/50" aria-hidden />
-        )}
-        <div className="absolute inset-0 grid place-items-center">
-          <motion.div
-            key={deliverable}
-            initial={reduce ? false : { scale: 1.08 }}
-            animate={{ scale: 1 }}
-            transition={{ duration: 0.4, ease: EASE }}
-            className={`grid aspect-square size-[56%] min-h-0 min-w-0 place-items-center rounded-full border border-vio/15 text-center shadow-[0_0_16px_-12px_var(--color-vio)] dark:border-vio/22 ${live ? "ring-1 ring-vio/10" : "ring-1 ring-growth/10"}`}
-            style={{ background: "var(--radar-hub-bg)" }}
-          >
-            <div className="flex w-[90%] flex-col items-center justify-center leading-none">
-              <div className="discovery-radar-count text-[clamp(1rem,3.2vw,1.15rem)] font-black tabular-nums">
-                <CountUp value={deliverable} />
-              </div>
-              {showTarget ? (
-                <p className="discovery-radar-meta mt-0.5 text-center text-[10px] font-extrabold leading-tight">
-                  از <span className="discovery-radar-target-num font-black">{faNum(targetRequested)}</span>
-                </p>
-              ) : (
-                <p className="discovery-radar-meta mt-0.5 text-center text-[10px] font-extrabold">آماده</p>
-              )}
-            </div>
-          </motion.div>
-        </div>
-        {pins.map(({ k, r, state, x, y }) => (
-          <HoverTip key={k} text={`${sourceLabel(k)}${r?.error ? `: ${r.error}` : r ? ` · ${faNum(r.found)}` : live ? " · در حال جست‌وجو" : ""}`} side="top">
-            <span
-              className={`absolute z-10 grid size-5 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full border text-[7px] font-black shadow-sm transition-colors ${
-                state === "ok" ? "border-growth/45 bg-growth/18 text-growth-deep" : state === "fail" ? "border-rose-soft/45 bg-rose-soft/12 text-rose-deep" : "border-vio/35 bg-vio/10 text-vio"
-              }`}
-              style={{ left: `${(x / 220) * 100}%`, top: `${(y / 220) * 100}%` }}
-            >
-              {state === "ok" ? <Check size={8} strokeWidth={3} /> : state === "fail" ? <X size={8} strokeWidth={3} /> : <Loader2 size={8} className="animate-spin" />}
-            </span>
-          </HoverTip>
-        ))}
-      </div>
-      {live ? (
-        <p className="pointer-events-none absolute -bottom-3 inset-x-0 flex items-center justify-center gap-0.5 text-[10px] font-extrabold text-vio/90">
-          <Radar size={8} className="shrink-0 opacity-75" aria-hidden />
-          اسکن
-        </p>
-      ) : null}
-    </div>
-  );
-}
-
 /* ---------- تیکر فروشگاه‌ها و برترین‌ها ---------- */
 function Ticker({ p, stageView }: { p: JobProgress; stageView: Record<DiscoveryStage, StageProgress> }) {
   const showTop = stageView.score.state === "done" && p.top.length > 0;
@@ -319,7 +135,7 @@ function Ticker({ p, stageView }: { p: JobProgress; stageView: Record<DiscoveryS
       <h4 className="mb-1.5 flex items-center gap-1.5 text-xs font-black text-navy-deep">
         {showTop ? <><Sparkles size={15} className="text-vio" /> بالاترین امتیازها</> : <><Radar size={15} className="text-vio" /> تازه پیدا شده</>}
       </h4>
-      <ul className="divide-y divide-navy/8">
+      <ul className="grid gap-x-4 @4xl:grid-cols-2">
         {items.map((s) => (
           <li key={s.domain} className="flex items-center gap-2.5 py-2">
             <SiteFavicon domain={s.domain} size={28} />
@@ -503,11 +319,15 @@ function Detail({
  * صحنهٔ کشف زنده: قطار مرحله‌ها، رادار با منبع‌های دورش، تیکر فروشگاه‌ها و جزئیات هر مرحله.
  * همهٔ عددها از progress واقعی runner می‌آیند. بعد از پایان به یک خلاصهٔ جمع‌وجور تبدیل می‌شود که با «مشاهدهٔ مراحل» باز می‌شود.
  */
-export function DiscoveryStage({ job, onCancel, cancelling, metricsInParent = false, liveQueuedTotal = null }: { job: StageJob; onCancel?: () => void; cancelling?: boolean; /** شاخص‌های KPI در پنل والد؛ از تکرار زمان/هزینه در خلاصه جلوگیری می‌شود */ metricsInParent?: boolean; /** صف تأیید زنده از GET discovery (هم‌منبع KPI) */ liveQueuedTotal?: number | null }) {
+export function DiscoveryStage({ job, onCancel, cancelling, metricsInParent = false }: { job: StageJob; onCancel?: () => void; cancelling?: boolean; /** شاخص‌های KPI در پنل والد؛ از تکرار زمان/هزینه در خلاصه جلوگیری می‌شود */ metricsInParent?: boolean; }) {
   const reduce = !!useReducedMotion();
   const p = job.progress ? normalizeProgress(job.progress) : null;
   const live = job.status === "queued" || job.status === "running";
   const elapsed = useElapsed(job.startedAt, job.finishedAt, live);
+  const radar = p ? discoveryRadarMetrics(p) : null;
+  const runId = String(job.id ?? job.startedAt);
+  const count = useFinalizedCount(runId, radar?.deliverable ?? 0, reduce);
+  const revealing = count < (radar?.deliverable ?? 0);
   const [pinned, setPinned] = useState<DiscoveryStage | null>(null);
   // پایان زنده‌دیده‌شده: کمی جشن، بعد جمع می‌شود؛ صفحه‌ای که با کشفِ تمام‌شده باز می‌شود از اول جمع‌شده است
   const wasLive = useRef(live);
@@ -515,10 +335,10 @@ export function DiscoveryStage({ job, onCancel, cancelling, metricsInParent = fa
   const [open, setOpen] = useState(live);
   useEffect(() => {
     if (live) { wasLive.current = true; setOpen(true); return; }
-    if (!wasLive.current || pinned) return;
-    const t = setTimeout(() => setOpen(false), job.status === "done" ? 2600 : 4000);
+    if (!wasLive.current || pinned || revealing) return;
+    const t = setTimeout(() => { wasLive.current = false; setOpen(false); }, 4500);
     return () => clearTimeout(t);
-  }, [live, job.status, pinned]);
+  }, [live, job.status, pinned, revealing]);
 
   const runs = useMemo(() => new Map((job.runs ?? []).map((r) => [r.source, r])), [job.runs]);
   const keys = useMemo(() => [...new Set([...(job.planned ?? []), ...runs.keys()])], [job.planned, runs]);
@@ -542,8 +362,7 @@ export function DiscoveryStage({ job, onCancel, cancelling, metricsInParent = fa
   const activeFrac = active && stageView[active].total ? (stageView[active].done ?? 0) / stageView[active].total! : 0;
   const overall = job.status === "done" ? 1 : Math.min(1, (doneCount + activeFrac) / Math.max(1, visible.length));
   const justFinished = wasLive.current && !live && job.status === "done";
-  const supply = discoverySupplyMetrics(p);
-  const radar = discoveryRadarMetrics(p, job, liveQueuedTotal);
+
 
   /* خلاصهٔ جمع‌شده */
   if (!open && !live) {
@@ -559,6 +378,7 @@ export function DiscoveryStage({ job, onCancel, cancelling, metricsInParent = fa
         )}
         {metricsInParent && (
           <span className="text-mist">
+            {radar?.requested ? <span className="me-3 font-black text-growth-deep">{faNum(count)} از {faNum(radar.requested)} سایت نهایی</span> : null}
             {job.status === "cancelled" ? "مراحل کشف (لغوشده)" : job.status === "failed" ? "مراحل کشف (ناموفق)" : job.partialRun ? "مراحل کشف (ناقص)" : "مراحل کشف"}
             {" · "}
             <b className="text-navy">{faNum(doneCount)}</b> از <b className="text-navy">{faNum(visible.length)}</b> مرحله
@@ -615,19 +435,19 @@ export function DiscoveryStage({ job, onCancel, cancelling, metricsInParent = fa
         </button>
       )}
 
-      <div className="grid min-w-0 items-start gap-3 @2xl:grid-cols-[minmax(0,1fr)_minmax(15rem,34%)]">
+      <div className="grid min-w-0 items-start gap-3 @2xl:grid-cols-[minmax(15rem,32%)_minmax(0,1fr)]">
+        <DiscoveryRadar progress={p} count={count} requested={radar?.requested} live={live || revealing} reduce={reduce} />
+        <div className="min-w-0 space-y-3">
         <AnimatePresence mode="wait" initial={false}>
           <Detail key={shown} stage={shown} st={stageView[shown]} progress={p} elapsedMs={elapsed} runContext={p.runContext} expanded={selection === shown}>
             {shown === "search" && <SearchDetails context={p.runContext} sources={keys} runs={runs} active={live && active === "search"} />}
           </Detail>
         </AnimatePresence>
-        <div className="flex min-w-0 items-center gap-4 rounded-2xl border border-navy/8 bg-panel p-3">
-          {!p.top.length && !p.recent.length && live && (
-            <div className="hidden pb-3 @md:block @2xl:hidden @6xl:block">
-              <Radar3 keys={keys} runs={runs} deliverable={radar.deliverable} scanPool={supply.uniqueFound} live={live} reduce={reduce} targetFrac={radar.targetFrac} targetRequested={radar.requested} />
-            </div>
-          )}
-          <Ticker p={p} stageView={stageView} />
+        {(p.top.length > 0 || p.recent.length > 0) && (
+          <div className="min-w-0 rounded-2xl border border-navy/8 bg-panel p-3">
+            <Ticker p={p} stageView={stageView} />
+          </div>
+        )}
         </div>
       </div>
       {p.runContext?.pledgeFa?.length ? (

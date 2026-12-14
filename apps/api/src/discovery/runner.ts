@@ -363,6 +363,8 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
 
   const tracker = new ProgressTracker(db, jobId, mine);
   trackers.set(jobId, tracker);
+  const resumed = job.attempts > 1 ? await savedForJob(db, jobId) : [];
+  const resumedCount = tracker.recordFinalized(resumed, requestedTotal);
   const runExecSnap = cfg.discoveryRun?.analysisExecution;
   if (runExecSnap) {
     const enrichTopCfg = Number(await readSetting(db, "discovery.enrichTop")) || 0;
@@ -1035,22 +1037,29 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   };
 
   const insertRanked = async (list: ReturnType<typeof rankAll>, cap: number) => {
-    const slice = list.slice(0, cap);
-    if (!slice.length) return { saved: 0, conflicts: 0 };
+    const remaining = Math.max(0, saveTarget - (tracker.p.finalized?.length ?? 0));
+    const slice = list.slice(0, Math.min(cap, remaining));
+    if (!slice.length) return { saved: 0, conflicts: 0, inserted: [] };
     try {
       const rows = await db.insert(discoveryCandidates).values(slice.map(({ raw, score, reason, breakdown, facts: f }) => ({
         jobId, requestId, name: normalizeDiscoveryCandidateName(raw.name, raw.domain).slice(0, 200), domain: raw.domain, city: raw.city ?? null, source: raw.sources.join("+"), evidence: raw.evidence[0]?.slice(0, 300) ?? null,
         score, aiReason: reason, breakdown, facts: { ...f, evaluationInitial: { score, breakdown, at: new Date().toISOString() }, siteText: f.siteText ? f.siteText.slice(0, 12000) : null } as unknown as Record<string, unknown>,
         existingSupplierId: raw.existingSupplierId ?? null,
-      }))).onConflictDoNothing().returning({ id: discoveryCandidates.id });
+      }))).onConflictDoNothing().returning({ domain: discoveryCandidates.domain, name: discoveryCandidates.name });
+      const accepted = new Map(rows.map((r) => [r.domain, r]));
+      const inserted = slice.filter(({ raw }) => accepted.has(raw.domain));
+      if (rows.length) {
+        tracker.recordFinalized(inserted.map(({ raw }) => accepted.get(raw.domain)!), requestedTotal);
+        await tracker.flush();
+      }
       const conflicts = slice.length - rows.length;
       if (conflicts > 0) runStats.reject.saveConflict += conflicts;
-      return { saved: rows.length, conflicts };
+      return { saved: rows.length, conflicts, inserted };
     } catch (e) {
       runStats.reject.saveConflict += slice.length;
       adaptiveStop = adaptiveStop ?? "save_error";
       log(`ذخیرهٔ کاندید: ${e instanceof Error ? e.message : "خطا"}`);
-      return { saved: 0, conflicts: slice.length };
+      return { saved: 0, conflicts: slice.length, inserted: [] };
     }
   };
 
@@ -1206,7 +1215,7 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
     const ins = await insertRanked(toSaveEarly, saveTarget);
     pipelineEarlySaved = ins.saved;
     if (pipelineEarlySaved > 0) {
-      tracker.counts({ saved: pipelineEarlySaved, ranked: qualifiedCount, qualified: qualifiedCount });
+      tracker.counts({ saved: resumedCount + pipelineEarlySaved, ranked: qualifiedCount, qualified: qualifiedCount });
       tracker.pulse("save", pipelineEarlySaved, saveTarget, `${faNum(pipelineEarlySaved)} در صف · ادامه تحلیل تخصصی`);
       log(`موتور سریع: ${faNum(pipelineEarlySaved)} تأمین‌کنندهٔ معتبر پیش از تحلیل‌های تخصصی ذخیره شد`);
     } else tracker.skip("save", "کاندیدی برای ذخیرهٔ سریع نبود");
@@ -1339,8 +1348,7 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
     });
     if (!supRanked.length) return 0;
     applyRankedFreshYields(supRanked, phraseYields, cfg.minScore);
-    const { saved: added } = await insertRanked(supRanked, saveTarget - savedCount);
-    const savedSlice = supRanked.slice(0, added);
+    const { saved: added, inserted: savedSlice } = await insertRanked(supRanked, saveTarget - savedCount);
     await discoveryScoreOnSavedSliceAfterInsert({
       pipelineV2,
       added,
@@ -1390,7 +1398,7 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
 
   checkpoint();
   applyRankedFreshYields(ranked, phraseYields, cfg.minScore);
-  let savedCount = pipelineEarlySaved;
+  let savedCount = resumedCount + pipelineEarlySaved;
   if (!pipelineV2) {
     if (ranked.length) tracker.start("save", "ذخیره در صف تأیید");
     else tracker.skip("save", "کاندیدی برای ذخیره نبود");
@@ -1399,18 +1407,18 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
         ? sortRankedForFinalistAdmission(ranked.filter((t) => !t.excluded), phase4TieBreak)
         : ranked;
       const ins = await insertRanked(toSave, saveTarget);
-      savedCount = ins.saved;
-      applySavedYields(ranked.slice(0, savedCount), phraseYields);
+      savedCount += ins.saved;
+      applySavedYields(ins.inserted, phraseYields);
       if (savedCount > 0) tracker.counts({ saved: savedCount, ranked: qualifiedCount, qualified: qualifiedCount });
     }
-  } else if (savedCount === 0 && ranked.length) {
+  } else if (pipelineEarlySaved === 0 && savedCount < saveTarget && ranked.length) {
     tracker.start("save", "ذخیره در صف تأیید");
     const toSave = smartMode
       ? sortRankedForFinalistAdmission(ranked.filter((t) => !t.excluded), phase4TieBreak)
       : ranked;
     const ins = await insertRanked(toSave, saveTarget);
-    savedCount = ins.saved;
-    applySavedYields(ranked.slice(0, savedCount), phraseYields);
+    savedCount += ins.saved;
+    applySavedYields(ins.inserted, phraseYields);
     if (savedCount > 0) {
       tracker.counts({ saved: savedCount, ranked: qualifiedCount, qualified: qualifiedCount });
       tracker.pulse("save", savedCount, saveTarget, `${faNum(savedCount)} در صف · جمع‌بندی نهایی`);
@@ -1738,6 +1746,11 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   }
 }
 
+function savedForJob(db: AppDeps["db"], jobId: number) {
+  return db.select({ domain: discoveryCandidates.domain, name: discoveryCandidates.name })
+    .from(discoveryCandidates).where(eq(discoveryCandidates.jobId, jobId)).orderBy(discoveryCandidates.id);
+}
+
 /** ذخیرهٔ کاندیدهای امتیازدار وقتی مهلت کل کشف تمام شده (نه لغو). */
 export async function savePartialOnDeadline(
   deps: AppDeps,
@@ -1756,19 +1769,22 @@ export async function savePartialOnDeadline(
   if (!ranked.length) return false;
   ctx.log("زمان کشف تمام شد؛ کاندیدهای آمادهٔ این مرحله ذخیره می‌شوند (اجرای جزئی).");
   ctx.log(discoveryUserMessage(ctx.e, { partialSaved: true }));
-  ctx.tracker.outcome({
-    requested: ctx.cfg.maxResults,
-    saved: ranked.length,
-    shortageReason: "زمان کشف تمام شد؛ ذخیرهٔ جزئی",
-    stopCode: "deadline",
-    quotaMet: false,
-  });
-  ctx.tracker.counts({ saved: ranked.length, ranked: ranked.length });
-  await db.insert(discoveryCandidates).values(ranked.map(({ raw, score, reason, breakdown, facts: f }) => ({
+  const existing = new Set((await savedForJob(db, ctx.jobId)).map((r) => r.domain));
+  const pending = ranked.filter((r) => !existing.has(r.raw.domain)).slice(0, Math.max(0, ctx.cfg.maxResults - existing.size));
+  if (pending.length) await db.insert(discoveryCandidates).values(pending.map(({ raw, score, reason, breakdown, facts: f }) => ({
     jobId: ctx.jobId, requestId: ctx.requestId, name: raw.name.slice(0, 200), domain: raw.domain, city: raw.city ?? null, source: raw.sources.join("+"), evidence: raw.evidence[0]?.slice(0, 300) ?? null,
     score, aiReason: reason, breakdown, facts: { ...f, siteText: f.siteText ? f.siteText.slice(0, 12000) : null, partialRun: true } as unknown as Record<string, unknown>,
     existingSupplierId: raw.existingSupplierId ?? null,
   }))).onConflictDoNothing();
+  const saved = ctx.tracker.recordFinalized(await savedForJob(db, ctx.jobId), ctx.cfg.maxResults);
+  ctx.tracker.outcome({
+    requested: ctx.cfg.maxResults,
+    saved,
+    shortageReason: "زمان کشف تمام شد؛ ذخیرهٔ جزئی",
+    stopCode: "deadline",
+    quotaMet: saved >= ctx.cfg.maxResults,
+  });
+  ctx.tracker.counts({ saved, ranked: ranked.length });
   const cost = await jobCostBreakdown(deps, ctx.jobId);
   ctx.tracker.cost(cost.displayUsd, cost);
   await ctx.tracker.flush();

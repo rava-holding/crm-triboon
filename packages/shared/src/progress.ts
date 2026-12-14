@@ -210,6 +210,8 @@ export interface JobProgress {
   counts: JobProgressCounts;
   /** آخرین فروشگاه‌های یافت‌شده، برای تیکر زنده */
   recent: ProgressShop[];
+  /** فقط دامنه‌های واقعاً ذخیره‌شده برای همین job، به ترتیب ثبت. */
+  finalized?: { domain: string; name: string }[];
   /** سه کاندید برتر بعد از امتیازدهی */
   top: ProgressTop[];
   /** جمع aiKnownUsd + aiUnknownUsd برای نمایش زنده (بودجه بر aiKnownUsd است) */
