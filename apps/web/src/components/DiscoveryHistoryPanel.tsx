@@ -1,5 +1,5 @@
-import { useMemo } from "react";
-import { ChevronLeft, History, Loader2, UserRound } from "lucide-react";
+import { useMemo, useState } from "react";
+import { ChevronDown, ChevronLeft, History, Loader2, UserRound } from "lucide-react";
 import { faNum, type DiscoveryActiveOwner, type DiscoveryJobHistoryItem } from "@triboon/shared";
 import { Chip } from "./ui";
 import { fmtPanelJalaliDateTime, parseJobInstant } from "./WebDiscoveryPanel";
@@ -42,36 +42,49 @@ export function DiscoveryHistoryPanel({
   onOpenReport?: (jobId: number) => void;
 }) {
   const sorted = useMemo(() => [...history].sort((a, b) => b.id - a.id), [history]);
+  const [open, setOpen] = useState(false);
   if (!sorted.length && !activeOwners.length) return null;
 
   return (
     <section dir="rtl" className="space-y-2" aria-label="کشف‌های این نیاز">
       {activeOwners.length > 0 && <MotionOwners owners={activeOwners} />}
       {sorted.length > 0 && (
-        <div className="rounded-xl border border-navy/8 bg-panel/30">
-          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-navy/6 px-2.5 py-1.5">
-            <h3 className="flex items-center gap-1 text-[10.5px] font-black text-navy-deep">
-              <History size={12} className="text-vio" aria-hidden />
+        <div className="rounded-lg border border-navy/8 bg-panel/25">
+          <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 px-2 py-1">
+            <button
+              type="button"
+              onClick={() => setOpen((v) => !v)}
+              aria-expanded={open}
+              className="flex min-w-0 flex-1 items-center gap-1 text-start text-[10px] font-black text-navy-deep hover:text-vio"
+            >
+              <ChevronDown
+                size={12}
+                className={`shrink-0 text-mist transition-transform duration-200 ${open ? "rotate-180" : ""}`}
+                aria-hidden
+              />
+              <History size={11} className="shrink-0 text-vio" aria-hidden />
               کشف‌های این نیاز
               <span className="font-bold text-mist">({faNum(sorted.length)})</span>
-            </h3>
-            {selectedJobId != null && (
-              <button type="button" onClick={() => onSelectJob(null)} className="text-[9.5px] font-black text-vio hover:underline">
+            </button>
+            {open && selectedJobId != null && (
+              <button type="button" onClick={() => onSelectJob(null)} className="shrink-0 text-[9px] font-black text-vio hover:underline">
                 همهٔ نتایج
               </button>
             )}
           </div>
-          <ul className="divide-y divide-navy/5">
-            {sorted.map((run) => (
-              <DiscoveryRunRow
-                key={run.id}
-                run={run}
-                picked={selectedJobId === run.id}
-                onSelect={() => onSelectJob(selectedJobId === run.id ? null : run.id)}
-                onOpenReport={onOpenReport}
-              />
-            ))}
-          </ul>
+          {open ? (
+            <ul className="divide-y divide-navy/5 border-t border-navy/5">
+              {sorted.map((run) => (
+                <DiscoveryRunRow
+                  key={run.id}
+                  run={run}
+                  picked={selectedJobId === run.id}
+                  onSelect={() => onSelectJob(selectedJobId === run.id ? null : run.id)}
+                  onOpenReport={onOpenReport}
+                />
+              ))}
+            </ul>
+          ) : null}
         </div>
       )}
     </section>
