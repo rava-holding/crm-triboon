@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { CheckCircle2, Radio } from "lucide-react";
+import { CheckCircle2 } from "lucide-react";
 import { faNum, type JobProgress } from "@triboon/shared";
 import { SiteFavicon } from "./SiteFavicon";
 
@@ -40,13 +40,9 @@ export function DiscoveryRadar({ progress, count, requested, live, reduce }: {
   const scanning = live && fraction < 1;
   const label = `${faNum(count)}${target ? ` از ${faNum(target)}` : ""} سایت نهایی`;
   return (
-    <section aria-label="رادار کشف" className="relative isolate overflow-hidden rounded-2xl bg-[#042934] p-3 text-white shadow-sm">
-      <div aria-hidden className="pointer-events-none absolute inset-0 -z-10 bg-[radial-gradient(ellipse_at_50%_37%,#096463,transparent_72%)]" />
-      <div className="flex items-center justify-between gap-2 text-[11px] font-bold text-[#adcfda]">
-        <h4 className="flex items-center gap-1.5 font-extrabold text-[#b8fff0]"><Radio size={15} /> رادار کشف</h4>
-        <span>{scanning ? "در حال بررسی" : fraction === 1 ? "هدف تکمیل شد" : "پایان بررسی"}</span>
-      </div>
-      <div role="img" aria-label={label} className="relative mx-auto my-1 aspect-square w-full max-w-[190px]" dir="ltr">
+    <section aria-label="رادار کشف" className="flex min-w-0 flex-col items-center gap-2 py-2">
+      <div role="img" aria-label={label} dir="ltr"
+        className="relative aspect-square w-full max-w-[212px] overflow-hidden rounded-full bg-[radial-gradient(circle_at_center,#096463,#042934_76%)] shadow-[0_8px_24px_-10px_#02646366]">
         <svg viewBox="0 0 200 200" className="absolute inset-0 size-full" fill="none" stroke="#7eeed8" aria-hidden>
           <g opacity=".55">{ticks}</g>
           <g opacity=".24" strokeWidth=".85">
@@ -79,14 +75,15 @@ export function DiscoveryRadar({ progress, count, requested, live, reduce }: {
           {target && <span className="text-[11px] font-bold text-white">از {faNum(target)}</span>}
         </div>
       </div>
-      <div role="status" aria-atomic="true" className="flex min-h-12 items-center justify-center gap-2 rounded-xl bg-white/[0.08] px-2.5 py-1.5 text-xs">
+      <span className="text-xs font-bold text-mist">{scanning ? "در حال بررسی" : fraction === 1 ? "هدف تکمیل شد" : "پایان بررسی"}</span>
+      <div role="status" aria-atomic="true" className="flex min-h-11 w-full max-w-[212px] items-center justify-center gap-2 text-xs text-navy-deep">
         <span className="sr-only">{label}</span>
         {last ? <>
           <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-white"><SiteFavicon domain={last.domain} size={26} /></span>
           <span className="min-w-0 flex-1"><bdi className="block truncate font-bold">{last.name || last.domain}</bdi>
-            <bdi dir="ltr" className="block truncate text-end text-[11px] text-[#c5e1e4]">{last.domain}</bdi></span>
-          <CheckCircle2 size={17} className="shrink-0 text-[#76fcd5]" />
-        </> : <span className="text-center font-bold leading-5 text-[#c5e1e4]">{count ? label : live ? "در انتظار اولین سایت نهایی" : "سایتی نهایی نشد"}</span>}
+            <bdi dir="ltr" className="block truncate text-end text-[11px] text-mist">{last.domain}</bdi></span>
+          <CheckCircle2 size={17} className="shrink-0 text-growth-deep" />
+        </> : <span className="text-center font-bold leading-5 text-mist">{count ? label : live ? "در انتظار اولین سایت نهایی" : "سایتی نهایی نشد"}</span>}
       </div>
     </section>
   );
