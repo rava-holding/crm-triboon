@@ -422,6 +422,8 @@ describe.skipIf(!url)("adaptive discovery runner integration", () => {
       expect(web.items.find((i) => i.step === "search_discovery")?.usd).toBe(0.04);
       expect(web.aiUsdTypical).toBe(0);
       expect(web.usdTypical).toBe(web.searchUsdTypical);
+      expect(web.usdTypical).toBeCloseTo((4 + 3 * cfg.maxResults) * 0.01, 5);
+      expect(web.usdMax).toBeCloseTo(web.usdTypical * 2, 5);
       await db.execute(sql`update settings set value = '"none"'::jsonb where key = 'discovery.webSearchProvider'`);
       const off = await estimateDiscovery(deps, 1, cfg, { phrases: 4 });
       expect(off.usdTypical).toBe(0);

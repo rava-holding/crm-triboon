@@ -126,7 +126,6 @@ export async function estimateDiscovery(deps: AppDeps, requestId: number, cfg: S
     addUsd(webItems, "search_offpage", "آف‌پیج و بک‌لینک (سئوی خودکار)", credits.offpage * usdPerCredit);
     addUsd(webItems, "search_visibility", "دیده شدن در گوگل", credits.visibility * usdPerCredit);
     addUsd(webItems, "search_brand", "جست‌وجوی برند", credits.brand * usdPerCredit);
-    addUsd(webItems, "search_retry", "حاشیهٔ یک تلاش مجدد جست‌وجو", credits.retry * usdPerCredit);
   }
   if (rawExec && (rawExec.googleKeywordMax > 0 || rawExec.brandMentionCheck || rawExec.offpagePhase5) && execForCost && (execForCost.googleKeywordMax === 0 && !execForCost.brandMentionCheck && !execForCost.offpagePhase5)) {
     webItems.push({ step: "paid_seo_disabled", label: "رصد گوگل، برند و Off-page تطبیقی (غیرفعال در این اجرا)", model: "—", calls: 0, usd: 0, basis: "price" });
@@ -138,12 +137,13 @@ export async function estimateDiscovery(deps: AppDeps, requestId: number, cfg: S
     webItems.push({ step: "broken_links_direct", label: "لینک شکسته (درخواست مستقیم به سایت تأمین‌کننده؛ بدون اعتبار Serper و بدون مدل)", model: "—", calls: 0, usd: 0, basis: "price" });
   }
   addUsd(webItems, "opr_reserve", "رزرو داخلی OpenPageRank", credits.oprCalls * OPEN_PAGE_RANK_USD_FLOOR);
+  // The credit cap covers a retry for every request. It is not typical usage.
+  const webRetryReserve = round(credits.retry * (usdPerCredit ?? 0));
   // Paid web search can run independently of the AI provider.
   if (!ai) {
     const { searchUsd } = splitEstimateUsd(webItems);
-    const reserve = webItems.find((item) => item.step === "search_retry")?.usd ?? 0;
     return {
-      usdMin: round(searchUsd - reserve), usdTypical: searchUsd, usdMax: searchUsd,
+      usdMin: searchUsd, usdTypical: searchUsd, usdMax: round(searchUsd + webRetryReserve),
       aiUsdTypical: 0, searchUsdTypical: searchUsd, basis: "price", items: webItems,
     };
   }
@@ -297,10 +297,9 @@ export async function estimateDiscovery(deps: AppDeps, requestId: number, cfg: S
     provider = { name: p.name, balance, balancePeak: peak, balancePct: balance != null && peak ? Math.max(0, Math.min(100, Math.round((balance / peak) * 100))) : null, unitsEstimate: Math.round(units), priced: !!p.usdPerMillion };
   }
   items.push(...webItems);
-  const aiSearch = items.find((i) => i.step.startsWith("ai_search"));
-  if (aiSearch && aiSearch.calls > 0) {
-    addUsd(items, "ai_retry", "حاشیهٔ یک فراخوانی مجدد جست‌وجوی هوش مصنوعی", aiSearch.usd / aiSearch.calls);
-  }
+  const aiRetryReserve = Math.max(0, ...items
+    .filter((item) => item.step.startsWith("ai_search") && item.calls > 0)
+    .map((item) => item.usd / item.calls));
 
   const formula = splitEstimateUsd(items);
   let { aiUsd, searchUsd } = formula;
@@ -362,7 +361,7 @@ export async function estimateDiscovery(deps: AppDeps, requestId: number, cfg: S
       itemsFa: items.filter((i) => i.usd > 0).map((i) => `${i.label}: حدود $${i.usd} (${i.calls} فراخوانی)`),
     });
     const aiEst = await estimateDiscoveryWithAi(deps, manifest);
-    if (aiEst) {
+    if (aiEst && typical > 0) {
       aiSummaryFa = aiEst.summaryFa;
       // Never mix unrelated maxima from the model with the formula's split.
       const increase = round(Math.max(0, aiEst.usdTypical - typical));
@@ -396,7 +395,7 @@ export async function estimateDiscovery(deps: AppDeps, requestId: number, cfg: S
   return {
     usdMin: round(typical * lo),
     usdTypical: typical,
-    usdMax: round(typical * hi),
+    usdMax: round(Math.max(typical * hi, typical + webRetryReserve + aiRetryReserve)),
     aiUsdTypical: round(aiUsd),
     searchUsdTypical: round(searchUsd),
     basis: fromHistory ? "history" : "price",

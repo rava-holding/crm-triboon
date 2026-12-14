@@ -26,7 +26,7 @@ export type SyntheticCostInput = {
 export function searchUsdFromCredits(credits: PlannedSearchCredits, usdPerCredit: number | null, oprReserveUsd: number): number {
   if (!usdPerCredit) return oprReserveUsd;
   return (
-    (credits.discovery + credits.discoveryBacklink + credits.offpage + credits.visibility + credits.brand + credits.retry) *
+    (credits.discovery + credits.discoveryBacklink + credits.offpage + credits.visibility + credits.brand) *
       usdPerCredit +
     oprReserveUsd
   );

@@ -7,6 +7,8 @@ Input is a JSON manifest: analysis mode, max results, search credits (Serper), a
 Rules:
 - usdTypical is the expected total (AI models + paid web search).
 - aiUsd + searchUsd should approximate usdTypical.
+- Search credits include a full retry reserve in serper. Exclude retry credits from usdTypical and searchUsd. Use the reserve only for the high estimate.
+- Do not invent fees when no tariff is available.
 - For the SAME job, faster/shallower modes must cost LESS than deeper modes (fast < standard < professional).
 - Prefer manifest formulaUsdByMode as anchors; usdTypical for a mode MUST be >= formulaUsdByMode[that mode] and professional > standard > fast.
 - summaryFa: at most 2 short Persian sentences for the user (no English in summaryFa).

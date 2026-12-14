@@ -301,7 +301,7 @@ function CostEstimateHero({ estimate, recalc, credits }: { estimate: PlanEstimat
             <p className="mt-1 text-start font-black tabular-nums">
               {total > 0 ? <bdi dir="ltr" className="text-[30px] leading-tight">{fmtUsd(total)}</bdi> : "هزینهٔ دلاری ثبت نشده"}
             </p>
-            <p className="mt-1 text-[10.5px] font-medium leading-5 text-teal-50">
+            <p className="mt-1 text-[10.5px] font-medium leading-5 text-teal-50 max-sm:hidden">
               {estimate.basis === "history" ? "با توجه به مصرف قبلی و تعرفه‌ها" : "بر اساس تعرفه‌های موجود"}
             </p>
           </div>
@@ -438,7 +438,7 @@ function CostStep({ plan, focusModels, starting, skippedAll, onClose, onBackToPh
           <button type="button" onClick={() => onStart(accepted)} disabled={starting || recalc || !!failed}
             className="btn-triboon ms-auto min-h-11 flex-wrap gap-2 px-5 py-2 text-[12px] disabled:opacity-60 max-sm:w-full">
             {starting || recalc ? <><Loader2 size={14} className="animate-spin" /> {starting ? "در حال شروع…" : "در حال محاسبه…"}</> : (
-              <>تأیید و شروع کشف {accepted != null && <bdi dir="ltr" className="border-s border-white/30 ps-2">{fmtUsd(accepted)}</bdi>}</>
+              <>تأیید و شروع کشف {accepted != null && <bdi dir="ltr" className="border-e border-white/30 pe-2">{fmtUsd(accepted)}</bdi>}</>
             )}
           </button>
         </div>
@@ -460,7 +460,7 @@ function CostStep({ plan, focusModels, starting, skippedAll, onClose, onBackToPh
               </button>
             ))}
           </div>
-          <p className="text-[10.5px] font-bold leading-5 text-mist">با دکمه‌های مثبت و منفی از {faNum(RESULT_MIN)} تا {faNum(RESULT_MAX)} سایت انتخاب کنید. سایت‌های تکراری حساب نمی‌شوند.</p>
+          <p className="text-[10.5px] font-bold leading-5 text-mist">از {faNum(RESULT_MIN)} تا {faNum(RESULT_MAX)} سایت جدید، بدون احتساب تکراری‌ها</p>
         </section>
       )}
       {failed && (
@@ -501,18 +501,19 @@ function CostStep({ plan, focusModels, starting, skippedAll, onClose, onBackToPh
           <div className="grid grid-cols-2 gap-2">
             {[false, true].map((high) => (
               <label key={String(high)} className={`flex cursor-pointer flex-wrap items-center gap-2 rounded-xl border px-3 py-2.5 text-[11.5px] font-bold ${higher === high ? "border-mint-deep bg-mint/5 text-mint-deep" : "border-navy/12 text-navy"}`}>
-                <input type="radio" name="discovery-budget" checked={higher === high} onChange={() => setHigher(high)} className="accent-teal-700" />
+                <input type="radio" name="discovery-budget" checked={higher === high} onChange={() => setHigher(high)} className="accent-mint-deep" />
                 {high ? "سقف بیشتر" : "برآورد معمول"}
                 <bdi dir="ltr" className="ms-auto text-[13px] font-black">{fmtUsd(high ? e.usdMax : e.usdTypical)}</bdi>
               </label>
             ))}
           </div>
-          <p className="text-[11px] font-medium leading-5 text-mist">هزینه به میزان مصرف بستگی دارد. اگر بودجه تمام شود، ممکن است تعداد سایت‌ها کمتر از هدف باشد.</p>
+          <p className="text-[11px] font-medium leading-5 text-mist">سقف بیشتر برای تلاش‌های دوباره جا می‌گذارد. اگر بودجه تمام شود، ممکن است سایت‌های کمتری پیدا شود.</p>
         </fieldset>
       )}
       <details className="border-t border-navy/8 pt-3">
         <summary className="cursor-pointer text-[11.5px] font-extrabold text-navy">مراحل، منابع و عبارت‌های جست‌وجو</summary>
         <ModeRunPledge plan={plan} />
+        {!!plan.queries?.length && <ul className="my-2 flex flex-wrap gap-1">{plan.queries.map((q) => <li key={q} className="max-w-full break-words rounded-lg bg-surface px-2 py-1 text-[11px] text-navy">{q}</li>)}</ul>}
       {plan.analysisMode ? (
         <div className="space-y-1 text-[11px] font-bold">
           <dl className="grid grid-cols-[minmax(0,11.5rem)_1fr] items-baseline gap-x-3 gap-y-1 max-sm:grid-cols-1 max-sm:gap-x-0 max-sm:gap-y-0 max-sm:[&>dt:first-child]:mt-0">
@@ -539,8 +540,7 @@ function CostStep({ plan, focusModels, starting, skippedAll, onClose, onBackToPh
         <div className="space-y-2 border-t border-navy/6 pt-2 text-[11px] font-bold leading-5">
           {plan.searchCredits && plan.searchCredits.remaining != null ? (
             <p className={creditsOver ? "text-rose-deep" : "text-navy"}>
-              حداکثر اعتبار جست‌وجو با تلاش مجدد <b>{faNum(plan.searchCredits.estimate)}</b>
-              {plan.searchCredits.remaining != null && <> · باقی‌ماندهٔ سقف <b>{faNum(plan.searchCredits.remaining)}</b></>}
+              اعتبار باقی‌ماندهٔ جست‌وجو <b>{faNum(plan.searchCredits.remaining)}</b>
               {creditsOver ? " · به سقف می‌رسد" : ""}
             </p>
           ) : null}
