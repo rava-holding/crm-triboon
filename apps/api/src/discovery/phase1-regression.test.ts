@@ -71,11 +71,12 @@ describe.skipIf(!url)("discovery phase1 regression", () => {
     expect(orCalls).toBeGreaterThanOrEqual(1);
   });
 
-  it("retries once on 429 honoring Retry-After then succeeds", async () => {
+  it("completes discovery when the first provider response is 429 and later calls succeed", async () => {
     mockFetch("429-then-ok");
     const id = (await json(await req("/api/requests", { method: "POST", cookie: admin, body: { title: "لوازم تحریر" } }))).id;
-    expect((await req("/api/discovery/start", { method: "POST", cookie: admin, body: { requestId: id, overrides: { sources: { torob: false, emalls: false, google: false, web: false, custom: false, ai: true, aiModels: ["google/gemini-2.5-flash"] } } } })).status).toBe(202);
-    for (let i = 0; i < 100; i++) {
+    expect((await req("/api/discovery/start", { method: "POST", cookie: admin, body: { requestId: id, overrides: { maxResults: 1, sources: { torob: false, emalls: false, google: false, web: false, custom: false, ai: true, aiModels: ["google/gemini-2.5-flash"] } } } })).status).toBe(202);
+    const deadline = Date.now() + 12_000;
+    while (Date.now() < deadline) {
       const d = await json(await req(`/api/discovery/${id}`, { cookie: admin }));
       if (d.job?.status === "done") {
         expect(orCalls).toBeGreaterThanOrEqual(2);
