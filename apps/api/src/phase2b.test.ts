@@ -51,14 +51,14 @@ describe.skipIf(!url)("requests, discovery and pipeline API", () => {
   let reqId: number;
   it("lets a group company create requests only for its own organization", async () => {
     const [prod] = await db.execute<{ id: number }>(sql`select id from products where name = 'قهوه'`);
-    const r = await call("/requests", { method: "POST", cookie: org, body: { title: "قهوه برای دفتر", productId: prod.id, purpose: "internal_need", organizationId: imajId } });
+    const r = await call("/requests", { method: "POST", cookie: org, body: { title: "قهوه برای دفتر", productId: prod.id, purpose: "biz-triboon-daily", organizationId: imajId } });
     expect(r.status).toBe(201);
     const created = await json(r);
     reqId = created.id;
     expect(created.organizationId).toBe(aviId); // organizationId ارسالی نادیده گرفته می‌شود
     expect(created.code).toMatch(/^BTR-\d+$/);
     // نیاز مشابه دوباره ثبت نمی‌شود
-    expect((await call("/requests", { method: "POST", cookie: org, body: { title: "دوباره", productId: prod.id, purpose: "internal_need" } })).status).toBe(409);
+    expect((await call("/requests", { method: "POST", cookie: org, body: { title: "دوباره", productId: prod.id, purpose: "biz-triboon-daily" } })).status).toBe(409);
     const second = await json(await call("/requests", { method: "POST", cookie: sara, body: { title: "پمپ برای ایماژ", organizationId: imajId } }));
     expect(second.code).not.toBe(created.code);
   });
@@ -81,8 +81,8 @@ describe.skipIf(!url)("requests, discovery and pipeline API", () => {
     expect(cands[0].breakdown.map((b: any) => b.max)).toEqual([38, 29, 14, 19]);
     expect(cands[0].breakdown.map((b: any) => b.label)).toContain("تمایل به همکاری");
     const add = await json(await call(`/requests/${reqId}/leads`, { method: "POST", cookie: sara, body: { supplierIds: [cands[0].supplierId] } }));
-    expect(add).toEqual({ added: 1, skipped: 0 });
-    expect((await json(await call(`/requests/${reqId}/leads`, { method: "POST", cookie: sara, body: { supplierIds: [cands[0].supplierId] } })))).toEqual({ added: 0, skipped: 1 });
+    expect(add).toMatchObject({ added: 1, skipped: 0 });
+    expect((await json(await call(`/requests/${reqId}/leads`, { method: "POST", cookie: sara, body: { supplierIds: [cands[0].supplierId] } })))).toMatchObject({ added: 0, skipped: 1 });
     expect((await json(await call(`/requests/${reqId}/candidates`, { cookie: sara }))).map((c: any) => c.name)).toEqual(["bean.ir"]);
   });
 

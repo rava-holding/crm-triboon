@@ -1622,12 +1622,14 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
     if (src.ai && aiNeed && !(await overBudget())) {
       try {
         const pv = (await aiConfig(deps))?.provider;
-        const models = pv ? [providerModel(pv, "search")] : src.aiModels;
+        // Don't spend another supplemental round on an already failed source.
+        const models = (pv ? [providerModel(pv, "search")] : src.aiModels)
+          .filter(model => !outcomes.get(`ai:${model}`));
         const m = models[(supplementRound - 1) % models.length];
         if (m) {
           extraFound.push(
             ...await searchWithAiModel(deps, m, aiNeed, [q], requestId, log, {
-              signal, jobId, webResults: src.webResults, resultTarget: gap, knownDomains: [...knownLive],
+              signal: AbortSignal.any([signal, AbortSignal.timeout(aiSourceDeadlineMs())]), jobId, webResults: src.webResults, resultTarget: gap, knownDomains: [...knownLive],
             }),
           );
         }

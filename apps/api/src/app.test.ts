@@ -164,7 +164,9 @@ describe.skipIf(!url)("api (integration)", () => {
       expect(JSON.stringify(body)).not.toContain(plain);
       expect(seen.some((u) => u.includes("openpagerank.keywordseverywhere.com"))).toBe(true);
 
-      expect((await call("/integrations/seo-tools", { cookie: mgr })).status).toBe(403);
+      const managerHub = await call("/integrations/seo-tools", { cookie: mgr });
+      expect(managerHub.status).toBe(200);
+      expect(await managerHub.text()).not.toContain(plain);
       const hub = await call("/integrations/seo-tools", { cookie: admin });
       expect(hub.status).toBe(200);
       const hubBody = await hub.json() as { tools: { id: string }[] };

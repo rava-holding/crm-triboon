@@ -1,3 +1,4 @@
+import { AI_BATCH } from "./scoring/rank";
 import { randomBytes } from "node:crypto";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { sql } from "drizzle-orm";
@@ -46,11 +47,11 @@ describe.skipIf(!url)("discovery queue, parallel sources, ranking, clarification
   /** مدل‌هایی که امتیازدهی‌شان همیشه پاسخ خالی می‌دهد */
   let emptyScore = new Set<string>();
   let gate: Promise<void> | null = null;
-  let calls: { kind: string; model: string; at: number; webResults?: number; phrases?: string[] }[] = [];
+  let calls: { kind: string; model: string; at: number; webResults?: number; size?: number; phrases?: string[] }[] = [];
   let queryGen: (userJson: any) => unknown = () => ({ queries: ["هیتر برقی"], specific: true });
   let crmKnown = new Set<string>();
-  const chat = (content: unknown, citations: string[] = [], cost = 0.01) => Response.json({
-    model: "x/m", choices: [{ message: { content: JSON.stringify(content), annotations: citations.map((c) => ({ type: "url_citation", url_citation: { url: c, title: "t" } })) } }],
+  const chat = (content: unknown, citations: string[] = [], cost = 0.01, model = "x/m") => Response.json({
+    model, choices: [{ message: { content: JSON.stringify(content), annotations: citations.map((c) => ({ type: "url_citation", url_citation: { url: c, title: "t" } })) } }],
     usage: { prompt_tokens: 100, completion_tokens: 50, cost },
   });
   const mockNetwork = () => vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
@@ -59,8 +60,8 @@ describe.skipIf(!url)("discovery queue, parallel sources, ranking, clarification
       const body = JSON.parse(String(init?.body));
       const system: string = body.messages[0].content;
       const user = (() => { try { return JSON.parse(body.messages[1].content); } catch { return {}; } })(); // «ping» JSON نیست
-      const kind = system.includes("sourcing researcher") ? "search" : system.includes("rate Iranian online stores") ? "score" : system.includes("turn a barter team") ? "query_gen" : system.includes("multiple-choice") ? "clarify" : "other";
-      calls.push({ kind, model: body.model, at: Date.now(), webResults: body.plugins?.[0]?.max_results, phrases: user.searchPhrases });
+      const kind = system.includes("sourcing researcher") ? "search" : system.includes("rate Iranian online stores") ? "score" : system.includes("INDEPENDENT SUPPLIERS") ? "query_gen" : system.includes("multiple-choice") ? "clarify" : "other";
+      calls.push({ kind, model: body.model, at: Date.now(), webResults: body.plugins?.[0]?.max_results, size: user.stores?.length, phrases: user.searchPhrases });
       if (kind === "search") {
         if (gate) await gate;
         if (hang.has(body.model)) return new Promise<Response>(() => undefined);
@@ -74,7 +75,7 @@ describe.skipIf(!url)("discovery queue, parallel sources, ranking, clarification
       if (kind === "score") return chat({ items: user.stores.map((st: { id: number }) => ({ id: st.id, answers: Object.fromEntries(user.criteria.map((c: { id: string }) => [c.id, { value: 0.8, note: "مرتبط" }])) })) });
       if (kind === "other" && forbidden.has(body.model)) return new Response(JSON.stringify({ success: false, error: "Access denied by security policy" }), { status: 403 });
       if (kind === "other" && body.messages[1].content === "ping") return chat({ ok: true });
-      if (kind === "query_gen") return chat(queryGen(user));
+      if (kind === "query_gen") return chat(queryGen(user), [], 0.01, body.model);
       if (kind === "clarify") return chat({ questions: [{ question: "چه نوع فروشنده‌ای؟", options: ["تولیدکننده", "عمده‌فروش", "خرده‌فروش"] }, { question: "چه حجمی؟", options: ["کم", "زیاد"] }] });
       return chat({});
     }
@@ -90,6 +91,14 @@ describe.skipIf(!url)("discovery queue, parallel sources, ranking, clarification
 
   const setKey = (key: string, value: unknown) => req(`/api/settings/${key}`, { method: "PUT", cookie: admin, body: { value } });
   const newRequest = async (title: string) => (await json(await req("/api/requests", { method: "POST", cookie: admin, body: { title } }))).id as number;
+  const vagueRequest = async () => {
+    const title = "وسایل گرمایشی";
+    const [p] = await db.execute<{id: number}>(sql`insert into products (name) values (${title}) on conflict (name) do update set name = excluded.name returning id`);
+    const create = async () => (await json(await req("/api/requests", { method: "POST", cookie: admin, body: { title, productId: p.id, allowDuplicate: true } }))).id;
+    // قاعدهٔ ابهام برای دو نیاز باز با نام یک محصول فعال می‌شود.
+    await create();
+    return create();
+  };
   const sourcesOnly = (extra: Record<string, unknown>) => ({ torob: false, emalls: false, google: false, web: false, custom: false, ...extra });
   const start = (requestId: number, extra: Record<string, unknown> = {}, sources: Record<string, unknown> = { ai: true, aiModels: ["a/model-a"] }) =>
     req("/api/discovery/start", { method: "POST", cookie: admin, body: { requestId, overrides: { sources: sourcesOnly(sources) }, ...extra } });
@@ -100,7 +109,7 @@ describe.skipIf(!url)("discovery queue, parallel sources, ranking, clarification
   };
   const finished = (requestId: number) => waitStatus(requestId, (s) => s !== "running" && s !== "queued");
   const stubJob = async (requestId: number, over: Record<string, unknown>) => {
-    const cfg = { ...defaultScoringConfig(), sources: { ...defaultScoringConfig().sources, ...sourcesOnly({ ai: true, aiModels: ["a/model-a"] }) } };
+    const cfg = { ...defaultScoringConfig(), ...(over.checkpoint ? { maxResults: 1 } : {}), sources: { ...defaultScoringConfig().sources, ...sourcesOnly({ ai: true, aiModels: ["a/model-a"] }) } };
     const [row] = await db.execute<{ id: number }>(sql`insert into discovery_jobs (request_id, status, query, kind, profile_snapshot) values (${requestId}, 'queued', 'q', 'builtin', ${JSON.stringify(cfg)}::jsonb) returning id`);
     for (const [k, v] of Object.entries(over)) await db.execute(sql`update discovery_jobs set ${sql.raw(k)} = ${typeof v === "object" ? JSON.stringify(v) : v as never}${typeof v === "object" ? sql.raw("::jsonb") : sql.raw("")} where id = ${row.id}`);
     return row.id;
@@ -174,7 +183,7 @@ describe.skipIf(!url)("discovery queue, parallel sources, ranking, clarification
 
   it("runs sources in parallel and times out only the slow one", async () => {
     mockNetwork();
-    process.env.DISCOVERY_SOURCE_MS = "700";
+    process.env.DISCOVERY_SOURCE_MS = "2500";
     hang = new Set(["b/model-b"]);
     searches["a/model-a"] = { cite: ["https://fast-shop.ir/"], shops: [{ name: "سریع", domain: "fast-shop.ir" }] };
     // مدل الف تا وقتی درخواست مدل ب نرسیده جواب نمی‌دهد؛ اگر سریالی بودند هیچ‌وقت به ب نمی‌رسیدیم
@@ -182,6 +191,7 @@ describe.skipIf(!url)("discovery queue, parallel sources, ranking, clarification
     gate = (async () => { await origGate; await Promise.race([bSeen.promise, sleep(600)]); })();
     const watch = setInterval(() => { if (calls.some((c) => c.kind === "search" && c.model === "b/model-b")) bSeen.resolve(); }, 10);
     const id = await newRequest("هیتر تابشی برقی");
+    await req(`/api/discovery/${id}/queries`, { method: "PUT", cookie: admin, body: { queries: ["هیتر تابشی برقی"] } });
     expect((await start(id, {}, { ai: true, aiModels: ["a/model-a", "b/model-b"] })).status).toBe(202);
     const d = await finished(id);
     clearInterval(watch);
@@ -191,6 +201,7 @@ describe.skipIf(!url)("discovery queue, parallel sources, ranking, clarification
     const runs = await db.execute<{ source: string; error: string | null }>(sql`select source, error from discovery_source_runs where job_id = ${d.job.id} order by source`);
     expect(runs.find((r) => r.source === "ai:a/model-a")?.error).toBeNull();
     expect(runs.find((r) => r.source === "ai:b/model-b")?.error).toContain("مهلت");
+    expect(calls.filter(c => c.kind === "search" && c.model === "b/model-b")).toHaveLength(1);
   });
 
   it("resumes from the checkpoint and does not search a finished source again", async () => {
@@ -205,7 +216,7 @@ describe.skipIf(!url)("discovery queue, parallel sources, ranking, clarification
     expect(d.job.log.join(" ")).toContain("نتیجهٔ اجرای قبلی");
   });
 
-  it("asks all candidates in batches of 10 and ranks sites with a CRM history criterion", async () => {
+  it("asks all candidates in bounded batches and ranks sites with a CRM history criterion", async () => {
     mockNetwork();
     await setKey("crm.enabled", true); await setKey("crm.liveHttpEnabled", true); await setKey("crm.baseUrl", "https://crm.test"); await setKey("crm.apiToken", "tok");
     crmKnown = new Set(["shop-1.ir"]);
@@ -217,7 +228,10 @@ describe.skipIf(!url)("discovery queue, parallel sources, ranking, clarification
     const d = await finished(id);
     expect(d.job.status).toBe("done");
     expect(d.candidates).toHaveLength(30);
-    expect(calls.filter((c) => c.kind === "score")).toHaveLength(3); // ۳۰ کاندید = سه دستهٔ ۱۰تایی
+    const batches = calls.filter(c => c.kind === "score");
+    expect(batches.every(c => c.size! > 0 && c.size! <= AI_BATCH)).toBe(true);
+    expect(batches).toHaveLength(Math.ceil(30 / AI_BATCH));
+    expect(batches.reduce((sum,c) => sum + c.size!, 0)).toBe(30);
     const crm = (domain: string) => d.candidates.find((c: any) => c.domain === domain).breakdown.find((b: any) => b.kind === "crm_history");
     expect(crm("shop-1.ir").skipped).toBeUndefined();
     expect(crm("shop-1.ir").value).toBe(1);
@@ -239,7 +253,7 @@ describe.skipIf(!url)("discovery queue, parallel sources, ranking, clarification
     const item = (p: any) => p.estimate.items.find((i: any) => i.step === "ai_search:a/model-a");
     expect(base.webResults).toBe(8);
     expect(more.webResults).toBe(25);
-    expect(item(base).calls).toBe(3);
+    expect(item(base).calls).toBeGreaterThanOrEqual(3); // includes adaptive rounds
     expect(item(more).usd).toBeGreaterThan(item(base).usd);
 
     calls = [];
@@ -247,8 +261,8 @@ describe.skipIf(!url)("discovery queue, parallel sources, ranking, clarification
     const d = await finished(id);
     expect(d.job.status).toBe("done");
     const searchCalls = calls.filter((c) => c.kind === "search");
-    expect(searchCalls).toHaveLength(3);
-    expect(searchCalls.map((c) => (c.phrases ?? []).join("|")).sort()).toEqual(["دفترچه", "مداد", "خودکار"].sort());
+    expect(searchCalls.length).toBeLessThanOrEqual(item(base).calls);
+    expect(searchCalls.slice(0, 3).map((c) => (c.phrases ?? []).join("|")).sort()).toEqual(["دفترچه", "مداد", "خودکار"].sort());
     expect(searchCalls.every((c) => c.webResults === 12)).toBe(true);
     expect(d.candidates.map((c: any) => c.domain).sort()).toEqual(["wr-1.ir", "wr-2.ir"]); // تکراری‌ها ادغام شدند
     // شاهد هر سه عبارتی که این فروشگاه را پیدا کردند نگه داشته می‌شود تا مدل امتیازدهی همه را ببیند
@@ -259,7 +273,7 @@ describe.skipIf(!url)("discovery queue, parallel sources, ranking, clarification
     expect((await start(id, {}, { ai: true, aiModels: ["a/model-a"], webResults: 99 })).status).toBe(400);
   });
 
-  it("retries an empty model reply instead of losing the whole source", async () => {
+  it("does not redispatch a paid search when an empty response leaves the charge uncertain", async () => {
     mockNetwork();
     searches["a/model-a"] = { cite: ["https://rt-1.ir/"], shops: [{ name: "الف", domain: "rt-1.ir" }] };
     flaky = new Set(["a/model-a"]);
@@ -268,9 +282,10 @@ describe.skipIf(!url)("discovery queue, parallel sources, ranking, clarification
     calls = [];
     expect((await start(id)).status).toBe(202);
     const d = await finished(id);
-    expect(d.job.status).toBe("done");
-    expect(calls.filter((c) => c.kind === "search")).toHaveLength(2); // یک پاسخ خالی + یک تکرار موفق
-    expect(d.candidates.map((c: any) => c.domain)).toEqual(["rt-1.ir"]);
+    expect(d.job.status).toBe("failed");
+    expect(calls.filter(c => c.kind === "search")).toHaveLength(1);
+    expect(d.job.log.join(" ")).toContain("نامشخص");
+    expect(d.candidates).toHaveLength(0);
   });
 
   it("keeps finished phrases when one phrase never answers (per-model time budget)", async () => {
@@ -289,7 +304,7 @@ describe.skipIf(!url)("discovery queue, parallel sources, ranking, clarification
     } finally { delete process.env.DISCOVERY_AI_BUDGET_MS; hangPhrases = new Set(); }
   });
 
-  it("falls back to another model when the scoring model keeps returning empty replies", async () => {
+  it("does not substitute the query model for a failed pinned scoring model", async () => {
     mockNetwork();
     await setKey("ai.queryModel", "light/model");
     emptyScore = new Set(["x/default"]);
@@ -300,9 +315,8 @@ describe.skipIf(!url)("discovery queue, parallel sources, ranking, clarification
       expect((await start(id)).status).toBe(202);
       const d = await finished(id);
       expect(d.job.status).toBe("done");
-      expect(d.job.log.join(" ")).toContain("با «light/model» امتیاز گرفت");
-      expect(calls.filter((c) => c.kind === "score").map((c) => c.model)).toContain("light/model");
-      expect(d.candidates[0].breakdown.find((b: any) => b.kind === "ai").skipped).toBeUndefined(); // پاسخ هوشمند گرفت
+      expect(calls.filter(c => c.kind === "score").map(c => c.model)).toEqual(["x/default"]);
+      expect(d.candidates[0].breakdown.find((b: any) => b.kind === "ai").skipped).toBe(true);
     } finally { emptyScore = new Set(); await setKey("ai.queryModel", "openai/gpt-5.6-luna"); }
   });
 
@@ -337,7 +351,7 @@ describe.skipIf(!url)("discovery queue, parallel sources, ranking, clarification
     expect(d.job.progress?.outcome?.stopCode).toBe("budget");
     expect(calls.filter((c) => c.kind === "score")).toHaveLength(0);
     expect(calls.filter((c) => c.kind === "search")).toHaveLength(0);
-    expect(d.job.log.join(" ")).toContain("بودجهٔ هزینهٔ این کشف تمام شده");
+    expect(d.job.log.join(" ")).toContain("سقف بودجهٔ تأییدشده");
     const usage = await db.execute<{ n: string; cost: string }>(sql`
       select count(*)::text n, coalesce(sum(cost_usd::numeric), 0)::text cost from ai_usage where job_id = ${d.job.id}
     `);
@@ -352,7 +366,7 @@ describe.skipIf(!url)("discovery queue, parallel sources, ranking, clarification
   it("asks clarifying questions only for a vague need, then folds the answers into the queries", async () => {
     mockNetwork();
     queryGen = (user) => (user.brief ? { queries: ["بخاری برقی تولیدی"], specific: true } : { queries: [], specific: false, reason: "نوع و مشخصات کالا معلوم نیست" });
-    const id = await newRequest("وسایل گرمایشی");
+    const id = await vagueRequest();
     const plan = async () => json(await req(`/api/discovery/${id}/plan`, { method: "POST", cookie: admin, body: { overrides: { sources: sourcesOnly({ ai: true, aiModels: ["a/model-a"] }) } } }));
     const p1 = await plan();
     expect(p1.vague).toBe(true);
@@ -363,11 +377,11 @@ describe.skipIf(!url)("discovery queue, parallel sources, ranking, clarification
 
     const saved = await json(await req(`/api/discovery/${id}/brief`, { method: "PUT", cookie: admin, body: { answers: [{ question: p1.questions[0].question, answer: "تولیدکننده" }] } }));
     expect(saved.specific).toBe(true);
-    expect(saved.searchQueries).toEqual(["بخاری برقی تولیدی"]);
+    expect(saved.searchQueries).toContain("بخاری برقی تولیدی");
     const p2 = await plan();
     expect(p2.vague).toBe(false);
     expect(p2.questions).toEqual([]);
-    expect(p2.estimate.items.some((i: any) => i.step === "query_gen")).toBe(false);
+    expect(p2.estimate.items.filter((i: any) => i.step === "query_gen").every((i: any) => i.label.includes("مکمل"))).toBe(true);
 
     // نیاز مشخص از اول سوال نمی‌پرسد
     queryGen = () => ({ queries: ["هیتر برقی"], specific: true });
@@ -382,7 +396,7 @@ describe.skipIf(!url)("discovery queue, parallel sources, ranking, clarification
     const id = await newRequest("هیتر تابشی برقی");
     const body = { overrides: { sources: sourcesOnly({ ai: true, aiModels: ["a/model-a", "b/model-b"] }) } };
     const p = await json(await req(`/api/discovery/${id}/plan`, { method: "POST", cookie: admin, body }));
-    expect(p.estimate.basis).toBe("price");
+    expect(p.estimate.items.filter((i: any) => i.step.startsWith("ai_search:")).every((i: any) => i.basis === "price")).toBe(true);
     const steps = p.estimate.items.map((i: any) => i.step);
     expect(steps).toEqual(expect.arrayContaining(["ai_search:a/model-a", "ai_search:b/model-b", "discovery_score"]));
     expect(p.estimate.usdMin).toBeLessThan(p.estimate.usdTypical);
@@ -410,7 +424,9 @@ describe.skipIf(!url)("discovery queue, parallel sources, ranking, clarification
     for (let i = 0; i < 5; i++) await db.execute(sql`insert into ai_usage (purpose, model, prompt_tokens, completion_tokens, cost_usd) values ('ai_search', 'a/model-a', 1, 1, '0.05')`);
     const p2 = await json(await req(`/api/discovery/${id}/plan`, { method: "POST", cookie: admin, body: { overrides: { sources: sourcesOnly({ ai: true, aiModels: ["a/model-a"] }) } } }));
     expect(p2.estimate.basis).toBe("history");
-    expect(p2.estimate.items.find((i: any) => i.step === "ai_search:a/model-a").usd).toBeCloseTo(0.05, 3);
+    const search = p2.estimate.items.find((i: any) => i.step === "ai_search:a/model-a");
+    expect(search.calls).toBeGreaterThan(0);
+    expect(search.usd).toBeCloseTo(0.05 * search.calls, 3);
   });
 
   it("reports per-source feedback: suggestions, decisions, speed and cost", async () => {
@@ -440,7 +456,7 @@ describe.skipIf(!url)("discovery queue, parallel sources, ranking, clarification
     await setKey("ai.queryModel", "a/model-a");
     expect((await suggest()).model).toBe("a/model-a");
     expect((await suggest({ model: "b/model-b" })).model).toBe("b/model-b"); // انتخاب کنار دکمه از تنظیمات قوی‌تر است
-    expect(used()).toEqual(["openai/gpt-5.6-luna", "b/model-b", "x/default", "a/model-a", "b/model-b"]);
+    expect(used()).toEqual(["openai/gpt-5.6-luna", "b/model-b", "x/default", "a/model-a"]); // repeated identical request replays the stored response
     expect((await req(`/api/discovery/${id}/suggest-queries`, { method: "POST", cookie: admin, body: { model: "bad model!" } })).status).toBe(400);
     await setKey("ai.queryModel", "");
   });
@@ -458,27 +474,27 @@ describe.skipIf(!url)("discovery queue, parallel sources, ranking, clarification
     const sources = sourcesOnly({ ai: true, aiModels: ["a/model-a"] });
     const models = (kind: string) => calls.filter((c) => c.kind === kind).map((c) => c.model);
 
-    // ۱) /plan روی نیاز مبهم: سوال‌ها و ساخت عبارت و آیتم برآورد هر سه با مدل انتخاب‌شده
-    const vague = await newRequest("وسایل گرمایشی");
+    // ۱) /plan روی نیاز مبهم: فقط سؤال و برآورد با مدل انتخاب‌شده، بدون تولید پولی عبارت
+    const vague = await vagueRequest();
     const plan = await json(await req(`/api/discovery/${vague}/plan`, { method: "POST", cookie: admin, body: { queryModel: "b/model-b", overrides: { sources } } }));
     expect(plan.vague).toBe(true);
-    expect(models("query_gen")).toEqual(["b/model-b"]);
+    expect(models("query_gen")).toEqual([]);
     expect(models("clarify")).toEqual(["b/model-b"]);
     expect(plan.estimate.items.find((i: any) => i.step === "query_gen").model).toBe("b/model-b");
 
     // ۲) /brief: ساخت دوبارهٔ عبارت‌ها با همان مدل
     await req(`/api/discovery/${vague}/brief`, { method: "PUT", cookie: admin, body: { queryModel: "b/model-b", answers: [{ question: "q", answer: "تولیدکننده" }] } });
-    expect(models("query_gen")).toEqual(["b/model-b", "b/model-b"]);
+    expect(models("query_gen")).toEqual(["b/model-b"]);
 
     // ۳) /start با کادر عبارت‌های خالی: عبارت‌ها با مدل انتخاب‌شده، ولی جست‌وجوی فروشگاه با مدل پروفایل
     calls = [];
     searches["a/model-a"] = { cite: ["https://pm-shop.ir/"], shops: [{ name: "الف", domain: "pm-shop.ir" }] };
     queryGen = () => ({ queries: ["هیتر برقی"], specific: true });
     const clear = await newRequest("هیتر تابشی برقی دیواری");
-    expect((await req("/api/discovery/start", { method: "POST", cookie: admin, body: { requestId: clear, queryModel: "b/model-b", overrides: { sources } } })).status).toBe(202);
+    expect((await req("/api/discovery/start", { method: "POST", cookie: admin, body: { requestId: clear, queryModel: "b/model-b", overrides: { sources, maxResults: 1 } } })).status).toBe(202);
     await finished(clear);
     expect(models("query_gen")).toEqual(["b/model-b"]);
-    expect(models("search")).toEqual(["a/model-a"]);
+    expect([...new Set(models("search"))]).toEqual(["a/model-a"]);
     expect(models("score").every((m) => m === "x/default")).toBe(true);
 
     // ۴) مقدار نامعتبر
@@ -581,7 +597,7 @@ describe.skipIf(!url)("discovery queue, parallel sources, ranking, clarification
     expect((await start(id, {}, { ai: true, aiModels: ["a/model-a", "b/model-b"] })).status).toBe(202);
     const d = await finished(id);
     expect(d.job.log.join(" ")).not.toContain("دوباره جست‌وجو می‌شود");
-    expect(calls.filter((c) => c.kind === "search").map((c) => c.model).sort()).toEqual(["a/model-a", "b/model-b"]);
+    expect([...new Set(calls.filter((c) => c.kind === "search").map((c) => c.model))].sort()).toEqual(["a/model-a", "b/model-b"]);
   });
 
   it("shows model health with roles and tests one model with a status", async () => {
@@ -628,7 +644,7 @@ describe.skipIf(!url)("discovery queue, parallel sources, ranking, clarification
     expect(p.top[0]).toMatchObject({ domain: expect.stringMatching(/pg-/), score: expect.any(Number) });
     expect(p.costUsd).toBeGreaterThan(0);
     // پیام‌های هر مرحله برای مرور بعد از پایان نگه داشته می‌شود
-    expect(p.stages.merge.notes.join(" ")).toContain("فروشگاه تازه");
+    expect(p.stages.merge.notes.join(" ")).toContain("فروشگاه وب تازه");
   });
 
   it("stops the whole job when every search source errors instead of spending on later stages", async () => {

@@ -93,7 +93,7 @@ export function scoreInternal(report: SeoAnalysisReport): number | null {
   if (!report.internal) return null;
   const t = report.internal.title;
   const d = report.internal.metaDescription;
-  const h = report.internal.headings.value;
+  const h = report.internal.headings?.value;
   if (!fieldUsable(t) && !fieldUsable(d) && !h) return null;
   let pts = 0;
   let max = 0;
@@ -319,7 +319,7 @@ export function computeSeoDiscoveryScores(input: ComputeSeoDiscoveryScoresInput)
   const needFit = input.textMatch != null ? clamp100(input.textMatch * 100) : null;
   const commercial = (() => {
     let pts: number | null = null;
-    if (report?.technologies.value?.some((t) => t.category === "cms" || /shop|store|woo|commerce|فروش/i.test(t.name))) pts = 70;
+    if (report?.technologies?.value?.some((t) => t.category === "cms" || /shop|store|woo|commerce|فروش/i.test(t.name))) pts = 70;
     else if (input.deals != null && input.deals > 0) pts = 65;
     else if (input.partner) pts = 60;
     return pts;
@@ -327,7 +327,7 @@ export function computeSeoDiscoveryScores(input: ComputeSeoDiscoveryScoresInput)
 
   const tribuneServiceGap = (() => {
     if (commercial == null || commercial < 40) return null;
-    const rep = fieldUsable(report?.external.reportageHosts) ? report!.external.reportageHosts.value : seoFacts?.reportageHosts;
+    const rep = fieldUsable(report?.external?.reportageHosts) ? report!.external.reportageHosts.value : seoFacts?.reportageHosts;
     const hasDocRep = rep != null;
     if (!hasDocRep) return null;
     if (rep === 0) return 55;

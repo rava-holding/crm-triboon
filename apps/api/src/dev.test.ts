@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeEach, beforeAll, vi, describe, expect, it } from "vitest";
 import { sql } from "drizzle-orm";
 import { createApp } from "./app";
 import { createDb } from "./db/client";
@@ -35,7 +35,8 @@ describe.skipIf(!url)("dev panel (integration)", () => {
     specialistId = ((await res.json()) as any).id;
   });
   afterAll(() => close());
-  afterEach(() => { delete process.env.DEV_PANEL_ENABLED; delete process.env.DEV_PANEL_ALLOWED_USERNAMES; });
+  beforeEach(() => { vi.stubEnv("DEV_PANEL_ENABLED", undefined); vi.stubEnv("DEV_PANEL_ALLOWED_USERNAMES", undefined); });
+  afterEach(() => { vi.unstubAllEnvs(); });
 
   it("is off unless explicitly enabled and allow-listed", async () => {
     expect(((await (await call("/dev/status", { cookie: admin })).json()) as any).enabled).toBe(false);

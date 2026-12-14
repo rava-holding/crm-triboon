@@ -240,7 +240,8 @@ export async function scoreWithModel(deps: AppDeps, model: string, need: NeedCon
   await attachCatalogContext(deps, raws);
   const { reply, usage, siteOmitted } = await askAi(deps, "model_compare", need, crit, raws.slice(0, 60), { model, timeoutMs: 90_000, requestId });
   const critIds = crit.map((c) => c.id);
-  const slice = raws.slice(0, 60);
+  // Keep each model’s answers isolated, including when a later reply is empty.
+  const slice: RawCandidate[] = raws.slice(0, 60).map(raw => ({ ...raw, external: {} }));
   applyDiscoveryScoreReply(slice, critIds, reply as AiReply);
   const answers: { domain: string; criterion: string; value: number; note?: string }[] = [];
   for (const r of slice) {

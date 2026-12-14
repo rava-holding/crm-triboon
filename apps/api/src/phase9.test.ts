@@ -41,7 +41,7 @@ describe.skipIf(!url)("UX review: request list, menu counts, supplier and contac
     [mgr, sara, fin, org] = await Promise.all([login("mgr", "mgr-pass-123"), login("sara", "sara-pass-123"), login("fin", "fin-pass-123"), login("org1", "org-pass-123")]);
     // ۳۵ نیاز: ۳ تا سپرده به سارا، ۲ تا بسته، یکی برای آویشه
     for (let i = 1; i <= 35; i++) {
-      const res = await call("/requests", { method: "POST", cookie: mgr, body: { title: `نیاز آزمایشی ${i}`, purpose: "internal_need", organizationId: i === 35 ? orgId : null, allowDuplicate: true } });
+      const res = await call("/requests", { method: "POST", cookie: mgr, body: { title: `نیاز آزمایشی ${i}`, purpose: "biz-triboon-daily", organizationId: i === 35 ? orgId : null, allowDuplicate: true } });
       expect(res.status).toBe(201);
     }
     await db.execute(sql`update barter_requests set assignee_id = ${saraId}, status = 'in_progress' where title in ('نیاز آزمایشی 1', 'نیاز آزمایشی 2', 'نیاز آزمایشی 3')`);

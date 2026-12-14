@@ -323,7 +323,7 @@ function commercialScore(report: SeoAnalysisReport | null | undefined, deals: nu
   state: EvidenceState;
   note: string;
 } {
-  if (report?.technologies.value?.some((t) => /shop|store|woo|commerce|فروش/i.test(t.name))) {
+  if (report?.technologies?.value?.some((t) => /shop|store|woo|commerce|فروش/i.test(t.name))) {
     return { value: 70, state: "measured", note: "CMS فروشگاهی" };
   }
   if (deals != null && deals > 0) return { value: 65, state: "measured", note: "سابقه توافق" };
@@ -351,7 +351,7 @@ function salesSignals(report: SeoAnalysisReport | null | undefined, seo: SeoFact
   const content = /وبلاگ|مقالات|مجله|blog/i.test(text);
   const hosts = new Set(seo?.samples?.filter(s => s.type === "reportage" || s.rel === "sponsored").map(s => s.host.toLowerCase()));
   const count = Math.max(hosts.size, seo?.reportageHosts ?? 0,
-    fieldUsable(report?.external.reportageHosts) ? report!.external.reportageHosts.value ?? 0 : 0);
+    fieldUsable(report?.external?.reportageHosts) ? report!.external.reportageHosts.value ?? 0 : 0);
   const refs = seo?.referringHosts;
   const reach = refs != null && refs >= 0 && refs >= count ? refs : null;
   return { shop, content, count, reach };

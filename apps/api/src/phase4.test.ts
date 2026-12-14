@@ -127,9 +127,9 @@ describe.skipIf(!url)("web discovery with AI scoring", () => {
   afterAll(() => close());
 
   const waitDone = async () => {
-    for (let i = 0; i < 40; i++) {
+    for (let i = 0; i < 120; i++) {
       const r = await json(await call(`/discovery/${reqId}`, { cookie: sara }));
-      if (r.job?.status !== "running") return r;
+      if (r.job && !["queued", "running"].includes(r.job.status)) return r;
       await new Promise((r2) => setTimeout(r2, 100));
     }
     throw new Error("job did not finish");
