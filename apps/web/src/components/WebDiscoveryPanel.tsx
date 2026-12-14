@@ -392,12 +392,12 @@ export function CompactResearchBanner({ candidates }: { candidates: { profile: {
   const all = candidates.filter((c) => c.profile);
   const pending = all.filter((c) => c.profile!.status === "pending").length;
   if (!pending) return null;
-  const done = all.length - pending;
+
   return (
     <div role="status" aria-live="polite" className="flex flex-wrap items-center gap-2 rounded-xl border border-vio/20 bg-vio/6 px-3 py-2 text-[11px] font-bold text-navy">
       <Loader2 size={12} className="shrink-0 animate-spin text-vio motion-reduce:animate-none" />
-      <span className="min-w-0 flex-1">تحقیق دربارهٔ تأمین‌کننده‌ها</span>
-      <span className="shrink-0 font-black text-vio">{faNum(done)} / {faNum(all.length)}</span>
+      <span className="min-w-0 flex-1">تحقیق درخواستی در حال انجام است</span>
+      <span className="shrink-0 font-black text-vio">{faNum(pending)} سایت</span>
     </div>
   );
 }

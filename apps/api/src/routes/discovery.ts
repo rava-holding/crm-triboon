@@ -1,4 +1,4 @@
-import { scoresForSupplierCard } from "@triboon/shared";
+import { scoresForSupplierCard, stampAnalysisExecutionOnRun } from "@triboon/shared";
 import { searchCreditsEstimate } from "../discovery/search-usage";
 import { plannedSearchCredits } from "../discovery/search-cost-plan";
 import { Hono } from "hono";
@@ -112,7 +112,12 @@ async function resolveContinueFromJob(deps: AppDeps, requestId: number, continue
   const queuedTotal = await countQuotaDiscoveryCandidates(db, requestId);
   const gap = Math.max(0, cfg.maxResults - queuedTotal);
   if (gap <= 0) fail(409, "این اجرا به تعداد هدف خود رسیده؛ کسری برای تکمیل نیست");
-  const cfgContinue = { ...cfg, maxResults: gap };
+  // Older runs without a mode are displayed as smart. Use the same policy for
+  // the quote and worker, including when a previous smart run fetched sites.
+  const mode = cfg.discoveryRun?.analysisMode ?? cfg.discoveryRun?.analysisExecution?.mode ?? "smart";
+  const cfgContinue = mode === "smart"
+    ? { ...cfg, maxResults: gap, discoveryRun: stampAnalysisExecutionOnRun({ ...cfg.discoveryRun, analysisMode: mode }, gap) }
+    : { ...cfg, maxResults: gap };
   return { basis, cfg: cfgContinue, gap, queued: queuedTotal, profileId: basis.profileId, usesPriorSnapshot: true as const };
 }
 
@@ -886,7 +891,7 @@ export function discoveryRoutes(deps: AppDeps) {
 
     /**
      * «ذخیره برای بعد»: فروشگاه بدون سرنخ به تأمین‌کننده‌ها اضافه می‌شود (برای نیازهای دیگر هم کاربرد دارد)،
-     * از صف این نیاز بیرون می‌رود و برایش تحقیق و پیشنهاد محصول کاتالوگ اجرا می‌شود.
+     * از صف این نیاز بیرون می‌رود و فقط اطلاعات تماس موجود همگام می‌شود.
      */
     .post("/save", async (c) => {
       const body = await parseBody(c, z.object({ ids: z.array(z.number().int().positive()).min(1).max(100) }));
@@ -912,9 +917,8 @@ export function discoveryRoutes(deps: AppDeps) {
         }
         await audit(tx, { actorId: c.var.user.id, action: "discovery_save", entity: "discovery", after: { ids: rows.map((r) => r.id), saved: saved.length, skippedDnc } });
       });
-      // تحقیق دربارهٔ شرکت و پیشنهاد محصول برای تأمین‌کنندهٔ تازه (پس‌زمینه؛ خطا کار را خراب نمی‌کند)
+      // ذخیرهٔ کارت مجوز شروع تحقیق شرکت نیست.
       void (async () => {
-        await enrichMany(deps, saved.map((x) => ({ domain: x.domain, name: x.name })), { force: false }).catch(() => undefined);
         for (const x of saved) await suggestSupplierProducts(deps, x.supplierId).catch(() => undefined);
       })();
       await Promise.all(saved.map((x) => syncProfileContacts(deps, x.domain).catch(() => undefined)));

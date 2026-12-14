@@ -11,12 +11,14 @@ describe("smart discovery scenarios", () => {
     return applyOverrides(defaultScoringConfig(), { maxResults, discoveryRun: run });
   };
 
-  for (const n of [10, 20, 50] as const) {
-    it(`${n} finalists: enrich pool covers all and backlink credits scale`, () => {
+  for (const n of [1, 10, 15, 20, 25, 30, 35, 40, 45, 50] as const) {
+    it(`${n} finalists: manual research consumes no discovery credits`, () => {
       const cfg = smartCfg(n);
       const exec = analysisExecutionClampPaidSeo(cfg.discoveryRun!.analysisExecution!)!;
       const cap = discoveryEnrichPoolCap(n, n, exec, 1);
-      expect(cap).toBe(n);
+      expect(cap).toBe(0);
+      expect(cfg.maxResults).toBe(n);
+      expect(exec.fetchSites).toBe(false);
       expect(exec.insightsTarget).toBe(n);
       const credits = plannedSearchCredits({
         googleSource: true,
@@ -26,7 +28,7 @@ describe("smart discovery scenarios", () => {
         openPageRankConfigured: false,
         analysisMode: "smart",
       });
-      expect(credits.discoveryBacklink).toBe(n * 3);
+      expect(credits.discoveryBacklink).toBe(0);
       expect(credits.offpage).toBe(0);
     });
   }

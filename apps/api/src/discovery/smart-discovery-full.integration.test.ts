@@ -3,9 +3,7 @@
  */
 import { randomBytes } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { join } from "node:path";
-import { writeFileSync, mkdirSync } from "node:fs";
-import { and, desc, eq, sql } from "drizzle-orm";
+import { desc, eq, sql } from "drizzle-orm";
 import { createServer } from "../server";
 import { createDb } from "../db/client";
 import { runMigrations } from "../db/migrate";
@@ -27,7 +25,7 @@ vi.mock("node:dns/promises", async (orig) => ({
   lookup: async () => [{ address: "93.184.216.34", family: 4 }],
 }));
 
-const SHOPS = Array.from({ length: 10 }, (_, i) => ({
+const SHOPS = Array.from({ length: 60 }, (_, i) => ({
   name: `بسته‌بندی ${faShopLabel(i)}`,
   domain: `rg-smart-${String(i + 1).padStart(2, "0")}.ir`,
   city: "تهران",
@@ -53,6 +51,7 @@ describe.skipIf(!url)("smart discovery full run (mock provider)", () => {
   const json = async (r: Response) => (await r.json()) as Record<string, unknown>;
   let admin = "";
   let enrichCalls = 0;
+  let largeRun = false;
   let companyCalls = 0;
   let serperCalls = 0;
 
@@ -98,7 +97,8 @@ describe.skipIf(!url)("smart discovery full run (mock provider)", () => {
         }
         if (system.includes("sourcing researcher")) {
           enrichCalls++;
-          return chat({ shops: SHOPS }, 4500);
+          const offset = largeRun ? ((enrichCalls - 1) % 6) * 9 : 0;
+          return chat({ shops: SHOPS.slice(offset, offset + 10) }, 4500);
         }
         if (system.includes("company profile")) {
           companyCalls++;
@@ -156,7 +156,7 @@ describe.skipIf(!url)("smart discovery full run (mock provider)", () => {
 
   afterAll(async () => { vi.unstubAllGlobals(); await close(); });
 
-  it("smart: start through done — enrich all finalists, backlink, sort desc, no auto SEO hub", async () => {
+  it("smart: start through done — sort without automatic research or backlinks, no auto SEO hub", async () => {
     clearSuggestCacheForTests();
     enrichCalls = 0;
     companyCalls = 0;
@@ -204,11 +204,9 @@ describe.skipIf(!url)("smart discovery full run (mock provider)", () => {
     const domains = new Set(candidates.map((c) => c.domain));
     expect(domains.size).toBe(saved);
     expect(saved).toBe(7);
-    expect(publisherAttempts).toBeGreaterThan(saved);
-    expect((state?.job as { progress: { stages: { seo: { outcome: string } } } }).progress.stages.seo.outcome).toBe("complete");
+    expect(publisherAttempts).toBe(0);
+    expect(evidenceSpy).not.toHaveBeenCalled();
     expect(progressSpy.mock.calls.filter(([rows]) => rows.length).map(([rows]) => rows.length)).toEqual(Array(7).fill(1));
-    expect(new Set(evidenceSpy.mock.calls.flatMap(([, items]) => items.map((it) => it.domain)))).toEqual(domains);
-    expect(progressSpy.mock.invocationCallOrder.at(-1)).toBeLessThan(evidenceSpy.mock.invocationCallOrder[0]!);
     progressSpy.mockRestore();
     evidenceSpy.mockRestore();
 
@@ -219,7 +217,7 @@ describe.skipIf(!url)("smart discovery full run (mock provider)", () => {
       expect(facts?.seoAnalysis?.analyzedAt).toBeFalsy();
     }
 
-    expect(companyCalls).toBeGreaterThanOrEqual(Math.min(saved, maxResults));
+    expect(companyCalls).toBe(0);
     expect(enrichCalls).toBeGreaterThan(0);
 
     const progress = (state?.job as { progress?: { outcome?: { stopCode?: string } }; cost?: { usd?: number } })?.progress;
@@ -228,7 +226,7 @@ describe.skipIf(!url)("smart discovery full run (mock provider)", () => {
     if (costUsd != null) expect(costUsd).toBeLessThan(5);
   }, 130_000);
 
-  it("smart: ten finalists — company, contact, backlink and reportage persisted per row", async () => {
+  it("smart: fifty finalists — research only the selected site", async () => {
     clearSuggestCacheForTests();
     clearSeoCache();
     const probe = analyzeLinkingPage(
@@ -243,8 +241,9 @@ describe.skipIf(!url)("smart discovery full run (mock provider)", () => {
     serperCalls = 0;
     await db.execute(sql`delete from seo_checks`);
     await db.execute(sql`delete from company_profiles where domain like 'rg-smart-%'`);
-    const maxResults = 10;
-    const { id: requestId } = await json(await req("/api/requests", { method: "POST", cookie: admin, body: { title: "جعبه پیتزا ده‌تایی", kind: "goods" } })) as { id: number };
+    largeRun = true;
+    const maxResults = 50;
+    const { id: requestId } = await json(await req("/api/requests", { method: "POST", cookie: admin, body: { title: "جعبه پیتزا برای رستوران", kind: "goods" } })) as { id: number };
 
     const overrides = {
       maxResults,
@@ -253,6 +252,10 @@ describe.skipIf(!url)("smart discovery full run (mock provider)", () => {
     };
     const plan = await json(await req(`/api/discovery/${requestId}/plan`, { method: "POST", cookie: admin, body: { overrides } }));
     const est = plan.estimate as { usdTypical?: number; usdMax?: number } | null;
+    expect(plan.resultCount).toBe(50);
+    const steps = (plan.estimate as { items: { step: string }[] }).items.map(i => i.step);
+    expect(steps).not.toContain("company_profile");
+    expect(steps).not.toContain("search_discovery_backlink");
     const cap = est?.usdMax ?? est?.usdTypical ?? 1;
     expect((await req("/api/discovery/start", {
       method: "POST", cookie: admin,
@@ -267,16 +270,26 @@ describe.skipIf(!url)("smart discovery full run (mock provider)", () => {
       await new Promise((r) => setTimeout(r, 200));
     }
     expect((state?.job as { status?: string })?.status).toBe("done");
-    const jobId = (state?.job as { id?: number })?.id;
-    const seoStep = (state?.job as { progress?: { steps?: Record<string, { status?: string; detail?: string }> } })?.progress?.steps?.seo;
 
     const candidates = (state?.candidates ?? []) as { domain: string; score: number; name?: string }[];
     expect(candidates.length).toBe(maxResults);
+    expect(new Set(candidates.map(c => c.domain)).size).toBe(maxResults);
     expect(candidates.map((c) => c.score)).toEqual([...candidates.map((c) => c.score)].sort((a, b) => b - a));
 
-    const evidenceReport: { domain: string; profile: boolean; contact: boolean; backlink: boolean; reportage: boolean }[] = [];
-    for (const c of candidates) {
-      const [prof] = await db.select().from(companyProfiles).where(eq(companyProfiles.domain, c.domain)).limit(1);
+    expect(companyCalls).toBe(0);
+    expect((await db.select().from(companyProfiles).where(sql`domain like 'rg-smart-%'`))).toHaveLength(0);
+    expect(await db.select().from(seoChecks)).toHaveLength(0);
+    const c = candidates[0]!;
+    const startResearch = () => req("/api/discovery/profile", {
+      method: "POST", cookie: admin, body: { requestId, domain: c.domain, name: c.name },
+    });
+    const results = await Promise.all([startResearch(), startResearch()]);
+    expect(results.map(r => r.status)).toEqual([202, 202]);
+    await vi.waitFor(async () => {
+      const rows = await db.select().from(companyProfiles).where(sql`domain like 'rg-smart-%'`);
+      expect(rows).toHaveLength(1);
+      const prof = rows[0]!;
+      expect(prof.domain).toBe(c.domain);
       expect(prof?.status).toBe("done");
       const hasContact = (prof?.phones?.length ?? 0) > 0 || (prof?.emails?.length ?? 0) > 0;
       expect(hasContact).toBe(true);
@@ -286,46 +299,14 @@ describe.skipIf(!url)("smart discovery full run (mock provider)", () => {
       expect(prof?.addresses[0]?.text).toBe("تهران، خیابان بهار، پلاک ۵");
       expect(prof?.socials.map((s) => s.platform)).toEqual(expect.arrayContaining(["telegram", "whatsapp", "bale"]));
 
-      const [sk] = await db.select({ facts: seoChecks.facts }).from(seoChecks).where(eq(seoChecks.domain, c.domain)).limit(1);
-      const seoFacts = sk?.facts as { referringHosts?: number; reportageHosts?: number; samples?: { type?: string }[] } | null | undefined;
-      const [row] = await db.select({ facts: discoveryCandidates.facts }).from(discoveryCandidates)
-        .where(and(eq(discoveryCandidates.requestId, requestId), eq(discoveryCandidates.domain, c.domain))).limit(1);
-      const facts = row?.facts as { seo?: { referringHosts?: number; reportageHosts?: number; samples?: unknown[] } } | null;
-      const rawSeo = facts?.seo;
-      const refHosts = seoFacts?.referringHosts ?? rawSeo?.referringHosts ?? 0;
-      const repHosts = seoFacts?.reportageHosts ?? rawSeo?.reportageHosts ?? 0;
-      const sampleCount = seoFacts?.samples?.length ?? rawSeo?.samples?.length ?? 0;
-      expect(sk).toBeTruthy();
-      expect(refHosts > 0 || sampleCount > 0, `backlink missing for ${c.domain}`).toBe(true);
-      evidenceReport.push({
-        domain: c.domain,
-        profile: true,
-        contact: hasContact,
-        backlink: refHosts > 0 || sampleCount > 0,
-        reportage: repHosts > 0 || (seoFacts?.samples ?? []).some((s) => s.type === "reportage"),
-      });
-    }
-
-    expect(companyCalls).toBeGreaterThanOrEqual(maxResults);
+    }, { timeout: 20_000 });
+    expect(companyCalls).toBe(1);
+    expect(await db.select().from(seoChecks)).toHaveLength(0);
     expect(serperCalls).toBeGreaterThan(0);
     const jobRow = await db.select({ costUsd: discoveryJobs.costUsd }).from(discoveryJobs)
       .where(eq(discoveryJobs.requestId, requestId)).orderBy(desc(discoveryJobs.id)).limit(1);
     const spent = Number(jobRow[0]?.costUsd ?? 0);
     expect(spent).toBeLessThanOrEqual(cap + 0.05);
 
-    const outDir = join(process.cwd(), "../../e2e/release-gate");
-    mkdirSync(outDir, { recursive: true });
-    writeFileSync(join(outDir, "smart-ten-evidence.json"), JSON.stringify({
-      requestId,
-      jobId,
-      maxResults,
-      serperCalls,
-      companyCalls,
-      spent,
-      cap,
-      budgetOk: spent <= cap + 0.05,
-      seoStep,
-      evidenceReport,
-    }, null, 2));
   }, 190_000);
 });

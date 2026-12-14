@@ -1,4 +1,5 @@
-import { isSmartDiscoveryAnalysisMode, type DiscoveryAnalysisExecution, type DiscoveryAnalysisMode } from "@triboon/shared";
+import { supplementRoundCap } from "./adaptive";
+import type { DiscoveryAnalysisExecution, DiscoveryAnalysisMode } from "@triboon/shared";
 
 /** تعداد عبارت اولیهٔ آف‌پیج در `planInitialOffpageQueries` — نه حدس. */
 export const OFFPAGE_INITIAL_QUERIES = 3;
@@ -11,7 +12,8 @@ export interface PlannedSearchCredits {
   offpage: number;
   visibility: number;
   brand: number;
-  /** یک تلاش مجدد برای هر جست‌وجوی برنامه‌ریزی‌شده (همان retry کد) */
+  /** حداکثر جست‌وجوهای تکمیلی یا صفحه‌های بعدی */
+  supplement: number;
   retry: number;
   /** فراخوانی OpenPageRank؛ رزرو داخلی، جدا از اعتبار Serper */
   oprCalls: number;
@@ -36,10 +38,8 @@ export function plannedSearchCredits(input: {
   const maxResults = Math.max(0, Math.floor(input.maxResults));
   const exec = input.includeAutomaticSeo ? input.exec : null;
   const discovery = input.googleSource ? Math.max(0, Math.floor(input.googlePhrases)) : 0;
-  const discoveryBacklink =
-    isSmartDiscoveryAnalysisMode(input.analysisMode ?? input.exec?.mode)
-      ? maxResults * OFFPAGE_INITIAL_QUERIES
-      : 0;
+  // Backlinks are requested separately from the supplier card.
+  const discoveryBacklink = 0;
   const seoN = exec && exec.seoCheckTop > 0 ? Math.min(maxResults, exec.seoCheckTop) : 0;
   const insightN = exec && exec.insightsTarget > 0 ? Math.min(maxResults, exec.insightsTarget) : 0;
   const offpageBase = exec && exec.offpageInitialQueries > 0 && seoN > 0 ? seoN * OFFPAGE_INITIAL_QUERIES : 0;
@@ -48,6 +48,9 @@ export function plannedSearchCredits(input: {
   const visibility = exec && exec.googleKeywordMax > 0 && insightN > 0 ? insightN * exec.googleKeywordMax : 0;
   const brand = exec?.brandMentionCheck && insightN > 0 ? insightN : 0;
   const planned = discovery + discoveryBacklink + offpage + visibility + brand;
+  const smart = (input.analysisMode ?? input.exec?.mode) === "smart";
+  const supplement = smart && discovery > 0 ? supplementRoundCap(maxResults) : 0;
+  const retry = smart ? planned - discovery : planned;
   const oprCalls = input.openPageRankConfigured && seoN > 0 ? seoN : 0;
   return {
     discovery,
@@ -55,8 +58,9 @@ export function plannedSearchCredits(input: {
     offpage,
     visibility,
     brand,
-    retry: planned,
+    retry,
+    supplement,
     oprCalls,
-    serper: planned * 2,
+    serper: planned + retry + supplement,
   };
 }

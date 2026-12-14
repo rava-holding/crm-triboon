@@ -66,8 +66,8 @@ export interface DiscoveryPlanDto {
   modelProblems?: Record<string, string>;
 }
 /** تغییر مدل برای همین اجرا؛ null = برگشت به پیش‌فرض */
-export const RESULT_COUNT_DEFAULT = 10;
-const RESULT_MIN = 1, RESULT_MAX = 30;
+export const RESULT_COUNT_DEFAULT = 15;
+const RESULT_MIN = 1, RESULT_MAX = 50;
 export interface ModelsPatch { /** تعداد نتیجهٔ همین اجرا؛ ذخیره نمی‌شود */ resultCount?: number; query?: string | null; scoring?: string | null; profile?: string | null; search?: string[]; webResults?: number | null; /** همهٔ انتخاب‌های ذخیره‌شدهٔ کاربر پاک شود */ reset?: boolean }
 export interface BriefAnswerDto { question: string; answer: string }
 
@@ -365,7 +365,7 @@ const ModePicker = memo(function ModePicker({ mode, resultCount, disabled, loadi
         })}
       </div>
       <p className="text-[10.5px] font-bold leading-5 text-navy/85">{DISCOVERY_ANALYSIS_MODE_BLURB[mode]}</p>
-      <p className="text-[10px] font-bold leading-5 text-mist">تحلیل سئوی تخصصی فقط با دکمهٔ روی کارت است؛ کشف خودکار آن را اجرا نمی‌کند.</p>
+      <p className="text-[10px] font-bold leading-5 text-mist">تحقیق شرکت و تحلیل سئو را بعد از کشف، برای هر سایت جداگانه شروع کنید.</p>
     </div>
   );
 });
@@ -398,7 +398,7 @@ function CostStep({ plan, focusModels, starting, skippedAll, onClose, onBackToPh
   const [modelsOpen, setModelsOpen] = useState(focusModels || !!plan.blockedModels?.length);
   const [recalc, setRecalc] = useState(false);
   /** فقط یک ردیف مدل هم‌زمان باز است */
-  const [editing, setEditing] = useState<"search" | "query" | "scoring" | "profile" | null>(focusModels || plan.blockedModels?.length ? "search" : null);
+  const [editing, setEditing] = useState<"search" | "query" | "scoring" | null>(focusModels || plan.blockedModels?.length ? "search" : null);
   const [higher, setHigher] = useState(false);
   const [failed, setFailed] = useState<ModelsPatch | null>(null);
   const count = plan.resultCount ?? RESULT_COUNT_DEFAULT;
@@ -451,16 +451,16 @@ function CostStep({ plan, focusModels, starting, skippedAll, onClose, onBackToPh
             <h4 className="text-[13px] font-black text-navy-deep">چند سایت جدید پیدا کنیم؟</h4>
             <Stepper value={count} min={RESULT_MIN} max={RESULT_MAX} step={1} label="تعداد نتیجه" disabled={recalc || starting} onChange={(n) => void change({ resultCount: n })} />
           </div>
-          <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-6">
-            {[5, 10, 15, 20, 25, 30].map((n) => (
+          <div className="grid grid-cols-4 gap-2">
+            {[15, 20, 25, 30, 35, 40, 45, 50].map((n) => (
               <button type="button" key={n} aria-pressed={count === n} disabled={recalc || starting}
                 onClick={() => { if (n !== count) void change({ resultCount: n }); }}
-                className={`min-h-10 rounded-xl border text-[12px] font-extrabold transition disabled:opacity-60 ${count === n ? "border-mint-deep bg-mint/10 text-mint-deep dark:text-rose-deep ring-1 ring-mint-deep" : "border-navy/12 bg-panel text-navy hover:bg-surface dark:border-navy/25"}`}>
+                className={`min-h-10 rounded-xl border text-[12px] font-extrabold transition disabled:opacity-60 ${count === n ? "border-growth bg-growth/10 text-growth-deep ring-1 ring-growth" : "border-navy/12 bg-panel text-navy hover:bg-surface dark:border-navy/25"}`}>
                 {faNum(n)} سایت
               </button>
             ))}
           </div>
-          <p className="text-[10.5px] font-bold leading-5 text-mist">از {faNum(RESULT_MIN)} تا {faNum(RESULT_MAX)} سایت جدید، بدون احتساب تکراری‌ها</p>
+          <p className="text-[10.5px] font-bold leading-5 text-mist">با دکمه‌های کم و زیاد، بین ۱ تا ۵۰ سایت انتخاب کنید. سایت‌های تکراری شمرده نمی‌شوند.</p>
         </section>
       )}
       {failed && (
@@ -518,7 +518,7 @@ function CostStep({ plan, focusModels, starting, skippedAll, onClose, onBackToPh
         <div className="space-y-1 text-[11px] font-bold">
           <dl className="grid grid-cols-[minmax(0,11.5rem)_1fr] items-baseline gap-x-3 gap-y-1 max-sm:grid-cols-1 max-sm:gap-x-0 max-sm:gap-y-0 max-sm:[&>dt:first-child]:mt-0">
             <SettingsSummaryRow label="حالت کشف">{DISCOVERY_ANALYSIS_MODE_LABELS[plan.analysisMode]}</SettingsSummaryRow>
-            {plan.analysisExecution ? (
+            {plan.analysisMode !== "smart" && plan.analysisExecution ? (
               <SettingsSummaryRow label="عمق On-page">
                 {plan.analysisExecution.multiPageOnPage ? `چندصفحه (حداکثر ${faNum(plan.analysisExecution.multiPageMax)})` : "تک‌صفحه"}
               </SettingsSummaryRow>
@@ -609,10 +609,6 @@ function CostStep({ plan, focusModels, starting, skippedAll, onClose, onBackToPh
                 <ModelRow label="امتیازدهی هوشمند" tip="سنجش معنایی ارتباط هر کاندید با نیاز؛ یک مدل ارزان کافی است."
                   names={plan.models?.scoring ? [plan.models.scoring] : []} open={editing === "scoring"} onToggle={() => setEditing(editing === "scoring" ? null : "scoring")}>
                   <ModelPicker single suggest={suggestedForPrep} value={plan.models?.scoring ? [plan.models.scoring] : []} onChange={(v) => { void change({ scoring: v[0] ?? null }); if (v.length) setEditing(null); }} />
-                </ModelRow>
-                <ModelRow label="تحقیق دربارهٔ شرکت‌ها" tip="معرفی شرکت‌های برتر از روی سایت و وب؛ یک مدل ارزان کافی است."
-                  names={plan.models?.profile ? [plan.models.profile] : []} open={editing === "profile"} onToggle={() => setEditing(editing === "profile" ? null : "profile")}>
-                  <ModelPicker single suggest={suggestedForPrep} value={plan.models?.profile ? [plan.models.profile] : []} onChange={(v) => { void change({ profile: v[0] ?? null }); if (v.length) setEditing(null); }} />
                 </ModelRow>
                 <li className="py-2"><button type="button" onClick={() => void change({ reset: true })} className="text-[11px] font-black text-mist underline hover:text-navy">برگرداندن همهٔ مدل‌ها به پیش‌فرض سیستم</button></li>
               </ul>

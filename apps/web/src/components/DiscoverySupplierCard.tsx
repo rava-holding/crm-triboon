@@ -9,6 +9,7 @@ import { DiscoveryResultMenu, type DiscoveryMenuItem } from "./DiscoveryResultMe
 import { Chip } from "./ui";
 import { SupplierMetricRing } from "./supplier-intelligence/SupplierMetricRing";
 import { SiteFavicon } from "./SiteFavicon";
+import { StartResearch } from "./CompanyProfile";
 import { SeoAnalysisButton } from "./SeoAnalysisButton";
 import { discoverySupplierRowGridClass } from "./discovery-supplier-row-grid";
 
@@ -198,6 +199,9 @@ export function DiscoverySupplierCard({
 
         <div className="col-span-full min-w-0 empty:hidden @3xl:col-span-1 @3xl:col-start-4 @3xl:ps-2 @3xl:row-start-1">
           <Contact item={item} contact={contact} />
+          {web && requestId && domain && (!web.profile || web.profile.status === "failed") && (
+            <StartResearch key={domain} compact retry={web.profile?.status === "failed"} domain={domain} name={name} requestId={requestId} />
+          )}
         </div>
         <div className="col-span-full min-w-0 @3xl:col-span-1 @3xl:col-start-5 @3xl:row-start-1">
           <DiscoveryStatus item={item} pipelineLabel={pipelineLabel} leadOwner={leadOwner} />

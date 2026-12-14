@@ -233,6 +233,7 @@ describe.skipIf(!url)("web discovery with AI scoring", () => {
     expect(sup).toBeTruthy();
     expect((await db.execute<{ n: number }>(sql`select count(*)::int n from leads where supplier_id = ${sup.id}`))[0].n).toBe(0);
     expect((await db.execute<{ status: string }>(sql`select status from discovery_candidates where id = ${cand.id}`))[0].status).toBe("saved");
+    expect(await db.execute(sql`select domain from company_profiles where domain = 'saved-later.ir'`)).toHaveLength(0);
     // دوباره ذخیره‌کردن همان ردیف بی‌اثر است
     expect(await json(await call("/discovery/save", { method: "POST", cookie: sara, body: { ids: [cand.id] } }))).toMatchObject({ saved: 0 });
   });

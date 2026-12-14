@@ -712,7 +712,7 @@ function ScoringTab({
   return (
     <>
       {timeline.length > 1 && (
-        <ProfileSection title="تغییر امتیاز پس از تکمیل خودکار" tone="warn">
+        <ProfileSection title="تغییر امتیاز پس از بررسی" tone="warn">
           <ul className="space-y-2 text-[13px] font-medium leading-6 text-navy/85">
             {timeline.map((t) => (
               <li key={t.kind + (t.at ?? "")}>

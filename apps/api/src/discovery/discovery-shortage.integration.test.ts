@@ -280,7 +280,8 @@ describe.skipIf(!url)("discovery shortage fill-gap API", () => {
     const [job2] = await db.select().from(discoveryJobs).where(eq(discoveryJobs.id, jobId));
     expect(job2.status).toBe("done");
     const all = await db.select({ domain: discoveryCandidates.domain }).from(discoveryCandidates).where(eq(discoveryCandidates.requestId, requestId));
-    expect(all.length).toBeLessThanOrEqual(target);
+    expect(all.length).toBe(target);
+    expect(await db.execute(sql`select domain from company_profiles where domain like 'gap%.ir'`)).toHaveLength(0);
     expect(all.filter((d) => d.domain.startsWith("prior-")).length).toBe(prior);
     const prog = job2.progress as { outcome?: { telemetry?: { priorQueued?: number } } };
     expect(prog?.outcome?.telemetry?.priorQueued).toBe(prior);

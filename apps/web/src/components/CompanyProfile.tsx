@@ -1,3 +1,4 @@
+import { useConfirm } from "./ConfirmDialog";
 import { ExternalLink, FlaskConical, Loader2, Mail, MapPin, Phone, RotateCw } from "lucide-react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError } from "../lib/api";
@@ -98,48 +99,54 @@ export function CompanyProfile({ profile, requestId, discovery = false }: { prof
   );
 }
 
-/** تحقیق ناموفق (مثلاً timeout مدل): یک دکمهٔ «تلاش دوباره» که همان تحقیق را از نو در پس‌زمینه شروع می‌کند. */
 function FailedResearch({ profile, requestId }: { profile: CompanyProfileDto; requestId?: number }) {
-  const qc = useQueryClient();
-  const retry = useMutation({
-    mutationFn: () => api("/discovery/profile", { method: "POST", body: { domain: profile.domain, ...(profile.name ? { name: profile.name } : {}), ...(requestId ? { requestId } : {}) } }),
-    onSuccess: () => Promise.all([qc.invalidateQueries({ queryKey: ["discovery"] }), qc.invalidateQueries({ queryKey: ["suppliers"] })]),
-  });
   return (
-    <div className="space-y-1.5">
-      <p className="text-[11px] font-bold text-mist">تحقیق کامل نشد: {profile.error}</p>
-      <button type="button" onClick={() => retry.mutate()} disabled={retry.isPending} className="inline-flex items-center gap-1.5 rounded-full border border-navy/12 px-3 py-1 text-[11px] font-extrabold text-navy transition hover:border-vio/50 hover:text-vio disabled:opacity-60 motion-reduce:transition-none">
-        {retry.isPending ? <Loader2 size={12} className="animate-spin motion-reduce:animate-none" /> : <RotateCw size={12} />} تلاش دوباره
-      </button>
-      {retry.isError && <p className="text-[10.5px] font-bold text-rose-deep">{retry.error instanceof ApiError ? retry.error.message : "شروع نشد"}</p>}
+    <div className="space-y-2">
+      <p className="text-xs font-bold text-mist">تحقیق کامل نشد. {profile.error}</p>
+      <StartResearch domain={profile.domain} name={profile.name} requestId={requestId} compact retry />
     </div>
   );
 }
 
-/**
- * وقتی تحقیق خودکار کشف هنوز انجام نشده یا ناموفق بوده (مثلاً قبل از دیپلوی یا خطای مدل):
- * با کلیک تحقیق دستی در پس‌زمینه شروع می‌شود.
- */
-export function StartResearch({ domain, name, requestId }: { domain: string; name?: string | null; requestId?: number }) {
+export function StartResearch({ domain, name, requestId, compact, retry }: {
+  domain: string; name?: string | null; requestId?: number; compact?: boolean; retry?: boolean;
+}) {
+  const confirm = useConfirm();
   const qc = useQueryClient();
   const start = useMutation({
-    mutationFn: () => api("/discovery/profile", { method: "POST", body: { domain, ...(name ? { name } : {}), ...(requestId ? { requestId } : {}) } }),
-    onSuccess: () => Promise.all([qc.invalidateQueries({ queryKey: ["discovery"] }), qc.invalidateQueries({ queryKey: ["suppliers"] })]),
+    mutationFn: () => api("/discovery/profile", { method: "POST", body: { domain, name: name?.slice(0, 200) || undefined, requestId } }),
+    onSuccess: () => Promise.all([
+      qc.invalidateQueries({ queryKey: ["discovery", ...(requestId ? [requestId] : [])] }),
+      qc.invalidateQueries({ queryKey: ["suppliers"] }),
+    ]),
   });
-  const busy = start.isPending || start.isSuccess;
+  const description = "معرفی شرکت، شماره‌ها، نشانی، ایمیل و پیام‌رسان‌ها در صورت یافتن روی کارت نمایش داده می‌شوند.";
+  const Icon = retry ? RotateCw : FlaskConical;
+  const ask = async () => {
+    const accepted = await confirm.yes({
+      title: "تحقیق دربارهٔ شرکت",
+      message: <>
+        <bdi dir="ltr" className="mb-2 block truncate text-start text-vio">{domain}</bdi>
+        <p>{description}</p>
+        <p className="mt-2 text-mist">این تحقیق جدا از کشف است و ممکن است از اعتبار جست‌وجو و هوش مصنوعی استفاده کند.</p>
+      </>,
+      confirmLabel: "شروع تحقیق",
+    });
+    if (accepted === true) start.mutate();
+  };
   return (
-    <div className="flex items-start gap-3 rounded-2xl border border-dashed border-vio/30 bg-vio/5 p-3.5">
-      <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-vio/10 text-vio"><FlaskConical size={17} /></span>
-      <div className="min-w-0 flex-1 space-y-2">
-        <div>
-          <p className="text-[12px] font-black text-navy-deep">هنوز دربارهٔ این شرکت تحقیق نشده</p>
-          <p className="mt-0.5 text-[11px] font-bold leading-5 text-mist">معرفی برند، تلفن و ایمیل، شبکه‌های اجتماعی و آدرس را از سایت و وب درمی‌آورد. چند ده ثانیه طول می‌کشد و هزینه‌اش ناچیز است.</p>
-        </div>
-        <button type="button" onClick={() => start.mutate()} disabled={busy} className="btn-triboon inline-flex items-center gap-1.5 px-4 py-1.5 text-[11.5px] disabled:opacity-70">
-          {busy ? <><Loader2 size={13} className="animate-spin motion-reduce:animate-none" /> در حال شروع…</> : <><FlaskConical size={13} /> تحقیق دربارهٔ این شرکت</>}
-        </button>
-        {start.isError && <p className="text-[10.5px] font-bold text-rose-deep">{start.error instanceof ApiError ? start.error.message : "شروع نشد"}</p>}
-      </div>
+    <div onClick={e => e.stopPropagation()} className={compact ? "space-y-1" : "space-y-3 rounded-2xl border border-dashed border-vio/30 bg-vio/5 p-4"}>
+      {!compact && <div>
+        <p className="text-sm font-extrabold text-navy-deep">هنوز تحقیقی انجام نشده</p>
+        <p className="mt-1 text-xs font-medium leading-6 text-mist">{description}</p>
+      </div>}
+      <button type="button" disabled={start.isPending} onClick={() => void ask()}
+        aria-label={`${retry ? "تلاش دوباره برای تحقیق" : "تحقیق دربارهٔ شرکت"} ${domain}`}
+        className="inline-flex min-h-10 items-center justify-center gap-2 rounded-xl border border-vio/20 bg-vio/10 px-3 text-xs font-extrabold text-vio transition hover:bg-vio/15 focus-visible:ring-2 focus-visible:ring-vio disabled:opacity-60">
+        {start.isPending ? <Loader2 size={15} className="animate-spin motion-reduce:animate-none" /> : <Icon size={15} />}
+        {start.isPending ? "در حال شروع…" : retry ? "تلاش دوباره" : "تحقیق شرکت"}
+      </button>
+      {start.isError && <p role="alert" className="text-xs font-bold text-rose-deep">{start.error instanceof ApiError ? start.error.message : "تحقیق شروع نشد. دوباره تلاش کنید."}</p>}
     </div>
   );
 }
