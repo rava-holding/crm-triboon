@@ -135,7 +135,7 @@ try {
       const group = section.getByRole("group", { name: "تعداد نتیجه" });
       const more = group.getByRole("button", { name: "بیشتر" });
       const less = group.getByRole("button", { name: "کمتر" });
-      await section.getByText("۳۰ سایت").click();
+      await section.getByText("۳۰ سایت", { exact: true }).click();
       await group.getByText("۳۰", { exact: true }).waitFor();
       assert.ok(await more.isDisabled());
       await section.getByText("۵ سایت", { exact: true }).click();
