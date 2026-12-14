@@ -52,7 +52,7 @@ export interface QueryPlan {
 const QUERY_GEN_TIMEOUT_MS = { replace: 18_000, complement: 16_000, append_one: 20_000 } as const;
 
 export function instantQueryPrefill(
-  r: Pick<RequestForQuery, "title" | "product" | "kind" | "description" | "products" | "categoryKeywords">,
+  r: Pick<RequestForQuery, "title" | "product" | "kind" | "purpose" | "brief" | "description" | "products" | "categoryKeywords">,
   count: number,
 ): string[] {
   return relevantFallbackQueries(r, count);
@@ -67,10 +67,23 @@ export async function readDefaultQueryCount(db: AppDeps["db"]): Promise<number> 
 /** نرمال‌سازی، حذف تکرار لفظی و شباهت غیرضروری (همان بعد)، سقف max */
 export const cleanQueries = (list: readonly string[], max = MAX_QUERIES) => cleanDiscoveryQueries(list, max);
 
+const GENERIC_PHRASES = new Set([
+  "فروشگاه اینترنتی", "خرید آنلاین", "خرید اینترنتی", "فروشگاه", "قیمت", "خرید", "فروش",
+  "تأمین‌کننده", "تولیدکننده", "عمده فروشی", "خدمات", "واردکننده", "بهترین قیمت",
+].map(squashKey));
+
+/** فقط خروجی مدل را پالایش می‌کنیم. عبارت‌های ذخیره‌شدهٔ کاربر دست‌نخورده می‌مانند. */
+export function cleanGeneratedQueries(raw: string[]): string[] {
+  return cleanQueries(raw
+    .map((q) => q.trim().replace(/^(?:[-*•]\s+|[۰-۹٠-٩0-9]{1,2}[.)،]\s+)/u, "").trim())
+    .filter((q) => /\p{L}/u.test(q) && !/(?:https?:\/\/|www\.|\bsite:)/i.test(q)
+      && !GENERIC_PHRASES.has(squashKey(q)) && !NOT_SEARCHABLE.has(squashKey(q))));
+}
+
 export function mergeComplementQueries(existing: string[], fresh: string[]): string[] {
   const cap = MAX_QUERIES - existing.length;
   if (cap <= 0) return existing;
-  const added = cleanDiscoveryQueries(fresh, cap).filter((q) => !existing.some((x) => squashKey(x) === squashKey(q) || isNearDuplicatePhrase(q, x)));
+  const added = cleanDiscoveryQueries(fresh, MAX_QUERIES).filter((q) => !existing.some((x) => squashKey(x) === squashKey(q) || isNearDuplicatePhrase(q, x)));
   return [...existing, ...added.slice(0, cap)];
 }
 
@@ -78,7 +91,7 @@ export function mergeComplementQueries(existing: string[], fresh: string[]): str
 export function mergeAppendOneQueries(existing: string[], fresh: string[]): { merged: string[]; added: string[] } {
   const cap = MAX_QUERIES - existing.length;
   if (cap <= 0) return { merged: existing, added: [] };
-  const normalized = cleanDiscoveryQueries(fresh, Math.max(1, cap));
+  const normalized = cleanDiscoveryQueries(fresh, MAX_QUERIES);
   const strict = normalized.filter((q) => !existing.some((x) => squashKey(x) === squashKey(q) || isNearDuplicatePhrase(q, x)));
   let picked = strict.slice(0, 1);
   if (!picked.length) {
@@ -97,49 +110,33 @@ const COMMERCIAL_ROLES = ["تولید", "عمده‌فروشی", "پخش", "تأ
 const GOODS_SUPPLY_ROLES = ["خرید عمده", "واردکننده", "تأمین‌کننده سازمانی", "فروشگاه تخصصی", "پخش عمده", "فروش شرکتی", "تأمین برای شرکت‌ها"] as const;
 
 /** وقتی query_gen جواب ندهد: عنوان حفظ می‌شود و عبارت‌ها با نوع نیاز هماهنگ می‌شوند. */
-export function relevantFallbackQueries(r: Pick<RequestForQuery, "title" | "product"> & Partial<Pick<RequestForQuery, "kind" | "description" | "products" | "categoryKeywords">>, count: number): string[] {
+export function relevantFallbackQueries(r: Pick<RequestForQuery, "title" | "product"> & Partial<Pick<RequestForQuery, "kind" | "purpose" | "brief" | "description" | "products" | "categoryKeywords">>, count: number): string[] {
   const title = r.title.trim();
   const product = (r.product ?? "").trim();
   const core = title || product;
   if (!core) return [];
-  const profile = inferNeedSearchProfile(r as RequestForQuery, r.kind);
-  const roles = profile === "manufacturer"
-    ? (["تولیدکننده", "کارخانه", "سازنده"] as const)
-    : profile === "organizational" || profile === "wholesale"
-      ? GOODS_SUPPLY_ROLES
-      : profile === "goods" || profile === "specialized"
-        ? GOODS_SUPPLY_ROLES
-        : COMMERCIAL_ROLES;
-  const list = [core, ...roles.map((role) => (role.endsWith(core) || role.includes(core) ? role : `${role} ${core}`))];
+  const profile = inferNeedSearchProfile(r as RequestForQuery, r.purpose ?? r.kind);
+  const roles = profile === "service"
+    ? ["پیمانکار", "شرکت تخصصی", "مرکز تخصصی", "سفارش", "ارائه‌دهنده خدمات", "تیم متخصص"]
+    : profile === "manufacturer"
+      ? ["تولیدکننده", "کارخانه", "سازنده", "واحد تولیدی", "سفارش ساخت"]
+      : profile === "general" ? COMMERCIAL_ROLES : GOODS_SUPPLY_ROLES;
   const coreKey = squashKey(core);
-  const productKey = product ? squashKey(product) : "";
-  if (productKey && productKey !== coreKey && (productKey.includes(coreKey) || coreKey.includes(productKey))) {
-    list.splice(1, 0, product);
-  }
+  const list = [core];
+  const add = (word: string) => {
+    const key = squashKey(word);
+    if (!key || coreKey.includes(key)) return;
+    list.push(key.includes(coreKey) ? word : word + " " + core);
+  };
+  // Preserve the model, location and other title qualifiers even for broader catalog aliases.
+  roles.slice(0, 2).forEach(add);
   for (const p of r.products ?? []) {
-    const name = p.name?.trim();
-    if (name && squashKey(name) !== coreKey && !list.some((q) => squashKey(q) === squashKey(name))) list.push(name);
-    for (const k of p.keywords.slice(0, 3)) {
-      const kw = k?.trim();
-      if (!kw) continue;
-      const phrase = /[a-zA-Z]/.test(kw) && !kw.includes(core) && coreKey.length > 1 ? `${kw} ${core}` : kw;
-      if (!list.some((q) => squashKey(q) === squashKey(phrase))) list.push(phrase);
-    }
+    if (squashKey(p.name).includes(coreKey)) add(p.name);
+    for (const keyword of p.keywords.slice(0, 2)) add(keyword);
   }
-  for (const kw of r.categoryKeywords ?? []) {
-    const t = kw?.trim();
-    if (!t || squashKey(t) === coreKey) continue;
-    const phrase = t.includes(core) || core.includes(t) ? t : `${t} ${core}`;
-    if (!list.some((q) => squashKey(q) === squashKey(phrase))) list.push(phrase);
-  }
-  const latinInTitle = core.match(/[a-zA-Z][a-zA-Z0-9\s\-]{1,40}/)?.[0]?.trim();
-  if (latinInTitle && !list.some((q) => squashKey(q) === squashKey(latinInTitle))) list.push(latinInTitle);
-  if (/مک|mac|apple|اپل/i.test(`${core} ${product}`)) {
-    for (const extra of ["واردکننده اپل", "فروش سازمانی مک‌بوک", "MacBook B2B Iran"]) {
-      const phrase = extra.includes(core) ? extra : `${extra.replace(/مک‌?بوک/i, "").trim()} ${core}`.replace(/\s+/g, " ").trim();
-      if (!list.some((q) => squashKey(q) === squashKey(phrase))) list.push(phrase);
-    }
-  }
+  roles.slice(2).forEach(add);
+  if (product && squashKey(product).includes(coreKey)) add(product);
+  for (const kw of r.categoryKeywords ?? []) add(kw);
   return cleanQueries(list, Math.max(1, count));
 }
 
@@ -207,6 +204,8 @@ Rules:
 - Never output near-synonyms, duplicate stems, or empty generics ("فروشگاه اینترنتی", "خرید آنلاین" alone). Avoid low-value catalog spam.
 - Mostly natural Persian; English trade terms only when common in Iran (B2B, brand names).
 - Do NOT add "خرید" or "فروشگاه" unless essential; never append "تهاتر" to every phrase.
+- Rank by precision. Start with the concrete need plus the required model and location if supplied. Keep mandatory compatibility constraints throughout. Never invent cities, brands, certifications or models.
+- For services, target qualified providers and contractors for the exact task. Avoid shopping, price lists, tutorials and comparison queries.
 - Honour title, description, products, brief, and explicit user constraints.
 - If "category.role" is catalog_hint_only, do not force that catalog path over the product named in essentials.
 - searchProfile and strategyHint describe the need type; follow them.
@@ -291,7 +290,7 @@ async function appendOneQueryAi(
       lastModel = usage.model || model;
       if (usage.recordId) usageIds.push(usage.recordId);
       const out = reply as { queries?: unknown };
-      const fresh = cleanQueries(Array.isArray(out.queries) ? out.queries.filter((q): q is string => typeof q === "string") : []);
+      const fresh = cleanGeneratedQueries(Array.isArray(out.queries) ? out.queries.filter((q): q is string => typeof q === "string") : []);
       const { merged, added } = mergeAppendOneQueries(existing, fresh);
       if (added.length) {
         return {
@@ -384,13 +383,14 @@ export async function suggestQueries(
       const effectiveModel = usage.model || model;
       const out = reply as { queries?: unknown; specific?: unknown; reason?: unknown };
       const rawList = Array.isArray(out.queries) ? out.queries.filter((q): q is string => typeof q === "string") : [];
-      const fresh = cleanQueries(rawList);
+      const fresh = cleanGeneratedQueries(rawList);
       let queries = complement && existing.length
         ? mergeComplementQueries(existing, fresh)
         : fresh;
       if (mode === "replace" && queries.length < target) {
         queries = mergeComplementQueries(queries, relevantFallbackQueries(r, target));
       }
+      queries = queries.slice(0, complement ? existing.length + target : target);
       const specific = out.specific !== false && !NOT_SEARCHABLE.has(squashKey(r.title));
       const usageRecordIds = usage.recordId ? [usage.recordId] : undefined;
       const added = complement ? queries.slice(existing.length) : undefined;

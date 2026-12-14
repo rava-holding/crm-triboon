@@ -82,7 +82,7 @@ function titleWords(title: string): string[] {
 }
 
 function productNameFitsTitle(productName: string, title: string): boolean {
-  const pWords = productName.split(/\s+/).filter((w) => w.length >= 2);
+  const pWords = titleWords(productName);
   const tWords = new Set(titleWords(title));
   if (!pWords.length || !tWords.size) return false;
   return pWords.every((w) => tWords.has(w));
@@ -93,7 +93,7 @@ export function exactNameMatches<T extends { name: string }>(prods: T[], title: 
   const tKey = squashKey(title.trim());
   if (!tKey) return [];
   const tierExact = prods.filter((p) => squashKey(p.name) === tKey);
-  const tierSubset = prods.filter((p) => squashKey(p.name) !== tKey && textMatchScore(p.name, title) >= 1 && productNameFitsTitle(squashKey(p.name), title));
+  const tierSubset = prods.filter((p) => squashKey(p.name) !== tKey && textMatchScore(p.name, title) >= 1 && productNameFitsTitle(p.name, title));
   const byLen = (a: T, b: T) => a.name.length - b.name.length;
   return [...tierExact.sort(byLen), ...tierSubset.sort(byLen)].slice(0, MAX_PRODUCTS);
 }
