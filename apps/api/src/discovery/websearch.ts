@@ -145,7 +145,9 @@ export async function rawWebSearch(deps: AppDeps, q: string, signal?: AbortSigna
       if (ledgerReserve && leaseToken && !dispatched) await releaseBudgetReservation(deps, gate!.key, leaseToken);
       const http = e instanceof ProviderHttpError ? e.httpStatus : null;
       const c = classifySearchFailure(e, http);
-      const retryable = dispatched && budgetedHttpRetry(e);
+      // Only backlink lookups opt into a separately budgeted retry. A failed
+      // discovery dispatch retains its reservation until reconciliation.
+      const retryable = dispatched && (purpose === "seo" || purpose === "discovery_backlink" || purpose === "enrichment_offpage") && budgetedHttpRetry(e);
       await recordSearchResult(deps.db, provider, meta, q, false, {
         errorKind: c.kind,
         httpStatus: c.httpStatus,

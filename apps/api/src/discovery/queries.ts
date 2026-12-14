@@ -431,6 +431,8 @@ export async function prepareQueries(deps: AppDeps, requestId: number, r: Reques
     return { queries: q, dimensions: q.map(classifyQueryDimension), specific: true, reason: null, source: "saved" };
   }
   if (opts.prefillOnly) {
+    const reason = await ruleVagueReason(deps, r);
+    if (reason && !force) return { queries: resolveQueries(r), specific: false, reason, source: "rule" };
     const count = await readDefaultQueryCount(deps.db);
     const rules = instantQueryPrefill(r, count);
     try {

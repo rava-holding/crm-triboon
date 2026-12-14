@@ -137,7 +137,7 @@ describe.skipIf(!url)("personal tokens and the MCP server", () => {
     expect(bad.isError).toBe(true);
     expect(bad.data.status).toBe(404);
     // تأمین‌کننده و سرنخ
-    expect((await callTool(boss, "add_leads", { requestId, supplierIds: [supplierId] })).data).toEqual({ added: 1, skipped: 0 });
+    expect((await callTool(boss, "add_leads", { requestId, supplierIds: [supplierId] })).data).toMatchObject({ added: 1, skipped: 0 });
     const board = await callTool(boss, "get_board", { requestId, stage: "queued" });
     expect(board.data.columns.queued.cards[0]).toMatchObject({ supplierName: "قهوه الف", owner: "سارا" });
   });

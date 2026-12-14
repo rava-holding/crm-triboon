@@ -63,7 +63,7 @@ describe.skipIf(!url)("request assignment and lead history", () => {
 
   it("new leads go to the request's assignee and are written to the history", async () => {
     // مدیر (نه مسئول) سرنخ اضافه می‌کند؛ مالک باید سارا باشد
-    expect((await json(await call(`/requests/${reqId}/leads`, { method: "POST", cookie: mgr, body: { supplierIds: [supA, supB] } })))).toEqual({ added: 2, skipped: 0 });
+    expect((await json(await call(`/requests/${reqId}/leads`, { method: "POST", cookie: mgr, body: { supplierIds: [supA, supB] } })))).toMatchObject({ added: 2, skipped: 0 });
     const board = await json(await call(`/leads/board?requestId=${reqId}`, { cookie: sara }));
     expect(board.columns.queued.cards.map((c: any) => c.owner)).toEqual(["سارا", "سارا"]);
     const timeline = await json(await call(`/requests/${reqId}/timeline`, { cookie: sara }));

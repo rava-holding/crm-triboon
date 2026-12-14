@@ -58,8 +58,10 @@ describe.skipIf(!url)("discovery phase1 partial save and citations", () => {
     mockFetch();
     alive.add("shop.ir");
     const id = (await json(await req("/api/requests", { method: "POST", cookie: admin, body: { title: "کیبورد" } }))).id;
-    expect((await req("/api/discovery/start", { method: "POST", cookie: admin, body: { requestId: id, overrides: { sources: { torob: false, emalls: false, google: false, web: false, custom: false, ai: true, aiModels: ["google/gemini-2.5-flash"] } } } })).status).toBe(202);
-    for (let i = 0; i < 80; i++) {
+    await req(`/api/discovery/${id}/queries`, { method: "PUT", cookie: admin, body: { queries: ["کیبورد"] } });
+    expect((await req("/api/discovery/start", { method: "POST", cookie: admin, body: { requestId: id, overrides: { fetchSites: false, maxResults: 1, sources: { torob: false, emalls: false, google: false, web: false, custom: false, ai: true, aiModels: ["google/gemini-2.5-flash"] } } } })).status).toBe(202);
+    const deadline = Date.now() + 12_000;
+    while (Date.now() < deadline) {
       const d = await json(await req(`/api/discovery/${id}`, { cookie: admin }));
       if (d.job?.status === "done") {
         expect(d.candidates.some((c: any) => c.domain === "shop.ir")).toBe(true);

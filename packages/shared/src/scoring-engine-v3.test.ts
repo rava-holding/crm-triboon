@@ -500,3 +500,18 @@ it("uses updated sales and SEO while retaining the original discovery fit", () =
   expect(card?.seoHealthScore).toBe(60);
   expect(original.salesOpportunityScore).toBeNull();
 });
+
+it("scores a historical title-only report without fabricating missing pillars", () => {
+  const report = {
+    status: "ok", analyzedAt: new Date().toISOString(),
+    internal: { title: { kind: "documented", value: "فروشگاه قدیمی" } },
+  } as SeoAnalysisReport;
+  const purchases = purchasesUnknown();
+  const input = { report, purchases, seoFacts: { reportageHosts: 2, referringHosts: 4 } };
+  expect(computeSeoDiscoveryScores({ ...input, barterRules: [] }).seoHealthScore).not.toBe(0);
+  const score = computeScoreFamiliesV3({
+    ...input, cfg: defaultScoringConfig(), facts: { name: "فروشگاه", domain: "store.example" },
+  });
+  expect(score.salesOpportunity.criteriaBreakdown.find(r => r.key === "advertising")?.value).toBe(75);
+  expect(score.seoHealth.criteriaBreakdown.find(r => r.key === "technical")?.value).toBeNull();
+});

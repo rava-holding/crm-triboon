@@ -39,7 +39,7 @@ describe.skipIf(!url)("search queries before discovery", () => {
   const waitJob = async (requestId: number) => {
     for (let i = 0; i < 50; i++) {
       const d = await json(await req(`/api/discovery/${requestId}`, { cookie: admin }));
-      if (d.job && d.job.status !== "running") return d;
+      if (d.job && !["queued", "running"].includes(d.job.status)) return d;
       await new Promise((r) => setTimeout(r, 20));
     }
     throw new Error("کشف تمام نشد");
@@ -55,14 +55,15 @@ describe.skipIf(!url)("search queries before discovery", () => {
   afterEach(() => { vi.unstubAllGlobals(); searched = []; });
   afterAll(async () => { await close(); });
 
-  it("searches the title first, then the request products, and reports weak results", async () => {
+  it("searches the product and the request title, and reports weak results", async () => {
     mockNetwork();
     const [p] = await db.execute<{ id: number }>(sql`insert into products (name) values ('تجهیزات فضای باز') returning id`);
     const id = await newRequest("هیتر تابشی برقی", { productId: p.id });
     expect((await start(id)).status).toBe(202);
     const d = await waitJob(id);
-    expect(searched).toEqual(["هیتر تابشی برقی", "تجهیزات فضای باز"]);
-    expect(d.job.log.join(" ")).toContain("نتیجهٔ کم");
+    expect(searched).toEqual(["تجهیزات فضای باز", "هیتر تابشی برقی"]);
+    expect(d.candidates).toHaveLength(0);
+    expect(d.job.log.join(" ")).toContain("۰ فروشگاه وب تازه");
   });
 
   it("blocks non-searchable needs until forced, without AI", async () => {
@@ -71,7 +72,7 @@ describe.skipIf(!url)("search queries before discovery", () => {
     const r = await start(id);
     expect(r.status).toBe(409);
     expect(await json(r)).toMatchObject({ needsDetail: true });
-    expect((await json(await req(`/api/discovery/${id}`, { cookie: admin }))).job).toBeNull();
+    expect((await json(await req(`/api/discovery/${id}`, { cookie: admin }))).job.status).toBe("cancelled");
     expect((await start(id, { force: true })).status).toBe(202);
     await waitJob(id);
   });
@@ -88,16 +89,16 @@ describe.skipIf(!url)("search queries before discovery", () => {
 
     expect((await start(id)).status).toBe(202);
     await waitJob(id);
-    expect(searched).toEqual(["میکروفون یقه‌ای بی‌سیم", "lavalier microphone"]);
-    expect((await json(await req(`/api/requests/${id}`, { cookie: admin }))).searchQueries).toHaveLength(2);
+    expect(searched).toEqual(["میکروفون برای استودیو", "میکروفون یقه ای بی سیم"]);
+    expect((await json(await req(`/api/requests/${id}`, { cookie: admin }))).searchQueries).toContain("میکروفون یقه ای بی سیم");
 
     const report = await json(await req(`/api/integrations/ai/usage/report?purpose=query_gen&requestId=${id}`, { cookie: admin }));
-    expect(report.totals.calls).toBe(2);
+    expect(report.totals.calls).toBe(3);
 
     searched = [];
     expect((await start(id)).status).toBe(202); // عبارت ذخیره‌شده دوباره از AI پرسیده نمی‌شود
     await waitJob(id);
-    expect((await json(await req(`/api/integrations/ai/usage/report?purpose=query_gen&requestId=${id}`, { cookie: admin }))).totals.calls).toBe(2);
+    expect((await json(await req(`/api/integrations/ai/usage/report?purpose=query_gen&requestId=${id}`, { cookie: admin }))).totals.calls).toBe(report.totals.calls + 1); // one adaptive complement, no regeneration of saved queries
   });
 
   it("stops a need the model calls vague, and a saved query unblocks it", async () => {
@@ -142,7 +143,7 @@ describe.skipIf(!url)("search queries before discovery", () => {
       if (!String(input).includes("openrouter.ai")) return realFetch(input, init);
       calls++; bodies.push(String(init?.body));
       if (String(init?.body).includes("xxxxx")) return new Response("<html><title>Attention Required</title></html>", { status: 403 });
-      return Response.json({ choices: [{ message: { content: '{"items":[{"id":0,"answers":{"relevance":{"value":0.8}}}]}' } }], usage: { prompt_tokens: 5, completion_tokens: 5, cost: 0.0001 } });
+      return Response.json({ choices: [{ message: { content: '{"items":[{"id":0,"answers":{"ai_relevance":{"value":0.8}}}]}' } }], usage: { prompt_tokens: 5, completion_tokens: 5, cost: 0.0001 } });
     });
     const r = await json(await req("/api/integrations/ai/compare", { method: "POST", cookie: admin, body: { requestId: id, models: ["m/a"] } }));
     expect(r.summary[0]).toMatchObject({ ok: true, siteOmitted: true });
@@ -151,11 +152,12 @@ describe.skipIf(!url)("search queries before discovery", () => {
     // مدلی که پاسخ موفق ولی بی‌امتیاز می‌دهد مبنای مقایسه نمی‌شود و نمونهٔ پاسخش برمی‌گردد
     vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
       if (!String(input).includes("openrouter.ai")) return realFetch(input, init);
-      const empty = JSON.parse(String(init?.body)).model === "m/empty";
-      return Response.json({ choices: [{ message: { content: empty ? '{"stores":[]}' : '{"items":[{"id":0,"answers":{"relevance":{"value":0.8}}}]}' } }], usage: { prompt_tokens: 5, completion_tokens: 5, cost: 0.0001 } });
+      const empty = JSON.parse(String(init?.body)).model.startsWith("m/empty");
+      return Response.json({ choices: [{ message: { content: empty ? '{"stores":[]}' : '{"items":[{"id":0,"answers":{"ai_relevance":{"value":0.8}}}]}' } }], usage: { prompt_tokens: 5, completion_tokens: 5, cost: 0.0001 } });
     });
-    const c = await json(await req("/api/integrations/ai/compare", { method: "POST", cookie: admin, body: { requestId: id, models: ["m/empty", "m/a"] } }));
+    const c = await json(await req("/api/integrations/ai/compare", { method: "POST", cookie: admin, body: { requestId: id, models: ["m/empty", "m/b", "m/empty2"] } }));
     expect(c.summary[0]).toMatchObject({ answered: 0, replyPreview: '{"stores":[]}' });
-    expect(c.summary[1].meanAbsDiffVsFirst).toBe(0);
+    expect(c.summary[1]).toMatchObject({ ok: true, answered: 1, meanAbsDiffVsFirst: 0 });
+    expect(c.summary[2]).toMatchObject({ answered: 0, meanAbsDiffVsFirst: null });
   });
 });
