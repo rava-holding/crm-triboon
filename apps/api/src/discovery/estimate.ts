@@ -1,5 +1,5 @@
-import { desc, eq, gte, sql } from "drizzle-orm";
-import { aiCriteria, OPENROUTER_WEB_PLUGIN_USD_FLOOR, OPEN_PAGE_RANK_USD_FLOOR, WEB_RESULTS_DEFAULT, type ScoringConfig } from "@triboon/shared";
+import { and, desc, eq, gt, gte, sql } from "drizzle-orm";
+import { aiCriteria, discoveryEnrichPoolCap, OPENROUTER_WEB_PLUGIN_USD_FLOOR, OPEN_PAGE_RANK_USD_FLOOR, WEB_RESULTS_DEFAULT, type ScoringConfig } from "@triboon/shared";
 import type { AppDeps } from "../context";
 import { aiConfig, pendingAiReservationUsd, queryModelOverride, spentTodayAllProvidersUsd, spentTodayUsd } from "../ai/llm";
 import { aiUsage, discoveryCandidates, discoveryJobs } from "../db/schema";
@@ -83,41 +83,8 @@ const fillTpl = (tpl: string, product: string) => tpl.replace(/\{product\}/g, pr
 export async function estimateDiscovery(deps: AppDeps, requestId: number, cfg: ScoringConfig, opts: { phrases?: number; queryList?: string[]; generateQueries?: boolean; queryModel?: string; scoringModel?: string; profileModel?: string; /** تعویض حالت کشف در مودال — برآورد فرمولی بدون فراخوانی مدل هزینه */ skipAiCostEstimate?: boolean } = {}): Promise<Estimate> {
   const { db } = deps;
   const ai = await aiConfig(deps);
-  if (!ai) return { usdMin: 0, usdTypical: 0, usdMax: 0, aiUsdTypical: 0, searchUsdTypical: 0, basis: "price", items: [] };
-  const models = new Map((await listAiModels(deps)).map((m) => [m.id, m]));
-  const price = (model: string) => { const m = models.get(model); return m && m.promptPerM != null && m.completionPerM != null ? { prompt: m.promptPerM, completion: m.completionPerM } : FALLBACK_PRICE; };
-  const byTokens = (model: string, promptTokens: number, completionTokens: number) => { const p = price(model); return (promptTokens * p.prompt + completionTokens * p.completion) / 1e6; };
-
-  // میانگین مصرف واقعی هر «کار + مدل» در ۹۰ روز گذشته
-  const since = new Date(Date.now() - 90 * 86_400_000);
-  const rows = await db.select({ purpose: aiUsage.purpose, model: aiUsage.model, n: sql<number>`count(*)::int`, avg: sql<string>`avg(${aiUsage.costUsd})::text` })
-    .from(aiUsage).where(gte(aiUsage.at, since)).groupBy(aiUsage.purpose, aiUsage.model);
-  const history = (purpose: string, model: string) => {
-    const r = rows.find((x) => x.purpose === purpose && x.model === model);
-    return r && r.n >= MIN_HISTORY && Number(r.avg) > 0 ? Number(r.avg) : null;
-  };
-
-  const items: EstimateItem[] = [];
-  /** توکن تقریبی هر فراخوانی هر مرحله؛ فقط برای برآورد ارائه‌دهندهٔ سفارشی (توکن × ضریب = واحد اعتبار) */
-  const tokensOf = new Map<string, number>();
-  const add = (step: string, label: string, model: string, calls: number, perCallHistory: number | null, perCallPrice: number, tokens = 0) => {
-    if (calls <= 0) return;
-    tokensOf.set(step, tokens);
-    const per = perCallHistory ?? perCallPrice;
-    items.push({ step, label, model, calls, usd: round(per * calls), basis: perCallHistory != null ? "history" : "price" });
-  };
-
-  // ساخت عبارت‌ها (اگر عبارت ذخیره‌شده‌ای نباشد)
-  const qModel = opts.queryModel ?? (await queryModelOverride(deps)) ?? ai.model;
-  if (opts.generateQueries) add("query_gen", "ساخت عبارت‌های جست‌وجو", qModel, 1, history("query_gen", qModel), byTokens(qModel, 700, 200), 900);
-
-  const knownCount = (await loadKnownDomainsForRequest(db, requestId)).length;
-  const queryCount = opts.queryList?.length ?? opts.phrases ?? 7;
-  const adaptiveEst = estimateAdaptiveCalls(cfg.maxResults, knownCount, queryCount);
-  if (adaptiveEst.complementCalls >= 1) {
-    add("query_gen", "عبارات مکمل کشف (حداکثر یک بار در اجرا)", qModel, 1, history("query_gen", qModel), byTokens(qModel, 800, 250), 1050);
-  }
-
+  const webItems: EstimateItem[] = [];
+  const rawExec = cfg.discoveryRun?.analysisExecution ?? null;
   let aiPhraseCalls = Math.max(1, Math.min(AI_MAX_PHRASES, opts.phrases ?? 4));
   let googlePhrases = cfg.sources.google ? (opts.phrases ?? 0) : 0;
   if (opts.queryList?.length) {
@@ -133,10 +100,92 @@ export async function estimateDiscovery(deps: AppDeps, requestId: number, cfg: S
       googlePhrases = usage.google;
     }
   }
+  const tariff = Number(await readSetting(db, "discovery.usdPerSearchCredit"));
+  const webEnabled = (await readSetting(db, "discovery.webSearchProvider")) !== "none";
+  const usdPerCredit = webEnabled && Number.isFinite(tariff) && tariff > 0 ? tariff : null;
+  const oprOn = !!(await readSecret(deps, "seo.openPageRankKey"));
+  const execForCost = analysisExecutionClampPaidSeo(rawExec ?? undefined) ?? rawExec;
+  const analysisMode = rawExec?.mode ?? resolveCurrentAnalysisMode(cfg);
+  const credits = plannedSearchCredits({
+    googleSource: !!cfg.sources.google,
+    googlePhrases,
+    maxResults: cfg.maxResults,
+    exec: execForCost,
+    openPageRankConfigured: oprOn,
+    analysisMode,
+  });
+  const addUsd = (dest: EstimateItem[], step: string, label: string, usd: number) => {
+    if (!(usd > 0)) return;
+    dest.push({ step, label, model: "—", calls: 1, usd: round(usd), basis: "price" });
+  };
+  if (usdPerCredit) {
+    addUsd(webItems, "search_discovery", "جست‌وجوی گوگل عبارت‌ها", credits.discovery * usdPerCredit);
+    if (credits.discoveryBacklink > 0) {
+      addUsd(webItems, "search_discovery_backlink", "بک‌لینک و رپورتاژ اولیهٔ کشف هوشمند", credits.discoveryBacklink * usdPerCredit);
+    }
+    addUsd(webItems, "search_offpage", "آف‌پیج و بک‌لینک (سئوی خودکار)", credits.offpage * usdPerCredit);
+    addUsd(webItems, "search_visibility", "دیده شدن در گوگل", credits.visibility * usdPerCredit);
+    addUsd(webItems, "search_brand", "جست‌وجوی برند", credits.brand * usdPerCredit);
+    addUsd(webItems, "search_retry", "حاشیهٔ یک تلاش مجدد جست‌وجو", credits.retry * usdPerCredit);
+  }
+  if (rawExec && (rawExec.googleKeywordMax > 0 || rawExec.brandMentionCheck || rawExec.offpagePhase5) && execForCost && (execForCost.googleKeywordMax === 0 && !execForCost.brandMentionCheck && !execForCost.offpagePhase5)) {
+    webItems.push({ step: "paid_seo_disabled", label: "رصد گوگل، برند و Off-page تطبیقی (غیرفعال در این اجرا)", model: "—", calls: 0, usd: 0, basis: "price" });
+  }
+  if (execForCost?.openPageScore) {
+    webItems.push({ step: "ops_external", label: "OpenPageScore برای فینالیست‌ها (خارج از بودجهٔ AI و Serper؛ سقف ۱۰ درخواست در دقیقه؛ تعرفهٔ دلاری در این سیستم ثبت نشده)", model: "—", calls: 0, usd: 0, basis: "price" });
+  }
+  if (execForCost?.brokenLinks) {
+    webItems.push({ step: "broken_links_direct", label: "لینک شکسته (درخواست مستقیم به سایت تأمین‌کننده؛ بدون اعتبار Serper و بدون مدل)", model: "—", calls: 0, usd: 0, basis: "price" });
+  }
+  addUsd(webItems, "opr_reserve", "رزرو داخلی OpenPageRank", credits.oprCalls * OPEN_PAGE_RANK_USD_FLOOR);
+  // Paid web search can run independently of the AI provider.
+  if (!ai) {
+    const { searchUsd } = splitEstimateUsd(webItems);
+    const reserve = webItems.find((item) => item.step === "search_retry")?.usd ?? 0;
+    return {
+      usdMin: round(searchUsd - reserve), usdTypical: searchUsd, usdMax: searchUsd,
+      aiUsdTypical: 0, searchUsdTypical: searchUsd, basis: "price", items: webItems,
+    };
+  }
+  // Apply custom provider rates to AI calls only.
+  const items: EstimateItem[] = [];
+  const models = new Map((await listAiModels(deps)).map((m) => [m.id, m]));
+  const price = (model: string) => { const m = models.get(model); return m && m.promptPerM != null && m.completionPerM != null ? { prompt: m.promptPerM, completion: m.completionPerM } : FALLBACK_PRICE; };
+  const byTokens = (model: string, promptTokens: number, completionTokens: number) => { const p = price(model); return (promptTokens * p.prompt + completionTokens * p.completion) / 1e6; };
+
+  // میانگین مصرف واقعی هر «کار + مدل» در ۹۰ روز گذشته
+  const since = new Date(Date.now() - 90 * 86_400_000);
+  const rows = await db.select({ purpose: aiUsage.purpose, model: aiUsage.model, n: sql<number>`count(*)::int`, avg: sql<string>`avg(${aiUsage.costUsd})::text` })
+    .from(aiUsage).where(and(gte(aiUsage.at, since), gt(aiUsage.costUsd, "0"))).groupBy(aiUsage.purpose, aiUsage.model);
+  const history = (purpose: string, model: string) => {
+    const r = rows.find((x) => x.purpose === purpose && x.model === model);
+    return r && r.n >= MIN_HISTORY && Number(r.avg) > 0 ? Number(r.avg) : null;
+  };
+
+  /** توکن تقریبی هر فراخوانی هر مرحله؛ فقط برای برآورد ارائه‌دهندهٔ سفارشی (توکن × ضریب = واحد اعتبار) */
+  const tokensOf = new Map<EstimateItem, number>();
+  const add = (step: string, label: string, model: string, calls: number, perCallHistory: number | null, perCallPrice: number, tokens = 0) => {
+    if (calls <= 0) return;
+    const per = perCallHistory ?? perCallPrice;
+    items.push({ step, label, model, calls, usd: round(per * calls), basis: perCallHistory != null ? "history" : "price" });
+    tokensOf.set(items[items.length - 1], tokens);
+  };
+
+  // ساخت عبارت‌ها (اگر عبارت ذخیره‌شده‌ای نباشد)
+  const qModel = opts.queryModel ?? (await queryModelOverride(deps)) ?? ai.model;
+  if (opts.generateQueries) add("query_gen", "ساخت عبارت‌های جست‌وجو", qModel, 1, history("query_gen", qModel), byTokens(qModel, 700, 200), 900);
+
+  const knownCount = (await loadKnownDomainsForRequest(db, requestId)).length;
+  const queryCount = opts.queryList?.length ?? opts.phrases ?? 7;
+  const adaptiveEst = estimateAdaptiveCalls(cfg.maxResults, knownCount, queryCount);
+  if (adaptiveEst.complementCalls >= 1) {
+    add("query_gen", "عبارات مکمل کشف (حداکثر یک بار در اجرا)", qModel, 1, history("query_gen", qModel), byTokens(qModel, 800, 250), 1050);
+  }
+
   const supplementAiCalls = cfg.sources.ai && cfg.sources.aiModels.length ? adaptiveEst.supplementAiCalls : 0;
   if (cfg.sources.ai && cfg.sources.aiModels.length) {
     for (const m of cfg.sources.aiModels) {
-      const hist = history("ai_search", m) ?? (() => { const r = rows.find((x) => x.purpose === "ai_search" && x.model.startsWith(m) && x.n >= MIN_HISTORY && Number(x.avg) > 0); return r ? Number(r.avg) : null; })();
+      const hist = history("ai_search", m) ?? (() => { const r = rows.find((x) => x.purpose === "ai_search" && x.model.startsWith(m + ":") && x.n >= MIN_HISTORY && Number(x.avg) > 0); return r ? Number(r.avg) : null; })();
       const webResults = cfg.sources.webResults ?? WEB_RESULTS_DEFAULT;
       const totalAiCalls = aiPhraseCalls + supplementAiCalls;
       const pluginFloor = OPENROUTER_WEB_PLUGIN_USD_FLOOR * Math.min(webResults, 10);
@@ -150,7 +199,6 @@ export async function estimateDiscovery(deps: AppDeps, requestId: number, cfg: S
   /** کاندیدهای مراحل سنگین (بک‌لینک، تحقیق، امتیازدهی) از تعداد نتیجهٔ خواسته‌شده می‌آید، مثل runner */
   const deepCap = preScoreCap(cfg.maxResults);
   let deepCount = Math.min(DEFAULT_CANDIDATES, deepCap);
-  const rawExec = cfg.discoveryRun?.analysisExecution ?? null;
   const pipelineV2 = await isDiscoveryPipelineV2(deps);
   const insightsCap = rawExec ? Math.min(cfg.maxResults, rawExec.insightsTarget) : null;
   const fetchSitesEst = !!(rawExec?.fetchSites ?? cfg.fetchSites);
@@ -191,9 +239,9 @@ export async function estimateDiscovery(deps: AppDeps, requestId: number, cfg: S
   // تحقیق دربارهٔ شرکت‌ها: متناسب با سقف تحلیل حالت کشف وقتی snapshot اجرا دارد
   const enrichTop = Number(await readSetting(db, "discovery.enrichTop"));
   const pModel = opts.profileModel ?? (await queryModelOverride(deps)) ?? ai.model;
-  const profileCalls = enrichTop > 0
-    ? Math.min(deepCount, cfg.maxResults, enrichTop, insightsCap ?? cfg.maxResults)
-    : 0;
+  const profileCalls = rawExec?.mode === "smart"
+    ? discoveryEnrichPoolCap(cfg.maxResults, cfg.maxResults, rawExec, enrichTop)
+    : enrichTop > 0 ? Math.min(deepCount, cfg.maxResults, enrichTop, insightsCap ?? cfg.maxResults) : 0;
   if (profileCalls > 0) add("company_profile", "تحقیق دربارهٔ شرکت‌ها", pModel, profileCalls, history("company_profile", pModel), byTokens(pModel, 3500, 450), 3950);
 
   const seoInsightsOn = false;
@@ -233,10 +281,11 @@ export async function estimateDiscovery(deps: AppDeps, requestId: number, cfg: S
       if (billPurpose === "ai_search" && k !== seenSearch) { items.splice(k, 1); continue; }
       const model = providerModel(p, roleForPurpose(billPurpose));
       const mult = await modelMultiplier(p, model);
-      const itUnits = creditUnits((tokensOf.get(it.step) ?? 0) * it.calls, mult);
+      const itUnits = creditUnits((tokensOf.get(it) ?? 0) * it.calls, mult);
       units += itUnits;
       const hist = history(billPurpose, model);
-      const usd = hist != null ? hist * it.calls : unitsToUsd(p, itUnits);
+      const historyCalls = billPurpose === "discovery_score" ? Math.ceil(it.calls / AI_BATCH) : it.calls;
+      const usd = hist != null ? hist * historyCalls : unitsToUsd(p, itUnits);
       items[k] = { ...it, model, usd: round(usd), basis: hist != null ? "history" : "price", ...(billPurpose === "ai_search" ? { step: `ai_search:${model}`, label: `جست‌وجوی هوش مصنوعی «${model}»` } : {}) };
     }
     // موجودی تازه (کش ۶۰ ثانیه، مهلت ۳ ثانیه)؛ در خطا همان مقدار ذخیره‌شده
@@ -247,53 +296,18 @@ export async function estimateDiscovery(deps: AppDeps, requestId: number, cfg: S
     const balance = row?.balance == null ? null : Number(row.balance), peak = row?.peak == null ? null : Number(row.peak);
     provider = { name: p.name, balance, balancePeak: peak, balancePct: balance != null && peak ? Math.max(0, Math.min(100, Math.round((balance / peak) * 100))) : null, unitsEstimate: Math.round(units), priced: !!p.usdPerMillion };
   }
-  const tariff = Number(await readSetting(db, "discovery.usdPerSearchCredit"));
-  const usdPerCredit = Number.isFinite(tariff) && tariff > 0 ? tariff : null;
-  const oprOn = !!(await readSecret(deps, "seo.openPageRankKey"));
-  const execForCost = analysisExecutionClampPaidSeo(rawExec ?? undefined) ?? rawExec;
-  const analysisMode = rawExec?.mode ?? resolveCurrentAnalysisMode(cfg);
-  const credits = plannedSearchCredits({
-    googleSource: !!cfg.sources.google,
-    googlePhrases,
-    maxResults: cfg.maxResults,
-    exec: execForCost,
-    openPageRankConfigured: oprOn,
-    analysisMode,
-  });
-  const addUsd = (step: string, label: string, usd: number) => {
-    if (!(usd > 0)) return;
-    items.push({ step, label, model: "—", calls: 1, usd: round(usd), basis: "price" });
-  };
-  if (usdPerCredit) {
-    addUsd("search_discovery", "جست‌وجوی گوگل عبارت‌ها", credits.discovery * usdPerCredit);
-    if (credits.discoveryBacklink > 0) {
-      addUsd("search_discovery_backlink", "بک‌لینک و رپورتاژ اولیهٔ کشف هوشمند", credits.discoveryBacklink * usdPerCredit);
-    }
-    addUsd("search_offpage", "آف‌پیج و بک‌لینک (سئوی خودکار)", credits.offpage * usdPerCredit);
-    addUsd("search_visibility", "دیده شدن در گوگل", credits.visibility * usdPerCredit);
-    addUsd("search_brand", "جست‌وجوی برند", credits.brand * usdPerCredit);
-    addUsd("search_retry", "حاشیهٔ یک تلاش مجدد جست‌وجو", credits.retry * usdPerCredit);
-  }
-  if (rawExec && (rawExec.googleKeywordMax > 0 || rawExec.brandMentionCheck || rawExec.offpagePhase5) && execForCost && (execForCost.googleKeywordMax === 0 && !execForCost.brandMentionCheck && !execForCost.offpagePhase5)) {
-    items.push({ step: "paid_seo_disabled", label: "رصد گوگل، برند و Off-page تطبیقی (غیرفعال در این اجرا)", model: "—", calls: 0, usd: 0, basis: "price" });
-  }
-  if (execForCost?.openPageScore) {
-    items.push({ step: "ops_external", label: "OpenPageScore برای فینالیست‌ها (خارج از بودجهٔ AI و Serper؛ سقف ۱۰ درخواست در دقیقه؛ تعرفهٔ دلاری در این سیستم ثبت نشده)", model: "—", calls: 0, usd: 0, basis: "price" });
-  }
-  if (execForCost?.brokenLinks) {
-    items.push({ step: "broken_links_direct", label: "لینک شکسته (درخواست مستقیم به سایت تأمین‌کننده؛ بدون اعتبار Serper و بدون مدل)", model: "—", calls: 0, usd: 0, basis: "price" });
-  }
-  addUsd("opr_reserve", "رزرو داخلی OpenPageRank", credits.oprCalls * OPEN_PAGE_RANK_USD_FLOOR);
+  items.push(...webItems);
   const aiSearch = items.find((i) => i.step.startsWith("ai_search"));
   if (aiSearch && aiSearch.calls > 0) {
-    addUsd("ai_retry", "حاشیهٔ یک فراخوانی مجدد جست‌وجوی هوش مصنوعی", aiSearch.usd / aiSearch.calls);
+    addUsd(items, "ai_retry", "حاشیهٔ یک فراخوانی مجدد جست‌وجوی هوش مصنوعی", aiSearch.usd / aiSearch.calls);
   }
 
-  let { aiUsd, searchUsd } = splitEstimateUsd(items);
+  const formula = splitEstimateUsd(items);
+  let { aiUsd, searchUsd } = formula;
   let typical = round(aiUsd + searchUsd);
   const fromHistory = items.some((i) => i.basis === "history");
 
-  const aiSearchItem = items.find((i) => i.step.startsWith("ai_search"));
+  const sumSteps = (key: string) => items.filter((i) => i.step.startsWith(key)).reduce((sum, i) => sum + i.usd, 0);
   const scoreItem = items.find((i) => i.step === "discovery_score");
   const profileItem = items.find((i) => i.step === "company_profile");
   const insightItem = items.find((i) => i.step === "seo_insights");
@@ -310,8 +324,8 @@ export async function estimateDiscovery(deps: AppDeps, requestId: number, cfg: S
     enrichTop,
     usdPerCredit,
     oprReserveUsd: credits.oprCalls * OPEN_PAGE_RANK_USD_FLOOR,
-    aiSearchUsd: aiSearchItem?.usd ?? 0,
-    queryGenUsd: items.find((i) => i.step === "query_gen")?.usd ?? 0,
+    aiSearchUsd: sumSteps("ai_search"),
+    queryGenUsd: sumSteps("query_gen"),
     scoringUsdPerCall: scoringPerCall,
     profileUsdPerCall: profilePerCall,
     insightUsdPerPass: insightPerPass,
@@ -350,12 +364,15 @@ export async function estimateDiscovery(deps: AppDeps, requestId: number, cfg: S
     const aiEst = await estimateDiscoveryWithAi(deps, manifest);
     if (aiEst) {
       aiSummaryFa = aiEst.summaryFa;
-      pricedBy = "ai";
-      const aiTypical = Math.max(aiEst.usdTypical, synthFloor);
-      typical = Math.max(typical, aiTypical);
-      aiUsd = Math.max(aiUsd, aiEst.aiUsd);
-      searchUsd = Math.max(searchUsd, aiEst.searchUsd);
-      if (typical > round(aiUsd + searchUsd)) aiUsd = round(typical - searchUsd);
+      // Never mix unrelated maxima from the model with the formula's split.
+      const increase = round(Math.max(0, aiEst.usdTypical - typical));
+      if (increase > 0) {
+        pricedBy = "blended";
+        const webIncrease = searchUsd > 0 ? Math.min(increase, Math.max(0, aiEst.searchUsd - searchUsd)) : 0;
+        searchUsd = round(searchUsd + webIncrease);
+        typical = round(typical + increase);
+        aiUsd = round(typical - searchUsd);
+      }
     }
   }
 
@@ -363,15 +380,16 @@ export async function estimateDiscovery(deps: AppDeps, requestId: number, cfg: S
     const bump = synthFloor - typical;
     typical = synthFloor;
     aiUsd = round(aiUsd + bump);
-    pricedBy = pricedBy === "ai" ? "blended" : "formula";
   }
 
   const floored = applyDiscoveryModeTypicalFloor(mode, typical, orderedSynth, synthIn, searchUsd);
   if (floored > typical) {
     aiUsd = round(aiUsd + (floored - typical));
     typical = floored;
-    pricedBy = pricedBy === "ai" ? "blended" : "formula";
   }
+
+  addUsd(items, "search_adjustment", "تعدیل برآورد جست‌وجوی وب", round(searchUsd - formula.searchUsd));
+  addUsd(items, "estimate_adjustment", "تعدیل برآورد مدل و ظرفیت اجرا", round(aiUsd - formula.aiUsd));
 
   // تاریخچه دقیق‌تر است و بازه را باریک‌تر می‌کند
   const [lo, hi] = fromHistory ? [0.7, 1.6] : [0.5, 2];

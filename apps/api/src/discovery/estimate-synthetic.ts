@@ -1,4 +1,5 @@
 import {
+  discoveryEnrichPoolCap,
   stampAnalysisExecutionOnRun,
   type DiscoveryAnalysisMode,
   type DiscoveryAnalysisExecution,
@@ -37,8 +38,9 @@ function aiUsdForExec(input: SyntheticCostInput, exec: DiscoveryAnalysisExecutio
     exec.mode === "smart" ? maxResults : Math.min(maxResults, exec.insightsTarget);
   const scoreN = Math.max(1, insights);
   let ai = input.queryGenUsd + input.aiSearchUsd + scoringUsdPerCall * scoreN;
-  const profileCalls =
-    enrichTop > 0 ? Math.min(scoreN, maxResults, enrichTop, insights) : 0;
+  const profileCalls = exec.mode === "smart"
+    ? discoveryEnrichPoolCap(maxResults, maxResults, exec, enrichTop)
+    : enrichTop > 0 ? Math.min(scoreN, maxResults, enrichTop, insights) : 0;
   ai += profileUsdPerCall * profileCalls;
   if (seoInsightsOn && insights > 0 && exec.mode !== "smart") {
     const pageMult = exec.multiPageOnPage ? Math.min(8, Math.max(1, exec.multiPageMax)) : 1;

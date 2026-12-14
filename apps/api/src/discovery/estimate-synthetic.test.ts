@@ -17,6 +17,12 @@ describe("synthetic discovery cost ordering", () => {
     seoInsightsOn: true,
   };
 
+  it("budgets every smart finalist when enrichment is enabled", () => {
+    const off = syntheticOrderedTotals({ ...input, enrichTop: 0 });
+    const on = syntheticOrderedTotals({ ...input, enrichTop: 1 });
+    expect(on.smart - off.smart).toBeCloseTo(input.maxResults * input.profileUsdPerCall, 4);
+  });
+
   it("orders fast < standard < professional", () => {
     const t = syntheticOrderedTotals(input);
     expect(t.fast).toBeLessThan(t.standard);
