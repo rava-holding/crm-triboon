@@ -106,6 +106,7 @@ export function inspectSitePage(html: string, baseUrl: string) {
   });
   $("br").replaceWith("\n");
   $("body p,li,div,section,address,td,h1,h2,h3").each((_, el) => { $(el).append("\n"); });
+  $("body span,body a").each((_, el) => { $(el).after(" "); });
   const body = $("body").text();
   const text = latinDigits(body.replace(/https?:\/\/[^\s]+/gi, " ")).replace(/[\u200c-\u200f\u202a-\u202e]/g, "");
   for (const number of text.match(phonePattern) ?? []) addPhone(number);
@@ -113,17 +114,25 @@ export function inspectSitePage(html: string, baseUrl: string) {
   for (const url of body.match(/(?:https?:\/\/|www\.)?[a-z0-9.-]+\.(?:ir|me|com|ai)\/[a-z0-9_.+/?=&%-]+/gi) ?? []) {
     addSocial(/^https?:/i.test(url) ? url : "https://" + url);
   }
-  for (const line of body.split(/\n+/)) {
-    const m = clean(line).match(/(?:^|\s)(نشانی|آدرس(?: دفتر(?: مرکزی)?| کارخانه| شعبه)?|دفتر مرکزی|شعبه[^:：]{0,28}|کارخانه)\s*[:：]\s*(.+)/u);
-    if (m) addAddress(m[2], m[1]);
+  const lines = body.split(/\n+/).map(clean).filter(Boolean);
+  for (const [i, line] of lines.entries()) {
+    const m = clean(line).match(/(?:^|\s)(نشانی|آدرس(?: دفتر(?: مرکزی)?| کارخانه| شعبه)?|دفتر مرکزی|شعبه[^:：]{0,28}|کارخانه)\s*[:：]\s*(.*)/u);
+    if (m) addAddress(m[2] || lines[i + 1] || "", m[1]);
+    else if (/^(?:آدرس|نشانی|دفتر مرکزی)$/.test(line)) addAddress(lines[i + 1] ?? "", line);
   }
   $('address,[itemprop="streetAddress"]').each((_, el) => {
     const raw = clean($(el).text());
     if (!/^(?:آدرس|نشانی|دفتر مرکزی)\s*[:：]/.test(raw) && /خیابان|کوچه|بلوار|پلاک|جاده|میدان|بزرگراه|شهرک|street|avenue/i.test(raw)) addAddress(raw);
   });
   const description = clean($('meta[name="description"]').attr("content") || $('meta[property="og:description"]').attr("content") || "");
-  const snippet = body.split(/\n+/).map(clean).find((s) => s.length >= 30 && /تولید|فروش|ارائه|تامین|تأمین|توزیع|فعالیت|عرضه|خدمات|واردات|صادرات/.test(s));
+  const activity = /تولید|فروش|ارائه|تامین|تأمین|توزیع|فعالیت|عرضه|خدمات|واردات|صادرات/;
+  const snippet = lines.find((s) => s.length >= 30 && activity.test(s))
+    ?? [clean($("h1").first().text()), clean($("title").text())].find((s) => s.length >= 12 && activity.test(s));
   const summary = (description.length >= 24 ? description : snippet)?.slice(0, 360) || null;
+  if ($("form").filter((_, el) => $(el).find("textarea").length > 0 &&
+    /تماس|پیام|ارتباط|contact|message/i.test($(el).text() + " " + ($(el).attr("id") ?? ""))).length) {
+    socials.set(base.href, { platform: "contact_form", url: base.href });
+  }
   const contacts: ExtractedContacts = { phones: [...phones], emails: [...emails], socials: [...socials.values()], subpages: [...subpages] };
   return { contacts, addresses: [...addresses.values()], summary, text: clean(body) };
 }
