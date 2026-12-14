@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowDown, ArrowUp, CalendarClock, ChevronDown, Search } from "lucide-react";
+import { AlertTriangle, ArrowDown, ArrowUp, CalendarClock, ChevronDown, Search } from "lucide-react";
 import { STAGES, faNum, fmtDate, fmtShort, followUpTone, fmtFollowUp, stageById, type BoardDto, type LeadCardDto, type StageId } from "@triboon/shared";
 import { Avatar, colorFor, EmptyHint } from "./ui";
 
@@ -12,7 +12,7 @@ const dateOf = (v: string | null) => (v ? new Date(v) : null);
 export function PipelineList({ cols, onOpen, onMove }: { cols: BoardDto["columns"]; onOpen: (id: string) => void; onMove: (lead: LeadCardDto, stage: StageId) => void }) {
   const [group, setGroup] = useState<Group>("stage");
   const [q, setQ] = useState("");
-  const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 }>({ key: "nextFollowUpAt", dir: 1 });
+  const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 } | null>(null);
   const [closed, setClosed] = useState<Set<string>>(new Set(["won", "lost"]));
   const [menu, setMenu] = useState<string | null>(null);
 
@@ -20,6 +20,7 @@ export function PipelineList({ cols, onOpen, onMove }: { cols: BoardDto["columns
   const rows = useMemo(() => {
     const k = q.trim().toLowerCase();
     const list = k ? all.filter((l) => `${l.supplierName} ${l.requestTitle} ${l.requestCode} ${l.owner ?? ""} ${l.organization ?? ""}`.toLowerCase().includes(k)) : all;
+    if (!sort) return list;
     const val = (l: LeadCardDto) => {
       const v = l[sort.key];
       return v === null || v === undefined ? null : typeof v === "string" ? (sort.key === "nextFollowUpAt" || sort.key === "lastCallAt" ? new Date(v).getTime() : v) : v;
@@ -44,9 +45,16 @@ export function PipelineList({ cols, onOpen, onMove }: { cols: BoardDto["columns
   }, [rows, group, q]);
 
   const head = (key: SortKey, label: string, cls = "") => (
-    <th className={`px-3 py-2.5 text-start text-[10.5px] font-black text-mist ${cls}`}>
-      <button onClick={() => setSort((s) => (s.key === key ? { key, dir: (-s.dir as 1 | -1) } : { key, dir: 1 }))} className={`inline-flex items-center gap-1 hover:text-navy ${sort.key === key ? "text-navy-deep" : ""}`}>
-        {label}{sort.key === key && (sort.dir === 1 ? <ArrowUp size={11} /> : <ArrowDown size={11} />)}
+    <th
+      aria-sort={sort?.key === key ? (sort.dir === 1 ? "ascending" : "descending") : "none"}
+      className={`px-3 py-2.5 text-start text-[10.5px] font-black text-mist ${cls}`}
+    >
+      <button
+        type="button"
+        onClick={() => setSort((s) => (!s || s.key !== key ? { key, dir: 1 } : s.dir === 1 ? { key, dir: -1 } : null))}
+        className={`inline-flex items-center gap-1 hover:text-navy ${sort?.key === key ? "text-navy-deep" : ""}`}
+      >
+        {label}{sort?.key === key && (sort.dir === 1 ? <ArrowUp size={11} /> : <ArrowDown size={11} />)}
       </button>
     </th>
   );
@@ -154,10 +162,17 @@ function Row({ l, menuOpen, onMenu, onOpen, onMove }: { l: LeadCardDto; menuOpen
         )}
       </td>
       <td className="border-b border-navy/6 px-3 py-2.5">
-        {!closedLead && follow ? (
-          <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-black ${overdue ? "bg-rose-soft/10 text-rose-deep" : tone === "today" ? "bg-gold/15 text-gold-deep" : "bg-surface text-mist"}`}>
-            <CalendarClock size={10} /> {fmtFollowUp(follow)}
-          </span>
+        {!closedLead ? (
+          follow ? (
+            <span className={`inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] font-black ${
+              overdue ? "bg-rose-soft text-white" : tone === "today" ? "bg-growth text-white" : "bg-surface text-mist"}`}>
+              <CalendarClock size={10} /> {fmtFollowUp(follow)}
+            </span>
+          ) : (
+            <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-rose-soft/14 px-2 py-0.5 text-[10px] font-black text-rose-deep">
+              <AlertTriangle size={10} className="text-amber-500" /> بدون پیگیری
+            </span>
+          )
         ) : <span className="text-mist">—</span>}
       </td>
       <td className="border-b border-navy/6 px-3 py-2.5 text-[11.5px] font-bold tabular-nums text-navy">{faNum(l.calls)}</td>

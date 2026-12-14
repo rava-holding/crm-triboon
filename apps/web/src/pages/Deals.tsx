@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router";
-import { Check, ChevronLeft, ChevronRight, Handshake, Pencil, Plus, Replace, Search, Trash2 } from "lucide-react";
+import { Check, ChevronLeft, ChevronRight, Clock, Handshake, Pencil, Plus, Replace, Search, Trash2 } from "lucide-react";
 import {
-  DEAL_LINE_LABELS, faNum, fmtMoney, fmtToman, isoToJalali, periodLabel, periodOfInstant, formatJalali, type DealDto, type Period,
+  DEAL_LINE_LABELS, faNum, fmtAgo, fmtMoney, fmtShort, fmtToman, isoToJalali, periodLabel, periodOfInstant, formatJalali, type DealDto, type PendingDealDto, type Period,
 } from "@triboon/shared";
 import { api, ApiError } from "../lib/api";
 import { useApp } from "../lib/store";
@@ -48,7 +48,8 @@ export default function DealsPage() {
   const [term, setTerm] = useState("");
   useEffect(() => { const t = setTimeout(() => { setTerm(search.trim()); setPage(1); }, 300); return () => clearTimeout(t); }, [search]);
   const periods = useMemo(recentPeriods, []);
-  const pending = useQuery({ queryKey: ["deals", "review"], queryFn: () => api<DealDto[]>("/deals/review"), enabled: can("deals.view") });
+  const pendingReview = useQuery({ queryKey: ["deals", "review"], queryFn: () => api<DealDto[]>("/deals/review"), enabled: can("deals.view") });
+  const pendingDetails = useQuery({ queryKey: ["deals", "pending"], queryFn: () => api<PendingDealDto[]>("/deals/pending"), enabled: can("deals.view") });
   const q = useQuery({
     queryKey: ["deals", period, specialist, page, term],
     queryFn: () => api<DealsResponse>(`/deals?page=${page}${period ? `&period=${period}` : ""}${specialist ? `&specialistId=${specialist}` : ""}${term ? `&q=${encodeURIComponent(term)}` : ""}`),
@@ -93,16 +94,75 @@ export default function DealsPage() {
         )}
       </section>
 
-      {(pending.data?.length ?? 0) > 0 && (
+      {(pendingDetails.data?.length ?? 0) > 0 && (() => {
+        const list = pendingDetails.data!;
+        const estSum = list.reduce((s, p) => s + (p.wonEstimatedAmount ?? 0), 0);
+        return (
+          <section className="rounded-3xl border border-amber-500/35 bg-amber-500/[0.06] p-4">
+            <header className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="grid size-7 place-items-center rounded-xl bg-amber-500/15 text-amber-700 dark:text-amber-300"><Clock size={15} /></span>
+                <h2 className="text-[13px] font-black text-navy-deep">در انتظار ثبت جزئیات ({faNum(list.length)})</h2>
+                {estSum > 0 && (
+                  <span className="rounded-full bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-extrabold text-amber-800 tabular-nums dark:text-amber-300">
+                    حدود {fmtShort(estSum)}
+                  </span>
+                )}
+              </div>
+              <p className="text-[10.5px] font-bold text-mist">توافق‌های موفق پایپ‌لاین که هنوز مبالغ و جزئیاتشان ثبت نشده</p>
+            </header>
+            <div className="space-y-2">
+              {list.map((p) => (
+                <article key={p.leadId} className="flex flex-wrap items-center gap-3 rounded-2xl border border-navy/8 bg-panel px-4 py-3">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Link to={`/suppliers/${p.supplierId}`} className="text-[13px] font-black text-navy-deep hover:underline" dir="auto">{p.supplierName}</Link>
+                      <span className="text-[11px] font-bold text-mist">· {p.requestTitle}</span>
+                      {p.organization && <span className="rounded-md bg-surface px-1.5 py-0.5 text-[9.5px] font-extrabold text-mist">{p.organization}</span>}
+                    </div>
+                    <p className="mt-0.5 text-[10.5px] font-bold text-mist">
+                      {p.owner ?? "بدون کارشناس"}
+                      {p.wonAt && ` · ${fmtAgo(p.wonAt)} موفق شد`}
+                    </p>
+                    {p.wonNote && <p className="mt-1 text-[11px] font-bold text-navy/85">{p.wonNote}</p>}
+                  </div>
+                  {p.wonEstimatedAmount ? (
+                    <div className="text-end">
+                      <span className="block text-[9.5px] font-bold text-mist">برآورد تقریبی</span>
+                      <span className="text-[13px] font-black text-growth-deep tabular-nums">~{fmtToman(p.wonEstimatedAmount)}</span>
+                    </div>
+                  ) : null}
+                  {can("deals.manage") && (
+                    <button
+                      type="button"
+                      onClick={() => setForm({
+                        supplier: { id: p.supplierId, name: p.supplierName },
+                        leadId: p.leadId,
+                        initialAmount: p.wonEstimatedAmount ?? p.estimatedValue,
+                        initialNote: p.wonNote,
+                      })}
+                      className="btn-triboon shrink-0 px-3.5 py-2 text-[11.5px]"
+                    >
+                      <Handshake size={14} /> ثبت جزئیات
+                    </button>
+                  )}
+                </article>
+              ))}
+            </div>
+          </section>
+        );
+      })()}
+
+      {(pendingReview.data?.length ?? 0) > 0 && (
         <button onClick={() => setReview((r) => !r)}
           className="flex w-full items-center justify-between rounded-2xl border border-gold/40 bg-gold/10 px-4 py-3 text-start text-[12px] font-extrabold text-gold-deep">
-          <span>{faNum(pending.data!.length)} توافق واردشده نیاز به بازبینی نام تأمین‌کننده دارد (تطبیق دقیق نبوده)</span>
+          <span>{faNum(pendingReview.data!.length)} توافق واردشده نیاز به بازبینی نام تأمین‌کننده دارد (تطبیق دقیق نبوده)</span>
           <span className="text-[11px]">{review ? "بستن" : "بازبینی"}</span>
         </button>
       )}
-      {review && pending.data && <ReviewList items={pending.data} />}
+      {review && pendingReview.data && <ReviewList items={pendingReview.data} />}
 
-      {q.data && q.data.items.length === 0 && <EmptyHint icon={<Handshake size={22} />} text={term ? `توافقی با «${term}» پیدا نشد` : "توافقی در این دوره ثبت نشده"} />}
+      {q.data && q.data.items.length === 0 && (term || (pendingDetails.data?.length ?? 0) === 0) && <EmptyHint icon={<Handshake size={22} />} text={term ? `توافقی با «${term}» پیدا نشد` : "توافقی در این دوره ثبت نشده"} />}
 
       <div className="space-y-2.5">
         {q.data?.items.map((d) => (

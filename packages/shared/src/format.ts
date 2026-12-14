@@ -64,9 +64,9 @@ export const fmtTime = (d: Date) =>
 const dayDiff = (d: Date, now = new Date()) =>
   Math.round((Date.parse(`${tehranIsoDate(d)}T00:00:00Z`) - Date.parse(`${tehranIsoDate(now)}T00:00:00Z`)) / 86_400_000);
 
-export const relDay = (d: Date | null) => {
+export const relDay = (d: Date | null, now = new Date()) => {
   if (!d) return null;
-  const diff = dayDiff(d);
+  const diff = dayDiff(d, now);
   if (diff === 0) return "امروز";
   if (diff === 1) return "فردا";
   if (diff === -1) return "دیروز";
@@ -98,27 +98,49 @@ export const fmtAgo = (d: Date | string | null | undefined, now = new Date()): s
   if (days < 365) return `${faNum(Math.round(days / 30))} ماه پیش`;
   return `${faNum(Math.round(days / 365))} سال پیش`;
 };
-export const followUpTone = (d: Date | null): "overdue" | "today" | "later" | "none" => {
+export const followUpTone = (d: Date | null, now = new Date()): "overdue" | "today" | "later" | "none" => {
   if (!d) return "none";
-  const diff = dayDiff(d);
-  if (diff < 0) return "overdue";
-  if (diff === 0) return "today";
+  const diffMs = d.getTime() - now.getTime();
+  const diff = dayDiff(d, now);
+  if (diff < 0 || diffMs < 0) return "overdue";
+  if (diff === 0 || diffMs <= 60 * 60_000) return "today";
   return "later";
 };
 
-/** موعد پیگیری با ساعت: «۲۰ دقیقهٔ دیگر»، «امروز ۱۴:۳۰»، «فردا»، «۳ ساعت عقب‌افتاده». ساعت پیش‌فرض ۱۰ صبح در روزهای بعد نمایش داده نمی‌شود. */
+/** موعد پیگیری با ساعت: «۲۰ دقیقهٔ دیگر»، «۱ ساعت دیگر»، «امروز ۱۴:۳۰»، «فردا»، «۳ ساعت عقب‌افتاده». ساعت پیش‌فرض ۱۰ صبح در روزهای بعد نمایش داده نمی‌شود. */
 export const fmtFollowUp = (d: Date | null, now = new Date()): string | null => {
   if (!d) return null;
-  const mins = Math.round((d.getTime() - now.getTime()) / 60_000);
-  const day = dayDiff(d);
+  const diffMs = d.getTime() - now.getTime();
+  const day = dayDiff(d, now);
   const hhmm = fmtTime(d);
-  if (day === 0) {
-    if (mins <= -60) return `${faNum(Math.round(-mins / 60))} ساعت عقب‌افتاده`;
-    if (mins < -1) return `${faNum(-mins)} دقیقه عقب‌افتاده`;
-    if (mins <= 1) return "همین حالا";
-    if (mins < 60) return `${faNum(mins)} دقیقهٔ دیگر`;
-    return `امروز ${hhmm}`;
+  if (diffMs < 0 && -diffMs < 24 * 60 * 60_000) {
+    const lateMins = Math.max(1, Math.floor(-diffMs / 60_000));
+    if (lateMins >= 60) return `${faNum(Math.round(lateMins / 60))} ساعت عقب‌افتاده`;
+    return `${faNum(lateMins)} دقیقه عقب‌افتاده`;
   }
-  const base = relDay(d);
+  if (diffMs >= 0 && diffMs <= 60 * 60_000) {
+    const leftMins = Math.max(1, Math.ceil(diffMs / 60_000));
+    return leftMins === 60 ? "۱ ساعت دیگر" : `${faNum(leftMins)} دقیقهٔ دیگر`;
+  }
+  if (day === 0) return `امروز ${hhmm}`;
+  const base = relDay(d, now);
   return day > 0 && hhmm !== fmtTime(new Date(`${tehranIsoDate(d)}T06:30:00Z`)) ? `${base} ${hhmm}` : base;
+};
+
+/** نمایش فوق‌فشردهٔ موعد پیگیری برای کارت کانبان: «۱۵د»، «۱س»، «۲س»، «۳ر»، «۱۴:۳۰»، «۲۴ آذر». وضعیت (عقب‌افتاده/امروز/آینده) با رنگ پیل منتقل می‌شود. */
+export const fmtFollowUpCompact = (d: Date | null, now = new Date()): string | null => {
+  if (!d) return null;
+  const diffMs = d.getTime() - now.getTime();
+  const day = dayDiff(d, now);
+  if (diffMs < 0 && -diffMs < 24 * 60 * 60_000) {
+    const lateMins = Math.max(1, Math.floor(-diffMs / 60_000));
+    return lateMins >= 60 ? `${faNum(Math.round(lateMins / 60))}س` : `${faNum(lateMins)}د`;
+  }
+  if (day < 0) return `${faNum(-day)}ر`;
+  if (diffMs >= 0 && diffMs <= 60 * 60_000) {
+    const leftMins = Math.max(1, Math.ceil(diffMs / 60_000));
+    return leftMins === 60 ? "۱س" : `${faNum(leftMins)}د`;
+  }
+  if (day === 0) return fmtTime(d);
+  return fmtDate(d);
 };

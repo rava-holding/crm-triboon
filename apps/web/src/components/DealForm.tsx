@@ -19,6 +19,10 @@ export interface DealFormTarget {
   /** ثبت توافق جدید برای تأمین‌کنندهٔ مشخص */
   supplier?: { id: string; name: string };
   leadId?: string | null;
+  /** مبلغ تقریبی پیش‌پرشده برای ردیف اول (مثلاً از لحظهٔ موفق‌شدن سرنخ) */
+  initialAmount?: number | null;
+  /** خلاصه/یادداشت پیش‌پرشده (مثلاً یادداشت موفقیت سرنخ) */
+  initialNote?: string | null;
 }
 
 const LIST_KIND_OPTIONS = [{ value: "reportage", label: "رپورتاژ" }, { value: "backlink", label: "بک‌لینک" }];
@@ -79,7 +83,9 @@ function DealFormBody({ target, onClose }: { target: DealFormTarget; onClose: ()
   const [lines, setLines] = useState<LineState[]>(
     editing
       ? editing.lines.map((l) => ({ kind: l.kind, amount: fmtInput(String(l.amount)), listKind: l.listKind ?? "reportage" }))
-      : saved?.lines?.length ? saved.lines : [{ kind: "list_media", amount: "", listKind: "reportage" }],
+      : saved?.lines?.length
+        ? saved.lines
+        : [{ kind: "list_media", amount: target.initialAmount ? fmtInput(String(target.initialAmount)) : "", listKind: "reportage" }],
   );
   const [recipients, setRecipients] = useState<string[]>(editing ? (editing.recipientOrgIds ?? []).map(String) : saved?.recipients ?? []);
   const [goods, setGoods] = useState(editing?.goods ?? saved?.goods ?? "");
@@ -87,7 +93,7 @@ function DealFormBody({ target, onClose }: { target: DealFormTarget; onClose: ()
   const [isAsset, setIsAsset] = useState(editing?.isAsset ?? saved?.isAsset ?? false);
   const [usage, setUsage] = useState<string>(editing?.usage ?? saved?.usage ?? "unknown");
   const [resoldTo, setResoldTo] = useState(editing?.resoldTo ?? saved?.resoldTo ?? "");
-  const [note, setNote] = useState(editing?.note ?? saved?.note ?? "");
+  const [note, setNote] = useState(editing?.note ?? saved?.note ?? target.initialNote ?? "");
   const blank = !goods.trim() && !note.trim() && !cashPaid && !resoldTo.trim() && lines.every((l) => !l.amount);
   useDraftSave(draftKey, { supplier, date, lines, recipients, goods, cashPaid, isAsset, usage, resoldTo, note } satisfies Draft, !!editing || blank);
   const [err, setErr] = useState<{ message: string; fields?: Record<string, string> } | null>(null);

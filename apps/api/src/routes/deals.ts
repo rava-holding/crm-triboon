@@ -3,8 +3,9 @@ import { linkDealProducts } from "../catalog/tagging";
 import { and, desc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import { z } from "zod";
 import {
-  CREDIT_KINDS, DEAL_LINE_KINDS, periodOfIso, type DealDto, type DealLineKind,
+  CREDIT_KINDS, DEAL_LINE_KINDS, periodOfIso, type DealDto, type DealLineKind, type PendingDealDto,
 } from "@triboon/shared";
+import { toIso } from "../lib/time";
 import type { Db } from "../db/client";
 import {
   barterLists, creditLedger, dealLines, deals, leads, organizations, settlements, suppliers, users,
@@ -122,6 +123,46 @@ export function dealRoutes(deps: AppDeps) {
       // کارشناس‌هایی که توافق دارند، برای فیلتر صفحه (مالی به فهرست کاربران دسترسی ندارد)
       const specialists = await db.execute<{ id: string; name: string }>(sql`select distinct u.id, u.name from deals d join users u on u.id = d.specialist_id order by u.name`);
       return c.json({ total: n, totalAmount: Number(amount), page, specialists: specialists.map((u) => ({ id: u.id, name: u.name })), items: await loadDeals(db, where, 50, (page - 1) * 50) });
+    })
+
+    /** سرنخ‌های موفق‌شده که هنوز جزئیات توافقشان ثبت نشده است (صف «در انتظار ثبت جزئیات»). */
+    .get("/pending", requirePerm("deals.view"), async (c) => {
+      const rows = await db.execute<{
+        lead_id: string; supplier_id: string; supplier_name: string; request_id: number; request_code: string; request_title: string;
+        organization: string | null; owner_id: string | null; owner: string | null;
+        won_estimated_amount: string | null; won_note: string | null; estimated_value: string | null; won_at: string | null;
+      }>(sql`
+        select l.id lead_id, l.supplier_id, s.name supplier_name, r.id request_id, r.code request_code, r.title request_title,
+               o.name organization, l.owner_id, u.name owner,
+               l.won_estimated_amount::text won_estimated_amount, l.won_note, r.estimated_value::text estimated_value,
+               coalesce(
+                 (select max(e.at) from lead_events e where e.lead_id = l.id and e.to_stage = 'won'),
+                 l.created_at
+               ) won_at
+        from leads l
+        join suppliers s on s.id = l.supplier_id
+        join barter_requests r on r.id = l.request_id
+        left join organizations o on o.id = r.organization_id
+        left join users u on u.id = l.owner_id
+        where l.stage = 'won' and l.archived_at is null
+          and not exists (select 1 from deals d where d.lead_id = l.id)
+        order by won_at asc`);
+      const out: PendingDealDto[] = rows.map((r) => ({
+        leadId: r.lead_id,
+        supplierId: r.supplier_id,
+        supplierName: r.supplier_name,
+        requestId: r.request_id,
+        requestCode: r.request_code,
+        requestTitle: r.request_title,
+        organization: r.organization,
+        ownerId: r.owner_id,
+        owner: r.owner,
+        wonAt: toIso(r.won_at),
+        wonEstimatedAmount: r.won_estimated_amount ? Number(r.won_estimated_amount) : null,
+        wonNote: r.won_note,
+        estimatedValue: r.estimated_value ? Number(r.estimated_value) : null,
+      }));
+      return c.json(out);
     })
 
     /** توافق‌های واردشده که نامشان با تأمین‌کننده دقیق تطبیق نخورده و هنوز بازبینی نشده‌اند. */

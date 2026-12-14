@@ -1,7 +1,10 @@
-import { forwardRef, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type Ref } from "react";
+import { forwardRef, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type Ref } from "react";
+import { createPortal } from "react-dom";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowRight, ListFilter, Loader2, MessageSquare, Pencil, Reply, ThumbsDown, ThumbsUp, Trash2, X } from "lucide-react";
+import { ArrowRight, CalendarClock, Check, ChevronDown, ChevronLeft, ListFilter, Loader2, MessageSquare, Pencil, PhoneCall, PhoneMissed, Reply, ThumbsDown, ThumbsUp, Trash2, UserRound, X } from "lucide-react";
 import {
+  OUTCOME_LABELS,
+  type CallOutcome,
   type LeadThreadPageDto,
   type LeadTimelineFilter,
   type LeadTimelineItemDto,
@@ -18,6 +21,11 @@ import {
 import { api, ApiError } from "../lib/api";
 import { useMe } from "../lib/auth";
 import { useApp } from "../lib/store";
+import { AUTO, NONE, atTehran, followBody, followLabel, type FollowUp } from "../lib/followup";
+import { CLOSING_OUTCOMES, defaultFollowUp } from "../lib/outcomes";
+import { JalaliDateInput } from "./JalaliDateInput";
+import { useLogCall } from "./LogCallModal";
+import { TimeInput } from "./TimeInput";
 import { Avatar, Chip, HoverTip, colorFor } from "./ui";
 
 const TYPE_FILTERS: { value: LeadTimelineFilter; label: string }[] = [
@@ -29,7 +37,7 @@ const TYPE_FILTERS: { value: LeadTimelineFilter; label: string }[] = [
   { value: "meeting", label: "جلسه" },
 ];
 
-const CONTENT_TYPES = new Set(["call", "message", "note", "team_note", "meeting"]);
+const CONTENT_TYPES = new Set(["call", "message", "note", "team_note"]);
 const isSystemActivity = (item: LeadTimelineItemDto) => item.source === "system" && !CONTENT_TYPES.has(item.type);
 
 const activityPrefKey = (userId?: string) => `lead-collab.showActivity:${userId ?? "anon"}`;
@@ -74,14 +82,44 @@ function ReactionButton({ kind, count, active, onClick }: { kind: "like" | "disl
   );
 }
 
-export function LeadCollaborationPanel({ leadId, enabled }: { leadId: string; enabled: boolean }) {
+export interface LeadCollabContact {
+  id: string;
+  label: string;
+}
+
+export function LeadCollaborationPanel({
+  leadId,
+  enabled,
+  canLogCall = false,
+  contacts = [],
+  defaultContactId,
+  noAnswerFollowUpDays = 2,
+  callTrigger,
+  onCallLogged,
+}: {
+  leadId: string;
+  enabled: boolean;
+  canLogCall?: boolean;
+  contacts?: LeadCollabContact[];
+  defaultContactId?: string;
+  noAnswerFollowUpDays?: number;
+  callTrigger?: { contactId?: string; seq: number } | null;
+  onCallLogged?: (res: { stage: string; nextFollowUpAt: string | null }) => void;
+}) {
   const me = useMe();
   const qc = useQueryClient();
   const { toast } = useApp();
+  const logCall = useLogCall();
   const [typeFilter, setTypeFilter] = useState<LeadTimelineFilter>("all");
   const [showActivity, setShowActivityState] = useState<boolean>(() => readShowActivity(me?.id));
   const [filterOpen, setFilterOpen] = useState(false);
   const filterWrapRef = useRef<HTMLDivElement>(null);
+  const [composerMode, setComposerMode] = useState<"comment" | "call">("comment");
+  const [outcome, setOutcome] = useState<CallOutcome>("talked");
+  const resolvedDefaultContact = (defaultContactId && contacts.some((c) => c.id === defaultContactId) ? defaultContactId : contacts[0]?.id) ?? "";
+  const [contactId, setContactId] = useState<string>(resolvedDefaultContact);
+  const manualContactRef = useRef(false);
+  const [callFollowUp, setCallFollowUp] = useState<FollowUp>(AUTO);
 
   const setShowActivity = (next: boolean) => {
     setShowActivityState(next);
@@ -123,6 +161,34 @@ export function LeadCollaborationPanel({ leadId, enabled }: { leadId: string; en
       el.setSelectionRange(len, len);
     });
   }, []);
+
+  useEffect(() => {
+    if (!canLogCall && composerMode === "call") setComposerMode("comment");
+  }, [canLogCall, composerMode]);
+
+  useEffect(() => {
+    manualContactRef.current = false;
+  }, [leadId]);
+
+  useEffect(() => {
+    setContactId((cur) => {
+      if (manualContactRef.current && (!cur || contacts.some((c) => c.id === cur))) return cur;
+      return resolvedDefaultContact;
+    });
+  }, [contacts, resolvedDefaultContact]);
+
+  useEffect(() => {
+    if (!callTrigger || !canLogCall) return;
+    setThread(null);
+    setEdit(null);
+    setThreadQuote(null);
+    setComposerMode("call");
+    if (callTrigger.contactId) {
+      manualContactRef.current = true;
+      setContactId(callTrigger.contactId);
+    }
+    focusComposer();
+  }, [callTrigger, canLogCall, focusComposer]);
   const savedMainScroll = useRef(0);
   const stickBottomMain = useRef(true);
   const stickBottomThread = useRef(true);
@@ -306,8 +372,36 @@ export function LeadCollaborationPanel({ leadId, enabled }: { leadId: string; en
   });
 
   const submitComposer = useCallback(() => {
+    if (sending.current) return;
+    if (composerMode === "call" && canLogCall && !edit && !thread) {
+      sending.current = true;
+      const closing = CLOSING_OUTCOMES[outcome];
+      logCall.mutate(
+        {
+          leadId,
+          outcome,
+          note: body.trim() || undefined,
+          contactId: contactId || null,
+          ...followBody(callFollowUp, defaultFollowUp(outcome)),
+          ...(closing ? { stage: "lost" as const, loseReason: closing } : {}),
+        },
+        {
+          onSuccess: (res) => {
+            setBody("");
+            setCallFollowUp(AUTO);
+            setOutcome("talked");
+            manualContactRef.current = false;
+            setComposerMode("comment");
+            stickBottomMain.current = true;
+            onCallLogged?.({ stage: res.stage, nextFollowUpAt: res.nextFollowUpAt });
+          },
+          onSettled: () => { sending.current = false; },
+        },
+      );
+      return;
+    }
     const text = body.trim();
-    if (!text || sending.current) return;
+    if (!text) return;
     sending.current = true;
     if (edit) {
       saveEdit.mutate({ commentId: edit.commentId, body: text }, { onSettled: () => { sending.current = false; } });
@@ -317,11 +411,15 @@ export function LeadCollaborationPanel({ leadId, enabled }: { leadId: string; en
       { body: text, threadAnchor: thread ?? undefined, quote: thread ? threadQuote : null },
       { onSettled: () => { sending.current = false; } },
     );
-  }, [body, edit, saveEdit, sendComment, thread, threadQuote]);
+  }, [body, callFollowUp, canLogCall, composerMode, contactId, edit, leadId, logCall, onCallLogged, outcome, saveEdit, sendComment, thread, threadQuote]);
 
   const onComposerKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === "Escape") {
       e.preventDefault();
+      if (composerMode === "call") {
+        setComposerMode("comment");
+        return;
+      }
       setThreadQuote(null);
       setEdit(null);
       setBody("");
@@ -336,6 +434,7 @@ export function LeadCollaborationPanel({ leadId, enabled }: { leadId: string; en
   const startEdit = (item: LeadTimelineItemDto) => {
     const p = parseTarget(item.id);
     if (p.type !== "comment") return;
+    setComposerMode("comment");
     setEdit({ commentId: p.id, body: item.detail ?? "" });
     setBody(item.detail ?? "");
     setThreadQuote(null);
@@ -348,7 +447,7 @@ export function LeadCollaborationPanel({ leadId, enabled }: { leadId: string; en
     setBody("");
   };
 
-  const composerBusy = sendComment.isPending || saveEdit.isPending;
+  const composerBusy = sendComment.isPending || saveEdit.isPending || logCall.isPending;
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col border-s border-navy/10 bg-panel/40" dir="rtl">
@@ -564,26 +663,163 @@ export function LeadCollaborationPanel({ leadId, enabled }: { leadId: string; en
           onCancelQuote={cancelComposerMode}
           onSubmit={submitComposer}
           busy={composerBusy}
-          disabled={!body.trim()}
-          placeholder="نظر یا پیام برای هم‌تیمی‌ها…"
+          disabled={composerMode === "call" ? false : !body.trim()}
+          placeholder={composerMode === "call" ? "نتیجه یا جزئیات تماس را بنویسید (اختیاری)…" : "نظر یا پیام برای هم‌تیمی‌ها…"}
           showHint
+          callMode={canLogCall && !edit ? {
+            active: composerMode === "call",
+            onChange: (active) => setComposerMode(active ? "call" : "comment"),
+            outcome,
+            onOutcome: setOutcome,
+            contacts,
+            contactId,
+            onContact: (id) => { manualContactRef.current = true; setContactId(id); },
+            followUp: callFollowUp,
+            onFollowUp: setCallFollowUp,
+            defaultFollowUpDays: outcome === "no_answer" || outcome === "unreachable" ? noAnswerFollowUpDays : 3,
+          } : undefined}
         />
       )}
     </div>
   );
 }
 
+interface CallModeProps {
+  active: boolean;
+  onChange: (active: boolean) => void;
+  outcome: CallOutcome;
+  onOutcome: (o: CallOutcome) => void;
+  contacts: LeadCollabContact[];
+  contactId: string;
+  onContact: (id: string) => void;
+  followUp: FollowUp;
+  onFollowUp: (f: FollowUp) => void;
+  defaultFollowUpDays: number;
+}
+
+const OUTCOME_ACTIVE_CLS: Record<CallOutcome, string> = {
+  no_answer: "border-amber-500/50 bg-amber-500/12 text-amber-700 dark:text-amber-300",
+  unreachable: "border-amber-500/50 bg-amber-500/12 text-amber-700 dark:text-amber-300",
+  talked: "border-sky-500/50 bg-sky-500/12 text-sky-700 dark:text-sky-300",
+  sent_offer: "border-vio/50 bg-vio/12 text-vio",
+  interested: "border-growth/50 bg-growth/12 text-growth-deep",
+  refused: "border-rose-soft/60 bg-rose-soft/12 text-rose-deep",
+  no_need: "border-rose-soft/60 bg-rose-soft/12 text-rose-deep",
+  unknown: "border-navy/25 bg-surface text-navy-deep",
+};
+
+const OUTCOME_DOT_COLOR: Record<CallOutcome, string> = {
+  no_answer: "#d97706",
+  unreachable: "#d97706",
+  talked: "#0284c7",
+  sent_offer: "#6d3fc0",
+  interested: "#007d6b",
+  refused: "#e11d48",
+  no_need: "#e11d48",
+  unknown: "#64748b",
+};
+
+const OUTCOME_SHORT_LABEL: Record<CallOutcome, string> = {
+  no_answer: "پاسخ ندادند",
+  unreachable: "خاموش",
+  talked: "صحبت شد",
+  sent_offer: "آفر ارسال شد",
+  interested: "علاقه‌مند",
+  refused: "عدم تمایل",
+  no_need: "بی‌نیاز",
+  unknown: "نامشخص",
+};
+
+const OUTCOME_GROUPS: { title: string; items: { value: CallOutcome; label: string }[] }[] = [
+  { title: "مکالمه", items: [{ value: "talked", label: "صحبت شد" }] },
+  {
+    title: "بی‌پاسخ",
+    items: [
+      { value: "no_answer", label: OUTCOME_LABELS.no_answer },
+      { value: "unreachable", label: OUTCOME_LABELS.unreachable },
+    ],
+  },
+  {
+    title: "بستن سرنخ",
+    items: [
+      { value: "refused", label: OUTCOME_LABELS.refused },
+      { value: "no_need", label: OUTCOME_LABELS.no_need },
+    ],
+  },
+];
+
+function defaultDaysText(days: number): string {
+  if (days <= 0) return "امروز";
+  if (days === 1) return "فردا صبح";
+  return `${faNum(days)} روز دیگر`;
+}
+
 function Composer({
-  inputRef, body, setBody, onKeyDown, edit, threadQuote, onCancelQuote, onSubmit, busy, disabled, placeholder, showHint, inline = false,
+  inputRef, body, setBody, onKeyDown, edit, threadQuote, onCancelQuote, onSubmit, busy, disabled, placeholder, showHint, inline = false, callMode,
 }: {
   inputRef: Ref<HTMLTextAreaElement>;
   body: string; setBody: (v: string) => void; onKeyDown: (e: KeyboardEvent<HTMLTextAreaElement>) => void;
   edit: { commentId: string; body: string } | null;
   threadQuote: LeadTimelineItemDto | null;
   onCancelQuote: () => void; onSubmit: () => void; busy: boolean; disabled: boolean; placeholder: string; showHint: boolean; inline?: boolean;
+  callMode?: CallModeProps;
 }) {
+  const isCall = !!callMode?.active;
+  const closing = callMode ? CLOSING_OUTCOMES[callMode.outcome] : undefined;
   return (
     <div className={inline ? "space-y-2 rounded-2xl border border-navy/12 bg-panel p-3 shadow-xs" : "shrink-0 space-y-2 border-t border-navy/8 bg-panel p-3"}>
+      {callMode && (
+        <div className="inline-flex w-full items-center gap-1 rounded-xl bg-surface/75 p-0.5" role="tablist" aria-label="حالت ارسال">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={!isCall}
+            onClick={() => callMode.onChange(false)}
+            className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-[10px] px-2.5 py-1.5 text-[11px] font-extrabold transition ${
+              !isCall ? "bg-panel text-navy-deep shadow-xs" : "text-mist hover:text-navy"
+            }`}
+          >
+            <MessageSquare size={12.5} /> پیام
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={isCall}
+            onClick={() => callMode.onChange(true)}
+            className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-[10px] px-2.5 py-1.5 text-[11px] font-extrabold transition ${
+              isCall ? "bg-panel text-rose-deep shadow-xs" : "text-mist hover:text-navy"
+            }`}
+          >
+            <PhoneCall size={12.5} /> ثبت تماس
+          </button>
+        </div>
+      )}
+      {isCall && callMode && (
+        <div className="space-y-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <CallOutcomePicker value={callMode.outcome} onChange={callMode.onOutcome} />
+            {callMode.contacts.length > 0 && (
+              <CallContactPicker
+                contacts={callMode.contacts}
+                value={callMode.contactId}
+                onChange={callMode.onContact}
+              />
+            )}
+            {!closing && (
+              <CallFollowUpPicker
+                value={callMode.followUp}
+                onChange={callMode.onFollowUp}
+                defaultDays={callMode.defaultFollowUpDays}
+              />
+            )}
+          </div>
+          {closing && (
+            <p className="rounded-lg bg-rose-soft/10 px-2.5 py-1.5 text-[10px] font-extrabold text-rose-deep">
+              با این نتیجه سرنخ به‌عنوان شکست بسته می‌شود ({closing}).
+            </p>
+          )}
+        </div>
+      )}
       {edit && (
         <div className="flex items-center justify-between gap-2 rounded-xl border border-amber-400/40 bg-amber-400/10 px-2.5 py-2 text-[10px] font-black text-navy">
           <span className="inline-flex items-center gap-1"><Pencil size={12} /> در حال ویرایش پیام</span>
@@ -600,7 +836,9 @@ function Composer({
       <textarea ref={inputRef} value={body} onChange={(e) => setBody(e.target.value)} onKeyDown={onKeyDown} rows={2} maxLength={3000}
         className="field w-full resize-none text-[12.5px]" placeholder={placeholder} />
       {showHint && (
-        <p className="text-[9px] font-bold text-mist">Enter ارسال · Shift+Enter خط جدید · Esc لغو</p>
+        <p className="text-[9px] font-bold text-mist">
+          {isCall ? "Enter ثبت تماس · Shift+Enter خط جدید · Esc بازگشت به پیام" : "Enter ارسال · Shift+Enter خط جدید · Esc لغو"}
+        </p>
       )}
       <div className="flex gap-2">
         {edit && (
@@ -608,10 +846,334 @@ function Composer({
         )}
         <button type="button" disabled={disabled || busy} onClick={onSubmit}
           className="btn-triboon flex-1 justify-center py-2.5 text-[12.5px] disabled:opacity-50">
-          {busy ? "در حال ذخیره…" : edit ? "ذخیره ویرایش" : "ارسال"}
+          {busy ? "در حال ذخیره…" : edit ? "ذخیره ویرایش" : isCall ? <><PhoneCall size={14} /> ثبت تماس</> : "ارسال"}
         </button>
       </div>
     </div>
+  );
+}
+
+function CallOutcomePicker({ value, onChange }: { value: CallOutcome; onChange: (o: CallOutcome) => void }) {
+  const [open, setOpen] = useState(false);
+  const [pos, setPos] = useState<{ bottom: number; left: number } | null>(null);
+  const btn = useRef<HTMLButtonElement>(null);
+  const box = useRef<HTMLDivElement>(null);
+  const unanswered = value === "no_answer" || value === "unreachable";
+
+  useLayoutEffect(() => {
+    if (!open || !btn.current) { setPos(null); return; }
+    const r = btn.current.getBoundingClientRect();
+    const w = 228;
+    setPos({ bottom: window.innerHeight - r.top + 6, left: Math.max(8, Math.min(r.right - w, window.innerWidth - w - 8)) });
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: Event) => {
+      if (e.target instanceof Node && (btn.current?.contains(e.target) || box.current?.contains(e.target))) return;
+      setOpen(false);
+    };
+    const onKey = (e: globalThis.KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
+    window.addEventListener("pointerdown", close, true);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("pointerdown", close, true);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
+  return (
+    <>
+      <button
+        ref={btn}
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        aria-label={`نتیجه تماس: ${OUTCOME_LABELS[value]}`}
+        className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[10.5px] font-extrabold transition hover:brightness-95 ${OUTCOME_ACTIVE_CLS[value]}`}
+      >
+        {unanswered ? <PhoneMissed size={11} className="shrink-0" /> : <PhoneCall size={11} className="shrink-0" />}
+        <span>{OUTCOME_SHORT_LABEL[value]}</span>
+        <ChevronDown size={10.5} className="shrink-0 opacity-70" />
+      </button>
+      {open && pos && createPortal(
+        <div
+          ref={box}
+          style={{ position: "fixed", bottom: pos.bottom, left: pos.left, zIndex: 220 }}
+          onClick={(e) => e.stopPropagation()}
+          className="w-[228px] space-y-1.5 rounded-xl border border-navy/14 bg-panel p-1.5 shadow-[0_14px_38px_-10px_rgba(0,0,0,0.45)]"
+        >
+          {OUTCOME_GROUPS.map((g, gi) => (
+            <div key={g.title}>
+              {gi > 0 && <div className="my-1 border-t border-navy/10" />}
+              <p className="px-2 pb-0.5 pt-0.5 text-[9.5px] font-black text-mist">{g.title}</p>
+              <div className="space-y-0.5">
+                {g.items.map((o) => {
+                  const active = o.value === value;
+                  return (
+                    <button
+                      key={o.value}
+                      type="button"
+                      onClick={() => { onChange(o.value); setOpen(false); }}
+                      className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-start text-[11px] font-extrabold transition ${
+                        active ? "bg-surface text-navy-deep" : "text-navy hover:bg-surface/80"
+                      }`}
+                    >
+                      <span className="size-2 shrink-0 rounded-full" style={{ background: OUTCOME_DOT_COLOR[o.value] }} />
+                      <span className="flex-1 truncate">{o.label}</span>
+                      {active && <Check size={11.5} className="shrink-0 text-vio" />}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
+        </div>,
+        document.body,
+      )}
+    </>
+  );
+}
+
+function CallContactPicker({ contacts, value, onChange }: { contacts: LeadCollabContact[]; value: string; onChange: (id: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const [pos, setPos] = useState<{ bottom: number; left: number } | null>(null);
+  const btn = useRef<HTMLButtonElement>(null);
+  const box = useRef<HTMLDivElement>(null);
+  const current = contacts.find((c) => c.id === value);
+
+  useLayoutEffect(() => {
+    if (!open || !btn.current) { setPos(null); return; }
+    const r = btn.current.getBoundingClientRect();
+    const w = 216;
+    setPos({ bottom: window.innerHeight - r.top + 6, left: Math.max(8, Math.min(r.right - w, window.innerWidth - w - 8)) });
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: Event) => {
+      if (e.target instanceof Node && (btn.current?.contains(e.target) || box.current?.contains(e.target))) return;
+      setOpen(false);
+    };
+    const onKey = (e: globalThis.KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
+    window.addEventListener("pointerdown", close, true);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("pointerdown", close, true);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
+  return (
+    <>
+      <button
+        ref={btn}
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        className="inline-flex max-w-[165px] items-center gap-1 rounded-lg border border-navy/10 bg-panel px-2 py-1 text-[10.5px] font-extrabold text-navy transition hover:border-navy/25"
+      >
+        <UserRound size={11} className="shrink-0 text-mist" />
+        <span className="truncate">{current ? current.label.split(" — ")[0] : "بدون مخاطب"}</span>
+        <ChevronDown size={10.5} className="shrink-0 text-mist" />
+      </button>
+      {open && pos && createPortal(
+        <div
+          ref={box}
+          style={{ position: "fixed", bottom: pos.bottom, left: pos.left, zIndex: 220 }}
+          onClick={(e) => e.stopPropagation()}
+          className="w-[216px] space-y-0.5 rounded-xl border border-navy/14 bg-panel p-1.5 shadow-[0_14px_38px_-10px_rgba(0,0,0,0.45)]"
+        >
+          {contacts.map((c) => {
+            const active = c.id === value;
+            return (
+              <button
+                key={c.id}
+                type="button"
+                onClick={() => { onChange(c.id); setOpen(false); }}
+                className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-start text-[11px] font-extrabold transition ${
+                  active ? "bg-surface text-navy-deep" : "text-navy hover:bg-surface/80"
+                }`}
+              >
+                <span className="truncate">{c.label}</span>
+                {active && <Check size={11.5} className="shrink-0 text-vio" />}
+              </button>
+            );
+          })}
+          <div className="my-1 border-t border-navy/10" />
+          <button
+            type="button"
+            onClick={() => { onChange(""); setOpen(false); }}
+            className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-start text-[11px] font-bold transition ${
+              !value ? "bg-surface text-navy-deep" : "text-mist hover:bg-surface/80 hover:text-navy"
+            }`}
+          >
+            <span>مشخص نشده</span>
+            {!value && <Check size={11.5} className="shrink-0 text-vio" />}
+          </button>
+        </div>,
+        document.body,
+      )}
+    </>
+  );
+}
+
+function CallFollowUpPicker({ value, onChange, defaultDays }: { value: FollowUp; onChange: (f: FollowUp) => void; defaultDays: number }) {
+  const [open, setOpen] = useState(false);
+  const [customOpen, setCustomOpen] = useState(false);
+  const [day, setDay] = useState(() => addDaysIso(tehranIsoDate(new Date()), 1));
+  const [time, setTime] = useState("10:00");
+  const [pos, setPos] = useState<{ bottom: number; left: number } | null>(null);
+  const btn = useRef<HTMLButtonElement>(null);
+  const box = useRef<HTMLDivElement>(null);
+  const customOk = !!day && /^\d{2}:\d{2}$/.test(time) && new Date(atTehran(day, time)).getTime() > Date.now() - 60_000;
+  const autoText = defaultDaysText(defaultDays);
+
+  useEffect(() => { if (!open) setCustomOpen(false); }, [open]);
+
+  useLayoutEffect(() => {
+    if (!open || !btn.current) { setPos(null); return; }
+    const r = btn.current.getBoundingClientRect();
+    const w = customOpen ? 272 : 208;
+    setPos({ bottom: window.innerHeight - r.top + 6, left: Math.max(8, Math.min(r.right - w, window.innerWidth - w - 8)) });
+  }, [open, customOpen]);
+
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: Event) => {
+      if (e.target instanceof Element && e.target.closest('[aria-label="تقویم شمسی"]')) return;
+      if (e.target instanceof Node && (btn.current?.contains(e.target) || box.current?.contains(e.target))) return;
+      setOpen(false);
+    };
+    const onKey = (e: globalThis.KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
+    window.addEventListener("pointerdown", close, true);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("pointerdown", close, true);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
+  return (
+    <>
+      <button
+        ref={btn}
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[10.5px] font-extrabold transition ${
+          value.k === "auto"
+            ? "border-navy/10 bg-panel text-mist hover:border-navy/25 hover:text-navy"
+            : value.k === "none"
+              ? "border-rose-soft/30 bg-rose-soft/10 text-rose-deep"
+              : "border-mint/40 bg-mint/10 text-mint-deep"
+        }`}
+      >
+        <CalendarClock size={11} className="shrink-0" />
+        <span>پیگیری: {followLabel(value, autoText)}</span>
+        <ChevronDown size={10.5} className="shrink-0 opacity-70" />
+      </button>
+      {open && pos && createPortal(
+        <div
+          ref={box}
+          style={{ position: "fixed", bottom: pos.bottom, left: pos.left, zIndex: 220 }}
+          onClick={(e) => e.stopPropagation()}
+          className={`rounded-xl border border-navy/14 bg-panel shadow-[0_14px_38px_-10px_rgba(0,0,0,0.45)] ${customOpen ? "w-[272px] p-3" : "w-[208px] p-1.5"}`}
+        >
+          {!customOpen ? (
+            <div className="space-y-0.5">
+              <button
+                type="button"
+                onClick={() => { onChange(AUTO); setOpen(false); }}
+                className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-[11px] font-extrabold transition ${
+                  value.k === "auto" ? "bg-surface text-navy-deep" : "text-navy hover:bg-surface/80"
+                }`}
+              >
+                <span>پیش‌فرض ({autoText})</span>
+                <span className="inline-flex items-center gap-1">
+                  <span className="text-[10px] font-bold text-mist tabular-nums">۱۰:۰۰</span>
+                  {value.k === "auto" && <Check size={11.5} className="text-vio" />}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => { onChange({ k: "at", at: new Date(Date.now() + 60 * 60_000).toISOString(), label: "۱ ساعت دیگر" }); setOpen(false); }}
+                className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-[11px] font-extrabold text-navy transition hover:bg-surface/80"
+              >
+                <span>۱ ساعت</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => { onChange({ k: "days", days: 1, label: "فردا صبح" }); setOpen(false); }}
+                className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-[11px] font-extrabold text-navy transition hover:bg-surface/80"
+              >
+                <span>فردا صبح</span>
+                <span className="text-[10px] font-bold text-mist tabular-nums">۱۰:۰۰</span>
+              </button>
+              {defaultDays !== 3 && (
+                <button
+                  type="button"
+                  onClick={() => { onChange({ k: "days", days: 3, label: "۳ روز دیگر" }); setOpen(false); }}
+                  className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-[11px] font-extrabold text-navy transition hover:bg-surface/80"
+                >
+                  <span>۳ روز دیگر</span>
+                  <span className="text-[10px] font-bold text-mist tabular-nums">۱۰:۰۰</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => { onChange(NONE); setOpen(false); }}
+                className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-[11px] font-bold transition ${
+                  value.k === "none" ? "bg-rose-soft/10 text-rose-deep" : "text-mist hover:bg-surface/80 hover:text-navy"
+                }`}
+              >
+                <span>بدون پیگیری</span>
+                {value.k === "none" && <Check size={11.5} className="text-rose-deep" />}
+              </button>
+              <div className="my-1 border-t border-navy/10" />
+              <button
+                type="button"
+                onClick={() => setCustomOpen(true)}
+                className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-[11px] font-extrabold text-vio transition hover:bg-vio/8"
+              >
+                <span className="inline-flex items-center gap-1.5"><CalendarClock size={12} /> زمان دلخواه</span>
+                <ChevronLeft size={11.5} className="opacity-70" />
+              </button>
+            </div>
+          ) : (
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between">
+                <span className="text-[10.5px] font-black text-navy-deep">انتخاب تاریخ و ساعت</span>
+                <button
+                  type="button"
+                  onClick={() => setCustomOpen(false)}
+                  className="rounded-md px-1.5 py-0.5 text-[10px] font-extrabold text-mist transition hover:bg-surface hover:text-navy"
+                >
+                  بازگشت
+                </button>
+              </div>
+              <div className="grid grid-cols-[1fr_84px] gap-2">
+                <JalaliDateInput value={day} onChange={setDay} showPeriod={false} />
+                <TimeInput value={time} onChange={setTime} ariaLabel="ساعت پیگیری" />
+              </div>
+              <button
+                type="button"
+                disabled={!customOk}
+                onClick={() => {
+                  const at = atTehran(day, time);
+                  onChange({ k: "at", at, label: `${fmtDate(new Date(at))} ${faNum(time)}` });
+                  setOpen(false);
+                }}
+                className="btn-triboon w-full justify-center py-2 text-[11.5px] disabled:opacity-50"
+              >
+                تأیید
+              </button>
+            </div>
+          )}
+        </div>,
+        document.body,
+      )}
+    </>
   );
 }
 
@@ -770,6 +1332,22 @@ const SystemActivityRow = forwardRef(function SystemActivityRow(
         return <>این سرنخ را به مرحله <StageInline id={item.toStage ?? "queued"} /> {v("برگرداندید", "برگرداند")}</>;
       case "deal":
         return <>توافق را ثبت {v("کردید", "کرد")} (<StageInline id="won" />)</>;
+      case "meeting": {
+        const raw = item.detail?.trim() ?? "";
+        if (!raw || raw === "جلسه ثبت شد") return <>یک جلسه ثبت {v("کردید", "کرد")}</>;
+        if (raw.startsWith("جلسه برنامه‌ریزی شد")) {
+          const rest = raw.replace(/^جلسه برنامه‌ریزی شد\s*[:—·-]?\s*/, "");
+          return <>جلسه را برنامه‌ریزی {v("کردید", "کرد")}{rest ? <span className="text-navy"> ({formatIsoInTehran(rest)})</span> : null}</>;
+        }
+        if (raw.startsWith("جلسه برگزار شد")) {
+          const rest = raw.replace(/^جلسه برگزار شد\s*[:—·-]?\s*/, "");
+          return <>جلسه را برگزارشده ثبت {v("کردید", "کرد")}{rest ? <span className="text-navy"> — {rest}</span> : null}</>;
+        }
+        if (raw.startsWith("جلسه لغو شد")) {
+          return <>جلسه را لغو {v("کردید", "کرد")}</>;
+        }
+        return <>رویداد جلسه را ثبت {v("کردید", "کرد")} — <span className="text-navy">{formatIsoInTehran(raw)}</span></>;
+      }
       case "contact":
         return item.detail ? (
           <>مخاطب <span className="font-extrabold text-navy-deep">{item.detail}</span> را اضافه {v("کردید", "کرد")}</>
@@ -884,8 +1462,8 @@ const TimelineCard = forwardRef(function TimelineCard({
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
             <span className="text-[12px] font-extrabold text-navy-deep">{item.actorName ?? "سیستم"}</span>
-            {!isTeam && <Chip tone="mist">{item.title}</Chip>}
-            <time dateTime={item.at} className="text-[10px] font-bold text-mist" title={`${fmtDate(new Date(item.at))} · ${fmtTime(new Date(item.at))}`}>
+            {!isTeam && !item.callCard && <Chip tone="mist">{item.title}</Chip>}
+            <time dateTime={item.at} className="text-[10.5px] font-normal text-mist" title={`${fmtDate(new Date(item.at))} · ${fmtTime(new Date(item.at))}`}>
               {fmtMsgTime(item.at)}
             </time>
             {item.edited && <span className="text-[9.5px] font-bold text-mist">· ویرایش‌شده</span>}
@@ -905,22 +1483,46 @@ const TimelineCard = forwardRef(function TimelineCard({
           )}
 
           {item.callCard ? (
-            <dl className="mt-2 space-y-1.5 rounded-xl border border-navy/10 bg-surface/60 p-2.5 text-[11px] font-bold text-navy-deep">
-              <Row label="نتیجه تماس" value={item.callCard.outcomeLabel} />
-              <Row label="پاسخگویی" value={item.callCard.answered ? "پاسخ داده شد" : "بدون پاسخ"} />
-              {item.callCard.contactName && <Row label="مخاطب" value={item.callCard.contactName} />}
-              {item.callCard.note && <Row label="یادداشت" value={item.callCard.note} />}
-              {item.callCard.nextFollowUpAt && (
-                <Row label="پیگیری بعدی" value={fmtFollowUp(new Date(item.callCard.nextFollowUpAt)) ?? fmtDate(new Date(item.callCard.nextFollowUpAt))} />
+            <div className="mt-1.5 space-y-1.5">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10.5px] font-extrabold ${
+                  item.callCard.answered
+                    ? "bg-growth/12 text-growth-deep"
+                    : "bg-amber-500/12 text-amber-700 dark:text-amber-300"
+                }`}>
+                  {item.callCard.answered ? <PhoneCall size={10.5} /> : <PhoneMissed size={10.5} />}
+                  {item.callCard.outcomeLabel}
+                </span>
+                {item.callCard.contactName && (
+                  <span className="inline-flex items-center gap-1 text-[10.5px] font-bold text-mist">
+                    <UserRound size={10.5} /> {item.callCard.contactName}
+                  </span>
+                )}
+              </div>
+              {item.callCard.note && (
+                <p className="whitespace-pre-wrap text-[12.5px] font-normal leading-6 text-navy-deep">{item.callCard.note}</p>
               )}
-              {item.callCard.stageChange && <Row label="تغییر مرحله" value={item.callCard.stageChange} />}
-            </dl>
+              {(item.callCard.nextFollowUpAt || item.callCard.stageChange) && (
+                <div className="flex flex-wrap items-center gap-1.5 pt-0.5 text-[10px] font-bold text-mist">
+                  {item.callCard.nextFollowUpAt && (
+                    <span className="inline-flex items-center gap-1 rounded-md bg-surface/80 px-1.5 py-0.5">
+                      <CalendarClock size={10} /> پیگیری: {fmtFollowUp(new Date(item.callCard.nextFollowUpAt)) ?? fmtDate(new Date(item.callCard.nextFollowUpAt))}
+                    </span>
+                  )}
+                  {item.callCard.stageChange && (
+                    <span className="inline-flex items-center gap-1 rounded-md bg-mint/10 px-1.5 py-0.5 text-mint-deep">
+                      {item.callCard.stageChange}
+                    </span>
+                  )}
+                </div>
+              )}
+            </div>
           ) : stageHint ? (
             <p className="mt-1 text-[10.5px] font-bold text-mint-deep">{stageHint}</p>
           ) : null}
 
           {item.detail && !item.callCard ? (
-            <p className="mt-2 whitespace-pre-wrap text-[12.5px] font-bold leading-6 text-navy-deep">{item.detail}</p>
+            <p className="mt-1 whitespace-pre-wrap text-[12.5px] font-normal leading-6 text-navy-deep">{item.detail}</p>
           ) : null}
 
           {!hideThreadBar && <ThreadBar item={item} onOpen={onOpenThread} />}
@@ -947,12 +1549,3 @@ const TimelineCard = forwardRef(function TimelineCard({
     </article>
   );
 });
-
-function Row({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="flex gap-2">
-      <dt className="w-24 shrink-0 text-mist">{label}</dt>
-      <dd className="min-w-0 flex-1 font-extrabold">{value}</dd>
-    </div>
-  );
-}

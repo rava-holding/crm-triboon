@@ -261,6 +261,10 @@ export const leads = pgTable("leads", {
   loseNote: text("lose_note"),
   /** احتمال موفقیت سرنخ (۰ تا ۱۰۰؛ معمولاً ۲۵، ۵۰، ۷۵، ۹۰ یا null) */
   winProbability: integer("win_probability"),
+  /** مبلغ تقریبی توافق در لحظهٔ موفق‌شدن (تومان؛ صرفاً برآوردی و بدون اثر مالی/کمیسیونی تا ثبت توافق) */
+  wonEstimatedAmount: bigint("won_estimated_amount", { mode: "number" }),
+  /** خلاصهٔ کوتاه توافق در لحظهٔ موفق‌شدن */
+  wonNote: text("won_note"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [
   uniqueIndex("leads_request_supplier_uq").on(t.requestId, t.supplierId),
