@@ -379,14 +379,15 @@ function SummaryTab({
       ) : null}
 
       {kind === "web" && web?.professionalSalesBrief && (
-        <ProfessionalSalesBriefPanel brief={web.professionalSalesBrief} />
+        <CollapsibleBlock title="گزارش تخصصی فروش">
+          <ProfessionalSalesBriefPanel brief={web.professionalSalesBrief} />
+        </CollapsibleBlock>
       )}
 
       {kind === "web" && web?.smartSalesRecommendation && features?.seoInsightsPhase3 && (
-        <section>
-          <h4 className="mb-2 text-xs font-black text-mist">اقدام پیشنهادی</h4>
+        <CollapsibleBlock title="خدمات پیشنهادی" hint={web.smartSalesRecommendation.primaryService}>
           <SmartSalesPanel rec={web.smartSalesRecommendation} />
-        </section>
+        </CollapsibleBlock>
       )}
 
       {kind === "web" && (web?.dataSources?.filter((d) => d.present).length ?? 0) > 0 && (
@@ -638,6 +639,43 @@ function HistoryTab({
   );
 }
 
+function SalesEvidence({ scores }: { scores: SeoDiscoveryScores }) {
+  const sales = scores.scoreFamilies?.salesOpportunity;
+  if (!sales) return null;
+  const score = sales.displayScore;
+  const priority = score == null ? "اطلاعات ناکافی" : score >= 75 ? "بالا" : score >= 50 ? "متوسط" : "پایین";
+  const evidence = sales.criteriaBreakdown.filter(row => row.state === "measured" && row.value != null);
+  const ads = evidence.some(row => row.key === "advertising");
+  const service = ads ? "رپورتاژ در رسانه‌های مکمل" : "بررسی فرصت انتشار محتوا";
+  const blocked = scores.barterEligibility === "disallowed";
+  return (
+    <section className="space-y-3 rounded-2xl border border-vio/20 bg-vio/5 p-4 text-xs leading-6 text-navy">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h4 className="font-black text-navy-deep">اولویت پیگیری فروش · {blocked ? "تهاتر ممنوع" : priority}</h4>
+        {score != null && <span className="font-bold text-vio">{confidencePercentLabel(sales.confidence, true)}</span>}
+      </div>
+      {!blocked && score != null && evidence.some(row => row.key === "commercial") && (
+        <p>خدمت قابل بررسی · <b>{service}</b></p>
+      )}
+      {scores.barterEligibility === "manager_review" && <p>تهاتر نیاز به تأیید مدیر دارد.</p>}
+      <details>
+        <summary className="cursor-pointer font-bold text-vio">شواهد و دلیل امتیاز</summary>
+        <ul className="mt-2 divide-y divide-navy/10 rounded-xl bg-panel px-3">
+          {sales.criteriaBreakdown.map(row => (
+            <li key={row.key} className="py-2">
+              <div className="flex justify-between gap-2 font-bold">
+                <span>{row.label}</span>
+                <span>{row.state === "measured" && row.value != null ? faNum(row.value) + " از ۱۰۰" : "خارج از محاسبه"}</span>
+              </div>
+              <p className="text-mist">{row.note}</p>
+            </li>
+          ))}
+        </ul>
+      </details>
+    </section>
+  );
+}
+
 function ScoringTab({
   legacyScore,
   bd,
@@ -668,6 +706,8 @@ function ScoringTab({
     const value = criterionScorePercent(item);
     return item.skipped || value == null || item.mode !== "bonus" ? [] : [{ item, value }];
   }).sort((a, b) => b.value - a.value);
+  const seoRequested = !web || !!web.seoAnalysis || Object.entries(web.seoSections ?? {}).some(([key, r]) =>
+    r?.status === "done" && ["on_page_seo", "technical_seo", "open_page_score", "broken_links", "backlink_evidence"].includes(key));
   const timeline = buildScoreTimeline(ds ?? undefined, enrichQ.data?.enrichment);
   return (
     <>
@@ -687,10 +727,11 @@ function ScoringTab({
         </ProfileSection>
       )}
       <ProfileSection title="شاخص‌های امتیازدهی">
-        <SupplierScoreTriplet legacyScore={legacyScore} discoveryScores={ds} seoPhase2={!!ds} size="drawer" seoNote={web?.seoNote} />
+        <SupplierScoreTriplet seoRequested={seoRequested} legacyScore={legacyScore} discoveryScores={ds} seoPhase2={!!ds} size="drawer" seoNote={web?.seoNote} />
         {needFit.usesV3NeedFit && <p className="mt-2 text-xs text-mist">امتیاز عملیاتی {faNum(needFit.legacyOperationalScore)}</p>}
       </ProfileSection>
 
+      {ds && <SalesEvidence scores={ds} />}
       {criteria.length > 0 && (
         <ProfileSection title="عملکرد در معیارها" subtitle="درصد تحقق هر معیار پیش از اعمال وزن">
           <div className="grid gap-3 sm:grid-cols-2">

@@ -162,6 +162,7 @@ export function DiscoverySupplierCard({
   const city = kind === "internal" ? null : item.c.city;
   const interactive = kind !== "rejected" && kind !== "hidden";
   const needFit = resolveNeedFitDisplay(web?.discoveryScores, liveScore ?? score);
+  const opportunity = web?.discoveryScores?.scoreFamilies?.salesOpportunity.displayScore;
   const reason = web && (liveReason ?? web.aiReason);
   const marker = kind === "hidden" ? <EyeOff size={17} /> : kind === "rejected" ? <Ban size={17} className="text-rose-deep" /> : pipelineLabel ? <ListChecks size={18} className="text-growth-deep" /> : null;
   const border = selected ? "border-mint ring-2 ring-mint/15" : freshRun ? "border-growth/30" : "border-navy/10";
@@ -227,6 +228,11 @@ export function DiscoverySupplierCard({
               <Sparkles size={14} className="mt-0.5 shrink-0 text-vio" />
               <p className="line-clamp-2" title={reason}><b className="font-extrabold">دلیل تطابق · </b>{reason}</p>
             </div>
+          )}
+          {opportunity != null && (
+            <span className="w-fit shrink-0 rounded-full bg-vio/10 px-2.5 py-1 text-[11px] font-extrabold text-vio">
+              فرصت فروش · {faNum(opportunity)} از ۱۰۰
+            </span>
           )}
           <LastDiscovery history={history} web={web} />
         </div>

@@ -13,6 +13,21 @@ try {
     origin: i ? "prior_run" : "this_run_web", barterWith: [], breakdown: i ? [] : [
       { id: "a", kind: "seo_activity", mode: "bonus", label: "فعالیت سئو", weight: 30, value: 0.8, points: 24, note: "شواهد فعالیت رسانه‌ای" },
     ], city: i ? "اصفهان" : "تهران",
+    discoveryScores: i ? null : {
+      barterEligibility: "unknown", salesOpportunityScore: 79, seoHealthScore: null,
+      tribunePurchases: { status: "unknown", integrationStatus: "integration_disabled" },
+      breakdown: { coverageNotes: [], seoHealth: {}, salesOpportunity: {} },
+      scoreFamilies: {
+        scoringEngineVersion: "v3",
+        needFit: { displayScore: 85, status: "ok", criteriaBreakdown: [] },
+        seoHealth: { displayScore: null, status: "insufficient_evidence", criteriaBreakdown: [] },
+        salesOpportunity: { displayScore: 79, status: "ok", confidence: 0.82, criteriaBreakdown: [
+          { key: "commercial", state: "measured", label: "ظرفیت تجاری", value: 75, weight: 0.2, note: "ثبت سفارش آنلاین" },
+          { key: "advertising", state: "measured", label: "سابقهٔ تبلیغات", value: 85, weight: 0.25 },
+          { key: "purchaseContext", state: "unavailable", label: "سابقهٔ خرید", value: null, weight: 0.2 },
+        ] },
+      },
+    },
     runAt: "2026-12-11T09:05:00Z", runByName: "سارا کریمی",
     aiReason: i ? null : "خدمات تبلیغات دیجیتال و انتشار رپورتاژ آگهی با نیاز ثبت‌شده هم‌خوانی دارد.",
     profile: { status: "done", phones: i ? ["02112345678", "02122334455"] : ["02112345678"],
@@ -145,6 +160,12 @@ try {
     await page.getByRole("tab", { name }).click();
     await panel.getByText(text, { exact: true }).waitFor();
     assert(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth + 1));
+    if (file === "scores") {
+      await panel.getByText("اولویت پیگیری فروش · بالا").waitFor();
+      await panel.getByText("تحلیل نشده", { exact: true }).waitFor();
+      await panel.getByText("شواهد و دلیل امتیاز").click();
+      await panel.getByText("خارج از محاسبه", { exact: true }).first().waitFor();
+    }
     await shot(file);
   }
   await page.getByRole("tab", { name: "تحلیل سئو" }).click();

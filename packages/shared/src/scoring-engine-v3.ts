@@ -323,7 +323,7 @@ function commercialScore(report: SeoAnalysisReport | null | undefined, deals: nu
   state: EvidenceState;
   note: string;
 } {
-  if (report?.technologies.value?.some((t) => t.category === "cms" || /shop|store|woo|commerce|فروش/i.test(t.name))) {
+  if (report?.technologies.value?.some((t) => /shop|store|woo|commerce|فروش/i.test(t.name))) {
     return { value: 70, state: "measured", note: "CMS فروشگاهی" };
   }
   if (deals != null && deals > 0) return { value: 65, state: "measured", note: "سابقه توافق" };
@@ -344,17 +344,17 @@ function commercialScore(report: SeoAnalysisReport | null | undefined, deals: nu
   return { value: null, state: "not_checked", note: "شواهد تجاری مستقل نیامد" };
 }
 
-function tribuneGap(
-  report: SeoAnalysisReport | null | undefined,
-  seoFacts: SeoFacts | null | undefined,
-  commercial: number | null,
-): { value: number | null; state: EvidenceState } {
-  if (commercial == null || commercial < 40) return { value: null, state: "not_applicable" };
-  const rep = fieldUsable(report?.external.reportageHosts) ? report!.external.reportageHosts.value : seoFacts?.reportageHosts;
-  if (rep == null) return { value: null, state: "not_checked" };
-  if (rep === 0) return { value: 55, state: "measured" };
-  if (rep <= 1) return { value: 40, state: "measured" };
-  return { value: 20, state: "measured" };
+// Only count explicit advertising evidence. Ordinary backlinks do not imply spend.
+function salesSignals(report: SeoAnalysisReport | null | undefined, seo: SeoFacts | null | undefined, facts?: CandidateFacts) {
+  const text = (facts?.siteText ?? "").slice(0, 12000);
+  const shop = /افزودن به سبد|ثبت سفارش|خرید آنلاین|قیمت محصول|فروش عمده|درخواست پیش فاکتور|add to cart/i.test(text);
+  const content = /وبلاگ|مقالات|مجله|blog/i.test(text);
+  const hosts = new Set(seo?.samples?.filter(s => s.type === "reportage" || s.rel === "sponsored").map(s => s.host.toLowerCase()));
+  const count = Math.max(hosts.size, seo?.reportageHosts ?? 0,
+    fieldUsable(report?.external.reportageHosts) ? report!.external.reportageHosts.value ?? 0 : 0);
+  const refs = seo?.referringHosts;
+  const reach = refs != null && refs >= 0 && refs >= count ? refs : null;
+  return { shop, content, count, reach };
 }
 
 function purchaseContext(purchases: TribunePurchaseSnapshot): { value: number | null; state: EvidenceState; note: string } {
@@ -387,6 +387,7 @@ export function computeSalesOpportunityFamilyV3(
   thresholds: ScoringV3ThresholdSnapshot,
   computedAt: string,
   freshness: EvidenceFreshnessInput,
+  facts?: CandidateFacts,
 ): ScoreFamilyResult {
   const parts: { key: string; label: string; weight: number; value: number | null; state: EvidenceState; quality: EvidenceQuality; note: string }[] = [];
   const add = (key: string, label: string, w: number, value: number | null, state: EvidenceState, note: string, quality: EvidenceQuality = "documented") => {
@@ -395,26 +396,42 @@ export function computeSalesOpportunityFamilyV3(
   };
 
   if (needFitUsableForSales(needFit)) {
+    const tradeSignals = [
+      partner && "همکاری ثبت‌شده",
+      deals != null && deals > 0 && "سابقهٔ توافق",
+      facts?.hasPhone && "شمارهٔ تماس",
+    ].filter(Boolean);
     add(
       "needFit",
-      "تطابق نیاز (snapshot)",
+      "تناسب تأمین برای تهاتر",
       weights.salesOpportunity.needFit,
-      needFit.rawScore,
+      clamp100(needFit.rawScore! + 3 * tradeSignals.length),
       "measured",
-      "از خانواده Need Fit",
+      ["تطابق نیاز", ...tradeSignals, "پذیرش تهاتر نیاز به تأیید دارد"].join(" · "),
       needFit.status === "provisional" ? "inferred" : "documented",
     );
   } else {
-    add("needFit", "تطابق نیاز (snapshot)", weights.salesOpportunity.needFit, null, "not_checked", "Need Fit ناکافی برای فروش");
+    add("needFit", "تناسب تأمین برای تهاتر", weights.salesOpportunity.needFit, null, "not_checked", "Need Fit ناکافی برای فروش");
   }
+  const { shop, content, count, reach } = salesSignals(report, seoFacts, facts);
   const com = commercialScore(report, deals, partner);
-  add("commercial", "ظرفیت تجاری", weights.salesOpportunity.commercial, com.value, com.state, com.note);
-  const gap = tribuneGap(report, seoFacts, com.value);
-  add("tribuneServiceGap", "شکاف خدمات تریبون", weights.salesOpportunity.tribuneServiceGap, gap.value, gap.state, "مشتق از شواهد تجاری/رپورتاژ");
+  const capacity = shop ? Math.max(75, com.value ?? 0) : com.value;
+  add("commercial", "ظرفیت تجاری", weights.salesOpportunity.commercial, capacity,
+    shop ? "measured" : com.state, shop ? "نشانهٔ سفارش یا فروش در متن سایت" : com.note);
+  add("advertising", "سابقهٔ تبلیغات", weights.salesOpportunity.advertising ?? 0.25,
+    count ? Math.min(95, 55 + 10 * count) : null, count ? "measured" : "not_checked",
+    count ? `شواهد رپورتاژ یا لینک تبلیغاتی در ${count} دامنه` : "سابقهٔ تبلیغات تأیید نشده");
+  // Heuristic for outreach prioritization, never a probability of conversion.
+  const missingMeta = report?.internal?.metaDescription?.kind === "documented" && !report.internal.metaDescription.value;
+  const gap = capacity == null || (!content && reach == null && !missingMeta) ? null
+    : (content ? 60 : 45) + (reach != null && reach < 3 ? 20 : 0) + (missingMeta ? 10 : 0);
+  add("tribuneServiceGap", "نیاز احتمالی به خدمات", weights.salesOpportunity.tribuneServiceGap,
+    gap, gap == null ? "not_checked" : "measured",
+    [missingMeta && "توضیح متا یافت نشد", content && "بخش محتوایی سایت", reach != null && `${reach} دامنهٔ ارجاع در نمونهٔ بررسی‌شده`].filter(Boolean).join(" · ") || "شواهد کافی نیست", "inferred");
   const pur = purchaseContext(purchases);
-  add("purchaseContext", "سابقه خرید خدمات", weights.salesOpportunity.purchaseContext, pur.value, pur.state, pur.note);
+  add("purchaseContext", "سابقهٔ خرید خدمات", weights.salesOpportunity.purchaseContext, pur.value, pur.state, pur.note);
 
-  const applicable = parts.filter((p) => p.state !== "not_applicable");
+  const applicable = parts.filter((p) => p.state !== "not_applicable" && !(p.key === "purchaseContext" && p.state === "unavailable"));
   const applicableWeight = applicable.reduce((s, p) => s + p.weight, 0);
   const validParts = applicable.filter((p) => p.state === "measured" && p.value != null);
   const validWeight = validParts.reduce((s, p) => s + p.weight, 0);
@@ -466,7 +483,13 @@ export function computeSalesOpportunityFamilyV3(
       note: p.note,
       quality: p.quality,
     })),
-    evidenceSources: ["need_fit_family", "seo_analysis", "crm_internal"],
+    evidenceSources: [
+      ...(hasNeed ? ["need_fit_family"] : []),
+      ...(report ? ["seo_analysis"] : []),
+      ...(seoFacts ? ["backlink_evidence"] : []),
+      ...(facts?.siteText ? ["site_fetched"] : []),
+      ...(deals || partner || pur.state === "measured" ? ["crm_internal"] : []),
+    ],
     computedAt,
     engineVersion: SALES_OPPORTUNITY_ENGINE_VERSION,
   };
@@ -520,6 +543,7 @@ export function computeScoreFamiliesV3(input: ComputeScoreFamiliesV3Input): Scor
     thresholds,
     computedAt,
     freshness,
+    input.facts,
   );
 
   const snapshot =

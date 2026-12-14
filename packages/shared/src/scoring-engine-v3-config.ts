@@ -5,7 +5,7 @@ import type { ScoringConfig } from "./scoring";
 export const SCORING_ENGINE_VERSION = "v3" as const;
 export const NEED_FIT_ENGINE_VERSION = "v3";
 export const SEO_HEALTH_ENGINE_VERSION = "v3";
-export const SALES_OPPORTUNITY_ENGINE_VERSION = "v3";
+export const SALES_OPPORTUNITY_ENGINE_VERSION = "v3.1";
 
 /** آستانه‌های versioned — در snapshot کشف ذخیره می‌شوند */
 export interface ScoringV3ThresholdSnapshot {

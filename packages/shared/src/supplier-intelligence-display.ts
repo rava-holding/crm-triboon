@@ -348,3 +348,25 @@ export function confidencePercentLabel(confidence: number | null | undefined, as
   const pct = Math.round(confidence * 100);
   return asV3Family ? `${faNum(pct)}٪ اعتبار شواهد` : `${faNum(pct)}٪`;
 }
+/** Enrichment may update sales/SEO, but must not replace the discovery match. */
+export function scoresForSupplierCard(
+  initial: SeoDiscoveryScores | null | undefined,
+  enrichment: CandidateEnrichmentState | undefined,
+): SeoDiscoveryScores | null {
+  const updated = enrichment?.enrichmentScores;
+  if (!updated) return initial ?? null;
+  const original = initial?.scoreFamilies;
+  if (!original) return updated;
+  if (!updated.scoreFamilies) return initial ?? null;
+  return {
+    ...updated,
+    scoreFamilies: {
+      ...updated.scoreFamilies,
+      needFit: original.needFit,
+      legacyNeedMatchScore: original.legacyNeedMatchScore,
+      legacyConfidence: original.legacyConfidence,
+      excluded: original.excluded,
+      excludedReason: original.excludedReason,
+    },
+  };
+}

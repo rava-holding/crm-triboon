@@ -25,7 +25,7 @@ export function SupplierMetricRing({
           aria-label={`${caption}: ${fallbackLabel}`}
         >
           <span className="max-w-full truncate px-0.5 text-[7px] font-bold leading-none whitespace-nowrap sm:text-[7.5px]">
-            {fallbackLabel}
+            {fallbackLabel === "تحلیل نشده" || fallbackLabel.length <= 8 ? fallbackLabel : `${fallbackLabel.slice(0, 7)}…`}
           </span>
         </div>
       )}

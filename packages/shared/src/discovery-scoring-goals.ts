@@ -178,6 +178,7 @@ export function effectiveSeoDiscoveryWeights(
         google: zero("google", base.seoHealth.google),
       },
       salesOpportunity: {
+        advertising: zero("advertising", base.salesOpportunity.advertising ?? 0.25),
         needFit: zero("needFit", base.salesOpportunity.needFit),
         commercial: zero("commercial", base.salesOpportunity.commercial),
         tribuneServiceGap: zero("tribuneServiceGap", base.salesOpportunity.tribuneServiceGap),

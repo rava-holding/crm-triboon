@@ -204,8 +204,8 @@ function SeoCriterionRow({ metaKey, group, seoLocal, defaultSeo, seoShares, disa
   const meta = SEO_DISCOVERY_CRITERION_META.find((m) => m.key === metaKey);
   const off = disabledSeo.has(metaKey);
   const share = group === "seoHealth" ? seoShares.seoHealth[metaKey as keyof typeof seoShares.seoHealth] : seoShares.salesOpportunity[metaKey as keyof typeof seoShares.salesOpportunity];
-  const raw = group === "seoHealth" ? seoLocal.seoHealth[metaKey as keyof typeof seoLocal.seoHealth] : seoLocal.salesOpportunity[metaKey as keyof typeof seoLocal.salesOpportunity];
-  const defRaw = group === "seoHealth" ? defaultSeo.seoHealth[metaKey as keyof typeof defaultSeo.seoHealth] : defaultSeo.salesOpportunity[metaKey as keyof typeof defaultSeo.salesOpportunity];
+  const raw = group === "seoHealth" ? seoLocal.seoHealth[metaKey as keyof typeof seoLocal.seoHealth] : seoLocal.salesOpportunity[metaKey as keyof typeof seoLocal.salesOpportunity] ?? 0.25;
+  const defRaw = group === "seoHealth" ? defaultSeo.seoHealth[metaKey as keyof typeof defaultSeo.seoHealth] : defaultSeo.salesOpportunity[metaKey as keyof typeof defaultSeo.salesOpportunity] ?? 0.25;
   const weightPts = Math.round(raw * 100);
   const defPts = Math.round(defRaw * 100);
   const custom = Math.abs(raw - defRaw) > 0.0001;
@@ -403,9 +403,9 @@ export function ScoringRunPanel({ profileId, onProfile, overrides, onOverrides, 
   const seoHealthWeightSum = (["internal", "technical", "external", "google"] as const)
     .filter((k) => !disabledSeo.has(k))
     .reduce((n, k) => n + seoLocal.seoHealth[k], 0);
-  const salesOppWeightSum = (["needFit", "commercial", "tribuneServiceGap", "purchaseContext"] as const)
+  const salesOppWeightSum = (["advertising", "commercial", "tribuneServiceGap", "needFit", "purchaseContext"] as const)
     .filter((k) => !disabledSeo.has(k))
-    .reduce((n, k) => n + seoLocal.salesOpportunity[k], 0);
+    .reduce((n, k) => n + (seoLocal.salesOpportunity[k] ?? 0.25), 0);
   const goalLabel = DISCOVERY_GOAL_LABELS[currentGoal as DiscoveryGoalId] ?? DISCOVERY_GOAL_LABELS.balanced;
   const isPresetGoal = MAIN_GOALS.includes(currentGoal as Exclude<DiscoveryGoalId, "custom">);
   const suggestedRank = isPresetGoal ? GOAL_SUGGESTED_RANK[currentGoal as Exclude<DiscoveryGoalId, "custom">] : "balanced";
@@ -603,12 +603,12 @@ export function ScoringRunPanel({ profileId, onProfile, overrides, onOverrides, 
               <p className="text-[10px] font-extrabold text-mist">جمع وزن‌های خام فعال: {faNum(Math.round(seoHealthWeightSum * 100))} (مقیاس نسبی)</p>
               <button type="button" onClick={() => resetSeoFamilyWeights("seoHealth")} className="text-[10.5px] font-extrabold text-vio hover:text-navy-deep">بازگردانی وزن‌های سلامت سئو</button>
             </CollapsibleBlock>
-            <CollapsibleBlock id="crit-sales" title="فرصت فروش خدمات تریبون" subtitle="معیارهای پروفایل و امتیاز فاز ۲ پس از تحلیل تکمیلی" open={sectionOpen.sales} onToggle={() => setSectionOpen((x) => ({ ...x, sales: !x.sales }))}>
+            <CollapsibleBlock id="crit-sales" title="فرصت فروش خدمات تریبون" subtitle="بر اساس شواهد کشف و تحلیل‌های اختیاری؛ خرید نامشخص در امتیاز لحاظ نمی‌شود" open={sectionOpen.sales} onToggle={() => setSectionOpen((x) => ({ ...x, sales: !x.sales }))}>
               {renderProfileGroups(SALES_GROUP_IDS)}
               {salesFamilyCriteria.length > 0 && (
                 <p className="text-[10px] font-extrabold text-mist">جمع وزن پروفایل (ظرفیت تجاری): {faNum(sumActiveProfileWeights(salesFamilyCriteria, draft))}</p>
               )}
-              {(["needFit", "commercial", "tribuneServiceGap", "purchaseContext"] as const).map((k) => (
+              {(["advertising", "commercial", "tribuneServiceGap", "needFit", "purchaseContext"] as const).map((k) => (
                 <SeoCriterionRow key={k} metaKey={k} group="salesOpportunity" seoLocal={seoLocal} defaultSeo={baselineSeo} seoShares={seoShares} disabledSeo={disabledSeo} patchSeoWeight={patchSeoWeight} toggleSeoKey={toggleSeoKey} />
               ))}
               <p className="text-[10px] font-extrabold text-mist">جمع وزن‌های خام فعال فاز ۲: {faNum(Math.round(salesOppWeightSum * 100))}</p>
