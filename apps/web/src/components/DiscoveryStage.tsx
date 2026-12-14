@@ -12,7 +12,7 @@ export interface StageJob {
   id?: number;
   status: "queued" | "running" | "done" | "failed" | "waiting_agent" | "cancelled";
   startedAt: string; finishedAt: string | null;
-  progress: JobProgress | null;
+  progress?: JobProgress | null;
   runs?: { source: string; found: number; error: string | null }[];
   planned?: string[];
   partialRun?: boolean;
