@@ -7,7 +7,7 @@ import { createApp } from "./app";
 import { createDb } from "./db/client";
 import { runMigrations } from "./db/migrate";
 import { seed } from "./db/seed";
-import { discoveryCandidates, discoveryJobs } from "./db/schema";
+import { discoveryCandidates, discoveryJobs, products } from "./db/schema";
 import { collectInternalCandidates } from "./discovery/history";
 import { checkSeoActivity, clearSeoCache } from "./scoring/seo";
 import { seoChecks } from "./db/schema";
@@ -84,8 +84,7 @@ describe.skipIf(!url)("barter history (integration)", () => {
   });
 
   it("a request without a product takes the catalog product named in its title, so a shared generic word (کارت) no longer pulls in unrelated suppliers", async () => {
-    const gpu = await json(await call("/catalog/products", { method: "POST", cookie: admin, body: { name: "کارت گرافیک" } }));
-    const gift = await json(await call("/catalog/products", { method: "POST", cookie: admin, body: { name: "کارت هدیه" } }));
+    const [gpu, gift] = await db.insert(products).values([{ name: "کارت گرافیک" }, { name: "کارت هدیه" }]).returning();
     const gpuShop = await json(await call("/suppliers", { method: "POST", cookie: admin, body: { name: "گرافیک شاپ", domain: "gpu-shop.ir", productIds: [gpu.id] } }));
     const giftShop = await json(await call("/suppliers", { method: "POST", cookie: admin, body: { name: "کادومون", domain: "kadomoon-t.ir", yektanetBarter: true, productIds: [gift.id] } }));
     const req = await json(await call("/requests", { method: "POST", cookie: admin, body: { title: "کارت گرافیک AMD Radeon RX 9070 GRE" } }));
@@ -111,7 +110,7 @@ describe.skipIf(!url)("barter history (integration)", () => {
     vi.stubGlobal("fetch", async (input: string | URL | Request) => {
       const u = String(input);
       if (u.includes("googleapis.com")) { searches++; return searchFails ? new Response("{}", { status: 500 }) : Response.json({ items: [{ link: "https://cache-me.ir/about", title: "درباره" }] }); }
-      if (u.includes("openpagerank.com")) { oprCalls++; return Response.json({ response: [{ status_code: 200, domain: "cache-me.ir", page_rank_decimal: 4.2 }] }); }
+      if (u.includes("openpagerank.keywordseverywhere.com")) { oprCalls++; return Response.json({ response: [{ status_code: 200, domain: "cache-me.ir", page_rank_decimal: 4.2 }] }); }
       throw new Error("ENOTFOUND");
     });
     try {
