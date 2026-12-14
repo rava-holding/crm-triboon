@@ -1375,24 +1375,38 @@ function WebDiscovery({
   }, [planOpen, requestId, queryModel]);
   /** جواب سوال‌ها روی نیاز ذخیره می‌شود و برنامهٔ تازه (با عبارت‌ها و برآورد تازه) برمی‌گردد. */
   /** تغییر مدل هر مرحله در مودال هزینه: وضعیت نگه داشته می‌شود و برآورد تازه برمی‌گردد. */
+  const pricingRequest = useRef(0);
+  useEffect(() => { if (!plan) pricingRequest.current++; }, [plan, requestId]);
   const changeModels = async (patch: ModelsPatch) => {
+    const request = ++pricingRequest.current;
     // انتخاب کاربر برای دفعه‌های بعد هم می‌ماند؛ null یعنی بازگشت همان مرحله به پیش‌فرض سیستم و reset یعنی همه
     const next: ModelPrefs = patch.reset ? {} : { ...prefs };
     for (const k of ["query", "scoring", "profile"] as const) if (patch[k] !== undefined) { if (patch[k]) next[k] = patch[k]!; else delete next[k]; }
     if (patch.search) { if (patch.search.length) next.search = patch.search; else delete next.search; }
     if (patch.webResults !== undefined) { if (patch.webResults) next.webResults = patch.webResults; else delete next.webResults; }
-    setPrefs(next);
     // تعداد نتیجه فقط برای همین اجراست و در ترجیحات ذخیره نمی‌شود
     const count = patch.resultCount ?? resultCount;
-    if (patch.resultCount !== undefined) setResultCount(patch.resultCount);
     const models = { ...(next.scoring ? { scoring: next.scoring } : {}), ...(next.profile ? { profile: next.profile } : {}) };
-    return api<DiscoveryPlanDto>(`/discovery/${requestId}/plan`, { method: "POST", body: planBody({ query: next.query ?? null, models, search: next.search ?? [], webResults: next.webResults ?? 0, resultCount: count }) });
+    const updated = await api<DiscoveryPlanDto>(`/discovery/${requestId}/plan`, {
+      method: "POST",
+      body: {
+        ...planBody({ query: next.query ?? null, models, search: next.search ?? [], webResults: next.webResults ?? 0, resultCount: count }),
+        reestimateOnly: true,
+        ...(continueFromJobId ? { continueFromJobId } : {}),
+      },
+    });
+    if (request !== pricingRequest.current) throw new Error("این برآورد دیگر فعال نیست.");
+    setPrefs(next);
+    setResultCount(updated.resultCount ?? count);
+    setPlan(updated);
+    return updated;
   };
   const saveBrief = async (answers: BriefAnswerDto[]) => {
     await api(`/discovery/${requestId}/brief`, { method: "PUT", body: { answers, ...(queryModel ? { queryModel } : {}) } });
     await qc.invalidateQueries({ queryKey: ["discovery", requestId] });
-    const next = await api<DiscoveryPlanDto>(`/discovery/${requestId}/plan`, { method: "POST", body: planBody() });
+    const next = await api<DiscoveryPlanDto>(`/discovery/${requestId}/plan`, { method: "POST", body: { ...planBody(), ...(continueFromJobId ? { continueFromJobId } : {}) } });
     if (next.queries?.length) setQueryText(next.queries.join("\n"));
+    setPlan(next);
     return next;
   };
   const freezePhraseAi = () => { phraseAiGen.current++; };
@@ -1405,11 +1419,12 @@ function WebDiscovery({
     await saveQueries();
     const normalized = queryText.trim();
     const fromPlan = (plan?.queries ?? []).join("\n").trim();
-    if (plan && (normalized === fromPlan || normalized === savedQueries.trim())) return plan;
+    if (plan && normalized === fromPlan) return plan;
     await qc.invalidateQueries({ queryKey: ["discovery", requestId] });
-    const next = await api<DiscoveryPlanDto>(`/discovery/${requestId}/plan`, { method: "POST", body: planBody() });
+    const next = await api<DiscoveryPlanDto>(`/discovery/${requestId}/plan`, { method: "POST", body: { ...planBody(), ...(continueFromJobId ? { continueFromJobId } : {}) } });
     if (next.queries?.length) setQueryText(next.queries.join("\n"));
     setQueryUsage(next.queryUsage ?? null);
+    setPlan(next);
     return next;
   };
   const savePhrasesOnly = useMutation({
@@ -1603,11 +1618,13 @@ function WebDiscovery({
     prepare.mutate();
   }, [autoPrepare, q.isPending, q.data?.mode, q.data?.job?.status]);
   const changeAnalysisMode = async (mode: DiscoveryAnalysisMode) => {
-    setAnalysisMode(mode);
+    const request = ++pricingRequest.current;
     const next = await api<DiscoveryPlanDto>(`/discovery/${requestId}/plan`, {
       method: "POST",
       body: { ...planBody({ analysisMode: mode }), reestimateOnly: true },
     });
+    if (request !== pricingRequest.current) throw new Error("این برآورد دیگر فعال نیست.");
+    setAnalysisMode(next.analysisMode ?? mode);
     setPlan(next);
     return next;
   };

@@ -14,6 +14,7 @@ import { ensureDefaultProfile } from "../scoring/profiles";
 import { resetAiModelCache } from "./aisearch";
 import { cancelOwnedJob, drainQueue } from "./runner";
 import { enqueueJob } from "./queue";
+import * as llm from "../ai/llm";
 import { estimateDiscovery } from "./estimate";
 import { estimateAdaptiveCalls, supplementRoundCap } from "./adaptive";
 import { useFetchTransportForTests } from "../lib/safe-fetch";
@@ -339,6 +340,8 @@ describe.skipIf(!url)("adaptive discovery runner integration", () => {
     for (const maxResults of [10, 15, 30, 50]) {
       const cfg = aiOnly(maxResults);
       const est = await estimateDiscovery(deps, 1, cfg, { phrases: 7, queryList: queries });
+      expect(est.aiUsdTypical + est.searchUsdTypical).toBeCloseTo(est.usdTypical, 5);
+      expect(est.items.reduce((sum, item) => sum + item.usd, 0)).toBeCloseTo(est.usdTypical, 5);
       const adaptive = estimateAdaptiveCalls(maxResults, 5, 7);
       const byStep = Object.fromEntries(est.items.map((i) => [i.step, i.usd]));
       rows.push({
@@ -432,5 +435,26 @@ describe.skipIf(!url)("adaptive discovery runner integration", () => {
     expect(job.status).toBe("cancelled");
     expect(paidAfterCancel).toBe(0);
     expect(job.log?.some((l) => /لغو/.test(l))).toBe(true);
+  });
+
+  it("counts paid web search even without AI and excludes disabled search", async () => {
+    const cfg = aiOnly(10);
+    cfg.sources.google = true;
+    cfg.sources.ai = false;
+    const ai = vi.spyOn(llm, "aiConfig").mockResolvedValue(null);
+    try {
+      await db.execute(sql`insert into settings (key, value) values ('discovery.usdPerSearchCredit','0.01'::jsonb), ('discovery.webSearchProvider','"serper"'::jsonb) on conflict (key) do update set value = excluded.value`);
+      const web = await estimateDiscovery(deps, 1, cfg, { phrases: 4 });
+      expect(web.items.find((i) => i.step === "search_discovery")?.usd).toBe(0.04);
+      expect(web.aiUsdTypical).toBe(0);
+      expect(web.usdTypical).toBe(web.searchUsdTypical);
+      expect(web.usdTypical).toBeCloseTo((4 + 3 * cfg.maxResults) * 0.01, 5);
+      expect(web.usdMax).toBeCloseTo(web.usdTypical * 2, 5);
+      await db.execute(sql`update settings set value = '"none"'::jsonb where key = 'discovery.webSearchProvider'`);
+      const off = await estimateDiscovery(deps, 1, cfg, { phrases: 4 });
+      expect(off.usdTypical).toBe(0);
+    } finally {
+      ai.mockRestore();
+    }
   });
 });

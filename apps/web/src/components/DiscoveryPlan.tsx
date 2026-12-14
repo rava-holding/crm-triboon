@@ -67,7 +67,7 @@ export interface DiscoveryPlanDto {
 }
 /** تغییر مدل برای همین اجرا؛ null = برگشت به پیش‌فرض */
 export const RESULT_COUNT_DEFAULT = 10;
-const RESULT_MIN = 5, RESULT_MAX = 200;
+const RESULT_MIN = 1, RESULT_MAX = 30;
 export interface ModelsPatch { /** تعداد نتیجهٔ همین اجرا؛ ذخیره نمی‌شود */ resultCount?: number; query?: string | null; scoring?: string | null; profile?: string | null; search?: string[]; webResults?: number | null; /** همهٔ انتخاب‌های ذخیره‌شدهٔ کاربر پاک شود */ reset?: boolean }
 export interface BriefAnswerDto { question: string; answer: string }
 
@@ -150,8 +150,8 @@ export function DiscoveryPlanModal({ plan, starting, phrases, focusModels = fals
               <button type="button" onClick={skipAll} className="btn-ghost ms-auto px-3 py-2 text-[11.5px]">بدون جواب ادامه بده</button>
               {i > 0 && <button type="button" onClick={() => setI(i - 1)} className="btn-ghost px-3 py-2 text-[11.5px]">قبلی</button>}
               {last
-                ? <button type="button" onClick={() => void submit()} disabled={!answered.length || saving} className="btn-triboon px-5 py-2 text-[12px] disabled:opacity-60">{saving ? <><Loader2 size={13} className="animate-spin" /> ثبت…</> : "ثبت و ادامه"}</button>
-                : <button type="button" onClick={() => setI(i + 1)} disabled={!canNext && !answered.length} className="btn-triboon px-5 py-2 text-[12px] disabled:opacity-60">{canNext ? "بعدی" : "رد کردن"} <ArrowLeft size={13} /></button>}
+                ? <button type="button" onClick={() => void submit()} disabled={!answered.length || saving} className="btn-triboon dark:hover:bg-rose-700! px-5 py-2 text-[12px] disabled:opacity-60">{saving ? <><Loader2 size={13} className="animate-spin" /> ثبت…</> : "ثبت و ادامه"}</button>
+                : <button type="button" onClick={() => setI(i + 1)} disabled={!canNext && !answered.length} className="btn-triboon dark:hover:bg-rose-700! px-5 py-2 text-[12px] disabled:opacity-60">{canNext ? "بعدی" : "رد کردن"} <ArrowLeft size={13} /></button>}
             </FormActions>
           )}
         >
@@ -183,7 +183,7 @@ export function DiscoveryPlanModal({ plan, starting, phrases, focusModels = fals
           footer={(
             <FormActions fixed>
               <button type="button" onClick={onClose} className="btn-ghost px-4 py-2 text-[12px]">لغو</button>
-              <button type="button" onClick={() => void savePhrases()} disabled={saving} className="btn-triboon ms-auto px-5 py-2 text-[12px] disabled:opacity-60">{saving ? <><Loader2 size={13} className="animate-spin" /> ثبت…</> : <>ادامه به تأیید هزینه <ArrowLeft size={13} /></>}</button>
+              <button type="button" onClick={() => void savePhrases()} disabled={saving || modeLoading} className="btn-triboon dark:hover:bg-rose-700! ms-auto px-5 py-2 text-[12px] disabled:opacity-60">{saving ? <><Loader2 size={13} className="animate-spin" /> ثبت…</> : <>ادامه به تأیید هزینه <ArrowLeft size={13} /></>}</button>
             </FormActions>
           )}
         >
@@ -196,7 +196,6 @@ export function DiscoveryPlanModal({ plan, starting, phrases, focusModels = fals
             onPick={(mode) => {
               if (!onChangeMode || mode === (p.analysisMode ?? "smart")) return;
               const req = ++modeReq.current;
-              setP((prev) => (prev ? { ...prev, analysisMode: mode } : prev));
               setModeLoading(true);
               setError(null);
               void onChangeMode(mode)
@@ -266,7 +265,7 @@ function CreditBar({ p, showBar = true }: { p: NonNullable<PlanEstimate["provide
       {p.balance != null && (
         <p className="text-[10.5px] font-bold leading-5 text-mist" dir="ltr">
           {faNum(Math.round(p.balance))}{p.balancePeak ? ` / ${faNum(Math.round(p.balancePeak))}` : ""} واحد
-          {!p.priced ? <span className="text-mist/90"> · قیمت دلاری در تنظیمات ارائه‌دهنده نیست</span> : null}
+          {!p.priced ? <span className="text-mist"> · قیمت دلاری در تنظیمات ارائه‌دهنده نیست</span> : null}
         </p>
       )}
     </div>
@@ -287,52 +286,33 @@ function planEstimateSplit(e: PlanEstimate): { ai: number; search: number; total
   return { ai, search, total: e.usdTypical };
 }
 
-function CostEstimateHero({ estimate: e, free, recalc, searchCredits, analysisMode }: { estimate: PlanEstimate; free: boolean; recalc: boolean; searchCredits?: number | null; analysisMode?: DiscoveryAnalysisMode }) {
-  const split = planEstimateSplit(e);
-  if (free) {
-    const cred = searchCredits ?? 0;
-    if (cred > 0) {
-      return (
-        <p className="text-[12px] font-bold leading-6 text-navy">
-          برآورد هزینهٔ مدل هوش مصنوعی برای این اجرا صفر است؛ جست‌وجوی وب حدود <b>{faNum(cred)}</b> اعتبار مصرف می‌کند.
-          {analysisMode === "smart" ? " شامل تحقیق شرکت و بک‌لینک اولیه برای هر فینالیست در بودجهٔ تأییدشده است." : null}
-        </p>
-      );
-    }
-    return <p className="text-[12px] font-bold leading-6 text-navy">این اجرا هزینهٔ هوش مصنوعی برآوردشده ندارد و آمادهٔ شروع است.</p>;
-  }
-  const maxDiffers = e.usdMax > e.usdTypical + 0.00005;
-  const showSplit = split.search > 0.00005 && split.ai > 0.00005;
+function CostEstimateHero({ estimate, recalc, credits }: { estimate: PlanEstimate; recalc: boolean; credits?: number }) {
+  const { ai, search, total } = planEstimateSplit(estimate);
   return (
-    <div className={`text-start ${recalc ? "pointer-events-none opacity-50" : ""}`}>
-      <p className="text-[10px] font-extrabold tracking-wide text-mist">جمع برآورد این اجرا</p>
-      <div className="mt-1 flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
-        <p className="text-[34px] font-black leading-none tracking-tight text-navy-deep tabular-nums sm:text-[36px]" dir="ltr">≈ {fmtUsd(split.total)}</p>
-        {maxDiffers ? (
-          <p className="text-[12px] font-bold text-mist">
-            سقف احتمالی <span className="text-navy-deep tabular-nums" dir="ltr">{fmtUsd(e.usdMax)}</span>
-          </p>
-        ) : null}
-      </div>
-      {showSplit ? (
-        <p className="mt-1.5 text-[11px] font-bold leading-6 text-navy">
-          شامل: مدل <span dir="ltr" className="tabular-nums text-navy-deep">{fmtUsd(split.ai)}</span>
-          <span className="text-mist"> · </span>
-          جست‌وجوی وب <span dir="ltr" className="tabular-nums text-navy-deep">{fmtUsd(split.search)}</span>
-          {searchCredits != null && searchCredits > 0 ? (
-            <span className="text-mist"> ({faNum(searchCredits)} اعتبار)</span>
-          ) : null}
-        </p>
-      ) : null}
-      {e.aiSummaryFa ? (
-        <p className="mt-2 max-w-xl text-[11px] font-bold leading-[1.55] text-navy">{e.aiSummaryFa}</p>
-      ) : null}
-      <p className="mt-2 max-w-xl text-[11px] font-bold leading-[1.55] text-mist">
-        برآورد است؛ جزئیات در ردیف‌های هزینه و اعتبار جست‌وجو پایین است. حالت کشف روی سهم مدل (تحلیل تکمیلی و تعداد فینالیست) اثر دارد.
-        {e.pricedBy === "ai" || e.pricedBy === "blended" ? " جمع با برآورد هوش مصنوعی از روی کارهای همین اجرا تنظیم شده." : null}
-        {e.basis === "history" ? " مبنا: مصرف واقعی کشف‌های قبلی." : " مبنا: قیمت مدل‌ها و تعرفهٔ جست‌وجو."}
-      </p>
-    </div>
+    <section aria-live="polite" aria-busy={recalc} className="rounded-2xl bg-linear-to-l from-[#073750] to-[#075f60] px-4 py-4 text-white shadow-sm sm:px-5">
+      {recalc ? (
+        <div className="flex min-h-20 items-center justify-center gap-2 text-sm font-bold">
+          <Loader2 className="animate-spin motion-reduce:animate-none" size={18} /> در حال محاسبهٔ هزینه…
+        </div>
+      ) : (
+        <div className="grid items-center gap-3 sm:grid-cols-2 sm:gap-6">
+          <div>
+            <p className="text-[12px] font-bold text-teal-100">برآورد هزینهٔ این کشف</p>
+            <p className="mt-1 text-start font-black tabular-nums">
+              {total > 0 ? <bdi dir="ltr" className="text-[30px] leading-tight">{fmtUsd(total)}</bdi> : "هزینهٔ دلاری ثبت نشده"}
+            </p>
+            <p className="mt-1 text-[10.5px] font-medium leading-5 text-teal-50 max-sm:hidden">
+              {estimate.basis === "history" ? "با توجه به مصرف قبلی و تعرفه‌ها" : "بر اساس تعرفه‌های موجود"}
+            </p>
+          </div>
+          <dl className="space-y-2 border-t border-white/20 pt-3 text-[11.5px] font-bold sm:border-s sm:border-t-0 sm:ps-5 sm:pt-0">
+            <div className="flex justify-between gap-2"><dt>هوش مصنوعی</dt><dd dir="ltr">{ai > 0 ? fmtUsd(ai) : "—"}</dd></div>
+            <div className="flex justify-between gap-2"><dt>جست‌وجوی وب</dt><dd dir="ltr">{search > 0 ? fmtUsd(search) : "—"}</dd></div>
+            {!!credits && <div className="text-[10.5px] text-teal-100">تا {faNum(credits)} اعتبار با احتساب تلاش مجدد</div>}
+          </dl>
+        </div>
+      )}
+    </section>
   );
 }
 
@@ -365,9 +345,9 @@ const ModePicker = memo(function ModePicker({ mode, resultCount, disabled, loadi
           const label = DISCOVERY_ANALYSIS_MODE_LABELS[m];
           const technicalDetail = discoveryAnalysisModeTooltip(m, resultCount);
           return (
-            <div key={m} className={`flex min-w-0 items-stretch overflow-hidden rounded-lg ${on ? "bg-navy-deep/95 shadow-sm ring-1 ring-navy/20" : ""}`}>
+            <div key={m} className={`flex min-w-0 items-stretch overflow-hidden rounded-lg ${on ? "bg-navy-deep/95 shadow-sm ring-1 ring-navy/20 dark:bg-vio/15 dark:ring-vio/50" : ""}`}>
               <button type="button" role="radio" aria-checked={on} disabled={disabled} onClick={() => onPick(m)}
-                className={`flex min-w-0 flex-1 items-center justify-center gap-0.5 px-1.5 py-2 text-center text-[11px] font-black transition active:scale-[0.98] disabled:opacity-60 sm:text-[11.5px] ${on ? "text-ink" : "text-navy/75 hover:bg-surface/80"}`}>
+                className={`flex min-w-0 flex-1 items-center justify-center gap-0.5 px-1.5 py-2 text-center text-[11px] font-black transition active:scale-[0.98] disabled:opacity-60 sm:text-[11.5px] ${on ? "text-ink dark:text-navy-deep" : "text-navy/75 hover:bg-surface/80"}`}>
                 <span className="truncate">{label}</span>
                 {ui.recommended && on ? <span className="text-[9px] font-extrabold opacity-80">★</span> : null}
                 {loading && on ? <Loader2 size={10} className="ms-0.5 shrink-0 animate-spin opacity-90" aria-hidden /> : null}
@@ -385,7 +365,7 @@ const ModePicker = memo(function ModePicker({ mode, resultCount, disabled, loadi
         })}
       </div>
       <p className="text-[10.5px] font-bold leading-5 text-navy/85">{DISCOVERY_ANALYSIS_MODE_BLURB[mode]}</p>
-      <p className="text-[10px] font-bold leading-5 text-mist/90">تحلیل سئوی تخصصی فقط با دکمهٔ روی کارت است؛ کشف خودکار آن را اجرا نمی‌کند.</p>
+      <p className="text-[10px] font-bold leading-5 text-mist">تحلیل سئوی تخصصی فقط با دکمهٔ روی کارت است؛ کشف خودکار آن را اجرا نمی‌کند.</p>
     </div>
   );
 });
@@ -419,49 +399,76 @@ function CostStep({ plan, focusModels, starting, skippedAll, onClose, onBackToPh
   const [recalc, setRecalc] = useState(false);
   /** فقط یک ردیف مدل هم‌زمان باز است */
   const [editing, setEditing] = useState<"search" | "query" | "scoring" | "profile" | null>(focusModels || plan.blockedModels?.length ? "search" : null);
-  const change = async (patch: ModelsPatch) => { setRecalc(true); try { await onChangeModels(patch); } finally { setRecalc(false); } };
+  const [higher, setHigher] = useState(false);
+  const [failed, setFailed] = useState<ModelsPatch | null>(null);
+  const count = plan.resultCount ?? RESULT_COUNT_DEFAULT;
+  const change = async (patch: ModelsPatch) => {
+    if (recalc || starting) return;
+    setRecalc(true);
+    setFailed(null);
+    try {
+      await onChangeModels(patch);
+      setHigher(false);
+    } catch {
+      setFailed(patch);
+    } finally {
+      setRecalc(false);
+    }
+  };
+  const hasChoice = !!e && e.usdTypical > 0 && e.usdMax > e.usdTypical + 0.00005;
+  const accepted = e && e.usdTypical > 0 ? (hasChoice && higher ? e.usdMax : e.usdTypical) : null;
   const free = !e || e.usdTypical <= 0;
   const overCap = !free && plan.dailyCapRemainingUsd != null && e.usdMax > plan.dailyCapRemainingUsd;
   const creditsOver = plan.searchCredits != null && plan.searchCredits.remaining != null && plan.searchCredits.estimate > plan.searchCredits.remaining;
   const sources = plan.activeSources ? activeSourceChips(plan.activeSources) : [];
   return (
     <RequestModalLayout
-      title="تأیید هزینه و شروع کشف"
-      subtitle="قبل از شروع، تعداد هدف، منابع، عبارت‌ها و برآورد هزینه را بررسی کنید."
-      icon={<CircleDollarSign size={18} className="text-vio" />}
+      title="تعداد سایت‌ها و بودجهٔ کشف"
+      subtitle="با تغییر تعداد سایت‌ها، هزینه دوباره محاسبه می‌شود."
+      icon={<CircleDollarSign size={20} />}
       onClose={onClose}
       footerClassName="max-sm:px-3 max-sm:py-2 max-sm:pb-[max(0.35rem,env(safe-area-inset-bottom))]"
       footer={(
-        <FormActions fixed className="max-sm:gap-1">
-          {onBackToPhrases ? (
-            <button type="button" onClick={onBackToPhrases} disabled={starting || recalc} className="btn-ghost flex items-center gap-1 px-3 py-2 text-[11.5px] max-sm:order-first max-sm:w-full max-sm:justify-center">
-              <ArrowRight size={13} /> برگشت به عبارت‌ها و حالت
-            </button>
-          ) : null}
-          <button type="button" onClick={onClose} disabled={starting} className="btn-ghost px-4 py-2 text-[12px] max-sm:min-h-8 max-sm:border-0 max-sm:bg-transparent max-sm:px-1 max-sm:py-1 max-sm:text-[11px] max-sm:font-bold max-sm:text-mist max-sm:shadow-none max-sm:hover:bg-transparent">لغو</button>
-          {!free && e && e.usdMax > e.usdTypical + 0.00005 && (
-            <button type="button" onClick={() => onStart(e.usdMax)} disabled={starting || recalc} className="btn-ghost px-4 py-2 text-[12px] disabled:opacity-60 max-sm:min-h-9 max-sm:py-1.5 max-sm:text-[11px]">
-              تأیید سقف <span dir="ltr">{fmtUsd(e.usdMax)}</span>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          {onBackToPhrases && (
+            <button type="button" onClick={onBackToPhrases} disabled={starting || recalc} className="flex items-center gap-1 py-2 text-[11.5px] font-bold text-navy hover:underline">
+              <ArrowRight size={14} /> ویرایش عبارت‌ها
             </button>
           )}
-          <button type="button" onClick={() => onStart(free || !e ? null : e.usdTypical)} disabled={starting || recalc} className="btn-triboon ms-auto min-h-11 px-5 py-2 text-[12px] disabled:opacity-60 max-sm:ms-0 max-sm:w-full max-sm:min-h-10 max-sm:py-2.5">
-            {starting ? (
-              <><Loader2 size={13} className="animate-spin" /> در حال شروع…</>
-            ) : free ? (
-              <>شروع کشف هوشمند</>
-            ) : (
-              "تأیید بودجه و شروع"
+          <button type="button" onClick={() => onStart(accepted)} disabled={starting || recalc || !!failed}
+            className="btn-triboon dark:enabled:hover:bg-rose-700! dark:disabled:bg-surface! dark:disabled:text-mist! dark:disabled:opacity-100! ms-auto min-h-11 flex-wrap gap-2 px-5 py-2 text-[12px] disabled:opacity-60 max-sm:w-full">
+            {starting || recalc ? <><Loader2 size={14} className="animate-spin" /> {starting ? "در حال شروع…" : "در حال محاسبه…"}</> : (
+              <>تأیید و شروع کشف {accepted != null && <bdi dir="ltr" className="border-e border-white/30 pe-2">{fmtUsd(accepted)}</bdi>}</>
             )}
           </button>
-        </FormActions>
+        </div>
       )}
     >
-    <div className="space-y-3">
-      <div className={`flex items-center gap-3 rounded-2xl bg-surface/45 px-3.5 py-2.5 ring-1 ring-inset ring-navy/10 ${recalc ? "pointer-events-none opacity-50" : ""}`}>
-        <span className="min-w-0 flex-1 text-[12px] font-extrabold text-navy">تعداد نتیجه</span>
-        <Tip text={`چند دامنهٔ تازه در این اجرا پیدا و در صف بیاید (${faNum(RESULT_MIN)} تا ${faNum(RESULT_MAX)}). به کشف‌های قبلی اضافه می‌شود؛ همان دامنه دوباره پیشنهاد نمی‌شود. هر بار به ${faNum(RESULT_COUNT_DEFAULT)} برمی‌گردد.`} />
-        <Stepper value={plan.resultCount ?? RESULT_COUNT_DEFAULT} min={RESULT_MIN} max={RESULT_MAX} step={5} label="تعداد نتیجه" disabled={recalc || starting} onChange={(n) => void change({ resultCount: n })} />
-      </div>
+    <div className="space-y-4">
+      {!plan.continueUsesPriorSettings && (
+        <section className="space-y-2.5" aria-label="تعداد سایت‌های جدید">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h4 className="text-[13px] font-black text-navy-deep">چند سایت جدید پیدا کنیم؟</h4>
+            <Stepper value={count} min={RESULT_MIN} max={RESULT_MAX} step={1} label="تعداد نتیجه" disabled={recalc || starting} onChange={(n) => void change({ resultCount: n })} />
+          </div>
+          <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-6">
+            {[5, 10, 15, 20, 25, 30].map((n) => (
+              <button type="button" key={n} aria-pressed={count === n} disabled={recalc || starting}
+                onClick={() => { if (n !== count) void change({ resultCount: n }); }}
+                className={`min-h-10 rounded-xl border text-[12px] font-extrabold transition disabled:opacity-60 ${count === n ? "border-mint-deep bg-mint/10 text-mint-deep dark:text-rose-deep ring-1 ring-mint-deep" : "border-navy/12 bg-panel text-navy hover:bg-surface dark:border-navy/25"}`}>
+                {faNum(n)} سایت
+              </button>
+            ))}
+          </div>
+          <p className="text-[10.5px] font-bold leading-5 text-mist">از {faNum(RESULT_MIN)} تا {faNum(RESULT_MAX)} سایت جدید، بدون احتساب تکراری‌ها</p>
+        </section>
+      )}
+      {failed && (
+        <div role="alert" className="flex flex-wrap justify-between gap-2 rounded-xl bg-rose-50 p-3 text-[11px] font-bold text-rose-900 dark:bg-rose-soft/10 dark:text-rose-deep dark:ring-1 dark:ring-rose-soft/30">
+          برآورد تازه دریافت نشد. انتخاب قبلی حفظ شده است.
+          <button type="button" className="underline" onClick={() => void change(failed)}>تلاش دوباره</button>
+        </div>
+      )}
 
       {(plan.continueUsesPriorSettings || !!plan.blockedModels?.length || skippedAll) && (
         <ul className="space-y-2 text-[11px] font-bold leading-5">
@@ -469,8 +476,8 @@ function CostStep({ plan, focusModels, starting, skippedAll, onClose, onBackToPh
             <li className="flex gap-2 text-vio">
               <Sparkles size={14} className="mt-0.5 shrink-0" />
               <span className="text-navy">
-                تکمیل کسری با snapshot اجرای #{faNum(plan.continueFromJobId ?? 0)}
-                {plan.gapRemaining != null ? <> · سهمیه: {faNum(plan.gapRemaining)}</> : null}.
+                تکمیل کسری با تنظیمات اجرای شمارهٔ {faNum(plan.continueFromJobId ?? 0)}
+                {plan.gapRemaining != null ? <> · {faNum(plan.gapRemaining)} سایت باقی‌مانده</> : null}.
               </span>
             </li>
           ) : null}
@@ -487,17 +494,30 @@ function CostStep({ plan, focusModels, starting, skippedAll, onClose, onBackToPh
         </ul>
       )}
 
-      <ModeRunPledge plan={plan} />
-
-      <div className="space-y-3 border-b border-navy/6 pb-3">
-      {e ? <CostEstimateHero estimate={e} free={free} recalc={recalc} searchCredits={plan.searchCredits?.estimate} analysisMode={plan.analysisMode} /> : null}
-      </div>
-
+      {e && <CostEstimateHero estimate={e} recalc={recalc} credits={plan.searchCredits?.estimate} />}
+      {hasChoice && e && !recalc && (
+        <fieldset disabled={starting} className="min-w-0 space-y-2">
+          <legend className="text-[12px] font-black text-navy-deep">سقف بودجهٔ این اجرا</legend>
+          <div className="grid grid-cols-2 gap-2">
+            {[false, true].map((high) => (
+              <label key={String(high)} className={`flex cursor-pointer flex-wrap items-center gap-2 rounded-xl border px-3 py-2.5 text-[11.5px] font-bold ${higher === high ? "border-mint-deep bg-mint/5 text-mint-deep dark:text-rose-deep" : "border-navy/12 text-navy dark:border-navy/25"}`}>
+                <input type="radio" name="discovery-budget" checked={higher === high} onChange={() => setHigher(high)} className="accent-mint-deep" />
+                {high ? "سقف بیشتر" : "برآورد معمول"}
+                <bdi dir="ltr" className="ms-auto text-[13px] font-black">{fmtUsd(high ? e.usdMax : e.usdTypical)}</bdi>
+              </label>
+            ))}
+          </div>
+          <p className="text-[11px] font-medium leading-5 text-mist">سقف بیشتر برای تلاش‌های دوباره جا می‌گذارد. اگر بودجه تمام شود، ممکن است سایت‌های کمتری پیدا شود.</p>
+        </fieldset>
+      )}
+      <details className="border-t border-navy/8 pt-3">
+        <summary className="cursor-pointer text-[11.5px] font-extrabold text-navy">مراحل، منابع و عبارت‌های جست‌وجو</summary>
+        <ModeRunPledge plan={plan} />
+        {!!plan.queries?.length && <ul className="my-2 flex flex-wrap gap-1">{plan.queries.map((q) => <li key={q} className="max-w-full break-words rounded-lg bg-surface px-2 py-1 text-[11px] text-navy">{q}</li>)}</ul>}
       {plan.analysisMode ? (
         <div className="space-y-1 text-[11px] font-bold">
           <dl className="grid grid-cols-[minmax(0,11.5rem)_1fr] items-baseline gap-x-3 gap-y-1 max-sm:grid-cols-1 max-sm:gap-x-0 max-sm:gap-y-0 max-sm:[&>dt:first-child]:mt-0">
             <SettingsSummaryRow label="حالت کشف">{DISCOVERY_ANALYSIS_MODE_LABELS[plan.analysisMode]}</SettingsSummaryRow>
-            <SettingsSummaryRow label="تأمین‌کننده هدف">{faNum(plan.resultCount ?? RESULT_COUNT_DEFAULT)}</SettingsSummaryRow>
             {plan.analysisExecution ? (
               <SettingsSummaryRow label="عمق On-page">
                 {plan.analysisExecution.multiPageOnPage ? `چندصفحه (حداکثر ${faNum(plan.analysisExecution.multiPageMax)})` : "تک‌صفحه"}
@@ -512,18 +532,15 @@ function CostStep({ plan, focusModels, starting, skippedAll, onClose, onBackToPh
               </SettingsSummaryRow>
             ) : null}
           </dl>
-          {!free ? (
-            <p className="pt-0.5 text-[10px] font-bold leading-5 text-mist/90">سقف بودجهٔ تأییدشده پس از برآورد همین اجرا ثبت می‌شود.</p>
-          ) : null}
         </div>
       ) : null}
+      </details>
 
       {(plan.searchCredits || e?.provider || plan.dailyCapRemainingUsd != null) && (
         <div className="space-y-2 border-t border-navy/6 pt-2 text-[11px] font-bold leading-5">
-          {plan.searchCredits ? (
+          {plan.searchCredits && plan.searchCredits.remaining != null ? (
             <p className={creditsOver ? "text-rose-deep" : "text-navy"}>
-              جست‌وجوی وب ≈ <b>{faNum(plan.searchCredits.estimate)}</b> اعتبار
-              {plan.searchCredits.remaining != null && <> · باقی‌ماندهٔ سقف <b>{faNum(plan.searchCredits.remaining)}</b></>}
+              اعتبار باقی‌ماندهٔ جست‌وجو <b>{faNum(plan.searchCredits.remaining)}</b>
               {creditsOver ? " · به سقف می‌رسد" : ""}
             </p>
           ) : null}
@@ -545,9 +562,10 @@ function CostStep({ plan, focusModels, starting, skippedAll, onClose, onBackToPh
               جزئیات ردیف‌های هزینه
             </summary>
             <ul className="mt-2 space-y-1.5 text-[11px] font-bold">
-              {e.items.map((it) => (
-                <li key={it.step} className="flex items-center gap-2">
-                  <span className="min-w-0 flex-1 truncate text-navy">{it.label}{it.step.startsWith("ai_search:") || !it.model ? "" : <span className="ms-1 text-mist">· {shortModel(it.model)}</span>}</span>
+              {e.aiSummaryFa && <li className="leading-6 text-mist">{e.aiSummaryFa}</li>}
+              {e.items.map((it, index) => (
+                <li key={`${it.step}-${index}`} className="flex items-center gap-2">
+                  <span className="min-w-0 flex-1 break-words leading-5 text-navy">{it.label}{it.step.startsWith("ai_search:") || !it.model || it.model === "—" ? "" : <span className="ms-1 text-mist">· {shortModel(it.model)}</span>}</span>
                   {it.calls > 1 && <span className="text-[10px] text-mist">{faNum(it.calls)}×</span>}
                   <span className="shrink-0 tabular-nums text-navy-deep" dir="ltr">{fmtUsd(it.usd)}</span>
                 </li>
@@ -622,7 +640,7 @@ function Tip({ text, shortHint }: { text: string; shortHint?: string }) {
 
 /** یک ردیف فشردهٔ مدل: برچسب، نام مدل فعلی؛ با کلیک انتخابگر زیرش باز می‌شود. */
 function Stepper({ value, min, max, step = 1, label = "تعداد نتایج وب", disabled, onChange }: { value: number; min: number; max: number; step?: number; label?: string; disabled?: boolean; onChange: (n: number) => void }) {
-  const btn = "grid size-7 place-items-center rounded-full border border-navy/12 text-[14px] font-black text-navy transition hover:border-navy/25 disabled:opacity-40 motion-reduce:transition-none";
+  const btn = "grid size-7 place-items-center rounded-full border border-navy/12 dark:border-navy/30 text-[14px] font-black text-navy transition hover:border-navy/25 disabled:opacity-40 motion-reduce:transition-none";
   return (
     <div className="flex items-center gap-1.5" role="group" aria-label={label}>
       <button type="button" className={btn} aria-label="کمتر" disabled={disabled || value <= min} onClick={() => onChange(Math.max(min, value - step))}>−</button>

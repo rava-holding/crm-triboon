@@ -34,7 +34,7 @@ const dimClass: Record<string, string> = {
   manufacturer: "bg-growth/12 text-growth-deep",
   wholesale: "bg-gold/12 text-gold-deep",
   organizational: "bg-vio/12 text-vio",
-  service: "bg-mint/12 text-mint-deep",
+  service: "bg-mint/12 text-mint-deep dark:text-rose-deep",
   supplier: "bg-rose-soft/12 text-rose-deep",
 };
 
@@ -162,7 +162,7 @@ export function PhraseEditor({ ctl, autoFocus = false }: { ctl: PhrasesCtl; auto
           const warn = trimmed && dupIdx.has(i);
           return (
             <li key={i} className="flex items-center gap-1">
-              <span className="w-4 shrink-0 text-center text-[9px] font-black text-mist/80" aria-hidden>{i + 1}</span>
+              <span className="w-4 shrink-0 text-center text-[9px] font-black text-mist" aria-hidden>{i + 1}</span>
               <input id={i === 0 ? "phrase-0" : undefined} ref={(el) => { refs.current[i] = el; }} autoFocus={autoFocus && i === 0} value={b} maxLength={120}
                 onChange={(e) => edit(i, e.target.value)} onPaste={(e) => paste(i, e)} aria-label={`عبارت ${i + 1}`}
                 onKeyDown={(e) => {
@@ -204,7 +204,7 @@ export function PhraseEditor({ ctl, autoFocus = false }: { ctl: PhrasesCtl; auto
         </button>
         <button type="button" onClick={() => void buildWithAi()}
           disabled={lines.length >= MAX_PHRASES || pendingRow?.kind === "loading" || !ctl.suggestAppendOne}
-          className="inline-flex items-center gap-1.5 rounded-full border border-mint/40 bg-mint/10 px-3 py-1.5 text-[11px] font-extrabold text-mint-deep transition hover:bg-mint/20 disabled:cursor-not-allowed disabled:opacity-50">
+          className="inline-flex items-center gap-1.5 rounded-full border border-mint/40 bg-mint/10 px-3 py-1.5 text-[11px] font-extrabold text-mint-deep dark:text-rose-deep transition hover:bg-mint/20 disabled:cursor-not-allowed disabled:opacity-50">
           {pendingRow?.kind === "loading" ? <Loader2 size={13} className="animate-spin" /> : <Sparkles size={13} />}
           ساخت با AI
         </button>
