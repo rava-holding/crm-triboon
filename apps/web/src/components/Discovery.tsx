@@ -1,12 +1,42 @@
 import { motion } from "framer-motion";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { useNavigate, useSearchParams, Link } from "react-router";
-import { ArrowLeftRight, BarChart3, ChevronDown, CircleAlert, Pencil, Bookmark, CalendarClock, Check, CheckCheck, ClipboardList, Globe, EyeOff, ListChecks, ListPlus, Loader2, LogOut, Package, Radar, RefreshCw, Search, SlidersHorizontal, Undo2, Users, Wallet, X } from "lucide-react";
+import { BarChart3, ChevronDown, CircleAlert, Pencil, Bookmark, CalendarClock, Check, CheckCheck, Globe, EyeOff, ListChecks, ListPlus, Loader2, LogOut, Package, Radar, RefreshCw, Search, SlidersHorizontal, Undo2, Users, Wallet, X } from "lucide-react";
 import { type DiscoveryMenuItem } from "./DiscoveryResultMenu";
 import { UnpipelineModal } from "./UnpipelineModal";
 import { PRIORITY_LABELS, stageById, isActivePipelineLead, faNum, requestInfoGap, fmtShort, formatJalali, isoToJalali, aiCriteria, compareDiscoveryByRunRank, compareDiscoveryBySalesOpportunity, defaultScoringConfig, DISCOVERY_DEFAULT_QUERY_COUNT, DISCOVERY_MAX_QUERIES, DISCOVERY_RANK_LABELS, DISCOVERY_ORIGIN_FILTER_LABEL,
-  DISCOVERY_ORIGIN_FILTER_HINT, breakdownSupportsLiveScoring, hasDiscoveryNeedEvidence, mergeDiscoveryRunIntoOverrides, squashKey, type BarterEligibilityStatus, type DiscoveryActiveOwner, type DiscoveryAnalysisMode, type DiscoveryGoalId, type DiscoveryJobHistoryItem, type DiscoveryLandingDto, type DiscoveryRunFeedItem, type BarterOrg, type BreakdownItem, type CandidateOrigin, type JobCostDetail, type JobProgress, type CandidateDto, type CompanyProfileDto, type RequestDetailDto, type RequestItemDto, type ScoringOverrides, type SeoAnalysisReport, type SeoBrokenLinkCheckField, type SeoDiscoveryScores, type SeoFacts, type SeoOpenPageScoreField, type SmartSalesRecommendation } from "@triboon/shared";
+  DEFAULT_DISCOVERY_LIVE_GROUP_SCALES,
+  DISCOVERY_ORIGIN_FILTER_HINT,
+  breakdownSupportsLiveScoring,
+  hasDiscoveryNeedEvidence,
+  mergeDiscoveryRunIntoOverrides,
+  squashKey,
+  type BarterEligibilityStatus,
+  type DiscoveryActiveOwner,
+  type DiscoveryAnalysisMode,
+  type DiscoveryGoalId,
+  type DiscoveryJobHistoryItem,
+  type DiscoveryLandingDto,
+  type DiscoveryLiveGroupScales,
+  type DiscoveryRunFeedItem,
+  type BarterOrg,
+  type BreakdownItem,
+  type CandidateOrigin,
+  type JobCostDetail,
+  type JobProgress,
+  type CandidateDto,
+  type CompanyProfileDto,
+  type RequestDetailDto,
+  type RequestItemDto,
+  type ScoringOverrides,
+  type SeoAnalysisReport,
+  type SeoBrokenLinkCheckField,
+  type SeoDiscoveryScores,
+  type SeoFacts,
+  type SeoOpenPageScoreField,
+  type SmartSalesRecommendation,
+} from "@triboon/shared";
 import { api, ApiError } from "../lib/api";
 import { DISCOVERY_FEED_PREVIEW_RUNS } from "../lib/discovery-feed-preview";
 import { useConfirm } from "./ConfirmDialog";
@@ -39,7 +69,7 @@ import { shouldAutoOpenShortageModal, type ShortageJobView } from "@triboon/shar
 import { SupplierIntelligenceProfile } from "./supplier-intelligence/SupplierIntelligenceProfile";
 import { DiscoverySupplierCard } from "./DiscoverySupplierCard";
 import { discoverySupplierRowHeaderClass } from "./discovery-supplier-row-grid";
-import { DiscoveryLiveScoringPanel, type LiveScoringCandidate } from "./DiscoveryLiveScoringPanel";
+import { computeDiscoveryLiveView, DiscoveryLiveScoringPanel, type LiveScoringCandidate } from "./DiscoveryLiveScoringPanel";
 
 type WebCand = WebState["candidates"][number];
 type AddedCand = WebState["added"][number];
@@ -200,14 +230,7 @@ export default function Discovery() {
   const setProfileId = (id: number) => { setProfileIdState(id); try { localStorage.setItem("discovery.profile", String(id)); } catch { /* ذخیره‌سازی در دسترس نیست */ } };
   const [overrides, setOverrides] = useState<ScoringOverrides>(emptyOverrides);
   const [livePanelOpen, setLivePanelOpen] = useState(false);
-  const [liveView, setLiveView] = useState<{ scores: Map<number, number | null>; reasons: Map<number, string>; order: number[] }>(() => ({
-    scores: new Map(),
-    reasons: new Map(),
-    order: [],
-  }));
-  const onLiveViewChange = useCallback((view: { scores: Map<number, number | null>; reasons: Map<number, string>; order: number[] }) => {
-    setLiveView(view);
-  }, []);
+  const [liveScales, setLiveScales] = useState<DiscoveryLiveGroupScales>(() => ({ ...DEFAULT_DISCOVERY_LIVE_GROUP_SCALES }));
   const eff = useEffectiveConfig(profileId, overrides);
   const cands = useQuery({
     queryKey: ["requests", requestId, "candidates", debounced, eff.profile?.id, eff.profile?.version, JSON.stringify(overrides)],
@@ -271,6 +294,14 @@ export default function Discovery() {
         seoFacts: c.seoFacts,
       }));
   }, [web.data?.candidates]);
+  const liveView = useMemo(
+    () => (livePanelOpen ? computeDiscoveryLiveView(eff.config, liveScoringCandidates, liveScales) : { scores: new Map(), reasons: new Map(), order: [] as number[] }),
+    [livePanelOpen, eff.config, liveScoringCandidates, liveScales],
+  );
+  const liveRank = useMemo(() => {
+    if (!livePanelOpen || !liveView.order.length) return null;
+    return new Map(liveView.order.map((id, i) => [id, i]));
+  }, [livePanelOpen, liveView.order]);
   const { items, displayCounts } = useMemo(() => {
     const have = new Set<string>();
     const needle = debounced.toLowerCase();
@@ -345,6 +376,13 @@ export default function Discovery() {
       return it.score;
     };
     const sortable = [...visiblePending, ...visibleInternal, ...addedWeb.filter(matchBarter)].sort((a, b) => {
+      if (livePanelOpen && liveRank && sortMode === "default") {
+        const ra = a.kind === "web" ? liveRank.get(a.c.id) : undefined;
+        const rb = b.kind === "web" ? liveRank.get(b.c.id) : undefined;
+        if (ra != null && rb != null && ra !== rb) return ra - rb;
+        if (ra != null && rb == null) return -1;
+        if (ra == null && rb != null) return 1;
+      }
       const wrap = (it: ListItem) => ({
         kind: it.kind === "internal" ? "internal" as const : it.kind === "added" ? "added" as const : "web" as const,
         score: effectiveScore(it),
@@ -369,7 +407,7 @@ export default function Discovery() {
     });
     const sortedRejected = [...rejectedWeb].sort((a, b) => effectiveScore(b) - effectiveScore(a));
     return { items: [...sortable, ...sortedRejected], displayCounts };
-  }, [web.data?.job?.status, web.data?.candidates, web.data?.added, web.data?.rejected, web.data?.hidden, web.data?.features, web.data?.job?.extras, cands.data, debounced, originFilter, jobFilter, sortMode, barterFilter, eff.config?.discoveryRun, livePanelOpen, liveView.order]);
+  }, [web.data?.job?.status, web.data?.candidates, web.data?.added, web.data?.rejected, web.data?.hidden, web.data?.features, web.data?.job?.extras, cands.data, debounced, originFilter, jobFilter, sortMode, barterFilter, eff.config?.discoveryRun, livePanelOpen, liveView.scores, liveView.reasons, liveRank]);
 
   // ردیف‌های اضافه‌شده به پایپ‌لاین قابل انتخاب نیستند
   const selectable = useMemo(() => {
@@ -381,7 +419,18 @@ export default function Discovery() {
   const hiddenCount = web.data?.hidden?.length ?? 0;
 
   // با تغییر نیاز، همه‌چیز مربوط به نیاز قبلی ریست می‌شود
-  useEffect(() => { setPicked(new Set()); setDetail(null); setQ(""); setOverrides(emptyOverrides); setOriginFilter("all"); setJobFilter(null); setSortMode("default"); setBarterFilter("all"); }, [requestId]);
+  useEffect(() => {
+    setPicked(new Set());
+    setDetail(null);
+    setQ("");
+    setOverrides(emptyOverrides);
+    setOriginFilter("all");
+    setJobFilter(null);
+    setSortMode("default");
+    setBarterFilter("all");
+    setLiveScales({ ...DEFAULT_DISCOVERY_LIVE_GROUP_SCALES });
+    setLivePanelOpen(false);
+  }, [requestId]);
   // انتخاب‌هایی که دیگر در فهرست دیده نمی‌شوند (جست‌وجو/حداقل امتیاز) از انتخاب خارج می‌شوند
   useEffect(() => {
     if (cands.isPlaceholderData || web.isPending) return;
@@ -676,31 +725,8 @@ export default function Discovery() {
                       <Search size={13} className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-mist/60" />
                       <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="جست‌وجو در نتایج (نام یا دامنه)…" aria-label="جست‌وجو در نتایج" className="field rounded-full! py-1.5! pr-9! text-[11.5px]" />
                     </div>
-                    {fixed && (
-                      <HoverTip text="تغییر نیاز">
-                        <span><Combobox value={String(requestId ?? "")} ariaLabel="تغییر نیاز" placeholder="انتخاب نیاز" onChange={pick} options={needOptions} iconTrigger={<ArrowLeftRight size={14} />} /></span>
-                      </HoverTip>
-                    )}
-                    {liveScoringCandidates.length > 0 && (
-                      <HoverTip text="معیارهای امتیاز (زنده)">
-                        <button
-                          type="button"
-                          aria-label="معیارهای امتیاز"
-                          aria-pressed={livePanelOpen}
-                          onClick={() => setLivePanelOpen((o) => !o)}
-                          className={`grid size-8 place-items-center rounded-full transition ${livePanelOpen ? "bg-vio text-ink" : "bg-surface text-mist hover:bg-vio hover:text-ink"}`}
-                        >
-                          <SlidersHorizontal size={14} />
-                        </button>
-                      </HoverTip>
-                    )}
                     {liveScoringCandidates.length === 0 && (
                       <ScoringRunPanel profileId={profileId} onProfile={setProfileId} overrides={overrides} onOverrides={setOverrides} requestTitle={r?.title} previewCandidate={scoringPreviewCandidate} scoringEngineV3={web.data?.features?.scoringEngineV3} />
-                    )}
-                    {r && (
-                      <HoverTip align="end" text="صفحهٔ پیگیری نیاز">
-                        <Link to={`/request/${r.id}`} aria-label="صفحهٔ پیگیری نیاز" className="grid size-8 place-items-center rounded-full bg-surface text-mist transition hover:bg-vio hover:text-ink"><ClipboardList size={14} /></Link>
-                      </HoverTip>
                     )}
                   </div>
                 )}
@@ -820,10 +846,27 @@ export default function Discovery() {
                 )}
               </span>
             )}
-            {(web.data?.candidates.length ?? 0) > 0 && (
-              <HoverTip text="امتیازدهی دوباره">
-                <button type="button" aria-label="امتیازدهی دوباره" onClick={() => void askRescore()} disabled={rescore.isPending} className="grid size-8 place-items-center rounded-full bg-surface text-mist transition hover:text-navy disabled:opacity-50"><RefreshCw size={14} className={rescore.isPending ? "animate-spin" : ""} /></button>
-              </HoverTip>
+            {((web.data?.candidates.length ?? 0) > 0 || liveScoringCandidates.length > 0) && (
+              <span className="ms-auto inline-flex shrink-0 items-center gap-1">
+                {liveScoringCandidates.length > 0 && (
+                  <HoverTip text="معیارهای امتیاز (زنده)">
+                    <button
+                      type="button"
+                      aria-label="معیارهای امتیاز"
+                      aria-pressed={livePanelOpen}
+                      onClick={() => setLivePanelOpen((o) => !o)}
+                      className={`grid size-8 place-items-center rounded-full transition ${livePanelOpen ? "bg-vio text-ink" : "bg-surface text-mist hover:bg-vio hover:text-ink"}`}
+                    >
+                      <SlidersHorizontal size={14} />
+                    </button>
+                  </HoverTip>
+                )}
+                {(web.data?.candidates.length ?? 0) > 0 && (
+                  <HoverTip text="امتیازدهی دوباره">
+                    <button type="button" aria-label="امتیازدهی دوباره" onClick={() => void askRescore()} disabled={rescore.isPending} className="grid size-8 place-items-center rounded-full bg-surface text-mist transition hover:text-navy disabled:opacity-50"><RefreshCw size={14} className={rescore.isPending ? "animate-spin" : ""} /></button>
+                  </HoverTip>
+                )}
+              </span>
             )}
             {rescore.isPending && (
               <span className="text-[11px] font-extrabold text-vio" aria-live="polite">در حال امتیازدهی دوباره؛ ممکن است تا یک دقیقه طول بکشد…</span>
@@ -897,13 +940,7 @@ export default function Discovery() {
             })}
             </div>
             {livePanelOpen && (
-              <DiscoveryLiveScoringPanel
-                open={livePanelOpen}
-                onOpenChange={setLivePanelOpen}
-                cfg={eff.config}
-                candidates={liveScoringCandidates}
-                onLiveViewChange={onLiveViewChange}
-              />
+              <DiscoveryLiveScoringPanel open={livePanelOpen} onOpenChange={setLivePanelOpen} scales={liveScales} onScalesChange={setLiveScales} />
             )}
           </div>
           )}

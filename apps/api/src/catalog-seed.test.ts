@@ -109,19 +109,20 @@ describe.skipIf(!url)("catalog seed + request suggestions (integration)", () => 
     aiReply = { products: [], categoryId: 424242 };
     mockAi();
     const none = await json(await call("/catalog/suggest", { method: "POST", cookie: admin, body: { title: "چیز عجیب", kind: null } }));
-    // مدل چیزی نخورد و پیشنهادی هم نداد: نام کلی از خود عنوان ساخته می‌شود (کلمه‌های دارای عدد حذف)
-    expect(none).toEqual({ proposal: { name: "چیز عجیب", categoryId: null, categoryName: null }, categoryProposal: null, products: [], categoryId: null, categoryName: null, reason: null });
+    expect(none).toMatchObject({ products: [], categoryId: null, uncertain: true });
+    expect(await db.select().from(products).where(eq(products.name, "چیز عجیب"))).toHaveLength(0);
 
     // هیچ محصولی نخورد: پیشنهاد ساخت محصول تازه (با دستهٔ معتبر)؛ نام تکراری پیشنهاد نمی‌شود و نامعتبر نادیده می‌گیریم
-    aiReply = { products: [], categoryId: sub.id, newProduct: { name: "  داکت   اسپلیت  ", categoryId: sub.id } };
+    aiReply = { uncertain: false, products: [], categoryId: sub.id, newProduct: { name: "  داکت   اسپلیت  ", categoryId: sub.id } };
     mockAi();
     const prop = await json(await call("/catalog/suggest", { method: "POST", cookie: org, body: { title: "داکت اسپلیت 36000 گرین", kind: "goods" } }));
-    expect(prop.products).toEqual([]);
-    expect(prop.proposal).toEqual({ name: "داکت اسپلیت", categoryId: sub.id, categoryName: "تجهیزات صدا" });
-    aiReply = { products: [], categoryId: null, newProduct: { name: "میکروفون", categoryId: 999999 } };
+    expect(prop.products).toMatchObject([{ name: "داکت اسپلیت", categoryId: sub.id }]);
+    expect(prop.categoryName).toBe("صوتی و تصویری › تجهیزات صدا");
+    expect(prop.proposal).toBeFalsy();
+    aiReply = { uncertain: false, products: [], categoryId: null, newProduct: { name: "میکروفون", categoryId: 999999 } };
     mockAi();
     const dupProp = await json(await call("/catalog/suggest", { method: "POST", cookie: org, body: { title: "دستگاه ضبط عجیب", kind: "goods" } }));
-    expect(dupProp.proposal).toBeNull(); // همین محصول در کاتالوگ هست
+    expect(dupProp.proposal).toBeFalsy(); // همین محصول در کاتالوگ هست
     expect(dupProp.products.map((p: { id: number }) => p.id)).toEqual([mic.id]);
   });
 });

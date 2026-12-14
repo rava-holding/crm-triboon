@@ -134,7 +134,33 @@ describe.skipIf(!url)("request smart suggest (phase 2)", () => {
     vi.stubGlobal("fetch", async () => { throw new Error("network"); });
     const r = await json(await suggest("دستگاه ضبط صدا", "goods", true));
     expect(r.reason).toMatch(/network|Provider|نامشخص/i);
-    expect(r.products?.length).toBeGreaterThan(0);
+    expect(r.products).toEqual([]);
+    expect(r.uncertain).toBe(true);
+    expect(await db.select().from(products).where(eq(products.name, "دستگاه ضبط صدا"))).toHaveLength(0);
+  });
+
+  it("classifies an exact unclassified product once and reuses both ids after cache eviction", async () => {
+    const [box] = await db.insert(products).values({ name: "جعبه" }).returning();
+    aiReply = { products: [], newCategory: { name: "بسته‌بندی سفارشی", parentId: null }, uncertain: false };
+    mockAi();
+    const first = await json(await suggest("جعبه"));
+    expect(first.categoryId).toBeTruthy();
+    expect(first.products).toEqual([{ id: box.id, name: "جعبه", categoryId: first.categoryId }]);
+    clearSuggestCacheForTests();
+    const next = await json(await suggest("جعبه"));
+    expect(next.products).toEqual(first.products);
+    expect(next.categoryId).toBe(first.categoryId);
+    expect(aiCalls).toBe(1);
+  });
+
+  it("does not persist ambiguous proposals or malformed model output", async () => {
+    mockAi();
+    for (const reply of [{ products: [], uncertain: true }, { products: "oops", uncertain: false }]) {
+      aiReply = { ...reply, newProduct: { name: "مورد نامعلوم" }, newCategory: { name: "گروه نامعلوم" } };
+      expect((await json(await suggest("مورد نامعلوم", "goods", true))).uncertain).toBe(true);
+    }
+    expect(await db.select().from(products).where(eq(products.name, "مورد نامعلوم"))).toHaveLength(0);
+    expect(await db.select().from(categories).where(eq(categories.name, "گروه نامعلوم"))).toHaveLength(0);
   });
 
   it("new category persists after request submit and is reused", async () => {
