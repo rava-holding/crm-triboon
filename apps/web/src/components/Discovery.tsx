@@ -1034,11 +1034,11 @@ export default function Discovery() {
             <footer className="shrink-0 border-t border-navy/10 bg-panel px-4 py-3 pb-[max(.75rem,env(safe-area-inset-bottom))] sm:flex sm:items-center sm:justify-between sm:gap-4 sm:px-6 sm:py-4">
               <div className="sm:order-last">
               {detail.kind === "added" && !detail.c.supplierId ? null : pipelineStage(detail) === null ? (
-                <button onClick={() => approve.mutate([detail.key])} disabled={approve.isPending || save.isPending || reject.isPending} className="btn-triboon min-h-11 w-full justify-center px-5 py-3 text-[13px]">
+                <button onClick={() => approve.mutate([detail.key])} disabled={approve.isPending || save.isPending || reject.isPending} className="btn-triboon dark:hover:bg-rose-700! min-h-11 w-full justify-center px-5 py-3 text-[13px]">
                   <ListPlus size={15} /> افزودن به پایپ‌لاین
                 </button>
               ) : (
-                <button type="button" onClick={() => openLeadDetail(leadIdOf(detail))} className="btn-triboon w-full justify-center py-3 text-[12.5px]">جزئیات سرنخ در پایپ‌لاین</button>
+                <button type="button" onClick={() => openLeadDetail(leadIdOf(detail))} className="btn-triboon dark:hover:bg-rose-700! w-full justify-center py-3 text-[12.5px]">جزئیات سرنخ در پایپ‌لاین</button>
               )}
               </div>
               <div className="mt-2 flex flex-wrap items-center justify-between gap-2 sm:mt-0 sm:gap-5">

@@ -4,7 +4,7 @@ import { chromium } from "playwright";
 
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
 try {
-  const page = await browser.newPage({ viewport: { width: 1366, height: 850 } });
+  const page = await browser.newPage({ colorScheme: process.env.THEME === "dark" ? "dark" : "light", viewport: { width: 1366, height: 850 } });
   page.setDefaultTimeout(20000);
   const errors = [];
   page.on("pageerror", (e) => { errors.push(e); console.error(e); });
@@ -43,6 +43,7 @@ try {
   responses["/suppliers/5"] = { contacts: [{ id: "1", name: "مدیر فروش", phone: "02122334455" }], products: ["خدمات چاپ"] };
   responses["/discovery/5"].added.push({ id: "6", name: "گروه نگین", domain: "negin.example", score: 55, supplierId: "5" });
   await page.goto((process.env.BASE_URL ?? "http://127.0.0.1:5173") + "/discovery?request=5", { waitUntil: "domcontentloaded", timeout: 60000 });
+  assert.equal(await page.locator("html").evaluate((root) => root.classList.contains("dark")), process.env.THEME === "dark");
   const open = async (name) => {
     await page.locator("article").filter({hasText:name}).getByText(name, { exact: true }).click();
     await dialog.getByRole("heading", { name, exact:true }).waitFor();
