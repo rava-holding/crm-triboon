@@ -134,8 +134,16 @@ describe.skipIf(!url)("smart discovery full run (mock provider)", () => {
           const article = `<html><body><p>رپورتاژ</p><a href="https://${target}/landing">خرید</a></body></html>`;
           return new Response(article, { headers: { "content-type": "text/html" } });
         }
+        if (pageUrl.pathname === "/contact") {
+          return new Response(
+            '<p>نشانی:</p><p>تهران، خیابان بهار، پلاک ۵</p><p>۰۲۱-۲۲۲۲-۳۳۳۳</p>' +
+            '<a href="https://t.me/brand">تلگرام</a><a href="https://ble.ir/brand">بله</a>' +
+            '<a href="https://api.whatsapp.com/send?phone=989121234567&amp;text=Hi">واتساپ</a>',
+            { headers: { "content-type": "text/html" } },
+          );
+        }
         return new Response(
-          `<html><head><title>${host}</title></head><body><h1>جعبه پیتزا</h1><p>تلفن: 021-11112222</p><a href="mailto:info@${host}">info@${host}</a><a href="/cat">cat</a></body></html>`,
+          `<html><head><title>${host}</title></head><body><h1>جعبه پیتزا</h1><p>تلفن: 021-11112222</p><a href="mailto:info@${host}">info@${host}</a><a href="/contact">تماس</a><a href="/cat">cat</a></body></html>`,
           { headers: { "content-type": "text/html" } },
         );
       }
@@ -259,6 +267,11 @@ describe.skipIf(!url)("smart discovery full run (mock provider)", () => {
       expect(prof?.status).toBe("done");
       const hasContact = (prof?.phones?.length ?? 0) > 0 || (prof?.emails?.length ?? 0) > 0;
       expect(hasContact).toBe(true);
+      expect(prof?.summary).toBeTruthy();
+      expect(prof?.phones).toEqual(expect.arrayContaining(["02111112222", "02122223333", "09121234567"]));
+      expect(prof?.phoneSources["02122223333"]).toMatch(/\/contact$/);
+      expect(prof?.addresses[0]?.text).toBe("تهران، خیابان بهار، پلاک ۵");
+      expect(prof?.socials.map((s) => s.platform)).toEqual(expect.arrayContaining(["telegram", "whatsapp", "bale"]));
 
       const [sk] = await db.select({ facts: seoChecks.facts }).from(seoChecks).where(eq(seoChecks.domain, c.domain)).limit(1);
       const seoFacts = sk?.facts as { referringHosts?: number; reportageHosts?: number; samples?: { type?: string }[] } | null | undefined;

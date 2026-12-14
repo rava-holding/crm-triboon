@@ -5,7 +5,7 @@ import { createServer } from "./server";
 import { createDb } from "./db/client";
 import { runMigrations } from "./db/migrate";
 import { seed } from "./db/seed";
-import { extractContacts, groundedProfileName } from "./discovery/enrich";
+import { enrichDomain, extractContacts, groundedProfileName } from "./discovery/enrich";
 import { useFetchTransportForTests } from "./lib/safe-fetch";
 useFetchTransportForTests();
 
@@ -29,6 +29,21 @@ describe("extractContacts", () => {
     expect(c.subpages.sort()).toEqual(["https://www.shop.ir/about", "https://www.shop.ir/contact-us"]);
   });
 
+  it("preserves WhatsApp numbers, profile links, and structured contact points without share buttons", () => {
+    const found = extractContacts(`
+      <script type="application/ld+json">{"@graph":[{"@type":"Organization","contactPoint":[{"telephone":"+982144446666","email":"sales@brand.ir"}],"sameAs":["https://ble.ir/acme"]}]}</script>
+      <a href="https://api.whatsapp.com/send?phone=989121234567&amp;text=سلام">پیام</a>
+      <a href="tg://resolve?domain=brand">گفت‌وگو</a><a href="https://wa.me/?text=share">ارسال</a>
+      <a href="tel:%2B982188877766;ext=2">تلفن</a><a href="/%E0%A4%A">صفحه</a>
+      <a href="https://evil.example/contact">تماس</a>
+      <p>۰۲۱ ۴۴۴۴ ۵۵۵۵، ۰۲۱-۲۲۲۲-۳۳۳۳</p><p>https://eitaa.com/example</p>
+    `, "https://brand.ir");
+    expect(found.phones.sort()).toEqual(["02122223333", "02144445555", "02144446666", "02188877766", "09121234567"]);
+    expect(found.emails).toEqual(["sales@brand.ir"]);
+    expect(found.socials.map((s) => s.url).sort()).toEqual(["https://ble.ir/acme", "https://eitaa.com/example", "https://t.me/brand", "https://wa.me/989121234567"]);
+    expect(found.subpages).toEqual([]);
+  });
+
   it("accepts a company name only when the same-domain pages contain it", () => {
     const pages = ["فروشگاه اینترنتی تکنولایف؛ خرید موبایل، لپ‌تاپ و کالای دیجیتال"];
     expect(groundedProfileName("تکنولایف", "شهر تکنولوژی فافا", "technolife.com", pages)).toBe("تکنولایف");
@@ -38,7 +53,8 @@ describe("extractContacts", () => {
 
 describe.skipIf(!url)("company profiles", () => {
   const { db, close } = createDb(url!);
-  const { app } = createServer({ db, secretKey: randomBytes(32), secureCookies: false });
+  const deps = { db, secretKey: randomBytes(32), secureCookies: false };
+  const { app } = createServer(deps);
   const req = (path: string, init: { method?: string; body?: unknown; cookie?: string } = {}) =>
     app.request(path, { method: init.method ?? "GET", headers: { ...(init.body !== undefined ? { "content-type": "application/json" } : {}), ...(init.cookie ? { cookie: init.cookie } : {}) }, body: init.body !== undefined ? JSON.stringify(init.body) : undefined });
   const json = async (r: Response) => (await r.json()) as any;
@@ -107,6 +123,29 @@ describe.skipIf(!url)("company profiles", () => {
     expect(s.profile.status).toBe("done");
     expect(s.contacts.map((c: any) => c.phone)).toEqual(expect.arrayContaining(["02188776655", "09121234567"]));
     expect(s.contacts.every((c: any) => c.role === "از سایت")).toBe(true);
+  });
+
+  it("one valid home variant leaves room for contacts and preserves evidence when AI fails", async () => {
+    const urls: string[] = [];
+    vi.stubGlobal("fetch", async (input: string | URL) => {
+      const url = String(input);
+      if (url.includes("openrouter.ai")) throw new Error("model offline");
+      urls.push(url);
+      const html = url.endsWith("/contact")
+        ? '<p>نشانی: تهران، میدان ونک، پلاک ۵</p><a href="tel:02112345678">تماس</a><a href="https://ble.ir/brand">بله</a>'
+        : '<meta name="description" content="تولید و فروش انواع محصولات چرمی در تهران"><a href="/contact">تماس</a>';
+      return new Response(html, { headers: { "content-type": "text/html" } });
+    });
+    await db.execute(sql`insert into company_profiles (domain,status) values ('brand.ir','pending')`);
+    await enrichDomain(deps, "brand.ir", "برند");
+    const p = await waitProfile("brand.ir");
+    expect(urls.filter((url) => url.includes("brand.ir"))).toEqual(["https://brand.ir/", "https://brand.ir/contact"]);
+    expect(p).toMatchObject({
+      status: "done", summary: "تولید و فروش انواع محصولات چرمی در تهران",
+      phones: ["02112345678"], phoneSources: { "02112345678": "https://brand.ir/contact" },
+      addresses: [{ text: "تهران، میدان ونک، پلاک ۵", source: "https://brand.ir/contact" }],
+      socials: [{ platform: "bale", url: "https://ble.ir/brand" }],
+    });
   });
 
   it("reuses a fresh profile for the next request and records unreachable sites as failed", async () => {
