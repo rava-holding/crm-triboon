@@ -428,13 +428,14 @@ function NewRequestForm({ onDirty, onCancel }: { onDirty: (d: boolean) => void; 
   };
   const suggestCtl = useRequestCatalogSuggest({
     title, setTitle, kind, setKind, categoryId, setCategoryId, picked, setPicked, pinCategoryOption, toast,
+    initialProductManual: !!saved?.products?.length, initialCategoryManual: !!saved?.categoryId,
   });
 
   const addProposal = useMutation({
     mutationFn: (p: { name: string; categoryId: number | null }) => api<ProductLite>("/catalog/products", { method: "POST", body: { name: p.name, categoryId: p.categoryId } }),
     onSuccess: (prod) => {
       suggestCtl.pickProducts([...picked.filter((x) => x.id !== prod.id), prod]);
-      if (ops && !categoryId && prod.categoryId != null) setCategoryId(String(prod.categoryId));
+      if (ops && !categoryId && prod.categoryId != null) suggestCtl.onCategoryChange(String(prod.categoryId));
       suggestCtl.setProposal(null);
       toast(`«${prod.name}» به کاتالوگ اضافه و انتخاب شد`, "success");
     },
@@ -460,7 +461,7 @@ function NewRequestForm({ onDirty, onCancel }: { onDirty: (d: boolean) => void; 
     staleTime: 10 * 60_000,
   });
   const categoryRows = useMemo(() => {
-    const cats = [...(filters.data?.categories ?? catalogCats.data ?? [])];
+    const cats = [...(catalogCats.data ?? filters.data?.categories ?? [])];
     if (pinnedCategory && !cats.some((c) => String(c.id) === pinnedCategory.value)) {
       const parts = pinnedCategory.label.split(" › ");
       cats.push({ id: Number(pinnedCategory.value), name: parts[parts.length - 1] ?? pinnedCategory.label, parentId: null });
@@ -512,13 +513,14 @@ function NewRequestForm({ onDirty, onCancel }: { onDirty: (d: boolean) => void; 
     suggestCtl.pickProducts(list);
     setDup(null);
     const first = list[0];
-    if (first && (!title.trim() || title === lastPickedName)) { setTitle(first.name); setLastPickedName(first.name); }
+    if (first && (!title.trim() || title === lastPickedName)) { suggestCtl.onTitleChange(first.name); setLastPickedName(first.name); }
     const cat = list.find((p) => p.categoryId != null)?.categoryId;
-    if (cat != null && !categoryId) setCategoryId(String(cat));
+    if (cat != null && !categoryId) suggestCtl.onCategoryChange(String(cat));
   };
 
   const submit = (e: React.FormEvent, allowDuplicate = false) => {
     e.preventDefault();
+    if (suggestCtl.isAnalyzing || create.isPending || title.trim().length < 2) return;
     setErr(null);
     const catNum = categoryId ? Number(categoryId) : null;
     create.mutate({
@@ -533,7 +535,7 @@ function NewRequestForm({ onDirty, onCancel }: { onDirty: (d: boolean) => void; 
   };
 
   const subtitle = ops
-    ? "نیاز را ثبت کنید تا در «کشف تأمین‌کننده» برایش تأمین‌کننده پیدا و به پایپ‌لاین اضافه شود."
+    ? "با نام کالا یا خدمت شروع کنید. سایر جزئیات اختیاری‌اند."
     : "نیاز برای سازمان شما ثبت می‌شود و تیم تهاتر تأمین‌کننده را پیدا می‌کند.";
 
   return (
@@ -545,8 +547,8 @@ function NewRequestForm({ onDirty, onCancel }: { onDirty: (d: boolean) => void; 
         onClose={onCancel}
         footer={(
           <FormActions fixed>
-            <button type="submit" data-testid="request-form-submit" disabled={create.isPending || title.trim().length < 2} className="btn-triboon min-h-11 flex-1 justify-center py-2.5 text-[12.5px] disabled:opacity-50 sm:py-3 sm:text-[13px]">
-              {create.isPending ? "در حال ثبت…" : "ثبت نیاز"}
+            <button type="submit" data-testid="request-form-submit" disabled={create.isPending || suggestCtl.isAnalyzing || title.trim().length < 2} className="btn-triboon min-h-11 flex-1 justify-center py-2.5 text-[12.5px] disabled:opacity-50 sm:py-3 sm:text-[13px]">
+              {create.isPending ? "در حال ثبت…" : suggestCtl.isAnalyzing ? "در حال تحلیل…" : "ثبت نیاز"}
             </button>
             <button type="button" onClick={onCancel} className="btn-ghost min-h-11 flex-1 px-4 py-2.5 text-[12px] sm:max-w-[9.5rem] sm:flex-none">انصراف</button>
           </FormActions>

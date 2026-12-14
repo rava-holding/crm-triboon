@@ -1,10 +1,10 @@
-import { ChevronDown, FileText, Package, ShoppingBag } from "lucide-react";
+import { ChevronDown, ShoppingBag } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import {
   PRIORITIES, PRIORITY_LABELS, REQUEST_KINDS, REQUEST_KIND_LABELS, tehranIsoDate,
   type Priority, type Purpose, type PurposeDto, type RequestKind,
 } from "@triboon/shared";
-import { MIN_SUGGEST_TITLE, type useRequestCatalogSuggest } from "../lib/use-request-catalog-suggest";
+import { type useRequestCatalogSuggest } from "../lib/use-request-catalog-suggest";
 import { ProductCategoryPick, ProductPicker, type ProductLite } from "./CatalogParts";
 import { CategoryTreePicker, type CategoryFlat } from "./CategoryTreePicker";
 import { CategoryProposalCard, PickSourceBadge, ProductProposalCard, RequestSuggestStatus } from "./RequestSuggestPanel";
@@ -133,18 +133,6 @@ export function RequestNeedFormFields({
   globalError?: ApiError | null;
   restoredBanner?: ReactNode;
 }) {
-  const titleHint = suggestCtl.suggest.isPending
-    ? undefined
-    : suggestCtl.suggestFailed
-      ? undefined
-      : suggestCtl.titleReady && suggestCtl.aiNote
-        ? "پیشنهاد هوشمند اعمال شد؛ با ویرایش عنوان دوباره پاک می‌شود"
-        : title.trim().length > 0 && title.trim().length < MIN_SUGGEST_TITLE
-          ? `حداقل ${MIN_SUGGEST_TITLE} حرف برای پیشنهاد خودکار`
-          : title.trim().length >= MIN_SUGGEST_TITLE
-            ? "با خروج از فیلد پیشنهاد سریع (محلی) اجرا می‌شود؛ برای تحلیل با مدل پنل، «پیشنهاد هوشمند» را بزنید"
-            : undefined;
-
   const dueShortcuts = [["7", "تا یک هفته"], ["14", "تا دو هفته"], ["30", "تا یک ماه"]].map(([n, label]) => ({
     value: n,
     label,
@@ -162,39 +150,28 @@ export function RequestNeedFormFields({
   return (
     <div className="space-y-4">
       {restoredBanner}
-      <FormSection title="نوع و عنوان نیاز" subtitle="نوع نیاز به پیشنهاد هوشمند کمک می‌کند؛ عنوان محور اصلی فرم است.">
-        <Field label="نوع نیاز" hint="برای تفکیک کالا، خدمت و …">
-          <ChipChoice
-            value={kind}
-            onChange={(v) => suggestCtl.onKindChange(v as RequestKind | "")}
-            ariaLabel="نوع نیاز"
-            allowClear
-            options={REQUEST_KINDS.map((k) => ({ value: k, label: REQUEST_KIND_LABELS[k] }))}
-          />
-        </Field>
-        <div className="mt-3">
-        <Field label="نام کالا یا خدمت" required error={titleError} hint={titleHint}>
+      <section className="space-y-3">
+        <Field label="نام کالا یا خدمت" required error={titleError}>
           <input
             data-testid="request-form-title"
             value={title}
             onChange={(e) => suggestCtl.onTitleChange(e.target.value)}
             onBlur={suggestCtl.onTitleBlur}
             className="field text-[13px] font-bold"
-            placeholder="مثلاً: لیوان یکبارمصرف"
+            placeholder="مثلاً جعبه مقوایی"
             autoFocus={mode === "create"}
           />
-          <RequestSuggestStatus
-            titleLen={title.trim().length}
-            suggest={suggestCtl.suggest}
-            suggestFailed={suggestCtl.suggestFailed}
-            failReason={suggestCtl.failReason}
-            aiNote={suggestCtl.aiNote}
-            titleReady={suggestCtl.titleReady}
-            onRetry={() => suggestCtl.runSuggest(false, { force: true, forceAi: true })}
-          />
         </Field>
-        </div>
-        <div className="mt-3">
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label="نوع نیاز" hint="برای تفکیک کالا، خدمت و …">
+            <ChipChoice
+              value={kind}
+              onChange={(v) => suggestCtl.onKindChange(v as RequestKind | "")}
+              ariaLabel="نوع نیاز"
+              allowClear
+              options={REQUEST_KINDS.map((k) => ({ value: k, label: REQUEST_KIND_LABELS[k] }))}
+            />
+          </Field>
           <Field label="اولویت">
             <ChipChoice
               value={priority}
@@ -205,12 +182,14 @@ export function RequestNeedFormFields({
             />
           </Field>
         </div>
-      </FormSection>
+      </section>
 
-      <FormSection title="کاتالوگ و دسته‌بندی" subtitle="محصول و دسته به تطابق تأمین‌کننده کمک می‌کند؛ همه اختیاری‌اند." icon={<Package size={16} />}>
+      <section aria-label="تحلیل هوشمند" className="rounded-2xl border border-vio/20 bg-vio/5 p-3.5 sm:p-4">
+        <RequestSuggestStatus ctl={suggestCtl} />
         <div className={`grid gap-3 ${ops ? "lg:grid-cols-2" : ""}`}>
           {(ops || picked.length > 0) && (
-            <Field label="محصولات" tip="از کاتالوگ انتخاب کنید تا تأمین‌کننده‌های مرتبط دقیق‌تر پیدا شوند." hint="اختیاری · چند محصول" optional>
+            <Field label="محصولات" tip="از کاتالوگ انتخاب کنید تا تأمین‌کننده‌های مرتبط دقیق‌تر پیدا شوند.">
+              {picked.length > 0 && <div className="mb-1.5"><PickSourceBadge source={suggestCtl.aiSuggestedProductIds.length ? "ai" : "manual"} /></div>}
               {ops ? (
                 <>
                   <ProductPicker value={picked} onChange={onPickProducts} />
@@ -238,12 +217,9 @@ export function RequestNeedFormFields({
           <Field
             label="دستهٔ نیاز"
             tip="با انتخاب محصول خودکار پر می‌شود."
-            hint={suggestCtl.acceptedNewCategory ? `دستهٔ جدید «${suggestCtl.acceptedNewCategory.name}» هنگام ${mode === "create" ? "ثبت" : "ذخیره"} در کاتالوگ ذخیره می‌شود` : "اختیاری"}
-            optional
+            hint={suggestCtl.acceptedNewCategory ? `دستهٔ جدید «${suggestCtl.acceptedNewCategory.name}» هنگام ${mode === "create" ? "ثبت" : "ذخیره"} در کاتالوگ ذخیره می‌شود` : undefined}
           >
-            <div className="mb-1.5 flex flex-wrap items-center gap-2">
-              <PickSourceBadge source={catSource} />
-            </div>
+            {catSource && <div className="mb-1.5"><PickSourceBadge source={catSource} /></div>}
             <CategoryTreePicker
               categories={categories}
               value={categoryId}
@@ -264,14 +240,12 @@ export function RequestNeedFormFields({
             )}
           </Field>
         </div>
-        {picked.length > 0 && (
-          <p className="mt-2 text-[10.5px] font-bold leading-5 text-mist">
-            عنوان نیاز را دقیق بنویسید؛ کشف با عنوان و سپس نام محصولات جست‌وجو می‌کند.
-          </p>
-        )}
+      </section>
+
+      <FormSection title="خرید و تحویل" icon={<ShoppingBag size={16} />}>
         {ops && (
-          <div className="mt-3">
-          <Field label="شرکت درخواست‌دهنده" hint="اختیاری" optional>
+          <div className="mb-3">
+          <Field label="شرکت درخواست‌دهنده">
             <Combobox
               value={orgId}
               onChange={onOrgChange}
@@ -285,19 +259,16 @@ export function RequestNeedFormFields({
           </Field>
           </div>
         )}
-      </FormSection>
-
-      <FormSection title="خرید و تحویل" subtitle="مقدار، بودجه و مهلت — برای برآورد و هماهنگی با تأمین‌کننده." icon={<ShoppingBag size={16} />}>
         <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="مقدار / حجم" hint="اختیاری" optional>
+          <Field label="مقدار / حجم">
             <input value={qty} onChange={(e) => onQtyChange(e.target.value)} className="field" placeholder="مثلاً ۱۲ عدد" />
           </Field>
-          <Field label="ارزش برآوردی (تومان)" hint="اختیاری" optional error={globalError?.fields?.estimatedValue}>
+          <Field label="ارزش برآوردی (تومان)" error={globalError?.fields?.estimatedValue}>
             <MoneyInput value={value} onChange={(e) => onValueChange(e.target.value)} onPick={(d) => onValueChange(d)} placeholder="۴۵۰٬۰۰۰٬۰۰۰" />
           </Field>
         </div>
         <div className="mt-3 grid gap-3 sm:grid-cols-2">
-          <Field label="مهلت تحویل" hint="اختیاری" optional error={globalError?.fields?.dueDate}>
+          <Field label="مهلت تحویل" error={globalError?.fields?.dueDate}>
             <JalaliDateInput value={dueDate} onChange={onDueDateChange} showPeriod={false} />
           </Field>
           <div>
@@ -313,16 +284,9 @@ export function RequestNeedFormFields({
         </div>
       </FormSection>
 
-      <FormSection
-        title="توضیحات و مشخصات نیاز"
-        subtitle="برای جست‌وجو و امتیازدهی کشف مهم است؛ هرچه دقیق‌تر، نتیجهٔ بهتری می‌گیرید."
-        icon={<FileText size={16} />}
-      >
         <Field
           label="توضیحات و مشخصات"
           tip="برند، مدل، ابعاد، شرایط تحویل و هر جزئیاتی که به تطابق تأمین‌کننده کمک می‌کند."
-          hint="برای موتور کشف بسیار مؤثر است"
-          optional
           error={globalError?.fields?.description}
         >
           <textarea
@@ -335,11 +299,10 @@ export function RequestNeedFormFields({
             placeholder="مثلاً: برند مدنظر، تعداد رنگ، استاندارد بسته‌بندی، محدودیت زمانی تحویل"
           />
         </Field>
-      </FormSection>
 
       <CollapsibleExtras>
         {mode === "create" && purposes && onPurposePick && setNewPurpose && onAddPurpose && (
-          <Field label="هدف" hint="اختیاری" optional>
+          <Field label="هدف">
             {(() => {
               const all = purposes;
               const open = newPurpose !== null;
@@ -382,10 +345,10 @@ export function RequestNeedFormFields({
           </Field>
         )}
         <div className="grid items-start gap-4 sm:grid-cols-2">
-          <Field label="لینک کالا در سایت نمونه" tip="لینک نمونه از فروشگاه یا سایت مرجع." hint="اختیاری" optional>
+          <Field label="لینک کالا در سایت نمونه" tip="لینک نمونه از فروشگاه یا سایت مرجع.">
             <LinksEditor links={links} onChange={onLinksChange} />
           </Field>
-          <Field label={mode === "create" ? "عکس و فایل" : "پیوست‌ها"} hint="اختیاری" optional>
+          <Field label={mode === "create" ? "عکس و فایل" : "پیوست‌ها"}>
             {attachmentsExtra}
             {mode === "create" && (
               <>

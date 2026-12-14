@@ -1,61 +1,36 @@
 import { Loader2, Plus, RefreshCw, Sparkles } from "lucide-react";
 import { Link } from "react-router";
-import { faNum } from "@triboon/shared";
-import { MIN_SUGGEST_TITLE } from "../lib/use-request-catalog-suggest";
 import type { useRequestCatalogSuggest } from "../lib/use-request-catalog-suggest";
 
 type SuggestCtl = ReturnType<typeof useRequestCatalogSuggest>;
 
-export function RequestSuggestStatus({
-  titleLen,
-  suggest,
-  suggestFailed,
-  failReason,
-  aiNote,
-  titleReady,
-  onRetry,
-}: {
-  titleLen: number;
-  suggest: SuggestCtl["suggest"];
-  suggestFailed: boolean;
-  failReason?: string | null;
-  aiNote: string | null;
-  titleReady: boolean;
-  onRetry: () => void;
-}) {
-  const pending = suggest.isPending;
+export function RequestSuggestStatus({ ctl }: { ctl: SuggestCtl }) {
+  const { isAnalyzing, suggestFailed, failReason, titleReady, aiNote } = ctl;
   return (
-    <div
-      className="mt-2 min-h-[2.25rem] rounded-xl border border-navy/8 bg-surface/40 px-3 py-2"
-      data-testid="suggest-status"
-      aria-live="polite"
-      aria-busy={pending}
-    >
-      <div className="flex flex-wrap items-center gap-2">
-        <button
-          type="button"
-          data-testid="suggest-retry"
-          onClick={onRetry}
-          disabled={!titleReady || pending}
-          className="inline-flex items-center gap-1.5 rounded-full border border-mint/40 bg-mint/10 px-3 py-1 text-[11px] font-extrabold text-mint-deep transition hover:bg-mint/20 disabled:cursor-not-allowed disabled:opacity-50"
-        >
-          {pending ? <Loader2 size={12} className="animate-spin" /> : suggestFailed ? <RefreshCw size={12} /> : <Sparkles size={12} />}
-          {suggestFailed ? "تلاش دوباره" : pending ? "در حال پیشنهاد…" : "پیشنهاد هوشمند"}
-        </button>
-        {pending && <span className="text-[10.5px] font-bold text-mist">مدل پنل هوش مصنوعی محصول و دسته را از روی عنوان پر می‌کند…</span>}
-        {!pending && suggestFailed && (
-          <span className="text-[10.5px] font-bold leading-5 text-rose-deep">
-            {failReason || "پیشنهاد ناموفق بود؛ می‌توانید دستی ادامه دهید یا دوباره تلاش کنید."}
-            {failReason && /تنظیمات|پیکربندی|هم‌خوان/.test(failReason) ? (
-              <>{" "}<Link to="/settings/ai" className="font-extrabold underline">باز کردن پنل هوش مصنوعی</Link></>
-            ) : null}
-          </span>
-        )}
-        {!pending && !suggestFailed && aiNote && <span className="min-w-0 text-[10.5px] font-bold leading-5 text-mist">{aiNote}</span>}
-        {!pending && titleLen > 0 && titleLen < MIN_SUGGEST_TITLE && (
-          <span className="text-[10.5px] font-bold text-mist">حداقل {faNum(MIN_SUGGEST_TITLE)} حرف برای پیشنهاد خودکار</span>
-        )}
+    <div className="mb-3 flex items-start gap-2.5" data-testid="suggest-status">
+      <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-vio/10 text-vio">
+        {isAnalyzing ? <Loader2 size={18} className="animate-spin" /> : <Sparkles size={18} />}
+      </span>
+      <div className="min-w-0 flex-1">
+        <h4 className="text-[13px] font-black text-navy-deep">تحلیل هوشمند</h4>
+        <div role="status" aria-busy={isAnalyzing} className="mt-1 break-words text-[11.5px] font-medium leading-5 text-mist">
+          {isAnalyzing ? "در حال بررسی محصول و دسته…" : suggestFailed ? (
+            <span className="text-rose-deep">
+              {failReason || "نتیجه قطعی نبود. دستی انتخاب کنید یا دوباره تلاش کنید."}
+              {failReason && /تنظیمات|پیکربندی|هم‌خوان/.test(failReason) && (
+                <>{" "}<Link to="/settings/ai" className="underline">تنظیمات هوش مصنوعی</Link></>
+              )}
+            </span>
+          ) : aiNote || "محصول و دسته از روی عنوان تکمیل می‌شوند. می‌توانید آن‌ها را تغییر دهید."}
+        </div>
       </div>
+      {titleReady && (
+        <button type="button" data-testid="suggest-retry" disabled={isAnalyzing}
+          onClick={() => ctl.runSuggest(false, { force: true, forceAi: true })}
+          className="inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-xl border border-vio/20 bg-panel px-2.5 text-[11px] font-extrabold text-vio hover:bg-vio/10 disabled:opacity-50">
+          <RefreshCw size={13} /> {suggestFailed ? "تلاش دوباره" : "تحلیل دوباره"}
+        </button>
+      )}
     </div>
   );
 }

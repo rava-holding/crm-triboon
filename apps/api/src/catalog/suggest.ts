@@ -32,10 +32,12 @@ Rules:
 - Prefer existing catalog products and categories (ids provided). Iranian wording: only treat as the same product class when trade usage is equivalent (e.g. «کولر گازی» and «اسپلیت» for split AC; «داکت اسپلیت» is a subtype of اسپلیت). Do NOT equate different products (e.g. میکروفون vs اسپیکر، لپ‌تاپ vs تبلت، چاپ لیوان vs لیوان مصرفی).
 - Pick at most 3 products with confidence >= 0.4; use only productId values from the list.
 - categoryId must be an existing subcategory id when confident; null when unsure.
-- newProduct: only if NO catalog product fits — short generic Persian name (2-4 words), no brand/model/specs; pair with best subcategory id or null.
-- newCategory: only if NO existing category fits — short generic Persian subcategory name (2-4 words), parentId = existing top-level id or null for a new top; never invent numeric ids; never put brand/model in category names; avoid overly narrow or duplicate-sounding categories.
+- newProduct: only if NO catalog product fits — short generic Persian name (1-4 words), no brand/model/specs; pair with best subcategory id or null.
+- newCategory: only if NO existing category fits — short generic Persian subcategory name (1-4 words), parentId = existing top-level id or null for a new top; never invent numeric ids; never put brand/model in category names; avoid overly narrow or duplicate-sounding categories.
 - Set uncertain=true only when no catalog product fits (confidence >= 0.4) and the title is vague; if you picked existing products, uncertain=false and explain nuance in reason only.
 - When catalog products match, do not set newProduct; use their categoryId for categoryId when confident.
+- For clear needs always return BOTH a product and a category, using newProduct and/or newCategory if missing. A product category of 0 means unclassified. Keep matchedProductId when supplied and classify it.
+- Example: «جعبه» is a valid standalone product in «بسته‌بندی». Do not infer a specialized variant such as «جعبه پیتزا» without evidence.
 - Never output productId or categoryId that were not in the input lists.`;
 
 export type CategoryProposal = { name: string; parentId: number | null; parentName: string | null; uncertain?: boolean };
@@ -209,16 +211,6 @@ export function pickProductCandidates(prods: ProdRow[], title: string, limit = M
   return out.slice(0, limit);
 }
 
-function productsInCategory(prods: ProdRow[], categoryId: number, title: string): ProdRow[] {
-  return prods
-    .filter((p) => p.category_id === categoryId)
-    .map((p) => ({ p, s: scoreProduct(p, title) }))
-    .filter((x) => x.s >= 0.5)
-    .sort((a, b) => b.s - a.s || a.p.name.length - b.p.name.length)
-    .map((x) => x.p)
-    .slice(0, MAX_PRODUCTS);
-}
-
 function cleanGenericName(raw: string): string | null {
   const name = raw.replace(/\s+/g, " ").trim().slice(0, 80);
   if (name.length < 2) return null;
@@ -255,50 +247,19 @@ async function suggestForRequestInner(deps: AppDeps, input: { title: string; kin
 
   const skipLocal = input.forceAi === true;
   const exact = skipLocal ? [] : exactNameMatches(prods, input.title);
-  if (exact.length) {
-    const fromProduct = exact.find((p) => p.category_id != null)?.category_id ?? null;
-    const categoryId = resolveSuggestCategoryId(cats, input.title, fromProduct);
-    let picked = exact;
-    if (categoryId != null && categoryId !== fromProduct) {
-      const tKey = squashKey(input.title.trim());
-      const alt = prods.find((p) => p.category_id === categoryId && squashKey(p.name) === tKey);
-      if (alt) picked = [alt, ...exact.filter((p) => p.id !== alt.id)];
-    }
-    return suggestionFromProducts(cats, picked.slice(0, MAX_PRODUCTS), input.title, "تطابق مستقیم با نام محصول");
-  }
+  const sameName = exact.find((p) => squashKey(p.name) === squashKey(input.title));
+  const hits = sameName ? [sameName] : exact;
+  const local = hits.length ? suggestionFromProducts(cats, hits, input.title, "تطابق با کاتالوگ") : null;
+  if (local && local.categoryId != null) return local;
 
-  if (!skipLocal) {
-    const strong = catalogTitleStrongMatches(prods, input.title);
-    if (strong.length) {
-      return suggestionFromProducts(cats, strong, input.title, "نزدیک‌ترین محصول در کاتالوگ (عنوان کوتاه)");
-    }
-  }
-
+  // A shared keyword or a longer product name is evidence for the model, not an exact match.
   const localCat = skipLocal ? null : matchCategoryLocal(cats, input.title);
-  if (localCat && localCat.score >= MIN_CATEGORY_SCORE) {
-    const inCat = productsInCategory(prods, localCat.id, input.title);
-    if (inCat.length) {
-      return {
-        products: inCat.map((p) => ({ id: p.id, name: p.name, categoryId: p.category_id })),
-        categoryId: localCat.id,
-        categoryName: categoryDisplayName(cats, localCat.id),
-        reason: localCat.reason,
-      };
-    }
-    const gapName = cleanGenericName(input.title.trim());
-    if (gapName) {
-      return {
-        products: [],
-        proposal: { name: gapName, categoryId: localCat.id, categoryName: categoryDisplayName(cats, localCat.id) },
-        categoryId: localCat.id,
-        categoryName: categoryDisplayName(cats, localCat.id),
-        reason: localCat.reason,
-        uncertain: true,
-      };
-    }
+  if (!(await aiConfig(deps))) {
+    if (local) return local;
+    const strong = skipLocal ? [] : catalogTitleStrongMatches(prods, input.title);
+    if (strong.length) return suggestionFromProducts(cats, strong, input.title, "نزدیک‌ترین محصول در کاتالوگ");
+    return localCat ? { products: [], categoryId: localCat.id, categoryName: categoryDisplayName(cats, localCat.id), reason: localCat.reason } : null;
   }
-
-  if (!(await aiConfig(deps))) return null;
 
   const validProducts = new Map(prods.map((p) => [p.id, p]));
   const validCats = new Set(cats.map((c) => c.id));
@@ -314,6 +275,7 @@ async function suggestForRequestInner(deps: AppDeps, input: { title: string; kin
       request: { title: input.title.slice(0, 200), kind: input.kind ? KIND_TEXT[input.kind] : undefined },
       topCategories: tops,
       subCategories: subs,
+      matchedProductId: sameName?.id,
       localCategoryHint: localHint,
       products: candidates.map((p) => [p.id, p.name, p.category_id ?? 0]),
     }), {
@@ -324,18 +286,10 @@ async function suggestForRequestInner(deps: AppDeps, input: { title: string; kin
     }));
   } catch (e) {
     const why = e instanceof Error ? e.message : "پیشنهاد هوش مصنوعی ناموفق بود";
-    const name = cleanGenericName(input.title) ?? input.title.trim().slice(0, 80);
-    return {
-      proposal: name.length >= 2 ? { name, categoryId: null, categoryName: null } : null,
-      products: [],
-      categoryId: null,
-      categoryName: null,
-      reason: why,
-      uncertain: true,
-    };
+    return { products: local?.products ?? [], categoryId: null, categoryName: null, reason: why, uncertain: true };
   }
 
-  const r = reply as {
+  const r = (reply ?? {}) as {
     products?: { productId?: unknown; confidence?: unknown }[];
     categoryId?: unknown;
     reason?: unknown;
@@ -343,27 +297,25 @@ async function suggestForRequestInner(deps: AppDeps, input: { title: string; kin
     newProduct?: { name?: unknown; categoryId?: unknown } | null;
     newCategory?: { name?: unknown; parentId?: unknown } | null;
   };
-  const uncertain = r.uncertain === true;
+  const uncertain = r.uncertain !== false || !Array.isArray(r.products);
 
-  const chosen = [...new Map((r.products ?? [])
-    .filter((x): x is { productId: number; confidence: number } => Number.isInteger(x.productId) && validProducts.has(x.productId as number) && typeof x.confidence === "number" && x.confidence >= MIN_CONFIDENCE)
+  const chosen = [...new Map((Array.isArray(r.products) ? r.products : [])
+    .filter((x): x is { productId: number; confidence: number } => Number.isInteger(x?.productId) && validProducts.has(x.productId as number) && typeof x.confidence === "number" && x.confidence >= MIN_CONFIDENCE && x.confidence <= 1)
     .map((x) => [x.productId, x])).values()].slice(0, MAX_PRODUCTS);
-  let products = chosen.map((x) => { const p = validProducts.get(x.productId)!; return { id: p.id, name: p.name, categoryId: p.category_id }; });
+  let products = local?.products ?? chosen.map((x) => { const p = validProducts.get(x.productId)!; return { id: p.id, name: p.name, categoryId: p.category_id }; });
 
   let categoryId: number | null = null;
   if (Number.isInteger(r.categoryId) && validCats.has(r.categoryId as number)) {
     categoryId = r.categoryId as number;
-  } else if (localCat && localCat.score >= MIN_CATEGORY_SCORE) {
+  } else if (localCat && !r.newCategory && !uncertain) {
     categoryId = localCat.id;
   } else {
     categoryId = products.find((p) => p.categoryId != null)?.categoryId ?? null;
   }
 
   let proposal: CatalogProposal | null = null;
-  const fromTitle = input.title.split(/\s+/).filter((w) => w.length >= 2 && !/[0-9۰-۹٠-٩]/.test(w)).slice(0, 4).join(" ");
-  const np = r.newProduct && typeof r.newProduct.name === "string" && r.newProduct.name.trim()
-    ? r.newProduct
-    : (!products.length && fromTitle ? { name: fromTitle, categoryId: categoryId } : null);
+  const np = r.newProduct ?? (!uncertain && !r.products?.length && (r.newCategory || categoryId)
+    ? { name: input.title, categoryId } : null);
   if (!products.length && np && typeof np.name === "string") {
     const name = cleanGenericName(np.name);
     if (name) {
@@ -374,7 +326,7 @@ async function suggestForRequestInner(deps: AppDeps, input: { title: string; kin
       else products = [{ id: dup.id, name: dup.name, categoryId: dup.category_id }];
     }
   }
-  if (products.length) proposal = null;
+  categoryId = proposal?.categoryId ?? categoryId;
 
   let categoryProposal: CategoryProposal | null = null;
   const built = buildCategoryProposal(cats, r.newCategory, uncertain);
@@ -388,17 +340,22 @@ async function suggestForRequestInner(deps: AppDeps, input: { title: string; kin
   }
 
   const fromProducts = products.find((p) => p.categoryId != null)?.categoryId ?? null;
-  const partialCatalog = products.length > 0;
-  const effectiveUncertain = uncertain && !partialCatalog;
-  const finalCategoryId = fromProducts ?? (effectiveUncertain ? null : categoryId);
+  const effectiveUncertain = uncertain || (!products.length && !proposal);
+  if (effectiveUncertain) {
+    return {
+      products: local?.products ?? [], categoryId: null, categoryName: null, uncertain: true,
+      reason: typeof r.reason === "string" ? r.reason.slice(0, 200) : "عنوان را دقیق‌تر بنویسید یا دستی انتخاب کنید.",
+    };
+  }
+  const finalCategoryId = fromProducts ?? categoryId;
   return {
     proposal,
     categoryProposal,
     products,
     categoryId: finalCategoryId,
     categoryName: categoryDisplayName(cats, finalCategoryId),
-    reason: typeof r.reason === "string" && r.reason.trim() ? r.reason.trim().slice(0, 200) : (localCat && !effectiveUncertain ? localCat.reason : null),
-    uncertain: effectiveUncertain || undefined,
+    reason: typeof r.reason === "string" && r.reason.trim() ? r.reason.trim().slice(0, 200) : (localCat ? localCat.reason : null),
+
   };
 }
 
@@ -411,7 +368,7 @@ export async function suggestForRequest(
   input: { title: string; kind?: RequestKind | null; attempt?: number; forceAi?: boolean },
   opts?: { actorId?: string },
 ): Promise<CatalogSuggestion | null> {
-  const key = `${squashKey(input.title.trim())}\0${input.kind ?? ""}\0${input.attempt ?? 0}\0${input.forceAi ? "ai" : "auto"}`;
+  const key = `${opts?.actorId ? "write" : "preview"}\0${squashKey(input.title.trim())}\0${input.kind ?? ""}\0${input.attempt ?? 0}\0${input.forceAi ? "ai" : "auto"}`;
   const cached = suggestCache.get(key);
   if (cached && Date.now() - cached.at < SUGGEST_CACHE_TTL_MS) return cached.value;
   const inflight = suggestInflight.get(key);
@@ -420,7 +377,7 @@ export async function suggestForRequest(
   const run = suggestForRequestInner(deps, input).then(async (value) => {
     let out = value;
     if (out && opts?.actorId) out = await materializeCatalogSuggestion(deps, out, input.title, opts.actorId);
-    if (!out?.uncertain) suggestCache.set(key, { at: Date.now(), value: out });
+    if (out?.products.length && out.categoryId != null && !out.uncertain) suggestCache.set(key, { at: Date.now(), value: out });
     return out;
   }).finally(() => { suggestInflight.delete(key); });
   suggestInflight.set(key, run);

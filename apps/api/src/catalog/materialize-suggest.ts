@@ -1,4 +1,6 @@
-import { sql } from "drizzle-orm";
+import { squashKey } from "@triboon/shared";
+import { products as catalogProducts } from "../db/schema";
+import { and, eq, isNull, sql } from "drizzle-orm";
 import type { AppDeps } from "../context";
 import { audit } from "../lib/audit";
 import { findOrCreateCategory } from "./category-resolve";
@@ -18,14 +20,6 @@ function categoryDisplayName(cats: CatRow[], id: number | null): string | null {
   return c.name;
 }
 
-function cleanGenericName(raw: string): string | null {
-  const name = raw.replace(/\s+/g, " ").trim().slice(0, 80);
-  if (name.length < 2) return null;
-  if (/[0-9۰-۹٠-٩]{3,}/.test(name)) return null;
-  if (name.split(/\s+/).length > 5) return null;
-  return name;
-}
-
 /**
  * پیشنهاد بدون محصول/دستهٔ موجود را در کاتالوگ ثبت می‌کند تا فرم نیاز خطای «در فهرست نیست» ندهد.
  */
@@ -38,55 +32,44 @@ export async function materializeCatalogSuggestion(
   const { db } = deps;
   let categoryId = s.categoryId;
   let products = [...s.products];
-  let proposal = s.proposal ?? null;
-  const categoryProposal = s.categoryProposal ?? null;
+  const { proposal, categoryProposal } = s;
+  if (s.uncertain || (!products.length && !proposal)) return s;
+  if (products.length && products.every((p) => p.categoryId != null)) return s;
 
-  const needsWrite = Boolean(categoryProposal?.name?.trim() || (!products.length && (proposal?.name?.trim() || cleanGenericName(title))));
-  if (needsWrite) {
-    await db.transaction(async (tx) => {
-      if (categoryProposal?.name?.trim()) {
-        const cat = await findOrCreateCategory(tx, { name: categoryProposal.name.trim(), parentId: categoryProposal.parentId });
-        if (!categoryId) categoryId = cat.id;
-        if (!cat.existing) {
-          await audit(tx, { actorId, action: "create", entity: "category", entityId: String(cat.id), after: { name: cat.name, parentId: cat.parentId, via: "suggest" } });
-        }
+  await db.transaction(async (tx) => {
+    if (!categoryId && categoryProposal) {
+      const cat = await findOrCreateCategory(tx, categoryProposal);
+      categoryId = cat.id;
+      if (!cat.existing) {
+        await audit(tx, { actorId, action: "create", entity: "category", entityId: String(cat.id), after: { name: cat.name, parentId: cat.parentId, via: "suggest" } });
       }
-
-      if (!products.length) {
-        const fromTitle = title.split(/\s+/).filter((w) => w.length >= 2 && !/[0-9۰-۹٠-٩]/.test(w)).slice(0, 4).join(" ");
-        const productName = proposal?.name?.trim() || cleanGenericName(fromTitle) || cleanGenericName(title.trim());
-        const cid = proposal?.categoryId ?? categoryId ?? null;
-        if (productName) {
-          const prod = await findOrCreateProduct(tx, { name: productName, categoryId: cid });
-          products = [{ id: prod.id, name: prod.name, categoryId: prod.categoryId }];
-          if (!categoryId && prod.categoryId != null) categoryId = prod.categoryId;
-          if (!prod.existing) {
-            await audit(tx, { actorId, action: "create", entity: "product", entityId: String(prod.id), after: { name: prod.name, categoryId: prod.categoryId, via: "suggest" } });
-          }
-          proposal = null;
-        }
+    }
+    if (!products.length && proposal) {
+      const prod = await findOrCreateProduct(tx, { name: proposal.name, categoryId });
+      products = [{ id: prod.id, name: prod.name, categoryId: prod.categoryId }];
+      if (!prod.existing) {
+        await audit(tx, { actorId, action: "create", entity: "product", entityId: String(prod.id), after: { name: prod.name, categoryId: prod.categoryId, via: "suggest" } });
       }
-    });
-  }
+    }
+    // Never reclassify a related product, or overwrite a concurrent manual edit.
+    const [item] = products;
+    if (categoryId && products.length === 1 && item.categoryId == null && squashKey(item.name) === squashKey(proposal?.name ?? title)) {
+      const [updated] = await tx.update(catalogProducts).set({ categoryId })
+        .where(and(eq(catalogProducts.id, item.id), isNull(catalogProducts.categoryId))).returning();
+      if (updated) {
+        await audit(tx, { actorId, action: "update", entity: "product", entityId: String(item.id), after: { categoryId, via: "suggest" } });
+      }
+      const current = updated ?? (await tx.select().from(catalogProducts).where(eq(catalogProducts.id, item.id)))[0];
+      if (current) products = [{ ...item, categoryId: current.categoryId }];
+    }
+  });
 
-  const needsPersist = (s.proposal || s.categoryProposal) && (products.length > 0 || categoryId != null);
-  const resolved = products.length > 0 || categoryId != null;
-  if (!resolved && !needsPersist) return s;
-
-  const cats = await db.execute<CatRow>(sql`select id, name, parent_id from categories order by sort_order, id`);
   const finalCategoryId = products.find((p) => p.categoryId != null)?.categoryId ?? categoryId;
-  const reason =
-    s.reason && resolved && s.uncertain
-      ? s.reason.replace(/اما محصولی از این نوع در فهرست موجود نیست\.?/, "محصول مرتبط در کاتالوگ ثبت شد.")
-      : s.reason;
-
+  const cats = await db.execute<CatRow>(sql`select id, name, parent_id from categories order by sort_order, id`);
   return {
     products,
     categoryId: finalCategoryId,
     categoryName: categoryDisplayName(cats, finalCategoryId),
-    reason: reason ?? (products.length ? "محصول و دسته در کاتالوگ ثبت شد" : null),
-    uncertain: undefined,
-    proposal: null,
-    categoryProposal: null,
+    reason: s.reason,
   };
 }
