@@ -92,7 +92,7 @@ function Row({ label, field, children, hint, compact }: { label: string; field?:
         </div>
       </div>
       {!compact && note ? (
-        <p className="mt-0.5 text-[9px] font-bold leading-4 text-mist/90">
+        <p className="mt-0.5 text-[9px] font-bold leading-4 text-mist">
           <span className="text-vio/80">[{KIND_LABEL[kind]}]</span> {note}
         </p>
       ) : null}
@@ -132,7 +132,7 @@ function BrokenLinkCheckBlock({ check }: { check: SeoBrokenLinkCheckField }) {
           <span className="mr-1 text-[9px] font-bold text-mist"> (صفر یعنی در این نمونه خرابی ندیدیم، نه تضمین کل سایت)</span>
         )}
       </Row>
-      <p className="text-[9.5px] font-bold leading-4 text-mist/90">{v.sampleNote}</p>
+      <p className="text-[9.5px] font-bold leading-4 text-mist">{v.sampleNote}</p>
       {v.probes.length > 0 && (
         <ul className="space-y-2 text-[9.5px] font-bold text-navy/90">
           {v.probes.map((p) => (
@@ -589,7 +589,7 @@ export function SeoAnalysisPanel({
         ) : (
           <ul className="flex flex-wrap gap-1.5 py-2">
             {report.technologies.value!.map((t) => (
-              <li key={t.name} className="rounded-md bg-white px-2 py-0.5 text-[10px] font-extrabold text-navy">
+              <li key={t.name} className="rounded-md bg-panel px-2 py-0.5 text-[10px] font-extrabold text-navy">
                 {t.name} <span className="text-mist">({t.category})</span>
               </li>
             ))}

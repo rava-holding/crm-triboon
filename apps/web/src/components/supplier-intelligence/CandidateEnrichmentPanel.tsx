@@ -60,30 +60,30 @@ export function CandidateEnrichmentPanel({ requestId, candidateId }: { requestId
       </p>
     );
   }
-  if (status.isError || !plan) return null;
+  if (status.isError || !plan?.sections.length) return null;
 
   const busy = !!activeRunId;
   const completeN = plan.sections.filter((s) => s.completeness === "complete").length;
   const totalN = plan.sections.length;
 
   return (
-    <section className="rounded-xl border border-navy/8 bg-panel/50 px-3 py-2.5" aria-label="تکمیل خودکار اطلاعات">
+    <section className="rounded-xl border border-navy/8 bg-panel/50 px-3 py-2.5" aria-label="وضعیت بررسی‌ها">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-[10.5px] font-black text-navy-deep">
-          تکمیل خودکار
+        <p className="text-[13px] font-black text-navy-deep">
+          وضعیت بررسی‌ها
           <span className="ms-1.5 font-bold text-mist">
             {faNum(completeN)}/{faNum(totalN)} بخش
           </span>
         </p>
         {busy ? (
-          <span className="inline-flex items-center gap-1 text-[9.5px] font-extrabold text-vio">
+          <span className="inline-flex items-center gap-1 text-[11px] font-extrabold text-vio">
             <Loader2 size={11} className="animate-spin" />
             {activeRunId ? `در حال اجرا (#${faNum(activeRunId)})` : "در صف…"}
           </span>
         ) : completeN >= totalN ? (
           <Chip tone="growth">کامل</Chip>
         ) : (
-          <span className="text-[9.5px] font-bold text-mist">تحلیل سئو خودکار نیست؛ از دکمهٔ روی کارت شروع می‌شود</span>
+          <span className="text-[11px] font-bold text-mist">برای شروع تحلیل سئو، دکمهٔ روی کارت را بزنید.</span>
         )}
       </div>
       <ul className="mt-2 grid gap-1 sm:grid-cols-2">
@@ -94,7 +94,7 @@ export function CandidateEnrichmentPanel({ requestId, candidateId }: { requestId
           const runState = checkpoint?.status ?? live?.status;
           const running = runState === "queued" || runState === "running";
           return (
-            <li key={s.id} className="flex items-center justify-between gap-2 rounded-lg bg-surface/60 px-2 py-1 text-[9.5px] font-bold">
+            <li key={s.id} className="flex items-center justify-between gap-2 rounded-lg bg-surface/60 px-2 py-1 text-[11px] font-bold">
               <span className="min-w-0 truncate text-navy-deep">{s.label}</span>
               <span className="flex shrink-0 items-center gap-1">
                 {running ? <Loader2 size={10} className="animate-spin text-vio" /> : null}

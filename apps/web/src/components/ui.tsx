@@ -319,7 +319,17 @@ export function DetailModeToggle() {
 /* ---------- کشو (Drawer) — بسته به ترجیح کاربر مودال هم می‌شود ---------- */
 export function Drawer({ open, onClose, children, wide = false, profile = false }: { open: boolean; onClose: () => void; children: ReactNode; wide?: boolean; /** ~640px supplier intelligence */ profile?: boolean }) {
   const mode = useDetailMode();
-  useLayer(open, onClose);
+  const panel = useRef<HTMLDivElement>(null);
+  useLayer(open, onClose, profile ? panel : undefined);
+  useEffect(() => {
+    if (!profile || !open) return;
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => { document.body.style.overflow = previous; };
+  }, [open, profile]);
+  const profileProps = profile ? {
+    ref: panel, role: "dialog", "aria-modal": true, "aria-label": "جزئیات تأمین‌کننده", tabIndex: -1,
+  } : {};
   if (mode === "modal") {
     return (
       <AnimatePresence>
@@ -330,9 +340,10 @@ export function Drawer({ open, onClose, children, wide = false, profile = false 
             onMouseDown={(e) => e.target === e.currentTarget && onClose()}
           >
             <motion.div
+              {...profileProps}
               initial={{ opacity: 0, y: 40, scale: 0.97 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 30, scale: 0.97 }}
               transition={{ type: "spring", stiffness: 340, damping: 32 }}
-              className={`flex max-h-[90dvh] w-full flex-col overflow-hidden rounded-t-3xl bg-ink shadow-2xl sm:rounded-3xl sm:border sm:border-navy/10 ${wide ? "sm:max-w-[min(1120px,95vw)]" : "sm:max-w-2xl"}`}
+              className={`flex max-h-[90dvh] w-full flex-col overflow-hidden rounded-t-3xl bg-ink shadow-2xl sm:rounded-3xl sm:border sm:border-navy/10 ${profile ? "h-[min(90dvh,50rem)] outline-none sm:max-w-3xl" : wide ? "sm:max-w-[min(1120px,95vw)]" : "sm:max-w-2xl"}`}
             >
               {children}
             </motion.div>
@@ -351,11 +362,12 @@ export function Drawer({ open, onClose, children, wide = false, profile = false 
             onClick={onClose}
           />
           <motion.aside
+            {...profileProps}
             initial={{ x: "100%", y: 0 }}
             animate={{ x: 0, y: 0 }}
             exit={{ x: "100%", y: 0 }}
             transition={{ type: "spring", stiffness: 320, damping: 34 }}
-            className={`fixed inset-y-0 start-0 z-[86] flex w-full flex-col overflow-hidden bg-ink shadow-2xl sm:border-e sm:border-navy/10 max-sm:inset-x-0 max-sm:top-10 max-sm:rounded-t-3xl max-sm:pb-[env(safe-area-inset-bottom)] ${profile ? "max-w-[min(680px,100vw)]" : "max-w-[min(480px,100vw)]"}`}
+            className={`fixed inset-y-0 start-0 z-[86] flex w-full flex-col overflow-hidden bg-ink shadow-2xl sm:border-e sm:border-navy/10 max-sm:inset-x-0 max-sm:top-10 max-sm:rounded-t-3xl max-sm:pb-[env(safe-area-inset-bottom)] ${profile ? "max-w-[min(680px,100vw)] outline-none" : "max-w-[min(480px,100vw)]"}`}
           >
             {children}
           </motion.aside>
