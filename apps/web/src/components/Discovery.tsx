@@ -1012,10 +1012,10 @@ export default function Discovery() {
                 {detail.kind === "web" && (
                   <span className="flex items-center gap-3">
                     <HoverTip text="بدون سرنخ ساختن به فهرست تأمین‌کننده‌ها اضافه می‌شود و از صف این نیاز بیرون می‌رود؛ برای نیازهای دیگر هم پیشنهاد می‌شود و تحقیق شرکت برایش انجام می‌شود." align="end">
-                      <button onClick={() => save.mutate([detail.c.id])} disabled={save.isPending || approve.isPending || reject.isPending} className="inline-flex min-h-8 items-center gap-1 text-xs font-bold text-vio hover:underline"><Bookmark size={14} /> ذخیره برای بعد</button>
+                      <button onClick={() => save.mutate([detail.c.id])} disabled={save.isPending || approve.isPending || reject.isPending} className="inline-flex min-h-10 items-center gap-1 rounded-xl bg-vio/5 px-2 text-xs font-bold text-vio hover:underline"><Bookmark size={14} /> ذخیره برای بعد</button>
                     </HoverTip>
                     <HoverTip text="نامناسب بودن این فروشگاه برای همین نیاز ثبت می‌شود؛ از صف بیرون می‌رود و در کشف‌های بعدیِ همین نیاز دوباره پیشنهاد نمی‌شود." align="end">
-                      <button onClick={() => void askReject([detail.c.id])} disabled={save.isPending || approve.isPending || reject.isPending} className="min-h-8 text-xs font-bold text-rose-deep hover:underline">رد این فروشگاه</button>
+                      <button onClick={() => void askReject([detail.c.id])} disabled={save.isPending || approve.isPending || reject.isPending} className="min-h-10 rounded-xl bg-rose-soft/10 px-2 text-xs font-bold text-rose-deep hover:underline">رد این فروشگاه</button>
                     </HoverTip>
                   </span>
                 )}

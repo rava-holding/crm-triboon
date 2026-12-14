@@ -17,7 +17,7 @@ export function CompanyProfile({ profile, requestId, discovery = false }: { prof
   const { phoneSources, siteReviewed } = profile as CompanyProfileDto & { phoneSources?: Record<string, string>; siteReviewed?: boolean };
   const missing = [
     !profile.phones.length && "شماره تماس", !profile.addresses.length && "نشانی",
-    !profile.emails.length && "ایمیل", !profile.socials.length && "پیام‌رسان یا شبکهٔ اجتماعی",
+    !profile.emails.length && "ایمیل", !profile.socials.some((s) => /^https?:\/\//i.test(s.url)) && "پیام‌رسان یا شبکهٔ اجتماعی",
   ].filter(Boolean);
   const links = profile.socials.filter((s) => /^https?:\/\//i.test(s.url));
   return (
@@ -25,6 +25,7 @@ export function CompanyProfile({ profile, requestId, discovery = false }: { prof
       {(profile.activity || profile.foundedYear) && <p className="text-[10.5px] text-mist">{[profile.activity, profile.foundedYear && `سال شروع: ${profile.foundedYear}`].filter(Boolean).join(" · ")}</p>}
       {profile.summary && <p>{profile.summary}</p>}
       {discovery && !profile.summary && !profile.activity && <p className="text-xs text-mist">اطلاعات کافی برای معرفی فعالیت در دسترس نبود.</p>}
+      {discovery && (profile.phones.length > 0 || profile.emails.length > 0) && <h5 className="border-t border-navy/10 pt-3 font-black text-navy-deep">تماس مستقیم</h5>}
       {discovery && (profile.phones.length > 0 || profile.emails.length > 0) && (
         <div className="grid gap-2 sm:grid-cols-2">
           {profile.phones.map((phone) => {
@@ -56,6 +57,7 @@ export function CompanyProfile({ profile, requestId, discovery = false }: { prof
           {profile.emails.map((e) => <a key={e} href={`mailto:${e}`} dir="ltr" className="text-mint-deep hover:underline">{e}</a>)}
         </div>
       )}
+      {discovery && profile.addresses.length > 0 && <h5 className="border-t border-navy/10 pt-3 font-black text-navy-deep">نشانی</h5>}
       {profile.addresses.map((a, i) => {
         const { source } = a as typeof a & { source?: string };
         return (
@@ -71,6 +73,7 @@ export function CompanyProfile({ profile, requestId, discovery = false }: { prof
           </div>
         );
       })}
+      {discovery && links.length > 0 && <h5 className="border-t border-navy/10 pt-3 font-black text-navy-deep">پیام‌رسان‌ها و شبکه‌های اجتماعی</h5>}
       {links.length > 0 && (
         <div className="flex flex-wrap gap-1.5">
           {links.map((s) => <a key={s.url} href={s.url} title={s.url} target="_blank" rel="noopener noreferrer"

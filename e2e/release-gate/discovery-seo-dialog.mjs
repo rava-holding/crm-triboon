@@ -10,7 +10,9 @@ try {
   page.on("pageerror", (e) => { errors.push(e); console.error(e); });
   const candidates = ["رسانهٔ آفتاب", "فروشگاه آبان"].map((name, i) => ({
     name, id: i + 1, domain: i ? "aban.example" : "aftab.example", score: 85 - i, source: "web",
-    origin: i ? "prior_run" : "this_run_web", barterWith: [], breakdown: [], city: i ? "اصفهان" : "تهران",
+    origin: i ? "prior_run" : "this_run_web", barterWith: [], breakdown: i ? [] : [
+      { id: "a", kind: "seo_activity", mode: "bonus", label: "فعالیت سئو", weight: 30, value: 0.8, points: 24, note: "شواهد فعالیت رسانه‌ای" },
+    ], city: i ? "اصفهان" : "تهران",
     runAt: "2026-12-11T09:05:00Z", runByName: "سارا کریمی",
     aiReason: i ? null : "خدمات تبلیغات دیجیتال و انتشار رپورتاژ آگهی با نیاز ثبت‌شده هم‌خوانی دارد.",
     profile: { status: "done", phones: i ? ["02112345678", "02122334455"] : ["02112345678"],
@@ -26,7 +28,10 @@ try {
     "/discovery/5": {
       features: { openPageScoreEnabled: true, brokenLinkCheckEnabled: true },
       supplierContext: { pipelineBySupplier: {}, historyByDomain: {
-        "aftab.example": { webDiscoveryCount: 2, runs: [], lastWebDiscoveryAt: "2026-12-12T10:15:00Z", lastWebDiscoveryBy: "رضا اکبری" },
+        "aftab.example": { webDiscoveryCount: 2, runs: [
+          { jobId: 11, scope: "this_request", startedByName: "رضا اکبری", at: "2026-12-12T10:15:00Z", jobStatus: "done" },
+          { jobId: 10, scope: "other_request", startedByName: "سارا کریمی", at: "2026-12-11T09:05:00Z", jobStatus: "done" },
+        ], lastWebDiscoveryAt: "2026-12-12T10:15:00Z", lastWebDiscoveryBy: "رضا اکبری" },
       } },
       mode: "builtin", searchQueries: [], effectiveQueries: [], candidates, job: null,
       added: [{ id: "3", name: "آژانس سپید", domain: "sepid.example", score: 76, leadId: "2", leadStage: "negotiating", leadOwnerName: "پارسا آذری" }],
@@ -135,6 +140,13 @@ try {
   blocked = false;
   status = "running";
   await first.getByRole("button", { name: "رسانهٔ آفتاب", exact: true }).click();
+  const panel = page.getByRole("tabpanel");
+  for (const [name, text, file] of [["خلاصه", "تماس مستقیم", "summary"], ["سوابق", "اجراهای کشف", "history"], ["امتیازدهی", "عملکرد در معیارها", "scores"]]) {
+    await page.getByRole("tab", { name }).click();
+    await panel.getByText(text, { exact: true }).waitFor();
+    assert(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth + 1));
+    await shot(file);
+  }
   await page.getByRole("tab", { name: "تحلیل سئو" }).click();
   await page.getByText("بک‌لینک و رپورتاژ آگهی", { exact: true }).waitFor();
   await shot("seo-tab");

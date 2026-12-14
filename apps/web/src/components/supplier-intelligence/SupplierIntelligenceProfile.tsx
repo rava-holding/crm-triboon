@@ -31,6 +31,7 @@ import { historicalBreakdown } from "../../lib/scoring";
 import { sourceLabel } from "../../lib/scoring";
 import { SiteFavicon } from "../SiteFavicon";
 import { Chip, DetailModeToggle, HoverTip, ScoreRing } from "../ui";
+import { criterionScorePercent } from "@triboon/shared";
 import { ScoreExplain } from "../ScoreExplain";
 import { CompanyProfile, StartResearch } from "../CompanyProfile";
 import { SeoAnalysisPanel, BrokenLinkCheckPanel, OpenPageScorePanel } from "../SeoAnalysisPanel";
@@ -194,7 +195,7 @@ export function SupplierIntelligenceProfile({
             {domain ? <SiteFavicon domain={domain} size={30} /> : <Building2 size={24} />}
           </div>
           <div className="min-w-0 flex-1">
-            <h2 className="truncate text-base font-black text-navy-deep sm:text-xl" title={displayName}>{displayName}</h2>
+            <h2 className="line-clamp-2 [overflow-wrap:anywhere] text-sm leading-6 font-black text-navy-deep sm:text-lg" title={displayName}>{displayName}</h2>
             <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-bold text-vio">
               {domain && <a href={`https://${domain}`} target="_blank" rel="noopener noreferrer" dir="ltr"
                 className="inline-flex min-w-0 items-center gap-1 hover:underline">
@@ -214,7 +215,7 @@ export function SupplierIntelligenceProfile({
             <X size={18} />
           </button>
         </div>
-        <nav className="mt-3 flex gap-1 sm:mt-5" role="tablist" aria-label="اطلاعات تأمین‌کننده">
+        <nav className="my-3 flex gap-1 rounded-2xl bg-surface p-1 sm:mt-5" role="tablist" aria-label="اطلاعات تأمین‌کننده">
           {tabs.map(({ id, label, icon: Icon }, index) => (
             <button type="button" key={id} role="tab" tabIndex={tab === id ? 0 : -1}
               aria-selected={tab === id} id={`${tabListId}-${id}`} aria-controls={`${tabListId}-panel`}
@@ -228,7 +229,7 @@ export function SupplierIntelligenceProfile({
                 setTab(target);
                 document.getElementById(`${tabListId}-${target}`)?.focus();
               }}
-              className={`flex min-h-11 flex-1 items-center justify-center gap-2 rounded-t-xl border-b-[3px] text-xs font-extrabold transition sm:text-sm ${tab === id ? "border-growth bg-growth/8 text-growth-deep" : "border-transparent text-mist hover:bg-surface/60"}`}>
+              className={`flex min-h-11 flex-1 items-center justify-center gap-2 rounded-xl border text-xs font-extrabold sm:text-sm ${tab === id ? "border-growth/30 bg-panel shadow-sm text-growth-deep" : "border-transparent text-mist hover:bg-surface/60"}`}>
               <Icon size={16} className="hidden sm:block" />{label}
             </button>
           ))}
@@ -327,21 +328,11 @@ function SummaryTab({
   return (
     <>
       {web && (
-        <ProfileSection title="معرفی و راه‌های ارتباطی">
+        <ProfileSection title="معرفی شرکت">
           {web.profile ? <CompanyProfile discovery profile={web.profile} requestId={requestId} /> : <StartResearch domain={web.domain} name={web.name} requestId={requestId} />}
         </ProfileSection>
       )}
       {internal && <InternalOverview item={internal} />}
-
-      {kind === "web" && (web?.seoFacts || web?.seoNote) && (
-        <ProfileSection title="بک‌لینک و رپورتاژ (همین کشف)" subtitle="بر اساس نتایج جست‌وجوی همین کشف">
-          <p className="text-[13px] font-medium leading-6 text-navy-deep">
-            {web.seoFacts
-              ? `${faNum(web.seoFacts.referringHosts ?? 0)} دامنهٔ ارجاع · ${faNum(web.seoFacts.reportageHosts ?? 0)} رپورتاژ`
-              : (web.seoNote ?? "بررسی انجام شد")}
-          </p>
-        </ProfileSection>
-      )}
 
       {(reason || modelNote) && (
         <ProfileSection title="چرا پیشنهاد شده؟" tone="success">
@@ -424,6 +415,22 @@ function SummaryTab({
   );
 }
 
+function MetricBar({ label, value, max = 100, warning = false }: {
+  label: string; value: number; max?: number; warning?: boolean;
+}) {
+  return (
+    <div className="space-y-2">
+      <div className="flex justify-between gap-3 text-xs font-bold text-navy-deep">
+        <span>{label}</span><span className="shrink-0">{faNum(value)} از {faNum(max)}</span>
+      </div>
+      <div aria-hidden className="h-1.5 overflow-hidden rounded-full bg-navy/10">
+        <div className={warning ? "h-full rounded-full bg-gold" : "h-full rounded-full bg-growth"}
+          style={{ width: Math.min(100, Math.max(0, value / max * 100)) + "%" }} />
+      </div>
+    </div>
+  );
+}
+
 function SeoTab({ web, requestId }: { web: WebCandidateView; requestId?: number }) {
   const state = web.seoSections ?? {};
   const act = seoActivityStatusFromLegacy({ seo: web.seoFacts ?? undefined, seoNote: web.seoNote });
@@ -433,20 +440,33 @@ function SeoTab({ web, requestId }: { web: WebCandidateView; requestId?: number 
       {SEO_ANALYSIS_PARTS.map((part) => {
         const { title, hint, icon: Icon } = PARTS[part];
         const results = enrichmentSectionsForSeoParts([part]).map((id) => state[id]);
-        const done = results.some((r) => r?.status === "done");
+        const completed = results.filter((r) => r?.status === "done").length;
+        const done = completed > 0;
+        const complete = done && completed === results.length;
         const failed = results.find((r) => r?.status === "failed");
         return (
           <section key={part} aria-label={title} className="rounded-2xl border border-navy/10 bg-panel p-3.5">
             <div className="flex flex-wrap items-center gap-3">
               <span className="grid size-10 place-items-center rounded-xl bg-growth/10 text-growth-deep"><Icon size={20} /></span>
               <div className="min-w-[8rem] flex-1">
-                <h4 className="font-black text-navy-deep">{title}</h4>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h4 className="font-black text-navy-deep">{title}</h4>
+                  <span className={`rounded-full px-2 py-1 text-[11px] font-bold ${complete ? "bg-growth/10 text-growth-deep" : failed ? "bg-gold/10 text-gold-deep" : "bg-surface text-mist"}`}>
+                    {complete ? "تکمیل شد" : done ? "گزارش جزئی" : failed ? "ناموفق" : "بدون گزارش"}
+                  </span>
+                </div>
                 <p className="text-xs font-medium leading-5 text-mist">{hint}</p>
               </div>
               {requestId && <SeoAnalysisButton initialPart={part} requestId={requestId} candidateId={web.id} name={web.name} domain={web.domain} />}
             </div>
             {failed && <p className="mt-2 text-xs font-bold text-gold-deep">{failed.error || "تحلیل انجام نشد. دوباره تلاش کنید."}</p>}
             {done && (
+              <div className="mt-3 space-y-3">
+                <MetricBar label="بررسی‌های تکمیل‌شده" value={completed} max={results.length} />
+                {part === "off_page" && state.backlink_evidence?.status === "done" && <>
+                  {opr != null && <MetricBar label="Open PageRank" value={opr} max={10} />}
+                  {ahrefsDr != null && <MetricBar label="Ahrefs DR" value={ahrefsDr} />}
+                </>}
               <CollapsibleBlock title="مشاهدهٔ گزارش" hint={title}>
                 {part === "on_page" && state.on_page_seo?.status === "done" && web.seoAnalysis &&
                   <SeoAnalysisPanel report={web.seoAnalysis} siteDomain={web.domain} part={part} />}
@@ -457,14 +477,13 @@ function SeoTab({ web, requestId }: { web: WebCandidateView; requestId?: number 
                 {part === "off_page" && <>
                   {state.backlink_evidence?.status === "done" && <div className="space-y-2 text-xs font-bold">
                     <p>{seoActivityLabel(act)}</p>
-                    {opr != null && <p>Open PageRank · {faNum(opr)} از ۱۰</p>}
-                    {ahrefsDr != null && <p>Ahrefs DR · {faNum(ahrefsDr)} از ۱۰۰</p>}
                     <BacklinkBlock web={web} />
                   </div>}
                   {state.open_page_score?.status === "done" && <OpenPageScorePanel field={web.openPageScore} autoOnly />}
                   {state.open_page_score?.status === "done" && !!web.openPageScore?.value?.history?.length && <OpsHistoryChart history={web.openPageScore.value.history} />}
                 </>}
               </CollapsibleBlock>
+              </div>
             )}
           </section>
         );
@@ -645,6 +664,10 @@ function ScoringTab({
       ),
     enabled: !!(requestId && candidateId),
   });
+  const criteria = (bd ?? []).flatMap((item) => {
+    const value = criterionScorePercent(item);
+    return item.skipped || value == null || item.mode !== "bonus" ? [] : [{ item, value }];
+  }).sort((a, b) => b.value - a.value);
   const timeline = buildScoreTimeline(ds ?? undefined, enrichQ.data?.enrichment);
   return (
     <>
@@ -668,8 +691,20 @@ function ScoringTab({
         {needFit.usesV3NeedFit && <p className="mt-2 text-xs text-mist">امتیاز عملیاتی {faNum(needFit.legacyOperationalScore)}</p>}
       </ProfileSection>
 
+      {criteria.length > 0 && (
+        <ProfileSection title="عملکرد در معیارها" subtitle="درصد تحقق هر معیار پیش از اعمال وزن">
+          <div className="grid gap-3 sm:grid-cols-2">
+            {criteria.map(({ item, value }) => (
+              <div key={item.id} className="rounded-xl bg-surface p-3">
+                <MetricBar label={item.label} value={value} warning={value < 50} />
+                {item.note && <p className="mt-2 text-xs leading-5 text-mist">{item.note}</p>}
+              </div>
+            ))}
+          </div>
+        </ProfileSection>
+      )}
       {bd?.length ? (
-        <CollapsibleBlock title="ریز معیارهای امتیاز" hint={`${faNum(bd.length)} مورد`} defaultOpen>
+        <CollapsibleBlock title="ریز معیارهای امتیاز" hint={`${faNum(bd.length)} مورد`}>
           <ScoreExplain score={legacyScore} breakdown={bd} dataSources={kind === "web" ? web?.dataSources : undefined} seoNote={kind === "web" ? web?.seoNote : undefined} />
         </CollapsibleBlock>
       ) : null}

@@ -58,7 +58,9 @@ export function DiscoverySupplierInsights({
     <>
       <div className={`space-y-1.5 ${compact ? "" : "mt-2 rounded-xl border border-navy/8 bg-surface/40 p-2"}`}>
         {hasHistory && history && (
-          <HistorySummaryRow history={history} onOpen={() => setHistoryOpen(true)} />
+          compact && history.runs.length ? (
+            <RunList title="اجراهای کشف" runs={[...history.runs].sort((a, b) => Date.parse(b.at) - Date.parse(a.at))} />
+          ) : <HistorySummaryRow history={history} onOpen={() => setHistoryOpen(true)} />
         )}
         {hasPipeline && (
           <ul className="space-y-1">
@@ -169,16 +171,19 @@ function RunList({ title, runs }: { title: string; runs: import("@triboon/shared
   return (
     <div>
       <h4 className="mb-2 text-[11px] font-black text-navy-deep">{title}</h4>
-      <ol className="space-y-2">
+      <ol className="ms-1.5 space-y-3 border-s border-growth/30 ps-4">
         {runs.map((run) => (
-          <li key={`${run.jobId}-${run.at}`} className="rounded-xl border border-navy/10 bg-surface/50 px-3 py-2.5">
+          <li key={`${run.jobId}-${run.at}`} className="relative rounded-xl border border-navy/10 bg-surface/50 px-3 py-2.5">
+            <span aria-hidden className="absolute -start-[22px] top-5 size-2.5 rounded-full bg-growth ring-4 ring-panel" />
+            <p className="mb-1 text-sm font-black text-navy-deep">{run.startedByName ?? "سیستم"}
+              <span className="ms-2 text-xs font-medium text-mist">{run.scope === "this_request" ? "همین نیاز" : "نیاز دیگر"}</span>
+            </p>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-[11px] font-extrabold text-navy-deep">{fmtAt(run.at) ?? "—"}</span>
               <Chip tone="mist">{jobStatusLabel(run.jobStatus)}</Chip>
             </div>
             <p className="mt-1 text-[10px] font-bold text-mist">
-              کشف‌کننده: <span className="font-extrabold text-navy/90">{run.startedByName ?? "سیستم"}</span>
-              <span className="text-mist"> · اجرای #{faNum(run.jobId)}</span>
+              <span className="text-mist">اجرای #{faNum(run.jobId)}</span>
             </p>
           </li>
         ))}
