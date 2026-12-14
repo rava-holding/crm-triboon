@@ -6,6 +6,9 @@ type SuggestCtl = ReturnType<typeof useRequestCatalogSuggest>;
 
 export function RequestSuggestStatus({ ctl }: { ctl: SuggestCtl }) {
   const { isAnalyzing, suggestFailed, failReason, titleReady, aiNote } = ctl;
+  const autoProduct = ctl.aiSuggestedProductIds.length > 0;
+  const autoCategory = ctl.categorySource === "ai";
+  const filled = autoProduct && autoCategory ? "محصول و دسته" : autoProduct ? "محصول" : autoCategory ? "دسته" : "";
   return (
     <div className="mb-3 flex items-start gap-2.5" data-testid="suggest-status">
       <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-vio/10 text-vio">
@@ -21,6 +24,8 @@ export function RequestSuggestStatus({ ctl }: { ctl: SuggestCtl }) {
                 <>{" "}<Link to="/settings/ai" className="underline">تنظیمات هوش مصنوعی</Link></>
               )}
             </span>
+          ) : filled ? (
+            <span className="font-bold text-growth-deep">{filled} تکمیل شد.</span>
           ) : aiNote || "محصول و دسته از روی عنوان تکمیل می‌شوند. می‌توانید آن‌ها را تغییر دهید."}
         </div>
       </div>
@@ -100,14 +105,5 @@ export function CategoryProposalCard({
         <button type="button" onClick={onDismiss} className="rounded-full px-3 py-1.5 text-[11.5px] font-extrabold text-mist transition hover:text-navy">نه، دستی انتخاب می‌کنم</button>
       </div>
     </div>
-  );
-}
-
-export function PickSourceBadge({ source }: { source: "ai" | "manual" | null }) {
-  if (!source) return null;
-  return (
-    <span className={`rounded-full px-2 py-0.5 text-[9.5px] font-extrabold ${source === "ai" ? "bg-mint/12 text-mint-deep" : "bg-navy/8 text-mist"}`}>
-      {source === "ai" ? "پیشنهاد هوشمند" : "انتخاب دستی"}
-    </span>
   );
 }

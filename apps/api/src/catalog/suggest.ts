@@ -249,7 +249,7 @@ async function suggestForRequestInner(deps: AppDeps, input: { title: string; kin
   const exact = skipLocal ? [] : exactNameMatches(prods, input.title);
   const sameName = exact.find((p) => squashKey(p.name) === squashKey(input.title));
   const hits = sameName ? [sameName] : exact;
-  const local = hits.length ? suggestionFromProducts(cats, hits, input.title, "تطابق با کاتالوگ") : null;
+  const local = hits.length ? suggestionFromProducts(cats, hits, input.title, "تطابق مستقیم با نام محصول") : null;
   if (local && local.categoryId != null) return local;
 
   // A shared keyword or a longer product name is evidence for the model, not an exact match.
@@ -297,13 +297,15 @@ async function suggestForRequestInner(deps: AppDeps, input: { title: string; kin
     newProduct?: { name?: unknown; categoryId?: unknown } | null;
     newCategory?: { name?: unknown; parentId?: unknown } | null;
   };
-  const uncertain = r.uncertain !== false || !Array.isArray(r.products);
 
   const chosen = [...new Map((Array.isArray(r.products) ? r.products : [])
     .filter((x): x is { productId: number; confidence: number } => Number.isInteger(x?.productId) && validProducts.has(x.productId as number) && typeof x.confidence === "number" && x.confidence >= MIN_CONFIDENCE && x.confidence <= 1)
     .map((x) => [x.productId, x])).values()].slice(0, MAX_PRODUCTS);
   let products = local?.products ?? chosen.map((x) => { const p = validProducts.get(x.productId)!; return { id: p.id, name: p.name, categoryId: p.category_id }; });
 
+  // Older providers may omit uncertain for an existing, already classified match.
+  const existingMatch = chosen.length > 0 && products.every((p) => p.categoryId != null);
+  const uncertain = !Array.isArray(r.products) || (r.uncertain !== false && !(r.uncertain == null && existingMatch));
   let categoryId: number | null = null;
   if (Number.isInteger(r.categoryId) && validCats.has(r.categoryId as number)) {
     categoryId = r.categoryId as number;
@@ -314,7 +316,8 @@ async function suggestForRequestInner(deps: AppDeps, input: { title: string; kin
   }
 
   let proposal: CatalogProposal | null = null;
-  const np = r.newProduct ?? (!uncertain && !r.products?.length && (r.newCategory || categoryId)
+  const built = buildCategoryProposal(cats, r.newCategory, uncertain);
+  const np = r.newProduct ?? (!uncertain && !r.products?.length && (built || categoryId)
     ? { name: input.title, categoryId } : null);
   if (!products.length && np && typeof np.name === "string") {
     const name = cleanGenericName(np.name);
@@ -329,7 +332,6 @@ async function suggestForRequestInner(deps: AppDeps, input: { title: string; kin
   categoryId = proposal?.categoryId ?? categoryId;
 
   let categoryProposal: CategoryProposal | null = null;
-  const built = buildCategoryProposal(cats, r.newCategory, uncertain);
   if (built) {
     const existing = await findCategoryByNormalizedName(db, built.name);
     if (existing) {

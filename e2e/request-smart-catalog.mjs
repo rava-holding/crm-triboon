@@ -4,7 +4,7 @@ import { chromium } from "playwright";
 
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
 try {
-  for (const [colorScheme, width] of [["dark", 390], ["light", 1366]]) {
+  for (const [colorScheme, width] of [["dark", 390], ["light", 1366], ["light", 390], ["dark", 1366]]) {
     const page = await browser.newPage({ colorScheme, viewport: { width, height: 900 } });
     page.setDefaultTimeout(15000);
     const errors = [];
@@ -46,7 +46,7 @@ try {
     await (await response).finished();
     const dialog = page.getByRole("dialog", { name: "ثبت نیاز جدید" });
     await page.evaluate(() => document.fonts.ready);
-    await dialog.screenshot({ path: "/tmp/request-" + colorScheme + ".png", animations: "disabled" });
+    await dialog.screenshot({ path: "/tmp/request-" + colorScheme + width + ".png", animations: "disabled" });
     assert.ok(await submit.isEnabled());
     assert.match(await category.innerText(), /بسته‌بندی/);
     assert.ok(await chip.isVisible());
@@ -55,6 +55,13 @@ try {
     await page.getByTestId("suggest-retry").click();
     await page.locator('[data-testid=suggest-status] [aria-busy=false]').waitFor();
     assert.equal(await chip.count(), 0);
+    await title.fill("جعبه مقوایی");
+    await page.getByRole("button", { name: "حذف جعبه مقوایی" }).waitFor();
+    const sent = page.waitForRequest(r => r.method() === "POST" && r.url().endsWith("/api/requests"));
+    await submit.click();
+    const body = (await sent).postDataJSON();
+    assert.deepEqual(body.productIds, [1]);
+    assert.equal(body.categoryId, 2);
     assert.equal(errors.length, 0);
     await page.close();
     console.log(colorScheme, width, "OK");

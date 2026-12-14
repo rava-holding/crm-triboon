@@ -33,7 +33,7 @@ export function useRequestCatalogSuggest(opts: {
   initialCategoryManual?: boolean;
 }) {
   const {
-    title, setTitle, kind, setKind, categoryId: _categoryId, setCategoryId, setPicked,
+    title, setTitle, kind, setKind, categoryId, setCategoryId, picked, setPicked,
     pinCategoryOption, toast, initialProductManual = false, initialCategoryManual = false,
   } = opts;
 
@@ -99,6 +99,11 @@ export function useRequestCatalogSuggest(opts: {
   };
 
   const applySuggest = (r: SuggestResult, silent: boolean) => {
+    if (r.uncertain && !r.products.length) {
+      setSuggestFailed(true);
+      setFailReason(r.reason ?? "نتیجهٔ قطعی پیدا نشد.");
+      return;
+    }
     clearAiSuggest();
     const catalogHit = r.products.length > 0;
     setProposal(catalogHit || productManual.current ? null : (r.proposal ?? null));
@@ -205,6 +210,9 @@ export function useRequestCatalogSuggest(opts: {
     titleRef.current = v;
     setTitle(v);
     if (v.trim() !== titleAtBlur.current.trim()) {
+      // Clearing a field opts out for this title, not for the next need.
+      if (!picked.length) productManual.current = false;
+      if (!categoryId) categoryManual.current = false;
       clearPendingNewCategory(true);
       clearAiSuggest();
       lastSuggestedKey.current = "";
@@ -239,11 +247,13 @@ export function useRequestCatalogSuggest(opts: {
     if (aiSnapshot.current) aiSnapshot.current.productIds = [];
     setAiSuggestedProductIds([]);
     setProposal(null);
+    setAiNote(null);
     setPicked(list);
   };
 
   const onCategoryChange = (v: string) => {
     setCategoryId(v);
+    setAiNote(null);
     categoryManual.current = true;
     if (aiSnapshot.current) aiSnapshot.current.categoryId = "";
     setAcceptedNewCategory(null);

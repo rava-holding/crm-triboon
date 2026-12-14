@@ -7,7 +7,7 @@ import {
 import { type useRequestCatalogSuggest } from "../lib/use-request-catalog-suggest";
 import { ProductCategoryPick, ProductPicker, type ProductLite } from "./CatalogParts";
 import { CategoryTreePicker, type CategoryFlat } from "./CategoryTreePicker";
-import { CategoryProposalCard, PickSourceBadge, ProductProposalCard, RequestSuggestStatus } from "./RequestSuggestPanel";
+import { CategoryProposalCard, ProductProposalCard, RequestSuggestStatus } from "./RequestSuggestPanel";
 import { ChipChoice, Combobox, Field, MoneyInput } from "./ui";
 import { JalaliDateInput } from "./JalaliDateInput";
 import { FilePicker, LinksEditor, PendingFiles, type LinkItem } from "./RequestExtras";
@@ -140,13 +140,6 @@ export function RequestNeedFormFields({
   }));
   const dueChip = dueShortcuts.find((o) => o.date === dueDate)?.value ?? "";
 
-  const catSource: "ai" | "manual" | null =
-    suggestCtl.categorySource === "ai"
-      ? "ai"
-      : suggestCtl.categorySource === "manual" || suggestCtl.acceptedNewCategory
-        ? "manual"
-        : null;
-
   return (
     <div className="space-y-4">
       {restoredBanner}
@@ -163,7 +156,7 @@ export function RequestNeedFormFields({
           />
         </Field>
         <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="نوع نیاز" hint="برای تفکیک کالا، خدمت و …">
+          <Field label="نوع نیاز">
             <ChipChoice
               value={kind}
               onChange={(v) => suggestCtl.onKindChange(v as RequestKind | "")}
@@ -186,10 +179,9 @@ export function RequestNeedFormFields({
 
       <section aria-label="تحلیل هوشمند" className="rounded-2xl border border-vio/20 bg-vio/5 p-3.5 sm:p-4">
         <RequestSuggestStatus ctl={suggestCtl} />
-        <div className={`grid gap-3 ${ops ? "lg:grid-cols-2" : ""}`}>
+        <div className={`grid gap-3 ${ops ? "sm:grid-cols-2" : ""}`}>
           {(ops || picked.length > 0) && (
             <Field label="محصولات" tip="از کاتالوگ انتخاب کنید تا تأمین‌کننده‌های مرتبط دقیق‌تر پیدا شوند.">
-              {picked.length > 0 && <div className="mb-1.5"><PickSourceBadge source={suggestCtl.aiSuggestedProductIds.length ? "ai" : "manual"} /></div>}
               {ops ? (
                 <>
                   <ProductPicker value={picked} onChange={onPickProducts} />
@@ -219,7 +211,6 @@ export function RequestNeedFormFields({
             tip="با انتخاب محصول خودکار پر می‌شود."
             hint={suggestCtl.acceptedNewCategory ? `دستهٔ جدید «${suggestCtl.acceptedNewCategory.name}» هنگام ${mode === "create" ? "ثبت" : "ذخیره"} در کاتالوگ ذخیره می‌شود` : undefined}
           >
-            {catSource && <div className="mb-1.5"><PickSourceBadge source={catSource} /></div>}
             <CategoryTreePicker
               categories={categories}
               value={categoryId}
