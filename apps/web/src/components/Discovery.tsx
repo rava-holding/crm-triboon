@@ -569,15 +569,6 @@ export default function Discovery() {
   // «در پایپ‌لاین» → صفحهٔ پایپ‌لاین همین نیاز و کارت همان تأمین‌کننده باز می‌شود
   const openLeadDetail = (leadId: string | null | undefined) => { if (leadId) setOpenLead(leadId); };
   const openInPipeline = (leadId: string | null | undefined) => { navigate(`/pipeline?request=${requestId}`); if (leadId) setOpenLead(leadId); };
-  const resolveSupplierId = (it: ListItem): string | null => {
-    if (it.kind === "internal") return it.c.supplierId;
-    if (it.kind === "added") return it.c.supplierId ?? null;
-    const dom = it.domain;
-    if (!dom) return null;
-    const fromCtx = web.data?.supplierContext?.historyByDomain[dom]?.supplierId;
-    if (fromCtx) return fromCtx;
-    return null;
-  };
   const toggle = (key: string) => setPicked((s) => { const n = new Set(s); if (n.has(key)) n.delete(key); else n.add(key); return n; });
   const r = req.data;
   const canManageResults = !!r?.canEdit;
@@ -898,22 +889,20 @@ export default function Discovery() {
             />
           ) : (
           <div className="flex flex-col gap-3 lg:flex-row lg:items-start">
-            <div className="flex min-w-0 flex-1 flex-col gap-1">
-            <div className={`glass hidden overflow-x-auto rounded-lg border border-navy/[0.06] md:block ${discoverySupplierRowHeaderClass}`} dir="rtl" aria-hidden>
+            <div className="@container flex min-w-0 flex-1 flex-col gap-2">
+            <div className={discoverySupplierRowHeaderClass} dir="rtl" aria-hidden>
               <span />
               <span>تأمین‌کننده</span>
-              <span>تماس</span>
-              <span>کشف</span>
-              <span>پایپ‌لاین</span>
+              <span className="text-center">تطابق</span>
+              <span>تماس و سابقه</span>
+              <span>وضعیت</span>
+              <span className="text-center">سئو</span>
               <span />
-              <span>سئو</span>
-              <span>تطابق</span>
             </div>
             {items.map((it) => {
               const on = picked.has(it.key);
               const inPipe = pipelineStage(it);
               const freshRun = it.kind === "web" && it.c.origin === "this_run_web" && inPipe === null;
-              const cardName = ("name" in it.c ? it.c.name : null) ?? it.domain ?? "تأمین‌کننده";
               const menuItems: DiscoveryMenuItem[] = isHiddenRow(it) ? [
                 { key: "unhide", label: "بازگردانی به نتایج", icon: <Undo2 size={15} />, onSelect: () => unhideResults.mutate([hideKeyOf(it)!]) },
               ] : [
@@ -927,40 +916,23 @@ export default function Discovery() {
                 ...(isRejected(it) ? [{ key: "restore-reject", label: "بازگردانی از رد (عدم تناسب)", icon: <Undo2 size={15} />, onSelect: () => restore.mutate([it.c.id]) }] : []),
                 ...(canManageResults ? [{ key: "hide", label: "حذف از نتایج کشف", icon: <EyeOff size={15} />, danger: true, onSelect: () => void askHideMany([it]) }] : []),
               ];
-              const sid = resolveSupplierId(it);
-              const pipeRich = !!(sid && (web.data?.supplierContext?.pipelineBySupplier[sid]?.length ?? 0) > 0);
               const openResultCard = () => {
                 if (it.kind === "rejected" || it.kind === "hidden") return;
                 if (inPipe !== null) openLeadDetail(leadIdOf(it));
                 else setDetail(it);
               };
-              const cardInteractive = it.kind !== "rejected" && it.kind !== "hidden";
-              const cardKind =
-                it.kind === "web" ? "web"
-                  : it.kind === "internal" ? "internal"
-                    : it.kind === "added" ? "added"
-                      : it.kind === "rejected" ? "rejected"
-                        : "hidden";
               return (
                 <DiscoverySupplierCard
                   key={it.key}
-                  kind={cardKind}
-                  score={it.score}
-                  web={it.kind === "web" ? it.c : undefined}
-                  internal={it.kind === "internal" ? it.c : undefined}
-                  added={it.kind === "added" ? it.c : undefined}
-                  rejected={it.kind === "rejected" ? it.c : undefined}
-                  hidden={it.kind === "hidden" ? it.c : undefined}
+                  item={it}
+                  history={it.domain ? web.data?.supplierContext?.historyByDomain[it.domain] : undefined}
+                  contact={it.domain ? web.data?.contactsByDomain?.[it.domain] : undefined}
                   selected={on}
                   freshRun={freshRun}
                   pipelineLabel={inPipe}
-                  pipeRich={pipeRich}
                   leadOwner={leadOwnerOf(it)}
                   requestId={requestId ?? null}
-                  seoPhase2={!!web.data?.features?.seoInsightsPhase2}
-                  cardName={cardName}
                   menuItems={menuItems}
-                  interactive={cardInteractive}
                   onToggleSelect={() => toggle(it.key)}
                   onOpen={openResultCard}
                   liveScore={it.kind === "web" && livePanelOpen ? liveView.scores.get(it.c.id) ?? null : undefined}
@@ -1094,6 +1066,7 @@ interface WebState {
   rejected: { id: number; name: string; domain: string; city: string | null; score: number }[];
   added: { id: string; name: string; domain: string; city: string | null; score: number; supplierId: string | null; leadId: string | null; leadStage: string | null; leadOwnerName?: string | null }[];
   supplierContext?: import("@triboon/shared").DiscoverySupplierContextDto;
+  contactsByDomain?: Record<string, Pick<CompanyProfileDto, "phones" | "phoneSources" | "emails">>;
   candidates: {
     id: number; jobId: number; origin?: CandidateOrigin; runAt?: string | null; runByName?: string | null;
     name: string; domain: string; city: string | null; source: string; evidence: string | null; score: number; aiReason: string | null; agentLog: AgentLog | null;

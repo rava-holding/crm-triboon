@@ -1,20 +1,12 @@
-import type { KeyboardEvent, MouseEvent, ReactNode } from "react";
-import { Ban, Check, EyeOff, ListChecks, Loader2 } from "lucide-react";
+import { ArrowUpLeft, Ban, Building2, Check, History, EyeOff, ListChecks, Loader2, Mail, MapPin, Phone, Sparkles } from "lucide-react";
 import {
-  DISCOVERY_ORIGIN_CARD_LABEL,
-  faNum,
-  type BarterOrg,
-  type CandidateDto,
-  type CandidateOrigin,
-  type CompanyProfileDto,
-  type SeoAnalysisReport,
-  type SeoDiscoveryScores,
-  type SupplierEvidenceReview,
+  DISCOVERY_ORIGIN_CARD_LABEL, faNum, formatPhone, normalizePhone, resolveNeedFitDisplay, TEHRAN_TZ, type DiscoverySupplierHistorySummary,
+  type BarterOrg, type CandidateDto, type CandidateOrigin, type CompanyProfileDto,
+  type SeoAnalysisReport, type SeoDiscoveryScores, type SupplierEvidenceReview,
 } from "@triboon/shared";
 import { BarterBadges } from "./BarterBadges";
 import { DiscoveryResultMenu, type DiscoveryMenuItem } from "./DiscoveryResultMenu";
 import { Chip } from "./ui";
-import { resolveNeedFitDisplay } from "@triboon/shared";
 import { SupplierMetricRing } from "./supplier-intelligence/SupplierMetricRing";
 import { SiteFavicon } from "./SiteFavicon";
 import { SeoAnalysisButton } from "./SeoAnalysisButton";
@@ -22,11 +14,8 @@ import { discoverySupplierRowGridClass } from "./discovery-supplier-row-grid";
 
 type WebCand = {
   id: number;
-  domain: string;
   name: string;
   city: string | null;
-  source: string;
-  score: number;
   aiReason: string | null;
   origin?: CandidateOrigin;
   runAt?: string | null;
@@ -40,266 +29,203 @@ type WebCand = {
   seoAnalysis?: SeoAnalysisReport | null;
 };
 
-function contactLine(profile: CompanyProfileDto | null | undefined): string | null {
-  if (!profile?.status || profile.status !== "done") return null;
-  const phone = profile.phones[0];
-  const email = profile.emails[0];
-  if (phone && email) return `${phone} · ${email}`;
-  return phone ?? email ?? null;
+type SupplierItem = { score: number; domain: string | null } & (
+  | { kind: "web"; c: WebCand }
+  | { kind: "internal"; c: CandidateDto }
+  | { kind: "added" | "rejected" | "hidden"; c: { name: string; city: string | null } }
+);
+
+function SeoStatus({ web }: { web: WebCand }) {
+  if (web.seoAnalysis?.status === "partial") return <Chip tone="gold">تحلیل ناقص</Chip>;
+  if (web.seoAnalysis?.status === "error") return <Chip tone="rose">ناموفق</Chip>;
+  if (web.seoAnalysis?.analyzedAt) return <Chip tone="growth">تحلیل شده</Chip>;
+  if (web.seoNote?.trim()) return <Chip tone="gold">شواهد ناکافی</Chip>;
+  return <span className="text-[11px] font-bold text-mist">تحلیل نشده</span>;
 }
 
-function seoStatusLabel(c: WebCand): { text: string; tone: "growth" | "gold" | "mist" | "vio" } {
-  if (c.seoAnalysis?.analyzedAt) return { text: "تحلیل شده", tone: "growth" };
-  if (c.seoAnalysis?.status === "partial") return { text: "ناقص", tone: "gold" };
-  if (c.seoNote?.trim()) return { text: "بدون شواهد کامل", tone: "gold" };
-  return { text: "تحلیل نشده", tone: "mist" };
+type ContactInfo = Pick<CompanyProfileDto, "phones" | "phoneSources" | "emails">;
+
+function PhoneLine({ phone, source }: { phone: string; source?: string }) {
+  return (
+    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+      <a href={`tel:${normalizePhone(phone).phone ?? phone.replace(/[^+0-9]/g, "")}`} dir="ltr" onClick={(e) => e.stopPropagation()}
+        className="inline-flex items-center gap-1.5 text-[13px] font-extrabold tabular-nums hover:underline">
+        {formatPhone(phone)} <Phone size={13} className="shrink-0 text-mist" />
+      </a>
+      {source && /^https?:\/\//i.test(source) && (
+        <a href={source} title={source} target="_blank" rel="noopener noreferrer" onClick={(e) => e.stopPropagation()}
+          className="inline-flex items-center gap-0.5 text-[11px] font-bold text-vio underline decoration-vio/30 underline-offset-4">
+          منبع <ArrowUpLeft size={12} />
+        </a>
+      )}
+    </div>
+  );
 }
 
-function fmtRunAt(iso: string | null | undefined) {
-  if (!iso) return null;
-  try {
-    const d = new Date(iso);
-    return d.toLocaleString("fa-IR", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
-  } catch {
-    return null;
+function Contact({ item, contact }: { item: SupplierItem; contact?: ContactInfo }) {
+  const profile = item.kind === "web" ? item.c.profile : null;
+  if (profile?.status === "pending") {
+    return <span className="flex items-center gap-2 text-xs font-bold text-vio"><Loader2 size={14} className="animate-spin motion-reduce:animate-none" /> در حال تحقیق</span>;
   }
+  const info = profile?.status === "done" ? profile : contact;
+  const [phone, ...others] = info?.phones ?? [];
+  const email = info?.emails[0];
+  const internal = item.kind === "internal" ? item.c : null;
+  if (!phone && !email && !internal?.calls && !internal?.deals) return null;
+  return (
+    <div className="space-y-1.5 text-xs font-bold">
+      {phone && <PhoneLine phone={phone} source={info?.phoneSources?.[phone]} />}
+      {!!others.length && (
+        <details onClick={(e) => e.stopPropagation()} className="space-y-1.5">
+          <summary className="cursor-pointer text-[11px] text-vio">{faNum(others.length)} شمارهٔ دیگر</summary>
+          {others.map((n, i) => <PhoneLine key={i} phone={n} source={info?.phoneSources?.[n]} />)}
+        </details>
+      )}
+      {email && <div className="flex min-w-0 items-center gap-1.5 font-medium text-mist"><Mail size={13} className="shrink-0" /><bdi dir="ltr" className="truncate" title={email}>{email}</bdi></div>}
+      {internal && (internal.calls > 0 || internal.deals > 0) && (
+        <div className="flex flex-wrap items-center gap-2">
+          {internal.calls > 0 && <span>{faNum(internal.calls)} تماس</span>}
+          {internal.deals > 0 && <Chip tone="growth">{faNum(internal.deals)} توافق</Chip>}
+        </div>
+      )}
+    </div>
+  );
 }
 
-function Cell({ children, className = "", stop }: { children: ReactNode; className?: string; stop?: boolean }) {
-  const stopEv = stop
-    ? { onClick: (e: MouseEvent) => e.stopPropagation(), onKeyDown: (e: KeyboardEvent) => e.stopPropagation() }
-    : {};
-  return <div className={`min-w-0 text-start ${className}`} {...stopEv}>{children}</div>;
+const discoveryTime = new Intl.DateTimeFormat("fa-IR", {
+  timeZone: TEHRAN_TZ, year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit",
+});
+
+function LastDiscovery({ history, web }: { history?: DiscoverySupplierHistorySummary; web: WebCand | null }) {
+  const at = history?.lastWebDiscoveryAt ?? web?.runAt;
+  const by = history?.lastWebDiscoveryAt ? history.lastWebDiscoveryBy : web?.runByName;
+  const date = at ? new Date(at) : null;
+  const when = date && Number.isFinite(date.getTime()) ? discoveryTime.format(date) : null;
+  if (!by && !when) return null;
+  return (
+    <div className="flex flex-wrap items-center gap-x-1.5 text-[11px] @3xl:ms-auto font-medium leading-5 text-mist">
+      <History size={13} /> آخرین کشف
+      {by && <b className="font-bold">{by}</b>}
+      {when && <time dateTime={at ?? undefined} className="tabular-nums">· {when}</time>}
+    </div>
+  );
+}
+
+function DiscoveryStatus({ item, pipelineLabel, leadOwner }: {
+  item: SupplierItem;
+  pipelineLabel: string | null;
+  leadOwner: string | null;
+}) {
+  const web = item.kind === "web" ? item.c : null;
+  return (
+    <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 @3xl:flex-col @3xl:items-start">
+      <div className="flex flex-wrap gap-1">
+        {web && <Chip tone={web.origin === "this_run_web" ? "growth" : "sky"}>{web.origin ? DISCOVERY_ORIGIN_CARD_LABEL[web.origin] : "کشف وب"}</Chip>}
+        {web?.evidenceReview?.status === "needs_review" && <Chip tone="gold">نیاز به بررسی</Chip>}
+        {web?.existing && web.origin !== "internal" && <BarterBadges barterWith={web.barterWith} compact />}
+        {item.kind === "internal" && <Chip tone="navy">داخلی CRM</Chip>}
+        {item.kind === "added" && !pipelineLabel && <Chip tone="sky">تأیید شده</Chip>}
+        {item.kind === "rejected" && <Chip tone="rose">رد شده</Chip>}
+        {item.kind === "hidden" && <Chip tone="mist">پنهان شده</Chip>}
+        {pipelineLabel && <Chip tone="growth">پایپ‌لاین · {pipelineLabel}</Chip>}
+      </div>
+      {leadOwner && <span className="text-[11px] font-medium text-mist">مسئول: {leadOwner}</span>}
+    </div>
+  );
 }
 
 export function DiscoverySupplierCard({
-  kind,
-  score,
-  web,
-  internal,
-  added,
-  rejected,
-  hidden,
-  selected,
-  freshRun,
-  pipelineLabel,
-  pipeRich,
-  leadOwner,
-  requestId,
-  seoPhase2: _seoPhase2,
-  cardName,
-  menuItems,
-  interactive,
-  onToggleSelect,
-  onOpen,
-  liveScore,
-  liveReason,
+  item, history, contact, selected, freshRun, pipelineLabel, leadOwner, requestId, menuItems, onToggleSelect, onOpen, liveScore, liveReason,
 }: {
-  kind: "web" | "internal" | "added" | "rejected" | "hidden";
-  score: number;
-  web?: WebCand;
-  internal?: CandidateDto;
-  added?: { domain: string; name: string; city: string | null; leadOwnerName?: string | null };
-  rejected?: { domain: string; name: string; city: string | null };
-  hidden?: { domain: string | null; name: string; city: string | null; leadStage?: string | null };
+  item: SupplierItem;
+  history?: DiscoverySupplierHistorySummary;
+  contact?: ContactInfo;
   selected: boolean;
   freshRun?: boolean;
   pipelineLabel: string | null;
-  pipeRich: boolean;
   leadOwner: string | null;
   requestId: number | null;
-  seoPhase2: boolean;
-  cardName: string;
   menuItems: DiscoveryMenuItem[];
-  interactive: boolean;
   onToggleSelect: () => void;
   onOpen: () => void;
   liveScore?: number | null;
   liveReason?: string | null;
 }) {
-  const inPipe = pipelineLabel !== null;
-  const ring =
-    kind === "hidden"
-      ? "opacity-85 ring-1 ring-navy/12"
-      : kind === "rejected"
-        ? "bg-rose-soft/[0.07] opacity-80 ring-1 ring-rose-soft/30"
-        : inPipe
-          ? "bg-growth/[0.08] ring-1 ring-growth/35"
-          : freshRun
-            ? "bg-mint/[0.09] ring-1 ring-mint/45 dark:bg-mint/[0.12] dark:ring-mint/35"
-            : selected
-              ? "ring-2 ring-mint/50"
-              : "";
-
-  const domain =
-    kind === "web"
-      ? web!.domain
-      : kind === "added"
-        ? added!.domain
-        : kind === "rejected"
-          ? rejected!.domain
-          : hidden?.domain ?? null;
-
-  const displayName =
-    kind === "internal"
-      ? internal!.name
-      : kind === "web"
-        ? web!.name
-        : kind === "added"
-          ? added!.name
-          : kind === "rejected"
-            ? rejected!.name
-            : hidden!.name;
-
-  const city =
-    kind === "web"
-      ? web!.city
-      : kind === "added"
-        ? added!.city
-        : kind === "rejected"
-          ? rejected!.city
-          : hidden?.city ?? null;
-
-  const seoChip = kind === "web" ? seoStatusLabel(web!) : null;
-  const contact = kind === "web" ? contactLine(web!.profile) : null;
-
-  const needFit = kind === "web"
-    ? resolveNeedFitDisplay(web!.discoveryScores, liveScore ?? score)
-    : resolveNeedFitDisplay(null, score);
-  const reasonLine = kind === "web"
-    ? (liveReason ?? web!.aiReason ?? null)
-    : null;
-
-  const runWhen = kind === "web" && web!.runAt ? fmtRunAt(web!.runAt) : null;
-  const runWho = kind === "web" && web!.runByName ? web!.runByName : null;
+  const { kind, domain, score } = item;
+  const web = kind === "web" ? item.c : null;
+  const name = item.c.name || domain || "تأمین‌کننده";
+  const city = kind === "internal" ? null : item.c.city;
+  const interactive = kind !== "rejected" && kind !== "hidden";
+  const needFit = resolveNeedFitDisplay(web?.discoveryScores, liveScore ?? score);
+  const reason = web && (liveReason ?? web.aiReason);
+  const marker = kind === "hidden" ? <EyeOff size={17} /> : kind === "rejected" ? <Ban size={17} className="text-rose-deep" /> : pipelineLabel ? <ListChecks size={18} className="text-growth-deep" /> : null;
+  const border = selected ? "border-mint ring-2 ring-mint/15" : freshRun ? "border-growth/30" : "border-navy/10";
 
   return (
-    <article
-      role={interactive ? "button" : undefined}
-      tabIndex={interactive ? 0 : undefined}
-      onClick={interactive ? onOpen : undefined}
-      onKeyDown={interactive ? (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onOpen(); } } : undefined}
-      className={`glass overflow-x-auto rounded-lg border border-navy/[0.06] transition ${interactive ? "cursor-pointer hover:border-vio/20 hover:shadow-sm" : ""} ${ring}`}
-      dir="rtl"
-    >
-      <div className={`${discoverySupplierRowGridClass} px-2 py-1.5`}>
-        {/* ۱ انتخاب */}
-        <Cell className="flex justify-center">
-          {kind === "hidden" ? (
-            <span title="حذف‌شده" className="grid size-7 place-items-center rounded-md bg-navy/10 text-mist"><EyeOff size={14} /></span>
-          ) : kind === "rejected" ? (
-            <span title="رد شده" className="grid size-7 place-items-center rounded-md bg-rose-soft/20 text-rose-deep"><Ban size={14} /></span>
-          ) : inPipe ? (
-            <span title="در پایپ‌لاین" className="grid size-7 place-items-center rounded-md bg-growth/20 text-growth-deep"><ListChecks size={14} /></span>
-          ) : (
-            <button
-              type="button"
+    <article dir="rtl" onClick={interactive ? onOpen : undefined}
+      className={`rounded-2xl border bg-panel text-start shadow-sm transition [overflow-wrap:anywhere] ${border} ${interactive ? "cursor-pointer hover:shadow-md focus-within:ring-2 focus-within:ring-vio/30 dark:focus-within:ring-vio/60" : ""}`}>
+      <div className={discoverySupplierRowGridClass}>
+        <div className="grid place-items-center text-mist">
+          {marker ?? (
+            <button type="button" aria-label={`انتخاب ${name}`} aria-pressed={selected}
               onClick={(e) => { e.stopPropagation(); onToggleSelect(); }}
-              aria-label="انتخاب"
-              aria-pressed={selected}
-              className={`grid size-7 place-items-center rounded-md border-2 transition ${selected ? "border-mint bg-mint text-white" : "border-navy/20 bg-panel text-transparent hover:border-mint"}`}
-            >
-              <Check size={14} />
+              className="grid size-8 place-items-center rounded-lg hover:bg-surface">
+              <span className={`grid size-5 place-items-center rounded-md border transition ${selected ? "border-mint bg-mint text-white" : "border-mist/50 dark:border-mist/80 bg-panel text-transparent"}`}>
+                <Check size={14} strokeWidth={3} />
+              </span>
             </button>
           )}
-        </Cell>
+        </div>
 
-        {/* ۲ معرفی */}
-        <Cell>
-          <div className="flex min-w-0 items-center gap-1.5">
-            {domain && kind !== "internal" ? <SiteFavicon domain={domain} size={20} /> : null}
-            <div className="min-w-0">
-              <p className="truncate text-[12.5px] font-black text-navy-deep">{displayName}</p>
-              {domain && kind !== "internal" ? (
-                <p className="truncate text-[10px] font-bold text-mist" dir="ltr">{domain}</p>
-              ) : null}
-              {city ? <p className="truncate text-[9.5px] font-bold text-mist/90">{city}</p> : null}
-            </div>
+        <div className="flex min-w-0 items-center gap-2.5">
+          <div className="grid size-7 shrink-0 place-items-center rounded-xl bg-surface/60 text-vio @sm:size-10">
+            {domain ? <SiteFavicon domain={domain} size={26} /> : <Building2 size={19} />}
           </div>
-        </Cell>
-
-        {/* ۳ تماس */}
-        <Cell>
-          {kind === "web" && web!.profile?.status === "pending" ? (
-            <p className="inline-flex items-center gap-1 text-[10px] font-extrabold text-vio">
-              <Loader2 size={10} className="animate-spin motion-reduce:animate-none" /> در حال تحقیق
-            </p>
-          ) : contact ? (
-            <p className="line-clamp-2 text-[10px] font-bold leading-4 text-navy/85" dir="ltr">{contact}</p>
-          ) : (
-            <span className="text-[10px] font-bold text-mist/80">—</span>
-          )}
-        </Cell>
-
-        {/* ۴ کشف */}
-        <Cell>
-          <div className="flex flex-col gap-0.5">
-            <div className="flex flex-wrap gap-0.5">
-              {kind === "web" && web!.origin === "this_run_web" && <Chip tone="mint">{DISCOVERY_ORIGIN_CARD_LABEL.this_run_web}</Chip>}
-              {kind === "web" && web!.origin === "prior_run" && <Chip tone="mist">اجرا قبلی</Chip>}
-              {kind === "internal" && <Chip tone="mist">داخلی</Chip>}
-              {kind === "rejected" && <Chip tone="rose">رد شده</Chip>}
-              {kind === "hidden" && <Chip tone="mist">حذف‌شده</Chip>}
-              {kind === "web" && web!.evidenceReview?.status === "needs_review" && <Chip tone="gold">بررسی شواهد</Chip>}
-              {kind === "web" && web!.existing && web!.origin !== "internal" && web!.barterWith.length > 0 && <BarterBadges barterWith={web!.barterWith} compact />}
-            </div>
-            {(runWho || runWhen) && (
-              <p className="text-[9.5px] font-bold leading-4 text-mist">
-                {runWho ? <span>کاشف: {runWho}</span> : null}
-                {runWho && runWhen ? <span> · </span> : null}
-                {runWhen ? <span dir="ltr">{runWhen}</span> : null}
-              </p>
-            )}
+          <div className="min-w-0 space-y-0.5">
+            <h3 className="text-sm font-black leading-6 text-navy-deep" title={name}>
+              {interactive ? <button type="button" className="line-clamp-2 text-start hover:underline">{name}</button> : name}
+            </h3>
+            {domain && domain !== name && <bdi dir="ltr" title={domain} className="block truncate text-end text-xs font-medium text-mist">{domain}</bdi>}
+            {city && <span className="flex items-center gap-1 text-[11px] font-medium text-mist"><MapPin size={12} />{city}</span>}
           </div>
-        </Cell>
+        </div>
 
-        {/* ۵ پایپ‌لاین */}
-        <Cell>
-          {inPipe ? (
-            <div className="flex flex-col gap-0.5">
-              <Chip tone="growth">{pipeRich ? "در پایپ‌لاین" : `پایپ‌لاین${pipelineLabel ? ` · ${pipelineLabel}` : ""}`}</Chip>
-              {leadOwner ? <span className="text-[9.5px] font-bold text-mist">مسئول: {leadOwner}</span> : null}
-            </div>
-          ) : kind === "internal" && (internal!.deals > 0) ? (
-            <Chip tone="gold">{faNum(internal!.deals)} توافق</Chip>
-          ) : (
-            <span className="text-[10px] font-bold text-mist/80">—</span>
-          )}
-        </Cell>
+        <div className="col-span-full min-w-0 empty:hidden @3xl:col-span-1 @3xl:col-start-4 @3xl:ps-2 @3xl:row-start-1">
+          <Contact item={item} contact={contact} />
+        </div>
+        <div className="col-span-full min-w-0 @3xl:col-span-1 @3xl:col-start-5 @3xl:row-start-1">
+          <DiscoveryStatus item={item} pipelineLabel={pipelineLabel} leadOwner={leadOwner} />
+        </div>
 
-        {/* ۶ منو */}
-        <Cell className="flex justify-center" stop>
-          <DiscoveryResultMenu title={cardName} items={menuItems} />
-        </Cell>
+        {web && requestId && (
+          <div className="col-span-full flex items-center justify-between gap-1 border-t border-navy/8 pt-2.5 @3xl:col-span-1 @3xl:col-start-6 @3xl:row-start-1 @3xl:flex-col @3xl:border-0 @3xl:pt-0"
+            onClick={(e) => e.stopPropagation()}>
+            <SeoAnalysisButton requestId={requestId} candidateId={web.id} name={name} domain={domain ?? ""}
+              analyzedAt={web.seoAnalysis?.analyzedAt} onViewStored={onOpen}>
+              <SeoStatus web={web} />
+            </SeoAnalysisButton>
+          </div>
+        )}
 
-        {/* ۷ سئو */}
-        <Cell className="flex flex-col items-center gap-0.5" stop>
-          {kind === "web" && requestId ? (
-            <SeoAnalysisButton
-              requestId={requestId}
-              candidateId={web!.id}
-              analyzedAt={web!.seoAnalysis?.analyzedAt ?? null}
-              onViewStored={interactive ? onOpen : undefined}
-            />
-          ) : (
-            <span className="text-[10px] text-mist">—</span>
-          )}
-          {seoChip ? <Chip tone={seoChip.tone}>{seoChip.text}</Chip> : null}
-        </Cell>
-
-        {/* ۸ امتیاز (سمت چپ) */}
-        <Cell className="flex justify-center" stop>
-          {kind === "web" ? (
-            <SupplierMetricRing score={needFit.showRing ? needFit.score : null} fallbackLabel={needFit.label} size={34} stroke={3} caption="تطابق" />
-          ) : kind === "internal" ? (
-            <SupplierMetricRing score={score} fallbackLabel={String(score)} size={34} stroke={3} caption="تطابق" />
+        <div className="col-start-3 row-start-1 flex justify-center">
+          {needFit.showRing || web || kind === "internal" ? (
+            <SupplierMetricRing score={needFit.score} fallbackLabel={needFit.label} size={40} stroke={3.5} caption="تطابق" />
           ) : null}
-        </Cell>
-      </div>
+        </div>
+        <div className="col-start-4 row-start-1 flex justify-center @3xl:col-start-7" onClick={(e) => e.stopPropagation()}>
+          <DiscoveryResultMenu title={name} items={menuItems} />
+        </div>
 
-      {reasonLine ? (
-        <p className="border-t border-navy/[0.04] px-2 py-1 text-[9.5px] font-bold leading-4 text-mist line-clamp-1">{reasonLine}</p>
-      ) : null}
+        <div className="col-span-full flex flex-col gap-2 border-t border-navy/8 pt-2 empty:hidden @3xl:flex-row @3xl:items-center @3xl:justify-between @3xl:gap-6">
+          {reason && (
+            <div className="flex min-w-0 flex-1 items-start gap-2 text-xs font-medium leading-5">
+              <Sparkles size={14} className="mt-0.5 shrink-0 text-vio" />
+              <p className="line-clamp-2" title={reason}><b className="font-extrabold">دلیل تطابق · </b>{reason}</p>
+            </div>
+          )}
+          <LastDiscovery history={history} web={web} />
+        </div>
+      </div>
     </article>
   );
 }

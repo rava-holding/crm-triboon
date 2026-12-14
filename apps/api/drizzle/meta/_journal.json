@@ -484,6 +484,13 @@
       "when": 1797171600000,
       "tag": "0068_lead_win_probability",
       "breakpoints": true
+    },
+    {
+      "idx": 69,
+      "version": "7",
+      "when": 1797192000000,
+      "tag": "0069_profile_phone_sources",
+      "breakpoints": true
     }
   ]
 }

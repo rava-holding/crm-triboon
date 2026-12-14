@@ -76,7 +76,7 @@ const mergeInto = (all: ExtractedContacts, one: ExtractedContacts) => {
 
 export const toProfileDto = (p: typeof companyProfiles.$inferSelect): CompanyProfileDto => ({
   domain: p.domain, status: p.status as CompanyProfileDto["status"], name: p.name, summary: p.summary, activity: p.activity, foundedYear: p.foundedYear,
-  phones: p.phones, emails: p.emails, socials: p.socials, addresses: p.addresses, sources: p.sources, error: p.error, updatedAt: p.updatedAt.toISOString(),
+  phones: p.phones, phoneSources: p.phoneSources, emails: p.emails, socials: p.socials, addresses: p.addresses, sources: p.sources, error: p.error, updatedAt: p.updatedAt.toISOString(),
 });
 
 export async function loadProfiles(deps: AppDeps, domains: string[]) {
@@ -148,6 +148,7 @@ async function research(
   opts?: { skipPaidSources?: boolean; siteTextFallback?: string | null },
 ) {
   const all: ExtractedContacts = { phones: [], emails: [], socials: [], subpages: [] };
+  const phoneSources: Record<string, string> = {};
   const pages: { url: string; text: string }[] = [];
   const seenFetch = new Set<string>();
   const queue = [...buildHomeFetchUrls(domain)];
@@ -159,6 +160,7 @@ async function research(
     if (!page) continue;
     pages.push({ url: page.url, text: htmlToText(page.html).slice(0, 3500) });
     const found = extractContacts(page.html, page.url);
+    for (const phone of found.phones) phoneSources[phone] ??= page.url;
     mergeInto(all, found);
     for (const s of found.subpages) if (!queue.includes(s) && queue.length < 8) queue.push(s);
   }
@@ -205,7 +207,7 @@ async function research(
   return {
     status: "done", name: groundedProfileName(ai.name, name, domain, pages.map((p) => p.text)), summary, activity: str(ai.activity, 200),
     foundedYear: Number.isInteger(ai.foundedYear) ? (ai.foundedYear as number) : null,
-    phones: all.phones, emails: all.emails, socials: all.socials,
+    phones: all.phones, phoneSources, emails: all.emails, socials: all.socials,
     addresses: Array.isArray(ai.addresses) ? ai.addresses.filter((a) => typeof a?.text === "string" && a.text.trim()).slice(0, 30).map((a) => ({ label: str(a.label, 40), text: a.text.trim().slice(0, 400) })) : [],
     sources: [...pages.map((p) => p.url), ...outside.slice(0, 5).map((o) => o.url)], error: null, updatedAt: new Date(),
   };

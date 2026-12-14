@@ -609,6 +609,7 @@ export const companyProfiles = pgTable("company_profiles", {
   summary: text("summary"),
   activity: text("activity"),
   foundedYear: integer("founded_year"),
+  phoneSources: jsonb("phone_sources").$type<Record<string, string>>().notNull().default(sql`'{}'::jsonb`),
   phones: jsonb("phones").$type<string[]>().notNull().default(sql`'[]'::jsonb`),
   emails: jsonb("emails").$type<string[]>().notNull().default(sql`'[]'::jsonb`),
   socials: jsonb("socials").$type<{ platform: string; url: string }[]>().notNull().default(sql`'[]'::jsonb`),
