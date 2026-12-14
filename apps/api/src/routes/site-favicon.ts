@@ -16,6 +16,8 @@ export function siteFaviconRoutes(deps: AppDeps) {
       status: 200,
       headers: {
         "content-type": hit.contentType,
+        "x-content-type-options": "nosniff",
+        "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox",
         "cache-control": "private, max-age=86400",
       },
     });

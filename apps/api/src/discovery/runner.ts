@@ -546,7 +546,17 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   /* ---- منبع‌ها: هر کدام یک کار مستقل با مهلت خودش ---- */
   const tasks: SourceTask[] = [];
   let aiNeed: NeedContext | null = null;
-  const aiTask = (m: string): SourceTask => ({ key: `ai:${m}`, group: "ai", label: `هوش مصنوعی «${m}»`, timeoutMs: aiSourceDeadlineMs(), run: (sig, onCost) => searchWithAiModel(deps, m, aiNeed!, aiQueries, requestId, log, { signal: sig, jobId, onCost, webResults: src.webResults, resultTarget: Math.max(saveTarget, 1), knownDomains, onShops: (shops) => showLive(shops, `ai:${m}`) }) });
+  const trackAiPhrase = (phrase: string) => {
+    const phrases = tracker.p.runContext?.aiSearch?.phrases ?? [];
+    if (!phrases.includes(phrase)) tracker.setRunContext({ ...tracker.p.runContext, aiSearch: { phrases: [...phrases, phrase] } });
+  };
+  const aiTask = (m: string): SourceTask => ({
+    key: `ai:${m}`, group: "ai", label: `هوش مصنوعی «${m}»`, timeoutMs: aiSourceDeadlineMs(),
+    run: (sig, onCost) => searchWithAiModel(deps, m, aiNeed!, aiQueries, requestId, log, {
+      signal: sig, jobId, onCost, webResults: src.webResults, resultTarget: Math.max(saveTarget, 1),
+      knownDomains, onPhrase: trackAiPhrase, onShops: (shops) => showLive(shops, `ai:${m}`),
+    }),
+  });
   if (src.torob) tasks.push({ key: "torob", group: "torob", label: "ترب", timeoutMs: sourceDeadlineMs(), run: async (sig) => {
     const out: FoundShop[] = [];
     for (const q of marketplaceQs) {
@@ -623,9 +633,12 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   if (saveTarget <= 0) tasks.length = 0;
   // «یافت‌شدن در چند منبع» فقط وقتی معنا دارد که دست‌کم دو منبع واقعاً پاسخ داده باشند؛ همهٔ مدل‌های AI یک گروه‌اند
   let searched = 0;
-  tracker.step("search", 0, tasks.length, `${faNum(tasks.length)} منبع در حال جست‌وجو`);
+  tracker.step("search", 0, tasks.length, "جست‌وجوی سایت‌های مرتبط با نیاز");
   let searchDone = 0;
   /** پس از پایان هر منبع: پیشرفت، شمار یافته‌ها و چند فروشگاه برای تیکر زنده */
+  const previousDomains = new Set(knownDomains);
+  const eligibleSearchResult = (s: FoundShop) => !previousDomains.has(s.domain)
+    && !isMarketplace(s.domain) && !isForeignDomain(s.domain) && !shouldRejectDiscoveryCandidate(s.domain, s.evidence);
   const liveSeen = new Set<string>();
   /** فروشگاه‌هایی که تازه رسیده‌اند: هم به شمارنده و هم به تیکر زنده؛ هر دامنه فقط یک بار شمرده می‌شود */
   const noteRaw = (n: number) => {
@@ -634,11 +647,14 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
     tracker.counts({ rawHits: runStats.rawHits });
   };
   const showLive = (shops: FoundShop[], key: string) => {
-    const fresh = shops.filter((s) => !liveSeen.has(s.domain));
-    for (const s of fresh) liveSeen.add(s.domain);
+    const fresh = shops.filter((s) => {
+      if (liveSeen.has(s.domain) || !eligibleSearchResult(s)) return false;
+      liveSeen.add(s.domain);
+      return true;
+    });
     if (!fresh.length) return;
     tracker.counts({ found: tracker.p.counts.found + fresh.length, rawHits: runStats.rawHits });
-    tracker.recent(fresh.filter((s) => !isMarketplace(s.domain) && !isForeignDomain(s.domain)).slice(0, 4).map((s) => ({ name: s.name, domain: s.domain, source: key })));
+    tracker.recent(fresh.slice(0, 4).map((s) => ({ name: s.name, domain: s.domain, source: key })));
   };
   const tick = async (t: SourceTask, shops: FoundShop[]) => {
     if (t.key !== "google") noteRaw(shops.length);
@@ -653,7 +669,6 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   const checkpointed = ((job.checkpoint ?? {}) as Checkpoint).sources ?? {};
   /** خطای هر منبع در همین اجرا (null = سالم)؛ برای جایگزینی مدل مسدود */
   const outcomes = new Map<string, string | null>();
-  const foundByGroup = new Map<string, FoundShop[]>();
   const runTask = async (t: SourceTask): Promise<FoundShop[]> => {
     const saved = checkpointed[t.key];
     if (saved) { outcomes.set(t.key, null); log(`${t.label}: نتیجهٔ اجرای قبلی استفاده شد (${faNum(saved.found.length)} فروشگاه)`); await tick(t, saved.found); return saved.found; }
@@ -672,10 +687,6 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
     await db.insert(discoverySourceRuns).values({ jobId, source: t.key, found: found.length, ms, error, costUsd: String(cost) }).catch(() => undefined);
     // فقط منبع سالم ذخیره می‌شود؛ منبعی که خطا داد در تلاش بعدی دوباره امتحان می‌شود
     if (!error) await db.update(discoveryJobs).set({ checkpoint: sql`jsonb_set(coalesce(${discoveryJobs.checkpoint}, '{"sources":{}}'::jsonb), ARRAY['sources', ${t.key}]::text[], ${JSON.stringify({ found, ms })}::jsonb, true)` }).where(mine).catch(() => undefined);
-    if (!error && found.length) {
-      const g = foundByGroup.get(t.group) ?? [];
-      foundByGroup.set(t.group, g.concat(found));
-    }
     return found;
   };
   const nonAiTasks = tasks.filter((t) => t.group !== "ai");
@@ -689,17 +700,26 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   const googleLive = src.google && outcomes.get("google") === null;
   let runAiTasks = aiTasksList.length > 0;
   if (pipelineV2 && runAiTasks && src.google) {
-    const googleDomains = new Set((foundByGroup.get("google") ?? []).map((s) => s.domain));
+    // Include resumed Google results. A repeated or filtered host cannot help fill the quota.
+    const googleDomains = new Set(found
+      .filter((s) => (s.source === "google" || s.source === "serpapi") && eligibleSearchResult(s))
+      .map((s) => s.domain));
     if (shouldSkipAiSearchForQuota({
       saveTarget,
       googleTaskOk: outcomes.get("google") === null,
       googleUniqueDomains: googleDomains.size,
     })) {
       runAiTasks = false;
-      log(`گوگل ${faNum(googleDomains.size)} دامنه آورد؛ جست‌وجوی AI برای تکمیل سهمیه اجرا نمی‌شود`);
+      tracker.setRunContext({ ...tracker.p.runContext, aiSearch: { phrases: [], skippedForQuota: true } });
+      // Dropped model tasks should not keep the tracker waiting for a source that will never run.
+      tasks.splice(0, tasks.length, ...nonAiTasks);
+      tracker.step("search", searchDone, tasks.length);
+      await publishPlanned();
+      log(`گوگل ${faNum(googleDomains.size)} دامنهٔ تازه آورد؛ جست‌وجوی AI برای تکمیل سهمیه اجرا نمی‌شود`);
     }
   }
   if (runAiTasks) {
+    tracker.detail("search", "بررسی پیشنهادهای جست‌وجوی هوش مصنوعی");
     if (googleLive) log("نتایج Serper/Google آماده است؛ جست‌وجوی هوش مصنوعی با مهلت محدود ادامه می‌یابد");
     const aiCapMs = googleLive
       ? Number(process.env.DISCOVERY_AI_AFTER_GOOGLE_MS ?? 45_000)

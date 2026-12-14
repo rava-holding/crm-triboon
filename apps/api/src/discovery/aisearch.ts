@@ -1,6 +1,7 @@
 import { normalizeDomain, faNum, WEB_RESULTS_DEFAULT, WEB_RESULTS_MAX, WEB_RESULTS_MIN } from "@triboon/shared";
 import type { AppDeps } from "../context";
 import { AiError, DEFAULT_BASE, aiConfig, chatJsonDetailed, openRouterConfig } from "../ai/llm";
+import { pickAiSearchQueries } from "./query-phrases";
 import { requestForQueryFromNeed } from "./queries";
 import { packNeedForAi, type NeedContext } from "../scoring/need";
 import { safeFetch } from "../lib/safe-fetch";
@@ -44,7 +45,7 @@ async function reachable(domain: string, signal?: AbortSignal): Promise<boolean>
 
 async function verifyAll(domains: string[], signal?: AbortSignal): Promise<Set<string>> {
   const ok = new Set<string>();
-  for (let i = 0; i < domains.length; i += VERIFY_PARALLEL) {
+  for (let i = 0; i < domains.length && !signal?.aborted; i += VERIFY_PARALLEL) {
     const batch = domains.slice(i, i + VERIFY_PARALLEL);
     (await Promise.all(batch.map((d) => reachable(d, signal)))).forEach((good, j) => { if (good) ok.add(batch[j]); });
   }
@@ -53,6 +54,25 @@ async function verifyAll(domains: string[], signal?: AbortSignal): Promise<Set<s
 
 type Hit = { name: string; city: string | null; domain: string; source: string; evidence: string; queries?: string[] };
 
+interface SearchOptions {
+  signal?: AbortSignal;
+  jobId?: number;
+  onCost?: (usd: number) => void;
+  webResults?: number;
+  /** سقف نتایج نهایی کشف؛ اندازهٔ هر جست‌وجو را کوچک می‌کند */
+  resultTarget?: number;
+  knownDomains?: string[];
+  onPhrase?: (phrase: string) => void;
+  onShops?: (shops: Hit[]) => void;
+}
+
+interface PhraseOptions extends SearchOptions {
+  webResults: number;
+  viaProvider: boolean;
+  excluded: ReadonlySet<string>;
+  promptDomains: string[];
+}
+
 /**
  * یک مدل OpenRouter را با افزونهٔ وب‌سرچ اجرا می‌کند و فروشگاه‌های پیشنهادی را برمی‌گرداند.
  * برای هر عبارت جست‌وجو یک پرسش جدا (حداکثر ۴ هم‌زمان) می‌فرستد تا هر عبارت سهم کامل نتایج وب را داشته باشد،
@@ -60,9 +80,13 @@ type Hit = { name: string; city: string | null; domain: string; source: string; 
  * مدلی که بدون استناد به منبع وب جواب بدهد رد می‌شود (یعنی وب‌سرچ واقعاً اجرا نشده)؛
  * دامنه‌ای که نه در منبع‌های وب بود و نه از سایتش پاسخ آمد حذف می‌شود.
  */
-export async function searchWithAiModel(deps: AppDeps, model: string, need: NeedContext, queries: string[], requestId: number, log: (m: string) => void, extra: { signal?: AbortSignal; jobId?: number; onCost?: (usd: number) => void; webResults?: number; /** سقف نتایج نهایی کشف؛ اندازهٔ هر جست‌وجو را کوچک می‌کند */ resultTarget?: number; /** دامنه‌هایی که برای این نیاز قبلاً دیده شده‌اند؛ از مدل خواسته می‌شود برنگرداند */ knownDomains?: string[]; /** هر عبارت که تمام شد، فروشگاه‌هایش همان لحظه برای نمایش زنده می‌آید */ onShops?: (shops: Hit[]) => void } = {}): Promise<FoundShop[]> {
+export async function searchWithAiModel(deps: AppDeps, model: string, need: NeedContext, queries: string[], requestId: number, log: (m: string) => void, extra: SearchOptions = {}): Promise<FoundShop[]> {
   const webResults = Math.min(WEB_RESULTS_MAX, Math.max(WEB_RESULTS_MIN, Math.round(extra.webResults ?? WEB_RESULTS_DEFAULT)));
-  const phrases = queries.length ? queries.slice(0, AI_MAX_PHRASES).map((q) => [q]) : [[]];
+  extra.signal?.throwIfAborted();
+  const unique = pickAiSearchQueries(queries, AI_MAX_PHRASES);
+  const phrases = unique.length ? unique.map((q) => [q]) : [[]];
+  const excluded = new Set((extra.knownDomains ?? []).map(normalizeDomain).filter((d): d is string => !!d));
+  const promptDomains = [...excluded].slice(0, 200);
   const merged = new Map<string, Hit>();
   let firstError: unknown = null, failed = 0;
   const next = { i: 0 };
@@ -71,10 +95,10 @@ export async function searchWithAiModel(deps: AppDeps, model: string, need: Need
   const timer = setTimeout(() => budget.abort(new AiError("مهلت جست‌وجوی این عبارت تمام شد")), viaProvider ? Math.max(aiBudgetMs(), PROVIDER_BUDGET_MS()) : aiBudgetMs());
   const sig = extra.signal ? AbortSignal.any([extra.signal, budget.signal]) : budget.signal;
   const worker = async () => {
-    while (next.i < phrases.length) {
+    while (!sig.aborted && next.i < phrases.length) {
       const mine = phrases[next.i++];
       try {
-        const out = await raceAbort(sig, searchOnce(deps, model, need, mine, requestId, log, { ...extra, signal: sig, webResults, viaProvider, resultTarget: extra.resultTarget, knownDomains: extra.knownDomains }));
+        const out = await raceAbort(sig, searchOnce(deps, model, need, mine, requestId, log, { ...extra, signal: sig, webResults, viaProvider, excluded, promptDomains }));
         try { extra.onShops?.(out); } catch { /* نمایش زنده نباید جست‌وجو را بشکند */ }
         for (const h of out) {
           const tagged = mine[0] ? `«${mine[0]}»: ${h.evidence}` : h.evidence;
@@ -94,16 +118,17 @@ export async function searchWithAiModel(deps: AppDeps, model: string, need: Need
     }
   };
   try { await Promise.all(Array.from({ length: Math.min(viaProvider ? PROVIDER_PARALLEL : PHRASE_PARALLEL, phrases.length) }, worker)); } finally { clearTimeout(timer); }
+  extra.signal?.throwIfAborted();
   if (budget.signal.aborted && merged.size) log(`هوش مصنوعی «${model}»: مهلت زمانی تمام شد؛ نتیجهٔ عبارت‌های تمام‌شده (${faNum(merged.size)} دامنه) نگه داشته شد`);
-  if (failed === phrases.length) throw firstError instanceof Error ? firstError : new AiError("جست‌وجو ناموفق بود");
-  if (phrases.length > 1) log(`هوش مصنوعی «${model}»: جمعاً ${faNum(merged.size)} دامنهٔ یکتا از ${faNum(phrases.length - failed)} جست‌وجوی جدا (${faNum(webResults)} نتیجهٔ وب برای هر کدام)`);
+  if (failed === next.i) throw firstError instanceof Error ? firstError : new AiError("جست‌وجو ناموفق بود");
+  if (phrases.length > 1) log(`هوش مصنوعی «${model}»: جمعاً ${faNum(merged.size)} دامنهٔ یکتا از ${faNum(next.i - failed)} جست‌وجوی جدا (${faNum(webResults)} نتیجهٔ وب برای هر کدام)`);
   return [...merged.values()];
 }
 
-async function searchOnce(deps: AppDeps, model: string, need: NeedContext, queries: string[], requestId: number, log: (m: string) => void, extra: { signal?: AbortSignal; jobId?: number; onCost?: (usd: number) => void; webResults: number; viaProvider?: boolean; resultTarget?: number; knownDomains?: string[] }): Promise<Hit[]> {
+async function searchOnce(deps: AppDeps, model: string, need: NeedContext, queries: string[], requestId: number, log: (m: string) => void, extra: PhraseOptions): Promise<Hit[]> {
   // با هدف N نتیجه، هر پرسش بیش از ~۱٫۵N فروشگاه نمی‌خواهد (۶۰ فروشگاه برای ۲۰ نتیجه هزینهٔ بی‌دلیل است)
   const maxShops = extra.resultTarget ? Math.min(maxShopsFor(extra.webResults), Math.max(8, Math.ceil(extra.resultTarget * 1.5))) : maxShopsFor(extra.webResults);
-  const known = [...new Set((extra.knownDomains ?? []).filter(Boolean))].slice(0, 200);
+  const known = extra.promptDomains;
   const enhanced = (await readSetting(deps.db, "discovery.enhancedAiSearchPrompt")) === true;
   const r = requestForQueryFromNeed(need, queries);
   const profile = inferNeedSearchProfile(r, need.purposeKey);
@@ -116,6 +141,8 @@ async function searchOnce(deps: AppDeps, model: string, need: NeedContext, queri
     alreadyKnownDomains: known.length ? known : undefined,
     ...(enhanced ? { searchProfile: profile, strategyHint: strategyHintForPrompt(profile) } : {}),
   });
+  extra.signal?.throwIfAborted();
+  if (queries[0]) extra.onPhrase?.(queries[0]);
   const { reply, citations: rawCitations, usage } = await chatJsonDetailed(deps, "ai_search", system, user, {
     model, requestId, jobId: extra.jobId, signal: extra.signal, timeoutMs: extra.viaProvider ? PROVIDER_CALL_MS() : 75_000, jsonMode: false, plugins: [{ id: "web", max_results: extra.webResults }],
   });
@@ -131,9 +158,10 @@ async function searchOnce(deps: AppDeps, model: string, need: NeedContext, queri
   const seen = new Set<string>();
   const picked: { name: string; domain: string; city: string | null; reason: string }[] = [];
   for (const it of items) {
+    if (!it || typeof it !== "object") continue;
     const o = it as { name?: unknown; domain?: unknown; city?: unknown; reason?: unknown };
     const domain = typeof o.domain === "string" ? normalizeDomain(o.domain) : null;
-    if (!domain || seen.has(domain) || isMarketplace(domain) || isForeignDomain(domain)) continue;
+    if (!domain || extra.excluded.has(domain) || seen.has(domain) || isMarketplace(domain) || isForeignDomain(domain)) continue;
     seen.add(domain);
     picked.push({
       name: typeof o.name === "string" && o.name.trim() ? o.name.trim().slice(0, 120) : domain, domain,

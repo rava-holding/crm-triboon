@@ -62,8 +62,15 @@ export function pickMarketplaceQueries(queries: string[], req: Pick<RequestForQu
   return out.slice(0, cap);
 }
 
-export function pickAiSearchQueries(queries: string[], cap = 8): string[] {
-  if (queries.length <= cap) return [...queries];
+export function pickAiSearchQueries(input: string[], cap = 8): string[] {
+  const seen = new Set<string>();
+  const queries = input.map((q) => q.trim()).filter((q) => {
+    const key = squashKey(q);
+    if (!key || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  if (queries.length <= cap) return queries;
   const buckets = new Map<QueryDimension, string[]>();
   for (const q of queries) {
     const d = classifyQueryDimension(q);
