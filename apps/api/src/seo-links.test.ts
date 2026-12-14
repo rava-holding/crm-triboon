@@ -44,3 +44,25 @@ describe("analyzeLinkingPage", () => {
     expect(mainContentHtml("<p>a</p><nav><a href='x'>never closed")).toBe("<p>a</p>");
   });
 });
+
+describe("discovery backlink verification", () => {
+  const valid = '<a href="https://shop.ir/p">خرید</a>';
+  const check = (body: string, url = "https://media.ir/news/ad") =>
+    analyzeLinkingPage(page(body), url, D, "رپورتاژ آگهی");
+  it("only accepts external editorial publishers and real http links", () => {
+    for (const url of ["https://blog.shop.ir/a", "https://go.torob.com/intro"]) expect(check(valid, url).linked).toBe(false);
+    for (const body of ['<a data-href="https://shop.ir">fake</a>', '<a href="ftp://shop.ir">x</a>',
+      '<a href="https://shop.ir.evil.ir">x</a>', '<a href="https://ir">x</a>', '<!--' + valid + '-->',
+      '<div hidden>' + valid + '</div>', '<main><article>متن</article>' + valid + '</main>']) expect(check(body).linked).toBe(false);
+  });
+  it("separates search titles and articles about buying ads from actual disclosures", () => {
+    expect(check(valid)).toMatchObject({ linked: true, reportage: false, advertorialKind: "probable" });
+    expect(check("<p>آموزش خرید رپورتاژ آگهی</p>" + valid).reportage).toBe(false);
+    expect(check("<p>ریپورتاژ آگهی</p>" + valid).reportage).toBe(true);
+  });
+  it("reads JSON-LD and actual href, rel and label from the DOM", () => {
+    const body = '<script type="application/ld+json">{"datePublished":"2025-03-16"}</script><article><a href=//www.shop.ir/page?a=1&amp;b=2 rel=sponsored><b>معرفی</b></a></article>';
+    expect(check(body)).toMatchObject({ linked: true, rel: "sponsored", reportage: true,
+      publicationDate: "2025-03-16", targetUrl: "https://www.shop.ir/page?a=1&b=2", anchorText: "معرفی" });
+  });
+});

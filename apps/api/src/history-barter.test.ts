@@ -111,7 +111,7 @@ describe.skipIf(!url)("barter history (integration)", () => {
     vi.stubGlobal("fetch", async (input: string | URL | Request) => {
       const u = String(input);
       if (u.includes("googleapis.com")) { searches++; return searchFails ? new Response("{}", { status: 500 }) : Response.json({ items: [{ link: "https://cache-me.ir/about", title: "درباره" }] }); }
-      if (u.includes("openpagerank.com")) { oprCalls++; return Response.json({ response: [{ status_code: 200, domain: "cache-me.ir", page_rank_decimal: 4.2 }] }); }
+      if (u.includes("openpagerank.keywordseverywhere.com")) { oprCalls++; return Response.json({ response: [{ status_code: 200, domain: "cache-me.ir", page_rank_decimal: 4.2 }] }); }
       throw new Error("ENOTFOUND");
     });
     try {

@@ -1,10 +1,9 @@
 import {
   extractLinkEvidenceFromMain,
   inferMediaType,
-  isNonEditorialHost,
+  editorialHost,
   isTransientSearchError,
   normalizeDomain,
-  registrableDomain,
   sanitizeEvidenceUrl,
   type SeoActivityStatus,
   type SeoFacts,
@@ -24,7 +23,8 @@ import {
   recordOffpageHits,
   shouldStopAdaptiveOffpage,
 } from "@triboon/shared";
-import { htmlLinks, htmlToPlainText, mainContentHtml, pageHeadings, safeFetch } from "../lib/safe-fetch";
+import { load } from "cheerio";
+import { pageHeadings, safeFetch } from "../lib/safe-fetch";
 import { seoChecks } from "../db/schema";
 import type { SeoToolRegistryState } from "@triboon/shared";
 import { loadSeoToolRegistry } from "../seo-tools/load-registry";
@@ -59,8 +59,6 @@ const errorCache = new Map<string, { at: number; reason: string }>();
 const queryHitCache = new Map<string, { at: number; hits: WebHit[] }>();
 export const clearSeoCache = () => { cache.clear(); errorCache.clear(); queryHitCache.clear(); };
 
-const hostOf = (u: string) => normalizeDomain(u);
-const isSame = (host: string, domain: string) => host === domain || host.endsWith(`.${domain}`) || domain.endsWith(`.${host}`);
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /**
@@ -140,11 +138,25 @@ export function analyzeLinkingPage(
   let strict = false;
   if (typeof serpTitleOrOpts === "string") serpTitle = serpTitleOrOpts;
   else { serpTitle = serpTitleOrOpts.serpTitle ?? ""; strict = !!serpTitleOrOpts.strictPageSignals; }
-  const main = mainContentHtml(html);
-  const { title, heading } = pageHeadings(html);
-  const articleText = htmlToPlainText(main, { max: 3000 });
+  const $ = load(html);
+  const title = $("title").first().text().trim() || null;
+  $("script,style,noscript,template,nav,footer,aside,body > header,[hidden],[aria-hidden=true],[role=navigation],[role=contentinfo],.sidebar,.related-posts,.comments,#comments").remove();
+  const articles = $("article");
+  const main = articles.length === 1 ? articles : $("main").length ? $("main").first() : $("body");
+  const heading = main.find("h1").first().text().trim() || null;
+  const articleText = main.text().replace(/\s+/g, " ").trim().slice(0, 3000);
+  let base = pageUrl;
+  try { base = new URL($("base[href]").first().attr("href") || pageUrl, pageUrl).href; } catch { /* use page URL */ }
+  const links = main.find("a[href]").slice(0, 2000).toArray().flatMap((node) => {
+    const el = $(node);
+    const href = el.attr("href")?.trim();
+    if (!href || href.length > 2048 || href.startsWith("#")) return [];
+    try {
+      return [{ href: new URL(href, base).href, label: el.text().trim() || el.find("img").first().attr("alt") || "", rel: el.attr("rel") ?? null }];
+    } catch { return []; }
+  });
   const ev = extractLinkEvidenceFromMain({
-    mainHtml: main,
+    mainHtml: html, // keep JSON-LD and publication metadata for date extraction
     pageUrl,
     targetDomain: domain,
     pageTitle: title,
@@ -152,7 +164,7 @@ export function analyzeLinkingPage(
     serpTitle,
     strictPageSignals: strict,
     articleText,
-    links: [...htmlLinks(main)],
+    links,
   });
   return {
     linked: ev.linked,
@@ -264,23 +276,38 @@ export async function checkSeoActivity(deps: AppDeps, rawDomain: string | null, 
     return { facts: null, status: "error", reason: base };
   }
 
-  const byHost = new Map<string, WebHit>();
+  // Give each publisher a turn before trying alternate pages from the same site.
+  const byHost = new Map<string, WebHit[]>();
+  const seenPages = new Set<string>();
   for (const h of found.hits) {
-    const host = hostOf(h.link);
-    if (!host || isSame(host, domain) || isNonEditorialHost(host)) continue;
-    const key = registrableDomain(host);
-    if (!byHost.has(key)) byHost.set(key, h);
+    const host = editorialHost(h.link, domain);
+    if (!host) continue;
+    const key = h.link.split("#")[0];
+    if (seenPages.has(key)) continue;
+    seenPages.add(key);
+    const group = byHost.get(host) ?? [];
+    group.push(h);
+    byHost.set(host, group);
   }
+  const pageEntries = [...byHost.values()].flatMap((group) => group.map((hit, rank) => ({ hit, rank })))
+    .sort((a, b) => a.rank - b.rank).slice(0, MAX_PAGES);
+  const verified = new Set<string>();
+  let failedReads = 0;
   const samples: NonNullable<SeoFacts["samples"]> = [];
   const followedHosts: string[] = [];
   const inferred: string[] = [];
   let referring = 0, reportage = 0, followed = 0;
-  const pageEntries = [...byHost.entries()].slice(0, MAX_PAGES);
-  for (const [host, h] of pageEntries) {
+  for (const { hit: h } of pageEntries) {
     if (signal?.aborted) break;
+    let host = editorialHost(h.link, domain)!;
+    if (verified.has(host)) continue;
     try {
       const page = await safeFetch(h.link, { timeoutMs: 8000, maxBytes: 600_000, accept: "text/html", signal });
-      if (page.status >= 400) {
+      const finalHost = editorialHost(page.url, domain);
+      if (!finalHost || verified.has(finalHost)) continue;
+      host = finalHost;
+      if (page.status !== 200 || !page.text.trim() || (page.contentType && !/html|text\/plain/i.test(page.contentType))) {
+        failedReads++;
         if (phase5) inferred.push(`صفحهٔ ${host} پاسخ ${page.status} داد؛ در نتایج جست‌وجو بود`);
         continue;
       }
@@ -291,6 +318,7 @@ export async function checkSeoActivity(deps: AppDeps, rawDomain: string | null, 
         if (phase5) inferred.push(`در ${host} لینک به دامنه در متن اصلی تأیید نشد (عنوان جست‌وجو: ${h.title.slice(0, 80)})`);
         continue;
       }
+      verified.add(host);
       referring++;
       if (a.rel === "followed") { followed++; followedHosts.push(host); }
       if (a.reportage) reportage++;
@@ -315,16 +343,19 @@ export async function checkSeoActivity(deps: AppDeps, rawDomain: string | null, 
           liveBacklinkVerified: true,
           advertorialKind: a.advertorialKind,
         };
-        if (phase5) {
-          row.mediaType = inferMediaType(page.url, pageTitle ?? "");
-          row.activity = a.reportage ? "reportage" : "backlink";
-          row.documented = true;
-        }
+        row.mediaType = inferMediaType(page.url, pageTitle ?? "");
+        row.activity = a.reportage ? "reportage" : "backlink";
+        row.documented = true;
         samples.push(row);
       }
     } catch {
+      failedReads++;
       if (phase5) inferred.push(`خواندن صفحهٔ ${host} ناموفق بود`);
     }
+  }
+  if (signal?.aborted || (!referring && failedReads)) {
+    return { facts: null, status: "error", transient: true, reason: signal?.aborted
+      ? "بررسی صفحه‌های لینک‌دهنده متوقف شد" : "برخی صفحه‌های لینک‌دهنده قابل خواندن نبودند" };
   }
   if (phase5 && !pageEntries.length && found.hits.length) {
     inferred.push("نتیجهٔ جست‌وجو بود ولی میزبان ویرایشی معتبر برای بررسی نماند");
@@ -344,6 +375,7 @@ export async function checkSeoActivity(deps: AppDeps, rawDomain: string | null, 
     } : {}),
   };
   const check: SeoCheck = { facts, status: "ok" };
+  if (signal?.aborted || failedReads || found.ok < queries.length) return check;
   cache.set(domain, { at: Date.now(), check });
   try {
     await deps.db.insert(seoChecks).values({ domain, facts, checkedAt: new Date() })
@@ -468,7 +500,12 @@ export async function attachSeoFacts(deps: AppDeps, items: SeoFactItem[], signal
       }
 
       const r = await checkSeoActivity(deps, it.domain, it.name, sig, phase5, runMeta);
-      if (r.status === "ok" && r.facts) {
+      if (sig.aborted && r.status !== "ok") {
+        if (signal?.aborted) res.cancelled++;
+        else res.budgetSkipped++;
+        it.setStatus?.(signal?.aborted ? "cancelled" : "budget_skipped");
+        it.fail?.(signal?.aborted ? "کشف لغو شد" : "مهلت بررسی بک‌لینک تمام شد");
+      } else if (r.status === "ok" && r.facts) {
         applySeoActivityStatus(it, activityStatusFromCheck(r, r.facts), r.facts);
         const dom = it.domain ? normalizeDomain(it.domain) : null;
         if (dom) appliedFacts.set(dom, { it, facts: r.facts });
