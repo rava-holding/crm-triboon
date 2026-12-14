@@ -83,7 +83,7 @@ async function searchHits(deps: AppDeps, queries: string[], signal?: AbortSignal
   const runQuery = async (q: string) => {
     if (phase5) {
       const cached = queryHitCache.get(q);
-      if (cached && Date.now() - cached.at < QUERY_HIT_TTL) { out.push(...cached.hits); if (cached.hits.length) ok++; return; }
+      if (cached && Date.now() - cached.at < QUERY_HIT_TTL) { out.push(...cached.hits); ok++; return; }
     }
     for (let attempt = 0; attempt < 2; attempt++) {
       for (const engine of engines) {
@@ -127,6 +127,22 @@ async function openPageRank(
   } catch {
     return new Map();
   }
+}
+
+/** Reuse verified discovery samples without issuing another paid web search. */
+export async function analyzeStoredOffpage(
+  deps: AppDeps, domain: string, evidence: SeoFacts | null | undefined,
+  registry: SeoToolRegistryState, signal?: AbortSignal, jobId?: number,
+): Promise<SeoFacts> {
+  const samples = evidence?.samples ?? [];
+  const result: SeoFacts = { ...evidence, seoEvidence: buildSeoEvidence(samples, []), offpageBuckets: bucketOffpageEvidence(samples, []) };
+  const opr = await openPageRank(deps, [domain], signal, jobId, registry);
+  if (opr.has(domain)) result.opr = opr.get(domain)!;
+  await enrichSeoFactsOffpageBatch(deps, [domain], (_, patch) => Object.assign(result, patch), registry, signal, { skipOps: true });
+  if (result.referringHosts == null && !samples.length && result.opr == null && result.ahrefsDr == null) {
+    throw new Error("ابزار اعتبار دامنه پاسخی نداد و شواهد ذخیره‌شده‌ای موجود نیست.");
+  }
+  return result;
 }
 
 /** تحلیل یک صفحهٔ لینک‌دهنده (خالص: برای تست جدا از شبکه) */
@@ -219,7 +235,8 @@ export async function checkSeoActivity(deps: AppDeps, rawDomain: string | null, 
   if (!domain) return { facts: null, status: "error", reason: "دامنه نامعتبر است" };
   const registry = meta.registry ?? (await loadSeoToolRegistry(deps));
   const cachedOnly = await peekSeoCache(deps, domain);
-  if (cachedOnly) return cachedOnly;
+  const initial = meta.purpose === "discovery_backlink";
+  if (cachedOnly && (!initial || cachedOnly.facts?.referringHosts != null)) return cachedOnly;
   if (phase5) {
     const err = errorCache.get(domain);
     if (err && Date.now() - err.at < ERROR_TTL) {
@@ -230,7 +247,7 @@ export async function checkSeoActivity(deps: AppDeps, rawDomain: string | null, 
   const name = brand.replace(/["']/g, "").trim().slice(0, 60);
   const label = domain.split(".")[0];
   const runSerper = shouldRunSerperLinkSearch(registry);
-  if (!runSerper) {
+  if (!runSerper && !initial) {
     const oprMap = await openPageRank(deps, [domain], signal, meta.jobId, registry);
     const domainOpr = oprMap.get(domain) ?? null;
     const facts: SeoFacts = { opr: domainOpr };
@@ -265,7 +282,7 @@ export async function checkSeoActivity(deps: AppDeps, rawDomain: string | null, 
       found = { hits: [...found.hits, ...extra.hits], ok: found.ok + extra.ok, lastError: extra.lastError ?? found.lastError };
     }
   }
-  if (!found.ok || !found.hits.length) {
+  if (!found.ok || (!found.hits.length && found.ok < queries.length)) {
     const base = !found.ok ? "جست‌وجو خطا داد" : "جست‌وجو نتیجه‌ای نداد";
     const transient = phase5 && !!found.lastError && isTransientSearchError(found.lastError);
     if (transient) {
@@ -292,7 +309,7 @@ export async function checkSeoActivity(deps: AppDeps, rawDomain: string | null, 
   const pageEntries = [...byHost.values()].flatMap((group) => group.map((hit, rank) => ({ hit, rank })))
     .sort((a, b) => a.rank - b.rank).slice(0, MAX_PAGES);
   const verified = new Set<string>();
-  let failedReads = 0;
+  let failedReads = 0, readable = 0;
   const samples: NonNullable<SeoFacts["samples"]> = [];
   const followedHosts: string[] = [];
   const inferred: string[] = [];
@@ -302,7 +319,14 @@ export async function checkSeoActivity(deps: AppDeps, rawDomain: string | null, 
     let host = editorialHost(h.link, domain)!;
     if (verified.has(host)) continue;
     try {
-      const page = await safeFetch(h.link, { timeoutMs: 8000, maxBytes: 600_000, accept: "text/html", signal });
+      const read = () => safeFetch(h.link, { timeoutMs: 8000, maxBytes: 600_000, accept: "text/html", signal });
+      let page = await read().catch(() => null);
+      if (initial && !signal?.aborted && (!page || page.status >= 500 || page.status === 408)) {
+        await sleep(RETRY_DELAY_MS);
+        if (signal?.aborted) break;
+        page = await read();
+      }
+      if (!page) { failedReads++; continue; }
       const finalHost = editorialHost(page.url, domain);
       if (!finalHost || verified.has(finalHost)) continue;
       host = finalHost;
@@ -311,6 +335,7 @@ export async function checkSeoActivity(deps: AppDeps, rawDomain: string | null, 
         if (phase5) inferred.push(`صفحهٔ ${host} پاسخ ${page.status} داد؛ در نتایج جست‌وجو بود`);
         continue;
       }
+      readable++;
       const a = phase5
         ? analyzeLinkingPage(page.text, page.url, domain, { serpTitle: h.title, strictPageSignals: true })
         : analyzeLinkingPage(page.text, page.url, domain, h.title);
@@ -353,14 +378,14 @@ export async function checkSeoActivity(deps: AppDeps, rawDomain: string | null, 
       if (phase5) inferred.push(`خواندن صفحهٔ ${host} ناموفق بود`);
     }
   }
-  if (signal?.aborted || (!referring && failedReads)) {
+  if (signal?.aborted || (!readable && failedReads)) {
     return { facts: null, status: "error", transient: true, reason: signal?.aborted
       ? "بررسی صفحه‌های لینک‌دهنده متوقف شد" : "برخی صفحه‌های لینک‌دهنده قابل خواندن نبودند" };
   }
   if (phase5 && !pageEntries.length && found.hits.length) {
     inferred.push("نتیجهٔ جست‌وجو بود ولی میزبان ویرایشی معتبر برای بررسی نماند");
   }
-  const opr = await openPageRank(deps, [domain, ...followedHosts], signal, meta.jobId, registry);
+  const opr = initial ? new Map<string, number>() : await openPageRank(deps, [domain, ...followedHosts], signal, meta.jobId, registry);
   const linkOprs = followedHosts.map((x) => opr.get(x)).filter((x): x is number => x != null);
   const domainOpr = opr.get(domain);
   if (phase5 && domainOpr != null) inferred.push(`OPR دامنه (تخمین اعتبار): ${domainOpr}`);
@@ -475,7 +500,7 @@ export async function attachSeoFacts(deps: AppDeps, items: SeoFactItem[], signal
       const label = it.domain ?? it.name;
       it.setStatus?.("queued");
 
-      if (row.cached?.status === "ok" && row.cached.facts) {
+      if (row.cached?.status === "ok" && row.cached.facts && (meta.purpose !== "discovery_backlink" || row.cached.facts.referringHosts != null)) {
         finishCached(row);
         const dom = it.domain ? normalizeDomain(it.domain) : null;
         if (dom) appliedFacts.set(dom, { it, facts: row.cached.facts });
@@ -499,7 +524,8 @@ export async function attachSeoFacts(deps: AppDeps, items: SeoFactItem[], signal
         continue;
       }
 
-      const r = await checkSeoActivity(deps, it.domain, it.name, sig, phase5, runMeta);
+      const r = await checkSeoActivity(deps, it.domain, it.name, sig, phase5, runMeta)
+        .catch((): SeoCheck => ({ status: "error", facts: null, reason: "خطای بررسی دامنه" }));
       if (sig.aborted && r.status !== "ok") {
         if (signal?.aborted) res.cancelled++;
         else res.budgetSkipped++;
@@ -526,7 +552,7 @@ export async function attachSeoFacts(deps: AppDeps, items: SeoFactItem[], signal
 
   await Promise.all(Array.from({ length: Math.min(workers, rows.length) }, worker));
 
-  if (appliedFacts.size) {
+  if (appliedFacts.size && meta.purpose !== "discovery_backlink") {
     await enrichSeoFactsOffpageBatch(
       deps,
       [...appliedFacts.keys()],

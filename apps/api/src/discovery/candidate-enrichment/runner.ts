@@ -2,7 +2,7 @@ import { and, eq, inArray, sql } from "drizzle-orm";
 import {
   ENRICHMENT_PAID_EXECUTION_ENABLED,
   buildEnrichmentCompletionPlan,
-  enrichmentDedupeKey,
+  enrichmentDedupeKey, isExplicitSeoEnrichmentSection,
   type EnrichmentSectionId,
 } from "@triboon/shared";
 import type { AppDeps } from "../../context";
@@ -110,7 +110,7 @@ export async function enqueueCandidateEnrichment(
   const existing = await findActiveEnrichmentRun(deps, row.id);
   if (existing) fail(409, "تکمیل اطلاعات برای این کاندید هم‌اکنون در جریان است");
 
-  const ctx = await loadEnrichmentContext(deps, row);
+  const ctx = await loadEnrichmentContext(deps, row, args.sections.some(isExplicitSeoEnrichmentSection));
   const plan = buildEnrichmentCompletionPlan(ctx, args.sections);
   const needsPaid = plan.sections.some((s) => args.sections.includes(s.id) && s.requiresPaidApproval && (s.completeness !== "complete" || args.force === true));
   if (needsPaid && !ENRICHMENT_PAID_EXECUTION_ENABLED) fail(403, "عملیات پولی enrichment برای این انتشار غیرفعال است");
@@ -206,7 +206,7 @@ export async function processEnrichmentJob(deps: AppDeps, jobId: number): Promis
   }
 
   const cRow: CandidateRow = { ...row, facts: (row.facts ?? {}) as Record<string, unknown> };
-  const ctx = await loadEnrichmentContext(deps, cRow);
+  const ctx = await loadEnrichmentContext(deps, cRow, ck.sections.some(isExplicitSeoEnrichmentSection));
   const planForLease = buildEnrichmentCompletionPlan(ctx, ck.sections);
   const leasesOn = await isEnrichmentSectionLeasesEnabled(deps);
   if (leasesOn) await reclaimExpiredSectionRuns(deps.db);

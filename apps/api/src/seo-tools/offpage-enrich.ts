@@ -23,7 +23,7 @@ export async function enrichSeoFactsOffpageBatch(
   apply: (domain: string, patch: Partial<SeoFacts>) => void,
   registry: SeoToolRegistryState,
   signal?: AbortSignal,
-  opts: { phase5?: boolean } = {},
+  opts: { phase5?: boolean; skipOps?: boolean } = {},
 ): Promise<void> {
   const keys = [...new Set(domains.map((d) => normDomain(d)).filter(Boolean))];
   if (!keys.length) return;
@@ -50,7 +50,7 @@ export async function enrichSeoFactsOffpageBatch(
     }
   }
 
-  if (await shouldRunOpsBulk(deps, registry, opts.phase5)) {
+  if (!opts.skipOps && await shouldRunOpsBulk(deps, registry, opts.phase5)) {
     const t0 = Date.now();
     const bulk = await fetchOpsBulk(keys);
     const ok = bulk.ok === true;

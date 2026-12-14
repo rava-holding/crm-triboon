@@ -371,12 +371,14 @@ export function SeoAnalysisPanel({
   note,
   siteDomain,
   compact,
+  part,
 }: {
   report: SeoAnalysisReport | null | undefined;
   note?: string | null;
   /** دامنهٔ فروشگاه برای ساخت لینک کلیکی به صفحات داخلی */
   siteDomain?: string | null;
   compact?: boolean;
+  part?: "on_page" | "technical";
 }) {
   const origin = siteOrigin(siteDomain);
   if (!report && !note) return null;
@@ -397,9 +399,9 @@ export function SeoAnalysisPanel({
         : undefined;
   return (
     <div className="space-y-3">
-      {!compact && <h4 className="text-[10.5px] font-black tracking-wide text-mist">تحلیل سئو</h4>}
+      {!part && !compact && <h4 className="text-[10.5px] font-black tracking-wide text-mist">تحلیل سئو</h4>}
       {report.reason && <p className="text-[10px] font-bold text-gold-deep">{report.reason}</p>}
-      <Section title="سئوی داخلی" subtitle={compact ? undefined : "صفحهٔ اصلی در زمان کشف"}>
+      {part !== "technical" && <Section title="سئوی داخلی" subtitle={compact ? undefined : "صفحهٔ اصلی در زمان کشف"}>
         <Row compact={compact} label="عنوان (Title)" field={report.internal.title} />
         <Row compact={compact} label="توضیح متا" field={report.internal.metaDescription} />
         <Row compact={compact} label="تیترهای صفحه" field={report.internal.headings} hint={headingsHint}>
@@ -431,8 +433,8 @@ export function SeoAnalysisPanel({
             <PathLinkList origin={origin} paths={report.internal.servicePaths.value!} />
           </PathGroup>
         )}
-      </Section>
-      {compact ? (
+      </Section>}
+      {part === "on_page" ? null : compact ? (
         <details className="rounded-xl border border-navy/8 bg-surface/40 px-3 py-1">
           <summary className="cursor-pointer py-2 text-[10.5px] font-black text-navy-deep">تکنیکال، گوگل و خارجی</summary>
           <div className="space-y-3 border-t border-navy/6 pt-2 pb-1">
@@ -536,8 +538,10 @@ export function SeoAnalysisPanel({
         </Row>
         <Row label="Schema" field={report.technical.schemaTypes}>{report.technical.schemaTypes.value?.length ? report.technical.schemaTypes.value.join("، ") : "—"}</Row>
         <Row label="Viewport" field={report.technical.mobileViewport}>{report.technical.mobileViewport.value === true ? "بله" : report.technical.mobileViewport.value === false ? "خیر" : "—"}</Row>
+        {report.technical.pageSpeedReady?.note && <Row label="PageSpeed / CrUX" field={report.technical.pageSpeedReady}>{report.technical.pageSpeedReady.note}</Row>}
         {report.technical.technicalEnhance && <TechnicalEnhanceBlock enhance={report.technical.technicalEnhance} />}
       </Section>
+      {!part && <>
       <Section title="گوگل" subtitle="رتبهٔ کلمات استخراج‌شده از نیاز">
         {report.google.keywords.length === 0 ? (
           <p className="py-2 text-[10.5px] font-bold text-mist">کلمهٔ تجاری استخراج نشد یا جست‌وجو انجام نشد.</p>
@@ -580,9 +584,10 @@ export function SeoAnalysisPanel({
         )}
         {report.external.brandMention.value && <Row label="برند" field={report.external.brandMention}>{report.external.brandMention.value.note}</Row>}
       </Section>
+      </>}
         </>
       )}
-      {!compact && (
+      {!compact && part !== "technical" && (
       <Section title="ابزارهای شناسایی‌شده">
         {(report.technologies.value?.length ?? 0) === 0 ? (
           <p className="py-2 text-[10.5px] font-bold text-mist">ابزار شناخته‌شده‌ای در HTML دیده نشد.</p>

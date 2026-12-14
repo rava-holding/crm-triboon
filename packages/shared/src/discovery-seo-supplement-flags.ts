@@ -92,6 +92,7 @@ export function discoverySeoStageBudgetMs(
   itemCount: number,
 ): number {
   const n = Math.max(0, itemCount);
+  if (exec?.mode === "smart") return Math.min(600_000, Math.max(90_000, Math.ceil(n / 3) * 75_000));
   if (exec?.mode === "professional") {
     return Math.min(240_000, Math.max(90_000, n * 12_000));
   }

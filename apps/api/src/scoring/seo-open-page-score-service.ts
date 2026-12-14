@@ -45,7 +45,7 @@ async function saveStored(deps: AppDeps, domain: string, payload: SeoOpenPageSco
     });
 }
 
-async function opsEnabled(deps: AppDeps): Promise<boolean> {
+export async function opsEnabled(deps: AppDeps): Promise<boolean> {
   const reg = await loadSeoToolRegistry(deps);
   if (reg.customized) return isToolEnabled(reg, "openpagescore");
   return (await readSetting(deps.db, "seo.openPageScoreEnabled")) === true;

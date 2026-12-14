@@ -41,7 +41,7 @@ import { fetchHtml, getCachedHomeHtml } from "./site";
 import { fetchSeoSessionPage, getSeoSessionHome } from "./seo-page-session";
 import { createRedirectFollowGuard, type RobotsHostLoader } from "./seo-broken-links-probe";
 import { loadSeoToolRegistry } from "../seo-tools/load-registry";
-import { shouldRunOnPageCategory, shouldRunTechnicalCategory } from "../seo-tools/gates";
+import { shouldRunOnPageCategory } from "../seo-tools/gates";
 import { runRegistryTechnicalExternal } from "../seo-tools/technical-external";
 import { cheerioPageTitle } from "../seo-tools/cheerio-html";
 import { safeBoundedCrawl } from "../seo-tools/safe-bounded-crawl";
@@ -434,11 +434,11 @@ async function buildHtmlSections(
   domain: string,
   pageSpeedReady: boolean,
   signal?: AbortSignal,
-  opts: { needTerms?: string[]; analysisExecution?: import("@triboon/shared").DiscoveryAnalysisExecution; onPageMaxPages?: number } = {},
+  opts: { needTerms?: string[]; analysisExecution?: import("@triboon/shared").DiscoveryAnalysisExecution; manualParts?: { onPage: boolean; technical: boolean }; onPageMaxPages?: number } = {},
 ): Promise<(PersistedBody & { multiPage?: import("@triboon/shared").SeoField<import("@triboon/shared").SeoMultiPageAudit | null> }) | { error: string; partial?: PersistedBody }> {
   const exec = opts.analysisExecution;
   const technicalEnhanceOn = exec?.technicalEnhance === true || ((await readSetting(deps.db, "seo.technicalEnhance")) === true && exec?.technicalEnhance !== false);
-  const cached = await loadPersistedBody(deps, domain);
+  const cached = opts.manualParts ? null : await loadPersistedBody(deps, domain);
   if (cached) return cached;
   let robotsBundle: Awaited<ReturnType<typeof loadRobots>> | null = null;
   let robotsEval = null as ReturnType<typeof evaluateRobotsForCrawler> | null;
@@ -479,7 +479,7 @@ async function buildHtmlSections(
 
   if (!home || !home.html) return { error: home ? `صفحهٔ اصلی HTTP ${home.status}` : "صفحهٔ اصلی در دسترس نبود" };
   const registryEarly = await loadSeoToolRegistry(deps);
-  if (isToolEnabled(registryEarly, "playwright_render") && home.html.length < 2800 && !home.fromCache) {
+  if (opts.manualParts?.onPage !== false && isToolEnabled(registryEarly, "playwright_render") && home.html.length < 2800 && !home.fromCache) {
     try {
       const { renderHtml } = await import("../lib/render");
       const rendered = await renderHtml(home.url, { timeoutMs: 25_000 });
@@ -501,7 +501,7 @@ async function buildHtmlSections(
     if (!technicalEnhanceOn || !robotsEval) return true;
     try { return robotsEval.pathAllowed(new URL(url).pathname); } catch { return false; }
   };
-  const sitemap = robotsUnavailable
+  const sitemap = opts.manualParts?.technical === false || robotsUnavailable
     ? {
       reachable: false,
       url: `https://${domain}/sitemap.xml`,
@@ -570,7 +570,7 @@ async function buildHtmlSections(
   };
   const multiPageOn = exec?.multiPageOnPage === true || ((await readSetting(deps.db, "seo.multiPageOnPage")) === true && exec?.multiPageOnPage !== false);
   let multiPage = emptyMultiPageField();
-  if (multiPageOn && home?.html) {
+  if (opts.manualParts?.onPage !== false && multiPageOn && home?.html) {
     try {
       multiPage = await buildMultiPageOnPage(
         deps,
@@ -593,10 +593,10 @@ async function buildHtmlSections(
   }
   const registry = await loadSeoToolRegistry(deps);
   if (registry.customized) {
-    if (shouldRunTechnicalCategory(registry)) {
+    if (opts.manualParts?.technical !== false && registry.categories.technical) {
       const ext = await runRegistryTechnicalExternal(deps, registry, home.url, domain, signal);
       if (ext.pageSpeedReady) technical.pageSpeedReady = ext.pageSpeedReady;
-      if (ext.psiPerformance != null || ext.psiSeo != null) {
+      if (ext.psiPerformance != null || ext.psiSeo != null || ext.cruxAvailable != null) {
         const bits = [
           ext.psiPerformance != null ? `عملکرد ${ext.psiPerformance}` : null,
           ext.psiSeo != null ? `سئو ${ext.psiSeo}` : null,
@@ -612,7 +612,7 @@ async function buildHtmlSections(
 
   const body = { internal, technical, technologies, multiPage };
   const skipPersist = technicalEnhanceOn && robotsUnavailable;
-  if (!skipPersist) await savePersistedBody(deps, domain, { internal, technical, technologies });
+  if (!opts.manualParts && !skipPersist) await savePersistedBody(deps, domain, { internal, technical, technologies });
   return body;
 }
 
@@ -624,6 +624,7 @@ export type AnalyzeSeoInsightsOpts = {
   needPhrases?: string[];
   productLabels?: string[];
   analysisExecution?: import("@triboon/shared").DiscoveryAnalysisExecution;
+  manualParts?: { onPage: boolean; technical: boolean };
   onPageMaxPages?: number;
   onSeoInsightTrack?: (id: import("@triboon/shared").SeoInsightTrackId, patch: Partial<import("@triboon/shared").SeoInsightTrackProgress>) => void;
 };
@@ -659,6 +660,7 @@ export async function analyzeSeoInsights(
   const html = await buildHtmlSections(deps, domain, pageSpeedReady, signal, {
     needTerms: [...(opts.needPhrases ?? []), ...(opts.productLabels ?? [])],
     analysisExecution: opts.analysisExecution,
+    manualParts: opts.manualParts,
     onPageMaxPages: opts.onPageMaxPages,
   });
   if ("error" in html) {
@@ -711,16 +713,21 @@ export async function analyzeSeoInsights(
   if (!includeBrandMention) track?.("brandMention", { state: "disabled", domain });
   track?.("openPageScore", { state: exec?.openPageScore ? "pending" : "disabled", domain });
   track?.("brokenLinks", { state: exec?.brokenLinks ? "pending" : "disabled", domain });
-  const external = buildExternalFromSeo(raw.seo, raw.seoNote, brandField);
+  const external = opts.manualParts
+    ? buildExternalFromSeo(null, null, brandField)
+    : buildExternalFromSeo(raw.seo, raw.seoNote, brandField);
   const googlePartial = google.keywords.some((k) => k.outcome === "unchecked");
   return {
     status: googlePartial ? "partial" : "ok",
     analyzedAt: new Date().toISOString(),
-    internal: html.internal,
-    technical: html.technical,
+    internal: opts.manualParts?.onPage === false ? parseInternalSeo("", "") : html.internal,
+    technical: opts.manualParts?.technical === false ? buildTechnicalSection({
+      httpStatus: null, htmlFetchMs: null, robots: null, sitemapReachable: null, sitemapUrl: null,
+      canonical: null, schemaTypes: [], mobileViewport: null, pageSpeedEnabledSetting: false,
+    }) : html.technical,
     google,
     external,
-    technologies: html.technologies,
+    technologies: opts.manualParts?.onPage === false ? { value: [], kind: "unavailable" } : html.technologies,
     multiPage: "multiPage" in html ? html.multiPage : emptyMultiPageField(),
   };
 }

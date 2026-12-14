@@ -4,20 +4,21 @@ import {
   type EnrichmentContextInput,
   type SeoAnalysisReport,
   type SeoFacts,
-  sanitizeConfig,
+  sanitizeConfig, ENRICHMENT_SECTION_IDS, isToolEnabled, registryAllowsEnrichmentSection,
 } from "@triboon/shared";
 import type { AppDeps } from "../../context";
 import { discoveryJobs, seoChecks } from "../../db/schema";
 import { loadProfiles } from "../enrich";
 import { readSecret, readSetting } from "../../routes/settings";
 import { loadBrokenLinkCheckFields } from "../../scoring/seo-broken-links-service";
-import { loadOpenPageScoreFields } from "../../scoring/seo-open-page-score-service";
+import { loadSeoToolRegistry } from "../../seo-tools/load-registry";
+import { opsEnabled, loadOpenPageScoreFields } from "../../scoring/seo-open-page-score-service";
 import { peekSeoCache } from "../../scoring/seo";
 import { aiConfig } from "../../ai/llm";
 import { loadPaidBudgetPolicy } from "../paid-budget-hub";
 import type { CandidateRow } from "./access";
 
-export async function loadEnrichmentContext(deps: AppDeps, row: CandidateRow): Promise<EnrichmentContextInput> {
+export async function loadEnrichmentContext(deps: AppDeps, row: CandidateRow, manualSeo = false): Promise<EnrichmentContextInput> {
   const facts = row.facts ?? {};
   const profiles = await loadProfiles(deps, [row.domain]);
   const profile = profiles.get(row.domain) ?? null;
@@ -28,7 +29,12 @@ export async function loadEnrichmentContext(deps: AppDeps, row: CandidateRow): P
   const seoActivityStatus = typeof facts.seoActivityStatus === "string" ? facts.seoActivityStatus : null;
   const siteText = typeof facts.siteText === "string" ? facts.siteText : null;
 
-  const openPageScoreEnabled = (await readSetting(deps.db, "seo.openPageScoreEnabled")) === true;
+  const registry = await loadSeoToolRegistry(deps);
+  const openPageScoreEnabled = await opsEnabled(deps);
+  const domainMetrics = manualSeo && (
+    ((!registry.customized || isToolEnabled(registry, "open_pagerank")) && !!(await readSecret(deps, "seo.openPageRankKey")))
+    || (registry.customized && isToolEnabled(registry, "ahrefs_dr") && !!(await readSecret(deps, "seo.ahrefsApiKey")))
+  );
   const brokenLinkCheckEnabled = (await readSetting(deps.db, "seo.brokenLinkCheck")) === true;
   const reachEnabled = (await readSetting(deps.db, "reach.enabled")) === true;
   const provider = String(await readSetting(deps.db, "discovery.webSearchProvider"));
@@ -43,7 +49,7 @@ export async function loadEnrichmentContext(deps: AppDeps, row: CandidateRow): P
   const [checkRow] = await deps.db.select({ checkedAt: seoChecks.checkedAt }).from(seoChecks).where(eq(seoChecks.domain, row.domain)).limit(1);
 
   let discoveryExecution: DiscoveryAnalysisExecution | null = null;
-  if (row.jobId > 0) {
+  if (!manualSeo && row.jobId > 0) {
     const [jobRow] = await deps.db
       .select({ profileSnapshot: discoveryJobs.profileSnapshot })
       .from(discoveryJobs)
@@ -57,7 +63,7 @@ export async function loadEnrichmentContext(deps: AppDeps, row: CandidateRow): P
     domain: row.domain,
     facts,
     profile,
-    seoFacts,
+    seoFacts: seoFacts ?? (manualSeo ? peek?.facts : null),
     seoAnalysis,
     seoAnalysisNote,
     seoNote,
@@ -67,6 +73,9 @@ export async function loadEnrichmentContext(deps: AppDeps, row: CandidateRow): P
     brokenLinkCheck: broken.values().next().value ?? null,
     seoCheckCachedAt: checkRow?.checkedAt?.toISOString() ?? (peek ? new Date().toISOString() : null),
     flags: {
+      manualSeo, domainMetrics,
+      disabledSections: registry.customized ? ENRICHMENT_SECTION_IDS.filter((id) =>
+        !registryAllowsEnrichmentSection(registry, id) || (id === "broken_links" && !registry.categories.technical)) : [],
       crmUnavailable: true,
       openPageScoreEnabled,
       brokenLinkCheckEnabled,

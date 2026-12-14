@@ -9,7 +9,7 @@ import type { SeoAnalysisReport, SeoFacts } from "@triboon/shared";
 import type { AppDeps } from "../../context";
 import { enrichDomain } from "../enrich";
 import { analyzeSeoInsights } from "../../scoring/seo-insights";
-import { attachSeoFacts } from "../../scoring/seo";
+import { analyzeStoredOffpage, attachSeoFacts } from "../../scoring/seo";
 import { refreshOpenPageScoreForDomain } from "../../scoring/seo-open-page-score-service";
 import { refreshBrokenLinkCheckForDomain } from "../../scoring/seo-broken-links-service";
 import type { PaidApprovalResolved } from "./paid-approval";
@@ -86,7 +86,7 @@ export async function runCandidateEnrichment(
   };
 
   const skipSection = (id: EnrichmentSectionId, note?: string) => {
-    patchSectionState(state, id, { status: "skipped", finishedAt: new Date().toISOString(), fromCache: true, error: note ?? null });
+    if (state.sections[id]?.status !== "done") patchSectionState(state, id, { status: "skipped", finishedAt: new Date().toISOString(), fromCache: true, error: note ?? null });
     outSections[id] = { status: "skipped", fromCache: true, error: note };
   };
 
@@ -126,7 +126,10 @@ export async function runCandidateEnrichment(
       await chargePaid("backlink_evidence");
       let setSeo: SeoFacts | null = null;
       let err: string | undefined;
-      await attachSeoFacts(
+      const evidence = plan.sections.find((s) => s.id === "backlink_evidence");
+      if (ctx.flags?.manualSeo && evidence?.costClass === "free_allowed") {
+        setSeo = await analyzeStoredOffpage(deps, row.domain, ctx.seoFacts, seoRegistry, opts.signal, opts.jobId);
+      } else await attachSeoFacts(
         deps,
         [{
           domain: row.domain,
@@ -167,6 +170,7 @@ export async function runCandidateEnrichment(
         { requestId: opts.requestId, jobId: opts.jobId },
         {
           includeGoogle,
+          manualParts: { onPage: seoToRun.includes("on_page_seo"), technical: seoToRun.includes("technical_seo") },
           includeBrandMention: includeGoogle,
           onPageMaxPages: seoRegistry.customized ? seoRegistry.onPageMaxPages : undefined,
         },
@@ -191,7 +195,7 @@ export async function runCandidateEnrichment(
     }
   }
 
-  for (const id of opts.sections) {
+  for (const id of allowedSections) {
     if (SEO_INSIGHTS_SECTIONS.includes(id) || id === "company_info" || id === "contact_info" || id === "backlink_evidence") continue;
     if (opts.signal?.aborted) {
       patchSectionState(state, id, { status: "cancelled", finishedAt: new Date().toISOString() });

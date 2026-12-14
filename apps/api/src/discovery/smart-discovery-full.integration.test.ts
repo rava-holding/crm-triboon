@@ -16,6 +16,7 @@ import { companyProfiles, discoveryCandidates, discoveryJobs, seoChecks } from "
 import { useFetchTransportForTests } from "../lib/safe-fetch";
 import { clearSuggestCacheForTests, REQUEST_SUGGEST_SYSTEM } from "../catalog/suggest";
 import { isSmartDiscoveryAnalysisMode } from "@triboon/shared";
+import { ProgressTracker } from "./progress";
 import { analyzeLinkingPage, clearSeoCache } from "../scoring/seo";
 
 useFetchTransportForTests({ trustHost: () => true });
@@ -38,6 +39,7 @@ function faShopLabel(i: number) {
 }
 
 describe.skipIf(!url)("smart discovery full run (mock provider)", () => {
+  let publisherAttempts = 0;
   const { db, close } = createDb(url!);
   const secretKey = randomBytes(32);
   const deps = { db, secretKey, secureCookies: false };
@@ -130,6 +132,7 @@ describe.skipIf(!url)("smart discovery full run (mock provider)", () => {
         const pageUrl = new URL(u);
         const host = pageUrl.hostname;
         if (host.endsWith("khabaronline.ir")) {
+          if (++publisherAttempts === 1) return new Response("temporary", { status: 503 });
           const target = pageUrl.searchParams.get("to") ?? SHOPS[0]!.domain;
           const article = `<html><body><p>رپورتاژ</p><a href="https://${target}/landing">خرید</a></body></html>`;
           return new Response(article, { headers: { "content-type": "text/html" } });
@@ -157,7 +160,9 @@ describe.skipIf(!url)("smart discovery full run (mock provider)", () => {
     clearSuggestCacheForTests();
     enrichCalls = 0;
     companyCalls = 0;
-    const maxResults = 3;
+    const progressSpy = vi.spyOn(ProgressTracker.prototype, "recordFinalized");
+    const evidenceSpy = vi.spyOn(await import("../scoring/seo"), "attachSeoFacts");
+    const maxResults = 7;
     const { id: requestId } = await json(await req("/api/requests", { method: "POST", cookie: admin, body: { title: "جعبه پیتزا عمده", kind: "goods" } })) as { id: number };
 
     const overrides = {
@@ -198,6 +203,14 @@ describe.skipIf(!url)("smart discovery full run (mock provider)", () => {
 
     const domains = new Set(candidates.map((c) => c.domain));
     expect(domains.size).toBe(saved);
+    expect(saved).toBe(7);
+    expect(publisherAttempts).toBeGreaterThan(saved);
+    expect((state?.job as { progress: { stages: { seo: { outcome: string } } } }).progress.stages.seo.outcome).toBe("complete");
+    expect(progressSpy.mock.calls.filter(([rows]) => rows.length).map(([rows]) => rows.length)).toEqual(Array(7).fill(1));
+    expect(new Set(evidenceSpy.mock.calls.flatMap(([, items]) => items.map((it) => it.domain)))).toEqual(domains);
+    expect(progressSpy.mock.invocationCallOrder.at(-1)).toBeLessThan(evidenceSpy.mock.invocationCallOrder[0]!);
+    progressSpy.mockRestore();
+    evidenceSpy.mockRestore();
 
     const rows = await db.select({ domain: discoveryCandidates.domain, facts: discoveryCandidates.facts }).from(discoveryCandidates).where(eq(discoveryCandidates.requestId, requestId));
     for (const row of rows) {

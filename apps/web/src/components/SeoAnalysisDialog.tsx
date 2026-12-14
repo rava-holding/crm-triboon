@@ -11,7 +11,7 @@ import {
 } from "@triboon/shared";
 import { ApiError } from "../lib/api";
 
-const PARTS = {
+export const PARTS = {
   on_page: { title: "سئوی داخلی", hint: "عنوان، توضیحات متا و تیترهای صفحه", icon: FileSearch },
   off_page: { title: "سئوی خارجی", hint: "بک‌لینک‌ها، رپورتاژ و اعتبار دامنه", icon: Link2 },
   technical: { title: "سئوی تکنیکال", hint: "نقشهٔ سایت، خزش و لینک‌های خراب", icon: Settings2 },
@@ -75,7 +75,7 @@ function Selection({ picked, onPick, plan, start, lastAt, onViewStored, onClose 
   const usd = skipped.length
     ? todo.reduce<number | null>((sum, s) => sum == null || s.estimatedUsd == null ? null : sum + s.estimatedUsd, 0)
     : data?.preview.selectedTotals.estimatedUsd;
-  const stored = !!data?.sections.length && data.sections.every((s) => s.completeness === "complete");
+  const stored = !!data?.runSections.length && !skipped.length && data.sections.filter((s) => data.runSections.includes(s.id)).every((s) => s.completeness === "complete");
   return (
     <>
       <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-4 py-4 max-[360px]:space-y-2 max-[360px]:p-3 sm:px-6 sm:py-5">

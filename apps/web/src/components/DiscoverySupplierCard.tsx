@@ -25,6 +25,7 @@ type WebCand = {
   evidenceReview?: SupplierEvidenceReview;
   profile?: CompanyProfileDto | null;
   discoveryScores?: SeoDiscoveryScores | null;
+  seoSections?: import("@triboon/shared").CandidateEnrichmentState["sections"];
   seoNote?: string | null;
   seoAnalysis?: SeoAnalysisReport | null;
 };
@@ -36,10 +37,10 @@ type SupplierItem = { score: number; domain: string | null } & (
 );
 
 function SeoStatus({ web }: { web: WebCand }) {
-  if (web.seoAnalysis?.status === "partial") return <Chip tone="gold">تحلیل ناقص</Chip>;
-  if (web.seoAnalysis?.status === "error") return <Chip tone="rose">ناموفق</Chip>;
-  if (web.seoAnalysis?.analyzedAt) return <Chip tone="growth">تحلیل شده</Chip>;
-  if (web.seoNote?.trim()) return <Chip tone="gold">شواهد ناکافی</Chip>;
+  const sections = web.seoSections;
+  if (sections && [sections.on_page_seo, sections.technical_seo, sections.open_page_score, sections.backlink_evidence, sections.broken_links].some((r) => r?.status === "done")) {
+    return <Chip tone="growth">گزارش موجود</Chip>;
+  }
   return <span className="text-[11px] font-bold text-mist">تحلیل نشده</span>;
 }
 

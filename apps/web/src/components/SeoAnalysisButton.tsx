@@ -5,13 +5,13 @@ import { SEO_ANALYSIS_PARTS, type EnrichmentSectionId, type SeoAnalysisPart } fr
 import { api, ApiError } from "../lib/api";
 import { useApp } from "../lib/store";
 import { Chip } from "./ui";
-import { SeoAnalysisDialog, type PlanDto, type RunDto } from "./SeoAnalysisDialog";
+import { PARTS, SeoAnalysisDialog, type PlanDto, type RunDto } from "./SeoAnalysisDialog";
 
 type StartResult = { jobId: number; skippedPaid: EnrichmentSectionId[]; reused?: boolean };
 const terminal = (status?: string) => status === "done" || status === "failed" || status === "cancelled";
 
 export function SeoAnalysisButton({
-  requestId, candidateId, name, domain, analyzedAt, onViewStored, children,
+  requestId, candidateId, name, domain, analyzedAt, onViewStored, children, initialPart,
 }: {
   requestId: number;
   candidateId: number;
@@ -19,12 +19,13 @@ export function SeoAnalysisButton({
   domain: string;
   analyzedAt?: string | null;
   onViewStored?: () => void;
-  children: ReactNode;
+  children?: ReactNode;
+  initialPart?: SeoAnalysisPart;
 }) {
   const { toast } = useApp();
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
-  const [picked, setPicked] = useState<SeoAnalysisPart[]>([...SEO_ANALYSIS_PARTS]);
+  const [picked, setPicked] = useState<SeoAnalysisPart[]>(initialPart ? [initialPart] : [...SEO_ANALYSIS_PARTS]);
   const [jobId, setJobId] = useState<number | null>(null);
   const base = `/discovery/${requestId}/candidates/${candidateId}`;
   const partsKey = picked.slice().sort().join(",");
@@ -93,13 +94,13 @@ export function SeoAnalysisButton({
 
   return (
     <>
-      <button type="button" aria-haspopup="dialog" aria-expanded={open} aria-label={`تحلیل سئو برای ${name || domain}`}
+      <button type="button" aria-haspopup="dialog" aria-expanded={open} aria-label={initialPart ? `تحلیل ${PARTS[initialPart].title}` : `تحلیل سئو برای ${name || domain}`}
         className="inline-flex min-h-9 w-28 items-center justify-center gap-1 whitespace-nowrap rounded-lg bg-vio/10 text-xs font-black text-vio transition-colors hover:bg-vio hover:text-ink"
-        onClick={() => { if (finished) configure(); setOpen(true); }}>
+        onClick={() => { if (finished) configure(); if (initialPart) setPicked([initialPart]); setOpen(true); }}>
         {running ? <Loader2 size={14} className="animate-spin motion-reduce:animate-none" /> : <Gauge size={14} />}
-        تحلیل سئو
+        {initialPart ? "تحلیل" : "تحلیل سئو"}
       </button>
-      {running ? <Chip tone="vio">{status === "queued" ? "در صف" : "در حال اجرا"}</Chip>
+      {initialPart ? null : running ? <Chip tone="vio">{status === "queued" ? "در صف" : "در حال اجرا"}</Chip>
         : run.isError ? <Chip tone="gold">خطای اتصال</Chip>
         : failed ? <Chip tone="rose">{status === "done" ? "ناقص" : "ناموفق"}</Chip>
         : children}

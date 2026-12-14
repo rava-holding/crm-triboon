@@ -521,49 +521,6 @@ export default function Discovery() {
   const askReject = async (ids: number[]) => {
     if (await confirm.yes({ title: `${faNum(ids.length)} فروشگاه رد شود؟`, message: "برای این نیاز دوباره پیشنهاد نمی‌شوند.", confirmLabel: "بله، رد شود", danger: true })) reject.mutate(ids);
   };
-  const refreshOpenPageScore = useMutation({
-    mutationFn: (opts: { candidateId: number; refresh?: boolean }) =>
-      api<{ openPageScore: SeoOpenPageScoreField }>(`/discovery/${requestId}/candidates/${opts.candidateId}/open-page-score`, { method: "POST", body: { refresh: opts.refresh === true } }),
-    onSuccess: (data, vars) => {
-      qc.setQueryData<WebState>(["discovery", requestId], (old) => {
-        if (!old) return old;
-        return {
-          ...old,
-          candidates: old.candidates.map((c) => (c.id === vars.candidateId ? { ...c, openPageScore: data.openPageScore } : c)),
-        };
-      });
-    },
-    onError: (e) => toast(e instanceof ApiError ? e.message : "دریافت OpenPageScore ناموفق بود", "danger"),
-  });
-  const refreshBrokenLinks = useMutation({
-    mutationFn: (opts: { candidateId: number; refresh?: boolean }) =>
-      api<{ brokenLinkCheck: SeoBrokenLinkCheckField }>(`/discovery/${requestId}/candidates/${opts.candidateId}/broken-links`, { method: "POST", body: { refresh: opts.refresh === true } }),
-    onSuccess: (data, vars) => {
-      qc.setQueryData<WebState>(["discovery", requestId], (old) => {
-        if (!old) return old;
-        return {
-          ...old,
-          candidates: old.candidates.map((c) => (c.id === vars.candidateId ? { ...c, brokenLinkCheck: data.brokenLinkCheck } : c)),
-        };
-      });
-    },
-    onError: (e) => toast(e instanceof ApiError ? e.message : "بررسی لینک خراب ناموفق بود", "danger"),
-  });
-  const autoSeoChecksFor = useRef<string | null>(null);
-  useEffect(() => {
-    if (!detail) { autoSeoChecksFor.current = null; return; }
-    if (detail.kind !== "web" || !requestId) return;
-    const key = detail.key;
-    if (autoSeoChecksFor.current === key) return;
-    const feat = web.data?.features;
-    const c = detail.c;
-    const needOps = feat?.openPageScoreEnabled && !c.openPageScore?.value;
-    const needBroken = feat?.brokenLinkCheckEnabled && !c.brokenLinkCheck?.value;
-    if (!needOps && !needBroken) return;
-    autoSeoChecksFor.current = key;
-    if (needOps && !refreshOpenPageScore.isPending) refreshOpenPageScore.mutate({ candidateId: c.id, refresh: false });
-    if (needBroken && !refreshBrokenLinks.isPending) refreshBrokenLinks.mutate({ candidateId: c.id, refresh: false });
-  }, [detail, requestId, web.data?.features, refreshOpenPageScore, refreshBrokenLinks]);
   const rescore = useMutation({
     mutationFn: () => api<{ rescored: number; hidden: number; profile: string }>(`/discovery/${requestId}/rescore`, { method: "POST", body: { profileId: eff.profile?.id ?? null, refreshAi: false, ...(hasOverrides(overrides) ? { overrides } : {}) } }),
     onSuccess: (r) => { qc.invalidateQueries({ queryKey: ["discovery", requestId] }); toast(`${faNum(r.rescored)} نتیجهٔ وب با «${r.profile}» دوباره امتیاز گرفت${r.hidden ? ` · ${faNum(r.hidden)} مورد زیر حد یا رد‌شده` : ""}`, "success"); },
@@ -1037,8 +994,6 @@ export default function Discovery() {
               onClose={() => setDetail(null)}
               web={currentWeb ? { ...currentWeb, dataSources: currentWeb.dataSources as import("@triboon/shared").SupplierDataSource[] | undefined } : undefined}
               internal={detail.kind === "internal" ? detail.c : detail.kind === "added" ? { ...detail.c, products: [] } : undefined}
-              opsRefreshing={refreshOpenPageScore.isPending}
-              brokenRefreshing={refreshBrokenLinks.isPending}
             />
             <footer className="shrink-0 border-t border-navy/10 bg-panel px-4 py-3 pb-[max(.75rem,env(safe-area-inset-bottom))] sm:flex sm:items-center sm:justify-between sm:gap-4 sm:px-6 sm:py-4">
               <div className="sm:order-last">
@@ -1111,6 +1066,7 @@ interface WebState {
     existing: boolean; barterWith: BarterOrg[]; breakdown: BreakdownItem[] | null; profile: CompanyProfileDto | null;
     foundBy?: { source: string; query: string }[]; dataSources?: { id: string; label: string; present: boolean }[];
     evidenceReview?: { status: "strong" | "partial" | "needs_review"; documentedNotes: string[]; inferredNotes: string[] };
+    seoSections?: import("@triboon/shared").CandidateEnrichmentState["sections"];
     seoFacts?: SeoFacts | null; seoNote?: string | null;
     seoAnalysis?: SeoAnalysisReport | null; seoAnalysisNote?: string | null;
     discoveryScores?: SeoDiscoveryScores | null;

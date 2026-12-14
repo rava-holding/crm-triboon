@@ -11,7 +11,7 @@ import {
   confidencePercentLabel,
   type CandidateEnrichmentState,
   type EnrichmentCompletionPlan,
-  deriveSeoInsightsStatus,
+  SEO_ANALYSIS_PARTS, enrichmentSectionsForSeoParts,
   faNum, formatPhone, type SupplierDetailDto,
   formatDiscoveryEngineFlagState,
   listPositiveProductEvidence,
@@ -40,7 +40,8 @@ import { DiscoverySupplierInsights } from "../DiscoverySupplierInsights";
 import { SourceLogo } from "../SourceLogos";
 import { SupplierScoreTriplet } from "./SupplierScoreTriplet";
 import { OpsHistoryChart } from "./OpsHistoryChart";
-import { CandidateEnrichmentPanel } from "./CandidateEnrichmentPanel";
+import { PARTS } from "../SeoAnalysisDialog";
+import { SeoAnalysisButton } from "../SeoAnalysisButton";
 import { ProfessionalSalesBriefPanel } from "../ProfessionalSalesBriefPanel";
 import type { SeoBrokenLinkCheckField, SeoOpenPageScoreField, SeoAnalysisReport, SeoFacts, SeoPanelAiReview, SmartSalesRecommendation, BreakdownItem, SupplierDataSource, SupplierEvidenceReview, CompanyProfileDto, CandidateOrigin } from "@triboon/shared";
 
@@ -56,6 +57,7 @@ export type WebCandidateView = {
   profile: CompanyProfileDto | null;
   dataSources?: SupplierDataSource[];
   evidenceReview?: SupplierEvidenceReview;
+  seoSections?: CandidateEnrichmentState["sections"];
   seoFacts?: SeoFacts | null;
   seoNote?: string | null;
   seoAnalysis?: SeoAnalysisReport | null;
@@ -154,8 +156,6 @@ export function SupplierIntelligenceProfile({
   supplierId,
   domain,
   onOpenLead,
-  opsRefreshing,
-  brokenRefreshing,
   onClose,
 }: {
   kind: "web" | "internal";
@@ -174,8 +174,6 @@ export function SupplierIntelligenceProfile({
   supplierId: string | null;
   domain: string | null;
   onOpenLead: (leadId: string | null) => void;
-  opsRefreshing?: boolean;
-  brokenRefreshing?: boolean;
   onClose: () => void;
 }) {
   const [tab, setTab] = useState<TabId>("summary");
@@ -241,7 +239,7 @@ export function SupplierIntelligenceProfile({
         className="scroll-thin min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain bg-ink-2 p-3 text-[13px] leading-6 [overflow-wrap:anywhere] focus-visible:outline-offset-[-3px] sm:p-5">
         {tab === "summary" && <SummaryTab kind={kind} web={web} internal={internal} bd={bd} features={features} requestId={requestId} />}
         {tab === "seo" && web && (
-          <SeoTab web={web} features={features} requestId={requestId} opsRefreshing={opsRefreshing} brokenRefreshing={brokenRefreshing} />
+          <SeoTab web={web} requestId={requestId} />
         )}
         {tab === "history" && (
           <HistoryTab domain={domain} supplierId={matchedId} supplierContext={supplierContext} ds={ds} kind={kind} internal={internal} web={web} onOpenLead={onOpenLead} />
@@ -426,28 +424,60 @@ function SummaryTab({
   );
 }
 
-function SeoTab({
-  web,
-  features,
-  requestId,
-  opsRefreshing,
-  brokenRefreshing,
-}: {
-  web: WebCandidateView;
-  features?: { openPageScoreEnabled?: boolean; brokenLinkCheckEnabled?: boolean };
-  requestId?: number;
-  opsRefreshing?: boolean;
-  brokenRefreshing?: boolean;
-}) {
-  const act = seoActivityStatusFromLegacy({ seo: web.seoFacts ?? undefined, seoNote: web.seoNote, seoActivityStatus: (web.seoFacts as { seoActivityStatus?: string })?.seoActivityStatus as never });
-  const ins = deriveSeoInsightsStatus(web.seoAnalysis, web.seoAnalysisNote);
-  const actLabel = seoActivityLabel(act);
-  const insLabel = seoInsightsLabel(ins);
-  const sampleN = web.seoFacts?.samples?.length ?? 0;
-  const opsScore = web.openPageScore?.value?.aggregated.openpageScore;
-
+function SeoTab({ web, requestId }: { web: WebCandidateView; requestId?: number }) {
+  const state = web.seoSections ?? {};
+  const act = seoActivityStatusFromLegacy({ seo: web.seoFacts ?? undefined, seoNote: web.seoNote });
+  const { referringHosts, reportageHosts, opr, ahrefsDr } = web.seoFacts ?? {};
   return (
-  <div className="space-y-3">
+    <div className="space-y-3">
+      {SEO_ANALYSIS_PARTS.map((part) => {
+        const { title, hint, icon: Icon } = PARTS[part];
+        const results = enrichmentSectionsForSeoParts([part]).map((id) => state[id]);
+        const done = results.some((r) => r?.status === "done");
+        const failed = results.find((r) => r?.status === "failed");
+        return (
+          <section key={part} aria-label={title} className="rounded-2xl border border-navy/10 bg-panel p-3.5">
+            <div className="flex flex-wrap items-center gap-3">
+              <span className="grid size-10 place-items-center rounded-xl bg-growth/10 text-growth-deep"><Icon size={20} /></span>
+              <div className="min-w-[8rem] flex-1">
+                <h4 className="font-black text-navy-deep">{title}</h4>
+                <p className="text-xs font-medium leading-5 text-mist">{hint}</p>
+              </div>
+              {requestId && <SeoAnalysisButton initialPart={part} requestId={requestId} candidateId={web.id} name={web.name} domain={web.domain} />}
+            </div>
+            {failed && <p className="mt-2 text-xs font-bold text-gold-deep">{failed.error || "تحلیل انجام نشد. دوباره تلاش کنید."}</p>}
+            {done && (
+              <CollapsibleBlock title="مشاهدهٔ گزارش" hint={title}>
+                {part === "on_page" && state.on_page_seo?.status === "done" && web.seoAnalysis &&
+                  <SeoAnalysisPanel report={web.seoAnalysis} siteDomain={web.domain} part={part} />}
+                {part === "technical" && <>
+                  {state.technical_seo?.status === "done" && web.seoAnalysis && <SeoAnalysisPanel report={web.seoAnalysis} siteDomain={web.domain} part={part} />}
+                  {state.broken_links?.status === "done" && <BrokenLinkCheckPanel field={web.brokenLinkCheck} autoOnly />}
+                </>}
+                {part === "off_page" && <>
+                  {state.backlink_evidence?.status === "done" && <div className="space-y-2 text-xs font-bold">
+                    <p>{seoActivityLabel(act)}</p>
+                    {opr != null && <p>Open PageRank · {faNum(opr)} از ۱۰</p>}
+                    {ahrefsDr != null && <p>Ahrefs DR · {faNum(ahrefsDr)} از ۱۰۰</p>}
+                    <BacklinkBlock web={web} />
+                  </div>}
+                  {state.open_page_score?.status === "done" && <OpenPageScorePanel field={web.openPageScore} autoOnly />}
+                  {state.open_page_score?.status === "done" && !!web.openPageScore?.value?.history?.length && <OpsHistoryChart history={web.openPageScore.value.history} />}
+                </>}
+              </CollapsibleBlock>
+            )}
+          </section>
+        );
+      })}
+      <section className="rounded-2xl border border-navy/10 bg-surface/40 p-4">
+        <h4 className="font-black text-navy-deep">بک‌لینک و رپورتاژ آگهی</h4>
+        <p className="mt-1 text-xs font-bold leading-6 text-mist">بررسی اولیهٔ کشف · {seoActivityLabel(act)}</p>
+        {referringHosts != null && <div className="my-2 flex flex-wrap gap-3 text-xs font-bold text-navy">
+          <span>{faNum(referringHosts)} دامنهٔ ارجاع‌دهنده</span>
+          <span>{faNum(reportageHosts ?? 0)} دامنهٔ رپورتاژ</span>
+        </div>}
+        <BacklinkBlock web={web} compact />
+      </section>
       {web.seoPanelAiReview ? (
         <ProfileSection title="مرور هوشمند" subtitle="بر اساس شواهد همین اجرا" tone="success">
           <p className="text-[13px] font-medium leading-6 text-navy-deep">{web.seoPanelAiReview.summary}</p>
@@ -468,57 +498,6 @@ function SeoTab({
             </ul>
           ) : null}
         </ProfileSection>
-      ) : null}
-      <dl className="grid gap-2 text-xs font-bold sm:grid-cols-2">
-        <div className="rounded-xl border border-navy/8 bg-panel/50 px-3 py-2">
-          <dt className="text-xs text-mist">بک‌لینک / رپورتاژ</dt>
-          <dd className="mt-0.5 text-[13px] font-black text-navy-deep">{actLabel}</dd>
-          {sampleN > 0 ? <dd className="mt-0.5 text-xs text-mist">{faNum(sampleN)} نمونهٔ تأییدشده در صفحه</dd> : null}
-          {act === "completed_no_evidence" && web.seoFacts ? (
-            <dd className="mt-0.5 text-xs text-mist">
-              نتیجهٔ شمارش: {faNum(web.seoFacts.referringHosts ?? 0)} دامنه ارجاع · {faNum(web.seoFacts.reportageHosts ?? 0)} رپورتاژ
-            </dd>
-          ) : null}
-          {act === "budget_skipped" ? <dd className="mt-0.5 text-xs text-gold-deep">در این اجرا به‌خاطر سقف زمان بررسی نشد — از بخش تحلیل سئو پیگیری کنید</dd> : null}
-        </div>
-        <div className="rounded-xl border border-navy/8 bg-panel/50 px-3 py-2">
-          <dt className="text-xs text-mist">صفحهٔ اصلی (on-page)</dt>
-          <dd className="mt-0.5 text-[13px] font-black text-navy-deep">{insLabel}</dd>
-          {opsScore != null ? (
-            <dd className="mt-0.5 text-xs text-mist">
-              OPS: {faNum(opsScore)}/۱۰۰ — اعتبار دامنه در Common Crawl (پایین بودن یعنی ضعیف، نه خطای تحلیل)
-            </dd>
-          ) : null}
-        </div>
-      </dl>
-
-      {requestId && web.id ? <CandidateEnrichmentPanel requestId={requestId} candidateId={web.id} /> : null}
-      {(web.seoAnalysis || web.seoAnalysisNote) && (
-        <CollapsibleBlock title="جزئیات گزارش HTML" hint="عنوان، متا، تکنیکال، گوگل">
-          <SeoAnalysisPanel report={web.seoAnalysis} note={web.seoAnalysisNote} siteDomain={web.domain} compact />
-        </CollapsibleBlock>
-      )}
-
-      {(features?.openPageScoreEnabled || features?.brokenLinkCheckEnabled) && (
-        <CollapsibleBlock title="اعتبار دامنه و لینک‌های نمونه" hint="خودکار">
-          <div className="space-y-4">
-            {features?.openPageScoreEnabled && (
-              <OpenPageScorePanel field={web.openPageScore} refreshing={!!opsRefreshing} disabled={!requestId} autoOnly />
-            )}
-            {features?.brokenLinkCheckEnabled && (
-              <BrokenLinkCheckPanel field={web.brokenLinkCheck} refreshing={!!brokenRefreshing} disabled={!requestId} autoOnly />
-            )}
-            {web.openPageScore?.value?.history?.length ? (
-              <OpsHistoryChart history={web.openPageScore.value.history} />
-            ) : null}
-          </div>
-        </CollapsibleBlock>
-      )}
-
-      {(web.seoFacts?.samples?.length ?? 0) > 0 || web.seoNote ? (
-        <CollapsibleBlock title="نمونه‌های بک‌لینک و رپورتاژ" hint={sampleN ? `${faNum(sampleN)} مورد` : undefined}>
-          <BacklinkBlock web={web} compact />
-        </CollapsibleBlock>
       ) : null}
     </div>
   );
@@ -768,20 +747,6 @@ function seoActivityLabel(s: string): string {
     failed: "خطا در جست‌وجو",
     completed_no_evidence: "جست‌وجوی وب انجام شد؛ بک‌لینک/رپورتاژ در نتایج نبود",
     completed_with_evidence: "جست‌وجو انجام شد؛ نمونهٔ بک‌لینک یا رپورتاژ یافت شد",
-  };
-  return m[s] ?? s;
-}
-
-function seoInsightsLabel(s: string): string {
-  const m: Record<string, string> = {
-    never_queued: "هنوز تحلیل نشده",
-    partial: "ناقص — بخشی از HTML/تکنیکال موجود است",
-    failed: "تحلیل خطا داد",
-    completed_no_evidence: "تحلیل HTML انجام شد؛ شاخص مستند محدود (نه «انجام نشده»)",
-    completed_with_evidence: "تحلیل HTML با شواهد مستند کافی",
-    budget_skipped: "به‌خاطر محدودیت کامل نشد",
-    cancelled: "لغو شده",
-    queued: "در صف",
   };
   return m[s] ?? s;
 }
