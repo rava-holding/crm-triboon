@@ -286,7 +286,7 @@ export interface CompanyProfileDto {
   /** نخستین صفحه‌ای که هر شماره در آن دیده شد. شمارهٔ دستی یا بدون سند لینک ندارد. */
   phoneSources?: Record<string, string>;
   domain: string; status: "pending" | "done" | "failed"; name: string | null; summary: string | null; activity: string | null; foundedYear: number | null;
-  phones: string[]; emails: string[]; socials: { platform: string; url: string }[]; addresses: { label: string | null; text: string }[]; sources: string[]; error: string | null; updatedAt: string;
+  phones: string[]; emails: string[]; socials: { platform: string; url: string }[]; addresses: { label: string | null; text: string; source?: string }[]; sources: string[]; error: string | null; updatedAt: string;
 }
 
 export interface RequestDetailDto extends RequestItemDto {

@@ -613,7 +613,7 @@ export const companyProfiles = pgTable("company_profiles", {
   phones: jsonb("phones").$type<string[]>().notNull().default(sql`'[]'::jsonb`),
   emails: jsonb("emails").$type<string[]>().notNull().default(sql`'[]'::jsonb`),
   socials: jsonb("socials").$type<{ platform: string; url: string }[]>().notNull().default(sql`'[]'::jsonb`),
-  addresses: jsonb("addresses").$type<{ label: string | null; text: string }[]>().notNull().default(sql`'[]'::jsonb`),
+  addresses: jsonb("addresses").$type<{ label: string | null; text: string; source?: string }[]>().notNull().default(sql`'[]'::jsonb`),
   sources: jsonb("sources").$type<string[]>().notNull().default(sql`'[]'::jsonb`),
   error: text("error"),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),

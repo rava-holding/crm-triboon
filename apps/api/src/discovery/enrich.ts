@@ -6,10 +6,10 @@ import { companyProfiles, contacts, discoveryCandidates, suppliers } from "../db
 import { suggestSupplierProducts } from "../catalog/tagging";
 import { reachSearchGated } from "./reach-gated";
 import { readSetting } from "../routes/settings";
-import { fetchHtml, htmlToText } from "../scoring/site";
+import { fetchHtml } from "../scoring/site";
 import { buildHomeFetchUrls, loadSiteTextFallback, loadSiteTextFallbacks } from "./enrich-site-fallback";
 import type { ExtractedContacts } from "./enrich-contact-types";
-import { htmlAnchors } from "../lib/safe-fetch";
+import { inspectSitePage, socialOf, type SiteAddress } from "./site-contacts";
 
 const FRESH_MS = 30 * 86_400_000;
 const CONCURRENCY = 4;
@@ -18,55 +18,8 @@ const MAX_PAGES = 4;
 const DEFAULT_NOW_BUDGET_MS = 150_000;
 const FETCH_TIMEOUT_MS = 12_000;
 
-const FA_DIGITS = "۰۱۲۳۴۵۶۷۸۹", AR_DIGITS = "٠١٢٣٤٥٦٧٨٩";
-const latinDigits = (s: string) => s.replace(/[۰-۹٠-٩]/g, (d) => String(FA_DIGITS.includes(d) ? FA_DIGITS.indexOf(d) : AR_DIGITS.indexOf(d)));
-
-const SOCIALS: [string, RegExp][] = [
-  ["instagram", /^(www\.)?instagram\.com$/], ["telegram", /^(t\.me|telegram\.me)$/], ["linkedin", /^([a-z]+\.)?linkedin\.com$/], ["whatsapp", /^(wa\.me|api\.whatsapp\.com)$/],
-  ["youtube", /^(www\.)?youtube\.com$/], ["aparat", /^(www\.)?aparat\.com$/], ["x", /^(www\.)?(twitter|x)\.com$/], ["facebook", /^(www\.)?facebook\.com$/],
-  ["eitaa", /^(www\.)?eitaa\.com$/], ["rubika", /^(www\.)?rubika\.ir$/], ["bale", /^(ble\.ir|bale\.ai)$/], ["soroush", /^(splus\.ir|sapp\.ir)$/],
-];
-/** لینک «اشتراک‌گذاری» صفحه، حساب خود شرکت نیست */
-const SHARE_LINK = /sharer|\/share|\/intent\/|shareArticle|[?&](text|url)=/i;
-
 export type { ExtractedContacts } from "./enrich-contact-types";
-
-function extractContactsFromPlainText(text: string, domain: string): ExtractedContacts {
-  const base = `https://${domain.replace(/^www\./, "")}/`;
-  return extractContacts(`<div>${text}</div>`, base);
-}
-
-const socialOf = (href: string) => {
-  try {
-    const u = new URL(href);
-    const platform = SOCIALS.find(([, re]) => re.test(u.hostname.toLowerCase()))?.[0];
-    return platform && u.pathname.length > 1 && !SHARE_LINK.test(href) ? { platform, url: href.replace(/[#?].*$/, "").replace(/\/$/, "") } : null;
-  } catch { return null; }
-};
-
-/** تماس‌ها مستقیم از HTML درمی‌آیند، نه از مدل، تا هر ده شمارهٔ سایت بماند و چیزی ساخته نشود. */
-export function extractContacts(html: string, baseUrl: string): ExtractedContacts {
-  const phones = new Map<string, string>(), emails = new Set<string>(), socials = new Map<string, { platform: string; url: string }>(), subpages = new Set<string>();
-  const addPhone = (raw: string) => {
-    const digits = latinDigits(raw).replace(/\D/g, "").replace(/^0098/, "0").replace(/^98(?=\d{10}$)/, "0");
-    if (/^0\d{10}$/.test(digits)) phones.set(digits, digits);
-  };
-  const base = new URL(baseUrl);
-  for (const [href, label] of htmlAnchors(html)) {
-    if (/^tel:/i.test(href)) { addPhone(decodeURIComponent(href.slice(4))); continue; }
-    if (/^mailto:/i.test(href)) { const e = href.slice(7).split("?")[0].toLowerCase(); if (/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/.test(e)) emails.add(e); continue; }
-    let abs: URL;
-    try { abs = new URL(href, base); } catch { continue; }
-    const social = socialOf(abs.toString());
-    if (social) { socials.set(social.url.toLowerCase(), social); continue; }
-    const sameSite = abs.hostname.replace(/^www\./, "") === base.hostname.replace(/^www\./, "");
-    if (sameSite && /contact|about|branch|تماس|درباره|شعب|نمایندگی/i.test(`${decodeURIComponent(abs.pathname)} ${label}`)) subpages.add(abs.toString().replace(/#.*$/, ""));
-  }
-  const text = latinDigits(htmlToText(html));
-  for (const m of text.matchAll(/(?<!\d)(?:\+98|0098|0)[\s-]?\(?\d{2,3}\)?[\s-]?\d{3,4}[\s-]?\d{4}(?!\d)/g)) addPhone(m[0]);
-  for (const m of text.matchAll(/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/gi)) emails.add(m[0].toLowerCase());
-  return { phones: [...phones.values()], emails: [...emails], socials: [...socials.values()], subpages: [...subpages] };
-}
+export { extractContacts } from "./site-contacts";
 
 const mergeInto = (all: ExtractedContacts, one: ExtractedContacts) => {
   all.phones = [...new Set([...all.phones, ...one.phones])];
@@ -150,28 +103,50 @@ async function research(
   const all: ExtractedContacts = { phones: [], emails: [], socials: [], subpages: [] };
   const phoneSources: Record<string, string> = {};
   const pages: { url: string; text: string }[] = [];
-  const seenFetch = new Set<string>();
-  const queue = [...buildHomeFetchUrls(domain)];
-  for (let i = 0; i < queue.length && pages.length < MAX_PAGES; i++) {
-    const url = queue[i];
-    if (seenFetch.has(url)) continue;
-    seenFetch.add(url);
+  const addresses = new Map<string, SiteAddress>();
+  let excerpt: string | null = null;
+  const host = domain.toLowerCase().replace(/^www\./, "");
+  const contactLinks = new Set<string>();
+  const visited = new Set<string>();
+  async function visit(url: string) {
     const page = await fetchHtml(url, { timeoutMs: FETCH_TIMEOUT_MS });
-    if (!page) continue;
-    pages.push({ url: page.url, text: htmlToText(page.html).slice(0, 3500) });
-    const found = extractContacts(page.html, page.url);
+    if (!page || visited.has(page.url)) return false;
+    const final = new URL(page.url);
+    if (final.hostname.replace(/^www\./, "") !== host) return false;
+    visited.add(page.url);
+    const parsed = inspectSitePage(page.html, page.url);
+    const found = parsed.contacts;
+    if (!parsed.text && !parsed.summary && !parsed.addresses.length && !found.phones.length && !found.emails.length && !found.socials.length && !found.subpages.length) return false;
+    excerpt ??= parsed.summary;
+    for (const address of parsed.addresses) addresses.set(squashKey(address.text), address);
+    pages.push({ url: page.url, text: [parsed.summary, parsed.text].filter(Boolean).join("\n").slice(0, 3500) });
     for (const phone of found.phones) phoneSources[phone] ??= page.url;
     mergeInto(all, found);
-    for (const s of found.subpages) if (!queue.includes(s) && queue.length < 8) queue.push(s);
+    for (const s of found.subpages) {
+      if (!visited.has(s) && new URL(s).pathname !== "/" && contactLinks.size < 32) contactLinks.add(s);
+    }
+    return true;
   }
-
-  const fallbackText = opts?.siteTextFallback?.trim() || null;
-  let usedDiscoveryTextFallback = false;
+  // Alternate protocols and www are fallbacks, not four different pages.
+  for (const url of buildHomeFetchUrls(domain)) {
+    if (await visit(url)) break;
+  }
+  const priority = (s: string) => /contact|%D8%AA%D9%85%D8%A7%D8%B3/i.test(s) ? 0 : /about/i.test(s) ? 2 : 1;
+  for (let attempt = 0; attempt < 6 && contactLinks.size && pages.length < MAX_PAGES; attempt++) {
+    const [url] = [...contactLinks].sort((a, b) => priority(a) - priority(b));
+    contactLinks.delete(url);
+    if (!visited.has(url)) await visit(url);
+  }
+  const siteSources = pages.map((p) => p.url);
+  const fallbackText = opts?.siteTextFallback?.trim();
   if (!pages.length && fallbackText && fallbackText.length >= 50) {
-    usedDiscoveryTextFallback = true;
-    const home = `https://${domain.replace(/^www\./i, "")}/`;
+    const home = "https://" + host + "/";
+    const escaped = fallbackText.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    const cached = inspectSitePage(escaped, home);
+    excerpt = cached.summary;
     pages.push({ url: home, text: fallbackText.slice(0, 3500) });
-    mergeInto(all, extractContactsFromPlainText(fallbackText, domain));
+    mergeInto(all, cached.contacts);
+    for (const { text, label } of cached.addresses) addresses.set(squashKey(text), { text, label });
   }
 
   // تحقیق دربارهٔ برند بیرون از سایت خودش؛ حساب اجتماعی فقط وقتی پذیرفته می‌شود که نتیجه به همین برند ربط داشته باشد
@@ -196,20 +171,34 @@ async function research(
 
   let ai: { name?: unknown; summary?: unknown; activity?: unknown; foundedYear?: unknown; addresses?: unknown } = {};
   if (!opts?.skipPaidSources && await aiConfig(deps)) {
-    const { reply } = await chatJsonDetailed(deps, "company_profile", SYSTEM, JSON.stringify({ domain, nameSeen: name, sitePages: pages, otherSources: outside.slice(0, 5) }), { requestId, jobId, timeoutMs: 40_000, model: model ?? (await queryModelOverride(deps)) });
-    ai = reply as typeof ai;
+    try {
+      const { reply } = await chatJsonDetailed(deps, "company_profile", SYSTEM, JSON.stringify({ domain, nameSeen: name, sitePages: pages, otherSources: outside.slice(0, 5) }), { requestId, jobId, timeoutMs: 40_000, model: model ?? (await queryModelOverride(deps)) });
+      if (reply && typeof reply === "object") ai = reply as typeof ai;
+    } catch (error) {
+      if (!pages.length && !hasSignals) throw error;
+      // Preserve direct evidence when the model fails or the paid budget is exhausted.
+    }
   }
   const str = (v: unknown, max: number) => (typeof v === "string" && v.trim() ? v.trim().slice(0, max) : null);
-  let summary = str(ai.summary, 1500);
-  if (!summary && usedDiscoveryTextFallback) {
-    summary = "خلاصهٔ خودکار از متن ذخیره‌شدهٔ کشف (دسترسی مستقیم به سایت ممکن نبود).";
+  const summary = str(ai.summary, 1500) ?? excerpt ?? str(ai.activity, 200);
+  if (Array.isArray(ai.addresses)) {
+    for (const address of ai.addresses) {
+      const text = str(address?.text, 400);
+      if (!text) continue;
+      const key = squashKey(text);
+      const page = pages.find((p) => squashKey(p.text).includes(key));
+      if (key.length < 6 || !page) continue;
+      const previous = addresses.get(key);
+      addresses.set(key, { label: str(address.label, 40) ?? previous?.label ?? null, text,
+        ...(siteSources.includes(page.url) ? { source: page.url } : {}) });
+    }
   }
   return {
     status: "done", name: groundedProfileName(ai.name, name, domain, pages.map((p) => p.text)), summary, activity: str(ai.activity, 200),
     foundedYear: Number.isInteger(ai.foundedYear) ? (ai.foundedYear as number) : null,
     phones: all.phones, phoneSources, emails: all.emails, socials: all.socials,
-    addresses: Array.isArray(ai.addresses) ? ai.addresses.filter((a) => typeof a?.text === "string" && a.text.trim()).slice(0, 30).map((a) => ({ label: str(a.label, 40), text: a.text.trim().slice(0, 400) })) : [],
-    sources: [...pages.map((p) => p.url), ...outside.slice(0, 5).map((o) => o.url)], error: null, updatedAt: new Date(),
+    addresses: [...addresses.values()],
+    sources: [...siteSources, ...outside.slice(0, 5).map((o) => o.url)], error: null, updatedAt: new Date(),
   };
 }
 
@@ -361,5 +350,9 @@ export async function enrichSavedCandidatesForJob(
 /** بعد از هر کشف: کاندیدهای برتر تا سقف تنظیم‌شده. */
 export async function enrichTopCandidates(deps: AppDeps, ranked: { domain: string; name: string }[], requestId: number, model?: string) {
   const top = Number(await readSetting(deps.db, "discovery.enrichTop"));
-  return top > 0 ? enrichMany(deps, ranked.slice(0, top), { requestId, model }) : 0;
+  if (!(top > 0)) return 0;
+  // Agent submissions can include more sites than the configured paid research quota.
+  const paid = await enrichMany(deps, ranked.slice(0, top), { requestId, model });
+  const direct = await enrichMany(deps, ranked.slice(top), { requestId, skipPaidSources: true });
+  return paid + direct;
 }
