@@ -150,8 +150,8 @@ export function DiscoveryPlanModal({ plan, starting, phrases, focusModels = fals
               <button type="button" onClick={skipAll} className="btn-ghost ms-auto px-3 py-2 text-[11.5px]">بدون جواب ادامه بده</button>
               {i > 0 && <button type="button" onClick={() => setI(i - 1)} className="btn-ghost px-3 py-2 text-[11.5px]">قبلی</button>}
               {last
-                ? <button type="button" onClick={() => void submit()} disabled={!answered.length || saving} className="btn-triboon px-5 py-2 text-[12px] disabled:opacity-60">{saving ? <><Loader2 size={13} className="animate-spin" /> ثبت…</> : "ثبت و ادامه"}</button>
-                : <button type="button" onClick={() => setI(i + 1)} disabled={!canNext && !answered.length} className="btn-triboon px-5 py-2 text-[12px] disabled:opacity-60">{canNext ? "بعدی" : "رد کردن"} <ArrowLeft size={13} /></button>}
+                ? <button type="button" onClick={() => void submit()} disabled={!answered.length || saving} className="btn-triboon dark:hover:bg-rose-700! px-5 py-2 text-[12px] disabled:opacity-60">{saving ? <><Loader2 size={13} className="animate-spin" /> ثبت…</> : "ثبت و ادامه"}</button>
+                : <button type="button" onClick={() => setI(i + 1)} disabled={!canNext && !answered.length} className="btn-triboon dark:hover:bg-rose-700! px-5 py-2 text-[12px] disabled:opacity-60">{canNext ? "بعدی" : "رد کردن"} <ArrowLeft size={13} /></button>}
             </FormActions>
           )}
         >
@@ -183,7 +183,7 @@ export function DiscoveryPlanModal({ plan, starting, phrases, focusModels = fals
           footer={(
             <FormActions fixed>
               <button type="button" onClick={onClose} className="btn-ghost px-4 py-2 text-[12px]">لغو</button>
-              <button type="button" onClick={() => void savePhrases()} disabled={saving || modeLoading} className="btn-triboon ms-auto px-5 py-2 text-[12px] disabled:opacity-60">{saving ? <><Loader2 size={13} className="animate-spin" /> ثبت…</> : <>ادامه به تأیید هزینه <ArrowLeft size={13} /></>}</button>
+              <button type="button" onClick={() => void savePhrases()} disabled={saving || modeLoading} className="btn-triboon dark:hover:bg-rose-700! ms-auto px-5 py-2 text-[12px] disabled:opacity-60">{saving ? <><Loader2 size={13} className="animate-spin" /> ثبت…</> : <>ادامه به تأیید هزینه <ArrowLeft size={13} /></>}</button>
             </FormActions>
           )}
         >
@@ -265,7 +265,7 @@ function CreditBar({ p, showBar = true }: { p: NonNullable<PlanEstimate["provide
       {p.balance != null && (
         <p className="text-[10.5px] font-bold leading-5 text-mist" dir="ltr">
           {faNum(Math.round(p.balance))}{p.balancePeak ? ` / ${faNum(Math.round(p.balancePeak))}` : ""} واحد
-          {!p.priced ? <span className="text-mist/90"> · قیمت دلاری در تنظیمات ارائه‌دهنده نیست</span> : null}
+          {!p.priced ? <span className="text-mist"> · قیمت دلاری در تنظیمات ارائه‌دهنده نیست</span> : null}
         </p>
       )}
     </div>
@@ -345,9 +345,9 @@ const ModePicker = memo(function ModePicker({ mode, resultCount, disabled, loadi
           const label = DISCOVERY_ANALYSIS_MODE_LABELS[m];
           const technicalDetail = discoveryAnalysisModeTooltip(m, resultCount);
           return (
-            <div key={m} className={`flex min-w-0 items-stretch overflow-hidden rounded-lg ${on ? "bg-navy-deep/95 shadow-sm ring-1 ring-navy/20" : ""}`}>
+            <div key={m} className={`flex min-w-0 items-stretch overflow-hidden rounded-lg ${on ? "bg-navy-deep/95 shadow-sm ring-1 ring-navy/20 dark:bg-vio/15 dark:ring-vio/50" : ""}`}>
               <button type="button" role="radio" aria-checked={on} disabled={disabled} onClick={() => onPick(m)}
-                className={`flex min-w-0 flex-1 items-center justify-center gap-0.5 px-1.5 py-2 text-center text-[11px] font-black transition active:scale-[0.98] disabled:opacity-60 sm:text-[11.5px] ${on ? "text-ink" : "text-navy/75 hover:bg-surface/80"}`}>
+                className={`flex min-w-0 flex-1 items-center justify-center gap-0.5 px-1.5 py-2 text-center text-[11px] font-black transition active:scale-[0.98] disabled:opacity-60 sm:text-[11.5px] ${on ? "text-ink dark:text-navy-deep" : "text-navy/75 hover:bg-surface/80"}`}>
                 <span className="truncate">{label}</span>
                 {ui.recommended && on ? <span className="text-[9px] font-extrabold opacity-80">★</span> : null}
                 {loading && on ? <Loader2 size={10} className="ms-0.5 shrink-0 animate-spin opacity-90" aria-hidden /> : null}
@@ -365,7 +365,7 @@ const ModePicker = memo(function ModePicker({ mode, resultCount, disabled, loadi
         })}
       </div>
       <p className="text-[10.5px] font-bold leading-5 text-navy/85">{DISCOVERY_ANALYSIS_MODE_BLURB[mode]}</p>
-      <p className="text-[10px] font-bold leading-5 text-mist/90">تحلیل سئوی تخصصی فقط با دکمهٔ روی کارت است؛ کشف خودکار آن را اجرا نمی‌کند.</p>
+      <p className="text-[10px] font-bold leading-5 text-mist">تحلیل سئوی تخصصی فقط با دکمهٔ روی کارت است؛ کشف خودکار آن را اجرا نمی‌کند.</p>
     </div>
   );
 });
@@ -436,7 +436,7 @@ function CostStep({ plan, focusModels, starting, skippedAll, onClose, onBackToPh
             </button>
           )}
           <button type="button" onClick={() => onStart(accepted)} disabled={starting || recalc || !!failed}
-            className="btn-triboon ms-auto min-h-11 flex-wrap gap-2 px-5 py-2 text-[12px] disabled:opacity-60 max-sm:w-full">
+            className="btn-triboon dark:hover:bg-rose-700! ms-auto min-h-11 flex-wrap gap-2 px-5 py-2 text-[12px] disabled:opacity-60 max-sm:w-full">
             {starting || recalc ? <><Loader2 size={14} className="animate-spin" /> {starting ? "در حال شروع…" : "در حال محاسبه…"}</> : (
               <>تأیید و شروع کشف {accepted != null && <bdi dir="ltr" className="border-e border-white/30 pe-2">{fmtUsd(accepted)}</bdi>}</>
             )}
@@ -455,7 +455,7 @@ function CostStep({ plan, focusModels, starting, skippedAll, onClose, onBackToPh
             {[5, 10, 20, 50].map((n) => (
               <button type="button" key={n} aria-pressed={count === n} disabled={recalc || starting}
                 onClick={() => { if (n !== count) void change({ resultCount: n }); }}
-                className={`min-h-10 rounded-xl border text-[12px] font-extrabold transition disabled:opacity-60 ${count === n ? "border-mint-deep bg-mint/10 text-mint-deep ring-1 ring-mint-deep" : "border-navy/12 bg-panel text-navy hover:bg-surface"}`}>
+                className={`min-h-10 rounded-xl border text-[12px] font-extrabold transition disabled:opacity-60 ${count === n ? "border-mint-deep bg-mint/10 text-mint-deep dark:text-rose-deep ring-1 ring-mint-deep" : "border-navy/12 bg-panel text-navy hover:bg-surface dark:border-navy/25"}`}>
                 {faNum(n)} سایت
               </button>
             ))}
@@ -464,7 +464,7 @@ function CostStep({ plan, focusModels, starting, skippedAll, onClose, onBackToPh
         </section>
       )}
       {failed && (
-        <div role="alert" className="flex flex-wrap justify-between gap-2 rounded-xl bg-rose-50 p-3 text-[11px] font-bold text-rose-900">
+        <div role="alert" className="flex flex-wrap justify-between gap-2 rounded-xl bg-rose-50 p-3 text-[11px] font-bold text-rose-900 dark:bg-rose-soft/10 dark:text-rose-deep dark:ring-1 dark:ring-rose-soft/30">
           برآورد تازه دریافت نشد. انتخاب قبلی حفظ شده است.
           <button type="button" className="underline" onClick={() => void change(failed)}>تلاش دوباره</button>
         </div>
@@ -500,7 +500,7 @@ function CostStep({ plan, focusModels, starting, skippedAll, onClose, onBackToPh
           <legend className="text-[12px] font-black text-navy-deep">سقف بودجهٔ این اجرا</legend>
           <div className="grid grid-cols-2 gap-2">
             {[false, true].map((high) => (
-              <label key={String(high)} className={`flex cursor-pointer flex-wrap items-center gap-2 rounded-xl border px-3 py-2.5 text-[11.5px] font-bold ${higher === high ? "border-mint-deep bg-mint/5 text-mint-deep" : "border-navy/12 text-navy"}`}>
+              <label key={String(high)} className={`flex cursor-pointer flex-wrap items-center gap-2 rounded-xl border px-3 py-2.5 text-[11.5px] font-bold ${higher === high ? "border-mint-deep bg-mint/5 text-mint-deep dark:text-rose-deep" : "border-navy/12 text-navy dark:border-navy/25"}`}>
                 <input type="radio" name="discovery-budget" checked={higher === high} onChange={() => setHigher(high)} className="accent-mint-deep" />
                 {high ? "سقف بیشتر" : "برآورد معمول"}
                 <bdi dir="ltr" className="ms-auto text-[13px] font-black">{fmtUsd(high ? e.usdMax : e.usdTypical)}</bdi>
@@ -640,7 +640,7 @@ function Tip({ text, shortHint }: { text: string; shortHint?: string }) {
 
 /** یک ردیف فشردهٔ مدل: برچسب، نام مدل فعلی؛ با کلیک انتخابگر زیرش باز می‌شود. */
 function Stepper({ value, min, max, step = 1, label = "تعداد نتایج وب", disabled, onChange }: { value: number; min: number; max: number; step?: number; label?: string; disabled?: boolean; onChange: (n: number) => void }) {
-  const btn = "grid size-7 place-items-center rounded-full border border-navy/12 text-[14px] font-black text-navy transition hover:border-navy/25 disabled:opacity-40 motion-reduce:transition-none";
+  const btn = "grid size-7 place-items-center rounded-full border border-navy/12 dark:border-navy/30 text-[14px] font-black text-navy transition hover:border-navy/25 disabled:opacity-40 motion-reduce:transition-none";
   return (
     <div className="flex items-center gap-1.5" role="group" aria-label={label}>
       <button type="button" className={btn} aria-label="کمتر" disabled={disabled || value <= min} onClick={() => onChange(Math.max(min, value - step))}>−</button>

@@ -106,9 +106,11 @@ async function installMocks(page) {
 async function openCostStep(page) {
   page.on("pageerror", console.error);
   await page.goto(`${base}/discovery?request=252`, { waitUntil: "networkidle" });
+  assert.equal(await page.locator("html").evaluate((root) => root.classList.contains("dark")), process.env.THEME === "dark");
   await page.getByRole("button", { name: /شروع کشف/ }).click();
   await page.getByText("کشف هوشمند و عبارت").waitFor({ timeout: 25_000 });
   const dlg = page.getByRole("dialog", { name: "آماده‌سازی کشف هوشمند" });
+  if (process.env.SHOTS) await dlg.screenshot({ path: join(out, `phrases-${page.viewportSize().width}.png`), animations: "disabled" });
   await dlg.getByRole("button", { name: /ادامه به تأیید هزینه/ }).click();
   await dlg.getByText("تعداد سایت‌ها و بودجهٔ کشف").waitFor({ timeout: 25_000 });
   return dlg;
@@ -117,7 +119,7 @@ async function openCostStep(page) {
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
 try {
   for (const width of [1280, 390, 320]) {
-    const page = await browser.newPage({ viewport: { width, height: width === 320 ? 680 : 900 } });
+    const page = await browser.newPage({ colorScheme: process.env.THEME === "dark" ? "dark" : "light", viewport: { width, height: width === 320 ? 680 : 900 } });
     page.setDefaultTimeout(15000);
     await installMocks(page);
     const dlg = await openCostStep(page);
@@ -127,6 +129,8 @@ try {
     await dlg.getByRole("button", { name: "۲۰ سایت" }).click();
     await dlg.getByRole("alert").waitFor();
     assert.ok(await start.isDisabled());
+    await dlg.getByRole("alert").scrollIntoViewIfNeeded();
+    if (process.env.SHOTS) await dlg.screenshot({ path: join(out, `retry-${width}.png`), animations: "disabled" });
     assert.equal(await dlg.getByRole("button", { name: "۱۰ سایت" }).getAttribute("aria-pressed"), "true");
     await dlg.getByRole("button", { name: "تلاش دوباره" }).click();
     await dlg.locator('button[aria-pressed="true"]', { hasText: "۲۰ سایت" }).waitFor();
