@@ -33,7 +33,7 @@ export function useRequestCatalogSuggest(opts: {
   initialCategoryManual?: boolean;
 }) {
   const {
-    title, setTitle, kind, setKind, categoryId: _categoryId, setCategoryId, setPicked,
+    title, setTitle, kind, setKind, categoryId, setCategoryId, picked, setPicked,
     pinCategoryOption, toast, initialProductManual = false, initialCategoryManual = false,
   } = opts;
 
@@ -60,7 +60,7 @@ export function useRequestCatalogSuggest(opts: {
   const kindRef = useRef(kind);
   const attemptRef = useRef(0);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const queuedRef = useRef<{ silent: boolean; force: boolean; forceAi: boolean } | null>(null);
+  const [scheduled, setScheduled] = useState(false);
   titleRef.current = title;
   kindRef.current = kind;
   useEffect(() => () => { if (debounceRef.current) clearTimeout(debounceRef.current); }, []);
@@ -99,19 +99,17 @@ export function useRequestCatalogSuggest(opts: {
   };
 
   const applySuggest = (r: SuggestResult, silent: boolean) => {
+    if (r.uncertain && !r.products.length) {
+      setSuggestFailed(true);
+      setFailReason(r.reason ?? "نتیجهٔ قطعی پیدا نشد.");
+      return;
+    }
     clearAiSuggest();
     const catalogHit = r.products.length > 0;
-    setProposal(catalogHit ? null : (r.proposal ?? null));
-    let pendingCatProposal = r.categoryProposal ?? null;
-    const addedIds: number[] = [];
-    if (!productManual.current) {
-      setPicked((cur) => {
-        const have = new Set(cur.map((p) => p.id));
-        const fresh = r.products.filter((p) => !have.has(p.id));
-        addedIds.push(...fresh.map((p) => p.id));
-        return fresh.length ? [...cur, ...fresh] : cur;
-      });
-    }
+    setProposal(catalogHit || productManual.current ? null : (r.proposal ?? null));
+    let pendingCatProposal = categoryManual.current ? null : r.categoryProposal ?? null;
+    const addedIds = productManual.current ? [] : r.products.map((p) => p.id);
+    if (!productManual.current) setPicked(r.products);
     let cat = "";
     let autoNewCategory = false;
     const productCatId = r.products.find((p) => p.categoryId != null)?.categoryId ?? null;
@@ -121,7 +119,7 @@ export function useRequestCatalogSuggest(opts: {
       setCategoryId(cat);
       pinCategoryOption(resolvedCategoryId, r.categoryName ?? r.proposal?.categoryName ?? null);
       pendingCatProposal = null;
-    } else if (!categoryManual.current && pendingCatProposal?.name) {
+    } else if (!categoryManual.current && !r.uncertain && pendingCatProposal?.name) {
       const name = pendingCatProposal.name.trim();
       if (name.length >= 2) {
         setAcceptedNewCategory({ name, parentId: pendingCatProposal.parentId });
@@ -131,23 +129,19 @@ export function useRequestCatalogSuggest(opts: {
       }
     }
     setCategoryProposal(pendingCatProposal);
-    aiSnapshot.current = { productIds: productManual.current ? [] : addedIds, categoryId: cat };
-    setAiSuggestedProductIds(productManual.current ? [] : addedIds);
+    aiSnapshot.current = { productIds: addedIds, categoryId: cat };
+    setAiSuggestedProductIds(addedIds);
     setAiSuggestedCategoryId(cat ? Number(cat) : null);
     if ((cat || autoNewCategory) && !categoryManual.current) setCategorySource("ai");
     const ok = addedIds.length > 0 || !!cat || !!autoNewCategory || !!r.proposal || !!pendingCatProposal;
-    if (r.uncertain && !ok) {
+    if (r.uncertain) {
       setSuggestFailed(true);
       setFailReason(r.reason ?? "پیشنهاد هوش مصنوعی ناموفق بود");
       setAiNote(r.reason ?? "نتیجهٔ قطعی نیست؛ دستی انتخاب کنید");
       return;
     }
-    if (!ok && r.uncertain) {
-      setAiNote(r.reason ?? "نتیجهٔ قطعی نیست؛ دستی انتخاب کنید");
-      return;
-    }
     if (!ok) {
-      setAiNote(r.uncertain && r.reason ? r.reason : null);
+      setAiNote("انتخاب‌های دستی شما حفظ شد.");
       if (!silent) toast(r.reason ?? "محصول مناسبی در کاتالوگ پیدا نشد؛ خودتان انتخاب کنید", "info");
       return;
     }
@@ -167,7 +161,10 @@ export function useRequestCatalogSuggest(opts: {
       if (snapshot.title !== titleRef.current.trim() || snapshot.kind !== kindRef.current) return;
       setSuggestFailed(false);
       setFailReason(null);
-      if (r.products.length > 0 || r.categoryId != null) void qc.invalidateQueries({ queryKey: ["catalog"] });
+      if (r.products.length > 0 || r.categoryId != null) {
+        void qc.invalidateQueries({ queryKey: ["catalog"] });
+        void qc.invalidateQueries({ queryKey: ["suppliers", "filters"] });
+      }
       applySuggest(r, !!silent);
     },
     onError: (e, { silent, snapshot }) => {
@@ -184,16 +181,11 @@ export function useRequestCatalogSuggest(opts: {
       setAiNote(msg);
       if (!silent) toast(msg, "danger");
     },
-    onSettled: () => {
-      const next = queuedRef.current;
-      if (!next) return;
-      queuedRef.current = null;
-      queueMicrotask(() => runSuggest(next.silent, { force: next.force, forceAi: next.forceAi }));
-    },
   });
 
   const titleReady = title.trim().length >= MIN_SUGGEST_TITLE;
   const clearDebounce = () => {
+    setScheduled(false);
     if (debounceRef.current) { clearTimeout(debounceRef.current); debounceRef.current = null; }
   };
   const runSuggest = (silent: boolean, opts: { force?: boolean; forceAi?: boolean } = {}) => {
@@ -202,13 +194,13 @@ export function useRequestCatalogSuggest(opts: {
     const t = titleRef.current.trim();
     const k = kindRef.current;
     if (t.length < MIN_SUGGEST_TITLE) return;
-    if (suggest.isPending) { queuedRef.current = { silent, force, forceAi }; return; }
+    clearDebounce();
     if (force) attemptRef.current = Math.min(20, attemptRef.current + 1);
     const key = `${t}\0${k}\0${attemptRef.current}\0${forceAi ? "ai" : "auto"}`;
     if (!force && key === lastSuggestedKey.current && (aiSnapshot.current || categoryProposal || proposal)) return;
     lastSuggestedKey.current = key;
     titleAtBlur.current = t;
-    const seq = suggestSeq.current;
+    const seq = ++suggestSeq.current;
     suggest.mutate({ silent, snapshot: { title: t, kind: k, seq, attempt: attemptRef.current, forceAi } });
   };
 
@@ -218,13 +210,19 @@ export function useRequestCatalogSuggest(opts: {
     titleRef.current = v;
     setTitle(v);
     if (v.trim() !== titleAtBlur.current.trim()) {
+      // Clearing a field opts out for this title, not for the next need.
+      if (!picked.length) productManual.current = false;
+      if (!categoryId) categoryManual.current = false;
       clearPendingNewCategory(true);
       clearAiSuggest();
       lastSuggestedKey.current = "";
       attemptRef.current = 0;
     }
     clearDebounce();
-    if (v.trim().length >= MIN_SUGGEST_TITLE) debounceRef.current = setTimeout(() => { debounceRef.current = null; runSuggest(true, { force: true, forceAi: false }); }, 450);
+    if (v.trim().length >= MIN_SUGGEST_TITLE) {
+      setScheduled(true);
+      debounceRef.current = setTimeout(() => runSuggest(true), 550);
+    }
   };
 
   const onTitleBlur = () => {
@@ -246,22 +244,22 @@ export function useRequestCatalogSuggest(opts: {
 
   const pickProducts = (list: ProductLite[]) => {
     productManual.current = true;
-    aiSnapshot.current = null;
+    if (aiSnapshot.current) aiSnapshot.current.productIds = [];
+    setAiSuggestedProductIds([]);
+    setProposal(null);
+    setAiNote(null);
     setPicked(list);
   };
 
   const onCategoryChange = (v: string) => {
     setCategoryId(v);
-    categoryManual.current = !!v;
-    if (v) {
-      aiSnapshot.current = null;
-      setAcceptedNewCategory(null);
-      setCategorySource("manual");
-      setAiSuggestedCategoryId(null);
-    } else {
-      categoryManual.current = false;
-      setCategorySource("none");
-    }
+    setAiNote(null);
+    categoryManual.current = true;
+    if (aiSnapshot.current) aiSnapshot.current.categoryId = "";
+    setAcceptedNewCategory(null);
+    setCategoryProposal(null);
+    setCategorySource(v ? "manual" : "none");
+    setAiSuggestedCategoryId(null);
   };
 
   const acceptCategoryProposal = () => {
@@ -277,6 +275,7 @@ export function useRequestCatalogSuggest(opts: {
   };
 
   const resetSuggestState = (productManualInit = false, categoryManualInit = false) => {
+    suggest.reset();
     productManual.current = productManualInit;
     categoryManual.current = categoryManualInit;
     suggestSeq.current += 1;
@@ -295,6 +294,7 @@ export function useRequestCatalogSuggest(opts: {
 
   return {
     aiNote, proposal, categoryProposal, acceptedNewCategory, propName, setPropName, catPropName, setCatPropName,
+    isAnalyzing: scheduled || suggest.isPending,
     suggestFailed, failReason, titleReady, suggest, runSuggest, onTitleChange, onTitleBlur, onKindChange,
     pickProducts, onCategoryChange, acceptCategoryProposal, resetSuggestState, setProposal, setCategoryProposal,
     aiSuggestedCategoryId, aiSuggestedProductIds, categorySource,

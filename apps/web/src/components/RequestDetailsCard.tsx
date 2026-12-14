@@ -64,7 +64,7 @@ export const RequestDetailsCard = forwardRef<RequestDetailsCardHandle, {
     pinCategoryOption, toast,
   });
   const categoryRows = useMemo(() => {
-    const cats = [...(filters.data?.categories ?? catalogCats.data ?? [])];
+    const cats = [...(catalogCats.data ?? filters.data?.categories ?? [])];
     if (pinnedCategory && !cats.some((c) => String(c.id) === pinnedCategory.value)) {
       const parts = pinnedCategory.label.split(" › ");
       cats.push({ id: Number(pinnedCategory.value), name: parts[parts.length - 1] ?? pinnedCategory.label, parentId: null });
@@ -75,7 +75,7 @@ export const RequestDetailsCard = forwardRef<RequestDetailsCardHandle, {
     mutationFn: (p: { name: string; categoryId: number | null }) => api<ProductLite>("/catalog/products", { method: "POST", body: { name: p.name, categoryId: p.categoryId } }),
     onSuccess: (prod) => {
       suggestCtl.pickProducts([...picked.filter((x) => x.id !== prod.id), prod]);
-      if (!categoryId && prod.categoryId != null) setCategoryId(String(prod.categoryId));
+      if (!categoryId && prod.categoryId != null) suggestCtl.onCategoryChange(String(prod.categoryId));
       suggestCtl.setProposal(null);
       toast(`«${prod.name}» به کاتالوگ اضافه و انتخاب شد`, "success");
     },
@@ -180,7 +180,7 @@ export const RequestDetailsCard = forwardRef<RequestDetailsCardHandle, {
 
   const editModal = (
     <Modal open={editing} onClose={() => void closeEdit()} wide fixedChrome label="ویرایش مشخصات نیاز">
-      <form onSubmit={(e) => { e.preventDefault(); if (!save.isPending && title.trim().length >= 2) save.mutate(); }} className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <form onSubmit={(e) => { e.preventDefault(); if (!save.isPending && !suggestCtl.isAnalyzing && title.trim().length >= 2) save.mutate(); }} className="flex min-h-0 min-w-0 flex-1 flex-col">
         <RequestModalLayout
           title="ویرایش مشخصات نیاز"
           subtitle={<>نیاز <span className="text-navy-deep">«{r.title}»</span></>}
@@ -188,7 +188,7 @@ export const RequestDetailsCard = forwardRef<RequestDetailsCardHandle, {
           onClose={() => void closeEdit()}
           footer={(
             <FormActions fixed>
-              <button type="submit" data-testid="request-form-submit" disabled={save.isPending || title.trim().length < 2} className="btn-triboon min-h-11 flex-1 justify-center gap-1.5 py-2.5 text-[12.5px] disabled:opacity-50">
+              <button type="submit" data-testid="request-form-submit" disabled={save.isPending || suggestCtl.isAnalyzing || title.trim().length < 2} className="btn-triboon min-h-11 flex-1 justify-center gap-1.5 py-2.5 text-[12.5px] disabled:opacity-50">
                 <Save size={14} /> {save.isPending ? "در حال ذخیره…" : "ذخیره"}
               </button>
               <button type="button" onClick={() => void closeEdit()} className="btn-ghost min-h-11 flex-1 px-4 py-2.5 text-[12px] sm:max-w-[9.5rem] sm:flex-none">انصراف</button>

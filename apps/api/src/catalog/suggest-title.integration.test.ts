@@ -1,11 +1,14 @@
 import { randomBytes } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { sql } from "drizzle-orm";
+import { useFetchTransportForTests } from "../lib/safe-fetch";
 import { createServer } from "../server";
 import { createDb } from "../db/client";
 import { runMigrations } from "../db/migrate";
 import { seed } from "../db/seed";
 import { clearSuggestCacheForTests } from "./suggest";
+
+useFetchTransportForTests({ trustHost: () => true });
 
 const url = process.env.TEST_DATABASE_URL;
 
@@ -55,10 +58,8 @@ describe.skipIf(!url)("catalog suggest title changes", () => {
     clearSuggestCacheForTests();
     const a = await json(await req("/api/catalog/suggest", { method: "POST", cookie: admin, body: { title: "مک بوک", kind: "goods", attempt: 1 } }));
     const b = await json(await req("/api/catalog/suggest", { method: "POST", cookie: admin, body: { title: "کراتین", kind: "goods", attempt: 2 } }));
-    const nameA = (a.proposal as { name: string } | null)?.name ?? (a as { newProduct?: { name: string } }).newProduct?.name;
-    const nameB = (b.proposal as { name: string } | null)?.name ?? (b as { newProduct?: { name: string } }).newProduct?.name;
-    expect(nameA).toMatch(/مک/i);
-    expect(nameB).toMatch(/کراتین/i);
+    expect(a.products).toMatchObject([{ name: "مک بوک" }]);
+    expect(b.products).toMatchObject([{ name: "کراتین" }]);
     expect(call).toBeGreaterThanOrEqual(2);
   });
 });
