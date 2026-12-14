@@ -215,85 +215,98 @@ function KpiCard({
 }) {
   const empty = value === "—";
   return (
-    <div className="relative flex min-w-0 flex-col justify-center gap-0.5 px-2 py-1.5 sm:px-2.5 sm:py-2">
-      <div className="flex items-center gap-1.5">
-        <span className={`grid size-5 shrink-0 place-items-center rounded-md ${KPI_TINT[tint]}`} aria-hidden>
-          <Icon size={10} strokeWidth={2.35} />
-        </span>
-        <p className="min-w-0 truncate text-[8.5px] font-extrabold leading-3 text-mist">{label}</p>
+    <div className="relative flex min-w-0 items-center gap-1.5 px-2 py-1 sm:px-2.5 sm:py-1">
+      <span className={`grid size-4 shrink-0 place-items-center rounded ${KPI_TINT[tint]}`} aria-hidden>
+        <Icon size={9} strokeWidth={2.25} />
+      </span>
+      <div className="min-w-0 flex-1">
+        <p className="truncate text-[7.5px] font-bold leading-3 text-mist/90">{label}</p>
+        <p
+          className={`truncate leading-none tracking-tight ${dir === "ltr" ? "tabular-nums" : ""} ${
+            empty ? "text-[10px] font-bold text-mist/35" : "text-[11px] font-black text-navy-deep"
+          }`}
+          dir={dir}
+          title={sub ? `${value} — ${sub}` : value}
+        >
+          {value}
+          {sub ? <span className="ms-1 text-[7.5px] font-bold text-mist/70">{sub}</span> : null}
+        </p>
+        {progress != null && progress > 0 ? (
+          <div className="mt-0.5 h-px max-w-[4.5rem] overflow-hidden rounded-full bg-navy/8 dark:bg-mist/12" role="presentation">
+            <div
+              className={`h-full rounded-full transition-[width] duration-500 ease-out ${tint === "growth" ? "bg-growth" : "bg-vio/70"}`}
+              style={{ width: `${Math.round(Math.min(1, progress) * 100)}%` }}
+            />
+          </div>
+        ) : null}
       </div>
-      <p
-        className={`ps-6 leading-none tracking-tight ${dir === "ltr" ? "tabular-nums" : ""} ${
-          empty ? "text-[12px] font-bold text-mist/40" : "text-[13px] font-black text-navy-deep sm:text-[14px]"
-        }`}
-        dir={dir}
-      >
-        {value}
-      </p>
-      {progress != null && progress > 0 ? (
-        <div className="ms-6 mt-0.5 h-px overflow-hidden rounded-full bg-navy/8 dark:bg-mist/12" role="presentation">
-          <div
-            className={`h-full rounded-full transition-[width] duration-500 ease-out ${tint === "growth" ? "bg-growth" : "bg-vio/70"}`}
-            style={{ width: `${Math.round(Math.min(1, progress) * 100)}%` }}
-          />
-        </div>
-      ) : null}
-      {sub ? <p className="ms-6 text-[8px] font-bold leading-snug text-mist/80">{sub}</p> : null}
     </div>
   );
 }
 
 export function DiscoveryKpiGrid({ metrics }: { metrics: PanelMetrics }) {
   return (
-    <div className="light-inset grid grid-cols-2 gap-px overflow-hidden rounded-xl bg-navy/8 dark:bg-mist/10 sm:grid-cols-4" role="group" aria-label="شاخص‌های کشف">
-      <div className="bg-panel/95 dark:bg-panel/90">
-        <KpiCard label="ذخیره در صف" value={metrics.suppliers} icon={Users} tint="growth" progress={metrics.suppliersProgress} />
-      </div>
-      <div className="bg-panel/95 dark:bg-panel/90">
-        <KpiCard label="مدت اجرا" value={metrics.duration} dir="ltr" icon={Clock} tint="vio" />
-      </div>
-      <div className="bg-panel/95 dark:bg-panel/90">
-        <KpiCard label="هزینه AI" value={metrics.aiCost} dir="ltr" icon={CircleDollarSign} tint="gold" />
-      </div>
-      <div className="bg-panel/95 dark:bg-panel/90">
-        <KpiCard label="اعتبار جست‌وجو" value={metrics.credits} sub={metrics.creditsSub} icon={Search} tint="mist" />
-      </div>
+    <div
+      className="grid grid-cols-2 divide-x divide-y divide-navy/6 overflow-hidden rounded-lg border border-navy/6 bg-panel/40 dark:divide-mist/10 dark:border-mist/10 sm:grid-cols-4 sm:divide-y-0"
+      role="group"
+      aria-label="شاخص‌های کشف"
+    >
+      <KpiCard label="ذخیره در صف" value={metrics.suppliers} icon={Users} tint="growth" progress={metrics.suppliersProgress} />
+      <KpiCard label="مدت اجرا" value={metrics.duration} dir="ltr" icon={Clock} tint="vio" />
+      <KpiCard label="هزینه AI" value={metrics.aiCost} dir="ltr" icon={CircleDollarSign} tint="gold" />
+      <KpiCard label="اعتبار جست‌وجو" value={metrics.credits} sub={metrics.creditsSub} icon={Search} tint="mist" />
     </div>
   );
 }
 
-const VISIBLE_PHRASES = 3;
-
 export function QueryPhraseChips({ queries, onEdit }: { queries: string[]; onEdit: () => void }) {
   const [open, setOpen] = useState(false);
   const list = queries.filter(Boolean);
-  const shown = open ? list : list.slice(0, VISIBLE_PHRASES);
-  const rest = list.length - VISIBLE_PHRASES;
+  const preview = list[0];
   return (
-    <div className="rounded-2xl bg-surface/50 px-3 py-2.5">
-      <div className="mb-2 flex flex-wrap items-center gap-2">
-        <span className="text-[11px] font-black text-navy-deep">عبارت‌های جست‌وجو</span>
-        <button type="button" onClick={onEdit} className="btn-ghost ms-auto px-2 py-0.5 text-[10.5px]"><Pencil size={11} /> ویرایش</button>
-      </div>
-      {list.length === 0 ? (
-        <p className="text-[11px] font-bold text-mist">خودکار از عنوان نیاز ساخته می‌شود</p>
-      ) : (
-        <div className="flex flex-wrap items-center gap-1.5">
-          {shown.map((q) => (
-            <span key={q} title={q} className="inline-block max-w-[min(100%,14rem)] truncate">
-              <Chip tone="mist">{q}</Chip>
+    <div className="rounded-lg border border-navy/6 bg-panel/25">
+      <div className="flex items-center gap-2 px-2 py-1">
+        <button
+          type="button"
+          onClick={() => setOpen((v) => !v)}
+          aria-expanded={open}
+          className="flex min-w-0 flex-1 items-center gap-1 text-start text-[10px] font-black text-navy-deep hover:text-vio"
+        >
+          <ChevronDown
+            size={12}
+            className={`shrink-0 text-mist transition-transform duration-200 ${open ? "rotate-180" : ""}`}
+            aria-hidden
+          />
+          <Search size={10} className="shrink-0 text-mist" aria-hidden />
+          عبارت‌های جست‌وجو
+          {list.length > 0 ? (
+            <span className="truncate font-bold text-mist">
+              · {faNum(list.length)}
+              {!open && preview ? ` — ${preview}` : ""}
             </span>
-          ))}
-          {!open && rest > 0 && (
-            <button type="button" onClick={() => setOpen(true)} className="rounded-full bg-navy/6 px-2.5 py-1 text-[10.5px] font-extrabold text-vio hover:bg-vio/10">
-              +{faNum(rest)} عبارت دیگر
-            </button>
-          )}
-          {open && rest > 0 && (
-            <button type="button" onClick={() => setOpen(false)} className="text-[10.5px] font-black text-mist underline">جمع کردن</button>
+          ) : null}
+        </button>
+        <button type="button" onClick={onEdit} className="btn-ghost shrink-0 gap-0.5! px-1.5! py-px! text-[9.5px]!">
+          <Pencil size={10} /> ویرایش
+        </button>
+      </div>
+      {open ? (
+        <div className="border-t border-navy/5 px-2 pb-1.5 pt-1">
+          {list.length === 0 ? (
+            <p className="text-[10px] font-bold text-mist">خودکار از عنوان نیاز ساخته می‌شود</p>
+          ) : (
+            <div className="flex flex-wrap items-center gap-1">
+              {list.map((q) => (
+                <span key={q} title={q} className="inline-block max-w-[min(100%,13rem)] truncate">
+                  <Chip tone="mist" className="px-1.5! py-px! text-[9px]! leading-4!">
+                    {q}
+                  </Chip>
+                </span>
+              ))}
+            </div>
           )}
         </div>
-      )}
+      ) : null}
     </div>
   );
 }
