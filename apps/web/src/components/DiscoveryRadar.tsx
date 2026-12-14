@@ -42,7 +42,7 @@ export function DiscoveryRadar({ progress, count, requested, live, reduce }: {
   return (
     <section aria-label="رادار کشف" className="flex min-w-0 flex-col items-center gap-2 py-2">
       <div role="img" aria-label={label} dir="ltr"
-        className="relative aspect-square w-full max-w-[212px] overflow-hidden rounded-full bg-[radial-gradient(circle_at_center,#096463,#042934_76%)] shadow-[0_8px_24px_-10px_#02646366]">
+        className="relative aspect-square w-full max-w-[212px] overflow-hidden rounded-full bg-[radial-gradient(circle_at_center,#096463,#042934_76%)] shadow-[0_8px_24px_-10px_#02646366] dark:ring-1 dark:ring-teal-300/30">
         <svg viewBox="0 0 200 200" className="absolute inset-0 size-full" fill="none" stroke="#7eeed8" aria-hidden>
           <g opacity=".55">{ticks}</g>
           <g opacity=".24" strokeWidth=".85">
@@ -79,7 +79,7 @@ export function DiscoveryRadar({ progress, count, requested, live, reduce }: {
       <div role="status" aria-atomic="true" className="flex min-h-11 w-full max-w-[212px] items-center justify-center gap-2 text-xs text-navy-deep">
         <span className="sr-only">{label}</span>
         {last ? <>
-          <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-white"><SiteFavicon domain={last.domain} size={26} /></span>
+          <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-panel"><SiteFavicon domain={last.domain} size={26} /></span>
           <span className="min-w-0 flex-1"><bdi className="block truncate font-bold">{last.name || last.domain}</bdi>
             <bdi dir="ltr" className="block truncate text-end text-[11px] text-mist">{last.domain}</bdi></span>
           <CheckCircle2 size={17} className="shrink-0 text-growth-deep" />
