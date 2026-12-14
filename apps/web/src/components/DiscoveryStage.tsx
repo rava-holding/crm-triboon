@@ -99,12 +99,12 @@ function StageButton({ stage, st, selected, onSelect, smartRun }: {
   const issue = st.state === "failed" || stageLooksIncomplete(stage, st);
   const Icon = issue ? AlertCircle : st.state === "done" ? Check : ICONS[stage];
   const tone = issue ? "bg-rose-soft/12 text-rose-deep" : st.state === "done" ? "bg-growth/15 text-growth-deep"
-    : st.state === "active" ? "bg-vio text-white" : "bg-navy/5 text-mist";
+    : st.state === "active" ? "bg-vio text-ink" : "bg-navy/5 text-mist";
   const hint = nodeHint(st, stage) ?? "در انتظار";
   return (
     <button type="button" onClick={onSelect} aria-pressed={selected} aria-current={st.state === "active" ? "step" : undefined}
       aria-label={`${title}، ${hint}`} title={title}
-      className={`flex h-full w-full min-w-0 items-center gap-2 rounded-xl border p-2 text-start transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-vio @3xl:flex-col @3xl:text-center ${selected ? "border-vio/45 bg-vio/8 shadow-sm" : "border-transparent hover:bg-navy/5"}`}>
+      className={`flex h-full w-full min-w-0 items-center gap-2 rounded-xl border p-2 text-start transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-vio @3xl:flex-col @3xl:text-center ${selected ? "border-vio/45 bg-vio/8 shadow-sm dark:border-vio/70" : "border-transparent hover:bg-navy/5"}`}>
       <span className={`grid size-7 shrink-0 place-items-center rounded-lg ${tone}`}><Icon size={16} aria-hidden /></span>
       <span className="min-w-0">
         <span className="block text-xs font-extrabold leading-5 text-navy-deep">{SHORT_LABELS[stage]}</span>

@@ -26,7 +26,7 @@ function Icon({ domain, size = 22, className = "" }: Props) {
           decoding="async"
           onLoad={() => setState("ready")}
           onError={() => setState("failed")}
-          className={`absolute inset-0 size-full bg-white object-contain ${state === "ready" ? "" : "opacity-0"}`}
+          className={`absolute inset-0 size-full bg-white object-contain dark:bg-slate-200 ${state === "ready" ? "" : "opacity-0"}`}
         />
       )}
     </span>

@@ -4,7 +4,7 @@ import { chromium } from "playwright";
 
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
 try {
-  const page = await browser.newPage({ viewport: { width: 1366, height: 900 } });
+  const page = await browser.newPage({ colorScheme: process.env.THEME === "dark" ? "dark" : "light", viewport: { width: 1366, height: 900 } });
   page.setDefaultTimeout(45000);
   const errors = [];
   page.on("pageerror", (e) => { errors.push(e); console.error(e); });
@@ -47,6 +47,7 @@ try {
     return route.fulfill({ json: responses[path] ?? [] });
   });
   await page.goto((process.env.BASE_URL ?? "http://127.0.0.1:5173") + "/discovery?request=5", { waitUntil: "domcontentloaded", timeout: 60000 });
+  assert.equal(await page.locator("html").evaluate((root) => root.classList.contains("dark")), process.env.THEME === "dark");
   const stage = page.getByRole("region", { name: "پیشرفت زندهٔ کشف" });
   await stage.getByText("انتشار آگهی", { exact: true }).waitFor();
   await page.evaluate(() => document.fonts.ready);
