@@ -2,12 +2,12 @@ import type { SeoDiscoveryScores } from "./seo-discovery-scores";
 
 export interface SeoDiscoveryScoreWeights {
   seoHealth: { internal: number; technical: number; external: number; google: number };
-  salesOpportunity: { needFit: number; commercial: number; tribuneServiceGap: number; purchaseContext: number };
+  salesOpportunity: { advertising?: number; needFit: number; commercial: number; tribuneServiceGap: number; purchaseContext: number };
 }
 
 export const DEFAULT_SEO_DISCOVERY_SCORE_WEIGHTS: SeoDiscoveryScoreWeights = {
   seoHealth: { internal: 0.25, technical: 0.25, external: 0.25, google: 0.25 },
-  salesOpportunity: { needFit: 0.3, commercial: 0.25, tribuneServiceGap: 0.25, purchaseContext: 0.2 },
+  salesOpportunity: { advertising: 0.25, needFit: 0.15, commercial: 0.20, tribuneServiceGap: 0.20, purchaseContext: 0.2 },
 };
 
 const clampW = (n: unknown, fallback: number) => {
@@ -30,6 +30,7 @@ export function parseSeoDiscoveryScoreWeights(raw: unknown): SeoDiscoveryScoreWe
         google: clampW(h.google, d.seoHealth.google),
       },
       salesOpportunity: {
+        advertising: clampW(s.advertising, 0.25),
         needFit: clampW(s.needFit, d.salesOpportunity.needFit),
         commercial: clampW(s.commercial, d.salesOpportunity.commercial),
         tribuneServiceGap: clampW(s.tribuneServiceGap, d.salesOpportunity.tribuneServiceGap),
@@ -96,9 +97,19 @@ export const SEO_DISCOVERY_CRITERION_META: SeoDiscoveryCriterionMeta[] = [
     missingData: "بدون کلیدواژهٔ مستند این بُعد حذف می‌شود از میانگین.",
   },
   {
+    key: "advertising",
+    group: "salesOpportunity",
+    label: "سابقهٔ تبلیغات و رپورتاژ (V3)",
+    what: "دامنه‌های رپورتاژ و لینک‌های دارای نشان تبلیغاتی.",
+    why: "سابقهٔ انتشار، نشانهٔ آشنایی با خدمات رسانه‌ای است.",
+    source: "شواهد کشف یا تحلیل خارجی",
+    impact: "تنوع رسانه‌ها امتیاز را افزایش می‌دهد.",
+    missingData: "نبود نمونه به معنی نبود سابقه نیست.",
+  },
+  {
     key: "needFit",
     group: "salesOpportunity",
-    label: "تطابق با نیاز",
+    label: "تناسب تأمین برای تهاتر",
     what: "شباهت متنی تأمین‌کننده با عنوان و محصول نیاز جاری.",
     why: "فرصت فروش بدون ارتباط با نیاز، اولویت تماس پایین‌تری دارد.",
     source: "امتیاز تطابق متنی همان کشف (پروفایل امتیازدهی نیاز).",
@@ -118,12 +129,12 @@ export const SEO_DISCOVERY_CRITERION_META: SeoDiscoveryCriterionMeta[] = [
   {
     key: "tribuneServiceGap",
     group: "salesOpportunity",
-    label: "فاصله تا خدمات تریبون",
-    what: "بر اساس رپورتاژ مستند: فرصت پیشنهاد رسانهٔ تهاتری تریبون.",
-    why: "تأمین‌کنندهٔ بدون رپورتاژ ممکن است مشتری مناسب رپورتاژ/لینک باشد.",
-    source: "شمار رپورتاژ در تحلیل خارجی یا facts سئو؛ فقط وقتی commercial کافی است.",
-    impact: "رپورتاژ صفر → نمرهٔ میانه (فرصت)； چند رپورتاژ → امتیاز پایین‌تر (اشباع نسبی).",
-    missingData: "بدون دادهٔ رپورتاژ در محاسبه نمی‌آید؛ با خرید نامشخص اشتباه گرفته نمی‌شود.",
+    label: "نیاز احتمالی به خدمات",
+    what: "فرصت توسعهٔ محتوا و دیده‌شدن سایت تجاری در V3.",
+    why: "سابقهٔ تبلیغات به تنهایی نشانهٔ اشباع نیست.",
+    source: "متن سایت، دامنه‌های ارجاع‌دهنده و گزارش اختیاری",
+    impact: "شواهد نیاز به بهبود، اولویت را افزایش می‌دهد.",
+    missingData: "دادهٔ نامشخص از میانگین حذف می‌شود.",
   },
   {
     key: "purchaseContext",
@@ -218,7 +229,7 @@ export function buildSeoDiscoveryScoreExplanation(scores: SeoDiscoveryScores): {
     salesWeights,
   );
   const adjustments: SeoDiscoveryExplainRow[] = [];
-  if (b.salesOpportunity.fallbackUsed) {
+  if (!scores.scoreFamilies && b.salesOpportunity.fallbackUsed) {
     adjustments.push({
       key: "sales_fallback",
       label: "تعدیل پوشش داده (فرصت فروش)",
@@ -258,6 +269,21 @@ export function buildSeoDiscoveryScoreExplanation(scores: SeoDiscoveryScores): {
     });
   }
   void w;
+  const family = scores.scoreFamilies?.salesOpportunity;
+  if (family) {
+    const total = family.criteriaBreakdown.reduce((sum, r) =>
+      sum + (r.state === "measured" && r.value != null ? r.weight : 0), 0);
+    salesRows.length = 0;
+    for (const row of family.criteriaBreakdown) {
+      const inFormula = total > 0 && row.state === "measured" && row.value != null;
+      const share = inFormula ? row.weight / total : 0;
+      salesRows.push({
+        key: row.key, label: row.label, group: "salesOpportunity", criterionScore: inFormula ? row.value : null,
+        sharePercent: round1(100 * share), contribution: round1((row.value ?? 0) * share),
+        inFormula, statusLabel: inFormula ? "اندازه‌گیری شده" : "خارج از محاسبه", note: row.note ?? "",
+      });
+    }
+  }
   return {
     seoHealthRows,
     salesRows,

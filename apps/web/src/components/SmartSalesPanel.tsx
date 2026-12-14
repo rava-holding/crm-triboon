@@ -25,11 +25,6 @@ export function SmartSalesPanel({ rec }: { rec: SmartSalesRecommendation }) {
       {rec.deprioritized.length > 0 && (
         <p className="text-[10px] font-bold text-mist">اولویت پایین فعلاً: {rec.deprioritized.join("، ")}</p>
       )}
-      <div className="rounded-lg bg-panel/60 p-2.5">
-        <div className="text-[10px] font-black text-mist">متن مذاکره (پیش‌نویس)</div>
-        <p className="mt-1 text-[11px] font-bold leading-6 text-navy-deep">{rec.pitch.shortText}</p>
-        <p className="mt-2 text-[10.5px] font-bold text-mist">سؤال بعدی: {rec.pitch.discoveryQuestion}</p>
-      </div>
       {rec.limitations.length > 0 && (
         <ul className="space-y-1 text-[10px] font-bold leading-5 text-gold-deep">
           {rec.limitations.map((l) => <li key={l}>• {l}</li>)}

@@ -6,12 +6,14 @@ export function SupplierScoreTriplet({
   discoveryScores,
   legacyScore,
   seoPhase2 = true,
+  seoRequested = true,
   size = "card",
   seoNote,
 }: {
   discoveryScores?: SeoDiscoveryScores | null;
   legacyScore: number;
   seoPhase2?: boolean;
+  seoRequested?: boolean;
   size?: "card" | "drawer";
   seoNote?: string | null;
 }) {
@@ -51,8 +53,8 @@ export function SupplierScoreTriplet({
       {seoPhase2 ? (
         <>
           <div className="flex flex-col items-center gap-0.5 border-x border-navy/6 px-0.5">
-            <SupplierMetricRing score={seo.showRing ? seo.score : null} fallbackLabel={seo.label} size={ring.sub} stroke={ring.stroke - 0.5} caption="سلامت سئو" />
-            {seoRingHint ? <p className="max-w-[6.5rem] text-center text-[11px] font-medium leading-5 text-mist">{seoRingHint}</p> : seo.historicalLegacyNote ? <p className="max-w-[5.5rem] text-center text-[11px] font-medium leading-5 text-mist">{seo.historicalLegacyNote}</p> : null}
+            <SupplierMetricRing score={seoRequested && seo.showRing ? seo.score : null} fallbackLabel={seoRequested ? seo.label : "تحلیل نشده"} size={ring.sub} stroke={ring.stroke - 0.5} caption="سلامت سئو" />
+            {!seoRequested ? null : seoRingHint ? <p className="max-w-[6.5rem] text-center text-[11px] font-medium leading-5 text-mist">{seoRingHint}</p> : seo.historicalLegacyNote ? <p className="max-w-[5.5rem] text-center text-[11px] font-medium leading-5 text-mist">{seo.historicalLegacyNote}</p> : null}
           </div>
           <div className="flex flex-col items-center gap-0.5 px-0.5">
             <SupplierMetricRing score={sales.showRing ? sales.score : null} fallbackLabel={sales.label} size={ring.sub} stroke={ring.stroke - 0.5} caption="فرصت فروش" />

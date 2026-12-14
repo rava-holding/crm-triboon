@@ -1,3 +1,4 @@
+import { scoresForSupplierCard } from "@triboon/shared";
 import { searchCreditsEstimate } from "../discovery/search-usage";
 import { plannedSearchCredits } from "../discovery/search-cost-plan";
 import { Hono } from "hono";
@@ -838,14 +839,15 @@ export function discoveryRoutes(deps: AppDeps) {
         added, rejected: rejected.map((x) => ({ ...x, name: shownName(x.domain, x.name) })), hidden, supplierContext, contactsByDomain,
         candidates: candidatesVis.map((x) => {
           const f = (x.facts ?? {}) as { foundBy?: { source: string; query: string }[]; dataSources?: SupplierDataSource[]; evidenceReview?: SupplierEvidenceReview; seo?: SeoFacts; seoNote?: string | null; seoAnalysis?: import("@triboon/shared").SeoAnalysisReport | null; seoAnalysisNote?: string | null; discoveryScores?: import("@triboon/shared").SeoDiscoveryScores | null; smartSalesRecommendation?: import("@triboon/shared").SmartSalesRecommendation | null; professionalSalesBrief?: import("@triboon/shared").ProfessionalSalesBrief | null; professionalSalesBriefSource?: string | null; seoPanelAiReview?: import("@triboon/shared").SeoPanelAiReview | null };
+          const enrichment = x.facts?.enrichment as import("@triboon/shared").CandidateEnrichmentState | undefined;
           const origin = originOf(x.jobId, x.source, x.existingSupplierId);
           const runMeta = jobsCtx.jobsById[x.jobId];
           const runAt = runMeta?.finishedAt ?? runMeta?.startedAt ?? null;
           return {
             id: x.id, jobId: x.jobId, origin, runAt, runByName: runMeta?.startedByName ?? null,
             name: shownName(x.domain, x.name), domain: x.domain, city: x.city, source: x.source, evidence: x.evidence, score: x.score, aiReason: x.aiReason, agentLog: x.agentLog,
-            seoSections: (x.facts?.enrichment as import("@triboon/shared").CandidateEnrichmentState | undefined)?.sections ?? {},
-            foundBy: f.foundBy ?? [], dataSources: f.dataSources, evidenceReview: f.evidenceReview, seoFacts: f.seo ?? null, seoNote: f.seoNote ?? null, seoAnalysis: f.seoAnalysis ?? null, seoAnalysisNote: f.seoAnalysisNote ?? null, discoveryScores: f.discoveryScores ?? null, smartSalesRecommendation: f.smartSalesRecommendation ?? null, professionalSalesBrief: f.professionalSalesBrief ?? null, professionalSalesBriefSource: f.professionalSalesBriefSource ?? null, seoPanelAiReview: f.seoPanelAiReview ?? null,
+            seoSections: enrichment?.sections ?? {},
+            foundBy: f.foundBy ?? [], dataSources: f.dataSources, evidenceReview: f.evidenceReview, seoFacts: f.seo ?? null, seoNote: f.seoNote ?? null, seoAnalysis: f.seoAnalysis ?? null, seoAnalysisNote: f.seoAnalysisNote ?? null, discoveryScores: scoresForSupplierCard(f.discoveryScores, enrichment), smartSalesRecommendation: f.smartSalesRecommendation ?? null, professionalSalesBrief: f.professionalSalesBrief ?? null, professionalSalesBriefSource: f.professionalSalesBriefSource ?? null, seoPanelAiReview: f.seoPanelAiReview ?? null,
             existing: !!x.existingSupplierId, barterWith: x.existingSupplierId ? barter.get(x.existingSupplierId) ?? [] : [], breakdown: x.breakdown ?? null, profile: profiles.get(x.domain) ?? null,
             openPageScore: openPageScoreEnabled ? opsByDomain.get(normalizeOpsQueryDomain(x.domain) ?? "") ?? null : null,
             brokenLinkCheck: brokenLinkCheckEnabled ? brokenByDomain.get(normalizeBrokenLinkDomain(x.domain) ?? "") ?? null : null,

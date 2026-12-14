@@ -1,3 +1,4 @@
+import { scoresForSupplierCard } from "./supplier-intelligence-display";
 import { describe, expect, it } from "vitest";
 import {
   applyOverrides,
@@ -448,4 +449,54 @@ describe("scoring engine v3", () => {
     expect(row.salesDisplay).toBeNull();
     expect(row.productMatch).toBeGreaterThan(85);
   });
+});
+describe("sales evidence without paid analysis", () => {
+  function run(hosts: number | null, disabled: string[] = [], siteText = "ثبت سفارش آنلاین و وبلاگ") {
+    return computeScoreFamiliesV3({
+      cfg: defaultScoringConfig(),
+      facts: { name: "چاپ", domain: "print.example", siteText, textMatch: 1, sources: ["google"],
+        searchedSources: 2, exactProduct: true, productNameMatch: true, external: { ai_relevance: { value: 0.96 } } },
+      report: null, seoFacts: { reportageHosts: hosts, referringHosts: 5 },
+      purchases: { ...purchasesUnknown(), integrationStatus: "integration_disabled" },
+      disabledSeoDiscovery: disabled,
+    }).salesOpportunity;
+  }
+
+  it("normalizes available weights with CRM disconnected", () => {
+    const score = run(3);
+    expect(score.displayScore).not.toBeNull();
+    expect(score.validWeightedCoverage).toBe(1);
+    const rows = score.criteriaBreakdown;
+    expect(rows.find(r => r.key === "purchaseContext")?.value).toBeNull();
+    expect(score.displayScore).toBe(Math.round(rows.reduce((s,r) => s + r.weight * (r.value ?? 0), 0) / 0.8));
+  });
+
+  it("rewards documented advertising without counting ordinary links as ads", () => {
+    expect(run(4).rawScore!).toBeGreaterThan(run(1).rawScore!);
+    expect(run(0).criteriaBreakdown.find(r => r.key === "advertising")?.value).toBeNull();
+    expect(run(4, ["advertising"]).rawScore).toBe(run(1, ["advertising"]).rawScore);
+  });
+
+  it("does not assign a sales priority on product match and links alone", () => {
+    expect(run(3, [], "").displayScore).toBeNull();
+  });
+});
+
+it("uses updated sales and SEO while retaining the original discovery fit", () => {
+  const purchases = purchasesUnknown();
+  const legacy = computeSeoDiscoveryScores({ report: null, purchases, barterRules: [] });
+  const families = computeScoreFamiliesV3({
+    cfg: defaultScoringConfig(), facts: { name: "چاپ", domain: "print.example" }, report: null, purchases,
+  });
+  const original = applyV3ToDiscoveryScores(legacy, families);
+  const updated = applyV3ToDiscoveryScores(legacy, {
+    ...families, needFit: { ...families.needFit, displayScore: 33 },
+    salesOpportunity: { ...families.salesOpportunity, displayScore: 71 },
+    seoHealth: { ...families.seoHealth, displayScore: 60 },
+  });
+  const card = scoresForSupplierCard(original, { sections: {}, enrichmentScores: updated });
+  expect(card?.scoreFamilies?.needFit).toEqual(families.needFit);
+  expect(card?.salesOpportunityScore).toBe(71);
+  expect(card?.seoHealthScore).toBe(60);
+  expect(original.salesOpportunityScore).toBeNull();
 });

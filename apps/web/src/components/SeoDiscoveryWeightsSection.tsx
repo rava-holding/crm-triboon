@@ -79,9 +79,9 @@ export function SeoDiscoveryWeightsSection({ canEdit }: { canEdit: boolean }) {
       </Field>
       <Field label="فرصت فروش" hint={`سهم نرمال‌شده پس از حذف معیارهای بدون داده محاسبه می‌شود.`}>
         <WeightGap>
-          {(["needFit", "commercial", "tribuneServiceGap", "purchaseContext"] as const).map((k) => (
+          {(["advertising", "commercial", "tribuneServiceGap", "needFit", "purchaseContext"] as const).map((k) => (
             <WeightRow key={k} label={SEO_DISCOVERY_CRITERION_META.find((m) => m.key === k)?.label ?? k} tip={metaTip(k)}
-              value={local.salesOpportunity[k]} disabled={!canEdit} onChange={(v) => patchSales(k, v)} />
+              value={local.salesOpportunity[k] ?? 0.25} disabled={!canEdit} onChange={(v) => patchSales(k, v)} />
           ))}
         </WeightGap>
       </Field>
