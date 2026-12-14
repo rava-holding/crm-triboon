@@ -283,7 +283,7 @@ async function qaDiscoveryPhrases(browser, label, mobile) {
   await page.goto(`${base}/discovery?request=252`, { waitUntil: "networkidle" });
   await page.waitForSelector("text=کشف از وب", { timeout: 20_000 });
   await page.getByRole("button", { name: /شروع کشف/ }).click();
-  await page.waitForSelector("text=حالت کشف و عبارت", { timeout: 15_000 });
+  await page.waitForSelector("text=کشف هوشمند و عبارت", { timeout: 15_000 });
   const planDlg = page.getByRole("dialog", { name: "آماده‌سازی کشف هوشمند" });
   if (await planDlg.getByText(/Serper\/Google:/).isVisible().catch(() => false)) ok(`${label}: مودال عبارت — Google و تعداد عبارت`);
   else fail(`${label}: Serper/Google در مرحله عبارت نیست`);
@@ -303,15 +303,16 @@ async function qaDiscoveryCost(browser, label, mobile) {
   await page.goto(`${base}/discovery?request=252`, { waitUntil: "networkidle" });
   await page.waitForSelector("text=کشف از وب", { timeout: 20_000 });
   await page.getByRole("button", { name: /شروع کشف/ }).click();
-  await page.waitForSelector("text=حالت کشف و عبارت", { timeout: 15_000 });
+  await page.waitForSelector("text=کشف هوشمند و عبارت", { timeout: 15_000 });
   const costDlg = page.getByRole("dialog", { name: "آماده‌سازی کشف هوشمند" });
   const cont = costDlg.getByRole("button", { name: /ادامه به تأیید هزینه/ });
   await cont.click();
-  await costDlg.getByText("تأیید هزینه و شروع کشف").waitFor({ timeout: 25_000 });
+  await costDlg.getByText("تعداد سایت‌ها و بودجهٔ کشف").waitFor({ timeout: 25_000 });
   const costModeRadios = costDlg.getByRole("radio", { name: /سریع|استاندارد|حرفه‌ای/ });
   if ((await costModeRadios.count()) === 0) ok(`${label}: حذف ModePicker تکراری در مودال هزینه`);
   else fail(`${label}: ModePicker تکراری در هزینه (${await costModeRadios.count()})`);
-  if (await costDlg.getByText(/منابع فعال این اجرا/).isVisible()) ok(`${label}: منابع فعال در مودال هزینه`);
+  await costDlg.locator("summary", { hasText: "مراحل، منابع" }).click();
+  if (await costDlg.getByText("منابع فعال", { exact: true }).isVisible()) ok(`${label}: منابع فعال در مودال هزینه`);
   else fail(`${label}: بلوک activeSources نیست`);
   const details = costDlg.locator("summary", { hasText: "جزئیات ردیف‌های هزینه" });
   if (await details.count()) { await details.click(); ok(`${label}: جزئیات بازشونده هزینه`); }
