@@ -5,7 +5,7 @@ import { formatPhone, type CompanyProfileDto } from "@triboon/shared";
 
 const SOCIAL_LABELS: Record<string, string> = {
   instagram: "اینستاگرام", telegram: "تلگرام", linkedin: "لینکدین", whatsapp: "واتس‌اپ", youtube: "یوتیوب", aparat: "آپارات",
-  x: "ایکس", facebook: "فیسبوک", eitaa: "ایتا", rubika: "روبیکا", bale: "بله", soroush: "سروش",
+  x: "ایکس", facebook: "فیسبوک", eitaa: "ایتا", rubika: "روبیکا", bale: "بله", soroush: "سروش", contact_form: "فرم تماس",
 };
 
 /** معرفی شرکت: متن برند، تماس‌ها، شبکه‌های اجتماعی و آدرس‌ها به‌همراه منبع‌ها. */
