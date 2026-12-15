@@ -1,4 +1,4 @@
-import { scoresForSupplierCard, stampAnalysisExecutionOnRun } from "@triboon/shared";
+import { supplierBrand, scoresForSupplierCard, stampAnalysisExecutionOnRun } from "@triboon/shared";
 import { searchCreditsEstimate } from "../discovery/search-usage";
 import { plannedSearchCredits } from "../discovery/search-cost-plan";
 import { Hono } from "hono";
@@ -837,7 +837,7 @@ export function discoveryRoutes(deps: AppDeps) {
         const runAt = runMeta?.finishedAt ?? runMeta?.startedAt ?? null;
         return {
           id: x.id, jobId: x.jobId, origin, runAt, runByName: runMeta?.startedByName ?? null,
-          name: shownName(x.domain, x.name), domain: x.domain, city: x.city, source: x.source, evidence: x.evidence, score: x.score, aiReason: x.aiReason, agentLog: x.agentLog,
+          name: shownName(x.domain, supplierBrand(x.name, x.domain, x.evidence)), domain: x.domain, city: x.city, source: x.source, evidence: x.evidence, score: x.score, aiReason: x.aiReason, agentLog: x.agentLog,
           seoSections: enrichment?.sections ?? {},
           foundBy: f.foundBy ?? [], dataSources: f.dataSources, evidenceReview: f.evidenceReview, seoFacts: f.seo ?? null, seoNote: f.seoNote ?? null, seoAnalysis: f.seoAnalysis ?? null, seoAnalysisNote: f.seoAnalysisNote ?? null, discoveryScores: scoresForSupplierCard(f.discoveryScores, enrichment), smartSalesRecommendation: f.smartSalesRecommendation ?? null, professionalSalesBrief: f.professionalSalesBrief ?? null, professionalSalesBriefSource: f.professionalSalesBriefSource ?? null, seoPanelAiReview: f.seoPanelAiReview ?? null,
           existing: !!x.existingSupplierId, barterWith: x.existingSupplierId ? barter.get(x.existingSupplierId) ?? [] : [], breakdown: x.breakdown ?? null, profile: profiles.get(x.domain) ?? null,

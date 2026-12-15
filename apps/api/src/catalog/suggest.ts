@@ -1,6 +1,6 @@
 import { eq, sql } from "drizzle-orm";
 import { barterRequests, requestProducts } from "../db/schema";
-import { normalizeFa, squashKey, textMatchScore, type RequestKind } from "@triboon/shared";
+import { normalizeFa, catalogKey as squashKey, textMatchScore, type RequestKind } from "@triboon/shared";
 import type { AppDeps } from "../context";
 import { aiConfig, chatJsonDetailed, suggestModelOverride } from "../ai/llm";
 import { cleanCategoryName, findCategoryByNormalizedName } from "./category-resolve";
@@ -34,6 +34,7 @@ Rules:
 - categoryId must be an existing subcategory id when confident; null when unsure.
 - newProduct: only if NO catalog product fits — short generic Persian name (1-4 words), no brand/model/specs; pair with best subcategory id or null.
 - newCategory: only if NO existing category fits — short generic Persian subcategory name (1-4 words), parentId = existing top-level id or null for a new top; never invent numeric ids; never put brand/model in category names; avoid overly narrow or duplicate-sounding categories.
+- Preserve named brands and platforms. Never infer supply category from shared generic words alone. Ask one specific question in Persian for ambiguous needs.
 - Set uncertain=true only when no catalog product fits (confidence >= 0.4) and the title is vague; if you picked existing products, uncertain=false and explain nuance in reason only.
 - When catalog products match, do not set newProduct; use their categoryId for categoryId when confident.
 - For clear needs always return BOTH a product and a category, using newProduct and/or newCategory if missing. A product category of 0 means unclassified. Keep matchedProductId when supplied and classify it.
@@ -98,7 +99,7 @@ export function exactNameMatches<T extends { name: string }>(prods: T[], title: 
   const tierExact = prods.filter((p) => squashKey(p.name) === tKey);
   const tierSubset = prods.filter((p) => squashKey(p.name) !== tKey && textMatchScore(p.name, title) >= 1 && productNameFitsTitle(p.name, title));
   const byLen = (a: T, b: T) => a.name.length - b.name.length;
-  return [...tierExact.sort(byLen), ...tierSubset.sort(byLen)].slice(0, MAX_PRODUCTS);
+  return [...new Map([...tierExact.sort(byLen), ...tierSubset.sort(byLen)].map(p => [squashKey(p.name), p])).values()].slice(0, MAX_PRODUCTS);
 }
 
 /** عنوان کوتاه داخل نام محصول کاتالوگ (مثلاً «هارد» → «هارد و SSD») بدون فراخوانی مدل. */
@@ -246,6 +247,19 @@ async function suggestForRequestInner(deps: AppDeps, input: { title: string; kin
     select p.id, p.name, p.category_id, p.keywords, c.keywords ckw from products p left join categories c on c.id = p.category_id`);
   const cats = await db.execute<CatRow>(sql`select id, name, parent_id, keywords from categories order by sort_order, id`);
 
+  const giftTitle = normalizeFa(input.title).replace(/^خرید /u, "").replace(/^گیفت? ?کارت/u, "گیفت کارت");
+  if (giftTitle === "گیفت کارت") {
+    return { products: [], categoryId: null, categoryName: null, uncertain: true, reason: "گیفت کارت کدام سرویس را می‌خواهید؟" };
+  }
+  if (/^گیفت کارت (اپل|آیتونز|گوگل پلی|استیم|پلی استیشن|ایکس باکس)$/u.test(giftTitle)) {
+    const parent = cats.find(c => !c.parent_id && /^(کالای دیجیتال|دیجیتال و اکانت)/u.test(c.name));
+    return {
+      products: [], proposal: { name: giftTitle, categoryId: null, categoryName: null },
+      categoryId: null, categoryName: null,
+      categoryProposal: { name: "گیفت کارت دیجیتال", parentId: parent?.id ?? null, parentName: parent?.name ?? null },
+      reason: "اعتبار دیجیتال برای سرویس مشخص‌شده",
+    };
+  }
   const skipLocal = input.forceAi === true;
   const exact = skipLocal ? [] : exactNameMatches(prods, input.title);
   const sameName = exact.find((p) => squashKey(p.name) === squashKey(input.title));
@@ -302,7 +316,7 @@ async function suggestForRequestInner(deps: AppDeps, input: { title: string; kin
 
   const chosen = [...new Map((Array.isArray(r.products) ? r.products : [])
     .filter((x): x is { productId: number; confidence: number } => Number.isInteger(x?.productId) && validProducts.has(x.productId as number) && typeof x.confidence === "number" && x.confidence >= MIN_CONFIDENCE && x.confidence <= 1)
-    .map((x) => [x.productId, x])).values()].slice(0, MAX_PRODUCTS);
+    .map((x) => [squashKey(validProducts.get(x.productId)!.name), x])).values()].slice(0, MAX_PRODUCTS);
   let products = (sameName ? local?.products : undefined) ?? chosen.map((x) => { const p = validProducts.get(x.productId)!; return { id: p.id, name: p.name, categoryId: p.category_id }; });
 
   // Older providers may omit uncertain for an existing, already classified match.

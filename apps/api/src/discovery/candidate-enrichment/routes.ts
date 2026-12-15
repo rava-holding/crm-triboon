@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import {
   ENRICHMENT_DISCOVERY_ALIGNED_BILLING,
@@ -22,9 +22,9 @@ import type { AppDeps, AppEnv } from "../../context";
 import { fail, parseBody } from "../../context";
 import { intParam } from "../../lib/validate";
 import { discoveryJobs } from "../../db/schema";
-import { assertCandidateOwned } from "./access";
+import { assertCandidateOwned, assertRequestDiscoveryVisible } from "./access";
 import { loadEnrichmentContext } from "./context";
-import { clampEnrichmentMaxUsd } from "@triboon/shared";
+import { catalogKey, clampEnrichmentMaxUsd } from "@triboon/shared";
 import { loadPaidBudgetPolicy } from "../paid-budget-hub";
 import { issuePaidApprovalToken, validatePaidSectionsNeeded } from "./paid-approval";
 import { buildEnrichmentPlanDigest } from "./plan-digest";
@@ -70,6 +70,34 @@ function parseSeoAnalysisParts(raw: string | undefined): SeoAnalysisPart[] {
 
 export function candidateEnrichmentRoutes(deps: AppDeps) {
   return new Hono<AppEnv>()
+    .get("/:requestId/votes", async (c) => {
+      const id = intParam(c.req.param("requestId"));
+      if (!id) fail(404, "یافت نشد");
+      await assertRequestDiscoveryVisible(deps, c.var.user, id);
+      const rows = await deps.db.execute<{candidate_id: number; vote: number; reason: string | null}>(sql`
+        select candidate_id, vote, reason from discovery_votes where request_id = ${id} and user_id = ${c.var.user.id}`);
+      return c.json(Object.fromEntries(rows.map(r => [r.candidate_id, { vote: r.vote, reason: r.reason }])));
+    })
+    .post("/:requestId/candidates/:candidateId/vote", async (c) => {
+      const id = intParam(c.req.param("requestId"));
+      const cid = intParam(c.req.param("candidateId"));
+      if (!id || !cid) fail(404, "یافت نشد");
+      const row = await assertCandidateOwned(deps, c.var.user, id, cid);
+      const { vote, reason } = await parseBody(c, z.object({
+        vote: z.number().int().min(-1).max(1), reason: z.string().trim().max(150).optional(),
+      }));
+      const uid = c.var.user.id;
+      if (!vote) {
+        await deps.db.execute(sql`delete from discovery_votes where request_id = ${id} and candidate_id = ${cid} and user_id = ${uid}`);
+      } else {
+        const [req] = await deps.db.execute<{title: string}>(sql`select title from barter_requests where id = ${id}`);
+        await deps.db.execute(sql`insert into discovery_votes(request_id,candidate_id,user_id,subject,domain,score,vote,reason)
+          values (${id},${cid},${uid},${catalogKey(req.title)},${row.domain},${row.score},${vote},${vote < 0 ? reason ?? null : null})
+          on conflict (request_id,candidate_id,user_id) do update set vote = excluded.vote, reason = excluded.reason,
+            subject = excluded.subject, domain = excluded.domain, score = excluded.score, voted_at = now()`);
+      }
+      return c.json({ vote });
+    })
     .get("/:requestId/candidates/:candidateId/enrichment", async (c) => {
       const requestId = intParam(c.req.param("requestId"));
       const candidateId = intParam(c.req.param("candidateId"));
@@ -79,7 +107,11 @@ export function candidateEnrichmentRoutes(deps: AppDeps) {
       const plan = buildEnrichmentCompletionPlan(ctx);
       const enrichment = readEnrichmentState(row.facts ?? {});
       const activeRunId = await findActiveEnrichmentRun(deps, candidateId);
-      return c.json({ enrichment, plan, activeRunId });
+      const activeRuns = await deps.db.execute<{id: number; sections: string[]}>(sql`
+        select id, checkpoint->'sections' as sections from discovery_jobs
+        where kind = 'candidate_enrichment' and status in ('queued','running')
+        and checkpoint->>'candidateId' = ${String(candidateId)} order by id`);
+      return c.json({ enrichment, plan, activeRunId, activeRuns });
     })
     .post("/:requestId/candidates/:candidateId/enrichment/plan", async (c) => {
       const requestId = intParam(c.req.param("requestId"));
@@ -198,7 +230,7 @@ export function candidateEnrichmentRoutes(deps: AppDeps) {
       const enabled = enabledSeoSections(plan);
       const { run, skippedPaid } = partitionSeoRunSections(enabled, plan.sections, false);
       const enrichment = readEnrichmentState(row.facts ?? {});
-      const activeRunId = await findActiveEnrichmentRun(deps, candidateId);
+      const activeRunId = null;
       const facts = row.facts as { seoAnalysis?: { analyzedAt?: string } | null } | null;
       const registry = await loadSeoToolRegistry(deps);
       return c.json({
@@ -232,7 +264,7 @@ export function candidateEnrichmentRoutes(deps: AppDeps) {
       const requested = enrichmentSectionsForSeoParts(body.parts);
       const row = await assertCandidateOwned(deps, c.var.user, requestId, candidateId);
       const active = await findActiveEnrichmentRun(deps, candidateId);
-      if (active && !body.force) return c.json({ jobId: active, reused: true, sections: requested, skippedPaid: [] });
+
       const ctx = await loadEnrichmentContext(deps, row, true);
       const plan = buildEnrichmentCompletionPlan(ctx, requested);
       const allowPaid = ENRICHMENT_PAID_EXECUTION_ENABLED && !!body.paidApprovalToken;
@@ -247,7 +279,7 @@ export function candidateEnrichmentRoutes(deps: AppDeps) {
         force: body.force,
         rescore: true,
       });
-      return c.json({ jobId, sections: run, skippedPaid, reused: false }, 202);
+      return c.json({ jobId, sections: run, skippedPaid, reused: active === jobId }, 202);
     })
         .get("/:requestId/candidates/:candidateId/enrichment/runs/:jobId", async (c) => {
       const requestId = intParam(c.req.param("requestId"));
