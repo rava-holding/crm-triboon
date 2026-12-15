@@ -173,11 +173,19 @@ const fillQuery = (tpl: string, product: string) => tpl.replace(/\{product\}/g, 
 /* ---------- کارگر ---------- */
 
 /** صف را یک بار خالی می‌کند (تا سقف هم‌زمانیِ همین فرایند). */
+// Reserve capacity before yielding to Postgres. Timer ticks, HTTP starts and
+// finishing workers can all kick the queue during the same round trip.
+let claiming = 0;
 async function workOnce(deps: AppDeps) {
-  while (owned.size < MAX_LOCAL_JOBS) {
-    const job = await claimNextJob(deps.db);
-    if (!job) return;
-    void processJob(deps, job);
+  while (owned.size + claiming < MAX_LOCAL_JOBS) {
+    claiming++;
+    try {
+      const job = await claimNextJob(deps.db);
+      if (!job) return;
+      void processJob(deps, job); // registers in owned before its first await
+    } finally {
+      claiming--;
+    }
   }
 }
 
@@ -206,7 +214,7 @@ export async function drainQueue(deps: AppDeps, timeoutMs = 30_000) {
   const until = Date.now() + timeoutMs;
   for (;;) {
     await workOnce(deps);
-    if (!owned.size) {
+    if (!owned.size && !claiming) {
       const [q] = await deps.db.select({ id: discoveryJobs.id }).from(discoveryJobs).where(and(eq(discoveryJobs.status, "queued"), eq(discoveryJobs.kind, "builtin"))).limit(1);
       if (!q) return;
     }
@@ -313,6 +321,10 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   const jobNeed = await resolveJobNeed(deps, job, requestId, mineEarly);
   const req = await loadRequestForQuery(deps, requestId, { need: jobNeed });
   if (!req) throw new Error("نیاز پیدا نشد");
+  const confirmed = job.checkpoint?.confirmedQueries;
+  if (Array.isArray(confirmed) && confirmed.length && confirmed.every(q => typeof q === "string")) {
+    req.searchQueries = confirmed;
+  }
   let queries = resolveQueries(req);
   if ((await readSetting(db, "discovery.expandSavedBuyQuery")) === true && req.searchQueries.length) {
     const expanded = maybeExpandSavedBuyQueries(cleanQueries(req.searchQueries), req);
