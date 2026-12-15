@@ -19,10 +19,28 @@ export function supplierBrand(name: string, domain: string, title?: string | nul
   const clean = (x: string) => x.normalize("NFKC").replace(/[【】«»]/g, "").trim();
   const valid = (x: string) => x.length >= 2 && x.length <= 42 && x.split(/\s+/).length <= 5 &&
     !/خرید|قیمت|فروش |آموزش|تحویل|راهنما|کاربرد|چیست|دانلود|ارزان|https?:|[?!؟]|\p{Extended_Pictographic}/u.test(x);
-  const primary = clean(name);
-  if (valid(primary) && primary !== domain && !/[|【】]/.test(name)) return primary;
-  const raw = title || name;
-  const suffix = raw.match(/【([^】]+)】\s*$/)?.[1] ?? raw.split(/\s+[-|–—]\s+/).slice(1).pop();
-  if (suffix && valid(clean(suffix))) return clean(suffix);
+  const host = domain.replace(/^www\./i, "");
+  const queries = new Set(
+    [...(title ?? "").matchAll(/«([^»]+)»/g)].map((m) => clean(m[1]).replace(/:\s*$/u, "").toLowerCase()),
+  );
+  const usable = (raw: string) => {
+    const text = clean(raw).replace(/:\s*$/u, "").trim();
+    if (!text || text.toLowerCase() === host.toLowerCase() || text.toLowerCase() === domain.toLowerCase()) return null;
+    if (/[«»]/.test(raw) || /:\s*$/u.test(raw.trim())) return null;
+    if (queries.has(text.toLowerCase())) return null;
+    if (!valid(text) || /[|【】]/.test(raw)) return null;
+    return text;
+  };
+  const own = usable(name);
+  if (own) return own;
+  const marked = (title ?? "").match(/【([^】]+)】\s*$/u)?.[1];
+  if (marked) {
+    const brand = usable(marked);
+    if (brand) return brand;
+  }
+  for (const part of (title ?? "").split(/\s+[-|–—]\s+/).reverse()) {
+    const brand = usable(part);
+    if (brand) return brand;
+  }
   return domain;
 }
