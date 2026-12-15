@@ -1,3 +1,4 @@
+import { relevantOffer } from "./commercial";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import type { AppDeps } from "../context";
 import { companyProfiles, discoveryCandidates, discoveryJobs, discoverySourceRuns, leads, seoChecks, siteTexts, suppliers } from "../db/schema";
@@ -651,8 +652,10 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   tracker.step("search", 0, tasks.length, "جست‌وجوی سایت‌های مرتبط با نیاز");
   let searchDone = 0;
   /** پس از پایان هر منبع: پیشرفت، شمار یافته‌ها و چند فروشگاه برای تیکر زنده */
+  const smartMode = isSmartDiscoveryAnalysisMode(cfg.discoveryRun?.analysisMode ?? cfg.discoveryRun?.analysisExecution?.mode);
   const previousDomains = new Set(knownDomains);
   const eligibleSearchResult = (s: FoundShop) => !previousDomains.has(s.domain)
+    && (!smartMode || !s.pageUrl || relevantOffer(title, s.evidence, s.pageUrl, s.snippet))
     && !isMarketplace(s.domain) && !isForeignDomain(s.domain) && !shouldRejectDiscoveryCandidate(s.domain, s.evidence);
   const liveSeen = new Set<string>();
   /** فروشگاه‌هایی که تازه رسیده‌اند: هم به شمارنده و هم به تیکر زنده؛ هر دامنه فقط یک بار شمرده می‌شود */
@@ -793,6 +796,7 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   const byDomain = new Map<string, RawCandidate>();
   let marketplaces = 0, foreign = 0;
   for (const s of found) {
+    if (smartMode && s.pageUrl && !relevantOffer(title, s.evidence, s.pageUrl, s.snippet)) continue;
     if (isMarketplace(s.domain) || shouldRejectDiscoveryCandidate(s.domain, s.evidence)) { marketplaces++; runStats.reject.marketplace++; continue; }
     if (isForeignDomain(s.domain)) { foreign++; runStats.reject.foreign++; continue; }
     // «رتبه در نتایج» فقط از گوگل؛ ترتیب فروشگاه‌ها در ترب/ایمالز/هوش مصنوعی رتبهٔ جست‌وجو نیست
@@ -892,7 +896,6 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
     }
   };
 
-  const smartMode = isSmartDiscoveryAnalysisMode(cfg.discoveryRun?.analysisMode ?? cfg.discoveryRun?.analysisExecution?.mode);
   // Include supplemental batches in the job-level stage, not just the last batch.
   const runSitesSeoEnrich = async () => {
     const work = savedFinalists ?? pre;
@@ -1048,6 +1051,8 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
     let conflicts = 0;
     for (const item of list) {
       if (signal.aborted || inserted.length >= cap || (tracker.p.finalized?.length ?? 0) >= saveTarget) break;
+      if (item.facts.evidenceReview?.hardReject) continue;
+      if (item.raw.evidence.length && item.raw.evidence.every(e => /کاربردهای|چیست|راهنمای خرید|آموزش استفاده/u.test(e))) continue;
       const result = await insertBatch([item], 1);
       conflicts += result.conflicts;
       inserted.push(...result.inserted);
@@ -1451,6 +1456,7 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
       if (isMarketplace(s.domain)) { runStats.reject.marketplace++; continue; }
       if (isForeignDomain(s.domain)) { runStats.reject.foreign++; continue; }
       if (knownLive.has(s.domain)) continue;
+      if (smartMode && s.pageUrl && !relevantOffer(title, s.evidence, s.pageUrl, s.snippet)) continue;
       const tagged = { ...s, queries: [q, ...(s.queries ?? [])] };
       const rank: number | null = (s.source === "google" || s.source === "serpapi") && s.rank != null ? s.rank : null;
       const cur = extraBy.get(s.domain);
