@@ -1,3 +1,4 @@
+import { watchResearch, incompleteProfile } from "../components/analysisFeedback";
 import { useEffect, useRef, useState } from "react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Building2, UserPlus, UserRound, ArrowRight, Ban, Sparkles, ChevronDown, X, ExternalLink, Handshake, Merge, Pencil, Phone, PhoneCall, Plus, Search, Trash2, Wallet } from "lucide-react";
@@ -219,8 +220,11 @@ export function SupplierDetailPage() {
   });
 
   const research = useMutation({
-    mutationFn: () => api("/discovery/profile", { method: "POST", body: { domain: q.data?.domain, name: q.data?.name } }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["suppliers"] }),
+    mutationFn: () => api<{ domain: string }>("/discovery/profile", { method: "POST", body: { domain: q.data?.domain, name: q.data?.name } }),
+    onSuccess: (res) => {
+      watchResearch(qc, toast, res.domain);
+      return qc.invalidateQueries({ queryKey: ["suppliers"] });
+    },
     onError: (e) => toast(e instanceof ApiError ? e.message : "تحقیق شروع نشد", "danger"),
   });
 
@@ -360,7 +364,7 @@ export function SupplierDetailPage() {
           <summary className="flex cursor-pointer list-none items-center gap-2">
             <h3 className="text-[14px] font-black text-navy-deep">معرفی شرکت</h3>
             {s.profile?.status === "done" && <span className="truncate text-[11px] font-bold text-mist">{s.profile.activity ?? s.profile.summary}</span>}
-            <button onClick={(e) => { e.preventDefault(); research.mutate(); }} disabled={research.isPending || s.profile?.status === "pending"} className="btn-ghost ms-auto shrink-0 px-3 py-1.5 text-[11px] disabled:opacity-50">{s.profile ? "تحقیق دوباره" : "تحقیق دربارهٔ شرکت"}</button>
+            <button onClick={(e) => { e.preventDefault(); research.mutate(); }} disabled={research.isPending || s.profile?.status === "pending"} className="btn-ghost ms-auto shrink-0 px-3 py-1.5 text-[11px] disabled:opacity-50">{research.isError || s.profile?.status === "failed" || incompleteProfile(s.profile) ? "تلاش مجدد" : s.profile ? "تحقیق دوباره" : "تحقیق دربارهٔ شرکت"}</button>
             <ChevronDown size={16} className="shrink-0 text-mist transition-transform group-open:rotate-180" aria-hidden />
           </summary>
           <div className="mt-3">

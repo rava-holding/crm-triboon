@@ -3,7 +3,7 @@ import type { AppDeps } from "../context";
 import { chatJsonDetailed } from "../ai/llm";
 import { buildNeed } from "../scoring/need";
 import { safeFetch } from "../lib/safe-fetch";
-import { aiAfterGoogleCapMs, searchWithAiModel } from "./aisearch";
+import { searchWithAiModel } from "./aisearch";
 
 vi.mock("../ai/llm", async (orig) => ({
   ...await orig<typeof import("../ai/llm")>(),
@@ -65,10 +65,21 @@ describe("AI source selection", () => {
     expect(chat).not.toHaveBeenCalled();
   });
 
-  it("waits out the AI search budget after Google instead of cutting the first call", () => {
-    expect(aiAfterGoogleCapMs()).toBeGreaterThan(120_000);
-    vi.stubEnv("DISCOVERY_AI_AFTER_GOOGLE_MS", "45000");
-    expect(aiAfterGoogleCapMs()).toBe(45_000);
+  it("finishes later waves even after the former 45s and 90s cutoffs", async () => {
+    vi.useFakeTimers();
+    chat.mockImplementation(() => new Promise(resolve => setTimeout(() => resolve(response), 61_000)));
+    const search = searchWithAiModel(deps, "test", need, phrases, 1, vi.fn());
+    await vi.advanceTimersByTimeAsync(123_000);
+    expect((await search)[0]?.queries?.length).toBe(phrases.length);
+    expect(chat).toHaveBeenCalledTimes(phrases.length);
+  });
+
+  it("keeps other results when one request stalls indefinitely", async () => {
+    vi.useFakeTimers();
+    chat.mockImplementationOnce(() => new Promise(() => {})).mockResolvedValue(response);
+    const search = searchWithAiModel(deps, "test", need, phrases, 1, vi.fn());
+    await vi.advanceTimersByTimeAsync(211_000);
+    expect((await search)[0]?.queries?.length).toBe(phrases.length - 1);
   });
 
   it("retains completed work and does not issue queued requests after the time limit", async () => {

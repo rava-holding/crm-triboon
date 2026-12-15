@@ -428,6 +428,7 @@ export interface SeoRunResult {
  * شکست‌ها شمرده و با دلیل برگردانده می‌شوند تا مرحله صادقانه گزارش بدهد.
  */
 type SeoFactItem = {
+  persist?: () => Promise<void>;
   domain: string | null;
   name: string;
   set: (s: SeoFacts) => void;
@@ -475,7 +476,8 @@ export async function attachSeoFacts(deps: AppDeps, items: SeoFactItem[], signal
   });
 
   const stageBudgetMs = meta.stageBudgetMs ?? STAGE_BUDGET_MS;
-  const budget = AbortSignal.timeout(stageBudgetMs);
+  // Every saved smart-discovery domain gets a turn, subject to job cancellation.
+  const budget = meta.purpose === "discovery_backlink" ? new AbortController().signal : AbortSignal.timeout(stageBudgetMs);
   const sig = signal ? AbortSignal.any([signal, budget]) : budget;
   let next = 0;
   let done = 0;
@@ -498,13 +500,20 @@ export async function attachSeoFacts(deps: AppDeps, items: SeoFactItem[], signal
       const row = rows[next++];
       const it = row.it;
       const label = it.domain ?? it.name;
+      const finish = async () => {
+        if (it.persist) {
+          try { await it.persist(); }
+          catch (err) { console.error("SEO checkpoint", label, err); } // final rescore retries the write
+        }
+        onProgress?.(++done, rows.length);
+      };
       it.setStatus?.("queued");
 
       if (row.cached?.status === "ok" && row.cached.facts && (meta.purpose !== "discovery_backlink" || row.cached.facts.referringHosts != null)) {
         finishCached(row);
         const dom = it.domain ? normalizeDomain(it.domain) : null;
         if (dom) appliedFacts.set(dom, { it, facts: row.cached.facts });
-        onProgress?.(++done, rows.length);
+        await finish();
         continue;
       }
 
@@ -512,7 +521,7 @@ export async function attachSeoFacts(deps: AppDeps, items: SeoFactItem[], signal
         res.cancelled++;
         it.setStatus?.("cancelled");
         it.fail?.("کشف لغو شد");
-        onProgress?.(++done, rows.length);
+        await finish();
         continue;
       }
 
@@ -520,7 +529,7 @@ export async function attachSeoFacts(deps: AppDeps, items: SeoFactItem[], signal
         res.budgetSkipped++;
         it.setStatus?.("budget_skipped");
         it.fail?.("بودجهٔ زمانی مرحله تمام شد؛ با امتیازدهی دوباره (پس از تأیید) یا بررسی دامنه در نیاز دیگر");
-        onProgress?.(++done, rows.length);
+        await finish();
         continue;
       }
 
@@ -546,7 +555,7 @@ export async function attachSeoFacts(deps: AppDeps, items: SeoFactItem[], signal
         res.failed.push({ domain: label, reason: r.reason ?? "بررسی ناموفق بود" });
         it.fail?.(r.transient ? (r.reason ?? "جست‌وجوی وب موقتاً در دسترس نبود") : `${r.reason ?? "ناموفق"}؛ دفعهٔ بعد دوباره امتحان می‌شود`);
       }
-      onProgress?.(++done, rows.length);
+      await finish();
     }
   };
 

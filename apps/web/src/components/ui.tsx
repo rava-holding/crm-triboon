@@ -156,6 +156,7 @@ export function Chip({ children, tone = "navy", className = "" }: { children: Re
 /* ---------- توست ---------- */
 const toastStyles: Record<ToastTone, { bg: string; icon: ReactNode }> = {
   success: { bg: "border-growth/30", icon: <CheckCircle2 size={17} className="text-growth" /> },
+  warning: { bg: "border-gold/40", icon: <AlertTriangle size={17} className="shrink-0 text-gold-deep" /> },
   danger: { bg: "border-rose-soft/35", icon: <AlertTriangle size={17} className="text-rose-soft" /> },
   info: { bg: "border-navy/15", icon: <Info size={17} className="text-vio" /> },
   brand: { bg: "border-mint/30", icon: <Sparkles size={17} className="text-mint" /> },
@@ -164,9 +165,9 @@ const toastStyles: Record<ToastTone, { bg: string; icon: ReactNode }> = {
 function ToastItem({ id, text, tone }: { id: string; text: string; tone: ToastTone }) {
   const { dismissToast } = useApp();
   useEffect(() => {
-    const t = setTimeout(() => dismissToast(id), 3600);
+    const t = setTimeout(() => dismissToast(id), tone === "danger" || tone === "warning" ? 7000 : 3600);
     return () => clearTimeout(t);
-  }, [id, dismissToast]);
+  }, [id, dismissToast, tone]);
   const s = toastStyles[tone];
   return (
     <motion.button
@@ -187,7 +188,7 @@ function ToastItem({ id, text, tone }: { id: string; text: string; tone: ToastTo
 export function Toasts() {
   const { toasts } = useApp();
   return (
-    <div className="pointer-events-none fixed bottom-20 left-4 right-4 z-[300] flex flex-col items-center gap-2 sm:bottom-6 sm:left-6 sm:right-auto sm:w-[360px] sm:items-stretch">
+    <div aria-live="polite" aria-relevant="additions" className="pointer-events-none fixed bottom-20 left-4 right-4 z-[300] flex flex-col items-center gap-2 sm:bottom-6 sm:left-6 sm:right-auto sm:w-[360px] sm:items-stretch">
       <AnimatePresence>
         {toasts.map((t) => <ToastItem key={t.id} {...t} />)}
       </AnimatePresence>

@@ -1,3 +1,5 @@
+import { watchResearch, incompleteProfile } from "./analysisFeedback";
+import { useApp } from "../lib/store";
 import { useConfirm } from "./ConfirmDialog";
 import { ExternalLink, FlaskConical, Loader2, Mail, MapPin, Phone, RotateCw } from "lucide-react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -32,6 +34,7 @@ export function CompanyProfile({ profile, requestId, discovery = false }: { prof
   const links = profile.socials.filter((s) => /^https?:\/\//i.test(s.url));
   return (
     <div className={discovery ? "min-w-0 space-y-3 text-[13px] font-medium leading-7 text-navy [overflow-wrap:anywhere]" : "space-y-2.5 text-[11.5px] font-bold leading-6 text-navy"}>
+      {incompleteProfile(profile) && <div className="flex flex-wrap items-center justify-between gap-2 text-gold-deep">تحقیق ناقص است<StartResearch domain={profile.domain} name={profile.name} requestId={requestId} compact retry /></div>}
       {(profile.activity || profile.foundedYear) && <p className="text-[10.5px] text-mist">{[profile.activity, profile.foundedYear && `سال شروع: ${profile.foundedYear}`].filter(Boolean).join(" · ")}</p>}
       {profile.summary && <p>{profile.summary}</p>}
       {discovery && !profile.summary && !profile.activity && <p className="text-xs text-mist">اطلاعات کافی برای معرفی فعالیت در دسترس نبود.</p>}
@@ -121,16 +124,21 @@ export function StartResearch({ domain, name, requestId, compact, retry }: {
   domain: string; name?: string | null; requestId?: number; compact?: boolean; retry?: boolean;
 }) {
   const confirm = useConfirm();
+  const { toast } = useApp();
   const qc = useQueryClient();
   const start = useMutation({
     mutationFn: () => api("/discovery/profile", { method: "POST", body: { domain, name: name?.slice(0, 200) || undefined, requestId } }),
-    onSuccess: () => Promise.all([
-      qc.invalidateQueries({ queryKey: ["discovery", ...(requestId ? [requestId] : [])] }),
-      qc.invalidateQueries({ queryKey: ["suppliers"] }),
-    ]),
+    onError: () => toast("شروع تحقیق " + domain + " ناموفق بود", "danger"),
+    onSuccess: () => {
+      watchResearch(qc, toast, domain);
+      return Promise.all([
+        qc.invalidateQueries({ queryKey: ["discovery", ...(requestId ? [requestId] : [])] }),
+        qc.invalidateQueries({ queryKey: ["suppliers"] }),
+      ]);
+    },
   });
   const description = "معرفی شرکت، شماره‌ها، نشانی، ایمیل و پیام‌رسان‌ها در صورت یافتن روی کارت نمایش داده می‌شوند.";
-  const Icon = retry ? RotateCw : FlaskConical;
+  const Icon = retry || start.isError ? RotateCw : FlaskConical;
   const ask = async () => {
     const accepted = await confirm.yes({
       title: "تحقیق دربارهٔ شرکت",
@@ -150,10 +158,10 @@ export function StartResearch({ domain, name, requestId, compact, retry }: {
         <p className="mt-1 text-xs font-medium leading-6 text-mist">{description}</p>
       </div>}
       <button type="button" disabled={start.isPending} onClick={() => void ask()}
-        aria-label={`${retry ? "تلاش دوباره برای تحقیق" : "تحقیق دربارهٔ شرکت"} ${domain}`}
+        aria-label={`${retry || start.isError ? "تلاش مجدد برای تحقیق" : "تحقیق دربارهٔ شرکت"} ${domain}`}
         className="inline-flex min-h-10 items-center justify-center gap-2 rounded-xl border border-vio/20 bg-vio/10 px-3 text-xs font-extrabold text-vio transition hover:bg-vio/15 focus-visible:ring-2 focus-visible:ring-vio disabled:opacity-60">
         {start.isPending ? <Loader2 size={15} className="animate-spin motion-reduce:animate-none" /> : <Icon size={15} />}
-        {start.isPending ? "در حال شروع…" : retry ? "تلاش دوباره" : "تحقیق شرکت"}
+        {start.isPending ? "در حال شروع…" : retry || start.isError ? "تلاش مجدد" : "تحقیق شرکت"}
       </button>
       {start.isError && <p role="alert" className="text-xs font-bold text-rose-deep">{start.error instanceof ApiError ? start.error.message : "تحقیق شروع نشد. دوباره تلاش کنید."}</p>}
     </div>
