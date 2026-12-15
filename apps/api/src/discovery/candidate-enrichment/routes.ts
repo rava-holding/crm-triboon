@@ -22,9 +22,9 @@ import type { AppDeps, AppEnv } from "../../context";
 import { fail, parseBody } from "../../context";
 import { intParam } from "../../lib/validate";
 import { discoveryJobs } from "../../db/schema";
-import { assertCandidateOwned } from "./access";
+import { assertCandidateOwned, assertRequestDiscoveryVisible } from "./access";
 import { loadEnrichmentContext } from "./context";
-import { clampEnrichmentMaxUsd } from "@triboon/shared";
+import { catalogKey, clampEnrichmentMaxUsd } from "@triboon/shared";
 import { loadPaidBudgetPolicy } from "../paid-budget-hub";
 import { issuePaidApprovalToken, validatePaidSectionsNeeded } from "./paid-approval";
 import { buildEnrichmentPlanDigest } from "./plan-digest";
@@ -70,6 +70,34 @@ function parseSeoAnalysisParts(raw: string | undefined): SeoAnalysisPart[] {
 
 export function candidateEnrichmentRoutes(deps: AppDeps) {
   return new Hono<AppEnv>()
+    .get("/:requestId/votes", async (c) => {
+      const id = intParam(c.req.param("requestId"));
+      if (!id) fail(404, "یافت نشد");
+      await assertRequestDiscoveryVisible(deps, c.var.user, id);
+      const rows = await deps.db.execute<{candidate_id: number; vote: number; reason: string | null}>(sql`
+        select candidate_id, vote, reason from discovery_votes where request_id = ${id} and user_id = ${c.var.user.id}`);
+      return c.json(Object.fromEntries(rows.map(r => [r.candidate_id, { vote: r.vote, reason: r.reason }])));
+    })
+    .post("/:requestId/candidates/:candidateId/vote", async (c) => {
+      const id = intParam(c.req.param("requestId"));
+      const cid = intParam(c.req.param("candidateId"));
+      if (!id || !cid) fail(404, "یافت نشد");
+      const row = await assertCandidateOwned(deps, c.var.user, id, cid);
+      const { vote, reason } = await parseBody(c, z.object({
+        vote: z.number().int().min(-1).max(1), reason: z.string().trim().max(150).optional(),
+      }));
+      const uid = c.var.user.id;
+      if (!vote) {
+        await deps.db.execute(sql`delete from discovery_votes where request_id = ${id} and candidate_id = ${cid} and user_id = ${uid}`);
+      } else {
+        const [req] = await deps.db.execute<{title: string}>(sql`select title from barter_requests where id = ${id}`);
+        await deps.db.execute(sql`insert into discovery_votes(request_id,candidate_id,user_id,subject,domain,score,vote,reason)
+          values (${id},${cid},${uid},${catalogKey(req.title)},${row.domain},${row.score},${vote},${vote < 0 ? reason ?? null : null})
+          on conflict (request_id,candidate_id,user_id) do update set vote = excluded.vote, reason = excluded.reason,
+            subject = excluded.subject, domain = excluded.domain, score = excluded.score, voted_at = now()`);
+      }
+      return c.json({ vote });
+    })
     .get("/:requestId/candidates/:candidateId/enrichment", async (c) => {
       const requestId = intParam(c.req.param("requestId"));
       const candidateId = intParam(c.req.param("candidateId"));
