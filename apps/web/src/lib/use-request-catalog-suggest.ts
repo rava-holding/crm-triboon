@@ -50,7 +50,7 @@ export function useRequestCatalogSuggest(opts: {
   const [categorySource, setCategorySource] = useState<"none" | "ai" | "manual">(initialCategoryManual ? "manual" : "none");
 
   const qc = useQueryClient();
-  const titleAtBlur = useRef("");
+  const dirty = useRef(false);
   const aiSnapshot = useRef<{ productIds: number[]; categoryId: string } | null>(null);
   const productManual = useRef(initialProductManual);
   const categoryManual = useRef(initialCategoryManual);
@@ -199,35 +199,41 @@ export function useRequestCatalogSuggest(opts: {
     const key = `${t}\0${k}\0${attemptRef.current}\0${forceAi ? "ai" : "auto"}`;
     if (!force && key === lastSuggestedKey.current && (aiSnapshot.current || categoryProposal || proposal)) return;
     lastSuggestedKey.current = key;
-    titleAtBlur.current = t;
+    dirty.current = false;
     const seq = ++suggestSeq.current;
     suggest.mutate({ silent, snapshot: { title: t, kind: k, seq, attempt: attemptRef.current, forceAi } });
   };
 
   const onTitleChange = (v: string) => {
+    const previous = titleRef.current;
+    if (v.trim() === previous.trim()) {
+      titleRef.current = v;
+      setTitle(v);
+      return;
+    }
+    dirty.current = true;
     suggestSeq.current += 1;
     suggest.reset();
     titleRef.current = v;
     setTitle(v);
-    if (v.trim() !== titleAtBlur.current.trim()) {
-      // Clearing a field opts out for this title, not for the next need.
-      if (!picked.length) productManual.current = false;
-      if (!categoryId) categoryManual.current = false;
-      clearPendingNewCategory(true);
-      clearAiSuggest();
-      lastSuggestedKey.current = "";
-      attemptRef.current = 0;
-    }
+    // Clearing a field opts out for this title, not for the next need.
+    if (!picked.length) productManual.current = false;
+    if (!categoryId) categoryManual.current = false;
+    clearPendingNewCategory(true);
+    clearAiSuggest();
+    lastSuggestedKey.current = "";
+    attemptRef.current = 0;
     clearDebounce();
-    if (v.trim().length >= MIN_SUGGEST_TITLE) {
+    // A single word or a deletion is often an unfinished edit. Wait for blur.
+    if (v.trim().length > previous.trim().length && v.trim().split(/\s+/).length > 1) {
       setScheduled(true);
-      debounceRef.current = setTimeout(() => runSuggest(true), 550);
+      debounceRef.current = setTimeout(() => runSuggest(true), 1800);
     }
   };
 
   const onTitleBlur = () => {
     if (titleRef.current.trim().length < MIN_SUGGEST_TITLE) return;
-    if (debounceRef.current) { clearDebounce(); runSuggest(true, { forceAi: false }); }
+    if (dirty.current) runSuggest(true);
   };
 
   const onKindChange = (v: RequestKind | "") => {
@@ -280,7 +286,7 @@ export function useRequestCatalogSuggest(opts: {
     categoryManual.current = categoryManualInit;
     suggestSeq.current += 1;
     aiSnapshot.current = null;
-    titleAtBlur.current = "";
+    dirty.current = false;
     lastSuggestedKey.current = "";
     attemptRef.current = 0;
     clearDebounce();
@@ -294,7 +300,7 @@ export function useRequestCatalogSuggest(opts: {
 
   return {
     aiNote, proposal, categoryProposal, acceptedNewCategory, propName, setPropName, catPropName, setCatPropName,
-    isAnalyzing: scheduled || suggest.isPending,
+    scheduled, isAnalyzing: scheduled || suggest.isPending,
     suggestFailed, failReason, titleReady, suggest, runSuggest, onTitleChange, onTitleBlur, onKindChange,
     pickProducts, onCategoryChange, acceptCategoryProposal, resetSuggestState, setProposal, setCategoryProposal,
     aiSuggestedCategoryId, aiSuggestedProductIds, categorySource,

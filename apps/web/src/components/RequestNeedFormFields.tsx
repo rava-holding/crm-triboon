@@ -1,11 +1,11 @@
 import { ChevronDown, ShoppingBag } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import {
-  PRIORITIES, PRIORITY_LABELS, REQUEST_KINDS, REQUEST_KIND_LABELS, tehranIsoDate,
+  normalizeFa, PRIORITIES, PRIORITY_LABELS, REQUEST_KINDS, REQUEST_KIND_LABELS, tehranIsoDate,
   type Priority, type Purpose, type PurposeDto, type RequestKind,
 } from "@triboon/shared";
 import { type useRequestCatalogSuggest } from "../lib/use-request-catalog-suggest";
-import { ProductCategoryPick, ProductPicker, type ProductLite } from "./CatalogParts";
+import { useCatalogProducts, ProductCategoryPick, ProductPicker, type ProductLite } from "./CatalogParts";
 import { CategoryTreePicker, type CategoryFlat } from "./CategoryTreePicker";
 import { CategoryProposalCard, ProductProposalCard, RequestSuggestStatus } from "./RequestSuggestPanel";
 import { ChipChoice, Combobox, Field, MoneyInput } from "./ui";
@@ -138,6 +138,12 @@ export function RequestNeedFormFields({
     label,
     date: tehranIsoDate(new Date(Date.now() + Number(n) * 86_400_000)),
   }));
+  const catalog = useCatalogProducts();
+  const term = normalizeFa(title.trim());
+  const variants = term.length >= 2 && !term.includes(" ") ? [...new Set([
+    ...(catalog.data ?? []).map(p => normalizeFa(p.name)).filter(name => name.startsWith(term + " ")),
+    ...(term === "جعبه" ? ["جعبه پیتزا", "جعبه مقوایی", "جعبه شیرینی", "جعبه هدیه"] : []),
+  ])].slice(0, 5) : [];
   const dueChip = dueShortcuts.find((o) => o.date === dueDate)?.value ?? "";
 
   return (
@@ -185,6 +191,19 @@ export function RequestNeedFormFields({
               {ops ? (
                 <>
                   <ProductPicker value={picked} onChange={onPickProducts} />
+                  {variants.length > 0 && (
+                    <div className="mt-2 space-y-2">
+                      <p className="text-xs leading-5 text-mist">عنوان کلی است. برای دقیق‌تر کردن آن، یک گزینه را بزنید.</p>
+                      <div className="flex flex-wrap gap-1.5">
+                        {variants.map(name => <button key={name} type="button"
+                          onMouseDown={e => e.preventDefault()}
+                          onClick={() => { suggestCtl.onTitleChange(name); suggestCtl.runSuggest(true); }}
+                          className="min-h-9 rounded-xl border border-vio/25 bg-vio/5 px-3 text-xs font-bold text-vio hover:bg-vio/15 focus-visible:ring-2">
+                          {name}
+                        </button>)}
+                      </div>
+                    </div>
+                  )}
                   <ProductCategoryPick productId={picked.at(-1)?.id ?? null} />
                 </>
               ) : picked.length > 0 ? (

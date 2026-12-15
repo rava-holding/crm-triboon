@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cleanGeneratedQueries, instantQueryPrefill, relevantFallbackQueries } from "./queries";
+import { balanceSearchPhrases, cleanGeneratedQueries, instantQueryPrefill, relevantFallbackQueries } from "./queries";
 
 describe("instant query prefill", () => {
   it("شامل نقش‌های تأمین و کلیدواژهٔ کاتالوگ می‌شود", () => {
@@ -34,4 +34,18 @@ it("targets service providers without unrelated product channels", () => {
 it("cleans numbered model output and drops generic and URL-only searches", () => {
   expect(cleanGeneratedQueries(["۱. پخش برنج", "پخش برنج", "خرید آنلاین", "https://example.org", "123", "• نصب کولر"]))
     .toEqual(["پخش برنج", "نصب کولر"]);
+});
+
+it("mixes short, medium and detailed searches even if all model phrases are long", () => {
+  const title = "مبلمان اداری";
+  const rules = relevantFallbackQueries({ title, product: null }, 7);
+  const model = ["خرید عمده مبلمان اداری برای تجهیز دفتر کار", "تولید کننده مبلمان اداری برای شرکت های خصوصی"];
+  for (const list of [rules, balanceSearchPhrases(title, model, rules, 7)]) {
+    expect(list).toHaveLength(7);
+    expect(list).toContain("خرید مبلمان اداری");
+    expect(list.some(q => q.split(" ").length === 4)).toBe(true);
+    expect(list.some(q => q.split(" ").length >= 6)).toBe(true);
+    expect(new Set(list).size).toBe(7);
+  }
+  expect(balanceSearchPhrases(title, model, rules, 7)).toContain(model[0]);
 });

@@ -37,6 +37,7 @@ Rules:
 - Set uncertain=true only when no catalog product fits (confidence >= 0.4) and the title is vague; if you picked existing products, uncertain=false and explain nuance in reason only.
 - When catalog products match, do not set newProduct; use their categoryId for categoryId when confident.
 - For clear needs always return BOTH a product and a category, using newProduct and/or newCategory if missing. A product category of 0 means unclassified. Keep matchedProductId when supplied and classify it.
+- A broad match is not a substitute for a distinct product. For «جعبه پیتزا», prefer or create «جعبه پیتزا» over «جعبه». If existing categories are only loosely related, leave categoryId and newProduct.categoryId null and propose a precise newCategory.
 - Example: «جعبه» is a valid standalone product in «بسته‌بندی». Do not infer a specialized variant such as «جعبه پیتزا» without evidence.
 - Never output productId or categoryId that were not in the input lists.`;
 
@@ -250,7 +251,8 @@ async function suggestForRequestInner(deps: AppDeps, input: { title: string; kin
   const sameName = exact.find((p) => squashKey(p.name) === squashKey(input.title));
   const hits = sameName ? [sameName] : exact;
   const local = hits.length ? suggestionFromProducts(cats, hits, input.title, "تطابق مستقیم با نام محصول") : null;
-  if (local && local.categoryId != null) return local;
+  const subject = normalizeFa(input.title).replace(/^(خرید|تهیه|سفارش)\s+/, "").split(/\s+برای\s+/)[0];
+  if (local && local.categoryId != null && (sameName || hits.some(p => squashKey(p.name) === squashKey(subject)))) return local;
 
   // A shared keyword or a longer product name is evidence for the model, not an exact match.
   const localCat = skipLocal ? null : matchCategoryLocal(cats, input.title);
@@ -301,7 +303,7 @@ async function suggestForRequestInner(deps: AppDeps, input: { title: string; kin
   const chosen = [...new Map((Array.isArray(r.products) ? r.products : [])
     .filter((x): x is { productId: number; confidence: number } => Number.isInteger(x?.productId) && validProducts.has(x.productId as number) && typeof x.confidence === "number" && x.confidence >= MIN_CONFIDENCE && x.confidence <= 1)
     .map((x) => [x.productId, x])).values()].slice(0, MAX_PRODUCTS);
-  let products = local?.products ?? chosen.map((x) => { const p = validProducts.get(x.productId)!; return { id: p.id, name: p.name, categoryId: p.category_id }; });
+  let products = (sameName ? local?.products : undefined) ?? chosen.map((x) => { const p = validProducts.get(x.productId)!; return { id: p.id, name: p.name, categoryId: p.category_id }; });
 
   // Older providers may omit uncertain for an existing, already classified match.
   const existingMatch = chosen.length > 0 && products.every((p) => p.categoryId != null);
@@ -323,7 +325,7 @@ async function suggestForRequestInner(deps: AppDeps, input: { title: string; kin
     const name = cleanGenericName(np.name);
     if (name) {
       const key = squashKey(name);
-      const cid = Number.isInteger(np.categoryId) && validCats.has(np.categoryId as number) ? (np.categoryId as number) : categoryId;
+      const cid = built && !uncertain && r.categoryId == null ? null : Number.isInteger(np.categoryId) && validCats.has(np.categoryId as number) ? (np.categoryId as number) : categoryId;
       const dup = prods.find((p) => squashKey(p.name) === key);
       if (!dup) proposal = { name, categoryId: cid, categoryName: cats.find((c) => c.id === cid)?.name ?? null };
       else products = [{ id: dup.id, name: dup.name, categoryId: dup.category_id }];
@@ -333,6 +335,7 @@ async function suggestForRequestInner(deps: AppDeps, input: { title: string; kin
 
   let categoryProposal: CategoryProposal | null = null;
   if (built) {
+    if (!uncertain && r.categoryId == null && !products.some(p => p.categoryId != null)) categoryId = null;
     const existing = await findCategoryByNormalizedName(db, built.name);
     if (existing) {
       if (!categoryId) categoryId = existing.id;
