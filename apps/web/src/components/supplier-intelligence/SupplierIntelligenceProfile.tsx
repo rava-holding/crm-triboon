@@ -69,7 +69,8 @@ export type WebCandidateView = {
   seoPanelAiReview?: SeoPanelAiReview | null;
   openPageScore?: SeoOpenPageScoreField | null;
   brokenLinkCheck?: SeoBrokenLinkCheckField | null;
-  foundBy?: { source: string; query: string }[];
+  evidence?: string | null;
+  foundBy?: { source: string; query: string; url?: string; title?: string; rank?: number }[];
   origin?: CandidateOrigin;
   existing?: boolean;
   agentLog?: { client: string | null; queries: string[]; sourcesVisited: string[]; steps: string[]; evidenceUrls: string[] } | null;
@@ -184,7 +185,7 @@ export function SupplierIntelligenceProfile({
   const tabs = TABS.filter((t) => t.id !== "seo" || kind === "web");
   const ds = web?.discoveryScores;
   const needFit = resolveNeedFitDisplay(ds, legacyScore);
-  const displayName = internal?.name || web?.name || domain || "تأمین‌کننده";
+  const displayName = web?.name || internal?.name || domain || "تأمین‌کننده";
   const history = domain ? supplierContext?.historyByDomain[domain] : undefined;
   const matchedId = supplierId ?? history?.supplierId ?? null;
   const bd = web ? historicalBreakdown(web.breakdown) : historicalBreakdown(null, internal?.scoreBreakdown);
@@ -336,8 +337,16 @@ function SummaryTab({
       )}
       {internal && <InternalOverview item={internal} showProfile={!web} />}
 
-      {(reason || modelNote) && (
+      {(reason || modelNote || web?.foundBy?.length || web?.evidence) && (
         <ProfileSection title="چرا پیشنهاد شده؟" tone="success">
+          {web && <div className="space-y-2 text-xs leading-6">
+            {(web.foundBy?.[0]?.title || web.evidence) && <p>عنوان نتیجه · {web.foundBy?.[0]?.title || web.evidence}</p>}
+            {web.foundBy?.map((hit, i) => <div key={i} className="flex flex-wrap items-center gap-2">
+              <span className="rounded-lg bg-panel px-2">جست‌وجو · {hit.query}</span>
+              <span>{hit.source}{hit.rank ? " · رتبه " + faNum(hit.rank) : ""}</span>
+              {hit.url && /^https?:\/\//i.test(hit.url) && <a className="font-bold text-vio hover:underline" target="_blank" rel="noopener noreferrer" href={hit.url}>مشاهدهٔ صفحه ↗</a>}
+            </div>)}
+          </div>}
           <p className="leading-7">{reason || modelNote}</p>
           {reason && modelNote && modelNote !== reason && (
             <CollapsibleBlock title="یادداشت مدل"><p className="leading-7">{modelNote}</p></CollapsibleBlock>

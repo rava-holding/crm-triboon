@@ -164,7 +164,7 @@ export function DiscoverySupplierCard({
 }) {
   const { kind, domain, score } = item;
   const web = cardEvidence(item) ?? null;
-  const name = item.c.name || domain || "تأمین‌کننده";
+  const name = web?.name || item.c.name || domain || "تأمین‌کننده";
   const city = kind === "internal" ? null : item.c.city;
   const interactive = kind !== "rejected" && kind !== "hidden";
   const needFit = resolveNeedFitDisplay(web?.discoveryScores, liveScore ?? score);
@@ -189,20 +189,25 @@ export function DiscoverySupplierCard({
           )}
         </div>
 
-        <div className="flex min-w-0 items-center gap-2.5">
+        <a href={domain ? "https://" + domain : undefined} target="_blank" rel="noopener noreferrer"
+          onClick={e => { if (domain) e.stopPropagation(); }}
+          className="flex min-w-0 items-center gap-2.5 hover:underline focus-visible:ring-2">
           <div className="grid size-7 shrink-0 place-items-center rounded-xl bg-surface/60 text-vio @sm:size-10">
             {domain ? <SiteFavicon domain={domain} size={26} /> : <Building2 size={19} />}
           </div>
           <div className="min-w-0 space-y-0.5">
             <h3 className="text-sm font-black leading-6 text-navy-deep" title={name}>
-              {interactive ? <button type="button" className="line-clamp-2 text-start hover:underline">{name}</button> : name}
+              {name}
             </h3>
             {domain && domain !== name && <bdi dir="ltr" title={domain} className="block truncate text-end text-xs font-medium text-mist">{domain}</bdi>}
             {city && <span className="flex items-center gap-1 text-[11px] font-medium text-mist"><MapPin size={12} />{city}</span>}
           </div>
-        </div>
+        </a>
 
         <div className="col-span-full min-w-0 empty:hidden @3xl:col-span-1 @3xl:col-start-4 @3xl:ps-2 @3xl:row-start-1">
+          {web?.profile?.status === "done" && <span className="block text-[10px] text-mist">
+            تحقیق ثبت‌شده · {new Date(web.profile.updatedAt).toLocaleDateString("fa-IR", { timeZone: TEHRAN_TZ })}
+          </span>}
           <Contact item={item} contact={contact} />
           {web && requestId && domain && (!web.profile || web.profile.status === "failed") && (
             <StartResearch key={domain} compact retry={web.profile?.status === "failed"} domain={domain} name={name} requestId={requestId} />

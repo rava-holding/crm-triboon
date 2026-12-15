@@ -14,3 +14,15 @@ export function normalizeDiscoveryCandidateName(name: string, domain: string): s
   }
   return n.slice(0, 120);
 }
+/** Keep search titles as evidence, never present sales copy as the supplier's name. */
+export function supplierBrand(name: string, domain: string, title?: string | null): string {
+  const clean = (x: string) => x.normalize("NFKC").replace(/[【】«»]/g, "").trim();
+  const valid = (x: string) => x.length >= 2 && x.length <= 42 && x.split(/\s+/).length <= 5 &&
+    !/خرید|قیمت|فروش |آموزش|تحویل|راهنما|کاربرد|چیست|دانلود|ارزان|https?:|[?!؟]|\p{Extended_Pictographic}/u.test(x);
+  const primary = clean(name);
+  if (valid(primary) && primary !== domain && !/[|【】]/.test(name)) return primary;
+  const raw = title || name;
+  const suffix = raw.match(/【([^】]+)】\s*$/)?.[1] ?? raw.split(/\s+[-|–—]\s+/).slice(1).pop();
+  if (suffix && valid(clean(suffix))) return clean(suffix);
+  return domain;
+}

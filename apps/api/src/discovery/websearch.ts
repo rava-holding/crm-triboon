@@ -30,7 +30,7 @@ export function hitsToShops(hits: WebHit[], source: string, query?: string): Fou
     const domain = normalizeDomain(h.link);
     if (!domain || SOCIAL.test(domain) || out.has(domain)) continue;
     const rawTitle = h.title.replace(/\s+[-|–].*$/, "").trim() || domain;
-    out.set(domain, { name: normalizeDiscoveryCandidateName(rawTitle, domain), city: null, domain, source, evidence: h.title.slice(0, 200), ...(query ? { queries: [query] } : {}) });
+    out.set(domain, { pageUrl: /^https?:\/\//i.test(h.link) ? h.link : undefined, name: normalizeDiscoveryCandidateName(rawTitle, domain), city: null, domain, source, evidence: h.title.slice(0, 200), ...(query ? { queries: [query] } : {}) });
   }
   return [...out.values()];
 }
