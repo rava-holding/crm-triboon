@@ -34,8 +34,12 @@ type WebCand = {
 type SupplierItem = { score: number; domain: string | null } & (
   | { kind: "web"; c: WebCand }
   | { kind: "internal"; c: CandidateDto }
-  | { kind: "added" | "rejected" | "hidden"; c: { name: string; city: string | null } }
+  | { kind: "added" | "rejected" | "hidden"; c: { name: string; city: string | null; web?: WebCand } }
 );
+
+function cardEvidence(item: SupplierItem) {
+  return item.kind === "web" ? item.c : item.kind === "added" ? item.c.web : undefined;
+}
 
 function SeoStatus({ web }: { web: WebCand }) {
   const sections = web.seoSections;
@@ -65,7 +69,7 @@ function PhoneLine({ phone, source }: { phone: string; source?: string }) {
 }
 
 function Contact({ item, contact }: { item: SupplierItem; contact?: ContactInfo }) {
-  const profile = item.kind === "web" ? item.c.profile : null;
+  const profile = cardEvidence(item)?.profile;
   if (profile?.status === "pending") {
     return <span className="flex items-center gap-2 text-xs font-bold text-vio"><Loader2 size={14} className="animate-spin motion-reduce:animate-none" /> در حال تحقیق</span>;
   }
@@ -122,15 +126,15 @@ function DiscoveryStatus({ item, pipelineLabel, leadOwner }: {
   pipelineLabel: string | null;
   leadOwner: string | null;
 }) {
-  const web = item.kind === "web" ? item.c : null;
+  const web = cardEvidence(item) ?? null;
   return (
     <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 @3xl:flex-col @3xl:items-start">
       <div className="flex flex-wrap gap-1">
-        {web && <Chip tone={web.origin === "this_run_web" ? "growth" : "sky"}>{web.origin ? DISCOVERY_ORIGIN_CARD_LABEL[web.origin] : "کشف وب"}</Chip>}
+        {web && item.kind === "web" && <Chip tone={web.origin === "this_run_web" ? "growth" : "sky"}>{web.origin ? DISCOVERY_ORIGIN_CARD_LABEL[web.origin] : "کشف وب"}</Chip>}
         {web?.evidenceReview?.status === "needs_review" && <Chip tone="gold">نیاز به بررسی</Chip>}
         {web?.existing && web.origin !== "internal" && <BarterBadges barterWith={web.barterWith} compact />}
         {item.kind === "internal" && <Chip tone="navy">داخلی CRM</Chip>}
-        {item.kind === "added" && !pipelineLabel && <Chip tone="sky">تأیید شده</Chip>}
+        {item.kind === "added" && !pipelineLabel && <Chip tone="sky">{web ? "در کشف" : "تأیید شده"}</Chip>}
         {item.kind === "rejected" && <Chip tone="rose">رد شده</Chip>}
         {item.kind === "hidden" && <Chip tone="mist">پنهان شده</Chip>}
         {pipelineLabel && <Chip tone="growth">پایپ‌لاین · {pipelineLabel}</Chip>}
@@ -141,7 +145,7 @@ function DiscoveryStatus({ item, pipelineLabel, leadOwner }: {
 }
 
 export function DiscoverySupplierCard({
-  item, history, contact, selected, freshRun, pipelineLabel, leadOwner, requestId, menuItems, onToggleSelect, onOpen, liveScore, liveReason,
+  item, history, contact, selected, freshRun, pipelineLabel, leadOwner, requestId, menuItems, onToggleSelect, onOpen, onViewSeo, liveScore, liveReason,
 }: {
   item: SupplierItem;
   history?: DiscoverySupplierHistorySummary;
@@ -154,11 +158,12 @@ export function DiscoverySupplierCard({
   menuItems: DiscoveryMenuItem[];
   onToggleSelect: () => void;
   onOpen: () => void;
+  onViewSeo: () => void;
   liveScore?: number | null;
   liveReason?: string | null;
 }) {
   const { kind, domain, score } = item;
-  const web = kind === "web" ? item.c : null;
+  const web = cardEvidence(item) ?? null;
   const name = item.c.name || domain || "تأمین‌کننده";
   const city = kind === "internal" ? null : item.c.city;
   const interactive = kind !== "rejected" && kind !== "hidden";
@@ -211,7 +216,7 @@ export function DiscoverySupplierCard({
           <div className="col-span-full flex items-center justify-between gap-1 border-t border-navy/8 pt-2.5 @3xl:col-span-1 @3xl:col-start-6 @3xl:row-start-1 @3xl:flex-col @3xl:border-0 @3xl:pt-0"
             onClick={(e) => e.stopPropagation()}>
             <SeoAnalysisButton requestId={requestId} candidateId={web.id} name={name} domain={domain ?? ""}
-              analyzedAt={web.seoAnalysis?.analyzedAt} onViewStored={onOpen}>
+              analyzedAt={web.seoAnalysis?.analyzedAt} onViewStored={onViewSeo}>
               <SeoStatus web={web} />
             </SeoAnalysisButton>
           </div>
