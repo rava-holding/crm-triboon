@@ -1,9 +1,9 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useNavigate, useParams } from "react-router";
+import { Link, useLocation, useNavigate, useParams } from "react-router";
 import { Archive, ArchiveRestore, ArrowRight, GitMerge, LayoutGrid, Pencil, PhoneCall, Radar, CircleDot, CheckCircle2, Loader, XCircle, SearchX, Trash2, UserRound, UserRoundPlus } from "lucide-react";
 import {
-  REQUEST_STATUSES, REQUEST_STATUS_LABELS, STAGES, faNum, fmtDate, fmtShort, fmtTime, fmtAgo, fmtFollowUp, formatRequestProgress, stageById,
+  REQUEST_STATUSES, REQUEST_STATUS_LABELS, STAGES, faNum, fmtDate, fmtShort, fmtTime, fmtAgo, fmtFollowUp, formatRequestProgress, requestDiscoveryHref, stageById,
   type RequestDetailDto, type RequestStatus, type TimelineItemDto,
 } from "@triboon/shared";
 import { api, ApiError } from "../lib/api";
@@ -14,6 +14,7 @@ import { useConfirm } from "../components/ConfirmDialog";
 import { Avatar, Chip, colorFor, EmptyHint, HoverTip, Select } from "../components/ui";
 import { RequestDetailsCard, requestDetailsVisible, type RequestDetailsCardHandle } from "../components/RequestDetailsCard";
 import { NeedMoreInfo } from "../components/RequestExtras";
+import Discovery from "../components/Discovery";
 
 /** آیکون و رنگ دکمهٔ وضعیت؛ با تغییر وضعیت عوض می‌شود. */
 const STATUS_ICON: Record<RequestStatus, { Icon: typeof CircleDot; cls: string }> = {
@@ -28,6 +29,7 @@ const STATUS_TONE: Record<RequestStatus, string> = { open: "sky", in_progress: "
 /** صفحهٔ پیگیری یک نیاز: مسئول و وضعیت، سرنخ‌ها و تاریخچهٔ کامل. */
 export default function RequestDetailPage() {
   const { id } = useParams();
+  const location = useLocation();
   const navigate = useNavigate();
   const qc = useQueryClient();
   const { toast, setOpenLead } = useApp();
@@ -40,6 +42,10 @@ export default function RequestDetailPage() {
 
   const q = useQuery({ queryKey: ["requests", "detail", id], queryFn: () => api<RequestDetailDto>(`/requests/${id}`), retry: false });
   usePageTitle(q.data ? q.data.title : null);
+  useEffect(() => {
+    if (location.hash !== "#discovery" || !q.data) return;
+    document.getElementById("discovery")?.scrollIntoView({ block: "start" });
+  }, [location.hash, q.data]);
   const [showMinor, setShowMinor] = useState(false);
   const timeline = useQuery({ queryKey: ["requests", "timeline", id], queryFn: () => api<TimelineItemDto[]>(`/requests/${id}/timeline`), enabled: ops });
   const minorCount = (timeline.data ?? []).filter((t) => !t.important).length;
@@ -184,7 +190,7 @@ export default function RequestDetailPage() {
             )}
             {ops && !r.archivedAt && (
               <HoverTip align="end" text="کشف تأمین‌کننده">
-                <Link to={`/discovery?request=${r.id}`} aria-label="کشف تأمین‌کننده" className="grid size-9 place-items-center rounded-full bg-surface text-mist transition hover:bg-vio hover:text-ink"><Radar size={15} /></Link>
+                <a href="#discovery" aria-label="کشف تأمین‌کننده" className="grid size-9 place-items-center rounded-full bg-surface text-mist transition hover:bg-vio hover:text-ink"><Radar size={15} /></a>
               </HoverTip>
             )}
             {canAssign && (
@@ -246,12 +252,12 @@ export default function RequestDetailPage() {
                 {r.status !== "done" && r.status !== "cancelled" && !r.archivedAt && (
                   <div className="flex flex-wrap items-center justify-center gap-2">
                     {(r.discovery?.pendingCandidates ?? 0) > 0 ? (
-                      <Link to={`/discovery?request=${r.id}`} className="btn-triboon px-5 py-2.5 text-[12.5px]"><Radar size={15} /> مشاهده پیشنهادهای کشف‌شده ({faNum(r.discovery!.pendingCandidates)})</Link>
+                      <Link to={requestDiscoveryHref(r.id)} className="btn-triboon px-5 py-2.5 text-[12.5px]"><Radar size={15} /> مشاهده پیشنهادهای کشف‌شده ({faNum(r.discovery!.pendingCandidates)})</Link>
                     ) : !(r.discovery?.discoveryRunning) && (
-                      <Link to={`/discovery?request=${r.id}&prepare=1`} className="btn-triboon px-5 py-2.5 text-[12.5px]"><Radar size={15} /> شروع کشف تأمین‌کننده</Link>
+                      <Link to={requestDiscoveryHref(r.id, { prepare: true })} className="btn-triboon px-5 py-2.5 text-[12.5px]"><Radar size={15} /> شروع کشف تأمین‌کننده</Link>
                     )}
                     {r.discovery?.discoveryRunning && (
-                      <Link to={`/discovery?request=${r.id}`} className="btn-ghost px-4 py-2 text-[12px] font-extrabold text-vio"><Loader size={14} className="inline animate-spin" /> مشاهده پیشرفت کشف</Link>
+                      <Link to={requestDiscoveryHref(r.id)} className="btn-ghost px-4 py-2 text-[12px] font-extrabold text-vio"><Loader size={14} className="inline animate-spin" /> مشاهده پیشرفت کشف</Link>
                     )}
                   </div>
                 )}
@@ -259,7 +265,7 @@ export default function RequestDetailPage() {
             )}
             {cards.length > 0 && (r.discovery?.pendingCandidates ?? 0) > 0 && !r.archivedAt && (
               <p className="mb-3 text-center">
-                <Link to={`/discovery?request=${r.id}`} className="text-[11.5px] font-extrabold text-mint-deep underline">{faNum(r.discovery!.pendingCandidates)} پیشنهاد کشف دیگر در انتظار بررسی</Link>
+                <Link to={requestDiscoveryHref(r.id)} className="text-[11.5px] font-extrabold text-mint-deep underline">{faNum(r.discovery!.pendingCandidates)} پیشنهاد کشف دیگر در انتظار بررسی</Link>
               </p>
             )}
             <div className="space-y-2">
@@ -308,6 +314,12 @@ export default function RequestDetailPage() {
             </ol>
           </section>
         </div>
+      )}
+
+      {ops && r.id > 0 && (
+        <section id="discovery" className="scroll-mt-24">
+          <Discovery lockedRequestId={r.id} />
+        </section>
       )}
     </div>
   );

@@ -18,11 +18,20 @@ export interface RequestProgressView {
   label: string;
 }
 
+/** کشف همین نیاز، داخل صفحهٔ مدیریت نیاز (نه صفحهٔ جدا). */
+export function requestDiscoveryHref(id: number, extra?: { candidate?: number; prepare?: boolean }): string {
+  const q = new URLSearchParams();
+  if (extra?.candidate) q.set("candidate", String(extra.candidate));
+  if (extra?.prepare) q.set("prepare", "1");
+  const s = q.toString();
+  return `/request/${id}${s ? `?${s}` : ""}#discovery`;
+}
+
 /** مسیر اولویت‌دار برای کلیک روی ردیف نیاز (جزئیات همیشه از دکمهٔ جداگانه). */
 export function requestPrimaryHref(r: Pick<RequestItemDto, "id" | "status" | "archivedAt" | "leads" | "discovery">): string {
   if (r.archivedAt || r.status === "done" || r.status === "cancelled") return `/request/${r.id}`;
   const d = r.discovery;
-  if (d?.discoveryRunning || (d?.pendingCandidates ?? 0) > 0) return `/discovery?request=${r.id}`;
+  if (d?.discoveryRunning || (d?.pendingCandidates ?? 0) > 0) return requestDiscoveryHref(r.id);
   if (r.leads.active > 0) return `/pipeline?request=${r.id}`;
   return `/request/${r.id}`;
 }

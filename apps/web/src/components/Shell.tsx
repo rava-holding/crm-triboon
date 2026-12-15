@@ -36,11 +36,11 @@ const PAGES: Record<ViewId, Page> = {
 /** منو به ترتیب جریان کار: کار امروز ← از نیاز تا سرنخ ← توافق، حساب و تسویه. تنظیمات پایین منو می‌ماند. */
 const GROUPS: { label: string; items: ViewId[] }[] = [
   { label: "کار امروز", items: ["dashboard", "calls"] },
-  { label: "فروش و تأمین", items: ["request", "discovery", "pipeline", "suppliers"] },
+  { label: "فروش و تأمین", items: ["request", "pipeline", "suppliers"] },
   { label: "توافق و مالی", items: ["deals", "accounts", "reports"] },
 ];
 /** نوار پایین موبایل: چهار صفحهٔ پرکاربرد هر نقش؛ بقیه در «بیشتر». */
-const MOBILE_ORDER: ViewId[] = ["dashboard", "calls", "pipeline", "request", "deals", "accounts", "reports", "suppliers", "discovery"];
+const MOBILE_ORDER: ViewId[] = ["dashboard", "calls", "pipeline", "request", "deals", "accounts", "reports", "suppliers"];
 
 /** نمای جاری؛ برای آدرس ناشناخته null تا منو چیزی را فعال نشان ندهد و عنوان «پیدا نشد» شود. */
 function useCurrentView(): ViewId | null {

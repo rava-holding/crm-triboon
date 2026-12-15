@@ -1,6 +1,6 @@
 import { motion } from "framer-motion";
 import {
-  PhoneCall, Handshake, Coins, Radar, ArrowLeft, ChevronLeft,
+  PhoneCall, Handshake, Coins, ArrowLeft, ChevronLeft,
   Trophy, RefreshCcw, Flame, ShieldAlert,
 } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
@@ -50,7 +50,6 @@ export default function Dashboard() {
           </div>
           <div className="flex flex-wrap gap-2.5">
             {can("requests.create") && <button onClick={() => go("request")} className="btn-triboon px-5 py-2.5 text-[12.5px]">ثبت نیاز جدید</button>}
-            {ops && <button onClick={() => go("discovery")} className="btn-ghost px-4 py-2.5 text-[12.5px]"><Radar size={14} className="text-mint" /> کشف تأمین‌کننده</button>}
           </div>
         </div>
 
