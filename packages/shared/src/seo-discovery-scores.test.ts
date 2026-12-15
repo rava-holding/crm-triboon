@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { emptyGoogleSection, parseInternalSeo, type SeoAnalysisReport } from "./seo-analysis";
 import { buildTechnicalSection } from "./seo-analysis";
-import { computeSeoDiscoveryScores, evaluateBarterEligibility } from "./seo-discovery-scores";
+import { manualSeoGrades, computeSeoDiscoveryScores, evaluateBarterEligibility } from "./seo-discovery-scores";
 
 const okReport = (patch: Partial<SeoAnalysisReport> = {}): SeoAnalysisReport => ({
   status: "ok",
@@ -73,4 +73,11 @@ describe("computeSeoDiscoveryScores", () => {
   it("barter unknown without rules", () => {
     expect(evaluateBarterEligibility({ rules: [], purchases: purchasesUnknown() }).status).toBe("unknown");
   });
+});
+it("withholds overall SEO until every requested check is finished", () => {
+  const done = { status: "done" };
+  const partial = { on_page_seo: done, technical_seo: done, broken_links: done, open_page_score: done };
+  expect(manualSeoGrades(okReport(), null, partial).total).toBeNull();
+  const all = manualSeoGrades(okReport(), null, { ...partial, backlink_evidence: done });
+  expect(all.total).toBe(Math.round(all.on_page! * .3 + all.off_page! * .4 + all.technical! * .3));
 });

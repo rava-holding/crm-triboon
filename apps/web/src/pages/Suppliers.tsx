@@ -356,7 +356,7 @@ export function SupplierDetailPage() {
       </div>
 
       {s.domain && (
-        <details open={s.profile?.status !== "done"} className="glass group rounded-3xl p-5 [&_summary::-webkit-details-marker]:hidden">
+        <details open={s.profile?.status === "done"} className="glass group rounded-3xl p-5 [&_summary::-webkit-details-marker]:hidden">
           <summary className="flex cursor-pointer list-none items-center gap-2">
             <h3 className="text-[14px] font-black text-navy-deep">معرفی شرکت</h3>
             {s.profile?.status === "done" && <span className="truncate text-[11px] font-bold text-mist">{s.profile.activity ?? s.profile.summary}</span>}

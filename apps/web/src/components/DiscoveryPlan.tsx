@@ -67,7 +67,6 @@ export interface DiscoveryPlanDto {
 }
 /** تغییر مدل برای همین اجرا؛ null = برگشت به پیش‌فرض */
 export const RESULT_COUNT_DEFAULT = 15;
-const RESULT_MIN = 1, RESULT_MAX = 50;
 export interface ModelsPatch { /** تعداد نتیجهٔ همین اجرا؛ ذخیره نمی‌شود */ resultCount?: number; query?: string | null; scoring?: string | null; profile?: string | null; search?: string[]; webResults?: number | null; /** همهٔ انتخاب‌های ذخیره‌شدهٔ کاربر پاک شود */ reset?: boolean }
 export interface BriefAnswerDto { question: string; answer: string }
 
@@ -207,20 +206,6 @@ export function DiscoveryPlanModal({ plan, starting, phrases, focusModels = fals
                 .finally(() => { if (modeReq.current === req) setModeLoading(false); });
             }}
           />
-          {p.estimate && p.estimate.usdTypical > 0 ? (
-            <div className={`rounded-2xl border border-vio/15 bg-vio/[0.06] px-3 py-2.5 transition-opacity ${modeLoading ? "opacity-75" : ""}`}>
-              <p className="flex items-center gap-1.5 text-[10px] font-extrabold text-mist">
-                برآورد تقریبی کشف هوشمند
-                {modeLoading ? <Loader2 size={11} className="animate-spin text-vio" aria-hidden /> : null}
-              </p>
-              <p className="mt-0.5 text-[22px] font-black leading-none text-navy-deep tabular-nums" dir="ltr">≈ {fmtUsd(planEstimateSplit(p.estimate).total)}</p>
-              {p.estimate.aiSummaryFa ? (
-                <p className="mt-1.5 text-[10.5px] font-bold leading-5 text-navy">{p.estimate.aiSummaryFa}</p>
-              ) : (
-                <p className="mt-1 text-[10px] font-bold leading-5 text-mist">با تغییر تعداد نتیجه به‌روز می‌شود؛ در مرحلهٔ بعد جزئیات کامل را می‌بینید.</p>
-              )}
-            </div>
-          ) : null}
           <PhraseEditor ctl={phrases} autoFocus />
           {error && <p className="rounded-xl bg-rose-soft/10 px-3 py-2 text-[11.5px] font-bold text-rose-deep">{error}</p>}
         </div>
@@ -272,49 +257,7 @@ function CreditBar({ p, showBar = true }: { p: NonNullable<PlanEstimate["provide
   );
 }
 
-function planEstimateSplit(e: PlanEstimate): { ai: number; search: number; total: number } {
-  if (e.aiUsdTypical != null && e.searchUsdTypical != null) {
-    return { ai: e.aiUsdTypical, search: e.searchUsdTypical, total: e.usdTypical };
-  }
-  let ai = 0;
-  let search = 0;
-  for (const it of e.items) {
-    if (!(it.usd > 0)) continue;
-    if (it.step.startsWith("search_") || it.step === "opr_reserve") search += it.usd;
-    else if (it.calls > 0 || it.step === "ai_retry") ai += it.usd;
-  }
-  return { ai, search, total: e.usdTypical };
-}
 
-function CostEstimateHero({ estimate, recalc, credits }: { estimate: PlanEstimate; recalc: boolean; credits?: number }) {
-  const { ai, search, total } = planEstimateSplit(estimate);
-  return (
-    <section aria-live="polite" aria-busy={recalc} className="rounded-2xl bg-linear-to-l from-[#073750] to-[#075f60] px-4 py-4 text-white shadow-sm sm:px-5">
-      {recalc ? (
-        <div className="flex min-h-20 items-center justify-center gap-2 text-sm font-bold">
-          <Loader2 className="animate-spin motion-reduce:animate-none" size={18} /> در حال محاسبهٔ هزینه…
-        </div>
-      ) : (
-        <div className="grid items-center gap-3 sm:grid-cols-2 sm:gap-6">
-          <div>
-            <p className="text-[12px] font-bold text-teal-100">برآورد هزینهٔ این کشف</p>
-            <p className="mt-1 text-start font-black tabular-nums">
-              {total > 0 ? <bdi dir="ltr" className="text-[30px] leading-tight">{fmtUsd(total)}</bdi> : "هزینهٔ دلاری ثبت نشده"}
-            </p>
-            <p className="mt-1 text-[10.5px] font-medium leading-5 text-teal-50 max-sm:hidden">
-              {estimate.basis === "history" ? "با توجه به مصرف قبلی و تعرفه‌ها" : "بر اساس تعرفه‌های موجود"}
-            </p>
-          </div>
-          <dl className="space-y-2 border-t border-white/20 pt-3 text-[11.5px] font-bold sm:border-s sm:border-t-0 sm:ps-5 sm:pt-0">
-            <div className="flex justify-between gap-2"><dt>هوش مصنوعی</dt><dd dir="ltr">{ai > 0 ? fmtUsd(ai) : "—"}</dd></div>
-            <div className="flex justify-between gap-2"><dt>جست‌وجوی وب</dt><dd dir="ltr">{search > 0 ? fmtUsd(search) : "—"}</dd></div>
-            {!!credits && <div className="text-[10.5px] text-teal-100">تا {faNum(credits)} اعتبار با احتساب تلاش مجدد</div>}
-          </dl>
-        </div>
-      )}
-    </section>
-  );
-}
 
 function SettingsSummaryRow({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -399,7 +342,6 @@ function CostStep({ plan, focusModels, starting, skippedAll, onClose, onBackToPh
   const [recalc, setRecalc] = useState(false);
   /** فقط یک ردیف مدل هم‌زمان باز است */
   const [editing, setEditing] = useState<"search" | "query" | "scoring" | null>(focusModels || plan.blockedModels?.length ? "search" : null);
-  const [higher, setHigher] = useState(false);
   const [failed, setFailed] = useState<ModelsPatch | null>(null);
   const count = plan.resultCount ?? RESULT_COUNT_DEFAULT;
   const change = async (patch: ModelsPatch) => {
@@ -408,23 +350,21 @@ function CostStep({ plan, focusModels, starting, skippedAll, onClose, onBackToPh
     setFailed(null);
     try {
       await onChangeModels(patch);
-      setHigher(false);
     } catch {
       setFailed(patch);
     } finally {
       setRecalc(false);
     }
   };
-  const hasChoice = !!e && e.usdTypical > 0 && e.usdMax > e.usdTypical + 0.00005;
-  const accepted = e && e.usdTypical > 0 ? (hasChoice && higher ? e.usdMax : e.usdTypical) : null;
+  const accepted = e && e.usdTypical > 0 ? e.usdTypical : null;
   const free = !e || e.usdTypical <= 0;
   const overCap = !free && plan.dailyCapRemainingUsd != null && e.usdMax > plan.dailyCapRemainingUsd;
   const creditsOver = plan.searchCredits != null && plan.searchCredits.remaining != null && plan.searchCredits.estimate > plan.searchCredits.remaining;
   const sources = plan.activeSources ? activeSourceChips(plan.activeSources) : [];
   return (
     <RequestModalLayout
-      title="تعداد سایت‌ها و بودجهٔ کشف"
-      subtitle="تعداد، هدف سایت‌های تازه در این اجراست. هزینه با تغییر تعداد به‌روز می‌شود."
+      title="تعداد سایت‌های جدید"
+      subtitle="سایت‌های تکراری در این تعداد محاسبه نمی‌شوند."
       icon={<CircleDollarSign size={20} />}
       onClose={onClose}
       footerClassName="max-sm:px-3 max-sm:py-2 max-sm:pb-[max(0.35rem,env(safe-area-inset-bottom))]"
@@ -449,10 +389,9 @@ function CostStep({ plan, focusModels, starting, skippedAll, onClose, onBackToPh
         <section className="space-y-2.5" aria-label="تعداد سایت‌های جدید">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h4 className="text-[13px] font-black text-navy-deep">چند سایت جدید پیدا کنیم؟</h4>
-            <Stepper value={count} min={RESULT_MIN} max={RESULT_MAX} step={1} label="تعداد نتیجه" disabled={recalc || starting} onChange={(n) => void change({ resultCount: n })} />
           </div>
-          <div className="grid grid-cols-4 gap-2">
-            {[15, 20, 25, 30, 35, 40, 45, 50].map((n) => (
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            {[15, 20, 30, 40].map((n) => (
               <button type="button" key={n} aria-pressed={count === n} disabled={recalc || starting}
                 onClick={() => { if (n !== count) void change({ resultCount: n }); }}
                 className={`min-h-10 rounded-xl border text-[12px] font-extrabold transition disabled:opacity-60 ${count === n ? "border-growth bg-growth/10 text-growth-deep ring-1 ring-growth" : "border-navy/12 bg-panel text-navy hover:bg-surface dark:border-navy/25"}`}>
@@ -460,7 +399,6 @@ function CostStep({ plan, focusModels, starting, skippedAll, onClose, onBackToPh
               </button>
             ))}
           </div>
-          <p className="text-[10.5px] font-bold leading-5 text-mist">با دکمه‌های کم و زیاد، بین ۱ تا ۵۰ سایت انتخاب کنید. سایت‌های تکراری شمرده نمی‌شوند.</p>
         </section>
       )}
       {failed && (
@@ -494,22 +432,6 @@ function CostStep({ plan, focusModels, starting, skippedAll, onClose, onBackToPh
         </ul>
       )}
 
-      {e && <CostEstimateHero estimate={e} recalc={recalc} credits={plan.searchCredits?.estimate} />}
-      {hasChoice && e && !recalc && (
-        <fieldset disabled={starting} className="min-w-0 space-y-2">
-          <legend className="text-[12px] font-black text-navy-deep">سقف بودجهٔ این اجرا</legend>
-          <div className="grid grid-cols-2 gap-2">
-            {[false, true].map((high) => (
-              <label key={String(high)} className={`flex cursor-pointer flex-wrap items-center gap-2 rounded-xl border px-3 py-2.5 text-[11.5px] font-bold ${higher === high ? "border-mint-deep bg-mint/5 text-mint-deep dark:text-rose-deep" : "border-navy/12 text-navy dark:border-navy/25"}`}>
-                <input type="radio" name="discovery-budget" checked={higher === high} onChange={() => setHigher(high)} className="accent-mint-deep" />
-                {high ? "سقف بیشتر" : "برآورد معمول"}
-                <bdi dir="ltr" className="ms-auto text-[13px] font-black">{fmtUsd(high ? e.usdMax : e.usdTypical)}</bdi>
-              </label>
-            ))}
-          </div>
-          <p className="text-[11px] font-medium leading-5 text-mist">سقف بیشتر برای تلاش‌های دوباره جا می‌گذارد. اگر بودجه تمام شود، ممکن است سایت‌های کمتری پیدا شود.</p>
-        </fieldset>
-      )}
       <details className="border-t border-navy/8 pt-3">
         <summary className="cursor-pointer text-[11.5px] font-extrabold text-navy">مراحل، منابع و عبارت‌های جست‌وجو</summary>
         <ModeRunPledge plan={plan} />
@@ -556,22 +478,6 @@ function CostStep({ plan, focusModels, starting, skippedAll, onClose, onBackToPh
 
       {!free && e && (
         <div className={`space-y-1 border-t border-navy/6 pt-2 ${recalc ? "pointer-events-none opacity-50" : ""}`}>
-          <details className="group border-b border-navy/6 py-2">
-            <summary className="flex cursor-pointer list-none items-center gap-2 py-1 text-[11.5px] font-extrabold text-navy">
-              <ChevronDown size={14} className="shrink-0 text-mist transition-transform group-open:rotate-180 motion-reduce:transition-none" />
-              جزئیات ردیف‌های هزینه
-            </summary>
-            <ul className="mt-2 space-y-1.5 text-[11px] font-bold">
-              {e.aiSummaryFa && <li className="leading-6 text-mist">{e.aiSummaryFa}</li>}
-              {e.items.map((it, index) => (
-                <li key={`${it.step}-${index}`} className="flex items-center gap-2">
-                  <span className="min-w-0 flex-1 break-words leading-5 text-navy">{it.label}{it.step.startsWith("ai_search:") || !it.model || it.model === "—" ? "" : <span className="ms-1 text-mist">· {shortModel(it.model)}</span>}</span>
-                  {it.calls > 1 && <span className="text-[10px] text-mist">{faNum(it.calls)}×</span>}
-                  <span className="shrink-0 tabular-nums text-navy-deep" dir="ltr">{fmtUsd(it.usd)}</span>
-                </li>
-              ))}
-            </ul>
-          </details>
 
           {plan.provider ? (
             <details className="group border-b border-navy/6 py-2">

@@ -44,7 +44,11 @@ export async function claimNextJob(db: Db): Promise<DiscoveryJob | null> {
 export async function claimNextEnrichmentJob(db: Db): Promise<DiscoveryJob | null> {
   const rows = await db.execute<{ id: number }>(sql`
     update discovery_jobs set status = 'running', heartbeat_at = now(), attempts = attempts + 1
-    where id = (select id from discovery_jobs where status = 'queued' and kind = 'candidate_enrichment' order by id for update skip locked limit 1)
+    where id = (select j.id from discovery_jobs j where j.status = 'queued' and j.kind = 'candidate_enrichment'
+      and not exists (select 1 from discovery_jobs prev
+        where prev.kind = j.kind and prev.checkpoint->>'candidateId' = j.checkpoint->>'candidateId'
+          and (prev.status = 'running' or (prev.status = 'queued' and prev.id < j.id)))
+      order by j.id for update of j skip locked limit 1)
     returning id`);
   if (!rows[0]) return null;
   const [job] = await db.select().from(discoveryJobs).where(eq(discoveryJobs.id, rows[0].id));

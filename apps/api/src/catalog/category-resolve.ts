@@ -1,6 +1,6 @@
 import { eq, sql } from "drizzle-orm";
 import { categories } from "../db/schema";
-import { squashKey } from "@triboon/shared";
+import { catalogKey as squashKey } from "@triboon/shared";
 import { fail, type AppDeps } from "../context";
 
 type DbConn = AppDeps["db"] | Parameters<Parameters<AppDeps["db"]["transaction"]>[0]>[0];
