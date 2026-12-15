@@ -33,6 +33,40 @@ export interface NeedFitDisplay {
   usesV3NeedFit: boolean;
 }
 
+/** دلیل امتیاز حلقهٔ «تطابق با نیاز» از همان معیارهایی که عدد را ساخته‌اند. */
+export function explainNeedFitScore(
+  discoveryScores: SeoDiscoveryScores | null | undefined,
+  legacyScore: number,
+  breakdown: BreakdownItem[] | null | undefined,
+): string {
+  const nf = discoveryScores?.scoreFamilies?.needFit;
+  if (nf && discoveryScores?.scoreFamilies?.scoringEngineVersion === "v3") {
+    if (nf.displayScore == null) {
+      return nf.status === "insufficient_evidence"
+        ? "شواهد تطابق برای یک عدد قابل‌نمایش کافی نیست. حلقه فقط وقتی نمایش داده می‌شود که پوشش معیارها به حد موتور برسد."
+        : "امتیاز تطابق هنوز قطعی نیست و به‌صورت عدد نهایی نشان داده نمی‌شود.";
+    }
+    const measured = nf.criteriaBreakdown.filter((c) => c.state === "measured" && (c.note || c.value != null));
+    const lines = [`این ${faNum(nf.displayScore)} تطابق تأمین‌کننده با همین نیاز است، نه امتیاز سئو.`];
+    if (nf.status === "provisional") lines.push("وضعیت شواهد موقت است؛ پوشش معیارها هنوز کامل نیست.");
+    if (!measured.length) lines.push("جزئیات تک‌تک معیارها در این نتیجه ذخیره نشده.");
+    else {
+      lines.push("معیارهایی که در عدد آمده‌اند:");
+      for (const c of measured.slice(0, 6)) {
+        const pct = c.value == null ? "" : faNum(Math.round(c.value <= 1 ? c.value * 100 : c.value));
+        const note = c.note?.trim();
+        lines.push(`${c.label}${pct ? ` ${pct} از ۱۰۰` : ""}${note ? ` — ${note.slice(0, 140)}` : ""}`);
+      }
+    }
+    return lines.join("\n");
+  }
+  const used = (breakdown ?? []).filter((b) => !b.skipped && b.mode !== "penalty" && (b.points > 0 || b.note));
+  const lines = [`این ${faNum(legacyScore)} امتیاز اولویت کشف برای همین نیاز است و از معیارهای پروفایل امتیازدهی همین اجرا آمده.`];
+  if (!used.length) lines.push("ریز معیارها برای این نتیجه ذخیره نشده.");
+  else for (const b of used.slice(0, 6)) lines.push(`${b.label}: ${b.note?.trim() ? b.note.trim().slice(0, 140) : `${faNum(b.points)} امتیاز`}`);
+  return lines.join("\n");
+}
+
 export function resolveNeedFitDisplay(
   discoveryScores: SeoDiscoveryScores | null | undefined,
   legacyOperationalScore: number,

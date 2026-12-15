@@ -17,12 +17,6 @@ const KIND_LABEL: Record<SeoDataKind, string> = {
   unavailable: "ناموجود",
 };
 
-const KIND_HINT: Record<SeoDataKind, string> = {
-  documented: "مستقیماً از HTML یا جست‌وجوی ثبت‌شده",
-  inferred: "برآورد سیستم؛ برای تصمیم نهایی بازبینی دستی توصیه می‌شود",
-  unavailable: "هنوز داده‌ای جمع نشده",
-};
-
 const KIND_CLASS: Record<SeoDataKind, string> = {
   documented: "text-navy/85",
   inferred: "text-vio/90",
@@ -56,9 +50,9 @@ function absoluteUrl(origin: string | null, pathOrUrl: string): string | null {
 
 function ExternalHref({ href, children, className }: { href: string; children: ReactNode; className?: string }) {
   return (
-    <a href={href} target="_blank" rel="noopener noreferrer" dir="ltr" className={`inline-flex max-w-full items-center gap-1 break-all text-vio hover:underline ${className ?? ""}`}>
-      <ExternalLink size={11} className="shrink-0 opacity-80" aria-hidden />
-      {children}
+    <a href={href} target="_blank" rel="noopener noreferrer" className={`inline-flex max-w-full items-center gap-1.5 text-[12.5px] font-bold text-vio hover:underline ${className ?? ""}`}>
+      <ExternalLink size={13} className="shrink-0 opacity-80" aria-hidden />
+      <span dir="ltr" className="min-w-0 break-all text-start">{children}</span>
     </a>
   );
 }
@@ -71,7 +65,7 @@ function PathLinkList({ origin, paths, emptyLabel }: { origin: string | null; pa
         const href = absoluteUrl(origin, path);
         const label = prettyPath(path);
         return (
-          <li key={path} className="text-[10px] font-extrabold">
+          <li key={path} className="text-[12px] font-bold leading-6">
             {href ? <ExternalHref href={href}>{label}</ExternalHref> : <span dir="ltr" className="break-all text-navy/85">{label}</span>}
           </li>
         );
@@ -82,20 +76,19 @@ function PathLinkList({ origin, paths, emptyLabel }: { origin: string | null; pa
 
 function Row({ label, field, children, hint, compact }: { label: string; field?: SeoField<unknown>; children?: ReactNode; hint?: string; compact?: boolean }) {
   const kind = field?.kind ?? "documented";
-  const note = field?.note?.trim() || hint || KIND_HINT[kind];
+  const note = field?.note?.trim() || hint;
+  const value = children ?? (field?.value != null && field.value !== "" ? String(field.value) : "—");
+  const repeated = typeof value === "string" && note === value;
   return (
-    <div className="border-b border-navy/5 py-1.5 text-[10px] sm:py-2 sm:text-[10.5px]">
-      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
-        <span className="font-bold text-mist">{label}</span>
-        <div className={`ms-auto min-w-0 max-w-[58%] text-left font-extrabold ${KIND_CLASS[kind]}`} dir="auto">
-          {children ?? (field?.value != null && field.value !== "" ? String(field.value) : "—")}
-        </div>
+    <div dir="rtl" className={compact ? "py-1.5 text-start" : "rounded-xl bg-surface/70 px-3.5 py-2.5 text-start"}>
+      <div className="flex flex-wrap items-center gap-1.5">
+        <span className="text-[11px] font-bold text-mist">{label}</span>
+        {!compact && kind !== "documented" && (
+          <span className={`rounded-full px-1.5 py-px text-[9px] font-extrabold ${kind === "inferred" ? "bg-vio/12 text-vio" : "bg-navy/8 text-mist"}`}>{KIND_LABEL[kind]}</span>
+        )}
       </div>
-      {!compact && note ? (
-        <p className="mt-0.5 text-[9px] font-bold leading-4 text-mist">
-          <span className="text-vio/80">[{KIND_LABEL[kind]}]</span> {note}
-        </p>
-      ) : null}
+      <div className={`mt-0.5 text-[13px] font-extrabold leading-7 ${KIND_CLASS[kind]}`}>{value}</div>
+      {!compact && note && !repeated ? <p className="mt-1 text-[11.5px] font-medium leading-6 text-mist">{note}</p> : null}
     </div>
   );
 }
@@ -119,7 +112,7 @@ function BrokenLinkCheckBlock({ check }: { check: SeoBrokenLinkCheckField }) {
     );
   }
   return (
-    <div className="space-y-2 rounded-xl border border-navy/8 bg-surface/40 px-3 py-2">
+    <div dir="rtl" className="space-y-2 text-start">
       {check.note && <p className="text-[9.5px] font-bold text-mist">{check.note}</p>}
       <Row label="نوع داده" field={{ value: "مستند", kind: check.kind }} hint="نتیجهٔ پروب مستقیم روی لینک‌های نمونه" />
       <Row label="زمان نمونه‌گیری" field={{ value: v.sampledAt, kind: check.kind }}>
@@ -134,11 +127,11 @@ function BrokenLinkCheckBlock({ check }: { check: SeoBrokenLinkCheckField }) {
       </Row>
       <p className="text-[9.5px] font-bold leading-4 text-mist">{v.sampleNote}</p>
       {v.probes.length > 0 && (
-        <ul className="space-y-2 text-[9.5px] font-bold text-navy/90">
+        <ul className="space-y-2 text-[12px] font-bold text-navy/90">
           {v.probes.map((p) => (
-            <li key={`${p.url}-${p.observedAt}`}>
+            <li key={`${p.url}-${p.observedAt}`} className="rounded-xl bg-surface/70 px-3 py-2">
               <ExternalHref href={p.url}>{prettyPath(p.url)}</ExternalHref>
-              <span className="mt-0.5 block text-[9px] font-bold text-mist" dir="rtl">
+              <span className="mt-0.5 block text-[11px] font-medium text-mist" dir="rtl">
                 {BROKEN_OUTCOME_LABEL[p.outcome]}
                 {p.httpStatus != null ? ` · HTTP ${faNum(p.httpStatus)}` : ""}
               </span>
@@ -155,8 +148,8 @@ function TechnicalEnhanceBlock({ enhance }: { enhance: SeoTechnicalEnhanceField 
   if (!v) return null;
   const redirectKind: SeoDataKind = v.redirectEvidence === "documented" ? "documented" : "unavailable";
   return (
-    <div className="mt-3 space-y-2 border-t border-navy/10 pt-3">
-      <p className="text-[10px] font-black text-mist">تحلیل تکمیلی سئوی تکنیکال</p>
+    <div dir="rtl" className="mt-3 space-y-2 border-t border-navy/10 pt-3 text-start">
+      <p className="text-[12px] font-black text-navy-deep">تحلیل تکمیلی</p>
       <Row label="اتصال امن (HTTPS)" field={{ value: v.finalHttps, kind: v.finalHttps == null ? "unavailable" : "documented" }}>
         {v.finalHttps === true ? "بله" : v.finalHttps === false ? "خیر" : "—"}
       </Row>
@@ -166,7 +159,7 @@ function TechnicalEnhanceBlock({ enhance }: { enhance: SeoTechnicalEnhanceField 
           : `${faNum(v.redirectCount)} پرش${v.redirectLoop ? " · حلقه" : ""}${v.redirectChainLong ? " · زنجیرهٔ طولانی" : ""}`}
       </Row>
       {redirectKind === "documented" && v.redirectHops.length > 1 && (
-        <ul className="text-[9.5px] font-bold leading-4 text-mist">
+        <ul className="space-y-1 text-[12px] font-medium leading-6 text-mist">
           {v.redirectHops.map((h, i) => (
             <li key={`${h.url}-${i}`}>
               {faNum(h.status)} → <ExternalHref href={h.url}>{prettyPath(h.url)}</ExternalHref>
@@ -200,7 +193,7 @@ function TechnicalEnhanceBlock({ enhance }: { enhance: SeoTechnicalEnhanceField 
         </Row>
       )}
       {v.issues.length > 0 && (
-        <ul className="space-y-1 text-[9.5px] font-bold text-gold-deep">
+        <ul className="space-y-1.5 text-[12px] font-bold leading-6 text-gold-deep">
           {v.issues.map((x) => (
             <li key={x.id}>• {x.message}</li>
           ))}
@@ -212,11 +205,11 @@ function TechnicalEnhanceBlock({ enhance }: { enhance: SeoTechnicalEnhanceField 
 
 function Section({ title, subtitle, children }: { title: string; subtitle?: string; children: ReactNode }) {
   return (
-    <div>
-      <h5 className="text-[10.5px] font-black text-navy-deep">{title}</h5>
-      {subtitle ? <p className="mt-0.5 text-[9.5px] font-bold leading-5 text-mist">{subtitle}</p> : null}
-      <div className="mt-1.5 rounded-xl border border-navy/8 bg-surface/40 px-3 py-1">{children}</div>
-    </div>
+    <section dir="rtl" className="text-start">
+      <h5 className="text-[12.5px] font-black text-navy-deep">{title}</h5>
+      {subtitle ? <p className="mt-0.5 text-[11.5px] font-medium leading-6 text-mist">{subtitle}</p> : null}
+      <div className="mt-2 space-y-2">{children}</div>
+    </section>
   );
 }
 
@@ -299,7 +292,7 @@ export function OpenPageScorePanel({
         )}
       </div>
       {!autoOnly ? <p className="text-[9.5px] font-bold leading-5 text-mist">از گراف عمومی وب — خودکار پر می‌شود.</p> : null}
-      <div className="rounded-xl border border-navy/8 bg-surface/40 px-3 py-1">
+      <div dir="rtl" className="space-y-2 text-start">
         {pending && (
           <p className="flex items-center gap-2 py-2 text-[10.5px] font-bold text-vio">
             <span className="size-3 animate-spin rounded-full border-2 border-vio/30 border-t-vio" aria-hidden />
@@ -398,18 +391,18 @@ export function SeoAnalysisPanel({
         ? "تیتر H1 در HTML دیده نشد — ممکن است با جاوااسکریپت ساخته شود."
         : undefined;
   return (
-    <div className="space-y-3">
-      {!part && !compact && <h4 className="text-[10.5px] font-black tracking-wide text-mist">تحلیل سئو</h4>}
+    <div dir="rtl" className="space-y-4 text-start">
+      {!part && !compact && <h4 className="text-[12px] font-black text-navy-deep">تحلیل سئو</h4>}
       {report.reason && <p className="text-[10px] font-bold text-gold-deep">{report.reason}</p>}
       {part !== "technical" && <Section title="سئوی داخلی" subtitle={compact ? undefined : "صفحهٔ اصلی در زمان کشف"}>
         <Row compact={compact} label="عنوان (Title)" field={report.internal.title} />
         <Row compact={compact} label="توضیح متا" field={report.internal.metaDescription} />
         <Row compact={compact} label="تیترهای صفحه" field={report.internal.headings} hint={headingsHint}>
           {h ? (
-            <span className="block text-left">
+            <span className="block space-y-1">
               <span className="block">H1: {h.h1.length ? h.h1.join(" · ") : "ندارد"}</span>
-              {h.h2.length > 0 && <span className="mt-1 block text-[10px] font-bold text-navy/80">H2 (نمونه): {h.h2.slice(0, 4).join(" · ")}</span>}
-              {h.h3Count ? <span className="mt-0.5 block text-[9.5px] text-mist">تعداد H3: {faNum(h.h3Count)}</span> : null}
+              {h.h2.length > 0 && <span className="block text-[11.5px] font-bold leading-5 text-navy/80">H2: {h.h2.slice(0, 4).join(" · ")}</span>}
+              {h.h3Count ? <span className="block text-[11px] font-medium text-mist">H3: {faNum(h.h3Count)}</span> : null}
             </span>
           ) : "—"}
         </Row>
@@ -594,7 +587,7 @@ export function SeoAnalysisPanel({
         ) : (
           <ul className="flex flex-wrap gap-1.5 py-2">
             {report.technologies.value!.map((t) => (
-              <li key={t.name} className="rounded-md bg-panel px-2 py-0.5 text-[10px] font-extrabold text-navy">
+              <li key={t.name} className="rounded-full bg-surface px-2.5 py-1 text-[11.5px] font-extrabold text-navy">
                 {t.name} <span className="text-mist">({t.category})</span>
               </li>
             ))}
@@ -608,8 +601,8 @@ export function SeoAnalysisPanel({
 
 function PathGroup({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div className="border-b border-navy/5 py-2 text-[10.5px]">
-      <p className="font-bold text-mist">{label}</p>
+    <div dir="rtl" className="rounded-xl bg-surface/70 px-3.5 py-2.5 text-start">
+      <p className="text-[11px] font-bold text-mist">{label}</p>
       {children}
     </div>
   );

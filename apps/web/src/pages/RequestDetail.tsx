@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useNavigate, useParams } from "react-router";
-import { Archive, ArchiveRestore, ArrowRight, GitMerge, LayoutGrid, Pencil, PhoneCall, Radar, CircleDot, CheckCircle2, Loader, XCircle, SearchX, Trash2, UserRound, UserRoundPlus } from "lucide-react";
+import { Archive, ArchiveRestore, ArrowRight, ClipboardList, GitMerge, LayoutGrid, Pencil, PhoneCall, Radar, CircleDot, CheckCircle2, Loader, Users, XCircle, SearchX, Trash2, UserRound, UserRoundPlus } from "lucide-react";
 import {
-  REQUEST_STATUSES, REQUEST_STATUS_LABELS, STAGES, faNum, fmtDate, fmtShort, fmtTime, fmtAgo, fmtFollowUp, formatRequestProgress, requestDiscoveryHref, stageById,
+  REQUEST_STATUSES, REQUEST_STATUS_LABELS, STAGES, faNum, fmtDate, fmtShort, fmtTime, fmtAgo, fmtFollowUp, formatRequestProgress, stageById,
   type RequestDetailDto, type RequestStatus, type TimelineItemDto,
 } from "@triboon/shared";
 import { api, ApiError } from "../lib/api";
@@ -11,7 +11,7 @@ import { assigneeSelectOptions, useAssignees } from "../lib/assignees";
 import { useCan } from "../lib/auth";
 import { useApp, usePageTitle } from "../lib/store";
 import { useConfirm } from "../components/ConfirmDialog";
-import { Avatar, Chip, colorFor, EmptyHint, HoverTip, Select } from "../components/ui";
+import { Avatar, Chip, colorFor, EmptyHint, HoverTip, Modal, QuietCard, Select } from "../components/ui";
 import { RequestDetailsCard, requestDetailsVisible, type RequestDetailsCardHandle } from "../components/RequestDetailsCard";
 import { NeedMoreInfo } from "../components/RequestExtras";
 import Discovery from "../components/Discovery";
@@ -39,6 +39,7 @@ export default function RequestDetailPage() {
   const assignees = useAssignees();
   const confirm = useConfirm();
   const detailsRef = useRef<RequestDetailsCardHandle>(null);
+  const [stageDock, setStageDock] = useState<HTMLDivElement | null>(null);
 
   const q = useQuery({ queryKey: ["requests", "detail", id], queryFn: () => api<RequestDetailDto>(`/requests/${id}`), retry: false });
   usePageTitle(q.data ? q.data.title : null);
@@ -47,6 +48,7 @@ export default function RequestDetailPage() {
     document.getElementById("discovery")?.scrollIntoView({ block: "start" });
   }, [location.hash, q.data]);
   const [showMinor, setShowMinor] = useState(false);
+  const [sheet, setSheet] = useState<"details" | "leads" | "history" | null>(null);
   const timeline = useQuery({ queryKey: ["requests", "timeline", id], queryFn: () => api<TimelineItemDto[]>(`/requests/${id}/timeline`), enabled: ops });
   const minorCount = (timeline.data ?? []).filter((t) => !t.important).length;
   const timelineShown = (timeline.data ?? []).filter((t) => showMinor || t.important);
@@ -135,13 +137,48 @@ export default function RequestDetailPage() {
     assign.mutate({ assigneeId: v, cascadeLeads });
   };
 
+  const progress = formatRequestProgress(r);
+  const jumpDiscovery = () => {
+    setSheet(null);
+    document.getElementById("discovery")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+  const historyCount = timeline.data?.length ?? 0;
+  const lastEvent = timeline.data?.[0];
+
   return (
     <div className="space-y-5">
       <button onClick={() => (window.history.length > 1 ? navigate(-1) : navigate("/request"))} className="flex items-center gap-1.5 text-[11.5px] font-extrabold text-mist hover:text-navy">
         <ArrowRight size={14} /> بازگشت
       </button>
 
-      <section className="glass rounded-3xl p-5">
+      <div className={`grid grid-cols-2 gap-2 ${ops ? "lg:grid-cols-4" : ""}`}>
+        <QuietCard
+          icon={<ClipboardList size={15} />}
+          title="مشخصات"
+          meta={[r.title, REQUEST_STATUS_LABELS[r.status]].join(" · ")}
+          onClick={() => setSheet("details")}
+        />
+        {ops && (
+          <QuietCard
+            icon={<Users size={15} />}
+            title="سرنخ‌ها"
+            meta={(r.discovery?.pendingCandidates ?? 0) > 0 ? `${faNum(cards.length)} سرنخ · ${faNum(r.discovery!.pendingCandidates)} پیشنهاد` : `${faNum(cards.length)} سرنخ · ${progress.label}`}
+            onClick={() => setSheet("leads")}
+          />
+        )}
+        {ops && (
+          <QuietCard
+            icon={<GitMerge size={15} />}
+            title="تاریخچه"
+            meta={timeline.isPending ? "…" : historyCount === 0 ? "رویدادی ثبت نشده" : lastEvent ? lastEvent.text : `${faNum(historyCount)} رویداد`}
+            onClick={() => setSheet("history")}
+          />
+        )}
+        {ops && <div ref={setStageDock} className="min-w-0 empty:hidden" />}
+      </div>
+
+      <Modal open={sheet === "details"} onClose={() => setSheet(null)} wide label="مشخصات نیاز">
+        <div className="pe-8">
         <div className="flex flex-wrap items-start gap-4">
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
@@ -190,7 +227,7 @@ export default function RequestDetailPage() {
             )}
             {ops && !r.archivedAt && (
               <HoverTip align="end" text="کشف تأمین‌کننده">
-                <a href="#discovery" aria-label="کشف تأمین‌کننده" className="grid size-9 place-items-center rounded-full bg-surface text-mist transition hover:bg-vio hover:text-ink"><Radar size={15} /></a>
+                <button type="button" onClick={jumpDiscovery} aria-label="کشف تأمین‌کننده" className="grid size-9 place-items-center rounded-full bg-surface text-mist transition hover:bg-vio hover:text-ink"><Radar size={15} /></button>
               </HoverTip>
             )}
             {canAssign && (
@@ -235,11 +272,12 @@ export default function RequestDetailPage() {
             />
           </div>
         )}
-      </section>
+        </div>
+      </Modal>
 
       {ops && (
-        <div className="grid gap-5 xl:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
-          <section className="glass rounded-3xl p-5">
+        <Modal open={sheet === "leads"} onClose={() => setSheet(null)} wide label="سرنخ‌ها">
+          <div className="pe-8">
             <h3 className="mb-3 text-[14px] font-black text-navy-deep">سرنخ‌ها <Chip tone="mist">{faNum(cards.length)}</Chip></h3>
             {cards.length === 0 && (
               <div className="space-y-3 py-4 text-center">
@@ -252,12 +290,12 @@ export default function RequestDetailPage() {
                 {r.status !== "done" && r.status !== "cancelled" && !r.archivedAt && (
                   <div className="flex flex-wrap items-center justify-center gap-2">
                     {(r.discovery?.pendingCandidates ?? 0) > 0 ? (
-                      <Link to={requestDiscoveryHref(r.id)} className="btn-triboon px-5 py-2.5 text-[12.5px]"><Radar size={15} /> مشاهده پیشنهادهای کشف‌شده ({faNum(r.discovery!.pendingCandidates)})</Link>
+                      <button type="button" onClick={jumpDiscovery} className="btn-triboon px-5 py-2.5 text-[12.5px]"><Radar size={15} /> مشاهده پیشنهادهای کشف‌شده ({faNum(r.discovery!.pendingCandidates)})</button>
                     ) : !(r.discovery?.discoveryRunning) && (
-                      <Link to={requestDiscoveryHref(r.id, { prepare: true })} className="btn-triboon px-5 py-2.5 text-[12.5px]"><Radar size={15} /> شروع کشف تأمین‌کننده</Link>
+                      <button type="button" onClick={jumpDiscovery} className="btn-triboon px-5 py-2.5 text-[12.5px]"><Radar size={15} /> شروع کشف تأمین‌کننده</button>
                     )}
                     {r.discovery?.discoveryRunning && (
-                      <Link to={requestDiscoveryHref(r.id)} className="btn-ghost px-4 py-2 text-[12px] font-extrabold text-vio"><Loader size={14} className="inline animate-spin" /> مشاهده پیشرفت کشف</Link>
+                      <button type="button" onClick={jumpDiscovery} className="btn-ghost px-4 py-2 text-[12px] font-extrabold text-vio"><Loader size={14} className="inline animate-spin" /> مشاهده پیشرفت کشف</button>
                     )}
                   </div>
                 )}
@@ -265,7 +303,7 @@ export default function RequestDetailPage() {
             )}
             {cards.length > 0 && (r.discovery?.pendingCandidates ?? 0) > 0 && !r.archivedAt && (
               <p className="mb-3 text-center">
-                <Link to={requestDiscoveryHref(r.id)} className="text-[11.5px] font-extrabold text-mint-deep underline">{faNum(r.discovery!.pendingCandidates)} پیشنهاد کشف دیگر در انتظار بررسی</Link>
+                <button type="button" onClick={jumpDiscovery} className="text-[11.5px] font-extrabold text-mint-deep underline">{faNum(r.discovery!.pendingCandidates)} پیشنهاد کشف دیگر در انتظار بررسی</button>
               </p>
             )}
             <div className="space-y-2">
@@ -273,7 +311,7 @@ export default function RequestDetailPage() {
                 const st = stageById(l.stage);
                 return (
                   <div key={l.id} className="light-inset flex flex-wrap items-center gap-2.5 rounded-2xl p-3">
-                    <button onClick={() => setOpenLead(l.id)} className="min-w-0 flex-1 text-start">
+                    <button onClick={() => { setSheet(null); setOpenLead(l.id); }} className="min-w-0 flex-1 text-start">
                       <div className="truncate text-right text-[12.5px] font-extrabold text-navy-deep" dir="auto">{l.supplierName}</div>
                       <div className="mt-0.5 flex items-center gap-1.5 text-[10.5px] font-bold text-mist">
                         <PhoneCall size={10} /> {faNum(l.calls)} تماس{l.lastCallAt && ` · آخرین ${fmtAgo(l.lastCallAt)}`}
@@ -290,9 +328,13 @@ export default function RequestDetailPage() {
                 );
               })}
             </div>
-          </section>
+          </div>
+        </Modal>
+      )}
 
-          <section className="glass rounded-3xl p-5">
+      {ops && (
+        <Modal open={sheet === "history"} onClose={() => setSheet(null)} wide label="تاریخچه">
+          <div className="pe-8">
             <div className="mb-3 flex items-center gap-2">
               <h3 className="flex items-center gap-1.5 text-[14px] font-black text-navy-deep"><GitMerge size={14} className="text-mint" /> تاریخچه</h3>
               {minorCount > 0 && (
@@ -312,13 +354,13 @@ export default function RequestDetailPage() {
                 </li>
               ))}
             </ol>
-          </section>
-        </div>
+          </div>
+        </Modal>
       )}
 
       {ops && r.id > 0 && (
         <section id="discovery" className="scroll-mt-24">
-          <Discovery lockedRequestId={r.id} />
+          <Discovery lockedRequestId={r.id} stageDock={stageDock} />
         </section>
       )}
     </div>

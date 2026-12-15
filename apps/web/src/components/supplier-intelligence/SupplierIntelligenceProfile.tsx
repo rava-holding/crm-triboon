@@ -11,7 +11,7 @@ import {
   confidencePercentLabel,
   type CandidateEnrichmentState,
   type EnrichmentCompletionPlan,
-  manualSeoGrades, SEO_ANALYSIS_PARTS, enrichmentSectionsForSeoParts,
+  manualSeoGrades, explainManualSeoGrade, explainManualSeoTotal, explainNeedFitScore, SEO_ANALYSIS_PARTS, enrichmentSectionsForSeoParts,
   faNum, formatPhone, type SupplierDetailDto,
   formatDiscoveryEngineFlagState,
   listPositiveProductEvidence,
@@ -105,20 +105,23 @@ function CollapsibleBlock({
   hint,
   children,
   defaultOpen = false,
+  quiet = false,
 }: {
   title: string;
   hint?: string;
   children: ReactNode;
   defaultOpen?: boolean;
+  /** بدون کادر دوم؛ برای گزارشی که خودش داخل یک کارت است */
+  quiet?: boolean;
 }) {
   return (
-    <details className="group rounded-2xl border border-navy/10 bg-panel" open={defaultOpen}>
-      <summary className="flex min-h-12 cursor-pointer list-none items-center gap-2 px-4 py-3 text-[13px] font-black text-navy-deep [&::-webkit-details-marker]:hidden">
+    <details className={quiet ? "group" : "group rounded-2xl border border-navy/10 bg-panel"} open={defaultOpen}>
+      <summary className={`flex cursor-pointer list-none items-center gap-2 [&::-webkit-details-marker]:hidden ${quiet ? "min-h-9 text-[12px] font-extrabold text-vio" : "min-h-12 px-4 py-3 text-[13px] font-black text-navy-deep"}`}>
         <span>{title}</span>
-        {hint ? <span className="text-xs font-medium text-mist">{hint}</span> : null}
-        <ChevronDown size={17} className="ms-auto shrink-0 text-mist transition-transform group-open:rotate-180" />
+        {hint ? <span className="text-[11px] font-medium text-mist">{hint}</span> : null}
+        <ChevronDown size={15} className="ms-auto shrink-0 text-mist transition-transform group-open:rotate-180" />
       </summary>
-      <div className="border-t border-navy/6 px-3 py-3">{children}</div>
+      <div className={quiet ? "pt-2" : "border-t border-navy/6 px-4 py-3"}>{children}</div>
     </details>
   );
 }
@@ -183,9 +186,12 @@ export function SupplierIntelligenceProfile({
   const [tab, setTab] = useState<TabId>(initialTab);
   const tabListId = useId();
   const tabs = TABS.filter((t) => t.id !== "seo" || kind === "web");
-  const seoTotal = manualSeoGrades(web?.seoAnalysis, web?.seoFacts, web?.seoSections).total;
+  const seoGrades = manualSeoGrades(web?.seoAnalysis, web?.seoFacts, web?.seoSections);
+  const seoTotal = seoGrades.total;
   const ds = web?.discoveryScores;
   const needFit = resolveNeedFitDisplay(ds, legacyScore);
+  const needFitWhy = explainNeedFitScore(ds, needFit.score ?? legacyScore, web?.breakdown ?? null);
+  const seoWhy = explainManualSeoTotal(web?.seoAnalysis, web?.seoFacts, web?.seoSections);
   const displayName = web?.name || internal?.name || domain || "تأمین‌کننده";
   const history = domain ? supplierContext?.historyByDomain[domain] : undefined;
   const matchedId = supplierId ?? history?.supplierId ?? null;
@@ -211,11 +217,11 @@ export function SupplierIntelligenceProfile({
           <div className="flex shrink-0 items-center gap-2 border-e border-navy/10 pe-2 sm:pe-4">
             <span className="hidden text-xs font-bold text-mist sm:block">تطابق با نیاز</span>
             {needFit.showRing && needFit.score != null
-              ? <div aria-label={`تطابق با نیاز ${needFit.label}`}><ScoreRing size={44} stroke={4} score={needFit.score} /></div>
+              ? <HoverTip text={needFitWhy} side="top" arrow><span className="inline-flex cursor-help" aria-label={`تطابق با نیاز ${needFit.label}`}><ScoreRing size={44} stroke={4} score={needFit.score} /></span></HoverTip>
               : <span className="max-w-20 text-center text-xs font-bold text-mist">{needFit.label}</span>}
           </div>
-          {seoTotal != null && <div className="flex shrink-0 items-center gap-1 text-xs font-bold text-mist" title="خارجی ۴۰٪، داخلی و تکنیکال هر کدام ۳۰٪">
-            سئو <ScoreRing size={40} stroke={4} score={seoTotal} />
+          {seoTotal != null && <div className="flex shrink-0 items-center gap-1 text-xs font-bold text-mist">
+            سئو <HoverTip text={seoWhy} side="top" arrow><span className="inline-flex cursor-help"><ScoreRing size={40} stroke={4} score={seoTotal} /></span></HoverTip>
           </div>}
           <DetailModeToggle />
           <button type="button" onClick={onClose} aria-label="بستن" className="grid size-9 shrink-0 place-items-center rounded-full bg-surface text-mist transition hover:text-navy">
@@ -468,7 +474,11 @@ export function SeoTab({ web, requestId }: { web: WebCandidateView; requestId?: 
               <div className="min-w-[8rem] flex-1">
                 <div className="flex flex-wrap items-center gap-2">
                   <h4 className="font-black text-navy-deep">{title}</h4>
-                  {grades[part] != null && <span className="text-xs font-black text-vio">امتیاز {faNum(grades[part]!)} از ۱۰۰</span>}
+                  {grades[part] != null && (
+                    <HoverTip text={explainManualSeoGrade(part, web.seoAnalysis, web.seoFacts)} side="top" arrow>
+                      <span className="cursor-help text-xs font-black text-vio">امتیاز {faNum(grades[part]!)} از ۱۰۰</span>
+                    </HoverTip>
+                  )}
                   <span className={`rounded-full px-2 py-1 text-[11px] font-bold ${complete ? "bg-growth/10 text-growth-deep" : failed ? "bg-gold/10 text-gold-deep" : "bg-surface text-mist"}`}>
                     {complete ? "تکمیل شد" : done ? "گزارش جزئی" : failed ? "ناموفق" : "بدون گزارش"}
                   </span>
@@ -485,7 +495,7 @@ export function SeoTab({ web, requestId }: { web: WebCandidateView; requestId?: 
                   {opr != null && <MetricBar label="Open PageRank" value={opr} max={10} />}
                   {ahrefsDr != null && <MetricBar label="Ahrefs DR" value={ahrefsDr} />}
                 </>}
-              <CollapsibleBlock title="مشاهدهٔ گزارش" hint={title}>
+              <CollapsibleBlock quiet title="مشاهدهٔ گزارش">
                 {part === "on_page" && state.on_page_seo?.status === "done" && web.seoAnalysis &&
                   <SeoAnalysisPanel report={web.seoAnalysis} siteDomain={web.domain} part={part} />}
                 {part === "technical" && <>
@@ -493,7 +503,7 @@ export function SeoTab({ web, requestId }: { web: WebCandidateView; requestId?: 
                   {state.broken_links?.status === "done" && <BrokenLinkCheckPanel field={web.brokenLinkCheck} autoOnly />}
                 </>}
                 {part === "off_page" && <>
-                  {state.backlink_evidence?.status === "done" && <div className="space-y-2 text-xs font-bold">
+                  {state.backlink_evidence?.status === "done" && <div className="space-y-3">
                     <p>{seoActivityLabel(act)}</p>
                     <BacklinkBlock web={web} />
                   </div>}
@@ -548,21 +558,21 @@ function relTypeLabel(rel?: string) {
 function BacklinkBlock({ web, compact }: { web: WebCandidateView; compact?: boolean }) {
   const samples = web.seoFacts?.samples ?? [];
   return (
-    <div className="text-xs font-bold text-navy/90">
+    <div dir="rtl" className="text-start text-[12.5px] font-medium leading-6 text-navy/90">
       {web.seoNote && !web.seoFacts && (
-        <p className="mb-2 text-xs font-bold text-gold-deep">{web.seoNote.includes("موقتاً") ? web.seoNote : web.seoNote}</p>
+        <p className="mb-2 text-xs font-bold text-gold-deep">{web.seoNote}</p>
       )}
       {samples.length > 0 && (
         <ul className="space-y-2">
           {samples.map((s) => (
-            <li key={`${s.host}:${s.url}`} className="rounded-lg bg-panel/60 px-2.5 py-2 leading-5">
+            <li key={`${s.host}:${s.url}`} className="rounded-xl bg-surface/70 px-3 py-2.5">
               <div className="flex flex-wrap items-center gap-1.5">
-                <span className="font-black text-navy-deep">{s.host}</span>
+                <span className="font-extrabold text-navy-deep">{s.host}</span>
                 <Chip tone={s.type === "reportage" ? "vio" : "mist"}>{s.type === "reportage" ? "رپورتاژ" : "لینک"}</Chip>
                 {!compact && <Chip tone="mist">{relTypeLabel(s.rel)}</Chip>}
               </div>
-              <a href={s.url} target="_blank" rel="noopener noreferrer" dir="ltr" className="mt-1 block break-all text-xs text-vio hover:underline">{s.url}</a>
-              {!compact && (s.anchorText != null && s.anchorText !== "") && <p className="mt-1 text-xs text-mist">لنگر: {s.anchorText}</p>}
+              <a href={s.url} target="_blank" rel="noopener noreferrer" dir="ltr" className="mt-1 block truncate text-[11.5px] text-vio hover:underline">{s.url}</a>
+              {!compact && (s.anchorText != null && s.anchorText !== "") && <p className="mt-1 text-[11.5px] leading-5 text-mist">لنگر: {s.anchorText}</p>}
             </li>
           ))}
         </ul>

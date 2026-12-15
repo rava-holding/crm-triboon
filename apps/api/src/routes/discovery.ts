@@ -741,6 +741,9 @@ export function discoveryRoutes(deps: AppDeps) {
       const runs = job ? await db.select({ source: discoverySourceRuns.source, ms: discoverySourceRuns.ms, found: discoverySourceRuns.found, error: discoverySourceRuns.error }).from(discoverySourceRuns).where(eq(discoverySourceRuns.jobId, job.id)).orderBy(discoverySourceRuns.id) : [];
       const candidates = await db.select().from(discoveryCandidates).where(and(eq(discoveryCandidates.requestId, requestId), inArray(discoveryCandidates.status, ["pending", "approved"])))
         .orderBy(desc(discoveryCandidates.score), discoveryCandidates.id);
+      // ذخیره‌شده‌ها از صف تأیید بیرون‌اند، ولی تحقیق و تحلیل سئوشان باید روی کارت همان دامنه بماند.
+      const savedCandidates = await db.select().from(discoveryCandidates).where(and(eq(discoveryCandidates.requestId, requestId), eq(discoveryCandidates.status, "saved")))
+        .orderBy(desc(discoveryCandidates.score), discoveryCandidates.id);
       // نتیجه‌هایی که قبلاً به پایپ‌لاین رفته‌اند حذف نمی‌شوند؛ با برچسب «اضافه شد» در فهرست می‌مانند
       // «در پایپ‌لاین»: نتیجه‌های تأییدشدهٔ کشف و هر تأمین‌کنندهٔ دارای سرنخ برای همین نیاز (حتی اگر از کشف نیامده باشد)
       const addedRows = await db.execute<{ id: string; name: string; domain: string; city: string | null; score: number; supplier_id: string | null; lead_id: string | null; lead_stage: string | null; lead_owner: string | null }>(sql`
@@ -774,11 +777,12 @@ export function discoveryRoutes(deps: AppDeps) {
         select supplier_id id from discovery_result_hides where request_id = ${requestId} and supplier_id is not null`)).map((r) => r.id));
       const visible = (domain: string) => !hideSet.has(domain);
       const visibleWeb = candidates.filter((x) => visible(x.domain));
+      const savedVis = savedCandidates.filter((x) => visible(x.domain));
       const candidatesVis = visibleWeb.filter((x) => x.status === "pending");
       const addedRowsVis = addedRows.filter((x) => visible(x.domain));
       const rejected = rejectedAll.filter((x) => visible(x.domain));
       const forQuery = await loadRequestForQuery(deps, requestId);
-      const allDomains = [...new Set([...candidatesVis, ...addedRowsVis, ...rejected].map((x) => x.domain))];
+      const allDomains = [...new Set([...candidatesVis, ...addedRowsVis, ...rejected, ...savedVis].map((x) => x.domain))];
       const internals = ((job?.checkpoint as { internals?: { name: string; domain: string; city: string | null }[] } | null)?.internals) ?? [];
       const cardDomains = [...new Set([...allDomains, ...hideSet, ...internals.map((i) => i.domain).filter(Boolean)])];
       const profiles = await loadProfiles(deps, cardDomains);
@@ -792,7 +796,7 @@ export function discoveryRoutes(deps: AppDeps) {
       }));
       const hidden = await listHiddenDiscoveryResults(db, requestId, shownName);
       // سابقهٔ تهاتر تأمین‌کننده‌های موجود (برای نشان تریبون / یکتانت / هر دو)
-      const exIds = visibleWeb.map((x) => x.existingSupplierId).filter((x): x is string => !!x);
+      const exIds = [...visibleWeb, ...savedVis].map((x) => x.existingSupplierId).filter((x): x is string => !!x);
       const barter = new Map<string, BarterOrg[]>();
       if (exIds.length) {
         const bw = await db.execute<{ id: string; tri: boolean; yek: boolean }>(sql`
@@ -818,6 +822,7 @@ export function discoveryRoutes(deps: AppDeps) {
       const supplierIdSet = new Set<string>();
       for (const x of added) if (x.supplierId) supplierIdSet.add(x.supplierId);
       for (const x of candidatesVis) if (x.existingSupplierId) supplierIdSet.add(x.existingSupplierId);
+      for (const x of savedVis) if (x.existingSupplierId) supplierIdSet.add(x.existingSupplierId);
       if (allDomains.length) {
         const byDom = await db.select({ id: suppliers.id, domain: suppliers.domain }).from(suppliers).where(inArray(suppliers.domain, allDomains));
         for (const s of byDom) supplierIdSet.add(s.id);
@@ -883,6 +888,7 @@ export function discoveryRoutes(deps: AppDeps) {
         added: added.map(x => ({ ...x, web: approved.get(x.id) })),
         rejected: rejected.map((x) => ({ ...x, name: shownName(x.domain, x.name) })), hidden, supplierContext, contactsByDomain,
         candidates: candidatesVis.map(candidateView),
+        saved: savedVis.map(candidateView),
       });
     })
 
