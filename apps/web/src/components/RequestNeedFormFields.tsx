@@ -1,3 +1,4 @@
+import { requestChoices } from "@triboon/shared";
 import { ChevronDown, ShoppingBag } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import {
@@ -140,9 +141,10 @@ export function RequestNeedFormFields({
   }));
   const catalog = useCatalogProducts();
   const term = normalizeFa(title.trim());
-  const variants = term.length >= 2 && !term.includes(" ") ? [...new Set([
+  const choices = requestChoices(term);
+  const variants = choices.length ? choices : term.length >= 2 && !term.includes(" ") ? [...new Set([
     ...(catalog.data ?? []).map(p => normalizeFa(p.name)).filter(name => name.startsWith(term + " ")),
-    ...(term === "جعبه" ? ["جعبه پیتزا", "جعبه مقوایی", "جعبه شیرینی", "جعبه هدیه"] : []),
+
   ])].slice(0, 5) : [];
   const dueChip = dueShortcuts.find((o) => o.date === dueDate)?.value ?? "";
 
@@ -193,7 +195,7 @@ export function RequestNeedFormFields({
                   <ProductPicker value={picked} onChange={onPickProducts} />
                   {variants.length > 0 && (
                     <div className="mt-2 space-y-2">
-                      <p className="text-xs leading-5 text-mist">عنوان کلی است. برای دقیق‌تر کردن آن، یک گزینه را بزنید.</p>
+                      <p className="text-xs leading-5 text-mist">{term.startsWith("گیفت") ? "گیفت کارت کدام سرویس را می‌خواهید؟" : "کدام نوع را می‌خواهید؟"} انتخاب کنید یا عنوان را دقیق‌تر بنویسید.</p>
                       <div className="flex flex-wrap gap-1.5">
                         {variants.map(name => <button key={name} type="button"
                           onMouseDown={e => e.preventDefault()}

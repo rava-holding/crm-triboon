@@ -115,6 +115,10 @@ export function relevantFallbackQueries(r: Pick<RequestForQuery, "title" | "prod
   const product = (r.product ?? "").trim();
   const core = title || product;
   if (!core) return [];
+  if (/^گیفت?[ ‌]*کارت/u.test(core)) {
+    return [core, "خرید " + core, "فروش " + core, "قیمت " + core, "فروشگاه آنلاین " + core,
+      "خرید عمده " + core + " با تحویل فوری", "تأمین " + core + " برای شرکت ها"].slice(0, count);
+  }
   const profile = inferNeedSearchProfile(r as RequestForQuery, r.purpose ?? r.kind);
   const roles = profile === "service"
     ? ["پیمانکار", "شرکت تخصصی", "مرکز تخصصی", "سفارش", "ارائه‌دهنده خدمات", "تیم متخصص"]
@@ -404,7 +408,9 @@ export async function suggestQueries(
       const effectiveModel = usage.model || model;
       const out = reply as { queries?: unknown; specific?: unknown; reason?: unknown };
       const rawList = Array.isArray(out.queries) ? out.queries.filter((q): q is string => typeof q === "string") : [];
-      const fresh = cleanGeneratedQueries(rawList);
+      const fresh = cleanGeneratedQueries(rawList).filter(q =>
+        !/چیست|کاربردهای|آموزش استفاده|راهنمای استفاده/u.test(q)
+        && (!/گیفت?[ ‌]*کارت/u.test(r.title) || !/پیمانکار|خدمات|شرکت تخصصی/u.test(q)));
       let queries = complement && existing.length
         ? mergeComplementQueries(existing, fresh)
         : fresh;

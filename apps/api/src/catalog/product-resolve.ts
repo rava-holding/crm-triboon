@@ -1,6 +1,6 @@
 import { eq, sql } from "drizzle-orm";
 import { productAliases, products } from "../db/schema";
-import { squashKey } from "@triboon/shared";
+import { catalogKey as squashKey } from "@triboon/shared";
 import { fail, type AppDeps } from "../context";
 import { categories } from "../db/schema";
 

@@ -13,6 +13,15 @@ const SOCIAL_LABELS: Record<string, string> = {
 export function CompanyProfile({ profile, requestId, discovery = false }: { profile: CompanyProfileDto; requestId?: number; discovery?: boolean }) {
   if (profile.status === "pending") return <p className="flex items-center gap-1.5 text-[11px] font-bold text-mist"><Loader2 size={12} className="animate-spin" /> در حال تحقیق دربارهٔ این شرکت…</p>;
   if (profile.status === "failed") return <FailedResearch profile={profile} requestId={requestId} />;
+  const unique = <T,>(rows: T[], key: (row: T) => string) => [...new Map(rows.map(row => [key(row), row])).values()];
+  const addr = (x: string) => x.replace(/[،,.\s‌-]/g, "");
+  profile = { ...profile,
+    phones: unique(profile.phones, p => p.replace(/[^0-9]/g, "").replace(/^98/, "0") || p),
+    emails: unique(profile.emails, e => e.trim().toLowerCase()),
+    socials: unique(profile.socials, s => s.url.trim().replace(/\/$/, "")),
+    addresses: unique(profile.addresses, a => (a.label ?? "") + addr(a.text)).filter(a =>
+      !profile.addresses.some(b => a.label === b.label && addr(a.text).length > 12 && addr(b.text).length > addr(a.text).length && addr(b.text).startsWith(addr(a.text)))),
+  };
   const empty = !profile.summary && !profile.phones.length && !profile.emails.length && !profile.socials.length && !profile.addresses.length;
   if (!discovery && empty) return <p className="text-[11px] font-bold text-mist">اطلاعاتی از این شرکت پیدا نشد.</p>;
   const { phoneSources, siteReviewed } = profile as CompanyProfileDto & { phoneSources?: Record<string, string>; siteReviewed?: boolean };

@@ -1,4 +1,4 @@
-import { scoresForSupplierCard, stampAnalysisExecutionOnRun } from "@triboon/shared";
+import { supplierBrand, scoresForSupplierCard, stampAnalysisExecutionOnRun } from "@triboon/shared";
 import { searchCreditsEstimate } from "../discovery/search-usage";
 import { plannedSearchCredits } from "../discovery/search-cost-plan";
 import { Hono } from "hono";
@@ -19,7 +19,7 @@ import { attachPreJobAiUsage, jobCostBreakdown } from "../discovery/job-cost";
 import { classifyCandidateOrigin, discoveryAllowsAutomaticSeo } from "@triboon/shared";
 import { countQuotaDiscoveryCandidates } from "../discovery/known";
 import { loadDiscoveryFeed } from "../discovery/feed";
-import { loadDiscoveryJobsContext } from "../discovery/job-history";
+import { discoveryRunsForRequest, loadDiscoveryJobsContext } from "../discovery/job-history";
 import { loadDiscoverySupplierContext } from "../discovery/supplier-context";
 import { searchModelProblems, sourcesAvailable, usableSources } from "../discovery/availability";
 import { isForeignDomain, isMarketplace } from "../discovery/sources";
@@ -735,10 +735,10 @@ export function discoveryRoutes(deps: AppDeps) {
     .get("/:requestId", async (c) => {
       const requestId = intParam(c.req.param("requestId"));
       if (!requestId) fail(404, "نیاز پیدا نشد");
-      const [job] = await db.select().from(discoveryJobs).where(eq(discoveryJobs.requestId, requestId)).orderBy(desc(discoveryJobs.id)).limit(1);
+      const [job] = await db.select().from(discoveryJobs).where(discoveryRunsForRequest(requestId)).orderBy(desc(discoveryJobs.id)).limit(1);
       const profileName = job?.profileId ? (await db.select({ n: scoringProfilesT.name }).from(scoringProfilesT).where(eq(scoringProfilesT.id, job.profileId)))[0]?.n ?? null : null;
       // نتیجهٔ هر منبع در آخرین کشف (برای کارت خطا و «کدام منبع چه کرد»)
-      const runs = job ? await db.select({ source: discoverySourceRuns.source, found: discoverySourceRuns.found, error: discoverySourceRuns.error }).from(discoverySourceRuns).where(eq(discoverySourceRuns.jobId, job.id)).orderBy(discoverySourceRuns.id) : [];
+      const runs = job ? await db.select({ source: discoverySourceRuns.source, ms: discoverySourceRuns.ms, found: discoverySourceRuns.found, error: discoverySourceRuns.error }).from(discoverySourceRuns).where(eq(discoverySourceRuns.jobId, job.id)).orderBy(discoverySourceRuns.id) : [];
       const candidates = await db.select().from(discoveryCandidates).where(and(eq(discoveryCandidates.requestId, requestId), inArray(discoveryCandidates.status, ["pending", "approved"])))
         .orderBy(desc(discoveryCandidates.score), discoveryCandidates.id);
       // نتیجه‌هایی که قبلاً به پایپ‌لاین رفته‌اند حذف نمی‌شوند؛ با برچسب «اضافه شد» در فهرست می‌مانند
@@ -837,7 +837,7 @@ export function discoveryRoutes(deps: AppDeps) {
         const runAt = runMeta?.finishedAt ?? runMeta?.startedAt ?? null;
         return {
           id: x.id, jobId: x.jobId, origin, runAt, runByName: runMeta?.startedByName ?? null,
-          name: shownName(x.domain, x.name), domain: x.domain, city: x.city, source: x.source, evidence: x.evidence, score: x.score, aiReason: x.aiReason, agentLog: x.agentLog,
+          name: shownName(x.domain, supplierBrand(x.name, x.domain, x.evidence)), domain: x.domain, city: x.city, source: x.source, evidence: x.evidence, score: x.score, aiReason: x.aiReason, agentLog: x.agentLog,
           seoSections: enrichment?.sections ?? {},
           foundBy: f.foundBy ?? [], dataSources: f.dataSources, evidenceReview: f.evidenceReview, seoFacts: f.seo ?? null, seoNote: f.seoNote ?? null, seoAnalysis: f.seoAnalysis ?? null, seoAnalysisNote: f.seoAnalysisNote ?? null, discoveryScores: scoresForSupplierCard(f.discoveryScores, enrichment), smartSalesRecommendation: f.smartSalesRecommendation ?? null, professionalSalesBrief: f.professionalSalesBrief ?? null, professionalSalesBriefSource: f.professionalSalesBriefSource ?? null, seoPanelAiReview: f.seoPanelAiReview ?? null,
           existing: !!x.existingSupplierId, barterWith: x.existingSupplierId ? barter.get(x.existingSupplierId) ?? [] : [], breakdown: x.breakdown ?? null, profile: profiles.get(x.domain) ?? null,
