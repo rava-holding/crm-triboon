@@ -43,7 +43,7 @@ import { attachAiAnswers, attachSiteText, buildFacts, rankAll, type RawCandidate
 import { asc } from "drizzle-orm";
 import { ARCHIVED_MSG } from "./requests";
 import { HTTPException } from "hono/http-exception";
-import { enrichMany, enrichTopCandidates, loadProfileNames, loadProfiles, syncProfileContacts } from "../discovery/enrich";
+import { enrichMany, loadProfileNames, loadProfiles, syncProfileContacts } from "../discovery/enrich";
 import { candidateEnrichmentRoutes } from "../discovery/candidate-enrichment/routes";
 import { loadBrokenLinkCheckFields, refreshBrokenLinkCheckForDomain } from "../scoring/seo-broken-links-service";
 import { opsEnabled, loadOpenPageScoreFields, refreshOpenPageScoreForDomain } from "../scoring/seo-open-page-score-service";
@@ -650,7 +650,6 @@ export function discoveryRoutes(deps: AppDeps) {
         await audit(tx, { actorId: c.var.user.id, action: "agent_submit", entity: "discovery", entityId: String(requestId), after: { client, submitted: body.candidates.length, accepted: ranked.length, queries: body.method.queries, profileId: profile.id } });
         return id!;
       });
-      await enrichTopCandidates(deps, ranked.map((r) => ({ domain: r.raw.domain, name: r.raw.name })), requestId).catch((e) => console.error(e));
       return c.json({ jobId, accepted: ranked.length, skipped: body.candidates.length - ranked.length, note: "کاندیدها در صف تأیید کارشناس قرار گرفتند" }, 201);
     })
 
@@ -787,7 +786,10 @@ export function discoveryRoutes(deps: AppDeps) {
       const cardDomains = [...new Set([...allDomains, ...hideSet, ...internals.map((i) => i.domain).filter(Boolean)])];
       const profiles = await loadProfiles(deps, cardDomains);
       const verifiedNames = await loadProfileNames(deps, allDomains);
-      const shownName = (domain: string, fallback: string) => verifiedNames.get(domain) ?? fallback;
+      const shownName = (domain: string, fallback: string) => {
+        const verified = verifiedNames.get(domain);
+        return verified && (/[آ-ی]/u.test(verified) || !/[آ-ی]/u.test(fallback)) ? verified : fallback;
+      };
       const quotaQueued = await countQuotaDiscoveryCandidates(db, requestId);
       const jobsCtx = await loadDiscoveryJobsContext(db, requestId);
       const added = addedRowsVis.map((x) => ({

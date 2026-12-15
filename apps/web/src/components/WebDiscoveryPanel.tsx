@@ -374,8 +374,8 @@ export function DiscoveryPanelDetails({
               ) : null}
             </p>
           ) : null}
-          {adaptive?.supplementMax != null && adaptive.supplementRound != null ? (
-            <p className="text-mist">جست‌وجوی تکمیلی: {faNum(adaptive.supplementRound)} از حداکثر {faNum(adaptive.supplementMax)} دور</p>
+          {adaptive?.supplementRound != null && adaptive.supplementRound > 0 ? (
+            <p className="text-mist">جست‌وجوی تکمیلی: {faNum(adaptive.supplementRound)} دور</p>
           ) : null}
           {discoveryPrimaryStopText(job) ? (
             <p className="text-navy/90">علت پایان: {discoveryPrimaryStopText(job)}</p>

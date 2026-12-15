@@ -1,3 +1,4 @@
+import { retryParts, sectionIssue } from "../analysisFeedback";
 import { useId, useState, type ReactNode } from "react";
 import { BarChart3, Building2, ChevronDown, ExternalLink, FileText, Gauge, History, X } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
@@ -463,13 +464,13 @@ export function SeoTab({ web, requestId }: { web: WebCandidateView; requestId?: 
     <div className="space-y-3">
       {SEO_ANALYSIS_PARTS.map((part) => {
         const { title, hint, icon: Icon } = PARTS[part];
-        const external = part === "off_page" && linksMeasured;
-        const results = external ? [{ status: "done", error: undefined }]
+        const external = part === "off_page" && linksMeasured && !retryParts(state).includes(part);
+        const results = external ? [{ status: "done" as const, error: undefined }]
           : enrichmentSectionsForSeoParts([part]).map((id) => state[id]);
-        const completed = results.filter((r) => r?.status === "done").length;
+        const completed = results.filter((r) => r?.status === "done" || (r?.status === "skipped" && r.fromCache)).length;
         const done = completed > 0;
-        const complete = done && completed === results.length;
-        const failed = results.find((r) => r?.status === "failed");
+        const complete = done && completed === results.length && !results.some(sectionIssue);
+        const failed = results.find(sectionIssue);
         return (
           <section key={part} aria-label={title} className="rounded-2xl border border-navy/10 bg-panel p-3.5">
             <div className="flex flex-wrap items-center gap-3">
@@ -488,7 +489,7 @@ export function SeoTab({ web, requestId }: { web: WebCandidateView; requestId?: 
                 </div>
                 <p className="text-xs font-medium leading-5 text-mist">{external ? "بک‌لینک و رپورتاژ بررسی شد" : hint}</p>
               </div>
-              {requestId && !external && <SeoAnalysisButton initialPart={part} requestId={requestId} candidateId={web.id} name={web.name} domain={web.domain} />}
+              {requestId && !external && <SeoAnalysisButton sections={state} initialPart={part} requestId={requestId} candidateId={web.id} name={web.name} domain={web.domain} />}
             </div>
             {failed && <p className="mt-2 text-xs font-bold text-gold-deep">{failed.error || "تحلیل انجام نشد. دوباره تلاش کنید."}</p>}
             {done && (

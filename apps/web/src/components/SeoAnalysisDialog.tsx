@@ -158,7 +158,7 @@ function Selection({ externalDone, picked, onPick, plan, start, lastAt, onViewSt
       <footer className="flex shrink-0 items-center gap-3 border-t border-navy/10 px-4 py-3 max-[360px]:gap-2 sm:px-6 sm:py-4">
         <button type="button" disabled={!canStart} className="btn-triboon dark:enabled:hover:bg-rose-700! dark:disabled:bg-surface! dark:disabled:text-mist! dark:disabled:opacity-100! min-h-11 flex-1 whitespace-nowrap px-2 text-[13px] sm:px-4 sm:text-sm" onClick={() => start.mutate()}>
           {start.isPending ? <Loader2 className="animate-spin motion-reduce:animate-none" size={18} /> : <ScanSearch size={18} />}
-          شروع تحلیل {picked.length > 0 && `(${faNum(picked.length)} بخش)`}
+          {start.error ? "تلاش مجدد" : "شروع تحلیل"} {picked.length > 0 && `(${faNum(picked.length)} بخش)`}
         </button>
         <button type="button" className="btn-ghost min-h-11 px-4 text-sm" onClick={onClose}>بستن</button>
       </footer>

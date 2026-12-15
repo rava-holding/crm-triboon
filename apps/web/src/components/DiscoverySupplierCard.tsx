@@ -1,3 +1,4 @@
+import { retryParts, incompleteProfile } from "./analysisFeedback";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ThumbsDown, ThumbsUp } from "lucide-react";
 import { api } from "../lib/api";
@@ -202,20 +203,20 @@ export function DiscoverySupplierCard({
           </div>
           <div className="min-w-0 space-y-0.5">
             <h3 className="text-sm font-black leading-6 text-navy-deep" title={name}>
-              {name}
+              {domain && domain === name ? "نام فروشگاه نامشخص" : name}
             </h3>
-            {domain && domain !== name && <bdi dir="ltr" title={domain} className="block truncate text-end text-xs font-medium text-mist">{domain}</bdi>}
+            {domain && <bdi dir="ltr" title={domain} className="block truncate text-end text-xs font-medium text-mist">{domain}</bdi>}
             {city && <span className="flex items-center gap-1 text-[11px] font-medium text-mist"><MapPin size={12} />{city}</span>}
           </div>
         </a>
 
         <div className="col-span-full min-w-0 empty:hidden @3xl:col-span-1 @3xl:col-start-4 @3xl:ps-2 @3xl:row-start-1">
           {web?.profile?.status === "done" && <span className="block text-[10px] text-mist">
-            تحقیق ثبت‌شده · {new Date(web.profile.updatedAt).toLocaleDateString("fa-IR", { timeZone: TEHRAN_TZ })}
+            {web.runAt && Date.parse(web.profile.updatedAt) < Date.parse(web.runAt) ? "تحقیق قبلی" : "تحقیق ثبت‌شده"} · {new Date(web.profile.updatedAt).toLocaleDateString("fa-IR", { timeZone: TEHRAN_TZ })}
           </span>}
           <Contact item={item} contact={contact} />
-          {web && requestId && domain && (!web.profile || web.profile.status === "failed") && (
-            <StartResearch key={domain} compact retry={web.profile?.status === "failed"} domain={domain} name={name} requestId={requestId} />
+          {web && requestId && domain && (!web.profile || web.profile.status === "failed" || incompleteProfile(web.profile)) && (
+            <StartResearch key={domain} compact retry={web.profile?.status === "failed" || incompleteProfile(web.profile)} domain={domain} name={name} requestId={requestId} />
           )}
         </div>
         <div className="col-span-full min-w-0 @3xl:col-span-1 @3xl:col-start-5 @3xl:row-start-1">
@@ -225,8 +226,8 @@ export function DiscoverySupplierCard({
         {web && requestId && (
           <div className="col-span-full flex items-center justify-between gap-1 border-t border-navy/8 pt-2.5 @3xl:col-span-1 @3xl:col-start-6 @3xl:row-start-1 @3xl:flex-col @3xl:border-0 @3xl:pt-0"
             onClick={(e) => e.stopPropagation()}>
-            <SeoAnalysisButton requestId={requestId} candidateId={web.id} name={name} domain={domain ?? ""}
-              externalDone={hasExternalSeoReport(web.seoFacts)} analyzedAt={web.seoAnalysis?.analyzedAt} onViewStored={onViewSeo}>
+            <SeoAnalysisButton sections={web.seoSections} requestId={requestId} candidateId={web.id} name={name} domain={domain ?? ""}
+              externalDone={hasExternalSeoReport(web.seoFacts) && !retryParts(web.seoSections).includes("off_page")} analyzedAt={web.seoAnalysis?.analyzedAt} onViewStored={onViewSeo}>
               <SeoStatus web={web} />
             </SeoAnalysisButton>
           </div>

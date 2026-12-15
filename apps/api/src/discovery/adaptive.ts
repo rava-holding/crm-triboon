@@ -56,7 +56,7 @@ export function complementCapForQuota(maxResults: number, userQueryCount: number
   return Math.max(0, Math.min(MAX_QUERIES - userQueryCount, table));
 }
 
-/** سقف مجاز دورهای تکمیلی (نه اجباری). */
+/** تخمین دورهای تکمیلی برای محاسبهٔ هزینه. */
 export function supplementRoundCap(maxResults: number): number {
   if (maxResults <= 10) return 4;
   if (maxResults <= 15) return 5;
@@ -289,8 +289,8 @@ export function pickNextSupplementPhrase(
   needProfile: NeedSearchProfile,
   gap: number,
 ): PickPhraseResult | null {
-  const list = [...yields.values()];
-  const keyOf = (p: string) => squashKey(p);
+  const tried = new Set([...triedKeys].map(p => squashKey(p)));
+  const list = [...yields.values()].filter(y => !tried.has(squashKey(y.phrase)));
   const untried = list.filter((y) => !y.triedMain && y.triedSupplement === 0);
   if (untried.length) {
     const eph = untried.filter((y) => y.ephemeral);
@@ -324,7 +324,7 @@ export function pickNextSupplementPhrase(
     .sort((a, b) => a.triedSupplement - b.triedSupplement);
   for (const y of low) {
     const alt = rewriteLowYieldPhrase(y.phrase, needProfile);
-    if (alt && !triedKeys.has(keyOf(alt))) {
+    if (alt && !tried.has(squashKey(alt)) && !list.some(x => squashKey(x.phrase) === squashKey(alt))) {
       y.rewriteTried = true;
       yields.set(alt, {
         phrase: alt,
