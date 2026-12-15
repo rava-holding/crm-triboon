@@ -49,6 +49,7 @@ export type RunDto = {
 type Action<T = unknown> = Pick<UseMutationResult<T, Error, void>, "isPending" | "isSuccess" | "error" | "mutate" | "data">;
 
 type Props = {
+  externalDone?: boolean;
   name: string;
   domain: string;
   lastAt?: string | null;
@@ -65,8 +66,9 @@ type Props = {
   onViewStored?: () => void;
 };
 
-function Selection({ picked, onPick, plan, start, lastAt, onViewStored, onClose }: Props) {
-  const all = picked.length === SEO_ANALYSIS_PARTS.length;
+function Selection({ externalDone, picked, onPick, plan, start, lastAt, onViewStored, onClose }: Props) {
+  const available = SEO_ANALYSIS_PARTS.filter(part => !externalDone || part !== "off_page");
+  const all = available.every(part => picked.includes(part));
   const data = plan.isSuccess && !plan.isFetching && picked.length ? plan.data : null;
   const todo = data?.sections.filter((s) => data.runSections.includes(s.id) && s.completeness !== "complete" && s.completeness !== "unavailable") ?? [];
   const canStart = !!data?.preview.canSubmit && !!todo.length && !data.activeRunId && !start.isPending;
@@ -90,13 +92,19 @@ function Selection({ picked, onPick, plan, start, lastAt, onViewStored, onClose 
           <div className="mb-2 flex items-center justify-between gap-2">
             <h3 className="text-sm font-black text-navy-deep">بخش‌های تحلیل</h3>
             <button type="button" className="min-h-8 text-xs font-extrabold text-vio hover:underline"
-              onClick={() => onPick(all ? [] : [...SEO_ANALYSIS_PARTS])}>
+              onClick={() => onPick(all ? [] : available)}>
               {all ? "لغو انتخاب همه" : "انتخاب همه"}
             </button>
           </div>
           <div className="space-y-2.5">
             {SEO_ANALYSIS_PARTS.map((part) => {
               const { title, hint, icon: Icon } = PARTS[part];
+              if (externalDone && part === "off_page") return (
+                <div key={part} className="flex items-center justify-between gap-2 rounded-2xl bg-growth/10 p-4 text-xs font-bold text-growth-deep">
+                  <span>✓ سئوی خارجی · بررسی شده</span>
+                  {onViewStored && <button type="button" className="min-h-9 underline" onClick={onViewStored}>مشاهدهٔ گزارش</button>}
+                </div>
+              );
               const checked = picked.includes(part);
               return (
                 <label key={part} className={`flex cursor-pointer items-center gap-3 rounded-2xl border p-3 transition-colors max-[360px]:gap-2 max-[360px]:p-2 has-focus-visible:ring-2 has-focus-visible:ring-vio sm:p-3.5 ${checked ? "border-growth/50 bg-growth/[0.045]" : "border-navy/15 hover:bg-surface/40"}`}>

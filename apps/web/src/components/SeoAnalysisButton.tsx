@@ -11,7 +11,7 @@ type StartResult = { jobId: number; skippedPaid: EnrichmentSectionId[]; reused?:
 const terminal = (status?: string) => status === "done" || status === "failed" || status === "cancelled";
 
 export function SeoAnalysisButton({
-  requestId, candidateId, name, domain, analyzedAt, onViewStored, children, initialPart,
+  requestId, candidateId, name, domain, analyzedAt, onViewStored, children, initialPart, externalDone,
 }: {
   requestId: number;
   candidateId: number;
@@ -21,6 +21,7 @@ export function SeoAnalysisButton({
   onViewStored?: () => void;
   children?: ReactNode;
   initialPart?: SeoAnalysisPart;
+  externalDone?: boolean;
 }) {
   const { toast } = useApp();
   const qc = useQueryClient();
@@ -96,7 +97,7 @@ export function SeoAnalysisButton({
     <>
       <button type="button" aria-haspopup="dialog" aria-expanded={open} aria-label={initialPart ? `تحلیل ${PARTS[initialPart].title}` : `تحلیل سئو برای ${name || domain}`}
         className="inline-flex min-h-9 w-28 items-center justify-center gap-1 whitespace-nowrap rounded-lg bg-vio/10 text-xs font-black text-vio transition-colors hover:bg-vio hover:text-ink"
-        onClick={() => { if (finished) configure(); if (initialPart) setPicked([initialPart]); setOpen(true); }}>
+        onClick={() => { if (finished) configure(); if (initialPart) setPicked([initialPart]); else if (externalDone) setPicked(["on_page", "technical"]); setOpen(true); }}>
         {running && status === "running" ? <Loader2 size={14} className="animate-spin motion-reduce:animate-none" /> : <Gauge size={14} />}
         {running && status === "queued" ? "در انتظار" : initialPart ? "تحلیل" : "تحلیل سئو"}
       </button>
@@ -106,7 +107,7 @@ export function SeoAnalysisButton({
         : children}
       {open && (
         <SeoAnalysisDialog
-          name={name} domain={domain}
+          externalDone={externalDone} name={name} domain={domain}
           lastAt={plan.data?.analyzedAt ?? analyzedAt}
           picked={picked} onPick={(parts) => { start.reset(); setPicked(parts); }}
           plan={plan} start={start}

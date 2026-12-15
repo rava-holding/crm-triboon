@@ -11,7 +11,7 @@ import {
   confidencePercentLabel,
   type CandidateEnrichmentState,
   type EnrichmentCompletionPlan,
-  manualSeoGrades, explainManualSeoGrade, explainManualSeoTotal, explainNeedFitScore, SEO_ANALYSIS_PARTS, enrichmentSectionsForSeoParts,
+  hasExternalSeoReport, manualSeoGrades, explainManualSeoGrade, explainManualSeoTotal, explainNeedFitScore, SEO_ANALYSIS_PARTS, enrichmentSectionsForSeoParts,
   faNum, formatPhone, type SupplierDetailDto,
   formatDiscoveryEngineFlagState,
   listPositiveProductEvidence,
@@ -455,6 +455,7 @@ function MetricBar({ label, value, max = 100, warning = false }: {
 
 export function SeoTab({ web, requestId }: { web: WebCandidateView; requestId?: number }) {
   const state = web.seoSections ?? {};
+  const linksMeasured = hasExternalSeoReport(web.seoFacts);
   const grades = manualSeoGrades(web.seoAnalysis, web.seoFacts, state);
   const act = seoActivityStatusFromLegacy({ seo: web.seoFacts ?? undefined, seoNote: web.seoNote });
   const { referringHosts, reportageHosts, opr, ahrefsDr } = web.seoFacts ?? {};
@@ -462,7 +463,9 @@ export function SeoTab({ web, requestId }: { web: WebCandidateView; requestId?: 
     <div className="space-y-3">
       {SEO_ANALYSIS_PARTS.map((part) => {
         const { title, hint, icon: Icon } = PARTS[part];
-        const results = enrichmentSectionsForSeoParts([part]).map((id) => state[id]);
+        const external = part === "off_page" && linksMeasured;
+        const results = external ? [{ status: "done", error: undefined }]
+          : enrichmentSectionsForSeoParts([part]).map((id) => state[id]);
         const completed = results.filter((r) => r?.status === "done").length;
         const done = completed > 0;
         const complete = done && completed === results.length;
@@ -480,18 +483,21 @@ export function SeoTab({ web, requestId }: { web: WebCandidateView; requestId?: 
                     </HoverTip>
                   )}
                   <span className={`rounded-full px-2 py-1 text-[11px] font-bold ${complete ? "bg-growth/10 text-growth-deep" : failed ? "bg-gold/10 text-gold-deep" : "bg-surface text-mist"}`}>
-                    {complete ? "تکمیل شد" : done ? "گزارش جزئی" : failed ? "ناموفق" : "بدون گزارش"}
+                    {complete ? "✓ تکمیل شد" : done ? "گزارش جزئی" : failed ? "ناموفق" : "بدون گزارش"}
                   </span>
                 </div>
-                <p className="text-xs font-medium leading-5 text-mist">{hint}</p>
+                <p className="text-xs font-medium leading-5 text-mist">{external ? "بک‌لینک و رپورتاژ بررسی شد" : hint}</p>
               </div>
-              {requestId && <SeoAnalysisButton initialPart={part} requestId={requestId} candidateId={web.id} name={web.name} domain={web.domain} />}
+              {requestId && !external && <SeoAnalysisButton initialPart={part} requestId={requestId} candidateId={web.id} name={web.name} domain={web.domain} />}
             </div>
             {failed && <p className="mt-2 text-xs font-bold text-gold-deep">{failed.error || "تحلیل انجام نشد. دوباره تلاش کنید."}</p>}
             {done && (
               <div className="mt-3 space-y-3">
-                <MetricBar label="بررسی‌های تکمیل‌شده" value={completed} max={results.length} />
-                {part === "off_page" && state.backlink_evidence?.status === "done" && <>
+                {external ? <div className="flex flex-wrap gap-3 text-xs font-bold text-navy">
+                  <span>{faNum(referringHosts!)} دامنهٔ ارجاع‌دهنده</span>
+                  <span>{faNum(reportageHosts!)} دامنهٔ رپورتاژ</span>
+                </div> : <MetricBar label="بررسی‌های تکمیل‌شده" value={completed} max={results.length} />}
+                {part === "off_page" && (external || state.backlink_evidence?.status === "done") && <>
                   {opr != null && <MetricBar label="Open PageRank" value={opr} max={10} />}
                   {ahrefsDr != null && <MetricBar label="Ahrefs DR" value={ahrefsDr} />}
                 </>}
@@ -503,7 +509,7 @@ export function SeoTab({ web, requestId }: { web: WebCandidateView; requestId?: 
                   {state.broken_links?.status === "done" && <BrokenLinkCheckPanel field={web.brokenLinkCheck} autoOnly />}
                 </>}
                 {part === "off_page" && <>
-                  {state.backlink_evidence?.status === "done" && <div className="space-y-3">
+                  {(external || state.backlink_evidence?.status === "done") && <div className="space-y-3">
                     <p>{seoActivityLabel(act)}</p>
                     <BacklinkBlock web={web} />
                   </div>}
@@ -516,15 +522,7 @@ export function SeoTab({ web, requestId }: { web: WebCandidateView; requestId?: 
           </section>
         );
       })}
-      <section className="rounded-2xl border border-navy/10 bg-surface/40 p-4">
-        <h4 className="font-black text-navy-deep">بک‌لینک و رپورتاژ آگهی</h4>
-        <p className="mt-1 text-xs font-bold leading-6 text-mist">بررسی اولیهٔ کشف · {seoActivityLabel(act)}</p>
-        {referringHosts != null && <div className="my-2 flex flex-wrap gap-3 text-xs font-bold text-navy">
-          <span>{faNum(referringHosts)} دامنهٔ ارجاع‌دهنده</span>
-          <span>{faNum(reportageHosts ?? 0)} دامنهٔ رپورتاژ</span>
-        </div>}
-        <BacklinkBlock web={web} compact />
-      </section>
+      {!linksMeasured && web.seoNote && <p className="text-xs font-bold text-gold-deep">گزارش سئوی خارجی کامل نشد · {web.seoNote}</p>}
       {web.seoPanelAiReview ? (
         <ProfileSection title="مرور هوشمند" subtitle="بر اساس شواهد همین اجرا" tone="success">
           <p className="text-[13px] font-medium leading-6 text-navy-deep">{web.seoPanelAiReview.summary}</p>

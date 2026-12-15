@@ -3,7 +3,7 @@ import { ThumbsDown, ThumbsUp } from "lucide-react";
 import { api } from "../lib/api";
 import { ArrowUpLeft, Ban, Building2, Check, History, EyeOff, ListChecks, Loader2, Mail, MapPin, Phone, Sparkles } from "lucide-react";
 import {
-  DISCOVERY_ORIGIN_CARD_LABEL, faNum, formatPhone, normalizePhone, resolveNeedFitDisplay, TEHRAN_TZ, type DiscoverySupplierHistorySummary,
+  hasExternalSeoReport, DISCOVERY_ORIGIN_CARD_LABEL, faNum, formatPhone, normalizePhone, resolveNeedFitDisplay, TEHRAN_TZ, type DiscoverySupplierHistorySummary,
   type BarterOrg, type CandidateDto, type CandidateOrigin, type CompanyProfileDto,
   type SeoAnalysisReport, type SeoDiscoveryScores, type SupplierEvidenceReview,
 } from "@triboon/shared";
@@ -30,6 +30,7 @@ type WebCand = {
   profile?: CompanyProfileDto | null;
   discoveryScores?: SeoDiscoveryScores | null;
   seoSections?: import("@triboon/shared").CandidateEnrichmentState["sections"];
+  seoFacts?: import("@triboon/shared").SeoFacts | null;
   seoNote?: string | null;
   seoAnalysis?: SeoAnalysisReport | null;
 };
@@ -46,6 +47,7 @@ function cardEvidence(item: SupplierItem) {
 
 function SeoStatus({ web }: { web: WebCand }) {
   const sections = web.seoSections;
+  if (hasExternalSeoReport(web.seoFacts)) return <Chip tone="growth">✓ سئوی خارجی</Chip>;
   if (sections && [sections.on_page_seo, sections.technical_seo, sections.open_page_score, sections.backlink_evidence, sections.broken_links].some((r) => r?.status === "done")) {
     return <Chip tone="growth">گزارش موجود</Chip>;
   }
@@ -224,7 +226,7 @@ export function DiscoverySupplierCard({
           <div className="col-span-full flex items-center justify-between gap-1 border-t border-navy/8 pt-2.5 @3xl:col-span-1 @3xl:col-start-6 @3xl:row-start-1 @3xl:flex-col @3xl:border-0 @3xl:pt-0"
             onClick={(e) => e.stopPropagation()}>
             <SeoAnalysisButton requestId={requestId} candidateId={web.id} name={name} domain={domain ?? ""}
-              analyzedAt={web.seoAnalysis?.analyzedAt} onViewStored={onViewSeo}>
+              externalDone={hasExternalSeoReport(web.seoFacts)} analyzedAt={web.seoAnalysis?.analyzedAt} onViewStored={onViewSeo}>
               <SeoStatus web={web} />
             </SeoAnalysisButton>
           </div>

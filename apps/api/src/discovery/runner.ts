@@ -1668,6 +1668,13 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
       });
       tracker.start("seo", `بک‌لینک و رپورتاژ اولیه · ${faNum(work.length)} تأمین‌کننده`);
       const r = await attachSeoFacts(deps, work.map((t) => ({
+        persist: async () => {
+          const patch = JSON.stringify({ seo: t.raw.seo, seoNote: t.raw.seoNote, seoActivityStatus: t.raw.seoActivityStatus });
+          await db.update(discoveryCandidates).set({
+            facts: sql`coalesce(${discoveryCandidates.facts}, '{}'::jsonb) || ${patch}::jsonb`,
+          }).where(and(eq(discoveryCandidates.jobId, jobId), eq(discoveryCandidates.domain, t.raw.domain),
+            sql`exists (select 1 from discovery_jobs where ${mine})`));
+        },
         domain: t.raw.domain, name: t.raw.name,
         set: (s) => { t.raw.seo = s; t.raw.seoNote = null; },
         fail: (why) => { t.raw.seoNote = why; },
@@ -1676,7 +1683,7 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
         jobId, requestId, searchDedupe,
         phase5: false,
         purpose: "discovery_backlink",
-        stageBudgetMs: discoverySeoStageBudgetMs(runExecSnap, work.length),
+
       });
       const counts = { total: r.total, ok: r.ok, budgetSkipped: r.budgetSkipped, failedCount: r.failed.length, cacheHits: r.cacheHits, withSignal: r.withSignal };
       if (signal.aborted) throw signal.reason;

@@ -466,14 +466,18 @@ export function compareDiscoveryBySalesOpportunity(a: DiscoverySortablePhase2, b
   if (sa !== sb) return sb - sa;
   return 0;
 }
-/** Only completed manual checks count. Discovery evidence alone cannot unlock an SEO grade. */
+/** Zero counts are measured results. Authority metrics alone do not prove a link search. */
+export function hasExternalSeoReport(facts?: SeoFacts | null): boolean {
+  return facts?.referringHosts != null && facts.reportageHosts != null;
+}
+
 export function manualSeoGrades(report: SeoAnalysisReport | null | undefined, facts: SeoFacts | null | undefined,
   sections: Partial<Record<string, { status: string } | undefined>> = {}) {
   const done = (...ids: string[]) => ids.every(id => sections[id]?.status === "done");
   const grade = (n: number | null) => n != null && Number.isFinite(n) ? Math.min(100, Math.max(1, Math.round(n))) : null;
   const on_page = done("on_page_seo") && report?.internal ? grade(scoreInternal(report)) : null;
   const technical = done("technical_seo", "broken_links") && report?.technical ? grade(scoreTechnical(report)) : null;
-  const off_page = done("backlink_evidence", "open_page_score")
+  const off_page = hasExternalSeoReport(facts) || done("backlink_evidence", "open_page_score")
     ? grade(report?.external ? scoreExternalComposite(report, facts) : scoreExternalFromSeoFacts(facts)) : null;
   const total = off_page && on_page && technical ? grade(0.4 * off_page + 0.3 * on_page + 0.3 * technical) : null;
   return { on_page, off_page, technical, total };
