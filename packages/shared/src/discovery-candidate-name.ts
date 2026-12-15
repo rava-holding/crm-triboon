@@ -33,7 +33,7 @@ export function supplierBrand(name: string, domain: string, title?: string | nul
   };
   const own = usable(name);
   if (own) return own;
-  const marked = (title ?? "").match(/【([^】]+)】\s*$/u)?.[1];
+  const marked = (name.match(/【([^】]+)】\s*$/u) ?? (title ?? "").match(/【([^】]+)】\s*$/u))?.[1];
   if (marked) {
     const brand = usable(marked);
     if (brand) return brand;

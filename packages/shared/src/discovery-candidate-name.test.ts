@@ -24,6 +24,7 @@ describe("supplierBrand", () => {
 
   it("uses a real brand shown after the product title", () => {
     expect(supplierBrand("nm-2.ir", "nm-2.ir", "خرید هیتر برقی | فروشگاه شقایق")).toBe("فروشگاه شقایق");
+    expect(supplierBrand("خرید گیفت کارت اپل【𝔾iftcard𝕊tore】", "giftcardstore.ir")).toBe("GiftcardStore");
   });
 
   it("falls back to the domain when nothing identifiable is present", () => {
