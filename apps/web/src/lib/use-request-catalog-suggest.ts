@@ -1,3 +1,4 @@
+import { requestChoices } from "@triboon/shared";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import type { RequestKind } from "@triboon/shared";
@@ -195,6 +196,7 @@ export function useRequestCatalogSuggest(opts: {
     const k = kindRef.current;
     if (t.length < MIN_SUGGEST_TITLE) return;
     clearDebounce();
+    if (!force && requestChoices(t).length) { dirty.current = false; return; }
     if (force) attemptRef.current = Math.min(20, attemptRef.current + 1);
     const key = `${t}\0${k}\0${attemptRef.current}\0${forceAi ? "ai" : "auto"}`;
     if (!force && key === lastSuggestedKey.current && (aiSnapshot.current || categoryProposal || proposal)) return;

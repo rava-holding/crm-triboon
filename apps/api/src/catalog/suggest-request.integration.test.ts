@@ -153,6 +153,15 @@ describe.skipIf(!url)("request smart suggest (phase 2)", () => {
     expect(aiCalls).toBe(1);
   });
 
+  it("clarifies a gift card and persists only a platform-specific digital product", async () => {
+    expect((await json(await suggest("گیفت کارت"))).uncertain).toBe(true);
+    const first = await json(await suggest("گیفت کارت اپل"));
+    expect(first.products.map((p: { name: string }) => p.name)).toEqual(["گیفت کارت اپل"]);
+    expect(first.categoryId).toBeTruthy();
+    clearSuggestCacheForTests();
+    expect((await json(await suggest("گیفت کارت اپل"))).products).toEqual(first.products);
+  });
+
   it("persists a distinct product and category despite a broad prefix match", async () => {
     aiReply = { products: [], newProduct: { name: "جعبه پیتزا", categoryId: null },
       newCategory: { name: "بسته بندی غذای گرم", parentId: null }, uncertain: false };

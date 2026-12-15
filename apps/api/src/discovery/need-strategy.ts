@@ -29,6 +29,7 @@ function corpus(req: RequestForQuery, purpose?: string | null): string {
 /** نوع نیاز را از متن و brief حدس می‌زند (قاعده‌محور، بدون مدل). */
 export function inferNeedSearchProfile(req: RequestForQuery, purpose?: string | null): NeedSearchProfile {
   const t = corpus(req, purpose);
+  if (/گیفت[ ‌]*کارت/u.test(req.title) && req.kind !== "service") return "goods";
   if (purpose === "service" || req.kind === "service" || /^(?:شرکت\s+|خدمات\s+)?(?:نصب|تعمیرات?|پشتیبانی|مشاوره|طراحی|اجرای?|سرویس)\s/u.test(req.title.trim())) return "service";
   if (WHOLESALE.test(t) || ORG.test(t)) return /سازمان|سازمانی|اداری|شرکت/u.test(t) ? "organizational" : "wholesale";
   if (MFG.test(t) && !/فروشگاه|فروش\s/u.test(t)) return "manufacturer";
