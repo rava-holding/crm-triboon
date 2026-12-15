@@ -1299,14 +1299,16 @@ function WebDiscovery({
   /** عبارت‌های تغییرکرده اول ذخیره می‌شوند تا همین اجرا و اجراهای بعد با آن‌ها باشد */
   const saveQueries = async () => { if (queryText.trim() !== savedQueries) await api(`/discovery/${requestId}/queries`, { method: "PUT", body: { queries: queryText.split("\n") } }); };
   const start = useMutation({
-    mutationFn: async (o: { force: boolean; acceptedUsd?: number | null }) => {
-      await saveQueries();
+    mutationFn: async (o: { force: boolean; acceptedUsd?: number | null; queries?: string[] }) => {
+      if (agentMode) await saveQueries();
+      const confirmedQueries = o.queries ?? queryText.split("\n").map(q => q.trim()).filter(Boolean);
       return api("/discovery/start", {
         method: "POST",
         body: {
           requestId,
           profileId,
           force: o.force,
+          ...(!agentMode && confirmedQueries.length ? { confirmedQueries } : {}),
           ...(queryModel ? { queryModel } : {}),
           ...modelsBody(),
           ...(o.acceptedUsd != null ? { acceptedUsd: o.acceptedUsd } : {}),
@@ -1326,6 +1328,15 @@ function WebDiscovery({
       return qc.invalidateQueries({ queryKey: ["discovery", requestId] });
     },
     onError: (e) => {
+      if (e instanceof ApiError && e.body?.alreadyRunning) {
+        setPlan(null);
+        setShortageOpen(false);
+        setContinueFromJobId(null);
+        setVague(null);
+        toast(e.message, "info");
+        void qc.invalidateQueries({ queryKey: ["discovery", requestId] });
+        return;
+      }
       // بین دیدن برآورد و شروع، هزینه خیلی بالا رفته: برآورد تازه را دوباره نشان می‌دهیم
       if (e instanceof ApiError && e.body?.needsConfirm && plan) { setPlan({ ...plan, vague: false, questions: [], needsConfirm: true, estimate: e.body.estimate as DiscoveryPlanDto["estimate"] }); toast("هزینهٔ احتمالی تغییر کرده؛ دوباره تأیید کنید", "info"); return; }
       setPlan(null);
@@ -1370,7 +1381,7 @@ function WebDiscovery({
       void qc.invalidateQueries({ queryKey: ["discovery", requestId] });
       if (p.querySource === "ai" && p.models?.query) setUsedModel(p.models.query);
       else setUsedModel(null);
-      if (!p.vague && !p.needsConfirm) start.mutate({ force: false });
+      if (!p.vague && !p.needsConfirm) start.mutate({ force: false, queries: p.queries });
       else {
         setPlan(p);
         setLastAiErrorDetail(p.querySource === "ai" ? null : (p.queryReasonDetail ?? null));
@@ -1630,7 +1641,7 @@ function WebDiscovery({
       if (p.queries?.length) setQueryText(p.queries.join("\n"));
       setQueryUsage((p as { queryUsage?: PhrasesCtl["queryUsage"] }).queryUsage ?? null);
       setShortageOpen(false);
-      if (!p.vague && !p.needsConfirm) start.mutate({ force: false });
+      if (!p.vague && !p.needsConfirm) start.mutate({ force: false, queries: p.queries });
       else setPlan(p);
     },
     onError: (e) => toast(e instanceof ApiError ? e.message : "آماده‌سازی تکمیل کسری ناموفق بود", "danger"),
@@ -1675,6 +1686,12 @@ function WebDiscovery({
         )}
       </header>
 
+      {queued && (
+        <p role="status" className="flex items-center gap-2 rounded-xl border border-vio/20 bg-vio/5 px-3 py-2 text-xs font-bold leading-6 text-navy-deep">
+          <CalendarClock className="shrink-0 text-vio" size={17} />
+          درخواست در صف ثبت شده و با آزاد شدن ظرفیت خودکار شروع می‌شود. می‌توانید این صفحه را ببندید.
+        </p>
+      )}
       <DiscoveryKpiGrid metrics={panelMetrics} />
       <QueryPhraseChips queries={q.data?.effectiveQueries ?? []} onEdit={() => setEditOpen(true)} />
 

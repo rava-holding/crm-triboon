@@ -31,7 +31,9 @@ export async function enqueueJob(db: Db, values: typeof discoveryJobs.$inferInse
 export async function claimNextJob(db: Db): Promise<DiscoveryJob | null> {
   const rows = await db.execute<{ id: number }>(sql`
     update discovery_jobs set status = 'running', heartbeat_at = now(), attempts = attempts + 1
-    where id = (select id from discovery_jobs where status = 'queued' and kind = 'builtin' order by id for update skip locked limit 1)
+    where id = (select id from discovery_jobs where status = 'queued' and kind = 'builtin'
+      and (checkpoint->>'preparing') is distinct from 'true'
+      order by id for update skip locked limit 1)
     returning id`);
   if (!rows[0]) return null;
   const [job] = await db.select().from(discoveryJobs).where(eq(discoveryJobs.id, rows[0].id));
@@ -54,6 +56,11 @@ export async function claimNextEnrichmentJob(db: Db): Promise<DiscoveryJob | nul
  * منبع‌هایی که پیش‌تر تمام شده‌اند در `checkpoint` هستند و دوباره اجرا نمی‌شوند.
  */
 export async function reclaimStaleJobs(db: Db): Promise<number> {
+  // A crash during preparation must never turn an unconfirmed quote into a runnable job.
+  await db.update(discoveryJobs).set({
+    status: "failed", finishedAt: new Date(), log: note("آماده‌سازی کشف ناتمام ماند. دوباره شروع کنید."),
+  }).where(and(eq(discoveryJobs.status, "queued"), eq(discoveryJobs.kind, "builtin"),
+    sql`${discoveryJobs.checkpoint}->>'preparing' = 'true' and ${discoveryJobs.startedAt} < now() - interval '10 minutes'`));
   const stale = sql`${discoveryJobs.status} = 'running' and coalesce(${discoveryJobs.heartbeatAt}, ${discoveryJobs.startedAt}) < now() - make_interval(secs => ${STALE_HEARTBEAT_MS / 1000})`;
   await db.update(discoveryJobs).set({ status: "cancelled", finishedAt: new Date(), log: note("کشف لغو شد") }).where(and(stale, eq(discoveryJobs.cancelRequested, true)));
   await db.update(discoveryJobs).set({ status: "failed", finishedAt: new Date(), log: note("کشف چند بار نیمه‌کاره ماند و متوقف شد؛ دوباره اجرا کنید") }).where(and(stale, sql`${discoveryJobs.attempts} >= ${MAX_ATTEMPTS}`));
