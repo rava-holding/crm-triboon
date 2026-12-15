@@ -21,16 +21,21 @@ import { jobSearchDedupeKey, type JobSearchDedupe } from "./job-search-dedupe";
 
 const SOCIAL = /(^|\.)(instagram|facebook|twitter|x|linkedin|youtube|aparat|telegram|t|wikipedia|pinterest|tiktok|google|bing)\.(com|org|ir|me|net)$/i;
 
-export interface WebHit { link: string; title: string }
+import { commercialResult } from "./commercial";
+export interface WebHit { link: string; title: string; snippet?: string }
 
 /** نتایج جست‌وجو → فروشگاه‌های کاندید (دامنهٔ یکتا، بدون شبکه‌های اجتماعی؛ بازارچه‌ها در runner حذف می‌شوند). */
 export function hitsToShops(hits: WebHit[], source: string, query?: string): FoundShop[] {
   const out = new Map<string, FoundShop>();
   for (const h of hits) {
     const domain = normalizeDomain(h.link);
-    if (!domain || SOCIAL.test(domain) || out.has(domain)) continue;
+    if (!domain || SOCIAL.test(domain)) continue;
+    const previous = out.get(domain);
+    const snippet = typeof h.snippet === "string" ? h.snippet.slice(0, 350) : "";
+    if (previous && (commercialResult(previous.evidence, previous.pageUrl, previous.snippet)
+        || !commercialResult(h.title, h.link, snippet))) continue;
     const rawTitle = h.title.replace(/\s+[-|–].*$/, "").trim() || domain;
-    out.set(domain, { pageUrl: /^https?:\/\//i.test(h.link) ? h.link : undefined, name: normalizeDiscoveryCandidateName(rawTitle, domain), city: null, domain, source, evidence: h.title.slice(0, 200), ...(query ? { queries: [query] } : {}) });
+    out.set(domain, { ...(snippet ? { snippet } : {}), pageUrl: /^https?:\/\//i.test(h.link) ? h.link : undefined, name: normalizeDiscoveryCandidateName(rawTitle, domain), city: null, domain, source, evidence: h.title.slice(0, 200), ...(query ? { queries: [query] } : {}) });
   }
   return [...out.values()];
 }

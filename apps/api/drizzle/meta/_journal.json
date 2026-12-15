@@ -505,6 +505,13 @@
       "when": 1797280800000,
       "tag": "0071_independent_seo_queue",
       "breakpoints": true
+    },
+    {
+      "idx": 72,
+      "version": "7",
+      "when": 1797367200000,
+      "tag": "0072_discovery_votes",
+      "breakpoints": true
     }
   ]
 }

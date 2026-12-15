@@ -1,5 +1,5 @@
-import { useMemo, useState } from "react";
-import { ChevronDown, ChevronLeft, History, Loader2, UserRound } from "lucide-react";
+import { useMemo } from "react";
+import { ChevronLeft, Loader2, UserRound } from "lucide-react";
 import { faNum, type DiscoveryActiveOwner, type DiscoveryJobHistoryItem } from "@triboon/shared";
 import { Chip } from "./ui";
 import { fmtPanelJalaliDateTime, parseJobInstant } from "./WebDiscoveryPanel";
@@ -51,7 +51,6 @@ export function DiscoveryHistoryPanel({
     }
     return [...people.values()];
   }, [history]);
-  const [open, setOpen] = useState(false);
   if (!sorted.length && !activeOwners.length) return null;
 
   return (
@@ -59,30 +58,12 @@ export function DiscoveryHistoryPanel({
       {activeOwners.length > 0 && <MotionOwners owners={activeOwners} />}
       {sorted.length > 0 && (
         <div className="rounded-lg border border-navy/8 bg-panel/25">
-          <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 px-2 py-1">
-            <button
-              type="button"
-              onClick={() => setOpen((v) => !v)}
-              aria-expanded={open}
-              className="flex min-w-0 flex-1 items-center gap-1 text-start text-[10px] font-black text-navy-deep hover:text-vio"
-            >
-              <ChevronDown
-                size={12}
-                className={`shrink-0 text-mist transition-transform duration-200 ${open ? "rotate-180" : ""}`}
-                aria-hidden
-              />
-              <History size={11} className="shrink-0 text-vio" aria-hidden />
-              کشف‌های این نیاز
-              <span className="font-bold text-mist">({faNum(sorted.length)})</span>
+          {selectedJobId != null && (
+            <button type="button" onClick={() => onSelectJob(null)} className="p-2 text-xs font-bold text-vio hover:underline">
+              همهٔ نتایج
             </button>
-            {open && selectedJobId != null && (
-              <button type="button" onClick={() => onSelectJob(null)} className="shrink-0 text-[9px] font-black text-vio hover:underline">
-                همهٔ نتایج
-              </button>
-            )}
-          </div>
-          {open ? (
-            <ul className="divide-y divide-navy/5 border-t border-navy/5">
+          )}
+          <ul className="divide-y divide-navy/5 border-t border-navy/5">
               {sorted.map((run) => (
                 <DiscoveryRunRow
                   key={run.id}
@@ -93,7 +74,6 @@ export function DiscoveryHistoryPanel({
                 />
               ))}
             </ul>
-          ) : null}
         </div>
       )}
     </section>
@@ -157,9 +137,8 @@ function DiscoveryRunRow({
           <span className={`min-w-0 flex-1 truncate text-[11px] font-black ${picked ? "text-vio" : "text-navy-deep"}`}>
             {runSummary(run)}
           </span>
-          <span className="hidden shrink-0 text-[9px] font-bold text-mist lg:inline">
-            {when}
-            <span className="mx-0.5 text-navy/15">·</span>
+          <span className="shrink-0 text-[11px] font-bold text-mist">
+            <span className="hidden lg:inline">{when} · </span>
             {who}
           </span>
           {picked ? (
