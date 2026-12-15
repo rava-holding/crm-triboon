@@ -41,7 +41,16 @@ export function DiscoveryHistoryPanel({
   onSelectJob: (jobId: number | null) => void;
   onOpenReport?: (jobId: number) => void;
 }) {
-  const sorted = useMemo(() => [...history].sort((a, b) => b.id - a.id), [history]);
+  const sorted = useMemo(() => {
+    const people = new Map<string, DiscoveryJobHistoryItem & { count: number }>();
+    for (const job of [...history].sort((a, b) => b.id - a.id)) {
+      if (!job.startedById || !job.startedByName) continue;
+      const previous = people.get(job.startedById);
+      if (previous) previous.count++;
+      else people.set(job.startedById, { ...job, count: 1 });
+    }
+    return [...people.values()];
+  }, [history]);
   const [open, setOpen] = useState(false);
   if (!sorted.length && !activeOwners.length) return null;
 
@@ -112,7 +121,7 @@ function DiscoveryRunRow({
   onSelect,
   onOpenReport,
 }: {
-  run: DiscoveryJobHistoryItem;
+  run: DiscoveryJobHistoryItem & { count: number };
   picked: boolean;
   onSelect: () => void;
   onOpenReport?: (jobId: number) => void;
@@ -120,7 +129,7 @@ function DiscoveryRunRow({
   const st = STATUS[run.status] ?? { label: run.status, tone: "mist" as const };
   const live = run.status === "running" || run.status === "queued" || run.status === "waiting_agent";
   const when = fmtRunWhen(run.finishedAt ?? run.startedAt);
-  const who = run.startedByName ?? "سیستم";
+  const who = run.startedByName + " · " + faNum(run.count) + " کشف";
   const showReport =
     onOpenReport && (run.status === "done" || run.status === "failed" || run.status === "cancelled");
 

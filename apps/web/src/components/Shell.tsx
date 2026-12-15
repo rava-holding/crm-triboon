@@ -416,8 +416,8 @@ function Finder({ shortcut = false }: { shortcut?: boolean }) {
     if (!shortcut) return;
     const h = (e: KeyboardEvent) => {
       const typing = e.target instanceof HTMLElement && !!e.target.closest("input, textarea, select, [contenteditable='true']");
-      if (e.key.toLowerCase() === "k" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); input.current?.focus(); input.current?.select(); setOpen(true); }
-      else if (e.key === "/" && !typing && !e.metaKey && !e.ctrlKey) { e.preventDefault(); input.current?.focus(); }
+      if (e.key.toLowerCase() === "k" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); input.current?.focus({ preventScroll: true }); input.current?.select(); setOpen(true); }
+      else if (e.key === "/" && !typing && !e.metaKey && !e.ctrlKey) { e.preventDefault(); input.current?.focus({ preventScroll: true }); }
     };
     window.addEventListener("keydown", h);
     return () => window.removeEventListener("keydown", h);
@@ -467,7 +467,12 @@ function Finder({ shortcut = false }: { shortcut?: boolean }) {
   return (
     <div ref={box} className="relative w-full md:w-72">
       <Search size={15} className="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 text-mist" />
-      <input ref={input} value={q} onChange={(e) => { setQ(e.target.value); setOpen(true); }} onFocus={() => setOpen(true)} onKeyDown={onKey}
+      <input ref={input} onMouseDown={e => {
+        if (e.button === 0 && document.activeElement !== e.currentTarget) {
+          e.preventDefault();
+          e.currentTarget.focus({ preventScroll: true });
+        }
+      }} value={q} onChange={(e) => { setQ(e.target.value); setOpen(true); }} onFocus={() => setOpen(true)} onKeyDown={onKey}
         role="combobox" aria-expanded={visible} aria-controls="finder-results" aria-autocomplete="list" aria-label="جست‌وجوی نیاز یا تأمین‌کننده"
         aria-activedescendant={visible && hits[active] ? `finder-${hits[active].key}` : undefined}
         placeholder={can("pipeline.work") ? "جست‌وجوی نیاز یا تأمین‌کننده…" : "جست‌وجوی نیاز…"} className={`field rounded-full! py-2! pr-10! text-[12px] ${shortcut ? "pl-14!" : ""}`} />

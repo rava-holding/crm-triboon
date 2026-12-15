@@ -61,6 +61,7 @@ export async function loadDiscoveryJobsContext(db: Db, requestId: number, limit 
     kind: j.kind,
     startedAt: j.startedAt.toISOString(),
     finishedAt: j.finishedAt?.toISOString() ?? null,
+    startedById: j.startedBy,
     startedByName: j.startedBy ? byUser.get(j.startedBy) ?? null : null,
     pendingCount: countByJob.get(j.id)?.pending ?? 0,
     pipelineCount: countByJob.get(j.id)?.approved ?? 0,

@@ -341,6 +341,7 @@ export interface CandidateDto {
 
 /** یک اجرای کشف در تاریخچهٔ نیاز */
 export interface DiscoveryJobHistoryItem {
+  startedById?: string | null;
   id: number;
   status: string;
   kind: string;

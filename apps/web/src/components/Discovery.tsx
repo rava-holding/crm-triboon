@@ -1092,7 +1092,7 @@ export interface WebState {
   internals?: { name: string; domain: string; city: string | null }[];
   job: {
     id: number; kind: string; status: "queued" | "running" | "done" | "failed" | "waiting_agent" | "cancelled"; query: string; log: string[]; aiScored: boolean; profileName: string | null;
-    estimate: { usdTypical?: number } | null; costUsd: number | null; cost?: JobCostDetail | null; runs?: { source: string; found: number; error: string | null }[];
+    estimate: { usdTypical?: number } | null; costUsd: number | null; cost?: JobCostDetail | null; runs?: { source: string; ms?: number | null; found: number; error: string | null }[];
     planned?: string[]; progress?: JobProgress | null; partialRun?: boolean; partialReason?: string | null;
     startedAt: string; finishedAt: string | null; startedByName?: string | null;
     extras?: { extraQueries?: string[]; fetchSites?: boolean; discoveryRun?: { goal?: DiscoveryGoalId; goalLabel?: string; rankBy?: string } | null } | null;
@@ -1168,6 +1168,17 @@ function FailureCard({ job, onFix, onEditPhrases }: { job: NonNullable<WebState[
   const failed = runs.filter((r) => r.error);
   const found = runs.reduce((n, r) => n + r.found, 0);
   if (!failed.length && (found > 0 || !runs.length)) return null;
+  const outcome = job.progress?.outcome;
+  const reason = (r: typeof failed[number]) => {
+    const label = /timeout|timed out|مهلت/i.test(r.error ?? "") ? "پاسخ منبع در زمان مجاز دریافت نشد" : failReason(r.error!);
+    return label + (r.ms ? " · " + faNum(Math.ceil(r.ms / 1000)) + " ثانیه" : "");
+  };
+  if (job.status === "done" && outcome && outcome.requested > 0 && outcome.saved >= outcome.requested) {
+    return failed.length ? <details className="rounded-xl bg-gold/10 px-4 py-2 text-xs leading-6 text-gold-deep">
+      <summary className="cursor-pointer">هر {faNum(outcome.saved)} سایت ذخیره شد. برخی منابع جست‌وجو پاسخ کامل ندادند.</summary>
+      {failed.map(r => <p key={r.source}>{sourceLabel(r.source)} · {reason(r)}</p>)}
+    </details> : null;
+  }
   const aiFailed = failed.some((r) => r.source.startsWith("ai:"));
   const all = failed.length === runs.length;
   return (
@@ -1176,7 +1187,7 @@ function FailureCard({ job, onFix, onEditPhrases }: { job: NonNullable<WebState[
         {!failed.length ? "هیچ تأمین‌کننده‌ای پیدا نشد" : all ? "کشف نتیجه‌ای نداشت؛ همهٔ منبع‌های جست‌وجو خطا دادند" : "بعضی منبع‌ها خطا دادند"}</p>
       {failed.length > 0 ? (
         <ul className="space-y-1 text-[11.5px] font-bold leading-5 text-navy">
-          {failed.map((r) => <li key={r.source}>• <b>{sourceLabel(r.source)}</b>: {failReason(r.error!)}</li>)}
+          {failed.map((r) => <li key={r.source}>• <b>{sourceLabel(r.source)}</b>: {reason(r)}</li>)}
         </ul>
       ) : <p className="text-[11.5px] font-bold leading-5 text-navy">منبع‌ها جواب دادند ولی تأمین‌کننده‌ای نیاوردند؛ عبارت‌های جست‌وجو را دقیق‌تر یا متنوع‌تر کنید.</p>}
       <div className="flex flex-wrap items-center gap-2 pt-1">
