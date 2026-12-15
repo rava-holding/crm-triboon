@@ -18,7 +18,7 @@ export interface CandidateRow {
   existingSupplierId: string | null;
 }
 
-async function assertRequestDiscoveryVisible(deps: AppDeps, user: AppEnv["Variables"]["user"], requestId: number) {
+export async function assertRequestDiscoveryVisible(deps: AppDeps, user: AppEnv["Variables"]["user"], requestId: number) {
   const [row] = await deps.db.select({ organizationId: barterRequests.organizationId }).from(barterRequests).where(eq(barterRequests.id, requestId));
   if (!row) fail(404, "نیاز پیدا نشد");
   if (!can(user.role, "pipeline.work") && row.organizationId !== user.organizationId) fail(404, "نیاز پیدا نشد");

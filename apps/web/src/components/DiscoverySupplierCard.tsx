@@ -1,3 +1,6 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { ThumbsDown, ThumbsUp } from "lucide-react";
+import { api } from "../lib/api";
 import { ArrowUpLeft, Ban, Building2, Check, History, EyeOff, ListChecks, Loader2, Mail, MapPin, Phone, Sparkles } from "lucide-react";
 import {
   DISCOVERY_ORIGIN_CARD_LABEL, faNum, formatPhone, normalizePhone, resolveNeedFitDisplay, TEHRAN_TZ, type DiscoverySupplierHistorySummary,
@@ -248,9 +251,51 @@ export function DiscoverySupplierCard({
               فرصت فروش · {faNum(opportunity)} از ۱۰۰
             </span>
           )}
+          {web && requestId && <DiscoveryVote requestId={requestId} candidateId={web.id} />}
           <LastDiscovery history={history} web={web} />
         </div>
       </div>
     </article>
+  );
+}
+
+
+type Vote = { vote: number; reason?: string | null };
+
+function DiscoveryVote({ requestId, candidateId }: { requestId: number; candidateId: number }) {
+  const qc = useQueryClient();
+  const key = ["discovery-votes", requestId];
+  const votes = useQuery({
+    queryKey: key, staleTime: 60_000,
+    queryFn: () => api<Record<number, Vote>>(`/discovery/${requestId}/votes`),
+  });
+  const selected = votes.data?.[candidateId];
+  const save = useMutation({
+    mutationFn: (body: Vote) => api(`/discovery/${requestId}/candidates/${candidateId}/vote`, { method: "POST", body }),
+    onSuccess: (_, body) => qc.setQueryData<Record<number, Vote>>(key, old => ({ ...old, [candidateId]: body })),
+  });
+  const disabled = save.isPending || !votes.data;
+  return (
+    <div role="group" aria-label="ارتباط نتیجه با نیاز" className="flex flex-wrap items-center gap-1 text-xs text-mist"
+      onClick={e => e.stopPropagation()}>
+      {([1, -1] as const).map(value => {
+        const active = selected?.vote === value;
+        const Icon = value === 1 ? ThumbsUp : ThumbsDown;
+        const label = value === 1 ? "مرتبط" : "نامرتبط";
+        return <button type="button" key={value} title={label} aria-label={label} aria-pressed={active}
+          disabled={disabled} onClick={() => save.mutate({ vote: active ? 0 : value })}
+          className={`grid size-9 place-items-center rounded-full hover:bg-surface focus-visible:ring-2 disabled:opacity-50 ${active ? value === 1 ? "bg-growth/15 text-growth-deep" : "bg-rose/15 text-rose-deep" : ""}`}>
+          <Icon size={16} fill={active ? "currentColor" : "none"} />
+        </button>;
+      })}
+      {selected?.vote === -1 && <select aria-label="دلیل نامرتبط بودن" disabled={disabled}
+        className="max-w-36 rounded-lg bg-surface p-1.5" value={selected.reason ?? ""}
+        onChange={e => save.mutate({ vote: -1, reason: e.target.value })}>
+        <option value="">دلیل اختیاری</option>
+        <option>محصول را ندارد</option><option>مقاله یا آموزش</option><option>واسطه است</option><option>سایت غیرفعال</option>
+      </select>}
+      {votes.isError && <button type="button" onClick={() => void votes.refetch()}>دریافت دوبارهٔ رأی</button>}
+      {save.isError && <span role="alert">رأی ثبت نشد، دوباره تلاش کنید.</span>}
+    </div>
   );
 }

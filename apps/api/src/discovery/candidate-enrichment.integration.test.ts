@@ -303,6 +303,20 @@ describe.skipIf(!url)("candidate enrichment integration", () => {
     }
   });
 
+  it("stores, changes and clears one vote per user and checks request membership", async () => {
+    const vote = (value: number, id = reqId) => call(`/discovery/${id}/candidates/${candId}/vote`, {
+      method: "POST", cookie: admin, body: { vote: value },
+    });
+    const read = async () => json(await call(`/discovery/${reqId}/votes`, { cookie: admin }));
+    expect((await vote(1, reqId + 9999)).status).toBe(404);
+    expect((await vote(1)).status).toBe(200);
+    expect(await read()).toMatchObject({ [candId]: { vote: 1 } });
+    expect((await vote(-1)).status).toBe(200);
+    expect(await read()).toMatchObject({ [candId]: { vote: -1 } });
+    expect((await vote(0)).status).toBe(200);
+    expect(await read()).toEqual({});
+  });
+
   it("requeues stale enrichment worker job under max attempts", async () => {
     await drainActiveEnrichment();
     const [stale] = await db.insert(discoveryJobs).values({
