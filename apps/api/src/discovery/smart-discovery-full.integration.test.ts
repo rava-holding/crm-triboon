@@ -163,7 +163,16 @@ describe.skipIf(!url)("smart discovery full run (mock provider)", () => {
     enrichCalls = 0;
     companyCalls = 0;
     const progressSpy = vi.spyOn(ProgressTracker.prototype, "recordFinalized");
-    const evidenceSpy = vi.spyOn(await import("../scoring/seo"), "attachSeoFacts");
+    const seo = await import("../scoring/seo");
+    const attach = seo.attachSeoFacts;
+    const checkpoints: string[] = [];
+    const evidenceSpy = vi.spyOn(seo, "attachSeoFacts").mockImplementation(async (deps, items, signal, progress, meta) => {
+      const result = await attach(deps, items, signal, progress, { ...meta, stageBudgetMs: 1 });
+      // Inspect the DB before the runner can rescore or write the final batch.
+      const saved = await db.select().from(discoveryCandidates).where(eq(discoveryCandidates.jobId, meta!.jobId!));
+      for (const row of saved) if ((row.facts as {seo?: {referringHosts?: number}})?.seo?.referringHosts != null) checkpoints.push(row.domain);
+      return result;
+    });
     const maxResults = 7;
     const { id: requestId } = await json(await req("/api/requests", { method: "POST", cookie: admin, body: { title: "جعبه پیتزا عمده", kind: "goods" } })) as { id: number };
 
@@ -206,6 +215,7 @@ describe.skipIf(!url)("smart discovery full run (mock provider)", () => {
     const domains = new Set(candidates.map((c) => c.domain));
     expect(domains.size).toBe(saved);
     expect(saved).toBe(7);
+    expect(new Set(checkpoints)).toEqual(domains);
     expect(publisherAttempts).toBeGreaterThan(saved);
     expect((state?.job as { progress: { stages: { seo: { outcome: string } } } }).progress.stages.seo.outcome).toBe("complete");
     expect(progressSpy.mock.calls.filter(([rows]) => rows.length).map(([rows]) => rows.length)).toEqual(Array(7).fill(1));

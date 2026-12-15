@@ -1168,6 +1168,16 @@ function FailureCard({ job, onFix, onEditPhrases }: { job: NonNullable<WebState[
       {failed.map(r => <p key={r.source}>{sourceLabel(r.source)} · {reason(r)}</p>)}
     </details> : null;
   }
+  if (job.status === "done" && outcome && outcome.saved > 0 && outcome.saved < outcome.requested
+      && failed.length && failed.every(r => /timeout|timed out|مهلت/i.test(r.error ?? ""))) {
+    return <details className="rounded-xl bg-gold/10 px-4 py-2 text-xs leading-6 text-gold-deep">
+      <summary className="cursor-pointer">
+        {faNum(outcome.saved)} سایت از {faNum(outcome.requested)} ذخیره شد. برای {faNum(outcome.requested - outcome.saved)} سایت باقی‌مانده نتیجهٔ تازه و قابل قبول پیدا نشد.
+      </summary>
+      <p>پاسخ برخی جست‌وجوها به‌موقع نرسید. نتایج ذخیره‌شده در دسترس‌اند.</p>
+      {failed.map(r => <p key={r.source}>{sourceLabel(r.source)} · {reason(r)}</p>)}
+    </details>;
+  }
   const aiFailed = failed.some((r) => r.source.startsWith("ai:"));
   const all = failed.length === runs.length;
   return (

@@ -24,7 +24,7 @@ export const viewFromPath = (pathname: string): ViewId => {
   return hit ?? "dashboard";
 };
 
-export type ToastTone = "success" | "danger" | "info" | "brand";
+export type ToastTone = "success" | "danger" | "warning" | "info" | "brand";
 export interface Toast { id: string; text: string; tone: ToastTone }
 
 interface AppState {

@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Gauge, Loader2 } from "lucide-react";
+import { retryParts, sectionIssue, watchSeo, type Sections } from "./analysisFeedback";
+import { Gauge, Loader2, RotateCw } from "lucide-react";
 import { enrichmentSectionsForSeoParts, SEO_ANALYSIS_PARTS, type EnrichmentSectionId, type SeoAnalysisPart } from "@triboon/shared";
 import { api, ApiError } from "../lib/api";
 import { useApp } from "../lib/store";
@@ -11,7 +12,7 @@ type StartResult = { jobId: number; skippedPaid: EnrichmentSectionId[]; reused?:
 const terminal = (status?: string) => status === "done" || status === "failed" || status === "cancelled";
 
 export function SeoAnalysisButton({
-  requestId, candidateId, name, domain, analyzedAt, onViewStored, children, initialPart,
+  requestId, candidateId, name, domain, analyzedAt, onViewStored, children, initialPart, externalDone, sections,
 }: {
   requestId: number;
   candidateId: number;
@@ -21,6 +22,8 @@ export function SeoAnalysisButton({
   onViewStored?: () => void;
   children?: ReactNode;
   initialPart?: SeoAnalysisPart;
+  externalDone?: boolean;
+  sections?: Sections;
 }) {
   const { toast } = useApp();
   const qc = useQueryClient();
@@ -72,10 +75,11 @@ export function SeoAnalysisButton({
     }),
     onSuccess: (res) => {
       setJobId(res.jobId);
+      watchSeo(qc, toast, domain, requestId, candidateId, res.jobId);
       void qc.invalidateQueries({ queryKey: ["enrichment-boot", requestId, candidateId] });
       if (!open) toast(res.reused ? "تحلیل در صف است" : "تحلیل سئو شروع شد", "success");
     },
-    onError: (e) => { if (!open) toast(e instanceof ApiError ? e.message : "شروع تحلیل ناموفق بود", "danger"); },
+    onError: (e) => { toast(domain + " · " + (e instanceof ApiError ? e.message : "شروع تحلیل ناموفق بود"), "danger"); },
   });
 
   const cancel = useMutation({
@@ -84,9 +88,20 @@ export function SeoAnalysisButton({
   });
 
   const running = start.isPending || (jobId != null && !finished && !run.isError);
-  const failed = status === "failed" || Object.values(run.data?.checkpoint?.sectionResults ?? {}).some((r) => r.status === "failed");
+  const results = run.data?.checkpoint?.sectionResults ?? {};
+  const problems = retryParts({ ...sections, ...(finished && status !== "cancelled" ? results : {}) })
+    .filter(part => (!initialPart || part === initialPart) && !(externalDone && part === "off_page"));
+  const failed = status === "failed" || (status === "done" && Object.values(results).some(sectionIssue));
+  const retry = !running && (start.isError || run.isError || plan.isError || (failed && !initialPart) || problems.length > 0);
+
+  useEffect(() => {
+    if (open && plan.isError) toast("دریافت برنامهٔ تحلیل " + domain + " ناموفق بود", "danger");
+  }, [open, plan.isError, domain, toast]);
 
   function configure() {
+    if (initialPart) setPicked([initialPart]);
+    else if (problems.length) setPicked(problems);
+    else if (!failed && !start.isError) setPicked(SEO_ANALYSIS_PARTS.filter(p => !externalDone || p !== "off_page"));
     start.reset();
     cancel.reset();
     setJobId(null);
@@ -94,19 +109,19 @@ export function SeoAnalysisButton({
 
   return (
     <>
-      <button type="button" aria-haspopup="dialog" aria-expanded={open} aria-label={initialPart ? `تحلیل ${PARTS[initialPart].title}` : `تحلیل سئو برای ${name || domain}`}
-        className="inline-flex min-h-9 w-28 items-center justify-center gap-1 whitespace-nowrap rounded-lg bg-vio/10 text-xs font-black text-vio transition-colors hover:bg-vio hover:text-ink"
-        onClick={() => { if (finished) configure(); if (initialPart) setPicked([initialPart]); setOpen(true); }}>
-        {running && status === "running" ? <Loader2 size={14} className="animate-spin motion-reduce:animate-none" /> : <Gauge size={14} />}
-        {running && status === "queued" ? "در انتظار" : initialPart ? "تحلیل" : "تحلیل سئو"}
+      <button type="button" aria-haspopup="dialog" aria-expanded={open} aria-label={retry ? `تلاش مجدد برای ${initialPart ? PARTS[initialPart].title : "تحلیل سئو"} · ${domain}` : initialPart ? `تحلیل ${PARTS[initialPart].title}` : `تحلیل سئو برای ${name || domain}`}
+        className={`inline-flex min-h-9 w-28 items-center justify-center gap-1 whitespace-nowrap rounded-lg text-xs font-black transition-colors focus-visible:ring-2 focus-visible:ring-vio ${retry ? "bg-gold/10 text-gold-deep hover:bg-gold/20" : "bg-vio/10 text-vio hover:bg-vio hover:text-ink"}`}
+        onClick={() => { if (run.isError) void run.refetch(); else if (!running) configure(); setOpen(true); }}>
+        {running && status === "running" ? <Loader2 size={14} className="animate-spin motion-reduce:animate-none" /> : retry ? <RotateCw size={14} /> : <Gauge size={14} />}
+        {running && status === "queued" ? "در انتظار" : retry ? "تلاش مجدد" : initialPart ? "تحلیل" : "تحلیل سئو"}
       </button>
       {initialPart ? null : running ? <Chip tone="vio">{status === "queued" ? "در صف" : "در حال اجرا"}</Chip>
         : run.isError ? <Chip tone="gold">خطای اتصال</Chip>
-        : failed ? <Chip tone="rose">{status === "done" ? "ناقص" : "ناموفق"}</Chip>
+        : retry ? <Chip tone="rose">{status === "failed" || start.isError ? "ناموفق" : "ناقص"}</Chip>
         : children}
       {open && (
         <SeoAnalysisDialog
-          name={name} domain={domain}
+          externalDone={externalDone} name={name} domain={domain}
           lastAt={plan.data?.analyzedAt ?? analyzedAt}
           picked={picked} onPick={(parts) => { start.reset(); setPicked(parts); }}
           plan={plan} start={start}

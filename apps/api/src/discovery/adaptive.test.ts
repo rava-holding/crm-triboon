@@ -73,6 +73,16 @@ describe("attributeFreshDomains", () => {
 });
 
 describe("pickNextSupplementPhrase priority", () => {
+  it("uses remaining paths for a one-site gap, then stops without repeating checkpointed phrases", () => {
+    const phrases = ["فروش گیفت کارت", "گیفت کارت اپل", "کارت اپل عمده", "کارت آیتونز", "گیفت کارت سازمانی", "تامین کارت اپل"];
+    const yields = initPhraseYields(phrases, new Set(phrases));
+    const tried = new Set(phrases.slice(0, 5));
+    const next = pickNextSupplementPhrase(yields, tried, "goods", 1);
+    expect(next?.phrase).toBe(phrases[5]);
+    tried.add(next!.phrase);
+    expect(pickNextSupplementPhrase(yields, tried, "goods", 1)).toBeNull();
+  });
+
   it("prefers ephemeral untried over zero-yield main phrases", () => {
     const yields = initPhraseYields([...NEED_251, "واردکننده عمده صنعتی گل مصنوعی"], new Set(["واردکننده عمده صنعتی گل مصنوعی"]));
     for (const y of yields.values()) y.triedMain = true;
