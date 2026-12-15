@@ -2,7 +2,7 @@ import { normalizeDomain, faNum } from "@triboon/shared";
 import { safeFetch } from "../lib/safe-fetch";
 
 /** rank: جایگاه در نتایج همان عبارت (از صفر)؛ فقط برای گوگل پر می‌شود. */
-export interface FoundShop { pageUrl?: string; name: string; city: string | null; domain: string; source: string; evidence: string; rank?: number;
+export interface FoundShop { snippet?: string; pageUrl?: string; name: string; city: string | null; domain: string; source: string; evidence: string; rank?: number;
   /** عبارت(های) جست‌وجویی که این فروشگاه را آورد (برای «با کدام جست‌وجو پیدا شد؟») */ queries?: string[] }
 
 const UA = "Mozilla/5.0 (compatible; TriboonBarter/1.0)";

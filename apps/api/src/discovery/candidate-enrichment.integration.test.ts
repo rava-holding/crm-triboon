@@ -284,6 +284,39 @@ describe.skipIf(!url)("candidate enrichment integration", () => {
     expect(updated.facts?.enrichment).toMatchObject({ sections: { backlink_evidence: { status: "done" } } });
   });
 
+  it("queues a different SEO part behind the active candidate and reuses duplicate clicks", async () => {
+    await drainActiveEnrichment();
+    const [active] = await db.insert(discoveryJobs).values({
+      requestId: reqId, query: "test", active: false, kind: "candidate_enrichment", status: "running",
+      checkpoint: { candidateId: candId, sections: ["on_page_seo"] }, heartbeatAt: new Date(),
+    }).returning();
+    const start = () => call(`/discovery/${reqId}/candidates/${candId}/seo-analysis`, {
+      method: "POST", cookie: admin, body: { parts: ["technical"] },
+    });
+    try {
+      const first = await json(await start()) as {jobId: number};
+      expect(first.jobId).toBeGreaterThan(active.id);
+      expect(await json(await start())).toMatchObject({ jobId: first.jobId });
+      expect((await db.select().from(discoveryJobs).where(eq(discoveryJobs.id, first.jobId)))[0].status).toBe("queued");
+    } finally {
+      await drainActiveEnrichment();
+    }
+  });
+
+  it("stores, changes and clears one vote per user and checks request membership", async () => {
+    const vote = (value: number, id = reqId) => call(`/discovery/${id}/candidates/${candId}/vote`, {
+      method: "POST", cookie: admin, body: { vote: value },
+    });
+    const read = async () => json(await call(`/discovery/${reqId}/votes`, { cookie: admin }));
+    expect((await vote(1, reqId + 9999)).status).toBe(404);
+    expect((await vote(1)).status).toBe(200);
+    expect(await read()).toMatchObject({ [candId]: { vote: 1 } });
+    expect((await vote(-1)).status).toBe(200);
+    expect(await read()).toMatchObject({ [candId]: { vote: -1 } });
+    expect((await vote(0)).status).toBe(200);
+    expect(await read()).toEqual({});
+  });
+
   it("requeues stale enrichment worker job under max attempts", async () => {
     await drainActiveEnrichment();
     const [stale] = await db.insert(discoveryJobs).values({

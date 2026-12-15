@@ -1,3 +1,4 @@
+import { relevantOffer } from "./commercial";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import type { AppDeps } from "../context";
 import { companyProfiles, discoveryCandidates, discoveryJobs, discoverySourceRuns, leads, seoChecks, siteTexts, suppliers } from "../db/schema";
@@ -6,7 +7,7 @@ import { readSetting } from "../routes/settings";
 import { searchWeb, hitsToShops, discoveryWebSearchSupportsPagination, isSearchCreditExhaustedError } from "./websearch";
 import { reachSearchGated } from "./reach-gated";
 import { isForeignDomain, isMarketplace, searchEmalls, searchGenericPage, searchTorob, type FoundShop } from "./sources";
-import { supplierBrand, aiCriteria, applyOverrides, discoveryEnrichPoolCap, discoveryInsightsTargetCap, discoveryRunPledgeBullets, discoverySeoCheckTopForScoring, discoverySeoStageBudgetMs, discoverySeoStageOutcome, emptyDiscoveryRejectStats, formatDiscoverySeoStageDetail, isSmartDiscoveryAnalysisMode, needsSiteText, normalizeDiscoveryCandidateName, parseSeoDiscoveryScoreWeights, prioritizeForSupplementalAnalysis, resolveDiscoverySeoSupplementFlags, resolveJobBudgetCapUsd, discoveryAllowsAutomaticSeo, sanitizeConfig, scoreCandidate, SCORING_ENGINE_VERSION, SEO_DISCOVERY_WEIGHT_SETTING_KEY, SEO_INSIGHT_TRACKS, stampScoringV3DiscoveryRun, effectiveSeoDiscoveryWeights, shouldRejectDiscoveryCandidate, type DiscoveryAnalysisExecution, type DiscoveryRejectStats, type DiscoverySeoPassSnapshot, type ScoringOverrides, type SeoInsightTrackId, faNum, formatJobSearchCredits } from "@triboon/shared";
+import { catalogKey, supplierBrand, aiCriteria, applyOverrides, discoveryEnrichPoolCap, discoveryInsightsTargetCap, discoveryRunPledgeBullets, discoverySeoCheckTopForScoring, discoverySeoStageBudgetMs, discoverySeoStageOutcome, emptyDiscoveryRejectStats, formatDiscoverySeoStageDetail, isSmartDiscoveryAnalysisMode, needsSiteText, normalizeDiscoveryCandidateName, parseSeoDiscoveryScoreWeights, prioritizeForSupplementalAnalysis, resolveDiscoverySeoSupplementFlags, resolveJobBudgetCapUsd, discoveryAllowsAutomaticSeo, sanitizeConfig, scoreCandidate, SCORING_ENGINE_VERSION, SEO_DISCOVERY_WEIGHT_SETTING_KEY, SEO_INSIGHT_TRACKS, stampScoringV3DiscoveryRun, effectiveSeoDiscoveryWeights, shouldRejectDiscoveryCandidate, type DiscoveryAnalysisExecution, type DiscoveryRejectStats, type DiscoverySeoPassSnapshot, type ScoringOverrides, type SeoInsightTrackId, faNum, formatJobSearchCredits } from "@triboon/shared";
 import { attachScoreEngineV3ForRanked, isScoringEngineV3Enabled } from "../scoring/attach-score-engine-v3";
 import { loadProfile } from "../scoring/profiles";
 import { aiConfig, queryModelOverride } from "../ai/llm";
@@ -651,8 +652,10 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   tracker.step("search", 0, tasks.length, "جست‌وجوی سایت‌های مرتبط با نیاز");
   let searchDone = 0;
   /** پس از پایان هر منبع: پیشرفت، شمار یافته‌ها و چند فروشگاه برای تیکر زنده */
+  const smartMode = isSmartDiscoveryAnalysisMode(cfg.discoveryRun?.analysisMode ?? cfg.discoveryRun?.analysisExecution?.mode);
   const previousDomains = new Set(knownDomains);
   const eligibleSearchResult = (s: FoundShop) => !previousDomains.has(s.domain)
+    && (!smartMode || !s.pageUrl || relevantOffer(title, s.evidence, s.pageUrl, s.snippet))
     && !isMarketplace(s.domain) && !isForeignDomain(s.domain) && !shouldRejectDiscoveryCandidate(s.domain, s.evidence);
   const liveSeen = new Set<string>();
   /** فروشگاه‌هایی که تازه رسیده‌اند: هم به شمارنده و هم به تیکر زنده؛ هر دامنه فقط یک بار شمرده می‌شود */
@@ -793,6 +796,7 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   const byDomain = new Map<string, RawCandidate>();
   let marketplaces = 0, foreign = 0;
   for (const s of found) {
+    if (smartMode && s.pageUrl && !relevantOffer(title, s.evidence, s.pageUrl, s.snippet)) continue;
     if (isMarketplace(s.domain) || shouldRejectDiscoveryCandidate(s.domain, s.evidence)) { marketplaces++; runStats.reject.marketplace++; continue; }
     if (isForeignDomain(s.domain)) { foreign++; runStats.reject.foreign++; continue; }
     // «رتبه در نتایج» فقط از گوگل؛ ترتیب فروشگاه‌ها در ترب/ایمالز/هوش مصنوعی رتبهٔ جست‌وجو نیست
@@ -892,7 +896,6 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
     }
   };
 
-  const smartMode = isSmartDiscoveryAnalysisMode(cfg.discoveryRun?.analysisMode ?? cfg.discoveryRun?.analysisExecution?.mode);
   // Include supplemental batches in the job-level stage, not just the last batch.
   const runSitesSeoEnrich = async () => {
     const work = savedFinalists ?? pre;
@@ -1042,12 +1045,27 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   };
 
   // Commit before publishing a domain. A conflict consumes no slot and triggers no research.
+  const votes = smartMode ? await db.execute<{domain: string; total: number}>(sql`
+    select domain, sum(vote)::int as total from (
+      select distinct on (v.domain, v.user_id) v.domain, v.vote
+      from discovery_votes v join barter_requests r on r.id = v.request_id
+      join barter_requests current_req on current_req.id = ${requestId}
+      where v.subject = ${catalogKey(title)}
+        and (r.id = current_req.id or r.organization_id = current_req.organization_id)
+      order by v.domain, v.user_id, v.voted_at desc, v.candidate_id desc
+    ) latest group by domain`) : [];
+  const boost = new Map(votes.map(v => [v.domain, Math.max(-6, Math.min(6, v.total * 2))]));
   const insertRanked: typeof insertBatch = async (list, cap) => {
     if (!smartMode) return insertBatch(list, cap);
     const inserted: typeof list = [];
     let conflicts = 0;
-    for (const item of list) {
+    // Retain original scores and eligibility. Votes can reorder only close contenders.
+    const priority = (t: typeof list[number]) => t.score + (boost.get(t.raw.domain) ?? 0);
+    const ordered = boost.size ? [...list].sort((a, b) => priority(b) - priority(a)) : list;
+    for (const item of ordered) {
       if (signal.aborted || inserted.length >= cap || (tracker.p.finalized?.length ?? 0) >= saveTarget) break;
+      if (item.facts.evidenceReview?.hardReject) continue;
+      if (item.raw.evidence.length && item.raw.evidence.every(e => /کاربردهای|چیست|راهنمای خرید|آموزش استفاده/u.test(e))) continue;
       const result = await insertBatch([item], 1);
       conflicts += result.conflicts;
       inserted.push(...result.inserted);
@@ -1451,6 +1469,7 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
       if (isMarketplace(s.domain)) { runStats.reject.marketplace++; continue; }
       if (isForeignDomain(s.domain)) { runStats.reject.foreign++; continue; }
       if (knownLive.has(s.domain)) continue;
+      if (smartMode && s.pageUrl && !relevantOffer(title, s.evidence, s.pageUrl, s.snippet)) continue;
       const tagged = { ...s, queries: [q, ...(s.queries ?? [])] };
       const rank: number | null = (s.source === "google" || s.source === "serpapi") && s.rank != null ? s.rank : null;
       const cur = extraBy.get(s.domain);

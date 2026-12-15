@@ -247,7 +247,7 @@ async function suggestForRequestInner(deps: AppDeps, input: { title: string; kin
     select p.id, p.name, p.category_id, p.keywords, c.keywords ckw from products p left join categories c on c.id = p.category_id`);
   const cats = await db.execute<CatRow>(sql`select id, name, parent_id, keywords from categories order by sort_order, id`);
 
-  const giftTitle = normalizeFa(input.title).replace(/^خرید /u, "").replace(/^گیفتکارت/u, "گیفت کارت");
+  const giftTitle = normalizeFa(input.title).replace(/^خرید /u, "").replace(/^گیفت? ?کارت/u, "گیفت کارت");
   if (giftTitle === "گیفت کارت") {
     return { products: [], categoryId: null, categoryName: null, uncertain: true, reason: "گیفت کارت کدام سرویس را می‌خواهید؟" };
   }
