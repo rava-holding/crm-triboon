@@ -479,7 +479,7 @@ export function DiscoveryStage({ job, onCancel, cancelling, metricsInParent = fa
     return (
       <>
         {createPortal(
-          <QuietCard icon={<ListTree size={15} />} title="مراحل کشف" meta={`${faNum(doneCount)} از ${faNum(visible.length)} · ${stageMeta}`} onClick={() => setOpen(true)} />,
+          <QuietCard compact icon={<ListTree size={13} />} title="مراحل کشف" meta={`${faNum(doneCount)} از ${faNum(visible.length)} · ${stageMeta}`} onClick={() => setOpen(true)} />,
           dock,
         )}
         <Modal open={open} onClose={() => setOpen(false)} wide label="مراحل کشف">

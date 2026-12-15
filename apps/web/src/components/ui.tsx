@@ -284,8 +284,18 @@ export function Modal({
   );
 }
 
-/** دکمهٔ جمع‌وجور برای باز کردن یک پنجره؛ بدون آیکون رنگی و بدون سایه. */
-export function QuietCard({ icon, title, meta, onClick }: { icon: ReactNode; title: string; meta: string; onClick: () => void }) {
+/** دکمهٔ جمع‌وجور برای باز کردن یک پنجره؛ بدون آیکون رنگی و بدون سایه. `compact` فقط عنوان است و توضیح در تولتیپ می‌ماند. */
+export function QuietCard({ icon, title, meta, onClick, compact = false }: { icon: ReactNode; title: string; meta: string; onClick: () => void; compact?: boolean }) {
+  if (compact) {
+    return (
+      <HoverTip text={meta}>
+        <button type="button" onClick={onClick} className="inline-flex shrink-0 items-center gap-1 rounded-full border border-navy/10 bg-surface/70 px-2 py-0.5 text-start transition hover:border-navy/25 hover:bg-surface">
+          <span className="shrink-0 text-mist">{icon}</span>
+          <span className="text-[11px] font-extrabold text-navy-deep">{title}</span>
+        </button>
+      </HoverTip>
+    );
+  }
   return (
     <button type="button" onClick={onClick} className="flex h-full w-full min-w-0 items-center gap-2.5 rounded-2xl border border-navy/8 bg-panel px-3 py-2 text-start transition hover:border-navy/20 hover:bg-surface">
       <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-surface text-mist">{icon}</span>

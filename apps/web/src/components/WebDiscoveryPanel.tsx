@@ -130,6 +130,13 @@ export function DiscoveryStatusChip({ job, live, waiting }: { job: PanelJob | nu
   );
 }
 
+/** «تمام شد» و «تکمیل شد» در هدر کشف اضافی‌اند؛ وضعیت‌های در جریان و خطا می‌مانند. */
+export function DiscoveryRunStatus({ job, live, waiting }: { job: PanelJob | null | undefined; live: boolean; waiting: boolean }) {
+  const st = discoveryStatusView(job, live, waiting);
+  if (st.label === "کشف تکمیل شد" || st.label === "کشف تمام شد") return null;
+  return <DiscoveryStatusChip job={job} live={live} waiting={waiting} />;
+}
+
 export interface PanelMetrics {
   suppliers: string;
   /** ۰–۱ برای نوار پیشرفت ذخیره نسبت به سقف درخواست */

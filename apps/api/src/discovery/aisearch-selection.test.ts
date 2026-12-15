@@ -45,6 +45,20 @@ describe("AI source selection", () => {
     expect(results.map((shop) => shop.domain)).toEqual(["fresh.ir"]);
   });
 
+  it("keeps finished phrases when a later phrase is aborted", async () => {
+    const ctrl = new AbortController();
+    let calls = 0;
+    chat.mockImplementation(() => {
+      calls += 1;
+      if (calls === 1) return Promise.resolve(response);
+      return new Promise(() => {});
+    });
+    const pending = searchWithAiModel(deps, "test", need, ["اول", "دوم"], 1, vi.fn(), { signal: ctrl.signal });
+    await vi.waitFor(() => expect(calls).toBe(2));
+    ctrl.abort(new Error("source-deadline"));
+    await expect(pending).resolves.toEqual([expect.objectContaining({ domain: "fresh.ir" })]);
+  });
+
   it("does not start any phrase when cancelled", async () => {
     const signal = AbortSignal.abort(new Error("cancelled"));
     await expect(searchWithAiModel(deps, "test", need, phrases, 1, vi.fn(), { signal })).rejects.toThrow("cancelled");

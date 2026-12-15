@@ -2,10 +2,10 @@ import { retryParts, incompleteProfile } from "./analysisFeedback";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ThumbsDown, ThumbsUp } from "lucide-react";
 import { api } from "../lib/api";
-import { ArrowUpLeft, Ban, Building2, Check, History, EyeOff, ListChecks, Loader2, Mail, MapPin, Phone, Sparkles } from "lucide-react";
+import { ArrowUpLeft, Ban, Building2, Check, History, EyeOff, ListChecks, Loader2, Mail, MapPin, Phone } from "lucide-react";
 import {
   hasExternalSeoReport, DISCOVERY_ORIGIN_CARD_LABEL, faNum, formatPhone, normalizePhone, resolveNeedFitDisplay, TEHRAN_TZ, type DiscoverySupplierHistorySummary,
-  type BarterOrg, type CandidateDto, type CandidateOrigin, type CompanyProfileDto,
+  type BarterOrg, type BreakdownItem, type CandidateDto, type CandidateOrigin, type CompanyProfileDto,
   type SeoAnalysisReport, type SeoDiscoveryScores, type SupplierEvidenceReview,
 } from "@triboon/shared";
 import { BarterBadges } from "./BarterBadges";
@@ -34,7 +34,15 @@ type WebCand = {
   seoFacts?: import("@triboon/shared").SeoFacts | null;
   seoNote?: string | null;
   seoAnalysis?: SeoAnalysisReport | null;
+  breakdown?: BreakdownItem[] | null;
 };
+
+/** رتبهٔ گوگل از معیار امتیاز؛ توضیح بقیهٔ معیارها داخل کارت جزئیات است. */
+function googleResultRank(breakdown: BreakdownItem[] | null | undefined): string | null {
+  const note = breakdown?.find((b) => b.kind === "source_rank" && !b.skipped)?.note ?? "";
+  const m = note.match(/رتبهٔ\s*(\d+)/);
+  return m ? `رتبه در نتایج گوگل · ${faNum(Number(m[1]))}` : null;
+}
 
 type SupplierItem = { score: number; domain: string | null } & (
   | { kind: "web"; c: WebCand }
@@ -151,7 +159,7 @@ function DiscoveryStatus({ item, pipelineLabel, leadOwner }: {
 }
 
 export function DiscoverySupplierCard({
-  item, history, contact, selected, freshRun, pipelineLabel, leadOwner, requestId, menuItems, onToggleSelect, onOpen, onViewSeo, liveScore, liveReason,
+  item, history, contact, selected, freshRun, pipelineLabel, leadOwner, requestId, menuItems, onToggleSelect, onOpen, onViewSeo, liveScore,
 }: {
   item: SupplierItem;
   history?: DiscoverySupplierHistorySummary;
@@ -166,7 +174,6 @@ export function DiscoverySupplierCard({
   onOpen: () => void;
   onViewSeo: () => void;
   liveScore?: number | null;
-  liveReason?: string | null;
 }) {
   const { kind, domain, score } = item;
   const web = cardEvidence(item) ?? null;
@@ -175,7 +182,7 @@ export function DiscoverySupplierCard({
   const interactive = kind !== "rejected" && kind !== "hidden";
   const needFit = resolveNeedFitDisplay(web?.discoveryScores, liveScore ?? score);
   const opportunity = web?.discoveryScores?.scoreFamilies?.salesOpportunity.displayScore;
-  const reason = web && (liveReason ?? web.aiReason);
+  const googleRank = googleResultRank(web?.breakdown);
   const marker = kind === "hidden" ? <EyeOff size={17} /> : kind === "rejected" ? <Ban size={17} className="text-rose-deep" /> : pipelineLabel ? <ListChecks size={18} className="text-growth-deep" /> : null;
   const border = selected ? "border-mint ring-2 ring-mint/15" : freshRun ? "border-growth/30" : "border-navy/10";
 
@@ -243,11 +250,8 @@ export function DiscoverySupplierCard({
         </div>
 
         <div className="col-span-full flex flex-col gap-2 border-t border-navy/8 pt-2 empty:hidden @3xl:flex-row @3xl:items-center @3xl:justify-between @3xl:gap-6">
-          {reason && (
-            <div className="flex min-w-0 flex-1 items-start gap-2 text-xs font-medium leading-5">
-              <Sparkles size={14} className="mt-0.5 shrink-0 text-vio" />
-              <p className="line-clamp-2" title={reason}><b className="font-extrabold">دلیل تطابق · </b>{reason}</p>
-            </div>
+          {googleRank && (
+            <p className="min-w-0 flex-1 text-xs font-medium leading-5 text-navy">{googleRank}</p>
           )}
           {opportunity != null && (
             <span className="w-fit shrink-0 rounded-full bg-vio/10 px-2.5 py-1 text-[11px] font-extrabold text-vio">
@@ -285,18 +289,12 @@ function DiscoveryVote({ requestId, candidateId }: { requestId: number; candidat
         const active = selected?.vote === value;
         const Icon = value === 1 ? ThumbsUp : ThumbsDown;
         const label = value === 1 ? "مرتبط" : "نامرتبط";
-        return <button type="button" key={value} title={label} aria-label={label} aria-pressed={active}
+        return <button type="button" key={value} aria-label={label} aria-pressed={active}
           disabled={disabled} onClick={() => save.mutate({ vote: active ? 0 : value })}
           className={`grid size-9 place-items-center rounded-full hover:bg-surface focus-visible:ring-2 disabled:opacity-50 ${active ? value === 1 ? "bg-growth/15 text-growth-deep" : "bg-rose/15 text-rose-deep" : ""}`}>
           <Icon size={16} fill={active ? "currentColor" : "none"} />
         </button>;
       })}
-      {selected?.vote === -1 && <select aria-label="دلیل نامرتبط بودن" disabled={disabled}
-        className="max-w-36 rounded-lg bg-surface p-1.5" value={selected.reason ?? ""}
-        onChange={e => save.mutate({ vote: -1, reason: e.target.value })}>
-        <option value="">دلیل اختیاری</option>
-        <option>محصول را ندارد</option><option>مقاله یا آموزش</option><option>واسطه است</option><option>سایت غیرفعال</option>
-      </select>}
       {votes.isError && <button type="button" onClick={() => void votes.refetch()}>دریافت دوبارهٔ رأی</button>}
       {save.isError && <span role="alert">رأی ثبت نشد، دوباره تلاش کنید.</span>}
     </div>

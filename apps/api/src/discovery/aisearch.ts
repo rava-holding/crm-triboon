@@ -122,15 +122,18 @@ export async function searchWithAiModel(deps: AppDeps, model: string, need: Need
           }
         }
       } catch (e) {
-        if (extra.signal?.aborted) throw e;
+        if (extra.signal?.aborted) {
+          if (!merged.size) throw e;
+          break;
+        }
         failed++; firstError ??= e;
         if (phrases.length > 1) log(`هوش مصنوعی «${model}»${mine[0] ? ` برای «${mine[0]}»` : ""}: ${e instanceof Error ? e.message : "خطا"}`);
       } finally { clearTimeout(watchdog); }
     }
   };
   try { await Promise.all(Array.from({ length: Math.min(viaProvider ? PROVIDER_PARALLEL : PHRASE_PARALLEL, phrases.length) }, worker)); } finally { clearTimeout(timer); }
-  extra.signal?.throwIfAborted();
-  if (budget.signal.aborted && merged.size) log(`هوش مصنوعی «${model}»: مهلت زمانی تمام شد؛ نتیجهٔ عبارت‌های تمام‌شده (${faNum(merged.size)} دامنه) نگه داشته شد`);
+  if (extra.signal?.aborted && !merged.size) extra.signal.throwIfAborted();
+  if ((budget.signal.aborted || extra.signal?.aborted) && merged.size) log(`هوش مصنوعی «${model}»: مهلت زمانی تمام شد؛ نتیجهٔ عبارت‌های تمام‌شده (${faNum(merged.size)} دامنه) نگه داشته شد`);
   if (budget.signal.aborted && !merged.size) throw budget.signal.reason;
   if (failed === next.i) throw firstError instanceof Error ? firstError : new AiError("جست‌وجو ناموفق بود");
   if (phrases.length > 1) log(`هوش مصنوعی «${model}»: جمعاً ${faNum(merged.size)} دامنهٔ یکتا از ${faNum(next.i - failed)} جست‌وجوی جدا (${faNum(webResults)} نتیجهٔ وب برای هر کدام)`);

@@ -690,11 +690,18 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
     // AI owns its phrase deadlines so completed hits survive a slow sibling.
     const sig = t.timeoutMs == null ? signal : AbortSignal.any([signal, AbortSignal.timeout(t.timeoutMs)]);
     let found: FoundShop[] = [], error: string | null = null, cost = 0;
-    try { found = await raceAbort(sig, t.run(sig, (usd) => { cost += usd; })); }
+    // خودِ منبع اگر وسط مهلت نتیجهٔ آماده‌شده داشته باشد آن را برمی‌گرداند؛ race با abort همان نتیجه را دور می‌ریخت
+    const runP = t.run(sig, (usd) => { cost += usd; });
+    try { found = await runP; }
     catch (e) {
       if (signal.aborted) throw signal.reason; // لغو یا مهلت کلِ کشف
       error = sig.aborted && t.timeoutMs != null ? `مهلت منبع تمام شد (${faNum(Math.round(t.timeoutMs / 1000))} ثانیه)` : e instanceof Error ? e.message : "خطا";
       log(`${t.label}: ${error}`);
+    }
+    if (signal.aborted) throw signal.reason;
+    if (error && found.length) {
+      log(`${t.label}: ${faNum(found.length)} نتیجهٔ آماده‌شده نگه داشته شد`);
+      error = null;
     }
     const ms = Date.now() - t0;
     outcomes.set(t.key, error);

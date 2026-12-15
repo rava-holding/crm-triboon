@@ -1,5 +1,5 @@
 import { motion } from "framer-motion";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { useNavigate, useSearchParams, Link } from "react-router";
 import { BarChart3, ChevronDown, CircleAlert, Pencil, Bookmark, CalendarClock, Check, CheckCheck, Globe, EyeOff, ListChecks, ListPlus, Loader2, Package, Radar, RefreshCw, Search, SlidersHorizontal, Undo2, Users, Wallet, X } from "lucide-react";
@@ -56,7 +56,7 @@ import {
   DiscoverActionButton,
   DiscoveryKpiGrid,
   DiscoveryPanelDetails,
-  DiscoveryStatusChip,
+  DiscoveryRunStatus,
   QueryPhraseChips,
   fmtPanelJalaliDateTime,
   parseJobInstant,
@@ -183,7 +183,7 @@ function DiscoveryFeedRow({ run, onOpen, dimmed }: { run: DiscoveryRunFeedItem; 
   );
 }
 
-export default function Discovery({ lockedRequestId, stageDock = null }: { lockedRequestId?: number; stageDock?: HTMLElement | null }) {
+export default function Discovery({ lockedRequestId, stageDock = null, tools = null }: { lockedRequestId?: number; stageDock?: HTMLElement | null; tools?: ReactNode }) {
   const [params, setParams] = useSearchParams();
   const qc = useQueryClient();
   const navigate = useNavigate();
@@ -423,7 +423,7 @@ export default function Discovery({ lockedRequestId, stageDock = null }: { locke
     });
     const sortedRejected = [...rejectedWeb].sort((a, b) => effectiveScore(b) - effectiveScore(a));
     return { items: [...sortable, ...sortedRejected], displayCounts };
-  }, [web.data?.job?.status, web.data?.candidates, web.data?.saved, web.data?.added, web.data?.rejected, web.data?.hidden, web.data?.features, web.data?.job?.extras, cands.data, debounced, originFilter, jobFilter, sortMode, eff.config?.discoveryRun, livePanelOpen, liveView.scores, liveView.reasons, liveRank]);
+  }, [web.data?.job?.status, web.data?.candidates, web.data?.saved, web.data?.added, web.data?.rejected, web.data?.hidden, web.data?.features, web.data?.job?.extras, cands.data, debounced, originFilter, jobFilter, sortMode, eff.config?.discoveryRun, livePanelOpen, liveView.scores, liveRank]);
 
   // ردیف‌های اضافه‌شده به پایپ‌لاین قابل انتخاب نیستند
   const selectable = useMemo(() => {
@@ -732,8 +732,9 @@ export default function Discovery({ lockedRequestId, stageDock = null }: { locke
 
   return (
     <div className="space-y-4">
-      <section className="glass rounded-2xl px-3 py-2.5 sm:px-4 sm:py-3">
-        <div className="flex flex-wrap items-center gap-2 sm:gap-2.5">
+      <section className="glass rounded-2xl px-3 py-1.5 sm:px-3.5">
+        <div className={`flex items-center gap-1.5 ${tools ? "flex-nowrap" : "flex-wrap sm:gap-2.5"}`}>
+          {tools}
           {(() => {
             const pick = (v: string) => { const n = Number(v); if (n > 0) navigate(requestDiscoveryHref(n)); };
             const fixed = lockedRequestId != null || (!!params.get("request") && !!r);
@@ -750,8 +751,8 @@ export default function Discovery({ lockedRequestId, stageDock = null }: { locke
                   </div>
                 )}
                 {showWorkspace && (
-                  <div className="ms-auto flex w-full items-center gap-1.5 sm:w-auto">
-                    <div className="relative min-w-0 flex-1 sm:w-64 sm:flex-none">
+                  <div className={`ms-auto flex items-center gap-1.5 ${tools ? "min-w-0" : "w-full sm:w-auto"}`}>
+                    <div className={`relative min-w-0 ${tools ? "w-44 sm:w-56" : "flex-1 sm:w-64 sm:flex-none"}`}>
                       <Search size={13} className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-mist/60" />
                       <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="جست‌وجو در نتایج (نام یا دامنه)…" aria-label="جست‌وجو در نتایج" className="field rounded-full! py-1.5! pr-9! text-[11.5px]" />
                     </div>
@@ -901,9 +902,9 @@ export default function Discovery({ lockedRequestId, stageDock = null }: { locke
               }
             />
           ) : (
-          <div className="flex flex-col gap-3 lg:flex-row lg:items-start">
-            <div className="@container flex min-w-0 flex-1 flex-col gap-2">
-            <div className={discoverySupplierRowHeaderClass} dir="rtl" aria-hidden>
+          <div className="grid grid-cols-1 items-start gap-x-3 gap-y-0 lg:grid-cols-[minmax(0,1fr)_auto]">
+            <div className="@container col-start-1 row-start-1 min-w-0">
+            <div className={`${discoverySupplierRowHeaderClass} @3xl:mb-2`} dir="rtl" aria-hidden>
               <span />
               <span>تأمین‌کننده</span>
               <span className="text-center">تطابق</span>
@@ -912,6 +913,8 @@ export default function Discovery({ lockedRequestId, stageDock = null }: { locke
               <span className="text-center">سئو</span>
               <span />
             </div>
+            </div>
+            <div className="@container col-start-1 row-start-2 flex min-w-0 flex-col gap-2">
             {items.map((it) => {
               const on = picked.has(it.key);
               const inPipe = pipelineStage(it);
@@ -951,13 +954,14 @@ export default function Discovery({ lockedRequestId, stageDock = null }: { locke
                   onOpen={openResultCard}
                   onViewSeo={() => setDetail({ ...it, initialTab: "seo" })}
                   liveScore={evidence && livePanelOpen ? liveView.scores.get(evidence.id) ?? null : undefined}
-                  liveReason={evidence && livePanelOpen ? liveView.reasons.get(evidence.id) ?? null : undefined}
                 />
               );
             })}
             </div>
             {livePanelOpen && (
-              <DiscoveryLiveScoringPanel open={livePanelOpen} onOpenChange={setLivePanelOpen} scales={liveScales} onScalesChange={setLiveScales} />
+              <div className="col-start-1 row-start-3 mt-3 lg:col-start-2 lg:row-start-2 lg:mt-0 lg:self-start">
+                <DiscoveryLiveScoringPanel open={livePanelOpen} onOpenChange={setLivePanelOpen} scales={liveScales} onScalesChange={setLiveScales} />
+              </div>
             )}
           </div>
           )}
@@ -1684,18 +1688,6 @@ function WebDiscovery({
     autoOnce.current = true;
     prepare.mutate();
   }, [autoPrepare, q.isPending, q.data?.mode, q.data?.job?.status]);
-  const changeAnalysisMode = async (mode: DiscoveryAnalysisMode) => {
-    const request = ++pricingRequest.current;
-    const next = await api<DiscoveryPlanDto>(`/discovery/${requestId}/plan`, {
-      method: "POST",
-      body: { ...planBody({ analysisMode: mode }), reestimateOnly: true },
-    });
-    if (request !== pricingRequest.current) throw new Error("این برآورد دیگر فعال نیست.");
-    setAnalysisMode(next.analysisMode ?? mode);
-    setPlan(next);
-    return next;
-  };
-
   return (
     <section className="glass space-y-2.5 rounded-3xl p-4 sm:p-5">
       <header className="flex flex-wrap items-center gap-2 sm:gap-3">
@@ -1706,7 +1698,7 @@ function WebDiscovery({
             <p className="text-[10.5px] font-bold leading-5 text-mist">تأمین‌کنندگان آنلاین مرتبط با این نیاز از منبع‌های فعال پیدا و برای تأیید شما در صف گذاشته می‌شوند.</p>
           )}
         </div>
-        <DiscoveryStatusChip job={metricsJob ?? job} live={running || !!demoJob} waiting={waiting} />
+        <DiscoveryRunStatus job={metricsJob ?? job} live={running || !!demoJob} waiting={waiting} />
         {!hideDiscoverBtn && (
           <DiscoverActionButton agentMode={agentMode} job={job} waiting={waiting} running={running} queued={queued} preparePending={prepare.isPending} startPending={start.isPending} onAction={onDiscover} />
         )}
@@ -1771,7 +1763,7 @@ function WebDiscovery({
         onViewResults={() => { closeShortage(); onScrollToResults(); }}
         onContinueFill={shortageJob ? () => fillGapPrepare.mutate(shortageJob.id) : undefined}
       />
-      <DiscoveryPlanModal plan={plan} focusModels={fixModels} starting={start.isPending} phrases={phrases} onSavePhrases={savePhrasesAndReplan} onClose={() => { if (!start.isPending) { phraseAiGen.current++; setPlan(null); setFixModels(false); setContinueFromJobId(null); setResultCount(RESULT_COUNT_DEFAULT); setAnalysisMode("smart"); } }} onSubmitAnswers={saveBrief} onChangeModels={changeModels} onChangeMode={changeAnalysisMode} onStart={({ acceptedUsd, force }) => start.mutate({ force, acceptedUsd })} />
+      <DiscoveryPlanModal plan={plan} focusModels={fixModels} starting={start.isPending} phrases={phrases} onSavePhrases={savePhrasesAndReplan} onClose={() => { if (!start.isPending) { phraseAiGen.current++; setPlan(null); setFixModels(false); setContinueFromJobId(null); setResultCount(RESULT_COUNT_DEFAULT); setAnalysisMode("smart"); } }} onSubmitAnswers={saveBrief} onChangeModels={changeModels} onStart={({ acceptedUsd, force }) => start.mutate({ force, acceptedUsd })} />
 
       <Modal open={editOpen} onClose={() => setEditOpen(false)} label="ویرایش عبارت‌های جست‌وجو">
         <div className="space-y-4">
