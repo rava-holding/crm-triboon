@@ -3,7 +3,7 @@ import type { AppDeps } from "../context";
 import { chatJsonDetailed } from "../ai/llm";
 import { buildNeed } from "../scoring/need";
 import { safeFetch } from "../lib/safe-fetch";
-import { searchWithAiModel } from "./aisearch";
+import { aiAfterGoogleCapMs, searchWithAiModel } from "./aisearch";
 
 vi.mock("../ai/llm", async (orig) => ({
   ...await orig<typeof import("../ai/llm")>(),
@@ -45,10 +45,30 @@ describe("AI source selection", () => {
     expect(results.map((shop) => shop.domain)).toEqual(["fresh.ir"]);
   });
 
+  it("keeps finished phrases when a later phrase is aborted", async () => {
+    const ctrl = new AbortController();
+    let calls = 0;
+    chat.mockImplementation(() => {
+      calls += 1;
+      if (calls === 1) return Promise.resolve(response);
+      return new Promise(() => {});
+    });
+    const pending = searchWithAiModel(deps, "test", need, ["اول", "دوم"], 1, vi.fn(), { signal: ctrl.signal });
+    await vi.waitFor(() => expect(calls).toBe(2));
+    ctrl.abort(new Error("source-deadline"));
+    await expect(pending).resolves.toEqual([expect.objectContaining({ domain: "fresh.ir" })]);
+  });
+
   it("does not start any phrase when cancelled", async () => {
     const signal = AbortSignal.abort(new Error("cancelled"));
     await expect(searchWithAiModel(deps, "test", need, phrases, 1, vi.fn(), { signal })).rejects.toThrow("cancelled");
     expect(chat).not.toHaveBeenCalled();
+  });
+
+  it("waits out the AI search budget after Google instead of cutting the first call", () => {
+    expect(aiAfterGoogleCapMs()).toBeGreaterThan(120_000);
+    vi.stubEnv("DISCOVERY_AI_AFTER_GOOGLE_MS", "45000");
+    expect(aiAfterGoogleCapMs()).toBe(45_000);
   });
 
   it("retains completed work and does not issue queued requests after the time limit", async () => {

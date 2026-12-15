@@ -1,13 +1,8 @@
-import { memo, useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { ArrowLeft, ArrowRight, Check, ChevronDown, CircleAlert, CircleDollarSign, Loader2, Sparkles } from "lucide-react";
 import {
-  DISCOVERY_ANALYSIS_MODE_BLURB,
-  DISCOVERY_ANALYSIS_MODE_HELP_DETAIL,
-  DISCOVERY_ANALYSIS_MODE_HELP_SHORT,
   DISCOVERY_ANALYSIS_MODE_LABELS,
-  DISCOVERY_ANALYSIS_MODE_UI,
   discoveryRunPledgeBullets,
-  discoveryAnalysisModeTooltip,
   faNum,
   WEB_RESULTS_DEFAULT,
   WEB_RESULTS_MAX,
@@ -79,7 +74,7 @@ const OTHER = "__other__";
  * مودال پیش از کشف هوشمند: اگر نیاز مبهم است ۲ تا ۳ سوال چندگزینه‌ای (یکی‌یکی)، بعد برآورد هزینهٔ دلاری و تصمیم کاربر برای ادامه.
  * پاسخ‌ها را والد روی نیاز ذخیره می‌کند و برنامهٔ تازه (با برآورد تازه) برمی‌گرداند.
  */
-export function DiscoveryPlanModal({ plan, starting, phrases, focusModels = false, onClose, onSubmitAnswers, onSavePhrases, onChangeModels, onChangeMode, onStart }: {
+export function DiscoveryPlanModal({ plan, starting, phrases, focusModels = false, onClose, onSubmitAnswers, onSavePhrases, onChangeModels, onStart }: {
   plan: DiscoveryPlanDto | null; starting: boolean; phrases: PhrasesCtl;
   onClose: () => void;
   /** از کارت خطا: مستقیم مرحلهٔ هزینه با بخش مدل‌ها باز */
@@ -88,7 +83,6 @@ export function DiscoveryPlanModal({ plan, starting, phrases, focusModels = fals
   onSavePhrases: () => Promise<DiscoveryPlanDto>;
   onSubmitAnswers: (answers: BriefAnswerDto[]) => Promise<DiscoveryPlanDto>;
   onChangeModels: (patch: ModelsPatch) => Promise<DiscoveryPlanDto>;
-  onChangeMode?: (mode: DiscoveryAnalysisMode) => Promise<DiscoveryPlanDto>;
   onStart: (opts: { acceptedUsd: number | null; force: boolean }) => void;
 }) {
   const [p, setP] = useState<DiscoveryPlanDto | null>(plan);
@@ -98,15 +92,13 @@ export function DiscoveryPlanModal({ plan, starting, phrases, focusModels = fals
   const [other, setOther] = useState<Record<string, string>>({});
   const [skippedAll, setSkippedAll] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [modeLoading, setModeLoading] = useState(false);
-  const modeReq = useRef(0);
   const [error, setError] = useState<string | null>(null);
 
   // هر بار که مودال باز می‌شود از اول شروع می‌کنیم؛ تازه‌شدن برنامه وسط کار (مثلاً برآورد جدید) مرحلهٔ فعلی را به‌هم نمی‌زند
   const open = !!plan;
   useEffect(() => {
     setStep(focusModels ? "cost" : plan?.vague && plan.questions.length ? "questions" : "phrases");
-    setI(0); setPicked({}); setOther({}); setSkippedAll(false); setSaving(false); setModeLoading(false); modeReq.current = 0; setError(null);
+    setI(0); setPicked({}); setOther({}); setSkippedAll(false); setSaving(false); setError(null);
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (plan) setP(plan); }, [plan]);
 
@@ -182,30 +174,11 @@ export function DiscoveryPlanModal({ plan, starting, phrases, focusModels = fals
           footer={(
             <FormActions fixed>
               <button type="button" onClick={onClose} className="btn-ghost px-4 py-2 text-[12px]">لغو</button>
-              <button type="button" onClick={() => void savePhrases()} disabled={saving || modeLoading} className="btn-triboon dark:hover:bg-rose-700! ms-auto px-5 py-2 text-[12px] disabled:opacity-60">{saving ? <><Loader2 size={13} className="animate-spin" /> ثبت…</> : <>ادامه به تأیید هزینه <ArrowLeft size={13} /></>}</button>
+              <button type="button" onClick={() => void savePhrases()} disabled={saving} className="btn-triboon dark:hover:bg-rose-700! ms-auto px-5 py-2 text-[12px] disabled:opacity-60">{saving ? <><Loader2 size={13} className="animate-spin" /> ثبت…</> : <>ادامه به تأیید هزینه <ArrowLeft size={13} /></>}</button>
             </FormActions>
           )}
         >
         <div className="space-y-3">
-          <ModePicker
-            mode={p.analysisMode ?? "smart"}
-            resultCount={p.resultCount ?? RESULT_COUNT_DEFAULT}
-            loading={modeLoading}
-            disabled={!onChangeMode}
-            onPick={(mode) => {
-              if (!onChangeMode || mode === (p.analysisMode ?? "smart")) return;
-              const req = ++modeReq.current;
-              setModeLoading(true);
-              setError(null);
-              void onChangeMode(mode)
-                .then((next) => { if (modeReq.current === req) setP(next); })
-                .catch((e) => {
-                  if (modeReq.current !== req) return;
-                  setError(e instanceof Error ? e.message : "برآورد حالت تازه ناموفق بود");
-                })
-                .finally(() => { if (modeReq.current === req) setModeLoading(false); });
-            }}
-          />
           <PhraseEditor ctl={phrases} autoFocus />
           {error && <p className="rounded-xl bg-rose-soft/10 px-3 py-2 text-[11.5px] font-bold text-rose-deep">{error}</p>}
         </div>
@@ -278,41 +251,6 @@ function activeSourceChips(s: NonNullable<DiscoveryPlanDto["activeSources"]>): s
   return out;
 }
 
-const ModePicker = memo(function ModePicker({ mode, resultCount, disabled, loading, onPick }: { mode: DiscoveryAnalysisMode; resultCount: number; disabled?: boolean; loading?: boolean; onPick: (mode: DiscoveryAnalysisMode) => void }) {
-  return (
-    <div className="space-y-1.5">
-      <div className="grid w-full grid-cols-1 gap-0.5 rounded-xl border border-navy/12 bg-surface/50 p-0.5" role="radiogroup" aria-label="حالت کشف" aria-busy={loading || undefined}>
-        {(["smart"] as const satisfies readonly DiscoveryAnalysisMode[]).map((m) => {
-          const ui = DISCOVERY_ANALYSIS_MODE_UI[m];
-          const on = mode === m;
-          const label = DISCOVERY_ANALYSIS_MODE_LABELS[m];
-          const technicalDetail = discoveryAnalysisModeTooltip(m, resultCount);
-          return (
-            <div key={m} className={`flex min-w-0 items-stretch overflow-hidden rounded-lg ${on ? "bg-navy-deep/95 shadow-sm ring-1 ring-navy/20 dark:bg-vio/15 dark:ring-vio/50" : ""}`}>
-              <button type="button" role="radio" aria-checked={on} disabled={disabled} onClick={() => onPick(m)}
-                className={`flex min-w-0 flex-1 items-center justify-center gap-0.5 px-1.5 py-2 text-center text-[11px] font-black transition active:scale-[0.98] disabled:opacity-60 sm:text-[11.5px] ${on ? "text-ink dark:text-navy-deep" : "text-navy/75 hover:bg-surface/80"}`}>
-                <span className="truncate">{label}</span>
-                {ui.recommended && on ? <span className="text-[9px] font-extrabold opacity-80">★</span> : null}
-                {loading && on ? <Loader2 size={10} className="ms-0.5 shrink-0 animate-spin opacity-90" aria-hidden /> : null}
-              </button>
-              <HelpPopover
-                shortHint={DISCOVERY_ANALYSIS_MODE_HELP_SHORT[m]}
-                title={`حالت ${label}`}
-                modeHelp={DISCOVERY_ANALYSIS_MODE_HELP_DETAIL[m]}
-                technicalDetail={technicalDetail}
-                modeKey={m}
-                label={`راهنمای حالت ${label}`}
-              />
-            </div>
-          );
-        })}
-      </div>
-      <p className="text-[10.5px] font-bold leading-5 text-navy/85">{DISCOVERY_ANALYSIS_MODE_BLURB[mode]}</p>
-      <p className="text-[10px] font-bold leading-5 text-mist">بک‌لینک و رپورتاژ سایت‌های تازه در کشف بررسی می‌شود. تحقیق شرکت و تحلیل کامل سئو اختیاری است.</p>
-    </div>
-  );
-});
-
 function ModeRunPledge({ plan }: { plan: DiscoveryPlanDto }) {
   const exec = plan.analysisExecution;
   if (!exec || !plan.analysisMode) return null;
@@ -378,7 +316,7 @@ function CostStep({ plan, focusModels, starting, skippedAll, onClose, onBackToPh
           <button type="button" onClick={() => onStart(accepted)} disabled={starting || recalc || !!failed}
             className="btn-triboon dark:enabled:hover:bg-rose-700! dark:disabled:bg-surface! dark:disabled:text-mist! dark:disabled:opacity-100! ms-auto min-h-11 flex-wrap gap-2 px-5 py-2 text-[12px] disabled:opacity-60 max-sm:w-full">
             {starting || recalc ? <><Loader2 size={14} className="animate-spin" /> {starting ? "در حال شروع…" : "در حال محاسبه…"}</> : (
-              <>تأیید و شروع کشف {accepted != null && <bdi dir="ltr" className="border-e border-white/30 pe-2">{fmtUsd(accepted)}</bdi>}</>
+              <>تأیید و شروع کشف</>
             )}
           </button>
         </div>
@@ -400,6 +338,26 @@ function CostStep({ plan, focusModels, starting, skippedAll, onClose, onBackToPh
             ))}
           </div>
         </section>
+      )}
+      {(plan.searchCredits || e?.provider || plan.dailyCapRemainingUsd != null || (e != null && e.usdTypical > 0)) && (
+        <div className="space-y-2 rounded-2xl border border-navy/8 bg-surface/40 px-3 py-2.5 text-[11px] font-bold leading-5">
+          {e != null && e.usdTypical > 0 ? (
+            <p className="text-navy">برآورد این کشف <b dir="ltr">{fmtUsd(e.usdTypical)}</b></p>
+          ) : null}
+          {plan.searchCredits && plan.searchCredits.remaining != null ? (
+            <p className={creditsOver ? "text-rose-deep" : "text-navy"}>
+              اعتبار باقی‌ماندهٔ جست‌وجو <b>{faNum(plan.searchCredits.remaining)}</b>
+              {creditsOver ? " · به سقف می‌رسد" : ""}
+            </p>
+          ) : null}
+          {e?.provider ? <CreditBar p={e.provider} showBar={e.provider.balancePct != null} /> : null}
+          {plan.dailyCapRemainingUsd != null && (
+            <p className={overCap ? "text-gold-deep" : "text-mist"}>
+              {overCap ? "احتمال رسیدن به سقف هزینهٔ امروز · " : ""}
+              باقی‌ماندهٔ سقف روزانهٔ AI: <b dir="ltr">{fmtUsd(plan.dailyCapRemainingUsd)}</b>
+            </p>
+          )}
+        </div>
       )}
       {failed && (
         <div role="alert" className="flex flex-wrap justify-between gap-2 rounded-xl bg-rose-50 p-3 text-[11px] font-bold text-rose-900 dark:bg-rose-soft/10 dark:text-rose-deep dark:ring-1 dark:ring-rose-soft/30">
@@ -457,24 +415,6 @@ function CostStep({ plan, focusModels, starting, skippedAll, onClose, onBackToPh
         </div>
       ) : null}
       </details>
-
-      {(plan.searchCredits || e?.provider || plan.dailyCapRemainingUsd != null) && (
-        <div className="space-y-2 border-t border-navy/6 pt-2 text-[11px] font-bold leading-5">
-          {plan.searchCredits && plan.searchCredits.remaining != null ? (
-            <p className={creditsOver ? "text-rose-deep" : "text-navy"}>
-              اعتبار باقی‌ماندهٔ جست‌وجو <b>{faNum(plan.searchCredits.remaining)}</b>
-              {creditsOver ? " · به سقف می‌رسد" : ""}
-            </p>
-          ) : null}
-          {e?.provider ? <CreditBar p={e.provider} showBar={e.provider.balancePct != null} /> : null}
-          {plan.dailyCapRemainingUsd != null && (
-            <p className={overCap ? "text-gold-deep" : "text-mist"}>
-              {overCap ? "احتمال رسیدن به سقف هزینهٔ امروز · " : ""}
-              باقی‌ماندهٔ سقف روزانهٔ AI: <b dir="ltr">{fmtUsd(plan.dailyCapRemainingUsd)}</b>
-            </p>
-          )}
-        </div>
-      )}
 
       {!free && e && (
         <div className={`space-y-1 border-t border-navy/6 pt-2 ${recalc ? "pointer-events-none opacity-50" : ""}`}>

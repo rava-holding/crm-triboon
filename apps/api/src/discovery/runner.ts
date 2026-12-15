@@ -13,7 +13,7 @@ import { loadProfile } from "../scoring/profiles";
 import { aiConfig, queryModelOverride } from "../ai/llm";
 import { isProviderCircuitOpen, providerCircuitReason } from "../ai/provider-circuit";
 import { providerModel } from "../ai/providers";
-import { searchWithAiModel } from "./aisearch";
+import { aiAfterGoogleCapMs, searchWithAiModel } from "./aisearch";
 import { blockedSearchModels } from "./availability";
 import { ProgressTracker } from "./progress";
 import { MARKETPLACE_QUERIES, cleanQueries, loadRequestForQuery, mergeComplementQueries, resolveQueries, suggestQueries } from "./queries";
@@ -693,11 +693,18 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
     const t0 = Date.now();
     const sig = AbortSignal.any([signal, AbortSignal.timeout(t.timeoutMs)]);
     let found: FoundShop[] = [], error: string | null = null, cost = 0;
-    try { found = await raceAbort(sig, t.run(sig, (usd) => { cost += usd; })); }
+    // خودِ منبع اگر وسط مهلت نتیجهٔ آماده‌شده داشته باشد آن را برمی‌گرداند؛ race با abort همان نتیجه را دور می‌ریخت
+    const runP = t.run(sig, (usd) => { cost += usd; });
+    try { found = await runP; }
     catch (e) {
       if (signal.aborted) throw signal.reason; // لغو یا مهلت کلِ کشف
       error = sig.aborted ? `مهلت منبع تمام شد (${faNum(Math.round(t.timeoutMs / 60_000))} دقیقه)` : e instanceof Error ? e.message : "خطا";
       log(`${t.label}: ${error}`);
+    }
+    if (signal.aborted) throw signal.reason;
+    if (error && found.length) {
+      log(`${t.label}: ${faNum(found.length)} نتیجهٔ آماده‌شده نگه داشته شد`);
+      error = null;
     }
     const ms = Date.now() - t0;
     outcomes.set(t.key, error);
@@ -738,10 +745,8 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   }
   if (runAiTasks) {
     tracker.detail("search", "بررسی پیشنهادهای جست‌وجوی هوش مصنوعی");
-    if (googleLive) log("نتایج Serper/Google آماده است؛ جست‌وجوی هوش مصنوعی با مهلت محدود ادامه می‌یابد");
-    const aiCapMs = googleLive
-      ? Number(process.env.DISCOVERY_AI_AFTER_GOOGLE_MS ?? 45_000)
-      : aiSourceDeadlineMs();
+    if (googleLive) log("نتایج Serper/Google آماده است؛ جست‌وجوی هوش مصنوعی تا پایان بودجهٔ عبارت‌ها ادامه می‌یابد");
+    const aiCapMs = googleLive ? aiAfterGoogleCapMs() : aiSourceDeadlineMs();
     for (const t of aiTasksList) t.timeoutMs = Math.min(t.timeoutMs, aiCapMs);
     collect(await Promise.allSettled(aiTasksList.map(runTask)));
   }

@@ -31,6 +31,21 @@ export function roleForPurpose(purpose: string): ProviderRole {
 
 export const providerModel = (p: Pick<AiProviderRoute, "models">, role: ProviderRole) => p.models[role]?.trim() || p.models.main?.trim() || "";
 
+/** موجودی ذخیره‌شدهٔ ارائه‌دهندهٔ فعال، برای کارت هزینه؛ کلید را نمی‌خواند و سرویس را صدا نمی‌زند. */
+export async function storedProviderCard(deps: AppDeps): Promise<{ name: string; balance: number | null; balancePeak: number | null; balancePct: number | null; unitsEstimate: number; priced: boolean } | null> {
+  const [row] = await deps.db.select({
+    name: aiProviders.name,
+    balance: aiProviders.lastBalance,
+    peak: aiProviders.balancePeak,
+    usd: aiProviders.usdPerMillion,
+  }).from(aiProviders).where(eq(aiProviders.status, "active")).limit(1);
+  if (!row) return null;
+  const balance = row.balance == null ? null : Number(row.balance);
+  const peak = row.peak == null ? null : Number(row.peak);
+  const balancePct = balance != null && peak != null && peak > 0 ? Math.max(0, Math.min(100, Math.round((balance / peak) * 100))) : null;
+  return { name: row.name, balance, balancePeak: peak, balancePct, unitsEstimate: 0, priced: row.usd != null && Number(row.usd) > 0 };
+}
+
 /** ارائه‌دهندهٔ فعال با کلید رمزگشایی‌شده؛ null اگر هیچ‌کدام فعال نیست یا کلید/مدل اصلی ندارد */
 export async function activeProvider(deps: AppDeps): Promise<AiProviderRoute | null> {
   const [row] = await deps.db.select().from(aiProviders).where(eq(aiProviders.status, "active")).limit(1);

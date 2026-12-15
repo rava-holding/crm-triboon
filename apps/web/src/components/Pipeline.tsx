@@ -1,5 +1,6 @@
 import type { WebState } from "./Discovery";
-import { CompanyProfile } from "./CompanyProfile";
+import { CompanyProfile, StartResearch } from "./CompanyProfile";
+import { SeoAnalysisButton } from "./SeoAnalysisButton";
 import { SeoTab } from "./supplier-intelligence/SupplierIntelligenceProfile";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import { createPortal } from "react-dom";
@@ -705,21 +706,39 @@ function LeadDiscoveryReports({ target }: { target: DiscoveryTarget }) {
   const report = useQuery({
     queryKey: ["discovery", requestId],
     queryFn: () => api<WebState>(`/discovery/${requestId}`),
-    refetchInterval: q => q.state.data?.added.some(row => row.web?.id === candidateId && row.web.profile?.status === "pending") ? 3000 : false,
+    refetchInterval: q => {
+      const data = q.state.data;
+      const row = data?.added.find(item => item.web?.id === candidateId)?.web
+        ?? data?.candidates.find(item => item.id === candidateId)
+        ?? data?.saved?.find(item => item.id === candidateId);
+      return row?.profile?.status === "pending" ? 3000 : false;
+    },
   });
   const web = report.data?.added.find(row => row.web?.id === candidateId)?.web
-    ?? report.data?.candidates.find(row => row.id === candidateId);
+    ?? report.data?.candidates.find(row => row.id === candidateId)
+    ?? report.data?.saved?.find(row => row.id === candidateId);
   if (!web) return <p className="text-xs text-mist" role="status">{report.isPending ? "در حال دریافت اطلاعات شرکت…" : "گزارش کشف در دسترس نیست."}</p>;
+  const seoSections = web.seoSections ?? {};
+  const hasSeo = !!web.seoAnalysis || [seoSections.on_page_seo, seoSections.technical_seo, seoSections.open_page_score, seoSections.backlink_evidence, seoSections.broken_links].some(section => section?.status === "done");
+  const seoWeb = { ...web, dataSources: web.dataSources as import("@triboon/shared").SupplierDataSource[] | undefined };
   return (
     <div className="min-w-0 space-y-4">
       <section className="rounded-2xl border border-navy/10 bg-surface p-4">
         <h3 className="mb-3 text-sm font-black text-navy-deep">معرفی شرکت</h3>
         {web.profile ? <CompanyProfile discovery profile={web.profile} requestId={requestId} />
-          : <p className="text-xs text-mist">هنوز تحقیقی برای این شرکت ثبت نشده است.</p>}
+          : <StartResearch domain={web.domain} name={web.name} requestId={requestId} />}
       </section>
       {web.aiReason && <p className="text-xs leading-6 text-navy"><strong>دلیل پیشنهاد</strong> · {web.aiReason}</p>}
-      <h3 className="text-sm font-black text-navy-deep">گزارش‌های سئو</h3>
-      <SeoTab web={{ ...web, dataSources: web.dataSources as import("@triboon/shared").SupplierDataSource[] | undefined }} />
+      <section className="space-y-3">
+        <h3 className="text-sm font-black text-navy-deep">گزارش‌های سئو</h3>
+        {hasSeo ? <SeoTab web={seoWeb} requestId={requestId} /> : (
+          <div className="space-y-3 rounded-2xl border border-dashed border-vio/30 bg-vio/5 p-4">
+            <p className="text-sm font-extrabold text-navy-deep">هنوز تحلیل سئو انجام نشده</p>
+            <p className="text-xs font-medium leading-6 text-mist">همان تحلیل سئوی کارت کشف است و بخش‌های داخلی، فنی و خارجی را جدا انتخاب می‌کند.</p>
+            <SeoAnalysisButton requestId={requestId} candidateId={web.id} name={web.name} domain={web.domain} />
+          </div>
+        )}
+      </section>
     </div>
   );
 }

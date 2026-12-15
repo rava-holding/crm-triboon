@@ -23,6 +23,20 @@ const PROVIDER_CALL_MS = () => Number(process.env.DISCOVERY_PROVIDER_AI_CALL_MS 
 export const AI_MAX_PHRASES = 8;
 /** بودجهٔ زمانی کل جست‌وجوی یک مدل؛ عبارتی که تا آن موقع جواب نداد رها می‌شود و نتیجهٔ بقیه می‌ماند */
 const aiBudgetMs = () => Number(process.env.DISCOVERY_AI_BUDGET_MS ?? 90_000);
+/** بودجه‌ای که خودِ جست‌وجو تا پایان عبارت‌های ممکن صبر می‌کند (ارائه‌دهنده کندتر است). */
+export function aiSearchOwnBudgetMs(viaProvider: boolean): number {
+  return viaProvider ? Math.max(aiBudgetMs(), PROVIDER_BUDGET_MS()) : aiBudgetMs();
+}
+/**
+ * مهلت منبع هوش مصنوعی بعد از آماده‌شدن گوگل.
+ * باید از بودجهٔ خود جست‌وجو بلندتر باشد. سقف ۴۵ثانیه‌ای قبلی وسط اولین تماس (۷۵ثانیه) قطع می‌کرد،
+ * نتیجهٔ آماده‌شده دور ریخته می‌شد و منبع با خطای «مهلت» تمام می‌شد.
+ */
+export function aiAfterGoogleCapMs(): number {
+  const explicit = process.env.DISCOVERY_AI_AFTER_GOOGLE_MS;
+  if (explicit != null && explicit.trim() !== "" && Number.isFinite(Number(explicit))) return Number(explicit);
+  return Math.max(aiBudgetMs(), PROVIDER_BUDGET_MS()) + 15_000;
+}
 const raceAbort = <T,>(signal: AbortSignal, p: Promise<T>) => new Promise<T>((resolve, reject) => {
   if (signal.aborted) return reject(signal.reason);
   const on = () => reject(signal.reason);
@@ -92,7 +106,7 @@ export async function searchWithAiModel(deps: AppDeps, model: string, need: Need
   const next = { i: 0 };
   const viaProvider = !!(await aiConfig(deps))?.provider;
   const budget = new AbortController();
-  const timer = setTimeout(() => budget.abort(new AiError("مهلت جست‌وجوی این عبارت تمام شد")), viaProvider ? Math.max(aiBudgetMs(), PROVIDER_BUDGET_MS()) : aiBudgetMs());
+  const timer = setTimeout(() => budget.abort(new AiError("مهلت جست‌وجوی این عبارت تمام شد")), aiSearchOwnBudgetMs(viaProvider));
   const sig = extra.signal ? AbortSignal.any([extra.signal, budget.signal]) : budget.signal;
   const worker = async () => {
     while (!sig.aborted && next.i < phrases.length) {
@@ -111,15 +125,18 @@ export async function searchWithAiModel(deps: AppDeps, model: string, need: Need
           }
         }
       } catch (e) {
-        if (extra.signal?.aborted) throw e;
+        if (extra.signal?.aborted) {
+          if (!merged.size) throw e;
+          break;
+        }
         failed++; firstError ??= e;
         if (phrases.length > 1) log(`هوش مصنوعی «${model}»${mine[0] ? ` برای «${mine[0]}»` : ""}: ${e instanceof Error ? e.message : "خطا"}`);
       }
     }
   };
   try { await Promise.all(Array.from({ length: Math.min(viaProvider ? PROVIDER_PARALLEL : PHRASE_PARALLEL, phrases.length) }, worker)); } finally { clearTimeout(timer); }
-  extra.signal?.throwIfAborted();
-  if (budget.signal.aborted && merged.size) log(`هوش مصنوعی «${model}»: مهلت زمانی تمام شد؛ نتیجهٔ عبارت‌های تمام‌شده (${faNum(merged.size)} دامنه) نگه داشته شد`);
+  if (extra.signal?.aborted && !merged.size) extra.signal.throwIfAborted();
+  if ((budget.signal.aborted || extra.signal?.aborted) && merged.size) log(`هوش مصنوعی «${model}»: مهلت زمانی تمام شد؛ نتیجهٔ عبارت‌های تمام‌شده (${faNum(merged.size)} دامنه) نگه داشته شد`);
   if (failed === next.i) throw firstError instanceof Error ? firstError : new AiError("جست‌وجو ناموفق بود");
   if (phrases.length > 1) log(`هوش مصنوعی «${model}»: جمعاً ${faNum(merged.size)} دامنهٔ یکتا از ${faNum(next.i - failed)} جست‌وجوی جدا (${faNum(webResults)} نتیجهٔ وب برای هر کدام)`);
   return [...merged.values()];

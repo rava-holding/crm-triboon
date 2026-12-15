@@ -5,7 +5,7 @@ import { aiConfig, pendingAiReservationUsd, queryModelOverride, spentTodayAllPro
 import { aiUsage, discoveryCandidates, discoveryJobs } from "../db/schema";
 import { readSecret, readSetting } from "../routes/settings";
 import { plannedSearchCredits } from "./search-cost-plan";
-import { creditUnits, modelMultiplier, providerModel, refreshProviderBalance, roleForPurpose, unitsToUsd } from "../ai/providers";
+import { creditUnits, modelMultiplier, providerModel, refreshProviderBalance, roleForPurpose, storedProviderCard, unitsToUsd } from "../ai/providers";
 import { aiProviders } from "../db/schema";
 import { AI_BATCH } from "../scoring/rank";
 import { listAiModels } from "./aisearch";
@@ -142,9 +142,11 @@ export async function estimateDiscovery(deps: AppDeps, requestId: number, cfg: S
   // Paid web search can run independently of the AI provider.
   if (!ai) {
     const { searchUsd } = splitEstimateUsd(webItems);
+    const snap = await storedProviderCard(deps);
     return {
       usdMin: searchUsd, usdTypical: searchUsd, usdMax: round(searchUsd + webReserve),
       aiUsdTypical: 0, searchUsdTypical: searchUsd, basis: "price", items: webItems,
+      ...(snap ? { provider: snap } : {}),
     };
   }
   // Apply custom provider rates to AI calls only.
@@ -410,7 +412,8 @@ export async function estimateDiscovery(deps: AppDeps, requestId: number, cfg: S
 /** باقی‌ماندهٔ سقف هزینهٔ روزانهٔ هوش مصنوعی؛ null یعنی سقفی تنظیم نشده. */
 export async function dailyCapRemainingUsd(deps: AppDeps): Promise<number | null> {
   const ai = await aiConfig(deps);
-  if (!ai || !(ai.capUsd > 0)) return null;
-  const spent = ai.provider ? (await spentTodayAllProvidersUsd(deps.db)) + (await pendingAiReservationUsd(deps.db)) : await spentTodayUsd(deps.db);
-  return Math.max(0, round(ai.capUsd - spent));
+  const capUsd = ai?.capUsd ?? ((await storedProviderCard(deps)) ? Number(await readSetting(deps.db, "ai.dailyCostCapUsd")) : 0);
+  if (!(capUsd > 0)) return null;
+  const spent = ai?.provider || !ai ? (await spentTodayAllProvidersUsd(deps.db)) + (await pendingAiReservationUsd(deps.db)) : await spentTodayUsd(deps.db);
+  return Math.max(0, round(capUsd - spent));
 }

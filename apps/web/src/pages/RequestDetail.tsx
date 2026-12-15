@@ -151,31 +151,9 @@ export default function RequestDetailPage() {
         <ArrowRight size={14} /> بازگشت
       </button>
 
-      <div className={`grid grid-cols-2 gap-2 ${ops ? "lg:grid-cols-4" : ""}`}>
-        <QuietCard
-          icon={<ClipboardList size={15} />}
-          title="مشخصات"
-          meta={[r.title, REQUEST_STATUS_LABELS[r.status]].join(" · ")}
-          onClick={() => setSheet("details")}
-        />
-        {ops && (
-          <QuietCard
-            icon={<Users size={15} />}
-            title="سرنخ‌ها"
-            meta={(r.discovery?.pendingCandidates ?? 0) > 0 ? `${faNum(cards.length)} سرنخ · ${faNum(r.discovery!.pendingCandidates)} پیشنهاد` : `${faNum(cards.length)} سرنخ · ${progress.label}`}
-            onClick={() => setSheet("leads")}
-          />
-        )}
-        {ops && (
-          <QuietCard
-            icon={<GitMerge size={15} />}
-            title="تاریخچه"
-            meta={timeline.isPending ? "…" : historyCount === 0 ? "رویدادی ثبت نشده" : lastEvent ? lastEvent.text : `${faNum(historyCount)} رویداد`}
-            onClick={() => setSheet("history")}
-          />
-        )}
-        {ops && <div ref={setStageDock} className="min-w-0 empty:hidden" />}
-      </div>
+      {!ops && (
+        <QuietCard compact icon={<ClipboardList size={13} />} title="مشخصات" meta={[r.title, REQUEST_STATUS_LABELS[r.status]].join(" · ")} onClick={() => setSheet("details")} />
+      )}
 
       <Modal open={sheet === "details"} onClose={() => setSheet(null)} wide label="مشخصات نیاز">
         <div className="pe-8">
@@ -360,7 +338,18 @@ export default function RequestDetailPage() {
 
       {ops && r.id > 0 && (
         <section id="discovery" className="scroll-mt-24">
-          <Discovery lockedRequestId={r.id} stageDock={stageDock} />
+          <Discovery lockedRequestId={r.id} stageDock={stageDock} tools={(
+            <>
+              <QuietCard compact icon={<ClipboardList size={13} />} title="مشخصات" meta={[r.title, REQUEST_STATUS_LABELS[r.status]].join(" · ")} onClick={() => setSheet("details")} />
+              {ops && (
+                <QuietCard compact icon={<Users size={13} />} title="سرنخ‌ها" meta={(r.discovery?.pendingCandidates ?? 0) > 0 ? `${faNum(cards.length)} سرنخ · ${faNum(r.discovery!.pendingCandidates)} پیشنهاد` : `${faNum(cards.length)} سرنخ · ${progress.label}`} onClick={() => setSheet("leads")} />
+              )}
+              {ops && (
+                <QuietCard compact icon={<GitMerge size={13} />} title="تاریخچه" meta={timeline.isPending ? "…" : historyCount === 0 ? "رویدادی ثبت نشده" : lastEvent ? lastEvent.text : `${faNum(historyCount)} رویداد`} onClick={() => setSheet("history")} />
+              )}
+              {ops && <div ref={setStageDock} className="contents" />}
+            </>
+          )} />
         </section>
       )}
     </div>
