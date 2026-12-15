@@ -1,3 +1,4 @@
+import { resolveStorefrontNames } from "./storefront";
 import { relevantOffer } from "./commercial";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import type { AppDeps } from "../context";
@@ -1667,7 +1668,7 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
         return { raw, facts };
       });
       tracker.start("seo", `بک‌لینک و رپورتاژ اولیه · ${faNum(work.length)} تأمین‌کننده`);
-      const r = await attachSeoFacts(deps, work.map((t) => ({
+      const [r] = await Promise.all([attachSeoFacts(deps, work.map((t) => ({
         persist: async () => {
           const patch = JSON.stringify({ seo: t.raw.seo, seoNote: t.raw.seoNote, seoActivityStatus: t.raw.seoActivityStatus });
           await db.update(discoveryCandidates).set({
@@ -1684,7 +1685,7 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
         phase5: false,
         purpose: "discovery_backlink",
 
-      });
+      }), resolveStorefrontNames(work.map(t => t.raw), signal)]);
       const counts = { total: r.total, ok: r.ok, budgetSkipped: r.budgetSkipped, failedCount: r.failed.length, cacheHits: r.cacheHits, withSignal: r.withSignal };
       if (signal.aborted) throw signal.reason;
       const seoOutcome = discoverySeoStageOutcome(counts);

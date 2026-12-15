@@ -202,16 +202,16 @@ export function DiscoverySupplierCard({
           </div>
           <div className="min-w-0 space-y-0.5">
             <h3 className="text-sm font-black leading-6 text-navy-deep" title={name}>
-              {name}
+              {domain && domain === name ? "نام فروشگاه نامشخص" : name}
             </h3>
-            {domain && domain !== name && <bdi dir="ltr" title={domain} className="block truncate text-end text-xs font-medium text-mist">{domain}</bdi>}
+            {domain && <bdi dir="ltr" title={domain} className="block truncate text-end text-xs font-medium text-mist">{domain}</bdi>}
             {city && <span className="flex items-center gap-1 text-[11px] font-medium text-mist"><MapPin size={12} />{city}</span>}
           </div>
         </a>
 
         <div className="col-span-full min-w-0 empty:hidden @3xl:col-span-1 @3xl:col-start-4 @3xl:ps-2 @3xl:row-start-1">
           {web?.profile?.status === "done" && <span className="block text-[10px] text-mist">
-            تحقیق ثبت‌شده · {new Date(web.profile.updatedAt).toLocaleDateString("fa-IR", { timeZone: TEHRAN_TZ })}
+            {web.runAt && Date.parse(web.profile.updatedAt) < Date.parse(web.runAt) ? "تحقیق قبلی" : "تحقیق ثبت‌شده"} · {new Date(web.profile.updatedAt).toLocaleDateString("fa-IR", { timeZone: TEHRAN_TZ })}
           </span>}
           <Contact item={item} contact={contact} />
           {web && requestId && domain && (!web.profile || web.profile.status === "failed") && (
