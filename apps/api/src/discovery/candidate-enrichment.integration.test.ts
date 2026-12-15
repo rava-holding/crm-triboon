@@ -219,6 +219,13 @@ describe.skipIf(!url)("candidate enrichment integration", () => {
     expect(spy).toHaveBeenCalled();
 
     const [adminRow] = await db.select({ id: users.id }).from(users).where(eq(users.username, "admin"));
+    const view = await json(await call(`/discovery/${reqId}`, { cookie: admin }));
+    expect(view.job).toMatchObject({ id: discoveryJobId });
+    expect(view.jobHistory).toEqual([expect.objectContaining({ id: discoveryJobId })]);
+    expect(view.candidates).toContainEqual(expect.objectContaining({
+      id: candId, origin: "this_run_web", score: 70,
+      seoSections: expect.objectContaining({ on_page_seo: expect.anything() }),
+    }));
     const dedupeKey = enrichmentDedupeKey(candId, ["on_page_seo"]);
     const [queuedJob] = await db.insert(discoveryJobs).values({
       requestId: reqId,

@@ -434,7 +434,7 @@ function MetricBar({ label, value, max = 100, warning = false }: {
   );
 }
 
-function SeoTab({ web, requestId }: { web: WebCandidateView; requestId?: number }) {
+export function SeoTab({ web, requestId }: { web: WebCandidateView; requestId?: number }) {
   const state = web.seoSections ?? {};
   const act = seoActivityStatusFromLegacy({ seo: web.seoFacts ?? undefined, seoNote: web.seoNote });
   const { referringHosts, reportageHosts, opr, ahrefsDr } = web.seoFacts ?? {};

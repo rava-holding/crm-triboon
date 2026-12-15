@@ -1,3 +1,6 @@
+import type { WebState } from "./Discovery";
+import { CompanyProfile } from "./CompanyProfile";
+import { SeoTab } from "./supplier-intelligence/SupplierIntelligenceProfile";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import { createPortal } from "react-dom";
 import { LeadMeetings } from "./LeadMeetings";
@@ -8,7 +11,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import {
-  AlertTriangle, Archive, Radar, Undo2, ArrowLeft, CalendarClock, Check, ChevronDown, ChevronLeft, CircleDot, Clock, Coins, ExternalLink, FileText, Gauge, GitMerge, GripVertical, Handshake, MoreHorizontal, Pencil, Plus, Trash2, UserPlus, PhoneCall, Trophy, UserRound, X, XCircle,
+  AlertTriangle, Archive, Undo2, ArrowLeft, CalendarClock, Check, ChevronDown, ChevronLeft, CircleDot, Clock, Coins, ExternalLink, FileText, Gauge, GitMerge, GripVertical, Handshake, MoreHorizontal, Pencil, Plus, Trash2, UserPlus, PhoneCall, Trophy, UserRound, X, XCircle,
 } from "lucide-react";
 import {
   LOST_REASONS, STAGES, WIN_PROBABILITIES, faNum, fmtAmountWords, fmtDate, fmtInput, addDaysIso, fmtFollowUp, fmtFollowUpCompact, fmtShort, fmtTime, fmtToman, followUpTone, parseToman, suggestAmounts, tehranIsoDate, stageById, winProbabilityInfo,
@@ -697,6 +700,30 @@ export function LeadLayer() {
   );
 }
 
+function LeadDiscoveryReports({ target }: { target: DiscoveryTarget }) {
+  const { requestId, candidateId } = target;
+  const report = useQuery({
+    queryKey: ["discovery", requestId],
+    queryFn: () => api<WebState>(`/discovery/${requestId}`),
+    refetchInterval: q => q.state.data?.added.some(row => row.web?.id === candidateId && row.web.profile?.status === "pending") ? 3000 : false,
+  });
+  const web = report.data?.added.find(row => row.web?.id === candidateId)?.web
+    ?? report.data?.candidates.find(row => row.id === candidateId);
+  if (!web) return <p className="text-xs text-mist" role="status">{report.isPending ? "در حال دریافت اطلاعات شرکت…" : "گزارش کشف در دسترس نیست."}</p>;
+  return (
+    <div className="min-w-0 space-y-4">
+      <section className="rounded-2xl border border-navy/10 bg-surface p-4">
+        <h3 className="mb-3 text-sm font-black text-navy-deep">معرفی شرکت</h3>
+        {web.profile ? <CompanyProfile discovery profile={web.profile} requestId={requestId} />
+          : <p className="text-xs text-mist">هنوز تحقیقی برای این شرکت ثبت نشده است.</p>}
+      </section>
+      {web.aiReason && <p className="text-xs leading-6 text-navy"><strong>دلیل پیشنهاد</strong> · {web.aiReason}</p>}
+      <h3 className="text-sm font-black text-navy-deep">گزارش‌های سئو</h3>
+      <SeoTab web={{ ...web, dataSources: web.dataSources as import("@triboon/shared").SupplierDataSource[] | undefined }} />
+    </div>
+  );
+}
+
 interface LeadDetail extends LeadCardDto {
   discovery?: DiscoveryTarget | null;
   loseNote: string | null;
@@ -791,28 +818,6 @@ function LeadDrawer({ leadId }: { leadId: string }) {
       <div className={`flex min-h-0 flex-1 flex-col ${splitNarrow ? "" : "sm:flex-row"}`}>
         <div className={`${mobileTab === "actions" ? "flex" : "hidden"} ${splitNarrow ? "" : "sm:flex sm:max-w-[62%] sm:flex-[62]"} min-h-0 min-w-0 flex-1 flex-col`}>
       <div className="scroll-thin min-h-0 flex-1 space-y-5 overflow-y-auto p-5">
-        {d.discovery && (
-          <section aria-label="کشف تأمین‌کننده" className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-growth/20 bg-growth/5 p-3">
-            <Link to={`/discovery?request=${d.requestId}&candidate=${d.discovery.candidateId}`} onClick={() => setOpenLead(null)}
-              className="flex items-center gap-2 text-xs font-extrabold text-growth-deep hover:underline">
-              <Radar size={17} /> کارت کشف و تحلیل سئو
-            </Link>
-            {!closed && can("pipeline.work") && (
-              <button type="button" onClick={() => setReturnOpen(true)}
-                className="inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-panel px-3 text-xs font-bold text-navy-deep shadow-sm ring-1 ring-navy/10 hover:text-growth-deep">
-                <Undo2 size={14} /> بازگرداندن به کشف
-              </button>
-            )}
-            <UnpipelineModal leadId={leadId} open={returnOpen} onClose={() => setReturnOpen(false)}
-              onDone={(target) => {
-                setReturnOpen(false);
-                setOpenLead(null);
-                inv();
-                if (target) navigate(`/discovery?request=${target.requestId}&candidate=${target.candidateId}`);
-                toast(target ? "به کشف برگشت و سوابق حفظ شد" : "سرنخ بایگانی شد", "success");
-              }} />
-          </section>
-        )}
         {/* ۱) گرید مشخصات کلیدی به سبک ClickUp */}
         <section aria-label="مشخصات سرنخ" className="grid gap-x-6 gap-y-2.5 sm:grid-cols-2">
           {/* وضعیت (Status + مرحله بعد + تیک توافق موفق) */}
@@ -1003,6 +1008,25 @@ function LeadDrawer({ leadId }: { leadId: string }) {
             <p className="flex items-center gap-1.5 text-[11.5px] font-black text-rose-deep"><XCircle size={14} /> شکست — {d.loseReason}</p>
             {d.loseNote && <p className="mt-1.5 text-[11px] font-bold leading-6 text-navy">{d.loseNote}</p>}
           </div>
+        )}
+        {d.discovery && (
+          <section aria-label="اطلاعات کشف" className="space-y-4 border-t border-navy/10 pt-5">
+            <LeadDiscoveryReports target={d.discovery} />
+            {!closed && can("pipeline.work") && (
+              <button type="button" onClick={() => setReturnOpen(true)}
+                className="inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-panel px-3 text-xs font-bold text-navy-deep shadow-sm ring-1 ring-navy/10 hover:text-growth-deep">
+                <Undo2 size={14} /> بازگرداندن به کشف
+              </button>
+            )}
+            <UnpipelineModal leadId={leadId} open={returnOpen} onClose={() => setReturnOpen(false)}
+              onDone={(target) => {
+                setReturnOpen(false);
+                setOpenLead(null);
+                inv();
+                if (target) navigate(`/discovery?request=${target.requestId}&candidate=${target.candidateId}`);
+                toast(target ? "به کشف برگشت و سوابق حفظ شد" : "سرنخ بایگانی شد", "success");
+              }} />
+          </section>
         )}
 
       </div>

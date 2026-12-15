@@ -1,4 +1,4 @@
-import { desc, eq, inArray, sql } from "drizzle-orm";
+import { and, ne, desc, eq, inArray, sql } from "drizzle-orm";
 import { DISCOVERY_ANALYSIS_MODE_LABELS, sanitizeConfig, type DiscoveryActiveOwner, type DiscoveryJobHistoryItem } from "@triboon/shared";
 import type { Db } from "../db/client";
 import { discoveryJobs, users } from "../db/schema";
@@ -8,6 +8,11 @@ export type DiscoveryJobsContext = {
   jobsById: Record<number, { startedAt: string; finishedAt: string | null; startedByName: string | null; status: string; analysisModeLabel: string | null }>;
   activeOwners: DiscoveryActiveOwner[];
 };
+
+// Enrichment jobs share the queue but never define a discovery run or its origins.
+export function discoveryRunsForRequest(requestId: number) {
+  return and(eq(discoveryJobs.requestId, requestId), ne(discoveryJobs.kind, "candidate_enrichment"));
+}
 
 export async function loadDiscoveryJobsContext(db: Db, requestId: number, limit = 25): Promise<DiscoveryJobsContext> {
   const jobs = await db
@@ -21,7 +26,7 @@ export async function loadDiscoveryJobsContext(db: Db, requestId: number, limit 
       profileSnapshot: discoveryJobs.profileSnapshot,
     })
     .from(discoveryJobs)
-    .where(eq(discoveryJobs.requestId, requestId))
+    .where(discoveryRunsForRequest(requestId))
     .orderBy(desc(discoveryJobs.id))
     .limit(limit);
 

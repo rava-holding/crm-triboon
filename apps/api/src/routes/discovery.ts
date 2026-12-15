@@ -19,7 +19,7 @@ import { attachPreJobAiUsage, jobCostBreakdown } from "../discovery/job-cost";
 import { classifyCandidateOrigin, discoveryAllowsAutomaticSeo } from "@triboon/shared";
 import { countQuotaDiscoveryCandidates } from "../discovery/known";
 import { loadDiscoveryFeed } from "../discovery/feed";
-import { loadDiscoveryJobsContext } from "../discovery/job-history";
+import { discoveryRunsForRequest, loadDiscoveryJobsContext } from "../discovery/job-history";
 import { loadDiscoverySupplierContext } from "../discovery/supplier-context";
 import { searchModelProblems, sourcesAvailable, usableSources } from "../discovery/availability";
 import { isForeignDomain, isMarketplace } from "../discovery/sources";
@@ -735,7 +735,7 @@ export function discoveryRoutes(deps: AppDeps) {
     .get("/:requestId", async (c) => {
       const requestId = intParam(c.req.param("requestId"));
       if (!requestId) fail(404, "نیاز پیدا نشد");
-      const [job] = await db.select().from(discoveryJobs).where(eq(discoveryJobs.requestId, requestId)).orderBy(desc(discoveryJobs.id)).limit(1);
+      const [job] = await db.select().from(discoveryJobs).where(discoveryRunsForRequest(requestId)).orderBy(desc(discoveryJobs.id)).limit(1);
       const profileName = job?.profileId ? (await db.select({ n: scoringProfilesT.name }).from(scoringProfilesT).where(eq(scoringProfilesT.id, job.profileId)))[0]?.n ?? null : null;
       // نتیجهٔ هر منبع در آخرین کشف (برای کارت خطا و «کدام منبع چه کرد»)
       const runs = job ? await db.select({ source: discoverySourceRuns.source, found: discoverySourceRuns.found, error: discoverySourceRuns.error }).from(discoverySourceRuns).where(eq(discoverySourceRuns.jobId, job.id)).orderBy(discoverySourceRuns.id) : [];
