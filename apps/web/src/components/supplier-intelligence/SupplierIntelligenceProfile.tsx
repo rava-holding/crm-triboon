@@ -151,6 +151,7 @@ export function SupplierIntelligenceProfile({
   web,
   internal,
   legacyScore,
+  initialTab = "summary",
   requestId,
   features,
   supplierContext,
@@ -163,6 +164,7 @@ export function SupplierIntelligenceProfile({
   web?: WebCandidateView;
   internal?: InternalCandidateView;
   legacyScore: number;
+  initialTab?: TabId;
   requestId?: number;
   features?: {
     seoInsightsPhase2?: boolean;
@@ -177,7 +179,7 @@ export function SupplierIntelligenceProfile({
   onOpenLead: (leadId: string | null) => void;
   onClose: () => void;
 }) {
-  const [tab, setTab] = useState<TabId>("summary");
+  const [tab, setTab] = useState<TabId>(initialTab);
   const tabListId = useId();
   const tabs = TABS.filter((t) => t.id !== "seo" || kind === "web");
   const ds = web?.discoveryScores;
@@ -256,7 +258,7 @@ export function SupplierIntelligenceProfile({
   );
 }
 
-function InternalOverview({ item }: { item: InternalCandidateView }) {
+function InternalOverview({ item, showProfile }: { item: InternalCandidateView; showProfile: boolean }) {
   const { supplierId } = item;
   const supplier = useQuery({
     queryKey: ["suppliers", "detail", supplierId],
@@ -294,7 +296,7 @@ function InternalOverview({ item }: { item: InternalCandidateView }) {
               ))}
             </ul>
           ) : <p className="text-mist">شماره‌ای در مخاطبان ثبت نشده است.</p>}
-        {data?.profile && <CollapsibleBlock title="معرفی و اطلاعات سایت"><CompanyProfile discovery profile={data.profile} /></CollapsibleBlock>}
+        {showProfile && data?.profile && <CollapsibleBlock title="معرفی و اطلاعات سایت"><CompanyProfile discovery profile={data.profile} /></CollapsibleBlock>}
       </ProfileSection>
       {products.length > 0 && (
         <ProfileSection title="محصولات و خدمات">
@@ -332,7 +334,7 @@ function SummaryTab({
           {web.profile ? <CompanyProfile discovery profile={web.profile} requestId={requestId} /> : <StartResearch domain={web.domain} name={web.name} requestId={requestId} />}
         </ProfileSection>
       )}
-      {internal && <InternalOverview item={internal} />}
+      {internal && <InternalOverview item={internal} showProfile={!web} />}
 
       {(reason || modelNote) && (
         <ProfileSection title="چرا پیشنهاد شده؟" tone="success">

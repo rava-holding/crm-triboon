@@ -13,7 +13,7 @@ import { LEAD_SELECT, assertAssignable, toLeadCard, type LeadRow } from "./reque
 import { loadDeals } from "./deals";
 import { validFollowUp } from "./calls";
 import { readSetting } from "./settings";
-import { buildUnpipelinePreview, validateAndUnpipelineLead } from "../lib/unpipeline";
+import { discoveryForLead, buildUnpipelinePreview, validateAndUnpipelineLead } from "../lib/unpipeline";
 import { leadHistoryExists, unpipelineLead } from "../lib/lead-pipeline";
 import { countStaleLeads, runArchiveStale, type ArchiveStaleOpts } from "../lib/archive-stale";
 import { mountLeadCollab } from "./lead-collab";
@@ -97,7 +97,7 @@ export function leadRoutes(deps: AppDeps) {
       if (!isUuid(id)) fail(404, "سرنخ پیدا نشد");
       const [row] = await db.execute<LeadRow>(sql`${LEAD_SELECT} where l.id = ${id}`);
       if (!row) fail(404, "سرنخ پیدا نشد");
-      const [contactRows, calls, lostNote, supRow, notes, noAnswerDaysRaw] = await Promise.all([
+      const [contactRows, calls, lostNote, supRow, notes, noAnswerDaysRaw, discovery] = await Promise.all([
         db.execute<{ id: string; name: string | null; role: string | null; phone: string | null; phone_raw: string | null; channel: string }>(sql`
           select id, name, role, phone, phone_raw, channel from contacts where supplier_id = ${row.supplier_id} order by (phone is not null) desc, id`),
         db.execute<{ id: string; called_at: string | null; outcome: string; note: string | null; contact_id: string | null; by: string | null; contact: string | null }>(sql`
@@ -111,11 +111,13 @@ export function leadRoutes(deps: AppDeps) {
           left join users u on u.id = n.user_id left join contacts ct on ct.id = n.contact_id
           where n.lead_id = ${id} order by n.created_at desc limit 30`),
         readSetting(db, "calls.noAnswerFollowUpDays"),
+        discoveryForLead(db, id),
       ]);
       const deal = await loadDeals(db, eq(sql`deals.lead_id`, id));
       const noAnswerFollowUpDays = Number(noAnswerDaysRaw);
       return c.json({
         ...toLeadCard(row),
+        discovery,
         loseNote: lostNote[0]?.n ?? null,
         supplierNotes: supRow[0]?.notes ?? null,
         lastCalledContactId: calls.find((k) => k.contact_id)?.contact_id ?? null,

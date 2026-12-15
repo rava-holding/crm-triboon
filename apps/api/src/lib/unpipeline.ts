@@ -15,7 +15,20 @@ export type UnpipelineTier = "simple" | "warning" | "forbidden";
 
 export type UnpipelineBlocker = { code: string; message: string; hint?: string };
 
+/** Only link to a visible discovery on this exact request, never to another supplier history. */
+export async function discoveryForLead(db: Conn, leadId: string) {
+  const [row] = await db.execute<{ candidateId: number; requestId: number }>(sql`
+    select dc.id "candidateId", dc.request_id "requestId"
+    from leads l join suppliers s on s.id = l.supplier_id
+    join discovery_candidates dc on dc.request_id = l.request_id and dc.domain = s.domain
+    where l.id = ${leadId}::uuid and dc.status = 'approved'
+      and not exists (select 1 from discovery_result_hides h where h.request_id = dc.request_id and h.domain = dc.domain)
+    limit 1`);
+  return row ?? null;
+}
+
 export type UnpipelinePreviewDto = {
+  discovery: Awaited<ReturnType<typeof discoveryForLead>>;
   tier: UnpipelineTier;
   version: string;
   supplierName: string;
@@ -116,6 +129,7 @@ export async function buildUnpipelinePreview(db: Conn, me: Me, leadId: string): 
     version: await leadVersion(db, leadId, { stage: row.stage, ownerId: row.owner_id, nextFollowUpAt: row.next_follow_up_at, archivedAt: row.archived_at }),
     supplierName: row.supplier_name,
     supplierDomain: row.supplier_domain,
+    discovery: await discoveryForLead(db, leadId),
     stage: row.stage,
     stageTitle,
     ownerName: row.owner_name,

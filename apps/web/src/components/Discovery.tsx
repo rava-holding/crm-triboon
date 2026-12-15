@@ -2,7 +2,7 @@ import { motion } from "framer-motion";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { useNavigate, useSearchParams, Link } from "react-router";
-import { BarChart3, ChevronDown, CircleAlert, Pencil, Bookmark, CalendarClock, Check, CheckCheck, Globe, EyeOff, ListChecks, ListPlus, Loader2, LogOut, Package, Radar, RefreshCw, Search, SlidersHorizontal, Undo2, Users, Wallet, X } from "lucide-react";
+import { BarChart3, ChevronDown, CircleAlert, Pencil, Bookmark, CalendarClock, Check, CheckCheck, Globe, EyeOff, ListChecks, ListPlus, Loader2, Package, Radar, RefreshCw, Search, SlidersHorizontal, Undo2, Users, Wallet, X } from "lucide-react";
 import { type DiscoveryMenuItem } from "./DiscoveryResultMenu";
 import { UnpipelineModal } from "./UnpipelineModal";
 import { PRIORITY_LABELS, stageById, isActivePipelineLead, faNum, requestInfoGap, fmtShort, formatJalali, isoToJalali, aiCriteria, compareDiscoveryByRunRank, compareDiscoveryBySalesOpportunity, defaultScoringConfig, DISCOVERY_DEFAULT_QUERY_COUNT, DISCOVERY_MAX_QUERIES, DISCOVERY_RANK_LABELS, DISCOVERY_ORIGIN_FILTER_LABEL,
@@ -49,7 +49,7 @@ import { RESULT_COUNT_DEFAULT, DiscoveryPlanModal, type BriefAnswerDto, type Dis
 import { sourceLabel } from "../lib/scoring";
 import { readModelPrefs, writeModelPrefs, type ModelPrefs } from "../lib/modelPrefs";
 import { syncQueryUsageToPhraseList } from "../lib/query-usage-display";
-import { useMe } from "../lib/auth";
+import { useCan, useMe } from "../lib/auth";
 import { DiscoveryStage, useDemoJob } from "./DiscoveryStage";
 import {
   CompactResearchBanner,
@@ -78,6 +78,7 @@ type HiddenCand = NonNullable<WebState["hidden"]>[number];
 type ListItem = { key: string; kind: "internal"; score: number; domain: string | null; c: CandidateDto } | { key: string; kind: "web"; score: number; domain: string | null; c: WebCand } | { key: string; kind: "added"; score: number; domain: string | null; c: AddedCand } | { key: string; kind: "rejected"; score: number; domain: string | null; c: RejectedCand } | { key: string; kind: "hidden"; score: number; domain: string | null; c: HiddenCand };
 
 /** مرحلهٔ پایپ‌لاین فقط برای سرنخ باز (نه بایگانی، نه توافق/شکست) */
+const webOf = (it: ListItem) => it.kind === "web" ? it.c : it.kind === "added" ? it.c.web : undefined;
 const pipelineStage = (it: ListItem): string | null => {
   const leadId = "leadId" in it.c ? it.c.leadId : null;
   const leadStage = "leadStage" in it.c ? it.c.leadStage : null;
@@ -193,7 +194,9 @@ export default function Discovery() {
   const [feedQ, setFeedQ] = useState("");
   // کلید هر ردیف: «i:<supplierId>» برای داخلی و «w:<candidateId>» برای نتیجهٔ وب
   const [picked, setPicked] = useState<Set<string>>(new Set());
-  const [detail, setDetail] = useState<ListItem | null>(null);
+  const can = useCan();
+  const canWork = can("pipeline.work");
+  const [detail, setDetail] = useState<(ListItem & { initialTab?: "seo" }) | null>(null);
   const [originFilter, setOriginFilter] = useState<"all" | CandidateOrigin | "hidden">("all");
   const [jobFilter, setJobFilter] = useState<number | null>(null);
   const [historyReportJobId, setHistoryReportJobId] = useState<number | null>(null);
@@ -262,13 +265,17 @@ export default function Discovery() {
       const fails = query.state.fetchFailureCount ?? 0;
       const backoff = 1 + Math.min(4, fails) * 0.35;
       if (d?.job?.status === "running" || d?.job?.status === "queued") return Math.round(1000 * backoff);
-      if (d?.candidates.some((c) => c.profile?.status === "pending")) return Math.round(2500 * backoff);
+      if (d?.candidates.some((c) => c.profile?.status === "pending") || d?.added.some(c => c.web?.profile?.status === "pending")) return Math.round(2500 * backoff);
       if (d?.job?.status === "waiting_agent") return Math.round(5000 * backoff);
       return false;
     },
   });
+  const scoredWeb = useMemo(() => [
+    ...(web.data?.candidates ?? []),
+    ...(web.data?.added ?? []).flatMap(row => row.web ? [row.web] : []),
+  ], [web.data?.candidates, web.data?.added]);
   const scoringPreviewCandidate = useMemo(() => {
-    const cand = (web.data?.candidates ?? []).find((c) => (c.breakdown?.filter((b) => !b.skipped && b.value != null).length ?? 0) >= 2);
+    const cand = scoredWeb.find((c) => (c.breakdown?.filter((b) => !b.skipped && b.value != null).length ?? 0) >= 2);
     if (!cand) return null;
     return {
       name: cand.name,
@@ -279,9 +286,9 @@ export default function Discovery() {
       discoveryScores: cand.discoveryScores ?? null,
       seoFacts: cand.seoFacts,
     };
-  }, [web.data?.candidates]);
+  }, [scoredWeb]);
   const liveScoringCandidates = useMemo((): LiveScoringCandidate[] => {
-    return (web.data?.candidates ?? [])
+    return scoredWeb
       .filter((c) => breakdownSupportsLiveScoring(c.breakdown))
       .map((c) => ({
         id: c.id,
@@ -293,7 +300,7 @@ export default function Discovery() {
         discoveryScores: c.discoveryScores ?? null,
         seoFacts: c.seoFacts,
       }));
-  }, [web.data?.candidates]);
+  }, [scoredWeb]);
   const liveView = useMemo(
     () => (livePanelOpen ? computeDiscoveryLiveView(eff.config, liveScoringCandidates, liveScales) : { scores: new Map(), reasons: new Map(), order: [] as number[] }),
     [livePanelOpen, eff.config, liveScoringCandidates, liveScales],
@@ -336,6 +343,7 @@ export default function Discovery() {
       pending.push({ key: `w:${c.id}`, kind: "web", score: c.score, domain: c.domain, c });
     }
     const addedWeb: ListItem[] = (web.data?.added ?? [])
+      .filter(c => jobFilter == null || c.web?.jobId === jobFilter)
       .filter((c) => !have.has(c.domain) && matchesSearch(c.domain, c.name))
       .map((c) => { have.add(c.domain); return { key: `a:${c.id}`, kind: "added" as const, score: c.score, domain: c.domain, c }; });
     const internalRows: ListItem[] = (cands.data ?? [])
@@ -348,19 +356,18 @@ export default function Discovery() {
       .filter((c) => !have.has(c.domain) && matchesSearch(c.domain, c.name))
       .map((c) => ({ key: `r:${c.id}`, kind: "rejected" as const, score: c.score, domain: c.domain, c }));
     const countPending = (filter: "all" | CandidateOrigin) =>
-      pending.filter((it) => filter === "all" || (it.kind === "web" && it.c.origin === filter)).length;
+      [...pending, ...addedWeb].filter(it => filter === "all" || webOf(it)?.origin === filter).length;
     const displayCounts = {
-      all: countPending("all") + internalRows.length + addedWeb.length,
+      all: countPending("all") + internalRows.length,
       thisRun: countPending("this_run_web"),
       priorRun: countPending("prior_run"),
       internal: countPending("internal") + internalRows.length,
       hidden: hiddenCount,
     };
     const phase2 = web.data?.features?.seoInsightsPhase2 === true;
-    const barterOf = (it: ListItem): BarterEligibilityStatus | undefined => (it.kind === "web" ? it.c.discoveryScores?.barterEligibility : undefined);
+    const barterOf = (it: ListItem): BarterEligibilityStatus | undefined => webOf(it)?.discoveryScores?.barterEligibility;
     const matchBarter = (it: ListItem) => {
       if (barterFilter === "all") return true;
-      if (it.kind !== "web") return false;
       return barterOf(it) === barterFilter;
     };
     const matchOrigin = (o?: CandidateOrigin) => originFilter === "all" || o === originFilter;
@@ -369,16 +376,17 @@ export default function Discovery() {
     const listRankBy = sortMode === "sales_opportunity" ? "sales_opportunity" as const : "need_match" as const;
     const originOf = (it: ListItem) => (it.kind === "web" ? it.c.origin : it.kind === "internal" ? "internal" as const : undefined);
     const effectiveScore = (it: ListItem) => {
-      if (it.kind === "web" && livePanelOpen) {
-        const live = liveView.scores.get(it.c.id);
+      const evidence = webOf(it);
+      if (evidence && livePanelOpen) {
+        const live = liveView.scores.get(evidence.id);
         if (live != null) return live;
       }
       return it.score;
     };
-    const sortable = [...visiblePending, ...visibleInternal, ...addedWeb.filter(matchBarter)].sort((a, b) => {
+    const sortable = [...visiblePending, ...visibleInternal, ...addedWeb.filter(it => matchOrigin(webOf(it)?.origin) && matchBarter(it))].sort((a, b) => {
       if (livePanelOpen && liveRank && sortMode === "default") {
-        const ra = a.kind === "web" ? liveRank.get(a.c.id) : undefined;
-        const rb = b.kind === "web" ? liveRank.get(b.c.id) : undefined;
+        const ra = liveRank.get(webOf(a)?.id ?? -1);
+        const rb = liveRank.get(webOf(b)?.id ?? -1);
         if (ra != null && rb != null && ra !== rb) return ra - rb;
         if (ra != null && rb == null) return -1;
         if (ra == null && rb != null) return 1;
@@ -387,7 +395,7 @@ export default function Discovery() {
         kind: it.kind === "internal" ? "internal" as const : it.kind === "added" ? "added" as const : "web" as const,
         score: effectiveScore(it),
         origin: originOf(it),
-        discoveryScores: it.kind === "web" ? it.c.discoveryScores : null,
+        discoveryScores: webOf(it)?.discoveryScores ?? null,
       });
       if (sortMode === "sales_opportunity" && phase2) {
         const c = compareDiscoveryBySalesOpportunity(wrap(a), wrap(b));
@@ -431,6 +439,21 @@ export default function Discovery() {
     setLiveScales({ ...DEFAULT_DISCOVERY_LIVE_GROUP_SCALES });
     setLivePanelOpen(false);
   }, [requestId]);
+  useEffect(() => {
+    const candidateId = Number(params.get("candidate"));
+    if (!candidateId || !requestId || !web.data || web.isFetching) return;
+    const c = web.data.added.find(row => row.web?.id === candidateId);
+    if (c) {
+      setDetail({ key: `a:${c.id}`, kind: "added", score: c.score, domain: c.domain, c });
+      setQ(c.domain);
+      setJobFilter(null);
+      setOriginFilter("all");
+      setBarterFilter("all");
+    } else toast("کارت این تأمین‌کننده در نتایج قابل نمایش نیست", "info");
+    const next = new URLSearchParams(params);
+    next.delete("candidate");
+    setParams(next, { replace: true });
+  }, [params, requestId, web.data, web.isFetching, setParams, toast]);
   // انتخاب‌هایی که دیگر در فهرست دیده نمی‌شوند (جست‌وجو/حداقل امتیاز) از انتخاب خارج می‌شوند
   useEffect(() => {
     if (cands.isPlaceholderData || web.isPending) return;
@@ -573,7 +596,7 @@ export default function Discovery() {
   // Keep the open profile in sync with research, SEO and scoring updates.
   const currentWeb = detail?.kind === "web"
     ? web.data?.candidates.find((c) => c.id === detail.c.id) ?? detail.c
-    : undefined;
+    : detail?.kind === "added" ? web.data?.added.find(c => c.id === detail.c.id)?.web : undefined;
   const r = req.data;
   const canManageResults = !!r?.canEdit;
 
@@ -900,6 +923,7 @@ export default function Discovery() {
             {items.map((it) => {
               const on = picked.has(it.key);
               const inPipe = pipelineStage(it);
+              const evidence = webOf(it);
               const freshRun = it.kind === "web" && it.c.origin === "this_run_web" && inPipe === null;
               const menuItems: DiscoveryMenuItem[] = isHiddenRow(it) ? [
                 { key: "unhide", label: "بازگردانی به نتایج", icon: <Undo2 size={15} />, onSelect: () => unhideResults.mutate([hideKeyOf(it)!]) },
@@ -907,7 +931,7 @@ export default function Discovery() {
                 ...(inPipe !== null ? [
                   { key: "open-pipe", label: "جزئیات سرنخ در پایپ‌لاین", icon: <ListChecks size={15} />, onSelect: () => openLeadDetail(leadIdOf(it)) },
                   { key: "goto-pipe", label: "رفتن به صفحهٔ پایپ‌لاین", icon: <ListChecks size={15} />, onSelect: () => openInPipeline(leadIdOf(it)) },
-                  { key: "unpipe", label: "خارج کردن از پایپ‌لاین", icon: <LogOut size={15} />, danger: true, onSelect: () => askUnpipe(leadIdOf(it)) },
+                  ...(canWork ? [{ key: "unpipe", label: evidence ? "بازگرداندن به کشف" : "خروج از پایپ‌لاین", icon: <Undo2 size={15} />, onSelect: () => askUnpipe(leadIdOf(it)) }] : []),
                 ] : it.kind !== "rejected" ? [
                   { key: "detail", label: "جزئیات و امتیاز", icon: <BarChart3 size={15} />, onSelect: () => setDetail(it) },
                 ] : []),
@@ -916,7 +940,7 @@ export default function Discovery() {
               ];
               const openResultCard = () => {
                 if (it.kind === "rejected" || it.kind === "hidden") return;
-                if (inPipe !== null) openLeadDetail(leadIdOf(it));
+                if (inPipe !== null && !webOf(it)) openLeadDetail(leadIdOf(it));
                 else setDetail(it);
               };
               return (
@@ -933,8 +957,9 @@ export default function Discovery() {
                   menuItems={menuItems}
                   onToggleSelect={() => toggle(it.key)}
                   onOpen={openResultCard}
-                  liveScore={it.kind === "web" && livePanelOpen ? liveView.scores.get(it.c.id) ?? null : undefined}
-                  liveReason={it.kind === "web" && livePanelOpen ? liveView.reasons.get(it.c.id) ?? null : undefined}
+                  onViewSeo={() => setDetail({ ...it, initialTab: "seo" })}
+                  liveScore={evidence && livePanelOpen ? liveView.scores.get(evidence.id) ?? null : undefined}
+                  liveReason={evidence && livePanelOpen ? liveView.reasons.get(evidence.id) ?? null : undefined}
                 />
               );
             })}
@@ -983,7 +1008,8 @@ export default function Discovery() {
           <>
             <SupplierIntelligenceProfile
               key={detail.key}
-              kind={detail.kind === "web" ? "web" : "internal"}
+              initialTab={currentWeb && detail.initialTab}
+              kind={currentWeb ? "web" : "internal"}
               legacyScore={currentWeb?.score ?? detail.score}
               requestId={requestId}
               features={web.data?.features}
@@ -1002,13 +1028,18 @@ export default function Discovery() {
                   <ListPlus size={15} /> افزودن به پایپ‌لاین
                 </button>
               ) : (
-                <button type="button" onClick={() => openLeadDetail(leadIdOf(detail))} className="btn-triboon dark:hover:bg-rose-700! w-full justify-center py-3 text-[12.5px]">جزئیات سرنخ در پایپ‌لاین</button>
+                <button type="button" onClick={() => { setDetail(null); openLeadDetail(leadIdOf(detail)); }} className="btn-triboon dark:hover:bg-rose-700! min-h-11 w-full justify-center gap-2 px-5 py-3 text-[12.5px]"><ListChecks size={16} /> جزئیات سرنخ در پایپ‌لاین</button>
               )}
               </div>
               <div className="mt-2 flex flex-wrap items-center justify-between gap-2 sm:mt-0 sm:gap-5">
-                <HoverTip text="پایپ‌لاین همین نیاز را باز می‌کند؛ تأمین‌کننده‌هایی که اضافه کرده‌اید آنجا پیگیری می‌شوند." align="start">
+                {canWork && pipelineStage(detail) && currentWeb ? (
+                  <button type="button" onClick={() => { setDetail(null); askUnpipe(leadIdOf(detail)); }}
+                    className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border border-growth/30 bg-growth/10 px-4 text-xs font-extrabold text-growth-deep hover:bg-growth/20 sm:w-auto">
+                    <Undo2 size={15} /> بازگرداندن به کشف
+                  </button>
+                ) : <HoverTip text="پایپ‌لاین همین نیاز را باز می‌کند؛ تأمین‌کننده‌هایی که اضافه کرده‌اید آنجا پیگیری می‌شوند." align="start">
                   <button onClick={() => navigate(`/pipeline?request=${requestId}`)} className="text-[11px] font-extrabold text-mist hover:text-navy">رفتن به پایپ‌لاین</button>
-                </HoverTip>
+                </HoverTip>}
                 {detail.kind === "web" && (
                   <span className="flex items-center gap-3">
                     <HoverTip text="بدون ایجاد سرنخ یا شروع تحقیق، به فهرست تأمین‌کننده‌ها اضافه می‌شود و از صف این نیاز بیرون می‌رود." align="end">
@@ -1028,7 +1059,12 @@ export default function Discovery() {
         leadId={unpipeLeadId}
         open={!!unpipeLeadId}
         onClose={() => setUnpipeLeadId(null)}
-        onDone={() => { setUnpipeLeadId(null); done(); toast("از پایپ‌لاین خارج شد؛ سوابق حفظ شده و دوباره قابل افزودن است", "success"); }}
+        onDone={(target) => {
+          setUnpipeLeadId(null);
+          done();
+          if (target) navigate(`/discovery?request=${target.requestId}&candidate=${target.candidateId}`);
+          toast(target ? "به کشف برگشت و سوابق حفظ شد" : "از پایپ‌لاین خارج شد و سوابق حفظ شد", "success");
+        }}
       />
     </div>
   );
@@ -1057,7 +1093,7 @@ interface WebState {
     extras?: { extraQueries?: string[]; fetchSites?: boolean; discoveryRun?: { goal?: DiscoveryGoalId; goalLabel?: string; rankBy?: string } | null } | null;
   } | null;
   rejected: { id: number; name: string; domain: string; city: string | null; score: number }[];
-  added: { id: string; name: string; domain: string; city: string | null; score: number; supplierId: string | null; leadId: string | null; leadStage: string | null; leadOwnerName?: string | null }[];
+  added: { web?: WebCand; id: string; name: string; domain: string; city: string | null; score: number; supplierId: string | null; leadId: string | null; leadStage: string | null; leadOwnerName?: string | null }[];
   supplierContext?: import("@triboon/shared").DiscoverySupplierContextDto;
   contactsByDomain?: Record<string, Pick<CompanyProfileDto, "phones" | "phoneSources" | "emails">>;
   candidates: {

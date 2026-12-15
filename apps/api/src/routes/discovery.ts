@@ -725,7 +725,7 @@ export function discoveryRoutes(deps: AppDeps) {
       const profileName = job?.profileId ? (await db.select({ n: scoringProfilesT.name }).from(scoringProfilesT).where(eq(scoringProfilesT.id, job.profileId)))[0]?.n ?? null : null;
       // نتیجهٔ هر منبع در آخرین کشف (برای کارت خطا و «کدام منبع چه کرد»)
       const runs = job ? await db.select({ source: discoverySourceRuns.source, found: discoverySourceRuns.found, error: discoverySourceRuns.error }).from(discoverySourceRuns).where(eq(discoverySourceRuns.jobId, job.id)).orderBy(discoverySourceRuns.id) : [];
-      const candidates = await db.select().from(discoveryCandidates).where(and(eq(discoveryCandidates.requestId, requestId), eq(discoveryCandidates.status, "pending")))
+      const candidates = await db.select().from(discoveryCandidates).where(and(eq(discoveryCandidates.requestId, requestId), inArray(discoveryCandidates.status, ["pending", "approved"])))
         .orderBy(desc(discoveryCandidates.score), discoveryCandidates.id);
       // نتیجه‌هایی که قبلاً به پایپ‌لاین رفته‌اند حذف نمی‌شوند؛ با برچسب «اضافه شد» در فهرست می‌مانند
       // «در پایپ‌لاین»: نتیجه‌های تأییدشدهٔ کشف و هر تأمین‌کنندهٔ دارای سرنخ برای همین نیاز (حتی اگر از کشف نیامده باشد)
@@ -759,7 +759,8 @@ export function discoveryRoutes(deps: AppDeps) {
       const hiddenSupplierIds = new Set((await db.execute<{ id: string }>(sql`
         select supplier_id id from discovery_result_hides where request_id = ${requestId} and supplier_id is not null`)).map((r) => r.id));
       const visible = (domain: string) => !hideSet.has(domain);
-      const candidatesVis = candidates.filter((x) => visible(x.domain));
+      const visibleWeb = candidates.filter((x) => visible(x.domain));
+      const candidatesVis = visibleWeb.filter((x) => x.status === "pending");
       const addedRowsVis = addedRows.filter((x) => visible(x.domain));
       const rejected = rejectedAll.filter((x) => visible(x.domain));
       const forQuery = await loadRequestForQuery(deps, requestId);
@@ -777,7 +778,7 @@ export function discoveryRoutes(deps: AppDeps) {
       }));
       const hidden = await listHiddenDiscoveryResults(db, requestId, shownName);
       // سابقهٔ تهاتر تأمین‌کننده‌های موجود (برای نشان تریبون / یکتانت / هر دو)
-      const exIds = candidatesVis.map((x) => x.existingSupplierId).filter((x): x is string => !!x);
+      const exIds = visibleWeb.map((x) => x.existingSupplierId).filter((x): x is string => !!x);
       const barter = new Map<string, BarterOrg[]>();
       if (exIds.length) {
         const bw = await db.execute<{ id: string; tri: boolean; yek: boolean }>(sql`
@@ -813,6 +814,25 @@ export function discoveryRoutes(deps: AppDeps) {
       const contactsByDomain = Object.fromEntries([...profiles]
         .filter(([domain, p]) => !webDomains.has(domain) && p.status === "done" && (p.phones.length || p.emails.length))
         .map(([domain, { phones, phoneSources, emails }]) => [domain, { phones, phoneSources, emails }]));
+      // Preserve the original candidate ID and evidence across approval and lead reactivation.
+      const candidateView = (x: typeof candidates[number]) => {
+        const f = (x.facts ?? {}) as { foundBy?: { source: string; query: string }[]; dataSources?: SupplierDataSource[]; evidenceReview?: SupplierEvidenceReview; seo?: SeoFacts; seoNote?: string | null; seoAnalysis?: import("@triboon/shared").SeoAnalysisReport | null; seoAnalysisNote?: string | null; discoveryScores?: import("@triboon/shared").SeoDiscoveryScores | null; smartSalesRecommendation?: import("@triboon/shared").SmartSalesRecommendation | null; professionalSalesBrief?: import("@triboon/shared").ProfessionalSalesBrief | null; professionalSalesBriefSource?: string | null; seoPanelAiReview?: import("@triboon/shared").SeoPanelAiReview | null };
+        const enrichment = x.facts?.enrichment as import("@triboon/shared").CandidateEnrichmentState | undefined;
+        const origin = originOf(x.jobId, x.source, x.existingSupplierId);
+        const runMeta = jobsCtx.jobsById[x.jobId];
+        const runAt = runMeta?.finishedAt ?? runMeta?.startedAt ?? null;
+        return {
+          id: x.id, jobId: x.jobId, origin, runAt, runByName: runMeta?.startedByName ?? null,
+          name: shownName(x.domain, x.name), domain: x.domain, city: x.city, source: x.source, evidence: x.evidence, score: x.score, aiReason: x.aiReason, agentLog: x.agentLog,
+          seoSections: enrichment?.sections ?? {},
+          foundBy: f.foundBy ?? [], dataSources: f.dataSources, evidenceReview: f.evidenceReview, seoFacts: f.seo ?? null, seoNote: f.seoNote ?? null, seoAnalysis: f.seoAnalysis ?? null, seoAnalysisNote: f.seoAnalysisNote ?? null, discoveryScores: scoresForSupplierCard(f.discoveryScores, enrichment), smartSalesRecommendation: f.smartSalesRecommendation ?? null, professionalSalesBrief: f.professionalSalesBrief ?? null, professionalSalesBriefSource: f.professionalSalesBriefSource ?? null, seoPanelAiReview: f.seoPanelAiReview ?? null,
+          existing: !!x.existingSupplierId, barterWith: x.existingSupplierId ? barter.get(x.existingSupplierId) ?? [] : [], breakdown: x.breakdown ?? null, profile: profiles.get(x.domain) ?? null,
+          openPageScore: openPageScoreEnabled ? opsByDomain.get(normalizeOpsQueryDomain(x.domain) ?? "") ?? null : null,
+          brokenLinkCheck: brokenLinkCheckEnabled ? brokenByDomain.get(normalizeBrokenLinkDomain(x.domain) ?? "") ?? null : null,
+        };
+
+      };
+      const approved = new Map(visibleWeb.filter(x => x.status === "approved").map(x => [`c${x.id}`, candidateView(x)]));
       return c.json({
         mode: String(await readSetting(db, "discovery.mode")),
         features: { seoInsightsPhase2, seoInsightsPhase3, scoringEngineV3, openPageScoreEnabled, brokenLinkCheckEnabled },
@@ -845,23 +865,9 @@ export function discoveryRoutes(deps: AppDeps) {
           startedAt: job.startedAt.toISOString(), finishedAt: job.finishedAt?.toISOString() ?? null,
           startedByName: jobStartedName,
         } : null,
-        added, rejected: rejected.map((x) => ({ ...x, name: shownName(x.domain, x.name) })), hidden, supplierContext, contactsByDomain,
-        candidates: candidatesVis.map((x) => {
-          const f = (x.facts ?? {}) as { foundBy?: { source: string; query: string }[]; dataSources?: SupplierDataSource[]; evidenceReview?: SupplierEvidenceReview; seo?: SeoFacts; seoNote?: string | null; seoAnalysis?: import("@triboon/shared").SeoAnalysisReport | null; seoAnalysisNote?: string | null; discoveryScores?: import("@triboon/shared").SeoDiscoveryScores | null; smartSalesRecommendation?: import("@triboon/shared").SmartSalesRecommendation | null; professionalSalesBrief?: import("@triboon/shared").ProfessionalSalesBrief | null; professionalSalesBriefSource?: string | null; seoPanelAiReview?: import("@triboon/shared").SeoPanelAiReview | null };
-          const enrichment = x.facts?.enrichment as import("@triboon/shared").CandidateEnrichmentState | undefined;
-          const origin = originOf(x.jobId, x.source, x.existingSupplierId);
-          const runMeta = jobsCtx.jobsById[x.jobId];
-          const runAt = runMeta?.finishedAt ?? runMeta?.startedAt ?? null;
-          return {
-            id: x.id, jobId: x.jobId, origin, runAt, runByName: runMeta?.startedByName ?? null,
-            name: shownName(x.domain, x.name), domain: x.domain, city: x.city, source: x.source, evidence: x.evidence, score: x.score, aiReason: x.aiReason, agentLog: x.agentLog,
-            seoSections: enrichment?.sections ?? {},
-            foundBy: f.foundBy ?? [], dataSources: f.dataSources, evidenceReview: f.evidenceReview, seoFacts: f.seo ?? null, seoNote: f.seoNote ?? null, seoAnalysis: f.seoAnalysis ?? null, seoAnalysisNote: f.seoAnalysisNote ?? null, discoveryScores: scoresForSupplierCard(f.discoveryScores, enrichment), smartSalesRecommendation: f.smartSalesRecommendation ?? null, professionalSalesBrief: f.professionalSalesBrief ?? null, professionalSalesBriefSource: f.professionalSalesBriefSource ?? null, seoPanelAiReview: f.seoPanelAiReview ?? null,
-            existing: !!x.existingSupplierId, barterWith: x.existingSupplierId ? barter.get(x.existingSupplierId) ?? [] : [], breakdown: x.breakdown ?? null, profile: profiles.get(x.domain) ?? null,
-            openPageScore: openPageScoreEnabled ? opsByDomain.get(normalizeOpsQueryDomain(x.domain) ?? "") ?? null : null,
-            brokenLinkCheck: brokenLinkCheckEnabled ? brokenByDomain.get(normalizeBrokenLinkDomain(x.domain) ?? "") ?? null : null,
-          };
-        }),
+        added: added.map(x => ({ ...x, web: approved.get(x.id) })),
+        rejected: rejected.map((x) => ({ ...x, name: shownName(x.domain, x.name) })), hidden, supplierContext, contactsByDomain,
+        candidates: candidatesVis.map(candidateView),
       });
     })
 

@@ -31,6 +31,13 @@ describe.skipIf(!url)("discovery add / unpipeline / re-add cycle", () => {
   let leadId: string;
   let candId: number;
 
+  const storedReport = () => ({
+    web: {
+      id: candId, score: 90, seoFacts: { reportageHosts: 2 },
+      seoSections: { backlink_evidence: { status: "done" } },
+      seoAnalysis: { analyzedAt: "2026-01-03T00:00:00Z" },
+    },
+  });
   beforeAll(async () => {
     await db.execute(sql`drop schema if exists public cascade; drop schema if exists drizzle cascade; create schema public;`);
     await runMigrations(db);
@@ -42,12 +49,14 @@ describe.skipIf(!url)("discovery add / unpipeline / re-add cycle", () => {
     const [job] = await db.insert(discoveryJobs).values({ requestId: reqId, status: "done", query: "mock", active: false, finishedAt: new Date() }).returning({ id: discoveryJobs.id });
     const [cand] = await db.insert(discoveryCandidates).values({
       jobId: job.id, requestId: reqId, name: "فروشگاه آزما", domain: "cycle-mock.ir", city: "تهران", source: "google", score: 90, status: "pending",
+      facts: { enrichment: { sections: { backlink_evidence: { status: "done" } } }, seo: { reportageHosts: 2 }, seoAnalysis: { analyzedAt: "2026-01-03T00:00:00Z" } },
     }).returning({ id: discoveryCandidates.id });
     candId = cand.id;
     const decide = await json(await call("/discovery/decide", { method: "POST", cookie: admin, body: { ids: [candId], action: "approve" } }));
     expect(decide).toMatchObject({ decided: 1, leadsCreated: 1 });
     const disc = await json(await call(`/discovery/${reqId}`, { cookie: admin }));
     const row = (disc.added as { domain: string; leadId: string | null; supplierId: string | null }[]).find((x) => x.domain === "cycle-mock.ir");
+    expect(row).toMatchObject(storedReport());
     expect(row?.leadId).toBeTruthy();
     expect(row?.supplierId).toBeTruthy();
     supplierId = row!.supplierId!;
@@ -61,9 +70,13 @@ describe.skipIf(!url)("discovery add / unpipeline / re-add cycle", () => {
   afterAll(async () => { await close(); });
 
   it("unpipeline clears active lead in discovery added but keeps supplier", async () => {
+    for (const path of [`/leads/${leadId}`, `/leads/${leadId}/unpipeline-preview`]) {
+      expect(await json(await call(path, { cookie: admin }))).toMatchObject({ discovery: { candidateId: candId, requestId: reqId } });
+    }
     expect((await unpipelinePost(call, json, leadId, admin, { reason: "تست چرخه" })).status).toBe(200);
     const disc = await json(await call(`/discovery/${reqId}`, { cookie: admin }));
     const row = (disc.added as { domain: string; leadId: string | null; supplierId: string | null }[]).find((x) => x.domain === "cycle-mock.ir");
+    expect(row).toMatchObject(storedReport());
     expect(row?.leadId).toBeNull();
     expect(row?.supplierId).toBe(supplierId);
     const [lead] = await db.select().from(leads).where(sql`id = ${leadId}::uuid`);
@@ -77,6 +90,7 @@ describe.skipIf(!url)("discovery add / unpipeline / re-add cycle", () => {
     expect(r).toMatchObject({ added: 1, reactivated: 1, created: 0 });
     const disc = await json(await call(`/discovery/${reqId}`, { cookie: admin }));
     const row = (disc.added as { domain: string; leadId: string | null }[]).find((x) => x.domain === "cycle-mock.ir");
+    expect(row).toMatchObject(storedReport());
     expect(row?.leadId).toBe(leadId);
     const notes = await db.execute<{ body: string }>(sql`select body from lead_notes where lead_id = ${leadId}::uuid`);
     expect(notes.some((x) => x.body === "یادداشت قبل از خارج شدن")).toBe(true);

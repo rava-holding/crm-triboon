@@ -1,12 +1,14 @@
 import { useEffect, useState } from "react";
-import { AlertTriangle, Ban, Loader2, LogOut } from "lucide-react";
+import { Ban, Loader2, LogOut, Undo2 } from "lucide-react";
 import { faNum, fmtFollowUp, stageById } from "@triboon/shared";
 import { api, ApiError } from "../lib/api";
 import { Modal } from "./ui";
 
 type Tier = "simple" | "warning" | "forbidden";
 
+export type DiscoveryTarget = { candidateId: number; requestId: number };
 type Preview = {
+  discovery: DiscoveryTarget | null;
   tier: Tier;
   version: string;
   supplierName: string;
@@ -32,7 +34,7 @@ const COUNT_LABELS: Record<keyof Preview["counts"], string> = {
 
 function StatGrid({ p }: { p: Preview }) {
   const rows: { label: string; value: string }[] = [
-    { label: "تأمین‌کننده", value: p.supplierDomain ? `${p.supplierName} · ${p.supplierDomain}` : p.supplierName },
+    { label: "تأمین‌کننده", value: p.supplierDomain && p.supplierDomain !== p.supplierName ? `${p.supplierName} · ${p.supplierDomain}` : p.supplierName },
     { label: "مرحلهٔ فروش", value: p.stageTitle || stageById(p.stage).title },
   ];
   if (p.ownerName) rows.push({ label: "مسئول سرنخ", value: p.ownerName });
@@ -45,7 +47,7 @@ function StatGrid({ p }: { p: Preview }) {
       {rows.map((r) => (
         <div key={r.label} className="flex justify-between gap-3">
           <dt className="font-bold text-mist">{r.label}</dt>
-          <dd className="text-end font-black text-navy-deep" dir={r.label === "تأمین‌کننده" && p.supplierDomain ? "ltr" : undefined}>{r.value}</dd>
+          <dd className="min-w-0 break-words text-end font-black text-navy-deep" dir={r.label === "تأمین‌کننده" && p.supplierDomain ? "ltr" : undefined}>{r.value}</dd>
         </div>
       ))}
     </dl>
@@ -54,7 +56,7 @@ function StatGrid({ p }: { p: Preview }) {
 
 export function UnpipelineModal({
   leadId, open, onClose, onDone,
-}: { leadId: string | null; open: boolean; onClose: () => void; onDone: () => void }) {
+}: { leadId: string | null; open: boolean; onClose: () => void; onDone: (target: DiscoveryTarget | null) => void }) {
   const [preview, setPreview] = useState<Preview | null>(null);
   const [loading, setLoading] = useState(false);
   const [reason, setReason] = useState("");
@@ -69,6 +71,8 @@ export function UnpipelineModal({
       return;
     }
     let cancelled = false;
+    setPreview(null);
+    setReason("");
     setLoading(true);
     setErr(null);
     api<Preview>(`/leads/${leadId}/unpipeline-preview`)
@@ -79,7 +83,7 @@ export function UnpipelineModal({
   }, [open, leadId]);
 
   const submit = async () => {
-    if (!leadId || !preview || preview.tier === "forbidden") return;
+    if (busy || !leadId || !preview || preview.tier === "forbidden") return;
     if (preview.reasonRequired && reason.trim().length < 3) return;
     setBusy(true);
     try {
@@ -87,7 +91,7 @@ export function UnpipelineModal({
         method: "POST",
         body: { version: preview.version, ...(preview.reasonRequired ? { reason: reason.trim() } : {}) },
       });
-      onDone();
+      onDone(preview.discovery);
     } catch (e) {
       setErr(e instanceof ApiError ? e.message : "انجام نشد");
     } finally {
@@ -97,7 +101,7 @@ export function UnpipelineModal({
 
   const tier = preview?.tier;
   return (
-    <Modal open={open} onClose={onClose}>
+    <Modal label={preview?.discovery ? "بازگرداندن به کشف" : "خروج از پایپ‌لاین"} open={open} onClose={() => { if (!busy) onClose(); }}>
       <form onSubmit={(e) => { e.preventDefault(); void submit(); }} className="space-y-4 pt-1">
         {loading && (
           <p className="flex items-center gap-2 text-[12px] font-bold text-mist"><Loader2 size={16} className="animate-spin" /> در حال آماده‌سازی…</p>
@@ -106,7 +110,7 @@ export function UnpipelineModal({
         {preview && tier === "forbidden" && (
           <>
             <span className="grid size-11 place-items-center rounded-2xl bg-rose-soft/10 text-rose-deep"><Ban size={20} /></span>
-            <h3 className="text-[17px] font-black text-navy-deep">خارج کردن ممکن نیست</h3>
+            <h3 className="text-[17px] font-black text-navy-deep">خروج از پایپ‌لاین ممکن نیست</h3>
             <StatGrid p={preview} />
             <ul className="space-y-2 text-[12px] font-bold leading-6 text-navy/85">
               {preview.blockers.map((b) => (
@@ -121,34 +125,32 @@ export function UnpipelineModal({
         )}
         {preview && tier !== "forbidden" && (
           <>
-            <span className={`grid size-11 place-items-center rounded-2xl ${tier === "warning" ? "bg-amber-500/15 text-amber-700 dark:text-amber-300" : "bg-rose-soft/10 text-rose-deep"}`}>
-              <AlertTriangle size={20} />
-            </span>
-            <h3 className="text-[17px] font-black text-navy-deep">
-              {tier === "simple" ? "خارج کردن از پایپ‌لاین" : "خارج کردن از پایپ‌لاین — نیاز به تأیید"}
-            </h3>
-            {tier === "warning" && <StatGrid p={preview} />}
-            {tier === "simple" && (
-              <p className="text-[12.5px] font-bold leading-7 text-navy/80">
-                <strong className="text-navy-deep">{preview.supplierName}</strong> از فهرست فعال این نیاز خارج می‌شود. سوابق حفظ می‌شود و می‌توانید دوباره اضافه کنید.
-              </p>
-            )}
+            <div className="flex items-center gap-3">
+              <span className="grid size-11 shrink-0 place-items-center rounded-2xl bg-growth/10 text-growth-deep">
+                {preview.discovery ? <Undo2 size={20} /> : <LogOut size={20} />}
+              </span>
+              <div>
+                <h3 className="text-[17px] font-black text-navy-deep">{preview.discovery ? "بازگرداندن به کشف" : "خروج از پایپ‌لاین"}</h3>
+                <p className="text-xs font-bold leading-6 text-mist">{preview.discovery ? "کارت همین نیاز با گزارش‌های سئو و تحقیق قبلی باز می‌شود." : "سرنخ بایگانی می‌شود و سابقهٔ آن می‌ماند."}</p>
+              </div>
+            </div>
+            <StatGrid p={preview} />
             <ul className="list-disc space-y-1 ps-4 text-[11.5px] font-bold leading-6 text-mist">
               {preview.effects.map((t) => <li key={t}>{t}</li>)}
             </ul>
             {preview.reasonRequired && (
               <label className="block">
-                <span className="mb-1.5 block text-[11.5px] font-extrabold text-navy">دلیل خروج <span className="text-rose-deep">*</span></span>
-                <textarea value={reason} onChange={(e) => setReason(e.target.value)} rows={2} autoFocus className="field resize-none text-[12.5px]" placeholder="مثلاً تأمین‌کننده فعلاً اولویت نیاز نیست" />
+                <span className="mb-1.5 block text-[11.5px] font-extrabold text-navy">{preview.discovery ? "دلیل بازگشت" : "دلیل خروج"} <span className="text-rose-deep">*</span></span>
+                <textarea value={reason} onChange={(e) => setReason(e.target.value)} rows={2} maxLength={500} className="field resize-none text-[12.5px]" placeholder="مثلاً تأمین‌کننده فعلاً اولویت نیاز نیست" />
               </label>
             )}
             <div className="flex gap-2.5">
               <button type="submit" disabled={busy || (preview.reasonRequired && reason.trim().length < 3)}
-                className="flex flex-1 items-center justify-center gap-2 rounded-full bg-rose-soft py-2.5 text-[12.5px] font-extrabold text-white disabled:opacity-50">
-                {busy ? <Loader2 size={15} className="animate-spin" /> : <LogOut size={15} />}
-                خارج کردن
+                className="flex flex-1 items-center justify-center gap-2 rounded-full bg-teal-700 hover:bg-teal-800 py-2.5 text-[12.5px] font-extrabold text-white disabled:opacity-50">
+                {busy ? <Loader2 size={15} className="animate-spin" /> : preview.discovery ? <Undo2 size={15} /> : <LogOut size={15} />}
+                {preview.discovery ? "بازگرداندن به کشف" : "خروج از پایپ‌لاین"}
               </button>
-              <button type="button" onClick={onClose} className="btn-ghost px-5 py-2.5 text-[12.5px]">انصراف</button>
+              <button type="button" disabled={busy} onClick={onClose} className="btn-ghost px-5 py-2.5 text-[12.5px]">انصراف</button>
             </div>
           </>
         )}
