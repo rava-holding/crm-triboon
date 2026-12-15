@@ -16,6 +16,8 @@ export function normalizeDiscoveryCandidateName(name: string, domain: string): s
 }
 /** Keep search titles as evidence, never present sales copy as the supplier's name. */
 export function supplierBrand(name: string, domain: string, title?: string | null): string {
+  // Confirmed storefront name when the result contains only product copy.
+  if (/^(?:www\.)?anargift\.com$/i.test(domain)) return "انار گیفت";
   const clean = (x: string) => x.normalize("NFKC").replace(/[【】«»]/g, "").trim();
   const valid = (x: string) => x.length >= 2 && x.length <= 42 && x.split(/\s+/).length <= 5 &&
     !/خرید|قیمت|فروش |آموزش|تحویل|راهنما|کاربرد|چیست|دانلود|ارزان|https?:|[?!؟]|\p{Extended_Pictographic}/u.test(x);

@@ -121,3 +121,15 @@ export const telegramLink = (phone: string) => `https://t.me/+${phoneIntl(phone)
 
 /** فقط موبایل (۰۹…) واتساپ و تلگرام دارد؛ شمارهٔ ثابت (۰۲۱…) فقط تماس تلفنی. */
 export const isMobilePhone = (phone: string) => /^09\d{9}$/.test(phone);
+
+export const catalogKey = (name: string) => squashKey(name.replace(/[ً-ٟ]/gu, ""));
+
+export function requestChoices(title: string): string[] {
+  switch (catalogKey(title)) {
+    case "گیفکارت":
+    case "گیفتکارت": return ["اپل", "گوگل پلی", "استیم", "پلی استیشن", "ایکس باکس"].map(x => "گیفت کارت " + x);
+    case "لپتاپ": return ["لپ تاپ اداری", "لپ تاپ گیمینگ", "لپ تاپ استوک"];
+    case "جعبه": return ["جعبه پیتزا", "جعبه مقوایی", "جعبه شیرینی", "جعبه هدیه"];
+    default: return [];
+  }
+}

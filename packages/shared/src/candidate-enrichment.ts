@@ -559,7 +559,7 @@ export function parseEnrichmentSectionIds(raw: unknown): EnrichmentSectionId[] |
   }
   return [...new Set(out)];
 }
-export const SEO_ANALYSIS_PARTS = ["on_page", "off_page", "technical"] as const;
+export const SEO_ANALYSIS_PARTS = ["off_page", "on_page", "technical"] as const;
 export type SeoAnalysisPart = (typeof SEO_ANALYSIS_PARTS)[number];
 
 /** بخش‌های enrichment برای تحلیل درخواستی. ابزارهای گوگل داخل این نقشه نیستند. */

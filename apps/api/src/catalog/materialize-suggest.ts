@@ -64,7 +64,9 @@ export async function materializeCatalogSuggestion(
     }
   });
 
-  const finalCategoryId = products.find((p) => p.categoryId != null)?.categoryId ?? categoryId;
+  // Preserve manual catalog edits, but keep the digital need out of physical gifts.
+  const finalCategoryId = categoryProposal?.name === "گیفت کارت دیجیتال" && categoryId
+    ? categoryId : products.find((p) => p.categoryId != null)?.categoryId ?? categoryId;
   const cats = await db.execute<CatRow>(sql`select id, name, parent_id from categories order by sort_order, id`);
   return {
     products,

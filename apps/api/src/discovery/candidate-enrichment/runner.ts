@@ -107,8 +107,7 @@ export async function enqueueCandidateEnrichment(
     rescore?: boolean;
   },
 ): Promise<number> {
-  const existing = await findActiveEnrichmentRun(deps, row.id);
-  if (existing) fail(409, "تکمیل اطلاعات برای این کاندید هم‌اکنون در جریان است");
+
 
   const ctx = await loadEnrichmentContext(deps, row, args.sections.some(isExplicitSeoEnrichmentSection));
   const plan = buildEnrichmentCompletionPlan(ctx, args.sections);
@@ -142,6 +141,21 @@ export async function enqueueCandidateEnrichment(
   };
 
   const jobId = await deps.db.transaction(async (tx) => {
+    await tx.select({ id: discoveryCandidates.id }).from(discoveryCandidates)
+      .where(eq(discoveryCandidates.id, row.id)).for("update");
+    const pending = await tx.execute<{id: number; sections: string[]}>(sql`
+      select id, checkpoint->'sections' as sections from discovery_jobs
+      where kind = 'candidate_enrichment' and status in ('queued','running')
+        and checkpoint->>'candidateId' = ${String(row.id)} order by id`);
+    const duplicate = pending.find(j => args.sections.every(s => j.sections.includes(s)));
+    if (duplicate && !args.paidApprovalToken && !args.force) return duplicate.id;
+    const remaining = args.sections.filter(s => !pending.some(j => j.sections.includes(s)));
+    if (remaining.length !== args.sections.length) {
+      if (args.paidApprovalToken || args.force) fail(409, "لطفاً تا پایان تحلیل قبلی صبر کنید");
+      if (!remaining.length) return pending[pending.length - 1].id;
+      ck.sections = remaining;
+      ck.dedupeKey = enrichmentDedupeKey(row.id, remaining);
+    }
     const [job] = await tx.insert(discoveryJobs).values({
       requestId: row.requestId,
       query: `enrichment:${row.domain}`,
@@ -158,8 +172,8 @@ export async function enqueueCandidateEnrichment(
     if (leasesOn) {
       await ensureSectionRunsQueued(tx as unknown as Db, {
         candidateId: row.id,
-        sections: args.sections,
-        inputHash: planDigest,
+        sections: ck.sections,
+        inputHash: buildEnrichmentPlanDigest(ck.sections, plan.totals),
         jobId: job.id,
       });
     }
