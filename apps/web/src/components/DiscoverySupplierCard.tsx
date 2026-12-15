@@ -36,12 +36,12 @@ type WebCand = {
 
 type SupplierItem = { score: number; domain: string | null } & (
   | { kind: "web"; c: WebCand }
-  | { kind: "internal"; c: CandidateDto }
+  | { kind: "internal"; c: CandidateDto; web?: WebCand }
   | { kind: "added" | "rejected" | "hidden"; c: { name: string; city: string | null; web?: WebCand } }
 );
 
 function cardEvidence(item: SupplierItem) {
-  return item.kind === "web" ? item.c : item.kind === "added" ? item.c.web : undefined;
+  return item.kind === "web" ? item.c : item.kind === "internal" ? item.web : item.kind === "added" ? item.c.web : undefined;
 }
 
 function SeoStatus({ web }: { web: WebCand }) {

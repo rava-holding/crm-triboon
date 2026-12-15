@@ -12,7 +12,6 @@ import { PRIORITY_LABELS, stageById, isActivePipelineLead, faNum, requestInfoGap
   hasDiscoveryNeedEvidence,
   mergeDiscoveryRunIntoOverrides,
   squashKey,
-  type BarterEligibilityStatus,
   type DiscoveryActiveOwner,
   type DiscoveryAnalysisMode,
   type DiscoveryGoalId,
@@ -75,10 +74,10 @@ type WebCand = WebState["candidates"][number];
 type AddedCand = WebState["added"][number];
 type RejectedCand = WebState["rejected"][number];
 type HiddenCand = NonNullable<WebState["hidden"]>[number];
-type ListItem = { key: string; kind: "internal"; score: number; domain: string | null; c: CandidateDto } | { key: string; kind: "web"; score: number; domain: string | null; c: WebCand } | { key: string; kind: "added"; score: number; domain: string | null; c: AddedCand } | { key: string; kind: "rejected"; score: number; domain: string | null; c: RejectedCand } | { key: string; kind: "hidden"; score: number; domain: string | null; c: HiddenCand };
+type ListItem = { key: string; kind: "internal"; score: number; domain: string | null; c: CandidateDto; web?: WebCand } | { key: string; kind: "web"; score: number; domain: string | null; c: WebCand } | { key: string; kind: "added"; score: number; domain: string | null; c: AddedCand } | { key: string; kind: "rejected"; score: number; domain: string | null; c: RejectedCand } | { key: string; kind: "hidden"; score: number; domain: string | null; c: HiddenCand };
 
 /** مرحلهٔ پایپ‌لاین فقط برای سرنخ باز (نه بایگانی، نه توافق/شکست) */
-const webOf = (it: ListItem) => it.kind === "web" ? it.c : it.kind === "added" ? it.c.web : undefined;
+const webOf = (it: ListItem) => it.kind === "web" ? it.c : it.kind === "added" ? it.c.web : it.kind === "internal" ? it.web : undefined;
 const pipelineStage = (it: ListItem): string | null => {
   const leadId = "leadId" in it.c ? it.c.leadId : null;
   const leadStage = "leadStage" in it.c ? it.c.leadStage : null;
@@ -184,7 +183,7 @@ function DiscoveryFeedRow({ run, onOpen, dimmed }: { run: DiscoveryRunFeedItem; 
   );
 }
 
-export default function Discovery({ lockedRequestId }: { lockedRequestId?: number }) {
+export default function Discovery({ lockedRequestId, stageDock = null }: { lockedRequestId?: number; stageDock?: HTMLElement | null }) {
   const [params, setParams] = useSearchParams();
   const qc = useQueryClient();
   const navigate = useNavigate();
@@ -201,7 +200,6 @@ export default function Discovery({ lockedRequestId }: { lockedRequestId?: numbe
   const [jobFilter, setJobFilter] = useState<number | null>(null);
   const [historyReportJobId, setHistoryReportJobId] = useState<number | null>(null);
   const [sortMode, setSortMode] = useState<"default" | "sales_opportunity">("default");
-  const [barterFilter, setBarterFilter] = useState<"all" | BarterEligibilityStatus>("all");
 
   useEffect(() => { const t = setTimeout(() => setDebounced(q.trim()), 300); return () => clearTimeout(t); }, [q]);
 
@@ -273,8 +271,9 @@ export default function Discovery({ lockedRequestId }: { lockedRequestId?: numbe
   });
   const scoredWeb = useMemo(() => [
     ...(web.data?.candidates ?? []),
+    ...(web.data?.saved ?? []),
     ...(web.data?.added ?? []).flatMap(row => row.web ? [row.web] : []),
-  ], [web.data?.candidates, web.data?.added]);
+  ], [web.data?.candidates, web.data?.saved, web.data?.added]);
   const scoringPreviewCandidate = useMemo(() => {
     const cand = scoredWeb.find((c) => (c.breakdown?.filter((b) => !b.skipped && b.value != null).length ?? 0) >= 2);
     if (!cand) return null;
@@ -335,6 +334,7 @@ export default function Discovery({ lockedRequestId }: { lockedRequestId?: numbe
       };
     }
     const hiddenSuppliers = new Set((web.data?.hidden ?? []).map((h) => h.supplierId).filter(Boolean) as string[]);
+    const savedByDomain = new Map((web.data?.saved ?? []).map((c) => [c.domain, c]));
     // Removing stale CRM fallbacks must precede search and job filtering.
     const crmNames = new Map((cands.data ?? []).map(c => [c.domain, c.name]));
     const matchesWeb = (domain: string, name: string) =>
@@ -355,8 +355,16 @@ export default function Discovery({ lockedRequestId }: { lockedRequestId?: numbe
       .filter((c) => jobFilter == null && !have.has(c.domain ?? "") && !hiddenSuppliers.has(c.supplierId) && matchesSearch(c.domain, c.name))
       .map((c) => {
         if (c.domain) have.add(c.domain);
-        return { key: `i:${c.supplierId}`, kind: "internal" as const, score: c.score, domain: c.domain, c };
+        const parked = c.domain ? savedByDomain.get(c.domain) : undefined;
+        if (c.domain) savedByDomain.delete(c.domain);
+        return { key: `i:${c.supplierId}`, kind: "internal" as const, score: c.score, domain: c.domain, c, web: parked };
       });
+    for (const c of savedByDomain.values()) {
+      if (jobFilter != null && c.jobId !== jobFilter) continue;
+      if (have.has(c.domain) || !matchesWeb(c.domain, c.name)) continue;
+      have.add(c.domain);
+      pending.push({ key: `w:${c.id}`, kind: "web", score: c.score, domain: c.domain, c });
+    }
     const rejectedWeb: ListItem[] = (web.data?.rejected ?? [])
       .filter((c) => !have.has(c.domain) && matchesSearch(c.domain, c.name))
       .map((c) => ({ key: `r:${c.id}`, kind: "rejected" as const, score: c.score, domain: c.domain, c }));
@@ -370,14 +378,9 @@ export default function Discovery({ lockedRequestId }: { lockedRequestId?: numbe
       hidden: hiddenCount,
     };
     const phase2 = web.data?.features?.seoInsightsPhase2 === true;
-    const barterOf = (it: ListItem): BarterEligibilityStatus | undefined => webOf(it)?.discoveryScores?.barterEligibility;
-    const matchBarter = (it: ListItem) => {
-      if (barterFilter === "all") return true;
-      return barterOf(it) === barterFilter;
-    };
     const matchOrigin = (o?: CandidateOrigin) => originFilter === "all" || o === originFilter;
-    const visiblePending = pending.filter((it) => it.kind === "web" && matchOrigin(it.c.origin) && matchBarter(it));
-    const visibleInternal = originFilter === "all" || originFilter === "internal" ? internalRows.filter(matchBarter) : [];
+    const visiblePending = pending.filter((it) => it.kind === "web" && matchOrigin(it.c.origin));
+    const visibleInternal = originFilter === "all" || originFilter === "internal" ? internalRows : [];
     const listRankBy = sortMode === "sales_opportunity" ? "sales_opportunity" as const : "need_match" as const;
     const originOf = (it: ListItem) => (it.kind === "web" ? it.c.origin : it.kind === "internal" ? "internal" as const : undefined);
     const effectiveScore = (it: ListItem) => {
@@ -388,7 +391,7 @@ export default function Discovery({ lockedRequestId }: { lockedRequestId?: numbe
       }
       return it.score;
     };
-    const sortable = [...visiblePending, ...visibleInternal, ...addedWeb.filter(it => matchOrigin(webOf(it)?.origin) && matchBarter(it))].sort((a, b) => {
+    const sortable = [...visiblePending, ...visibleInternal, ...addedWeb.filter(it => matchOrigin(webOf(it)?.origin))].sort((a, b) => {
       if (livePanelOpen && liveRank && sortMode === "default") {
         const ra = liveRank.get(webOf(a)?.id ?? -1);
         const rb = liveRank.get(webOf(b)?.id ?? -1);
@@ -420,7 +423,7 @@ export default function Discovery({ lockedRequestId }: { lockedRequestId?: numbe
     });
     const sortedRejected = [...rejectedWeb].sort((a, b) => effectiveScore(b) - effectiveScore(a));
     return { items: [...sortable, ...sortedRejected], displayCounts };
-  }, [web.data?.job?.status, web.data?.candidates, web.data?.added, web.data?.rejected, web.data?.hidden, web.data?.features, web.data?.job?.extras, cands.data, debounced, originFilter, jobFilter, sortMode, barterFilter, eff.config?.discoveryRun, livePanelOpen, liveView.scores, liveView.reasons, liveRank]);
+  }, [web.data?.job?.status, web.data?.candidates, web.data?.saved, web.data?.added, web.data?.rejected, web.data?.hidden, web.data?.features, web.data?.job?.extras, cands.data, debounced, originFilter, jobFilter, sortMode, eff.config?.discoveryRun, livePanelOpen, liveView.scores, liveView.reasons, liveRank]);
 
   // ردیف‌های اضافه‌شده به پایپ‌لاین قابل انتخاب نیستند
   const selectable = useMemo(() => {
@@ -440,7 +443,6 @@ export default function Discovery({ lockedRequestId }: { lockedRequestId?: numbe
     setOriginFilter("all");
     setJobFilter(null);
     setSortMode("default");
-    setBarterFilter("all");
     setLiveScales({ ...DEFAULT_DISCOVERY_LIVE_GROUP_SCALES });
     setLivePanelOpen(false);
   }, [requestId]);
@@ -453,7 +455,6 @@ export default function Discovery({ lockedRequestId }: { lockedRequestId?: numbe
       setQ(c.domain);
       setJobFilter(null);
       setOriginFilter("all");
-      setBarterFilter("all");
     } else toast("کارت این تأمین‌کننده در نتایج قابل نمایش نیست", "info");
     const next = new URLSearchParams(params);
     next.delete("candidate");
@@ -784,16 +785,6 @@ export default function Discovery({ lockedRequestId }: { lockedRequestId?: numbe
       {showWorkspace && req.data?.archivedAt && <p className="rounded-xl bg-surface px-3 py-2 text-[11.5px] font-bold text-mist">این نیاز آرشیو شده است؛ برای کشف و افزودن سرنخ ابتدا از آرشیو درش بیاورید.</p>}
       {showWorkspace && req.data && !req.data.archivedAt && <NeedMoreInfo r={req.data} />}
 
-      {showWorkspace && web.data && ((web.data.jobHistory?.length ?? 0) > 0 || (web.data.activeOwners?.length ?? 0) > 0) && (
-        <DiscoveryHistoryPanel
-          history={web.data.jobHistory ?? []}
-          activeOwners={web.data.activeOwners ?? []}
-          selectedJobId={jobFilter}
-          onSelectJob={setJobFilter}
-          onOpenReport={setHistoryReportJobId}
-        />
-      )}
-
       {showWorkspace && requestId && (
         <>
           {!networkOnline && (
@@ -804,10 +795,16 @@ export default function Discovery({ lockedRequestId }: { lockedRequestId?: numbe
           <WebDiscovery
             key={requestId}
             requestId={requestId}
+            stageDock={stageDock}
             autoPrepare={prepareRequestId.current === requestId}
             profileId={eff.profile?.id ?? null}
             overrides={overrides}
             q={web}
+            jobHistory={web.data?.jobHistory ?? []}
+            activeOwners={web.data?.activeOwners ?? []}
+            selectedJobId={jobFilter}
+            onSelectJob={setJobFilter}
+            onOpenReport={setHistoryReportJobId}
             historyReportJobId={historyReportJobId}
             onHistoryReportConsumed={() => setHistoryReportJobId(null)}
             onScrollToResults={() => document.getElementById("discovery-results")?.scrollIntoView({ behavior: "smooth", block: "start" })}
@@ -821,7 +818,7 @@ export default function Discovery({ lockedRequestId }: { lockedRequestId?: numbe
         <EmptyHint icon={<Radar size={22} />} text={debounced ? "با این جست‌وجو چیزی پیدا نشد." : "هنوز کشفی انجام نشده؛ «شروع کشف» را بزنید تا تأمین‌کننده‌های قبلی و فروشگاه‌های وب پیشنهاد شوند."} />
       ) : (
         <>
-          <div className="flex flex-wrap items-center gap-2 text-[11px] font-extrabold text-mist">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 text-[11px] font-extrabold text-mist">
             <HoverTip text={picked.size === selectable.length ? "لغو انتخاب همه" : "انتخاب همه"}>
               <button type="button" aria-label="انتخاب همه" onClick={() => setPicked(picked.size === selectable.length ? new Set() : new Set(selectable.map((x) => x.key)))} className="grid size-8 place-items-center rounded-full bg-surface text-mist transition hover:text-navy"><CheckCheck size={15} /></button>
             </HoverTip>
@@ -851,27 +848,16 @@ export default function Discovery({ lockedRequestId }: { lockedRequestId?: numbe
                     حذف‌شده‌ها ({faNum(hiddenCount)})
                   </button>
                 )}
-                {displayCounts.internal > 0 && (eff.config?.maxResults ?? 0) >= 20 && (
-                  <p className="w-full basis-full text-[10px] font-bold leading-5 text-mist">{DISCOVERY_ORIGIN_FILTER_HINT.internal}</p>
-                )}
                 {(eff.config?.discoveryRun?.goalLabel || web.data.job?.extras?.discoveryRun?.goalLabel) && (
                   <span className="rounded-full bg-mint/15 px-2 py-0.5 text-[10px] font-black text-mint-deep" title={DISCOVERY_RANK_LABELS[(eff.config?.discoveryRun?.rankBy ?? web.data.job?.extras?.discoveryRun?.rankBy) as keyof typeof DISCOVERY_RANK_LABELS] ?? ""}>
                     {eff.config?.discoveryRun?.goalLabel ?? web.data.job?.extras?.discoveryRun?.goalLabel}
                   </span>
                 )}
                 {web.data.features?.seoInsightsPhase2 && originFilter !== "hidden" && (
-                  <>
-                    <button type="button" onClick={() => setSortMode(sortMode === "sales_opportunity" ? "default" : "sales_opportunity")}
-                      className={`rounded-full px-2 py-0.5 text-[10px] font-black transition ${sortMode === "sales_opportunity" ? "bg-vio text-ink" : "bg-surface text-mist hover:text-navy"}`}>
-                      {sortMode === "sales_opportunity" ? "مرتب‌سازی: فرصت فروش" : "مرتب‌سازی: تطابق نیاز"}
-                    </button>
-                    {(["all", "allowed", "manager_review", "disallowed", "unknown"] as const).map((k) => (
-                      <button key={k} type="button" onClick={() => setBarterFilter(k)}
-                        className={`rounded-full px-2 py-0.5 text-[10px] font-black transition ${barterFilter === k ? "bg-gold/25 text-gold-deep" : "bg-surface text-mist hover:text-navy"}`}>
-                        {k === "all" ? "همهٔ تهاتر" : k === "allowed" ? "تهاتر: مجاز" : k === "manager_review" ? "تهاتر: مدیر" : k === "disallowed" ? "تهاتر: ممنوع" : "تهاتر: نامشخص"}
-                      </button>
-                    ))}
-                  </>
+                  <button type="button" onClick={() => setSortMode(sortMode === "sales_opportunity" ? "default" : "sales_opportunity")}
+                    className={`rounded-full px-2 py-0.5 text-[10px] font-black transition ${sortMode === "sales_opportunity" ? "bg-vio text-ink" : "bg-surface text-mist hover:text-navy"}`}>
+                    {sortMode === "sales_opportunity" ? "فرصت فروش" : "تطابق نیاز"}
+                  </button>
                 )}
               </span>
             )}
@@ -1099,6 +1085,8 @@ export interface WebState {
     extras?: { extraQueries?: string[]; fetchSites?: boolean; discoveryRun?: { goal?: DiscoveryGoalId; goalLabel?: string; rankBy?: string } | null } | null;
   } | null;
   rejected: { id: number; name: string; domain: string; city: string | null; score: number }[];
+  /** نتیجه‌هایی که «ذخیره برای بعد» شده‌اند؛ تحقیق و تحلیل سئو روی همین رکورد مانده است. */
+  saved?: WebState["candidates"];
   added: { web?: WebCand; id: string; name: string; domain: string; city: string | null; score: number; supplierId: string | null; leadId: string | null; leadStage: string | null; leadOwnerName?: string | null }[];
   supplierContext?: import("@triboon/shared").DiscoverySupplierContextDto;
   contactsByDomain?: Record<string, Pick<CompanyProfileDto, "phones" | "phoneSources" | "emails">>;
@@ -1239,19 +1227,31 @@ function markShortageDismissed(requestId: number, jobId: number) {
 
 function WebDiscovery({
   requestId,
+  stageDock = null,
   autoPrepare = false,
   profileId,
   overrides,
   q,
+  jobHistory = [],
+  activeOwners = [],
+  selectedJobId = null,
+  onSelectJob,
+  onOpenReport,
   historyReportJobId,
   onHistoryReportConsumed,
   onScrollToResults,
 }: {
   requestId: number;
+  stageDock?: HTMLElement | null;
   autoPrepare?: boolean;
   profileId: number | null;
   overrides: ScoringOverrides;
   q: UseQueryResult<WebState>;
+  jobHistory?: WebState["jobHistory"];
+  activeOwners?: WebState["activeOwners"];
+  selectedJobId?: number | null;
+  onSelectJob?: (jobId: number | null) => void;
+  onOpenReport?: (jobId: number) => void;
   historyReportJobId: number | null;
   onHistoryReportConsumed: () => void;
   onScrollToResults: () => void;
@@ -1692,7 +1692,9 @@ function WebDiscovery({
         <span className="grid size-8 shrink-0 place-items-center rounded-xl bg-vio/10 text-vio"><Globe size={16} /></span>
         <div className="min-w-0 flex-1 basis-[10rem]">
           <h3 className="text-[14px] font-black text-navy-deep">کشف از وب</h3>
-          <p className="text-[10.5px] font-bold leading-5 text-mist">تأمین‌کنندگان آنلاین مرتبط با این نیاز از منبع‌های فعال پیدا و برای تأیید شما در صف گذاشته می‌شوند.</p>
+          {(jobHistory?.length ?? 0) === 0 && (activeOwners?.length ?? 0) === 0 && (
+            <p className="text-[10.5px] font-bold leading-5 text-mist">تأمین‌کنندگان آنلاین مرتبط با این نیاز از منبع‌های فعال پیدا و برای تأیید شما در صف گذاشته می‌شوند.</p>
+          )}
         </div>
         <DiscoveryStatusChip job={metricsJob ?? job} live={running || !!demoJob} waiting={waiting} />
         {!hideDiscoverBtn && (
@@ -1702,6 +1704,13 @@ function WebDiscovery({
           <button type="button" onClick={() => cancelTask.mutate()} disabled={cancelTask.isPending} className="shrink-0 px-2 py-1.5 text-[11px] font-black text-rose-deep">{waiting ? "لغو وظیفه" : "لغو"}</button>
         )}
       </header>
+      <DiscoveryHistoryPanel
+        history={jobHistory ?? []}
+        activeOwners={activeOwners ?? []}
+        selectedJobId={selectedJobId ?? null}
+        onSelectJob={onSelectJob ?? (() => {})}
+        onOpenReport={onOpenReport}
+      />
 
       {queued && (
         <p role="status" className="flex items-center gap-2 rounded-xl border border-vio/20 bg-vio/5 px-3 py-2 text-xs font-bold leading-6 text-navy-deep">
@@ -1725,7 +1734,7 @@ function WebDiscovery({
         </p>
       )}
       {showStage && stageJob && (
-        <DiscoveryStage job={stageJob} metricsInParent onCancel={demoJob ? undefined : () => cancelTask.mutate()} cancelling={cancelTask.isPending} />
+        <DiscoveryStage job={stageJob} metricsInParent dock={stageDock} onCancel={demoJob ? undefined : () => cancelTask.mutate()} cancelling={cancelTask.isPending} />
       )}
       {job && <PartialRunNotice job={job} />}
       <CompactResearchBanner candidates={q.data?.candidates ?? []} />

@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
-import { AlertCircle, Check, ChevronDown, FileSearch, Globe, GitMerge, History, Inbox, FlaskConical, Link2, Loader2, Radar, Sparkles, X } from "lucide-react";
+import { AlertCircle, Check, ChevronDown, FileSearch, Globe, GitMerge, History, Inbox, FlaskConical, Link2, ListTree, Loader2, Radar, Sparkles, X } from "lucide-react";
 import { DISCOVERY_STAGES, DISCOVERY_STAGE_LABELS, SEO_INSIGHT_TRACKS, SEO_INSIGHT_TRACK_LABELS, discoveryProgressStageLabel, discoveryProgressStageOrder, discoveryRadarMetrics, discoveryStageUserHint, discoveryStagesSequentialGate, effectiveSeoInsightTrackState, faNum, fmtUsdExact, formatJobSearchCredits, normalizeProgress, type DiscoveryStage, type JobProgress, type JobProgressRunContext, type StageProgress } from "@triboon/shared";
 import { SiteFavicon } from "./SiteFavicon";
 import { DiscoveryRadar, useFinalizedCount } from "./DiscoveryRadar";
-import { ScoreRing } from "./ui";
+import { Modal, QuietCard, ScoreRing } from "./ui";
 import { sourceLabel } from "../lib/scoring";
 
 /** آنچه صحنه از یک کشف لازم دارد (زیرمجموعهٔ پاسخ GET /discovery/:id). */
@@ -319,7 +320,7 @@ function Detail({
  * صحنهٔ کشف زنده: قطار مرحله‌ها، رادار با منبع‌های دورش، تیکر فروشگاه‌ها و جزئیات هر مرحله.
  * همهٔ عددها از progress واقعی runner می‌آیند. بعد از پایان به یک خلاصهٔ جمع‌وجور تبدیل می‌شود که با «مشاهدهٔ مراحل» باز می‌شود.
  */
-export function DiscoveryStage({ job, onCancel, cancelling, metricsInParent = false }: { job: StageJob; onCancel?: () => void; cancelling?: boolean; /** شاخص‌های KPI در پنل والد؛ از تکرار زمان/هزینه در خلاصه جلوگیری می‌شود */ metricsInParent?: boolean; }) {
+export function DiscoveryStage({ job, onCancel, cancelling, metricsInParent = false, dock = null }: { job: StageJob; onCancel?: () => void; cancelling?: boolean; /** شاخص‌های KPI در پنل والد؛ از تکرار زمان/هزینه در خلاصه جلوگیری می‌شود */ metricsInParent?: boolean; /** اگر باشد، دکمهٔ مراحل در این گره و جزئیات در پنجره نشان داده می‌شود */ dock?: HTMLElement | null; }) {
   const reduce = !!useReducedMotion();
   const p = job.progress ? normalizeProgress(job.progress) : null;
   const live = job.status === "queued" || job.status === "running";
@@ -366,7 +367,7 @@ export function DiscoveryStage({ job, onCancel, cancelling, metricsInParent = fa
 
 
   /* خلاصهٔ جمع‌شده */
-  if (!open && !live) {
+  if (!open && !live && !dock) {
     return (
       <motion.div initial={reduce ? false : { opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.3, ease: EASE }}
         className="flex flex-wrap items-center gap-3 rounded-2xl border border-navy/10 bg-surface/40 px-4 py-2.5 text-[11.5px] font-bold text-navy">
@@ -391,7 +392,7 @@ export function DiscoveryStage({ job, onCancel, cancelling, metricsInParent = fa
     );
   }
 
-  return (
+  const scene = (
     <motion.section initial={reduce ? false : { opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.3, ease: EASE }} aria-label="پیشرفت زندهٔ کشف"
       className="@container relative min-w-0 space-y-3 rounded-2xl border border-vio/15 bg-gradient-to-b from-vio/[0.04] to-surface/40 p-2.5 sm:p-4">
       {!metricsInParent ? <SupplyCounterRow p={p} /> : null}
@@ -412,7 +413,7 @@ export function DiscoveryStage({ job, onCancel, cancelling, metricsInParent = fa
         {!metricsInParent && (p.costUsd > 0 || p.costDetail) && <span className="text-[10.5px] font-bold text-mist">هزینه تا اینجا <b dir="ltr" className="text-navy">{usd(p.costUsd, p.costDetail)}</b></span>}
         <span className="ms-auto flex items-center gap-2">
           {live && onCancel && <button type="button" onClick={onCancel} disabled={cancelling} className="min-h-9 rounded-xl border border-rose-soft/30 px-3 text-xs font-bold text-rose-deep hover:bg-rose-soft/10 disabled:opacity-50">لغو کشف</button>}
-          {!live && <button type="button" onClick={() => setOpen(false)} className="text-[11px] font-black text-mist hover:text-navy">جمع کردن</button>}
+          {!live && !dock && <button type="button" onClick={() => setOpen(false)} className="text-[11px] font-black text-mist hover:text-navy">جمع کردن</button>}
         </span>
       </header>
       {/* نوار پیشرفت کلی */}
@@ -472,6 +473,23 @@ export function DiscoveryStage({ job, onCancel, cancelling, metricsInParent = fa
 
     </motion.section>
   );
+
+  if (dock && !live) {
+    const stageMeta = job.status === "cancelled" ? "لغو شد" : job.status === "failed" ? "ناموفق" : job.partialRun ? "ناقص" : "تمام شد";
+    return (
+      <>
+        {createPortal(
+          <QuietCard icon={<ListTree size={15} />} title="مراحل کشف" meta={`${faNum(doneCount)} از ${faNum(visible.length)} · ${stageMeta}`} onClick={() => setOpen(true)} />,
+          dock,
+        )}
+        <Modal open={open} onClose={() => setOpen(false)} wide label="مراحل کشف">
+          <div className="pe-8">{scene}</div>
+        </Modal>
+      </>
+    );
+  }
+
+  return scene;
 }
 
 /* ---------- فقط توسعه: خط زمانی ساختگی برای دیدن و تنظیم انیمیشن (?demo=1) ---------- */

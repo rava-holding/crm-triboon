@@ -1,10 +1,17 @@
 import { useMemo } from "react";
-import { ChevronLeft, Loader2, UserRound } from "lucide-react";
+import { Loader2 } from "lucide-react";
 import { faNum, type DiscoveryActiveOwner, type DiscoveryJobHistoryItem } from "@triboon/shared";
-import { Chip } from "./ui";
 import { fmtPanelJalaliDateTime, parseJobInstant } from "./WebDiscoveryPanel";
 
-const STATUS: Record<string, { label: string; tone: "growth" | "vio" | "gold" | "rose" | "mist" }> = {
+const TONE = {
+  growth: "text-growth",
+  vio: "text-vio",
+  gold: "text-gold-deep",
+  rose: "text-rose",
+  mist: "text-mist",
+} as const;
+
+const STATUS: Record<string, { label: string; tone: keyof typeof TONE }> = {
   done: { label: "تمام", tone: "growth" },
   running: { label: "در حال اجرا", tone: "vio" },
   queued: { label: "صف", tone: "vio" },
@@ -54,42 +61,24 @@ export function DiscoveryHistoryPanel({
   if (!sorted.length && !activeOwners.length) return null;
 
   return (
-    <section dir="rtl" className="space-y-2" aria-label="کشف‌های این نیاز">
-      {activeOwners.length > 0 && <MotionOwners owners={activeOwners} />}
-      {sorted.length > 0 && (
-        <div className="rounded-lg border border-navy/8 bg-panel/25">
-          {selectedJobId != null && (
-            <button type="button" onClick={() => onSelectJob(null)} className="p-2 text-xs font-bold text-vio hover:underline">
-              همهٔ نتایج
-            </button>
-          )}
-          <ul className="divide-y divide-navy/5 border-t border-navy/5">
-              {sorted.map((run) => (
-                <DiscoveryRunRow
-                  key={run.id}
-                  run={run}
-                  picked={selectedJobId === run.id}
-                  onSelect={() => onSelectJob(selectedJobId === run.id ? null : run.id)}
-                  onOpenReport={onOpenReport}
-                />
-              ))}
-            </ul>
-        </div>
-      )}
-    </section>
-  );
-}
-
-function MotionOwners({ owners }: { owners: DiscoveryActiveOwner[] }) {
-  return (
-    <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-bold text-mist">
-      <UserRound size={11} className="text-vio" aria-hidden />
-      <span className="font-black text-navy-deep">روی نیاز:</span>
-      {owners.map((o) => (
-        <span key={o.id} className="rounded-full bg-growth/10 px-1.5 py-px font-extrabold text-growth-deep">
-          {o.name}
-          <span className="font-bold text-mist/90"> · {faNum(o.leadCount)} سرنخ</span>
+    <div dir="rtl" className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] font-bold text-mist" aria-label="کشف‌های این نیاز">
+      {activeOwners.length > 0 && (
+        <span className="min-w-0 truncate">
+          روی نیاز {activeOwners.map((o) => `${o.name} · ${faNum(o.leadCount)} سرنخ`).join("، ")}
         </span>
+      )}
+      {activeOwners.length > 0 && sorted.length > 0 && <span className="text-navy/20" aria-hidden>·</span>}
+      {selectedJobId != null && (
+        <button type="button" onClick={() => onSelectJob(null)} className="font-extrabold text-vio hover:underline">همه</button>
+      )}
+      {sorted.map((run) => (
+        <DiscoveryRunRow
+          key={run.id}
+          run={run}
+          picked={selectedJobId === run.id}
+          onSelect={() => onSelectJob(selectedJobId === run.id ? null : run.id)}
+          onOpenReport={onOpenReport}
+        />
       ))}
     </div>
   );
@@ -114,61 +103,31 @@ function DiscoveryRunRow({
     onOpenReport && (run.status === "done" || run.status === "failed" || run.status === "cancelled");
 
   return (
-    <li className="list-none">
-      <div
-        className={`group flex items-center gap-2 px-2 py-1.5 text-start transition sm:gap-2.5 ${picked ? "bg-vio/10" : "hover:bg-surface/50"}`}
+    <span className="inline-flex min-w-0 max-w-full items-center gap-1.5">
+      <button
+        type="button"
+        onClick={onSelect}
+        aria-pressed={picked}
+        className={`inline-flex min-w-0 items-center gap-1 truncate text-start ${picked ? "text-vio" : "hover:text-navy"}`}
       >
+        {live ? <Loader2 size={11} className="shrink-0 animate-spin text-vio motion-reduce:animate-none" /> : null}
+        <span className={TONE[st.tone]}>{st.label}</span>
+        <span className="text-navy/25">·</span>
+        <span className="truncate text-navy-deep">
+          {[run.analysisModeLabel, run.kind === "agent" ? "MCP" : null, runSummary(run)].filter(Boolean).join(" · ")}
+        </span>
+        <span className="hidden text-navy/25 sm:inline">·</span>
+        <span className="hidden truncate sm:inline">{when} · {who}</span>
+      </button>
+      {showReport ? (
         <button
           type="button"
-          onClick={onSelect}
-          aria-pressed={picked}
-          className="flex min-w-0 flex-1 items-center gap-2 text-start sm:gap-2.5"
+          onClick={() => onOpenReport(run.id)}
+          className="shrink-0 font-extrabold text-vio hover:underline"
         >
-          <Chip tone={st.tone} className="shrink-0! px-1.5! py-px! text-[9px]! leading-4!">
-            {live ? <Loader2 size={8} className="animate-spin motion-reduce:animate-none" /> : null}
-            {st.label}
-          </Chip>
-          {run.analysisModeLabel ? (
-            <span className="hidden shrink-0 text-[9.5px] font-extrabold text-mist sm:inline">{run.analysisModeLabel}</span>
-          ) : null}
-          {run.kind === "agent" ? (
-            <span className="hidden shrink-0 text-[9px] font-bold text-vio sm:inline">MCP</span>
-          ) : null}
-          <span className={`min-w-0 flex-1 truncate text-[11px] font-black ${picked ? "text-vio" : "text-navy-deep"}`}>
-            {runSummary(run)}
-          </span>
-          <span className="shrink-0 text-[11px] font-bold text-mist">
-            <span className="hidden lg:inline">{when} · </span>
-            {who}
-          </span>
-          {picked ? (
-            <ChevronLeft size={12} className="shrink-0 text-vio opacity-80" aria-hidden />
-          ) : null}
+          گزارش
         </button>
-        {showReport ? (
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onOpenReport(run.id);
-            }}
-            className="shrink-0 rounded-md px-1.5 py-0.5 text-[9px] font-black text-vio hover:bg-vio/12"
-          >
-            گزارش
-          </button>
-        ) : null}
-      </div>
-      <p className="px-2 pb-1 text-[9px] font-bold text-mist/90 lg:hidden">
-        {when}
-        <span className="mx-0.5 text-navy/15">·</span>
-        {who}
-        {run.analysisModeLabel ? (
-          <>
-            <span className="mx-0.5 text-navy/15">·</span>
-            {run.analysisModeLabel}
-          </>
-        ) : null}
-      </p>
-    </li>
+      ) : null}
+    </span>
   );
 }

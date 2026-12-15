@@ -1,6 +1,7 @@
 import type { SeoAnalysisReport, SeoField } from "./seo-analysis";
 import type { SeoDiscoveryScoreWeights } from "./seo-discovery-score-config";
 import { DEFAULT_SEO_DISCOVERY_SCORE_WEIGHTS } from "./seo-discovery-score-config";
+import { faNum } from "./format";
 import type { SeoFacts } from "./scoring";
 
 export type BarterEligibilityStatus = "allowed" | "manager_review" | "disallowed" | "unknown";
@@ -118,17 +119,58 @@ export function scoreInternal(report: SeoAnalysisReport): number | null {
   return score;
 }
 
-export function scoreTechnical(report: SeoAnalysisReport): number | null {
+function technicalChecks(report: SeoAnalysisReport): { label: string; why: string; w: number; ok: boolean }[] {
   const tech = report.technical;
-  if (!tech) return null;
-  const bits: { w: number; ok: boolean | null }[] = [
-    { w: 20, ok: fieldUsable(tech.httpStatus) ? tech.httpStatus.value != null && tech.httpStatus.value >= 200 && tech.httpStatus.value < 400 : null },
-    { w: 15, ok: fieldUsable(tech.mobileViewport) ? tech.mobileViewport.value === true : null },
-    { w: 15, ok: fieldUsable(tech.canonical) ? !!tech.canonical.value : null },
-    { w: 15, ok: fieldUsable(tech.robotsTxt) ? tech.robotsTxt.value != null : null },
-    { w: 15, ok: fieldUsable(tech.sitemap) ? tech.sitemap.value?.reachable === true : null },
-    { w: 20, ok: fieldUsable(tech.schemaTypes) ? (tech.schemaTypes.value?.length ?? 0) > 0 : null },
-  ].filter((b) => b.ok !== null);
+  if (!tech) return [];
+  const bits: { label: string; why: string; w: number; ok: boolean | null }[] = [
+    {
+      label: "کد HTTP",
+      w: 20,
+      ok: fieldUsable(tech.httpStatus) ? tech.httpStatus.value != null && tech.httpStatus.value >= 200 && tech.httpStatus.value < 400 : null,
+      why: !fieldUsable(tech.httpStatus) || tech.httpStatus.value == null
+        ? "کد HTTP ثبت نشده"
+        : tech.httpStatus.value >= 200 && tech.httpStatus.value < 400
+          ? `کد ${faNum(tech.httpStatus.value)} است و صفحه در دسترس است`
+          : `کد ${faNum(tech.httpStatus.value)} است و صفحه سالم برنگشته`,
+    },
+    {
+      label: "نمایش موبایل",
+      w: 15,
+      ok: fieldUsable(tech.mobileViewport) ? tech.mobileViewport.value === true : null,
+      why: tech.mobileViewport?.value === true ? "تگ viewport هست" : "تگ viewport نیست",
+    },
+    {
+      label: "آدرس کانونیکال",
+      w: 15,
+      ok: fieldUsable(tech.canonical) ? !!tech.canonical.value : null,
+      why: tech.canonical?.value ? "آدرس کانونیکال ثبت شده" : "آدرس کانونیکال نیست",
+    },
+    {
+      label: "robots.txt",
+      w: 15,
+      ok: fieldUsable(tech.robotsTxt) ? tech.robotsTxt.value != null : null,
+      why: tech.robotsTxt?.value?.disallowRoot ? "robots کل سایت را برای ربات‌ها بسته" : tech.robotsTxt?.value ? "robots خوانده شد و بستن کل ریشه دیده نشد" : "robots خوانده نشد",
+    },
+    {
+      label: "نقشهٔ سایت",
+      w: 15,
+      ok: fieldUsable(tech.sitemap) ? tech.sitemap.value?.reachable === true : null,
+      why: tech.sitemap?.value?.reachable === true ? "نقشهٔ سایت در دسترس است" : "نقشهٔ سایت در دسترس نیست",
+    },
+    {
+      label: "دادهٔ ساختاریافته",
+      w: 20,
+      ok: fieldUsable(tech.schemaTypes) ? (tech.schemaTypes.value?.length ?? 0) > 0 : null,
+      why: (tech.schemaTypes?.value?.length ?? 0) > 0
+        ? `Schema دیده شد: ${tech.schemaTypes!.value!.slice(0, 3).join("، ")}`
+        : "در HTML نوع Schema دیده نشد",
+    },
+  ];
+  return bits.filter((b): b is { label: string; why: string; w: number; ok: boolean } => b.ok !== null);
+}
+
+export function scoreTechnical(report: SeoAnalysisReport): number | null {
+  const bits = technicalChecks(report);
   if (!bits.length) return null;
   const wSum = bits.reduce((s, b) => s + b.w, 0);
   const pts = bits.reduce((s, b) => s + (b.ok ? b.w : 0), 0);
@@ -435,4 +477,107 @@ export function manualSeoGrades(report: SeoAnalysisReport | null | undefined, fa
     ? grade(report?.external ? scoreExternalComposite(report, facts) : scoreExternalFromSeoFacts(facts)) : null;
   const total = off_page && on_page && technical ? grade(0.4 * off_page + 0.3 * on_page + 0.3 * technical) : null;
   return { on_page, off_page, technical, total };
+}
+
+/** توضیح همان امتیازی که manualSeoGrades نشان می‌دهد؛ از ورودی‌های همان فرمول. */
+export function explainManualSeoGrade(
+  part: "on_page" | "off_page" | "technical",
+  report: SeoAnalysisReport | null | undefined,
+  facts: SeoFacts | null | undefined,
+): string {
+  if (part === "on_page") return explainOnPageGrade(report);
+  if (part === "technical") return explainTechnicalGrade(report);
+  return explainOffPageGrade(report, facts);
+}
+
+export function explainManualSeoTotal(
+  report: SeoAnalysisReport | null | undefined,
+  facts: SeoFacts | null | undefined,
+  sections: Partial<Record<string, { status: string } | undefined>> = {},
+): string {
+  const g = manualSeoGrades(report, facts, sections);
+  if (g.total == null || g.on_page == null || g.off_page == null || g.technical == null) {
+    return "امتیاز کلی سئو فقط وقتی هر سه بخش تمام شده باشد حساب می‌شود: خارجی ۴۰٪، داخلی ۳۰٪ و تکنیکال ۳۰٪.";
+  }
+  return `امتیاز کلی از سه بخش تمام‌شده است: خارجی ${faNum(g.off_page)} با وزن ۴۰٪، داخلی ${faNum(g.on_page)} با وزن ۳۰٪ و تکنیکال ${faNum(g.technical)} با وزن ۳۰٪. حاصل ${faNum(g.total)} از ۱۰۰ است.`;
+}
+
+function explainOnPageGrade(report: SeoAnalysisReport | null | undefined): string {
+  const score = report ? scoreInternal(report) : null;
+  if (score == null || !report?.internal) return "امتیاز سئوی داخلی وقتی عنوان، توضیح متا یا تیتر صفحه ثبت شده باشد حساب می‌شود.";
+  const lines: string[] = [];
+  const t = report.internal.title;
+  const d = report.internal.metaDescription;
+  const h = report.internal.headings?.value;
+  if (fieldUsable(t)) {
+    const len = t.value?.length ?? 0;
+    lines.push(len >= 10
+      ? `عنوان ${faNum(len)} نویسه است و سقف ۳۵ امتیاز این بخش را گرفته.`
+      : t.value ? `عنوان فقط ${faNum(len)} نویسه است؛ به‌جای ۳۵، ۱۵ امتیاز گرفته.` : "عنوان خالی است و از ۳۵ امتیاز این بخش چیزی نگرفته.");
+  }
+  if (fieldUsable(d)) {
+    const len = d.value?.length ?? 0;
+    lines.push(!d.value
+      ? "توضیح متا خالی است و ۲۵ امتیاز این بخش داده نشده."
+      : len >= 40
+        ? `توضیح متا ${faNum(len)} نویسه است و سقف ۲۵ امتیاز را گرفته.`
+        : `توضیح متا ${faNum(len)} نویسه است و کوتاه حساب شده؛ ۱۲ امتیاز از ۲۵.`);
+  }
+  if (h) {
+    if (h.missingH1) lines.push("تیتر H1 در صفحه نیست؛ ۲۵ امتیاز ساختار تیتر داده نشده.");
+    else if (h.multipleH1) lines.push("چند H1 دیده شده؛ ۲۵ امتیاز ساختار تیتر داده نشده.");
+    else lines.push("یک H1 مشخص است و ۲۵ امتیاز ساختار تیتر را گرفته.");
+    lines.push((h.h1?.length ?? 0) > 0 ? "متن H1 ثبت شده و ۱۵ امتیاز گرفته." : "متن H1 خالی است و ۱۵ امتیاز متن تیتر داده نشده.");
+  }
+  const dup = report.multiPage?.value?.duplicateTitles?.length ?? 0;
+  if (dup > 0) lines.push(`${faNum(dup)} عنوان تکراری بین صفحات، تا ۱۲ امتیاز از جمع کم کرده.`);
+  lines.push(`جمع این بخش ${faNum(score)} از ۱۰۰ است. عنوان تا ۳۵، توضیح متا تا ۲۵ و تیترها تا ۴۰ سهم دارند.`);
+  return lines.join("\n");
+}
+
+function explainTechnicalGrade(report: SeoAnalysisReport | null | undefined): string {
+  if (!report) return "امتیاز تکنیکال از کد صفحه، موبایل، کانونیکال، robots، نقشهٔ سایت و Schema ساخته می‌شود.";
+  const bits = technicalChecks(report);
+  const score = scoreTechnical(report);
+  if (!bits.length || score == null) return "برای تکنیکال هنوز مورد قابل‌اندازه‌گیری ثبت نشده.";
+  const failed = bits.filter((b) => !b.ok);
+  const passed = bits.filter((b) => b.ok);
+  const lines = [
+    `${faNum(passed.length)} مورد از ${faNum(bits.length)} موردِ دارای داده سالم است.`,
+    ...passed.map((b) => `${b.label}: ${b.why}.`),
+    ...failed.map((b) => `${b.label} امتیاز نگرفت: ${b.why}.`),
+  ];
+  lines.push("فقط موردهایی که داده دارند در مخرج می‌آیند. کد HTTP و Schema هر کدام ۲۰ سهم، و چهار مورد دیگر هر کدام ۱۵ سهم دارند.");
+  lines.push(`نتیجه ${faNum(score)} از ۱۰۰ است.`);
+  return lines.join("\n");
+}
+
+function explainOffPageGrade(report: SeoAnalysisReport | null | undefined, facts: SeoFacts | null | undefined): string {
+  const link = report ? scoreLinkEvidence(report, facts) : scoreExternalFromSeoFacts(facts);
+  const score = report?.external ? scoreExternalComposite(report, facts) : scoreExternalFromSeoFacts(facts);
+  if (score == null) return "امتیاز خارجی وقتی بک‌لینک، رپورتاژ یا اعتبار دامنه ثبت شده باشد حساب می‌شود.";
+  const ref = report?.external && fieldUsable(report.external.referringHosts)
+    ? report.external.referringHosts.value
+    : facts?.referringHosts ?? null;
+  const rep = report?.external && fieldUsable(report.external.reportageHosts)
+    ? report.external.reportageHosts.value
+    : facts?.reportageHosts ?? null;
+  const lines: string[] = [];
+  if (ref === 0) lines.push("در این جست‌وجو دامنهٔ لینک‌دهنده دیده نشد. صفر یعنی در نمونهٔ همین بررسی چیزی نبود، نه اینکه کل وب لینک نداده باشد. این حالت ۵۰ از ۱۰۰ برای بخش لینک است.");
+  else if (ref != null) lines.push(`${faNum(ref)} دامنهٔ لینک‌دهنده در نمونه دیده شد.`);
+  if (rep === 0) lines.push("رپورتاژ در این نمونه دیده نشد و بخش رپورتاژ ۴۵ از ۱۰۰ حساب شده.");
+  else if (rep != null) lines.push(`${faNum(rep)} دامنهٔ رپورتاژ دیده شد.`);
+  if (link != null) lines.push(`جمع لینک و رپورتاژ ${faNum(link)} از ۱۰۰ است و ۴۰٪ امتیاز خارجی را می‌سازد.`);
+  if (facts?.opr != null) lines.push(`Open PageRank ${faNum(facts.opr)} از ۱۰ است و ۲۰٪ وزن دارد.`);
+  if (facts?.ahrefsDr != null) lines.push(`Ahrefs DR برابر ${faNum(facts.ahrefsDr)} است و ۲۰٪ وزن دارد.`);
+  if (facts?.opsProfileScore != null) lines.push(`امتیاز OPS برابر ${faNum(facts.opsProfileScore)} از ۱۰۰ است و ۲۰٪ وزن دارد.`);
+  const missing = [
+    link == null ? "نمونهٔ لینک" : null,
+    facts?.opr == null ? "Open PageRank" : null,
+    facts?.ahrefsDr == null ? "Ahrefs DR" : null,
+    facts?.opsProfileScore == null ? "OPS" : null,
+  ].filter(Boolean);
+  if (missing.length) lines.push(`${missing.join("، ")} داده ندارد و از میانگین کنار رفته؛ وزن بقیه بین همان موارد موجود تقسیم شده.`);
+  lines.push(`نتیجهٔ خارجی ${faNum(score)} از ۱۰۰ است.`);
+  return lines.join("\n");
 }

@@ -283,6 +283,19 @@ export function Modal({
   );
 }
 
+/** دکمهٔ جمع‌وجور برای باز کردن یک پنجره؛ بدون آیکون رنگی و بدون سایه. */
+export function QuietCard({ icon, title, meta, onClick }: { icon: ReactNode; title: string; meta: string; onClick: () => void }) {
+  return (
+    <button type="button" onClick={onClick} className="flex h-full w-full min-w-0 items-center gap-2.5 rounded-2xl border border-navy/8 bg-panel px-3 py-2 text-start transition hover:border-navy/20 hover:bg-surface">
+      <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-surface text-mist">{icon}</span>
+      <span className="min-w-0">
+        <span className="block truncate text-[12px] font-extrabold text-navy-deep">{title}</span>
+        <span className="block truncate text-[10.5px] font-bold text-mist">{meta}</span>
+      </span>
+    </button>
+  );
+}
+
 /* ---------- حالت نمایش جزئیات: کشوی کناری یا مودال (ماندگار در مرورگر) ---------- */
 export type DetailMode = "drawer" | "modal";
 const MODE_KEY = "tb_detail_mode";
@@ -1036,7 +1049,7 @@ export function HoverTip({ text, children, side, arrow, delay = 0 }: { text: str
   const host = useRef<HTMLSpanElement>(null);
   const timer = useRef<number | null>(null);
   const [tip, setTip] = useState<{ x: number; y: number; up: boolean; ax: number } | null>(null);
-  const long = text.length > 48;
+  const long = text.length > 48 || text.includes("\n");
   const clearTimer = () => {
     if (timer.current !== null) {
       window.clearTimeout(timer.current);
@@ -1049,7 +1062,7 @@ export function HoverTip({ text, children, side, arrow, delay = 0 }: { text: str
     const r = el.getBoundingClientRect();
     const maxW = Math.min(288, window.innerWidth - 24);
     const half = long ? maxW / 2 : Math.min(text.length * 3.4 + 14, maxW / 2);
-    const lines = long ? Math.ceil((text.length * 5.8) / (maxW - 24)) : 1;
+    const lines = text.split("\n").reduce((n, line) => n + Math.max(1, Math.ceil((line.length * 5.8) / (maxW - 24))), 0);
     const height = lines * 22 + 16;
     const gap = arrow ? 12 : 8; // با پیکان کمی فاصلهٔ بیشتر تا نوک پیکان به عنصر برسد
     const up = side === "top" ? r.top - height - gap > 8 : r.bottom + height + 14 > window.innerHeight;
@@ -1079,7 +1092,7 @@ export function HoverTip({ text, children, side, arrow, delay = 0 }: { text: str
       {cloneElement(children, { "aria-describedby": id })}
       {tip && createPortal(
         <span role="tooltip" id={id} style={{ left: tip.x, top: tip.y, transform: `translate(-50%, ${tip.up ? "-100%" : "0"})` }}
-          className={`popover pointer-events-none fixed z-[200] ${long ? "" : "w-max"} max-w-[min(18rem,calc(100vw-24px))] rounded-xl px-3 py-2 text-start text-[11px] font-bold leading-6 text-navy shadow-[0_12px_40px_-10px_rgba(0,0,0,0.45)]`}>
+          className={`popover pointer-events-none fixed z-[200] whitespace-pre-line ${long ? "" : "w-max"} max-w-[min(20rem,calc(100vw-24px))] rounded-xl px-3 py-2 text-start text-[11px] font-bold leading-6 text-navy shadow-[0_12px_40px_-10px_rgba(0,0,0,0.45)]`}>
           {text}
           {arrow && (
             <span aria-hidden="true" style={{ left: `calc(50% + ${tip.ax}px)` }}
