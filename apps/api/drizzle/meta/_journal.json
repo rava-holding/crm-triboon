@@ -498,6 +498,13 @@
       "when": 1797194400000,
       "tag": "0070_lead_won_estimate",
       "breakpoints": true
+    },
+    {
+      "idx": 71,
+      "version": "7",
+      "when": 1797280800000,
+      "tag": "0071_independent_seo_queue",
+      "breakpoints": true
     }
   ]
 }

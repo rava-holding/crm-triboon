@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import {
   ENRICHMENT_DISCOVERY_ALIGNED_BILLING,
@@ -79,7 +79,11 @@ export function candidateEnrichmentRoutes(deps: AppDeps) {
       const plan = buildEnrichmentCompletionPlan(ctx);
       const enrichment = readEnrichmentState(row.facts ?? {});
       const activeRunId = await findActiveEnrichmentRun(deps, candidateId);
-      return c.json({ enrichment, plan, activeRunId });
+      const activeRuns = await deps.db.execute<{id: number; sections: string[]}>(sql`
+        select id, checkpoint->'sections' as sections from discovery_jobs
+        where kind = 'candidate_enrichment' and status in ('queued','running')
+        and checkpoint->>'candidateId' = ${String(candidateId)} order by id`);
+      return c.json({ enrichment, plan, activeRunId, activeRuns });
     })
     .post("/:requestId/candidates/:candidateId/enrichment/plan", async (c) => {
       const requestId = intParam(c.req.param("requestId"));
@@ -198,7 +202,7 @@ export function candidateEnrichmentRoutes(deps: AppDeps) {
       const enabled = enabledSeoSections(plan);
       const { run, skippedPaid } = partitionSeoRunSections(enabled, plan.sections, false);
       const enrichment = readEnrichmentState(row.facts ?? {});
-      const activeRunId = await findActiveEnrichmentRun(deps, candidateId);
+      const activeRunId = null;
       const facts = row.facts as { seoAnalysis?: { analyzedAt?: string } | null } | null;
       const registry = await loadSeoToolRegistry(deps);
       return c.json({
@@ -232,7 +236,7 @@ export function candidateEnrichmentRoutes(deps: AppDeps) {
       const requested = enrichmentSectionsForSeoParts(body.parts);
       const row = await assertCandidateOwned(deps, c.var.user, requestId, candidateId);
       const active = await findActiveEnrichmentRun(deps, candidateId);
-      if (active && !body.force) return c.json({ jobId: active, reused: true, sections: requested, skippedPaid: [] });
+
       const ctx = await loadEnrichmentContext(deps, row, true);
       const plan = buildEnrichmentCompletionPlan(ctx, requested);
       const allowPaid = ENRICHMENT_PAID_EXECUTION_ENABLED && !!body.paidApprovalToken;
@@ -247,7 +251,7 @@ export function candidateEnrichmentRoutes(deps: AppDeps) {
         force: body.force,
         rescore: true,
       });
-      return c.json({ jobId, sections: run, skippedPaid, reused: false }, 202);
+      return c.json({ jobId, sections: run, skippedPaid, reused: active === jobId }, 202);
     })
         .get("/:requestId/candidates/:candidateId/enrichment/runs/:jobId", async (c) => {
       const requestId = intParam(c.req.param("requestId"));

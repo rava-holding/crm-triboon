@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Gauge, Loader2 } from "lucide-react";
-import { SEO_ANALYSIS_PARTS, type EnrichmentSectionId, type SeoAnalysisPart } from "@triboon/shared";
+import { enrichmentSectionsForSeoParts, SEO_ANALYSIS_PARTS, type EnrichmentSectionId, type SeoAnalysisPart } from "@triboon/shared";
 import { api, ApiError } from "../lib/api";
 import { useApp } from "../lib/store";
 import { Chip } from "./ui";
@@ -32,7 +32,7 @@ export function SeoAnalysisButton({
 
   const boot = useQuery({
     queryKey: ["enrichment-boot", requestId, candidateId],
-    queryFn: () => api<{ activeRunId: number | null }>(`${base}/enrichment`),
+    queryFn: () => api<{ activeRunId: number | null; activeRuns?: { id: number; sections: EnrichmentSectionId[] }[] }>(`${base}/enrichment`),
     staleTime: 30_000,
   });
   const plan = useQuery({
@@ -43,9 +43,8 @@ export function SeoAnalysisButton({
   });
 
   // An analysis may have started in a different tab since the card was rendered.
-  const activeId = open
-    ? plan.isSuccess && !plan.isFetching && plan.data.activeRunId
-    : boot.data?.activeRunId;
+  const activeId = boot.data?.activeRuns?.find(j =>
+    enrichmentSectionsForSeoParts(initialPart ? [initialPart] : SEO_ANALYSIS_PARTS).some(s => j.sections.includes(s)))?.id;
   useEffect(() => {
     if (activeId && jobId == null) setJobId(activeId);
   }, [activeId, jobId]);
@@ -62,7 +61,7 @@ export function SeoAnalysisButton({
   useEffect(() => {
     if (!finished) return;
     void qc.invalidateQueries({ queryKey: ["discovery", requestId] });
-    qc.setQueryData(["enrichment-boot", requestId, candidateId], { activeRunId: null });
+    void qc.invalidateQueries({ queryKey: ["enrichment-boot", requestId, candidateId] });
     void qc.invalidateQueries({ queryKey: ["candidate-enrichment", requestId, candidateId] });
     void qc.invalidateQueries({ queryKey: ["seo-analysis-plan", requestId, candidateId] });
   }, [finished, qc, requestId, candidateId]);
@@ -73,6 +72,7 @@ export function SeoAnalysisButton({
     }),
     onSuccess: (res) => {
       setJobId(res.jobId);
+      void qc.invalidateQueries({ queryKey: ["enrichment-boot", requestId, candidateId] });
       if (!open) toast(res.reused ? "تحلیل در صف است" : "تحلیل سئو شروع شد", "success");
     },
     onError: (e) => { if (!open) toast(e instanceof ApiError ? e.message : "شروع تحلیل ناموفق بود", "danger"); },
@@ -97,8 +97,8 @@ export function SeoAnalysisButton({
       <button type="button" aria-haspopup="dialog" aria-expanded={open} aria-label={initialPart ? `تحلیل ${PARTS[initialPart].title}` : `تحلیل سئو برای ${name || domain}`}
         className="inline-flex min-h-9 w-28 items-center justify-center gap-1 whitespace-nowrap rounded-lg bg-vio/10 text-xs font-black text-vio transition-colors hover:bg-vio hover:text-ink"
         onClick={() => { if (finished) configure(); if (initialPart) setPicked([initialPart]); setOpen(true); }}>
-        {running ? <Loader2 size={14} className="animate-spin motion-reduce:animate-none" /> : <Gauge size={14} />}
-        {initialPart ? "تحلیل" : "تحلیل سئو"}
+        {running && status === "running" ? <Loader2 size={14} className="animate-spin motion-reduce:animate-none" /> : <Gauge size={14} />}
+        {running && status === "queued" ? "در انتظار" : initialPart ? "تحلیل" : "تحلیل سئو"}
       </button>
       {initialPart ? null : running ? <Chip tone="vio">{status === "queued" ? "در صف" : "در حال اجرا"}</Chip>
         : run.isError ? <Chip tone="gold">خطای اتصال</Chip>

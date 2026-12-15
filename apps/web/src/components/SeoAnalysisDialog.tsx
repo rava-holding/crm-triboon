@@ -167,7 +167,7 @@ function Run({ run, start, cancel, onClose, onConfigure, onViewStored, failed, f
     : status === "cancelled" ? "تحلیل لغو شد"
     : status === "failed" ? "تحلیل ناموفق بود"
     : finished ? failed ? "بخشی از تحلیل ناموفق بود" : "تحلیل به پایان رسید"
-    : cancel.isSuccess ? "در حال لغو تحلیل…" : status === "queued" ? "تحلیل در صف است" : "در حال تحلیل سایت…";
+    : cancel.isSuccess ? "در حال لغو تحلیل…" : status === "queued" ? "در صف تحلیل، منتظر پایان کار قبلی هستیم" : "در حال تحلیل سایت…";
   return (
     <div className="space-y-5 overflow-y-auto overscroll-contain p-5 text-center sm:p-6">
       <div role="status" className="space-y-2">

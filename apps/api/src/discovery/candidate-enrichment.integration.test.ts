@@ -284,6 +284,25 @@ describe.skipIf(!url)("candidate enrichment integration", () => {
     expect(updated.facts?.enrichment).toMatchObject({ sections: { backlink_evidence: { status: "done" } } });
   });
 
+  it("queues a different SEO part behind the active candidate and reuses duplicate clicks", async () => {
+    await drainActiveEnrichment();
+    const [active] = await db.insert(discoveryJobs).values({
+      requestId: reqId, query: "test", active: false, kind: "candidate_enrichment", status: "running",
+      checkpoint: { candidateId: candId, sections: ["on_page_seo"] }, heartbeatAt: new Date(),
+    }).returning();
+    const start = () => call(`/discovery/${reqId}/candidates/${candId}/seo-analysis`, {
+      method: "POST", cookie: admin, body: { parts: ["technical"] },
+    });
+    try {
+      const first = await json(await start()) as {jobId: number};
+      expect(first.jobId).toBeGreaterThan(active.id);
+      expect(await json(await start())).toMatchObject({ jobId: first.jobId });
+      expect((await db.select().from(discoveryJobs).where(eq(discoveryJobs.id, first.jobId)))[0].status).toBe("queued");
+    } finally {
+      await drainActiveEnrichment();
+    }
+  });
+
   it("requeues stale enrichment worker job under max attempts", async () => {
     await drainActiveEnrichment();
     const [stale] = await db.insert(discoveryJobs).values({
