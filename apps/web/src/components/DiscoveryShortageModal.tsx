@@ -243,7 +243,7 @@ export function DiscoveryShortageModal({
                 <ul className="mt-2 space-y-1 rounded-xl border border-navy/8 bg-surface/20 px-3 py-2 text-[10px] font-bold text-mist">
                   {prog?.outcome?.stopCode ? <li>کد توقف: <span dir="ltr" className="text-navy">{prog.outcome.stopCode}</span></li> : null}
                   {prog?.adaptive?.supplementRound != null ? (
-                    <li>دور تکمیلی: {faNum(prog.adaptive.supplementRound)} از {faNum(prog.adaptive.supplementMax ?? "—")}</li>
+                    <li>دور تکمیلی: {faNum(prog.adaptive.supplementRound)}</li>
                   ) : null}
                   {tel?.priorQueued != null ? <li>در صف از قبل: {faNum(tel.priorQueued)}</li> : null}
                   {tel?.savedThisRun != null ? <li>ذخیره این اجرا: {faNum(tel.savedThisRun)}</li> : null}
