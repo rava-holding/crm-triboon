@@ -81,3 +81,16 @@ it("withholds overall SEO until every requested check is finished", () => {
   const all = manualSeoGrades(okReport(), null, { ...partial, backlink_evidence: done });
   expect(all.total).toBe(Math.round(all.on_page! * .3 + all.off_page! * .4 + all.technical! * .3));
 });
+
+it("counts measured discovery links as external SEO, including zero, without fabricating authority", () => {
+  for (const n of [0, 1, 25]) {
+    const facts = { referringHosts: n, reportageHosts: 0 };
+    const external = manualSeoGrades(null, facts);
+    expect(external.off_page).toBeGreaterThan(0);
+    expect(external.total).toBeNull();
+    const done = { status: "done" };
+    expect(manualSeoGrades(okReport(), facts, { on_page_seo: done, technical_seo: done, broken_links: done }).total).toBeGreaterThan(0);
+  }
+  expect(manualSeoGrades(null, { opr: 8 }).off_page).toBeNull();
+  expect(manualSeoGrades(null, { referringHosts: null, reportageHosts: null }).off_page).toBeNull();
+});

@@ -1,3 +1,4 @@
+import { resolveStorefrontNames } from "./storefront";
 import { relevantOffer } from "./commercial";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import type { AppDeps } from "../context";
@@ -72,7 +73,6 @@ import {
   pickNextGooglePagination,
   STALE_YIELD_ROUNDS_BEFORE_STOP,
   hasTimeForSupplementRound,
-  hasUntriedPaths,
   initPhraseYields,
   marginalAiBreachesBudget,
   markMainSearchTried,
@@ -80,8 +80,6 @@ import {
   serializeAdaptiveCheckpoint,
   significantShortage,
   stopMessageFa,
-  suggestedSupplementRounds,
-  supplementRoundCap,
   type AdaptiveCheckpoint,
   type AdaptiveStopCode,
 } from "./adaptive";
@@ -436,7 +434,6 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   let supplementRound = ckA?.supplementRound ?? 0;
   let staleYieldRounds = ckA?.staleYieldRounds ?? 0;
   const complementCap = complementCapForQuota(cfg.maxResults, userQueries.length);
-  const supplementMax = supplementRoundCap(cfg.maxResults);
   const phraseYields = initPhraseYields(cleanQueries([...userQueries, ...ephemeralQueries]), new Set(ephemeralQueries));
   const triedSupplementKeys = new Set<string>(ckA?.triedSupplement ?? []);
   const triedPaginationKeys = new Set<string>(ckA?.triedPagination ?? []);
@@ -463,7 +460,6 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
       ephemeralQueries: [...ephemeralQueries],
       complementCount: ephemeralQueries.length,
       supplementRound,
-      supplementMax,
       stopCode: adaptiveStop,
       stopMessage: adaptiveStop ? stopMessageFa(adaptiveStop, { saved: 0, requested: cfg.maxResults }) : null,
     });
@@ -1456,9 +1452,8 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   }
 
   const recoveredModels = new Set<string>();
-  const supplementRoundLimit = () => Math.min(supplementMax, suggestedSupplementRounds(requestedTotal, Math.max(0, saveTarget - savedCount)));
   if (savedCount > 0 && saveTarget > savedCount && tracker.p.stages.save.state === "active") {
-    tracker.pulse("save", savedCount, saveTarget, `تکمیل سهمیه · حداکثر ${faNum(supplementRoundLimit())} دور جست‌وجو`);
+    tracker.pulse("save", savedCount, saveTarget, `تکمیل سهمیه · بررسی مسیرهای باقی‌مانده`);
   }
 
   const shopsToSupplementRaws = (extraFound: FoundShop[], q: string): RawCandidate[] => {
@@ -1483,22 +1478,8 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
 
   const webPagOk = src.google && (await discoveryWebSearchSupportsPagination(deps));
 
-  const recordStaleRound = (gap: number) => {
-    staleYieldRounds++;
-    if (staleYieldRounds >= STALE_YIELD_ROUNDS_BEFORE_STOP
-      && !hasUntriedPaths(phraseYields, needProfile)
-      && !pickNextSupplementPhrase(phraseYields, triedSupplementKeys, needProfile, gap)
-      && !(webPagOk && pickNextGooglePagination(phraseYields, triedPaginationKeys, gap))) {
-      if (!adaptiveStop) {
-        adaptiveStop = "yield_collapsed";
-        log(stopMessageFa("yield_collapsed"));
-      }
-      return true;
-    }
-    return false;
-  };
-
-  while (saveTarget > 0 && savedCount < saveTarget && supplementRound < supplementRoundLimit() && !signal.aborted && adaptiveStop !== "budget") {
+  // Every search consumes a unique page or phrase. Round estimates are for pricing only.
+  while (savedCount < saveTarget && !signal.aborted && !adaptiveStop) {
     if (await overBudget()) {
       adaptiveStop = "budget";
       log(stopMessageFa("budget"));
@@ -1532,7 +1513,7 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
         runStats.searchPagesExtra++;
         triedPaginationKeys.add(paginationPageKey(pag.phrase, pag.page));
         pushAdaptiveMeta(supplementRound);
-        log(`صفحه‌بندی گوگل (${faNum(supplementRound)} از حداکثر ${faNum(supplementRoundLimit())}) · «${pag.phrase}» صفحه ${faNum(pag.page)} — ${pag.reason}`);
+        log(`صفحه‌بندی گوگل (دور ${faNum(supplementRound)}) · «${pag.phrase}» صفحه ${faNum(pag.page)} — ${pag.reason}`);
         const extraFound: FoundShop[] = [];
         try {
           extraFound.push(
@@ -1552,17 +1533,16 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
         const supplementRaws = shopsToSupplementRaws(extraFound, pag.phrase);
         if (!supplementRaws.length) {
           log("صفحهٔ بعدی گوگل دامنهٔ تازهٔ قابل‌ذخیره نیاورد");
-          if (recordStaleRound(gap)) break;
+          staleYieldRounds++;
           await persistAdaptiveCk();
           continue;
         }
-        staleYieldRounds = 0;
         const added = await ingestSupplementRaws(supplementRaws, "صفحهٔ بعدی گوگل");
         savedCount += added;
         if (added > 0 && tracker.p.stages.save.state === "active") {
           tracker.pulse("save", savedCount, saveTarget, `${faNum(savedCount)} از ${faNum(saveTarget)} در صف`);
         }
-        if (added === 0 && recordStaleRound(gap)) break;
+        if (added === 0) staleYieldRounds++;
         else if (added > 0) staleYieldRounds = 0;
         await persistAdaptiveCk();
         continue;
@@ -1575,8 +1555,8 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
         if (ok) continue;
       }
       if (!adaptiveStop) {
-        adaptiveStop = "no_paths";
-        log(stopMessageFa("no_paths"));
+        adaptiveStop = staleYieldRounds >= STALE_YIELD_ROUNDS_BEFORE_STOP ? "yield_collapsed" : "no_paths";
+        log(stopMessageFa(adaptiveStop));
       }
       break;
     }
@@ -1592,7 +1572,7 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
     triedSupplementKeys.add(q);
     const y = phraseYields.get(q) ?? [...phraseYields.values()].find((x) => x.phrase === q);
     if (y) y.triedSupplement++;
-    log(`جست‌وجوی تکمیلی (${faNum(supplementRound)} از حداکثر ${faNum(supplementRoundLimit())}) · «${q}» — ${pick.reason}`);
+    log(`جست‌وجوی تکمیلی (دور ${faNum(supplementRound)}) · «${q}» — ${pick.reason}`);
     const extraFound: FoundShop[] = [];
     if (src.google) {
       try {
@@ -1636,22 +1616,21 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
     const supplementRaws = shopsToSupplementRaws(extraFound, q);
     if (!supplementRaws.length) {
       log("جست‌وجوی تکمیلی دامنهٔ تازهٔ قابل‌ذخیره نیاورد");
-      if (recordStaleRound(gap)) break;
+      staleYieldRounds++;
+      await persistAdaptiveCk();
       continue;
     }
-    staleYieldRounds = 0;
     const added = await ingestSupplementRaws(supplementRaws, "تکمیلی");
     savedCount += added;
     if (added > 0 && tracker.p.stages.save.state === "active") {
       tracker.pulse("save", savedCount, saveTarget, `${faNum(savedCount)} از ${faNum(saveTarget)} در صف`);
     }
-    if (added === 0 && recordStaleRound(gap)) break;
+    if (added === 0) staleYieldRounds++;
     else if (added > 0) staleYieldRounds = 0;
     await persistAdaptiveCk();
   }
 
   if (saveTarget <= 0 || savedCount >= saveTarget) adaptiveStop = adaptiveStop ?? "target_met";
-  else if (!adaptiveStop && supplementRound >= supplementRoundLimit()) adaptiveStop = "round_cap";
 
   // Wait for supplemental rounds as well. Conflicts and earlier runs must never consume this budget.
   if (smartMode && !savedCount) tracker.skip("seo", "سایت تازه‌ای برای بررسی نبود");
@@ -1667,7 +1646,14 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
         return { raw, facts };
       });
       tracker.start("seo", `بک‌لینک و رپورتاژ اولیه · ${faNum(work.length)} تأمین‌کننده`);
-      const r = await attachSeoFacts(deps, work.map((t) => ({
+      const [r] = await Promise.all([attachSeoFacts(deps, work.map((t) => ({
+        persist: async () => {
+          const patch = JSON.stringify({ seo: t.raw.seo, seoNote: t.raw.seoNote, seoActivityStatus: t.raw.seoActivityStatus });
+          await db.update(discoveryCandidates).set({
+            facts: sql`coalesce(${discoveryCandidates.facts}, '{}'::jsonb) || ${patch}::jsonb`,
+          }).where(and(eq(discoveryCandidates.jobId, jobId), eq(discoveryCandidates.domain, t.raw.domain),
+            sql`exists (select 1 from discovery_jobs where ${mine})`));
+        },
         domain: t.raw.domain, name: t.raw.name,
         set: (s) => { t.raw.seo = s; t.raw.seoNote = null; },
         fail: (why) => { t.raw.seoNote = why; },
@@ -1676,8 +1662,8 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
         jobId, requestId, searchDedupe,
         phase5: false,
         purpose: "discovery_backlink",
-        stageBudgetMs: discoverySeoStageBudgetMs(runExecSnap, work.length),
-      });
+
+      }), resolveStorefrontNames(work.map(t => t.raw), signal)]);
       const counts = { total: r.total, ok: r.ok, budgetSkipped: r.budgetSkipped, failedCount: r.failed.length, cacheHits: r.cacheHits, withSignal: r.withSignal };
       if (signal.aborted) throw signal.reason;
       const seoOutcome = discoverySeoStageOutcome(counts);
@@ -1763,7 +1749,6 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
     ephemeralQueries: [...ephemeralQueries],
     complementCount: ephemeralQueries.length,
     supplementRound,
-    supplementMax: supplementRoundLimit(),
     stopCode: adaptiveStop,
     stopMessage: adaptiveStop ? stopMessageFa(adaptiveStop, { saved: savedCount, requested: saveTarget }) : null,
     searchPagesExtra: runStats.searchPagesExtra,

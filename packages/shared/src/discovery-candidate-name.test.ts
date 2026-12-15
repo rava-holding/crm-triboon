@@ -36,4 +36,6 @@ describe("supplierBrand", () => {
     expect(supplierBrand("فروشگاه شقایق", "nm-1.ir", queries)).toBe("فروشگاه شقایق");
     expect(supplierBrand("پخش کراتین پارس", "creatine.ir", "«کراتین»: ")).toBe("پخش کراتین پارس");
   });
+});it("labels saved domain-only Subgame cards", () => {
+  expect(supplierBrand("subgame.ir", "subgame.ir")).toBe("ساب‌گیم");
 });
