@@ -173,11 +173,19 @@ const fillQuery = (tpl: string, product: string) => tpl.replace(/\{product\}/g, 
 /* ---------- کارگر ---------- */
 
 /** صف را یک بار خالی می‌کند (تا سقف هم‌زمانیِ همین فرایند). */
+// Reserve capacity before yielding to Postgres. Timer ticks, HTTP starts and
+// finishing workers can all kick the queue during the same round trip.
+let claiming = 0;
 async function workOnce(deps: AppDeps) {
-  while (owned.size < MAX_LOCAL_JOBS) {
-    const job = await claimNextJob(deps.db);
-    if (!job) return;
-    void processJob(deps, job);
+  while (owned.size + claiming < MAX_LOCAL_JOBS) {
+    claiming++;
+    try {
+      const job = await claimNextJob(deps.db);
+      if (!job) return;
+      void processJob(deps, job); // registers in owned before its first await
+    } finally {
+      claiming--;
+    }
   }
 }
 
@@ -206,7 +214,7 @@ export async function drainQueue(deps: AppDeps, timeoutMs = 30_000) {
   const until = Date.now() + timeoutMs;
   for (;;) {
     await workOnce(deps);
-    if (!owned.size) {
+    if (!owned.size && !claiming) {
       const [q] = await deps.db.select({ id: discoveryJobs.id }).from(discoveryJobs).where(and(eq(discoveryJobs.status, "queued"), eq(discoveryJobs.kind, "builtin"))).limit(1);
       if (!q) return;
     }
@@ -313,6 +321,10 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   const jobNeed = await resolveJobNeed(deps, job, requestId, mineEarly);
   const req = await loadRequestForQuery(deps, requestId, { need: jobNeed });
   if (!req) throw new Error("نیاز پیدا نشد");
+  const confirmed = job.checkpoint?.confirmedQueries;
+  if (Array.isArray(confirmed) && confirmed.length && confirmed.every(q => typeof q === "string")) {
+    req.searchQueries = confirmed;
+  }
   let queries = resolveQueries(req);
   if ((await readSetting(db, "discovery.expandSavedBuyQuery")) === true && req.searchQueries.length) {
     const expanded = maybeExpandSavedBuyQueries(cleanQueries(req.searchQueries), req);
@@ -352,7 +364,7 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   }
   /** تعداد تأمین‌کنندهٔ تازهٔ هدف این اجرا (نه سقف تجمعی صف نیاز). تکمیل کسری از API با maxResults=gap همان snapshot را می‌رساند. */
   const requestedTotal = cfg.maxResults;
-  const priorQueued = await countQuotaDiscoveryCandidates(db, requestId);
+  const queuedAtStart = await countQuotaDiscoveryCandidates(db, requestId);
   const saveTarget = Math.max(0, requestedTotal);
   const resolvePreScoreCap = (gap: number, pool: number, rate: number | null) =>
     pipelineV2
@@ -365,6 +377,7 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   trackers.set(jobId, tracker);
   const resumed = job.attempts > 1 ? await savedForJob(db, jobId) : [];
   const resumedCount = tracker.recordFinalized(resumed, requestedTotal);
+  const priorQueued = Math.max(0, queuedAtStart - resumedCount);
   const runExecSnap = cfg.discoveryRun?.analysisExecution;
   if (runExecSnap) {
     const enrichTopCfg = Number(await readSetting(db, "discovery.enrichTop")) || 0;
@@ -1069,7 +1082,6 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   if (smartMode) {
     tracker.skip("sites", "تطابق با شواهد جست‌وجو");
     tracker.skip("enrich", "تحقیق شرکت با درخواست کاربر");
-    tracker.skip("seo", "تحلیل سئو با درخواست کاربر");
   } else if (!pipelineV2) await runSitesSeoEnrich();
   checkpoint();
   const scoreCapHint = runExecSnap?.insightsTarget ?? cfg.maxResults;
@@ -1616,6 +1628,66 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
 
   if (saveTarget <= 0 || savedCount >= saveTarget) adaptiveStop = adaptiveStop ?? "target_met";
   else if (!adaptiveStop && supplementRound >= supplementRoundLimit()) adaptiveStop = "round_cap";
+
+  // Wait for supplemental rounds as well. Conflicts and earlier runs must never consume this budget.
+  if (smartMode && !savedCount) tracker.skip("seo", "سایت تازه‌ای برای بررسی نبود");
+  if (smartMode && savedCount && !signal.aborted) {
+    try {
+      const rows = await db.select().from(discoveryCandidates).where(eq(discoveryCandidates.jobId, jobId));
+      const work = rows.map(row => {
+        const facts = row.facts as unknown as import("@triboon/shared").CandidateFacts;
+        const raw: RawCandidate = {
+          domain: row.domain, name: row.name, city: row.city, sources: row.source.split("+"),
+          evidence: row.evidence ? [row.evidence] : [], rank: null, seo: facts.seo, seoAnalysis: facts.seoAnalysis,
+        };
+        return { raw, facts };
+      });
+      tracker.start("seo", `بک‌لینک و رپورتاژ اولیه · ${faNum(work.length)} تأمین‌کننده`);
+      const r = await attachSeoFacts(deps, work.map((t) => ({
+        domain: t.raw.domain, name: t.raw.name,
+        set: (s) => { t.raw.seo = s; t.raw.seoNote = null; },
+        fail: (why) => { t.raw.seoNote = why; },
+        setStatus: (st) => { t.raw.seoActivityStatus = st; },
+      })), signal, (done, total) => tracker.step("seo", done, total, "جست‌وجوی رپورتاژ و بک‌لینک"), {
+        jobId, requestId, searchDedupe,
+        phase5: false,
+        purpose: "discovery_backlink",
+        stageBudgetMs: discoverySeoStageBudgetMs(runExecSnap, work.length),
+      });
+      const counts = { total: r.total, ok: r.ok, budgetSkipped: r.budgetSkipped, failedCount: r.failed.length, cacheHits: r.cacheHits, withSignal: r.withSignal };
+      if (signal.aborted) throw signal.reason;
+      const seoOutcome = discoverySeoStageOutcome(counts);
+      const why = [...new Set(r.failed.map((f) => f.reason))].join("؛ ");
+      lastDiscoverySeoPass = { at: new Date().toISOString(), ...counts };
+      const seoDetail = formatDiscoverySeoStageDetail({
+        ...counts,
+        failedReasons: r.failed.map((f) => f.reason),
+      });
+      const rescored = rankAll(cfg, work.map(t => t.raw), work.map(t => ({
+        ...t.facts, seo: t.raw.seo, seoNote: t.raw.seoNote, seoActivityStatus: t.raw.seoActivityStatus,
+      })), { keepExcluded: true, tieBreakers: phase4TieBreak });
+      try {
+        const includeLegacyPhase2 = (await readSetting(db, "discovery.seoInsightsPhase2")) === true;
+        await attachScoreEngineV3ForRanked(deps, requestId, rescored, cfg, { includeLegacyPhase2 });
+      } catch {
+        log("به‌روزرسانی امتیازهای تکمیلی انجام نشد. شواهد و امتیاز معیارهای پروفایل ذخیره می‌شوند.");
+      }
+      await refreshSavedRows(rescored, rescored.length);
+      tracker.top(rescored.slice(0, 3).map(({ raw, score }) => ({ name: raw.name, domain: raw.domain, score })));
+      if (r.noSearch) tracker.skip("seo", "جست‌وجوی وب در تنظیمات فعال نیست؛ رپورتاژ بررسی نشد");
+      else if (!counts.ok) tracker.fail("seo", seoDetail);
+      else {
+        for (const reason of [...new Set(r.failed.map((f) => f.reason))]) tracker.note(`خطای سرویس: ${reason}`, "seo");
+        tracker.finish("seo", seoDetail, { outcome: seoOutcome });
+      }
+      if (r.failed.length) log(`بک‌لینک اولیه: ${faNum(r.failed.length)} از ${faNum(r.total)} فروشگاه خطای سرویس داشت (${why})`);
+      if (r.budgetSkipped) log(`بک‌لینک: ${faNum(r.budgetSkipped)} فروشگاه به‌خاطر اتمام بودجه شروع نشد`);
+    } catch (e) {
+      if (signal.aborted) throw signal.reason;
+      tracker.fail("seo", "بررسی بک‌لینک و رپورتاژ کامل نشد");
+      log(e instanceof Error ? e.message : "خطای بررسی بک‌لینک");
+    }
+  }
 
   let shortageReason: string | null = null;
   if (saveTarget > 0 && savedCount < saveTarget) {

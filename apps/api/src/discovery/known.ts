@@ -1,13 +1,13 @@
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, gte, inArray, sql } from "drizzle-orm";
 import type { AppDeps } from "../context";
 import { discoveryCandidates, discoveryResultHides } from "../db/schema";
 
 /** تعداد کاندیداهای فعال در صف کشف همین نیاز (فقط برای آمار؛ سقف هر اجرا جداگانه است). */
-export async function countQuotaDiscoveryCandidates(db: AppDeps["db"], requestId: number): Promise<number> {
+export async function countQuotaDiscoveryCandidates(db: AppDeps["db"], requestId: number, fromJobId?: number): Promise<number> {
   const [row] = await db
     .select({ n: sql<number>`count(*)::int` })
     .from(discoveryCandidates)
-    .where(and(eq(discoveryCandidates.requestId, requestId), inArray(discoveryCandidates.status, ["pending", "approved", "saved"])));
+    .where(and(eq(discoveryCandidates.requestId, requestId), fromJobId == null ? undefined : gte(discoveryCandidates.jobId, fromJobId), inArray(discoveryCandidates.status, ["pending", "approved", "saved"])));
   return row?.n ?? 0;
 }
 

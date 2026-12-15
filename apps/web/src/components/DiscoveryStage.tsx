@@ -348,7 +348,7 @@ export function DiscoveryStage({ job, onCancel, cancelling, metricsInParent = fa
   const stageOrder = discoveryProgressStageOrder(smartRun);
   const visible = stageOrder.filter((s) => {
     if (s === "merge" || s === "save") return false;
-    if (smartRun && (s === "insights" || s === "enrich" || s === "sites" || s === "seo")) return false;
+    if (smartRun && (s === "insights" || s === "enrich" || s === "sites")) return false;
     return p.stages[s].state !== "skipped";
   });
   const stageView = live ? discoveryStagesSequentialGate(p.stages, visible) : p.stages;

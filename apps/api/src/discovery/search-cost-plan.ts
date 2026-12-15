@@ -38,8 +38,8 @@ export function plannedSearchCredits(input: {
   const maxResults = Math.max(0, Math.floor(input.maxResults));
   const exec = input.includeAutomaticSeo ? input.exec : null;
   const discovery = input.googleSource ? Math.max(0, Math.floor(input.googlePhrases)) : 0;
-  // Backlinks are requested separately from the supplier card.
-  const discoveryBacklink = 0;
+  const smart = (input.analysisMode ?? input.exec?.mode) === "smart";
+  const discoveryBacklink = smart ? maxResults * OFFPAGE_INITIAL_QUERIES : 0;
   const seoN = exec && exec.seoCheckTop > 0 ? Math.min(maxResults, exec.seoCheckTop) : 0;
   const insightN = exec && exec.insightsTarget > 0 ? Math.min(maxResults, exec.insightsTarget) : 0;
   const offpageBase = exec && exec.offpageInitialQueries > 0 && seoN > 0 ? seoN * OFFPAGE_INITIAL_QUERIES : 0;
@@ -48,7 +48,6 @@ export function plannedSearchCredits(input: {
   const visibility = exec && exec.googleKeywordMax > 0 && insightN > 0 ? insightN * exec.googleKeywordMax : 0;
   const brand = exec?.brandMentionCheck && insightN > 0 ? insightN : 0;
   const planned = discovery + discoveryBacklink + offpage + visibility + brand;
-  const smart = (input.analysisMode ?? input.exec?.mode) === "smart";
   const supplement = smart && discovery > 0 ? supplementRoundCap(maxResults) : 0;
   const retry = smart ? planned - discovery : planned;
   const oprCalls = input.openPageRankConfigured && seoN > 0 ? seoN : 0;

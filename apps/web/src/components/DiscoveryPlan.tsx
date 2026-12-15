@@ -365,7 +365,7 @@ const ModePicker = memo(function ModePicker({ mode, resultCount, disabled, loadi
         })}
       </div>
       <p className="text-[10.5px] font-bold leading-5 text-navy/85">{DISCOVERY_ANALYSIS_MODE_BLURB[mode]}</p>
-      <p className="text-[10px] font-bold leading-5 text-mist">تحقیق شرکت و تحلیل سئو را بعد از کشف، برای هر سایت جداگانه شروع کنید.</p>
+      <p className="text-[10px] font-bold leading-5 text-mist">بک‌لینک و رپورتاژ سایت‌های تازه در کشف بررسی می‌شود. تحقیق شرکت و تحلیل کامل سئو اختیاری است.</p>
     </div>
   );
 });
@@ -424,7 +424,7 @@ function CostStep({ plan, focusModels, starting, skippedAll, onClose, onBackToPh
   return (
     <RequestModalLayout
       title="تعداد سایت‌ها و بودجهٔ کشف"
-      subtitle="با تغییر تعداد سایت‌ها، هزینه دوباره محاسبه می‌شود."
+      subtitle="تعداد، هدف سایت‌های تازه در این اجراست. هزینه با تغییر تعداد به‌روز می‌شود."
       icon={<CircleDollarSign size={20} />}
       onClose={onClose}
       footerClassName="max-sm:px-3 max-sm:py-2 max-sm:pb-[max(0.35rem,env(safe-area-inset-bottom))]"

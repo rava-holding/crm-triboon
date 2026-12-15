@@ -94,6 +94,7 @@ async function resolveContinueFromJob(deps: AppDeps, requestId: number, continue
       profileSnapshot: discoveryJobs.profileSnapshot,
       requestId: discoveryJobs.requestId,
       checkpoint: discoveryJobs.checkpoint,
+      progress: discoveryJobs.progress,
     })
     .from(discoveryJobs)
     .where(and(eq(discoveryJobs.id, continueFromJobId), eq(discoveryJobs.requestId, requestId)));
@@ -109,7 +110,10 @@ async function resolveContinueFromJob(deps: AppDeps, requestId: number, continue
     fail(409, "محتوای نیاز از زمان اجرای مرجع تغییر کرده است؛ تکمیل کسری با snapshot قبلی ممکن نیست. یک کشف تازه بزنید.");
   }
   const cfg = sanitizeConfig(basis.profileSnapshot);
-  const queuedTotal = await countQuotaDiscoveryCandidates(db, requestId);
+  // Modern targets count new domains per run. Later top-ups also consume this gap.
+  const tel = basis.progress?.outcome?.telemetry;
+  const perRun = tel && tel.savedThisRun != null && tel.savedThisRun + tel.gap === cfg.maxResults;
+  const queuedTotal = await countQuotaDiscoveryCandidates(db, requestId, perRun ? basis.id : undefined);
   const gap = Math.max(0, cfg.maxResults - queuedTotal);
   if (gap <= 0) fail(409, "این اجرا به تعداد هدف خود رسیده؛ کسری برای تکمیل نیست");
   // Older runs without a mode are displayed as smart. Use the same policy for
@@ -144,16 +148,17 @@ export function discoveryRoutes(deps: AppDeps) {
     .use(requireAuth(deps), requirePerm("pipeline.work"))
 
     .post("/start", async (c) => {
-      const { requestId, profileId, overrides: rawOverrides, mode, force, acceptedUsd, queryModel, models, continueFromJobId } = await parseBody(c, z.object({ requestId: z.number().int().positive(), profileId: z.number().int().positive().nullable().optional(), overrides: OverridesSchema.optional(), mode: z.enum(["builtin", "agent"]).optional(), force: z.boolean().optional(), acceptedUsd: z.number().min(0).max(1000).optional(), queryModel: QueryModel, models: RunModels, continueFromJobId: z.number().int().positive().optional() }));
+      const { requestId, profileId, overrides: rawOverrides, mode, force, confirmedQueries, acceptedUsd, queryModel, models, continueFromJobId } = await parseBody(c, z.object({ requestId: z.number().int().positive(), profileId: z.number().int().positive().nullable().optional(), overrides: OverridesSchema.optional(), mode: z.enum(["builtin", "agent"]).optional(), force: z.boolean().optional(), confirmedQueries: z.array(z.string().max(400)).max(MAX_QUERIES).optional(), acceptedUsd: z.number().min(0).max(1000).optional(), queryModel: QueryModel, models: RunModels, continueFromJobId: z.number().int().positive().optional() }));
       // منبع‌ها، مدل‌ها و تعداد محصول هزینه می‌سازند؛ فقط کسی که تنظیم کشف را دارد می‌تواند برای یک اجرا عوضشان کند
       let overrides = rawOverrides && !can(c.var.user.role, "discovery.configure") ? { ...rawOverrides, sources: undefined } : rawOverrides;
-      // کار رهاشده را صف (ضربان کارگر) پس می‌گیرد؛ اینجا فقط وجود کار فعال را می‌بینیم
-      const [running] = await db.select({ id: discoveryJobs.id }).from(discoveryJobs).where(and(eq(discoveryJobs.requestId, requestId), inArray(discoveryJobs.status, ["queued", "running"]))).limit(1);
-      if (running) fail(409, "کشف این نیاز هم‌اکنون در حال اجراست");
       const forQuery = await loadRequestForQuery(deps, requestId);
       if (!forQuery) fail(404, "نیاز پیدا نشد");
       await assertOpenRequest(deps, requestId);
       await assertRequestDiscoveryVisible(deps, c.var.user, requestId);
+      const conflict = () => c.json({ alreadyRunning: true, error: "کشف این نیاز قبلاً شروع شده است. وضعیت همان اجرا را می‌بینید." }, 409);
+      const [running] = await db.select({ id: discoveryJobs.id }).from(discoveryJobs)
+        .where(and(eq(discoveryJobs.requestId, requestId), inArray(discoveryJobs.status, ["queued", "running"]))).limit(1);
+      if (running) return conflict();
       if ((mode ?? (await readSetting(db, "discovery.mode"))) === "agent") {
         // کشف با ایجنت کاربر: فقط یک وظیفه ساخته می‌شود؛ ایجنت از طریق MCP آن را انجام می‌دهد
         const [req] = await db.select({ title: barterRequests.title }).from(barterRequests).where(eq(barterRequests.id, requestId));
@@ -162,7 +167,13 @@ export function discoveryRoutes(deps: AppDeps) {
         if (waiting) return c.json({ jobId: waiting.id, mode: "agent" }, 200);
         const profile = await loadProfile(db, profileId);
         const cfg = applyOverrides(sanitizeConfig(profile.config), overrides as ScoringOverrides | undefined);
-        const [job] = await db.insert(discoveryJobs).values({ requestId, query: req.title, kind: "agent", status: "waiting_agent", startedBy: c.var.user.id, profileId: profile.id, profileSnapshot: cfg, log: ["وظیفه برای ایجنت ایجاد شد؛ منتظر انجام از طریق MCP"] }).returning({ id: discoveryJobs.id });
+        const [job] = await db.insert(discoveryJobs).values({ requestId, query: req.title, kind: "agent", status: "waiting_agent", startedBy: c.var.user.id, profileId: profile.id, profileSnapshot: cfg, log: ["وظیفه برای ایجنت ایجاد شد؛ منتظر انجام از طریق MCP"] }).onConflictDoNothing().returning({ id: discoveryJobs.id });
+        if (!job) {
+          const [existing] = await db.select({ id: discoveryJobs.id }).from(discoveryJobs)
+            .where(and(eq(discoveryJobs.requestId, requestId), eq(discoveryJobs.status, "waiting_agent"))).limit(1);
+          if (!existing) return conflict();
+          return c.json({ jobId: existing.id, mode: "agent" }, 200);
+        }
         return c.json({ jobId: job.id, mode: "agent" }, 202);
       }
       let profile = await loadProfile(db, profileId);
@@ -181,6 +192,7 @@ export function discoveryRoutes(deps: AppDeps) {
         runCfg = await prepareDiscoveryJobSnapshot(deps, await applyDiscoverySourceDefaults(deps, merged, overrides));
       }
       await assertUsableSources(deps, runCfg);
+      if (confirmedQueries) forQuery.searchQueries = cleanQueries(confirmedQueries);
       const seedQueries = resolveQueries(forQuery);
       const pvStart = (await aiConfig(deps))?.provider ?? null;
       const runModels = pvStart
@@ -190,31 +202,37 @@ export function discoveryRoutes(deps: AppDeps) {
       try {
         jobId = await enqueueJob(db, {
           requestId, query: seedQueries[0] ?? forQuery.title, startedBy: c.var.user.id, profileId: enqueueProfileId, profileSnapshot: runCfg,
-          runModels,
+          runModels, checkpoint: { preparing: true },
         });
       } catch (e) {
-        if (e instanceof JobConflict) fail(409, e.message);
+        if (e instanceof JobConflict) return conflict();
         throw e;
       }
-      const plan = await prepareQueries(deps, requestId, forQuery, force, { model: queryModel, jobId });
-      if (!plan.specific) {
-        await requestCancel(db, jobId);
-        throw new HTTPException(409, { res: Response.json({ error: plan.reason ? `این نیاز برای جست‌وجو مبهم است: ${plan.reason}` : "این نیاز برای جست‌وجو مبهم است", needsDetail: true, reason: plan.reason, queries: plan.queries }, { status: 409 }) });
-      }
-      await attachPreJobAiUsage(deps, jobId, requestId, plan.usageRecordIds);
-      let estimate: Awaited<ReturnType<typeof estimateDiscovery>> | null = null;
-      if (acceptedUsd !== undefined) {
-        estimate = await estimateDiscovery(deps, requestId, runCfg, { phrases: plan.queries.length, queryList: plan.queries, queryModel, scoringModel: models?.scoring, profileModel: models?.profile });
-        if (estimate.usdTypical > acceptedUsd * 1.5 + 0.01) {
-          await requestCancel(db, jobId);
-          throw new HTTPException(409, { res: Response.json({ error: "هزینهٔ احتمالی کشف از مقداری که تأیید کردید بیشتر شده؛ دوباره تأیید کنید", needsConfirm: true, estimate }, { status: 409 }) });
+      try {
+        const plan = await prepareQueries(deps, requestId, forQuery, force, { model: queryModel, jobId });
+        if (!plan.specific) {
+          throw new HTTPException(409, { res: Response.json({ error: plan.reason ? `این نیاز برای جست‌وجو مبهم است: ${plan.reason}` : "این نیاز برای جست‌وجو مبهم است", needsDetail: true, reason: plan.reason, queries: plan.queries }, { status: 409 }) });
         }
-      }
-      if (estimate) {
-        const estBody = acceptedUsd != null
-          ? { ...estimate, acceptedUsd } as Record<string, unknown>
-          : (estimate as unknown as Record<string, unknown>);
-        await db.update(discoveryJobs).set({ estimate: estBody }).where(eq(discoveryJobs.id, jobId));
+        await attachPreJobAiUsage(deps, jobId, requestId, plan.usageRecordIds);
+        let estimate: Awaited<ReturnType<typeof estimateDiscovery>> | null = null;
+        if (acceptedUsd !== undefined) {
+          estimate = await estimateDiscovery(deps, requestId, runCfg, { phrases: plan.queries.length, queryList: plan.queries, queryModel, scoringModel: models?.scoring, profileModel: models?.profile });
+          if (estimate.usdTypical > acceptedUsd * 1.5 + 0.01) {
+            throw new HTTPException(409, { res: Response.json({ error: "هزینهٔ احتمالی کشف از مقداری که تأیید کردید بیشتر شده؛ دوباره تأیید کنید", needsConfirm: true, estimate }, { status: 409 }) });
+          }
+        }
+        // Publish the exact query list and budget together. A concurrent cancellation wins.
+        const [ready] = await db.update(discoveryJobs).set({
+          checkpoint: { confirmedQueries: plan.queries },
+          estimate: estimate ? { ...estimate, acceptedUsd } : null,
+        }).where(and(eq(discoveryJobs.id, jobId), eq(discoveryJobs.status, "queued"),
+          sql`${discoveryJobs.checkpoint}->>'preparing' = 'true'`)).returning({ id: discoveryJobs.id });
+        if (!ready) fail(409, "این کشف در مرحلهٔ آماده‌سازی متوقف شد.");
+      } catch (e) {
+        await db.update(discoveryJobs).set({ status: "cancelled", finishedAt: new Date(), cancelRequested: true })
+          .where(and(eq(discoveryJobs.id, jobId), eq(discoveryJobs.status, "queued"),
+            sql`${discoveryJobs.checkpoint}->>'preparing' = 'true'`));
+        throw e;
       }
       await kickWorker(deps);
       return c.json({ jobId }, 202);
@@ -721,7 +739,7 @@ export function discoveryRoutes(deps: AppDeps) {
       const profileName = job?.profileId ? (await db.select({ n: scoringProfilesT.name }).from(scoringProfilesT).where(eq(scoringProfilesT.id, job.profileId)))[0]?.n ?? null : null;
       // نتیجهٔ هر منبع در آخرین کشف (برای کارت خطا و «کدام منبع چه کرد»)
       const runs = job ? await db.select({ source: discoverySourceRuns.source, found: discoverySourceRuns.found, error: discoverySourceRuns.error }).from(discoverySourceRuns).where(eq(discoverySourceRuns.jobId, job.id)).orderBy(discoverySourceRuns.id) : [];
-      const candidates = await db.select().from(discoveryCandidates).where(and(eq(discoveryCandidates.requestId, requestId), eq(discoveryCandidates.status, "pending")))
+      const candidates = await db.select().from(discoveryCandidates).where(and(eq(discoveryCandidates.requestId, requestId), inArray(discoveryCandidates.status, ["pending", "approved"])))
         .orderBy(desc(discoveryCandidates.score), discoveryCandidates.id);
       // نتیجه‌هایی که قبلاً به پایپ‌لاین رفته‌اند حذف نمی‌شوند؛ با برچسب «اضافه شد» در فهرست می‌مانند
       // «در پایپ‌لاین»: نتیجه‌های تأییدشدهٔ کشف و هر تأمین‌کنندهٔ دارای سرنخ برای همین نیاز (حتی اگر از کشف نیامده باشد)
@@ -755,7 +773,8 @@ export function discoveryRoutes(deps: AppDeps) {
       const hiddenSupplierIds = new Set((await db.execute<{ id: string }>(sql`
         select supplier_id id from discovery_result_hides where request_id = ${requestId} and supplier_id is not null`)).map((r) => r.id));
       const visible = (domain: string) => !hideSet.has(domain);
-      const candidatesVis = candidates.filter((x) => visible(x.domain));
+      const visibleWeb = candidates.filter((x) => visible(x.domain));
+      const candidatesVis = visibleWeb.filter((x) => x.status === "pending");
       const addedRowsVis = addedRows.filter((x) => visible(x.domain));
       const rejected = rejectedAll.filter((x) => visible(x.domain));
       const forQuery = await loadRequestForQuery(deps, requestId);
@@ -773,7 +792,7 @@ export function discoveryRoutes(deps: AppDeps) {
       }));
       const hidden = await listHiddenDiscoveryResults(db, requestId, shownName);
       // سابقهٔ تهاتر تأمین‌کننده‌های موجود (برای نشان تریبون / یکتانت / هر دو)
-      const exIds = candidatesVis.map((x) => x.existingSupplierId).filter((x): x is string => !!x);
+      const exIds = visibleWeb.map((x) => x.existingSupplierId).filter((x): x is string => !!x);
       const barter = new Map<string, BarterOrg[]>();
       if (exIds.length) {
         const bw = await db.execute<{ id: string; tri: boolean; yek: boolean }>(sql`
@@ -809,13 +828,33 @@ export function discoveryRoutes(deps: AppDeps) {
       const contactsByDomain = Object.fromEntries([...profiles]
         .filter(([domain, p]) => !webDomains.has(domain) && p.status === "done" && (p.phones.length || p.emails.length))
         .map(([domain, { phones, phoneSources, emails }]) => [domain, { phones, phoneSources, emails }]));
+      // Preserve the original candidate ID and evidence across approval and lead reactivation.
+      const candidateView = (x: typeof candidates[number]) => {
+        const f = (x.facts ?? {}) as { foundBy?: { source: string; query: string }[]; dataSources?: SupplierDataSource[]; evidenceReview?: SupplierEvidenceReview; seo?: SeoFacts; seoNote?: string | null; seoAnalysis?: import("@triboon/shared").SeoAnalysisReport | null; seoAnalysisNote?: string | null; discoveryScores?: import("@triboon/shared").SeoDiscoveryScores | null; smartSalesRecommendation?: import("@triboon/shared").SmartSalesRecommendation | null; professionalSalesBrief?: import("@triboon/shared").ProfessionalSalesBrief | null; professionalSalesBriefSource?: string | null; seoPanelAiReview?: import("@triboon/shared").SeoPanelAiReview | null };
+        const enrichment = x.facts?.enrichment as import("@triboon/shared").CandidateEnrichmentState | undefined;
+        const origin = originOf(x.jobId, x.source, x.existingSupplierId);
+        const runMeta = jobsCtx.jobsById[x.jobId];
+        const runAt = runMeta?.finishedAt ?? runMeta?.startedAt ?? null;
+        return {
+          id: x.id, jobId: x.jobId, origin, runAt, runByName: runMeta?.startedByName ?? null,
+          name: shownName(x.domain, x.name), domain: x.domain, city: x.city, source: x.source, evidence: x.evidence, score: x.score, aiReason: x.aiReason, agentLog: x.agentLog,
+          seoSections: enrichment?.sections ?? {},
+          foundBy: f.foundBy ?? [], dataSources: f.dataSources, evidenceReview: f.evidenceReview, seoFacts: f.seo ?? null, seoNote: f.seoNote ?? null, seoAnalysis: f.seoAnalysis ?? null, seoAnalysisNote: f.seoAnalysisNote ?? null, discoveryScores: scoresForSupplierCard(f.discoveryScores, enrichment), smartSalesRecommendation: f.smartSalesRecommendation ?? null, professionalSalesBrief: f.professionalSalesBrief ?? null, professionalSalesBriefSource: f.professionalSalesBriefSource ?? null, seoPanelAiReview: f.seoPanelAiReview ?? null,
+          existing: !!x.existingSupplierId, barterWith: x.existingSupplierId ? barter.get(x.existingSupplierId) ?? [] : [], breakdown: x.breakdown ?? null, profile: profiles.get(x.domain) ?? null,
+          openPageScore: openPageScoreEnabled ? opsByDomain.get(normalizeOpsQueryDomain(x.domain) ?? "") ?? null : null,
+          brokenLinkCheck: brokenLinkCheckEnabled ? brokenByDomain.get(normalizeBrokenLinkDomain(x.domain) ?? "") ?? null : null,
+        };
+
+      };
+      const approved = new Map(visibleWeb.filter(x => x.status === "approved").map(x => [`c${x.id}`, candidateView(x)]));
       return c.json({
         mode: String(await readSetting(db, "discovery.mode")),
         features: { seoInsightsPhase2, seoInsightsPhase3, scoringEngineV3, openPageScoreEnabled, brokenLinkCheckEnabled },
         defaultQueryModel: (await aiConfig(deps))?.provider ? providerModel((await aiConfig(deps))!.provider!, "light") : (await queryModelOverride(deps)) ?? (await aiConfig(deps))?.model ?? null,
         provider: (await aiConfig(deps))?.provider?.name ?? null,
         searchQueries: forQuery?.searchQueries ?? [],
-        effectiveQueries: forQuery ? resolveQueries(forQuery) : [],
+        effectiveQueries: (job?.status === "queued" || job?.status === "running") && Array.isArray(job.checkpoint?.confirmedQueries)
+          ? job.checkpoint.confirmedQueries : forQuery ? resolveQueries(forQuery) : [],
         groupCounts: { thisRun: pendingThis.length, priorRun: pendingPrior.length, internal: pendingInternal.length + internals.length, allPending: candidatesVis.length, hidden: hidden.length, hiddenSuppliers: hiddenSupplierIds.size },
         internals,
         quotaQueued,
@@ -841,23 +880,9 @@ export function discoveryRoutes(deps: AppDeps) {
           startedAt: job.startedAt.toISOString(), finishedAt: job.finishedAt?.toISOString() ?? null,
           startedByName: jobStartedName,
         } : null,
-        added, rejected: rejected.map((x) => ({ ...x, name: shownName(x.domain, x.name) })), hidden, supplierContext, contactsByDomain,
-        candidates: candidatesVis.map((x) => {
-          const f = (x.facts ?? {}) as { foundBy?: { source: string; query: string }[]; dataSources?: SupplierDataSource[]; evidenceReview?: SupplierEvidenceReview; seo?: SeoFacts; seoNote?: string | null; seoAnalysis?: import("@triboon/shared").SeoAnalysisReport | null; seoAnalysisNote?: string | null; discoveryScores?: import("@triboon/shared").SeoDiscoveryScores | null; smartSalesRecommendation?: import("@triboon/shared").SmartSalesRecommendation | null; professionalSalesBrief?: import("@triboon/shared").ProfessionalSalesBrief | null; professionalSalesBriefSource?: string | null; seoPanelAiReview?: import("@triboon/shared").SeoPanelAiReview | null };
-          const enrichment = x.facts?.enrichment as import("@triboon/shared").CandidateEnrichmentState | undefined;
-          const origin = originOf(x.jobId, x.source, x.existingSupplierId);
-          const runMeta = jobsCtx.jobsById[x.jobId];
-          const runAt = runMeta?.finishedAt ?? runMeta?.startedAt ?? null;
-          return {
-            id: x.id, jobId: x.jobId, origin, runAt, runByName: runMeta?.startedByName ?? null,
-            name: shownName(x.domain, x.name), domain: x.domain, city: x.city, source: x.source, evidence: x.evidence, score: x.score, aiReason: x.aiReason, agentLog: x.agentLog,
-            seoSections: enrichment?.sections ?? {},
-            foundBy: f.foundBy ?? [], dataSources: f.dataSources, evidenceReview: f.evidenceReview, seoFacts: f.seo ?? null, seoNote: f.seoNote ?? null, seoAnalysis: f.seoAnalysis ?? null, seoAnalysisNote: f.seoAnalysisNote ?? null, discoveryScores: scoresForSupplierCard(f.discoveryScores, enrichment), smartSalesRecommendation: f.smartSalesRecommendation ?? null, professionalSalesBrief: f.professionalSalesBrief ?? null, professionalSalesBriefSource: f.professionalSalesBriefSource ?? null, seoPanelAiReview: f.seoPanelAiReview ?? null,
-            existing: !!x.existingSupplierId, barterWith: x.existingSupplierId ? barter.get(x.existingSupplierId) ?? [] : [], breakdown: x.breakdown ?? null, profile: profiles.get(x.domain) ?? null,
-            openPageScore: openPageScoreEnabled ? opsByDomain.get(normalizeOpsQueryDomain(x.domain) ?? "") ?? null : null,
-            brokenLinkCheck: brokenLinkCheckEnabled ? brokenByDomain.get(normalizeBrokenLinkDomain(x.domain) ?? "") ?? null : null,
-          };
-        }),
+        added: added.map(x => ({ ...x, web: approved.get(x.id) })),
+        rejected: rejected.map((x) => ({ ...x, name: shownName(x.domain, x.name) })), hidden, supplierContext, contactsByDomain,
+        candidates: candidatesVis.map(candidateView),
       });
     })
 

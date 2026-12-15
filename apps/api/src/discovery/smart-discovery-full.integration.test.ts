@@ -25,7 +25,7 @@ vi.mock("node:dns/promises", async (orig) => ({
   lookup: async () => [{ address: "93.184.216.34", family: 4 }],
 }));
 
-const SHOPS = Array.from({ length: 60 }, (_, i) => ({
+const SHOPS = Array.from({ length: 100 }, (_, i) => ({
   name: `بسته‌بندی ${faShopLabel(i)}`,
   domain: `rg-smart-${String(i + 1).padStart(2, "0")}.ir`,
   city: "تهران",
@@ -52,6 +52,7 @@ describe.skipIf(!url)("smart discovery full run (mock provider)", () => {
   let admin = "";
   let enrichCalls = 0;
   let largeRun = false;
+  let available = SHOPS;
   let companyCalls = 0;
   let serperCalls = 0;
 
@@ -98,7 +99,7 @@ describe.skipIf(!url)("smart discovery full run (mock provider)", () => {
         if (system.includes("sourcing researcher")) {
           enrichCalls++;
           const offset = largeRun ? ((enrichCalls - 1) % 6) * 9 : 0;
-          return chat({ shops: SHOPS.slice(offset, offset + 10) }, 4500);
+          return chat({ shops: available.slice(offset, offset + 10) }, 4500);
         }
         if (system.includes("company profile")) {
           companyCalls++;
@@ -116,6 +117,7 @@ describe.skipIf(!url)("smart discovery full run (mock provider)", () => {
         try {
           const body = JSON.parse(String(init?.body ?? "{}"));
           const q = String(body.q ?? "");
+          if (!q.startsWith('"') || !q.includes("-site:rg-smart-")) return Response.json({ organic: [] });
           const quoted = q.match(/"([^"]+\.ir)"/i)?.[1];
           if (quoted) target = quoted;
           else {
@@ -156,7 +158,7 @@ describe.skipIf(!url)("smart discovery full run (mock provider)", () => {
 
   afterAll(async () => { vi.unstubAllGlobals(); await close(); });
 
-  it("smart: start through done — sort without automatic research or backlinks, no auto SEO hub", async () => {
+  it("smart: start through done — score with backlink evidence and no automatic company research, no auto SEO hub", async () => {
     clearSuggestCacheForTests();
     enrichCalls = 0;
     companyCalls = 0;
@@ -204,15 +206,19 @@ describe.skipIf(!url)("smart discovery full run (mock provider)", () => {
     const domains = new Set(candidates.map((c) => c.domain));
     expect(domains.size).toBe(saved);
     expect(saved).toBe(7);
-    expect(publisherAttempts).toBe(0);
-    expect(evidenceSpy).not.toHaveBeenCalled();
+    expect(publisherAttempts).toBeGreaterThan(saved);
+    expect((state?.job as { progress: { stages: { seo: { outcome: string } } } }).progress.stages.seo.outcome).toBe("complete");
     expect(progressSpy.mock.calls.filter(([rows]) => rows.length).map(([rows]) => rows.length)).toEqual(Array(7).fill(1));
+    expect(new Set(evidenceSpy.mock.calls.flatMap(([, items]) => items.map((it) => it.domain)))).toEqual(domains);
+    expect(progressSpy.mock.invocationCallOrder.at(-1)).toBeLessThan(evidenceSpy.mock.invocationCallOrder[0]!);
     progressSpy.mockRestore();
     evidenceSpy.mockRestore();
 
-    const rows = await db.select({ domain: discoveryCandidates.domain, facts: discoveryCandidates.facts }).from(discoveryCandidates).where(eq(discoveryCandidates.requestId, requestId));
+    const rows = await db.select({ domain: discoveryCandidates.domain, facts: discoveryCandidates.facts, breakdown: discoveryCandidates.breakdown }).from(discoveryCandidates).where(eq(discoveryCandidates.requestId, requestId));
     for (const row of rows) {
       const facts = row.facts as { seoAnalysis?: { status?: string; google?: unknown; analyzedAt?: string }; enrichment?: unknown; siteText?: string } | null;
+      expect(row.facts).toHaveProperty("seo.referringHosts");
+      expect(row.breakdown).toContainEqual(expect.objectContaining({ kind: "seo_activity", value: expect.any(Number) }));
       expect(facts?.seoAnalysis?.google).toBeFalsy();
       expect(facts?.seoAnalysis?.analyzedAt).toBeFalsy();
     }
@@ -226,7 +232,7 @@ describe.skipIf(!url)("smart discovery full run (mock provider)", () => {
     if (costUsd != null) expect(costUsd).toBeLessThan(5);
   }, 130_000);
 
-  it("smart: fifty finalists — research only the selected site", async () => {
+  it.each([20, 50])("smart: fifty finalists, manual research, then %i more unique sites", async (additional) => {
     clearSuggestCacheForTests();
     clearSeoCache();
     const probe = analyzeLinkingPage(
@@ -242,6 +248,7 @@ describe.skipIf(!url)("smart discovery full run (mock provider)", () => {
     await db.execute(sql`delete from seo_checks`);
     await db.execute(sql`delete from company_profiles where domain like 'rg-smart-%'`);
     largeRun = true;
+    available = SHOPS.slice(0, 50);
     const maxResults = 50;
     const { id: requestId } = await json(await req("/api/requests", { method: "POST", cookie: admin, body: { title: "جعبه پیتزا برای رستوران", kind: "goods" } })) as { id: number };
 
@@ -255,22 +262,26 @@ describe.skipIf(!url)("smart discovery full run (mock provider)", () => {
     expect(plan.resultCount).toBe(50);
     const steps = (plan.estimate as { items: { step: string }[] }).items.map(i => i.step);
     expect(steps).not.toContain("company_profile");
-    expect(steps).not.toContain("search_discovery_backlink");
+    expect(steps).toContain("search_discovery_backlink");
     const cap = est?.usdMax ?? est?.usdTypical ?? 1;
-    expect((await req("/api/discovery/start", {
-      method: "POST", cookie: admin,
-      body: { requestId, acceptedUsd: cap, overrides },
-    })).status).toBe(202);
+    const run = async () => {
+      expect((await req("/api/discovery/start", {
+        method: "POST", cookie: admin,
+        body: { requestId, acceptedUsd: cap, overrides },
+      })).status).toBe(202);
 
-    let state: Record<string, unknown> | null = null;
-    for (let t = 0; t < 180_000; t += 200) {
-      state = await json(await req(`/api/discovery/${requestId}`, { cookie: admin }));
-      const status = (state.job as { status?: string } | undefined)?.status;
-      if (status && status !== "running" && status !== "queued") break;
-      await new Promise((r) => setTimeout(r, 200));
-    }
-    expect((state?.job as { status?: string })?.status).toBe("done");
+      let state: Record<string, unknown> | null = null;
+      for (let t = 0; t < 180_000; t += 200) {
+        state = await json(await req(`/api/discovery/${requestId}`, { cookie: admin }));
+        const status = (state.job as { status?: string } | undefined)?.status;
+        if (status && status !== "running" && status !== "queued") break;
+        await new Promise((r) => setTimeout(r, 200));
+      }
+      expect((state?.job as { status?: string })?.status).toBe("done");
 
+      return state!;
+    };
+    const state = await run();
     const candidates = (state?.candidates ?? []) as { domain: string; score: number; name?: string }[];
     expect(candidates.length).toBe(maxResults);
     expect(new Set(candidates.map(c => c.domain)).size).toBe(maxResults);
@@ -278,7 +289,7 @@ describe.skipIf(!url)("smart discovery full run (mock provider)", () => {
 
     expect(companyCalls).toBe(0);
     expect((await db.select().from(companyProfiles).where(sql`domain like 'rg-smart-%'`))).toHaveLength(0);
-    expect(await db.select().from(seoChecks)).toHaveLength(0);
+    expect(new Set((await db.select().from(seoChecks)).map(x => x.domain))).toEqual(new Set(candidates.map(x => x.domain)));
     const c = candidates[0]!;
     const startResearch = () => req("/api/discovery/profile", {
       method: "POST", cookie: admin, body: { requestId, domain: c.domain, name: c.name },
@@ -301,12 +312,32 @@ describe.skipIf(!url)("smart discovery full run (mock provider)", () => {
 
     }, { timeout: 20_000 });
     expect(companyCalls).toBe(1);
-    expect(await db.select().from(seoChecks)).toHaveLength(0);
-    expect(serperCalls).toBeGreaterThan(0);
+    expect(new Set((await db.select().from(seoChecks)).map(x => x.domain))).toEqual(new Set(candidates.map(x => x.domain)));
+    if (additional === 20) expect(serperCalls).toBeGreaterThan(0);
     const jobRow = await db.select({ costUsd: discoveryJobs.costUsd }).from(discoveryJobs)
       .where(eq(discoveryJobs.requestId, requestId)).orderBy(desc(discoveryJobs.id)).limit(1);
     const spent = Number(jobRow[0]?.costUsd ?? 0);
     expect(spent).toBeLessThanOrEqual(cap + 0.05);
 
+    // Include a known domain on purpose. Only the new domains should reach the evidence pass.
+    available = SHOPS.slice(49, 50 + additional);
+    enrichCalls = 0;
+    const spy = vi.spyOn(await import("../scoring/seo"), "attachSeoFacts");
+    spy.mockClear();
+    const again = await run();
+    const domains = (again.candidates as { domain: string }[]).map(c => c.domain);
+    const previous = new Set(candidates.map(c => c.domain));
+    const fresh = domains.filter(domain => !previous.has(domain));
+    expect(new Set(domains)).toEqual(new Set(SHOPS.slice(0, 50 + additional).map(s => s.domain)));
+    expect(fresh).toHaveLength(additional);
+    expect(spy.mock.calls.flatMap(([, items]) => items.map(it => it.domain)).sort()).toEqual(fresh.sort());
+    spy.mockRestore();
+    const job = again.job as { id: number; progress: { outcome: { telemetry: unknown } } };
+    expect(job.progress.outcome.telemetry).toMatchObject({ priorQueued: 50, savedThisRun: additional, gap: 50 - additional });
+    const resume = await req(`/api/discovery/${requestId}/plan`, {
+      method: "POST", cookie: admin, body: { continueFromJobId: job.id },
+    });
+    if (additional === 50) expect(resume.status).toBe(409);
+    else expect(await json(resume)).toMatchObject({ gapRemaining: 30, resultCount: 30 });
   }, 190_000);
 });

@@ -7,8 +7,8 @@ export const DISCOVERY_SMART_PROGRESS_ORDER = [
   "merge",
   "sites",
   "enrich",
-  "seo",
   "score",
+  "seo",
   "save",
 ] as const satisfies readonly DiscoveryStage[];
 
