@@ -46,8 +46,8 @@ export function SeoAnalysisButton({
   const activeId = boot.data?.activeRuns?.find(j =>
     enrichmentSectionsForSeoParts(initialPart ? [initialPart] : SEO_ANALYSIS_PARTS).some(s => j.sections.includes(s)))?.id;
   useEffect(() => {
-    if (activeId && jobId == null) setJobId(activeId);
-  }, [activeId, jobId]);
+    if (activeId && (jobId == null || (!open && activeId > jobId))) setJobId(activeId);
+  }, [activeId, jobId, open]);
 
   const run = useQuery({
     queryKey: ["seo-analysis-run", requestId, candidateId, jobId],

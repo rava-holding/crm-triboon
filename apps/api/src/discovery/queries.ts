@@ -409,7 +409,7 @@ export async function suggestQueries(
       const out = reply as { queries?: unknown; specific?: unknown; reason?: unknown };
       const rawList = Array.isArray(out.queries) ? out.queries.filter((q): q is string => typeof q === "string") : [];
       const fresh = cleanGeneratedQueries(rawList).filter(q =>
-        !/چیست|کاربردهای|آموزش|راهنمای استفاده/u.test(q)
+        !/چیست|کاربردهای|آموزش استفاده|راهنمای استفاده/u.test(q)
         && (!/گیفت?[ ‌]*کارت/u.test(r.title) || !/پیمانکار|خدمات|شرکت تخصصی/u.test(q)));
       let queries = complement && existing.length
         ? mergeComplementQueries(existing, fresh)
