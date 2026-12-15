@@ -49,3 +49,10 @@ it("mixes short, medium and detailed searches even if all model phrases are long
   }
   expect(balanceSearchPhrases(title, model, rules, 7)).toContain(model[0]);
 });
+
+it("retains seven commercial entry points for office furniture", () => {
+  const q = instantQueryPrefill({ title: "مبلمان اداری", product: "مبلمان اداری", kind: "goods", description: null }, 7);
+  expect(new Set(q).size).toBe(7);
+  expect(q.join(" ")).toMatch(/تولیدکننده/);
+  expect(q.join(" ")).toMatch(/تجهیز/);
+});
