@@ -54,7 +54,7 @@ function QuotaFigures({ quota, pct }: { quota: DiscoveryQuotaSnapshot; pct: numb
       <ScoreRing score={pct} size={64} stroke={6} />
       <div className="grid gap-2 sm:grid-cols-3">
         <MetricRow label="تعداد درخواستی" value={faNum(quota.requested)} />
-        <MetricRow label="معتبر در صف" value={faNum(quota.queuedTotal)} />
+        <MetricRow label="تازه در این اجرا" value={faNum(quota.queuedTotal)} />
         <MetricRow label="باقی‌مانده" value={faNum(quota.gap)} />
       </div>
     </div>
@@ -192,11 +192,16 @@ export function DiscoveryShortageModal({
           ) : null}
           {empty ? (
             <div className="mb-4 rounded-2xl border border-gold/25 bg-gold/10 px-4 py-3 text-[11.5px] font-bold leading-6 text-gold-deep">
-              هنوز تأمین‌کنندهٔ معتبری در صف نیست. علت احتمالاً فیلتر کیفیت، تکراری بودن دامنه‌ها یا محدودیت جست‌وجو بوده است — نه لزوماً خالی بودن بازار.
+              این بار سایت تازه‌ای پیدا نشد. علت احتمالاً فیلتر کیفیت، تکراری بودن دامنه‌ها یا محدودیت جست‌وجو بوده است — نه لزوماً خالی بودن بازار.
             </div>
           ) : null}
 
           <QuotaFigures quota={quota} pct={pct} />
+          {tel?.priorQueued && tel.savedThisRun != null ? (
+            <p className="mt-2 text-xs text-mist">
+              {faNum(tel.priorQueued)} سایت از قبل در صف بود. با {faNum(tel.savedThisRun)} سایت تازه، مجموع به {faNum(tel.priorQueued + tel.savedThisRun)} رسید.
+            </p>
+          ) : null}
 
           {!quota.quotaTrusted ? (
             <p className="mt-2 text-[10px] font-bold leading-5 text-mist">

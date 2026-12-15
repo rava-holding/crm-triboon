@@ -1,15 +1,7 @@
 import type { EnrichmentSectionId } from "./candidate-enrichment";
-import type { DiscoveryAnalysisMode } from "./discovery-analysis-mode";
-import { isSmartDiscoveryAnalysisMode } from "./discovery-analysis-mode";
-
 /** کشف جدید هیچ‌وقت تحلیل سئو را خودش شروع نمی‌کند. فقط دکمهٔ «تحلیل سئو» روی کارت. */
 export function discoveryAllowsAutomaticSeo(): boolean {
   return false;
-}
-
-/** تحقیق اولیهٔ بک‌لینک/رپورتاژ در کشف (جدا از تحلیل سئوی خودکار). */
-export function discoveryAllowsInitialBacklinkResearch(mode: DiscoveryAnalysisMode | undefined | null): boolean {
-  return isSmartDiscoveryAnalysisMode(mode);
 }
 
 /** بخش‌هایی که فقط از مسیر صریح `seo-analysis` مجازند (نه run-auto و نه enrichment/run). */

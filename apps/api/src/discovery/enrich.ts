@@ -1,4 +1,4 @@
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, ne } from "drizzle-orm";
 import { normalizePhone, squashKey, type CompanyProfileDto } from "@triboon/shared";
 import type { AppDeps } from "../context";
 import { aiConfig, chatJsonDetailed, queryModelOverride } from "../ai/llm";
@@ -240,10 +240,15 @@ export async function enrichMany(deps: AppDeps, items: { domain: string; name: s
   const known = opts.force ? [] : await deps.db.select({ domain: companyProfiles.domain, name: companyProfiles.name, status: companyProfiles.status, updatedAt: companyProfiles.updatedAt }).from(companyProfiles).where(inArray(companyProfiles.domain, domains));
   await Promise.all(known.filter((p) => p.status === "done" && p.name).map((p) => syncDiscoveredName(deps, p.domain, p.name!)));
   const fresh = new Set(known.filter((p) => p.status === "pending" || (p.status === "done" && p.updatedAt > stale)).map((p) => p.domain));
-  const todo = items.filter((i) => !fresh.has(i.domain));
+  const candidates = items.filter((i) => !fresh.has(i.domain));
+  if (!candidates.length) return 0;
+  const claimed = await deps.db.insert(companyProfiles).values(candidates.map((t) => ({ domain: t.domain, name: t.name, status: "pending" })))
+    .onConflictDoUpdate({ target: companyProfiles.domain, set: { status: "pending", error: null, updatedAt: new Date() },
+      setWhere: ne(companyProfiles.status, "pending") })
+    .returning({ domain: companyProfiles.domain });
+  const domainsClaimed = new Set(claimed.map(r => r.domain));
+  const todo = candidates.filter(t => domainsClaimed.has(t.domain));
   if (!todo.length) return 0;
-  await deps.db.insert(companyProfiles).values(todo.map((t) => ({ domain: t.domain, name: t.name, status: "pending" })))
-    .onConflictDoUpdate({ target: companyProfiles.domain, set: { status: "pending", error: null, updatedAt: new Date() } });
   const fallbacks = await loadSiteTextFallbacks(deps, todo.map((t) => t.domain), opts.requestId);
   void (async () => {
     for (let i = 0; i < todo.length; i += CONCURRENCY) {

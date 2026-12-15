@@ -6,9 +6,9 @@ import { PipelineRequests } from "./PipelineRequests";
 import { PipelineToolbar } from "./PipelineToolbar";
 import { AnimatePresence, motion } from "framer-motion";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useSearchParams } from "react-router";
+import { Link, useNavigate, useSearchParams } from "react-router";
 import {
-  AlertTriangle, Archive, ArrowLeft, CalendarClock, Check, ChevronDown, ChevronLeft, CircleDot, Clock, Coins, ExternalLink, FileText, Gauge, GitMerge, GripVertical, Handshake, MoreHorizontal, Pencil, Plus, Trash2, UserPlus, PhoneCall, Trophy, UserRound, X, XCircle,
+  AlertTriangle, Archive, Radar, Undo2, ArrowLeft, CalendarClock, Check, ChevronDown, ChevronLeft, CircleDot, Clock, Coins, ExternalLink, FileText, Gauge, GitMerge, GripVertical, Handshake, MoreHorizontal, Pencil, Plus, Trash2, UserPlus, PhoneCall, Trophy, UserRound, X, XCircle,
 } from "lucide-react";
 import {
   LOST_REASONS, STAGES, WIN_PROBABILITIES, faNum, fmtAmountWords, fmtDate, fmtInput, addDaysIso, fmtFollowUp, fmtFollowUpCompact, fmtShort, fmtTime, fmtToman, followUpTone, parseToman, suggestAmounts, tehranIsoDate, stageById, winProbabilityInfo,
@@ -27,7 +27,7 @@ import { AddSupplierForm, ContactForm, type AddSupplierDone } from "../pages/Sup
 import { assigneeSelectOptions, useAssignees } from "../lib/assignees";
 import { Avatar, Chip, colorFor, DetailModeToggle, Drawer, EmptyHint, HoverTip, Modal, PhoneActions, Select, initialOf, useDetailMode } from "./ui";
 import { LeadCollaborationPanel } from "./LeadCollaboration";
-import { UnpipelineModal } from "./UnpipelineModal";
+import { UnpipelineModal, type DiscoveryTarget } from "./UnpipelineModal";
 import { useConfirm } from "./ConfirmDialog";
 
 const STAGE_PALETTE = [
@@ -236,6 +236,7 @@ export default function Pipeline() {
   const [menuFor, setMenuFor] = useState<string | null>(null);
   const { request, layer } = useStageMove();
   const [addTarget, setAddTarget] = useState<{ stage: ActiveStageId } | null>(null);
+  const navigate = useNavigate();
   const [archiveLeadId, setArchiveLeadId] = useState<string | null>(null);
   const [quickCall, setQuickCall] = useState<LogCallTarget | null>(null);
   const [stageColors, setStageColors] = useState<Partial<Record<StageId, string>>>(readStageColors);
@@ -284,7 +285,7 @@ export default function Pipeline() {
     setMenuFor(null);
     const ok = await confirm.yes({
       title: "حذف دائم سرنخ؟",
-      message: `کارت «${d.supplierName}» از نیاز «${d.requestTitle}» برای همیشه حذف می‌شود. اگر فقط می‌خواهید از تخته خارج شود و سابقه بماند، از «آرشیو» استفاده کنید.`,
+      message: `کارت «${d.supplierName}» از نیاز «${d.requestTitle}» برای همیشه حذف می‌شود. اگر فقط می‌خواهید از تخته خارج شود و سابقه بماند، از «خروج از پایپ‌لاین» استفاده کنید.`,
       confirmLabel: "حذف دائم",
       danger: true,
     });
@@ -444,10 +445,12 @@ export default function Pipeline() {
         leadId={archiveLeadId}
         open={!!archiveLeadId}
         onClose={() => setArchiveLeadId(null)}
-        onDone={() => {
+        onDone={(target) => {
           const id = archiveLeadId;
           setArchiveLeadId(null);
           invalidate(qc, id ?? undefined);
+          if (target) navigate(`/discovery?request=${target.requestId}&candidate=${target.candidateId}`);
+          toast(target ? "به کشف برگشت و سوابق حفظ شد" : "سرنخ بایگانی شد", "success");
         }}
       />
       <LogCallModal target={quickCall} onClose={() => setQuickCall(null)} />
@@ -609,7 +612,7 @@ function LeadCard({ lead: d, stageColor, stageColors, dragging, menuOpen, canDel
               <div className="my-1.5 border-t border-navy/10" />
               <button type="button" onClick={() => { setMoveOpen(false); onArchive(); }}
                 className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-[11px] font-extrabold text-navy transition hover:bg-surface/80">
-                <Archive size={13} className="text-mist" /> آرشیو
+                <Archive size={13} className="text-mist" /> خروج از پایپ‌لاین
               </button>
               {canDelete && (
                 <button type="button" onClick={() => { setMoveOpen(false); onDelete(); }}
@@ -695,6 +698,7 @@ export function LeadLayer() {
 }
 
 interface LeadDetail extends LeadCardDto {
+  discovery?: DiscoveryTarget | null;
   loseNote: string | null;
   supplierNotes: string | null;
   lastCalledContactId?: string | null;
@@ -716,6 +720,8 @@ function LeadDrawer({ leadId }: { leadId: string }) {
   const [callTrigger, setCallTrigger] = useState<{ contactId?: string; seq: number } | null>(null);
   const [contactModal, setContactModal] = useState<{ edit?: LeadDetail["contacts"][number] } | null>(null);
   const [allContacts, setAllContacts] = useState(false);
+  const navigate = useNavigate();
+  const [returnOpen, setReturnOpen] = useState(false);
   const qcDrawer = useQueryClient();
   const assignees = useAssignees();
   const inv = () => invalidate(qcDrawer, leadId);
@@ -785,6 +791,28 @@ function LeadDrawer({ leadId }: { leadId: string }) {
       <div className={`flex min-h-0 flex-1 flex-col ${splitNarrow ? "" : "sm:flex-row"}`}>
         <div className={`${mobileTab === "actions" ? "flex" : "hidden"} ${splitNarrow ? "" : "sm:flex sm:max-w-[62%] sm:flex-[62]"} min-h-0 min-w-0 flex-1 flex-col`}>
       <div className="scroll-thin min-h-0 flex-1 space-y-5 overflow-y-auto p-5">
+        {d.discovery && (
+          <section aria-label="کشف تأمین‌کننده" className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-growth/20 bg-growth/5 p-3">
+            <Link to={`/discovery?request=${d.requestId}&candidate=${d.discovery.candidateId}`} onClick={() => setOpenLead(null)}
+              className="flex items-center gap-2 text-xs font-extrabold text-growth-deep hover:underline">
+              <Radar size={17} /> کارت کشف و تحلیل سئو
+            </Link>
+            {!closed && can("pipeline.work") && (
+              <button type="button" onClick={() => setReturnOpen(true)}
+                className="inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-panel px-3 text-xs font-bold text-navy-deep shadow-sm ring-1 ring-navy/10 hover:text-growth-deep">
+                <Undo2 size={14} /> بازگرداندن به کشف
+              </button>
+            )}
+            <UnpipelineModal leadId={leadId} open={returnOpen} onClose={() => setReturnOpen(false)}
+              onDone={(target) => {
+                setReturnOpen(false);
+                setOpenLead(null);
+                inv();
+                if (target) navigate(`/discovery?request=${target.requestId}&candidate=${target.candidateId}`);
+                toast(target ? "به کشف برگشت و سوابق حفظ شد" : "سرنخ بایگانی شد", "success");
+              }} />
+          </section>
+        )}
         {/* ۱) گرید مشخصات کلیدی به سبک ClickUp */}
         <section aria-label="مشخصات سرنخ" className="grid gap-x-6 gap-y-2.5 sm:grid-cols-2">
           {/* وضعیت (Status + مرحله بعد + تیک توافق موفق) */}

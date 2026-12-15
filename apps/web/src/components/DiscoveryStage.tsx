@@ -81,7 +81,7 @@ function stageLooksIncomplete(stage: DiscoveryStage, st: StageProgress): boolean
 function nodeHint(st: StageProgress, stage?: DiscoveryStage): string | null {
   if (st.state === "done") {
     if (stage && stageLooksIncomplete(stage, st)) return "ناقص";
-    return st.startedAt && st.endedAt ? fmtDur(st.endedAt - st.startedAt) : "انجام شد";
+    return "انجام شد";
   }
   if (st.state === "active") return st.total ? `${faNum(st.done ?? 0)} از ${faNum(st.total)}` : "در حال انجام";
   if (st.state === "failed") return "خطا";
@@ -253,7 +253,7 @@ function Detail({
   const pct = st.total ? Math.min(100, Math.round(((st.done ?? 0) / st.total) * 100)) : null;
   const badge = { pending: "در انتظار", active: "در حال انجام", done: "انجام شد", skipped: "رد شد", failed: "خطا" }[st.state];
   const hint = stage === "search"
-    ? "نتایج منابع فعال در مرحلهٔ بعد بر اساس دامنه پالایش می‌شوند."
+    ? "سایت‌های مرتبط با نیاز شما از منابع فعال پیدا می‌شوند."
     : discoveryStageUserHint(stage, runContext);
   const lead = st.detail?.trim() || hint;
   const showLongHint = hint && hint !== lead && (expanded || st.state === "active");
@@ -278,8 +278,8 @@ function Detail({
           <span className="ms-auto text-xs font-extrabold tabular-nums text-vio">
             {faNum(st.done ?? 0)} از {faNum(st.total)}
           </span>
-        ) : took != null ? (
-          <span className="ms-auto text-xs font-bold text-mist">{fmtDur(took)}</span>
+        ) : expanded && took != null ? (
+          <span className="ms-auto text-xs font-bold text-mist">{fmtDur(took, true)}</span>
         ) : null}
       </div>
       <p className="mt-2 text-[13px] font-bold leading-6 text-navy">{lead}</p>
@@ -347,7 +347,8 @@ export function DiscoveryStage({ job, onCancel, cancelling, metricsInParent = fa
   const smartRun = p.runContext?.analysisMode === "smart";
   const stageOrder = discoveryProgressStageOrder(smartRun);
   const visible = stageOrder.filter((s) => {
-    if (smartRun && s === "insights") return false;
+    if (s === "merge" || s === "save") return false;
+    if (smartRun && (s === "insights" || s === "enrich" || s === "sites")) return false;
     return p.stages[s].state !== "skipped";
   });
   const stageView = live ? discoveryStagesSequentialGate(p.stages, visible) : p.stages;
@@ -421,8 +422,8 @@ export function DiscoveryStage({ job, onCancel, cancelling, metricsInParent = fa
         </motion.div>
       </div>
 
-      <ol aria-label="مراحل کشف" className="grid grid-cols-2 gap-1 @lg:grid-cols-4 @3xl:[grid-template-columns:repeat(var(--n),minmax(0,1fr))]"
-        style={{ "--n": Math.max(visible.length, 1) } as React.CSSProperties}>
+      <ol aria-label="مراحل کشف" className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,7rem),1fr))] gap-2"
+        >
         {visible.map((s) => (
           <li key={s} className="min-w-0">
             <StageButton stage={s} st={stageView[s]} selected={shown === s} smartRun={smartRun} onSelect={() => setPinned(selection === s ? null : s)} />

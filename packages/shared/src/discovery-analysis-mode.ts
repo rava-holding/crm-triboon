@@ -21,7 +21,7 @@ export const DISCOVERY_ANALYSIS_MODE_BLURB: Record<DiscoveryAnalysisMode, string
   fast: "برای غربال اولیه و لیست کوتاه؛ کمترین زمان تا نتایج کشف.",
   standard: "تعادل سرعت و عمق تحلیل برای بیشتر نیازهای روزمره.",
   professional: "بیشترین عمق تحلیل و گزارش؛ مناسب تصمیم نهایی و مذاکره.",
-  smart: "جست‌وجو، تطابق محصول، تحقیق شرکت و بک‌لینک اولیه برای همهٔ نتایج نهایی.",
+  smart: "جست‌وجوی تأمین‌کننده و رتبه‌بندی بر اساس نیاز شما.",
 };
 
 /** راهنمای یک‌خطی برای آیکون کمک (Tooltip) */
@@ -29,7 +29,7 @@ export const DISCOVERY_ANALYSIS_MODE_HELP_SHORT: Record<DiscoveryAnalysisMode, s
   fast: "کلیک برای توضیح حالت «سریع» — غربال اولیه با کمترین زمان و هزینه.",
   standard: "کلیک برای توضیح حالت «استاندارد» — تعادل سرعت، هزینه و عمق تحلیل.",
   professional: "کلیک برای توضیح حالت «حرفه‌ای» — بیشترین عمق گزارش و سئو برای تصمیم نهایی.",
-  smart: "کشف هوشمند — تطابق محصول، تحقیق و بک‌لینک اولیه بدون سئوی خودکار.",
+  smart: "کشف هوشمند با تحقیق اختیاری روی هر کارت.",
 };
 
 /** بلوک‌های راهنمای شفاف در پاپ‌اور کنار هر حالت کشف */
@@ -60,9 +60,9 @@ export const DISCOVERY_ANALYSIS_MODE_HELP_DETAIL: Record<DiscoveryAnalysisMode, 
     when: "قبل از مذاکره جدی، تهاتر با مبلغ بالا، یا وقتی باید با شواهد فنی و فروش به مدیر/طرف مقابل توضیح دهید.",
   },
   smart: {
-    what: "کشف یکپارچه از وب با تطابق واقعی محصول، تحقیق شرکت و تماس، و بک‌لینک اولیه برای هر تأمین‌کنندهٔ نهایی.",
-    research: "تحقیق کامل روی همهٔ نتایج ذخیره‌شده؛ تحلیل سئوی جامع فقط با دکمهٔ روی کارت.",
-    costTime: "متناسب با تعداد نتیجه و بک‌لینک در بودجهٔ تأییدشده.",
+    what: "پیدا کردن سایت‌های مرتبط و رتبه‌بندی بر اساس شواهد عرضهٔ محصول.",
+    research: "بررسی اولیهٔ بک‌لینک و رپورتاژ خودکار است. تحقیق شرکت و تحلیل کامل سئو را از کارت شروع کنید.",
+    costTime: "متناسب با تعداد نتیجه و عبارت‌های جست‌وجو در بودجهٔ تأییدشده.",
     when: "پیش‌فرض کشف جدید تریبون.",
   },
 };
@@ -74,7 +74,7 @@ export function discoveryAnalysisModeTooltip(
   admin: DiscoveryAnalysisAdminLimits = {},
 ): string {
   if (mode === "smart") {
-    return "واکشی سایت · تحقیق شرکت برای همهٔ فینالیست‌ها · بک‌لینک و رپورتاژ اولیه · بدون On-page و تحلیل جامع سئو";
+    return "جست‌وجو، رتبه‌بندی و بررسی اولیهٔ بک‌لینک و رپورتاژ · تحقیق شرکت و تحلیل کامل سئو به انتخاب شما";
   }
   const resolved = resolveDiscoveryAnalysisExecution(mode, maxResults, admin);
   const ex = mode === "professional"
@@ -131,9 +131,9 @@ export const DISCOVERY_ANALYSIS_MODE_UI: Record<
   },
   smart: {
     title: "کشف هوشمند",
-    depth: "تطابق محصول، تحقیق شرکت، بک‌لینک اولیه؛ بدون سئوی خودکار",
+    depth: "پیدا کردن سایت‌های مرتبط و امتیازدهی به تطابق محصول",
     quality: "تعادل کیفیت، سرعت و هزینه برای اکثر کشف‌ها",
-    costHint: "بر اساس تعداد نتیجه و بک‌لینک در بودجهٔ تأییدشده",
+    costHint: "بر اساس تعداد نتیجه و عبارت‌های جست‌وجو در بودجهٔ تأییدشده",
     timeHint: "متناسب با تعداد تأمین‌کننده",
     recommended: true,
   },
@@ -230,7 +230,7 @@ const MODE_BASE: Record<DiscoveryAnalysisMode, Omit<DiscoveryAnalysisExecution, 
     multiPageMax: 1,
     technicalEnhance: false,
     offpagePhase5: false,
-    offpageInitialQueries: 3,
+    offpageInitialQueries: 0,
     offpageAdaptiveExtra: 0,
     googleKeywordMax: 0,
     brandMentionCheck: false,
@@ -238,8 +238,8 @@ const MODE_BASE: Record<DiscoveryAnalysisMode, Omit<DiscoveryAnalysisExecution, 
     openPageScore: false,
     professionalSalesBrief: false,
     insightsBudgetSec: 0,
-    enrichDepth: "full",
-    fetchSites: true,
+    enrichDepth: "minimal",
+    fetchSites: false,
   },
 };
 
@@ -269,7 +269,7 @@ export function resolveDiscoveryAnalysisExecution(
     multiPageMax: admin.multiPageMax ?? base.multiPageMax,
     technicalEnhance: base.technicalEnhance,
     offpagePhase5: base.offpagePhase5,
-    offpageInitialQueries: admin.offpageInitial ?? base.offpageInitialQueries,
+    offpageInitialQueries: mode === "smart" ? 0 : admin.offpageInitial ?? base.offpageInitialQueries,
     offpageAdaptiveExtra: admin.offpageAdaptiveExtra ?? base.offpageAdaptiveExtra,
     googleKeywordMax: admin.googleKeywords ?? base.googleKeywordMax,
     brandMentionCheck: base.brandMentionCheck,
@@ -312,7 +312,7 @@ export function discoveryEnrichPoolCap(
   _exec: DiscoveryAnalysisExecution | undefined | null,
   enrichTop: number,
 ): number {
-  if (enrichTop <= 0 || poolSize <= 0) return 0;
+  if (_exec?.mode === "smart" || enrichTop <= 0 || poolSize <= 0) return 0;
   return Math.min(poolSize, Math.max(0, maxResults));
 }
 

@@ -44,7 +44,8 @@ export async function qualifyWebBatch(deps: AppDeps, args: QualifyWebBatchArgs):
     const order = new Map(preSort.map((t, i) => [t.raw, t.excluded ? i + 1e6 : i]));
     raws.sort((a, b) => (order.get(a) ?? Infinity) - (order.get(b) ?? Infinity));
   }
-  if (needsSiteText(cfg)) await attachSiteText(cfg, raws, log, Math.min(40, raws.length), () => undefined);
+  const smart = (cfg.discoveryRun?.analysisMode ?? cfg.discoveryRun?.analysisExecution?.mode) === "smart";
+  if (!smart && needsSiteText(cfg)) await attachSiteText(cfg, raws, log, Math.min(40, raws.length), () => undefined);
   const pre = prioritizeForSupplementalAnalysis(cfg, rankAll(cfg, raws, await buildFacts(deps, requestId, raws, buildOpts), { keepExcluded: true }).filter((t) => !t.excluded)).slice(0, maxPre);
   const seoCheckCap = cfg.discoveryRun?.analysisExecution?.seoCheckTop ?? Number(await readSetting(deps.db, "seo.checkTop"));
   if (discoveryAllowsAutomaticSeo() && cfg.criteria.some((c) => c.enabled && c.kind === "seo_activity") && !signal.aborted && seoCheckCap > 0) {
@@ -56,7 +57,7 @@ export async function qualifyWebBatch(deps: AppDeps, args: QualifyWebBatchArgs):
     })), signal, undefined, { jobId, requestId, searchDedupe });
   }
   const enrichTop = Number(await readSetting(deps.db, "discovery.enrichTop"));
-  if (cfg.discoveryRun?.analysisMode !== "smart" && !signal.aborted && enrichTop > 0) {
+  if (!smart && !signal.aborted && enrichTop > 0) {
     const enrichCap = discoveryEnrichPoolCap(pre.length, cfg.maxResults, cfg.discoveryRun?.analysisExecution, enrichTop);
     const enrichOrder = (phase3WeakFirst ? sortByWeakEvidence(pre, (t) => t.raw) : pre).slice(0, enrichCap);
     if (enrichOrder.length) {

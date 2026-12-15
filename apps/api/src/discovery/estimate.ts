@@ -137,13 +137,13 @@ export async function estimateDiscovery(deps: AppDeps, requestId: number, cfg: S
     webItems.push({ step: "broken_links_direct", label: "لینک شکسته (درخواست مستقیم به سایت تأمین‌کننده؛ بدون اعتبار Serper و بدون مدل)", model: "—", calls: 0, usd: 0, basis: "price" });
   }
   addUsd(webItems, "opr_reserve", "رزرو داخلی OpenPageRank", credits.oprCalls * OPEN_PAGE_RANK_USD_FLOOR);
-  // The credit cap covers a retry for every request. It is not typical usage.
-  const webRetryReserve = round(credits.retry * (usdPerCredit ?? 0));
+  // Supplemental pages and eligible retries are a reserve, not typical usage.
+  const webReserve = round((credits.retry + credits.supplement) * (usdPerCredit ?? 0));
   // Paid web search can run independently of the AI provider.
   if (!ai) {
     const { searchUsd } = splitEstimateUsd(webItems);
     return {
-      usdMin: searchUsd, usdTypical: searchUsd, usdMax: round(searchUsd + webRetryReserve),
+      usdMin: searchUsd, usdTypical: searchUsd, usdMax: round(searchUsd + webReserve),
       aiUsdTypical: 0, searchUsdTypical: searchUsd, basis: "price", items: webItems,
     };
   }
@@ -195,7 +195,7 @@ export async function estimateDiscovery(deps: AppDeps, requestId: number, cfg: S
     }
   }
 
-  // امتیازدهی هوشمند: همهٔ کاندیدها در دسته‌های ۲۰تایی (موتور v2 فقط فینالیست‌ها — سقف insightsTarget)
+  // هزینهٔ امتیازدهی با تعداد دسته‌های واقعی محاسبه می‌شود.
   /** کاندیدهای مراحل سنگین (بک‌لینک، تحقیق، امتیازدهی) از تعداد نتیجهٔ خواسته‌شده می‌آید، مثل runner */
   const deepCap = preScoreCap(cfg.maxResults);
   let deepCount = Math.min(DEFAULT_CANDIDATES, deepCap);
@@ -214,7 +214,7 @@ export async function estimateDiscovery(deps: AppDeps, requestId: number, cfg: S
     try { expected += (await collectInternalCandidates(deps, { requestId, cfg })).raws.length; } catch { /* برآورد بدون داخلی‌ها */ }
     expected = Math.min(expected, cfg.maxResults, 120, deepCap);
     if (pipelineV2 && insightsCap != null && rawExec?.mode !== "smart") expected = Math.min(expected, insightsCap);
-    if (rawExec?.mode === "smart") expected = Math.min(expected, cfg.maxResults);
+    if (rawExec?.mode === "smart") expected = cfg.maxResults;
     deepCount = expected;
     const scoreN = Math.max(1, expected);
     const sModel = opts.scoringModel ?? ai.model;
@@ -222,9 +222,10 @@ export async function estimateDiscovery(deps: AppDeps, requestId: number, cfg: S
     const critTok = crit.length * 45;
     const perCand = byTokens(sModel, 220 + siteTok, critTok);
     const overhead = byTokens(sModel, 420, 0);
-    const perScoreCall = perCand + overhead / scoreN;
+    const batchCount = Math.ceil(scoreN / AI_BATCH);
+    const perScoreCall = perCand + overhead * batchCount / scoreN;
     const scoreHist = history("discovery_score", sModel);
-    const histPerCand = scoreHist != null ? scoreHist / AI_BATCH : null;
+    const histPerCand = scoreHist != null ? scoreHist * batchCount / scoreN : null;
     add(
       "discovery_score",
       "امتیازدهی هوشمند کاندیدها",
@@ -232,12 +233,12 @@ export async function estimateDiscovery(deps: AppDeps, requestId: number, cfg: S
       scoreN,
       histPerCand,
       perScoreCall,
-      220 + siteTok + critTok + Math.round(420 / scoreN),
+      220 + siteTok + critTok + Math.round(420 * batchCount / scoreN),
     );
   }
 
   // تحقیق دربارهٔ شرکت‌ها: متناسب با سقف تحلیل حالت کشف وقتی snapshot اجرا دارد
-  const enrichTop = Number(await readSetting(db, "discovery.enrichTop"));
+  const enrichTop = rawExec?.mode === "smart" ? 0 : Number(await readSetting(db, "discovery.enrichTop"));
   const pModel = opts.profileModel ?? (await queryModelOverride(deps)) ?? ai.model;
   const profileCalls = rawExec?.mode === "smart"
     ? discoveryEnrichPoolCap(cfg.maxResults, cfg.maxResults, rawExec, enrichTop)
@@ -345,7 +346,7 @@ export async function estimateDiscovery(deps: AppDeps, requestId: number, cfg: S
   } catch {
     aiEstimateOn = true;
   }
-  if (aiEstimateOn && rawExec && !opts.skipAiCostEstimate) {
+  if (aiEstimateOn && rawExec && mode !== "smart" && !opts.skipAiCostEstimate) {
     const reachOn = !!(await readSetting(db, "reach.enabled"));
     const manifest = buildDiscoveryCostManifest({
       cfg,
@@ -395,7 +396,7 @@ export async function estimateDiscovery(deps: AppDeps, requestId: number, cfg: S
   return {
     usdMin: round(typical * lo),
     usdTypical: typical,
-    usdMax: round(Math.max(typical * hi, typical + webRetryReserve + aiRetryReserve)),
+    usdMax: round(Math.max(typical * hi, typical + webReserve + aiRetryReserve)),
     aiUsdTypical: round(aiUsd),
     searchUsdTypical: round(searchUsd),
     basis: fromHistory ? "history" : "price",
