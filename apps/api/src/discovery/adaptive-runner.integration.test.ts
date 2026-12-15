@@ -16,7 +16,7 @@ import { cancelOwnedJob, drainQueue } from "./runner";
 import { enqueueJob } from "./queue";
 import * as llm from "../ai/llm";
 import { estimateDiscovery } from "./estimate";
-import { estimateAdaptiveCalls, supplementRoundCap } from "./adaptive";
+import { estimateAdaptiveCalls } from "./adaptive";
 import { useFetchTransportForTests } from "../lib/safe-fetch";
 import { aiUsage, barterRequests, discoveryCandidates, discoveryJobs } from "../db/schema";
 useFetchTransportForTests();
@@ -213,14 +213,14 @@ describe.skipIf(!url)("adaptive discovery runner integration", () => {
     expect(sq[0].q).toEqual(["محصول آزمایشی"]);
   });
 
-  it.each([10, 15, 30, 50])("quota %i: supplementMax within policy cap", async (maxResults) => {
+  it.each([10, 15, 30, 50])("quota %i: no execution cap from price estimate", async (maxResults) => {
     mockNetwork();
     searches.default = { cite: [], shops: [] };
     const [reqRow] = await db.execute<{ id: number }>(sql`insert into barter_requests (code, title, status, created_by) values (${`AD-Q${maxResults}`}, 'q', 'open', (select id from users limit 1)) returning id`);
     const job = await runQueued(reqRow.id, aiOnly(maxResults));
     const adaptive = (job.progress as { adaptive?: { supplementMax?: number } })?.adaptive;
-    expect(adaptive?.supplementMax ?? 0).toBeLessThanOrEqual(supplementRoundCap(maxResults));
-    expect(adaptive?.supplementMax ?? 0).toBeGreaterThan(0);
+    expect(adaptive).toBeDefined();
+    expect(adaptive?.supplementMax).toBeUndefined();
   });
 
   it("re-discovery with priors: saves fresh suppliers up to maxResults for this run", async () => {
@@ -259,7 +259,7 @@ describe.skipIf(!url)("adaptive discovery runner integration", () => {
     expect((job.progress as { outcome?: { stopCode?: string } })?.outcome?.stopCode).toBe("budget");
   });
 
-  it("checkpoint resume: complement and supplement counters preserved", async () => {
+  it("checkpoint resume: continues past five rounds when an untried path remains", async () => {
     mockNetwork();
     searches.default = { cite: [], shops: [] };
     const [reqRow] = await db.execute<{ id: number }>(sql`insert into barter_requests (code, title, status, created_by) values ('AD-CK', 'q', 'open', (select id from users limit 1)) returning id`);
@@ -271,7 +271,7 @@ describe.skipIf(!url)("adaptive discovery runner integration", () => {
         adaptive: {
           complementGenerated: true,
           ephemeralQueries: ["عبارت مکمل آزمایشی"],
-          supplementRound: 2,
+          supplementRound: 5,
           staleYieldRounds: 0,
           triedSupplement: ["محصول آزمایشی"],
         },
@@ -284,7 +284,7 @@ describe.skipIf(!url)("adaptive discovery runner integration", () => {
     expect(queryGenCalls).toBe(0);
     const ck = job.checkpoint as { adaptive?: { complementGenerated?: boolean; supplementRound?: number } };
     expect(ck?.adaptive?.complementGenerated).toBe(true);
-    expect((ck?.adaptive?.supplementRound ?? 0)).toBeGreaterThanOrEqual(2);
+    expect((ck?.adaptive?.supplementRound ?? 0)).toBeGreaterThan(5);
     const after = await db.select({ n: sql<number>`count(*)::int` }).from(aiUsage).where(eq(aiUsage.jobId, id));
     expect(after[0].n).toBeGreaterThanOrEqual(before[0].n);
   });
@@ -372,7 +372,7 @@ describe.skipIf(!url)("adaptive discovery runner integration", () => {
     const prog = job.progress as { outcome?: { stopCode?: string; saved?: number }; adaptive?: { supplementRound?: number; stopCode?: string } };
     expect(["done", "failed"]).toContain(job.status);
     const stop = typeof prog?.outcome?.stopCode === "string" ? prog.outcome.stopCode : typeof prog?.adaptive?.stopCode === "string" ? prog.adaptive.stopCode : "";
-    if (stop) expect(stop).toMatch(/yield_collapsed|no_paths|round_cap|budget/);
+    if (stop) expect(stop).toMatch(/yield_collapsed|no_paths|budget/);
     expect(job.log?.some((l) => /تکمیلی|بازده|توقف|کمبود/.test(l))).toBe(true);
   });
 
