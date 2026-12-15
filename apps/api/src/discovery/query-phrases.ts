@@ -41,7 +41,20 @@ export interface QueryUsagePlan {
 
 export function pickMarketplaceQueries(queries: string[], req: Pick<RequestForQuery, "title" | "product">, cap = 2): string[] {
   if (!queries.length) return [];
-  const ranked = [...queries]
+  // Shopping engines search product names. Don't spend their limited slots on
+  // commercial variations when the bare product is already in the plan.
+  const title = squashKey(req.title);
+  const hasTitle = title && queries.some(q => squashKey(q) === title);
+  const names = queries.filter(q => {
+      const key = squashKey(q);
+      if (!hasTitle || key === title) return true;
+      const stripped = normalizeFa(q).replace(/^(خرید عمده|خرید|تامین کننده سازمانی|تامین کننده|تامین عمده|فروشگاه تخصصی|فروش شرکتی|واردکننده|پخش عمده|عمده فروشی|تولیدکننده|کارخانه|قیمت)\s+/, "").replace(/ برای شرکت ها$/, "");
+      return squashKey(stripped) !== title;
+    });
+  if (cap > 1 && names.length === 1 && queries.length > 1 && req.product && hasTitle && squashKey(req.product) !== title) {
+    names.unshift(req.product);
+  }
+  const ranked = names
     .map((q, i) => ({ q, i, s: productScore(q, req) }))
     .sort((a, b) => b.s - a.s || a.i - b.i);
   const out: string[] = [];

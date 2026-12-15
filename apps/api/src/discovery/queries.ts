@@ -1,6 +1,6 @@
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import {
-  classifyQueryDimension,
+  normalizeFa, classifyQueryDimension,
   cleanDiscoveryQueries,
   DISCOVERY_DEFAULT_QUERY_COUNT,
   DISCOVERY_MAX_QUERIES,
@@ -122,7 +122,13 @@ export function relevantFallbackQueries(r: Pick<RequestForQuery, "title" | "prod
       ? ["تولیدکننده", "کارخانه", "سازنده", "واحد تولیدی", "سفارش ساخت"]
       : profile === "general" ? COMMERCIAL_ROLES : GOODS_SUPPLY_ROLES;
   const coreKey = squashKey(core);
-  const list = [core];
+  const service = profile === "service";
+  const list = [
+    core,
+    service ? `سفارش ${core}` : /^(خرید|فروش)\s/.test(core) ? `قیمت ${core}` : `خرید ${core}`,
+    service ? `شرکت تخصصی ${core}` : `تأمین کننده ${core}`,
+    service ? `شرکت ارائه دهنده خدمات ${core} برای سازمان ها` : `تأمین عمده ${core} برای شرکت ها`,
+  ];
   const add = (word: string) => {
     const key = squashKey(word);
     if (!key || coreKey.includes(key)) return;
@@ -203,7 +209,7 @@ Rules:
 - For tangible goods, do not add installation, maintenance, or unrelated use-cases without evidence in title/description/brief.
 - Never output near-synonyms, duplicate stems, or empty generics ("فروشگاه اینترنتی", "خرید آنلاین" alone). Avoid low-value catalog spam.
 - Mostly natural Persian; English trade terms only when common in Iran (B2B, brand names).
-- Do NOT add "خرید" or "فروشگاه" unless essential; never append "تهاتر" to every phrase.
+- Mix lengths: include a concise direct phrase (e.g. خرید مبلمان اداری), a medium supplier phrase and a longer specific phrase. Preserve mandatory qualifiers. Never invent locations, quantities or specifications.
 - Rank by precision. Start with the concrete need plus the required model and location if supplied. Keep mandatory compatibility constraints throughout. Never invent cities, brands, certifications or models.
 - For services, target qualified providers and contractors for the exact task. Avoid shopping, price lists, tutorials and comparison queries.
 - Honour title, description, products, brief, and explicit user constraints.
@@ -211,6 +217,21 @@ Rules:
 - searchProfile and strategyHint describe the need type; follow them.
 
 When "existingQueries" is a non-empty array, output ONLY new complementary phrases not overlapping those (no paraphrase).`;
+
+/** Keep strong model phrases, filling missing lengths relative to the required subject. */
+export function balanceSearchPhrases(title: string, generated: string[], rules: string[], count: number) {
+  const size = (s: string) => normalizeFa(s).trim().split(/\s+/).length;
+  const base = size(title);
+  const pool = cleanQueries([...generated, ...rules], generated.length + rules.length);
+  if (count < 3) return pool.slice(0, count);
+  const anchors = [
+    pool.find(q => size(q) <= base + 1 && /^(خرید|سفارش) /.test(q)) ?? pool.find(q => size(q) <= base + 1),
+    pool.find(q => size(q) >= base + 2 && size(q) <= base + 3),
+    pool.find(q => size(q) >= base + 4),
+  ].filter((q): q is string => !!q);
+  const selected = new Set(cleanQueries([...anchors, ...pool], count));
+  return pool.filter(q => selected.has(q));
+}
 
 function queryGenSystem(enhanced: boolean, targetCount: number, complement: boolean): string {
   const extra = enhanced
@@ -387,8 +408,8 @@ export async function suggestQueries(
       let queries = complement && existing.length
         ? mergeComplementQueries(existing, fresh)
         : fresh;
-      if (mode === "replace" && queries.length < target) {
-        queries = mergeComplementQueries(queries, relevantFallbackQueries(r, target));
+      if (mode === "replace" && out.specific !== false) {
+        queries = balanceSearchPhrases(r.title, queries, relevantFallbackQueries(r, Math.max(7, target)), target);
       }
       queries = queries.slice(0, complement ? existing.length + target : target);
       const specific = out.specific !== false && !NOT_SEARCHABLE.has(squashKey(r.title));
@@ -439,7 +460,7 @@ export async function prepareQueries(deps: AppDeps, requestId: number, r: Reques
       const { composeInitialPhraseList, unusedPoolEntries } = await import("./phrase-pool.js");
       const { entries, model } = await unusedPoolEntries(deps, requestId, [], { model: opts.model });
       const composed = composeInitialPhraseList(entries, rules, count);
-      const queries = composed.queries.length ? composed.queries : rules;
+      const queries = composed.queries.length ? balanceSearchPhrases(r.title, composed.queries, rules, count) : rules;
       const source = composed.queries.length ? composed.source : "rule";
       return {
         queries,

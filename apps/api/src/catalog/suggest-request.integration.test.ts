@@ -153,6 +153,18 @@ describe.skipIf(!url)("request smart suggest (phase 2)", () => {
     expect(aiCalls).toBe(1);
   });
 
+  it("persists a distinct product and category despite a broad prefix match", async () => {
+    aiReply = { products: [], newProduct: { name: "جعبه پیتزا", categoryId: null },
+      newCategory: { name: "بسته بندی غذای گرم", parentId: null }, uncertain: false };
+    mockAi();
+    const first = await json(await suggest("جعبه پیتزا"));
+    expect(first.products[0].name).toBe("جعبه پیتزا");
+    expect(first.categoryId).toBeTruthy();
+    clearSuggestCacheForTests();
+    expect((await json(await suggest("جعبه پیتزا"))).products).toEqual(first.products);
+    expect(aiCalls).toBe(1);
+  });
+
   it("does not persist ambiguous proposals or malformed model output", async () => {
     mockAi();
     for (const reply of [{ products: [], uncertain: true }, { products: "oops", uncertain: false }]) {
