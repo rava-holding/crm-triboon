@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Archive, ArchiveRestore, ChevronDown, ChevronLeft, ChevronRight, ClipboardList, Inbox, Plus, Radar, Search, SquarePen, UserRoundPlus, Users, X, ListFilter, ArrowUp, ArrowDown, ArrowUpDown } from "lucide-react";
+import { Archive, ArchiveRestore, ChevronDown, ChevronLeft, ChevronRight, ClipboardList, Inbox, Plus, Search, SquarePen, UserRoundPlus, Users, X, ListFilter, ArrowUp, ArrowDown, ArrowUpDown } from "lucide-react";
 import {
   REQUEST_STATUSES, REQUEST_STATUS_LABELS, faNum, fmtDate, fmtInput, fmtShort, parseToman, formatRequestProgress, requestPrimaryHref,
   type NewRequestBody, type Priority, type Purpose, type PurposeDto, type RequestKind, PRIORITIES, PRIORITY_LABELS, type RequestItemDto, type RequestPageDto, type RequestStatus, type SupplierFiltersDto,
@@ -173,7 +173,7 @@ export default function RequestsPage() {
   };
 
   // ستون‌های جدول؛ تیک انتخاب فقط با هاور/فوکوس دیده می‌شود، مگر وقتی انتخاب فعال است یا دستگاه لمسی است
-  const cols = [canAssign && "20px", "minmax(0,1fr)", "150px", "120px", ops && "44px", ops ? "76px" : "40px"].filter(Boolean).join(" ");
+  const cols = [canAssign && "20px", "minmax(0,1fr)", "150px", "120px", ops && "44px", "40px"].filter(Boolean).join(" ");
   const showChecks = picked.size > 0 ? "opacity-100" : "opacity-0 [@media(hover:none)]:opacity-100";
   return (
     <section className="glass rounded-3xl p-4 sm:p-6" aria-labelledby="req-list-title">
@@ -337,10 +337,6 @@ export default function RequestsPage() {
                 <span className="flex shrink-0 items-center justify-end gap-1.5 transition-opacity opacity-0 focus-within:opacity-100 group-hover/row:opacity-100 max-md:opacity-100 [@media(hover:none)]:opacity-100">
                   <Link to={`/request/${r.id}`} aria-label={`پیگیری نیاز ${r.title}`} title="پیگیری نیاز"
                     className="grid size-8 place-items-center rounded-full bg-surface text-mist transition hover:bg-vio hover:text-ink"><ClipboardList size={14} /></Link>
-                  {ops && (
-                    <Link to={`/discovery?request=${r.id}`} aria-label={`کشف تأمین‌کننده برای ${r.title}`} title="کشف تأمین‌کننده"
-                      className="grid size-8 place-items-center rounded-full bg-surface text-mist transition hover:bg-mint hover:text-white"><Radar size={14} /></Link>
-                  )}
                 </span>
               </div>
             ))}

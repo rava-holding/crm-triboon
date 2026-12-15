@@ -5,7 +5,7 @@ import { useNavigate, useSearchParams, Link } from "react-router";
 import { BarChart3, ChevronDown, CircleAlert, Pencil, Bookmark, CalendarClock, Check, CheckCheck, Globe, EyeOff, ListChecks, ListPlus, Loader2, Package, Radar, RefreshCw, Search, SlidersHorizontal, Undo2, Users, Wallet, X } from "lucide-react";
 import { type DiscoveryMenuItem } from "./DiscoveryResultMenu";
 import { UnpipelineModal } from "./UnpipelineModal";
-import { PRIORITY_LABELS, stageById, isActivePipelineLead, faNum, requestInfoGap, fmtShort, formatJalali, isoToJalali, aiCriteria, compareDiscoveryByRunRank, compareDiscoveryBySalesOpportunity, defaultScoringConfig, DISCOVERY_DEFAULT_QUERY_COUNT, DISCOVERY_MAX_QUERIES, DISCOVERY_RANK_LABELS, DISCOVERY_ORIGIN_FILTER_LABEL,
+import { PRIORITY_LABELS, stageById, isActivePipelineLead, faNum, requestInfoGap, requestDiscoveryHref, fmtShort, formatJalali, isoToJalali, aiCriteria, compareDiscoveryByRunRank, compareDiscoveryBySalesOpportunity, defaultScoringConfig, DISCOVERY_DEFAULT_QUERY_COUNT, DISCOVERY_MAX_QUERIES, DISCOVERY_RANK_LABELS, DISCOVERY_ORIGIN_FILTER_LABEL,
   DEFAULT_DISCOVERY_LIVE_GROUP_SCALES,
   DISCOVERY_ORIGIN_FILTER_HINT,
   breakdownSupportsLiveScoring,
@@ -184,7 +184,7 @@ function DiscoveryFeedRow({ run, onOpen, dimmed }: { run: DiscoveryRunFeedItem; 
   );
 }
 
-export default function Discovery() {
+export default function Discovery({ lockedRequestId }: { lockedRequestId?: number }) {
   const [params, setParams] = useSearchParams();
   const qc = useQueryClient();
   const navigate = useNavigate();
@@ -206,8 +206,9 @@ export default function Discovery() {
   useEffect(() => { const t = setTimeout(() => setDebounced(q.trim()), 300); return () => clearTimeout(t); }, [q]);
 
   // فقط نیازهای باز و در جریان کشف لازم دارند
-  const requests = useQuery({ queryKey: ["requests", "picker", "active"], queryFn: () => api<RequestItemDto[]>("/requests?status=active&limit=500") });
-  const explicitRequestId = (() => { const p = params.get("request"); if (!p) return null; const n = Number(p); return n > 0 ? n : null; })();
+  const requests = useQuery({ queryKey: ["requests", "picker", "active"], queryFn: () => api<RequestItemDto[]>("/requests?status=active&limit=500"), enabled: lockedRequestId == null });
+  const urlRequestId = (() => { const p = params.get("request"); if (!p) return null; const n = Number(p); return n > 0 ? n : null; })();
+  const explicitRequestId = lockedRequestId ?? urlRequestId;
   const prepareRequestId = useRef<number | null>(null);
   if (prepareRequestId.current == null && params.get("prepare") === "1" && explicitRequestId) prepareRequestId.current = explicitRequestId;
   useEffect(() => {
@@ -616,7 +617,7 @@ export default function Discovery() {
     return base.map((x) => ({ value: String(x.id), label: x.title }));
   }, [requests.data, r]);
 
-  if (requests.isPending) {
+  if (lockedRequestId == null && requests.isPending) {
     return (
       <motion.div className="flex justify-center py-16" initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
         <Loader2 size={28} className="animate-spin text-mist" aria-label="در حال بارگذاری" />
@@ -624,7 +625,7 @@ export default function Discovery() {
     );
   }
 
-  if (requests.data?.length === 0) {
+  if (lockedRequestId == null && requests.data?.length === 0) {
     return (
       <div className="space-y-3 text-center">
         <EmptyHint icon={<Radar size={22} />} text="نیاز باز یا در جریانی برای کشف نیست؛ اول یک نیاز ثبت کنید." />
@@ -634,7 +635,7 @@ export default function Discovery() {
   }
 
   if (showFeed) {
-    const pick = (v: string) => v && setParams({ request: v }, { replace: true });
+    const pick = (v: string) => { const n = Number(v); if (n > 0) navigate(requestDiscoveryHref(n)); };
     const forcePreview = import.meta.env.DEV && params.get("feedDemo") === "1";
     const previewFeed =
       forcePreview
@@ -733,13 +734,13 @@ export default function Discovery() {
       <section className="glass rounded-2xl px-3 py-2.5 sm:px-4 sm:py-3">
         <div className="flex flex-wrap items-center gap-2 sm:gap-2.5">
           {(() => {
-            const pick = (v: string) => v && setParams({ request: v }, { replace: true });
-            const fixed = !!params.get("request") && !!r;
+            const pick = (v: string) => { const n = Number(v); if (n > 0) navigate(requestDiscoveryHref(n)); };
+            const fixed = lockedRequestId != null || (!!params.get("request") && !!r);
             return (
               <>
-                {fixed ? (
+                {lockedRequestId != null ? null : fixed ? (
                   <div className="flex min-w-0 items-center gap-2">
-                    <Link to="/discovery" className="shrink-0 text-[10px] font-black text-vio hover:underline">همهٔ کشف‌ها</Link>
+                    <Link to="/request" className="shrink-0 text-[10px] font-black text-vio hover:underline">فهرست نیازها</Link>
                     <h2 className="min-w-0 truncate text-[15px] font-black text-navy-deep sm:text-[15.5px]">{r!.title}</h2>
                   </div>
                 ) : (
@@ -762,7 +763,7 @@ export default function Discovery() {
             );
           })()}
         </div>
-        {showWorkspace && r && (
+        {showWorkspace && lockedRequestId == null && r && (
           <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-navy/6 pt-2 text-[10.5px] font-bold text-mist">
             {r.organization && <Chip tone="navy">{r.organization}</Chip>}
             {r.products.filter((p) => p.name !== r.title).map((p) => <Chip key={p.id} tone="mist">{p.name}</Chip>)}
@@ -1067,7 +1068,7 @@ export default function Discovery() {
         onDone={(target) => {
           setUnpipeLeadId(null);
           done();
-          if (target) navigate(`/discovery?request=${target.requestId}&candidate=${target.candidateId}`);
+          if (target) navigate(requestDiscoveryHref(target.requestId, { candidate: target.candidateId }));
           toast(target ? "به کشف برگشت و سوابق حفظ شد" : "از پایپ‌لاین خارج شد و سوابق حفظ شد", "success");
         }}
       />

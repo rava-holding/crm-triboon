@@ -1,14 +1,13 @@
 import { DevPanel } from "./components/DevPanel";
 import { AnimatePresence, motion } from "framer-motion";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { BrowserRouter, Link, Navigate, Route, Routes, useLocation } from "react-router";
+import { BrowserRouter, Link, Navigate, Route, Routes, useLocation, useSearchParams } from "react-router";
 import { Compass } from "lucide-react";
 import { homePath, type Permission } from "@triboon/shared";
 import { AppProvider } from "./lib/store";
 import { RequireAuth, useCan, useMe } from "./lib/auth";
 import { Shell } from "./components/Shell";
 import Dashboard from "./components/Dashboard";
-import Discovery from "./components/Discovery";
 import Pipeline, { LeadLayer } from "./components/Pipeline";
 import RequestsPage from "./pages/Requests";
 import RequestDetailPage from "./pages/RequestDetail";
@@ -51,6 +50,19 @@ function NotFound() {
   );
 }
 
+/** لینک قدیمی کشف به صفحهٔ همان نیاز می‌رود؛ بدون نیاز، به فهرست نیازها. */
+function LegacyDiscoveryRedirect() {
+  const [params] = useSearchParams();
+  const id = Number(params.get("request"));
+  if (Number.isFinite(id) && id > 0) {
+    const next = new URLSearchParams(params);
+    next.delete("request");
+    const q = next.toString();
+    return <Navigate to={`/request/${id}${q ? `?${q}` : ""}#discovery`} replace />;
+  }
+  return <Navigate to="/request" replace />;
+}
+
 function Screen() {
   const location = useLocation();
   // زیرمسیرهای تنظیمات انیمیشن صفحه را دوباره اجرا نکنند
@@ -76,7 +88,7 @@ function Screen() {
           <Route path="reports" element={<Guard perm="commissions.view"><ReportsPage /></Guard>} />
           <Route path="request" element={<Guard perm="requests.create"><RequestsPage /></Guard>} />
           <Route path="request/:id" element={<Guard perm="requests.create"><RequestDetailPage /></Guard>} />
-          <Route path="discovery" element={<Guard perm="pipeline.work"><Discovery /></Guard>} />
+          <Route path="discovery" element={<Guard perm="pipeline.work"><LegacyDiscoveryRedirect /></Guard>} />
           <Route path="pipeline" element={<Guard perm="pipeline.work"><Pipeline /></Guard>} />
           <Route path="settings/*" element={<Guard perm="mcp.use"><SettingsPage /></Guard>} />
           <Route path="*" element={<NotFound />} />

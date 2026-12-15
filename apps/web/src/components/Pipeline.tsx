@@ -14,7 +14,7 @@ import {
   AlertTriangle, Archive, Undo2, ArrowLeft, CalendarClock, Check, ChevronDown, ChevronLeft, CircleDot, Clock, Coins, ExternalLink, FileText, Gauge, GitMerge, GripVertical, Handshake, MoreHorizontal, Pencil, Plus, Trash2, UserPlus, PhoneCall, Trophy, UserRound, X, XCircle,
 } from "lucide-react";
 import {
-  LOST_REASONS, STAGES, WIN_PROBABILITIES, faNum, fmtAmountWords, fmtDate, fmtInput, addDaysIso, fmtFollowUp, fmtFollowUpCompact, fmtShort, fmtTime, fmtToman, followUpTone, parseToman, suggestAmounts, tehranIsoDate, stageById, winProbabilityInfo,
+  LOST_REASONS, STAGES, WIN_PROBABILITIES, faNum, fmtAmountWords, fmtDate, fmtInput, addDaysIso, fmtFollowUp, fmtFollowUpCompact, fmtShort, fmtTime, fmtToman, followUpTone, parseToman, suggestAmounts, tehranIsoDate, stageById, requestDiscoveryHref, winProbabilityInfo,
   type ActiveStageId, type BoardDto, type CallOutcome, type DealDto, type LeadCardDto, type RequestItemDto, type StageId,
 } from "@triboon/shared";
 import { api, ApiError } from "../lib/api";
@@ -452,7 +452,7 @@ export default function Pipeline() {
           const id = archiveLeadId;
           setArchiveLeadId(null);
           invalidate(qc, id ?? undefined);
-          if (target) navigate(`/discovery?request=${target.requestId}&candidate=${target.candidateId}`);
+          if (target) navigate(requestDiscoveryHref(target.requestId, { candidate: target.candidateId }));
           toast(target ? "به کشف برگشت و سوابق حفظ شد" : "سرنخ بایگانی شد", "success");
         }}
       />
@@ -1023,7 +1023,7 @@ function LeadDrawer({ leadId }: { leadId: string }) {
                 setReturnOpen(false);
                 setOpenLead(null);
                 inv();
-                if (target) navigate(`/discovery?request=${target.requestId}&candidate=${target.candidateId}`);
+                if (target) navigate(requestDiscoveryHref(target.requestId, { candidate: target.candidateId }));
                 toast(target ? "به کشف برگشت و سوابق حفظ شد" : "سرنخ بایگانی شد", "success");
               }} />
           </section>

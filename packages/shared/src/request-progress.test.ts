@@ -15,7 +15,7 @@ describe("request progress", () => {
   it("252-like: 15 pending → پیشنهاد + مسیر کشف", () => {
     const r = base({ id: 252, discovery: { pendingCandidates: 15, discoveryRunning: false, discoveryCompleted: true } });
     expect(formatRequestProgress(r).label).toBe("۱۵ پیشنهاد در انتظار بررسی");
-    expect(requestPrimaryHref(r)).toBe("/discovery?request=252");
+    expect(requestPrimaryHref(r)).toBe("/request/252#discovery");
   });
 
   it("251-like: 7 pending", () => {
@@ -26,7 +26,7 @@ describe("request progress", () => {
   it("running discovery", () => {
     const r = base({ discovery: { pendingCandidates: 0, discoveryRunning: true, discoveryCompleted: false } });
     expect(formatRequestProgress(r).label).toBe("در حال کشف");
-    expect(requestPrimaryHref(r)).toContain("/discovery");
+    expect(requestPrimaryHref(r)).toBe("/request/1#discovery");
   });
 
   it("no discovery yet", () => {
