@@ -94,7 +94,7 @@ export const jobDeadlineMs = () => Number(process.env.JOB_DEADLINE_MS ?? JOB_DEA
 /** مهلت هر منبع؛ منبع کند فقط خودش قطع می‌شود و بقیه ادامه می‌دهند */
 // در تست با DISCOVERY_SOURCE_MS کوتاه می‌شود
 const sourceDeadlineMs = () => Number(process.env.DISCOVERY_SOURCE_MS ?? 3 * 60_000);
-const aiSourceDeadlineMs = () => Number(process.env.DISCOVERY_SOURCE_MS ?? 4 * 60_000);
+
 /** هر نمونهٔ سرور حداکثر این‌قدر کشف را هم‌زمان اجرا می‌کند */
 const MAX_LOCAL_JOBS = 2;
 /** بودجهٔ سخت: اگر هزینهٔ واقعی از سقف تأییدشده (acceptedUsd) یا برآورد گذشت، مرحله‌های هوشمند باقی‌مانده اجرا نمی‌شوند */
@@ -312,7 +312,7 @@ function raceAbort<T>(signal: AbortSignal, p: Promise<T>): Promise<T> {
   });
 }
 
-interface SourceTask { key: string; group: string; label: string; timeoutMs: number; run: (signal: AbortSignal, onCost: (usd: number) => void) => Promise<FoundShop[]> }
+interface SourceTask { key: string; group: string; label: string; timeoutMs: number | null; run: (signal: AbortSignal, onCost: (usd: number) => void) => Promise<FoundShop[]> }
 type Checkpoint = { sources?: Record<string, { found: FoundShop[]; ms: number }>; adaptive?: AdaptiveCheckpoint };
 
 async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
@@ -567,7 +567,7 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
     if (!phrases.includes(phrase)) tracker.setRunContext({ ...tracker.p.runContext, aiSearch: { phrases: [...phrases, phrase] } });
   };
   const aiTask = (m: string): SourceTask => ({
-    key: `ai:${m}`, group: "ai", label: `هوش مصنوعی «${m}»`, timeoutMs: aiSourceDeadlineMs(),
+    key: `ai:${m}`, group: "ai", label: `هوش مصنوعی «${m}»`, timeoutMs: null,
     run: (sig, onCost) => searchWithAiModel(deps, m, aiNeed!, aiQueries, requestId, log, {
       signal: sig, jobId, onCost, webResults: src.webResults, resultTarget: Math.max(saveTarget, 1),
       knownDomains, onPhrase: trackAiPhrase, onShops: (shops) => showLive(shops, `ai:${m}`),
@@ -691,12 +691,13 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
     const saved = checkpointed[t.key];
     if (saved) { outcomes.set(t.key, null); log(`${t.label}: نتیجهٔ اجرای قبلی استفاده شد (${faNum(saved.found.length)} فروشگاه)`); await tick(t, saved.found); return saved.found; }
     const t0 = Date.now();
-    const sig = AbortSignal.any([signal, AbortSignal.timeout(t.timeoutMs)]);
+    // AI owns its phrase deadlines so completed hits survive a slow sibling.
+    const sig = t.timeoutMs == null ? signal : AbortSignal.any([signal, AbortSignal.timeout(t.timeoutMs)]);
     let found: FoundShop[] = [], error: string | null = null, cost = 0;
     try { found = await raceAbort(sig, t.run(sig, (usd) => { cost += usd; })); }
     catch (e) {
       if (signal.aborted) throw signal.reason; // لغو یا مهلت کلِ کشف
-      error = sig.aborted ? `مهلت منبع تمام شد (${faNum(Math.round(t.timeoutMs / 60_000))} دقیقه)` : e instanceof Error ? e.message : "خطا";
+      error = sig.aborted && t.timeoutMs != null ? `مهلت منبع تمام شد (${faNum(Math.round(t.timeoutMs / 1000))} ثانیه)` : e instanceof Error ? e.message : "خطا";
       log(`${t.label}: ${error}`);
     }
     const ms = Date.now() - t0;
@@ -738,11 +739,7 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   }
   if (runAiTasks) {
     tracker.detail("search", "بررسی پیشنهادهای جست‌وجوی هوش مصنوعی");
-    if (googleLive) log("نتایج Serper/Google آماده است؛ جست‌وجوی هوش مصنوعی با مهلت محدود ادامه می‌یابد");
-    const aiCapMs = googleLive
-      ? Number(process.env.DISCOVERY_AI_AFTER_GOOGLE_MS ?? 45_000)
-      : aiSourceDeadlineMs();
-    for (const t of aiTasksList) t.timeoutMs = Math.min(t.timeoutMs, aiCapMs);
+    if (googleLive) log("نتایج گوگل آماده است؛ جست‌وجوی هوش مصنوعی برای تکمیل نتایج ادامه دارد");
     collect(await Promise.allSettled(aiTasksList.map(runTask)));
   }
   const aiTasks = tasks.filter((t) => t.group === "ai");
@@ -1458,6 +1455,7 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
     }
   }
 
+  const recoveredModels = new Set<string>();
   const supplementRoundLimit = () => Math.min(supplementMax, suggestedSupplementRounds(requestedTotal, Math.max(0, saveTarget - savedCount)));
   if (savedCount > 0 && saveTarget > savedCount && tracker.p.stages.save.state === "active") {
     tracker.pulse("save", savedCount, saveTarget, `تکمیل سهمیه · حداکثر ${faNum(supplementRoundLimit())} دور جست‌وجو`);
@@ -1612,14 +1610,21 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
     if (src.ai && aiNeed && !(await overBudget())) {
       try {
         const pv = (await aiConfig(deps))?.provider;
-        // Don't spend another supplemental round on an already failed source.
-        const models = (pv ? [providerModel(pv, "search")] : src.aiModels)
-          .filter(model => !outcomes.get(`ai:${model}`));
-        const m = models[(supplementRound - 1) % models.length];
+        const configured = pv ? [providerModel(pv, "search")] : src.aiModels;
+        const healthy = configured.filter(model => !outcomes.get(`ai:${model}`));
+        // Prefer responsive models. Only give a timed-out model a new phrase when
+        // no healthy alternative exists, once per run and within the approved budget.
+        const m = healthy.length ? healthy[(supplementRound - 1) % healthy.length]
+          : configured.find(model => !recoveredModels.has(model)
+            && /مهلت|زمان مجاز|timed? ?out/i.test(outcomes.get(`ai:${model}`) ?? ""));
+        if (m && !healthy.length) {
+          recoveredModels.add(m);
+          log(`جست‌وجوی تکمیلی «${m}» با عبارت جدید پس از تأخیر منبع`);
+        }
         if (m) {
           extraFound.push(
             ...await searchWithAiModel(deps, m, aiNeed, [q], requestId, log, {
-              signal: AbortSignal.any([signal, AbortSignal.timeout(aiSourceDeadlineMs())]), jobId, webResults: src.webResults, resultTarget: gap, knownDomains: [...knownLive],
+              signal, jobId, webResults: src.webResults, resultTarget: gap, knownDomains: [...knownLive],
             }),
           );
         }

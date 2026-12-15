@@ -51,6 +51,23 @@ describe("AI source selection", () => {
     expect(chat).not.toHaveBeenCalled();
   });
 
+  it("finishes later waves even after the former 45s and 90s cutoffs", async () => {
+    vi.useFakeTimers();
+    chat.mockImplementation(() => new Promise(resolve => setTimeout(() => resolve(response), 61_000)));
+    const search = searchWithAiModel(deps, "test", need, phrases, 1, vi.fn());
+    await vi.advanceTimersByTimeAsync(123_000);
+    expect((await search)[0]?.queries?.length).toBe(phrases.length);
+    expect(chat).toHaveBeenCalledTimes(phrases.length);
+  });
+
+  it("keeps other results when one request stalls indefinitely", async () => {
+    vi.useFakeTimers();
+    chat.mockImplementationOnce(() => new Promise(() => {})).mockResolvedValue(response);
+    const search = searchWithAiModel(deps, "test", need, phrases, 1, vi.fn());
+    await vi.advanceTimersByTimeAsync(211_000);
+    expect((await search)[0]?.queries?.length).toBe(phrases.length - 1);
+  });
+
   it("retains completed work and does not issue queued requests after the time limit", async () => {
     vi.useFakeTimers();
     vi.stubEnv("DISCOVERY_AI_BUDGET_MS", "500");

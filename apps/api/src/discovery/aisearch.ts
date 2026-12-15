@@ -17,12 +17,17 @@ export const maxShopsFor = (webResults: number) => Math.min(60, Math.max(15, Mat
 const PHRASE_PARALLEL = 4;
 /** سرویس‌های سازگار با OpenAI (مثل starimg) با چند وب‌سرچ هم‌زمان کند می‌شوند و بالای ~۶۰ ثانیه اتصال را می‌برند؛ پس کم‌تر هم‌زمان و با مهلت بلندتر */
 const PROVIDER_PARALLEL = 2;
-const PROVIDER_BUDGET_MS = () => Number(process.env.DISCOVERY_PROVIDER_AI_BUDGET_MS ?? 120_000);
+
 const PROVIDER_CALL_MS = () => Number(process.env.DISCOVERY_PROVIDER_AI_CALL_MS ?? 75_000);
 /** سقف عبارت‌هایی که هر مدل جست‌وجو می‌کند؛ هر عبارت یک پرسش جدا با وب‌سرچ (هزینهٔ دلاری) است. */
 export const AI_MAX_PHRASES = 8;
-/** بودجهٔ زمانی کل جست‌وجوی یک مدل؛ عبارتی که تا آن موقع جواب نداد رها می‌شود و نتیجهٔ بقیه می‌ماند */
-const aiBudgetMs = () => Number(process.env.DISCOVERY_AI_BUDGET_MS ?? 90_000);
+// A batch can require multiple waves. Only explicit operator limits apply to the entire batch.
+function batchDeadline(provider: boolean) {
+  const limits = [process.env.DISCOVERY_SOURCE_MS,
+    (provider && process.env.DISCOVERY_PROVIDER_AI_BUDGET_MS) || process.env.DISCOVERY_AI_BUDGET_MS]
+    .map(Number).filter(n => Number.isSafeInteger(n) && n > 0 && n <= 2147483647);
+  return limits.length ? Math.min(...limits) : null;
+}
 const raceAbort = <T,>(signal: AbortSignal, p: Promise<T>) => new Promise<T>((resolve, reject) => {
   if (signal.aborted) return reject(signal.reason);
   const on = () => reject(signal.reason);
@@ -92,13 +97,19 @@ export async function searchWithAiModel(deps: AppDeps, model: string, need: Need
   const next = { i: 0 };
   const viaProvider = !!(await aiConfig(deps))?.provider;
   const budget = new AbortController();
-  const timer = setTimeout(() => budget.abort(new AiError("مهلت جست‌وجوی این عبارت تمام شد")), viaProvider ? Math.max(aiBudgetMs(), PROVIDER_BUDGET_MS()) : aiBudgetMs());
+  const limit = batchDeadline(viaProvider);
+  const timer = limit == null ? undefined : setTimeout(() => budget.abort(new AiError("مهلت منبع تمام شد")), limit);
   const sig = extra.signal ? AbortSignal.any([extra.signal, budget.signal]) : budget.signal;
   const worker = async () => {
     while (!sig.aborted && next.i < phrases.length) {
       const mine = phrases[next.i++];
+      const phrase = new AbortController();
+      const phraseSignal = AbortSignal.any([sig, phrase.signal]);
+      // Also bound stalled response bodies and verification, without aborting later phrases.
+      const watchdog = setTimeout(() => phrase.abort(new AiError("مهلت جست‌وجوی عبارت تمام شد")),
+        (viaProvider ? PROVIDER_CALL_MS() : 75_000) * 2 + 60_000);
       try {
-        const out = await raceAbort(sig, searchOnce(deps, model, need, mine, requestId, log, { ...extra, signal: sig, webResults, viaProvider, excluded, promptDomains }));
+        const out = await raceAbort(phraseSignal, searchOnce(deps, model, need, mine, requestId, log, { ...extra, signal: phraseSignal, webResults, viaProvider, excluded, promptDomains }));
         try { extra.onShops?.(out); } catch { /* نمایش زنده نباید جست‌وجو را بشکند */ }
         for (const h of out) {
           const tagged = mine[0] ? `«${mine[0]}»: ${h.evidence}` : h.evidence;
@@ -114,12 +125,13 @@ export async function searchWithAiModel(deps: AppDeps, model: string, need: Need
         if (extra.signal?.aborted) throw e;
         failed++; firstError ??= e;
         if (phrases.length > 1) log(`هوش مصنوعی «${model}»${mine[0] ? ` برای «${mine[0]}»` : ""}: ${e instanceof Error ? e.message : "خطا"}`);
-      }
+      } finally { clearTimeout(watchdog); }
     }
   };
   try { await Promise.all(Array.from({ length: Math.min(viaProvider ? PROVIDER_PARALLEL : PHRASE_PARALLEL, phrases.length) }, worker)); } finally { clearTimeout(timer); }
   extra.signal?.throwIfAborted();
   if (budget.signal.aborted && merged.size) log(`هوش مصنوعی «${model}»: مهلت زمانی تمام شد؛ نتیجهٔ عبارت‌های تمام‌شده (${faNum(merged.size)} دامنه) نگه داشته شد`);
+  if (budget.signal.aborted && !merged.size) throw budget.signal.reason;
   if (failed === next.i) throw firstError instanceof Error ? firstError : new AiError("جست‌وجو ناموفق بود");
   if (phrases.length > 1) log(`هوش مصنوعی «${model}»: جمعاً ${faNum(merged.size)} دامنهٔ یکتا از ${faNum(next.i - failed)} جست‌وجوی جدا (${faNum(webResults)} نتیجهٔ وب برای هر کدام)`);
   return [...merged.values()];
