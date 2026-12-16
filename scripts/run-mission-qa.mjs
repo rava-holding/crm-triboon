@@ -64,12 +64,12 @@ const MAP = {
   6: { file: "src/discovery/search-billing.test.ts", pattern: "HTTP 500", note: "5xx billable" },
   7: { file: "src/discovery/search-billing.test.ts", pattern: "timeout", note: "timeout hold" },
   8: { file: "src/discovery/websearch-billing.test.ts", pattern: "HTTP 502", note: "retry شبکه" },
-  9: { file: "src/discovery/search-billing.test.ts", pattern: "failure before dispatch", note: "release" },
+  9: { file: "src/discovery/search-billing.test.ts", pattern: "releases when not dispatched", note: "release" },
   10: { file: "src/discovery/seo-phase2b.test.ts", pattern: "dedupe", note: "cache hit search" },
-  11: { file: "src/discovery/offpage-scale-benchmark.integration.test.ts", pattern: "partial-media", note: "integration" },
-  12: { file: "src/discovery/offpage-scale-benchmark.integration.test.ts", pattern: "partial-media", note: "integration" },
+  11: { file: "src/discovery/offpage-scale-benchmark.integration.test.ts", pattern: "error scenario partial-media", benchLabel: "partial-media", note: "integration" },
+  12: { file: "src/discovery/offpage-scale-benchmark.integration.test.ts", pattern: "error scenario partial-media", benchLabel: "partial-media", note: "partial ok report" },
   13: { file: "packages/shared/src/seo-offpage-adaptive.test.ts", pattern: "buckets backlink", note: "zero vs valid" },
-  14: { file: "src/discovery/offpage-scale-benchmark.integration.test.ts", pattern: "http-400", note: "integration" },
+  14: { file: "src/discovery/offpage-scale-benchmark.integration.test.ts", pattern: "error scenario http-400", benchLabel: "http-400", note: "integration" },
   15: { file: "packages/shared/src/seo-offpage-adaptive.test.ts", pattern: "buckets backlink", note: "backlink bucket" },
   16: { file: "packages/shared/src/scoring.ts", note: "NOT IMPLEMENTED unit — scoring heuristics", blocked: true },
   17: { file: "packages/shared/src/seo-offpage-adaptive.test.ts", pattern: "reportage", note: "reportage bucket" },
@@ -92,14 +92,14 @@ const MAP = {
   34: { note: "BLOCKED UI cancel", blocked: true },
   35: { note: "BLOCKED", blocked: true },
   36: { file: "src/discovery/search-billing.test.ts", pattern: "HTTP 400 after dispatch", note: "finalize 0" },
-  37: { file: "src/discovery/search-billing.test.ts", pattern: "release_before_dispatch", note: "release" },
+  37: { file: "src/discovery/search-billing.test.ts", pattern: "releases when not dispatched", note: "release" },
   38: { file: "src/discovery/websearch-billing.test.ts", pattern: "HTTP 400", note: "no double" },
   39: { file: "src/discovery/websearch-retry.test.ts", pattern: "5xx", note: "job_id stable in meta" },
-  40: { file: "src/discovery/search-cost-plan.test.ts", pattern: "plannedSearchCredits", note: "cost plan" },
+  40: { file: "src/discovery/search-cost-plan.test.ts", pattern: "smart mode", note: "cost plan" },
   41: { file: "src/discovery/search-cost-plan.test.ts", note: "budget cap", blocked: true },
   42: { note: "BLOCKED race", blocked: true },
   43: { file: "src/discovery/seo-phase2b.test.ts", pattern: "dedupe", note: "cache credits 0" },
-  44: { file: "src/discovery/search-billing.test.ts", pattern: "hold_reconciliation", note: "429/timeout" },
+  44: { file: "src/discovery/search-billing.test.ts", pattern: "HTTP 429 holds", note: "429/timeout" },
   45: { note: "script reconcile dry-run only", blocked: true },
   46: { file: "src/discovery/catalog-anchor.test.ts", pattern: "catalog anchor", note: "CRM anchor" },
   47: { file: "src/discovery/candidate-enrichment.integration.test.ts", pattern: "enrichment", note: "re-research path" },
@@ -118,7 +118,7 @@ const MAP = {
   60: { file: "src/discovery/offpage-score.ts", note: "rescore", blocked: true },
   61: { file: "packages/shared/src/offpage-seo-ui.test.ts", pattern: "green-light", note: "seo aggregate ui" },
   62: { note: "BLOCKED", blocked: true },
-  63: { file: "packages/shared/src/normalize-choices.test.ts", pattern: "مبل", note: "ambiguity" },
+  63: { file: "packages/shared/src/normalize-choices.test.ts", pattern: "expands vague", note: "ambiguity" },
   64: { file: "src/discovery-result-hide.test.ts", pattern: "hide", note: "content-only hide" },
   65: { file: "src/migration-0074.test.ts", pattern: "migration 0074", note: "migration suite" },
   66: { file: "src/migration-0074-runner.test.ts", pattern: "soft-delete", note: "0073 column" },
@@ -137,12 +137,66 @@ function runVitest(mapFile, pattern) {
   const file = mapFile.startsWith("packages/")
     ? mapFile.replace("packages/shared/", "")
     : mapFile;
-  const args = ["exec", "vitest", "run", file, ...(pattern ? ["-t", pattern] : [])];
-  const r = spawnSync("pnpm", args, { cwd, env: { ...process.env, TEST_DATABASE_URL: url }, encoding: "utf8" });
+  const args = ["exec", "vitest", "run", file, "--passWithNoTests", "false", ...(pattern ? ["-t", pattern] : [])];
+  const env = { ...process.env, TEST_DATABASE_URL: url };
+  delete env.BENCHMARK_REPORT_PATH;
+  const r = spawnSync("pnpm", args, { cwd, env, encoding: "utf8" });
   const out = (r.stdout ?? "") + (r.stderr ?? "");
-  const skipped = /Tests\s+.*skipped/i.test(out) && !/Tests\s+.*passed/i.test(out);
-  const pass = r.status === 0 && !skipped;
-  return { pass, exit: r.status, log: out.slice(-4000) };
+  const m = out.match(/Tests\s+(?:(\d+)\s+failed\s+\|\s+)?(?:(\d+)\s+skipped\s+\|\s+)?(\d+)\s+passed/);
+  const failed = m ? Number(m[1] ?? 0) : r.status !== 0 ? 1 : 0;
+  const skippedN = m ? Number(m[2] ?? 0) : 0;
+  const passedN = m ? Number(m[3] ?? 0) : 0;
+  const allSkipped = r.status === 0 && passedN === 0 && skippedN > 0;
+  const pass = r.status === 0 && passedN > 0 && failed === 0 && !allSkipped;
+  return { pass, exit: r.status, log: out.slice(-4000), skippedN, passedN, failed, allSkipped };
+}
+
+function validateBenchmarkData(data) {
+  const runs = data?.runs ?? [];
+  const scale = runs.filter((r) => /^scale-\d+-w\d+/.test(r.label ?? ""));
+  if (scale.length < 12) return { ok: false, reason: `فقط ${scale.length} اجرای scale (نیاز ۱۲)` };
+  for (const r of scale) {
+    if (r.queueRemaining !== 0) return { ok: false, reason: `صف باقی‌مانده در ${r.label}` };
+    if (!(r.wallMs > 0)) return { ok: false, reason: `بدون wallMs در ${r.label}` };
+  }
+  const agg = {
+    scaleRuns: scale.length,
+    wallMsTotal: scale.reduce((s, r) => s + (r.wallMs ?? 0), 0),
+    wallMsMax: Math.max(...scale.map((r) => r.wallMs ?? 0)),
+    maxConcurrencyMax: Math.max(...runs.map((r) => r.maxConcurrency ?? 0)),
+    mockRequestsTotal: runs.reduce((s, r) => s + (r.mockProviderRequests ?? 0), 0),
+    orphanReservationsMax: Math.max(...runs.map((r) => r.orphanReservations ?? 0)),
+    duplicateOpsMax: Math.max(...runs.map((r) => r.duplicateOps ?? 0)),
+    successTotal: runs.reduce((s, r) => s + (r.success ?? 0), 0),
+    failedTotal: runs.reduce((s, r) => s + (r.failed ?? 0), 0),
+    partialTotal: runs.reduce((s, r) => s + (r.partial ?? 0), 0),
+  };
+  return { ok: true, agg, runs };
+}
+
+function validateBenchmarkReport(p) {
+  if (!existsSync(p)) return { ok: false, reason: "فایل benchmark موجود نیست" };
+  try {
+    return validateBenchmarkData(JSON.parse(readFileSync(p, "utf8")));
+  } catch {
+    return { ok: false, reason: "JSON نامعتبر" };
+  }
+}
+
+function benchErrorScenarioPass(runs, label, id) {
+  const r = runs.find((x) => x.label === label);
+  if (!r) return { pass: false, detail: `run ${label} در گزارش نیست` };
+  if (r.queueRemaining !== 0) return { pass: false, detail: "صف باقی‌مانده" };
+  if (label === "http-400") {
+    if (!(r.mockProviderRequests > 0) || r.computedCostUsd !== 0) return { pass: false, detail: "billing 400" };
+    return { pass: true, detail: "cost=0" };
+  }
+  if (label === "partial-media") {
+    if (!(r.mockProviderRequests > 0)) return { pass: false, detail: "بدون درخواست mock" };
+    if (id === 12 && !(r.success > 0 || r.partial > 0)) return { pass: false, detail: "بدون گزارش جزئی موفق" };
+    return { pass: true, detail: `success=${r.success} partial=${r.partial}` };
+  }
+  return { pass: true, detail: label };
 }
 
 const capModel = spawnSync("pnpm", ["--filter", "@triboon/api", "exec", "vitest", "run", "src/discovery/offpage-scale-benchmark.test.ts"], {
@@ -151,6 +205,13 @@ const capModel = spawnSync("pnpm", ["--filter", "@triboon/api", "exec", "vitest"
 const capPass = capModel.status === 0;
 
 const benchPath = process.env.BENCHMARK_REPORT_PATH ?? join(outDir, "offpage-benchmark-integration.json");
+let benchSnapshot = { runs: [] };
+if (existsSync(benchPath)) {
+  try {
+    benchSnapshot = JSON.parse(readFileSync(benchPath, "utf8"));
+  } catch { /* */ }
+}
+const benchRunsForGate = benchSnapshot.runs ?? [];
 let benchPass = false;
 if (process.env.SKIP_BENCH_IN_QA !== "1") {
   const bench = spawnSync("pnpm", ["--filter", "@triboon/api", "exec", "vitest", "run", "src/discovery/offpage-scale-benchmark.integration.test.ts"], {
@@ -159,8 +220,18 @@ if (process.env.SKIP_BENCH_IN_QA !== "1") {
   });
   benchPass = bench.status === 0;
   writeFileSync(join(outDir, "benchmark-integration.log"), (bench.stdout ?? "") + (bench.stderr ?? ""));
-} else if (existsSync(benchPath)) {
-  benchPass = true;
+} else {
+  const v = validateBenchmarkData(benchSnapshot);
+  benchPass = v.ok;
+  if (!v.ok) writeFileSync(join(outDir, "benchmark-validation-error.txt"), v.reason ?? "unknown");
+}
+const benchMeta = validateBenchmarkData(benchSnapshot);
+
+const vitestCache = new Map();
+function runCached(file, pattern) {
+  const key = `${file}::${pattern ?? "*"}`;
+  if (!vitestCache.has(key)) vitestCache.set(key, runVitest(file, pattern));
+  return vitestCache.get(key);
 }
 
 const scenarios = [];
@@ -181,33 +252,52 @@ for (let id = 1; id <= 72; id++) {
     assertion = "queueRemaining=0, wallMs>0";
     result = benchPass ? "integration benchmark green" : "benchmark failed";
   } else if (id === 20) {
-    status = capPass && benchPass ? "PASS" : "FAIL";
+    const hasScale = benchRunsForGate.some((r) => /^scale-15-w/.test(r.label ?? ""));
+    const execOk = process.env.SKIP_BENCH_IN_QA === "1" ? benchPass && hasScale : benchPass;
+    status = capPass && execOk ? "PASS" : "FAIL";
     testFile = "offpage-scale-benchmark.test.ts + integration";
     assertion = "capacity model + execution";
+    result = execOk ? "capacity + scale-15 در گزارش" : "benchmark/capacity";
+  } else if (m.benchLabel && process.env.SKIP_BENCH_IN_QA === "1" && benchMeta.ok) {
+    const b = benchErrorScenarioPass(benchRunsForGate, m.benchLabel, id);
+    status = b.pass ? "PASS" : "FAIL";
+    testFile = "offpage-benchmark-integration.json";
+    testName = m.benchLabel;
+    assertion = m.note ?? "";
+    result = b.detail;
   } else if (m.file?.endsWith(".ts") && !m.file.includes("/") && m.note?.includes("BLOCKED")) {
     status = "BLOCKED";
   } else if (m.file && m.file.endsWith(".test.ts")) {
     const needsDb = /integration|migration|catalog-anchor|main-preservation|discovery-result-hide/.test(m.file);
     if (needsDb && !url) status = "FAIL";
     else {
-      const v = runVitest(m.file, m.pattern);
-      status = v.pass ? "PASS" : v.exit === 0 && /skipped/i.test(v.log) ? "SKIPPED" : "FAIL";
+      const v = runCached(m.file, m.pattern);
+      if (v.allSkipped || (v.passedN === 0 && v.skippedN > 0)) status = "SKIPPED";
+      else status = v.pass ? "PASS" : "FAIL";
       result = v.log.split("\n").slice(-8).join("\n");
     }
   } else if (m.blocked === false) {
     status = "NOT IMPLEMENTED";
   }
 
-  if (status === "SKIPPED") status = "FAIL";
   scenarios.push({ id, title, status, testFile, testName, assertion, result });
 }
 
-const anyFail = scenarios.some((s) => s.status === "FAIL") || !benchPass;
+const counts = { PASS: 0, FAIL: 0, SKIPPED: 0, BLOCKED: 0, NOT_IMPLEMENTED: 0 };
+for (const s of scenarios) {
+  const k = s.status === "NOT IMPLEMENTED" ? "NOT_IMPLEMENTED" : s.status;
+  counts[k] = (counts[k] ?? 0) + 1;
+}
+const requiredFail = scenarios.some((s) => s.status === "FAIL" || s.status === "SKIPPED");
+const releaseGatePass = !requiredFail && benchPass && capPass;
+const anyFail = process.env.RELEASE_GATE === "1" ? !releaseGatePass : requiredFail || !benchPass;
 const report = {
   startedAt: new Date().toISOString(),
   testDatabaseUrl: url.replace(/:[^:@]+@/, ":****@"),
   capacityModelPass: capPass,
   benchmarkIntegrationPass: benchPass,
+  benchmarkValidation: benchMeta.ok ? benchMeta.agg : { error: benchMeta.reason },
+  scenarioCounts: counts,
   overall: anyFail ? "FAIL" : "PASS",
   scenarios,
 };
