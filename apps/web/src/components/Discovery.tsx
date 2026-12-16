@@ -1,4 +1,4 @@
-import { OffpageProgress, pollOffpage, scanCards, type ScanFilter } from "./OffpageProgress";
+import { pollOffpage, scanCards, type ScanFilter } from "./OffpageProgress";
 import { liveOffpageProgress, offpageScanEffectiveStatus, offpageSummary } from "@triboon/shared";
 import { BatchDiscoveryActions } from "./BatchDiscoveryActions";
 import { motion } from "framer-motion";
@@ -917,11 +917,6 @@ export default function Discovery({ lockedRequestId, stageDock = null, tools = n
             profileId={eff.profile?.id ?? null}
             overrides={overrides}
             q={web}
-            onScanFilter={filter => {
-              setOriginFilter("all");
-              setScanFilter(filter);
-              requestAnimationFrame(() => document.getElementById("discovery-results")?.scrollIntoView({ block: "start" }));
-            }}
             jobHistory={web.data?.jobHistory ?? []}
             activeOwners={web.data?.activeOwners ?? []}
             selectedJobId={jobFilter}
@@ -1398,7 +1393,7 @@ function WebDiscovery({
   autoPrepare = false,
   profileId,
   overrides,
-  q, onScanFilter,
+  q,
   jobHistory = [],
   activeOwners = [],
   selectedJobId = null,
@@ -1414,7 +1409,6 @@ function WebDiscovery({
   profileId: number | null;
   overrides: ScoringOverrides;
   q: UseQueryResult<WebState>;
-  onScanFilter: (filter: ScanFilter) => void;
   jobHistory?: WebState["jobHistory"];
   activeOwners?: WebState["activeOwners"];
   selectedJobId?: number | null;
@@ -1873,7 +1867,6 @@ function WebDiscovery({
           <button type="button" onClick={() => cancelTask.mutate()} disabled={cancelTask.isPending} className="shrink-0 px-2 py-1.5 text-[11px] font-black text-rose-deep">{waiting ? "لغو وظیفه" : "لغو"}</button>
         )}
       </header>
-      {!demoJob && q.data && <OffpageProgress data={q.data} requestId={requestId} jobId={selectedJobId} onFilter={onScanFilter} />}
       <DiscoveryHistoryPanel
         history={jobHistory ?? []}
         activeOwners={activeOwners ?? []}

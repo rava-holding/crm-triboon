@@ -6,8 +6,6 @@ import { useConfirm } from "../ConfirmDialog";
 import { api } from "../../lib/api";
 import { useApp } from "../../lib/store";
 import type { WebCandidateView } from "./SupplierIntelligenceProfile";
-import { OffpageProvidersPanel } from "../OffpageProvidersPanel";
-
 type Sample = NonNullable<SeoFacts["samples"]>[number];
 const date = (value?: string | null) => value && Number.isFinite(Date.parse(value))
   ? new Date(value).toLocaleDateString("fa-IR") : "تاریخ نامشخص";
@@ -25,10 +23,10 @@ function linkLabel(url: string, title?: string | null) {
 }
 
 export function SeoMetrics({ entries }: { entries: [string, string | number | undefined | null][] }) {
-  return <dl className="mt-3 grid grid-cols-2 gap-2 sm:flex">
-    {entries.map(([label, value]) => <div key={label} className="min-w-0 flex-1 rounded-xl bg-surface px-3 py-2.5">
-      <dt className="text-[11px] font-bold text-mist">{label}</dt>
-      <dd className="mt-1 text-sm font-black text-navy-deep">{typeof value === "number" ? faNum(value) : value ?? "—"}</dd>
+  return <dl className="mt-2 grid grid-cols-2 gap-1.5 sm:flex">
+    {entries.map(([label, value]) => <div key={label} className="min-w-0 flex-1 rounded-lg border border-navy/10 bg-surface/50 px-2 py-1.5">
+      <dt className="text-[10px] font-semibold text-mist">{label}</dt>
+      <dd className="mt-0.5 text-xs font-bold text-navy-deep">{typeof value === "number" ? faNum(value) : value ?? "—"}</dd>
     </div>)}
   </dl>;
 }
@@ -99,7 +97,6 @@ export function ExternalReview({ web, requestId }: {web: WebCandidateView; reque
     </p> : issue && <p role="alert" className="rounded-xl bg-gold/10 px-3 py-2 font-bold text-gold-deep">
       {scan?.reason || web.seoNote || "پوشش بررسی ناقص است."} {scan?.status === "failed" && c && "اطلاعات زیر مربوط به بررسی قبلی است."}
     </p>}
-    {f?.offpageProviders && <OffpageProvidersPanel facts={f} />}
     {f?.referringHosts != null && <>
       <SeoMetrics entries={[["رسانهٔ لینک‌دهنده", f.referringHosts], ["رسانهٔ رپورتاژ", f.reportageHosts],
         [c ? "صفحهٔ رپورتاژ" : "نمونهٔ رپورتاژ", ads.length], ["انتشار در ۹۰ روز", dates.length ? recent : null]]}/>
@@ -116,9 +113,9 @@ export function ExternalReview({ web, requestId }: {web: WebCandidateView; reque
     {!!f?.previousSamples?.length && <details><summary className="cursor-pointer font-bold text-mist">شواهد قبلی خارج از شمارش فعلی ({faNum(f.previousSamples.length)})</summary>
       <ul>{f.previousSamples.map(item => <Publication key={item.url} item={item}/>)}</ul></details>}
     {requestId && !pending && (
-      <button type="button" className="inline-flex min-h-10 items-center gap-2 rounded-xl bg-vio/10 px-3 font-bold text-vio hover:bg-vio/20 disabled:opacity-60"
+      <button type="button" className="inline-flex items-center gap-1 rounded-lg border border-navy/10 px-2 py-1 text-[11px] font-semibold text-mist transition hover:border-navy/20 hover:text-vio disabled:opacity-60"
         disabled={sending} onClick={() => void submit()}>
-        <RefreshCw size={14} className={sending ? "animate-spin motion-reduce:animate-none" : ""} />
+        <RefreshCw size={12} className={sending ? "animate-spin motion-reduce:animate-none" : ""} />
         {issue ? "تلاش مجدد" : "به‌روزرسانی شواهد"}
       </button>
     )}
