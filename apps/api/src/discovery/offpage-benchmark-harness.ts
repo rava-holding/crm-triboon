@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { sql, eq } from "drizzle-orm";
+import { sql } from "drizzle-orm";
 import type { AppDeps } from "../context";
 import type { Db } from "../db/client";
 import { runMigrations } from "../db/migrate";
@@ -9,8 +9,6 @@ import {
   barterRequests,
   discoveryCandidates,
   discoveryJobs,
-  budgetReservations,
-  searchUsage,
   settings,
 } from "../db/schema";
 import { defaultScoringConfig } from "@triboon/shared";
@@ -79,7 +77,7 @@ export function buildSerperBody(profile: MockProfile, targetDomain: string) {
 
 export function installMockFetch() {
   useFetchTransportForTests({ trustHost: () => true });
-  const serper = async (url: string, init?: RequestInit) => {
+  const serper = async (_url: string) => {
     mockBench.providerRequests++;
     mockBench.inFlight++;
     mockBench.maxConcurrency = Math.max(mockBench.maxConcurrency, mockBench.inFlight);
@@ -108,7 +106,7 @@ export function installMockFetch() {
         : `<html><body><article><a href="https://${targetDomain}/">shop</a></article></body></html>`,
       { status: mockBench.failPageFetches ? 503 : 200, headers: { "content-type": "text/html" } },
     );
-  const handler = async (input: RequestInfo | URL, _init?: RequestInit) => {
+  const handler = async (input: string | URL) => {
     const url = String(input);
     if (/serper|google\.serper/i.test(url)) return serper(url, _init);
     const m = url.match(/https?:\/\/([^/]+)/);
