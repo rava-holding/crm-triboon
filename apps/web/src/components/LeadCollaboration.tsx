@@ -8,6 +8,7 @@ import {
   type LeadThreadPageDto,
   type LeadTimelineFilter,
   type LeadTimelineItemDto,
+  type StageId,
   addDaysIso,
   faNum,
   fmtAgo,
@@ -95,6 +96,7 @@ export function LeadCollaborationPanel({
   defaultContactId,
   noAnswerFollowUpDays = 2,
   callTrigger,
+  leadStage,
   onCallLogged,
 }: {
   leadId: string;
@@ -104,6 +106,8 @@ export function LeadCollaborationPanel({
   defaultContactId?: string;
   noAnswerFollowUpDays?: number;
   callTrigger?: { contactId?: string; seq: number } | null;
+  /** وقتی سرنخ هنوز تماس نخورده، کامپوزر روی ثبت تماس باز می‌شود. */
+  leadStage?: StageId;
   onCallLogged?: (res: { stage: string; nextFollowUpAt: string | null }) => void;
 }) {
   const me = useMe();
@@ -168,7 +172,8 @@ export function LeadCollaborationPanel({
 
   useEffect(() => {
     manualContactRef.current = false;
-  }, [leadId]);
+    setComposerMode(canLogCall && leadStage === "queued" ? "call" : "comment");
+  }, [leadId, canLogCall, leadStage]);
 
   useEffect(() => {
     setContactId((cur) => {
