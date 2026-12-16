@@ -99,6 +99,10 @@ export interface SeoAnalysisReport {
   technologies: SeoField<SeoAnalysisTechnology[]>;
   /** ممیزی On-page چندصفحه‌ای (اختیاری؛ فاز حرفه‌ای) */
   multiPage?: SeoField<import("./seo-multipage-audit").SeoMultiPageAudit | null>;
+  /** وضعیت اجرای ابزارهای On-page (اختیاری — قرارداد API سازگار) */
+  onPageProviders?: import("./onpage-providers").OnPageProviderRuns;
+  onPageEnhance?: import("./onpage-providers").OnPageEnhancePayload;
+  onPageScoreDetail?: import("./onpage-providers").OnPageScoreDetail;
 }
 
 const grabMeta = (html: string, name: string) => {

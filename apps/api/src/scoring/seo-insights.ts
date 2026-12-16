@@ -45,6 +45,7 @@ import { shouldRunOnPageCategory } from "../seo-tools/gates";
 import { runRegistryTechnicalExternal } from "../seo-tools/technical-external";
 import { cheerioPageTitle } from "../seo-tools/cheerio-html";
 import { safeBoundedCrawl } from "../seo-tools/safe-bounded-crawl";
+import { runOnPageOrchestrator } from "../seo-tools/onpage-orchestrator";
 
 const REPORT_TTL = 30 * 86_400_000;
 const KEYWORD_TTL = 24 * 3600_000;
@@ -65,6 +66,13 @@ async function activeSearchProvider(deps: AppDeps): Promise<string | null> {
 }
 
 type PersistedBody = { internal: SeoAnalysisInternal; technical: SeoAnalysisTechnical; technologies: SeoField<SeoAnalysisTechnology[]> };
+
+type HtmlSectionsBody = PersistedBody & {
+  multiPage?: SeoField<import("@triboon/shared").SeoMultiPageAudit | null>;
+  onPageProviders?: import("@triboon/shared").OnPageProviderRuns;
+  onPageEnhance?: import("@triboon/shared").OnPageEnhancePayload;
+  onPageScoreDetail?: import("@triboon/shared").OnPageScoreDetail;
+};
 
 async function loadPersistedBody(deps: AppDeps, domain: string): Promise<PersistedBody | null> {
   try {
@@ -435,7 +443,7 @@ async function buildHtmlSections(
   pageSpeedReady: boolean,
   signal?: AbortSignal,
   opts: { needTerms?: string[]; analysisExecution?: import("@triboon/shared").DiscoveryAnalysisExecution; manualParts?: { onPage: boolean; technical: boolean }; onPageMaxPages?: number } = {},
-): Promise<(PersistedBody & { multiPage?: import("@triboon/shared").SeoField<import("@triboon/shared").SeoMultiPageAudit | null> }) | { error: string; partial?: PersistedBody }> {
+): Promise<HtmlSectionsBody | { error: string; partial?: PersistedBody }> {
   const exec = opts.analysisExecution;
   const technicalEnhanceOn = exec?.technicalEnhance === true || ((await readSetting(deps.db, "seo.technicalEnhance")) === true && exec?.technicalEnhance !== false);
   const cached = opts.manualParts ? null : await loadPersistedBody(deps, domain);
@@ -479,18 +487,27 @@ async function buildHtmlSections(
 
   if (!home || !home.html) return { error: home ? `صفحهٔ اصلی HTTP ${home.status}` : "صفحهٔ اصلی در دسترس نبود" };
   const registryEarly = await loadSeoToolRegistry(deps);
-  if (opts.manualParts?.onPage !== false && isToolEnabled(registryEarly, "playwright_render") && home.html.length < 2800 && !home.fromCache) {
-    try {
-      const { renderHtml } = await import("../lib/render");
-      const rendered = await renderHtml(home.url, { timeoutMs: 25_000 });
-      if (rendered?.html && rendered.html.length > home.html.length) {
-        home = { ...home, html: rendered.html.slice(0, 1_500_000) };
+  const userRequestedOnPage = opts.manualParts?.onPage === true;
+  let internal: SeoAnalysisInternal = parseInternalSeo(home.html, home.url);
+  let multiPage: SeoField<import("@triboon/shared").SeoMultiPageAudit | null> = emptyMultiPageField();
+  let onPageProviders: import("@triboon/shared").OnPageProviderRuns | undefined;
+  let onPageEnhance: import("@triboon/shared").OnPageEnhancePayload | undefined;
+  let onPageScoreDetail: import("@triboon/shared").OnPageScoreDetail | undefined;
+
+  if (!userRequestedOnPage && opts.manualParts?.onPage !== false) {
+    if (isToolEnabled(registryEarly, "playwright_render") && home.html.length < 2800 && !home.fromCache) {
+      try {
+        const { renderHtml } = await import("../lib/render");
+        const rendered = await renderHtml(home.url, { timeoutMs: 25_000 });
+        if (rendered?.html && rendered.html.length > home.html.length) {
+          home = { ...home, html: rendered.html.slice(0, 1_500_000) };
+        }
+      } catch {
+        /* رندر اختیاری */
       }
-    } catch {
-      /* رندر اختیاری */
     }
+    internal = parseInternalSeo(home.html, home.url);
   }
-  const internal = parseInternalSeo(home.html, home.url);
   const robots = robotsBundle
     ? (robotsEval
       ? { allowsAll: robotsEval.allowsAll, disallowRoot: robotsEval.disallowRoot, sitemapUrls: robotsEval.sitemapUrls }
@@ -512,6 +529,33 @@ async function buildHtmlSections(
       hasSitemapIndex: false,
     }
     : await probeSitemap(domain, robots, signal, { pathAllowed });
+
+  const multiPageOn = exec?.multiPageOnPage === true || ((await readSetting(deps.db, "seo.multiPageOnPage")) === true && exec?.multiPageOnPage !== false);
+  if (opts.manualParts?.onPage !== false && userRequestedOnPage && home?.html) {
+    try {
+      const orch = await runOnPageOrchestrator({
+        domain,
+        home: { url: home.url, html: home.html, status: home.status, fetchMs: home.fetchMs, fromCache: home.fromCache },
+        robotsSitemapUrls: robots?.sitemapUrls ?? [],
+        needTerms: opts.needTerms ?? [],
+        maxPages: opts.onPageMaxPages ?? exec?.multiPageMax ?? registryEarly.onPageMaxPages ?? 8,
+        multiPageEnabled: multiPageOn,
+        signal,
+        userRequestedOnPage: true,
+        registry: registryEarly,
+      });
+      home = { ...home, html: orch.mergedHtml };
+      internal = orch.internal;
+      multiPage = orch.multiPage;
+      onPageProviders = orch.onPageProviders;
+      onPageEnhance = orch.onPageEnhance;
+      onPageScoreDetail = orch.onPageScoreDetail;
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : "خطا";
+      internal = parseInternalSeo(home.html, home.url);
+      multiPage = { value: null, kind: "unavailable", note: msg.slice(0, 120) };
+    }
+  }
 
   let redirectToDisallowedPath = false;
   if (technicalEnhanceOn && robotsEval && home && !home.fromCache) {
@@ -568,9 +612,7 @@ async function buildHtmlSections(
     kind: "documented",
     note: "شناسایی از اسنیپت HTML صفحهٔ اصلی",
   };
-  const multiPageOn = exec?.multiPageOnPage === true || ((await readSetting(deps.db, "seo.multiPageOnPage")) === true && exec?.multiPageOnPage !== false);
-  let multiPage = emptyMultiPageField();
-  if (opts.manualParts?.onPage !== false && multiPageOn && home?.html) {
+  if (!userRequestedOnPage && opts.manualParts?.onPage !== false && multiPageOn && home?.html) {
     try {
       multiPage = await buildMultiPageOnPage(
         deps,
@@ -583,7 +625,7 @@ async function buildHtmlSections(
         opts.onPageMaxPages ?? exec?.multiPageMax ?? 8,
       );
     } catch (e) {
-      const msg = e instanceof Error ? e.message : "خطا";
+      const msg = e instanceof Error ? e.message : "خطa";
       multiPage = {
         value: null,
         kind: "unavailable",
@@ -591,6 +633,7 @@ async function buildHtmlSections(
       };
     }
   }
+
   const registry = await loadSeoToolRegistry(deps);
   if (registry.customized) {
     if (opts.manualParts?.technical !== false && registry.categories.technical) {
@@ -610,7 +653,15 @@ async function buildHtmlSections(
     }
   }
 
-  const body = { internal, technical, technologies, multiPage };
+  const body = {
+    internal,
+    technical,
+    technologies,
+    multiPage,
+    onPageProviders,
+    onPageEnhance,
+    onPageScoreDetail,
+  };
   const skipPersist = technicalEnhanceOn && robotsUnavailable;
   if (!opts.manualParts && !skipPersist) await savePersistedBody(deps, domain, { internal, technical, technologies });
   return body;
@@ -729,6 +780,9 @@ export async function analyzeSeoInsights(
     external,
     technologies: opts.manualParts?.onPage === false ? { value: [], kind: "unavailable" } : html.technologies,
     multiPage: "multiPage" in html ? html.multiPage : emptyMultiPageField(),
+    onPageProviders: html.onPageProviders,
+    onPageEnhance: html.onPageEnhance,
+    onPageScoreDetail: html.onPageScoreDetail,
   };
 }
 
