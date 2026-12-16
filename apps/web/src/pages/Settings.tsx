@@ -175,6 +175,18 @@ function UsersTab() {
   const users = useQuery({ queryKey: ["users"], queryFn: () => api<UserDto[]>("/users") });
   const orgs = useOrgs();
   const [editing, setEditing] = useState<UserDto | "new" | null>(null);
+  const [deleting, setDeleting] = useState<UserDto | null>(null);
+  const qc = useQueryClient();
+  const { toast } = useApp();
+  const remove = useMutation({
+    mutationFn: (id: string) => api<void>(`/users/${id}`, { method: "DELETE" }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["users"] });
+      setDeleting(null);
+      toast("کاربر حذف شد", "success");
+    },
+  });
+  const closeDelete = () => { if (!remove.isPending) { setDeleting(null); remove.reset(); } };
   const orgName = (id: number | null) => orgs.data?.find((o) => o.id === id)?.name ?? "—";
 
   return (
@@ -192,7 +204,7 @@ function UsersTab() {
       {users.data?.length === 0 && <EmptyHint icon={<Users size={22} />} text="هنوز کاربری ثبت نشده است" />}
 
       <div className="divide-y divide-navy/8">
-        {users.data?.map((u) => (
+        {users.data?.slice().sort((a, b) => Number(b.isActive) - Number(a.isActive)).map((u) => (
           <div key={u.id} className="flex flex-wrap items-center gap-3 py-3">
             {/* کاربر غیرفعال: فقط آواتار خاکستری می‌شود تا متن ردیف خوانا بماند */}
             <span className={u.isActive ? "" : "grayscale"}><Avatar name={u.name} color={colorFor(u.name)} size={34} /></span>
@@ -211,10 +223,36 @@ function UsersTab() {
               className="grid size-8 place-items-center rounded-full text-mist transition hover:bg-surface hover:text-navy">
               <Pencil size={14} />
             </button>
+            {u.id !== me.id ? (
+              <button type="button" disabled={u.isActive} onClick={() => { remove.reset(); setDeleting(u); }}
+                aria-label={`حذف ${u.name}`} title={u.isActive ? "ابتدا کاربر را غیرفعال کنید" : "حذف کاربر"}
+                className="grid size-8 place-items-center rounded-full text-mist transition hover:bg-rose-soft/10 hover:text-rose-deep disabled:cursor-not-allowed disabled:opacity-30">
+                <Trash2 size={14} />
+              </button>
+            ) : <span className="size-8" aria-hidden="true" />}
           </div>
         ))}
       </div>
 
+      <Modal open={deleting !== null} onClose={closeDelete} label="حذف کاربر">
+        {deleting && (
+          <div>
+            <span className="grid size-12 place-items-center rounded-2xl bg-rose-soft/10 text-rose-deep"><Trash2 size={22} /></span>
+            <h3 className="mt-3 text-lg font-black text-navy-deep">حذف کاربر</h3>
+            <p className="mt-3 text-[12.5px] font-bold leading-7 text-navy">
+              آیا از حذف «{deleting.name}» مطمئن هستید؟ این حساب از فهرست کاربران خارج می‌شود و دیگر قابل فعال‌سازی نیست؛ سوابق فعالیت و مالی آن حفظ می‌شوند.
+            </p>
+            {remove.isError && <p role="alert" className="mt-3 text-[12px] font-bold text-rose-deep">{remove.error.message}</p>}
+            <div className="mt-5 flex gap-2.5">
+              <button type="button" disabled={remove.isPending} onClick={() => remove.mutate(deleting.id)}
+                className="flex-1 rounded-xl bg-[#c8193f] px-4 py-2.5 text-[12.5px] font-black text-white disabled:opacity-50">
+                {remove.isPending ? "در حال حذف…" : "حذف کاربر"}
+              </button>
+              <button type="button" disabled={remove.isPending} onClick={closeDelete} className="btn-ghost px-5 py-2.5 text-[12px]">انصراف</button>
+            </div>
+          </div>
+        )}
+      </Modal>
       <Modal open={editing !== null} onClose={() => setEditing(null)}>
         {editing && <UserForm user={editing === "new" ? null : editing} orgs={orgs.data ?? []} self={editing !== "new" && editing.id === me.id} onDone={() => setEditing(null)} />}
       </Modal>

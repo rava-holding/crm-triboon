@@ -1,6 +1,6 @@
 import { sql } from "drizzle-orm";
 import {
-  type AnyPgColumn, bigint, bigserial, boolean, customType, date, index, integer, jsonb, numeric, pgEnum, pgTable, primaryKey, real, serial, text, timestamp, uniqueIndex, uuid,
+  type AnyPgColumn, bigint, bigserial, boolean, check, customType, date, index, integer, jsonb, numeric, pgEnum, pgTable, primaryKey, real, serial, text, timestamp, uniqueIndex, uuid,
 } from "drizzle-orm/pg-core";
 import { ACK_STATES, ASSET_KINDS, CALL_OUTCOMES, ENTRY_TYPES, FACILITY_BASES, FACILITY_DIRECTIONS, FACILITY_STATUSES, LINE_TYPES, ROLES, type JobProgress, type PayScheme, type RuleConditions, type ScoringConfig, type SeoFacts } from "@triboon/shared";
 
@@ -36,12 +36,14 @@ export const users = pgTable("users", {
   organizationId: integer("organization_id").references(() => organizations.id),
   passwordHash: text("password_hash").notNull(),
   isActive: boolean("is_active").notNull().default(true),
+  /** حذف منطقی: هویت تاریخی حفظ می‌شود، اما حساب دیگر قابل فعال‌سازی نیست. */
+  deletedAt: timestamp("deleted_at", { withTimezone: true }),
   /** شمارهٔ آواتار پیش‌فرض انتخاب‌شده (۰ تا ۴۷)؛ null = خودکار از روی نام. */
   avatarPick: integer("avatar_pick"),
   lastLoginAt: timestamp("last_login_at", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
-});
+}, (t) => [check("users_deleted_inactive_ck", sql`${t.deletedAt} is null or not ${t.isActive}`)]);
 
 /** عکس پروفایل؛ جدا از users نگه داشته می‌شود تا ردیف کاربر و audit سنگین نشود. */
 export const userAvatars = pgTable("user_avatars", {
