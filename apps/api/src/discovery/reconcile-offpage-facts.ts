@@ -1,14 +1,14 @@
 import { offpageCoverageIsMateriallyIncomplete, type SeoFacts } from "@triboon/shared";
 import type { CandidateFacts } from "@triboon/shared";
 import { discoveryCandidates } from "../db/schema";
-import { eq, and } from "drizzle-orm";
+import { eq, and, inArray } from "drizzle-orm";
 import type { Db } from "../db/client";
 
 /** هم‌تراز کردن scan/activity با قواعد جدید برای رکوردهای قدیمی همان نیاز. */
 export async function reconcileOffpageFactsForRequest(db: Db, requestId: number) {
   const rows = await db.select({ id: discoveryCandidates.id, facts: discoveryCandidates.facts })
     .from(discoveryCandidates)
-    .where(and(eq(discoveryCandidates.requestId, requestId), eq(discoveryCandidates.status, "pending")));
+    .where(and(eq(discoveryCandidates.requestId, requestId), inArray(discoveryCandidates.status, ["pending", "approved"])));
   let fixed = 0;
   for (const row of rows) {
     const facts = (row.facts ?? {}) as CandidateFacts & Record<string, unknown>;
