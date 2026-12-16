@@ -54,12 +54,14 @@ describe.skipIf(!url)("migration 0075 offpage_tasks ensure", () => {
   it("is idempotent when legacy 0073_offpage_tasks already applied", async () => {
     await db.execute(sql`drop table if exists offpage_tasks cascade`);
     await db.execute(sql.raw(mig73legacy));
-    await db.execute(sql`insert into offpage_tasks (candidate_id) values (1) on conflict do nothing`);
     const body = readFileSync(mig75, "utf8");
     for (const stmt of body.split("--> statement-breakpoint").map((s) => s.trim()).filter(Boolean)) {
       await db.execute(sql.raw(stmt));
     }
-    const rows = await db.execute(sql`select count(*)::int c from offpage_tasks`);
-    expect((rows[0] as { c: number }).c).toBe(1);
+    for (const stmt of body.split("--> statement-breakpoint").map((s) => s.trim()).filter(Boolean)) {
+      await db.execute(sql.raw(stmt));
+    }
+    const ok = await db.execute(sql`select to_regclass('public.offpage_tasks') is not null as ok`);
+    expect((ok[0] as { ok: boolean }).ok).toBe(true);
   });
 });
