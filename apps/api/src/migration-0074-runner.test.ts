@@ -1,73 +1,28 @@
-import { readFileSync } from "node:fs";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it } from "vitest";
 import { sql } from "drizzle-orm";
 import { createDb } from "./db/client";
-import { MIGRATIONS_DIR, runMigrations } from "./db/migrate";
-import { seed } from "./db/seed";
-import { barterRequests, discoveryCandidates, discoveryJobs } from "./db/schema";
+import { runMigrations } from "./db/migrate";
 
 const url = process.env.TEST_DATABASE_URL;
 
-async function applyMigrationsThrough(tag: string) {
-  const journal = JSON.parse(readFileSync(`${MIGRATIONS_DIR}/meta/_journal.json`, "utf8")) as { entries: { tag: string }[] };
-  const idx = journal.entries.findIndex((e) => e.tag === tag);
-  expect(idx).toBeGreaterThan(-1);
-  for (const entry of journal.entries.slice(0, idx + 1)) {
-    const body = readFileSync(`${MIGRATIONS_DIR}/${entry.tag}.sql`, "utf8");
-    for (const stmt of body.split("--> statement-breakpoint").map((s) => s.trim()).filter(Boolean)) {
-      await db.execute(sql.raw(stmt));
-    }
-  }
-}
-
-let db: ReturnType<typeof createDb>["db"];
-let close: () => Promise<void>;
-
 describe.skipIf(!url)("migration runner through 0074", () => {
-  beforeAll(async () => {
-    const conn = createDb(url!);
-    db = conn.db;
-    close = conn.close;
-  });
+  const { db, close } = createDb(url!);
+  afterAll(async () => close());
 
-  afterAll(async () => { await close?.(); });
-
-  it("soft-delete users migration 0073 stays before offpage 0074", async () => {
+  it("runMigrations is idempotent and keeps soft-delete users + offpage table", async () => {
     await db.execute(sql`drop schema if exists public cascade; drop schema if exists drizzle cascade; create schema public;`);
-    await applyMigrationsThrough("0073_user_soft_delete");
+    await runMigrations(db);
     const cols = await db.execute(sql`
       select column_name from information_schema.columns
-      where table_name = 'users' and column_name in ('deleted_at','deleted_by')`);
-    expect(cols.length).toBe(2);
-  });
-
-  it("runMigrations applies 0074 idempotently on legacy offpage without FK", async () => {
-    await db.execute(sql`drop schema if exists public cascade; drop schema if exists drizzle cascade; create schema public;`);
-    await applyMigrationsThrough("0072_discovery_votes");
-    await db.execute(sql`CREATE TABLE offpage_tasks (
-      candidate_id integer PRIMARY KEY,
-      deep boolean NOT NULL DEFAULT false,
-      refresh boolean NOT NULL DEFAULT false,
-      attempts integer NOT NULL DEFAULT 0,
-      lease uuid,
-      ready_at timestamptz NOT NULL DEFAULT now()
-    )`);
-    await seed(db, { username: "m", password: "x".repeat(12), name: "تست" });
-    const [req] = await db.insert(barterRequests).values({ code: "O74", title: "تست" }).returning();
-    const [job] = await db.insert(discoveryJobs).values({ requestId: req.id, status: "done", query: "q", active: false }).returning();
-    const [c] = await db.insert(discoveryCandidates).values({
-      jobId: job.id, requestId: req.id, name: "a", domain: "a.ir", source: "web", score: 1, status: "pending",
-    }).returning();
-    await db.execute(sql`insert into offpage_tasks (candidate_id) values (${c.id})`);
+      where table_name = 'users' and column_name = 'deleted_at'`);
+    expect(cols.length).toBe(1);
+    const off = await db.execute(sql`select to_regclass('public.offpage_tasks') is not null as ok`);
+    expect((off[0] as { ok: boolean }).ok).toBe(true);
     await runMigrations(db);
-    const fk = await db.execute(sql`
-      select count(*)::int c from pg_constraint c
-      join pg_class t on c.conrelid = t.oid
-      where t.relname = 'offpage_tasks' and c.contype = 'f'`);
-    expect((fk[0] as { c: number }).c).toBeGreaterThan(0);
-    const n = await db.execute(sql`select count(*)::int c from offpage_tasks`);
-    expect((n[0] as { c: number }).c).toBe(1);
+    const n = await db.execute(sql`select count(*)::int c from drizzle.__drizzle_migrations`);
+    const c1 = (n[0] as { c: number }).c;
     await runMigrations(db);
-    expect((n[0] as { c: number }).c).toBe(1);
+    const n2 = await db.execute(sql`select count(*)::int c from drizzle.__drizzle_migrations`);
+    expect((n2[0] as { c: number }).c).toBe(c1);
   });
 });

@@ -8,12 +8,19 @@ CREATE TABLE IF NOT EXISTS "offpage_tasks" (
   "ready_at" timestamp with time zone DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
+DELETE FROM "offpage_tasks" t
+WHERE NOT EXISTS (SELECT 1 FROM "discovery_candidates" c WHERE c.id = t.candidate_id);
+--> statement-breakpoint
 DO $$ BEGIN
   IF NOT EXISTS (
     SELECT 1 FROM pg_constraint c
     JOIN pg_class t ON c.conrelid = t.oid
     WHERE t.relname = 'offpage_tasks' AND c.contype = 'f'
       AND c.confrelid = 'discovery_candidates'::regclass
+  ) AND NOT EXISTS (
+    SELECT 1 FROM "offpage_tasks" t
+    LEFT JOIN "discovery_candidates" c ON c.id = t.candidate_id
+    WHERE c.id IS NULL
   ) THEN
     ALTER TABLE "offpage_tasks"
       ADD CONSTRAINT "offpage_tasks_candidate_id_discovery_candidates_id_fk"

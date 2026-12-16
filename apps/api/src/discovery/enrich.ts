@@ -13,6 +13,19 @@ import { inspectSitePage, socialOf, type SiteAddress } from "./site-contacts";
 
 const FRESH_MS = 30 * 86_400_000;
 const CONCURRENCY = 4;
+const waiting: Array<() => void> = [];
+let researching = 0;
+async function withResearchSlot(run: () => Promise<unknown>) {
+  if (researching < CONCURRENCY) researching++;
+  else await new Promise<void>((resolve) => waiting.push(resolve));
+  try {
+    await run();
+  } finally {
+    const next = waiting.shift();
+    if (next) next();
+    else researching--;
+  }
+}
 const MAX_PAGES = 4;
 /** بیشترین زمانی که یک کشف برای تحقیق شرکت‌ها صبر می‌کند */
 const DEFAULT_NOW_BUDGET_MS = 150_000;
@@ -250,14 +263,12 @@ export async function enrichMany(deps: AppDeps, items: { domain: string; name: s
   const todo = candidates.filter(t => domainsClaimed.has(t.domain));
   if (!todo.length) return 0;
   const fallbacks = await loadSiteTextFallbacks(deps, todo.map((t) => t.domain), opts.requestId);
-  void (async () => {
-    for (let i = 0; i < todo.length; i += CONCURRENCY) {
-      await Promise.all(todo.slice(i, i + CONCURRENCY).map((t) => enrichDomain(deps, t.domain, t.name, opts.requestId, opts.model, opts.jobId, {
-        skipPaidSources: opts.skipPaidSources,
-        siteTextFallback: fallbacks.get(t.domain) ?? null,
-      })));
-    }
-  })().catch((e) => console.error("ساخت پروفایل شرکت ناموفق:", e));
+  for (const t of todo) {
+    void withResearchSlot(() => enrichDomain(deps, t.domain, t.name, opts.requestId, opts.model, opts.jobId, {
+      skipPaidSources: opts.skipPaidSources,
+      siteTextFallback: fallbacks.get(t.domain) ?? null,
+    })).catch((e) => console.error("ساخت پروفایل شرکت ناموفق:", e));
+  }
   return todo.length;
 }
 

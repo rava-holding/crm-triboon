@@ -13,6 +13,12 @@ it("requires a seller signal for Apple credit and rejects editorial pages", () =
   expect(offer("فروش گیفت کارت اپل با تحویل فوری")).toBe(true);
 });
 
+it("rejects generic TV guides but accepts office furniture sellers", () => {
+  expect(relevantOffer("تلویزیون", "بهترین مارک تلویزیون ایرانی")).toBe(false);
+  expect(relevantOffer("مبلمان اداری", "راهنمای خرید مبلمان")).toBe(false);
+  expect(relevantOffer("مبلمان اداری", "فروش مبلمان اداری", "https://x.ir/products/chair")).toBe(true);
+});
+
 it("keeps product copy out of brand labels", () => {
   expect(supplierBrand("خرید گیفت کارت اپل", "anargift.com")).toBe("انار گیفت");
   expect(supplierBrand("خرید گیفت کارت اپل【𝔾iftcard𝕊tore】", "giftcardstore.ir")).toBe("GiftcardStore");
