@@ -195,12 +195,6 @@ export interface CandidateFacts {
 
 /** نتیجهٔ بررسی بک‌لینک/رپورتاژ یک دامنه (از وب‌سرچ + خواندن صفحه‌ها + Open PageRank) */
 export interface SeoFacts {
-  coverage?: {
-    at: string; queries: number; successful: number; pages: number; failed: number;
-    partial: boolean; deep: boolean; truncated: boolean;
-  };
-  scan?: { status: "queued" | "running" | "failed" | "partial" | "done"; deep: boolean; reason?: string };
-  previousSamples?: SeoFacts["samples"];
   /** تعداد سایت‌های خارجیِ سرمقاله‌ای (بدون تجمیع‌گر و پلتفرم) که صفحه‌شان در متن اصلی به دامنه لینک واقعی دارد */
   /** null = جست‌وجوی لینک انجام نشده؛ ۰ = جست‌وجو شد و لینکی ثبت نشد */
   referringHosts?: number | null;

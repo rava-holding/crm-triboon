@@ -33,8 +33,7 @@ export function planSupplementalOffpageQueries(domain: string, brand: string, ac
   const name = brand.replace(/["']/g, "").trim().slice(0, 40);
   const act = (activityHint ?? "").trim().slice(0, 40);
   const out: string[] = [`"${domain}" "محتوای حمایت شده" -site:${domain}`, `"${domain}" معرفی -site:${domain}`];
-  if (name && name !== domain) out.push(`"${name}" معرفی -site:${domain}`);
-  out.push(`"${domain}" inurl:pr -site:${domain}`, `"${domain}" "آگهی" -site:${domain}`);
+  if (name) out.push(`"${name}" معرفی`);
   if (act) out.push(`"${name || domain}" ${act}`);
   return out.slice(0, 4);
 }

@@ -28,7 +28,7 @@ describe("smart discovery scenarios", () => {
         openPageRankConfigured: false,
         analysisMode: "smart",
       });
-      expect(credits.discoveryBacklink).toBe(n * 7);
+      expect(credits.discoveryBacklink).toBe(n * 3);
       expect(credits.offpage).toBe(0);
     });
   }
