@@ -43,15 +43,16 @@ export default function RequestsPage() {
   const { toast } = useApp();
   const confirm = useConfirm();
   const ops = can("pipeline.work");
+  const canAssign = can("requests.assign");
 
   // فیلترهای فهرست در آدرس صفحه می‌مانند (لینک «نیازهای من» منو، برگشت از صفحهٔ نیاز، اشتراک لینک)
   const [params, setParams] = useSearchParams();
-  const filter = (ops && ["unassigned", "me"].includes(params.get("assignee") ?? "") ? params.get("assignee") : "all") as "all" | "unassigned" | "me";
+  const filter = (canAssign && ["unassigned", "me"].includes(params.get("assignee") ?? "") ? params.get("assignee") : "all") as "all" | "unassigned" | "me";
   const status = params.get("status") ?? "";
   const priority = (PRIORITIES as readonly string[]).includes(params.get("priority") ?? "") ? params.get("priority")! : "";
   // مسئول مشخص (غیر از میان‌برهای «بدون مسئول/من») و سازمان؛ فقط برای کارکنان عملیاتی
   const rawAssignee = params.get("assignee") ?? "";
-  const personId = ops && /^[0-9a-f-]{36}$/i.test(rawAssignee) ? rawAssignee : "";
+  const personId = canAssign && /^[0-9a-f-]{36}$/i.test(rawAssignee) ? rawAssignee : "";
   const orgFilter = ops ? params.get("org") ?? "" : "";
   const page = Math.max(1, Number(params.get("page")) || 1);
   const [q, setQ] = useState(params.get("q") ?? "");
@@ -92,7 +93,6 @@ export default function RequestsPage() {
 
   const assignees = useAssignees();
   const orgs = useQuery({ queryKey: ["organizations"], queryFn: () => api<{ id: number; name: string }[]>("/organizations"), enabled: ops, staleTime: 10 * 60_000 });
-  const canAssign = can("requests.assign");
   const [filtersOpen, setFiltersOpen] = useState(false);
   const filterBtn = useRef<HTMLButtonElement>(null);
   // فیلدهای پنل؛ مسئول عمداً جدا (Me mode و آیکون مسئول) است
@@ -113,10 +113,23 @@ export default function RequestsPage() {
     onError: (e) => toast(e instanceof ApiError ? e.message : "تغییر وضعیت انجام نشد", "danger"),
   });
   const assign = useMutation({
-    mutationFn: ({ id, assigneeId }: { id: number; assigneeId: string }) => api(`/requests/${id}/assign`, { method: "POST", body: { assigneeId, cascadeLeads: false } }),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ["requests"] }); qc.invalidateQueries({ queryKey: ["dashboard"] }); toast("مسئول نیاز تغییر کرد", "success"); },
+    mutationFn: ({ id, assigneeId, cascadeLeads }: { id: number; assigneeId: string; cascadeLeads: boolean }) => api(`/requests/${id}/assign`, { method: "POST", body: { assigneeId, cascadeLeads } }),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["requests"] }); qc.invalidateQueries({ queryKey: ["dashboard"] }); qc.invalidateQueries({ queryKey: ["leads"] }); qc.invalidateQueries({ queryKey: ["calls"] }); toast("مسئول نیاز تغییر کرد", "success"); },
     onError: (e) => toast(e instanceof ApiError ? e.message : "اساین نشد", "danger"),
   });
+
+  const changeAssignee = async (id: number, assigneeId: string, active: number) => {
+    if (!assigneeId) return;
+    const choice = active ? await confirm.choose({
+      title: "تغییر مسئول نیاز",
+      message: "کارشناس قبلی پس از واگذاری به این نیاز دسترسی ندارد.",
+      choices: [
+        { value: "cascade", label: "انتقال نیاز و سرنخ‌های باز", hint: "مسئول جدید می‌تواند پیگیری‌ها را ادامه دهد." },
+        { value: "only", label: "فقط انتقال نیاز", hint: "سرنخ‌های مسئول قبلی تا تغییر مالک در صف کارشناس جدید دیده نمی‌شوند." },
+      ],
+    }) : "only";
+    if (choice) assign.mutate({ id, assigneeId, cascadeLeads: choice === "cascade" });
+  };
 
   // اساین گروهی: انتخاب چند نیاز و سپردن همه به یک نفر
   const [picked, setPicked] = useState<Set<number>>(new Set());
@@ -130,7 +143,7 @@ export default function RequestsPage() {
   const archiveBulk = useMutation({
     mutationFn: (archived: boolean) => api<{ changed: number }>("/requests/archive-bulk", { method: "POST", body: { requestIds: [...picked], archived } }),
     onSuccess: (r, archived) => {
-      for (const k of ["requests", "dashboard", "leads"]) qc.invalidateQueries({ queryKey: [k] });
+      for (const k of ["requests", "dashboard", "leads", "calls"]) qc.invalidateQueries({ queryKey: [k] });
       toast(archived ? `${faNum(r.changed)} نیاز آرشیو شد — در تب «آرشیو» می‌بینید` : `${faNum(r.changed)} نیاز از آرشیو درآمد`, "success");
       setPicked(new Set());
       if (archived && r.changed > 0) setParam("status", "archived");
@@ -144,7 +157,7 @@ export default function RequestsPage() {
   const assignBulk = useMutation({
     mutationFn: () => api<{ assigned: number; unchanged: number; skipped: number; leadsMoved: number }>("/requests/assign-bulk", { method: "POST", body: { requestIds: [...picked], assigneeId: bulkTo, cascadeLeads: cascade } }),
     onSuccess: (r) => {
-      for (const k of ["requests", "dashboard", "leads"]) qc.invalidateQueries({ queryKey: [k] });
+      for (const k of ["requests", "dashboard", "leads", "calls"]) qc.invalidateQueries({ queryKey: [k] });
       const name = assignees.data?.find((a) => a.id === bulkTo)?.name ?? "کارشناس";
       toast(`${faNum(r.assigned)} نیاز به ${name} سپرده شد${r.unchanged ? ` · ${faNum(r.unchanged)} از قبل با او بود` : ""}${r.leadsMoved ? ` · ${faNum(r.leadsMoved)} سرنخ منتقل شد` : ""}`, "success");
       setPicked(new Set()); setBulkTo("");
@@ -180,7 +193,7 @@ export default function RequestsPage() {
       <header className="flex flex-wrap items-center gap-3">
         <h2 id="req-list-title" className="flex items-center gap-2 text-[16px] font-black text-navy-deep">
           <Inbox size={17} className="text-mint" />
-          {inArchive ? "نیازهای آرشیو‌شده" : ops ? "همهٔ نیازها" : "نیازهای سازمان شما"}
+          {inArchive ? "نیازهای آرشیو‌شده" : canAssign ? "همهٔ نیازها" : ops ? "نیازهای من" : "نیازهای سازمان شما"}
           {list.data && <span className="text-[12px] font-bold text-mist">({faNum(list.data.total)})</span>}
         </h2>
         {can("requests.create") && !(list.data?.items.length === 0 && !filtered) && (
@@ -203,7 +216,7 @@ export default function RequestsPage() {
           <Search size={14} className="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 text-mist" />
           <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="جست‌وجوی عنوان یا کد نیاز" aria-label="جست‌وجوی نیاز" className="field rounded-full! py-2.5! pr-10! text-[12.5px]" />
         </div>
-        {ops && (
+        {canAssign && (
           <HoverTip text={meOn ? "نمایش همهٔ نیازها" : "فقط نیازهای من"}>
             {/* فقط آواتار؛ خاموش = کم‌رنگ و خاکستری، روشن = رنگی با حلقه */}
             <button type="button" aria-pressed={meOn} aria-label="فقط نیازهای من" onClick={() => setParam("assignee", meOn ? null : "me")}
@@ -212,7 +225,7 @@ export default function RequestsPage() {
             </button>
           </HoverTip>
         )}
-        {ops && (
+        {canAssign && (
           <HoverTip align="end" text={otherPerson ? `مسئول: ${assignees.data?.find((a) => a.id === otherPerson)?.name ?? ""}` : filter === "unassigned" ? "فقط نیازهای بدون مسئول" : "فیلتر بر اساس مسئول"}>
             <span>
               <Select value={personId || (filter === "unassigned" ? "unassigned" : filter === "me" ? me.id : "")} ariaLabel="فیلتر بر اساس مسئول" placeholder="مسئول"
@@ -323,7 +336,7 @@ export default function RequestsPage() {
                     <span>
                       <Select value={r.assigneeId ?? ""} ariaLabel={`مسئول ${r.title}`} placeholder="بدون مسئول"
                         iconTrigger={r.assignee ? <Avatar name={r.assignee} color={colorFor(r.assignee)} size={26} tip={false} /> : <UserRoundPlus size={14} />}
-                        onChange={(v) => v && assign.mutate({ id: r.id, assigneeId: v })}
+                        onChange={(v) => v !== r.assigneeId && changeAssignee(r.id, v, r.leads.active)}
                         options={assigneeSelectOptions(assignees.data, { id: r.assigneeId, name: r.assignee }, "بدون مسئول")} />
                     </span>
                   </HoverTip>
@@ -353,7 +366,8 @@ export default function RequestsPage() {
           </div>}
           {!inArchive && <label className="flex cursor-pointer items-center gap-2 text-[11.5px] font-bold text-mist">
             <input type="checkbox" checked={cascade} onChange={(e) => setCascade(e.target.checked)} className="size-4 accent-[var(--color-mint)]" />
-            سرنخ‌های باز هم به او منتقل شود
+            سرنخ‌های باز هم به او منتقل شوند
+            {!cascade && <span className="text-gold-deep">سرنخ‌های مسئول قبلی در صف کارشناس جدید دیده نمی‌شوند.</span>}
           </label>}
           <span className="ms-auto flex items-center gap-2">
             <button onClick={() => setPicked(new Set())} className="btn-ghost px-4 py-2 text-[12px]">لغو انتخاب</button>

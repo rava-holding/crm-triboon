@@ -145,7 +145,7 @@ describe.skipIf(!url)("discovery result hide / unhide", () => {
     const [c] = await db.insert(discoveryCandidates).values({
       jobId: job.id, requestId: req, name: "Z", domain: "forbidden-hide.ir", source: "google", score: 50, status: "pending",
     }).returning({ id: discoveryCandidates.id });
-    expect((await call(`/discovery/${req}/hide`, { method: "POST", cookie: sara, body: { keys: [`w:${c.id}`] } })).status).toBe(403);
+    expect((await call(`/discovery/${req}/hide`, { method: "POST", cookie: sara, body: { keys: [`w:${c.id}`] } })).status).toBe(404);
   });
 
   it("hide does not change request active lead count", async () => {

@@ -43,7 +43,7 @@ describe.skipIf(!url)("scoring profiles and discovery customisation", () => {
     const [p] = await db.execute<{ id: number }>(sql`select id from products limit 1`);
     [{ id: supA }, { id: supB }] = await db.execute<{ id: string }>(sql`insert into suppliers (name, name_key, domain, source) values ('عمده صوت', 'omdeh', 'omdeh-sound.ir', 'manual'), ('فروشگاه دوم', 'dovom', 'second.ir', 'manual') returning id`);
     await db.execute(sql`insert into supplier_products (supplier_id, product_id) values (${supA}, ${p.id}), (${supB}, ${p.id})`);
-    reqId = (await json(await call("/requests", { method: "POST", cookie: mgr, body: { title: "میکروفون استودیو", productId: p.id } }))).id;
+    reqId = (await json(await call("/requests", { method: "POST", cookie: sara, body: { title: "میکروفون استودیو", productId: p.id } }))).id;
   });
   afterAll(() => close());
 

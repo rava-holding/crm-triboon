@@ -1,4 +1,5 @@
-import { desc, eq, sql } from "drizzle-orm";
+import { requestScope } from "../auth/request-scope";
+import { and, desc, eq, sql } from "drizzle-orm";
 import {
   DISCOVERY_ANALYSIS_MODE_LABELS,
   sanitizeConfig,
@@ -71,7 +72,7 @@ export async function loadDiscoveryFeed(
     .from(discoveryJobs)
     .innerJoin(barterRequests, eq(barterRequests.id, discoveryJobs.requestId))
     .leftJoin(users, eq(users.id, discoveryJobs.startedBy))
-    .where(orgScoped ? eq(barterRequests.organizationId, orgId) : undefined)
+    .where(and(requestScope(user, barterRequests.id), orgScoped ? eq(barterRequests.organizationId, orgId) : undefined))
     .orderBy(desc(sql`coalesce(${discoveryJobs.finishedAt}, ${discoveryJobs.startedAt})`), desc(discoveryJobs.id))
     .limit(scanLimit);
 

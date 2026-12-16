@@ -1,3 +1,4 @@
+import { guardLead, leadScope } from "../auth/request-scope";
 import { Hono } from "hono";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
@@ -55,7 +56,7 @@ export function leadRoutes(deps: AppDeps) {
       if (stage && !STAGE_IDS.includes(stage as ActiveStageId)) fail(400, "مرحلهٔ نامعتبر");
       if (ownerId && !isUuid(ownerId)) fail(400, "شناسهٔ کارشناس نامعتبر است");
       const like = q ? `%${q.replace(/[%_\\]/g, "\\$&")}%` : null;
-      const where = sql`l.archived_at is null and ${stage ? sql`l.stage = ${stage}` : sql`true`} and ${ownerId ? sql`l.owner_id = ${ownerId}` : sql`true`} and ${requestId ? sql`l.request_id = ${requestId}` : sql`true`}
+      const where = sql`${leadScope(c.var.user)} and l.archived_at is null and ${stage ? sql`l.stage = ${stage}` : sql`true`} and ${ownerId ? sql`l.owner_id = ${ownerId}` : sql`true`} and ${requestId ? sql`l.request_id = ${requestId}` : sql`true`}
         and ${c.req.query("overdue") === "1" ? sql`l.next_follow_up_at < now() and l.stage not in ('won','lost')` : sql`true`}
         and ${like ? sql`(s.name ilike ${like} or s.domain ilike ${like})` : sql`true`}`;
       const [total] = await db.execute<{ n: number }>(sql`select count(*)::int n from leads l join suppliers s on s.id = l.supplier_id where ${where}`);
@@ -70,7 +71,7 @@ export function leadRoutes(deps: AppDeps) {
       if (ownerId && !isUuid(ownerId)) fail(400, "شناسهٔ کارشناس نامعتبر است");
       // نمای لیست همهٔ کارت‌ها را می‌خواهد؛ تخته فقط چند کارت اول هر ستون را
       const per = Math.min(1000, Math.max(1, intParam(c.req.query("limit")) ?? CARDS_PER_STAGE));
-      const where = sql`l.archived_at is null and ${ownerId ? sql`l.owner_id = ${ownerId}` : sql`true`} and ${requestId ? sql`l.request_id = ${requestId}` : sql`true`}`;
+      const where = sql`${leadScope(c.var.user)} and l.archived_at is null and ${ownerId ? sql`l.owner_id = ${ownerId}` : sql`true`} and ${requestId ? sql`l.request_id = ${requestId}` : sql`true`}`;
       const totals = await db.execute<{ stage: StageId; n: number; value: string }>(sql`
         select l.stage, count(*)::int n, coalesce(sum(r.estimated_value), 0)::text value
         from leads l join barter_requests r on r.id = l.request_id where ${where} group by l.stage`);
@@ -85,14 +86,14 @@ export function leadRoutes(deps: AppDeps) {
         const rows = await db.execute<LeadRow>(sql`${LEAD_SELECT} where ${s.id === "queued" ? sql`l.stage in ('queued','new')` : sql`l.stage = ${s.id}`} and ${where} order by ${order} limit ${per}`);
         columns[s.id].cards = rows.map(toLeadCard);
       }));
-      const owners = await db.select({ id: users.id, name: users.name }).from(users)
+      const owners = c.var.user.role === "specialist" ? [] : await db.select({ id: users.id, name: users.name }).from(users)
         .where(sql`${users.role} in ('admin','manager','specialist') and (${users.isActive} or exists (select 1 from leads l where l.owner_id = ${users.id}))`).orderBy(users.name);
       const out: BoardDto = { columns, owners };
       return c.json(out);
     })
 
     /** جزئیات یک سرنخ برای کشو: مخاطب‌ها، تماس‌ها و توافق‌های متصل. */
-    .get("/:id", async (c) => {
+    .get("/:id", guardLead(db), async (c) => {
       const id = c.req.param("id");
       if (!isUuid(id)) fail(404, "سرنخ پیدا نشد");
       const [row] = await db.execute<LeadRow>(sql`${LEAD_SELECT} where l.id = ${id}`);
@@ -133,7 +134,7 @@ export function leadRoutes(deps: AppDeps) {
     })
 
     /** به تعویق انداختن پیگیری بدون ثبت تماس («یک ساعت دیگر زنگ بزنید»)؛ تا آن زمان از صف «الان» بیرون می‌رود. */
-    .post("/:id/snooze", async (c) => {
+    .post("/:id/snooze", guardLead(db), async (c) => {
       const id = c.req.param("id");
       if (!isUuid(id)) fail(404, "سرنخ پیدا نشد");
       const body = await parseBody(c, z.object({ minutes: z.number().int().min(5).max(60 * 24 * 14).optional(), at: z.string().datetime().optional() }).refine((b) => b.minutes || b.at, "مدت یا زمان را مشخص کنید"));
@@ -149,7 +150,7 @@ export function leadRoutes(deps: AppDeps) {
     })
 
     /** ثبت پیام (واتساپ، تلگرام، پیامک…) یا یادداشت آزاد؛ می‌تواند پیگیری بعدی را هم تعیین کند. */
-    .post("/:id/notes", async (c) => {
+    .post("/:id/notes", guardLead(db), async (c) => {
       const id = c.req.param("id");
       if (!isUuid(id)) fail(404, "سرنخ پیدا نشد");
       const body = await parseBody(c, z.object({
@@ -189,7 +190,7 @@ export function leadRoutes(deps: AppDeps) {
     })
 
     /** جلسه‌های یک سرنخ (تازه‌ترین اول). */
-    .get("/:id/meetings", async (c) => {
+    .get("/:id/meetings", guardLead(db), async (c) => {
       const id = c.req.param("id");
       if (!isUuid(id)) fail(404, "سرنخ پیدا نشد");
       const [lead] = await db.select({ id: leads.id }).from(leads).where(eq(leads.id, id));
@@ -204,7 +205,7 @@ export function leadRoutes(deps: AppDeps) {
     })
 
     /** ثبت جلسه: زمان اختیاری است (بدون زمان = «در انتظار تعیین زمان»). سرنخ تا مرحلهٔ مذاکره به «جلسه» می‌رود؛ جلسات قبلی دست نمی‌خورند. */
-    .post("/:id/meetings", async (c) => {
+    .post("/:id/meetings", guardLead(db), async (c) => {
       const id = c.req.param("id");
       if (!isUuid(id)) fail(404, "سرنخ پیدا نشد");
       const body = await parseBody(c, MeetingCreate);
@@ -228,7 +229,7 @@ export function leadRoutes(deps: AppDeps) {
     })
 
     /** تغییر جلسه: تعیین/تغییر/برداشتن زمان، برگزارشد (با نتیجه)، لغو، یادداشت. جلسهٔ پایان‌یافته تغییر نمی‌کند. برگزاری هرگز مرحله را عوض نمی‌کند. */
-    .patch("/:id/meetings/:mid", async (c) => {
+    .patch("/:id/meetings/:mid", guardLead(db), async (c) => {
       const id = c.req.param("id");
       const mid = intParam(c.req.param("mid"));
       if (!isUuid(id) || !mid) fail(404, "جلسه پیدا نشد");
@@ -258,7 +259,7 @@ export function leadRoutes(deps: AppDeps) {
     })
 
     /** جابه‌جایی مرحله / تغییر کارشناس. «موفق» مستقل از ثبت جزئیات توافق ممکن است؛ برگرداندنِ موفق فقط تا پیش از ثبت توافق مجاز است. */
-    .patch("/:id", async (c) => {
+    .patch("/:id", guardLead(db), async (c) => {
       const id = c.req.param("id");
       if (!isUuid(id)) fail(404, "سرنخ پیدا نشد");
       const body = await parseBody(c, PatchBody);
@@ -358,14 +359,14 @@ export function leadRoutes(deps: AppDeps) {
     })
 
     /** پیش‌نمایش خروج از پایپ‌لاین برای مودال هوشمند. */
-    .get("/:id/unpipeline-preview", async (c) => {
+    .get("/:id/unpipeline-preview", guardLead(db), async (c) => {
       const id = c.req.param("id");
       if (!isUuid(id)) fail(404, "سرنخ پیدا نشد");
       return c.json(await buildUnpipelinePreview(db, c.var.user, id));
     })
 
     /** خارج کردن از پایپ‌لاین بدون حذف سابقه (بایگانی نرم). */
-    .post("/:id/unpipeline", async (c) => {
+    .post("/:id/unpipeline", guardLead(db), async (c) => {
       const id = c.req.param("id");
       if (!isUuid(id)) fail(404, "سرنخ پیدا نشد");
       const body = await parseBody(c, z.object({
@@ -380,7 +381,7 @@ export function leadRoutes(deps: AppDeps) {
     })
 
     /** حذف دائم سرنخ از پایپ‌لاین (توافق‌دارها ممنوع؛ تماس‌ها روی تأمین‌کننده حفظ می‌شوند). */
-    .delete("/:id", async (c) => {
+    .delete("/:id", guardLead(db), async (c) => {
       const id = c.req.param("id");
       if (!isUuid(id)) fail(404, "سرنخ پیدا نشد");
       await db.transaction(async (tx) => {

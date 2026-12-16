@@ -216,7 +216,7 @@ describe.skipIf(!url)("counterparty accounts and the public portal", () => {
   });
 
   it("logs messages and notes on a lead without counting them as calls", async () => {
-    const [req] = await db.execute<{ id: number }>(sql`insert into barter_requests (code, title, purpose) values ('BTR-9001', 'نیاز تست', 'unknown') returning id`);
+    const [req] = await db.execute<{ id: number }>(sql`insert into barter_requests (assignee_id, code, title, purpose) values ((select id from users where username = 'sara'), 'BTR-9001', 'نیاز تست', 'unknown') returning id`);
     const [lead] = await db.execute<{ id: string }>(sql`insert into leads (request_id, supplier_id, stage) values (${req.id}, ${master}, 'new') returning id`);
     const post = (body: unknown, cookie = sara) => call(`/leads/${lead.id}/notes`, { method: "POST", cookie, body });
     expect((await post({ kind: "message", channel: "whatsapp", direction: "out", body: "لیست قیمت را فرستادم", followUpDays: 2 })).status).toBe(201);
@@ -233,7 +233,7 @@ describe.skipIf(!url)("counterparty accounts and the public portal", () => {
   });
 
   it("snoozes a follow-up to a precise time and moves it out of the due-now queue until then", async () => {
-    const [req] = await db.execute<{ id: number }>(sql`insert into barter_requests (code, title, purpose) values ('BTR-9002', 'نیاز پیگیری', 'unknown') returning id`);
+    const [req] = await db.execute<{ id: number }>(sql`insert into barter_requests (assignee_id, code, title, purpose) values ((select id from users where username = 'sara'), 'BTR-9002', 'نیاز پیگیری', 'unknown') returning id`);
     const [lead] = await db.execute<{ id: string }>(sql`insert into leads (request_id, supplier_id, stage, owner_id, next_follow_up_at) values (${req.id}, ${other}, 'contacted', (select id from users where username = 'sara'), now() - interval '5 minutes') returning id`);
     const q0 = await json(await call("/calls/queue", { cookie: sara }));
     expect(q0.due.some((l: any) => l.leadId === lead.id)).toBe(true);

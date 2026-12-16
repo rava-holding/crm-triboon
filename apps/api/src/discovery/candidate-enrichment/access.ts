@@ -1,3 +1,4 @@
+import { requestScope } from "../../auth/request-scope";
 import { and, eq } from "drizzle-orm";
 import { can } from "@triboon/shared";
 import type { AppDeps } from "../../context";
@@ -19,7 +20,7 @@ export interface CandidateRow {
 }
 
 export async function assertRequestDiscoveryVisible(deps: AppDeps, user: AppEnv["Variables"]["user"], requestId: number) {
-  const [row] = await deps.db.select({ organizationId: barterRequests.organizationId }).from(barterRequests).where(eq(barterRequests.id, requestId));
+  const [row] = await deps.db.select({ organizationId: barterRequests.organizationId }).from(barterRequests).where(and(eq(barterRequests.id, requestId), requestScope(user, barterRequests.id)));
   if (!row) fail(404, "نیاز پیدا نشد");
   if (!can(user.role, "pipeline.work") && row.organizationId !== user.organizationId) fail(404, "نیاز پیدا نشد");
 }

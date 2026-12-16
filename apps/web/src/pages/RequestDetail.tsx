@@ -128,7 +128,7 @@ export default function RequestDetailPage() {
         message: `این نیاز ${faNum(movable)} سرنخ باز دارد که مالکشان کس دیگری است.`,
         choices: [
           { value: "cascade", label: "نیاز و سرنخ‌های باز به او سپرده شوند", hint: `${faNum(movable)} سرنخ باز به ${name} منتقل می‌شود` },
-          { value: "only", label: "فقط مسئول نیاز عوض شود", hint: "هر سرنخ پیش مالک فعلی‌اش می‌ماند" },
+          { value: "only", label: "فقط مسئول نیاز عوض شود", hint: "سرنخ‌های مسئول قبلی تا تغییر مالک در صف کارشناس جدید دیده نمی‌شوند." },
         ],
       });
       if (!pick) return;

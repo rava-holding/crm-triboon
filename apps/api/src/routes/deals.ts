@@ -1,3 +1,4 @@
+import { leadScope, visibleLead } from "../auth/request-scope";
 import { Hono } from "hono";
 import { linkDealProducts } from "../catalog/tagging";
 import { and, desc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
@@ -148,7 +149,7 @@ export function dealRoutes(deps: AppDeps) {
         join barter_requests r on r.id = l.request_id
         left join organizations o on o.id = r.organization_id
         left join users u on u.id = l.owner_id
-        where l.stage = 'won' and l.archived_at is null
+        where l.stage = 'won' and ${leadScope(c.var.user)} and l.archived_at is null
           and ${c.var.user.role === "specialist" ? sql`l.owner_id = ${c.var.user.id}` : sql`true`}
           and not exists (select 1 from deals d where d.lead_id = l.id)
         order by won_at asc`);
@@ -222,14 +223,14 @@ export function dealRoutes(deps: AppDeps) {
       const [sup] = await db.select({ id: suppliers.id }).from(suppliers).where(eq(suppliers.id, body.supplierId));
       if (!sup) fail(400, "تأمین‌کننده پیدا نشد", { supplierId: "نامعتبر" });
       if (body.leadId) {
-        const [lead] = await db.select({ supplierId: leads.supplierId, archivedAt: leads.archivedAt }).from(leads).where(eq(leads.id, body.leadId));
+        const [lead] = await db.select({ supplierId: leads.supplierId, archivedAt: leads.archivedAt }).from(leads).where(and(eq(leads.id, body.leadId), visibleLead(me, leads.id)));
         if (!lead || lead.supplierId !== body.supplierId) fail(400, "سرنخ متعلق به این تأمین‌کننده نیست", { leadId: "نامعتبر" });
         if (lead.archivedAt) fail(409, "سرنخ از پایپ‌لاین خارج شده است");
       }
       const id = await db.transaction(async (tx) => {
         if (body.leadId) {
           const [lead] = await tx.select({ ownerId: leads.ownerId, stage: leads.stage, requestId: leads.requestId, archivedAt: leads.archivedAt, supplierId: leads.supplierId })
-            .from(leads).where(eq(leads.id, body.leadId)).for("update");
+            .from(leads).where(and(eq(leads.id, body.leadId), visibleLead(me, leads.id))).for("update");
           if (!lead || lead.supplierId !== body.supplierId) fail(400, "سرنخ متعلق به این تأمین‌کننده نیست", { leadId: "نامعتبر" });
           if (me.role === "specialist" && lead.stage === "won" && lead.ownerId !== me.id) fail(403, "این سرنخ به کارشناس دیگری واگذار شده است");
           if (lead.archivedAt) fail(409, "سرنخ از پایپ‌لاین خارج شده است");

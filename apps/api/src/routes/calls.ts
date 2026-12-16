@@ -1,3 +1,4 @@
+import { leadScope, visibleLead } from "../auth/request-scope";
 import { Hono } from "hono";
 import { and, eq, gte, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
@@ -65,12 +66,12 @@ export function callRoutes(deps: AppDeps) {
         left join organizations o on o.id = r.organization_id
         left join lateral (select count(*)::int calls from call_logs where lead_id = l.id) k on true
         left join lateral (select cl.called_at, cl.outcome, cl.note, u.name by_name, u.id by_id from call_logs cl
-                           left join users u on u.id = cl.user_id where cl.supplier_id = s.id
+                           left join users u on u.id = cl.user_id where cl.supplier_id = s.id and ${visibleLead(c.var.user, sql`cl.lead_id`)}
                            order by cl.called_at desc nulls last, cl.id desc limit 1) lc on true
         left join lateral (select id, name, phone, channel from contacts where supplier_id = s.id
                            order by (phone is not null) desc, id limit 1) ct on true
         where not s.do_not_contact and l.stage not in ('won','lost') and l.archived_at is null
-          and ${ownerCond}`;
+          and ${ownerCond} and ${leadScope(c.var.user)}`;
       type Row = {
         lead_id: string; stage: string; next_follow_up_at: string | null; supplier_id: string; supplier: string; domain: string | null;
         request_title: string; request_code: string; organization: string | null; contact_id: string | null; contact_name: string | null;
@@ -103,7 +104,7 @@ export function callRoutes(deps: AppDeps) {
       const body = await parseBody(c, LogBody);
       const me = c.var.user;
       const now = new Date();
-      const [lead] = await db.select().from(leads).where(eq(leads.id, body.leadId));
+      const [lead] = await db.select().from(leads).where(and(eq(leads.id, body.leadId), visibleLead(me, leads.id)));
       if (!lead) fail(404, "سرنخ پیدا نشد");
       if (body.contactId) {
         const [ct] = await db.select({ supplierId: contacts.supplierId }).from(contacts).where(eq(contacts.id, body.contactId));
@@ -119,7 +120,7 @@ export function callRoutes(deps: AppDeps) {
 
       // ثبت تماس و انتقال مرحله یک تراکنش‌اند؛ قفل ردیف سرنخ، تماس‌های هم‌زمان را پشت‌سرهم می‌کند
       const result = await db.transaction(async (tx) => {
-        const [cur] = await tx.select().from(leads).where(eq(leads.id, lead.id)).for("update");
+        const [cur] = await tx.select().from(leads).where(and(eq(leads.id, lead.id), visibleLead(me, leads.id))).for("update");
         if (!cur) fail(404, "سرنخ پیدا نشد");
         // ثبت تکراری (دابل‌کلیک، تلاش دوباره): همان تماس یکسانِ ۱۰ ثانیهٔ اخیر دوباره ثبت نمی‌شود
         const [dup] = await tx.select({ id: callLogs.id }).from(callLogs).where(and(
@@ -168,8 +169,8 @@ export function callRoutes(deps: AppDeps) {
                (select count(*) from call_logs where called_at >= ${tsParam(since)})::int total30,
                (select count(*) from leads l join suppliers s on s.id = l.supplier_id
                  where l.next_follow_up_at <= now() and l.stage not in ('won','lost') and l.archived_at is null and not s.do_not_contact
-                   and (l.owner_id is null or l.owner_id = ${me}))::int due`);
-      const stages = await db.execute<{ stage: string; n: number }>(sql`select stage, count(*)::int n from leads where archived_at is null group by stage`);
+                   and (l.owner_id is null or l.owner_id = ${me}) and ${leadScope(c.var.user)})::int due`);
+      const stages = await db.execute<{ stage: string; n: number }>(sql`select stage, count(*)::int n from leads l where archived_at is null and ${leadScope(c.var.user)} group by stage`);
       return c.json({
         callsToday: { mine: row.mine, everyone: row.everyone },
         target: Number(await readSetting(db, "calls.dailyTarget")),

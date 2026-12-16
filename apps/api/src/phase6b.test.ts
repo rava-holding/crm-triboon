@@ -38,7 +38,7 @@ describe.skipIf(!url)("performance reports", () => {
     saraId = ins.find((u) => u.username === "sara")!.id; aliId = ins.find((u) => u.username === "ali")!.id;
     [mgr, sara, ali, fin, org] = await Promise.all([login("mgr", "mgr-pass-123"), login("sara", "sara-pass-123"), login("ali", "ali-pass-123"), login("fin", "fin-pass-123"), login("org1", "org-pass-123")]);
     const [{ sid }] = await db.execute<{ sid: string }>(sql`insert into suppliers (name, name_key, domain, source) values ('الف', 'alef', 'alef.ir', 'manual') returning id sid`);
-    const [{ rid }] = await db.execute<{ rid: number }>(sql`insert into barter_requests (code, title, source) values ('BTR-9001', 'قهوه', 'manual') returning id rid`);
+    const [{ rid }] = await db.execute<{ rid: number }>(sql`insert into barter_requests (created_by, code, title, source) values (${saraId}, 'BTR-9001', 'قهوه', 'manual') returning id rid`);
     const [{ lid }] = await db.execute<{ lid: string }>(sql`insert into leads (request_id, supplier_id, owner_id, stage) values (${rid}, ${sid}, ${saraId}, 'contacted') returning id lid`);
     // تماس‌ها (UTC): ۲۳:۵۹ تهرانِ جمعه ۱ آبان؛ نیمه‌شب دقیق شنبه ۲ آبان؛ یک تماس بی‌پاسخ؛ یک تماس علی
     const callAt = (iso: string, uid: string, outcome: string) => db.execute(sql`insert into call_logs (lead_id, supplier_id, user_id, called_at, outcome, source) values (${lid}, ${sid}, ${uid}, ${iso}::timestamptz, ${outcome}::call_outcome, 'manual')`);
@@ -88,7 +88,7 @@ describe.skipIf(!url)("performance reports", () => {
   });
 
   it("keeps activity, funnel, totals and supplier deals personal", async () => {
-    for (const [cookie, calls, count, amount, active] of [[sara, 3, 2, 15_000_000, 1], [ali, 1, 1, 7_000_000, 0]] as const) {
+    for (const [cookie, calls, count, amount, active] of [[sara, 3, 2, 15_000_000, 1], [ali, 0, 1, 7_000_000, 0]] as const) {
       const dash = await json(await call("/dashboard", { cookie }));
       expect(dash.activity.filter((a: any) => a.kind === "call")).toHaveLength(calls);
       expect(dash.activity.filter((a: any) => a.kind === "deal")).toHaveLength(count);
@@ -103,7 +103,7 @@ describe.skipIf(!url)("performance reports", () => {
   it("protects deal details in lead and credit views without hiding supplier balances", async () => {
     const [lead] = await db.execute<{ id: string; supplier_id: string }>(sql`select id, supplier_id from leads where owner_id = ${saraId}`);
     await db.execute(sql`update deals set lead_id = ${lead.id} where specialist_id = ${saraId}`);
-    expect((await json(await call(`/leads/${lead.id}`, { cookie: ali }))).deals).toEqual([]);
+    expect((await call(`/leads/${lead.id}`, { cookie: ali })).status).toBe(404);
     expect((await json(await call(`/leads/${lead.id}`, { cookie: sara }))).deals).toHaveLength(2);
     const ledger = await json(await call(`/credits/ledger?supplierId=${lead.supplier_id}`, { cookie: ali }));
     expect(ledger).toMatchObject([{ amount: 7_000_000 }]);
@@ -127,5 +127,34 @@ describe.skipIf(!url)("performance reports", () => {
     const r = await report("range=all");
     expect(r.requests.unassigned).toBe(1);
     expect(r.funnel.find((f: any) => f.stage === "contacted").n).toBe(1);
+  });
+
+  it("transfers request visibility across lists, direct routes, dashboard, pipeline and queue", async () => {
+    const [lead] = await db.execute<{id: string; request_id: number}>(sql`select id, request_id from leads where owner_id = ${saraId}`);
+    const id = lead.request_id;
+    const get = async (path: string, cookie: string) => json(await call(path, { cookie }));
+    const assign = (assigneeId: string, cascadeLeads: boolean) => call(`/requests/${id}/assign`, { method: "POST", cookie: mgr, body: { assigneeId, cascadeLeads } });
+    expect(await get("/requests/counts", sara)).toMatchObject({ open: 1, unassigned: 1 });
+    expect(await get("/requests", ali)).toEqual([]);
+    expect((await assign(aliId, false)).status).toBe(200);
+    for (const path of [`/requests/${id}`, `/requests/${id}/timeline`, `/requests/${id}/candidates`, `/discovery/${id}`, `/leads/${lead.id}`]) {
+      expect((await call(path, { cookie: sara })).status, path).toBe(404);
+    }
+    expect((await call(`/requests/${id}/details`, { method: "PUT", cookie: sara, body: {title: "ویرایش"} })).status).toBe(404);
+    expect((await call("/calls", { method: "POST", cookie: sara, body: {leadId: lead.id, outcome: "talked"} })).status).toBe(404);
+    expect(await get(`/requests?assignee=${aliId}&q=BTR-9001`, sara)).toEqual([]);
+    expect(await get("/requests/counts", sara)).toMatchObject({ open: 0 });
+    expect((await get("/dashboard", sara)).requests).toEqual([]);
+    expect((await get("/leads/board", sara)).columns.contacted.total).toBe(0);
+    expect((await get("/leads", sara)).total).toBe(0);
+    expect(await get("/requests", ali)).toMatchObject([{ id }]);
+    expect(await get("/requests", mgr)).toMatchObject([{ id }]);
+    expect((await assign(aliId, true)).status).toBe(200);
+    await db.execute(sql`update leads set next_follow_up_at = now() where id = ${lead.id}`);
+    expect((await get("/calls/queue?scope=all", sara)).due).toEqual([]);
+    expect((await get("/calls/queue", ali)).due).toMatchObject([{ leadId: lead.id }]);
+    await db.execute(sql`update barter_requests set archived_at = now() where id = ${id}`);
+    expect(await get("/requests?status=archived", sara)).toEqual([]);
+    expect(await get("/requests?status=archived", ali)).toMatchObject([{ id }]);
   });
 });

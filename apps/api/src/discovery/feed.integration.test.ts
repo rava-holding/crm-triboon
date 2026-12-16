@@ -39,13 +39,13 @@ describe.skipIf(!url)("discovery feed org scope", () => {
     await seed(db, { username: "admin", password: "admin-pass-123", name: "مدیر" });
     const [orgA] = await db.insert(organizations).values({ code: "FEED-A-ORG", name: "سازمان الف" }).returning({ id: organizations.id });
     const [orgB] = await db.insert(organizations).values({ code: "FEED-B-ORG", name: "سازمان ب" }).returning({ id: organizations.id });
-    await db.insert(users).values({
+    const [spec] = await db.insert(users).values({
       username: "spec-a",
       name: "کارشناس الف",
       role: "specialist",
       organizationId: orgA!.id,
       passwordHash: await hashPassword("spec-pass-123"),
-    });
+    }).returning({ id: users.id });
     [adminCookie, orgACookie] = await Promise.all([
       login("admin", "admin-pass-123"),
       login("spec-a", "spec-pass-123"),
@@ -53,14 +53,14 @@ describe.skipIf(!url)("discovery feed org scope", () => {
 
     const [adminRow] = await db.select({ id: users.id }).from(users).where(eq(users.username, "admin"));
     const [reqA] = await db.insert(barterRequests).values({
-      code: "FEED-A",
+      code: "FEED-A", assigneeId: spec.id,
       title: "نیاز سازمان الف",
       status: "open",
       organizationId: orgA!.id,
       createdBy: adminRow!.id,
     }).returning({ id: barterRequests.id });
     const [reqB] = await db.insert(barterRequests).values({
-      code: "FEED-B",
+      code: "FEED-B", assigneeId: spec.id,
       title: "نیاز سازمان ب",
       status: "open",
       organizationId: orgB!.id,
