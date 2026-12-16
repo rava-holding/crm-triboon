@@ -23,7 +23,7 @@ import {
 } from "@triboon/shared";
 import { renderEnabled, renderHtml } from "../lib/render";
 import { safeFetch } from "../lib/safe-fetch";
-import { fetchSeoSessionPage, getSeoSessionHome } from "../scoring/seo-page-session";
+import { fetchSeoSessionPage, getSeoSessionHome, seedSeoSessionPage } from "../scoring/seo-page-session";
 import { cheerioPageTitle } from "./cheerio-html";
 import {
   domSignalsFromCheerio,
@@ -288,10 +288,30 @@ export async function runOnPageOrchestrator(opts: RunOnPageOrchestratorOpts): Pr
   if (crawlOn) {
     const t0 = Date.now();
     try {
-      const crawl = await safeBoundedCrawl(home.url, { maxPages: Math.min(cap, 6), signal });
+      const knownPages = new Map<string, { html: string; status: number; fetchMs: number }>();
+      try {
+        const homeNorm = new URL(home.url).href.split("#")[0]!;
+        knownPages.set(homeNorm, { html, status: home.status, fetchMs: home.fetchMs });
+      } catch {
+        /* ignore */
+      }
+      const crawl = await safeBoundedCrawl(home.url, {
+        maxPages: Math.min(cap, 6),
+        signal,
+        knownPages,
+      });
       if (crawl.error) {
         mark(runs, "crawlee_crawl", { state: "partial", durationMs: Date.now() - t0, message: crawl.error });
       } else {
+        for (const p of crawl.pages) {
+          seedSeoSessionPage(domain, {
+            url: p.url,
+            html: p.html,
+            httpStatus: p.status,
+            fetchMs: p.fetchMs,
+            source: "crawl",
+          });
+        }
         extraPaths = crawl.urls.map((u) => {
           try {
             return new URL(u).pathname || "/";

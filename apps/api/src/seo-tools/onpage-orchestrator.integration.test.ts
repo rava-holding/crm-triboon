@@ -1,5 +1,7 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
+import { scoreInternalPage } from "@triboon/shared";
 import { analyzeSeoInsights, attachSeoInsights, clearSeoInsightsCache } from "../scoring/seo-insights";
+import { clearSeoPageSession } from "../scoring/seo-page-session";
 import * as orchestrator from "./onpage-orchestrator";
 
 vi.mock("../lib/render", () => ({
@@ -7,17 +9,27 @@ vi.mock("../lib/render", () => ({
   renderHtml: vi.fn(),
 }));
 
-const { crawlMock } = vi.hoisted(() => ({
-  crawlMock: vi.fn(async (_startUrl: string, _opts: { maxPages: number }) => ({
-    startUrl: "https://a.ir/",
-    fetched: 3,
-    urls: ["https://a.ir/", "https://a.ir/about", "https://a.ir/fail"],
-  })),
-}));
+const { crawlMock, crawlAboutHtml } = vi.hoisted(() => {
+  const crawlAboutHtml = (title: string) =>
+    `<html><head><title>${title}</title><meta name="description" content="desc a long enough for meta"></head><body><h1>${title}</h1><p>content</p></body></html>`;
+  return {
+    crawlAboutHtml,
+    crawlMock: vi.fn(async (_startUrl: string, _opts: { maxPages: number }) => ({
+      startUrl: "https://a.ir/",
+      fetched: 3,
+      urls: ["https://a.ir/", "https://a.ir/about", "https://a.ir/fail"],
+      pages: [
+        { url: "https://a.ir/about", html: crawlAboutHtml("About Crawled"), status: 200, fetchMs: 2 },
+      ],
+    })),
+  };
+});
 
 vi.mock("./safe-bounded-crawl", () => ({
   safeBoundedCrawl: crawlMock,
 }));
+
+const aboutNetworkFetchCount = vi.hoisted(() => ({ n: 0 }));
 
 vi.mock("../lib/safe-fetch", async (importOriginal) => {
   const orig = await importOriginal<typeof import("../lib/safe-fetch")>();
@@ -29,9 +41,18 @@ vi.mock("../lib/safe-fetch", async (importOriginal) => {
       if (url.includes("robots.txt")) {
         return { status: 404, url, contentType: "text/plain", text: "", location: null };
       }
+      if (url.includes("/about")) {
+        aboutNetworkFetchCount.n += 1;
+        return {
+          status: 200,
+          url,
+          contentType: "text/html",
+          text: pageHtml("Would Refetch About"),
+          location: null,
+        };
+      }
       let title = "Home A";
       if (url.includes("b.ir")) title = "Home B";
-      if (url.includes("/about")) title = "About Crawled";
       if (url.includes("/fail")) {
         return { status: 500, url, contentType: "text/html", text: "", location: null };
       }
@@ -73,6 +94,8 @@ const defaultReadSetting = async (_db: unknown, key: string) => {
 describe("on-page orchestrator via attachSeoInsights", () => {
   beforeEach(async () => {
     clearSeoInsightsCache();
+    clearSeoPageSession();
+    aboutNetworkFetchCount.n = 0;
     vi.clearAllMocks();
     const { readSetting } = await import("../routes/settings");
     vi.mocked(readSetting).mockImplementation(defaultReadSetting as never);
@@ -115,6 +138,80 @@ describe("on-page orchestrator via attachSeoInsights", () => {
     const failed = report.multiPage?.value?.pages.find((p) => p.url.includes("/fail"));
     expect(failed?.inaccessible || (failed?.httpStatus != null && failed.httpStatus >= 400)).toBeTruthy();
     expect(report.multiPage?.value?.pages.some((p) => p.url.includes("/") && !p.inaccessible)).toBe(true);
+    expect(aboutNetworkFetchCount.n).toBe(0);
+  });
+
+  it("reuses crawl HTML in audit without safeFetch on crawled subpages", async () => {
+    const { readSetting } = await import("../routes/settings");
+    vi.mocked(readSetting).mockImplementation(async (_db, key: string) => {
+      if (key === "seo.multiPageOnPage") return false;
+      return defaultReadSetting(_db, key);
+    });
+    crawlMock.mockImplementationOnce(async () => ({
+      startUrl: "https://a.ir/",
+      fetched: 2,
+      urls: ["https://a.ir/", "https://a.ir/about"],
+      pages: [{ url: "https://a.ir/about", html: crawlAboutHtml("CrawlSeed Only"), status: 200, fetchMs: 1 }],
+    }));
+    const deps = { db: {} } as never;
+    const report = await analyzeSeoInsights(
+      deps,
+      { domain: "a.ir", name: "A" },
+      undefined,
+      {},
+      { manualParts: { onPage: true, technical: false } },
+    );
+    const about = report.multiPage?.value?.pages.find((p) => p.url.includes("/about"));
+    expect(about?.internal.title.value).toBe("CrawlSeed Only");
+    expect(aboutNetworkFetchCount.n).toBe(0);
+  });
+
+  it("lowers on-page score when crawled subpage lacks title meta and h1", async () => {
+    const { readSetting } = await import("../routes/settings");
+    vi.mocked(readSetting).mockImplementation(async (_db, key: string) => {
+      if (key === "seo.multiPageOnPage") return false;
+      return defaultReadSetting(_db, key);
+    });
+    crawlMock.mockImplementationOnce(async () => ({
+      startUrl: "https://a.ir/",
+      fetched: 2,
+      urls: ["https://a.ir/", "https://a.ir/about"],
+      pages: [
+        {
+          url: "https://a.ir/about",
+          html: "<html><head><title>کوتاه</title></head><body><p>بدون h1 و متا</p></body></html>",
+          status: 200,
+          fetchMs: 1,
+        },
+      ],
+    }));
+    const deps = { db: {} } as never;
+    const report = await analyzeSeoInsights(
+      deps,
+      { domain: "a.ir", name: "A" },
+      undefined,
+      {},
+      { manualParts: { onPage: true, technical: false } },
+    );
+    expect(report.multiPage?.value?.pages.length).toBeGreaterThanOrEqual(2);
+    const homeScore = scoreInternalPage(report.internal);
+    expect(report.onPageScoreDetail?.score).not.toBeNull();
+    expect(report.onPageScoreDetail!.score!).toBeLessThan(homeScore!);
+    expect(
+      report.multiPage?.value?.pages.find((p) => p.url.includes("/about"))?.contentSignals.missingMetaDescription,
+    ).toBe(true);
+  });
+
+  it("skips crawl and multi-page score blend without manual on-page request", async () => {
+    const deps = { db: {} } as never;
+    await analyzeSeoInsights(
+      deps,
+      { domain: "a.ir", name: "A" },
+      undefined,
+      {},
+      { manualParts: { onPage: false, technical: true } },
+    );
+    expect(crawlMock).not.toHaveBeenCalled();
   });
 
   it("runs bounded crawl on manual on-page when seo.multiPageOnPage is off", async () => {

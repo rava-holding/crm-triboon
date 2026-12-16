@@ -38,7 +38,7 @@ import { readSecret, readSetting } from "../routes/settings";
 import { rawWebSearch, webSearchSeoCacheProvider, type SearchMeta } from "../discovery/websearch";
 import { safeFetch } from "../lib/safe-fetch";
 import { fetchHtml, getCachedHomeHtml } from "./site";
-import { fetchSeoSessionPage, getSeoSessionHome } from "./seo-page-session";
+import { fetchSeoSessionPage, getSeoSessionHome, seedSeoSessionPage } from "./seo-page-session";
 import { createRedirectFollowGuard, type RobotsHostLoader } from "./seo-broken-links-probe";
 import { loadSeoToolRegistry } from "../seo-tools/load-registry";
 import { shouldRunOnPageCategory } from "../seo-tools/gates";
@@ -394,7 +394,23 @@ async function buildMultiPageOnPage(
   const links = analyzeInternalLinks(homeHtml, homeUrl);
   let extraPaths: string[] = [];
   if (isToolEnabled(reg, "crawlee_crawl")) {
-    const crawl = await safeBoundedCrawl(homeUrl, { maxPages: Math.min(cap, 6), signal });
+    const knownPages = new Map<string, { html: string; status: number; fetchMs: number }>();
+    try {
+      const homeNorm = new URL(homeUrl).href.split("#")[0]!;
+      knownPages.set(homeNorm, { html: homeHtml, status: 200, fetchMs: 0 });
+    } catch {
+      /* ignore */
+    }
+    const crawl = await safeBoundedCrawl(homeUrl, { maxPages: Math.min(cap, 6), signal, knownPages });
+    for (const p of crawl.pages) {
+      seedSeoSessionPage(domain, {
+        url: p.url,
+        html: p.html,
+        httpStatus: p.status,
+        fetchMs: p.fetchMs,
+        source: "crawl",
+      });
+    }
     extraPaths = crawl.urls.map((u) => {
       try {
         return new URL(u).pathname || "/";

@@ -8,7 +8,12 @@ vi.mock("../lib/render", () => ({
 }));
 
 vi.mock("./safe-bounded-crawl", () => ({
-  safeBoundedCrawl: vi.fn(async () => ({ startUrl: "https://a.ir/", fetched: 1, urls: ["https://a.ir/"] })),
+  safeBoundedCrawl: vi.fn(async () => ({
+    startUrl: "https://a.ir/",
+    fetched: 1,
+    urls: ["https://a.ir/"],
+    pages: [{ url: "https://a.ir/", html: "<html><body></body></html>", status: 200, fetchMs: 1 }],
+  })),
 }));
 
 vi.mock("../lib/safe-fetch", async (importOriginal) => {
@@ -135,6 +140,10 @@ describe("runOnPageOrchestrator", () => {
       startUrl: "https://a.ir/",
       fetched: 2,
       urls: ["https://a.ir/", "https://a.ir/p"],
+      pages: [
+        { url: "https://a.ir/", html: richHtml, status: 200, fetchMs: 1 },
+        { url: "https://a.ir/p", html: richHtml, status: 200, fetchMs: 2 },
+      ],
     });
     const r = await runOnPageOrchestrator({
       domain: "a.ir",
