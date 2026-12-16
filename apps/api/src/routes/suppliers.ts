@@ -1,8 +1,12 @@
 import { visibleLead } from "../auth/request-scope";
 import { Hono } from "hono";
-import { and, asc, desc, eq, inArray, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, sql, type SQL } from "drizzle-orm";
 import { z } from "zod";
-import { formatPhone, normalizeDomain, normalizePhone, squashKey, type BarterOrg, type ProductLinkSource, type ProductSuggestionDto } from "@triboon/shared";
+import {
+  formatContactPickerLabel, formatPhone, normalizeDomain, normalizePhone, normalizePhoneExtension, squashKey,
+  type BarterOrg, type ProductLinkSource, type ProductSuggestionDto,
+} from "@triboon/shared";
+import { contactDupKey, contactToDto } from "../lib/contact-dto";
 import { decideSuggestion, suggestSupplierProducts } from "../catalog/tagging";
 import { barterRequests, callLogs, categories, contacts, leads, organizations, productAliases, products, supplierProductSuggestions, supplierProducts, suppliers, users } from "../db/schema";
 import { fail, parseBody, type AppDeps, type AppEnv } from "../context";
@@ -39,7 +43,11 @@ const PatchBody = z.object({
 });
 
 const ContactBody = z.object({
-  name: z.string().trim().max(80).nullable().optional(), phone: z.string().trim().max(40).nullable().optional(), role: z.string().trim().max(60).nullable().optional(),
+  name: z.string().trim().max(80).nullable().optional(),
+  phone: z.string().trim().max(40).nullable().optional(),
+  role: z.string().trim().max(60).nullable().optional(),
+  phoneExtension: z.string().trim().max(12).nullable().optional(),
+  attnName: z.string().trim().max(80).nullable().optional(),
   leadId: z.string().refine(isUuid, "شناسهٔ سرنخ نامعتبر است").optional(),
 });
 
@@ -47,9 +55,25 @@ const NewContact = z.object({
   name: z.string().trim().max(80).nullish().transform((v) => v || null),
   role: z.string().trim().max(60).nullish().transform((v) => v || null),
   phone: z.string().trim().max(40).nullish().transform((v) => v || null),
+  phoneExtension: z.string().trim().max(12).nullish().transform((v) => v || null),
+  attnName: z.string().trim().max(80).nullish().transform((v) => v || null),
   /** کانال ترجیحی؛ وقتی ندهند از نوع شماره (موبایل/ثابت) حدس زده می‌شود */
   channel: z.enum(["tel", "whatsapp", "meet"]).optional(),
 });
+
+const contactPhoneExtMatch = (supplierId: string, phone: string, extension: string | null) =>
+  and(
+    eq(contacts.supplierId, supplierId),
+    eq(contacts.phone, phone),
+    extension ? eq(contacts.phoneExtension, extension) : isNull(contacts.phoneExtension),
+  );
+
+function parseExtensionField(raw: string | null | undefined, field = "phoneExtension") {
+  if (raw === undefined) return undefined;
+  const p = normalizePhoneExtension(raw);
+  if (p.invalid) fail(400, "داخلی نامعتبر است", { [field]: "۱ تا ۶ رقم" });
+  return p.extension;
+}
 
 const CreateBody = z.object({
   name: z.string().trim().min(2, "نام را وارد کنید").max(200),
@@ -215,10 +239,7 @@ export function supplierRoutes(deps: AppDeps) {
         products: prods.map((p) => p.name),
         productItems: prods.map((p) => ({ id: p.id, name: p.name, categoryId: p.category_id, source: p.source })),
         productSuggestions: sugg.map((x): ProductSuggestionDto => ({ productId: x.product_id, name: x.name, source: x.source, confidence: x.confidence, reason: x.reason })),
-        contacts: cts.map((ct) => ({
-          id: ct.id, name: ct.name, role: ct.role, channel: ct.channel,
-          phone: ct.phone, phoneDisplay: ct.phone ? formatPhone(ct.phone) : null, phoneRaw: ct.phoneRaw,
-        })),
+        contacts: cts.map((ct) => contactToDto(ct)),
         leads: lds.map((l) => ({ ...l, nextFollowUpAt: l.nextFollowUpAt?.toISOString() ?? null })),
         calls: history.map((h) => ({ ...h, calledAt: h.calledAt?.toISOString() ?? null })),
       });
@@ -234,15 +255,34 @@ export function supplierRoutes(deps: AppDeps) {
         if (dup) fail(409, `این دامنه قبلاً با نام «${dup.name}» ثبت شده است`, { domain: dup.id });
       }
       // فرم قدیمی (contactName/phone) و فهرست contacts یکی می‌شوند
-      const incoming = [...(body.contacts ?? []), ...(body.contactName || body.phone ? [{ name: body.contactName ?? null, role: null, phone: body.phone ?? null, channel: undefined }] : [])];
+      type NewContactRow = z.infer<typeof NewContact>;
+      const incoming: NewContactRow[] = [
+        ...(body.contacts ?? []),
+        ...(body.contactName || body.phone
+          ? [{ name: body.contactName ?? null, role: null, phone: body.phone ?? null, phoneExtension: null, attnName: null }]
+          : []),
+      ];
       const seen = new Set<string>();
-      const rows: { name: string | null; role: string | null; phone: string | null; phoneRaw: string | null; channel: "tel" | "whatsapp" | "meet" }[] = [];
+      const rows: {
+        name: string | null; role: string | null; phone: string | null; phoneRaw: string | null;
+        phoneExtension: string | null; attnName: string | null; channel: "tel" | "whatsapp" | "meet";
+      }[] = [];
       incoming.forEach((ct, i) => {
-        if (!ct.name && !ct.phone) return;
+        if (!ct.name && !ct.phone && !ct.attnName) return;
         const p = ct.phone ? normalizePhone(ct.phone) : null;
         if (p && !p.phone && !p.raw) fail(400, "شماره نامعتبر است", { [`contacts.${i}.phone`]: "نامعتبر", phone: "نامعتبر" });
-        if (p?.phone) { if (seen.has(p.phone)) return; seen.add(p.phone); }
-        rows.push({ name: ct.name, role: ct.role, phone: p?.phone ?? null, phoneRaw: p?.raw ?? null, channel: ct.channel ?? p?.channel ?? "tel" });
+        const phoneExtension = parseExtensionField(ct.phoneExtension ?? null, `contacts.${i}.phoneExtension`);
+        if (phoneExtension && !p?.phone) fail(400, "داخلی بدون شمارهٔ معتبر نیست", { [`contacts.${i}.phoneExtension`]: "شماره لازم است" });
+        if (p?.phone) {
+          const key = contactDupKey(p.phone, phoneExtension ?? null);
+          if (seen.has(key)) return;
+          seen.add(key);
+        }
+        rows.push({
+          name: ct.name, role: ct.role, phone: p?.phone ?? null, phoneRaw: p?.raw ?? null,
+          phoneExtension: phoneExtension ?? null, attnName: ct.attnName ?? null,
+          channel: ct.channel ?? p?.channel ?? "tel",
+        });
       });
       const id = await db.transaction(async (tx) => {
         const productIds = await resolveProductIds(tx, body, c.var.user.id);
@@ -266,20 +306,26 @@ export function supplierRoutes(deps: AppDeps) {
       if (!s) fail(404, "تأمین‌کننده پیدا نشد");
       const phone = body.phone ? normalizePhone(body.phone) : null;
       if (body.phone && phone && !phone.phone && !phone.raw) fail(400, "شماره نامعتبر است", { phone: "نامعتبر" });
+      const phoneExtension = body.phoneExtension !== undefined ? parseExtensionField(body.phoneExtension) ?? null : null;
+      if (phoneExtension && !phone?.phone) fail(400, "داخلی بدون شمارهٔ معتبر نیست", { phoneExtension: "شماره لازم است" });
       if (phone?.phone) {
-        const [dup] = await db.select().from(contacts).where(and(eq(contacts.supplierId, id), eq(contacts.phone, phone.phone)));
-        if (dup) return c.json({ id: dup.id, name: dup.name, phone: dup.phone, phoneDisplay: formatPhone(dup.phone!), existing: true });
+        const [dup] = await db.select().from(contacts).where(contactPhoneExtMatch(id, phone.phone, phoneExtension));
+        if (dup) return c.json({ ...contactToDto(dup), existing: true });
       }
-      const [row] = await db.insert(contacts).values({ supplierId: id, name: body.name || null, role: body.role || null, phone: phone?.phone ?? null, phoneRaw: phone?.raw ?? null, channel: phone?.channel ?? "tel" }).returning();
+      const [row] = await db.insert(contacts).values({
+        supplierId: id, name: body.name || null, role: body.role || null, attnName: body.attnName || null,
+        phone: phone?.phone ?? null, phoneRaw: phone?.raw ?? null, phoneExtension,
+        channel: phone?.channel ?? "tel",
+      }).returning();
       if (body.leadId) {
         const [lead] = await db.select({ id: leads.id, requestId: leads.requestId, supplierId: leads.supplierId }).from(leads).where(and(eq(leads.id, body.leadId), visibleLead(c.var.user, leads.id)));
         if (lead?.supplierId === id) {
-          const label = [row.name, row.phone ? formatPhone(row.phone) : null].filter(Boolean).join(" — ") || "مخاطب";
+          const label = formatContactPickerLabel(contactToDto(row));
           await recordLeadEvents(db, [{ leadId: lead.id, requestId: lead.requestId, type: "contact", actorId: c.var.user.id, note: label }]);
         }
       }
-      await audit(db, { actorId: c.var.user.id, action: "create", entity: "contact", entityId: row.id, after: { supplierId: id, name: row.name, phone: row.phone } });
-      return c.json({ id: row.id, name: row.name, phone: row.phone, phoneDisplay: row.phone ? formatPhone(row.phone) : null, existing: false }, 201);
+      await audit(db, { actorId: c.var.user.id, action: "create", entity: "contact", entityId: row.id, after: { supplierId: id, name: row.name, phone: row.phone, phoneExtension: row.phoneExtension } });
+      return c.json({ ...contactToDto(row), existing: false }, 201);
     })
 
     /** ویرایش مخاطب (شمارهٔ اشتباه، نام یا سمت)؛ شمارهٔ تکراری در همین تأمین‌کننده پذیرفته نمی‌شود. */
@@ -292,20 +338,26 @@ export function supplierRoutes(deps: AppDeps) {
       const patch: Partial<typeof contacts.$inferInsert> = {};
       if (body.name !== undefined) patch.name = body.name || null;
       if (body.role !== undefined) patch.role = body.role || null;
+      if (body.attnName !== undefined) patch.attnName = body.attnName || null;
       if (body.phone !== undefined) {
         const phone = body.phone ? normalizePhone(body.phone) : null;
         if (body.phone && phone && !phone.phone && !phone.raw) fail(400, "شماره نامعتبر است", { phone: "نامعتبر" });
-        if (phone?.phone) {
-          const [dup] = await db.select({ id: contacts.id }).from(contacts).where(and(eq(contacts.supplierId, id), eq(contacts.phone, phone.phone)));
-          if (dup && dup.id !== cid) fail(409, "این شماره برای مخاطب دیگری از همین تأمین‌کننده ثبت شده است", { phone: "تکراری" });
-        }
         Object.assign(patch, { phone: phone?.phone ?? null, phoneRaw: phone?.raw ?? null, channel: phone?.channel ?? "tel" });
+      }
+      const phoneExtension = parseExtensionField(body.phoneExtension);
+      if (phoneExtension !== undefined) patch.phoneExtension = phoneExtension;
+      const nextPhone = patch.phone !== undefined ? patch.phone : before.phone;
+      const nextExt = patch.phoneExtension !== undefined ? patch.phoneExtension : before.phoneExtension;
+      if (nextExt && !nextPhone) fail(400, "داخلی بدون شمارهٔ معتبر نیست", { phoneExtension: "شماره لازم است" });
+      if (nextPhone) {
+        const [dup] = await db.select({ id: contacts.id }).from(contacts).where(contactPhoneExtMatch(id, nextPhone, nextExt));
+        if (dup && dup.id !== cid) fail(409, "این شماره و داخلی برای مخاطب دیگری از همین تأمین‌کننده ثبت شده است", { phone: "تکراری" });
       }
       const next = { ...before, ...patch };
       if (!next.name && !next.phone && !next.phoneRaw) fail(400, "نام یا شمارهٔ مخاطب را بنویسید", { name: "نام یا شماره الزامی است" });
       const [row] = await db.update(contacts).set(patch).where(eq(contacts.id, cid)).returning();
-      await audit(db, { actorId: c.var.user.id, action: "update", entity: "contact", entityId: cid, before: { name: before.name, role: before.role, phone: before.phone }, after: { name: row.name, role: row.role, phone: row.phone } });
-      return c.json({ id: row.id, name: row.name, phone: row.phone, phoneDisplay: row.phone ? formatPhone(row.phone) : null });
+      await audit(db, { actorId: c.var.user.id, action: "update", entity: "contact", entityId: cid, before: { name: before.name, role: before.role, phone: before.phone, phoneExtension: before.phoneExtension }, after: { name: row.name, role: row.role, phone: row.phone, phoneExtension: row.phoneExtension } });
+      return c.json(contactToDto(row));
     })
 
     /** حذف مخاطب؛ اگر در تاریخچهٔ تماس یا یادداشت آمده باشد حذف نمی‌شود تا سابقه نشکند (باید ویرایش شود). */

@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { classifyNote, formatPhone, normalizeDomain, normalizeFa, normalizePhone, squashKey } from "./normalize";
+import {
+  classifyNote, formatContactPhoneDisplay, formatContactPickerLabel, formatPhone, formatPhoneExtension,
+  normalizeDomain, normalizeFa, normalizePhone, normalizePhoneExtension, squashKey,
+} from "./normalize";
 
 describe("normalizeFa / squashKey", () => {
   it("unifies Arabic letters, digits and spacing", () => {
@@ -44,6 +47,24 @@ describe("normalizePhone", () => {
   it("formats for display", () => {
     expect(formatPhone("09127536927")).toBe("\u2066۰۹۱۲ ۷۵۳ ۶۹۲۷\u2069");
     expect(formatPhone("02126327441")).toBe("\u2066۰۲۱ ۲۶۳۲۷۴۴۱\u2069");
+  });
+  it("normalizes phone extension", () => {
+    expect(normalizePhoneExtension("")).toEqual({ extension: null });
+    expect(normalizePhoneExtension("۱۰۰")).toEqual({ extension: "100" });
+    expect(normalizePhoneExtension("abcdef").invalid).toBe(true);
+    expect(normalizePhoneExtension("1234567").invalid).toBe(true);
+  });
+  it("formats extension and contact phone line", () => {
+    expect(formatPhoneExtension("100")).toBe("داخلی ۱۰۰");
+    expect(formatContactPhoneDisplay({ phone: "02126327441", phoneExtension: "100" })).toContain("داخلی ۱۰۰");
+  });
+  it("builds picker label", () => {
+    const label = formatContactPickerLabel({
+      name: "دفتر مرکزی", attnName: "خانم کریمی", role: "مدیر مالی", phone: "02126327441", phoneExtension: "100",
+    });
+    expect(label).toContain("دفتر مرکزی");
+    expect(label).toContain("خانم کریمی");
+    expect(label).toContain("—");
   });
 });
 

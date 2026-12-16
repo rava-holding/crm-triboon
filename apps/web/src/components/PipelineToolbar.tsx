@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { Check, LayoutGrid, List, ListChecks, ListFilter, Search, User, X } from "lucide-react";
+import { Check, FilterX, LayoutGrid, List, ListChecks, ListFilter, Search, User, X } from "lucide-react";
 import { faNum, squashKey, type LeadCardDto } from "@triboon/shared";
-import { Avatar, colorFor, HoverTip } from "./ui";
+import { Avatar, colorFor } from "./ui";
 
 export type PipelineView = "board" | "list" | "requests";
 const VIEWS = [["board", "کانبان", LayoutGrid], ["list", "لیست", List], ["requests", "نیازها", ListChecks]] as const;
@@ -110,9 +110,15 @@ export function PipelineToolbar(p: Props) {
         )}
         {activeChips}
         {count > 0 && (
-          <HoverTip text="پاک‌کردن فیلترها">
-            <button type="button" onClick={clearAll} aria-label="پاک‌کردن فیلترها" className="icon-hover-trash grid size-8 shrink-0 place-items-center rounded-lg text-mist transition hover:bg-rose-soft/10 hover:text-rose-deep"><X size={14} /></button>
-          </HoverTip>
+          <button
+            type="button"
+            onClick={clearAll}
+            className="icon-hover-scale flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-dashed border-navy/16 bg-panel/55 px-2.5 text-[11px] font-extrabold text-mist transition hover:border-rose-soft/35 hover:bg-rose-soft/8 hover:text-rose-deep"
+          >
+            <FilterX size={13} strokeWidth={2.25} aria-hidden />
+            <span>پاک‌کردن فیلترها</span>
+            <span className="grid size-4.5 place-items-center rounded-full bg-navy/10 text-[9px] font-black tabular-nums text-navy-deep">{faNum(count)}</span>
+          </button>
         )}
       </div>
 

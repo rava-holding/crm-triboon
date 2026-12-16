@@ -10,13 +10,16 @@ import { useApp, type ToastTone } from "../lib/store";
 /* ---------- برند ---------- */
 export function TriboonMark({ size = 36 }: { size?: number }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 40 40" fill="none" aria-label="نشان تریبون">
-      <circle cx="20" cy="20" r="20" fill="#c8193f" />
-      <path d="M11.5 17.2a9.3 9.3 0 0 1 15.6-4.4" stroke="#fff" strokeWidth="2.7" strokeLinecap="round" />
-      <path d="M28.4 8.6v4.6h-4.6" stroke="#fff" strokeWidth="2.7" strokeLinecap="round" strokeLinejoin="round" />
-      <path d="M28.5 22.8a9.3 9.3 0 0 1-15.6 4.4" stroke="#fff" strokeWidth="2.7" strokeLinecap="round" />
-      <path d="M11.6 31.4v-4.6h4.6" stroke="#fff" strokeWidth="2.7" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
+    <img
+      src="/triboon-mark.webp"
+      width={size}
+      height={size}
+      alt=""
+      aria-label="نشان تریبون"
+      className="shrink-0 rounded-full object-cover"
+      decoding="async"
+      draggable={false}
+    />
   );
 }
 
@@ -1014,12 +1017,13 @@ const TgGlyph = ({ size = 15 }: { size?: number }) => (
 );
 
 /** تماس تلفنی + واتساپ + تلگرام برای یک شمارهٔ نرمال‌شده؛ واتساپ و تلگرام در اپ یا مرورگر باز می‌شوند. */
-export function PhoneActions({ phone, display, size = "md", className = "", onDial }: { phone: string; display?: string | null; size?: "sm" | "md"; className?: string; onDial?: () => void }) {
+export function PhoneActions({ phone, display, phoneExtension, size = "md", className = "", onDial }: { phone: string; display?: string | null; phoneExtension?: string | null; size?: "sm" | "md"; className?: string; onDial?: () => void }) {
   const btn = size === "sm" ? "size-7" : "size-9";
   const stop = (e: React.MouseEvent) => e.stopPropagation();
+  const extSuffix = phoneExtension?.trim() ? `;ext=${phoneExtension.trim()}` : "";
   return (
     <span className={`inline-flex items-center gap-1.5 ${className}`} onClick={stop}>
-      <a href={`tel:+98${phone.slice(1)}`} dir="ltr" title="تماس تلفنی" onClick={() => onDial?.()}
+      <a href={`tel:+98${phone.slice(1)}${extSuffix}`} dir="ltr" title="تماس تلفنی" onClick={() => onDial?.()}
         className={`inline-flex items-center gap-1.5 rounded-full font-extrabold ${size === "sm" ? "min-h-7 px-1 text-[12px] text-vio hover:underline" : "btn-triboon px-4 py-2 text-[12.5px]"}`}>
         <Phone size={size === "sm" ? 13 : 14} /> {display ?? phone}
       </a>

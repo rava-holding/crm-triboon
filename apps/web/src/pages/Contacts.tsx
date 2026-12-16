@@ -105,7 +105,11 @@ export function ContactsPage() {
             <ContactForm
               key={editing.edit?.id ?? "new"}
               supplierId={editing.supplierId}
-              edit={editing.edit && { id: editing.edit.id, name: editing.edit.name, role: editing.edit.role, channel: editing.edit.channel, phone: editing.edit.phone, phoneDisplay: editing.edit.phoneDisplay, phoneRaw: editing.edit.phoneRaw }}
+              edit={editing.edit && {
+                id: editing.edit.id, name: editing.edit.name, role: editing.edit.role, channel: editing.edit.channel,
+                phone: editing.edit.phone, phoneDisplay: editing.edit.phoneDisplay, phoneRaw: editing.edit.phoneRaw,
+                phoneExtension: editing.edit.phoneExtension, phoneExtensionDisplay: editing.edit.phoneExtensionDisplay, attnName: editing.edit.attnName,
+              }}
               onDone={() => setEditing(null)}
             />
           </div>
