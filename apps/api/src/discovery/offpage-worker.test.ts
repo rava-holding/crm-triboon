@@ -25,20 +25,3 @@ it("protects new publication evidence from a stale on-page report", () => {
     {seo:{scan:{status:"queued"},opr:4}},true);
   expect(merged.seo).toMatchObject({scan:{status:"done"},reportageHosts:3,opr:4});
 });
-
-import { compareDiscoveryByRunRank, defaultScoringConfig, makeCriterion, scoreCandidate } from "@triboon/shared";
-import { scoreOffpage } from "./offpage-score";
-
-it("moves a late 78 above 70 only when offpage is weighted and finished", () => {
-  const criteria = [makeCriterion("seo_activity", { weight: 100 })];
-  const cfg = { ...defaultScoringConfig(), criteria, requireProductMatch: false };
-  const facts = { name:"نمونه", domain:"shop.ir", seo: { referringHosts:5, reportageHosts:1, opr:6.5,
-    scan: { status:"queued" as const, deep:false } } };
-  expect(scoreCandidate(cfg, facts).breakdown[0].skipped).toBe(true);
-  expect(scoreOffpage(facts,cfg)).toBeUndefined();
-  const ready = {...facts, seo:{...facts.seo,scan:{status:"done" as const,deep:false}}};
-  const score = scoreOffpage(ready,cfg)!.score;
-  expect(score).toBe(78);
-  expect(compareDiscoveryByRunRank({kind:"web",score}, {kind:"web",score:70},"need_match")).toBeLessThan(0);
-  expect(scoreOffpage(ready, {...cfg,criteria:[{...criteria[0],enabled:false}]})).toBeUndefined();
-});

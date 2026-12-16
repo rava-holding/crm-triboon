@@ -257,7 +257,7 @@ export function candidateEnrichmentRoutes(deps: AppDeps) {
       const requestId = intParam(c.req.param("requestId"));
       const candidateId = intParam(c.req.param("candidateId"));
       if (!requestId || !candidateId) fail(404, "یافت نشد");
-      const body = await parseBody(c, z.object({ deep: z.boolean(), confirmed: z.literal(true), retryOnly: z.boolean().optional() }));
+      const body = await parseBody(c, z.object({ deep: z.boolean(), confirmed: z.literal(true) }));
       await assertCandidateOwned(deps, c.var.user, requestId, candidateId);
       const policy = await loadPaidBudgetPolicy(deps);
       if (!policy.paidOperationsEnabled || !policy.usdPerSearchCredit)
@@ -265,7 +265,7 @@ export function candidateEnrichmentRoutes(deps: AppDeps) {
       const worstCase = (body.deep ? 10 : 7) * 2 * policy.usdPerSearchCredit;
       if (policy.enrichmentMaxUsdPerCandidate > 0 && worstCase > policy.enrichmentMaxUsdPerCandidate)
         fail(403, "هزینهٔ احتمالی بررسی از سقف هر تأمین‌کننده بیشتر است.");
-      const created = await scheduleReview(deps, candidateId, body.deep, body.retryOnly);
+      const created = await scheduleReview(deps, candidateId, body.deep);
       return c.json({ reused: !created }, 202);
     })
     .post("/:requestId/candidates/:candidateId/seo-analysis", async (c) => {

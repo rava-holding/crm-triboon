@@ -1,4 +1,3 @@
-import { scoreOffpage } from "./offpage-score";
 import { kickOffpage } from "./offpage-worker";
 import { resolveStorefrontNames } from "./storefront";
 import { relevantOffer } from "./commercial";
@@ -1085,31 +1084,28 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
 
   const refreshSavedRows = async (list: ReturnType<typeof rankAll>, cap: number) => {
     for (const t of list.slice(0, cap)) {
-      await db.transaction(async tx => {
-        const [existing] = await tx.select({ facts: discoveryCandidates.facts }).from(discoveryCandidates)
-          .where(and(eq(discoveryCandidates.jobId, jobId), eq(discoveryCandidates.domain, t.raw.domain))).for("update");
-        const incoming = {
-          ...t.facts,
-          siteText: t.facts.siteText ? t.facts.siteText.slice(0, 12000) : null,
-          seoNote: t.raw.seoNote ?? t.facts.seoNote ?? null,
-          seoActivityStatus: t.raw.seoActivityStatus ?? t.facts.seoActivityStatus ?? undefined,
-          seo: t.raw.seo ?? t.facts.seo ?? undefined,
-          discoverySeoPass: lastDiscoverySeoPass ?? (t.facts as { discoverySeoPass?: DiscoverySeoPassSnapshot }).discoverySeoPass ?? undefined,
-        } as Record<string, unknown>;
-        const facts = mergeDiscoveryRankedFactsForDbRefresh((existing?.facts ?? null) as Record<string, unknown> | null, incoming);
-        if (!existing) return;
-        if (smartMode) {
-          for (const key of ["seo", "seoNote", "seoActivityStatus"]) facts[key] = existing.facts?.[key];
-        }
-        const updated = smartMode ? scoreOffpage(facts as unknown as import("@triboon/shared").CandidateFacts, cfg) : undefined;
-        await tx.update(discoveryCandidates).set({
-          name: supplierBrand(t.raw.name, t.raw.domain, t.raw.evidence[0]),
-          score: updated?.score ?? t.score,
-          aiReason: updated?.aiReason ?? t.reason,
-          breakdown: updated?.breakdown ?? t.breakdown,
-          facts,
-        }).where(and(eq(discoveryCandidates.jobId, jobId), eq(discoveryCandidates.domain, t.raw.domain)));
-      });
+      const [existing] = await db.select({ facts: discoveryCandidates.facts }).from(discoveryCandidates)
+        .where(and(eq(discoveryCandidates.jobId, jobId), eq(discoveryCandidates.domain, t.raw.domain)));
+      const incoming = {
+        ...t.facts,
+        siteText: t.facts.siteText ? t.facts.siteText.slice(0, 12000) : null,
+        seoNote: t.raw.seoNote ?? t.facts.seoNote ?? null,
+        seoActivityStatus: t.raw.seoActivityStatus ?? t.facts.seoActivityStatus ?? undefined,
+        seo: t.raw.seo ?? t.facts.seo ?? undefined,
+        discoverySeoPass: lastDiscoverySeoPass ?? (t.facts as { discoverySeoPass?: DiscoverySeoPassSnapshot }).discoverySeoPass ?? undefined,
+      } as Record<string, unknown>;
+      const facts = mergeDiscoveryRankedFactsForDbRefresh((existing?.facts ?? null) as Record<string, unknown> | null, incoming);
+      await db.update(discoveryCandidates).set({
+        name: supplierBrand(t.raw.name, t.raw.domain, t.raw.evidence[0]),
+        score: t.score,
+        aiReason: t.reason,
+        breakdown: t.breakdown,
+        facts: smartMode ? sql`${JSON.stringify(facts)}::jsonb ||
+          jsonb_build_object('seo', ${discoveryCandidates.facts}->'seo',
+            'seoNote', ${discoveryCandidates.facts}->'seoNote',
+            'seoActivityStatus', ${discoveryCandidates.facts}->'seoActivityStatus')`
+          : facts as unknown as Record<string, unknown>,
+      }).where(and(eq(discoveryCandidates.jobId, jobId), eq(discoveryCandidates.domain, t.raw.domain)));
     }
   };
 
@@ -1729,7 +1725,7 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
       }
       await refreshSavedRows(rescored, rescored.length);
       tracker.top(rescored.slice(0, 3).map(({ raw, score }) => ({ name: raw.name, domain: raw.domain, score })));
-      if (pending) tracker.finish("seo", `بررسی ${faNum(pending)} سایت در پس‌زمینه ادامه دارد. گزارش هر سایت در کارت آن به‌روز می‌شود.`);
+      if (pending) tracker.finish("seo", `بررسی ${faNum(pending)} سایت در پس‌زمینه ادامه دارد. گزارش هر سایت در کارت آن به‌روز می‌شود.`, { outcome: "partial" });
       else if (!counts.ok) tracker.fail("seo", seoDetail);
       else tracker.finish("seo", seoDetail, { outcome: seoOutcome });
     } catch (e) {

@@ -62,4 +62,3 @@ export * from "./candidate-enrichment";
 export * from "./supplier-intelligence-display";
 export * from "./score-display";
 export * from "./audit-display";
-export * from "./offpage-progress";

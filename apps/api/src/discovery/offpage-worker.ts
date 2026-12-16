@@ -1,7 +1,3 @@
-import { scoreOffpage } from "./offpage-score";
-import { discoveryCandidates, discoveryJobs } from "../db/schema";
-import { eq } from "drizzle-orm";
-import type { CandidateFacts } from "@triboon/shared";
 import { randomUUID } from "node:crypto";
 import { sql } from "drizzle-orm";
 import type { SeoFacts } from "@triboon/shared";
@@ -14,13 +10,8 @@ type Task = {
   deep: boolean; refresh: boolean; attempts: number; lease: string;
 };
 
-export async function scheduleReview(deps: AppDeps, id: number, deep: boolean, retryOnly = false) {
+export async function scheduleReview(deps: AppDeps, id: number, deep: boolean) {
   const created = await deps.db.transaction(async tx => {
-    if (retryOnly) {
-      const [eligible] = await tx.execute(sql`select id from discovery_candidates where id=${id}
-        and facts#>>'{seo,scan,status}' in ('failed','partial') for update`);
-      if (!eligible) return false;
-    }
     const tasks = await tx.execute(sql`insert into offpage_tasks(candidate_id, deep, refresh)
       values (${id},${deep},true) on conflict do nothing returning candidate_id`);
     if (!tasks.length) return false;
@@ -104,18 +95,12 @@ async function processTask(deps: AppDeps, task: Task) {
     const [locked] = await tx.execute(sql`select candidate_id from offpage_tasks
       where candidate_id=${task.candidate_id} and lease=${task.lease}::uuid for update`);
     if (!locked) return;
-    const [row] = await tx.select({ facts: discoveryCandidates.facts, config: discoveryJobs.profileSnapshot })
-      .from(discoveryCandidates).innerJoin(discoveryJobs, eq(discoveryJobs.id, discoveryCandidates.jobId))
-      .where(eq(discoveryCandidates.id, task.candidate_id)).for("update", { of: discoveryCandidates });
-    const facts = (row.facts ?? {}) as unknown as CandidateFacts;
-    facts.seo = mergeReport(facts.seo ?? {}, report, { status, deep: task.deep, reason,
-      retryAt: retry ? new Date(Date.now() + 5000 * task.attempts).toISOString() : undefined });
-    facts.seoNote = reason ?? null;
-    facts.seoActivityStatus = retry ? "queued" : !report || partial ? "failed"
-      : facts.seo.referringHosts ? "completed_with_evidence" : "completed_no_evidence";
-    const scores = scoreOffpage(facts, row.config);
-    await tx.update(discoveryCandidates).set({ ...scores, facts: facts as unknown as Record<string, unknown> })
-      .where(eq(discoveryCandidates.id, task.candidate_id));
+    const [row] = await tx.execute<{seo: SeoFacts | null}>(sql`select facts->'seo' as seo from discovery_candidates
+      where id=${task.candidate_id} for update`);
+    const seo = mergeReport(row.seo ?? {}, report, { status, deep: task.deep, reason });
+    const patch = JSON.stringify({ seo, seoNote: reason ?? null, seoActivityStatus: retry ? "queued" :
+      !report || partial ? "failed" : seo.referringHosts ? "completed_with_evidence" : "completed_no_evidence" });
+    await tx.execute(sql`update discovery_candidates set facts=coalesce(facts,'{}') || ${patch}::jsonb where id=${task.candidate_id}`);
     if (retry) await tx.execute(sql`update offpage_tasks set lease=null, ready_at=now()+${5 * task.attempts} * interval '1 second'
       where candidate_id=${task.candidate_id}`);
     else await tx.execute(sql`delete from offpage_tasks where candidate_id=${task.candidate_id}`);
@@ -123,19 +108,6 @@ async function processTask(deps: AppDeps, task: Task) {
 }
 
 const pumps = new WeakSet<AppDeps>();
-const scheduled = new WeakMap<AppDeps, ReturnType<typeof setTimeout>>();
-function refill(deps: AppDeps) {
-  if (scheduled.has(deps)) return;
-  scheduled.set(deps, setTimeout(() => {
-    scheduled.delete(deps);
-    kickOffpage(deps);
-  }, 50).unref());
-}
-
-// Once the durable queue is empty, wait for the last admission check before closing the pool.
-export function offpageAdmissionIdle(deps: AppDeps) {
-  return !scheduled.has(deps) && !pumps.has(deps);
-}
 export function kickOffpage(deps: AppDeps) {
   if (pumps.has(deps)) return;
   pumps.add(deps);
@@ -145,7 +117,7 @@ export function kickOffpage(deps: AppDeps) {
       const task = await claim(deps, capacity);
       if (!task) return;
       void processTask(deps, task).catch(e => console.error("offpage task", e))
-        .finally(() => refill(deps));
+        .finally(() => setTimeout(() => kickOffpage(deps), 50).unref());
     }
   })().catch(e => console.error("offpage admission", e)).finally(() => pumps.delete(deps));
 }

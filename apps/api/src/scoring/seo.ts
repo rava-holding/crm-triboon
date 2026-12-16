@@ -360,13 +360,10 @@ export async function checkSeoActivity(deps: AppDeps, rawDomain: string | null, 
     try {
       const read = () => readPublisher(host, () => safeFetch(h.link, { timeoutMs: 8000, maxBytes: 600_000, accept: "text/html", signal }), signal);
       let page = await read().catch(() => null);
-      // Retry just this publisher page, without replaying successful pages or paid searches.
-      for (let retry = 0; initial && retry < 2 && !signal?.aborted; retry++) {
-        if (page && page.status < 500 && page.status !== 408 && page.status !== 429
-          && !(page.status === 200 && !page.text.trim())) break;
-        await sleep(RETRY_DELAY_MS * (2 ** retry));
+      if (initial && !signal?.aborted && (!page || page.status >= 500 || page.status === 408)) {
+        await sleep(RETRY_DELAY_MS);
         if (signal?.aborted) break;
-        page = await read().catch(() => null);
+        page = await read();
       }
       if (!page) { failedReads++; continue; }
       const finalHost = editorialHost(page.url, domain);

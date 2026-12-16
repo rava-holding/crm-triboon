@@ -468,7 +468,7 @@ export function SeoTab({ web, requestId }: { web: WebCandidateView; requestId?: 
         const outside = part === "off_page";
         const external = outside && linksMeasured;
         const pending = outside && (scan?.status === "queued" || scan?.status === "running");
-        const issue = outside && !pending && (scan?.status === "failed" || scan?.status === "partial" || web.seoFacts?.coverage?.partial);
+        const issue = outside && (scan?.status === "failed" || scan?.status === "partial" || web.seoFacts?.coverage?.partial);
         const results = external ? [{ status: "done" as const, error: undefined }]
           : enrichmentSectionsForSeoParts([part]).map((id) => state[id]);
         const completed = results.filter((r) => r?.status === "done" || (r?.status === "skipped" && r.fromCache)).length;
@@ -487,8 +487,8 @@ export function SeoTab({ web, requestId }: { web: WebCandidateView; requestId?: 
                       <span className="cursor-help text-xs font-black text-vio">امتیاز {faNum(grades[part]!)} از ۱۰۰</span>
                     </HoverTip>
                   )}
-                  <span className={`rounded-full px-2 py-1 text-[11px] font-bold ${complete ? "bg-growth/10 text-growth-deep" : pending || issue || failed ? "bg-gold/10 text-gold-deep" : "bg-surface text-mist"}`}>
-                    {pending ? (scan?.status === "queued" ? scan.retryAt ? "تلاش مجدد خودکار" : "در صف" : "در حال بررسی") : issue ? (scan?.status === "failed" ? "ناموفق" : "گزارش ناقص") : complete ? "✓ تکمیل شد" : done ? "گزارش جزئی" : failed ? "ناموفق" : "بدون گزارش"}
+                  <span className={`rounded-full px-2 py-1 text-[11px] font-bold ${complete ? "bg-growth/10 text-growth-deep" : issue || failed ? "bg-gold/10 text-gold-deep" : "bg-surface text-mist"}`}>
+                    {pending ? (scan?.status === "queued" ? "در صف" : "در حال بررسی") : issue ? (scan?.status === "failed" ? "ناموفق" : "گزارش ناقص") : complete ? "✓ تکمیل شد" : done ? "گزارش جزئی" : failed ? "ناموفق" : "بدون گزارش"}
                   </span>
                 </div>
                 <p className="text-xs font-medium leading-5 text-mist">{external ? "بک‌لینک و رپورتاژ بررسی شد" : hint}</p>
