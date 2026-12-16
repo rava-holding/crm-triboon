@@ -7,6 +7,18 @@ vi.mock("../lib/render", () => ({
   renderHtml: vi.fn(),
 }));
 
+const { crawlMock } = vi.hoisted(() => ({
+  crawlMock: vi.fn(async (_startUrl: string, _opts: { maxPages: number }) => ({
+    startUrl: "https://a.ir/",
+    fetched: 2,
+    urls: ["https://a.ir/", "https://a.ir/about"],
+  })),
+}));
+
+vi.mock("./safe-bounded-crawl", () => ({
+  safeBoundedCrawl: crawlMock,
+}));
+
 vi.mock("../lib/safe-fetch", async (importOriginal) => {
   const orig = await importOriginal<typeof import("../lib/safe-fetch")>();
   const home = `<html><head><title>Batch A</title><meta name="description" content="desc a long enough"></head><body><h1>A</h1></body></html>`;
@@ -44,10 +56,20 @@ vi.mock("../routes/settings", () => ({
   readSecret: vi.fn(async () => null),
 }));
 
+const defaultReadSetting = async (_db: unknown, key: string) => {
+  if (key === "seo.insightsTop") return 20;
+  if (key === "seo.insightsBudgetSec") return 120;
+  if (key === "seo.pageSpeedReady") return false;
+  return false;
+};
+
 describe("on-page orchestrator via attachSeoInsights", () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     clearSeoInsightsCache();
     vi.clearAllMocks();
+    const { readSetting } = await import("../routes/settings");
+    vi.mocked(readSetting).mockImplementation(defaultReadSetting as never);
+    crawlMock.mockClear();
   });
 
   it("invokes runOnPageOrchestrator for manual on-page analysis", async () => {
@@ -62,6 +84,27 @@ describe("on-page orchestrator via attachSeoInsights", () => {
     );
     expect(spy).toHaveBeenCalled();
     spy.mockRestore();
+  });
+
+  it("runs bounded crawl on manual on-page when seo.multiPageOnPage is off", async () => {
+    const { readSetting } = await import("../routes/settings");
+    vi.mocked(readSetting).mockImplementation(async (_db, key: string) => {
+      if (key === "seo.multiPageOnPage") return false;
+      return defaultReadSetting(_db, key);
+    });
+    const deps = { db: {} } as never;
+    const report = await analyzeSeoInsights(
+      deps,
+      { domain: "a.ir", name: "A" },
+      undefined,
+      {},
+      { manualParts: { onPage: true, technical: false } },
+    );
+    expect(crawlMock).toHaveBeenCalled();
+    expect(report.onPageProviders?.crawlee_crawl?.state).not.toBe("skipped");
+    expect(["completed", "partial"]).toContain(report.onPageProviders?.crawlee_crawl?.state);
+    expect(report.onPageProviders?.cheerio_parse?.state).toBe("completed");
+    expect(report.onPageProviders?.triboon_onpage?.state).toBe("completed");
   });
 
   it("analyzes multiple domains in parallel with on-page providers", async () => {

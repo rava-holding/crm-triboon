@@ -279,9 +279,11 @@ export async function runOnPageOrchestrator(opts: RunOnPageOrchestratorOpts): Pr
     });
   }
 
-  // Crawl + multi-page
+  // Crawl: درخواست صریح On-page حتی با multiPageOnPage خاموش؛ مسیر کشف بدون تنظیم فقط وقتی چندصفحه روشن است
   let multiPage: SeoField<SeoMultiPageAudit | null> = emptyMultiPageField();
-  const crawlOn = toolActive(registry, "crawlee_crawl", userRequestedOnPage) && multiPageEnabled;
+  const crawlOn =
+    toolActive(registry, "crawlee_crawl", userRequestedOnPage)
+    && (userRequestedOnPage || multiPageEnabled);
   let extraPaths: string[] = [];
   if (crawlOn) {
     const t0 = Date.now();
@@ -313,7 +315,9 @@ export async function runOnPageOrchestrator(opts: RunOnPageOrchestratorOpts): Pr
   } else {
     mark(runs, "crawlee_crawl", {
       state: "skipped",
-      message: multiPageEnabled ? "خزش در این اجرا خاموش بود" : "حالت تک‌صفحه",
+      message: !toolActive(registry, "crawlee_crawl", userRequestedOnPage)
+        ? "خزش در این اجرا خاموش بود"
+        : "حالت تک‌صفحه (بدون درخواست On-page و بدون multiPage)",
     });
   }
 

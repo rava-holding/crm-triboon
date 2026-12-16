@@ -111,6 +111,27 @@ describe("runOnPageOrchestrator", () => {
     expect(r.onPageProviders.cheerio_parse?.state).toBe("completed");
   });
 
+  it("runs crawler on explicit user on-page even when multiPageEnabled is false", async () => {
+    const { safeBoundedCrawl } = await import("./safe-bounded-crawl");
+    vi.mocked(safeBoundedCrawl).mockResolvedValueOnce({
+      startUrl: "https://a.ir/",
+      fetched: 2,
+      urls: ["https://a.ir/", "https://a.ir/p"],
+    });
+    const r = await runOnPageOrchestrator({
+      domain: "a.ir",
+      home: { url: "https://a.ir/", html: richHtml, status: 200, fetchMs: 1, fromCache: false },
+      robotsSitemapUrls: [],
+      needTerms: [],
+      maxPages: 8,
+      multiPageEnabled: false,
+      userRequestedOnPage: true,
+      registry: DEFAULT_SEO_TOOL_REGISTRY,
+    });
+    expect(safeBoundedCrawl).toHaveBeenCalled();
+    expect(r.onPageProviders.crawlee_crawl?.state).not.toBe("skipped");
+  });
+
   it("isolates crawlee_crawl failure from triboon_onpage", async () => {
     const { safeBoundedCrawl } = await import("./safe-bounded-crawl");
     vi.mocked(safeBoundedCrawl).mockRejectedValueOnce(new Error("crawl down"));
