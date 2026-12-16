@@ -1,5 +1,6 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
-import { attachSeoInsights, clearSeoInsightsCache } from "../scoring/seo-insights";
+import { analyzeSeoInsights, attachSeoInsights, clearSeoInsightsCache } from "../scoring/seo-insights";
+import * as orchestrator from "./onpage-orchestrator";
 
 vi.mock("../lib/render", () => ({
   renderEnabled: () => false,
@@ -47,6 +48,20 @@ describe("on-page orchestrator via attachSeoInsights", () => {
   beforeEach(() => {
     clearSeoInsightsCache();
     vi.clearAllMocks();
+  });
+
+  it("invokes runOnPageOrchestrator for manual on-page analysis", async () => {
+    const spy = vi.spyOn(orchestrator, "runOnPageOrchestrator");
+    const deps = { db: {} } as never;
+    await analyzeSeoInsights(
+      deps,
+      { domain: "a.ir", name: "A" },
+      undefined,
+      {},
+      { manualParts: { onPage: true, technical: false } },
+    );
+    expect(spy).toHaveBeenCalled();
+    spy.mockRestore();
   });
 
   it("analyzes multiple domains in parallel with on-page providers", async () => {

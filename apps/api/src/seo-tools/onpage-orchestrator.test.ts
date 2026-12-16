@@ -95,6 +95,58 @@ describe("runOnPageOrchestrator", () => {
     spy.mockRestore();
   });
 
+  it("marks safe_fetch failed without aborting triboon and cheerio", async () => {
+    const r = await runOnPageOrchestrator({
+      domain: "down.ir",
+      home: { url: "https://down.ir/", html: "", status: 403, fetchMs: 5, fromCache: false },
+      robotsSitemapUrls: [],
+      needTerms: [],
+      maxPages: 1,
+      multiPageEnabled: false,
+      userRequestedOnPage: true,
+      registry: DEFAULT_SEO_TOOL_REGISTRY,
+    });
+    expect(r.onPageProviders.safe_fetch?.state).toBe("failed");
+    expect(r.onPageProviders.triboon_onpage?.state).toBe("completed");
+    expect(r.onPageProviders.cheerio_parse?.state).toBe("completed");
+  });
+
+  it("isolates crawlee_crawl failure from triboon_onpage", async () => {
+    const { safeBoundedCrawl } = await import("./safe-bounded-crawl");
+    vi.mocked(safeBoundedCrawl).mockRejectedValueOnce(new Error("crawl down"));
+    const r = await runOnPageOrchestrator({
+      domain: "a.ir",
+      home: { url: "https://a.ir/", html: richHtml, status: 200, fetchMs: 1, fromCache: false },
+      robotsSitemapUrls: [],
+      needTerms: [],
+      maxPages: 4,
+      multiPageEnabled: true,
+      userRequestedOnPage: true,
+      registry: DEFAULT_SEO_TOOL_REGISTRY,
+    });
+    expect(r.onPageProviders.crawlee_crawl?.state).toBe("failed");
+    expect(r.onPageProviders.triboon_onpage?.state).toBe("completed");
+    expect(r.internal.title.value).toContain("Shop");
+  });
+
+  it("isolates playwright_render timeout from cheerio success", async () => {
+    const { renderHtml } = await import("../lib/render");
+    vi.mocked(renderHtml).mockRejectedValue(new Error("timeout exceeded"));
+    const r = await runOnPageOrchestrator({
+      domain: "spa.ir",
+      home: { url: "https://spa.ir/", html: shellHtml, status: 200, fetchMs: 1, fromCache: false },
+      robotsSitemapUrls: [],
+      needTerms: [],
+      maxPages: 1,
+      multiPageEnabled: false,
+      userRequestedOnPage: true,
+      registry: DEFAULT_SEO_TOOL_REGISTRY,
+    });
+    expect(r.onPageProviders.playwright_render?.state).toBe("failed");
+    expect(r.onPageProviders.cheerio_parse?.state).toBe("completed");
+    expect(r.onPageProviders.triboon_onpage?.state).toBe("completed");
+  });
+
   it("merges previous provider success on partial retry", async () => {
     const first = await runOnPageOrchestrator({
       domain: "a.ir",
