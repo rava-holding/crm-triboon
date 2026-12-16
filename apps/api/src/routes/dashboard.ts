@@ -18,19 +18,22 @@ export function dashboardRoutes(deps: AppDeps) {
       const period = periodOfInstant(new Date());
       const own = seeAll ? sql`true` : sql`(l.owner_id is null or l.owner_id = ${me.id})`;
 
+      const personal = me.role === "specialist";
+      const dealScope = personal ? sql`d.specialist_id = ${me.id}` : sql`true`;
+      const callScope = personal ? sql`cl.user_id = ${me.id}` : sql`true`;
       const [k] = await db.execute<{ active: number; talk: number; due: number; deals: number; value: string }>(sql`
         select (select count(*)::int from leads l where l.stage not in ('won','lost') and l.archived_at is null and ${own}) active,
                (select count(*)::int from leads l where l.stage in ('negotiating','meeting','draft') and l.archived_at is null and ${own}) talk,
                (select count(*)::int from leads l join suppliers s on s.id = l.supplier_id where l.stage not in ('won','lost') and l.archived_at is null and not s.do_not_contact
                   and l.next_follow_up_at <= now() and ${own}) due,
-               (select count(*)::int from deals where period = ${period}) deals,
-               (select coalesce(sum(dl.amount), 0)::text from deal_lines dl join deals d on d.id = dl.deal_id where d.period = ${period}) value`);
+               (select count(*)::int from deals d where d.period = ${period} and ${dealScope}) deals,
+               (select coalesce(sum(dl.amount), 0)::text from deal_lines dl join deals d on d.id = dl.deal_id where d.period = ${period} and ${dealScope}) value`);
       const [f] = await db.execute<{ leads: number; called: number; talking: number; deals: number }>(sql`
         select count(*)::int leads,
-               count(*) filter (where exists (select 1 from call_logs cl where cl.lead_id = l.id))::int called,
+               count(*) filter (where exists (select 1 from call_logs cl where cl.lead_id = l.id and ${callScope}))::int called,
                count(*) filter (where l.stage in ('negotiating','meeting','draft') and l.archived_at is null)::int talking,
-               (select count(*)::int from deals) deals
-        from leads l where l.archived_at is null`);
+               (select count(*)::int from deals d where ${dealScope}) deals
+        from leads l where l.archived_at is null and ${personal ? own : sql`true`}`);
 
       const followUps = ops
         ? (await db.execute<LeadRow>(sql`${LEAD_SELECT} join suppliers sx on sx.id = l.supplier_id
@@ -42,11 +45,11 @@ export function dashboardRoutes(deps: AppDeps) {
       const activity = ops ? (await db.execute<{ kind: "call" | "deal"; at: string | null; supplier: string; outcome: string | null; by: string | null; total: string | null }>(sql`
         (select 'call' kind, cl.called_at at, s.name supplier, cl.outcome::text outcome, u.name by, null::text total
            from call_logs cl join suppliers s on s.id = cl.supplier_id left join users u on u.id = cl.user_id
-           where cl.called_at is not null and cl.source = 'manual' order by cl.called_at desc limit 8)
+           where cl.called_at is not null and cl.source = 'manual' and ${callScope} order by cl.called_at desc limit 8)
         union all
         (select 'deal', d.created_at, s.name, null, u.name, (select sum(amount)::text from deal_lines where deal_id = d.id)
            from deals d join suppliers s on s.id = d.supplier_id left join users u on u.id = d.specialist_id
-           where d.source = 'manual' order by d.created_at desc limit 8)
+           where d.source = 'manual' and ${dealScope} order by d.created_at desc limit 8)
         order by at desc limit 8`)).map((a) => ({
           kind: a.kind, at: toIso(a.at), by: a.by,
           text: a.kind === "call" ? `${a.supplier} — ${OUTCOME_LABELS[a.outcome as CallOutcome] ?? a.outcome}` : `توافق با ${a.supplier} ثبت شد`,
@@ -59,7 +62,7 @@ export function dashboardRoutes(deps: AppDeps) {
           { label: "سرنخ‌های ثبت‌شده", n: f.leads },
           { label: "تماس برقرار شده", n: f.called },
           { label: "مذاکره یا توافق", n: f.talking },
-          { label: "توافق‌های ثبت‌شده (کل)", n: f.deals },
+          { label: personal ? "توافق‌های من" : "توافق‌های ثبت‌شده (کل)", n: f.deals },
         ],
         followUps, requests, activity,
       };

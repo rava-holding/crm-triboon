@@ -64,30 +64,33 @@ describe.skipIf(!url)("MCP tools for counterparty accounts", () => {
     const boss = await connect(await makeToken(mgr, "write"));
     const spec = await connect(await makeToken(sara, "write"));
     const names = (await spec.listTools()).tools.map((t) => t.name);
-    expect(names).toEqual(expect.arrayContaining(["list_accounts", "get_account", "create_facility", "record_account_usage"]));
+    expect(names).toEqual(expect.arrayContaining(["get_dashboard", "list_deals"]));
+    for (const name of ["list_accounts", "get_account", "create_facility", "record_account_usage", "get_performance_report", "list_commission_entries", "list_settlements"]) {
+      expect(names).not.toContain(name);
+    }
     expect(names).not.toContain("void_account_entry"); // فقط مدیر
     expect(names).not.toContain("create_account_link");
 
     const args = { supplierId: master, direction: "received", title: "اعتبار لفظی مسترکالا", amount: 500_000_000, basis: "verbal", evidence: "تلفنی" };
-    const ask = await callTool(spec, "create_facility", args);
+    const ask = await callTool(boss, "create_facility", args);
     expect(ask.data.status).toBe("confirmation_required");
     expect(ask.data.summary).toContain("مسترکالا");
     expect(ask.data.summary).toContain("۵۰۰٬۰۰۰٬۰۰۰");
     expect((await callTool(boss, "get_account", { supplierId: master })).data.facilities).toHaveLength(0); // هنوز اجرا نشده
-    const made = await callTool(spec, "create_facility", { ...args, confirm_token: ask.data.confirm_token });
+    const made = await callTool(boss, "create_facility", { ...args, confirm_token: ask.data.confirm_token });
     expect(made.isError).toBe(false);
 
     const use = { supplierId: master, facilityId: made.data.id, amount: 300_000_000, description: "۱۰ لپ‌تاپ" };
-    const askUse = await callTool(spec, "record_account_usage", use);
+    const askUse = await callTool(boss, "record_account_usage", use);
     expect(askUse.data.status).toBe("confirmation_required");
-    expect((await callTool(spec, "record_account_usage", { ...use, confirm_token: askUse.data.confirm_token })).isError).toBe(false);
-    const acc = await callTool(spec, "get_account", { supplierId: master });
+    expect((await callTool(boss, "record_account_usage", { ...use, confirm_token: askUse.data.confirm_token })).isError).toBe(false);
+    const acc = await callTool(boss, "get_account", { supplierId: master });
     expect(acc.data.facilities[0]).toMatchObject({ used: 300_000_000, remaining: 200_000_000 });
     expect(acc.data.summary.net).toBe(300_000_000);
 
     const overuse = { ...use, amount: 250_000_000 };
-    const askOver = await callTool(spec, "record_account_usage", overuse);
-    const over = await callTool(spec, "record_account_usage", { ...overuse, confirm_token: askOver.data.confirm_token });
+    const askOver = await callTool(boss, "record_account_usage", overuse);
+    const over = await callTool(boss, "record_account_usage", { ...overuse, confirm_token: askOver.data.confirm_token });
     expect(over.isError).toBe(true); // از مانده بیشتر است
 
     const askLink = await callTool(boss, "create_account_link", { supplierId: master, label: "آقای احمدی" });

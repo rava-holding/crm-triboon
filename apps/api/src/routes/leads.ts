@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { desc, eq, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import { can, formatPhone, normalizeStage, STAGES, type LeadMeetingDto, type MeetingStatus, type ActiveStageId, type BoardDto, type StageId } from "@triboon/shared";
 import { callLogs, contacts, deals, leadMeetings, leadNotes, leads, suppliers, users } from "../db/schema";
@@ -10,7 +10,7 @@ import { isUuid, intParam } from "../lib/validate";
 import { toIso } from "../lib/time";
 import { requireAuth, requirePerm } from "../auth/middleware";
 import { LEAD_SELECT, assertAssignable, toLeadCard, type LeadRow } from "./requests";
-import { loadDeals } from "./deals";
+import { loadDeals, ownDeals } from "./deals";
 import { validFollowUp } from "./calls";
 import { readSetting } from "./settings";
 import { discoveryForLead, buildUnpipelinePreview, validateAndUnpipelineLead } from "../lib/unpipeline";
@@ -113,7 +113,7 @@ export function leadRoutes(deps: AppDeps) {
         readSetting(db, "calls.noAnswerFollowUpDays"),
         discoveryForLead(db, id),
       ]);
-      const deal = await loadDeals(db, eq(sql`deals.lead_id`, id));
+      const deal = await loadDeals(db, and(eq(deals.leadId, id), ownDeals(c.var.user)));
       const noAnswerFollowUpDays = Number(noAnswerDaysRaw);
       return c.json({
         ...toLeadCard(row),

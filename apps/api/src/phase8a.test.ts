@@ -50,26 +50,26 @@ describe.skipIf(!url)("counterparty accounts and the public portal", () => {
   let facId: string;
 
   it("tracks a verbal 500M credit with 300M used and 200M left", async () => {
-    const f = await facility(sara);
+    const f = await facility(mgr);
     expect(f.status).toBe(201);
     facId = (await json(f)).id;
-    expect((await entry(sara, { facilityId: facId, type: "usage", amount: 300 * M, description: "۱۰ دستگاه لپ‌تاپ", orgIds: [tribOrg, tribOrg + 1] })).status).toBe(201);
+    expect((await entry(mgr, { facilityId: facId, type: "usage", amount: 300 * M, description: "۱۰ دستگاه لپ‌تاپ", orgIds: [tribOrg, tribOrg + 1] })).status).toBe(201);
     const v = await json(await call(`/accounts/${master}`, { cookie: fin }));
     expect(v.facilities[0]).toMatchObject({ amount: 500 * M, used: 300 * M, remaining: 200 * M, basis: "verbal", overdrawn: false });
     expect(v.summary.received).toMatchObject({ committed: 500 * M, used: 300 * M, remaining: 200 * M, open: 200 * M });
     expect(v.summary.net).toBe(300 * M);
     expect(v.entries[0]).toMatchObject({ description: "۱۰ دستگاه لپ‌تاپ", orgIds: [tribOrg, tribOrg + 1] });
     expect(v.entries[0].orgNames).toHaveLength(2); // چند شرکت ذی‌نفع
-    expect((await entry(sara, { facilityId: facId, type: "usage", amount: 1, orgIds: [99999] })).status).toBe(400);
+    expect((await entry(mgr, { facilityId: facId, type: "usage", amount: 1, orgIds: [99999] })).status).toBe(400);
   });
 
   it("refuses usage beyond the commitment unless explicitly allowed with a reason, and serialises races", async () => {
-    const over = await entry(sara, { facilityId: facId, type: "usage", amount: 250 * M });
+    const over = await entry(mgr, { facilityId: facId, type: "usage", amount: 250 * M });
     expect(over.status).toBe(409);
     expect((await json(over)).fields.amount).toBe("بیشتر از مانده");
-    expect((await entry(sara, { facilityId: facId, type: "usage", amount: 250 * M, allowOverdraw: true })).status).toBe(400); // دلیل الزامی
+    expect((await entry(mgr, { facilityId: facId, type: "usage", amount: 250 * M, allowOverdraw: true })).status).toBe(400); // دلیل الزامی
     // دو مصرف هم‌زمان ۱۵۰م روی مانده ۲۰۰م: فقط یکی می‌گذرد
-    const [a, b] = await Promise.all([entry(sara, { facilityId: facId, type: "usage", amount: 150 * M }), entry(mgr, { facilityId: facId, type: "usage", amount: 150 * M })]);
+    const [a, b] = await Promise.all([entry(mgr, { facilityId: facId, type: "usage", amount: 150 * M }), entry(mgr, { facilityId: facId, type: "usage", amount: 150 * M })]);
     expect([a.status, b.status].sort()).toEqual([201, 409]);
     const v = await json(await call(`/accounts/${master}`, { cookie: mgr }));
     expect(v.facilities[0].used).toBe(450 * M);
@@ -84,6 +84,8 @@ describe.skipIf(!url)("counterparty accounts and the public portal", () => {
   it("limits who can do what and keeps organisations out", async () => {
     expect((await call(`/accounts/${master}`, { cookie: org })).status).toBe(403);
     expect((await call("/accounts", { cookie: org })).status).toBe(403);
+    expect((await facility(sara)).status).toBe(403);
+    expect((await call(`/accounts/${master}`, { cookie: sara })).status).toBe(403);
     expect((await facility(fin)).status).toBe(403); // مالی فقط می‌بیند
     const entries = (await json(await call(`/accounts/${master}`, { cookie: mgr }))).entries;
     const id = entries[0].id;
@@ -91,8 +93,8 @@ describe.skipIf(!url)("counterparty accounts and the public portal", () => {
     expect((await call(`/accounts/facilities/${facId}/amount`, { method: "POST", cookie: sara, body: { amount: 900 * M, reason: "x y z" } })).status).toBe(403);
     expect((await call(`/accounts/${master}/links`, { method: "POST", cookie: sara, body: {} })).status).toBe(403);
     expect((await entry(sara, { facilityId: facId, type: "adjust", amount: 1, increases: false })).status).toBe(403);
-    expect((await entry(sara, { facilityId: "00000000-0000-4000-8000-000000000000", type: "usage", amount: 1 })).status).toBe(404);
-    expect((await entry(sara, { type: "usage", amount: 1 })).status).toBe(400);
+    expect((await entry(mgr, { facilityId: "00000000-0000-4000-8000-000000000000", type: "usage", amount: 1 })).status).toBe(404);
+    expect((await entry(mgr, { type: "usage", amount: 1 })).status).toBe(400);
   });
 
   it("voids entries without deleting them, restoring the remaining credit", async () => {
@@ -125,23 +127,23 @@ describe.skipIf(!url)("counterparty accounts and the public portal", () => {
   });
 
   it("closes, reopens and cancels facilities with the right guards", async () => {
-    const f = (await json(await facility(sara, { title: "اعتبار دوم", amount: 100 * M }))).id;
+    const f = (await json(await facility(mgr, { title: "اعتبار دوم", amount: 100 * M }))).id;
     expect((await call(`/accounts/facilities/${f}/close`, { method: "POST", cookie: sara, body: { reason: "تمام شد" } })).status).toBe(403);
-    await entry(sara, { facilityId: f, type: "usage", amount: 10 * M });
+    await entry(mgr, { facilityId: f, type: "usage", amount: 10 * M });
     expect((await call(`/accounts/facilities/${f}/cancel`, { method: "POST", cookie: mgr, body: { reason: "اشتباه ثبت شد" } })).status).toBe(409); // ریز دارد
     expect((await call(`/accounts/facilities/${f}/amount`, { method: "POST", cookie: mgr, body: { amount: 5 * M, reason: "کاهش" } })).status).toBe(409); // کمتر از مصرف
     expect((await call(`/accounts/facilities/${f}/amount`, { method: "POST", cookie: mgr, body: { amount: 150 * M, reason: "وعدهٔ بیشتر" } })).status).toBe(200);
     expect((await call(`/accounts/facilities/${f}/close`, { method: "POST", cookie: mgr, body: { reason: "کار تمام شد" } })).status).toBe(200);
-    expect((await entry(sara, { facilityId: f, type: "usage", amount: 1 * M })).status).toBe(409); // بسته است
+    expect((await entry(mgr, { facilityId: f, type: "usage", amount: 1 * M })).status).toBe(409); // بسته است
     expect((await call(`/accounts/facilities/${f}/reopen`, { method: "POST", cookie: mgr, body: {} })).status).toBe(200);
-    const empty = (await json(await facility(sara, { title: "اشتباهی", amount: 1 * M }))).id;
+    const empty = (await json(await facility(mgr, { title: "اشتباهی", amount: 1 * M }))).id;
     expect((await call(`/accounts/facilities/${empty}/cancel`, { method: "POST", cookie: mgr, body: { reason: "اشتباه ثبت شد" } })).status).toBe(200);
   });
 
   it("stores evidence images safely and exports an Excel statement", async () => {
     const form = (data: Buffer, type: string) => { const f = new FormData(); f.append("file", new File([new Uint8Array(data)], "چت.png", { type })); return f; };
-    expect((await call(`/accounts/facilities/${facId}/attachments`, { method: "POST", cookie: sara, form: form(Buffer.from("<script>"), "image/png") })).status).toBe(400);
-    const ok = await call(`/accounts/facilities/${facId}/attachments`, { method: "POST", cookie: sara, form: form(PNG, "image/png") });
+    expect((await call(`/accounts/facilities/${facId}/attachments`, { method: "POST", cookie: mgr, form: form(Buffer.from("<script>"), "image/png") })).status).toBe(400);
+    const ok = await call(`/accounts/facilities/${facId}/attachments`, { method: "POST", cookie: mgr, form: form(PNG, "image/png") });
     expect(ok.status).toBe(201);
     const att = await json(ok);
     const file = await call(`/accounts/attachments/${att.id}`, { cookie: fin });

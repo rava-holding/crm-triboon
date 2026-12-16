@@ -24,6 +24,7 @@ export default function Dashboard() {
   const navigate = useNavigate();
   const me = useMe();
   const can = useCan();
+  const personal = me.role === "specialist";
   const dash = useQuery({ queryKey: ["dashboard"], queryFn: () => api<DashboardDto>("/dashboard") });
   const disputes = useQuery({ queryKey: ["accounts", "disputes"], queryFn: () => api<{ count: number; openMessages: number }>("/accounts/disputes"), enabled: can("accounts.admin"), refetchInterval: 120_000 });
   const callStats = useQuery({ queryKey: ["calls", "stats"], queryFn: () => api<CallStatsDto>("/calls/stats"), enabled: can("pipeline.work") });
@@ -36,6 +37,12 @@ export default function Dashboard() {
 
   if (!d) return <p className="py-10 text-center text-[12px] font-bold text-mist">{dash.isError ? "بارگذاری داشبورد انجام نشد" : "در حال بارگذاری…"}</p>;
   const k = d.kpis;
+  let callSummary = "پیگیری‌هایی که موعدشان رسیده";
+  if (callStats.data) {
+    const { callsToday, target, answerRate30d } = callStats.data;
+    callSummary = `تماس امروز شما: ${faNum(callsToday.mine)} از ${faNum(target)}`;
+    if (!personal) callSummary += ` · نرخ پاسخ تیم (۳۰ روز): ${answerRate30d == null ? "—" : `${faNum(Math.round(answerRate30d * 100))}٪`}`;
+  }
 
   return (
     <div className="space-y-6">
@@ -55,18 +62,18 @@ export default function Dashboard() {
 
         <div className={`relative mt-6 grid grid-cols-2 gap-3 ${ops ? "xl:grid-cols-4" : ""}`}>
           {ops && <KpiCard icon={<PhoneCall size={15} />} tint="bg-mint/10 text-mint-deep" label={seeAll ? "پیگیری‌های سررسیدهٔ تیم" : "پیگیری‌های سررسیده"} value={k.dueNow}
-            foot={callStats.data ? `تماس امروز شما: ${faNum(callStats.data.callsToday.mine)} از ${faNum(callStats.data.target)} · نرخ پاسخ تیم (۳۰ روز): ${callStats.data.answerRate30d == null ? "—" : `${faNum(Math.round(callStats.data.answerRate30d * 100))}٪`}` : "پیگیری‌هایی که موعدشان رسیده"}
+            foot={callSummary}
             onClick={() => go("calls")} />}
-          {ops && <KpiCard icon={<Handshake size={15} />} tint="bg-vio/10 text-vio" label={seeAll ? "سرنخ فعال تیم در پایپ‌لاین" : "سرنخ فعال من در پایپ‌لاین"} value={k.activeLeads}
+          {ops && <KpiCard icon={<Handshake size={15} />} tint="bg-vio/10 text-vio" label={seeAll ? "سرنخ فعال تیم در پایپ‌لاین" : "سرنخ‌های فعال من و آزاد"} value={k.activeLeads}
             foot={`${faNum(k.inTalk)} مورد در مذاکره یا پیش‌نویس`} onClick={() => go("pipeline")} />}
-          <KpiCard icon={<Coins size={15} />} tint="bg-gold/15 text-gold-deep" label="ارزش توافق این ماه" text={fmtShort(k.monthDealsValue)}
-            foot={`${faNum(k.monthDeals)} توافق از هدف ${faNum(d.monthlyTarget)}`} onClick={can("deals.view") ? () => go("deals") : undefined} />
-          <KpiCard icon={<Trophy size={15} />} tint="bg-growth/10 text-growth-deep" label="توافق این ماه" value={k.monthDeals} suffix=" مورد"
-            foot={`هدف ماه: ${faNum(d.monthlyTarget)} توافق`} />
+          <KpiCard icon={<Coins size={15} />} tint="bg-gold/15 text-gold-deep" label={personal ? "ارزش توافق‌های من در این ماه" : "ارزش توافق این ماه"} text={fmtShort(k.monthDealsValue)}
+            foot={personal ? `${faNum(k.monthDeals)} توافق` : `${faNum(k.monthDeals)} توافق از هدف ${faNum(d.monthlyTarget)}`} onClick={can("deals.view") ? () => go("deals") : undefined} />
+          <KpiCard icon={<Trophy size={15} />} tint="bg-growth/10 text-growth-deep" label={personal ? "توافق‌های من در این ماه" : "توافق این ماه"} value={k.monthDeals} suffix=" مورد"
+            foot={personal ? "توافق‌های ثبت‌شدهٔ شما" : `هدف ماه: ${faNum(d.monthlyTarget)} توافق`} />
         </div>
       </motion.section>
 
-      {disputes.data && (disputes.data.count > 0 || disputes.data.openMessages > 0) && (
+      {can("accounts.admin") && disputes.data && (disputes.data.count > 0 || disputes.data.openMessages > 0) && (
         <button onClick={() => navigate("/accounts")} className="flex w-full items-center gap-3 rounded-3xl border border-rose-soft/30 bg-rose-soft/[0.07] px-5 py-3.5 text-start transition hover:bg-rose-soft/10">
           <span className="grid size-9 place-items-center rounded-xl bg-rose-soft/15 text-rose-soft"><ShieldAlert size={17} /></span>
           <span className="min-w-0 flex-1"><b className="block text-[13px] font-black text-navy-deep">طرف‌حساب‌ها اعتراض یا پیام ثبت کرده‌اند</b>
@@ -160,7 +167,7 @@ export default function Dashboard() {
           </motion.section>
 
           <motion.section {...reveal} className="glass rounded-3xl p-5 xl:col-span-2">
-            <header className="mb-4 flex items-center gap-2"><RefreshCcw size={15} className="text-mint" /><h3 className="text-[14.5px] font-black text-navy-deep">آخرین فعالیت‌ها</h3></header>
+            <header className="mb-4 flex items-center gap-2"><RefreshCcw size={15} className="text-mint" /><h3 className="text-[14.5px] font-black text-navy-deep">{personal ? "آخرین فعالیت‌های من" : "آخرین فعالیت‌ها"}</h3></header>
             {d.activity.length === 0 && <p className="py-4 text-center text-[11.5px] font-bold text-mist">هنوز فعالیتی ثبت نشده</p>}
             <ol className="relative space-y-3.5 before:absolute before:inset-y-1 before:right-[7px] before:w-px before:bg-navy/10">
               {d.activity.map((a, i) => (
