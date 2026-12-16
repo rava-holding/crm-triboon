@@ -8,18 +8,28 @@ export interface DiscoveryJobEstimateShape {
   /** سقف عملیاتی job (مثلاً رزرو جست‌وجو در کشف هوشمند) — اگر نباشد از acceptedUsd استفاده می‌شود */
   budgetCapUsd?: number;
   analysisMode?: string;
+  items?: { step?: string }[];
 }
 
 /** ضریب قدیمی runner وقتی فقط usdMax در estimate باشد */
 export const LEGACY_JOB_BUDGET_SLACK = 1.5;
+
+/** کشف هوشمند / بک‌لینک اولیه در برآورد — برای سقف عملیاتی usdMax */
+export function estimateIncludesDiscoveryOffpage(estimate: DiscoveryJobEstimateShape | null | undefined): boolean {
+  if (estimate?.analysisMode === "smart") return true;
+  const items = estimate?.items;
+  return !!items?.some((i) =>
+    i.step === "search_discovery_backlink" || i.step === "search_discovery_backlink_retry");
+}
 
 export function resolveJobBudgetCapUsd(estimate: DiscoveryJobEstimateShape | null | undefined): number {
   const explicit = Number(estimate?.budgetCapUsd);
   if (Number.isFinite(explicit) && explicit > 0) return explicit;
   const accepted = Number(estimate?.acceptedUsd);
   const usdMax = Number(estimate?.usdMax);
-  const smart = estimate?.analysisMode === "smart";
-  if (smart && Number.isFinite(accepted) && accepted > 0 && Number.isFinite(usdMax) && usdMax > accepted) {
+  if (estimateIncludesDiscoveryOffpage(estimate)
+    && Number.isFinite(accepted) && accepted > 0
+    && Number.isFinite(usdMax) && usdMax > accepted) {
     return usdMax;
   }
   if (Number.isFinite(accepted) && accepted > 0) return accepted;
@@ -38,7 +48,7 @@ export function discoveryJobBudgetCapUsd(
   const floor = Number.isFinite(typical) && typical > 0 ? typical : 0;
   const user = Number.isFinite(accepted) && accepted > 0 ? accepted : floor;
   let cap = Math.max(user, floor);
-  if (estimate?.analysisMode === "smart" && Number.isFinite(max) && max > cap) cap = max;
+  if (estimateIncludesDiscoveryOffpage(estimate) && Number.isFinite(max) && max > cap) cap = max;
   return Math.round(cap * 1e4) / 1e4;
 }
 

@@ -5,7 +5,7 @@ import { motion } from "framer-motion";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { useNavigate, useSearchParams, Link } from "react-router";
-import { BarChart3, ChevronDown, CircleAlert, Pencil, Bookmark, CalendarClock, Check, CheckCheck, Globe, EyeOff, ListChecks, ListPlus, Loader2, Package, Radar, RefreshCw, Search, SlidersHorizontal, Undo2, Users, Wallet, X } from "lucide-react";
+import { BarChart3, ChevronDown, CircleAlert, Pencil, Bookmark, CalendarClock, Check, CheckCheck, Gauge, Globe, EyeOff, ListChecks, ListPlus, Loader2, Package, Radar, RefreshCw, Search, SlidersHorizontal, Undo2, Users, Wallet, X } from "lucide-react";
 import { type DiscoveryMenuItem } from "./DiscoveryResultMenu";
 import { UnpipelineModal } from "./UnpipelineModal";
 import { PRIORITY_LABELS, stageById, isActivePipelineLead, faNum, requestInfoGap, requestDiscoveryHref, fmtShort, formatJalali, isoToJalali, aiCriteria, compareDiscoveryByRunRank, compareDiscoveryBySalesOpportunity, defaultScoringConfig, DISCOVERY_DEFAULT_QUERY_COUNT, DISCOVERY_MAX_QUERIES, DISCOVERY_RANK_LABELS, DISCOVERY_ORIGIN_FILTER_LABEL,
@@ -38,6 +38,7 @@ import { PRIORITY_LABELS, stageById, isActivePipelineLead, faNum, requestInfoGap
   type SeoFacts,
   type SeoOpenPageScoreField,
   type SmartSalesRecommendation,
+  type SeoAnalysisPart,
 } from "@triboon/shared";
 import { api, ApiError } from "../lib/api";
 import { DISCOVERY_FEED_PREVIEW_RUNS } from "../lib/discovery-feed-preview";
@@ -53,6 +54,7 @@ import { readModelPrefs, writeModelPrefs, type ModelPrefs } from "../lib/modelPr
 import { syncQueryUsageToPhraseList } from "../lib/query-usage-display";
 import { useCan, useMe } from "../lib/auth";
 import { DiscoveryStage, useDemoJob } from "./DiscoveryStage";
+import { DiscoveryBulkSeoDialog } from "./DiscoveryBulkSeoDialog";
 import {
   CompactResearchBanner,
   computePanelMetrics,
@@ -203,6 +205,7 @@ export default function Discovery({ lockedRequestId, stageDock = null, tools = n
   const [jobFilter, setJobFilter] = useState<number | null>(null);
   const [historyReportJobId, setHistoryReportJobId] = useState<number | null>(null);
   const [sortMode, setSortMode] = useState<"default" | "sales_opportunity">("default");
+  const [bulkSeoOpen, setBulkSeoOpen] = useState(false);
 
   useEffect(() => { const t = setTimeout(() => setDebounced(q.trim()), 300); return () => clearTimeout(t); }, [q]);
 
@@ -474,6 +477,16 @@ export default function Discovery({ lockedRequestId, stageDock = null, tools = n
     if (originFilter === "hidden") return items.filter(isHiddenRow);
     return items.filter((x) => !isHiddenRow(x) && pipelineStage(x) === null && !isRejected(x));
   }, [items, originFilter]);
+  const bulkSeoTargets = useMemo(() => {
+    const pool = picked.size > 0
+      ? items.filter((it) => picked.has(it.key) && it.kind === "web")
+      : selectable.filter((it) => it.kind === "web");
+    return pool.map((it) => {
+      const c = (it as { kind: "web"; c: { id: number; name: string; domain?: string | null } }).c;
+      return { id: c.id, name: c.name, domain: c.domain ?? "" };
+    }).filter((t) => t.id > 0);
+  }, [items, picked, selectable]);
+  const bulkSeoScopeLabel = picked.size > 0 ? "سایت‌های انتخاب‌شده" : "همهٔ سایت‌های فهرست";
   const addedCount = originFilter === "hidden" ? 0 : items.filter((x) => pipelineStage(x) !== null).length;
   const rejectedCount = originFilter === "hidden" ? 0 : items.filter(isRejected).length;
   const hiddenCount = web.data?.hidden?.length ?? 0;
@@ -522,6 +535,22 @@ export default function Discovery({ lockedRequestId, stageDock = null, tools = n
     const visible = new Set(items.map((x) => x.key));
     setPicked((s) => (s.size && [...s].some((k) => !visible.has(k)) ? new Set([...s].filter((k) => visible.has(k))) : s));
   }, [items, cands.isPlaceholderData, web.isPending]);
+
+  const bulkSeo = useMutation({
+    mutationFn: (body: { parts: SeoAnalysisPart[]; retryOffpageFailed: boolean }) => {
+      if (!requestId) throw new Error("نیاز مشخص نیست");
+      return api<{ started: number; total: number }>(`/discovery/${requestId}/seo-analysis/batch`, {
+        method: "POST",
+        body: { candidateIds: bulkSeoTargets.map((t) => t.id), parts: body.parts, retryOffpageFailed: body.retryOffpageFailed },
+      });
+    },
+    onSuccess: (r) => {
+      toast(`تحلیل سئو برای ${faNum(r.started)} از ${faNum(r.total)} سایت در صف قرار گرفت`, "success");
+      void qc.invalidateQueries({ queryKey: ["discovery", requestId] });
+      setBulkSeoOpen(false);
+    },
+    onError: (e) => toast(e instanceof ApiError ? e.message : "شروع تحلیل گروهی ناموفق بود", "danger"),
+  });
 
   const confirm = useConfirm();
   const [unpipeLeadId, setUnpipeLeadId] = useState<string | null>(null);
@@ -964,6 +993,14 @@ export default function Discovery({ lockedRequestId, stageDock = null, tools = n
                   </HoverTip>
                 )}
                 {(web.data?.candidates.length ?? 0) > 0 && (
+                  <HoverTip text="تحلیل سئوی گروهی (داخلی / خارجی / تکنیکال)">
+                    <button type="button" aria-label="تحلیل سئوی گروهی" onClick={() => setBulkSeoOpen(true)} disabled={!bulkSeoTargets.length || bulkSeo.isPending}
+                      className="grid size-8 place-items-center rounded-full bg-surface text-mist transition hover:bg-vio/15 hover:text-vio disabled:opacity-40">
+                      <Gauge size={14} />
+                    </button>
+                  </HoverTip>
+                )}
+                {(web.data?.candidates.length ?? 0) > 0 && (
                   <HoverTip text="امتیازدهی دوباره">
                     <button type="button" aria-label="امتیازدهی دوباره" onClick={() => void askRescore()} disabled={rescore.isPending} className="grid size-8 place-items-center rounded-full bg-surface text-mist transition hover:text-navy disabled:opacity-50"><RefreshCw size={14} className={rescore.isPending ? "animate-spin" : ""} /></button>
                   </HoverTip>
@@ -1054,6 +1091,17 @@ export default function Discovery({ lockedRequestId, stageDock = null, tools = n
           )}
         </>
       ))}
+
+      {showWorkspace && requestId && (
+        <DiscoveryBulkSeoDialog
+          open={bulkSeoOpen}
+          targets={bulkSeoTargets}
+          scopeLabel={bulkSeoScopeLabel}
+          busy={bulkSeo.isPending}
+          onClose={() => !bulkSeo.isPending && setBulkSeoOpen(false)}
+          onSubmit={(parts, retryOffpageFailed) => bulkSeo.mutate({ parts, retryOffpageFailed })}
+        />
+      )}
 
       {showWorkspace && picked.size > 0 && (
         <div className="sticky bottom-24 z-30 flex flex-wrap justify-center gap-2 lg:bottom-6">

@@ -15,6 +15,7 @@ import { SupplierMetricRing } from "./supplier-intelligence/SupplierMetricRing";
 import { SiteFavicon } from "./SiteFavicon";
 import { StartResearch } from "./CompanyProfile";
 import { SeoAnalysisButton } from "./SeoAnalysisButton";
+import { DiscoveryOffpageActivity } from "./DiscoveryOffpageActivity";
 import { discoverySupplierRowGridClass } from "./discovery-supplier-row-grid";
 import { useCatalogAnchor } from "../lib/catalog-anchor";
 import { useApp } from "../lib/store";
@@ -290,17 +291,17 @@ export function DiscoverySupplierCard({
               {web ? <SeoStatus web={web} /> : <span className="text-[10px] font-bold text-mist">تحلیل سئو</span>}
             </SeoAnalysisButton>
             </div>
-            {web && (web.seoFacts?.scan?.status === "queued" || web.seoFacts?.scan?.status === "running") && (
-              <div className="w-full min-w-0 space-y-0.5" role="status" aria-live="polite">
-                <p className="flex items-center gap-1 text-[9px] font-bold leading-3 text-sky-soft">
-                  <Loader2 size={10} className="shrink-0 animate-spin motion-reduce:animate-none" aria-hidden />
-                  بک‌لینک و رپورتاژ در حال تکمیل
-                </p>
-                <div className="h-0.5 overflow-hidden rounded-full bg-navy/10 dark:bg-mist/12">
-                  <div className="h-full w-2/5 animate-[pulse_1.4s_ease-in-out_infinite] rounded-full bg-sky-soft/80 motion-reduce:animate-none" />
-                </div>
-              </div>
-            )}
+            {web && (() => {
+              const scan = web.seoFacts?.scan?.status;
+              const bl = web.seoSections?.backlink_evidence?.status;
+              if (scan === "queued" || scan === "running") {
+                return <DiscoveryOffpageActivity mode="discovery_scan" />;
+              }
+              if (bl === "queued" || bl === "running") {
+                return <DiscoveryOffpageActivity mode="enrichment" />;
+              }
+              return null;
+            })()}
           </div>
         )}
 

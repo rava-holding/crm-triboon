@@ -18,6 +18,13 @@ describe("job-budget-cap", () => {
     expect(resolveJobBudgetCapUsd({ analysisMode: "smart", acceptedUsd: 0.5, usdMax: 0.9 })).toBe(0.9);
   });
 
+  it("legacy estimate with backlink line uses usdMax", () => {
+    expect(resolveJobBudgetCapUsd({
+      acceptedUsd: 0.0619, usdMax: 0.1128,
+      items: [{ step: "search_discovery_backlink" }],
+    })).toBe(0.1128);
+  });
+
   it("discoveryJobBudgetCapUsd prefers usdMax for smart", () => {
     expect(discoveryJobBudgetCapUsd({ analysisMode: "smart", usdTypical: 0.5, usdMax: 0.8 }, 0.5)).toBe(0.8);
   });
