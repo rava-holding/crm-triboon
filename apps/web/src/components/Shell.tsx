@@ -120,6 +120,8 @@ function HomeLink({ children, className }: { children: ReactNode; className?: st
 }
 
 const COLLAPSE_KEY = "tb_sidebar_collapsed";
+/** عرض منوی آیکونی؛ با `lg:pr-[…]` و موقعیت tooltip هم‌خوان باشد. */
+const SIDEBAR_COLLAPSED_PX = 68;
 
 function useCollapsed() {
   const [collapsed, set] = useState(() => {
@@ -160,9 +162,9 @@ export function Shell({ children }: { children: ReactNode }) {
       </div>
       <div className="noise" />
       <Sidebar collapsed={collapsed} onToggle={toggle} />
-      <div id="app-scroll" className={`flex min-h-dvh flex-col transition-[padding] duration-300 lg:h-dvh lg:overflow-y-auto lg:overflow-x-hidden ${collapsed ? "lg:pr-[84px]" : "lg:pr-[216px]"}`}>
+      <div id="app-scroll" className={`flex min-h-dvh flex-col transition-[padding] duration-300 lg:h-dvh lg:overflow-y-auto lg:overflow-x-hidden ${collapsed ? "lg:pr-[68px]" : "lg:pr-[216px]"}`}>
         <Topbar />
-        <main id="main" tabIndex={-1} className="mx-auto w-full max-w-[1440px] flex-1 px-4 pb-28 pt-5 outline-none sm:px-6 lg:px-8 lg:pb-12">
+        <main id="main" tabIndex={-1} className="mx-auto w-full max-w-[1440px] flex-1 px-4 pb-28 pt-5 outline-none sm:px-6 lg:pb-12 lg:ps-[26px] lg:pe-8">
           {children}
         </main>
       </div>
@@ -194,16 +196,16 @@ function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => 
   useEffect(() => setTip(null), [collapsed, view]);
 
   return (
-    <aside aria-label="منوی کناری" className={`fixed inset-y-0 right-0 z-40 hidden flex-col border-l border-navy/8 bg-panel/80 backdrop-blur-xl transition-[width] duration-300 lg:flex ${collapsed ? "w-[84px]" : "w-[216px]"}`}>
-      <div className={`flex shrink-0 items-center pt-5 [@media(max-height:760px)]:pt-3 ${collapsed ? "flex-col gap-3 px-3 pb-3" : "justify-between px-5 pb-4 [@media(max-height:760px)]:pb-2.5"}`}>
-        <HomeLink className="rounded-xl">{collapsed ? <TriboonMark size={36} /> : <TriboonLockup />}</HomeLink>
+    <aside aria-label="منوی کناری" className={`fixed inset-y-0 right-0 z-40 hidden flex-col border-l border-navy/8 bg-panel/80 backdrop-blur-xl transition-[width] duration-300 lg:flex ${collapsed ? "w-[68px]" : "w-[216px]"}`}>
+      <div className={`flex shrink-0 items-center pt-5 [@media(max-height:760px)]:pt-3 ${collapsed ? "flex-col gap-2 px-1.5 pb-2.5 [@media(max-height:760px)]:pt-2" : "justify-between px-5 pb-4 [@media(max-height:760px)]:pb-2.5"}`}>
+        <HomeLink className="rounded-xl">{collapsed ? <TriboonMark size={32} /> : <TriboonLockup />}</HomeLink>
         <button onClick={onToggle} title={collapsed ? "باز کردن منو" : "جمع کردن منو"} aria-label={collapsed ? "باز کردن منو" : "جمع کردن منو"} aria-expanded={!collapsed}
           className="grid size-8 shrink-0 place-items-center rounded-full text-mist transition hover:bg-surface/70 hover:text-navy">
           {collapsed ? <PanelRightOpen size={16} /> : <PanelRightClose size={16} />}
         </button>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pb-3 [scrollbar-width:thin]">
+      <div className={`min-h-0 flex-1 overflow-y-auto overscroll-contain pb-3 [scrollbar-width:thin] ${collapsed ? "px-1.5" : "px-3"}`}>
         <nav aria-label="منوی اصلی">
           {groups.map((g) => (
             <div key={g.label} className="pt-3 [@media(max-height:760px)]:pt-1.5">
@@ -222,14 +224,14 @@ function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => 
         {!collapsed && can("pipeline.work") && <MyRequests />}
       </div>
 
-      <div className="shrink-0 space-y-2 border-t border-navy/8 px-3 pb-3 pt-2">
+      <div className={`shrink-0 space-y-2 border-t border-navy/8 pb-3 pt-2 ${collapsed ? "px-1.5" : "px-3"}`}>
         {can(PAGES.settings.perm) && <NavRow id="settings" active={view === "settings"} collapsed={collapsed} tip={tipProps} />}
         <UserCard collapsed={collapsed} />
       </div>
 
       {collapsed && tip && (
-        <span role="tooltip" style={{ top: tip.y }}
-          className="pointer-events-none fixed right-[92px] z-50 -translate-y-1/2 whitespace-nowrap rounded-xl popover px-3 py-1.5 text-[11.5px] font-bold text-navy">
+        <span role="tooltip" style={{ top: tip.y, right: SIDEBAR_COLLAPSED_PX + 8 }}
+          className="pointer-events-none fixed z-50 -translate-y-1/2 whitespace-nowrap rounded-xl popover px-3 py-1.5 text-[11.5px] font-bold text-navy">
           {tip.text}
         </span>
       )}
@@ -243,7 +245,7 @@ function NavRow({ id, active, collapsed, badge, tip }: { id: ViewId; active: boo
   return (
     <Link to={VIEW_PATHS[id]} aria-current={active ? "page" : undefined} aria-label={collapsed ? p.label : undefined}
       {...tip(badge ? `${p.label} · ${badge.label}` : p.label)}
-      className={`group relative flex items-center rounded-xl py-2 text-[13px] font-bold transition-colors duration-200 [@media(max-height:760px)]:py-1.5 ${collapsed ? "justify-center px-0" : "gap-3 px-3"} ${
+      className={`group relative flex items-center rounded-xl text-[13px] font-bold transition-colors duration-200 ${collapsed ? "justify-center px-0 py-1.5 [@media(max-height:760px)]:py-1" : "gap-3 px-3 py-2 [@media(max-height:760px)]:py-1.5"} ${
         active ? "bg-mint/10 text-mint-deep" : "text-navy/85 hover:bg-surface/70 hover:text-navy-deep"
       }`}>
       {active && <motion.span layoutId="nav-ind" className="absolute inset-y-1.5 right-0 w-[3.5px] rounded-full bg-mint" transition={{ type: "spring", stiffness: 420, damping: 34 }} />}
@@ -297,11 +299,11 @@ function UserCard({ collapsed }: { collapsed: boolean }) {
   const signOut = useSignOut();
   const [profile, setProfile] = useState(false);
   return (
-    <div className={`flex items-center rounded-2xl border border-navy/8 bg-panel ${collapsed ? "flex-col gap-1.5 px-1 py-2" : "gap-2 px-2 py-2"}`}>
+    <div className={`flex items-center rounded-2xl border border-navy/8 bg-panel ${collapsed ? "flex-col gap-1 px-0.5 py-1.5" : "gap-2 px-2 py-2"}`}>
       <button type="button" onClick={() => setProfile(true)} title="پروفایل و عکس من" aria-label={collapsed ? `${me.name} — پروفایل و عکس من` : undefined}
         className="flex min-w-0 flex-1 items-center gap-2.5 rounded-xl p-0.5 text-start transition hover:bg-surface/60">
         <span className="relative shrink-0">
-          <Avatar name={me.name} color="#c8193f" size={34} />
+          <Avatar name={me.name} color="#c8193f" size={collapsed ? 30 : 34} />
           <span aria-hidden className="absolute -bottom-0.5 -left-0.5 size-2.5 rounded-full border-2 border-panel bg-growth" />
         </span>
         {!collapsed && (
@@ -327,7 +329,7 @@ function Topbar() {
   const p = view ? PAGES[view] : { label: "صفحه پیدا نشد", sub: "آدرس واردشده در پنل وجود ندارد" };
   return (
     <header className="sticky top-0 z-50 border-b border-navy/8 bg-ink-2/70 backdrop-blur-xl">
-      <div className="mx-auto flex max-w-[1440px] items-center gap-3 px-4 py-3 sm:px-6 md:grid md:grid-cols-[1fr_auto_1fr] lg:px-8">
+      <div className="mx-auto flex max-w-[1440px] items-center gap-3 px-4 py-3 sm:px-6 md:grid md:grid-cols-[1fr_auto_1fr] lg:ps-[26px] lg:pe-8">
         <div className="flex min-w-0 items-center gap-3">
           <HomeLink className="shrink-0 rounded-xl lg:hidden"><TriboonMark size={32} /></HomeLink>
           <div className="min-w-0">
