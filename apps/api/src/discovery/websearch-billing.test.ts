@@ -62,7 +62,8 @@ describe("rawWebSearch billing settlement", () => {
     await expect(rawWebSearch(deps, "q", undefined, { jobId: 9, purpose: "discovery_backlink" })).rejects.toThrow();
     expect(hub.finalize).toHaveBeenCalledWith(deps, expect.any(String), 0.001, "lease-1", expect.objectContaining({ billable: true }));
     expect(hub.assertPaid.mock.calls.length).toBe(2);
-    const retryKey = (hub.assertPaid.mock.calls[1] as [{}, { idempotencyKey: string }])[1].idempotencyKey;
+    const retryCall = hub.assertPaid.mock.calls[1];
+    const retryKey = retryCall?.[1]?.idempotencyKey ?? "";
     expect(retryKey).toContain("|retry");
   });
 
