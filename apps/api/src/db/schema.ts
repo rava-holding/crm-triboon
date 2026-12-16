@@ -1073,3 +1073,13 @@ export const searchUsage = pgTable("search_usage", {
   requestId: integer("request_id").references(() => barterRequests.id, { onDelete: "set null" }),
   jobId: integer("job_id"),
 }, (t) => [index("search_usage_at_idx").on(t.at)]);
+
+/** صف بررسی بک‌لینک/رپورتاژ پس از ذخیرهٔ کاندید در کشف هوشمند */
+export const offpageTasks = pgTable("offpage_tasks", {
+  candidateId: integer("candidate_id").primaryKey().references(() => discoveryCandidates.id, { onDelete: "cascade" }),
+  deep: boolean("deep").notNull().default(false),
+  refresh: boolean("refresh").notNull().default(false),
+  attempts: integer("attempts").notNull().default(0),
+  lease: uuid("lease"),
+  readyAt: timestamp("ready_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [index("offpage_ready").on(t.readyAt, t.candidateId)]);

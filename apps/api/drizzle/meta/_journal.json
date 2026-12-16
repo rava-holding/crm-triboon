@@ -519,6 +519,13 @@
       "when": 1797453600000,
       "tag": "0073_user_soft_delete",
       "breakpoints": true
+    },
+    {
+      "idx": 74,
+      "version": "7",
+      "when": 1797540000000,
+      "tag": "0074_offpage_tasks_ensure",
+      "breakpoints": true
     }
   ]
 }
