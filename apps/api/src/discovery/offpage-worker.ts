@@ -4,10 +4,13 @@ import { eq } from "drizzle-orm";
 import type { CandidateFacts } from "@triboon/shared";
 import { randomUUID } from "node:crypto";
 import { sql } from "drizzle-orm";
-import { offpageCoverageIsMateriallyIncomplete, type SeoFacts } from "@triboon/shared";
+import { deriveOffpageScanStatusFromProviders, offpageCoverageIsMateriallyIncomplete, type SeoFacts } from "@triboon/shared";
 import type { AppDeps } from "../context";
 import { readSetting } from "../routes/settings";
 import { attachSeoFacts } from "../scoring/seo";
+import { offpageAuthorityProvidersNeedingRetry } from "@triboon/shared";
+import { runCandidateOffpageAnalysis } from "../seo-tools/offpage-orchestrator";
+import { loadSeoToolRegistry } from "../seo-tools/load-registry";
 import { queueDeferredOffpageAuthority, scheduleDeferredOffpageAuthorityFlush } from "./offpage-request-authority-flush";
 
 type Task = {
@@ -83,6 +86,7 @@ async function processTask(deps: AppDeps, task: Task) {
   let report: SeoFacts | undefined;
   let error = "";
   let retryable = true;
+  let authorityRetryOnly = false;
   const cancel = new AbortController();
   const checkCancelled = async () => {
     const [job] = await deps.db.execute(sql`select id from discovery_jobs where id=${task.job_id}
@@ -96,14 +100,39 @@ async function processTask(deps: AppDeps, task: Task) {
   try {
     if (!task.refresh) await checkCancelled();
     cancel.signal.throwIfAborted();
-    const result = await attachSeoFacts(deps, [{
-      domain: task.domain, name: task.name, set: s => { report = s; }, fail: reason => { error = reason; },
-    }], AbortSignal.any([cancel.signal, AbortSignal.timeout(240_000)]), undefined, {
-      purpose: "discovery_backlink", phase5: true, requestId: task.request_id,
-      reviewKey: task.lease, jobId: task.job_id, deep: task.deep, refresh: task.refresh,
-      deferAuthorityBatch: true,
-    });
-    retryable = !result.noSearch && !/اعتبار|بودجه|تعرفه|سقف/.test(error);
+    const [prev] = await deps.db.select({ facts: discoveryCandidates.facts })
+      .from(discoveryCandidates).where(eq(discoveryCandidates.id, task.candidate_id)).limit(1);
+    const prevSeo = (prev?.facts as unknown as CandidateFacts | undefined)?.seo;
+    const registry = await loadSeoToolRegistry(deps);
+    const retryAuthority = task.refresh
+      && prevSeo?.offpageProviders?.serper_search?.state === "completed"
+      && offpageAuthorityProvidersNeedingRetry(prevSeo.offpageProviders).length > 0;
+    if (retryAuthority && prevSeo) {
+      authorityRetryOnly = true;
+      report = (await runCandidateOffpageAnalysis(deps, {
+        domain: task.domain,
+        name: task.name,
+        existing: prevSeo,
+        registry,
+        signal: AbortSignal.any([cancel.signal, AbortSignal.timeout(240_000)]),
+        jobId: task.job_id,
+        requestId: task.request_id,
+        mode: "authority_retry",
+        phase5: true,
+        refresh: true,
+        deep: task.deep,
+      })).facts;
+    } else {
+      const result = await attachSeoFacts(deps, [{
+        domain: task.domain, name: task.name, set: s => { report = s; }, fail: reason => { error = reason; },
+      }], AbortSignal.any([cancel.signal, AbortSignal.timeout(240_000)]), undefined, {
+        purpose: "discovery_backlink", phase5: true, requestId: task.request_id,
+        reviewKey: task.lease, jobId: task.job_id, deep: task.deep, refresh: task.refresh,
+        deferAuthorityBatch: true,
+        registry,
+      });
+      retryable = !result.noSearch && !/اعتبار|بودجه|تعرفه|سقف/.test(error);
+    }
   } catch { error = "ارتباط با منبع بررسی قطع شد."; }
   finally { clearInterval(timer); }
   if (cancel.signal.aborted) {
@@ -112,7 +141,8 @@ async function processTask(deps: AppDeps, task: Task) {
   }
   const materiallyIncomplete = report?.coverage
     ? offpageCoverageIsMateriallyIncomplete(report.coverage) : false;
-  const partial = materiallyIncomplete;
+  const providerPartial = deriveOffpageScanStatusFromProviders(report?.offpageProviders) === "partial";
+  const partial = materiallyIncomplete || providerPartial;
   const retry = retryable && !task.refresh && !report && task.attempts < 3;
   const status = retry ? "queued" : !report ? "failed" : partial ? "partial" : "done";
   const cov = report?.coverage;
@@ -148,7 +178,7 @@ async function processTask(deps: AppDeps, task: Task) {
       where candidate_id=${task.candidate_id}`);
     else await tx.execute(sql`delete from offpage_tasks where candidate_id=${task.candidate_id}`);
   });
-  if (report && !retry) {
+  if (report && !retry && !authorityRetryOnly) {
     queueDeferredOffpageAuthority(deps, task.request_id, task.candidate_id, task.domain);
   }
 }

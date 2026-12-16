@@ -2,7 +2,8 @@ import type { SeoAnalysisReport, SeoField } from "./seo-analysis";
 import type { SeoDiscoveryScoreWeights } from "./seo-discovery-score-config";
 import { DEFAULT_SEO_DISCOVERY_SCORE_WEIGHTS } from "./seo-discovery-score-config";
 import { faNum } from "./format";
-import { offpageScanNeedsUserRetry } from "./offpage-outcome";
+import type { CandidateEnrichmentState } from "./candidate-enrichment";
+import { offpageScanEffectiveStatus, offpageScanNeedsUserRetry } from "./offpage-outcome";
 import type { SeoFacts } from "./scoring";
 
 export type BarterEligibilityStatus = "allowed" | "manager_review" | "disallowed" | "unknown";
@@ -497,16 +498,25 @@ export function hasOffpageLinkEvidence(facts?: SeoFacts | null): boolean {
   return (facts.referringHosts ?? 0) > 0 || (facts.reportageHosts ?? 0) > 0;
 }
 
-export function hasOffpageReviewCompleted(facts?: SeoFacts | null): boolean {
-  const st = facts?.scan?.status;
+export function hasOffpageReviewCompleted(
+  facts?: SeoFacts | null,
+  seoSections?: CandidateEnrichmentState["sections"],
+): boolean {
+  const st = offpageScanEffectiveStatus(facts, seoSections) ?? facts?.scan?.status;
   if (st === "done" || st === "partial") return true;
   return hasExternalSeoReport(facts);
 }
 
 /** کشف offpage تمام شده و نیاز به تلاش مجدد کاربر ندارد (حتی با صفر لینک). */
-export function offpageExternalSeoSettled(facts?: SeoFacts | null): boolean {
-  if (!hasOffpageReviewCompleted(facts)) return false;
-  return !offpageScanNeedsUserRetry(facts?.scan, facts?.coverage);
+export function offpageExternalSeoSettled(
+  facts?: SeoFacts | null,
+  seoSections?: CandidateEnrichmentState["sections"],
+): boolean {
+  if (!hasOffpageReviewCompleted(facts, seoSections)) return false;
+  const scan = facts?.scan
+    ? { ...facts.scan, status: offpageScanEffectiveStatus(facts, seoSections) ?? facts.scan.status }
+    : undefined;
+  return !offpageScanNeedsUserRetry(scan, facts?.coverage);
 }
 
 export function manualSeoGrades(report: SeoAnalysisReport | null | undefined, facts: SeoFacts | null | undefined,

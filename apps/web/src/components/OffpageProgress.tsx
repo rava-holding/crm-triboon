@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Check, Clock3, RefreshCw } from "lucide-react";
-import { faNum, liveOffpageProgress, offpageProviderProgress, offpageSummary } from "@triboon/shared";
+import { faNum, liveOffpageProgress, offpageProviderProgress, offpageScanEffectiveStatus, offpageSummary } from "@triboon/shared";
 import { useQueryClient } from "@tanstack/react-query";
 import { api } from "../lib/api";
 import { useApp } from "../lib/store";
@@ -17,8 +17,9 @@ export function scanCards(data?: WebState) {
 export async function pollOffpage(requestId: number, prev: WebState) {
   const watching = scanCards(prev).flatMap(c => {
     const scan = c.seoFacts?.scan;
-    return scan && (scan.status === "running" || scan.status === "queued")
-      ? [{ id: c.id, state: scan.status === "queued" && scan.retryAt ? "retrying" : scan.status }] : [];
+    const st = offpageScanEffectiveStatus(c.seoFacts, c.seoSections) ?? scan?.status;
+    return scan && (st === "running" || st === "queued")
+      ? [{ id: c.id, state: st === "queued" && scan.retryAt ? "retrying" : st }] : [];
   });
   const updates = new Map<number, Partial<Card>>();
   for (let i = 0; i < watching.length; i += 250) {

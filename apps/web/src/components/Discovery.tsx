@@ -1,5 +1,5 @@
 import { OffpageProgress, pollOffpage, scanCards, type ScanFilter } from "./OffpageProgress";
-import { liveOffpageProgress, offpageSummary } from "@triboon/shared";
+import { liveOffpageProgress, offpageScanEffectiveStatus, offpageSummary } from "@triboon/shared";
 import { BatchDiscoveryActions } from "./BatchDiscoveryActions";
 import { motion } from "framer-motion";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -284,8 +284,10 @@ export default function Discovery({ lockedRequestId, stageDock = null, tools = n
       const fails = query.state.fetchFailureCount ?? 0;
       const backoff = 1 + Math.min(4, fails) * 0.35;
       if (d?.job?.status === "running" || d?.job?.status === "queued") return Math.round(1000 * backoff);
-      const scanning = (s?: string) => s === "queued" || s === "running";
-      if (scanCards(d).some(c => scanning(c.seoFacts?.scan?.status))) return Math.round(3500 * backoff);
+      if (scanCards(d).some((c) => {
+        const s = offpageScanEffectiveStatus(c.seoFacts, c.seoSections) ?? c.seoFacts?.scan?.status;
+        return s === "queued" || s === "running";
+      })) return Math.round(3500 * backoff);
       if (d?.candidates.some((c) => c.profile?.status === "pending") || d?.added.some(c => c.web?.profile?.status === "pending")) return Math.round(2500 * backoff);
       if (d?.job?.status === "waiting_agent") return Math.round(5000 * backoff);
       return false;

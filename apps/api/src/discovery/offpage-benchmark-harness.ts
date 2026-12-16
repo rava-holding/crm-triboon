@@ -65,6 +65,8 @@ export const mockBench = {
   killAfterClaims: 0,
   claimsSeen: 0,
   failPageFetches: false,
+  /** شکست مستقل یک Provider اعتبار (بدون قطع بقیه) */
+  failAuthority: null as null | "opr" | "ahrefs" | "ops",
 };
 
 export function buildSerperBody(profile: MockProfile, targetDomain: string) {
@@ -127,6 +129,9 @@ export function installMockFetch() {
       mockBench.providerRequests++;
       mockBench.oprRequests++;
       await authorityDelay();
+      if (mockBench.failAuthority === "opr") {
+        return new Response(JSON.stringify({ message: "bad" }), { status: 400, headers: { "content-type": "application/json" } });
+      }
       let domains: string[] = [];
       try {
         const body = JSON.parse(await req.clone().text() || "{}") as { domains?: string[] };
@@ -141,6 +146,9 @@ export function installMockFetch() {
       mockBench.providerRequests++;
       mockBench.ahrefsRequests++;
       await authorityDelay();
+      if (mockBench.failAuthority === "ahrefs") {
+        return new Response(JSON.stringify({ error: "rate" }), { status: 429, headers: { "content-type": "application/json" } });
+      }
       const body = JSON.parse(await req.clone().text() || "{}") as { targets?: string[] };
       const targets = body.targets ?? ["example.com"];
       return new Response(JSON.stringify({
@@ -153,6 +161,9 @@ export function installMockFetch() {
       mockBench.providerRequests++;
       mockBench.opsRequests++;
       await authorityDelay();
+      if (mockBench.failAuthority === "ops") {
+        return new Response(JSON.stringify({ error: "down" }), { status: 500, headers: { "content-type": "application/json" } });
+      }
       const q = new URL(url).searchParams.get("domains") ?? "";
       const domains = q.split(",").filter(Boolean);
       return new Response(JSON.stringify({

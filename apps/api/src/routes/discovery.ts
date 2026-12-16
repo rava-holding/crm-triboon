@@ -37,6 +37,7 @@ import { prepareDiscoveryJobSnapshot } from "../discovery/analysis-run-snapshot"
 import { analysisExecutionClampPaidSeo } from "../discovery/pipeline-v2";
 import { aiCredentialsHealth } from "../ai/credentials";
 import { applyDiscoverySourceDefaults } from "../discovery/source-defaults";
+import { reconcileOffpageFactsForRequest } from "../discovery/reconcile-offpage-facts";
 import { attachSeoFacts } from "../scoring/seo";
 import { attachSeoDiscoveryScores } from "../scoring/seo-discovery-scores";
 import { attachScoreEngineV3ForRanked } from "../scoring/attach-score-engine-v3";
@@ -793,6 +794,7 @@ export function discoveryRoutes(deps: AppDeps) {
     .get("/:requestId", guardRequest(db), async (c) => {
       const requestId = intParam(c.req.param("requestId"));
       if (!requestId) fail(404, "نیاز پیدا نشد");
+      await reconcileOffpageFactsForRequest(db, requestId);
       const [job] = await db.select().from(discoveryJobs).where(discoveryRunsForRequest(requestId)).orderBy(desc(discoveryJobs.id)).limit(1);
       const profileName = job?.profileId ? (await db.select({ n: scoringProfilesT.name }).from(scoringProfilesT).where(eq(scoringProfilesT.id, job.profileId)))[0]?.n ?? null : null;
       // نتیجهٔ هر منبع در آخرین کشف (برای کارت خطا و «کدام منبع چه کرد»)

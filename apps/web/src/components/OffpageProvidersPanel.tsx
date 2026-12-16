@@ -21,6 +21,7 @@ const STATE_FA: Record<NonNullable<OffpageProviderRun["state"]>, string> = {
   partial: "ناقص",
   failed: "ناموفق",
   skipped: "رد شده",
+  retry_pending: "در انتظار تلاش مجدد",
 };
 
 function metricForProvider(id: OffpageProviderId, facts: SeoFacts | null | undefined): string {
@@ -68,7 +69,7 @@ export function OffpageProvidersPanel({ facts }: { facts?: SeoFacts | null }) {
         <tbody>
           {OFFPAGE_PROVIDER_IDS.map((id) => {
             const run = runs[id];
-            const live = run?.state === "running" || run?.state === "pending";
+            const live = run?.state === "running" || run?.state === "pending" || run?.state === "retry_pending";
             return (
               <tr key={id} className="border-t border-navy/5">
                 <td className="py-1.5 font-bold text-navy">{LABELS[id]}</td>

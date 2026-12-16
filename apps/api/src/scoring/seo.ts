@@ -144,8 +144,22 @@ export async function analyzeStoredOffpage(
   registry: SeoToolRegistryState, signal?: AbortSignal, jobId?: number,
 ): Promise<SeoFacts> {
   const samples = evidence?.samples ?? [];
-  const result: SeoFacts = { ...evidence, seoEvidence: buildSeoEvidence(samples, []), offpageBuckets: bucketOffpageEvidence(samples, []) };
-  await enrichSeoFactsOffpageBatch(deps, [domain], (_, patch) => Object.assign(result, patch), registry, signal, { jobId });
+  const result: SeoFacts = {
+    ...evidence,
+    seoEvidence: buildSeoEvidence(samples, []),
+    offpageBuckets: bucketOffpageEvidence(samples, []),
+    offpageProviders: {
+      ...(evidence?.offpageProviders ?? {}),
+      serper_search: evidence?.offpageProviders?.serper_search ?? {
+        state: samples.length ? "completed" : "skipped",
+        at: new Date().toISOString(),
+        cached: true,
+        message: samples.length ? "شواهد ذخیره‌شده" : "بدون شواهد لینک",
+      },
+    },
+  };
+  const { enrichDomainsThroughOrchestrator } = await import("../seo-tools/offpage-orchestrator");
+  await enrichDomainsThroughOrchestrator(deps, [domain], (_, patch) => Object.assign(result, patch), registry, signal, { jobId });
   const composite = scoreExternalCompositeFromSeoFacts(result);
   Object.assign(result, stampOffpageAnalysisMeta({ ...result, offpageCompositeScore: composite }, result.offpageProviders ?? {}));
   if (result.referringHosts == null && !samples.length && result.opr == null && result.ahrefsDr == null) {

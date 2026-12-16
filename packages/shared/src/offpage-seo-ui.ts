@@ -1,4 +1,5 @@
-import { offpageCoverageIsMateriallyIncomplete } from "./offpage-outcome";
+import { offpageCoverageIsMateriallyIncomplete, offpageScanEffectiveStatus } from "./offpage-outcome";
+import type { CandidateEnrichmentState } from "./candidate-enrichment";
 import type { SeoFacts } from "./scoring";
 
 export type OffpageSeoUiTone =
@@ -18,8 +19,15 @@ export type OffpageSeoUiState = {
 };
 
 /** وضعیت عملیات (رنگ) جدا از کیفیت گزارش — برای کارت سئوی خارجی. */
-export function offpageSeoUiState(facts?: SeoFacts | null, seoNote?: string | null): OffpageSeoUiState {
-  const scan = facts?.scan;
+export function offpageSeoUiState(
+  facts?: SeoFacts | null,
+  seoNote?: string | null,
+  seoSections?: CandidateEnrichmentState["sections"],
+): OffpageSeoUiState {
+  const scanRaw = facts?.scan;
+  const scan = scanRaw
+    ? { ...scanRaw, status: offpageScanEffectiveStatus(facts, seoSections) ?? scanRaw.status }
+    : scanRaw;
   const c = facts?.coverage;
   const hasEvidence = !!(facts?.samples?.length || (facts?.referringHosts ?? 0) > 0 || (facts?.reportageHosts ?? 0) > 0);
   const materiallyIncomplete = offpageCoverageIsMateriallyIncomplete(c);

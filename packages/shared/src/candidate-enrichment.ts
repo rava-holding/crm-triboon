@@ -76,6 +76,20 @@ export interface EnrichmentSectionRunState {
   fromCache?: boolean;
 }
 
+const ENRICHMENT_DONE_ADVISORY_ERROR = /^(فقط|از کش|حداکثر یک بار|صفر لینک|Common Crawl|کش معتبر|نه لینک زنده|گزارش قبلی|مسیر صفحهٔ اصلی در robots)/;
+
+/** خطای واقعی بخش enrichment — یادداشت روی وضعیت done (مثلاً سقف لینک خراب) شمار نمی‌شود. */
+export function enrichmentSectionRecordHasIssue(r?: EnrichmentSectionRunState): boolean {
+  if (!r) return false;
+  if (r.status === "failed") return true;
+  if (r.status === "skipped" && !r.fromCache) return true;
+  if (r.status !== "done") return false;
+  if (r.completeness && r.completeness !== "complete") return true;
+  if (!r.error || r.fromCache) return false;
+  if (ENRICHMENT_DONE_ADVISORY_ERROR.test(r.error.trim())) return false;
+  return true;
+}
+
 export interface CandidateEnrichmentState {
   discoveryScoreSnapshot?: SeoDiscoveryScores;
   discoveryFactsCapturedAt?: string;

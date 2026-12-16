@@ -18,6 +18,15 @@ import { persistOpsPayload } from "../scoring/seo-open-page-score-service";
 
 const OPR_BATCH = 100;
 const OPS_BATCH = 200;
+const MAX_TRANSIENT_RETRIES = 2;
+
+function sleep(ms: number) {
+  return new Promise((r) => setTimeout(r, ms));
+}
+
+function isTransientMessage(msg: string): boolean {
+  return /429|timeout|503|502|500|network|موقتاً|rate/i.test(msg);
+}
 
 export type AuthorityBatchMetrics = {
   wallMs: number;
@@ -67,13 +76,19 @@ export async function runAuthorityProvidersBatch(
     skipOps?: boolean;
     extraOprDomains?: string[];
     fetchImpl?: OpsFetchLike;
+    onlyProviders?: OffpageProviderId[];
+    preserveByDomain?: Map<string, OffpageProviderRuns>;
   } = {},
 ): Promise<{ byDomain: Map<string, DomainAuthorityPatch>; metrics: AuthorityBatchMetrics }> {
   const keys = [...new Set(rawDomains.map((d) => normDomain(d)).filter(Boolean))];
   const byDomain = new Map<string, DomainAuthorityPatch>();
   for (const d of keys) {
-    byDomain.set(d, { patch: {}, providers: {} });
+    const preserved = opts.preserveByDomain?.get(d);
+    byDomain.set(d, { patch: {}, providers: preserved ? { ...preserved } : {} });
   }
+  const wantProvider = (id: OffpageProviderId) => !opts.onlyProviders?.length || opts.onlyProviders.includes(id);
+  const preservedCompleted = (d: string, id: OffpageProviderId) =>
+    opts.preserveByDomain?.get(d)?.[id]?.state === "completed";
   const metrics: AuthorityBatchMetrics = {
     wallMs: 0,
     oprHttpRequests: 0,
@@ -90,28 +105,46 @@ export async function runAuthorityProvidersBatch(
   const oprDomains = [...new Set([...keys, ...(opts.extraOprDomains ?? []).map(normDomain).filter(Boolean)])];
 
   const oprTask = async (): Promise<void> => {
+    if (!wantProvider("open_pagerank")) return;
+    for (const d of keys) {
+      if (preservedCompleted(d, "open_pagerank")) continue;
+    }
     if (!runOpr) {
-      for (const d of keys) byDomain.get(d)!.providers.open_pagerank = skippedRun("در رجیستری یا بدون کلید");
+      for (const d of keys) {
+        if (preservedCompleted(d, "open_pagerank")) continue;
+        byDomain.get(d)!.providers.open_pagerank = skippedRun("در رجیستری یا بدون کلید");
+      }
       return;
     }
     const t0 = Date.now();
     let httpRequests = 0;
     const scores = new Map<string, number>();
     try {
-      for (let i = 0; i < oprDomains.length; i += OPR_BATCH) {
-        const chunk = oprDomains.slice(i, i + OPR_BATCH);
-        httpRequests++;
-        const chunkScores = await openPageRankGated(deps, chunk, signal, opts.jobId);
-        for (const [dom, score] of chunkScores) scores.set(dom, score);
+      for (let attempt = 0; attempt <= MAX_TRANSIENT_RETRIES; attempt++) {
+        try {
+          for (let i = 0; i < oprDomains.length; i += OPR_BATCH) {
+            const chunk = oprDomains.slice(i, i + OPR_BATCH);
+            httpRequests++;
+            const chunkScores = await openPageRankGated(deps, chunk, signal, opts.jobId);
+            for (const [dom, score] of chunkScores) scores.set(dom, score);
+          }
+          break;
+        } catch (e) {
+          const msg = e instanceof Error ? e.message : String(e);
+          if (attempt >= MAX_TRANSIENT_RETRIES || !isTransientMessage(msg)) throw e;
+          await sleep(400 * (attempt + 1));
+        }
       }
       metrics.oprHttpRequests += httpRequests;
       for (const d of keys) {
+        if (preservedCompleted(d, "open_pagerank")) continue;
         const patch = byDomain.get(d)!;
         const v = scores.get(d);
         if (v != null) patch.patch.opr = v;
         patch.providers.open_pagerank = stampRun("completed", t0, {
           httpRequests,
           message: v != null ? `OPR ${v}` : "بدون نمره در پاسخ",
+          lastSuccessAt: new Date().toISOString(),
         });
       }
       await logSeoToolRun(deps, {
@@ -125,7 +158,14 @@ export async function runAuthorityProvidersBatch(
       const msg = e instanceof Error ? e.message : String(e);
       metrics.oprHttpRequests += httpRequests || 1;
       for (const d of keys) {
-        byDomain.get(d)!.providers.open_pagerank = stampRun("failed", t0, { httpRequests, message: msg });
+        if (preservedCompleted(d, "open_pagerank")) continue;
+        const prev = byDomain.get(d)!.providers.open_pagerank;
+        byDomain.get(d)!.providers.open_pagerank = stampRun(isTransientMessage(msg) ? "retry_pending" : "failed", t0, {
+          httpRequests,
+          message: msg,
+          retryCount: (prev?.retryCount ?? 0) + 1,
+          errorCode: "open_pagerank",
+        });
       }
       await logSeoToolRun(deps, {
         toolId: "open_pagerank",
@@ -138,8 +178,12 @@ export async function runAuthorityProvidersBatch(
   };
 
   const ahrefsTask = async (): Promise<void> => {
+    if (!wantProvider("ahrefs_dr")) return;
     if (!runAhrefs) {
-      for (const d of keys) byDomain.get(d)!.providers.ahrefs_dr = skippedRun("در رجیستری یا بدون کلید");
+      for (const d of keys) {
+        if (preservedCompleted(d, "ahrefs_dr")) continue;
+        byDomain.get(d)!.providers.ahrefs_dr = skippedRun("در رجیستری یا بدون کلید");
+      }
       return;
     }
     const apiKey = (await readSecret(deps, "seo.ahrefsApiKey"))!;
@@ -156,6 +200,7 @@ export async function runAuthorityProvidersBatch(
         errorCode: r.ok ? null : "ahrefs_dr",
       });
       for (const d of keys) {
+        if (preservedCompleted(d, "ahrefs_dr")) continue;
         const patch = byDomain.get(d)!;
         if (r.ok) {
           const dr = r.ratings.get(d);
@@ -163,11 +208,14 @@ export async function runAuthorityProvidersBatch(
           patch.providers.ahrefs_dr = stampRun("completed", t0, {
             httpRequests: 1,
             message: dr != null ? `DR ${dr}` : "بدون DR در پاسخ",
+            lastSuccessAt: new Date().toISOString(),
           });
         } else {
-          patch.providers.ahrefs_dr = stampRun(r.transient ? "partial" : "failed", t0, {
+          patch.providers.ahrefs_dr = stampRun(r.transient ? "retry_pending" : "failed", t0, {
             httpRequests: 1,
             message: r.reason,
+            retryCount: (patch.providers.ahrefs_dr?.retryCount ?? 0) + 1,
+            errorCode: "ahrefs_dr",
           });
         }
       }
@@ -175,14 +223,23 @@ export async function runAuthorityProvidersBatch(
       const msg = e instanceof Error ? e.message : String(e);
       metrics.ahrefsHttpRequests = 1;
       for (const d of keys) {
-        byDomain.get(d)!.providers.ahrefs_dr = stampRun("failed", t0, { httpRequests: 1, message: msg });
+        if (preservedCompleted(d, "ahrefs_dr")) continue;
+        byDomain.get(d)!.providers.ahrefs_dr = stampRun(isTransientMessage(msg) ? "retry_pending" : "failed", t0, {
+          httpRequests: 1,
+          message: msg,
+          errorCode: "ahrefs_dr",
+        });
       }
     }
   };
 
   const opsTask = async (): Promise<void> => {
+    if (!wantProvider("openpagescore")) return;
     if (!runOps) {
-      for (const d of keys) byDomain.get(d)!.providers.openpagescore = skippedRun("در رجیستری خاموش");
+      for (const d of keys) {
+        if (preservedCompleted(d, "openpagescore")) continue;
+        byDomain.get(d)!.providers.openpagescore = skippedRun("در رجیستری خاموش");
+      }
       return;
     }
     const t0 = Date.now();
@@ -246,7 +303,7 @@ export async function runAuthorityProvidersBatch(
     }
   };
 
-  await Promise.all([oprTask(), ahrefsTask(), opsTask()]);
+  await Promise.allSettled([oprTask(), ahrefsTask(), opsTask()]);
   metrics.wallMs = Date.now() - batchT0;
   return { byDomain, metrics };
 }

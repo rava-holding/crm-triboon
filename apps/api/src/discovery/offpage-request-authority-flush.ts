@@ -1,13 +1,9 @@
 import { eq, sql } from "drizzle-orm";
-import {
-  scoreExternalCompositeFromSeoFacts,
-  stampOffpageAnalysisMeta,
-  type CandidateFacts,
-  type SeoFacts,
-} from "@triboon/shared";
+import type { CandidateFacts, SeoFacts } from "@triboon/shared";
 import type { AppDeps } from "../context";
 import { discoveryCandidates, discoveryJobs } from "../db/schema";
 import { runAuthorityProvidersBatch } from "../seo-tools/offpage-authority-batch";
+import { mergeAuthorityIntoFacts, scanStatusAfterOffpageMerge } from "../seo-tools/offpage-orchestrator";
 import { loadSeoToolRegistry } from "../seo-tools/load-registry";
 import { scoreOffpage } from "./offpage-score";
 
@@ -71,16 +67,9 @@ export async function flushDeferredOffpageAuthority(deps: AppDeps): Promise<void
         if (!cand) return;
         const facts = (cand.facts ?? {}) as unknown as CandidateFacts;
         const seo = (facts.seo ?? {}) as SeoFacts;
-        const merged = stampOffpageAnalysisMeta(
-          {
-            ...seo,
-            ...patch.patch,
-            offpageProviders: { ...(seo.offpageProviders ?? {}), ...patch.providers },
-            offpageCompositeScore: scoreExternalCompositeFromSeoFacts({ ...seo, ...patch.patch }),
-          },
-          { ...(seo.offpageProviders ?? {}), ...patch.providers },
-        );
-        facts.seo = merged;
+        const merged = mergeAuthorityIntoFacts(seo, patch);
+        const scan = scanStatusAfterOffpageMerge(merged, seo.scan);
+        facts.seo = scan ? { ...merged, scan } : merged;
         const [job] = await tx
           .select({ profileSnapshot: discoveryJobs.profileSnapshot })
           .from(discoveryJobs)

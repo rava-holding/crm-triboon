@@ -23,6 +23,7 @@ import {
   shouldShowCrmTriboonPending,
   seoActivityStatusFromLegacy,
   offpageSeoUiState,
+  offpageScanEffectiveStatus,
   offpageScanNeedsUserRetry,
   type DiscoverySupplierContextDto,
   type ProfessionalSalesBrief,
@@ -374,8 +375,8 @@ function SummaryTab({
       {crmDiscovery && web && requestId && (
         <ProfileSection title="تحلیل سئو">
           <SeoAnalysisButton sections={web.seoSections ?? {}} seoFacts={web.seoFacts} requestId={requestId} candidateId={web.id} name={web.name} domain={web.domain}
-            externalDone={offpageExternalSeoSettled(web.seoFacts) && !retryParts(web.seoSections ?? {}, web.seoFacts).includes("off_page")}
-            offpageScanBusy={web.seoFacts?.scan?.status === "queued" || web.seoFacts?.scan?.status === "running"}
+            externalDone={offpageExternalSeoSettled(web.seoFacts, web.seoSections) && !retryParts(web.seoSections ?? {}, web.seoFacts).includes("off_page")}
+            offpageScanBusy={(() => { const s = offpageScanEffectiveStatus(web.seoFacts, web.seoSections) ?? web.seoFacts?.scan?.status; return s === "queued" || s === "running"; })()}
             analyzedAt={web.seoAnalysis?.analyzedAt} />
         </ProfileSection>
       )}
@@ -494,7 +495,7 @@ export function SeoTab({ web, requestId }: { web: WebCandidateView; requestId?: 
     <div className="space-y-3">
       {SEO_ANALYSIS_PARTS.map((part) => {
         const { title, hint, icon: Icon } = PARTS[part];
-        const external = part === "off_page" && (linksEvident || offpageExternalSeoSettled(web.seoFacts)) && !retryParts(state, web.seoFacts).includes(part);
+        const external = part === "off_page" && (linksEvident || offpageExternalSeoSettled(web.seoFacts, state)) && !retryParts(state, web.seoFacts).includes(part);
         const offUi = part === "off_page" ? offpageSeoUiState(web.seoFacts, web.seoNote) : null;
         const results = external ? [{ status: "done" as const, error: undefined }]
           : enrichmentSectionsForSeoParts([part]).map((id) => state[id]);

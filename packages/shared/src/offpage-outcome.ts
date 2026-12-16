@@ -1,3 +1,5 @@
+import type { EnrichmentSectionId, EnrichmentSectionRunState } from "./candidate-enrichment";
+import { OFFPAGE_PROVIDER_IDS } from "./offpage-providers";
 import type { SeoFacts } from "./scoring";
 
 type CoverageSlice = Pick<
@@ -32,4 +34,48 @@ export function offpageScanSettledSuccessfully(
   if (scan.status === "done") return true;
   if (scan.status === "partial" && !offpageCoverageIsMateriallyIncomplete(coverage)) return true;
   return false;
+}
+
+type OffpageScanStatus = NonNullable<SeoFacts["scan"]>["status"];
+
+/** scan در DB هنوز running/queued است ولی کار off-page عملاً تمام شده (worker قطع شده یا enrich تمام). */
+export function offpageScanStaleInFlight(
+  seo?: SeoFacts | null,
+  seoSections?: Partial<Record<EnrichmentSectionId, EnrichmentSectionRunState>>,
+): boolean {
+  const scan = seo?.scan;
+  if (!scan) return false;
+  const st = scan.status;
+  if (st !== "running" && st !== "queued") return false;
+  if (scan.finishedAt) return true;
+  if (seoSections?.backlink_evidence?.status === "done") return true;
+  const c = seo?.coverage;
+  if ((c?.queries ?? 0) > 0 && (c?.successful ?? 0) > 0) return true;
+  if (seo?.referringHosts != null && seo?.reportageHosts != null) return true;
+  const prov = seo?.offpageProviders;
+  if (prov) {
+    const touched = OFFPAGE_PROVIDER_IDS.some((id) => {
+      const s = prov[id]?.state;
+      return s === "completed" || s === "partial" || s === "failed";
+    });
+    const allTerminal = OFFPAGE_PROVIDER_IDS.every((id) => {
+      const s = prov[id]?.state;
+      return s === "completed" || s === "partial" || s === "failed";
+    });
+    if (touched && allTerminal) return true;
+  }
+  return false;
+}
+
+export function offpageScanEffectiveStatus(
+  seo?: SeoFacts | null,
+  seoSections?: Partial<Record<EnrichmentSectionId, EnrichmentSectionRunState>>,
+): OffpageScanStatus | undefined {
+  const scan = seo?.scan;
+  if (!scan) return undefined;
+  if (!offpageScanStaleInFlight(seo, seoSections)) return scan.status;
+  const cov = seo?.coverage;
+  if (offpageScanSettledSuccessfully({ ...scan, status: "done" }, cov)) return "done";
+  if (offpageCoverageIsMateriallyIncomplete(cov)) return "partial";
+  return "done";
 }

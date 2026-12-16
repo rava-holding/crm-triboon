@@ -199,7 +199,7 @@ export interface SeoFacts {
     at: string; queries: number; successful: number; pages: number; failed: number;
     partial: boolean; deep: boolean; truncated: boolean;
   };
-  scan?: { retryAt?: string; status: "queued" | "running" | "failed" | "partial" | "done"; deep: boolean; reason?: string };
+  scan?: { retryAt?: string; finishedAt?: string; status: "queued" | "running" | "failed" | "partial" | "done"; deep: boolean; reason?: string };
   previousSamples?: SeoFacts["samples"];
   /** تعداد سایت‌های خارجیِ سرمقاله‌ای (بدون تجمیع‌گر و پلتفرم) که صفحه‌شان در متن اصلی به دامنه لینک واقعی دارد */
   /** null = جست‌وجوی لینک انجام نشده؛ ۰ = جست‌وجو شد و لینکی ثبت نشد */

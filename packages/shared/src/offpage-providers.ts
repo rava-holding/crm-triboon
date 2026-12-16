@@ -16,7 +16,8 @@ export type OffpageProviderState =
   | "completed"
   | "partial"
   | "failed"
-  | "skipped";
+  | "skipped"
+  | "retry_pending";
 
 export interface OffpageProviderRun {
   state: OffpageProviderState;
@@ -26,6 +27,10 @@ export interface OffpageProviderRun {
   httpRequests?: number;
   message?: string;
   cached?: boolean;
+  retryCount?: number;
+  errorCode?: string | null;
+  /** آخرین موفقیت معتبر (برای Retry بدون بازنویسی داده) */
+  lastSuccessAt?: string;
 }
 
 export type OffpageProviderRuns = Partial<Record<OffpageProviderId, OffpageProviderRun>>;
@@ -49,7 +54,56 @@ export function mergeOffpageProviderRuns(
   patch: OffpageProviderRuns | undefined,
 ): OffpageProviderRuns {
   if (!base && !patch) return {};
-  return { ...base, ...patch };
+  const out: OffpageProviderRuns = { ...(base ?? {}) };
+  for (const id of OFFPAGE_PROVIDER_IDS) {
+    const next = patch?.[id];
+    if (!next) continue;
+    const prev = out[id];
+    if (prev?.state === "completed" && (next.state === "failed" || next.state === "partial")) {
+      out[id] = {
+        ...prev,
+        retryCount: Math.max(prev.retryCount ?? 0, next.retryCount ?? 0),
+        message: next.message ?? prev.message,
+        errorCode: next.errorCode ?? prev.errorCode,
+      };
+      continue;
+    }
+    out[id] = {
+      ...prev,
+      ...next,
+      retryCount: next.retryCount ?? prev?.retryCount,
+      lastSuccessAt: next.lastSuccessAt ?? prev?.lastSuccessAt ?? (next.state === "completed" ? next.at : prev?.lastSuccessAt),
+    };
+  }
+  return out;
+}
+
+export function offpageProviderEligibleForRetry(_id: OffpageProviderId, run?: OffpageProviderRun): boolean {
+  if (run?.state === "skipped" || run?.state === "completed") return false;
+  if (run?.state === "failed" || run?.state === "partial" || run?.state === "retry_pending") return true;
+  return false;
+}
+
+export function offpageAuthorityProvidersNeedingRetry(runs: OffpageProviderRuns | undefined): OffpageProviderId[] {
+  return (["open_pagerank", "ahrefs_dr", "openpagescore"] as const).filter((id) =>
+    offpageProviderEligibleForRetry(id, runs?.[id]),
+  );
+}
+
+/** وضعیت scan پس از تکمیل authority (وقتی Serper قبلاً تمام شده). */
+export function deriveOffpageScanStatusFromProviders(
+  runs: OffpageProviderRuns | undefined,
+  coverageMateriallyIncomplete = false,
+): "done" | "partial" | "failed" | undefined {
+  const active = OFFPAGE_PROVIDER_IDS.map((id) => runs?.[id]).filter((r) => r && r.state !== "skipped");
+  if (!active.length) return undefined;
+  const states = OFFPAGE_PROVIDER_IDS.map((id) => runs?.[id]?.state).filter((s) => s && s !== "skipped");
+  const failed = states.filter((s) => s === "failed").length;
+  const ok = states.filter((s) => s === "completed" || s === "partial").length;
+  if (failed && ok) return "partial";
+  if (failed && !ok) return "failed";
+  if (coverageMateriallyIncomplete) return "partial";
+  return "done";
 }
 
 export function offpageProviderSummary(runs: OffpageProviderRuns | undefined): string {

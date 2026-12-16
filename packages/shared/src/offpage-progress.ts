@@ -1,5 +1,6 @@
 import { faNum } from "./format";
-import { offpageCoverageIsMateriallyIncomplete } from "./offpage-outcome";
+import type { EnrichmentSectionId, EnrichmentSectionRunState } from "./candidate-enrichment";
+import { offpageCoverageIsMateriallyIncomplete, offpageScanEffectiveStatus } from "./offpage-outcome";
 import { OFFPAGE_PROVIDER_IDS, type OffpageProviderId } from "./offpage-providers";
 import type { JobProgress } from "./progress";
 import type { SeoFacts } from "./scoring";
@@ -44,7 +45,12 @@ export function discoveryOffpageInlineWaitMs(siteCount: number): number {
   return Math.min(20 * 60_000, Math.max(90_000, n * 12_000));
 }
 
-export type ScanRow = { id: number; jobId?: number; seoFacts?: SeoFacts | null };
+export type ScanRow = {
+  id: number;
+  jobId?: number;
+  seoFacts?: SeoFacts | null;
+  seoSections?: Partial<Record<EnrichmentSectionId, EnrichmentSectionRunState>>;
+};
 export function offpageSummary(rows: ScanRow[], jobId?: number) {
   const pending: number[] = [], issues: number[] = [];
   let running = 0, retrying = 0, completed = 0;
@@ -53,12 +59,13 @@ export function offpageSummary(rows: ScanRow[], jobId?: number) {
     const scan = row.seoFacts?.scan;
     if (!scan || seen.has(row.id) || (jobId != null && jobId !== row.jobId)) continue;
     seen.add(row.id);
-    if (scan.status === "done") completed++;
-    else if (scan.status === "failed" || (scan.status === "partial" && offpageCoverageIsMateriallyIncomplete(row.seoFacts?.coverage))) issues.push(row.id);
-    else if (scan.status === "partial") completed++;
+    const status = offpageScanEffectiveStatus(row.seoFacts, row.seoSections) ?? scan.status;
+    if (status === "done") completed++;
+    else if (status === "failed" || (status === "partial" && offpageCoverageIsMateriallyIncomplete(row.seoFacts?.coverage))) issues.push(row.id);
+    else if (status === "partial") completed++;
     else {
       pending.push(row.id);
-      if (scan.status === "running") running++;
+      if (status === "running") running++;
       else if (scan.retryAt) retrying++;
     }
   }
