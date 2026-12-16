@@ -46,7 +46,6 @@ import { OpsHistoryChart } from "./OpsHistoryChart";
 import { PARTS } from "../SeoAnalysisDialog";
 import { SeoAnalysisButton } from "../SeoAnalysisButton";
 import { ProfessionalSalesBriefPanel } from "../ProfessionalSalesBriefPanel";
-import { OffpageProvidersPanel } from "../OffpageProvidersPanel";
 import type { SeoBrokenLinkCheckField, SeoOpenPageScoreField, SeoAnalysisReport, SeoFacts, SeoPanelAiReview, SmartSalesRecommendation, BreakdownItem, SupplierDataSource, SupplierEvidenceReview, CompanyProfileDto, CandidateOrigin } from "@triboon/shared";
 
 export type WebCandidateView = {
@@ -594,8 +593,7 @@ function OffpageReportExtras({ facts }: { facts?: SeoFacts | null }) {
   const inferred = facts.seoEvidence?.inferredNotes ?? [];
   const documented = (facts.samples?.length ?? 0) === 0 ? (facts.seoEvidence?.documentedNotes ?? []) : [];
   const cov = facts.coverage;
-  const providers = facts.offpageProviders && Object.keys(facts.offpageProviders).length > 0;
-  const hasBody = inferred.length > 0 || documented.length > 0 || providers
+  const hasBody = inferred.length > 0 || documented.length > 0
     || cov?.truncated || (cov?.failed ?? 0) > 0;
   if (!hasBody) return null;
   return (
@@ -629,7 +627,6 @@ function OffpageReportExtras({ facts }: { facts?: SeoFacts | null }) {
           </ul>
         </div>
       )}
-      {providers ? <OffpageProvidersPanel facts={facts} /> : null}
     </div>
   );
 }
