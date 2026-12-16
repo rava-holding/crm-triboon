@@ -593,16 +593,10 @@ function OffpageReportExtras({ facts }: { facts?: SeoFacts | null }) {
   const inferred = facts.seoEvidence?.inferredNotes ?? [];
   const documented = (facts.samples?.length ?? 0) === 0 ? (facts.seoEvidence?.documentedNotes ?? []) : [];
   const cov = facts.coverage;
-  const hasBody = inferred.length > 0 || documented.length > 0
-    || cov?.truncated || (cov?.failed ?? 0) > 0;
+  const hasBody = inferred.length > 0 || documented.length > 0 || (cov?.failed ?? 0) > 0;
   if (!hasBody) return null;
   return (
     <div className="space-y-3 border-t border-navy/8 pt-3">
-      {cov?.truncated && (
-        <p className="text-[11px] font-bold leading-5 text-gold-deep">
-          به سقف جست‌وجو یا تعداد صفحهٔ این مرحله رسید؛ برای پوشش بیشتر از «به‌روزرسانی شواهد» استفاده کنید.
-        </p>
-      )}
       {(cov?.failed ?? 0) > 0 && (
         <p className="text-[11px] font-medium text-mist">
           {faNum(cov!.failed!)} مورد از جست‌وجو یا خواندن صفحه ناموفق بود.
