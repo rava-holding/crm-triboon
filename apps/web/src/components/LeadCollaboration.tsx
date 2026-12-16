@@ -1033,6 +1033,10 @@ function CallFollowUpPicker({ value, onChange, defaultDays }: { value: FollowUp;
   const box = useRef<HTMLDivElement>(null);
   const customOk = !!day && /^\d{2}:\d{2}$/.test(time) && new Date(atTehran(day, time)).getTime() > Date.now() - 60_000;
   const autoText = defaultDaysText(defaultDays);
+  const oneHourLaterHint = useMemo(
+    () => fmtTime(new Date(Date.now() + 60 * 60_000)),
+    [open],
+  );
 
   useEffect(() => { if (!open) setCustomOpen(false); }, [open]);
 
@@ -1102,10 +1106,11 @@ function CallFollowUpPicker({ value, onChange, defaultDays }: { value: FollowUp;
               </button>
               <button
                 type="button"
-                onClick={() => { onChange({ k: "at", at: new Date(Date.now() + 60 * 60_000).toISOString(), label: "۱ ساعت دیگر" }); setOpen(false); }}
+                onClick={() => { onChange({ k: "at", at: new Date(Date.now() + 60 * 60_000).toISOString(), label: "۱ ساعت بعد" }); setOpen(false); }}
                 className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-[11px] font-extrabold text-navy transition hover:bg-surface/80"
               >
-                <span>۱ ساعت</span>
+                <span>۱ ساعت بعد</span>
+                <span className="text-[10px] font-bold text-mist tabular-nums">{oneHourLaterHint}</span>
               </button>
               <button
                 type="button"
