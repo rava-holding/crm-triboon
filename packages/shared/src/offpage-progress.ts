@@ -2,6 +2,21 @@ import { faNum } from "./format";
 import type { JobProgress } from "./progress";
 import type { SeoFacts } from "./scoring";
 
+/** حداقل سهم تکمیل‌شدهٔ بک‌لینک/رپورتاژ پیش از پایان فاز inline کشف (بقیه در پس‌زمینه). */
+export const DISCOVERY_OFFPAGE_INLINE_TARGET_RATIO = 0.6;
+
+export function discoveryOffpageInlineTargetRatio(setting?: number | string | null): number {
+  const raw = setting != null && setting !== "" ? Number(setting) : DISCOVERY_OFFPAGE_INLINE_TARGET_RATIO;
+  const r = Number.isFinite(raw) ? raw : DISCOVERY_OFFPAGE_INLINE_TARGET_RATIO;
+  return Math.min(0.95, Math.max(0.35, r));
+}
+
+/** سقف انتظار inline بر اساس تعداد سایت ذخیره‌شده (۴۵ ثانیه تا ۱۰ دقیقه). */
+export function discoveryOffpageInlineWaitMs(siteCount: number): number {
+  const n = Math.max(1, siteCount);
+  return Math.min(10 * 60_000, Math.max(45_000, n * 6_000));
+}
+
 export type ScanRow = { id: number; jobId?: number; seoFacts?: SeoFacts | null };
 export function offpageSummary(rows: ScanRow[], jobId?: number) {
   const pending: number[] = [], issues: number[] = [];

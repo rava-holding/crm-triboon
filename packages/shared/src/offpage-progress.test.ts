@@ -1,6 +1,14 @@
 import { expect, it } from "vitest";
 import { emptyJobProgress } from "./progress";
-import { liveOffpageProgress, offpageSummary, type ScanRow } from "./offpage-progress";
+import { discoveryOffpageInlineTargetRatio, discoveryOffpageInlineWaitMs, liveOffpageProgress, offpageSummary, type ScanRow } from "./offpage-progress";
+
+it("bounds inline offpage wait for discovery runner", () => {
+  expect(discoveryOffpageInlineWaitMs(0)).toBe(45_000);
+  expect(discoveryOffpageInlineWaitMs(15)).toBe(90_000);
+  expect(discoveryOffpageInlineTargetRatio(null)).toBe(0.6);
+  expect(discoveryOffpageInlineTargetRatio(0.7)).toBe(0.7);
+  expect(discoveryOffpageInlineTargetRatio(2)).toBe(0.95);
+});
 
 it("keeps background work distinct from terminal issues across two rounds of 40", () => {
   const rows: ScanRow[] = Array.from({ length: 80 }, (_, id) => ({

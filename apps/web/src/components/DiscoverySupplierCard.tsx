@@ -4,7 +4,7 @@ import { ThumbsDown, ThumbsUp } from "lucide-react";
 import { api } from "../lib/api";
 import { ArrowUpLeft, Ban, Building2, Check, History, EyeOff, ListChecks, Loader2, Mail, MapPin, Phone } from "lucide-react";
 import {
-  hasExternalSeoReport, DISCOVERY_ORIGIN_CARD_LABEL, faNum, formatPhone, normalizePhone, resolveNeedFitDisplay, TEHRAN_TZ, type DiscoverySupplierHistorySummary,
+  hasOffpageLinkEvidence, hasOffpageReviewCompleted, DISCOVERY_ORIGIN_CARD_LABEL, faNum, formatPhone, isDiscoveryCrmCard, normalizePhone, resolveNeedFitDisplay, TEHRAN_TZ, type DiscoverySupplierHistorySummary,
   type BarterOrg, type BreakdownItem, type CandidateDto, type CandidateOrigin, type CompanyProfileDto,
   type SeoAnalysisReport, type SeoDiscoveryScores, type SupplierEvidenceReview,
 } from "@triboon/shared";
@@ -17,6 +17,7 @@ import { StartResearch } from "./CompanyProfile";
 import { SeoAnalysisButton } from "./SeoAnalysisButton";
 import { discoverySupplierRowGridClass } from "./discovery-supplier-row-grid";
 import { useCatalogAnchor } from "../lib/catalog-anchor";
+import { useApp } from "../lib/store";
 
 type WebCand = {
   id: number;
@@ -61,7 +62,8 @@ function SeoStatus({ web }: { web: WebCand }) {
   if (scan === "queued") return <Chip tone="mist"><History size={12}/>{web.seoFacts?.scan?.retryAt ? "تلاش مجدد خودکار" : "در صف سئوی خارجی"}</Chip>;
   if (scan === "running") return <Chip tone="gold"><Loader2 size={12} className="animate-spin motion-reduce:animate-none"/>بررسی سئوی خارجی</Chip>;
   if (scan === "partial" || scan === "failed") return <Chip tone="gold">{scan === "partial" ? "گزارش ناقص" : "بررسی ناموفق"}</Chip>;
-  if (hasExternalSeoReport(web.seoFacts)) return <Chip tone="growth">✓ سئوی خارجی</Chip>;
+  if (hasOffpageLinkEvidence(web.seoFacts)) return <Chip tone="growth">✓ سئوی خارجی</Chip>;
+  if (hasOffpageReviewCompleted(web.seoFacts)) return <Chip tone="gold">بررسی شد · بدون لینک</Chip>;
   if (sections && [sections.on_page_seo, sections.technical_seo, sections.open_page_score, sections.backlink_evidence, sections.broken_links].some((r) => r?.status === "done")) {
     return <Chip tone="growth">گزارش موجود</Chip>;
   }
@@ -140,10 +142,11 @@ function LastDiscovery({ history, web }: { history?: DiscoverySupplierHistorySum
   );
 }
 
-function DiscoveryStatus({ item, pipelineLabel, leadOwner }: {
+function DiscoveryStatus({ item, pipelineLabel, leadOwner, onRestoreReject }: {
   item: SupplierItem;
   pipelineLabel: string | null;
   leadOwner: string | null;
+  onRestoreReject?: () => void;
 }) {
   const web = cardEvidence(item) ?? null;
   return (
@@ -154,7 +157,17 @@ function DiscoveryStatus({ item, pipelineLabel, leadOwner }: {
         {web?.existing && web.origin !== "internal" && <BarterBadges barterWith={web.barterWith} compact />}
         {item.kind === "internal" && <Chip tone="navy">داخلی CRM</Chip>}
         {item.kind === "added" && !pipelineLabel && <Chip tone="sky">{web ? "در کشف" : "تأیید شده"}</Chip>}
-        {item.kind === "rejected" && <Chip tone="rose">رد شده</Chip>}
+        {item.kind === "rejected" && (
+          onRestoreReject ? (
+            <button type="button" onClick={(e) => { e.stopPropagation(); onRestoreReject(); }}
+              title="بازگردانی به فهرست پیشنهادها"
+              className="rounded-full focus-visible:ring-2 focus-visible:ring-vio">
+              <Chip tone="rose">رد شده</Chip>
+            </button>
+          ) : (
+            <Chip tone="rose">رد شده</Chip>
+          )
+        )}
         {item.kind === "hidden" && <Chip tone="mist">پنهان شده</Chip>}
         {pipelineLabel && <Chip tone="growth">پایپ‌لاین · {pipelineLabel}</Chip>}
       </div>
@@ -164,7 +177,7 @@ function DiscoveryStatus({ item, pipelineLabel, leadOwner }: {
 }
 
 export function DiscoverySupplierCard({
-  item, history, contact, selected, freshRun, pipelineLabel, leadOwner, requestId, menuItems, onToggleSelect, onOpen, onViewSeo, liveScore,
+  item, history, contact, selected, freshRun, pipelineLabel, leadOwner, requestId, menuItems, onToggleSelect, onOpen, onViewSeo, onRestoreReject, liveScore,
 }: {
   item: SupplierItem;
   history?: DiscoverySupplierHistorySummary;
@@ -178,6 +191,7 @@ export function DiscoverySupplierCard({
   onToggleSelect: () => void;
   onOpen: () => void;
   onViewSeo: () => void;
+  onRestoreReject?: () => void;
   liveScore?: number | null;
 }) {
   const { kind, domain, score } = item;
@@ -186,12 +200,26 @@ export function DiscoverySupplierCard({
   const name = web?.name || item.c.name || domain || "تأمین‌کننده";
   const anchor = useCatalogAnchor(requestId, internal?.supplierId, domain, name, web?.id);
   const voteCandidateId = web?.id ?? anchor.data;
+  const crmCard = isDiscoveryCrmCard({ kind, origin: web?.origin, existingSupplier: web?.existing });
+  const researchDomain = domain ?? internal?.domain ?? null;
+  const profileBlocksResearch = !!(web?.profile && web.profile.status !== "failed" && !incompleteProfile(web.profile));
+  const showResearch = !!requestId && !!researchDomain && (crmCard || !profileBlocksResearch);
+  const researchAgain = crmCard || web?.profile?.status === "failed" || !!(web?.profile && incompleteProfile(web.profile));
+  const seoCandidateId = voteCandidateId;
   const city = kind === "internal" ? null : item.c.city;
   const interactive = kind !== "rejected" && kind !== "hidden";
   const needFit = resolveNeedFitDisplay(web?.discoveryScores, liveScore ?? score);
   const opportunity = web?.discoveryScores?.scoreFamilies?.salesOpportunity.displayScore;
   const googleRank = googleResultRank(web?.breakdown);
-  const marker = kind === "hidden" ? <EyeOff size={17} /> : kind === "rejected" ? <Ban size={17} className="text-rose-deep" /> : pipelineLabel ? <ListChecks size={18} className="text-growth-deep" /> : null;
+  const rejectedMarker = kind === "rejected" && onRestoreReject ? (
+    <button type="button" onClick={(e) => { e.stopPropagation(); onRestoreReject(); }}
+      aria-label={`بازگردانی ${name} از رد`}
+      title="بازگردانی به فهرست"
+      className="grid size-8 place-items-center rounded-lg text-rose-deep transition hover:bg-rose-soft/12 focus-visible:ring-2 focus-visible:ring-vio">
+      <Ban size={17} />
+    </button>
+  ) : kind === "rejected" ? <Ban size={17} className="text-rose-deep" /> : null;
+  const marker = kind === "hidden" ? <EyeOff size={17} /> : rejectedMarker ?? (pipelineLabel ? <ListChecks size={18} className="text-growth-deep" /> : null);
   const border = selected ? "border-mint ring-2 ring-mint/15" : freshRun ? "border-growth/30" : "border-navy/10";
 
   return (
@@ -210,41 +238,65 @@ export function DiscoverySupplierCard({
           )}
         </div>
 
-        <a href={domain ? "https://" + domain : undefined} target="_blank" rel="noopener noreferrer"
-          onClick={e => { if (domain) e.stopPropagation(); }}
-          className="flex min-w-0 items-center gap-2.5 hover:underline focus-visible:ring-2">
+        <div className="flex min-w-0 items-center gap-2.5">
           <div className="grid size-7 shrink-0 place-items-center rounded-xl bg-surface/60 text-vio @sm:size-10">
             {domain ? <SiteFavicon domain={domain} size={26} /> : <Building2 size={19} />}
           </div>
           <div className="min-w-0 space-y-0.5">
             <h3 className="text-sm font-black leading-6 text-navy-deep" title={name}>
-              {domain && domain === name ? "نام فروشگاه نامشخص" : name}
+              {domain ? (
+                <a href={`https://${domain}`} target="_blank" rel="noopener noreferrer"
+                  onClick={(e) => e.stopPropagation()}
+                  className="hover:underline focus-visible:ring-2">
+                  {domain === name ? "نام فروشگاه نامشخص" : name}
+                </a>
+              ) : name}
             </h3>
-            {domain && <bdi dir="ltr" title={domain} className="block truncate text-end text-xs font-medium text-mist">{domain}</bdi>}
+            {domain && (
+              <a href={`https://${domain}`} target="_blank" rel="noopener noreferrer"
+                onClick={(e) => e.stopPropagation()}
+                className="block truncate text-end text-xs font-medium text-mist hover:underline focus-visible:ring-2">
+                <bdi dir="ltr" title={domain}>{domain}</bdi>
+              </a>
+            )}
             {city && <span className="flex items-center gap-1 text-[11px] font-medium text-mist"><MapPin size={12} />{city}</span>}
           </div>
-        </a>
+        </div>
 
         <div className="col-span-full min-w-0 empty:hidden @3xl:col-span-1 @3xl:col-start-4 @3xl:ps-2 @3xl:row-start-1">
           {web?.profile?.status === "done" && <span className="block text-[10px] text-mist">
             {web.runAt && Date.parse(web.profile.updatedAt) < Date.parse(web.runAt) ? "تحقیق قبلی" : "تحقیق ثبت‌شده"} · {new Date(web.profile.updatedAt).toLocaleDateString("fa-IR", { timeZone: TEHRAN_TZ })}
           </span>}
           <Contact item={item} contact={contact} />
-          {web && requestId && domain && (!web.profile || web.profile.status === "failed" || incompleteProfile(web.profile)) && (
-            <StartResearch key={domain} compact retry={web.profile?.status === "failed" || incompleteProfile(web.profile)} domain={domain} name={name} requestId={requestId} />
+          {showResearch && (
+            <StartResearch key={researchDomain!} compact minimal={crmCard} again={researchAgain} retry={!crmCard && researchAgain}
+              domain={researchDomain!} name={name} requestId={requestId} />
           )}
         </div>
         <div className="col-span-full min-w-0 @3xl:col-span-1 @3xl:col-start-5 @3xl:row-start-1">
-          <DiscoveryStatus item={item} pipelineLabel={pipelineLabel} leadOwner={leadOwner} />
+          <DiscoveryStatus item={item} pipelineLabel={pipelineLabel} leadOwner={leadOwner} onRestoreReject={onRestoreReject} />
         </div>
 
-        {domain && requestId && (web || voteCandidateId) && (
-          <div className="col-span-full flex items-center justify-between gap-1 border-t border-navy/8 pt-2.5 @3xl:col-span-1 @3xl:col-start-6 @3xl:row-start-1 @3xl:flex-col @3xl:border-0 @3xl:pt-0"
+        {domain && requestId && seoCandidateId && (
+          <div className="col-span-full flex min-w-0 flex-col gap-1 border-t border-navy/8 pt-2.5 @3xl:col-span-1 @3xl:col-start-6 @3xl:row-start-1 @3xl:border-0 @3xl:pt-0"
             onClick={(e) => e.stopPropagation()}>
-            <SeoAnalysisButton sections={web?.seoSections ?? {}} requestId={requestId} candidateId={voteCandidateId!} name={name} domain={domain}
-              externalDone={hasExternalSeoReport(web?.seoFacts) && !retryParts(web?.seoSections ?? {}).includes("off_page")} analyzedAt={web?.seoAnalysis?.analyzedAt} onViewStored={onViewSeo}>
+            <div className="flex flex-wrap items-center justify-between gap-1 @3xl:flex-col @3xl:items-stretch">
+            <SeoAnalysisButton sections={web?.seoSections ?? {}} requestId={requestId} candidateId={seoCandidateId} name={name} domain={domain}
+              externalDone={hasOffpageLinkEvidence(web?.seoFacts) && !retryParts(web?.seoSections ?? {}).includes("off_page")} analyzedAt={web?.seoAnalysis?.analyzedAt} onViewStored={onViewSeo}>
               {web ? <SeoStatus web={web} /> : <span className="text-xs text-mist">تحلیل سئو</span>}
             </SeoAnalysisButton>
+            </div>
+            {web && (web.seoFacts?.scan?.status === "queued" || web.seoFacts?.scan?.status === "running") && (
+              <div className="w-full min-w-0 space-y-0.5" role="status" aria-live="polite">
+                <p className="flex items-center gap-1 text-[9px] font-bold leading-3 text-gold-deep">
+                  <Loader2 size={10} className="shrink-0 animate-spin motion-reduce:animate-none" aria-hidden />
+                  بک‌لینک و رپورتاژ در حال تکمیل
+                </p>
+                <div className="h-0.5 overflow-hidden rounded-full bg-navy/10 dark:bg-mist/12">
+                  <div className="h-full w-2/5 animate-[pulse_1.4s_ease-in-out_infinite] rounded-full bg-gold/80 motion-reduce:animate-none" />
+                </div>
+              </div>
+            )}
           </div>
         )}
 
@@ -284,6 +336,7 @@ export function DiscoverySupplierCard({
 type Vote = { vote: number; reason?: string | null };
 
 function DiscoveryVote({ requestId, candidateId }: { requestId: number; candidateId: number }) {
+  const { toast } = useApp();
   const qc = useQueryClient();
   const key = ["discovery-votes", requestId];
   const votes = useQuery({
@@ -304,13 +357,21 @@ function DiscoveryVote({ requestId, candidateId }: { requestId: number; candidat
       });
       return { prev };
     },
-    onError: (_e, _b, ctx) => { if (ctx?.prev) qc.setQueryData(key, ctx.prev); },
-    onSuccess: (_, body) => qc.setQueryData<Record<number, Vote>>(key, (old = {}) => {
-      const next = { ...old };
-      if (body.vote) next[candidateId] = body;
-      else delete next[candidateId];
-      return next;
-    }),
+    onError: (_e, _b, ctx) => {
+      if (ctx?.prev) qc.setQueryData(key, ctx.prev);
+      toast("رأی ثبت نشد؛ دوباره تلاش کنید", "danger");
+    },
+    onSuccess: (_, body) => {
+      qc.setQueryData<Record<number, Vote>>(key, (old = {}) => {
+        const next = { ...old };
+        if (body.vote) next[candidateId] = body;
+        else delete next[candidateId];
+        return next;
+      });
+      if (body.vote === 1) toast("مرتبط بودن ثبت شد", "success");
+      else if (body.vote === -1) toast("نامرتبط بودن ثبت شد", "success");
+      else toast("رأی شما برداشته شد", "info");
+    },
   });
   const disabled = save.isPending || !votes.data;
   return (
@@ -327,7 +388,6 @@ function DiscoveryVote({ requestId, candidateId }: { requestId: number; candidat
         </button>;
       })}
       {votes.isError && <button type="button" onClick={() => void votes.refetch()}>دریافت دوبارهٔ رأی</button>}
-      {save.isError && <span role="alert">رأی ثبت نشد، دوباره تلاش کنید.</span>}
     </div>
   );
 }

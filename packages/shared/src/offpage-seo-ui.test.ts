@@ -19,4 +19,15 @@ describe("offpageSeoUiState", () => {
       coverage: { at: "", queries: 4, successful: 0, pages: 0, failed: 0, partial: true, deep: false, truncated: false },
     }).tone).toBe("red");
   });
+  it("yellow when deep done but zero hosts verified", () => {
+    const ui = offpageSeoUiState({
+      referringHosts: 0,
+      reportageHosts: 0,
+      scan: { status: "done", deep: true },
+      coverage: { at: "", queries: 8, successful: 8, pages: 10, failed: 0, partial: false, deep: true, truncated: false },
+    });
+    expect(ui.tone).toBe("yellow");
+    expect(ui.headline).toContain("لینکی تأیید نشد");
+    expect(ui.quality).toBe("zero_verified");
+  });
 });

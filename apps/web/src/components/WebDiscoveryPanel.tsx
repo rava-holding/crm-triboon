@@ -95,11 +95,12 @@ function discoveryOutcomeComplete(job: PanelJob, liveQueuedTotal?: number | null
 }
 
 /** برچسب و رنگ وضعیت اجرای کشف؛ بدون جایگزینی «تمام شد» با «آماده». */
-export function discoveryStatusView(job: PanelJob | null | undefined, live: boolean, waiting: boolean): { label: string; tone: "vio" | "growth" | "gold" | "rose" | "mist" | "navy"; spin?: boolean } {
+export function discoveryStatusView(job: PanelJob | null | undefined, live: boolean, waiting: boolean, offpageFollowUp = false): { label: string; tone: "vio" | "growth" | "gold" | "rose" | "mist" | "navy"; spin?: boolean } {
   if (waiting) return { label: "منتظر ایجنت", tone: "vio", spin: true };
   if (!job) return { label: "شروع نشده", tone: "mist" };
   if (job.status === "queued") return { label: "در صف", tone: "vio", spin: true };
   if (job.status === "running" || live) return { label: "در حال اجرا", tone: "vio", spin: true };
+  if (job.status === "done" && offpageFollowUp) return { label: "تکمیل بک‌لینک و رپورتاژ", tone: "gold", spin: true };
   if (job.status === "cancelled") return { label: "لغوشده", tone: "mist" };
   if (job.status === "failed") return { label: "ناموفق", tone: "rose" };
   if (job.status === "done" && job.partialRun) return { label: "ناقص", tone: "gold" };
@@ -120,8 +121,8 @@ const CHIP_TONE: Record<string, string> = {
   navy: "border-navy/15 bg-navy/6 text-navy",
 };
 
-export function DiscoveryStatusChip({ job, live, waiting }: { job: PanelJob | null | undefined; live: boolean; waiting: boolean }) {
-  const st = discoveryStatusView(job, live, waiting);
+export function DiscoveryStatusChip({ job, live, waiting, offpageFollowUp }: { job: PanelJob | null | undefined; live: boolean; waiting: boolean; offpageFollowUp?: boolean }) {
+  const st = discoveryStatusView(job, live, waiting, offpageFollowUp);
   return (
     <span className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-[10.5px] font-extrabold ${CHIP_TONE[st.tone]}`}>
       {st.spin ? <Loader2 size={11} className="animate-spin motion-reduce:animate-none" aria-hidden /> : null}
@@ -131,8 +132,8 @@ export function DiscoveryStatusChip({ job, live, waiting }: { job: PanelJob | nu
 }
 
 /** «تمام شد» و «تکمیل شد» در هدر کشف اضافی‌اند؛ وضعیت‌های در جریان و خطا می‌مانند. */
-export function DiscoveryRunStatus({ job, live, waiting }: { job: PanelJob | null | undefined; live: boolean; waiting: boolean }) {
-  const st = discoveryStatusView(job, live, waiting);
+export function DiscoveryRunStatus({ job, live, waiting, offpageFollowUp }: { job: PanelJob | null | undefined; live: boolean; waiting: boolean; offpageFollowUp?: boolean }) {
+  const st = discoveryStatusView(job, live, waiting, offpageFollowUp);
   if (st.label === "کشف تکمیل شد" || st.label === "کشف تمام شد") return null;
   return <DiscoveryStatusChip job={job} live={live} waiting={waiting} />;
 }
@@ -142,15 +143,16 @@ export interface PanelMetrics {
   /** ۰–۱ برای نوار پیشرفت ذخیره نسبت به سقف درخواست */
   suppliersProgress: number | null;
   duration: string;
+  durationSub?: string | null;
   aiCost: string;
   credits: string;
   creditsSub: string | null;
 }
 
-export function computePanelMetrics(job: PanelJob | null | undefined, elapsedMs: number | null, liveQueuedTotal?: number | null): PanelMetrics {
+export function computePanelMetrics(job: PanelJob | null | undefined, elapsedMs: number | null, liveQueuedTotal?: number | null, durationSub?: string | null): PanelMetrics {
   const dash = "—";
   if (!job) {
-    return { suppliers: dash, suppliersProgress: null, duration: dash, aiCost: dash, credits: dash, creditsSub: null };
+    return { suppliers: dash, suppliersProgress: null, duration: dash, durationSub: null, aiCost: dash, credits: dash, creditsSub: null };
   }
 
   const prog = job.progress ? normalizeProgress(job.progress) : null;
@@ -193,7 +195,7 @@ export function computePanelMetrics(job: PanelJob | null | undefined, elapsedMs:
     else creditsSub = "بدون تفکیک";
   }
 
-  return { suppliers, suppliersProgress, duration, aiCost, credits, creditsSub };
+  return { suppliers, suppliersProgress, duration, durationSub: durationSub ?? null, aiCost, credits, creditsSub };
 }
 
 const KPI_TINT = {
@@ -259,7 +261,7 @@ export function DiscoveryKpiGrid({ metrics }: { metrics: PanelMetrics }) {
       aria-label="شاخص‌های کشف"
     >
       <KpiCard label="ذخیره در صف" value={metrics.suppliers} icon={Users} tint="growth" progress={metrics.suppliersProgress} />
-      <KpiCard label="مدت اجرا" value={metrics.duration} dir="ltr" icon={Clock} tint="vio" />
+      <KpiCard label="مدت اجرا" value={metrics.duration} sub={metrics.durationSub} dir="ltr" icon={Clock} tint="vio" />
       <KpiCard label="هزینه AI" value={metrics.aiCost} dir="ltr" icon={CircleDollarSign} tint="gold" />
       <KpiCard label="اعتبار جست‌وجو" value={metrics.credits} sub={metrics.creditsSub} icon={Search} tint="mist" />
     </div>

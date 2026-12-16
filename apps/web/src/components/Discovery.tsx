@@ -606,6 +606,28 @@ export default function Discovery({ lockedRequestId, stageDock = null, tools = n
   const askReject = async (ids: number[]) => {
     if (await confirm.yes({ title: `${faNum(ids.length)} فروشگاه رد شود؟`, message: "برای این نیاز دوباره پیشنهاد نمی‌شوند.", confirmLabel: "بله، رد شود", danger: true })) reject.mutate(ids);
   };
+  const askRestoreReject = async (it: ListItem) => {
+    if (it.kind !== "rejected") return;
+    const label = it.c.name?.trim() || it.domain || "این تأمین‌کننده";
+    if (!await confirm.yes({
+      title: "بازگردانی از رد؟",
+      message: (
+        <>
+          <p>
+            <span className="font-extrabold text-navy-deep">{label}</span>
+            {it.domain ? (
+              <> · <bdi dir="ltr" className="text-vio">{it.domain}</bdi></>
+            ) : null}
+          </p>
+          <p className="mt-2 text-mist">
+            این مورد به‌عنوان عدم تناسب برای همین نیاز رد شده بود. با بازگردانی دوباره در فهرست پیشنهادها دیده می‌شود و می‌توانید جزئیات را ببینید یا به پایپ‌لاین اضافه کنید.
+          </p>
+        </>
+      ),
+      confirmLabel: "بازگردانی به فهرست",
+    })) return;
+    restore.mutate([it.c.id]);
+  };
   const rescore = useMutation({
     mutationFn: () => api<{ rescored: number; hidden: number; profile: string }>(`/discovery/${requestId}/rescore`, { method: "POST", body: { profileId: eff.profile?.id ?? null, refreshAi: false, ...(hasOverrides(overrides) ? { overrides } : {}) } }),
     onSuccess: (r) => { qc.invalidateQueries({ queryKey: ["discovery", requestId] }); toast(`${faNum(r.rescored)} نتیجهٔ وب با «${r.profile}» دوباره امتیاز گرفت${r.hidden ? ` · ${faNum(r.hidden)} مورد زیر حد یا رد‌شده` : ""}`, "success"); },
@@ -994,7 +1016,7 @@ export default function Discovery({ lockedRequestId, stageDock = null, tools = n
                 ] : it.kind !== "rejected" ? [
                   { key: "detail", label: "جزئیات و امتیاز", icon: <BarChart3 size={15} />, onSelect: () => setDetail(it) },
                 ] : []),
-                ...(isRejected(it) ? [{ key: "restore-reject", label: "بازگردانی از رد (عدم تناسب)", icon: <Undo2 size={15} />, onSelect: () => restore.mutate([it.c.id]) }] : []),
+                ...(isRejected(it) ? [{ key: "restore-reject", label: "بازگردانی از رد (عدم تناسب)", icon: <Undo2 size={15} />, onSelect: () => void askRestoreReject(it) }] : []),
                 ...(canManageResults ? [{ key: "hide", label: "حذف از نتایج کشف", icon: <EyeOff size={15} />, danger: true, onSelect: () => void askHideMany([it]) }] : []),
               ];
               const openResultCard = () => {
@@ -1017,6 +1039,7 @@ export default function Discovery({ lockedRequestId, stageDock = null, tools = n
                   onToggleSelect={() => toggle(it.key)}
                   onOpen={openResultCard}
                   onViewSeo={() => setDetail({ ...it, initialTab: "seo" })}
+                  onRestoreReject={isRejected(it) ? () => void askRestoreReject(it) : undefined}
                   liveScore={evidence && livePanelOpen ? liveView.scores.get(evidence.id) ?? null : undefined}
                 />
               );
@@ -1693,9 +1716,22 @@ function WebDiscovery({
   };
 
   const metricsJob = stageJob ?? job;
-  const elapsedLive = running || queued;
-  const elapsedMs = useJobElapsed(metricsJob?.startedAt, metricsJob?.finishedAt ?? null, elapsedLive);
-  const panelMetrics = useMemo(() => computePanelMetrics(metricsJob ?? undefined, elapsedMs, liveQuota), [metricsJob, elapsedMs, liveQuota]);
+  const offpageForPanel = useMemo(() => {
+    if (!q.data) return null;
+    const jid = selectedJobId ?? q.data.job?.id;
+    return offpageSummary(scanCards(q.data), jid ?? undefined);
+  }, [q.data, selectedJobId]);
+  const offpageFollowUp = !running && !queued && !demoJob && (offpageForPanel?.pending.length ?? 0) > 0;
+  const elapsedLive = running || queued || offpageFollowUp;
+  const elapsedFinishedAt = offpageFollowUp ? null : metricsJob?.finishedAt ?? null;
+  const elapsedMs = useJobElapsed(metricsJob?.startedAt, elapsedFinishedAt, elapsedLive);
+  const durationSub = offpageFollowUp && offpageForPanel
+    ? `بک‌لینک ${faNum(offpageForPanel.completed)}/${faNum(offpageForPanel.total)}`
+    : null;
+  const panelMetrics = useMemo(
+    () => computePanelMetrics(metricsJob ?? undefined, elapsedMs, liveQuota, durationSub),
+    [metricsJob, elapsedMs, liveQuota, durationSub],
+  );
   const openShortage = (view: ShortageJobView) => { setShortageJob(view); setShortageOpen(true); };
   const closeShortage = () => {
     if (shortageJob?.id) markShortageDismissed(requestId, shortageJob.id);
@@ -1765,7 +1801,7 @@ function WebDiscovery({
             <p className="text-[10.5px] font-bold leading-5 text-mist">تأمین‌کنندگان آنلاین مرتبط با این نیاز از منبع‌های فعال پیدا و برای تأیید شما در صف گذاشته می‌شوند.</p>
           )}
         </div>
-        <DiscoveryRunStatus job={metricsJob ?? job} live={running || !!demoJob} waiting={waiting} />
+        <DiscoveryRunStatus job={metricsJob ?? job} live={running || !!demoJob} waiting={waiting} offpageFollowUp={offpageFollowUp} />
         {!hideDiscoverBtn && (
           <DiscoverActionButton agentMode={agentMode} job={job} waiting={waiting} running={running} queued={queued} preparePending={prepare.isPending} startPending={start.isPending} onAction={onDiscover} />
         )}

@@ -183,6 +183,7 @@ export function scoreExternalFromSeoFacts(seoFacts: SeoFacts | null | undefined)
   const ref = seoFacts.referringHosts ?? null;
   const rep = seoFacts.reportageHosts ?? null;
   if (ref == null && rep == null) return null;
+  if (ref === 0 && rep === 0 && !(seoFacts.samples?.length)) return null;
   const refScore = ref == null ? null : ref === 0 ? 50 : clamp100(40 + Math.min(ref, 8) * 7);
   const repScore = rep == null ? null : rep === 0 ? 45 : clamp100(35 + Math.min(rep, 5) * 12);
   const parts = [
@@ -466,9 +467,22 @@ export function compareDiscoveryBySalesOpportunity(a: DiscoverySortablePhase2, b
   if (sa !== sb) return sb - sa;
   return 0;
 }
-/** Zero counts are measured results. Authority metrics alone do not prove a link search. */
+/** شمارش بک‌لینک/رپورتاژ ثبت شده (حتی صفر) پس از اجرای offpage. */
 export function hasExternalSeoReport(facts?: SeoFacts | null): boolean {
   return facts?.referringHosts != null && facts.reportageHosts != null;
+}
+
+/** نمونهٔ لینک یا دامنهٔ لینک‌دهنده/رپورتاژ مثبت — بدون آن «گزارش کامل» در UI نشان داده نمی‌شود. */
+export function hasOffpageLinkEvidence(facts?: SeoFacts | null): boolean {
+  if (!facts) return false;
+  if ((facts.samples?.length ?? 0) > 0) return true;
+  return (facts.referringHosts ?? 0) > 0 || (facts.reportageHosts ?? 0) > 0;
+}
+
+export function hasOffpageReviewCompleted(facts?: SeoFacts | null): boolean {
+  const st = facts?.scan?.status;
+  if (st === "done" || st === "partial") return true;
+  return hasExternalSeoReport(facts);
 }
 
 export function manualSeoGrades(report: SeoAnalysisReport | null | undefined, facts: SeoFacts | null | undefined,

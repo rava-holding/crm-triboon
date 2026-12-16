@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { compareDiscoveryListItems, hasDiscoveryNeedEvidence } from "./discovery-display";
+import { compareDiscoveryListItems, hasDiscoveryNeedEvidence, isDiscoveryCrmCard } from "./discovery-display";
 
 describe("hasDiscoveryNeedEvidence", () => {
   it("accepts positive score and pending enrich", () => {
@@ -20,6 +20,15 @@ describe("hasDiscoveryNeedEvidence", () => {
 
   it("rejects zero score without structured signals", () => {
     expect(hasDiscoveryNeedEvidence({ score: 0, breakdown: [] })).toBe(false);
+  });
+});
+
+describe("isDiscoveryCrmCard", () => {
+  it("matches internal rows, history origin, and existing suppliers", () => {
+    expect(isDiscoveryCrmCard({ kind: "internal" })).toBe(true);
+    expect(isDiscoveryCrmCard({ kind: "web", origin: "internal" })).toBe(true);
+    expect(isDiscoveryCrmCard({ kind: "web", existingSupplier: true })).toBe(true);
+    expect(isDiscoveryCrmCard({ kind: "web", origin: "this_run_web" })).toBe(false);
   });
 });
 

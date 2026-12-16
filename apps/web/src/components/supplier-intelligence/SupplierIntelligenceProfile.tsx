@@ -7,15 +7,14 @@ import { Link } from "react-router";
 import {
   BARTER_ELIGIBILITY_LABEL,
   DISCOVERY_ORIGIN_CARD_LABEL,
+  isDiscoveryCrmCard,
   buildScoreTimeline,
-  buildStructuredRecommendationReason,
   confidencePercentLabel,
   type CandidateEnrichmentState,
   type EnrichmentCompletionPlan,
-  hasExternalSeoReport, manualSeoGrades, explainManualSeoGrade, explainManualSeoTotal, explainNeedFitScore, SEO_ANALYSIS_PARTS, enrichmentSectionsForSeoParts,
+  hasOffpageLinkEvidence, hasOffpageReviewCompleted, manualSeoGrades, explainManualSeoGrade, explainManualSeoTotal, explainNeedFitScore, SEO_ANALYSIS_PARTS, enrichmentSectionsForSeoParts,
   faNum, formatPhone, type SupplierDetailDto,
   formatDiscoveryEngineFlagState,
-  listPositiveProductEvidence,
   listUnverifiedOrWeakFindings,
   resolveNeedFitDisplay,
   resolveSalesOpportunityDisplay,
@@ -199,6 +198,11 @@ export function SupplierIntelligenceProfile({
   const history = domain ? supplierContext?.historyByDomain[domain] : undefined;
   const matchedId = supplierId ?? history?.supplierId ?? null;
   const bd = web ? historicalBreakdown(web.breakdown) : historicalBreakdown(null, internal?.scoreBreakdown);
+  const crmDiscovery = isDiscoveryCrmCard({
+    kind: kind === "internal" ? "internal" : "web",
+    origin: web?.origin,
+    existingSupplier: web?.existing,
+  });
 
   return (
     <>
@@ -254,7 +258,7 @@ export function SupplierIntelligenceProfile({
 
       <div key={tab} role="tabpanel" id={`${tabListId}-panel`} aria-labelledby={`${tabListId}-${tab}`} tabIndex={0}
         className="scroll-thin min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain bg-ink-2 p-3 text-[13px] leading-6 [overflow-wrap:anywhere] focus-visible:outline-offset-[-3px] sm:p-5">
-        {tab === "summary" && <SummaryTab kind={kind} web={web} internal={internal} bd={bd} features={features} requestId={requestId} />}
+        {tab === "summary" && <SummaryTab kind={kind} web={web} internal={internal} bd={bd} features={features} requestId={requestId} crmDiscovery={crmDiscovery} />}
         {tab === "seo" && web && (
           <SeoTab web={web} requestId={requestId} />
         )}
@@ -328,6 +332,7 @@ function SummaryTab({
   bd,
   features,
   requestId,
+  crmDiscovery,
 }: {
   kind: "web" | "internal";
   web?: WebCandidateView;
@@ -335,48 +340,56 @@ function SummaryTab({
   bd: BreakdownItem[] | null;
   features?: { seoInsightsPhase3?: boolean };
   requestId?: number;
+  crmDiscovery?: boolean;
 }) {
-  const reason = buildStructuredRecommendationReason(bd);
-  const modelNote = web?.aiReason?.startsWith("رد") ? null : web?.aiReason;
-  const evidence = listPositiveProductEvidence(bd);
   const weak = listUnverifiedOrWeakFindings(bd, kind === "web" ? web?.evidenceReview : undefined);
 
   return (
     <>
       {web && (
         <ProfileSection title="معرفی شرکت">
-          {web.profile ? <CompanyProfile discovery profile={web.profile} requestId={requestId} /> : <StartResearch domain={web.domain} name={web.name} requestId={requestId} />}
+          {web.profile ? (
+            <>
+              <CompanyProfile discovery profile={web.profile} requestId={requestId} />
+              {crmDiscovery && requestId ? (
+                <div className="mt-2 border-t border-navy/8 pt-2">
+                  <StartResearch domain={web.domain} name={web.name} requestId={requestId} compact again minimal />
+                </div>
+              ) : null}
+            </>
+          ) : (
+            <StartResearch domain={web.domain} name={web.name} requestId={requestId} compact again={crmDiscovery} minimal={crmDiscovery} />
+          )}
+        </ProfileSection>
+      )}
+      {internal && !web && internal.domain && requestId && (
+        <ProfileSection title="معرفی شرکت">
+          <StartResearch domain={internal.domain} name={internal.name} requestId={requestId} compact again minimal />
         </ProfileSection>
       )}
       {internal && <InternalOverview item={internal} showProfile={!web} />}
 
-      {(reason || modelNote || web?.foundBy?.length || web?.evidence) && (
-        <ProfileSection title="چرا پیشنهاد شده؟" tone="success">
-          {web && <div className="space-y-2 text-xs leading-6">
-            {(web.foundBy?.[0]?.title || web.evidence) && <p>عنوان نتیجه · {web.foundBy?.[0]?.title || web.evidence}</p>}
-            {web.foundBy?.map((hit, i) => <div key={i} className="flex flex-wrap items-center gap-2">
-              <span className="rounded-lg bg-panel px-2">جست‌وجو · {hit.query}</span>
-              <span>{hit.source}{hit.rank ? " · رتبه " + faNum(hit.rank) : ""}</span>
-              {hit.url && /^https?:\/\//i.test(hit.url) && <a className="font-bold text-vio hover:underline" target="_blank" rel="noopener noreferrer" href={hit.url}>مشاهدهٔ صفحه ↗</a>}
-            </div>)}
-          </div>}
-          <p className="leading-7">{reason || modelNote}</p>
-          {reason && modelNote && modelNote !== reason && (
-            <CollapsibleBlock title="یادداشت مدل"><p className="leading-7">{modelNote}</p></CollapsibleBlock>
-          )}
+      {crmDiscovery && web && requestId && (
+        <ProfileSection title="تحلیل سئو">
+          <SeoAnalysisButton sections={web.seoSections ?? {}} requestId={requestId} candidateId={web.id} name={web.name} domain={web.domain}
+            externalDone={hasOffpageLinkEvidence(web.seoFacts) && !retryParts(web.seoSections ?? {}).includes("off_page")} analyzedAt={web.seoAnalysis?.analyzedAt} />
         </ProfileSection>
       )}
 
-      {evidence.length > 0 && (
-        <ProfileSection title="شواهد مثبت">
-          <ul className="space-y-2 text-[13px] font-medium leading-6 text-navy/85">
-            {evidence.map((e) => (
-              <li key={e} className="flex gap-2">
-                <span className="text-growth-deep" aria-hidden>✓</span>
-                <span>{e}</span>
-              </li>
+      {web && (web.foundBy?.length || web.evidence) && (
+        <ProfileSection title="چرا پیشنهاد شده؟" tone="success">
+          <div className="space-y-2 text-xs leading-6">
+            {(web.foundBy?.[0]?.title || web.evidence) && <p>عنوان نتیجه · {web.foundBy?.[0]?.title || web.evidence}</p>}
+            {web.foundBy?.map((hit, i) => (
+              <div key={i} className="flex flex-wrap items-center gap-2">
+                <span className="rounded-lg bg-panel px-2">جست‌وجو · {hit.query}</span>
+                <span>{hit.source}{hit.rank ? " · رتبه " + faNum(hit.rank) : ""}</span>
+                {hit.url && /^https?:\/\//i.test(hit.url) && (
+                  <a className="font-bold text-vio hover:underline" target="_blank" rel="noopener noreferrer" href={hit.url}>مشاهدهٔ صفحه ↗</a>
+                )}
+              </div>
             ))}
-          </ul>
+          </div>
         </ProfileSection>
       )}
 
@@ -468,7 +481,8 @@ const OFFPAGE_TONE: Record<string, string> = {
 
 export function SeoTab({ web, requestId }: { web: WebCandidateView; requestId?: number }) {
   const state = web.seoSections ?? {};
-  const linksMeasured = hasExternalSeoReport(web.seoFacts);
+  const linksMeasured = hasOffpageReviewCompleted(web.seoFacts);
+  const linksEvident = hasOffpageLinkEvidence(web.seoFacts);
   const grades = manualSeoGrades(web.seoAnalysis, web.seoFacts, state);
   const act = seoActivityStatusFromLegacy({ seo: web.seoFacts ?? undefined, seoNote: web.seoNote });
   const { referringHosts, reportageHosts, opr, ahrefsDr } = web.seoFacts ?? {};
@@ -476,12 +490,12 @@ export function SeoTab({ web, requestId }: { web: WebCandidateView; requestId?: 
     <div className="space-y-3">
       {SEO_ANALYSIS_PARTS.map((part) => {
         const { title, hint, icon: Icon } = PARTS[part];
-        const external = part === "off_page" && linksMeasured && !retryParts(state).includes(part);
+        const external = part === "off_page" && linksEvident && !retryParts(state).includes(part);
         const offUi = part === "off_page" ? offpageSeoUiState(web.seoFacts, web.seoNote) : null;
         const results = external ? [{ status: "done" as const, error: undefined }]
           : enrichmentSectionsForSeoParts([part]).map((id) => state[id]);
         const completed = results.filter((r) => r?.status === "done" || (r?.status === "skipped" && r.fromCache)).length;
-        const done = completed > 0;
+        const done = completed > 0 || (part === "off_page" && linksMeasured);
         const complete = done && completed === results.length && !results.some(sectionIssue);
         const failed = results.find(sectionIssue);
         return (
@@ -500,13 +514,16 @@ export function SeoTab({ web, requestId }: { web: WebCandidateView; requestId?: 
                     {offUi ? offUi.headline : complete ? "✓ تکمیل شد" : done ? "گزارش جزئی" : failed ? "ناموفق" : "بدون گزارش"}
                   </span>
                 </div>
-                <p className="text-xs font-medium leading-5 text-mist">{part === "off_page" && offUi ? offUi.headline : external ? "بک‌لینک و رپورتاژ بررسی شد" : hint}</p>
+                <p className="text-xs font-medium leading-5 text-mist">{part === "off_page" && offUi ? (offUi.quality === "zero_verified" ? "جست‌وجو انجام شد؛ در منابع بررسی‌شده لینکی تأیید نشد." : offUi.headline) : external ? "بک‌لینک و رپورتاژ بررسی شد" : part === "off_page" && linksMeasured ? "بررسی offpage ثبت شد؛ شواهد لینک در دسترس نیست." : hint}</p>
               </div>
               {requestId && !external && <SeoAnalysisButton sections={state} initialPart={part} requestId={requestId} candidateId={web.id} name={web.name} domain={web.domain} />}
             </div>
             {failed && part !== "off_page" && <p className="mt-2 text-xs font-bold text-gold-deep">{failed.error || "تحلیل انجام نشد. دوباره تلاش کنید."}</p>}
             {part === "off_page" && (web.seoFacts?.scan || linksMeasured || web.seoNote) && (
               <ExternalReview web={web} requestId={requestId} />
+            )}
+            {part === "off_page" && linksMeasured && !linksEvident && offUi?.quality === "zero_verified" && (
+              <p className="mt-2 text-xs font-bold text-gold-deep">امتیاز عددی نمایش داده نمی‌شود چون هیچ لینک یا رپورتاژی تأیید نشده است.</p>
             )}
             {done && (
               <div className="mt-3 space-y-3">
@@ -526,10 +543,16 @@ export function SeoTab({ web, requestId }: { web: WebCandidateView; requestId?: 
                   {state.broken_links?.status === "done" && <BrokenLinkCheckPanel field={web.brokenLinkCheck} autoOnly />}
                 </>}
                 {part === "off_page" && <>
-                  {!web.seoFacts?.scan && (external || state.backlink_evidence?.status === "done") && (
+                  {(web.seoFacts?.scan || external || state.backlink_evidence?.status === "done") && (
                     <div className="space-y-3">
                       <p>{seoActivityLabel(act)}</p>
                       <BacklinkBlock web={web} />
+                      {web.seoFacts?.coverage && (
+                        <p className="text-xs text-mist">
+                          {faNum(web.seoFacts.coverage.successful)} از {faNum(web.seoFacts.coverage.queries)} جست‌وجو موفق ·
+                          {" "}{faNum(web.seoFacts.coverage.pages)} صفحه خوانده شد
+                        </p>
+                      )}
                     </div>
                   )}
                   {state.open_page_score?.status === "done" && <OpenPageScorePanel field={web.openPageScore} autoOnly />}

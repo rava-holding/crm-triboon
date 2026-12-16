@@ -20,8 +20,10 @@ export type OffpageSeoUiState = {
 export function offpageSeoUiState(facts?: SeoFacts | null, seoNote?: string | null): OffpageSeoUiState {
   const scan = facts?.scan;
   const c = facts?.coverage;
-  const hasEvidence = !!(facts?.samples?.length || (facts?.referringHosts ?? 0) > 0);
+  const hasEvidence = !!(facts?.samples?.length || (facts?.referringHosts ?? 0) > 0 || (facts?.reportageHosts ?? 0) > 0);
   const searchFailed = c && c.queries > 0 && c.successful < c.queries && !hasEvidence;
+  const zeroVerified = (scan?.status === "done" || scan?.status === "partial") && !hasEvidence
+    && c && c.queries > 0 && !searchFailed;
 
   if (!scan && !facts && !seoNote) {
     return { tone: "grey", headline: "در انتظار بررسی", operation: "queued", quality: "none" };
@@ -38,7 +40,15 @@ export function offpageSeoUiState(facts?: SeoFacts | null, seoNote?: string | nu
   if (searchFailed && !hasEvidence) {
     return { tone: "red", headline: "جست‌وجو ناموفق", operation: "failed", quality: "search_failed" };
   }
-  const deepDone = scan?.deep && scan.status === "done" && c && !c.partial && (c.pages ?? 0) >= 8;
+  if (zeroVerified) {
+    return {
+      tone: "yellow",
+      headline: "بررسی انجام شد · لینکی تأیید نشد",
+      operation: scan?.status ?? "done",
+      quality: "zero_verified",
+    };
+  }
+  const deepDone = hasEvidence && scan?.deep && scan.status === "done" && c && !c.partial && (c.pages ?? 0) >= 8;
   if (deepDone) {
     return { tone: "green-deep", headline: "تحلیل عمیق تکمیل شد", operation: "done", quality: "deep_ok" };
   }
@@ -50,8 +60,10 @@ export function offpageSeoUiState(facts?: SeoFacts | null, seoNote?: string | nu
   }
   if (scan?.status === "done" || hasEvidence) {
     return {
-      tone: scan?.deep ? "green-deep" : "green-light",
-      headline: scan?.deep ? "تحلیل عمیق تکمیل شد" : "بررسی انجام شد",
+      tone: hasEvidence ? (scan?.deep ? "green-deep" : "green-light") : "yellow",
+      headline: hasEvidence
+        ? (scan?.deep ? "تحلیل عمیق تکمیل شد" : "بررسی انجام شد")
+        : "بررسی انجام شد · لینکی تأیید نشد",
       operation: "done",
       quality: hasEvidence ? "ok" : "zero_verified",
     };

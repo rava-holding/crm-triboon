@@ -10,7 +10,7 @@ import { readSetting } from "../routes/settings";
 import { searchWeb, hitsToShops, discoveryWebSearchSupportsPagination, isSearchCreditExhaustedError } from "./websearch";
 import { reachSearchGated } from "./reach-gated";
 import { isForeignDomain, isMarketplace, searchEmalls, searchGenericPage, searchTorob, type FoundShop } from "./sources";
-import { catalogKey, supplierBrand, aiCriteria, applyOverrides, discoveryEnrichPoolCap, discoveryInsightsTargetCap, discoveryRunPledgeBullets, discoverySeoCheckTopForScoring, discoverySeoStageBudgetMs, discoverySeoStageOutcome, emptyDiscoveryRejectStats, formatDiscoverySeoStageDetail, isSmartDiscoveryAnalysisMode, needsSiteText, normalizeDiscoveryCandidateName, parseSeoDiscoveryScoreWeights, prioritizeForSupplementalAnalysis, resolveDiscoverySeoSupplementFlags, resolveJobBudgetCapUsd, discoveryAllowsAutomaticSeo, sanitizeConfig, scoreCandidate, SCORING_ENGINE_VERSION, SEO_DISCOVERY_WEIGHT_SETTING_KEY, SEO_INSIGHT_TRACKS, stampScoringV3DiscoveryRun, effectiveSeoDiscoveryWeights, shouldRejectDiscoveryCandidate, type DiscoveryAnalysisExecution, type DiscoveryRejectStats, type DiscoverySeoPassSnapshot, type ScoringOverrides, type SeoInsightTrackId, faNum, formatJobSearchCredits } from "@triboon/shared";
+import { catalogKey, supplierBrand, aiCriteria, applyOverrides, discoveryEnrichPoolCap, discoveryInsightsTargetCap, discoveryOffpageInlineTargetRatio, discoveryOffpageInlineWaitMs, discoveryRunPledgeBullets, discoverySeoCheckTopForScoring, discoverySeoStageBudgetMs, discoverySeoStageOutcome, emptyDiscoveryRejectStats, formatDiscoverySeoStageDetail, isSmartDiscoveryAnalysisMode, needsSiteText, normalizeDiscoveryCandidateName, offpageSummary, parseSeoDiscoveryScoreWeights, prioritizeForSupplementalAnalysis, resolveDiscoverySeoSupplementFlags, resolveJobBudgetCapUsd, discoveryAllowsAutomaticSeo, sanitizeConfig, scoreCandidate, SCORING_ENGINE_VERSION, SEO_DISCOVERY_WEIGHT_SETTING_KEY, SEO_INSIGHT_TRACKS, stampScoringV3DiscoveryRun, effectiveSeoDiscoveryWeights, shouldRejectDiscoveryCandidate, type DiscoveryAnalysisExecution, type DiscoveryRejectStats, type DiscoverySeoPassSnapshot, type ScoringOverrides, type SeoInsightTrackId, faNum, formatJobSearchCredits } from "@triboon/shared";
 import { attachScoreEngineV3ForRanked, isScoringEngineV3Enabled } from "../scoring/attach-score-engine-v3";
 import { loadProfile } from "../scoring/profiles";
 import { aiConfig, queryModelOverride } from "../ai/llm";
@@ -1685,18 +1685,35 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   if (smartMode && savedCount && !signal.aborted) {
     try {
       tracker.start("seo", "بررسی مستقل رسانه‌ها و بک‌لینک‌ها");
-      // Briefly coalesce quick results for the discovery summary. Durable tasks
-      // continue independently after this window, even if discovery times out.
-      const until = Date.now() + 12000;
-      let pending = 0;
+      const ratioSetting = await readSetting(db, "discovery.offpageInlineTargetRatio");
+      const offpageTarget = discoveryOffpageInlineTargetRatio(
+        typeof ratioSetting === "number" || typeof ratioSetting === "string" ? ratioSetting : null,
+      );
+      const offpageDeadline = Date.now() + discoveryOffpageInlineWaitMs(savedCount);
+      let pendingTasks = 0;
       do {
+        const slice = await db.select({ id: discoveryCandidates.id, jobId: discoveryCandidates.jobId, facts: discoveryCandidates.facts })
+          .from(discoveryCandidates).where(eq(discoveryCandidates.jobId, jobId));
+        const scanRows = slice.map(row => {
+          const facts = row.facts as unknown as import("@triboon/shared").CandidateFacts;
+          return { id: row.id, jobId: row.jobId, seoFacts: facts.seo };
+        });
+        const offpage = offpageSummary(scanRows, jobId);
+        if (offpage.total > 0 && offpage.completed / offpage.total >= offpageTarget) break;
+        if (offpage.total > 0 && !offpage.pending.length) break;
         const [count] = await db.execute<{n: number}>(sql`select count(*)::int as n from offpage_tasks t
           join discovery_candidates c on c.id=t.candidate_id where c.job_id=${jobId}`);
-        pending = count.n;
-        if (!pending || signal.aborted) break;
+        pendingTasks = count.n;
+        if (!pendingTasks && !offpage.pending.length) break;
+        if (signal.aborted) break;
         kickOffpage(deps);
-        await new Promise(resolve => setTimeout(resolve, 250));
-      } while (Date.now() < until);
+        const remain = offpage.total > 0 ? Math.max(0, Math.ceil(offpageTarget * offpage.total) - offpage.completed) : pendingTasks;
+        tracker.pulse("seo", offpage.completed, offpage.total || savedCount,
+          offpage.total ? `بک‌لینک و رپورتاژ · ${faNum(offpage.completed)} از ${faNum(offpage.total)}` : `در صف بررسی · ${faNum(pendingTasks)}`);
+        const sleepMs = remain > 8 ? 500 : 300;
+        await new Promise(resolve => setTimeout(resolve, sleepMs));
+      } while (Date.now() < offpageDeadline);
+      const pending = pendingTasks;
       const rows = await db.select().from(discoveryCandidates).where(eq(discoveryCandidates.jobId, jobId));
       const work = rows.map(row => {
         const facts = row.facts as unknown as import("@triboon/shared").CandidateFacts;
