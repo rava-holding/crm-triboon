@@ -1773,7 +1773,6 @@ function WebDiscovery({
     usedModel, vagueReason, queryUsage: displayQueryUsage,
   };
 
-  const metricsJob = stageJob ?? job;
   const offpageForPanel = useMemo(() => {
     if (!q.data) return null;
     const jid = selectedJobId ?? q.data.job?.id;
@@ -1783,10 +1782,11 @@ function WebDiscovery({
   const stageJob = useMemo(() => {
     if (!stageJobBase || !q.data || stageJobBase.status !== "done") return stageJobBase;
     const jid = stageJobBase.id;
-    if (!(offpageForPanel?.pending.length ?? 0)) return stageJobBase;
+    if (jid == null || !(offpageForPanel?.pending.length ?? 0)) return stageJobBase;
     const progress = liveOffpageProgress(stageJobBase.progress, scanCards(q.data), jid);
     return progress ? { ...stageJobBase, progress } : stageJobBase;
   }, [stageJobBase, q.data, offpageForPanel?.pending.length]);
+  const metricsJob = stageJob ?? job;
   const elapsedLive = running || queued || offpageFollowUp;
   const elapsedFinishedAt = offpageFollowUp ? null : metricsJob?.finishedAt ?? null;
   const elapsedMs = useJobElapsed(metricsJob?.startedAt, elapsedFinishedAt, elapsedLive);
