@@ -400,7 +400,7 @@ export default function Pipeline() {
 
       {displayCols && view === "board" && (
         <div className="relative">
-          <div tabIndex={0} role="region" aria-label="ستون‌های کانبان (با کلیدهای جهت اسکرول می‌شود)" className="scroll-thin -mx-4 flex h-[calc(100dvh-200px)] min-h-[420px] sm:h-[calc(100dvh-168px)] snap-x snap-mandatory gap-3 overflow-x-auto px-4 pb-2 sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8 scroll-px-4 sm:scroll-px-6 lg:scroll-px-8">
+          <div tabIndex={0} role="region" aria-label="ستون‌های کانبان (با کلیدهای جهت اسکرول می‌شود)" className="scroll-thin -mx-4 flex h-[calc(100dvh-200px)] min-h-[420px] sm:h-[calc(100dvh-168px)] snap-x snap-mandatory gap-3 overflow-x-auto px-4 pb-2 sm:-mx-6 sm:px-6 lg:-ms-[26px] lg:ps-[26px] lg:-me-8 lg:pe-8 scroll-px-4 sm:scroll-px-6 lg:scroll-ps-[26px] lg:scroll-pe-8">
             {STAGES.map((stage) => {
               const col = displayCols[stage.id];
               const isOver = overStage === stage.id;

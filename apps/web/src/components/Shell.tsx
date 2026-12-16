@@ -164,7 +164,7 @@ export function Shell({ children }: { children: ReactNode }) {
       <Sidebar collapsed={collapsed} onToggle={toggle} />
       <div id="app-scroll" className={`flex min-h-dvh flex-col transition-[padding] duration-300 lg:h-dvh lg:overflow-y-auto lg:overflow-x-hidden ${collapsed ? "lg:pr-[68px]" : "lg:pr-[216px]"}`}>
         <Topbar />
-        <main id="main" tabIndex={-1} className="mx-auto w-full max-w-[1440px] flex-1 px-4 pb-28 pt-5 outline-none sm:px-6 lg:px-8 lg:pb-12">
+        <main id="main" tabIndex={-1} className="mx-auto w-full max-w-[1440px] flex-1 px-4 pb-28 pt-5 outline-none sm:px-6 lg:pb-12 lg:ps-[26px] lg:pe-8">
           {children}
         </main>
       </div>
@@ -329,7 +329,7 @@ function Topbar() {
   const p = view ? PAGES[view] : { label: "صفحه پیدا نشد", sub: "آدرس واردشده در پنل وجود ندارد" };
   return (
     <header className="sticky top-0 z-50 border-b border-navy/8 bg-ink-2/70 backdrop-blur-xl">
-      <div className="mx-auto flex max-w-[1440px] items-center gap-3 px-4 py-3 sm:px-6 md:grid md:grid-cols-[1fr_auto_1fr] lg:px-8">
+      <div className="mx-auto flex max-w-[1440px] items-center gap-3 px-4 py-3 sm:px-6 md:grid md:grid-cols-[1fr_auto_1fr] lg:ps-[26px] lg:pe-8">
         <div className="flex min-w-0 items-center gap-3">
           <HomeLink className="shrink-0 rounded-xl lg:hidden"><TriboonMark size={32} /></HomeLink>
           <div className="min-w-0">
