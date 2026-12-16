@@ -60,3 +60,14 @@ export function mergeAcceptedUsdIntoEstimate<T extends DiscoveryJobEstimateShape
   if (acceptedUsd == null || !Number.isFinite(acceptedUsd) || acceptedUsd <= 0) return estimate;
   return { ...estimate, acceptedUsd };
 }
+
+/** آیا بین تأیید مودال و POST /start برآورد معمول از حدی که کاربر پذیرفته بالاتر رفته است؟ */
+export function discoveryStartNeedsReconfirm(
+  estimate: DiscoveryJobEstimateShape | null | undefined,
+  acceptedUsd: number,
+): boolean {
+  const typical = Number(estimate?.usdTypical);
+  if (!Number.isFinite(typical) || typical <= 0) return false;
+  if (!Number.isFinite(acceptedUsd) || acceptedUsd <= 0) return true;
+  return typical > acceptedUsd * LEGACY_JOB_BUDGET_SLACK + 0.01;
+}

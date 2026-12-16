@@ -17,7 +17,7 @@ import { ensureActiveLead } from "../lib/lead-pipeline";
 import { JobConflict, cancelOwnedJob, enqueueJob, kickWorker } from "../discovery/runner";
 import { requestCancel } from "../discovery/queue";
 import { attachPreJobAiUsage, jobCostBreakdown } from "../discovery/job-cost";
-import { classifyCandidateOrigin, discoveryAllowsAutomaticSeo, discoveryJobBudgetCapUsd, mergeAcceptedUsdIntoEstimate } from "@triboon/shared";
+import { classifyCandidateOrigin, discoveryAllowsAutomaticSeo, discoveryJobBudgetCapUsd, discoveryStartNeedsReconfirm, mergeAcceptedUsdIntoEstimate } from "@triboon/shared";
 import { countQuotaDiscoveryCandidates } from "../discovery/known";
 import { loadDiscoveryFeed } from "../discovery/feed";
 import { discoveryRunsForRequest, loadDiscoveryJobsContext } from "../discovery/job-history";
@@ -218,14 +218,15 @@ export function discoveryRoutes(deps: AppDeps) {
           throw new HTTPException(409, { res: Response.json({ error: plan.reason ? `این نیاز برای جست‌وجو مبهم است: ${plan.reason}` : "این نیاز برای جست‌وجو مبهم است", needsDetail: true, reason: plan.reason, queries: plan.queries }, { status: 409 }) });
         }
         await attachPreJobAiUsage(deps, jobId, requestId, plan.usageRecordIds);
+        const analysisMode = runCfg.discoveryRun?.analysisExecution?.mode;
         let estimate: Awaited<ReturnType<typeof estimateDiscovery>> | null = null;
         if (acceptedUsd !== undefined) {
           estimate = await estimateDiscovery(deps, requestId, runCfg, { phrases: plan.queries.length, queryList: plan.queries, queryModel, scoringModel: models?.scoring, profileModel: models?.profile });
           const cap = discoveryJobBudgetCapUsd(
-            { ...estimate, analysisMode: runCfg.discoveryRun?.analysisExecution?.mode },
+            { ...estimate, analysisMode },
             acceptedUsd,
           );
-          if (cap > acceptedUsd * 1.5 + 0.01) {
+          if (discoveryStartNeedsReconfirm({ ...estimate, analysisMode }, acceptedUsd)) {
             throw new HTTPException(409, {
               res: Response.json({
                 error: "هزینهٔ احتمالی کشف از مقداری که تأیید کردید بیشتر شده؛ دوباره تأیید کنید",
@@ -235,7 +236,6 @@ export function discoveryRoutes(deps: AppDeps) {
             });
           }
         }
-        const analysisMode = runCfg.discoveryRun?.analysisExecution?.mode;
         const storedEstimate = estimate
           ? {
             ...mergeAcceptedUsdIntoEstimate(estimate, acceptedUsd),

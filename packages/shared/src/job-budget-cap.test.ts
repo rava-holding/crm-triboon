@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { discoveryJobBudgetCapUsd, mergeAcceptedUsdIntoEstimate, resolveJobBudgetCapUsd } from "./job-budget-cap";
+import { discoveryJobBudgetCapUsd, discoveryStartNeedsReconfirm, mergeAcceptedUsdIntoEstimate, resolveJobBudgetCapUsd } from "./job-budget-cap";
 
 describe("job-budget-cap", () => {
   it("uses acceptedUsd over usdMax slack", () => {
@@ -27,5 +27,16 @@ describe("job-budget-cap", () => {
 
   it("discoveryJobBudgetCapUsd prefers usdMax for smart", () => {
     expect(discoveryJobBudgetCapUsd({ analysisMode: "smart", usdTypical: 0.5, usdMax: 0.8 }, 0.5)).toBe(0.8);
+  });
+
+  it("discoveryStartNeedsReconfirm ignores smart cap slack", () => {
+    const est = { analysisMode: "smart", usdTypical: 0.5, usdMax: 0.8 };
+    expect(discoveryJobBudgetCapUsd(est, 0.5)).toBeGreaterThan(0.5 * 1.5);
+    expect(discoveryStartNeedsReconfirm(est, 0.5)).toBe(false);
+  });
+
+  it("discoveryStartNeedsReconfirm when typical grew", () => {
+    expect(discoveryStartNeedsReconfirm({ usdTypical: 0.9 }, 0.5)).toBe(true);
+    expect(discoveryStartNeedsReconfirm({ usdTypical: 0.05 }, 0.0001)).toBe(true);
   });
 });
