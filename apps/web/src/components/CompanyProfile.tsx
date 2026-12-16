@@ -164,7 +164,7 @@ export function StartResearch({ domain, name, requestId, compact, retry, again, 
       <button type="button" disabled={start.isPending} onClick={() => void ask()}
         aria-label={`${again ? "تحقیق دوباره" : relaunch ? "تلاش مجدد برای تحقیق" : "تحقیق دربارهٔ شرکت"} ${domain}`}
         className={minimal
-          ? "inline-flex min-h-8 items-center justify-center gap-1 rounded-lg px-2 py-1 text-[10px] font-extrabold text-vio transition hover:bg-vio/10 focus-visible:ring-2 focus-visible:ring-vio disabled:opacity-60"
+          ? "inline-flex min-h-7 items-center justify-center gap-1 rounded-lg px-2 py-0.5 text-[10px] font-extrabold text-vio transition hover:bg-vio/10 focus-visible:ring-2 focus-visible:ring-vio disabled:opacity-60"
           : "inline-flex min-h-10 items-center justify-center gap-2 rounded-xl border border-vio/20 bg-vio/10 px-3 text-xs font-extrabold text-vio transition hover:bg-vio/15 focus-visible:ring-2 focus-visible:ring-vio disabled:opacity-60"}>
         {start.isPending ? <Loader2 size={minimal ? 12 : 15} className="animate-spin motion-reduce:animate-none" /> : <Icon size={minimal ? 12 : 15} />}
         {start.isPending ? "در حال شروع…" : again ? "تحقیق دوباره" : relaunch ? "تلاش مجدد" : "تحقیق شرکت"}

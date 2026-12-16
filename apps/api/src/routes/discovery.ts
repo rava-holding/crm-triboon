@@ -17,7 +17,7 @@ import { ensureActiveLead } from "../lib/lead-pipeline";
 import { JobConflict, cancelOwnedJob, enqueueJob, kickWorker } from "../discovery/runner";
 import { requestCancel } from "../discovery/queue";
 import { attachPreJobAiUsage, jobCostBreakdown } from "../discovery/job-cost";
-import { classifyCandidateOrigin, discoveryAllowsAutomaticSeo } from "@triboon/shared";
+import { classifyCandidateOrigin, discoveryAllowsAutomaticSeo, discoveryJobBudgetCapUsd, mergeAcceptedUsdIntoEstimate } from "@triboon/shared";
 import { countQuotaDiscoveryCandidates } from "../discovery/known";
 import { loadDiscoveryFeed } from "../discovery/feed";
 import { discoveryRunsForRequest, loadDiscoveryJobsContext } from "../discovery/job-history";
@@ -220,14 +220,32 @@ export function discoveryRoutes(deps: AppDeps) {
         let estimate: Awaited<ReturnType<typeof estimateDiscovery>> | null = null;
         if (acceptedUsd !== undefined) {
           estimate = await estimateDiscovery(deps, requestId, runCfg, { phrases: plan.queries.length, queryList: plan.queries, queryModel, scoringModel: models?.scoring, profileModel: models?.profile });
-          if (estimate.usdTypical > acceptedUsd * 1.5 + 0.01) {
-            throw new HTTPException(409, { res: Response.json({ error: "هزینهٔ احتمالی کشف از مقداری که تأیید کردید بیشتر شده؛ دوباره تأیید کنید", needsConfirm: true, estimate }, { status: 409 }) });
+          const cap = discoveryJobBudgetCapUsd(
+            { ...estimate, analysisMode: runCfg.discoveryRun?.analysisExecution?.mode },
+            acceptedUsd,
+          );
+          if (cap > acceptedUsd * 1.5 + 0.01) {
+            throw new HTTPException(409, {
+              res: Response.json({
+                error: "هزینهٔ احتمالی کشف از مقداری که تأیید کردید بیشتر شده؛ دوباره تأیید کنید",
+                needsConfirm: true,
+                estimate: { ...estimate, budgetCapUsd: cap },
+              }, { status: 409 }),
+            });
           }
         }
+        const analysisMode = runCfg.discoveryRun?.analysisExecution?.mode;
+        const storedEstimate = estimate
+          ? {
+            ...mergeAcceptedUsdIntoEstimate(estimate, acceptedUsd),
+            analysisMode,
+            budgetCapUsd: discoveryJobBudgetCapUsd({ ...estimate, analysisMode }, acceptedUsd),
+          }
+          : null;
         // Publish the exact query list and budget together. A concurrent cancellation wins.
         const [ready] = await db.update(discoveryJobs).set({
           checkpoint: { confirmedQueries: plan.queries },
-          estimate: estimate ? { ...estimate, acceptedUsd } : null,
+          estimate: storedEstimate,
         }).where(and(eq(discoveryJobs.id, jobId), eq(discoveryJobs.status, "queued"),
           sql`${discoveryJobs.checkpoint}->>'preparing' = 'true'`)).returning({ id: discoveryJobs.id });
         if (!ready) fail(409, "این کشف در مرحلهٔ آماده‌سازی متوقف شد.");

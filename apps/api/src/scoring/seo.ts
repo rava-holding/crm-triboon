@@ -30,6 +30,7 @@ import type { SeoToolRegistryState } from "@triboon/shared";
 import { loadSeoToolRegistry } from "../seo-tools/load-registry";
 import { enrichSeoFactsOffpageBatch } from "../seo-tools/offpage-enrich";
 import { shouldRunOpenPageRank, shouldRunSerperLinkSearch } from "../seo-tools/gates";
+import { isDiscoveryJobBudgetError } from "../discovery/paid-budget-hub";
 
 /* ---------- بررسی بک‌لینک / رپورتاژ یک دامنه ----------
  * وب‌سرچ برای صفحه‌هایی که از دامنه حرف می‌زنند → خواندن «متن اصلی» صفحه (بدون منو/فوتر/سایدبار) و تأیید لینک واقعی (href) با rel →
@@ -292,13 +293,17 @@ export async function checkSeoActivity(deps: AppDeps, rawDomain: string | null, 
   }
   if (!found.ok || (!found.hits.length && found.ok < queries.length)) {
     const base = !found.ok ? "جست‌وجو خطا داد" : "جست‌وجو نتیجه‌ای نداد";
+    const detail = found.lastError?.trim() ?? "";
+    if (detail && isDiscoveryJobBudgetError(detail)) {
+      return { facts: null, status: "error", reason: detail };
+    }
     const transient = phase5 && !!found.lastError && isTransientSearchError(found.lastError);
     if (transient) {
       errorCache.set(domain, { at: Date.now(), reason: found.lastError! });
       if (errorCache.size > 300) errorCache.delete(errorCache.keys().next().value!);
       return { facts: null, status: "error", reason: "جست‌وجوی وب موقتاً در دسترس نبود", transient: true };
     }
-    return { facts: null, status: "error", reason: base };
+    return { facts: null, status: "error", reason: detail && !found.ok ? detail : base };
   }
 
   // Give each publisher a turn before trying alternate pages from the same site.

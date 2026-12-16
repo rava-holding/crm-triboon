@@ -24,6 +24,9 @@ export function classifySearchFailure(e: unknown, httpStatus: number | null = nu
   }
   const msg = e instanceof Error ? e.message : String(e);
   if (/سقف اعتبار جست‌وجوی وب/.test(msg)) return { kind: "quota", httpStatus, message: "سقف اعتبار داخلی" };
+  if (/سقف بودجهٔ تأییدشده|سقف دلاری روزانهٔ جست‌وجو/.test(msg)) {
+    return { kind: "budget_skipped", httpStatus, message: "سقف بودجهٔ کشف" };
+  }
   if (/بودجهٔ زمانی/.test(msg)) return { kind: "budget_skipped", httpStatus, message: "بودجهٔ زمانی" };
   if (httpStatus === 401 || httpStatus === 403 || /401|403|unauthorized|invalid.*key/i.test(msg)) {
     return { kind: "authentication", httpStatus, message: `خطای احراز هویت${httpStatus ? ` (${httpStatus})` : ""}` };

@@ -56,18 +56,20 @@ function cardEvidence(item: SupplierItem) {
   return item.kind === "web" ? item.c : item.kind === "internal" ? item.web : item.kind === "added" ? item.c.web : undefined;
 }
 
+const seoChipSm = "!px-1.5 !py-px !text-[9px] !gap-0.5";
+
 function SeoStatus({ web }: { web: WebCand }) {
   const sections = web.seoSections;
   const scan = web.seoFacts?.scan?.status;
-  if (scan === "queued") return <Chip tone="mist"><History size={12}/>{web.seoFacts?.scan?.retryAt ? "تلاش مجدد خودکار" : "در صف سئوی خارجی"}</Chip>;
-  if (scan === "running") return <Chip tone="gold"><Loader2 size={12} className="animate-spin motion-reduce:animate-none"/>بررسی سئوی خارجی</Chip>;
-  if (scan === "partial" || scan === "failed") return <Chip tone="gold">{scan === "partial" ? "گزارش ناقص" : "بررسی ناموفق"}</Chip>;
-  if (hasOffpageLinkEvidence(web.seoFacts)) return <Chip tone="growth">✓ سئوی خارجی</Chip>;
-  if (hasOffpageReviewCompleted(web.seoFacts)) return <Chip tone="gold">بررسی شد · بدون لینک</Chip>;
+  if (scan === "queued") return <Chip tone="sky" className={seoChipSm}><History size={10}/>{web.seoFacts?.scan?.retryAt ? "تلاش مجدد" : "در صف خارجی"}</Chip>;
+  if (scan === "running") return <Chip tone="sky" className={seoChipSm}><Loader2 size={10} className="animate-spin motion-reduce:animate-none"/>در حال بررسی</Chip>;
+  if (scan === "partial" || scan === "failed") return <Chip tone="gold" className={seoChipSm}>{scan === "partial" ? "گزارش ناقص" : "بررسی ناموفق"}</Chip>;
+  if (hasOffpageLinkEvidence(web.seoFacts)) return <Chip tone="growth" className={seoChipSm}>✓ سئوی خارجی</Chip>;
+  if (hasOffpageReviewCompleted(web.seoFacts)) return <Chip tone="gold" className={seoChipSm}>بدون لینک</Chip>;
   if (sections && [sections.on_page_seo, sections.technical_seo, sections.open_page_score, sections.backlink_evidence, sections.broken_links].some((r) => r?.status === "done")) {
-    return <Chip tone="growth">گزارش موجود</Chip>;
+    return <Chip tone="growth" className={seoChipSm}>گزارش موجود</Chip>;
   }
-  return <span className="text-[11px] font-bold text-mist">تحلیل نشده</span>;
+  return <span className="text-[10px] font-bold text-mist">تحلیل نشده</span>;
 }
 
 type ContactInfo = Pick<CompanyProfileDto, "phones" | "phoneSources" | "emails">;
@@ -269,7 +271,7 @@ export function DiscoverySupplierCard({
           </span>}
           <Contact item={item} contact={contact} />
           {showResearch && (
-            <StartResearch key={researchDomain!} compact minimal={crmCard} again={researchAgain} retry={!crmCard && researchAgain}
+            <StartResearch key={researchDomain!} compact minimal again={researchAgain} retry={!crmCard && researchAgain}
               domain={researchDomain!} name={name} requestId={requestId} />
           )}
         </div>
@@ -280,20 +282,22 @@ export function DiscoverySupplierCard({
         {domain && requestId && seoCandidateId && (
           <div className="col-span-full flex min-w-0 flex-col gap-1 border-t border-navy/8 pt-2.5 @3xl:col-span-1 @3xl:col-start-6 @3xl:row-start-1 @3xl:border-0 @3xl:pt-0"
             onClick={(e) => e.stopPropagation()}>
-            <div className="flex flex-wrap items-center justify-between gap-1 @3xl:flex-col @3xl:items-stretch">
-            <SeoAnalysisButton sections={web?.seoSections ?? {}} requestId={requestId} candidateId={seoCandidateId} name={name} domain={domain}
-              externalDone={hasOffpageLinkEvidence(web?.seoFacts) && !retryParts(web?.seoSections ?? {}).includes("off_page")} analyzedAt={web?.seoAnalysis?.analyzedAt} onViewStored={onViewSeo}>
-              {web ? <SeoStatus web={web} /> : <span className="text-xs text-mist">تحلیل سئو</span>}
+            <div className="flex min-w-0 flex-col items-start gap-0.5 @3xl:w-full">
+            <SeoAnalysisButton compact sections={web?.seoSections ?? {}} requestId={requestId} candidateId={seoCandidateId} name={name} domain={domain}
+              externalDone={hasOffpageLinkEvidence(web?.seoFacts) && !retryParts(web?.seoSections ?? {}).includes("off_page")}
+              offpageScanBusy={web?.seoFacts?.scan?.status === "queued" || web?.seoFacts?.scan?.status === "running"}
+              analyzedAt={web?.seoAnalysis?.analyzedAt} onViewStored={onViewSeo}>
+              {web ? <SeoStatus web={web} /> : <span className="text-[10px] font-bold text-mist">تحلیل سئو</span>}
             </SeoAnalysisButton>
             </div>
             {web && (web.seoFacts?.scan?.status === "queued" || web.seoFacts?.scan?.status === "running") && (
               <div className="w-full min-w-0 space-y-0.5" role="status" aria-live="polite">
-                <p className="flex items-center gap-1 text-[9px] font-bold leading-3 text-gold-deep">
+                <p className="flex items-center gap-1 text-[9px] font-bold leading-3 text-sky-soft">
                   <Loader2 size={10} className="shrink-0 animate-spin motion-reduce:animate-none" aria-hidden />
                   بک‌لینک و رپورتاژ در حال تکمیل
                 </p>
                 <div className="h-0.5 overflow-hidden rounded-full bg-navy/10 dark:bg-mist/12">
-                  <div className="h-full w-2/5 animate-[pulse_1.4s_ease-in-out_infinite] rounded-full bg-gold/80 motion-reduce:animate-none" />
+                  <div className="h-full w-2/5 animate-[pulse_1.4s_ease-in-out_infinite] rounded-full bg-sky-soft/80 motion-reduce:animate-none" />
                 </div>
               </div>
             )}

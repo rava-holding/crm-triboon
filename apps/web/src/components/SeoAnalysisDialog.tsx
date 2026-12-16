@@ -50,6 +50,7 @@ type Action<T = unknown> = Pick<UseMutationResult<T, Error, void>, "isPending" |
 
 type Props = {
   externalDone?: boolean;
+  offpageScanBusy?: boolean;
   name: string;
   domain: string;
   lastAt?: string | null;
@@ -66,7 +67,7 @@ type Props = {
   onViewStored?: () => void;
 };
 
-function Selection({ externalDone, picked, onPick, plan, start, lastAt, onViewStored, onClose }: Props) {
+function Selection({ externalDone, offpageScanBusy, picked, onPick, plan, start, lastAt, onViewStored, onClose }: Props) {
   const available = SEO_ANALYSIS_PARTS.filter(part => !externalDone || part !== "off_page");
   const all = available.every(part => picked.includes(part));
   const data = plan.isSuccess && !plan.isFetching && picked.length ? plan.data : null;
@@ -127,6 +128,11 @@ function Selection({ externalDone, picked, onPick, plan, start, lastAt, onViewSt
         </fieldset>
 
         <div aria-live="polite" className="space-y-2 text-xs font-bold leading-6">
+          {offpageScanBusy && (
+            <p className="rounded-xl border border-sky-soft/25 bg-sky-soft/10 px-3 py-2 text-sky-soft">
+              بررسی بک‌لینک/رپورتاژ در کشف در حال انجام است. برای تحلیل دستی، on-page یا تکنیکال را انتخاب کنید یا پس از اتمام کشف دوباره خارجی را بزنید.
+            </p>
+          )}
           {!picked.length ? <p className="text-mist">حداقل یک بخش را انتخاب کنید.</p>
             : plan.isError ? <p role="alert" className="text-rose-deep">دریافت برنامهٔ تحلیل ناموفق بود. <button type="button" className="underline" onClick={() => void plan.refetch()}>تلاش مجدد</button></p>
             : !data ? <p className="inline-flex items-center gap-2 text-mist"><Loader2 size={16} className="animate-spin motion-reduce:animate-none" />در حال بررسی هزینه و ابزارها…</p>
@@ -150,7 +156,11 @@ function Selection({ externalDone, picked, onPick, plan, start, lastAt, onViewSt
               </details>
               {!!skipped.length && <p className="text-gold-deep">بدون مجوز اعتباری اجرا نمی‌شود · {skipped.map((id) => LABELS[id]).join("، ")}</p>}
               {stored ? <p className="text-growth-deep">نتایج انتخاب‌شده از قبل ذخیره شده‌اند.</p>
-                : (!data.preview.canSubmit || !todo.length) && <p className="text-gold-deep">{data.preview.blockReason || "در این انتخاب مورد قابل اجرایی وجود ندارد."}</p>}
+                : (!data.preview.canSubmit || !todo.length) && (
+                  <p className={data.preview.blockReason?.includes("کشف در حال") ? "text-sky-soft" : "text-gold-deep"}>
+                    {data.preview.blockReason || "در این انتخاب مورد قابل اجرایی وجود ندارد."}
+                  </p>
+                )}
             </>}
           {start.error && <p className="text-rose-deep" role="alert">{start.error instanceof ApiError ? start.error.message : "شروع تحلیل ناموفق بود"}</p>}
         </div>

@@ -27,6 +27,10 @@ export type EnrichmentSectionCompleteness = "complete" | "incomplete" | "stale" 
 
 export type EnrichmentCostClass = "from_facts" | "cache_free" | "free_allowed" | "paid_api" | "unavailable" | "unknown_cost";
 
+/** یادداشت ثابت وقتی offpage کشف هنوز در صف/اجرا است — تحلیل دستی همان بخش باز نمی‌شود. */
+export const ENRICHMENT_OFFPAGE_DISCOVERY_BUSY_NOTE =
+  "بررسی بک‌لینک در کشف در حال انجام است؛ تحلیل دستی این بخش موقتاً در دسترس نیست.";
+
 export interface EnrichmentSectionAssessment {
   id: EnrichmentSectionId;
   label: string;
@@ -425,6 +429,21 @@ function assessSection(id: EnrichmentSectionId, ctx: EnrichmentContextInput): En
     case "backlink_evidence": {
       const pass = ctx.facts.discoverySeoPass as DiscoverySeoPassSnapshot | undefined;
       const seo = ctx.seoFacts ?? (ctx.facts.seo as SeoFacts | undefined);
+      const scanSt = seo?.scan?.status;
+      if (scanSt === "queued" || scanSt === "running") {
+        return {
+          ...base,
+          completeness: "incomplete",
+          source: "facts",
+          costClass: "from_facts",
+          recoverableFromCache: false,
+          requiresPaidApproval: false,
+          estimatedRequests: 0,
+          estimatedUsd: 0,
+          checkedAt: ctx.seoCheckCachedAt ?? null,
+          note: ENRICHMENT_OFFPAGE_DISCOVERY_BUSY_NOTE,
+        };
+      }
       const seoNote = ctx.seoNote ?? (typeof ctx.facts.seoNote === "string" ? ctx.facts.seoNote : null);
       const act = ctx.seoActivityStatus ?? (typeof ctx.facts.seoActivityStatus === "string" ? ctx.facts.seoActivityStatus : null);
       const budgetSkipped = act === "budget_skipped" || (seoNote?.includes("بودجه") ?? false);

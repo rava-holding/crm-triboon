@@ -86,7 +86,7 @@ export function OffpageProgress({ data, requestId, onFilter, jobId }: {
       </button>}
     </div>
     {active && <div role="progressbar" aria-label="بررسی سئوی خارجی" aria-valuenow={completed} aria-valuemax={total}
-      className="h-1 overflow-hidden rounded-full bg-navy/10"><div className="h-full rounded-full bg-gold motion-safe:transition-all"
+      className="h-1 overflow-hidden rounded-full bg-navy/10"><div className="h-full rounded-full bg-sky-soft/80 motion-safe:transition-all"
         style={{width: `${100 * completed / total}%`}}/></div>}
   </div>;
 }

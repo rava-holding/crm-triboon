@@ -372,7 +372,9 @@ function SummaryTab({
       {crmDiscovery && web && requestId && (
         <ProfileSection title="تحلیل سئو">
           <SeoAnalysisButton sections={web.seoSections ?? {}} requestId={requestId} candidateId={web.id} name={web.name} domain={web.domain}
-            externalDone={hasOffpageLinkEvidence(web.seoFacts) && !retryParts(web.seoSections ?? {}).includes("off_page")} analyzedAt={web.seoAnalysis?.analyzedAt} />
+            externalDone={hasOffpageLinkEvidence(web.seoFacts) && !retryParts(web.seoSections ?? {}).includes("off_page")}
+            offpageScanBusy={web.seoFacts?.scan?.status === "queued" || web.seoFacts?.scan?.status === "running"}
+            analyzedAt={web.seoAnalysis?.analyzedAt} />
         </ProfileSection>
       )}
 

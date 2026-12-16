@@ -3,6 +3,13 @@ import type { DiscoveryAnalysisExecution, DiscoveryAnalysisMode } from "@triboon
 
 /** تعداد عبارت اولیهٔ آف‌پیج در `planInitialOffpageQueries` — نه حدس. */
 export const OFFPAGE_INITIAL_QUERIES = 3;
+/** جست‌وجوهای تطبیقی فاز ۵ per domain در worker کشف هوشمند (`checkSeoActivity` phase5). */
+export const OFFPAGE_PHASE5_EXTRA_QUERIES = 4;
+
+/** جست‌وجوی Serper برای بک‌لینک/رپورتاژ هر سایت در کشف هوشمند (اولیه + تطبیقی). */
+export function smartOffpageQueriesPerDomain(): number {
+  return OFFPAGE_INITIAL_QUERIES + OFFPAGE_PHASE5_EXTRA_QUERIES;
+}
 
 export interface PlannedSearchCredits {
   /** عبارت‌های کشف وقتی منبع گوگل روشن است */
@@ -39,7 +46,7 @@ export function plannedSearchCredits(input: {
   const exec = input.includeAutomaticSeo ? input.exec : null;
   const discovery = input.googleSource ? Math.max(0, Math.floor(input.googlePhrases)) : 0;
   const smart = (input.analysisMode ?? input.exec?.mode) === "smart";
-  const discoveryBacklink = smart ? maxResults * OFFPAGE_INITIAL_QUERIES : 0;
+  const discoveryBacklink = smart ? maxResults * smartOffpageQueriesPerDomain() : 0;
   const seoN = exec && exec.seoCheckTop > 0 ? Math.min(maxResults, exec.seoCheckTop) : 0;
   const insightN = exec && exec.insightsTarget > 0 ? Math.min(maxResults, exec.insightsTarget) : 0;
   const offpageBase = exec && exec.offpageInitialQueries > 0 && seoN > 0 ? seoN * OFFPAGE_INITIAL_QUERIES : 0;

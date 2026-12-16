@@ -12,7 +12,7 @@ type StartResult = { jobId: number; skippedPaid: EnrichmentSectionId[]; reused?:
 const terminal = (status?: string) => status === "done" || status === "failed" || status === "cancelled";
 
 export function SeoAnalysisButton({
-  requestId, candidateId, name, domain, analyzedAt, onViewStored, children, initialPart, externalDone, sections,
+  requestId, candidateId, name, domain, analyzedAt, onViewStored, children, initialPart, externalDone, offpageScanBusy, compact, sections,
 }: {
   requestId: number;
   candidateId: number;
@@ -23,6 +23,9 @@ export function SeoAnalysisButton({
   children?: ReactNode;
   initialPart?: SeoAnalysisPart;
   externalDone?: boolean;
+  offpageScanBusy?: boolean;
+  /** دکمهٔ باریک برای ردیف کارت کشف */
+  compact?: boolean;
   sections?: Sections;
 }) {
   const { toast } = useApp();
@@ -98,30 +101,42 @@ export function SeoAnalysisButton({
     if (open && plan.isError) toast("دریافت برنامهٔ تحلیل " + domain + " ناموفق بود", "danger");
   }, [open, plan.isError, domain, toast]);
 
+  const defaultParts = () => SEO_ANALYSIS_PARTS.filter((p) => {
+    if (externalDone && p === "off_page") return false;
+    if (offpageScanBusy && p === "off_page") return false;
+    return true;
+  });
+
   function configure() {
     if (initialPart) setPicked([initialPart]);
     else if (problems.length) setPicked(problems);
-    else if (!failed && !start.isError) setPicked(SEO_ANALYSIS_PARTS.filter(p => !externalDone || p !== "off_page"));
+    else if (!failed && !start.isError) setPicked(defaultParts());
     start.reset();
     cancel.reset();
     setJobId(null);
   }
 
-  return (
+  const btnClass = compact
+    ? `inline-flex min-h-7 max-w-full items-center justify-center gap-1 whitespace-nowrap rounded-lg px-2 py-0.5 text-[10px] font-extrabold transition-colors focus-visible:ring-2 focus-visible:ring-vio ${retry ? "text-gold-deep hover:bg-gold/10" : "text-vio hover:bg-vio/10"}`
+    : `inline-flex min-h-9 w-28 items-center justify-center gap-1 whitespace-nowrap rounded-lg text-xs font-black transition-colors focus-visible:ring-2 focus-visible:ring-vio ${retry ? "bg-gold/10 text-gold-deep hover:bg-gold/20" : "bg-vio/10 text-vio hover:bg-vio hover:text-ink"}`;
+  const iconSz = compact ? 12 : 14;
+  const chipCls = compact ? "!px-1.5 !py-px !text-[9px]" : "";
+
+  const inner = (
     <>
       <button type="button" aria-haspopup="dialog" aria-expanded={open} aria-label={retry ? `تلاش مجدد برای ${initialPart ? PARTS[initialPart].title : "تحلیل سئو"} · ${domain}` : initialPart ? `تحلیل ${PARTS[initialPart].title}` : `تحلیل سئو برای ${name || domain}`}
-        className={`inline-flex min-h-9 w-28 items-center justify-center gap-1 whitespace-nowrap rounded-lg text-xs font-black transition-colors focus-visible:ring-2 focus-visible:ring-vio ${retry ? "bg-gold/10 text-gold-deep hover:bg-gold/20" : "bg-vio/10 text-vio hover:bg-vio hover:text-ink"}`}
+        className={btnClass}
         onClick={() => { if (run.isError) void run.refetch(); else if (!running) configure(); setOpen(true); }}>
-        {running && status === "running" ? <Loader2 size={14} className="animate-spin motion-reduce:animate-none" /> : retry ? <RotateCw size={14} /> : <Gauge size={14} />}
+        {running && status === "running" ? <Loader2 size={iconSz} className="animate-spin motion-reduce:animate-none" /> : retry ? <RotateCw size={iconSz} /> : <Gauge size={iconSz} />}
         {running && status === "queued" ? "در انتظار" : retry ? "تلاش مجدد" : initialPart ? "تحلیل" : "تحلیل سئو"}
       </button>
-      {initialPart ? null : running ? <Chip tone="vio">{status === "queued" ? "در صف" : "در حال اجرا"}</Chip>
-        : run.isError ? <Chip tone="gold">خطای اتصال</Chip>
-        : retry ? <Chip tone="rose">{status === "failed" || start.isError ? "ناموفق" : "ناقص"}</Chip>
+      {initialPart ? null : running ? <Chip tone="vio" className={chipCls}>{status === "queued" ? "در صف" : "در حال اجرا"}</Chip>
+        : run.isError ? <Chip tone="gold" className={chipCls}>خطای اتصال</Chip>
+        : retry ? <Chip tone="rose" className={chipCls}>{status === "failed" || start.isError ? "ناموفق" : "ناقص"}</Chip>
         : children}
       {open && (
         <SeoAnalysisDialog
-          externalDone={externalDone} name={name} domain={domain}
+          externalDone={externalDone} offpageScanBusy={offpageScanBusy} name={name} domain={domain}
           lastAt={plan.data?.analyzedAt ?? analyzedAt}
           picked={picked} onPick={(parts) => { start.reset(); setPicked(parts); }}
           plan={plan} start={start}
@@ -132,5 +147,11 @@ export function SeoAnalysisButton({
         />
       )}
     </>
+  );
+  if (!compact) return inner;
+  return (
+    <div onClick={(e) => e.stopPropagation()} className="flex min-w-0 max-w-full flex-col items-start gap-0.5">
+      {inner}
+    </div>
   );
 }

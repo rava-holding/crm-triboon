@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { OFFPAGE_INITIAL_QUERIES, plannedSearchCredits } from "./search-cost-plan";
+import { plannedSearchCredits, smartOffpageQueriesPerDomain } from "./search-cost-plan";
 import { analysisExecutionClampPaidSeo } from "./pipeline-v2";
 import { applyOverrides, defaultScoringConfig, stampAnalysisExecutionOnRun } from "@triboon/shared";
 
@@ -24,7 +24,7 @@ function benchSiteCount(n: number, workers: number) {
     sites: n,
     workers,
     offpageTasks: tasks,
-    initialQueriesPerSite: OFFPAGE_INITIAL_QUERIES,
+    initialQueriesPerSite: smartOffpageQueriesPerDomain(),
     discoveryBacklinkCredits: credits.discoveryBacklink,
     maxSerperCredits: serperCalls,
     estOffpageWallMs: parallelMs,
@@ -36,7 +36,7 @@ describe("offpage scale capacity model (analytic only — not execution benchmar
     for (const workers of [4, 8, 12] as const) {
       it(`${n} sites × ${workers} workers`, () => {
         const r = benchSiteCount(n, workers);
-        expect(r.discoveryBacklinkCredits).toBe(n * OFFPAGE_INITIAL_QUERIES);
+        expect(r.discoveryBacklinkCredits).toBe(n * smartOffpageQueriesPerDomain());
         expect(r.offpageTasks).toBe(n);
         expect(r.estOffpageWallMs).toBeGreaterThan(0);
       });
@@ -46,6 +46,6 @@ describe("offpage scale capacity model (analytic only — not execution benchmar
   it("two consecutive 40-site discoveries double backlink credits", () => {
     const a = benchSiteCount(40, 8);
     const b = benchSiteCount(40, 8);
-    expect(a.discoveryBacklinkCredits + b.discoveryBacklinkCredits).toBe(40 * OFFPAGE_INITIAL_QUERIES * 2);
+    expect(a.discoveryBacklinkCredits + b.discoveryBacklinkCredits).toBe(40 * smartOffpageQueriesPerDomain() * 2);
   });
 });

@@ -106,10 +106,11 @@ export async function estimateDiscovery(deps: AppDeps, requestId: number, cfg: S
   const oprOn = !!(await readSecret(deps, "seo.openPageRankKey"));
   const execForCost = analysisExecutionClampPaidSeo(rawExec ?? undefined) ?? rawExec;
   const analysisMode = rawExec?.mode ?? resolveCurrentAnalysisMode(cfg);
+  const maxResults = cfg.maxResults;
   const credits = plannedSearchCredits({
     googleSource: !!cfg.sources.google,
     googlePhrases,
-    maxResults: cfg.maxResults,
+    maxResults,
     exec: execForCost,
     openPageRankConfigured: oprOn,
     analysisMode,
@@ -118,10 +119,25 @@ export async function estimateDiscovery(deps: AppDeps, requestId: number, cfg: S
     if (!(usd > 0)) return;
     dest.push({ step, label, model: "—", calls: 1, usd: round(usd), basis: "price" });
   };
+  const smartModeEstimate = analysisMode === "smart";
   if (usdPerCredit) {
     addUsd(webItems, "search_discovery", "جست‌وجوی گوگل عبارت‌ها", credits.discovery * usdPerCredit);
     if (credits.discoveryBacklink > 0) {
-      addUsd(webItems, "search_discovery_backlink", "بک‌لینک و رپورتاژ اولیهٔ کشف هوشمند", credits.discoveryBacklink * usdPerCredit);
+      const perSite = credits.discoveryBacklink / Math.max(1, maxResults);
+      addUsd(
+        webItems,
+        "search_discovery_backlink",
+        smartModeEstimate
+          ? `بک‌لینک و رپورتاژ هر سایت کشف هوشمند (حدود ${perSite} جست‌وجو × ${maxResults} سایت)`
+          : "بک‌لینک و رپورتاژ اولیهٔ کشف هوشمند",
+        credits.discoveryBacklink * usdPerCredit,
+      );
+    }
+    if (smartModeEstimate && credits.retry > 0) {
+      addUsd(webItems, "search_discovery_backlink_retry", "رزرو تلاش مجدد جست‌وجوی بک‌لینک/رپورتاژ", credits.retry * usdPerCredit);
+    }
+    if (smartModeEstimate && credits.supplement > 0) {
+      addUsd(webItems, "search_discovery_supplement", "عبارت‌های مکمل گوگل در کشف هوشمند", credits.supplement * usdPerCredit);
     }
     addUsd(webItems, "search_offpage", "آف‌پیج و بک‌لینک (سئوی خودکار)", credits.offpage * usdPerCredit);
     addUsd(webItems, "search_visibility", "دیده شدن در گوگل", credits.visibility * usdPerCredit);

@@ -11,10 +11,10 @@ export function discoveryOffpageInlineTargetRatio(setting?: number | string | nu
   return Math.min(0.95, Math.max(0.35, r));
 }
 
-/** سقف انتظار inline بر اساس تعداد سایت ذخیره‌شده (۴۵ ثانیه تا ۱۰ دقیقه). */
+/** سقف انتظار inline بر اساس تعداد سایت ذخیره‌شده (۹۰ ثانیه تا ۲۰ دقیقه). */
 export function discoveryOffpageInlineWaitMs(siteCount: number): number {
   const n = Math.max(1, siteCount);
-  return Math.min(10 * 60_000, Math.max(45_000, n * 6_000));
+  return Math.min(20 * 60_000, Math.max(90_000, n * 12_000));
 }
 
 export type ScanRow = { id: number; jobId?: number; seoFacts?: SeoFacts | null };
