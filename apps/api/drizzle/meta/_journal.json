@@ -512,6 +512,13 @@
       "when": 1797367200000,
       "tag": "0072_discovery_votes",
       "breakpoints": true
+    },
+    {
+      "idx": 73,
+      "version": "7",
+      "when": 1797379200000,
+      "tag": "0073_offpage_tasks",
+      "breakpoints": true
     }
   ]
 }

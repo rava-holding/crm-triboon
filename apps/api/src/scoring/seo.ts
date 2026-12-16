@@ -35,11 +35,38 @@ import { shouldRunOpenPageRank, shouldRunSerperLinkSearch } from "../seo-tools/g
  * وب‌سرچ برای صفحه‌هایی که از دامنه حرف می‌زنند → خواندن «متن اصلی» صفحه (بدون منو/فوتر/سایدبار) و تأیید لینک واقعی (href) با rel →
  * تشخیص رپورتاژ از نشانهٔ قوی در خود صفحه یا rel="sponsored". تجمیع‌گرها و پلتفرم‌ها (ترب، ایمالز، شبکه‌های اجتماعی…) شمرده نمی‌شوند.
  * Open PageRank (اختیاری، رایگان) اعتبار دامنه و لینک‌دهنده‌ها را می‌دهد.
- * فقط نتیجهٔ موفق در دیتابیس ۳۰ روز کش می‌شود؛ شکست (جست‌وجو خطا داد) هرگز کش نمی‌شود تا دفعهٔ بعد دوباره امتحان شود. */
+ * فقط نتیجهٔ موفق در دیتابیس برای مدت تنظیم‌شده کش می‌شود؛ شکست (جست‌وجو خطا داد) هرگز کش نمی‌شود تا دفعهٔ بعد دوباره امتحان شود. */
 
-const TTL = 30 * 86_400_000;
+async function current(deps: AppDeps, check: SeoCheck, at: number) {
+  const days = Number(await readSetting(deps.db, check.facts?.referringHosts ? "discovery.offpageCacheDays" : "discovery.offpageEmptyDays"));
+  return !check.facts?.coverage?.partial && Date.now() - at < days * 86_400_000;
+}
+// Limit concurrent reads of a single publisher across independent domain tasks.
+const publishers = new Map<string, Set<() => void>>();
+async function readPublisher<T>(host: string, fetch: () => Promise<T>, signal?: AbortSignal) {
+  while (publishers.has(host)) {
+    signal?.throwIfAborted();
+    await new Promise<void>(resolve => publishers.get(host)!.add(resolve));
+  }
+  signal?.throwIfAborted();
+  const waiting = new Set<() => void>();
+  publishers.set(host, waiting);
+  try { return await fetch(); }
+  finally {
+    publishers.delete(host);
+    for (const resume of waiting) resume();
+  }
+}
+
+export function publicationKey(url: string) {
+  const u = new URL(url);
+  u.hash = "";
+  for (const k of [...u.searchParams.keys()]) if (/^(utm_|gclid$|fbclid$|srsltid$)/i.test(k)) u.searchParams.delete(k);
+  u.searchParams.sort();
+  return u.href;
+}
 /** کش حافظه برای خطای موقت جست‌وجو (فاز ۵)؛ در DB ذخیره نمی‌شود */
-const ERROR_TTL = 60 * 60 * 1000;
+const ERROR_TTL = 10 * 60 * 1000;
 const QUERY_HIT_TTL = 10 * 60 * 1000;
 const MAX_PAGES = 8;
 const SEARCH_LIMIT = 10;
@@ -68,22 +95,22 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
  */
 type SearchResult = { hits: WebHit[]; ok: number; lastError?: string };
 
-async function searchHits(deps: AppDeps, queries: string[], signal?: AbortSignal, phase5 = false, meta: Pick<SearchMeta, "jobId" | "requestId" | "searchDedupe" | "purpose"> = {}): Promise<SearchResult | "no_search"> {
+async function searchHits(deps: AppDeps, queries: string[], signal?: AbortSignal, phase5 = false, meta: SeoActivityMeta = {}): Promise<SearchResult | "no_search"> {
   const provider = String(await readSetting(deps.db, "discovery.webSearchProvider"));
   const reach = (await readSetting(deps.db, "reach.enabled")) === true;
   const hasKey = provider !== "none" && !!(await readSecret(deps, "discovery.webSearchKey"));
   if (!hasKey && !reach) return "no_search";
   const engines: ((q: string) => Promise<WebHit[]>)[] = [];
   const purpose = meta.purpose ?? "seo";
-  if (hasKey) engines.push(async (q) => (await rawWebSearch(deps, q, signal, { purpose, jobId: meta.jobId, requestId: meta.requestId, searchDedupe: meta.searchDedupe })).hits);
-  if (reach) engines.push(async (q) => (await reachSearchGated(deps, q, SEARCH_LIMIT, { purpose, jobId: meta.jobId, requestId: meta.requestId })).filter((i) => i.url).map((i) => ({ link: i.url!, title: i.title ?? "" })));
+  if (hasKey) engines.push(async (q) => (await rawWebSearch(deps, q, signal, { purpose, page: meta.page, reviewKey: meta.reviewKey, jobId: meta.jobId, requestId: meta.requestId, searchDedupe: meta.searchDedupe })).hits);
+  if (reach && !meta.page) engines.push(async (q) => (await reachSearchGated(deps, q, SEARCH_LIMIT, { purpose, jobId: meta.jobId, requestId: meta.requestId })).filter((i) => i.url).map((i) => ({ link: i.url!, title: i.title ?? "" })));
   const out: WebHit[] = [];
   let ok = 0;
   let lastError = "";
   const runQuery = async (q: string) => {
     if (phase5) {
       const cached = queryHitCache.get(q);
-      if (cached && Date.now() - cached.at < QUERY_HIT_TTL) { out.push(...cached.hits); ok++; return; }
+      if (!meta.refresh && cached && Date.now() - cached.at < QUERY_HIT_TTL) { out.push(...cached.hits); ok++; return; }
     }
     for (let attempt = 0; attempt < 2; attempt++) {
       for (const engine of engines) {
@@ -91,7 +118,7 @@ async function searchHits(deps: AppDeps, queries: string[], signal?: AbortSignal
         try {
           const hits = await engine(q);
           out.push(...hits);
-          if (phase5) queryHitCache.set(q, { at: Date.now(), hits });
+          if (phase5 && !meta.page) queryHitCache.set(q, { at: Date.now(), hits });
           if (queryHitCache.size > 200) queryHitCache.delete(queryHitCache.keys().next().value!);
           ok++;
           return;
@@ -99,6 +126,7 @@ async function searchHits(deps: AppDeps, queries: string[], signal?: AbortSignal
           lastError = e instanceof Error ? e.message : String(e);
         }
       }
+      if (meta.purpose === "discovery_backlink") break; // HTTP retries are budgeted in rawWebSearch
       if (attempt === 0) await sleep(RETRY_DELAY_MS);
     }
   };
@@ -160,7 +188,8 @@ export function analyzeLinkingPage(
   const articles = $("article");
   const main = articles.length === 1 ? articles : $("main").length ? $("main").first() : $("body");
   const heading = main.find("h1").first().text().trim() || null;
-  const articleText = main.text().replace(/\s+/g, " ").trim().slice(0, 3000);
+  const fullText = main.text().replace(/\s+/g, " ").trim();
+  const articleText = fullText.length > 3000 ? fullText.slice(0, 2200) + " " + fullText.slice(-799) : fullText;
   let base = pageUrl;
   try { base = new URL($("base[href]").first().attr("href") || pageUrl, pageUrl).href; } catch { /* use page URL */ }
   const links = main.find("a[href]").slice(0, 2000).toArray().flatMap((node) => {
@@ -211,15 +240,15 @@ function buildSeoEvidence(samples: NonNullable<SeoFacts["samples"]>, inferred: s
  * بررسی یک دامنه. `ok` فقط وقتی که واقعاً چند جست‌وجو پاسخ دادند؛ در غیر این‌صورت `error` (کش نمی‌شود) یا `no_search`.
  * facts تهی همراه status غیر ok است؛ معیار در امتیاز نمی‌آید و دلیلش در `reason` هست.
  */
-/** فقط کش ۳۰روزه (حافظه + DB)؛ بدون تماس خارجی. */
+/** فقط کش معتبر (حافظه + DB)؛ بدون تماس خارجی. */
 export async function peekSeoCache(deps: AppDeps, rawDomain: string | null): Promise<SeoCheck | null> {
   const domain = rawDomain ? normalizeDomain(rawDomain) : null;
   if (!domain) return null;
   const hit = cache.get(domain);
-  if (hit && Date.now() - hit.at < TTL) return hit.check;
+  if (hit && await current(deps, hit.check, hit.at)) return hit.check;
   try {
     const [row] = await deps.db.select().from(seoChecks).where(eq(seoChecks.domain, domain)).limit(1);
-    if (row?.facts && Date.now() - row.checkedAt.getTime() < TTL) {
+    if (row?.facts && await current(deps, { facts: row.facts, status: "ok" }, row.checkedAt.getTime())) {
       const check: SeoCheck = { facts: row.facts, status: "ok" };
       cache.set(domain, { at: row.checkedAt.getTime(), check });
       return check;
@@ -228,16 +257,16 @@ export async function peekSeoCache(deps: AppDeps, rawDomain: string | null): Pro
   return null;
 }
 
-export type SeoActivityMeta = Pick<SearchMeta, "jobId" | "requestId" | "searchDedupe" | "purpose"> & { registry?: SeoToolRegistryState };
+export type SeoActivityMeta = Pick<SearchMeta, "jobId" | "requestId" | "searchDedupe" | "purpose"> & { registry?: SeoToolRegistryState; refresh?: boolean; deep?: boolean; reviewKey?: string; page?: number };
 
 export async function checkSeoActivity(deps: AppDeps, rawDomain: string | null, brand: string, signal?: AbortSignal, phase5 = false, meta: SeoActivityMeta = {}): Promise<SeoCheck> {
   const domain = rawDomain ? normalizeDomain(rawDomain) : null;
   if (!domain) return { facts: null, status: "error", reason: "دامنه نامعتبر است" };
   const registry = meta.registry ?? (await loadSeoToolRegistry(deps));
-  const cachedOnly = await peekSeoCache(deps, domain);
+  const cachedOnly = meta.refresh ? null : await peekSeoCache(deps, domain);
   const initial = meta.purpose === "discovery_backlink";
-  if (cachedOnly && (!initial || cachedOnly.facts?.referringHosts != null)) return cachedOnly;
-  if (phase5) {
+  if (cachedOnly && (!initial || cachedOnly.facts?.coverage && cachedOnly.facts.referringHosts != null)) return cachedOnly;
+  if (phase5 && !meta.refresh && !initial) {
     const err = errorCache.get(domain);
     if (err && Date.now() - err.at < ERROR_TTL) {
       return { facts: null, status: "error", reason: "جست‌وجوی وب موقتاً در دسترس نبود (کش کوتاه‌مدت)", transient: true };
@@ -263,6 +292,7 @@ export async function checkSeoActivity(deps: AppDeps, rawDomain: string | null, 
   const queries = planInitialOffpageQueries(domain, name || label);
   const adaptiveState = phase5 ? createOffpageAdaptiveState() : null;
   const usedQueries = new Set(queries);
+  let attempted = queries.length;
   let found = await searchHits(deps, queries, signal, phase5, meta);
   if (found === "no_search") {
     return { facts: null, status: "no_search", reason: "جست‌وجوی وب در تنظیمات فعال نیست" };
@@ -271,19 +301,26 @@ export async function checkSeoActivity(deps: AppDeps, rawDomain: string | null, 
     recordOffpageHits(adaptiveState, found.hits);
     const budget = { maxQueries: queries.length + 4, queriesUsed: queries.length, minYieldPerQuery: 1 };
     const supplemental = planSupplementalOffpageQueries(domain, name || label);
-    while (!shouldStopAdaptiveOffpage(budget, adaptiveState, adaptiveState.seenHosts.size)) {
+    while (meta.deep || !shouldStopAdaptiveOffpage(budget, adaptiveState, adaptiveState.seenHosts.size)) {
       const q = nextAdaptiveQuery(domain, name, supplemental, usedQueries);
       if (!q) break;
       usedQueries.add(q);
       budget.queriesUsed++;
+      attempted++;
       const extra = await searchHits(deps, [q], signal, phase5, meta);
       if (extra === "no_search" || !extra.ok) break;
       recordOffpageHits(adaptiveState, extra.hits);
       found = { hits: [...found.hits, ...extra.hits], ok: found.ok + extra.ok, lastError: extra.lastError ?? found.lastError };
     }
   }
+  if (meta.deep && found.ok && !signal?.aborted && await readSetting(deps.db, "discovery.webSearchProvider") !== "none") {
+    attempted += queries.length;
+    const more = await searchHits(deps, queries, signal, true, { ...meta, page: 2 });
+    if (more !== "no_search") found = { ...found, hits: [...found.hits, ...more.hits], ok: found.ok + more.ok };
+  }
   if (!found.ok || (!found.hits.length && found.ok < queries.length)) {
-    const base = !found.ok ? "جست‌وجو خطا داد" : "جست‌وجو نتیجه‌ای نداد";
+    const base = /اعتبار|بودجه|تعرفه|سقف/.test(found.lastError ?? "") ? "سقف هزینه، تعرفه یا اعتبار جست‌وجو را بررسی کنید"
+      : !found.ok ? "جست‌وجو خطا داد" : "جست‌وجو نتیجه‌ای نداد";
     const transient = phase5 && !!found.lastError && isTransientSearchError(found.lastError);
     if (transient) {
       errorCache.set(domain, { at: Date.now(), reason: found.lastError! });
@@ -299,16 +336,18 @@ export async function checkSeoActivity(deps: AppDeps, rawDomain: string | null, 
   for (const h of found.hits) {
     const host = editorialHost(h.link, domain);
     if (!host) continue;
-    const key = h.link.split("#")[0];
+    const key = publicationKey(h.link);
     if (seenPages.has(key)) continue;
     seenPages.add(key);
     const group = byHost.get(host) ?? [];
     group.push(h);
     byHost.set(host, group);
   }
+  const baseLimit = Number(await readSetting(deps.db, "discovery.offpagePages"));
+  const limit = meta.deep ? Math.max(baseLimit, Number(await readSetting(deps.db, "discovery.offpageDeepPages"))) : phase5 ? baseLimit : MAX_PAGES;
   const pageEntries = [...byHost.values()].flatMap((group) => group.map((hit, rank) => ({ hit, rank })))
-    .sort((a, b) => a.rank - b.rank).slice(0, MAX_PAGES);
-  const verified = new Set<string>();
+    .sort((a, b) => a.rank - b.rank).slice(0, limit);
+  const seenFinal = new Set<string>(), verified = new Set<string>(), ads = new Set<string>();
   let failedReads = 0, readable = 0;
   const samples: NonNullable<SeoFacts["samples"]> = [];
   const followedHosts: string[] = [];
@@ -317,9 +356,9 @@ export async function checkSeoActivity(deps: AppDeps, rawDomain: string | null, 
   for (const { hit: h } of pageEntries) {
     if (signal?.aborted) break;
     let host = editorialHost(h.link, domain)!;
-    if (verified.has(host)) continue;
+
     try {
-      const read = () => safeFetch(h.link, { timeoutMs: 8000, maxBytes: 600_000, accept: "text/html", signal });
+      const read = () => readPublisher(host, () => safeFetch(h.link, { timeoutMs: 8000, maxBytes: 600_000, accept: "text/html", signal }), signal);
       let page = await read().catch(() => null);
       if (initial && !signal?.aborted && (!page || page.status >= 500 || page.status === 408)) {
         await sleep(RETRY_DELAY_MS);
@@ -328,13 +367,14 @@ export async function checkSeoActivity(deps: AppDeps, rawDomain: string | null, 
       }
       if (!page) { failedReads++; continue; }
       const finalHost = editorialHost(page.url, domain);
-      if (!finalHost || verified.has(finalHost)) continue;
+      if (!finalHost || seenFinal.has(publicationKey(page.url))) continue;
       host = finalHost;
       if (page.status !== 200 || !page.text.trim() || (page.contentType && !/html|text\/plain/i.test(page.contentType))) {
         failedReads++;
         if (phase5) inferred.push(`صفحهٔ ${host} پاسخ ${page.status} داد؛ در نتایج جست‌وجو بود`);
         continue;
       }
+      seenFinal.add(publicationKey(page.url));
       readable++;
       const a = phase5
         ? analyzeLinkingPage(page.text, page.url, domain, { serpTitle: h.title, strictPageSignals: true })
@@ -344,10 +384,11 @@ export async function checkSeoActivity(deps: AppDeps, rawDomain: string | null, 
         continue;
       }
       verified.add(host);
-      referring++;
-      if (a.rel === "followed") { followed++; followedHosts.push(host); }
-      if (a.reportage) reportage++;
-      if (samples.length < 5) {
+      referring = verified.size;
+      if (a.rel === "followed" && !followedHosts.includes(host)) { followed++; followedHosts.push(host); }
+      if (a.reportage) ads.add(host);
+      reportage = ads.size;
+      {
         const verifiedAt = new Date().toISOString();
         const { title: pageTitle } = pageHeadings(page.text);
         let safeTarget: string | undefined;
@@ -356,7 +397,7 @@ export async function checkSeoActivity(deps: AppDeps, rawDomain: string | null, 
         }
         const row: NonNullable<SeoFacts["samples"]>[0] = {
           host,
-          url: sanitizeEvidenceUrl(page.url),
+          url: sanitizeEvidenceUrl(publicationKey(page.url)),
           type: a.reportage ? "reportage" : "link",
           rel: a.rel,
           targetUrl: safeTarget,
@@ -391,6 +432,8 @@ export async function checkSeoActivity(deps: AppDeps, rawDomain: string | null, 
   if (phase5 && domainOpr != null) inferred.push(`OPR دامنه (تخمین اعتبار): ${domainOpr}`);
   if (phase5 && linkOprs.length) inferred.push(`میانگین OPR لینک‌دهنده‌های دنبال‌شونده: ${Math.round((linkOprs.reduce((x, y) => x + y, 0) / linkOprs.length) * 10) / 10}`);
   const facts: SeoFacts = {
+    coverage: { at: new Date().toISOString(), queries: attempted, successful: found.ok, pages: readable,
+      failed: failedReads, partial: !!failedReads || found.ok < attempted, deep: !!meta.deep, truncated: seenPages.size > limit },
     referringHosts: referring, reportageHosts: reportage, followedHosts: followed, opr: domainOpr ?? null,
     ...(linkOprs.length ? { linkingOpr: Math.round((linkOprs.reduce((a, b) => a + b, 0) / linkOprs.length) * 10) / 10 } : {}),
     samples,
@@ -400,7 +443,7 @@ export async function checkSeoActivity(deps: AppDeps, rawDomain: string | null, 
     } : {}),
   };
   const check: SeoCheck = { facts, status: "ok" };
-  if (signal?.aborted || failedReads || found.ok < queries.length) return check;
+  if (signal?.aborted || facts.coverage?.partial) return check;
   cache.set(domain, { at: Date.now(), check });
   try {
     await deps.db.insert(seoChecks).values({ domain, facts, checkedAt: new Date() })
@@ -419,7 +462,7 @@ export interface SeoRunResult {
   /** خطای سرویس / جست‌وجو (نه بودجهٔ صف) */
   failed: { domain: string; reason: string }[];
   noSearch: boolean;
-  /** از کش ۳۰روزه بدون تماس خارجی */
+  /** از کش معتبر بدون تماس خارجی */
   cacheHits: number;
 }
 
@@ -452,7 +495,7 @@ function activityStatusFromCheck(r: SeoCheck, facts: SeoFacts | null | undefined
   return "failed";
 }
 
-export type SeoAttachMeta = Pick<SearchMeta, "jobId" | "requestId" | "searchDedupe" | "purpose"> & { phase5?: boolean; stageBudgetMs?: number; registry?: SeoToolRegistryState };
+export type SeoAttachMeta = Pick<SearchMeta, "jobId" | "requestId" | "searchDedupe" | "purpose"> & { phase5?: boolean; stageBudgetMs?: number; registry?: SeoToolRegistryState; refresh?: boolean; deep?: boolean; reviewKey?: string; page?: number };
 
 export async function attachSeoFacts(deps: AppDeps, items: SeoFactItem[], signal?: AbortSignal, onProgress?: (done: number, total: number) => void, meta: SeoAttachMeta = {}): Promise<SeoRunResult> {
   const phase5 = meta.phase5 ?? (await readSetting(deps.db, "discovery.seoPhase5")) === true;
@@ -466,7 +509,7 @@ export async function attachSeoFacts(deps: AppDeps, items: SeoFactItem[], signal
   const rows: Row[] = await Promise.all(items.map(async (it, order) => ({
     it,
     order,
-    cached: await peekSeoCache(deps, it.domain),
+    cached: meta.refresh ? null : await peekSeoCache(deps, it.domain),
   })));
   rows.sort((a, b) => {
     const ac = a.cached?.status === "ok" ? 0 : 1;
@@ -509,7 +552,7 @@ export async function attachSeoFacts(deps: AppDeps, items: SeoFactItem[], signal
       };
       it.setStatus?.("queued");
 
-      if (row.cached?.status === "ok" && row.cached.facts && (meta.purpose !== "discovery_backlink" || row.cached.facts.referringHosts != null)) {
+      if (row.cached?.status === "ok" && row.cached.facts && (meta.purpose !== "discovery_backlink" || row.cached.facts.coverage && row.cached.facts.referringHosts != null)) {
         finishCached(row);
         const dom = it.domain ? normalizeDomain(it.domain) : null;
         if (dom) appliedFacts.set(dom, { it, facts: row.cached.facts });

@@ -128,6 +128,11 @@ describe.skipIf(!url)("smart discovery full run (mock provider)", () => {
         const organic = [
           { link: `https://www.khabaronline.ir/news/article?to=${encodeURIComponent(target)}`, title: `لینک به ${target}` },
         ];
+        if (target === "rg-smart-extra.ir") {
+          organic.push({link:"https://www.khabaronline.ir/news/article?to=rg-smart-extra.ir&utm_source=news",title:"تکراری"});
+          if (JSON.parse(String(init?.body)).page === 2)
+            organic.push({link:"https://www.khabaronline.ir/news/second?to=rg-smart-extra.ir",title:"انتشار دوم"});
+        }
         return Response.json({ organic });
       }
       if (u.startsWith("http")) {
@@ -165,12 +170,9 @@ describe.skipIf(!url)("smart discovery full run (mock provider)", () => {
     const progressSpy = vi.spyOn(ProgressTracker.prototype, "recordFinalized");
     const seo = await import("../scoring/seo");
     const attach = seo.attachSeoFacts;
-    const checkpoints: string[] = [];
+
     const evidenceSpy = vi.spyOn(seo, "attachSeoFacts").mockImplementation(async (deps, items, signal, progress, meta) => {
       const result = await attach(deps, items, signal, progress, { ...meta, stageBudgetMs: 1 });
-      // Inspect the DB before the runner can rescore or write the final batch.
-      const saved = await db.select().from(discoveryCandidates).where(eq(discoveryCandidates.jobId, meta!.jobId!));
-      for (const row of saved) if ((row.facts as {seo?: {referringHosts?: number}})?.seo?.referringHosts != null) checkpoints.push(row.domain);
       return result;
     });
     const maxResults = 7;
@@ -215,12 +217,12 @@ describe.skipIf(!url)("smart discovery full run (mock provider)", () => {
     const domains = new Set(candidates.map((c) => c.domain));
     expect(domains.size).toBe(saved);
     expect(saved).toBe(7);
-    expect(new Set(checkpoints)).toEqual(domains);
+    expect(await db.execute(sql`select * from offpage_tasks`)).toHaveLength(0);
     expect(publisherAttempts).toBeGreaterThan(saved);
     expect((state?.job as { progress: { stages: { seo: { outcome: string } } } }).progress.stages.seo.outcome).toBe("complete");
     expect(progressSpy.mock.calls.filter(([rows]) => rows.length).map(([rows]) => rows.length)).toEqual(Array(7).fill(1));
     expect(new Set(evidenceSpy.mock.calls.flatMap(([, items]) => items.map((it) => it.domain)))).toEqual(domains);
-    expect(progressSpy.mock.invocationCallOrder.at(-1)).toBeLessThan(evidenceSpy.mock.invocationCallOrder[0]!);
+    expect(progressSpy.mock.invocationCallOrder[0]).toBeLessThan(evidenceSpy.mock.invocationCallOrder[0]!);
     progressSpy.mockRestore();
     evidenceSpy.mockRestore();
 
@@ -228,6 +230,8 @@ describe.skipIf(!url)("smart discovery full run (mock provider)", () => {
     for (const row of rows) {
       const facts = row.facts as { seoAnalysis?: { status?: string; google?: unknown; analyzedAt?: string }; enrichment?: unknown; siteText?: string } | null;
       expect(row.facts).toHaveProperty("seo.referringHosts");
+      expect(row.facts).toHaveProperty("seo.scan.status", "done");
+      expect(row.facts).toHaveProperty("seo.coverage.partial", false);
       expect(row.breakdown).toContainEqual(expect.objectContaining({ kind: "seo_activity", value: expect.any(Number) }));
       expect(facts?.seoAnalysis?.google).toBeFalsy();
       expect(facts?.seoAnalysis?.analyzedAt).toBeFalsy();
@@ -350,4 +354,58 @@ describe.skipIf(!url)("smart discovery full run (mock provider)", () => {
     if (additional === 50) expect(resume.status).toBe(409);
     else expect(await json(resume)).toMatchObject({ gapRemaining: 30, resultCount: 30 });
   }, 190_000);
+
+  async function fixtureJob() {
+    const { id } = await json(await req("/api/requests", {method:"POST",cookie:admin,
+      body:{title:"مبلمان اداری",kind:"goods"}}));
+    const [job] = await db.insert(discoveryJobs).values({requestId:Number(id),query:"مبلمان",status:"done"}).returning();
+    return job;
+  }
+
+  it("requires confirmation and counts distinct publications from one host on deep review", async () => {
+    const job = await fixtureJob();
+    const [candidate] = await db.insert(discoveryCandidates).values({
+      jobId:job.id,requestId:job.requestId,domain:"rg-smart-extra.ir",name:"نمونه",source:"google"
+    }).returning();
+    const path = `/api/discovery/${job.requestId}/candidates/${candidate.id}/offpage-review`;
+    expect((await req(path,{method:"POST",cookie:admin,body:{deep:true}})).status).toBe(400);
+    expect((await req(path,{method:"POST",cookie:admin,body:{deep:true,confirmed:true}})).status).toBe(202);
+    await vi.waitFor(async () => {
+      const [row] = await db.select().from(discoveryCandidates).where(eq(discoveryCandidates.id,candidate.id));
+      expect(row.facts).toMatchObject({seo:{scan:{status:"done"},coverage:{deep:true},reportageHosts:1, referringHosts:1}});
+      expect(row.facts).toHaveProperty("seo.samples.length",2);
+    }, {timeout:10000});
+  },15000);
+
+  it("drains 200 durable tasks with bounded concurrency, including an expired lease", async () => {
+    const { kickOffpage, scheduleReview } = await import("./offpage-worker");
+    const seo = await import("../scoring/seo");
+    const job = await fixtureJob();
+    const created = await db.insert(discoveryCandidates).values(Array.from({length:200}, (_,i) => ({
+      jobId: job.id, requestId: job.requestId, name: "فروشگاه", domain: "load-"+i+".ir", source: "google",
+    }))).returning({id:discoveryCandidates.id});
+    let active = 0, peak = 0;
+    const spy = vi.spyOn(seo,"attachSeoFacts").mockImplementation(async (_,items) => {
+      active++;
+      peak = Math.max(peak,active);
+      await new Promise(resolve => setTimeout(resolve,10));
+      items[0].set({ referringHosts: 0, reportageHosts: 0 });
+      active--;
+      return {total:1, ok:1, failed:[], cacheHits:0, noSearch:false, budgetSkipped:0,cancelled:0,withSignal:0};
+    });
+    try {
+      await db.execute(sql`insert into offpage_tasks(candidate_id) select id from discovery_candidates where domain like 'load-%'`);
+      await db.execute(sql`update offpage_tasks set lease=gen_random_uuid(),ready_at=now()-interval '1 minute' where candidate_id=${created[0].id}`);
+      expect(await scheduleReview(deps,created[0].id,true)).toBe(false);
+      for (let i=0;i<300;i++) {
+        kickOffpage(deps);
+        await new Promise(resolve => setTimeout(resolve,50));
+        if (!(await db.execute(sql`select 1 from offpage_tasks limit 1`)).length) break;
+      }
+      expect(spy).toHaveBeenCalledTimes(200);
+      expect(peak).toBeLessThanOrEqual(8);
+      expect(peak).toBeGreaterThan(1);
+      expect(await db.execute(sql`select id from discovery_candidates where domain like 'load-%' and facts#>>'{seo,scan,status}'='done'`)).toHaveLength(200);
+    } finally { spy.mockRestore(); }
+  },30000);
 });
