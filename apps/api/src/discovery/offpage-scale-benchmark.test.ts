@@ -31,7 +31,7 @@ function benchSiteCount(n: number, workers: number) {
   };
 }
 
-describe("offpage scale benchmark (mock provider)", () => {
+describe("offpage scale capacity model (analytic only — not execution benchmark)", () => {
   for (const n of [15, 40, 80, 200] as const) {
     for (const workers of [4, 8, 12] as const) {
       it(`${n} sites × ${workers} workers`, () => {

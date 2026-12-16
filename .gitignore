@@ -15,3 +15,4 @@ ux-audit-out/
 apps/api/scratch/phase7-*
 apps/api/scratch/prodlike-config.json
 /tmp/phase7-secrets.env
+qa-artifacts/

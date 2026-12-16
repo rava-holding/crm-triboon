@@ -147,7 +147,7 @@ export function kickOffpage(deps: AppDeps) {
   if (pumps.has(deps)) return;
   pumps.add(deps);
   void (async () => {
-    const capacity = Number(await readSetting(deps.db, "discovery.offpageWorkers"));
+    const capacity = Math.max(1, Math.min(32, Number(await readSetting(deps.db, "discovery.offpageWorkers")) || 4));
     for (let i = 0; i < capacity; i++) {
       const task = await claim(deps, capacity);
       if (!task) return;
