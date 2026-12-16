@@ -46,6 +46,7 @@ import { OpsHistoryChart } from "./OpsHistoryChart";
 import { PARTS } from "../SeoAnalysisDialog";
 import { SeoAnalysisButton } from "../SeoAnalysisButton";
 import { ProfessionalSalesBriefPanel } from "../ProfessionalSalesBriefPanel";
+import { OffpageProvidersPanel } from "../OffpageProvidersPanel";
 import type { SeoBrokenLinkCheckField, SeoOpenPageScoreField, SeoAnalysisReport, SeoFacts, SeoPanelAiReview, SmartSalesRecommendation, BreakdownItem, SupplierDataSource, SupplierEvidenceReview, CompanyProfileDto, CandidateOrigin } from "@triboon/shared";
 
 export type WebCandidateView = {
@@ -542,6 +543,7 @@ export function SeoTab({ web, requestId }: { web: WebCandidateView; requestId?: 
                           {" "}{faNum(web.seoFacts.coverage.pages)} صفحه خوانده شد
                         </p>
                       )}
+                      <OffpageReportExtras facts={web.seoFacts} />
                     </div>
                   )}
                   {state.open_page_score?.status === "done" && <OpenPageScorePanel field={web.openPageScore} autoOnly />}
@@ -584,6 +586,52 @@ export function SeoTab({ web, requestId }: { web: WebCandidateView; requestId?: 
 function relTypeLabel(rel?: string) {
   const m: Record<string, string> = { followed: "دنبال‌شونده", nofollow: "nofollow", sponsored: "اسپانسرد", ugc: "UGC" };
   return rel ? m[rel] ?? rel : "نامشخص";
+}
+
+/** جزئیات گزارش off-page که در DB هست ولی در خلاصهٔ بالا جا نمی‌شود */
+function OffpageReportExtras({ facts }: { facts?: SeoFacts | null }) {
+  if (!facts) return null;
+  const inferred = facts.seoEvidence?.inferredNotes ?? [];
+  const documented = (facts.samples?.length ?? 0) === 0 ? (facts.seoEvidence?.documentedNotes ?? []) : [];
+  const cov = facts.coverage;
+  const providers = facts.offpageProviders && Object.keys(facts.offpageProviders).length > 0;
+  const hasBody = inferred.length > 0 || documented.length > 0 || providers
+    || cov?.truncated || (cov?.failed ?? 0) > 0;
+  if (!hasBody) return null;
+  return (
+    <div className="space-y-3 border-t border-navy/8 pt-3">
+      {cov?.truncated && (
+        <p className="text-[11px] font-bold leading-5 text-gold-deep">
+          به سقف جست‌وجو یا تعداد صفحهٔ این مرحله رسید؛ برای پوشش بیشتر از «به‌روزرسانی شواهد» استفاده کنید.
+        </p>
+      )}
+      {(cov?.failed ?? 0) > 0 && (
+        <p className="text-[11px] font-medium text-mist">
+          {faNum(cov!.failed!)} مورد از جست‌وجو یا خواندن صفحه ناموفق بود.
+        </p>
+      )}
+      {documented.length > 0 && (
+        <div>
+          <h5 className="text-[11px] font-extrabold text-navy-deep">یادداشت‌های ثبت‌شده در گزارش</h5>
+          <ul className="mt-2 space-y-1.5 text-[11px] font-bold leading-5 text-navy/85">
+            {documented.map((n) => <li key={n}>{n}</li>)}
+          </ul>
+        </div>
+      )}
+      {inferred.length > 0 && (
+        <div>
+          <h5 className="text-[11px] font-extrabold text-navy-deep">نتایج جست‌وجو بدون لینک تأییدشده</h5>
+          <p className="mt-1 text-[10.5px] font-medium leading-5 text-mist">
+            از جست‌وجو یا خواندن صفحه آمده‌اند؛ لینک مستقیم به دامنه در متن اصلی تأیید نشده است.
+          </p>
+          <ul className="mt-2 space-y-1.5 text-[11px] font-bold leading-5 text-vio/90">
+            {inferred.map((n) => <li key={n}>↪ {n}</li>)}
+          </ul>
+        </div>
+      )}
+      {providers ? <OffpageProvidersPanel facts={facts} /> : null}
+    </div>
+  );
 }
 
 function BacklinkBlock({ web, compact }: { web: WebCandidateView; compact?: boolean }) {
