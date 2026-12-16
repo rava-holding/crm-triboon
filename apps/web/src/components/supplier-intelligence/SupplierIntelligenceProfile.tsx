@@ -1,4 +1,3 @@
-import { OffpageProvidersPanel } from "../OffpageProvidersPanel";
 import { retryParts, sectionIssue } from "../analysisFeedback";
 import { useId, useState, type ReactNode } from "react";
 import { BarChart3, Building2, ChevronDown, ExternalLink, FileText, Gauge, History, X } from "lucide-react";
@@ -23,7 +22,6 @@ import {
   shouldShowCrmTriboonPending,
   seoActivityStatusFromLegacy,
   offpageSeoUiState,
-  offpageScanEffectiveStatus,
   offpageScanNeedsUserRetry,
   type DiscoverySupplierContextDto,
   type ProfessionalSalesBrief,
@@ -41,7 +39,6 @@ import { ExternalReview } from "./ExternalReview";
 import { CompanyProfile, StartResearch } from "../CompanyProfile";
 import { SeoAnalysisPanel, BrokenLinkCheckPanel, OpenPageScorePanel } from "../SeoAnalysisPanel";
 import { SeoDiscoveryScoreExplain } from "../SeoDiscoveryScoreExplain";
-import { SmartSalesPanel } from "../SmartSalesPanel";
 import { DiscoverySupplierInsights } from "../DiscoverySupplierInsights";
 import { SourceLogo } from "../SourceLogos";
 import { SupplierScoreTriplet } from "./SupplierScoreTriplet";
@@ -261,7 +258,7 @@ export function SupplierIntelligenceProfile({
 
       <div key={tab} role="tabpanel" id={`${tabListId}-panel`} aria-labelledby={`${tabListId}-${tab}`} tabIndex={0}
         className="scroll-thin min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain bg-ink-2 p-3 text-[13px] leading-6 [overflow-wrap:anywhere] focus-visible:outline-offset-[-3px] sm:p-5">
-        {tab === "summary" && <SummaryTab kind={kind} web={web} internal={internal} bd={bd} features={features} requestId={requestId} crmDiscovery={crmDiscovery} />}
+        {tab === "summary" && <SummaryTab kind={kind} web={web} internal={internal} bd={bd} requestId={requestId} crmDiscovery={crmDiscovery} />}
         {tab === "seo" && web && (
           <SeoTab web={web} requestId={requestId} />
         )}
@@ -333,7 +330,6 @@ function SummaryTab({
   web,
   internal,
   bd,
-  features,
   requestId,
   crmDiscovery,
 }: {
@@ -341,11 +337,11 @@ function SummaryTab({
   web?: WebCandidateView;
   internal?: InternalCandidateView;
   bd: BreakdownItem[] | null;
-  features?: { seoInsightsPhase3?: boolean };
   requestId?: number;
   crmDiscovery?: boolean;
 }) {
-  const weak = listUnverifiedOrWeakFindings(bd, kind === "web" ? web?.evidenceReview : undefined);
+  const bdForSummary = bd?.filter((b) => b.kind !== "seo_activity") ?? null;
+  const weak = listUnverifiedOrWeakFindings(bdForSummary, kind === "web" ? web?.evidenceReview : undefined);
 
   return (
     <>
@@ -371,15 +367,6 @@ function SummaryTab({
         </ProfileSection>
       )}
       {internal && <InternalOverview item={internal} showProfile={!web} />}
-
-      {crmDiscovery && web && requestId && (
-        <ProfileSection title="تحلیل سئو">
-          <SeoAnalysisButton sections={web.seoSections ?? {}} seoFacts={web.seoFacts} requestId={requestId} candidateId={web.id} name={web.name} domain={web.domain}
-            externalDone={offpageExternalSeoSettled(web.seoFacts, web.seoSections) && !retryParts(web.seoSections ?? {}, web.seoFacts).includes("off_page")}
-            offpageScanBusy={(() => { const s = offpageScanEffectiveStatus(web.seoFacts, web.seoSections) ?? web.seoFacts?.scan?.status; return s === "queued" || s === "running"; })()}
-            analyzedAt={web.seoAnalysis?.analyzedAt} />
-        </ProfileSection>
-      )}
 
       {web && (web.foundBy?.length || web.evidence) && (
         <ProfileSection title="چرا پیشنهاد شده؟" tone="success">
@@ -426,21 +413,18 @@ function SummaryTab({
         </CollapsibleBlock>
       )}
 
-      {kind === "web" && web?.smartSalesRecommendation && features?.seoInsightsPhase3 && (
-        <CollapsibleBlock title="خدمات پیشنهادی" hint={web.smartSalesRecommendation.primaryService}>
-          <SmartSalesPanel rec={web.smartSalesRecommendation} />
-        </CollapsibleBlock>
-      )}
-
-      {kind === "web" && (web?.dataSources?.filter((d) => d.present).length ?? 0) > 0 && (
-        <CollapsibleBlock title="منابع دادهٔ امتیاز" hint={`${faNum(web!.dataSources!.filter((d) => d.present).length)} مورد`}>
+      {kind === "web" && (() => {
+        const sources = web?.dataSources?.filter((d) => d.present && d.id !== "seo_check") ?? [];
+        return sources.length > 0 ? (
+        <CollapsibleBlock title="منابع دادهٔ امتیاز" hint={`${faNum(sources.length)} مورد`}>
           <div className="flex flex-wrap gap-1.5">
-            {web!.dataSources!.filter((d) => d.present).map((d) => (
+            {sources.map((d) => (
               <Chip key={d.id} tone={d.id === "ai_scoring" ? "vio" : "mist"}>{d.label}</Chip>
             ))}
           </div>
         </CollapsibleBlock>
-      )}
+        ) : null;
+      })()}
       {kind === "web" && web?.agentLog && (
         <details className="rounded-xl border border-navy/8 bg-surface/40 p-3 text-xs font-bold text-navy">
           <summary className="cursor-pointer font-black text-mist">لاگ ایجنت کشف (جزئیات فنی)</summary>
@@ -515,7 +499,7 @@ export function SeoTab({ web, requestId }: { web: WebCandidateView; requestId?: 
                       <span className="cursor-help text-xs font-black text-vio">امتیاز {faNum(grades[part]!)} از ۱۰۰</span>
                     </HoverTip>
                   )}
-                  <span className={`rounded-full px-2 py-1 text-[11px] font-bold ${offUi ? OFFPAGE_TONE[offUi.tone] ?? OFFPAGE_TONE.grey : complete ? "bg-growth/10 text-growth-deep" : failed ? "bg-gold/10 text-gold-deep" : "bg-surface text-mist"}`}>
+                  <span className={`rounded-full px-2 py-1 text-[11px] font-bold ${offUi ? (offUi.quality === "zero_verified" ? "bg-surface/80 text-navy-deep" : OFFPAGE_TONE[offUi.tone] ?? OFFPAGE_TONE.grey) : complete ? "bg-growth/10 text-growth-deep" : failed ? "bg-gold/10 text-gold-deep" : "bg-surface text-mist"}`}>
                     {offUi ? offUi.headline : complete ? "✓ تکمیل شد" : done ? "گزارش جزئی" : failed ? "ناموفق" : "بدون گزارش"}
                   </span>
                 </div>
@@ -528,7 +512,7 @@ export function SeoTab({ web, requestId }: { web: WebCandidateView; requestId?: 
               <ExternalReview web={web} requestId={requestId} />
             )}
             {part === "off_page" && linksMeasured && !linksEvident && offUi?.quality === "zero_verified" && (
-              <p className="mt-2 text-xs font-bold text-gold-deep">امتیاز عددی نمایش داده نمی‌شود چون هیچ لینک یا رپورتاژی تأیید نشده است.</p>
+              <p className="mt-2 text-xs font-medium text-navy-deep">امتیاز عددی نمایش داده نمی‌شود چون هیچ لینک یا رپورتاژی تأیید نشده است.</p>
             )}
             {done && (
               <div className="mt-3 space-y-3">
@@ -536,9 +520,6 @@ export function SeoTab({ web, requestId }: { web: WebCandidateView; requestId?: 
                   <span>{faNum(referringHosts!)} دامنهٔ ارجاع‌دهنده</span>
                   <span>{faNum(reportageHosts!)} دامنهٔ رپورتاژ</span>
                 </div> : part !== "off_page" ? <MetricBar label="بررسی‌های تکمیل‌شده" value={completed} max={results.length} /> : null}
-                {part === "off_page" && (web.seoFacts?.offpageProviders || external || state.backlink_evidence?.status === "done") && (
-                  <OffpageProvidersPanel facts={web.seoFacts} />
-                )}
                 {part === "off_page" && (external || state.backlink_evidence?.status === "done") && <>
                   {opr != null && !web.seoFacts?.offpageProviders && <MetricBar label="Open PageRank" value={opr} max={10} />}
                   {ahrefsDr != null && !web.seoFacts?.offpageProviders && <MetricBar label="Ahrefs DR" value={ahrefsDr} />}
