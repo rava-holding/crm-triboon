@@ -47,6 +47,7 @@ export interface SearchMeta {
   jobId?: number | null;
   excludeDomains?: string[];
   page?: number;
+  reviewKey?: string;
   /** dedupe در محدودهٔ همان job */
   searchDedupe?: JobSearchDedupe;
 }
@@ -108,7 +109,7 @@ export async function rawWebSearch(deps: AppDeps, q: string, signal?: AbortSigna
       await recordSearchResult(deps.db, provider, meta, q, false, { errorKind: c.kind, httpStatus: c.httpStatus, credits: 0 });
       throw signal.reason ?? new Error("لغو شد");
     }
-    const reserveKey = attempt === 0 ? `provider|${dedupeKey}` : `provider|${dedupeKey}|retry`;
+    const reserveKey = `provider|${meta.reviewKey ? meta.reviewKey + "|" : ""}${dedupeKey}${attempt ? "|retry" : ""}`;
     let gate;
     try {
       gate = await assertPaidWebSearchAllowed(deps, {

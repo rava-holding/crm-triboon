@@ -40,11 +40,11 @@ describe("planned search credits", () => {
       openPageRankConfigured: false,
       analysisMode: "smart",
     });
-    expect(plan.discoveryBacklink).toBe(30);
+    expect(plan.discoveryBacklink).toBe(70);
     expect(plan.discovery).toBe(8);
-    expect(plan.retry).toBe(30);
+    expect(plan.retry).toBe(70);
     expect(plan.supplement).toBe(4);
-    expect(plan.serper).toBe(72);
+    expect(plan.serper).toBe(152);
   });
 
   it("fast mode does not invent serper credits", () => {

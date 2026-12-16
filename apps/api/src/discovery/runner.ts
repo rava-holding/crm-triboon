@@ -1,3 +1,4 @@
+import { kickOffpage } from "./offpage-worker";
 import { resolveStorefrontNames } from "./storefront";
 import { relevantOffer } from "./commercial";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
@@ -199,6 +200,7 @@ export type { DiscoveryJob };
 export function startDiscoveryWorker(deps: AppDeps, pollMs = 5_000): () => void {
   if (process.env.DISCOVERY_WORKER === "0") return () => undefined;
   const timer = setInterval(() => {
+    kickOffpage(deps);
     void reclaimStaleJobs(deps.db)
       .then(() => workOnce(deps))
       .then(() => import("./candidate-enrichment/runner").then((m) => m.reclaimStaleEnrichmentJobs(deps.db).then(() => m.kickEnrichmentWorker(deps))))
@@ -953,7 +955,7 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
       });
       const counts = { total: r.total, ok: r.ok, budgetSkipped: r.budgetSkipped, failedCount: r.failed.length };
       const seoOutcome = discoverySeoStageOutcome(counts);
-      const why = [...new Set(r.failed.map((f) => f.reason))].join("؛ ");
+      const why = [...new Set(r.failed.map(f => f.reason))].join("؛ ");
       lastDiscoverySeoPass = { at: new Date().toISOString(), ...counts };
       const seoDetail = formatDiscoverySeoStageDetail({
         ...counts,
@@ -1022,11 +1024,17 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
     const slice = list.slice(0, Math.min(cap, remaining));
     if (!slice.length) return { saved: 0, conflicts: 0, inserted: [] };
     try {
-      const rows = await db.insert(discoveryCandidates).values(slice.map(({ raw, score, reason, breakdown, facts: f }) => ({
+      const rows = await db.transaction(async tx => {
+      const created = await tx.insert(discoveryCandidates).values(slice.map(({ raw, score, reason, breakdown, facts: f }) => ({
         jobId, requestId, name: supplierBrand(raw.name, raw.domain, raw.evidence[0]), domain: raw.domain, city: raw.city ?? null, source: raw.sources.join("+"), evidence: raw.evidence[0]?.slice(0, 300) ?? null,
-        score, aiReason: reason, breakdown, facts: { ...f, evaluationInitial: { score, breakdown, at: new Date().toISOString() }, siteText: f.siteText ? f.siteText.slice(0, 12000) : null } as unknown as Record<string, unknown>,
+        score, aiReason: reason, breakdown, facts: { ...f, ...(smartMode ? { seo: { ...f.seo, scan: { status: "queued", deep: false } } } : {}), evaluationInitial: { score, breakdown, at: new Date().toISOString() }, siteText: f.siteText ? f.siteText.slice(0, 12000) : null } as unknown as Record<string, unknown>,
         existingSupplierId: raw.existingSupplierId ?? null,
-      }))).onConflictDoNothing().returning({ domain: discoveryCandidates.domain, name: discoveryCandidates.name });
+      }))).onConflictDoNothing().returning({ id: discoveryCandidates.id, domain: discoveryCandidates.domain, name: discoveryCandidates.name });
+      if (smartMode && created.length) await tx.execute(sql`insert into offpage_tasks(candidate_id)
+        values ${sql.join(created.map(r => sql`(${r.id})`),sql`,`)}`);
+      return created;
+      });
+      if (smartMode && rows.length) kickOffpage(deps);
       const accepted = new Map(rows.map((r) => [r.domain, r]));
       const inserted = slice.filter(({ raw }) => accepted.has(raw.domain));
       if (rows.length) {
@@ -1092,7 +1100,11 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
         score: t.score,
         aiReason: t.reason,
         breakdown: t.breakdown,
-        facts: facts as unknown as Record<string, unknown>,
+        facts: smartMode ? sql`${JSON.stringify(facts)}::jsonb ||
+          jsonb_build_object('seo', ${discoveryCandidates.facts}->'seo',
+            'seoNote', ${discoveryCandidates.facts}->'seoNote',
+            'seoActivityStatus', ${discoveryCandidates.facts}->'seoActivityStatus')`
+          : facts as unknown as Record<string, unknown>,
       }).where(and(eq(discoveryCandidates.jobId, jobId), eq(discoveryCandidates.domain, t.raw.domain)));
     }
   };
@@ -1668,6 +1680,19 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   if (smartMode && !savedCount) tracker.skip("seo", "سایت تازه‌ای برای بررسی نبود");
   if (smartMode && savedCount && !signal.aborted) {
     try {
+      tracker.start("seo", "بررسی مستقل رسانه‌ها و بک‌لینک‌ها");
+      // Briefly coalesce quick results for the discovery summary. Durable tasks
+      // continue independently after this window, even if discovery times out.
+      const until = Date.now() + 12000;
+      let pending = 0;
+      do {
+        const [count] = await db.execute<{n: number}>(sql`select count(*)::int as n from offpage_tasks t
+          join discovery_candidates c on c.id=t.candidate_id where c.job_id=${jobId}`);
+        pending = count.n;
+        if (!pending || signal.aborted) break;
+        kickOffpage(deps);
+        await new Promise(resolve => setTimeout(resolve, 250));
+      } while (Date.now() < until);
       const rows = await db.select().from(discoveryCandidates).where(eq(discoveryCandidates.jobId, jobId));
       const work = rows.map(row => {
         const facts = row.facts as unknown as import("@triboon/shared").CandidateFacts;
@@ -1677,33 +1702,17 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
         };
         return { raw, facts };
       });
-      tracker.start("seo", `بک‌لینک و رپورتاژ اولیه · ${faNum(work.length)} تأمین‌کننده`);
-      const [r] = await Promise.all([attachSeoFacts(deps, work.map((t) => ({
-        persist: async () => {
-          const patch = JSON.stringify({ seo: t.raw.seo, seoNote: t.raw.seoNote, seoActivityStatus: t.raw.seoActivityStatus });
-          await db.update(discoveryCandidates).set({
-            facts: sql`coalesce(${discoveryCandidates.facts}, '{}'::jsonb) || ${patch}::jsonb`,
-          }).where(and(eq(discoveryCandidates.jobId, jobId), eq(discoveryCandidates.domain, t.raw.domain),
-            sql`exists (select 1 from discovery_jobs where ${mine})`));
-        },
-        domain: t.raw.domain, name: t.raw.name,
-        set: (s) => { t.raw.seo = s; t.raw.seoNote = null; },
-        fail: (why) => { t.raw.seoNote = why; },
-        setStatus: (st) => { t.raw.seoActivityStatus = st; },
-      })), signal, (done, total) => tracker.step("seo", done, total, "جست‌وجوی رپورتاژ و بک‌لینک"), {
-        jobId, requestId, searchDedupe,
-        phase5: false,
-        purpose: "discovery_backlink",
-
-      }), resolveStorefrontNames(work.map(t => t.raw), signal)]);
-      const counts = { total: r.total, ok: r.ok, budgetSkipped: r.budgetSkipped, failedCount: r.failed.length, cacheHits: r.cacheHits, withSignal: r.withSignal };
+      await resolveStorefrontNames(work.map(t => t.raw), signal);
+      const ok = work.filter(t => t.facts.seo?.scan?.status === "done");
+      const failed = work.filter(t => ["partial", "failed"].includes(t.facts.seo?.scan?.status ?? ""));
+      const counts = { total: work.length, ok: ok.length, budgetSkipped: 0, failedCount: failed.length, cacheHits: 0,
+        withSignal: ok.filter(t => t.facts.seo?.referringHosts).length };
       if (signal.aborted) throw signal.reason;
       const seoOutcome = discoverySeoStageOutcome(counts);
-      const why = [...new Set(r.failed.map((f) => f.reason))].join("؛ ");
       lastDiscoverySeoPass = { at: new Date().toISOString(), ...counts };
       const seoDetail = formatDiscoverySeoStageDetail({
         ...counts,
-        failedReasons: r.failed.map((f) => f.reason),
+        failedReasons: failed.map(t => t.facts.seoNote || "گزارش ناقص"),
       });
       const rescored = rankAll(cfg, work.map(t => t.raw), work.map(t => ({
         ...t.facts, seo: t.raw.seo, seoNote: t.raw.seoNote, seoActivityStatus: t.raw.seoActivityStatus,
@@ -1716,14 +1725,9 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
       }
       await refreshSavedRows(rescored, rescored.length);
       tracker.top(rescored.slice(0, 3).map(({ raw, score }) => ({ name: raw.name, domain: raw.domain, score })));
-      if (r.noSearch) tracker.skip("seo", "جست‌وجوی وب در تنظیمات فعال نیست؛ رپورتاژ بررسی نشد");
+      if (pending) tracker.finish("seo", `بررسی ${faNum(pending)} سایت در پس‌زمینه ادامه دارد. گزارش هر سایت در کارت آن به‌روز می‌شود.`, { outcome: "partial" });
       else if (!counts.ok) tracker.fail("seo", seoDetail);
-      else {
-        for (const reason of [...new Set(r.failed.map((f) => f.reason))]) tracker.note(`خطای سرویس: ${reason}`, "seo");
-        tracker.finish("seo", seoDetail, { outcome: seoOutcome });
-      }
-      if (r.failed.length) log(`بک‌لینک اولیه: ${faNum(r.failed.length)} از ${faNum(r.total)} فروشگاه خطای سرویس داشت (${why})`);
-      if (r.budgetSkipped) log(`بک‌لینک: ${faNum(r.budgetSkipped)} فروشگاه به‌خاطر اتمام بودجه شروع نشد`);
+      else tracker.finish("seo", seoDetail, { outcome: seoOutcome });
     } catch (e) {
       if (signal.aborted) throw signal.reason;
       tracker.fail("seo", "بررسی بک‌لینک و رپورتاژ کامل نشد");
@@ -1868,11 +1872,17 @@ export async function savePartialOnDeadline(
   ctx.log(discoveryUserMessage(ctx.e, { partialSaved: true }));
   const existing = new Set((await savedForJob(db, ctx.jobId)).map((r) => r.domain));
   const pending = ranked.filter((r) => !existing.has(r.raw.domain)).slice(0, Math.max(0, ctx.cfg.maxResults - existing.size));
-  if (pending.length) await db.insert(discoveryCandidates).values(pending.map(({ raw, score, reason, breakdown, facts: f }) => ({
+  const smart = isSmartDiscoveryAnalysisMode(ctx.cfg.discoveryRun?.analysisMode ?? ctx.cfg.discoveryRun?.analysisExecution?.mode);
+  if (pending.length) await db.transaction(async tx => {
+    const created = await tx.insert(discoveryCandidates).values(pending.map(({ raw, score, reason, breakdown, facts: f }) => ({
     jobId: ctx.jobId, requestId: ctx.requestId, name: raw.name.slice(0, 200), domain: raw.domain, city: raw.city ?? null, source: raw.sources.join("+"), evidence: raw.evidence[0]?.slice(0, 300) ?? null,
-    score, aiReason: reason, breakdown, facts: { ...f, siteText: f.siteText ? f.siteText.slice(0, 12000) : null, partialRun: true } as unknown as Record<string, unknown>,
+    score, aiReason: reason, breakdown, facts: { ...f, siteText: f.siteText ? f.siteText.slice(0, 12000) : null, partialRun: true, ...(smart ? { seo: { ...f.seo, scan: { status: "queued", deep: false } } } : {}) } as unknown as Record<string, unknown>,
     existingSupplierId: raw.existingSupplierId ?? null,
-  }))).onConflictDoNothing();
+  }))).onConflictDoNothing().returning({ id: discoveryCandidates.id });
+    if (smart && created.length) await tx.execute(sql`insert into offpage_tasks(candidate_id)
+      values ${sql.join(created.map(r => sql`(${r.id})`),sql`,`)}`);
+  });
+  if (smart && pending.length) kickOffpage(deps);
   const saved = ctx.tracker.recordFinalized(await savedForJob(db, ctx.jobId), ctx.cfg.maxResults);
   ctx.tracker.outcome({
     requested: ctx.cfg.maxResults,

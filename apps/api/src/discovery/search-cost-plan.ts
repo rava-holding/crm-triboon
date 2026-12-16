@@ -7,7 +7,7 @@ export const OFFPAGE_INITIAL_QUERIES = 3;
 export interface PlannedSearchCredits {
   /** عبارت‌های کشف وقتی منبع گوگل روشن است */
   discovery: number;
-  /** بک‌لینک اولیهٔ کشف هوشمند (۳ جست‌وجو برای هر فینالیست در صورت نبود کش) */
+  /** بک‌لینک اولیهٔ کشف هوشمند (۳ جست‌وجوی پایه و حداکثر ۴ جست‌وجوی تکمیلی) */
   discoveryBacklink: number;
   offpage: number;
   visibility: number;
@@ -39,7 +39,7 @@ export function plannedSearchCredits(input: {
   const exec = input.includeAutomaticSeo ? input.exec : null;
   const discovery = input.googleSource ? Math.max(0, Math.floor(input.googlePhrases)) : 0;
   const smart = (input.analysisMode ?? input.exec?.mode) === "smart";
-  const discoveryBacklink = smart ? maxResults * OFFPAGE_INITIAL_QUERIES : 0;
+  const discoveryBacklink = smart ? maxResults * (OFFPAGE_INITIAL_QUERIES + 4) : 0;
   const seoN = exec && exec.seoCheckTop > 0 ? Math.min(maxResults, exec.seoCheckTop) : 0;
   const insightN = exec && exec.insightsTarget > 0 ? Math.min(maxResults, exec.insightsTarget) : 0;
   const offpageBase = exec && exec.offpageInitialQueries > 0 && seoN > 0 ? seoN * OFFPAGE_INITIAL_QUERIES : 0;
