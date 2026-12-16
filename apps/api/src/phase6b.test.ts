@@ -87,10 +87,31 @@ describe.skipIf(!url)("performance reports", () => {
     expect((await call("/reports/performance?range=custom&from=2026-10-26", { cookie: mgr })).status).toBe(400);
   });
 
-  it("scopes specialists to themselves, lets finance see everyone, and blocks group companies", async () => {
-    const mine = await report("range=week&at=2026-10-28", sara);
-    expect(mine.users.map((u: any) => u.userId)).toEqual([saraId]);
-    expect((await report(`range=week&at=2026-10-28&userId=${aliId}`, sara)).users.map((u: any) => u.userId)).toEqual([saraId]); // userId دیگران نادیده گرفته می‌شود
+  it("keeps activity, funnel, totals and supplier deals personal", async () => {
+    for (const [cookie, calls, count, amount, active] of [[sara, 3, 2, 15_000_000, 1], [ali, 1, 1, 7_000_000, 0]] as const) {
+      const dash = await json(await call("/dashboard", { cookie }));
+      expect(dash.activity.filter((a: any) => a.kind === "call")).toHaveLength(calls);
+      expect(dash.activity.filter((a: any) => a.kind === "deal")).toHaveLength(count);
+      expect(dash.funnel.map((f: any) => f.n)).toEqual([active, active, 0, count]);
+      const list = await json(await call(`/deals?specialistId=${aliId}`, { cookie }));
+      expect(list).toMatchObject({ total: count, totalAmount: amount, specialists: [] });
+      expect(list.items).toHaveLength(count);
+      expect(list.items.every((d: any) => d.specialistId === (cookie === sara ? saraId : aliId))).toBe(true);
+    }
+  });
+
+  it("protects deal details in lead and credit views without hiding supplier balances", async () => {
+    const [lead] = await db.execute<{ id: string; supplier_id: string }>(sql`select id, supplier_id from leads where owner_id = ${saraId}`);
+    await db.execute(sql`update deals set lead_id = ${lead.id} where specialist_id = ${saraId}`);
+    expect((await json(await call(`/leads/${lead.id}`, { cookie: ali }))).deals).toEqual([]);
+    expect((await json(await call(`/leads/${lead.id}`, { cookie: sara }))).deals).toHaveLength(2);
+    const ledger = await json(await call(`/credits/ledger?supplierId=${lead.supplier_id}`, { cookie: ali }));
+    expect(ledger).toMatchObject([{ amount: 7_000_000 }]);
+    expect(await json(await call(`/credits?supplierId=${lead.supplier_id}`, { cookie: ali }))).toMatchObject([{ balance: 22_000_000 }]);
+  });
+
+  it("blocks specialists and group companies while preserving finance access", async () => {
+    expect((await call("/reports/performance", { cookie: sara })).status).toBe(403);
     expect((await report("range=week&at=2026-10-28", fin)).users.length).toBeGreaterThan(2);
     expect((await call("/reports/performance", { cookie: org })).status).toBe(403);
     const one = await report(`range=week&at=2026-10-28&userId=${aliId}`);

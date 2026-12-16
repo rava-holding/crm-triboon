@@ -39,10 +39,13 @@ describe("rbac", () => {
     expect(can("manager", "settings.manage")).toBe(false);
     expect(can("manager", "settings.view")).toBe(true);
   });
-  it("hides dashboard from specialists and sends them to the call queue", () => {
-    expect(can("specialist", "dashboard.view")).toBe(false);
+  it("opens the personal dashboard and blocks financial permissions", () => {
+    expect(can("specialist", "dashboard.view")).toBe(true);
+    for (const perm of ["accounts.view", "accounts.manage", "reports.view", "commissions.view"] as const) {
+      expect(can("specialist", perm)).toBe(false);
+    }
     expect(can("manager", "dashboard.view")).toBe(true);
-    expect(homePath("specialist")).toBe("/calls");
+    expect(homePath("specialist")).toBe("/");
     expect(homePath("manager")).toBe("/");
   });
 });

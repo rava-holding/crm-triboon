@@ -50,10 +50,26 @@ describe.skipIf(!url)("commissions and settlements API", () => {
     const res = await call("/deals", { method: "POST", cookie: sara, body: { supplierId, dealDate: today, lines: [{ kind: "list_media", listKind: "reportage", amount: 10_000_000 }, { kind: "cash_received", amount: 2_000_000 }] } });
     expect(res.status).toBe(201);
     dealId = (await json(res)).id;
-    const entries = await json(await call(`/commissions/entries?period=${period}`, { cookie: sara }));
+    const entries = await json(await call(`/commissions/entries?period=${period}`, { cookie: fin }));
     const tri = entries.find((e: any) => e.payer === "triboon");
     expect(tri).toMatchObject({ base: 12_000_000, suggested: "200000.000", final: "200000.000", override: null });
     expect(tri.breakdown.map((b: any) => b.ruleLabel)).toEqual(["از لیست (غیردارایی)", "نقد، شارژ پنل و سایر (خارج از لیست)"]);
+  });
+
+  it("isolates specialist deals and dashboard even with a different specialist filter", async () => {
+    await db.insert(users).values({ username: "mina", name: "مینا", role: "specialist", passwordHash: await hashPassword("mina-pass-123") });
+    const cookie = await login("mina", "mina-pass-123");
+    for (const path of ["/accounts", "/reports/performance", "/commissions/periods", `/commissions/entries?period=${period}`, `/settlements?period=${period}`]) {
+      expect((await call(path, { cookie: sara })).status).toBe(403);
+    }
+    expect(await json(await call(`/deals?specialistId=${saraId}&supplierId=${supplierId}`, { cookie })))
+      .toMatchObject({ items: [], total: 0, totalAmount: 0, specialists: [] });
+    expect((await call(`/deals/${dealId}`, { cookie })).status).toBe(404);
+    expect((await call(`/deals/${dealId}`, { cookie, method: "PATCH", body: { note: "تغییر" } })).status).toBe(404);
+    expect((await call(`/deals/${dealId}/review`, { cookie, method: "POST", body: {} })).status).toBe(404);
+    expect((await call(`/deals/${dealId}`, { cookie: sara })).status).toBe(200);
+    expect(await json(await call("/dashboard", { cookie }))).toMatchObject({ kpis: { monthDeals: 0, monthDealsValue: 0 }, activity: [] });
+    expect(await json(await call("/dashboard", { cookie: sara }))).toMatchObject({ kpis: { monthDeals: 1, monthDealsValue: 12_000_000 } });
   });
 
   it("requires a reason for overrides, and the override replaces the suggestion", async () => {
@@ -69,10 +85,10 @@ describe.skipIf(!url)("commissions and settlements API", () => {
   });
 
   let settlementId: number;
-  it("generates a draft settlement and lets a specialist see only their own", async () => {
+  it("generates a draft settlement for finance", async () => {
     expect((await call("/settlements/generate", { method: "POST", cookie: sara, body: { period } })).status).toBe(403);
     expect(await json(await call("/settlements/generate", { method: "POST", cookie: fin, body: { period } }))).toEqual({ generated: 1, skipped: 0 });
-    const list = await json(await call(`/settlements?period=${period}`, { cookie: sara }));
+    const list = await json(await call(`/settlements?period=${period}`, { cookie: fin }));
     expect(list).toHaveLength(1);
     expect(list[0]).toMatchObject({ payee: "سارا", status: "draft", total: "200000.000", roundedTotal: 200_000 });
     settlementId = list[0].id;

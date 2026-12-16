@@ -98,6 +98,10 @@ export async function loadDeals(db: Db, where: ReturnType<typeof and> | undefine
   });
 }
 
+export function ownDeals(user: AppEnv["Variables"]["user"]) {
+  return user.role === "specialist" ? eq(deals.specialistId, user.id) : undefined;
+}
+
 export function dealRoutes(deps: AppDeps) {
   const { db } = deps;
   return new Hono<AppEnv>()
@@ -108,7 +112,7 @@ export function dealRoutes(deps: AppDeps) {
       const supplierId = c.req.query("supplierId");
       const page = Math.max(1, intParam(c.req.query("page")) ?? 1);
       if (supplierId && !isUuid(supplierId)) fail(400, "شناسهٔ تأمین‌کننده نامعتبر است");
-      const specialistId = c.req.query("specialistId");
+      const specialistId = c.var.user.role === "specialist" ? c.var.user.id : c.req.query("specialistId");
       if (specialistId && !isUuid(specialistId)) fail(400, "شناسهٔ کارشناس نامعتبر است");
       if (period && !/^\d{4}-\d{2}$/.test(period)) fail(400, "دوره باید مثل 1405-05 باشد");
       // جست‌وجو در نام یا دامنهٔ تأمین‌کننده
@@ -121,7 +125,7 @@ export function dealRoutes(deps: AppDeps) {
         from deals d where ${period ? sql`d.period = ${period}` : sql`true`} and ${supplierId ? sql`d.supplier_id = ${supplierId}` : sql`true`} and ${specialistId ? sql`d.specialist_id = ${specialistId}` : sql`true`}
           and ${bySupplier ? sql`d.supplier_id in ${bySupplier}` : sql`true`}`);
       // کارشناس‌هایی که توافق دارند، برای فیلتر صفحه (مالی به فهرست کاربران دسترسی ندارد)
-      const specialists = await db.execute<{ id: string; name: string }>(sql`select distinct u.id, u.name from deals d join users u on u.id = d.specialist_id order by u.name`);
+      const specialists = c.var.user.role === "specialist" ? [] : await db.execute<{ id: string; name: string }>(sql`select distinct u.id, u.name from deals d join users u on u.id = d.specialist_id order by u.name`);
       return c.json({ total: n, totalAmount: Number(amount), page, specialists: specialists.map((u) => ({ id: u.id, name: u.name })), items: await loadDeals(db, where, 50, (page - 1) * 50) });
     })
 
@@ -145,6 +149,7 @@ export function dealRoutes(deps: AppDeps) {
         left join organizations o on o.id = r.organization_id
         left join users u on u.id = l.owner_id
         where l.stage = 'won' and l.archived_at is null
+          and ${c.var.user.role === "specialist" ? sql`l.owner_id = ${c.var.user.id}` : sql`true`}
           and not exists (select 1 from deals d where d.lead_id = l.id)
         order by won_at asc`);
       const out: PendingDealDto[] = rows.map((r) => ({
@@ -167,7 +172,7 @@ export function dealRoutes(deps: AppDeps) {
 
     /** توافق‌های واردشده که نامشان با تأمین‌کننده دقیق تطبیق نخورده و هنوز بازبینی نشده‌اند. */
     .get("/review", requirePerm("deals.view"), async (c) => {
-      const where = and(eq(deals.source, "import"), inArray(deals.matchConfidence, ["name", "new"]), isNull(deals.reviewedAt));
+      const where = and(ownDeals(c.var.user), eq(deals.source, "import"), inArray(deals.matchConfidence, ["name", "new"]), isNull(deals.reviewedAt));
       return c.json(await loadDeals(db, where, 200, 0));
     })
 
@@ -176,7 +181,7 @@ export function dealRoutes(deps: AppDeps) {
       const id = c.req.param("id");
       if (!isUuid(id)) fail(404, "توافق پیدا نشد");
       const body = await parseBody(c, z.object({ supplierId: z.string().refine(isUuid, "شناسهٔ تأمین‌کننده نامعتبر است").optional() }));
-      const [deal] = await db.select().from(deals).where(eq(deals.id, id));
+      const [deal] = await db.select().from(deals).where(and(eq(deals.id, id), ownDeals(c.var.user)));
       if (!deal) fail(404, "توافق پیدا نشد");
       if (body.supplierId) {
         const [s] = await db.select({ id: suppliers.id }).from(suppliers).where(eq(suppliers.id, body.supplierId));
@@ -198,14 +203,14 @@ export function dealRoutes(deps: AppDeps) {
         }
         await audit(tx, { actorId: c.var.user.id, action: "review", entity: "deal", entityId: id, before: { supplierId: deal.supplierId }, after: body });
       });
-      const [after] = await loadDeals(db, eq(deals.id, id));
+      const [after] = await loadDeals(db, and(eq(deals.id, id), ownDeals(c.var.user)));
       return c.json(after);
     })
 
     .get("/:id", requirePerm("deals.view"), async (c) => {
       const id = c.req.param("id");
       if (!isUuid(id)) fail(404, "توافق پیدا نشد");
-      const [deal] = await loadDeals(db, eq(deals.id, id));
+      const [deal] = await loadDeals(db, and(eq(deals.id, id), ownDeals(c.var.user)));
       if (!deal) fail(404, "توافق پیدا نشد");
       return c.json(deal);
     })
@@ -223,9 +228,10 @@ export function dealRoutes(deps: AppDeps) {
       }
       const id = await db.transaction(async (tx) => {
         if (body.leadId) {
-          const [lead] = await tx.select({ stage: leads.stage, requestId: leads.requestId, archivedAt: leads.archivedAt, supplierId: leads.supplierId })
+          const [lead] = await tx.select({ ownerId: leads.ownerId, stage: leads.stage, requestId: leads.requestId, archivedAt: leads.archivedAt, supplierId: leads.supplierId })
             .from(leads).where(eq(leads.id, body.leadId)).for("update");
           if (!lead || lead.supplierId !== body.supplierId) fail(400, "سرنخ متعلق به این تأمین‌کننده نیست", { leadId: "نامعتبر" });
+          if (me.role === "specialist" && lead.stage === "won" && lead.ownerId !== me.id) fail(403, "این سرنخ به کارشناس دیگری واگذار شده است");
           if (lead.archivedAt) fail(409, "سرنخ از پایپ‌لاین خارج شده است");
         }
         const [deal] = await tx.insert(deals).values({
@@ -247,7 +253,7 @@ export function dealRoutes(deps: AppDeps) {
         await audit(tx, { actorId: me.id, action: "create", entity: "deal", entityId: deal.id, after: body });
         return deal.id;
       });
-      const [created] = await loadDeals(db, eq(deals.id, id));
+      const [created] = await loadDeals(db, and(eq(deals.id, id), ownDeals(c.var.user)));
       return c.json(created, 201);
     })
 
@@ -285,7 +291,7 @@ export function dealRoutes(deps: AppDeps) {
       if (!isUuid(id)) fail(404, "توافق پیدا نشد");
       const body = await parseBody(c, UpdateBody);
       await assertOrgs(db, body.recipientOrgIds);
-      const [before] = await loadDeals(db, eq(deals.id, id));
+      const [before] = await loadDeals(db, and(eq(deals.id, id), ownDeals(c.var.user)));
       if (!before) fail(404, "توافق پیدا نشد");
       await db.transaction(async (tx) => {
         await tx.update(deals).set({
@@ -310,7 +316,7 @@ export function dealRoutes(deps: AppDeps) {
         await syncDealEntries(tx, id);
         await audit(tx, { actorId: c.var.user.id, action: "update", entity: "deal", entityId: id, before, after: body });
       });
-      const [after] = await loadDeals(db, eq(deals.id, id));
+      const [after] = await loadDeals(db, and(eq(deals.id, id), ownDeals(c.var.user)));
       return c.json(after);
     });
 }

@@ -86,12 +86,17 @@ describe.skipIf(!url)("requests, discovery and pipeline API", () => {
     expect((await json(await call(`/requests/${reqId}/candidates`, { cookie: sara }))).map((c: any) => c.name)).toEqual(["bean.ir"]);
   });
 
-  it("moves leads on the board, requires a reason for lost and a deal for won", async () => {
+  it("moves leads on the board, requires a reason for lost and scopes pending won leads to their owner", async () => {
     const board = await json(await call(`/leads/board?requestId=${reqId}`, { cookie: sara }));
     expect(board.columns.queued.total).toBe(1);
     const lead = board.columns.queued.cards[0];
     const move = (body: unknown) => call(`/leads/${lead.id}`, { method: "PATCH", cookie: sara, body });
-    expect((await move({ stage: "won" })).status).toBe(400);
+    expect((await move({ stage: "won" })).status).toBe(200);
+    const pending = async () => json(await call("/deals/pending", { cookie: sara }));
+    await db.execute(sql`update leads set owner_id = (select id from users where username = 'admin') where id = ${lead.id}`);
+    expect(await pending()).toEqual([]);
+    await db.execute(sql`update leads set owner_id = (select id from users where username = 'sara') where id = ${lead.id}`);
+    expect(await pending()).toMatchObject([{ leadId: lead.id }]);
     expect((await move({ stage: "lost" })).status).toBe(400);
     expect((await move({ stage: "negotiating" })).status).toBe(200);
     expect((await json(await call(`/leads/${lead.id}`, { cookie: sara }))).stage).toBe("negotiating");
@@ -109,6 +114,8 @@ describe.skipIf(!url)("requests, discovery and pipeline API", () => {
     await db.execute(sql`insert into credit_ledger (supplier_id, kind, entry_type, amount, deal_id, occurred_on) values (${sid}, 'list_media', 'grant', 1000000, ${did}, '2026-08-01')`);
 
     const pending = await json(await call("/deals/review", { cookie: admin }));
+    expect(await json(await call("/deals/review", { cookie: sara }))).toEqual([]);
+    expect((await call(`/deals/${did}/review`, { method: "POST", cookie: sara, body: {} })).status).toBe(404);
     expect(pending.map((d: any) => d.id)).toEqual([did]);
     expect((await call(`/deals/${did}/review`, { method: "POST", cookie: org, body: {} })).status).toBe(403);
     const moved = await json(await call(`/deals/${did}/review`, { method: "POST", cookie: admin, body: { supplierId: real.id } }));

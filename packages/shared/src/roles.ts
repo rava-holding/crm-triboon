@@ -11,8 +11,7 @@ export const ROLE_LABELS: Record<Role, string> = {
 };
 
 export const PERMISSIONS = {
-  /** کارشناس فعلاً داشبورد ندارد؛ ورود مستقیم به صف تماس. */
-  "dashboard.view": ["admin", "manager", "finance"],
+  "dashboard.view": ["admin", "manager", "finance", "specialist"],
   "requests.create": ["admin", "manager", "specialist", "org_member"],
   "pipeline.work": ["admin", "manager", "specialist"],
   /** حذف دائم سرنخ از پایپ‌لاین (کارشناس فقط سرنخ بدون سابقه را می‌تواند حذف کند) */
@@ -24,10 +23,10 @@ export const PERMISSIONS = {
   /** ساخت و ویرایش پروفایل‌های امتیازدهی کشف */
   "discovery.configure": ["admin", "manager"],
   /** حساب فی‌مابین با طرف‌حساب‌ها: مشاهده، ثبت تعهد و استفاده، و ابطال/بستن/لینک اشتراک */
-  "accounts.view": ["admin", "manager", "finance", "specialist"],
-  "accounts.manage": ["admin", "manager", "specialist"],
+  "accounts.view": ["admin", "manager", "finance"],
+  "accounts.manage": ["admin", "manager"],
   "accounts.admin": ["admin", "manager"],
-  "reports.view": ["admin", "manager", "finance", "specialist"],
+  "reports.view": ["admin", "manager", "finance"],
   /** ساخت توکن شخصی API/MCP */
   "mcp.use": ["admin", "manager", "finance", "specialist"],
   "deals.view": ["admin", "manager", "finance", "specialist"],
@@ -35,7 +34,7 @@ export const PERMISSIONS = {
   "deals.delete": ["admin"],
   "deals.manage": ["admin", "manager", "specialist"],
   /** کمیسیون و تسویه: کارشناس فقط تسویهٔ خودش را می‌بیند (در API محدود می‌شود). */
-  "commissions.view": ["admin", "manager", "finance", "specialist"],
+  "commissions.view": ["admin", "manager", "finance"],
   "commissions.manage": ["admin", "manager", "finance"],
   "commissions.config": ["admin", "manager"],
   "commissions.approve.manager": ["admin", "manager"],

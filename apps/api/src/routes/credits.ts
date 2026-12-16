@@ -71,7 +71,9 @@ export function creditRoutes(deps: AppDeps) {
       if (!supplierId || !isUuid(supplierId)) fail(400, "supplierId الزامی است");
       const rows = await db.execute<{ id: string; kind: string; entry_type: string; amount: string; increases: boolean; occurred_on: string; note: string | null; deal_id: string | null }>(sql`
         select id, kind, entry_type, amount, increases, occurred_on::text, note, deal_id
-        from credit_ledger where supplier_id = ${supplierId} order by occurred_on desc, id desc limit 200`);
+        from credit_ledger where supplier_id = ${supplierId}
+          and ${c.var.user.role === "specialist" ? sql`(deal_id is null or exists (select 1 from deals d where d.id = credit_ledger.deal_id and d.specialist_id = ${c.var.user.id}))` : sql`true`}
+        order by occurred_on desc, id desc limit 200`);
       return c.json(rows.map((r) => ({ id: Number(r.id), kind: r.kind, entryType: r.entry_type, amount: Number(r.amount), increases: r.increases, occurredOn: r.occurred_on, note: r.note, dealId: r.deal_id })));
     });
 }
