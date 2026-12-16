@@ -4,6 +4,7 @@ import type { SeoAnalysisReport } from "./seo-analysis";
 import type { SeoDiscoveryScores } from "./seo-discovery-scores";
 import type { SeoBrokenLinkCheckField } from "./seo-broken-links";
 import type { SeoOpenPageScoreField } from "./seo-open-page-score";
+import { offpageCoverageIsMateriallyIncomplete, offpageScanSettledSuccessfully } from "./offpage-outcome";
 import type { SeoFacts } from "./scoring";
 import type { CompanyProfileDto } from "./types";
 import { brokenLinkCacheFresh } from "./seo-broken-links";
@@ -449,14 +450,17 @@ function assessSection(id: EnrichmentSectionId, ctx: EnrichmentContextInput): En
       const budgetSkipped = act === "budget_skipped" || (seoNote?.includes("بودجه") ?? false);
       const cached = seoCacheFresh(ctx.seoCheckCachedAt, now);
       const has = !!(seo && (seo.referringHosts != null || seo.reportageHosts != null || seo.samples?.length));
-      const complete = has && cached;
-      const stale = has && !cached;
+      const scanSettled = offpageScanSettledSuccessfully(seo?.scan, seo?.coverage);
+      const materialGap = scanSt === "failed"
+        || (scanSt === "partial" && offpageCoverageIsMateriallyIncomplete(seo?.coverage));
+      const complete = (has && cached) || (has && scanSettled);
+      const stale = has && !cached && !scanSettled;
       const canSearch = flags.webSearchConfigured || flags.reachEnabled;
       const jobRan = !!(pass && pass.total > 0);
-      const ranButThin = budgetSkipped || (!has && !!(seoNote || act || jobRan));
+      const ranButThin = budgetSkipped || (!has && materialGap && !!(seoNote || act || jobRan));
       return {
         ...base,
-        completeness: complete ? "complete" : stale ? "stale" : ranButThin || (jobRan && pass!.ok > 0 && !has) ? "incomplete" : seo ? "incomplete" : jobRan ? "incomplete" : "not_checked",
+        completeness: complete ? "complete" : stale ? "stale" : ranButThin || (jobRan && pass!.ok > 0 && !has) ? "incomplete" : seo && !scanSettled ? "incomplete" : seo && scanSettled ? "complete" : jobRan ? "incomplete" : "not_checked",
         source: has ? "facts" : ranButThin ? "facts" : cached ? "cache" : "none",
         costClass: canSearch ? "paid_api" : "unavailable",
         recoverableFromCache: complete,
@@ -471,7 +475,7 @@ function assessSection(id: EnrichmentSectionId, ctx: EnrichmentContextInput): En
         checkedAt: ctx.seoCheckCachedAt ?? null,
         note: budgetSkipped
           ? (seoNote ?? "بررسی بک‌لینک به‌خاطر بودجهٔ مرحله ناقص ماند")
-          : ranButThin && seoNote
+          : ranButThin && seoNote && materialGap
             ? seoNote
             : !canSearch
               ? "بدون جست‌وجوی وب/backlink اجرا نمی‌شود"

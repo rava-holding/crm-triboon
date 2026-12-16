@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { faNum, type SeoFacts } from "@triboon/shared";
-import { ArrowUpLeft, RefreshCw, Search, LoaderCircle } from "lucide-react";
+import { faNum, offpageCoverageIsMateriallyIncomplete, offpageScanNeedsUserRetry, type SeoFacts } from "@triboon/shared";
+import { ArrowUpLeft, RefreshCw, LoaderCircle } from "lucide-react";
 import { useConfirm } from "../ConfirmDialog";
 import { api } from "../../lib/api";
 import { useApp } from "../../lib/store";
@@ -52,23 +52,26 @@ export function ExternalReview({ web, requestId }: {web: WebCandidateView; reque
   const scan = f?.scan;
   const c = f?.coverage;
   const pending = scan?.status === "queued" || scan?.status === "running";
-  const issue = scan?.status === "failed" || scan?.status === "partial" || c?.partial || !!web.seoNote;
+  const issue = offpageScanNeedsUserRetry(scan, c)
+    || (c?.partial && offpageCoverageIsMateriallyIncomplete(c))
+    || !!(web.seoNote && offpageCoverageIsMateriallyIncomplete(c));
   const samples = [...(f?.samples ?? [])].sort((a,b) => (b.publicationDate ?? "").localeCompare(a.publicationDate ?? ""));
   const ads = samples.filter(s => s.type === "reportage");
   const dates = ads.map(s => Date.parse(s.publicationDate ?? "")).filter(t => Number.isFinite(t) && t <= Date.now());
   const recent = dates.filter(t => Date.now()-t <= 90*86400000).length;
   const probable = samples.filter(s => s.advertorialKind === "probable").length;
-  async function submit(deep: boolean) {
+  async function submit() {
     if (!requestId || pending || sending) return;
+    const retryOnly = offpageScanNeedsUserRetry(scan, c);
     if (!await confirm.yes({
-      title: deep ? "بررسی عمیق‌تر سئوی خارجی" : "به‌روزرسانی شواهد",
-      message: <>برای <bdi>{web.domain}</bdi> جست‌وجوی تازه انجام می‌شود. حداکثر {faNum(deep ? 10 : 7)} جست‌وجو پیش از تلاش مجدد ممکن است اعتبار مصرف کند. شواهد قبلی در دسترس می‌مانند.</>,
+      title: issue ? "تلاش مجدد سئوی خارجی" : "به‌روزرسانی شواهد",
+      message: <>برای <bdi>{web.domain}</bdi> جست‌وجوی کامل بک‌لینک و رپورتاژ انجام می‌شود (تا {faNum(10)} پرسش و خواندن بیشتر صفحات رسانه). شواهد قبلی حفظ می‌شوند.</>,
       confirmLabel: "تأیید و شروع",
     })) return;
     setSending(true);
     try {
       const result = await api<{reused:boolean}>(`/discovery/${requestId}/candidates/${web.id}/offpage-review`,
-        { method:"POST", body:{deep, confirmed:true} });
+        { method:"POST", body:{ deep: true, confirmed: true, retryOnly } });
       toast(result.reused ? "بررسی این سایت از قبل در صف است." : "بررسی سئوی خارجی به صف اضافه شد.", "info");
       await qc.invalidateQueries({queryKey:["discovery",requestId]});
     } catch (e) { toast(e instanceof Error ? e.message : "ثبت بررسی ناموفق بود.", "danger"); }
@@ -94,14 +97,16 @@ export function ExternalReview({ web, requestId }: {web: WebCandidateView; reque
         <p>{!samples.length && !issue && !pending ? "در منابع بررسی‌شده لینکی تأیید نشد." : "آمار محدود به شواهد بررسی‌شده است. تنها تاریخ‌های مشخص در بازهٔ ۹۰ روزه شمرده می‌شوند."}</p>
       </div>
     </>}
-    {samples.length > 0 && <details className="rounded-xl border border-navy/10"><summary className="cursor-pointer p-3 font-black text-navy-deep">مشاهدهٔ شواهد ({faNum(samples.length)})</summary>
+    {samples.length > 0 && <details className="group"><summary className="flex min-h-9 cursor-pointer list-none items-center gap-2 text-[12px] font-extrabold text-vio [&::-webkit-details-marker]:hidden">مشاهدهٔ شواهد ({faNum(samples.length)})</summary>
       <ul className="divide-y divide-navy/10">{samples.map(item => <Publication key={item.url} item={item}/>)}</ul></details>}
     {!!f?.previousSamples?.length && <details><summary className="cursor-pointer font-bold text-mist">شواهد قبلی خارج از شمارش فعلی ({faNum(f.previousSamples.length)})</summary>
       <ul>{f.previousSamples.map(item => <Publication key={item.url} item={item}/>)}</ul></details>}
-    {requestId && !pending && <div className="flex flex-wrap gap-2">
-      <button type="button" className="inline-flex items-center bg-vio/10 text-vio rounded-xl font-bold hover:bg-vio/20 min-h-10 gap-2 px-3" disabled={sending} onClick={() => void submit(true)}><Search size={15}/>بررسی عمیق‌تر</button>
-      <button type="button" className="inline-flex min-h-10 items-center gap-2 rounded-xl px-3 font-bold text-vio hover:bg-vio/10" disabled={sending}
-        onClick={() => void submit(false)}><RefreshCw size={14}/>{issue ? "تلاش مجدد" : "به‌روزرسانی شواهد"}</button>
-    </div>}
+    {requestId && !pending && (
+      <button type="button" className="inline-flex min-h-10 items-center gap-2 rounded-xl bg-vio/10 px-3 font-bold text-vio hover:bg-vio/20 disabled:opacity-60"
+        disabled={sending} onClick={() => void submit()}>
+        <RefreshCw size={14} className={sending ? "animate-spin motion-reduce:animate-none" : ""} />
+        {issue ? "تلاش مجدد" : "به‌روزرسانی شواهد"}
+      </button>
+    )}
   </div>;
 }

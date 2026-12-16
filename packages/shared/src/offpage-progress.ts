@@ -1,4 +1,5 @@
 import { faNum } from "./format";
+import { offpageCoverageIsMateriallyIncomplete } from "./offpage-outcome";
 import type { JobProgress } from "./progress";
 import type { SeoFacts } from "./scoring";
 
@@ -27,7 +28,8 @@ export function offpageSummary(rows: ScanRow[], jobId?: number) {
     if (!scan || seen.has(row.id) || (jobId != null && jobId !== row.jobId)) continue;
     seen.add(row.id);
     if (scan.status === "done") completed++;
-    else if (scan.status === "failed" || scan.status === "partial") issues.push(row.id);
+    else if (scan.status === "failed" || (scan.status === "partial" && offpageCoverageIsMateriallyIncomplete(row.seoFacts?.coverage))) issues.push(row.id);
+    else if (scan.status === "partial") completed++;
     else {
       pending.push(row.id);
       if (scan.status === "running") running++;

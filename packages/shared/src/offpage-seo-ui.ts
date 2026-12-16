@@ -1,3 +1,4 @@
+import { offpageCoverageIsMateriallyIncomplete } from "./offpage-outcome";
 import type { SeoFacts } from "./scoring";
 
 export type OffpageSeoUiTone =
@@ -21,9 +22,10 @@ export function offpageSeoUiState(facts?: SeoFacts | null, seoNote?: string | nu
   const scan = facts?.scan;
   const c = facts?.coverage;
   const hasEvidence = !!(facts?.samples?.length || (facts?.referringHosts ?? 0) > 0 || (facts?.reportageHosts ?? 0) > 0);
-  const searchFailed = c && c.queries > 0 && c.successful < c.queries && !hasEvidence;
+  const materiallyIncomplete = offpageCoverageIsMateriallyIncomplete(c);
+  const searchFailed = !!(c && c.queries > 0 && materiallyIncomplete && !hasEvidence);
   const zeroVerified = (scan?.status === "done" || scan?.status === "partial") && !hasEvidence
-    && c && c.queries > 0 && !searchFailed;
+    && c && c.queries > 0 && !materiallyIncomplete;
 
   if (!scan && !facts && !seoNote) {
     return { tone: "grey", headline: "در انتظار بررسی", operation: "queued", quality: "none" };
@@ -35,9 +37,9 @@ export function offpageSeoUiState(facts?: SeoFacts | null, seoNote?: string | nu
     return { tone: "grey", headline: scan.retryAt ? "در انتظار تلاش مجدد" : "در صف بررسی", operation: "queued", quality: hasEvidence ? "stale" : "none" };
   }
   if (scan?.status === "failed" && !hasEvidence) {
-    return { tone: "red", headline: "بررسی ناموفق", operation: "failed", quality: searchFailed ? "search_failed" : "failed" };
+    return { tone: "red", headline: "بررسی ناموفق", operation: "failed", quality: "search_failed" };
   }
-  if (searchFailed && !hasEvidence) {
+  if (searchFailed) {
     return { tone: "red", headline: "جست‌وجو ناموفق", operation: "failed", quality: "search_failed" };
   }
   if (zeroVerified) {
@@ -52,7 +54,7 @@ export function offpageSeoUiState(facts?: SeoFacts | null, seoNote?: string | nu
   if (deepDone) {
     return { tone: "green-deep", headline: "تحلیل عمیق تکمیل شد", operation: "done", quality: "deep_ok" };
   }
-  if (scan?.status === "partial" || c?.partial || seoNote) {
+  if ((scan?.status === "partial" && materiallyIncomplete) || (c?.partial && materiallyIncomplete) || (seoNote && materiallyIncomplete)) {
     if (hasEvidence) {
       return { tone: "yellow", headline: "بررسی انجام شد · پوشش محدود", operation: "partial", quality: "usable_limited" };
     }

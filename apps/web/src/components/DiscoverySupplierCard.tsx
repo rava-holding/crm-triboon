@@ -4,7 +4,7 @@ import { ThumbsDown, ThumbsUp } from "lucide-react";
 import { api } from "../lib/api";
 import { ArrowUpLeft, Ban, Building2, Check, History, EyeOff, ListChecks, Loader2, Mail, MapPin, Phone } from "lucide-react";
 import {
-  hasOffpageLinkEvidence, hasOffpageReviewCompleted, DISCOVERY_ORIGIN_CARD_LABEL, faNum, formatPhone, isDiscoveryCrmCard, normalizePhone, resolveNeedFitDisplay, TEHRAN_TZ, type DiscoverySupplierHistorySummary,
+  hasOffpageLinkEvidence, hasOffpageReviewCompleted, offpageScanNeedsUserRetry, DISCOVERY_ORIGIN_CARD_LABEL, faNum, formatPhone, isDiscoveryCrmCard, normalizePhone, resolveNeedFitDisplay, TEHRAN_TZ, type DiscoverySupplierHistorySummary,
   type BarterOrg, type BreakdownItem, type CandidateDto, type CandidateOrigin, type CompanyProfileDto,
   type SeoAnalysisReport, type SeoDiscoveryScores, type SupplierEvidenceReview,
 } from "@triboon/shared";
@@ -61,10 +61,12 @@ const seoChipSm = "!px-1.5 !py-px !text-[9px] !gap-0.5";
 
 function SeoStatus({ web }: { web: WebCand }) {
   const sections = web.seoSections;
-  const scan = web.seoFacts?.scan?.status;
-  if (scan === "queued") return <Chip tone="sky" className={seoChipSm}><History size={10}/>{web.seoFacts?.scan?.retryAt ? "تلاش مجدد" : "در صف خارجی"}</Chip>;
+  const scanMeta = web.seoFacts?.scan;
+  const scan = scanMeta?.status;
+  const cov = web.seoFacts?.coverage;
+  if (scan === "queued") return <Chip tone="sky" className={seoChipSm}><History size={10}/>{scanMeta?.retryAt ? "تلاش مجدد" : "در صف خارجی"}</Chip>;
   if (scan === "running") return <Chip tone="sky" className={seoChipSm}><Loader2 size={10} className="animate-spin motion-reduce:animate-none"/>در حال بررسی</Chip>;
-  if (scan === "partial" || scan === "failed") return <Chip tone="gold" className={seoChipSm}>{scan === "partial" ? "گزارش ناقص" : "بررسی ناموفق"}</Chip>;
+  if (offpageScanNeedsUserRetry(scanMeta, cov)) return <Chip tone="gold" className={seoChipSm}>{scan === "partial" ? "گزارش ناقص" : "بررسی ناموفق"}</Chip>;
   if (hasOffpageLinkEvidence(web.seoFacts)) return <Chip tone="growth" className={seoChipSm}>✓ سئوی خارجی</Chip>;
   if (hasOffpageReviewCompleted(web.seoFacts)) return <Chip tone="gold" className={seoChipSm}>بدون لینک</Chip>;
   if (sections && [sections.on_page_seo, sections.technical_seo, sections.open_page_score, sections.backlink_evidence, sections.broken_links].some((r) => r?.status === "done")) {

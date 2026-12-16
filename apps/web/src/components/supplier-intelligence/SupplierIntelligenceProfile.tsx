@@ -22,6 +22,7 @@ import {
   shouldShowCrmTriboonPending,
   seoActivityStatusFromLegacy,
   offpageSeoUiState,
+  offpageScanNeedsUserRetry,
   type DiscoverySupplierContextDto,
   type ProfessionalSalesBrief,
   type SeoDiscoveryScores,
@@ -566,7 +567,9 @@ export function SeoTab({ web, requestId }: { web: WebCandidateView; requestId?: 
           </section>
         );
       })}
-      {!linksMeasured && web.seoNote && <p className="text-xs font-bold text-gold-deep">گزارش سئوی خارجی کامل نشد · {web.seoNote}</p>}
+      {web.seoNote && offpageScanNeedsUserRetry(web.seoFacts?.scan, web.seoFacts?.coverage) && (
+        <p className="text-xs font-bold text-gold-deep">گزارش سئوی خارجی کامل نشد · {web.seoNote}</p>
+      )}
       {web.seoPanelAiReview ? (
         <ProfileSection title="مرور هوشمند" subtitle="بر اساس شواهد همین اجرا" tone="success">
           <p className="text-[13px] font-medium leading-6 text-navy-deep">{web.seoPanelAiReview.summary}</p>

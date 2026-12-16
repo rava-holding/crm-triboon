@@ -4,6 +4,7 @@ import {
   editorialHost,
   isTransientSearchError,
   normalizeDomain,
+  offpageCoverageIsMateriallyIncomplete,
   sanitizeEvidenceUrl,
   type SeoActivityStatus,
   type SeoFacts,
@@ -403,15 +404,18 @@ export async function checkSeoActivity(deps: AppDeps, rawDomain: string | null, 
   const domainOpr = opr.get(domain);
   if (phase5 && domainOpr != null) inferred.push(`OPR دامنه (تخمین اعتبار): ${domainOpr}`);
   if (phase5 && linkOprs.length) inferred.push(`میانگین OPR لینک‌دهنده‌های دنبال‌شونده: ${Math.round((linkOprs.reduce((x, y) => x + y, 0) / linkOprs.length) * 10) / 10}`);
-  const searchIncomplete = attempted > 0 && found.ok < attempted;
+  const coveragePayload = {
+    queries: attempted,
+    successful: found.ok,
+    pages: readable,
+    failed: failedReads,
+  };
+  const materiallyIncomplete = offpageCoverageIsMateriallyIncomplete(coveragePayload);
   const facts: SeoFacts = {
     coverage: {
       at: new Date().toISOString(),
-      queries: attempted,
-      successful: found.ok,
-      pages: readable,
-      failed: failedReads,
-      partial: searchIncomplete || !!failedReads,
+      ...coveragePayload,
+      partial: materiallyIncomplete,
       deep: !!meta.deep,
       truncated: pageEntries.length >= MAX_PAGES,
     },

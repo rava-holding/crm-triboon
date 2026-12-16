@@ -993,12 +993,17 @@ export default function Discovery({ lockedRequestId, stageDock = null, tools = n
                   </HoverTip>
                 )}
                 {(web.data?.candidates.length ?? 0) > 0 && (
-                  <HoverTip text="تحلیل سئوی گروهی (داخلی / خارجی / تکنیکال)">
-                    <button type="button" aria-label="تحلیل سئوی گروهی" onClick={() => setBulkSeoOpen(true)} disabled={!bulkSeoTargets.length || bulkSeo.isPending}
-                      className="grid size-8 place-items-center rounded-full bg-surface text-mist transition hover:bg-vio/15 hover:text-vio disabled:opacity-40">
-                      <Gauge size={14} />
-                    </button>
-                  </HoverTip>
+                  <button
+                    type="button"
+                    aria-label="تحلیل سئوی گروهی برای سایت‌های فهرست"
+                    title="تحلیل سئوی گروهی — خارجی، داخلی یا تکنیکال برای همهٔ سطرهای نمایان"
+                    onClick={() => setBulkSeoOpen(true)}
+                    disabled={!bulkSeoTargets.length || bulkSeo.isPending}
+                    className="inline-flex h-8 max-w-[11rem] items-center gap-1.5 rounded-full bg-vio/12 px-2.5 text-[10px] font-black text-vio transition hover:bg-vio/20 disabled:opacity-40 sm:max-w-none sm:px-3 sm:text-[11px]"
+                  >
+                    <Gauge size={14} className="shrink-0" aria-hidden />
+                    <span className="truncate">تحلیل گروهی سئو</span>
+                  </button>
                 )}
                 {(web.data?.candidates.length ?? 0) > 0 && (
                   <HoverTip text="امتیازدهی دوباره">

@@ -4,7 +4,7 @@ import { eq } from "drizzle-orm";
 import type { CandidateFacts } from "@triboon/shared";
 import { randomUUID } from "node:crypto";
 import { sql } from "drizzle-orm";
-import type { SeoFacts } from "@triboon/shared";
+import { offpageCoverageIsMateriallyIncomplete, type SeoFacts } from "@triboon/shared";
 import type { AppDeps } from "../context";
 import { readSetting } from "../routes/settings";
 import { attachSeoFacts } from "../scoring/seo";
@@ -96,7 +96,9 @@ async function processTask(deps: AppDeps, task: Task) {
     retryable = false;
     error = "بررسی متوقف شد. وضعیت کشف را بررسی کنید.";
   }
-  const partial = report?.coverage?.partial;
+  const materiallyIncomplete = report?.coverage
+    ? offpageCoverageIsMateriallyIncomplete(report.coverage) : false;
+  const partial = materiallyIncomplete;
   const retry = retryable && !task.refresh && !report && task.attempts < 3;
   const status = retry ? "queued" : !report ? "failed" : partial ? "partial" : "done";
   const cov = report?.coverage;
@@ -117,9 +119,14 @@ async function processTask(deps: AppDeps, task: Task) {
     const facts = (row.facts ?? {}) as unknown as CandidateFacts;
     facts.seo = mergeReport(facts.seo ?? {}, report, { status, deep: task.deep, reason,
       retryAt: retry ? new Date(Date.now() + 5000 * task.attempts).toISOString() : undefined });
-    facts.seoNote = reason ?? null;
-    facts.seoActivityStatus = retry ? "queued" : !report || partial ? "failed"
-      : facts.seo.referringHosts ? "completed_with_evidence" : "completed_no_evidence";
+    facts.seoNote = partial ? (reason ?? null) : null;
+    if (retry) facts.seoActivityStatus = "queued";
+    else if (!report) facts.seoActivityStatus = "failed";
+    else {
+      const hosts = facts.seo.referringHosts ?? 0;
+      const samples = facts.seo.samples?.length ?? 0;
+      facts.seoActivityStatus = hosts || samples ? "completed_with_evidence" : "completed_no_evidence";
+    }
     const scores = scoreOffpage(facts, row.config);
     await tx.update(discoveryCandidates).set({ ...scores, facts: facts as unknown as Record<string, unknown> })
       .where(eq(discoveryCandidates.id, task.candidate_id));

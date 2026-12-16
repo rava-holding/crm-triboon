@@ -11,7 +11,7 @@ export function DiscoveryOffpageActivity({
   const sub = mode === "discovery_scan" ? "در حال تکمیل" : "در حال تحلیل";
   return (
     <div
-      className="flex w-full min-w-0 items-center gap-1.5 rounded-md border border-sky/20 bg-sky/8 px-1.5 py-1 dark:bg-sky/10"
+      className="flex w-full min-w-0 items-center gap-1.5 px-0.5 py-0.5"
       role="status"
       aria-live="polite"
       title={`${title} · ${sub}`}
