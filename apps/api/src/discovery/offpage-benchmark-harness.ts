@@ -108,7 +108,7 @@ export function installMockFetch() {
     );
   const handler = async (input: string | URL) => {
     const url = String(input);
-    if (/serper|google\.serper/i.test(url)) return serper(url, _init);
+    if (/serper|google\.serper/i.test(url)) return serper(url);
     const m = url.match(/https?:\/\/([^/]+)/);
     const dom = m?.[1] ?? "bench.ir";
     return page(dom.includes("news-bench") ? "bench.ir" : dom);
