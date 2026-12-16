@@ -92,6 +92,7 @@ export interface SupplierListDto { total: number; page: number; pageSize: number
 export interface ContactListItem {
   id: string; name: string | null; role: string | null; channel: "tel" | "whatsapp" | "meet";
   phone: string | null; phoneDisplay: string | null; phoneRaw: string | null;
+  phoneExtension: string | null; phoneExtensionDisplay: string | null; attnName: string | null;
   supplierId: string; supplierName: string; supplierDomain: string | null; doNotContact: boolean;
   calls: number; lastCallAt: string | null;
 }
@@ -135,7 +136,11 @@ export interface SupplierDetailDto {
   productItems: { id: number; name: string; categoryId: number | null; source: ProductLinkSource }[];
   /** پیشنهاد برچسب محصول (از سرنخ یا هوش مصنوعی) که منتظر تأیید است */
   productSuggestions: ProductSuggestionDto[];
-  contacts: { id: string; name: string | null; role: string | null; channel: "tel" | "whatsapp" | "meet"; phone: string | null; phoneDisplay: string | null; phoneRaw: string | null }[];
+  contacts: {
+    id: string; name: string | null; role: string | null; channel: "tel" | "whatsapp" | "meet";
+    phone: string | null; phoneDisplay: string | null; phoneRaw: string | null;
+    phoneExtension: string | null; phoneExtensionDisplay: string | null; attnName: string | null;
+  }[];
   leads: {
     id: string; stage: StageId; nextFollowUpAt: string | null; loseReason: string | null;
     requestId: number; requestCode: string; requestTitle: string; organization: string | null;

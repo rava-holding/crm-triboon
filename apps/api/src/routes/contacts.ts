@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { sql } from "drizzle-orm";
-import { formatPhone, type ContactListDto } from "@triboon/shared";
+import { type ContactListDto } from "@triboon/shared";
+import { contactToDto } from "../lib/contact-dto";
 import { fail, type AppDeps, type AppEnv } from "../context";
 import { toIso } from "../lib/time";
 import { requireAuth, requirePerm } from "../auth/middleware";
@@ -11,6 +12,7 @@ const CHANNELS = ["tel", "whatsapp", "meet"] as const;
 
 type Row = {
   id: string; name: string | null; role: string | null; channel: (typeof CHANNELS)[number]; phone: string | null; phone_raw: string | null;
+  phone_extension: string | null; attn_name: string | null;
   supplier_id: string; supplier: string; domain: string | null; do_not_contact: boolean; calls: number; last_call_at: string | null;
 };
 
@@ -41,7 +43,8 @@ export function contactRoutes(deps: AppDeps) {
       const offset = intParam(c.req.query("offset")) ?? 0;
       const [{ n }] = await db.execute<{ n: number }>(sql`select count(*)::int n from contacts ct join suppliers s on s.id = ct.supplier_id where ${where}`);
       const rows = await db.execute<Row>(sql`
-        select ct.id, ct.name, ct.role, ct.channel, ct.phone, ct.phone_raw, s.id supplier_id, s.name supplier, s.domain, s.do_not_contact,
+        select ct.id, ct.name, ct.role, ct.channel, ct.phone, ct.phone_raw, ct.phone_extension, ct.attn_name,
+               s.id supplier_id, s.name supplier, s.domain, s.do_not_contact,
                coalesce(k.calls, 0) calls, k.last_call_at
         from contacts ct
         join suppliers s on s.id = ct.supplier_id
@@ -52,7 +55,10 @@ export function contactRoutes(deps: AppDeps) {
       const out: ContactListDto = {
         total: n, limit, offset,
         items: rows.map((r) => ({
-          id: r.id, name: r.name, role: r.role, channel: r.channel, phone: r.phone, phoneDisplay: r.phone ? formatPhone(r.phone) : null, phoneRaw: r.phone_raw,
+          ...contactToDto({
+            id: r.id, name: r.name, role: r.role, channel: r.channel, phone: r.phone, phoneRaw: r.phone_raw,
+            phoneExtension: r.phone_extension, attnName: r.attn_name,
+          }),
           supplierId: r.supplier_id, supplierName: r.supplier, supplierDomain: r.domain, doNotContact: r.do_not_contact,
           calls: r.calls, lastCallAt: toIso(r.last_call_at),
         })),
