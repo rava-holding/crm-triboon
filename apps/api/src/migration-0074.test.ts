@@ -31,6 +31,26 @@ describe.skipIf(!url)("migration 0074 offpage_tasks ensure", () => {
     expect((n[0] as { ok: boolean }).ok).toBe(true);
   });
 
+  it("adds foreign key when legacy table lacked it", async () => {
+    await db.execute(sql`drop table if exists offpage_tasks cascade`);
+    await db.execute(sql`create table offpage_tasks (
+      candidate_id integer primary key,
+      deep boolean not null default false,
+      refresh boolean not null default false,
+      attempts integer not null default 0,
+      lease uuid,
+      ready_at timestamptz not null default now()
+    )`);
+    const body = readFileSync(mig74, "utf8");
+    for (const stmt of body.split("--> statement-breakpoint").map((s) => s.trim()).filter(Boolean)) {
+      await db.execute(sql.raw(stmt));
+    }
+    const fk = await db.execute(sql`
+      select count(*)::int c from pg_constraint c join pg_class t on c.conrelid = t.oid
+      where t.relname = 'offpage_tasks' and c.contype = 'f'`);
+    expect((fk[0] as { c: number }).c).toBe(1);
+  });
+
   it("is idempotent when legacy 0073_offpage_tasks already applied", async () => {
     await db.execute(sql`drop table if exists offpage_tasks cascade`);
     await db.execute(sql.raw(mig73legacy));
