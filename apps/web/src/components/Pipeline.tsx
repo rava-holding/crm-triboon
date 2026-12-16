@@ -7,12 +7,12 @@ import { createPortal } from "react-dom";
 import { LeadMeetings } from "./LeadMeetings";
 import { PipelineList } from "./PipelineList";
 import { PipelineRequests } from "./PipelineRequests";
-import { PipelineToolbar } from "./PipelineToolbar";
+import { PipelineToolbar, leadMatchesPipelineSearch } from "./PipelineToolbar";
 import { AnimatePresence, motion } from "framer-motion";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import {
-  AlertTriangle, Archive, Undo2, ArrowLeft, CalendarClock, Check, ChevronDown, ChevronLeft, CircleDot, Clock, Coins, ExternalLink, FileText, Gauge, GitMerge, GripVertical, Handshake, MoreHorizontal, Pencil, Plus, Trash2, UserPlus, PhoneCall, Trophy, UserRound, X, XCircle,
+  AlertTriangle, Archive, Undo2, ArrowLeft, CalendarClock, Check, ChevronDown, ChevronLeft, ChevronsLeft, CircleDot, Clock, Coins, ExternalLink, FileText, FoldHorizontal, Gauge, GitMerge, GripVertical, Handshake, MoreHorizontal, Pencil, Plus, Trash2, UserPlus, PhoneCall, Trophy, UserRound, X, XCircle,
 } from "lucide-react";
 import {
   LOST_REASONS, STAGES, WIN_PROBABILITIES, faNum, fmtAmountWords, fmtDate, fmtInput, addDaysIso, fmtFollowUp, fmtFollowUpCompact, fmtShort, fmtTime, fmtToman, followUpTone, parseToman, suggestAmounts, tehranIsoDate, stageById, requestDiscoveryHref, winProbabilityInfo,
@@ -50,8 +50,24 @@ const STAGE_PALETTE = [
 ] as const;
 
 const STAGE_COLORS_KEY = "pipeline.stageColors";
+const STAGE_COLLAPSED_KEY = "pipeline.stageCollapsed";
+
 function readStageColors(): Partial<Record<StageId, string>> {
   try { return JSON.parse(localStorage.getItem(STAGE_COLORS_KEY) || "{}") as Partial<Record<StageId, string>>; } catch { return {}; }
+}
+
+function readCollapsedStages(): Set<StageId> {
+  try {
+    const raw = localStorage.getItem(STAGE_COLLAPSED_KEY);
+    if (!raw) return new Set();
+    const ids = JSON.parse(raw) as StageId[];
+    if (!Array.isArray(ids)) return new Set();
+    return new Set(ids.filter((id) => STAGES.some((s) => s.id === id)));
+  } catch { return new Set(); }
+}
+
+function persistCollapsedStages(next: Set<StageId>) {
+  try { localStorage.setItem(STAGE_COLLAPSED_KEY, JSON.stringify([...next])); } catch { /* ذخیره‌سازی در دسترس نیست */ }
 }
 
 function StageColorDot({ color, defaultColor, title, onPick }: {
@@ -233,6 +249,7 @@ export default function Pipeline() {
   const qc = useQueryClient();
   const confirm = useConfirm();
   const [ownerId, setOwnerId] = useState("");
+  const [pipelineSearch, setPipelineSearch] = useState("");
   const [dragging, setDragging] = useState<string | null>(null);
   const [overStage, setOverStage] = useState<StageId | null>(null);
   const [menuFor, setMenuFor] = useState<string | null>(null);
@@ -242,6 +259,16 @@ export default function Pipeline() {
   const [archiveLeadId, setArchiveLeadId] = useState<string | null>(null);
   const [quickCall, setQuickCall] = useState<LogCallTarget | null>(null);
   const [stageColors, setStageColors] = useState<Partial<Record<StageId, string>>>(readStageColors);
+  const [collapsedStages, setCollapsedStages] = useState<Set<StageId>>(readCollapsedStages);
+  const toggleStageCollapsed = (id: StageId) => {
+    setCollapsedStages((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      persistCollapsedStages(next);
+      return next;
+    });
+  };
   const pickStageColor = (id: StageId, hex: string | null) => {
     setStageColors((prev) => {
       const next = { ...prev };
@@ -313,11 +340,24 @@ export default function Pipeline() {
     queryFn: () => api<BoardDto>(`/leads/board?${[ownerId ? `ownerId=${ownerId}` : "", requestId ? `requestId=${requestId}` : "", boardView === "list" ? "limit=400" : ""].filter(Boolean).join("&")}`),
   });
   const cols = board.data?.columns;
+  const displayCols = useMemo((): BoardDto["columns"] | undefined => {
+    if (!cols) return undefined;
+    const q = pipelineSearch.trim();
+    if (!q) return cols;
+    const filtered = {} as BoardDto["columns"];
+    for (const st of STAGES) {
+      const col = cols[st.id];
+      const cards = col.cards.filter((d) => leadMatchesPipelineSearch(d, q));
+      filtered[st.id] = { ...col, cards, total: cards.length };
+    }
+    return filtered;
+  }, [cols, pipelineSearch]);
   const cardById = useMemo(() => {
     const m = new Map<string, LeadCardDto>();
-    if (cols) for (const c of Object.values(cols)) for (const card of c.cards) m.set(card.id, card);
+    const source = displayCols ?? cols;
+    if (source) for (const c of Object.values(source)) for (const card of c.cards) m.set(card.id, card);
     return m;
-  }, [cols]);
+  }, [cols, displayCols]);
 
   const onPipelineAddDone = (result: AddSupplierDone) => {
     setAddTarget(null);
@@ -335,13 +375,18 @@ export default function Pipeline() {
   };
 
   return (
-    <div className="space-y-4">
-      <section className="glass rounded-3xl px-5 py-3.5">
+    <div className="-mt-0.5 space-y-2 lg:-mt-1">
+      <section aria-label="نوار ابزار پایپ‌لاین" className="relative z-20">
         <PipelineToolbar view={view} onView={setView} meId={me.id} meName={me.name} owners={board.data?.owners ?? []}
-          ownerId={ownerId} onOwner={setOwnerId} requests={reqOptions} requestId={requestId} onRequest={setRequestId} />
+          ownerId={ownerId} onOwner={setOwnerId} requests={reqOptions} requestId={requestId} onRequest={setRequestId}
+          search={pipelineSearch} onSearch={setPipelineSearch} />
       </section>
 
-      {cols && view !== "requests" && (ownerId || requestId) && STAGES.every((st) => cols[st.id].total === 0) && (
+      {displayCols && view !== "requests" && pipelineSearch.trim() && STAGES.every((st) => displayCols[st.id].cards.length === 0) && (
+        <p className="rounded-2xl border border-dashed border-navy/15 px-4 py-3 text-[12px] font-bold text-mist">سرنخی با «{pipelineSearch.trim()}» در این تخته نیست.</p>
+      )}
+
+      {cols && view !== "requests" && (ownerId || requestId) && !pipelineSearch.trim() && STAGES.every((st) => cols[st.id].total === 0) && (
         <p className="rounded-2xl border border-dashed border-navy/15 px-4 py-3 text-[12px] font-bold text-mist">با این فیلترها سرنخی پیدا نشد.</p>
       )}
       {view === "requests" && <PipelineRequests ownerId={ownerId} onPick={(id) => { setRequestId(id); setView("board"); }} />}
@@ -349,84 +394,133 @@ export default function Pipeline() {
       {view !== "requests" && board.isPending && <p className="py-10 text-center text-[12px] font-bold text-mist">در حال بارگذاری…</p>}
       {view !== "requests" && board.isError && <p className="py-10 text-center text-[12px] font-bold text-rose-soft">بارگذاری تخته انجام نشد</p>}
 
-      {cols && view === "list" && <PipelineList cols={cols} onOpen={setOpenLead} onMove={request} />}
+      {displayCols && view === "list" && (
+        <PipelineList cols={displayCols} onOpen={setOpenLead} onMove={request} search={pipelineSearch} onSearch={setPipelineSearch} />
+      )}
 
-      {cols && view === "board" && (
+      {displayCols && view === "board" && (
         <div className="relative">
-          <div tabIndex={0} role="region" aria-label="ستون‌های کانبان (با کلیدهای جهت اسکرول می‌شود)" className="scroll-thin -mx-4 flex h-[calc(100dvh-200px)] min-h-[420px] snap-x snap-mandatory gap-3 overflow-x-auto px-4 pb-2 sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8 scroll-px-4 sm:scroll-px-6 lg:scroll-px-8">
+          <div tabIndex={0} role="region" aria-label="ستون‌های کانبان (با کلیدهای جهت اسکرول می‌شود)" className="scroll-thin -mx-4 flex h-[calc(100dvh-200px)] min-h-[420px] sm:h-[calc(100dvh-168px)] snap-x snap-mandatory gap-3 overflow-x-auto px-4 pb-2 sm:-mx-6 sm:px-6 lg:-ms-[26px] lg:ps-[26px] lg:-me-8 lg:pe-8 scroll-px-4 sm:scroll-px-6 lg:scroll-ps-[26px] lg:scroll-pe-8">
             {STAGES.map((stage) => {
-              const col = cols[stage.id];
+              const col = displayCols[stage.id];
               const isOver = overStage === stage.id;
               const canAddHere = COLUMN_ADD_STAGES.has(stage.id);
               const openAdd = () => canAddHere && setAddTarget({ stage: stage.id as ActiveStageId });
               const stColor = colorOfStage(stage);
               const stSoft = softOfStage(stage);
+              const collapsed = collapsedStages.has(stage.id);
               return (
                 <section
                   key={stage.id}
+                  aria-expanded={!collapsed}
                   onDragOver={(e) => { e.preventDefault(); setOverStage(stage.id); }}
                   onDragLeave={() => setOverStage((s) => (s === stage.id ? null : s))}
                   onDrop={(e) => onDrop(e, stage.id)}
-                  className={`flex h-full w-[238px] shrink-0 snap-start flex-col rounded-2xl border transition-all duration-200 sm:w-[248px] ${
-                    isOver ? "scale-[1.015] border-mint/50 bg-mint/[0.04] shadow-lg" : "border-navy/8 bg-panel/55"}`}
+                  className={`flex h-full shrink-0 snap-start flex-col rounded-2xl border transition-[width,transform,box-shadow] duration-200 ${
+                    collapsed ? "w-[44px]" : "w-[238px] sm:w-[248px]"
+                  } ${isOver ? "scale-[1.015] border-mint/50 bg-mint/[0.04] shadow-lg" : "border-navy/8 bg-panel/55"}`}
                   style={{ background: isOver ? undefined : stSoft }}
                 >
-                  <header className="flex items-center gap-1.5 px-3 pb-2 pt-3">
-                    <StageColorDot
-                      color={stColor}
-                      defaultColor={stage.color}
-                      title={stage.title}
-                      onPick={(hex) => pickStageColor(stage.id, hex)}
-                    />
-                    <h3 className="whitespace-nowrap text-[12px] font-black text-navy-deep">{stage.title}</h3>
-                    <span className="shrink-0 rounded-full bg-panel/90 px-1.5 py-0.5 text-[10px] font-black tabular-nums" style={{ color: stColor }}>{faNum(col.total)}</span>
-                    <span className="mr-auto" />
-                    {canAddHere && (
-                      <HoverTip text={`افزودن به ${stage.title}`} align="end">
-                        <button type="button" onClick={openAdd} aria-label={`افزودن تأمین‌کننده به ${stage.title}`}
-                          className="grid size-6 shrink-0 place-items-center rounded-full text-mist transition hover:bg-vio/12 hover:text-vio">
-                          <Plus size={15} strokeWidth={2.5} />
-                        </button>
-                      </HoverTip>
-                    )}
-                  </header>
-                  <p className="px-3.5 pb-2 text-[9.5px] font-bold text-navy/85">{stage.hint}</p>
-                  <div className="scroll-thin min-h-0 flex-1 space-y-2 overflow-y-auto px-2.5 pb-3">
-                    <AnimatePresence>
-                      {col.cards.map((d) => (
-                        <LeadCard key={d.id} lead={d} stageColor={stColor} stageColors={stageColors}
-                          dragging={dragging === d.id} menuOpen={menuFor === d.id}
-                          canDelete={can("leads.delete") || (d.calls === 0 && !d.meeting)}
-                          canWork={can("pipeline.work")}
-                          snoozeBusy={snoozeCard.isPending}
-                          onSnooze={(body, onDone) => snoozeCard.mutate({ id: d.id, body }, { onSuccess: onDone })}
-                          onMenuToggle={() => setMenuFor((m) => (m === d.id ? null : d.id))} onMenuClose={() => setMenuFor(null)}
-                          onDragStart={(e) => { e.dataTransfer.setData("text/plain", d.id); e.dataTransfer.effectAllowed = "move"; setDragging(d.id); }}
-                          onDragEnd={() => { setDragging(null); setOverStage(null); }}
-                          onMove={(s) => { setMenuFor(null); request(d, s); }}
-                          onQuickCall={() => { setMenuFor(null); void openQuickCall(d); }}
-                          onArchive={() => { setMenuFor(null); setArchiveLeadId(d.id); }}
-                          onDelete={() => void onDeleteLead(d)}
-                          onOpen={() => setOpenLead(d.id)} />
-                      ))}
-                    </AnimatePresence>
-                    {col.total > col.cards.length && (
-                      <p className="px-1 py-1 text-center text-[10px] font-bold text-mist">{faNum(col.total - col.cards.length)} مورد دیگر — از فیلتر کارشناس استفاده کنید</p>
-                    )}
-                    {col.cards.length === 0 && (
-                      <EmptyHint
-                        icon={stage.id === "won" ? <Trophy size={22} /> : stage.id === "lost" ? <XCircle size={22} /> : <GripVertical size={22} />}
-                        text={isOver ? "رها کنید" : canAddHere ? "کارتی اینجا نیست — کلیک کنید یا بکشید و رها کنید" : "کارتی اینجا نیست — بکشید و رها کنید"}
-                        onClick={!isOver && canAddHere ? openAdd : undefined}
-                      />
-                    )}
-                    {canAddHere && (
-                      <button type="button" onClick={openAdd}
-                        className="mt-1 flex w-full items-center justify-center gap-1.5 rounded-xl border border-transparent py-2 text-[11px] font-extrabold text-mist transition hover:border-navy/12 hover:bg-surface/60 hover:text-vio">
-                        <Plus size={13} strokeWidth={2.5} /> افزودن تأمین‌کننده
-                      </button>
-                    )}
-                  </div>
+                  {collapsed ? (
+                    <button
+                      type="button"
+                      onClick={() => toggleStageCollapsed(stage.id)}
+                      title={`باز کردن — ${stage.title} (${faNum(col.total)})`}
+                      aria-label={`باز کردن ستون ${stage.title}، ${faNum(col.total)} مورد`}
+                      className={`group relative flex min-h-0 flex-1 flex-col items-center gap-2 px-1 pb-3 pt-2.5 outline-none transition hover:bg-navy/[0.04] ${
+                        isOver ? "bg-mint/[0.06]" : ""
+                      }`}
+                    >
+                      <span className="absolute inset-y-3 start-0 w-[3px] rounded-full opacity-80" style={{ background: stColor }} aria-hidden />
+                      <ChevronsLeft size={15} strokeWidth={2.25} className="shrink-0 text-mist transition group-hover:text-navy-deep" />
+                      <span
+                        className="shrink-0 rounded-full bg-panel/95 px-1.5 py-0.5 text-[9px] font-black tabular-nums shadow-sm"
+                        style={{ color: stColor }}
+                      >
+                        {faNum(col.total)}
+                      </span>
+                      <span
+                        className="min-h-0 flex-1 text-center text-[11px] font-black leading-tight text-navy-deep [writing-mode:vertical-rl]"
+                        style={{ textOrientation: "mixed" }}
+                      >
+                        {stage.title}
+                      </span>
+                      {isOver && (
+                        <span className="shrink-0 pb-1 text-[9px] font-black text-mint [writing-mode:vertical-rl]">رها کنید</span>
+                      )}
+                    </button>
+                  ) : (
+                    <>
+                      <header className="flex items-center gap-1.5 px-3 pb-2 pt-3">
+                        <StageColorDot
+                          color={stColor}
+                          defaultColor={stage.color}
+                          title={stage.title}
+                          onPick={(hex) => pickStageColor(stage.id, hex)}
+                        />
+                        <h3 className="whitespace-nowrap text-[12px] font-black text-navy-deep">{stage.title}</h3>
+                        <span className="shrink-0 rounded-full bg-panel/90 px-1.5 py-0.5 text-[10px] font-black tabular-nums" style={{ color: stColor }}>{faNum(col.total)}</span>
+                        <span className="mr-auto" />
+                        <div className="flex shrink-0 items-center gap-0.5">
+                          <HoverTip text="جمع کردن ستون" align="end">
+                            <button
+                              type="button"
+                              onClick={() => toggleStageCollapsed(stage.id)}
+                              aria-label={`جمع کردن ستون ${stage.title}`}
+                              className="grid size-6 shrink-0 place-items-center rounded-full text-mist transition hover:bg-navy/8 hover:text-navy-deep"
+                            >
+                              <FoldHorizontal size={14} strokeWidth={2.25} />
+                            </button>
+                          </HoverTip>
+                          {canAddHere && (
+                            <HoverTip text={`افزودن به ${stage.title}`} align="end">
+                              <button type="button" onClick={openAdd} aria-label={`افزودن تأمین‌کننده به ${stage.title}`}
+                                className="grid size-6 shrink-0 place-items-center rounded-full text-mist transition hover:bg-vio/12 hover:text-vio">
+                                <Plus size={15} strokeWidth={2.5} />
+                              </button>
+                            </HoverTip>
+                          )}
+                        </div>
+                      </header>
+                      <p className="px-3.5 pb-2 text-[9.5px] font-bold text-navy/85">{stage.hint}</p>
+                      <div className="scroll-thin min-h-0 flex-1 space-y-2 overflow-y-auto px-2.5 pb-3">
+                        <AnimatePresence>
+                          {col.cards.map((d) => (
+                            <LeadCard key={d.id} lead={d} stageColor={stColor} stageColors={stageColors}
+                              dragging={dragging === d.id} menuOpen={menuFor === d.id}
+                              canDelete={can("leads.delete") || (d.calls === 0 && !d.meeting)}
+                              canWork={can("pipeline.work")}
+                              snoozeBusy={snoozeCard.isPending}
+                              onSnooze={(body, onDone) => snoozeCard.mutate({ id: d.id, body }, { onSuccess: onDone })}
+                              onMenuToggle={() => setMenuFor((m) => (m === d.id ? null : d.id))} onMenuClose={() => setMenuFor(null)}
+                              onDragStart={(e) => { e.dataTransfer.setData("text/plain", d.id); e.dataTransfer.effectAllowed = "move"; setDragging(d.id); }}
+                              onDragEnd={() => { setDragging(null); setOverStage(null); }}
+                              onMove={(s) => { setMenuFor(null); request(d, s); }}
+                              onQuickCall={() => { setMenuFor(null); void openQuickCall(d); }}
+                              onArchive={() => { setMenuFor(null); setArchiveLeadId(d.id); }}
+                              onDelete={() => void onDeleteLead(d)}
+                              onOpen={() => setOpenLead(d.id)} />
+                          ))}
+                        </AnimatePresence>
+                        {!pipelineSearch.trim() && col.total > col.cards.length && (
+                          <p className="px-1 py-1 text-center text-[10px] font-bold text-mist">{faNum(col.total - col.cards.length)} مورد دیگر — از فیلتر کارشناس استفاده کنید</p>
+                        )}
+                        {col.cards.length === 0 && (
+                          <EmptyHint
+                            icon={stage.id === "won" ? <Trophy size={22} /> : stage.id === "lost" ? <XCircle size={22} /> : <GripVertical size={22} />}
+                            text={isOver ? "رها کنید" : canAddHere ? "کارتی اینجا نیست — کلیک کنید یا بکشید و رها کنید" : "کارتی اینجا نیست — بکشید و رها کنید"}
+                            onClick={!isOver && canAddHere ? openAdd : undefined}
+                          />
+                        )}
+                        {canAddHere && (
+                          <button type="button" onClick={openAdd}
+                            className="mt-1 flex w-full items-center justify-center gap-1.5 rounded-xl border border-transparent py-2 text-[11px] font-extrabold text-mist transition hover:border-navy/12 hover:bg-surface/60 hover:text-vio">
+                            <Plus size={13} strokeWidth={2.5} /> افزودن تأمین‌کننده
+                          </button>
+                        )}
+                      </div>
+                    </>
+                  )}
                 </section>
               );
             })}
@@ -1053,6 +1147,7 @@ function LeadDrawer({ leadId }: { leadId: string }) {
             leadId={leadId}
             enabled={!splitNarrow || mobileTab === "chat"}
             canLogCall={!closed && can("pipeline.work")}
+            leadStage={d.stage}
             contacts={contactOptions}
             defaultContactId={d.lastCalledContactId ?? undefined}
             noAnswerFollowUpDays={d.noAnswerFollowUpDays}
@@ -1068,7 +1163,14 @@ function LeadDrawer({ leadId }: { leadId: string }) {
         </div>
       </div>
       <Modal open={!!contactModal} onClose={() => setContactModal(null)} label={contactModal?.edit ? "ویرایش مخاطب" : "افزودن مخاطب"}>
-        {contactModal && <ContactForm supplierId={d.supplierId} edit={contactModal.edit} onDone={() => setContactModal(null)} />}
+        {contactModal && (
+          <ContactForm
+            key={contactModal.edit?.id ?? "new"}
+            supplierId={d.supplierId}
+            edit={contactModal.edit}
+            onDone={() => setContactModal(null)}
+          />
+        )}
       </Modal>
       {layer}
     </>
@@ -1206,6 +1308,10 @@ function FollowUpField({
   const overdue = !closed && tone === "overdue";
   const label = closed ? "—" : fmtFollowUp(follow) ?? "تعیین نشده";
   const customOk = !!day && /^\d{2}:\d{2}$/.test(time) && new Date(atTehran(day, time)).getTime() > Date.now() - 60_000;
+  const oneHourLaterHint = useMemo(
+    () => fmtTime(new Date(Date.now() + 60 * 60_000)),
+    [open],
+  );
 
   useEffect(() => {
     if (!open) setCustomOpen(false);
@@ -1309,7 +1415,7 @@ function FollowUpField({
           {!customOpen ? (
             <div className="space-y-0.5">
               {([
-                { label: "۱ ساعت", hint: null, payload: () => ({ minutes: 60 }) },
+                { label: "۱ ساعت بعد", hint: oneHourLaterHint, payload: () => ({ minutes: 60 }) },
                 { label: "فردا صبح", hint: "۱۰:۰۰", payload: () => ({ at: atTehran(addDaysIso(tehranIsoDate(new Date()), 1), "10:00") }) },
                 { label: "۳ روز دیگر", hint: "۱۰:۰۰", payload: () => ({ at: atTehran(addDaysIso(tehranIsoDate(new Date()), 3), "10:00") }) },
               ] as const).map((item) => (
