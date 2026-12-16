@@ -16,6 +16,7 @@ import { SiteFavicon } from "./SiteFavicon";
 import { StartResearch } from "./CompanyProfile";
 import { SeoAnalysisButton } from "./SeoAnalysisButton";
 import { discoverySupplierRowGridClass } from "./discovery-supplier-row-grid";
+import { useCatalogAnchor } from "../lib/catalog-anchor";
 
 type WebCand = {
   id: number;
@@ -56,6 +57,10 @@ function cardEvidence(item: SupplierItem) {
 
 function SeoStatus({ web }: { web: WebCand }) {
   const sections = web.seoSections;
+  const scan = web.seoFacts?.scan?.status;
+  if (scan === "queued") return <Chip tone="mist"><History size={12}/>{web.seoFacts?.scan?.retryAt ? "تلاش مجدد خودکار" : "در صف سئوی خارجی"}</Chip>;
+  if (scan === "running") return <Chip tone="gold"><Loader2 size={12} className="animate-spin motion-reduce:animate-none"/>بررسی سئوی خارجی</Chip>;
+  if (scan === "partial" || scan === "failed") return <Chip tone="gold">{scan === "partial" ? "گزارش ناقص" : "بررسی ناموفق"}</Chip>;
   if (hasExternalSeoReport(web.seoFacts)) return <Chip tone="growth">✓ سئوی خارجی</Chip>;
   if (sections && [sections.on_page_seo, sections.technical_seo, sections.open_page_score, sections.backlink_evidence, sections.broken_links].some((r) => r?.status === "done")) {
     return <Chip tone="growth">گزارش موجود</Chip>;
@@ -177,7 +182,10 @@ export function DiscoverySupplierCard({
 }) {
   const { kind, domain, score } = item;
   const web = cardEvidence(item) ?? null;
+  const internal = kind === "internal" ? item.c : null;
   const name = web?.name || item.c.name || domain || "تأمین‌کننده";
+  const anchor = useCatalogAnchor(requestId, internal?.supplierId, domain, name, web?.id);
+  const voteCandidateId = web?.id ?? anchor.data;
   const city = kind === "internal" ? null : item.c.city;
   const interactive = kind !== "rejected" && kind !== "hidden";
   const needFit = resolveNeedFitDisplay(web?.discoveryScores, liveScore ?? score);
@@ -230,12 +238,12 @@ export function DiscoverySupplierCard({
           <DiscoveryStatus item={item} pipelineLabel={pipelineLabel} leadOwner={leadOwner} />
         </div>
 
-        {web && requestId && (
+        {domain && requestId && (web || voteCandidateId) && (
           <div className="col-span-full flex items-center justify-between gap-1 border-t border-navy/8 pt-2.5 @3xl:col-span-1 @3xl:col-start-6 @3xl:row-start-1 @3xl:flex-col @3xl:border-0 @3xl:pt-0"
             onClick={(e) => e.stopPropagation()}>
-            <SeoAnalysisButton sections={web.seoSections} requestId={requestId} candidateId={web.id} name={name} domain={domain ?? ""}
-              externalDone={hasExternalSeoReport(web.seoFacts) && !retryParts(web.seoSections).includes("off_page")} analyzedAt={web.seoAnalysis?.analyzedAt} onViewStored={onViewSeo}>
-              <SeoStatus web={web} />
+            <SeoAnalysisButton sections={web?.seoSections ?? {}} requestId={requestId} candidateId={voteCandidateId!} name={name} domain={domain}
+              externalDone={hasExternalSeoReport(web?.seoFacts) && !retryParts(web?.seoSections ?? {}).includes("off_page")} analyzedAt={web?.seoAnalysis?.analyzedAt} onViewStored={onViewSeo}>
+              {web ? <SeoStatus web={web} /> : <span className="text-xs text-mist">تحلیل سئو</span>}
             </SeoAnalysisButton>
           </div>
         )}
@@ -258,7 +266,13 @@ export function DiscoverySupplierCard({
               فرصت فروش · {faNum(opportunity)} از ۱۰۰
             </span>
           )}
-          {web && requestId && <DiscoveryVote requestId={requestId} candidateId={web.id} />}
+          {requestId && voteCandidateId && domain && <DiscoveryVote requestId={requestId} candidateId={voteCandidateId} />}
+          {kind === "internal" && anchor.data && !web?.id && (
+            <span className="text-[11px] font-bold text-mist">منبع تطابق: CRM (کاتالوگ)</span>
+          )}
+          {kind === "internal" && !(anchor.data && !web?.id) && item.c.scoreBreakdown?.some((b) => /تطابق دقیق|CRM/i.test(b.note ?? "")) && (
+            <span className="text-[11px] font-bold text-mist">منبع تطابق: رابطهٔ ثبت‌شده در CRM</span>
+          )}
           <LastDiscovery history={history} web={web} />
         </div>
       </div>

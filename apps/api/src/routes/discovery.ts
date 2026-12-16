@@ -22,6 +22,7 @@ import { countQuotaDiscoveryCandidates } from "../discovery/known";
 import { loadDiscoveryFeed } from "../discovery/feed";
 import { discoveryRunsForRequest, loadDiscoveryJobsContext } from "../discovery/job-history";
 import { loadDiscoverySupplierContext } from "../discovery/supplier-context";
+import { ensureCatalogAnchorCandidate } from "../discovery/catalog-anchor";
 import { searchModelProblems, sourcesAvailable, usableSources } from "../discovery/availability";
 import { isForeignDomain, isMarketplace } from "../discovery/sources";
 import { readSecret, readSetting } from "./settings";
@@ -364,6 +365,20 @@ export function discoveryRoutes(deps: AppDeps) {
       await syncProfileContacts(deps, domain);
       await audit(db, { actorId: c.var.user.id, action: "company_profile_save", entity: "discovery", entityId: domain });
       return c.json({ domain, status: "done" });
+    })
+
+    .post("/:requestId/catalog-anchor", guardRequest(db), async (c) => {
+      const requestId = intParam(c.req.param("requestId"));
+      if (!requestId) fail(404, "نیاز پیدا نشد");
+      const body = await parseBody(c, z.object({
+        supplierId: z.string().uuid(),
+        domain: z.string().trim().min(3).max(300),
+        name: z.string().trim().max(200),
+      }));
+      const domain = normalizeDomain(body.domain);
+      if (!domain) fail(400, "دامنه نامعتبر است");
+      const candidateId = await ensureCatalogAnchorCandidate(deps, requestId, body.supplierId, domain, body.name);
+      return c.json({ candidateId });
     })
 
     /** تحقیق دربارهٔ یک شرکت در پس‌زمینه؛ برای تأمین‌کننده‌های قدیمی یا به‌روزرسانی دستی. */
