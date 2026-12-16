@@ -1301,6 +1301,10 @@ function FollowUpField({
   const overdue = !closed && tone === "overdue";
   const label = closed ? "—" : fmtFollowUp(follow) ?? "تعیین نشده";
   const customOk = !!day && /^\d{2}:\d{2}$/.test(time) && new Date(atTehran(day, time)).getTime() > Date.now() - 60_000;
+  const oneHourLaterHint = useMemo(
+    () => fmtTime(new Date(Date.now() + 60 * 60_000)),
+    [open],
+  );
 
   useEffect(() => {
     if (!open) setCustomOpen(false);
@@ -1404,7 +1408,7 @@ function FollowUpField({
           {!customOpen ? (
             <div className="space-y-0.5">
               {([
-                { label: "۱ ساعت", hint: null, payload: () => ({ minutes: 60 }) },
+                { label: "۱ ساعت بعد", hint: oneHourLaterHint, payload: () => ({ minutes: 60 }) },
                 { label: "فردا صبح", hint: "۱۰:۰۰", payload: () => ({ at: atTehran(addDaysIso(tehranIsoDate(new Date()), 1), "10:00") }) },
                 { label: "۳ روز دیگر", hint: "۱۰:۰۰", payload: () => ({ at: atTehran(addDaysIso(tehranIsoDate(new Date()), 3), "10:00") }) },
               ] as const).map((item) => (
