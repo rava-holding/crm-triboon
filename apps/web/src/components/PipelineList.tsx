@@ -9,9 +9,15 @@ type Group = "stage" | "owner" | "none";
 const dateOf = (v: string | null) => (v ? new Date(v) : null);
 
 /** نمای لیستی/جدولی پایپ‌لاین (شبیه لیست ClickUp): گروه‌بندی تاشو، ستون‌های قابل‌مرتب‌سازی، تغییر مرحله با یک کلیک. */
-export function PipelineList({ cols, onOpen, onMove }: { cols: BoardDto["columns"]; onOpen: (id: string) => void; onMove: (lead: LeadCardDto, stage: StageId) => void }) {
+export function PipelineList({ cols, onOpen, onMove, search, onSearch }: {
+  cols: BoardDto["columns"]; onOpen: (id: string) => void; onMove: (lead: LeadCardDto, stage: StageId) => void;
+  search?: string; onSearch?: (q: string) => void;
+}) {
   const [group, setGroup] = useState<Group>("stage");
-  const [q, setQ] = useState("");
+  const [qLocal, setQLocal] = useState("");
+  const q = search ?? qLocal;
+  const setQ = onSearch ?? setQLocal;
+  const toolbarSearch = onSearch !== undefined;
   const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 } | null>(null);
   const [closed, setClosed] = useState<Set<string>>(new Set(["won", "lost"]));
   const [menu, setMenu] = useState<string | null>(null);
@@ -63,10 +69,12 @@ export function PipelineList({ cols, onOpen, onMove }: { cols: BoardDto["columns
   return (
     <section className="glass overflow-hidden rounded-3xl">
       <div className="flex flex-wrap items-center gap-3 border-b border-navy/8 px-4 py-3">
-        <div className="relative w-full sm:w-64">
-          <Search size={14} className="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 text-mist/60" />
-          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="جست‌وجو در سرنخ‌ها…" className="field rounded-full! py-2! pr-10! text-[12px]" />
-        </div>
+        {!toolbarSearch && (
+          <div className="relative w-full sm:w-64">
+            <Search size={14} className="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 text-mist/60" />
+            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="جست‌وجو در سرنخ‌ها…" className="field rounded-full! py-2! pr-10! text-[12px]" />
+          </div>
+        )}
         <div className="flex items-center gap-1.5 text-[11px] font-extrabold text-mist">
           گروه‌بندی:
           {([["stage", "مرحله"], ["owner", "کارشناس"], ["none", "بدون گروه"]] as const).map(([id, label]) => (

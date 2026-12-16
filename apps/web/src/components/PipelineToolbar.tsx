@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { Check, LayoutGrid, List, ListChecks, ListFilter, Search, User, X } from "lucide-react";
-import { faNum, squashKey } from "@triboon/shared";
+import { faNum, squashKey, type LeadCardDto } from "@triboon/shared";
 import { Avatar, colorFor, HoverTip } from "./ui";
 
 export type PipelineView = "board" | "list" | "requests";
@@ -14,7 +14,15 @@ type Props = {
   ownerId: string; onOwner: (id: string) => void;
   requests: { value: string; label: string }[];
   requestId: number | null; onRequest: (id: number | null) => void;
+  search: string; onSearch: (q: string) => void;
 };
+
+/** جست‌وجوی محلی سرنخ در کانبان/لیست (نام تأمین‌کننده، نیاز، کد، مسئول، سازمان). */
+export function leadMatchesPipelineSearch(lead: LeadCardDto, query: string) {
+  const k = squashKey(query);
+  if (!k) return true;
+  return squashKey(`${lead.supplierName} ${lead.requestTitle} ${lead.requestCode} ${lead.owner ?? ""} ${lead.organization ?? ""}`).includes(k);
+}
 
 /**
  * نوار ابزار فشردهٔ پایپ‌لاین (به‌سبک ClickUp): نما، دکمهٔ «فیلترها» با شمارنده، «حالت من» و چیپ فیلترهای فعال.
@@ -38,23 +46,33 @@ export function PipelineToolbar(p: Props) {
 
   const clearAll = () => { p.onOwner(""); p.onRequest(null); };
 
+  const activeChips = (
+    <>
+      {ownerName && !meMode && <Removable icon={<User size={11} />} label={ownerName} onRemove={() => p.onOwner("")} what="کارشناس" />}
+      {requestLabel && <Removable label={requestLabel} onRemove={() => p.onRequest(null)} what="نیاز" />}
+    </>
+  );
+
+  const trimmed = p.search.trim();
+
   return (
-    <div className="relative flex min-h-10 flex-wrap items-center gap-x-2 gap-y-1 py-0.5">
-      <div className="flex shrink-0 rounded-xl border border-navy/12 bg-panel/70 p-0.5" role="group" aria-label="نحوهٔ نمایش">
-        {VIEWS.map(([id, label, Icon]) => (
-          <button key={id} onClick={() => p.onView(id)} aria-pressed={p.view === id}
-            className={`flex h-8 items-center gap-1 rounded-lg px-2 text-[11.5px] font-extrabold transition sm:px-2.5 ${p.view === id ? "bg-vio text-ink" : "text-mist hover:bg-surface/70 hover:text-navy"}`}><Icon size={13} /> {label}</button>
-        ))}
-      </div>
+    <div className="relative flex w-full flex-wrap items-center gap-x-2 gap-y-2 rounded-xl border border-navy/10 bg-panel/45 px-2 py-1.5 sm:gap-x-3 sm:px-2.5">
+      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+        <div className="flex shrink-0 rounded-lg border border-navy/12 bg-surface/35 p-0.5" role="group" aria-label="نحوهٔ نمایش">
+          {VIEWS.map(([id, label, Icon]) => (
+            <button key={id} onClick={() => p.onView(id)} aria-pressed={p.view === id}
+              className={`flex h-8 items-center gap-1 rounded-md px-2 text-[11.5px] font-extrabold transition sm:px-2.5 ${p.view === id ? "bg-vio text-ink shadow-sm" : "text-mist hover:bg-panel/80 hover:text-navy"}`}><Icon size={13} /> {label}</button>
+          ))}
+        </div>
 
-      <span className="hidden h-4 w-px bg-navy/12 sm:block" aria-hidden />
+        <span className="hidden h-4 w-px shrink-0 bg-navy/12 sm:block" aria-hidden />
 
-      <div ref={box} className="shrink-0 sm:relative">
-        <button onClick={() => setOpen((o) => !o)} aria-haspopup="dialog" aria-expanded={open}
-          className={`flex h-9 items-center gap-1.5 rounded-lg px-2 text-[11.5px] font-extrabold transition ${count || open ? "bg-vio/10 text-vio" : "text-mist hover:bg-surface/70 hover:text-navy"}`}>
-          <ListFilter size={13} /> فیلترها
-          {count > 0 && <span className="grid size-4.5 place-items-center rounded-full bg-vio text-[9.5px] font-black text-ink">{faNum(count)}</span>}
-        </button>
+        <div ref={box} className="relative shrink-0">
+          <button onClick={() => setOpen((o) => !o)} aria-haspopup="dialog" aria-expanded={open}
+            className={`icon-hover-scale flex h-8 items-center gap-1.5 rounded-lg border border-transparent px-2.5 text-[11.5px] font-extrabold transition ${count || open ? "border-vio/25 bg-vio/10 text-vio" : "text-mist hover:border-navy/12 hover:bg-panel/70 hover:text-navy"}`}>
+            <ListFilter size={13} /> فیلترها
+            {count > 0 && <span className="grid size-4.5 place-items-center rounded-full bg-vio text-[9.5px] font-black text-ink">{faNum(count)}</span>}
+          </button>
         <AnimatePresence>
           {open && (
             <motion.div role="dialog" aria-label="فیلترها" initial={{ opacity: 0, y: 6, scale: 0.98 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 6, scale: 0.98 }} transition={{ duration: 0.12 }}
@@ -80,20 +98,47 @@ export function PipelineToolbar(p: Props) {
             </motion.div>
           )}
         </AnimatePresence>
+        </div>
       </div>
 
-      {p.owners.length > 0 && <button onClick={() => p.onOwner(meMode ? "" : p.meId)} aria-pressed={meMode}
-        className={`flex h-9 shrink-0 items-center gap-1.5 rounded-lg pe-2 ps-1 text-[11.5px] font-extrabold transition ${meMode ? "bg-vio/10 text-vio" : "text-mist hover:bg-surface/70 hover:text-navy"}`}>
-        <Avatar name={p.meName} color={colorFor(p.meName)} size={20} /> حالت من
-      </button>}
-      {count > 0 && (
-        <HoverTip text="پاک‌کردن فیلترها">
-          <button type="button" onClick={clearAll} aria-label="پاک‌کردن فیلترها" className="grid size-8 shrink-0 place-items-center rounded-lg text-mist transition hover:bg-rose-soft/10 hover:text-rose-deep"><X size={14} /></button>
-        </HoverTip>
-      )}
+      <div className="flex min-w-0 flex-wrap items-center justify-end gap-x-2 gap-y-1 sm:shrink-0">
+        {p.owners.length > 0 && (
+          <button onClick={() => p.onOwner(meMode ? "" : p.meId)} aria-pressed={meMode}
+            className={`flex h-8 shrink-0 items-center gap-1.5 rounded-lg border px-2 text-[11.5px] font-extrabold transition ${meMode ? "border-vio/25 bg-vio/10 text-vio" : "border-transparent text-mist hover:border-navy/12 hover:bg-panel/70 hover:text-navy"}`}>
+            <Avatar name={p.meName} color={colorFor(p.meName)} size={20} /> حالت من
+          </button>
+        )}
+        {activeChips}
+        {count > 0 && (
+          <HoverTip text="پاک‌کردن فیلترها">
+            <button type="button" onClick={clearAll} aria-label="پاک‌کردن فیلترها" className="icon-hover-trash grid size-8 shrink-0 place-items-center rounded-lg text-mist transition hover:bg-rose-soft/10 hover:text-rose-deep"><X size={14} /></button>
+          </HoverTip>
+        )}
+      </div>
 
-      {ownerName && !meMode && <Removable icon={<User size={11} />} label={ownerName} onRemove={() => p.onOwner("")} what="کارشناس" />}
-      {requestLabel && <Removable label={requestLabel} onRemove={() => p.onRequest(null)} what="نیاز" />}
+      <div className="relative ms-auto w-full max-w-[10.5rem] shrink-0 sm:w-44 sm:max-w-none">
+        <Search size={14} className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-mist/70" aria-hidden />
+        <input
+          type="search"
+          value={p.search}
+          onChange={(e) => p.onSearch(e.target.value)}
+          placeholder="جست‌وجو سرنخ…"
+          aria-label="جست‌وجو در سرنخ‌های پایپ‌لاین"
+          autoComplete="off"
+          spellCheck={false}
+          className="field h-8 w-full rounded-full! py-0! pr-9! pl-8! text-[12px]"
+        />
+        {trimmed && (
+          <button
+            type="button"
+            onClick={() => p.onSearch("")}
+            aria-label="پاک کردن جست‌وجو"
+            className="icon-hover-trash absolute left-2 top-1/2 grid size-6 -translate-y-1/2 place-items-center rounded-full text-mist transition hover:bg-surface/80 hover:text-navy"
+          >
+            <X size={13} />
+          </button>
+        )}
+      </div>
     </div>
   );
 }
@@ -107,7 +152,7 @@ function Chip({ on, onClick, children }: { on: boolean; onClick: () => void; chi
 
 function Removable({ label, onRemove, what, icon }: { label: string; onRemove: () => void; what: string; icon?: React.ReactNode }) {
   return (
-    <span className="flex h-8 min-w-0 max-w-[min(260px,100%)] items-center gap-1.5 rounded-lg bg-vio/10 ps-2 pe-1 text-[11px] font-extrabold text-vio">
+    <span className="flex h-8 min-w-0 max-w-[min(220px,100%)] items-center gap-1.5 rounded-lg bg-vio/10 ps-2 pe-1 text-[11px] font-extrabold text-vio">
       {icon}<span className="truncate">{label}</span>
       <button onClick={onRemove} aria-label={`برداشتن فیلتر ${what}`} className="grid size-5 shrink-0 place-items-center rounded-md transition hover:bg-vio/20"><X size={11} /></button>
     </span>
