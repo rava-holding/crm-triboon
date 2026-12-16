@@ -1,13 +1,13 @@
 import { Hono } from "hono";
-import { asc, eq } from "drizzle-orm";
+import { and, asc, desc, eq, isNull, or } from "drizzle-orm";
 import { z } from "zod";
 import { ROLES, type UserDto } from "@triboon/shared";
-import { organizations, users } from "../db/schema";
+import { organizations, sessions, users, passwordResets } from "../db/schema";
 import { fail, parseBody, type AppDeps, type AppEnv } from "../context";
 import { audit } from "../lib/audit";
 import { randomBytes } from "node:crypto";
 import { hashPassword, MIN_PASSWORD_LENGTH } from "../lib/password";
-import { requireAuth, requirePerm } from "../auth/middleware";
+import { requireAuth, requirePerm, sessionOnly } from "../auth/middleware";
 import { sendPasswordLink } from "./password-reset";
 import { deleteUserSessions } from "../auth/session";
 
@@ -64,7 +64,7 @@ export function userRoutes(deps: AppDeps) {
   return new Hono<AppEnv>()
     .use(requireAuth(deps), requirePerm("users.manage"))
     .get("/", async (c) => {
-      const rows = await db.select().from(users).orderBy(asc(users.createdAt));
+      const rows = await db.select().from(users).where(isNull(users.deletedAt)).orderBy(desc(users.isActive), asc(users.createdAt), asc(users.id));
       return c.json(rows.map(toDto));
     })
     .post("/", async (c) => {
@@ -94,7 +94,7 @@ export function userRoutes(deps: AppDeps) {
       const id = c.req.param("id");
       if (!isUuid(id)) fail(404, "کاربر پیدا نشد");
       const body = await parseBody(c, UpdateBody);
-      const [before] = await db.select().from(users).where(eq(users.id, id));
+      const [before] = await db.select().from(users).where(and(eq(users.id, id), isNull(users.deletedAt)));
       if (!before) fail(404, "کاربر پیدا نشد");
 
       if (c.var.token) {
@@ -115,7 +115,8 @@ export function userRoutes(deps: AppDeps) {
         name: body.name, email: body.email, role: body.role, organizationId: body.organizationId, isActive: body.isActive,
         passwordHash: body.password ? await hashPassword(body.password) : undefined,
         updatedAt: new Date(),
-      }).where(eq(users.id, id)).returning();
+      }).where(and(eq(users.id, id), isNull(users.deletedAt))).returning();
+      if (!after) fail(404, "کاربر پیدا نشد");
 
       if (body.isActive === false || body.password || (body.role && body.role !== before.role)) {
         await deleteUserSessions(db, id);
@@ -126,11 +127,32 @@ export function userRoutes(deps: AppDeps) {
       });
       return c.json(toDto(after));
     })
+    /** حذف منطقی فقط برای حساب غیرفعال؛ سوابق مالی و عملیاتی دست‌نخورده می‌مانند. */
+    .delete("/:id", sessionOnly, async (c) => {
+      const id = c.req.param("id");
+      if (!isUuid(id)) fail(404, "کاربر پیدا نشد");
+      if (id === c.var.user.id || id === c.var.user.impersonator?.id) fail(400, "نمی‌توانید حساب خودتان را حذف کنید");
+
+      await db.transaction(async (tx) => {
+        const [before] = await tx.select().from(users)
+          .where(and(eq(users.id, id), isNull(users.deletedAt))).for("update");
+        if (!before) fail(404, "کاربر پیدا نشد");
+        if (before.isActive) fail(409, "پیش از حذف، کاربر را غیرفعال کنید");
+        const now = new Date();
+        const [after] = await tx.update(users).set({ isActive: false, deletedAt: now, updatedAt: now })
+          .where(eq(users.id, id)).returning();
+        await tx.delete(sessions).where(or(eq(sessions.userId, id), eq(sessions.impersonatorId, id)));
+        await tx.delete(passwordResets).where(eq(passwordResets.userId, id));
+        await audit(tx, { actorId: c.var.user.id, action: "delete", entity: "user", entityId: id,
+          before: auditable(before), after: auditable(after) });
+      });
+      return c.body(null, 204);
+    })
     /** لینک تعیین رمز را به ایمیل کاربر می‌فرستد (برای کاربر تازه یا کسی که رمزش را فراموش کرده). */
     .post("/:id/send-password-link", async (c) => {
       const id = c.req.param("id");
       if (!isUuid(id)) fail(404, "کاربر پیدا نشد");
-      const [u] = await db.select().from(users).where(eq(users.id, id));
+      const [u] = await db.select().from(users).where(and(eq(users.id, id), isNull(users.deletedAt)));
       if (!u) fail(404, "کاربر پیدا نشد");
       if (c.var.token && u.role === "admin") fail(403, "برای مدیر سیستم فقط از داخل پنل ممکن است");
       if (!u.email) fail(400, "این کاربر ایمیل ندارد");

@@ -101,6 +101,41 @@ describe.skipIf(!url)("api (integration)", () => {
     expect((await call(`/users/${me.id}`, { method: "PATCH", cookie: admin, body: { role: "specialist" } })).status).toBe(400);
   });
 
+  it("orders active users first and safely removes inactive accounts from management", async () => {
+    const make = async (username: string) => {
+      const res = await call("/users", { method: "POST", cookie: admin, body: { username, name: "کاربر آزمایشی", role: "specialist", password: "delete-test-pass" } });
+      expect(res.status).toBe(201);
+      return (await res.json()) as { id: string };
+    };
+    const target = await make("delete-target");
+    const targetCookie = await login("delete-target", "delete-test-pass");
+    const later = await make("delete-later");
+    const me = (await (await call("/auth/me", { cookie: admin })).json()) as { id: string };
+    const del = (id: string, cookie = admin) => call(`/users/${id}`, { method: "DELETE", cookie, body: {} });
+    expect((await del(target.id, targetCookie)).status).toBe(403);
+    expect((await del(me.id)).status).toBe(400);
+    expect((await del(target.id)).status).toBe(409);
+    expect((await call(`/users/${target.id}`, { method: "PATCH", cookie: admin, body: { isActive: false } })).status).toBe(200);
+    const list = async () => (await (await call("/users", { cookie: admin })).json()) as { id: string; isActive: boolean }[];
+    const ordered = await list();
+    expect(ordered.findIndex(u => u.id === later.id)).toBeLessThan(ordered.findIndex(u => u.id === target.id));
+    expect(ordered.map(u => Number(u.isActive))).toEqual(ordered.map(u => Number(u.isActive)).sort((a, b) => b - a));
+    expect((await del(target.id)).status).toBe(204);
+    expect((await list()).some(u => u.id === target.id)).toBe(false);
+    expect((await del(target.id)).status).toBe(404);
+    expect((await call(`/users/${target.id}`, { method: "PATCH", cookie: admin, body: { isActive: true } })).status).toBe(404);
+    expect((await call(`/users/${target.id}/send-password-link`, { method: "POST", cookie: admin, body: {} })).status).toBe(404);
+    expect((await call("/auth/me", { cookie: targetCookie })).status).toBe(401);
+    expect((await call("/auth/login", { method: "POST", body: { username: "delete-target", password: "delete-test-pass" } })).status).toBe(401);
+    const [stored] = await db.execute<{ is_active: boolean; deleted_at: Date | string }>(sql`select is_active, deleted_at from users where id = ${target.id}`);
+    expect(stored.is_active).toBe(false);
+    expect(stored.deleted_at).toBeTruthy();
+    const logs = await db.select().from(auditLog).where(eq(auditLog.entityId, target.id));
+    expect(logs.some(l => l.action === "login" && l.actorId === target.id)).toBe(true);
+    expect(logs.some(l => l.action === "delete" && l.actorId === me.id)).toBe(true);
+    expect(JSON.stringify(logs)).not.toContain("passwordHash");
+  });
+
   it("stores secrets encrypted and never returns or audits them", async () => {
     const plain = "sk-or-v1-supersecret";
     expect((await call("/settings/ai.openrouterApiKey", { method: "PUT", cookie: admin, body: { value: plain } })).status).toBe(200);
