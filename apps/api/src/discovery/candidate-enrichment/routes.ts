@@ -31,6 +31,7 @@ import { buildEnrichmentPlanDigest } from "./plan-digest";
 import { readEnrichmentState } from "./state";
 import { cancelEnrichmentJob, enqueueCandidateEnrichment, findActiveEnrichmentRun } from "./runner";
 import { loadSeoToolRegistry } from "../../seo-tools/load-registry";
+import { scheduleReview } from "../offpage-worker";
 
 function enabledSeoSections(plan: ReturnType<typeof buildEnrichmentCompletionPlan>) {
   return plan.sections.filter((s) => s.completeness !== "unavailable" && s.costClass !== "unavailable").map((s) => s.id);
@@ -251,6 +252,27 @@ export function candidateEnrichmentRoutes(deps: AppDeps) {
           technical: enabledToolsInCategory(registry, "technical").map((t) => ({ id: t.id, label: t.labelFa })),
         },
       });
+    })
+    .post("/:requestId/candidates/:candidateId/offpage-review", async (c) => {
+      const requestId = intParam(c.req.param("requestId"));
+      const candidateId = intParam(c.req.param("candidateId"));
+      if (!requestId || !candidateId) fail(404, "یافت نشد");
+      const body = await parseBody(c, z.object({
+        deep: z.boolean(),
+        confirmed: z.literal(true),
+        retryOnly: z.boolean().optional(),
+      }));
+      await assertCandidateOwned(deps, c.var.user, requestId, candidateId);
+      const policy = await loadPaidBudgetPolicy(deps);
+      if (!policy.paidOperationsEnabled || !policy.usdPerSearchCredit) {
+        fail(403, "مدیر باید عملیات اعتباری و تعرفهٔ جست‌وجو را در تنظیمات فعال کند.");
+      }
+      const worstCase = (body.deep ? 10 : 7) * 2 * policy.usdPerSearchCredit;
+      if (policy.enrichmentMaxUsdPerCandidate > 0 && worstCase > policy.enrichmentMaxUsdPerCandidate) {
+        fail(403, "هزینهٔ احتمالی بررسی از سقف هر تأمین‌کننده بیشتر است.");
+      }
+      const created = await scheduleReview(deps, candidateId, body.deep, body.retryOnly);
+      return c.json({ reused: !created }, 202);
     })
     .post("/:requestId/candidates/:candidateId/seo-analysis", async (c) => {
       const requestId = intParam(c.req.param("requestId"));
