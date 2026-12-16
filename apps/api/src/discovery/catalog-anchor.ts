@@ -2,8 +2,6 @@ import { and, desc, eq, sql } from "drizzle-orm";
 import type { AppDeps } from "../context";
 import { discoveryCandidates, discoveryJobs } from "../db/schema";
 
-const INTERNAL_SRC = sql`${discoveryCandidates.source} ~ '(^|[+])(history|internal)([+]|$)'`;
-
 /** کاندید لنگر برای CRM/دامنه بدون مصرف سهمیهٔ وب — merge facts از آخرین رکورد همان دامنه. */
 export async function ensureCatalogAnchorCandidate(
   deps: AppDeps,

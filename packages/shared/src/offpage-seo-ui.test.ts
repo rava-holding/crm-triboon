@@ -8,7 +8,7 @@ describe("offpageSeoUiState", () => {
   it("green-light for done with samples", () => {
     expect(offpageSeoUiState({
       referringHosts: 2,
-      samples: [{ url: "https://x/y", host: "x", type: "backlink" }],
+      samples: [{ url: "https://x/y", host: "x", type: "link" }],
       scan: { status: "done", deep: false },
       coverage: { at: "", queries: 3, successful: 3, pages: 5, failed: 0, partial: false, deep: false, truncated: false },
     }).tone).toBe("green-light");

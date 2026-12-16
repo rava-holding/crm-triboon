@@ -44,7 +44,8 @@ describe.skipIf(!url)("catalog anchor", () => {
   it("does not count internal anchor in web quota", async () => {
     expect(await countQuotaDiscoveryCandidates(db, requestId)).toBe(1);
     const existing = await db.select().from(suppliers).where(eq(suppliers.id, supplierId)).limit(1);
-    const crmDomain = existing[0]!.domain;
+    const crmDomain = existing[0]!.domain!;
+    expect(crmDomain).toBeTruthy();
     const id = await ensureCatalogAnchorCandidate(deps(), requestId, supplierId, crmDomain, "ایستکول");
     expect(id).toBeGreaterThan(0);
     expect(await countQuotaDiscoveryCandidates(db, requestId)).toBe(1);
