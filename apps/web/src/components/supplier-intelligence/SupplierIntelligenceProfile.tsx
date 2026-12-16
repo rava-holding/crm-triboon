@@ -1,5 +1,4 @@
-import { ExternalReview, SeoMetrics } from "./ExternalReview";
-import { sectionIssue } from "../analysisFeedback";
+import { retryParts, sectionIssue } from "../analysisFeedback";
 import { useId, useState, type ReactNode } from "react";
 import { BarChart3, Building2, ChevronDown, ExternalLink, FileText, Gauge, History, X } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
@@ -22,6 +21,7 @@ import {
   resolveSalesOpportunityDisplay,
   resolveSeoHealthDisplay,
   shouldShowCrmTriboonPending,
+  seoActivityStatusFromLegacy,
   type DiscoverySupplierContextDto,
   type ProfessionalSalesBrief,
   type SeoDiscoveryScores,
@@ -458,25 +458,21 @@ export function SeoTab({ web, requestId }: { web: WebCandidateView; requestId?: 
   const state = web.seoSections ?? {};
   const linksMeasured = hasExternalSeoReport(web.seoFacts);
   const grades = manualSeoGrades(web.seoAnalysis, web.seoFacts, state);
-  const { scan, opr, ahrefsDr } = web.seoFacts ?? {};
-  const internal = web.seoAnalysis?.internal;
-  const technical = web.seoAnalysis?.technical;
+  const act = seoActivityStatusFromLegacy({ seo: web.seoFacts ?? undefined, seoNote: web.seoNote });
+  const { referringHosts, reportageHosts, opr, ahrefsDr } = web.seoFacts ?? {};
   return (
     <div className="space-y-3">
       {SEO_ANALYSIS_PARTS.map((part) => {
         const { title, hint, icon: Icon } = PARTS[part];
-        const outside = part === "off_page";
-        const external = outside && linksMeasured;
-        const pending = outside && (scan?.status === "queued" || scan?.status === "running");
-        const issue = outside && (scan?.status === "failed" || scan?.status === "partial" || web.seoFacts?.coverage?.partial);
+        const external = part === "off_page" && linksMeasured && !retryParts(state).includes(part);
         const results = external ? [{ status: "done" as const, error: undefined }]
           : enrichmentSectionsForSeoParts([part]).map((id) => state[id]);
         const completed = results.filter((r) => r?.status === "done" || (r?.status === "skipped" && r.fromCache)).length;
         const done = completed > 0;
-        const complete = !issue && !pending && done && completed === results.length && !results.some(sectionIssue);
+        const complete = done && completed === results.length && !results.some(sectionIssue);
         const failed = results.find(sectionIssue);
         return (
-          <section key={part} aria-label={title} className={`rounded-2xl border bg-panel p-4 shadow-sm ${issue || failed ? "border-gold/35" : complete ? "border-growth/25" : "border-navy/10"}`}>
+          <section key={part} aria-label={title} className="rounded-2xl border border-navy/10 bg-panel p-3.5">
             <div className="flex flex-wrap items-center gap-3">
               <span className="grid size-10 place-items-center rounded-xl bg-growth/10 text-growth-deep"><Icon size={20} /></span>
               <div className="min-w-[8rem] flex-1">
@@ -487,35 +483,26 @@ export function SeoTab({ web, requestId }: { web: WebCandidateView; requestId?: 
                       <span className="cursor-help text-xs font-black text-vio">امتیاز {faNum(grades[part]!)} از ۱۰۰</span>
                     </HoverTip>
                   )}
-                  <span className={`rounded-full px-2 py-1 text-[11px] font-bold ${complete ? "bg-growth/10 text-growth-deep" : issue || failed ? "bg-gold/10 text-gold-deep" : "bg-surface text-mist"}`}>
-                    {pending ? (scan?.status === "queued" ? "در صف" : "در حال بررسی") : issue ? (scan?.status === "failed" ? "ناموفق" : "گزارش ناقص") : complete ? "✓ تکمیل شد" : done ? "گزارش جزئی" : failed ? "ناموفق" : "بدون گزارش"}
+                  <span className={`rounded-full px-2 py-1 text-[11px] font-bold ${complete ? "bg-growth/10 text-growth-deep" : failed ? "bg-gold/10 text-gold-deep" : "bg-surface text-mist"}`}>
+                    {complete ? "✓ تکمیل شد" : done ? "گزارش جزئی" : failed ? "ناموفق" : "بدون گزارش"}
                   </span>
                 </div>
                 <p className="text-xs font-medium leading-5 text-mist">{external ? "بک‌لینک و رپورتاژ بررسی شد" : hint}</p>
               </div>
-              {requestId && !external && !pending && !issue && <SeoAnalysisButton sections={state} initialPart={part} requestId={requestId} candidateId={web.id} name={web.name} domain={web.domain} />}
+              {requestId && !external && <SeoAnalysisButton sections={state} initialPart={part} requestId={requestId} candidateId={web.id} name={web.name} domain={web.domain} />}
             </div>
-            {outside && <ExternalReview web={web} requestId={requestId} />}
             {failed && <p className="mt-2 text-xs font-bold text-gold-deep">{failed.error || "تحلیل انجام نشد. دوباره تلاش کنید."}</p>}
             {done && (
               <div className="mt-3 space-y-3">
-                {part === "on_page" && internal && <SeoMetrics entries={[
-                  ["عنوان صفحه", internal.title?.value ? "دارد" : "بررسی شود"],
-                  ["توضیح متا", internal.metaDescription?.value ? "دارد" : "بررسی شود"],
-                  ["تعداد واژه‌ها", internal.wordCount?.value], ["لینک داخلی", internal.internalLinks?.value],
-                ]}/>}
-                {part === "technical" && technical && <SeoMetrics entries={[
-                  ["پاسخ سرور", technical.httpStatus?.value],
-                  ["زمان دریافت صفحه", technical.htmlFetchMs?.value != null ? faNum(technical.htmlFetchMs.value) + " ms" : null],
-                  ["دسترسی ربات", technical.robotsTxt?.value ? technical.robotsTxt.value.disallowRoot ? "محدود" : "باز" : null],
-                  ["نقشهٔ سایت", technical.sitemap?.value?.reachable == null ? null : technical.sitemap.value.reachable ? "در دسترس" : "بررسی شود"],
-                ]}/>}
-                {!external && !complete && <MetricBar label="بررسی‌های تکمیل‌شده" value={completed} max={results.length} />}
+                {external ? <div className="flex flex-wrap gap-3 text-xs font-bold text-navy">
+                  <span>{faNum(referringHosts!)} دامنهٔ ارجاع‌دهنده</span>
+                  <span>{faNum(reportageHosts!)} دامنهٔ رپورتاژ</span>
+                </div> : <MetricBar label="بررسی‌های تکمیل‌شده" value={completed} max={results.length} />}
                 {part === "off_page" && (external || state.backlink_evidence?.status === "done") && <>
                   {opr != null && <MetricBar label="Open PageRank" value={opr} max={10} />}
                   {ahrefsDr != null && <MetricBar label="Ahrefs DR" value={ahrefsDr} />}
                 </>}
-              {(!outside || state.open_page_score?.status === "done") && <CollapsibleBlock quiet title={outside ? "گزارش اعتبار دامنه" : "جزئیات بررسی"}>
+              <CollapsibleBlock quiet title="مشاهدهٔ گزارش">
                 {part === "on_page" && state.on_page_seo?.status === "done" && web.seoAnalysis &&
                   <SeoAnalysisPanel report={web.seoAnalysis} siteDomain={web.domain} part={part} />}
                 {part === "technical" && <>
@@ -523,10 +510,14 @@ export function SeoTab({ web, requestId }: { web: WebCandidateView; requestId?: 
                   {state.broken_links?.status === "done" && <BrokenLinkCheckPanel field={web.brokenLinkCheck} autoOnly />}
                 </>}
                 {part === "off_page" && <>
+                  {(external || state.backlink_evidence?.status === "done") && <div className="space-y-3">
+                    <p>{seoActivityLabel(act)}</p>
+                    <BacklinkBlock web={web} />
+                  </div>}
                   {state.open_page_score?.status === "done" && <OpenPageScorePanel field={web.openPageScore} autoOnly />}
                   {state.open_page_score?.status === "done" && !!web.openPageScore?.value?.history?.length && <OpsHistoryChart history={web.openPageScore.value.history} />}
                 </>}
-              </CollapsibleBlock>}
+              </CollapsibleBlock>
               </div>
             )}
           </section>
@@ -554,6 +545,37 @@ export function SeoTab({ web, requestId }: { web: WebCandidateView; requestId?: 
           ) : null}
         </ProfileSection>
       ) : null}
+    </div>
+  );
+}
+
+function relTypeLabel(rel?: string) {
+  const m: Record<string, string> = { followed: "دنبال‌شونده", nofollow: "nofollow", sponsored: "اسپانسرد", ugc: "UGC" };
+  return rel ? m[rel] ?? rel : "نامشخص";
+}
+
+function BacklinkBlock({ web, compact }: { web: WebCandidateView; compact?: boolean }) {
+  const samples = web.seoFacts?.samples ?? [];
+  return (
+    <div dir="rtl" className="text-start text-[12.5px] font-medium leading-6 text-navy/90">
+      {web.seoNote && !web.seoFacts && (
+        <p className="mb-2 text-xs font-bold text-gold-deep">{web.seoNote}</p>
+      )}
+      {samples.length > 0 && (
+        <ul className="space-y-2">
+          {samples.map((s) => (
+            <li key={`${s.host}:${s.url}`} className="rounded-xl bg-surface/70 px-3 py-2.5">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="font-extrabold text-navy-deep">{s.host}</span>
+                <Chip tone={s.type === "reportage" ? "vio" : "mist"}>{s.type === "reportage" ? "رپورتاژ" : "لینک"}</Chip>
+                {!compact && <Chip tone="mist">{relTypeLabel(s.rel)}</Chip>}
+              </div>
+              <a href={s.url} target="_blank" rel="noopener noreferrer" dir="ltr" className="mt-1 block truncate text-[11.5px] text-vio hover:underline">{s.url}</a>
+              {!compact && (s.anchorText != null && s.anchorText !== "") && <p className="mt-1 text-[11.5px] leading-5 text-mist">لنگر: {s.anchorText}</p>}
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }
@@ -816,4 +838,17 @@ function ProfileStatusChips({
       </div>
     </details>
   );
+}
+
+function seoActivityLabel(s: string): string {
+  const m: Record<string, string> = {
+    never_queued: "هنوز بررسی نشده",
+    queued: "در صف بررسی",
+    budget_skipped: "به‌خاطر محدودیت زمان/بودجه انجام نشد",
+    cancelled: "لغو شده",
+    failed: "خطا در جست‌وجو",
+    completed_no_evidence: "جست‌وجوی وب انجام شد؛ بک‌لینک/رپورتاژ در نتایج نبود",
+    completed_with_evidence: "جست‌وجو انجام شد؛ نمونهٔ بک‌لینک یا رپورتاژ یافت شد",
+  };
+  return m[s] ?? s;
 }
