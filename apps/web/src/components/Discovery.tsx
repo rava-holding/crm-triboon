@@ -265,11 +265,25 @@ export default function Discovery({ lockedRequestId, stageDock = null, tools = n
       const fails = query.state.fetchFailureCount ?? 0;
       const backoff = 1 + Math.min(4, fails) * 0.35;
       if (d?.job?.status === "running" || d?.job?.status === "queued") return Math.round(1000 * backoff);
+      const scanning = (s?: string) => s === "queued" || s === "running";
+      if (d?.candidates.some(c => scanning(c.seoFacts?.scan?.status)) || d?.added.some(c => scanning(c.web?.seoFacts?.scan?.status))) return Math.round(3500 * backoff);
       if (d?.candidates.some((c) => c.profile?.status === "pending") || d?.added.some(c => c.web?.profile?.status === "pending")) return Math.round(2500 * backoff);
       if (d?.job?.status === "waiting_agent") return Math.round(5000 * backoff);
       return false;
     },
   });
+  const activeReviews = useRef(new Set<number>());
+  useEffect(() => {
+    if (!web.data) return;
+    const incomplete: string[] = [];
+    for (const c of [...web.data.candidates, ...web.data.added.flatMap(a => a.web ? [a.web] : [])]) {
+      const status = c.seoFacts?.scan?.status;
+      if (status === "running" || status === "queued") activeReviews.current.add(c.id);
+      else if (activeReviews.current.delete(c.id) && (status === "partial" || status === "failed"))
+        incomplete.push(c.domain);
+    }
+    if (incomplete.length) toast(`بررسی سئوی خارجی ${incomplete.length === 1 ? incomplete[0] : faNum(incomplete.length) + " سایت"} کامل نشد. تلاش مجدد در کارت سایت در دسترس است.`, "warning");
+  }, [web.data, toast]);
   const scoredWeb = useMemo(() => [
     ...(web.data?.candidates ?? []),
     ...(web.data?.saved ?? []),

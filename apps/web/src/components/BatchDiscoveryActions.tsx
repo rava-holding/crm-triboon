@@ -42,8 +42,9 @@ export function BatchDiscoveryActions({ requestId, rows }: { requestId: number; 
           continue;
         }
         const retry = retryParts(row.seoSections);
-        const parts = action === "retry" ? retry : SEO_ANALYSIS_PARTS.filter(part =>
-          part !== "off_page" || !hasExternalSeoReport(row.seoFacts) || retry.includes(part));
+        const scanning = ["queued", "running"].includes(row.seoFacts?.scan?.status ?? "");
+        const parts = (action === "retry" ? retry : SEO_ANALYSIS_PARTS.filter(part =>
+          part !== "off_page" || !hasExternalSeoReport(row.seoFacts) || retry.includes(part))).filter(part => part !== "off_page" || !scanning);
         if (!parts.length) continue;
         const path = `/discovery/${requestId}/candidates/${row.id}/seo-analysis`;
         try {
