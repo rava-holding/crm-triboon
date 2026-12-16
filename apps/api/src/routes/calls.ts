@@ -2,7 +2,8 @@ import { leadScope, visibleLead } from "../auth/request-scope";
 import { Hono } from "hono";
 import { and, eq, gte, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
-import { CALL_OUTCOMES, UNANSWERED, can, formatPhone, tehranDayBounds, type CallOutcome } from "@triboon/shared";
+import { CALL_OUTCOMES, UNANSWERED, can, tehranDayBounds, type CallOutcome } from "@triboon/shared";
+import { contactToDto } from "../lib/contact-dto";
 import { callLogs, contacts, leads } from "../db/schema";
 import { fail, parseBody, type AppDeps, type AppEnv } from "../context";
 import { requireAuth, requirePerm } from "../auth/middleware";
@@ -58,7 +59,7 @@ export function callRoutes(deps: AppDeps) {
       const select = sql`
         select l.id lead_id, l.stage, l.next_follow_up_at, s.id supplier_id, s.name supplier, s.domain, s.do_not_contact,
                r.title request_title, r.code request_code, o.name organization,
-               ct.id contact_id, ct.name contact_name, ct.phone, ct.channel,
+               ct.id contact_id, ct.name contact_name, ct.phone, ct.phone_extension, ct.channel,
                k.calls, lc.called_at last_at, lc.outcome last_outcome, lc.note last_note, lc.by_name last_by, lc.by_id last_by_id
         from leads l
         join suppliers s on s.id = l.supplier_id
@@ -68,14 +69,14 @@ export function callRoutes(deps: AppDeps) {
         left join lateral (select cl.called_at, cl.outcome, cl.note, u.name by_name, u.id by_id from call_logs cl
                            left join users u on u.id = cl.user_id where cl.supplier_id = s.id and ${visibleLead(c.var.user, sql`cl.lead_id`)}
                            order by cl.called_at desc nulls last, cl.id desc limit 1) lc on true
-        left join lateral (select id, name, phone, channel from contacts where supplier_id = s.id
+        left join lateral (select id, name, phone, phone_extension, channel from contacts where supplier_id = s.id
                            order by (phone is not null) desc, id limit 1) ct on true
         where not s.do_not_contact and l.stage not in ('won','lost') and l.archived_at is null
           and ${ownerCond} and ${leadScope(c.var.user)}`;
       type Row = {
         lead_id: string; stage: string; next_follow_up_at: string | null; supplier_id: string; supplier: string; domain: string | null;
         request_title: string; request_code: string; organization: string | null; contact_id: string | null; contact_name: string | null;
-        phone: string | null; channel: string | null; calls: number; last_at: string | null; last_outcome: string | null;
+        phone: string | null; phone_extension: string | null; channel: string | null; calls: number; last_at: string | null; last_outcome: string | null;
         last_note: string | null; last_by: string | null; last_by_id: string | null;
       };
       const nowTs = tsParam(new Date());
@@ -89,7 +90,12 @@ export function callRoutes(deps: AppDeps) {
         leadId: r.lead_id, stage: r.stage, nextFollowUpAt: toIso(r.next_follow_up_at),
         supplier: { id: r.supplier_id, name: r.supplier, domain: r.domain },
         request: { title: r.request_title, code: r.request_code, organization: r.organization },
-        contact: r.contact_id ? { id: r.contact_id, name: r.contact_name, phone: r.phone, phoneDisplay: r.phone ? formatPhone(r.phone) : null, channel: r.channel } : null,
+        contact: r.contact_id ? {
+          ...contactToDto({
+            id: r.contact_id, name: r.contact_name, role: null, phone: r.phone, phoneRaw: null,
+            phoneExtension: r.phone_extension, attnName: null, channel: (r.channel ?? "tel") as "tel" | "whatsapp" | "meet",
+          }),
+        } : null,
         calls: r.calls,
         lastCall: r.last_at || r.last_outcome ? {
           at: toIso(r.last_at), outcome: r.last_outcome, note: r.last_note, by: r.last_by,

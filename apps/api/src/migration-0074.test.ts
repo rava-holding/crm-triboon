@@ -5,7 +5,7 @@ import { createDb } from "./db/client";
 import { MIGRATIONS_DIR } from "./db/migrate";
 
 const url = process.env.TEST_DATABASE_URL;
-const mig74 = `${MIGRATIONS_DIR}/0074_offpage_tasks_ensure.sql`;
+const mig75 = `${MIGRATIONS_DIR}/0075_offpage_tasks_ensure.sql`;
 const mig73legacy = `CREATE TABLE offpage_tasks (
   candidate_id integer PRIMARY KEY,
   deep boolean NOT NULL DEFAULT false,
@@ -16,14 +16,14 @@ const mig73legacy = `CREATE TABLE offpage_tasks (
 );
 CREATE INDEX offpage_ready ON offpage_tasks (ready_at, candidate_id);`;
 
-describe.skipIf(!url)("migration 0074 offpage_tasks ensure", () => {
+describe.skipIf(!url)("migration 0075 offpage_tasks ensure", () => {
   const { db, close } = createDb(url!);
 
   afterAll(async () => { await close(); });
 
   it("creates table on empty db slice", async () => {
     await db.execute(sql`drop table if exists offpage_tasks cascade`);
-    const body = readFileSync(mig74, "utf8");
+    const body = readFileSync(mig75, "utf8");
     for (const stmt of body.split("--> statement-breakpoint").map((s) => s.trim()).filter(Boolean)) {
       await db.execute(sql.raw(stmt));
     }
@@ -41,7 +41,7 @@ describe.skipIf(!url)("migration 0074 offpage_tasks ensure", () => {
       lease uuid,
       ready_at timestamptz not null default now()
     )`);
-    const body = readFileSync(mig74, "utf8");
+    const body = readFileSync(mig75, "utf8");
     for (const stmt of body.split("--> statement-breakpoint").map((s) => s.trim()).filter(Boolean)) {
       await db.execute(sql.raw(stmt));
     }
@@ -55,7 +55,7 @@ describe.skipIf(!url)("migration 0074 offpage_tasks ensure", () => {
     await db.execute(sql`drop table if exists offpage_tasks cascade`);
     await db.execute(sql.raw(mig73legacy));
     await db.execute(sql`insert into offpage_tasks (candidate_id) values (1) on conflict do nothing`);
-    const body = readFileSync(mig74, "utf8");
+    const body = readFileSync(mig75, "utf8");
     for (const stmt of body.split("--> statement-breakpoint").map((s) => s.trim()).filter(Boolean)) {
       await db.execute(sql.raw(stmt));
     }

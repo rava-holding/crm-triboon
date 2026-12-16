@@ -181,6 +181,10 @@ export const contacts = pgTable("contacts", {
   phone: text("phone"),
   /** متن اصلی وقتی شماره نامعتبر/ناقص است (برای بازبینی) */
   phoneRaw: text("phone_raw"),
+  /** داخلی خط ثابت (فقط رقم، اختیاری) */
+  phoneExtension: text("phone_extension"),
+  /** نام شخص پشت داخلی (با آقای/خانم در صورت انتخاب عنوان) */
+  attnName: text("attn_name"),
   channel: channelEnum("channel").notNull().default("tel"),
 }, (t) => [index("contacts_supplier_idx").on(t.supplierId), index("contacts_phone_idx").on(t.phone)]);
 

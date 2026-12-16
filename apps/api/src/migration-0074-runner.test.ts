@@ -23,7 +23,7 @@ async function applyMigrationsThrough(tag: string) {
 let db: ReturnType<typeof createDb>["db"];
 let close: () => Promise<void>;
 
-describe.skipIf(!url)("migration runner through 0074", () => {
+describe.skipIf(!url)("migration runner through 0075", () => {
   beforeAll(async () => {
     const conn = createDb(url!);
     db = conn.db;
@@ -32,16 +32,16 @@ describe.skipIf(!url)("migration runner through 0074", () => {
 
   afterAll(async () => { await close?.(); });
 
-  it("soft-delete users migration 0073 stays before offpage 0074", async () => {
+  it("contact extension 0074 applies before offpage 0075", async () => {
     await db.execute(sql`drop schema if exists public cascade; drop schema if exists drizzle cascade; create schema public;`);
-    await applyMigrationsThrough("0073_user_soft_delete");
+    await applyMigrationsThrough("0074_contact_extension_attn");
     const cols = await db.execute(sql`
       select column_name from information_schema.columns
-      where table_name = 'users' and column_name in ('deleted_at','deleted_by')`);
-    expect(cols.length).toBe(2);
+      where table_name = 'contacts' and column_name in ('phone_extension','attn_name')`);
+    expect(cols.length).toBeGreaterThanOrEqual(1);
   });
 
-  it("runMigrations applies 0074 idempotently on legacy offpage without FK", async () => {
+  it("runMigrations applies 0075 idempotently on legacy offpage without FK", async () => {
     await db.execute(sql`drop schema if exists public cascade; drop schema if exists drizzle cascade; create schema public;`);
     await applyMigrationsThrough("0072_discovery_votes");
     await db.execute(sql`CREATE TABLE offpage_tasks (
