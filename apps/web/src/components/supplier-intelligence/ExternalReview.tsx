@@ -6,6 +6,7 @@ import { useConfirm } from "../ConfirmDialog";
 import { api } from "../../lib/api";
 import { useApp } from "../../lib/store";
 import type { WebCandidateView } from "./SupplierIntelligenceProfile";
+import { OffpageProvidersPanel } from "../OffpageProvidersPanel";
 
 type Sample = NonNullable<SeoFacts["samples"]>[number];
 const date = (value?: string | null) => value && Number.isFinite(Date.parse(value))
@@ -98,6 +99,7 @@ export function ExternalReview({ web, requestId }: {web: WebCandidateView; reque
     </p> : issue && <p role="alert" className="rounded-xl bg-gold/10 px-3 py-2 font-bold text-gold-deep">
       {scan?.reason || web.seoNote || "پوشش بررسی ناقص است."} {scan?.status === "failed" && c && "اطلاعات زیر مربوط به بررسی قبلی است."}
     </p>}
+    {f?.offpageProviders && <OffpageProvidersPanel facts={f} />}
     {f?.referringHosts != null && <>
       <SeoMetrics entries={[["رسانهٔ لینک‌دهنده", f.referringHosts], ["رسانهٔ رپورتاژ", f.reportageHosts],
         [c ? "صفحهٔ رپورتاژ" : "نمونهٔ رپورتاژ", ads.length], ["انتشار در ۹۰ روز", dates.length ? recent : null]]}/>

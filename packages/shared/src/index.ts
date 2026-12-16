@@ -48,6 +48,7 @@ export * from "./seo-offpage-adaptive";
 export * from "./offpage-progress";
 export * from "./offpage-seo-ui";
 export * from "./offpage-outcome";
+export * from "./offpage-providers";
 export * from "./seo-google-keywords-pro";
 export * from "./professional-sales-brief";
 export * from "./discovery-analysis-mode";

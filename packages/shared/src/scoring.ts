@@ -236,10 +236,19 @@ export interface SeoFacts {
   seoEvidence?: { documentedNotes: string[]; inferredNotes: string[] };
   /** فاز حرفه‌ای: تفکیک بک‌لینک تأییدشده، رپورتاژ احتمالی، اشارهٔ برند */
   offpageBuckets?: import("./seo-offpage-adaptive").OffpageEvidenceBuckets;
+  /** وضعیت و زمان‌بندی هر Provider در تحلیل یکپارچهٔ خارجی */
+  offpageProviders?: import("./offpage-providers").OffpageProviderRuns;
+  offpageAnalyzedAt?: string;
+  /** امتیاز تجمیعی ۰–۱۰۰؛ فقط از سیگنال‌های موجود */
+  offpageCompositeScore?: number | null;
+  offpageCoverageNote?: string;
 }
 
 /** مقدار ۰ تا ۱ فعالیت سئو از روی شمارش‌ها: لینک دنبال‌شونده تمام‌وزن، nofollow نصف؛ رپورتاژ تأییدشده جدا؛ اعتبار دامنه (و لینک‌دهنده‌ها) در صورت وجود. */
 export function seoValue(s: SeoFacts): number {
+  if (s.offpageCompositeScore != null && s.referringHosts != null) {
+    return clamp01(s.offpageCompositeScore / 100);
+  }
   const referring = s.referringHosts ?? 0;
   const reportage = s.reportageHosts ?? 0;
   const followed = Math.min(referring, s.followedHosts ?? referring);

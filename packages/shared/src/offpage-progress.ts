@@ -1,7 +1,33 @@
 import { faNum } from "./format";
 import { offpageCoverageIsMateriallyIncomplete } from "./offpage-outcome";
+import { OFFPAGE_PROVIDER_IDS, type OffpageProviderId } from "./offpage-providers";
 import type { JobProgress } from "./progress";
 import type { SeoFacts } from "./scoring";
+
+const PROVIDER_PROGRESS_LABEL: Record<OffpageProviderId, string> = {
+  serper_search: "Serper",
+  open_pagerank: "OPR",
+  ahrefs_dr: "Ahrefs",
+  openpagescore: "OPS",
+};
+
+/** شمارش وضعیت هر Provider روی کارت‌های اسکن یک job (برای UI زنده). */
+export function offpageProviderProgress(rows: ScanRow[], jobId?: number) {
+  const done = Object.fromEntries(OFFPAGE_PROVIDER_IDS.map((id) => [id, 0])) as Record<OffpageProviderId, number>;
+  const seen = new Set<number>();
+  for (const row of rows) {
+    if (seen.has(row.id) || (jobId != null && jobId !== row.jobId)) continue;
+    const scan = row.seoFacts?.scan;
+    if (!scan) continue;
+    seen.add(row.id);
+    for (const id of OFFPAGE_PROVIDER_IDS) {
+      const st = row.seoFacts?.offpageProviders?.[id]?.state;
+      if (st === "completed" || st === "partial" || st === "failed") done[id]++;
+    }
+  }
+  const siteTotal = seen.size;
+  return { siteTotal, done, label: PROVIDER_PROGRESS_LABEL };
+}
 
 /** حداقل سهم تکمیل‌شدهٔ بک‌لینک/رپورتاژ پیش از پایان فاز inline کشف (بقیه در پس‌زمینه). */
 export const DISCOVERY_OFFPAGE_INLINE_TARGET_RATIO = 0.6;

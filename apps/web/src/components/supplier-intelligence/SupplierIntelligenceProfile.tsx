@@ -1,3 +1,4 @@
+import { OffpageProvidersPanel } from "../OffpageProvidersPanel";
 import { retryParts, sectionIssue } from "../analysisFeedback";
 import { useId, useState, type ReactNode } from "react";
 import { BarChart3, Building2, ChevronDown, ExternalLink, FileText, Gauge, History, X } from "lucide-react";
@@ -534,9 +535,12 @@ export function SeoTab({ web, requestId }: { web: WebCandidateView; requestId?: 
                   <span>{faNum(referringHosts!)} دامنهٔ ارجاع‌دهنده</span>
                   <span>{faNum(reportageHosts!)} دامنهٔ رپورتاژ</span>
                 </div> : part !== "off_page" ? <MetricBar label="بررسی‌های تکمیل‌شده" value={completed} max={results.length} /> : null}
+                {part === "off_page" && (web.seoFacts?.offpageProviders || external || state.backlink_evidence?.status === "done") && (
+                  <OffpageProvidersPanel facts={web.seoFacts} />
+                )}
                 {part === "off_page" && (external || state.backlink_evidence?.status === "done") && <>
-                  {opr != null && <MetricBar label="Open PageRank" value={opr} max={10} />}
-                  {ahrefsDr != null && <MetricBar label="Ahrefs DR" value={ahrefsDr} />}
+                  {opr != null && !web.seoFacts?.offpageProviders && <MetricBar label="Open PageRank" value={opr} max={10} />}
+                  {ahrefsDr != null && !web.seoFacts?.offpageProviders && <MetricBar label="Ahrefs DR" value={ahrefsDr} />}
                 </>}
               <CollapsibleBlock quiet title="مشاهدهٔ گزارش">
                 {part === "on_page" && state.on_page_seo?.status === "done" && web.seoAnalysis &&

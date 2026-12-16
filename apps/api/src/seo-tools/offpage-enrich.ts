@@ -1,11 +1,11 @@
 import type { SeoFacts, SeoToolRegistryState } from "@triboon/shared";
+import { stampOffpageAnalysisMeta } from "@triboon/shared";
 import type { AppDeps } from "../context";
-import { fetchAhrefsDomainRatings } from "../integrations/ahrefs-dr-client";
-import { fetchOpsBulk } from "../integrations/open-page-score-client";
-import { readSecret, readSetting } from "../routes/settings";
-import { logSeoToolRun } from "./tool-runs";
-import { registryUsesCustomTools, shouldRunAhrefsDr } from "./gates";
+import { readSetting } from "../routes/settings";
+import { registryUsesCustomTools } from "./gates";
 import { isToolEnabled } from "@triboon/shared";
+import { runAuthorityProvidersBatch, type AuthorityBatchMetrics } from "./offpage-authority-batch";
+import { scoreExternalCompositeFromSeoFacts } from "@triboon/shared";
 
 export async function shouldRunOpsBulk(deps: AppDeps, registry: SeoToolRegistryState, phase5?: boolean): Promise<boolean> {
   if (registryUsesCustomTools(registry)) return isToolEnabled(registry, "openpagescore");
@@ -17,59 +17,45 @@ function normDomain(d: string) {
   return d.toLowerCase().replace(/^www\./, "");
 }
 
+export type OffpageEnrichBatchResult = { metrics: AuthorityBatchMetrics };
+
 export async function enrichSeoFactsOffpageBatch(
   deps: AppDeps,
   domains: string[],
   apply: (domain: string, patch: Partial<SeoFacts>) => void,
   registry: SeoToolRegistryState,
   signal?: AbortSignal,
-  opts: { phase5?: boolean; skipOps?: boolean } = {},
-): Promise<void> {
+  opts: { phase5?: boolean; skipOps?: boolean; jobId?: number | null } = {},
+): Promise<OffpageEnrichBatchResult> {
   const keys = [...new Set(domains.map((d) => normDomain(d)).filter(Boolean))];
-  if (!keys.length) return;
+  if (!keys.length) return { metrics: { wallMs: 0, oprHttpRequests: 0, ahrefsHttpRequests: 0, opsHttpRequests: 0 } };
 
-  if (shouldRunAhrefsDr(registry)) {
-    const apiKey = await readSecret(deps, "seo.ahrefsApiKey");
-    if (apiKey) {
-      const t0 = Date.now();
-      const r = await fetchAhrefsDomainRatings(apiKey, keys, registry.ahrefsDrVersion, signal);
-      await logSeoToolRun(deps, {
-        toolId: "ahrefs_dr",
-        status: r.ok ? "ok" : "error",
-        message: r.ok ? `DR برای ${keys.length} دامنه` : r.reason,
-        durationMs: Date.now() - t0,
-        httpStatus: r.ok ? 200 : r.httpStatus,
-        errorCode: r.ok ? null : "ahrefs_dr",
-      });
-      if (r.ok) {
-        for (const d of keys) {
-          const dr = r.ratings.get(d);
-          if (dr != null) apply(d, { ahrefsDr: dr });
-        }
-      }
-    }
-  }
+  const { byDomain, metrics } = await runAuthorityProvidersBatch(deps, keys, registry, signal, {
+    phase5: opts.phase5,
+    skipOps: opts.skipOps,
+    jobId: opts.jobId,
+  });
 
-  if (!opts.skipOps && await shouldRunOpsBulk(deps, registry, opts.phase5)) {
-    const t0 = Date.now();
-    const bulk = await fetchOpsBulk(keys);
-    const ok = bulk.ok === true;
-    await logSeoToolRun(deps, {
-      toolId: "openpagescore",
-      status: ok ? "ok" : "error",
-      message: ok ? `OPS bulk ${keys.length} دامنه` : bulk.reason ?? "bulk ناموفق",
-      durationMs: Date.now() - t0,
-      httpStatus: ok ? 200 : "status" in bulk ? bulk.status : null,
-      errorCode: ok ? null : "ops_bulk",
+  for (const d of keys) {
+    const row = byDomain.get(d);
+    if (!row) continue;
+    const composite = scoreExternalCompositeFromSeoFacts({
+      opr: row.patch.opr ?? null,
+      ahrefsDr: row.patch.ahrefsDr ?? null,
+      opsProfileScore: row.patch.opsProfileScore ?? null,
+    } as SeoFacts);
+    const stamped = stampOffpageAnalysisMeta(
+      { offpageProviders: row.providers } as SeoFacts,
+      row.providers,
+      undefined,
+    );
+    apply(d, {
+      ...row.patch,
+      offpageProviders: stamped.offpageProviders,
+      offpageAnalyzedAt: stamped.offpageAnalyzedAt,
+      offpageCompositeScore: composite,
     });
-    if (ok && bulk.ok) {
-      for (const row of bulk.data.results) {
-        const d = normDomain(row.domain ?? row.query);
-        if (row.status === "ok" && typeof row.openpage_score === "number") {
-          apply(d, { opsProfileScore: row.openpage_score });
-        }
-      }
-    }
   }
 
+  return { metrics };
 }

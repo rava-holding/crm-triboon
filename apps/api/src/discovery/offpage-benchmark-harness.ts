@@ -1,4 +1,6 @@
 import { randomBytes } from "node:crypto";
+import { encryptSecret } from "../lib/secrets";
+import { DEFAULT_SEO_TOOL_REGISTRY, mergeSeoToolRegistryPatch } from "@triboon/shared";
 import { sql } from "drizzle-orm";
 import type { AppDeps } from "../context";
 import type { Db } from "../db/client";
@@ -14,6 +16,7 @@ import {
 import { defaultScoringConfig } from "@triboon/shared";
 import { kickOffpage, offpageAdmissionIdle, scheduleReview } from "./offpage-worker";
 import { clearSeoCache } from "../scoring/seo";
+import { flushDeferredOffpageAuthority, resetDeferredOffpageAuthority } from "./offpage-request-authority-flush";
 import { clearBudgetLedgerProbe } from "./paid-budget-hub";
 import { useFetchTransportForTests } from "../lib/safe-fetch";
 
@@ -51,9 +54,14 @@ export type BenchMetrics = {
 export const mockBench = {
   profile: "success" as MockProfile,
   delayMs: 2,
+  authorityDelayMs: 3,
   inFlight: 0,
   maxConcurrency: 0,
   providerRequests: 0,
+  serperRequests: 0,
+  oprRequests: 0,
+  ahrefsRequests: 0,
+  opsRequests: 0,
   killAfterClaims: 0,
   claimsSeen: 0,
   failPageFetches: false,
@@ -79,6 +87,7 @@ export function installMockFetch() {
   useFetchTransportForTests({ trustHost: () => true });
   const serper = async (_url: string) => {
     mockBench.providerRequests++;
+    mockBench.serperRequests++;
     mockBench.inFlight++;
     mockBench.maxConcurrency = Math.max(mockBench.maxConcurrency, mockBench.inFlight);
     if (mockBench.profile === "network_fail") {
@@ -106,9 +115,57 @@ export function installMockFetch() {
         : `<html><body><article><a href="https://${targetDomain}/">shop</a></article></body></html>`,
       { status: mockBench.failPageFetches ? 503 : 200, headers: { "content-type": "text/html" } },
     );
-  const handler = async (input: string | URL) => {
-    const url = String(input);
+  const authorityDelay = async () => {
+    await new Promise((r) => setTimeout(r, mockBench.authorityDelayMs));
+  };
+
+  const handler = async (input: string | URL | Request, init?: RequestInit) => {
+    const req = input instanceof Request ? input : new Request(input, init);
+    const url = req.url;
     if (/serper|google\.serper/i.test(url)) return serper(url);
+    if (/openpagerank\.keywordseverywhere/i.test(url)) {
+      mockBench.providerRequests++;
+      mockBench.oprRequests++;
+      await authorityDelay();
+      let domains: string[] = [];
+      try {
+        const body = JSON.parse(await req.clone().text() || "{}") as { domains?: string[] };
+        domains = body.domains ?? [];
+      } catch { domains = ["example.com"]; }
+      if (!domains.length) domains = ["example.com"];
+      return new Response(JSON.stringify({
+        results: domains.map((domain) => ({ domain, found: true, open_page_rank: 5.2 })),
+      }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    if (/api\.ahrefs\.com/i.test(url)) {
+      mockBench.providerRequests++;
+      mockBench.ahrefsRequests++;
+      await authorityDelay();
+      const body = JSON.parse(await req.clone().text() || "{}") as { targets?: string[] };
+      const targets = body.targets ?? ["example.com"];
+      return new Response(JSON.stringify({
+        domain_rating: {
+          targets: targets.map((target) => ({ target, domain_rating: 37 + (target.length % 10) })),
+        },
+      }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    if (/openpagescore\.com\/api/i.test(url)) {
+      mockBench.providerRequests++;
+      mockBench.opsRequests++;
+      await authorityDelay();
+      const q = new URL(url).searchParams.get("domains") ?? "";
+      const domains = q.split(",").filter(Boolean);
+      return new Response(JSON.stringify({
+        release: "bench",
+        results: (domains.length ? domains : ["example.com"]).map((domain) => ({
+          query: domain,
+          domain,
+          status: "ok",
+          openpage_score: 61,
+          domains_in: 12,
+        })),
+      }), { status: 200, headers: { "content-type": "application/json" } });
+    }
     const m = url.match(/https?:\/\/([^/]+)/);
     const dom = m?.[1] ?? "bench.ir";
     return page(dom.includes("news-bench") ? "bench.ir" : dom);
@@ -116,22 +173,44 @@ export function installMockFetch() {
   return handler;
 }
 
-export async function setupBenchDb(db: Db) {
+export async function setupBenchDb(db: Db, secretKey = randomBytes(32)) {
   await db.execute(sql`drop schema if exists public cascade; drop schema if exists drizzle cascade; create schema public;`);
   await runMigrations(db);
   await seed(db, { username: "bench", password: "bench-pass-123", name: "بنچ" });
   await ensureDefaultProfile(db);
   const cfg = defaultScoringConfig();
+  const registry = mergeSeoToolRegistryPatch(
+    { ...DEFAULT_SEO_TOOL_REGISTRY, customized: false, tools: { ...DEFAULT_SEO_TOOL_REGISTRY.tools } },
+    {
+      customized: true,
+      categories: { on_page: true, off_page: true, technical: true },
+      tools: {
+        serper_search: { enabled: true, priority: 5 },
+        open_pagerank: { enabled: true, priority: 10 },
+        ahrefs_dr: { enabled: true, priority: 20 },
+        openpagescore: { enabled: true, priority: 30 },
+      },
+    },
+  );
   await db.insert(settings).values([
     { key: "discovery.webSearchProvider", value: "serper" },
     { key: "discovery.seoPhase5", value: true },
     { key: "discovery.paidOperationsEnabled", value: true },
     { key: "discovery.usdPerSearchCredit", value: 0.001 },
     { key: "discovery.searchCreditCap", value: 500_000 },
-    { key: "seo.openPageScoreEnabled", value: false },
+    { key: "seo.openPageScoreEnabled", value: true },
+    { key: "seo.toolRegistry", value: registry as unknown as Record<string, unknown> },
   ]).onConflictDoUpdate({ target: settings.key, set: { value: sql`excluded.value` } });
+  await db.execute(sql`
+    insert into settings (key, value, secret_ciphertext) values
+      (${"seo.openPageRankKey"}, null, ${encryptSecret("bench-opr-key", secretKey)}),
+      (${"seo.ahrefsApiKey"}, null, ${encryptSecret("bench-ahrefs-key", secretKey)}),
+      (${"discovery.webSearchKey"}, null, ${encryptSecret("mock-serper-bench", secretKey)})
+    on conflict (key) do update set secret_ciphertext = excluded.secret_ciphertext
+  `);
   clearSeoCache();
   clearBudgetLedgerProbe();
+  resetDeferredOffpageAuthority({ db } as import("../context").AppDeps);
   return cfg;
 }
 
@@ -193,10 +272,21 @@ async function countByScan(db: Db) {
 
 export async function drainOffpage(deps: AppDeps, timeoutMs = 180_000) {
   const start = Date.now();
+  let queueEmptySince = 0;
   while (Date.now() - start < timeoutMs) {
     kickOffpage(deps);
     const [{ c }] = await deps.db.execute<{ c: number }>(sql`select count(*)::int c from offpage_tasks`);
-    if (c === 0 && offpageAdmissionIdle(deps)) return;
+    if (c === 0) {
+      if (!queueEmptySince) queueEmptySince = Date.now();
+      const admissionReady = offpageAdmissionIdle(deps);
+      const drained = Date.now() - queueEmptySince >= 250;
+      if (admissionReady || drained) {
+        if (!admissionReady && drained) await new Promise((r) => setTimeout(r, 80));
+        await flushDeferredOffpageAuthority(deps);
+        const [{ c: again }] = await deps.db.execute<{ c: number }>(sql`select count(*)::int c from offpage_tasks`);
+        if (again === 0 && (offpageAdmissionIdle(deps) || drained)) return;
+      }
+    } else queueEmptySince = 0;
     await new Promise((r) => setTimeout(r, 40));
   }
   throw new Error("timeout waiting for offpage queue");

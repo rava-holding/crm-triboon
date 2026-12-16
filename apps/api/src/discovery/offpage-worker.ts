@@ -8,6 +8,7 @@ import { offpageCoverageIsMateriallyIncomplete, type SeoFacts } from "@triboon/s
 import type { AppDeps } from "../context";
 import { readSetting } from "../routes/settings";
 import { attachSeoFacts } from "../scoring/seo";
+import { queueDeferredOffpageAuthority, scheduleDeferredOffpageAuthorityFlush } from "./offpage-request-authority-flush";
 
 type Task = {
   candidate_id: number; domain: string; name: string; request_id: number; job_id: number;
@@ -63,7 +64,19 @@ export function mergeReport(old: SeoFacts, report: SeoFacts | undefined, scan: S
   const seen = new Set(report.samples?.map(s => s.url));
   const history = [...(old.samples ?? []), ...(old.previousSamples ?? [])]
     .filter(s => !seen.has(s.url) && seen.add(s.url)).slice(0, 100);
-  return { ...old, ...report, opr: report.opr ?? old.opr, previousSamples: history, scan };
+  return {
+    ...old,
+    ...report,
+    opr: report.opr ?? old.opr,
+    ahrefsDr: report.ahrefsDr ?? old.ahrefsDr,
+    opsProfileScore: report.opsProfileScore ?? old.opsProfileScore,
+    offpageProviders: report.offpageProviders ?? old.offpageProviders,
+    offpageCompositeScore: report.offpageCompositeScore ?? old.offpageCompositeScore,
+    offpageAnalyzedAt: report.offpageAnalyzedAt ?? old.offpageAnalyzedAt,
+    offpageCoverageNote: report.offpageCoverageNote ?? old.offpageCoverageNote,
+    previousSamples: history,
+    scan,
+  };
 }
 
 async function processTask(deps: AppDeps, task: Task) {
@@ -88,6 +101,7 @@ async function processTask(deps: AppDeps, task: Task) {
     }], AbortSignal.any([cancel.signal, AbortSignal.timeout(240_000)]), undefined, {
       purpose: "discovery_backlink", phase5: true, requestId: task.request_id,
       reviewKey: task.lease, jobId: task.job_id, deep: task.deep, refresh: task.refresh,
+      deferAuthorityBatch: true,
     });
     retryable = !result.noSearch && !/اعتبار|بودجه|تعرفه|سقف/.test(error);
   } catch { error = "ارتباط با منبع بررسی قطع شد."; }
@@ -134,6 +148,9 @@ async function processTask(deps: AppDeps, task: Task) {
       where candidate_id=${task.candidate_id}`);
     else await tx.execute(sql`delete from offpage_tasks where candidate_id=${task.candidate_id}`);
   });
+  if (report && !retry) {
+    queueDeferredOffpageAuthority(deps, task.request_id, task.candidate_id, task.domain);
+  }
 }
 
 const pumps = new WeakSet<AppDeps>();
@@ -161,5 +178,10 @@ export function kickOffpage(deps: AppDeps) {
       void processTask(deps, task).catch(e => console.error("offpage task", e))
         .finally(() => refill(deps));
     }
-  })().catch(e => console.error("offpage admission", e)).finally(() => pumps.delete(deps));
+  })().catch(e => console.error("offpage admission", e)).finally(() => {
+    pumps.delete(deps);
+    void deps.db.execute<{ c: number }>(sql`select count(*)::int as c from offpage_tasks`).then(async ([row]) => {
+      if ((row?.c ?? 0) === 0 && !pumps.has(deps)) scheduleDeferredOffpageAuthorityFlush(deps);
+    }).catch(() => undefined);
+  });
 }
