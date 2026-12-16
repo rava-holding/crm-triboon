@@ -521,6 +521,9 @@ function parseContactInitial(edit?: SupplierDetailDto["contacts"][number]): {
   if (/^(?:سرکار\s+)?خانم\s+/.test(rawName)) {
     return { kind: "person", title: "ms", name: rawName.replace(/^(?:سرکار\s+)?خانم\s+/, "").trim(), companyLabel: "", role, phone };
   }
+  if (role.trim() && !isPersonPrefixedName(rawName)) {
+    return { kind: "person", title: "", name: rawName, companyLabel: "", role, phone };
+  }
   if (rawName === "تلفن شرکت" || !rawName || !isPersonPrefixedName(rawName)) {
     return { kind: "company", title: "", name: "", companyLabel: rawName === "تلفن شرکت" ? "" : rawName, role: "", phone };
   }
@@ -551,7 +554,7 @@ export function ContactForm({ supplierId, edit, onDone }: { supplierId: string; 
         method: edit ? "PATCH" : "POST",
         body: {
           name: finalName || null,
-          role: f.kind === "person" ? (f.role.trim() || null) : null,
+          role: f.kind === "person" ? (f.role.trim() || null) : (edit?.role?.trim() || null),
           phone: f.phone.trim() || null,
         },
       });
@@ -574,7 +577,12 @@ export function ContactForm({ supplierId, edit, onDone }: { supplierId: string; 
           type="button"
           role="tab"
           aria-selected={f.kind === "person"}
-          onClick={() => setF((x) => ({ ...x, kind: "person" }))}
+          onClick={() => setF((x) => ({
+            ...x,
+            kind: "person",
+            name: x.name.trim() || x.companyLabel.trim(),
+            companyLabel: "",
+          }))}
           className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-[11.5px] font-extrabold transition ${
             f.kind === "person" ? "bg-panel text-navy-deep shadow-xs" : "text-mist hover:text-navy"
           }`}
@@ -585,7 +593,14 @@ export function ContactForm({ supplierId, edit, onDone }: { supplierId: string; 
           type="button"
           role="tab"
           aria-selected={f.kind === "company"}
-          onClick={() => setF((x) => ({ ...x, kind: "company" }))}
+          onClick={() => setF((x) => ({
+            ...x,
+            kind: "company",
+            companyLabel: x.companyLabel.trim() || x.name.trim(),
+            name: "",
+            title: "",
+            role: "",
+          }))}
           className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-[11.5px] font-extrabold transition ${
             f.kind === "company" ? "bg-panel text-navy-deep shadow-xs" : "text-mist hover:text-navy"
           }`}
