@@ -22,12 +22,14 @@ function linkLabel(url: string, title?: string | null) {
   }
 }
 
-export function SeoMetrics({ entries }: { entries: [string, string | number | undefined | null][] }) {
-  return <dl className="mt-2 grid grid-cols-2 gap-1.5 sm:flex">
-    {entries.map(([label, value]) => <div key={label} className="min-w-0 flex-1 rounded-lg border border-navy/10 bg-surface/50 px-2 py-1.5">
-      <dt className="text-[10px] font-semibold text-mist">{label}</dt>
-      <dd className="mt-0.5 text-xs font-bold text-navy-deep">{typeof value === "number" ? faNum(value) : value ?? "—"}</dd>
-    </div>)}
+export function SeoMetrics({ entries, className = "" }: { entries: [string, string | number | undefined | null][]; className?: string }) {
+  return <dl className={`flex flex-wrap gap-x-2.5 gap-y-1 text-[11px] font-semibold leading-tight ${className}`}>
+    {entries.map(([label, value]) => (
+      <div key={label} className="flex min-w-0 items-baseline gap-1">
+        <dt className="shrink-0 font-semibold text-mist">{label}</dt>
+        <dd className="font-semibold text-navy-deep">{typeof value === "number" ? faNum(value) : value ?? "—"}</dd>
+      </div>
+    ))}
   </dl>;
 }
 
@@ -88,6 +90,13 @@ export function ExternalReview({ web, requestId }: {web: WebCandidateView; reque
     } catch (e) { toast(e instanceof Error ? e.message : "ثبت بررسی ناموفق بود.", "danger"); }
     finally { setSending(false); }
   }
+  const refreshBtn = requestId && !pending ? (
+    <button type="button" className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-navy/10 px-2 py-1 text-[11px] font-semibold text-mist transition hover:border-navy/20 hover:text-vio disabled:opacity-60"
+      disabled={sending} onClick={() => void submit()}>
+      <RefreshCw size={12} className={sending ? "animate-spin motion-reduce:animate-none" : ""} />
+      {issue ? "تلاش مجدد" : "به‌روزرسانی شواهد"}
+    </button>
+  ) : null;
   return <div className="mt-3 space-y-3 text-xs font-medium leading-6">
     {pending ? <p role="status" className="flex items-center gap-2 text-gold-deep">
       {scan.status === "running" && <LoaderCircle className="animate-spin motion-reduce:animate-none" size={15}/>}
@@ -98,26 +107,22 @@ export function ExternalReview({ web, requestId }: {web: WebCandidateView; reque
       {scan?.reason || web.seoNote || "پوشش بررسی ناقص است."} {scan?.status === "failed" && c && "اطلاعات زیر مربوط به بررسی قبلی است."}
     </p>}
     {f?.referringHosts != null && <>
-      <SeoMetrics entries={[["رسانهٔ لینک‌دهنده", f.referringHosts], ["رسانهٔ رپورتاژ", f.reportageHosts],
-        [c ? "صفحهٔ رپورتاژ" : "نمونهٔ رپورتاژ", ads.length], ["انتشار در ۹۰ روز", dates.length ? recent : null]]}/>
-      <div className="space-y-1 text-mist">
-        {dates.length > 0 && <p className="font-bold text-navy-deep">آخرین رپورتاژ تاریخ‌دار در {date(new Date(Math.max(...dates)).toISOString())}</p>}
-        {probable > 0 && <p>{faNum(probable)} رپورتاژ احتمالی در شمارش قطعی لحاظ نشده است.</p>}
-        {c && <p>{c.deep ? "بررسی عمیق" : "بررسی"} در {date(c.at)} · {faNum(c.successful)} از {faNum(c.queries)} جست‌وجو موفق · {faNum(c.pages)} صفحه خوانده شد
-          {c.failed > 0 && <> · {faNum(c.failed)} صفحه ناموفق</>}{c.truncated && " · بخشی از صفحات نمونه‌برداری شد"}</p>}
-        <p>{!samples.length && !issue && !pending ? "در منابع بررسی‌شده لینکی تأیید نشد." : "آمار محدود به شواهد بررسی‌شده است. تنها تاریخ‌های مشخص در بازهٔ ۹۰ روزه شمرده می‌شوند."}</p>
+      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+        <SeoMetrics className="min-w-0 flex-1" entries={[["رسانهٔ لینک‌دهنده", f.referringHosts], ["رسانهٔ رپورتاژ", f.reportageHosts],
+          [c ? "صفحهٔ رپورتاژ" : "نمونهٔ رپورتاژ", ads.length], ["انتشار در ۹۰ روز", dates.length ? recent : null]]} />
+        {refreshBtn}
       </div>
+      {(dates.length > 0 || probable > 0) && (
+        <div className="space-y-0.5 text-[10px] leading-tight text-mist">
+          {dates.length > 0 && <p className="font-semibold text-navy-deep">آخرین رپورتاژ تاریخ‌دار در {date(new Date(Math.max(...dates)).toISOString())}</p>}
+          {probable > 0 && <p>{faNum(probable)} رپورتاژ احتمالی در شمارش قطعی لحاظ نشده است.</p>}
+        </div>
+      )}
     </>}
     {samples.length > 0 && <details className="group"><summary className="flex min-h-9 cursor-pointer list-none items-center gap-2 text-[12px] font-extrabold text-vio [&::-webkit-details-marker]:hidden">مشاهدهٔ شواهد ({faNum(samples.length)})</summary>
       <ul className="divide-y divide-navy/10">{samples.map(item => <Publication key={item.url} item={item}/>)}</ul></details>}
     {!!f?.previousSamples?.length && <details><summary className="cursor-pointer font-bold text-mist">شواهد قبلی خارج از شمارش فعلی ({faNum(f.previousSamples.length)})</summary>
       <ul>{f.previousSamples.map(item => <Publication key={item.url} item={item}/>)}</ul></details>}
-    {requestId && !pending && (
-      <button type="button" className="inline-flex items-center gap-1 rounded-lg border border-navy/10 px-2 py-1 text-[11px] font-semibold text-mist transition hover:border-navy/20 hover:text-vio disabled:opacity-60"
-        disabled={sending} onClick={() => void submit()}>
-        <RefreshCw size={12} className={sending ? "animate-spin motion-reduce:animate-none" : ""} />
-        {issue ? "تلاش مجدد" : "به‌روزرسانی شواهد"}
-      </button>
-    )}
+    {f?.referringHosts == null && refreshBtn}
   </div>;
 }
