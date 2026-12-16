@@ -17,6 +17,8 @@ import {
   isExplicitSeoEnrichmentSection,
   stripAutomaticDiscoverySeoSections,
   type SeoAnalysisPart,
+  offpageScanNeedsUserRetry,
+  type SeoFacts,
 } from "@triboon/shared";
 import type { AppDeps, AppEnv } from "../../context";
 import { fail, parseBody } from "../../context";
@@ -325,8 +327,8 @@ export function candidateEnrichmentRoutes(deps: AppDeps) {
           const out = await startCandidateSeoAnalysis(deps, c.var.user.id, row, body);
           let offpageQueued = false;
           if (body.retryOffpageFailed && body.parts.includes("off_page")) {
-            const scan = (row.facts as { seo?: { scan?: { status?: string } } } | null)?.seo?.scan?.status;
-            if (scan === "failed" || scan === "partial") {
+            const seo = (row.facts as { seo?: SeoFacts } | null)?.seo;
+            if (offpageScanNeedsUserRetry(seo?.scan, seo?.coverage)) {
               offpageQueued = await scheduleReview(deps, candidateId, false, true);
             }
           }

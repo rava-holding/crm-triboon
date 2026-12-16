@@ -54,7 +54,8 @@ import { readModelPrefs, writeModelPrefs, type ModelPrefs } from "../lib/modelPr
 import { syncQueryUsageToPhraseList } from "../lib/query-usage-display";
 import { useCan, useMe } from "../lib/auth";
 import { DiscoveryStage, useDemoJob } from "./DiscoveryStage";
-import { DiscoveryBulkSeoDialog } from "./DiscoveryBulkSeoDialog";
+import { DiscoveryBulkSeoDialog, type BulkSeoTarget } from "./DiscoveryBulkSeoDialog";
+import { bulkSeoAttentionHint } from "./analysisFeedback";
 import {
   CompactResearchBanner,
   computePanelMetrics,
@@ -477,14 +478,20 @@ export default function Discovery({ lockedRequestId, stageDock = null, tools = n
     if (originFilter === "hidden") return items.filter(isHiddenRow);
     return items.filter((x) => !isHiddenRow(x) && pipelineStage(x) === null && !isRejected(x));
   }, [items, originFilter]);
-  const bulkSeoTargets = useMemo(() => {
+  const bulkSeoTargets = useMemo((): BulkSeoTarget[] => {
     const pool = picked.size > 0
       ? items.filter((it) => picked.has(it.key) && it.kind === "web")
       : selectable.filter((it) => it.kind === "web");
-    return pool.map((it) => {
-      const c = (it as { kind: "web"; c: { id: number; name: string; domain?: string | null } }).c;
-      return { id: c.id, name: c.name, domain: c.domain ?? "" };
-    }).filter((t) => t.id > 0);
+    const out: BulkSeoTarget[] = [];
+    for (const it of pool) {
+      if (it.kind !== "web") continue;
+      const c = it.c;
+      if (c.id <= 0) continue;
+      const hint = bulkSeoAttentionHint({ seoSections: c.seoSections, seoFacts: c.seoFacts });
+      if (!hint) continue;
+      out.push({ id: c.id, name: c.name, domain: c.domain ?? "", hint });
+    }
+    return out;
   }, [items, picked, selectable]);
   const bulkSeoScopeLabel = picked.size > 0 ? "سایت‌های انتخاب‌شده" : "همهٔ سایت‌های فهرست";
   const addedCount = originFilter === "hidden" ? 0 : items.filter((x) => pipelineStage(x) !== null).length;
@@ -537,11 +544,11 @@ export default function Discovery({ lockedRequestId, stageDock = null, tools = n
   }, [items, cands.isPlaceholderData, web.isPending]);
 
   const bulkSeo = useMutation({
-    mutationFn: (body: { parts: SeoAnalysisPart[]; retryOffpageFailed: boolean }) => {
+    mutationFn: (body: { parts: SeoAnalysisPart[]; retryOffpageFailed: boolean; candidateIds: number[] }) => {
       if (!requestId) throw new Error("نیاز مشخص نیست");
       return api<{ started: number; total: number }>(`/discovery/${requestId}/seo-analysis/batch`, {
         method: "POST",
-        body: { candidateIds: bulkSeoTargets.map((t) => t.id), parts: body.parts, retryOffpageFailed: body.retryOffpageFailed },
+        body: { candidateIds: body.candidateIds, parts: body.parts, retryOffpageFailed: body.retryOffpageFailed },
       });
     },
     onSuccess: (r) => {
@@ -978,20 +985,7 @@ export default function Discovery({ lockedRequestId, stageDock = null, tools = n
               </span>
             )}
             {((web.data?.candidates.length ?? 0) > 0 || liveScoringCandidates.length > 0) && (
-              <span className="ms-auto inline-flex shrink-0 items-center gap-1">
-                {liveScoringCandidates.length > 0 && (
-                  <HoverTip text="معیارهای امتیاز (زنده)">
-                    <button
-                      type="button"
-                      aria-label="معیارهای امتیاز"
-                      aria-pressed={livePanelOpen}
-                      onClick={() => setLivePanelOpen((o) => !o)}
-                      className={`grid size-8 place-items-center rounded-full transition ${livePanelOpen ? "bg-vio text-ink" : "bg-surface text-mist hover:bg-vio hover:text-ink"}`}
-                    >
-                      <SlidersHorizontal size={14} />
-                    </button>
-                  </HoverTip>
-                )}
+              <span className="ms-auto inline-flex shrink-0 items-center gap-2">
                 {(web.data?.candidates.length ?? 0) > 0 && (
                   <button
                     type="button"
@@ -1005,11 +999,26 @@ export default function Discovery({ lockedRequestId, stageDock = null, tools = n
                     <span className="truncate">تحلیل گروهی سئو</span>
                   </button>
                 )}
-                {(web.data?.candidates.length ?? 0) > 0 && (
-                  <HoverTip text="امتیازدهی دوباره">
-                    <button type="button" aria-label="امتیازدهی دوباره" onClick={() => void askRescore()} disabled={rescore.isPending} className="grid size-8 place-items-center rounded-full bg-surface text-mist transition hover:text-navy disabled:opacity-50"><RefreshCw size={14} className={rescore.isPending ? "animate-spin" : ""} /></button>
-                  </HoverTip>
-                )}
+                <span className="inline-flex items-center gap-1">
+                  {liveScoringCandidates.length > 0 && (
+                    <HoverTip text="معیارهای امتیاز (زنده)">
+                      <button
+                        type="button"
+                        aria-label="معیارهای امتیاز"
+                        aria-pressed={livePanelOpen}
+                        onClick={() => setLivePanelOpen((o) => !o)}
+                        className={`grid size-8 place-items-center rounded-full transition ${livePanelOpen ? "bg-vio text-ink" : "bg-surface text-mist hover:bg-vio hover:text-ink"}`}
+                      >
+                        <SlidersHorizontal size={14} />
+                      </button>
+                    </HoverTip>
+                  )}
+                  {(web.data?.candidates.length ?? 0) > 0 && (
+                    <HoverTip text="امتیازدهی دوباره">
+                      <button type="button" aria-label="امتیازدهی دوباره" onClick={() => void askRescore()} disabled={rescore.isPending} className="grid size-8 place-items-center rounded-full bg-surface text-mist transition hover:text-navy disabled:opacity-50"><RefreshCw size={14} className={rescore.isPending ? "animate-spin" : ""} /></button>
+                    </HoverTip>
+                  )}
+                </span>
               </span>
             )}
             {rescore.isPending && (
@@ -1104,7 +1113,7 @@ export default function Discovery({ lockedRequestId, stageDock = null, tools = n
           scopeLabel={bulkSeoScopeLabel}
           busy={bulkSeo.isPending}
           onClose={() => !bulkSeo.isPending && setBulkSeoOpen(false)}
-          onSubmit={(parts, retryOffpageFailed) => bulkSeo.mutate({ parts, retryOffpageFailed })}
+          onSubmit={(parts, retryOffpageFailed, candidateIds) => bulkSeo.mutate({ parts, retryOffpageFailed, candidateIds })}
         />
       )}
 
