@@ -21,6 +21,7 @@ import {
   resolveSeoHealthDisplay,
   shouldShowCrmTriboonPending,
   seoActivityStatusFromLegacy,
+  offpageSalesBrief,
   offpageSeoUiState,
   offpageScanNeedsUserRetry,
   type DiscoverySupplierContextDto,
@@ -542,7 +543,7 @@ export function SeoTab({ web, requestId }: { web: WebCandidateView; requestId?: 
                           {" "}{faNum(web.seoFacts.coverage.pages)} صفحه خوانده شد
                         </p>
                       )}
-                      <OffpageReportExtras facts={web.seoFacts} />
+                      <OffpageReportExtras facts={web.seoFacts} domain={web.domain} brand={web.name} />
                     </div>
                   )}
                   {state.open_page_score?.status === "done" && <OpenPageScorePanel field={web.openPageScore} autoOnly />}
@@ -588,38 +589,45 @@ function relTypeLabel(rel?: string) {
 }
 
 /** جزئیات گزارش off-page که در DB هست ولی در خلاصهٔ بالا جا نمی‌شود */
-function OffpageReportExtras({ facts }: { facts?: SeoFacts | null }) {
+function OffpageReportExtras({ facts, domain, brand }: { facts?: SeoFacts | null; domain: string; brand?: string | null }) {
   if (!facts) return null;
-  const inferred = facts.seoEvidence?.inferredNotes ?? [];
+  const brief = offpageSalesBrief({
+    domain,
+    brand,
+    samples: facts.samples,
+    inferredNotes: facts.seoEvidence?.inferredNotes,
+  });
   const documented = (facts.samples?.length ?? 0) === 0 ? (facts.seoEvidence?.documentedNotes ?? []) : [];
-  const cov = facts.coverage;
-  const hasBody = inferred.length > 0 || documented.length > 0 || (cov?.failed ?? 0) > 0;
+  const hasBody = brief.summary.length > 0 || documented.length > 0;
   if (!hasBody) return null;
   return (
     <div className="space-y-3 border-t border-navy/8 pt-3">
-      {(cov?.failed ?? 0) > 0 && (
-        <p className="text-[11px] font-medium text-mist">
-          {faNum(cov!.failed!)} مورد از جست‌وجو یا خواندن صفحه ناموفق بود.
-        </p>
+      <p className="text-[12px] font-bold leading-6 text-navy-deep">{brief.summary}</p>
+      {brief.mentions.length > 0 && (
+        <div>
+          <h5 className="text-[11px] font-extrabold text-navy-deep">معرفی بدون لینک تأییدشده</h5>
+          <ul className="mt-2 space-y-1.5 text-[11px] font-bold leading-5 text-navy/85">
+            {brief.mentions.map((m) => (
+              <li key={`${m.host}:${m.title}`}>{m.host} — {m.title}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {brief.unread.length > 0 && (
+        <p className="text-[11px] font-medium text-mist">{faNum(brief.unread.length)} صفحه خوانده نشد یا پاسخ خطا داد.</p>
       )}
       {documented.length > 0 && (
-        <div>
-          <h5 className="text-[11px] font-extrabold text-navy-deep">یادداشت‌های ثبت‌شده در گزارش</h5>
-          <ul className="mt-2 space-y-1.5 text-[11px] font-bold leading-5 text-navy/85">
-            {documented.map((n) => <li key={n}>{n}</li>)}
-          </ul>
-        </div>
+        <ul className="space-y-1.5 text-[11px] font-bold leading-5 text-navy/85">
+          {documented.map((n) => <li key={n}>{n}</li>)}
+        </ul>
       )}
-      {inferred.length > 0 && (
-        <div>
-          <h5 className="text-[11px] font-extrabold text-navy-deep">نتایج جست‌وجو بدون لینک تأییدشده</h5>
-          <p className="mt-1 text-[10.5px] font-medium leading-5 text-mist">
-            از جست‌وجو یا خواندن صفحه آمده‌اند؛ لینک مستقیم به دامنه در متن اصلی تأیید نشده است.
-          </p>
-          <ul className="mt-2 space-y-1.5 text-[11px] font-bold leading-5 text-vio/90">
-            {inferred.map((n) => <li key={n}>↪ {n}</li>)}
+      {brief.unrelated.length > 0 && (
+        <details>
+          <summary className="cursor-pointer text-[11px] font-bold text-mist">نتایج نامرتبط جست‌وجو ({faNum(brief.unrelated.length)})</summary>
+          <ul className="mt-2 space-y-1.5 text-[11px] font-medium leading-5 text-mist">
+            {brief.unrelated.map((n) => <li key={n}>{n}</li>)}
           </ul>
-        </div>
+        </details>
       )}
     </div>
   );

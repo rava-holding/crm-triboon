@@ -4,6 +4,7 @@ import {
   createOffpageAdaptiveState,
   offpageScanLimits,
   planInitialOffpageQueries,
+  offpageSalesBrief,
   planSupplementalOffpageQueries,
   recordOffpageHits,
   shouldStopAdaptiveOffpage,
@@ -36,6 +37,22 @@ describe("offpage adaptive", () => {
     recordOffpageHits(st, []);
     recordOffpageHits(st, []);
     expect(shouldStopAdaptiveOffpage({ maxQueries: 6, queriesUsed: 5, minYieldPerQuery: 1 }, st, 1)).toBe(true);
+  });
+
+  it("separates brand mentions from unrelated reportage pages", () => {
+    const brief = offpageSalesBrief({
+      domain: "mashhaddavam.com",
+      brand: "مشهد دوام",
+      samples: [],
+      inferredNotes: [
+        "در e-estekhdam.com لینک به دامنه در متن اصلی تأیید نشد (عنوان جست‌وجو: معرفی مشهد دوام)",
+        "در ratin.agency لینک به دامنه در متن اصلی تأیید نشد (عنوان جست‌وجو: رپورتاژ آگهی در سایت های معتبر)",
+      ],
+    });
+    expect(brief.mentions).toEqual([{ host: "e-estekhdam.com", title: "معرفی مشهد دوام" }]);
+    expect(brief.unrelated).toHaveLength(1);
+    expect(brief.summary).toContain("رپورتاژ آگهی تاریخ‌دار");
+    expect(brief.summary).toContain("فهرست کامل بک‌لینک");
   });
 
   it("buckets backlink vs reportage", () => {
