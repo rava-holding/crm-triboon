@@ -54,7 +54,7 @@ describe("offpage execution benchmark (integration)", () => {
 
   beforeAll(async () => {
     vi.stubGlobal("fetch", installMockFetch());
-    await setupBenchDb(db);
+    await setupBenchDb(db, secretKey);
     await login();
     await putKey("mock-serper-bench");
   });
@@ -90,7 +90,7 @@ describe("offpage execution benchmark (integration)", () => {
 
   it("two concurrent discovery jobs", { timeout: 120_000 }, async () => {
     mockBench.profile = "success";
-    await setupBenchDb(db);
+    await setupBenchDb(db, secretKey);
     await putKey("mock-serper-bench");
     await setWorkerCapacity(db, 8);
     await seedOffpageSites(deps, 20, "dual-a");
@@ -116,7 +116,7 @@ describe("offpage execution benchmark (integration)", () => {
     it(`error scenario ${ec.label}`, { timeout: 60_000 }, async () => {
       mockBench.profile = ec.profile;
       mockBench.delayMs = ec.profile === "timeout" ? 8_000 : 1;
-      await setupBenchDb(db);
+      await setupBenchDb(db, secretKey);
       await putKey("mock-serper-bench");
       await setWorkerCapacity(db, 4);
       await seedOffpageSites(deps, ec.profile === "partial_media" ? 5 : 3, ec.label);
@@ -145,7 +145,7 @@ describe("offpage execution benchmark (integration)", () => {
 
   it("worker recovery after stuck lease clear", { timeout: 90_000 }, async () => {
     mockBench.profile = "success";
-    await setupBenchDb(db);
+    await setupBenchDb(db, secretKey);
     await putKey("mock-serper-bench");
     await setWorkerCapacity(db, 4);
     await seedOffpageSites(deps, 6, "recover");

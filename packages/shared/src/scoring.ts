@@ -199,7 +199,7 @@ export interface SeoFacts {
     at: string; queries: number; successful: number; pages: number; failed: number;
     partial: boolean; deep: boolean; truncated: boolean;
   };
-  scan?: { retryAt?: string; status: "queued" | "running" | "failed" | "partial" | "done"; deep: boolean; reason?: string };
+  scan?: { retryAt?: string; finishedAt?: string; status: "queued" | "running" | "failed" | "partial" | "done"; deep: boolean; reason?: string };
   previousSamples?: SeoFacts["samples"];
   /** تعداد سایت‌های خارجیِ سرمقاله‌ای (بدون تجمیع‌گر و پلتفرم) که صفحه‌شان در متن اصلی به دامنه لینک واقعی دارد */
   /** null = جست‌وجوی لینک انجام نشده؛ ۰ = جست‌وجو شد و لینکی ثبت نشد */
@@ -236,10 +236,19 @@ export interface SeoFacts {
   seoEvidence?: { documentedNotes: string[]; inferredNotes: string[] };
   /** فاز حرفه‌ای: تفکیک بک‌لینک تأییدشده، رپورتاژ احتمالی، اشارهٔ برند */
   offpageBuckets?: import("./seo-offpage-adaptive").OffpageEvidenceBuckets;
+  /** وضعیت و زمان‌بندی هر Provider در تحلیل یکپارچهٔ خارجی */
+  offpageProviders?: import("./offpage-providers").OffpageProviderRuns;
+  offpageAnalyzedAt?: string;
+  /** امتیاز تجمیعی ۰–۱۰۰؛ فقط از سیگنال‌های موجود */
+  offpageCompositeScore?: number | null;
+  offpageCoverageNote?: string;
 }
 
 /** مقدار ۰ تا ۱ فعالیت سئو از روی شمارش‌ها: لینک دنبال‌شونده تمام‌وزن، nofollow نصف؛ رپورتاژ تأییدشده جدا؛ اعتبار دامنه (و لینک‌دهنده‌ها) در صورت وجود. */
 export function seoValue(s: SeoFacts): number {
+  if (s.offpageCompositeScore != null && s.referringHosts != null) {
+    return clamp01(s.offpageCompositeScore / 100);
+  }
   const referring = s.referringHosts ?? 0;
   const reportage = s.reportageHosts ?? 0;
   const followed = Math.min(referring, s.followedHosts ?? referring);

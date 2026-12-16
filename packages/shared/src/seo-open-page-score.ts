@@ -228,6 +228,45 @@ export function payloadToOpenPageScoreField(payload: SeoOpenPageScorePayload | n
   return { value: payload, kind, note };
 }
 
+/** نگاشت یک ردیف bulk به payload ذخیرهٔ مشترک (هم‌راستا با opsProfileScore) */
+export function buildOpsPayloadFromBulkRow(
+  domain: string,
+  fetchedAt: string,
+  row: { openpage_score?: number; domains_in?: number },
+  release?: string | null,
+): SeoOpenPageScorePayload {
+  const score = scoreNum(row.openpage_score);
+  return {
+    status: "ok",
+    source: OPS_PROVIDER,
+    confidence: "inferred",
+    queryDomain: domain,
+    matchedDomain: domain,
+    domainMatch: "exact",
+    datasetVersion: release ?? null,
+    fetchedAt,
+    latest: {
+      release: release ?? null,
+      openpageScore: score,
+      pagerankScore: null,
+      crawlPriority: null,
+      domainsIn: intOrNull(row.domains_in),
+      domainsOut: null,
+      inLatest: null,
+    },
+    aggregated: {
+      releases: 0,
+      of: 0,
+      periods: [],
+      openpageScore: score,
+      pagerankScore: null,
+      crawlPriority: null,
+    },
+    referringDomains: { total: intOrNull(row.domains_in), samples: [], irInSamples: 0 },
+    history: [],
+  };
+}
+
 export function parseOpsBulkBody(body: unknown):
   | { ok: true; results: { query: string; status: string; domain?: string; openpage_score?: number; domains_in?: number }[]; release?: string }
   | { ok: false; reason: string } {

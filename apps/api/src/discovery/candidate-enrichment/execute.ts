@@ -9,7 +9,7 @@ import type { SeoAnalysisReport, SeoFacts } from "@triboon/shared";
 import type { AppDeps } from "../../context";
 import { enrichDomain } from "../enrich";
 import { analyzeSeoInsights } from "../../scoring/seo-insights";
-import { analyzeStoredOffpage, attachSeoFacts } from "../../scoring/seo";
+import { runCandidateOffpageAnalysis } from "../../seo-tools/offpage-orchestrator";
 import { refreshOpenPageScoreForDomain } from "../../scoring/seo-open-page-score-service";
 import { refreshBrokenLinkCheckForDomain } from "../../scoring/seo-broken-links-service";
 import type { PaidApprovalResolved } from "./paid-approval";
@@ -125,26 +125,24 @@ export async function runCandidateEnrichment(
     try {
       await chargePaid("backlink_evidence");
       let setSeo: SeoFacts | null = null;
-      let err: string | undefined;
       const evidence = plan.sections.find((s) => s.id === "backlink_evidence");
-      if (ctx.flags?.manualSeo && evidence?.costClass === "free_allowed") {
-        setSeo = await analyzeStoredOffpage(deps, row.domain, ctx.seoFacts, seoRegistry, opts.signal, opts.jobId);
-      } else await attachSeoFacts(
-        deps,
-        [{
-          domain: row.domain,
-          name: row.name,
-          set: (s) => { setSeo = s; },
-          fail: (r) => { err = r; },
-        }],
-        opts.signal,
-        undefined,
-        { requestId: opts.requestId, jobId: opts.jobId, registry: seoRegistry, purpose: "enrichment_offpage" },
-      );
+      const mode = ctx.flags?.manualSeo && evidence?.costClass === "free_allowed" ? "stored_evidence" as const : "full" as const;
+      setSeo = (await runCandidateOffpageAnalysis(deps, {
+        domain: row.domain,
+        name: row.name,
+        existing: ctx.seoFacts ?? null,
+        registry: seoRegistry,
+        signal: opts.signal,
+        jobId: opts.jobId,
+        requestId: opts.requestId,
+        mode,
+        phase5: true,
+        purpose: "enrichment_offpage",
+      })).facts;
       if (setSeo) {
         facts = { ...facts, seo: setSeo };
         finish("backlink_evidence", true);
-      } else finish("backlink_evidence", false, err ?? "بررسی بک‌لینک ناموفق بود");
+      } else finish("backlink_evidence", false, "بررسی بک‌لینک ناموفق بود");
     } catch (e) {
       finish("backlink_evidence", false, e instanceof Error ? e.message : String(e));
     }
@@ -216,10 +214,12 @@ export async function runCandidateEnrichment(
     try {
       if (id === "open_page_score") {
         const field = await refreshOpenPageScoreForDomain(deps, row.domain, { refresh: opts.force === true });
-        finish(id, field.kind !== "unavailable", field.note ?? undefined, field.note?.includes("کش") ?? false);
+        const ok = field.kind !== "unavailable";
+        finish(id, ok, ok ? undefined : field.note ?? undefined, field.note?.includes("کش") ?? false);
       } else if (id === "broken_links") {
         const field = await refreshBrokenLinkCheckForDomain(deps, row.domain, { refresh: opts.force === true });
-        finish(id, field.kind !== "unavailable", field.note ?? undefined, field.note?.includes("کش") ?? false);
+        const ok = field.kind !== "unavailable";
+        finish(id, ok, ok ? undefined : field.note ?? undefined, field.note?.includes("کش") ?? false);
       }
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);

@@ -30,7 +30,14 @@ import { seoChecks } from "../db/schema";
 import type { SeoToolRegistryState } from "@triboon/shared";
 import { loadSeoToolRegistry } from "../seo-tools/load-registry";
 import { enrichSeoFactsOffpageBatch } from "../seo-tools/offpage-enrich";
-import { shouldRunOpenPageRank, shouldRunSerperLinkSearch } from "../seo-tools/gates";
+import { runAuthorityProvidersBatch } from "../seo-tools/offpage-authority-batch";
+import { shouldRunAhrefsDr, shouldRunOpenPageRank, shouldRunSerperLinkSearch } from "../seo-tools/gates";
+import { shouldRunOpsBulk } from "../seo-tools/offpage-enrich";
+import {
+  scoreExternalCompositeFromSeoFacts,
+  stampOffpageAnalysisMeta,
+  type OffpageProviderRun,
+} from "@triboon/shared";
 import { isDiscoveryJobBudgetError } from "../discovery/paid-budget-hub";
 
 /* ---------- بررسی بک‌لینک / رپورتاژ یک دامنه ----------
@@ -137,10 +144,24 @@ export async function analyzeStoredOffpage(
   registry: SeoToolRegistryState, signal?: AbortSignal, jobId?: number,
 ): Promise<SeoFacts> {
   const samples = evidence?.samples ?? [];
-  const result: SeoFacts = { ...evidence, seoEvidence: buildSeoEvidence(samples, []), offpageBuckets: bucketOffpageEvidence(samples, []) };
-  const opr = await openPageRank(deps, [domain], signal, jobId, registry);
-  if (opr.has(domain)) result.opr = opr.get(domain)!;
-  await enrichSeoFactsOffpageBatch(deps, [domain], (_, patch) => Object.assign(result, patch), registry, signal, { skipOps: true });
+  const result: SeoFacts = {
+    ...evidence,
+    seoEvidence: buildSeoEvidence(samples, []),
+    offpageBuckets: bucketOffpageEvidence(samples, []),
+    offpageProviders: {
+      ...(evidence?.offpageProviders ?? {}),
+      serper_search: evidence?.offpageProviders?.serper_search ?? {
+        state: samples.length ? "completed" : "skipped",
+        at: new Date().toISOString(),
+        cached: true,
+        message: samples.length ? "شواهد ذخیره‌شده" : "بدون شواهد لینک",
+      },
+    },
+  };
+  const { enrichDomainsThroughOrchestrator } = await import("../seo-tools/offpage-orchestrator");
+  await enrichDomainsThroughOrchestrator(deps, [domain], (_, patch) => Object.assign(result, patch), registry, signal, { jobId });
+  const composite = scoreExternalCompositeFromSeoFacts(result);
+  Object.assign(result, stampOffpageAnalysisMeta({ ...result, offpageCompositeScore: composite }, result.offpageProviders ?? {}));
   if (result.referringHosts == null && !samples.length && result.opr == null && result.ahrefsDr == null) {
     throw new Error("ابزار اعتبار دامنه پاسخی نداد و شواهد ذخیره‌شده‌ای موجود نیست.");
   }
@@ -232,6 +253,8 @@ export async function peekSeoCache(deps: AppDeps, rawDomain: string | null): Pro
 
 export type SeoActivityMeta = Pick<SearchMeta, "jobId" | "requestId" | "searchDedupe" | "purpose"> & {
   registry?: SeoToolRegistryState; refresh?: boolean; deep?: boolean; reviewKey?: string; page?: number;
+  /** فقط لینک/Serper — اعتبار دامنه در flush گروهی worker */
+  deferAuthorityBatch?: boolean;
 };
 
 export async function checkSeoActivity(deps: AppDeps, rawDomain: string | null, brand: string, signal?: AbortSignal, phase5 = false, meta: SeoActivityMeta = {}): Promise<SeoCheck> {
@@ -251,25 +274,68 @@ export async function checkSeoActivity(deps: AppDeps, rawDomain: string | null, 
   const name = brand.replace(/["']/g, "").trim().slice(0, 60);
   const label = domain.split(".")[0];
   const runSerper = shouldRunSerperLinkSearch(registry);
-  if (!runSerper && !initial) {
-    const oprMap = await openPageRank(deps, [domain], signal, meta.jobId, registry);
-    const domainOpr = oprMap.get(domain) ?? null;
-    const facts: SeoFacts = { opr: domainOpr };
+  const serperSkipped = (r: string): OffpageProviderRun => ({
+    state: "skipped", at: new Date().toISOString(), message: r,
+  });
+
+  const deferAuthority = meta.deferAuthorityBatch === true;
+  const authorityPromise = deferAuthority
+    ? null
+    : runAuthorityProvidersBatch(deps, [domain], registry, signal, { jobId: meta.jobId, phase5 });
+
+  if (!runSerper) {
+    const { byDomain } = deferAuthority
+      ? { byDomain: new Map() }
+      : await authorityPromise!;
+    const auth = byDomain.get(domain) ?? { patch: {}, providers: {} };
+    const base: SeoFacts = {
+      ...auth.patch,
+      offpageProviders: {
+        ...auth.providers,
+        serper_search: serperSkipped("در مرکز ابزار سئو خاموش است"),
+      },
+    };
+    const facts = stampOffpageAnalysisMeta(
+      {
+        ...base,
+        offpageCompositeScore: scoreExternalCompositeFromSeoFacts(base),
+      },
+      base.offpageProviders ?? {},
+      "جست‌وجوی لینک اجرا نشد؛ فقط اعتبار دامنه",
+    );
     const check: SeoCheck = { facts, status: "ok" };
-    cache.set(domain, { at: Date.now(), check });
-    try {
-      await deps.db.insert(seoChecks).values({ domain, facts, checkedAt: new Date() })
-        .onConflictDoUpdate({ target: seoChecks.domain, set: { facts, checkedAt: new Date() } });
-    } catch { /* optional */ }
+    if (!initial) {
+      cache.set(domain, { at: Date.now(), check });
+      try {
+        await deps.db.insert(seoChecks).values({ domain, facts, checkedAt: new Date() })
+          .onConflictDoUpdate({ target: seoChecks.domain, set: { facts, checkedAt: new Date() } });
+      } catch { /* optional */ }
+    }
     return check;
   }
 
+  const serperT0 = Date.now();
   const queries = planInitialOffpageQueries(domain, name || label);
   const adaptiveState = phase5 ? createOffpageAdaptiveState() : null;
   const usedQueries = new Set(queries);
   let attempted = queries.length;
   let found = await searchHits(deps, queries, signal, phase5, meta);
   if (found === "no_search") {
+    const { byDomain } = deferAuthority
+      ? { byDomain: new Map() }
+      : await authorityPromise!.catch(() => ({ byDomain: new Map() }));
+    const auth = byDomain.get(domain);
+    if (auth && (auth.patch.opr != null || auth.patch.ahrefsDr != null || auth.patch.opsProfileScore != null)) {
+      const facts = stampOffpageAnalysisMeta({
+        ...auth.patch,
+        offpageProviders: {
+          ...auth.providers,
+          serper_search: { state: "failed", at: new Date().toISOString(), message: "جست‌وجوی وب فعال نیست" },
+        },
+        offpageCompositeScore: scoreExternalCompositeFromSeoFacts(auth.patch as SeoFacts),
+      }, auth.providers, "جست‌وجو غیرفعال");
+      return { facts, status: "no_search", reason: "جست‌وجوی وب در تنظیمات فعال نیست" };
+    }
     return { facts: null, status: "no_search", reason: "جست‌وجوی وب در تنظیمات فعال نیست" };
   }
   if (phase5 && adaptiveState && found.ok) {
@@ -399,34 +465,63 @@ export async function checkSeoActivity(deps: AppDeps, rawDomain: string | null, 
   if (phase5 && !pageEntries.length && found.hits.length) {
     inferred.push("نتیجهٔ جست‌وجو بود ولی میزبان ویرایشی معتبر برای بررسی نماند");
   }
-  const opr = initial ? new Map<string, number>() : await openPageRank(deps, [domain, ...followedHosts], signal, meta.jobId, registry);
-  const linkOprs = followedHosts.map((x) => opr.get(x)).filter((x): x is number => x != null);
-  const domainOpr = opr.get(domain);
+  const authByDomain = deferAuthority ? new Map() : (await authorityPromise!).byDomain;
+  const auth = authByDomain.get(domain);
+  let domainOpr = auth?.patch.opr ?? null;
+  let linkingOpr: number | undefined;
+  if (followedHosts.length && shouldRunOpenPageRank(registry)) {
+    const linkerScores = await openPageRank(deps, followedHosts, signal, meta.jobId, registry);
+    const linkOprs = followedHosts.map((x) => linkerScores.get(x)).filter((x): x is number => x != null);
+    if (linkOprs.length) {
+      linkingOpr = Math.round((linkOprs.reduce((a, b) => a + b, 0) / linkOprs.length) * 10) / 10;
+      if (phase5) inferred.push(`میانگین OPR لینک‌دهنده‌های دنبال‌شونده: ${linkingOpr}`);
+    }
+  }
   if (phase5 && domainOpr != null) inferred.push(`OPR دامنه (تخمین اعتبار): ${domainOpr}`);
-  if (phase5 && linkOprs.length) inferred.push(`میانگین OPR لینک‌دهنده‌های دنبال‌شونده: ${Math.round((linkOprs.reduce((x, y) => x + y, 0) / linkOprs.length) * 10) / 10}`);
   const coveragePayload = {
     queries: attempted,
     successful: found.ok,
     pages: readable,
     failed: failedReads,
   };
-  const materiallyIncomplete = offpageCoverageIsMateriallyIncomplete(coveragePayload);
-  const facts: SeoFacts = {
+  const coveragePartial = offpageCoverageIsMateriallyIncomplete(coveragePayload);
+  const serperRun: OffpageProviderRun = {
+    state: coveragePartial ? "partial" : "completed",
+    at: new Date().toISOString(),
+    durationMs: Date.now() - serperT0,
+    httpRequests: attempted,
+    message: `${found.ok} از ${attempted} جست‌وجو · ${readable} صفحه`,
+  };
+  const mergedProviders = {
+    ...(auth?.providers ?? {}),
+    serper_search: serperRun,
+  };
+  let facts: SeoFacts = {
+    ...(auth?.patch ?? {}),
     coverage: {
       at: new Date().toISOString(),
       ...coveragePayload,
-      partial: materiallyIncomplete,
+      partial: coveragePartial,
       deep: !!meta.deep,
       truncated: pageEntries.length >= MAX_PAGES,
     },
-    referringHosts: referring, reportageHosts: reportage, followedHosts: followed, opr: domainOpr ?? null,
-    ...(linkOprs.length ? { linkingOpr: Math.round((linkOprs.reduce((a, b) => a + b, 0) / linkOprs.length) * 10) / 10 } : {}),
+    referringHosts: referring,
+    reportageHosts: reportage,
+    followedHosts: followed,
+    opr: domainOpr ?? auth?.patch.opr ?? null,
+    ...(linkingOpr != null ? { linkingOpr } : {}),
     samples,
     ...(phase5 ? {
       seoEvidence: buildSeoEvidence(samples, inferred),
       offpageBuckets: bucketOffpageEvidence(samples, inferred),
     } : {}),
+    offpageProviders: mergedProviders,
   };
+  facts = stampOffpageAnalysisMeta(
+    { ...facts, offpageCompositeScore: scoreExternalCompositeFromSeoFacts(facts) },
+    mergedProviders,
+    coveragePartial ? "برخی جست‌وجوها یا صفحات رسانه ناقص بود" : undefined,
+  );
   const check: SeoCheck = { facts, status: "ok" };
   if (signal?.aborted || facts.coverage?.partial) return check;
   cache.set(domain, { at: Date.now(), check });
@@ -483,6 +578,7 @@ function activityStatusFromCheck(r: SeoCheck, facts: SeoFacts | null | undefined
 export type SeoAttachMeta = Pick<SearchMeta, "jobId" | "requestId" | "searchDedupe" | "purpose"> & {
   phase5?: boolean; stageBudgetMs?: number; registry?: SeoToolRegistryState;
   refresh?: boolean; deep?: boolean; reviewKey?: string; page?: number;
+  deferAuthorityBatch?: boolean;
 };
 
 export async function attachSeoFacts(deps: AppDeps, items: SeoFactItem[], signal?: AbortSignal, onProgress?: (done: number, total: number) => void, meta: SeoAttachMeta = {}): Promise<SeoRunResult> {
@@ -564,7 +660,10 @@ export async function attachSeoFacts(deps: AppDeps, items: SeoFactItem[], signal
         continue;
       }
 
-      const r = await checkSeoActivity(deps, it.domain, it.name, sig, phase5, runMeta)
+      const r = await checkSeoActivity(deps, it.domain, it.name, sig, phase5, {
+        ...runMeta,
+        deferAuthorityBatch: meta.deferAuthorityBatch,
+      })
         .catch((): SeoCheck => ({ status: "error", facts: null, reason: "خطای بررسی دامنه" }));
       if (sig.aborted && r.status !== "ok") {
         if (signal?.aborted) res.cancelled++;
@@ -592,21 +691,40 @@ export async function attachSeoFacts(deps: AppDeps, items: SeoFactItem[], signal
 
   await Promise.all(Array.from({ length: Math.min(workers, rows.length) }, worker));
 
-  if (appliedFacts.size && meta.purpose !== "discovery_backlink") {
-    await enrichSeoFactsOffpageBatch(
-      deps,
-      [...appliedFacts.keys()],
-      (d, patch) => {
-        const row = appliedFacts.get(d);
-        if (!row) return;
-        const merged = { ...row.facts, ...patch };
-        row.it.set(merged);
-        appliedFacts.set(d, { ...row, facts: merged });
-      },
-      registry,
-      signal,
-      { phase5 },
-    );
+  if (appliedFacts.size && !meta.deferAuthorityBatch) {
+    const wantOps = await shouldRunOpsBulk(deps, registry, phase5);
+    const wantDr = shouldRunAhrefsDr(registry);
+    const authorityKeys = [...appliedFacts.keys()].filter((d) => {
+      const f = appliedFacts.get(d)!.facts;
+      const p = f.offpageProviders;
+      const settled = (id: keyof NonNullable<typeof p>) => {
+        const st = p?.[id]?.state;
+        return st === "completed" || st === "skipped" || st === "partial" || st === "failed";
+      };
+      if (wantDr && f.ahrefsDr == null && !settled("ahrefs_dr")) return true;
+      if (wantOps && f.opsProfileScore == null && !settled("openpagescore")) return true;
+      if (f.opr == null && !settled("open_pagerank")) return true;
+      return false;
+    });
+    if (authorityKeys.length) {
+      await enrichSeoFactsOffpageBatch(
+        deps,
+        authorityKeys,
+        (d, patch) => {
+          const row = appliedFacts.get(d);
+          if (!row) return;
+          const merged = stampOffpageAnalysisMeta(
+            { ...row.facts, ...patch, offpageCompositeScore: scoreExternalCompositeFromSeoFacts({ ...row.facts, ...patch }) },
+            { ...(row.facts.offpageProviders ?? {}), ...(patch.offpageProviders ?? {}) },
+          );
+          row.it.set(merged);
+          appliedFacts.set(d, { ...row, facts: merged });
+        },
+        registry,
+        signal,
+        { phase5, jobId: meta.jobId },
+      );
+    }
   }
 
   return res;

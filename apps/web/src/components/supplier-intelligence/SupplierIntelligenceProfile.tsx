@@ -1,3 +1,4 @@
+import { OffpageProvidersPanel } from "../OffpageProvidersPanel";
 import { retryParts, sectionIssue } from "../analysisFeedback";
 import { useId, useState, type ReactNode } from "react";
 import { BarChart3, Building2, ChevronDown, ExternalLink, FileText, Gauge, History, X } from "lucide-react";
@@ -22,6 +23,7 @@ import {
   shouldShowCrmTriboonPending,
   seoActivityStatusFromLegacy,
   offpageSeoUiState,
+  offpageScanEffectiveStatus,
   offpageScanNeedsUserRetry,
   type DiscoverySupplierContextDto,
   type ProfessionalSalesBrief,
@@ -373,8 +375,8 @@ function SummaryTab({
       {crmDiscovery && web && requestId && (
         <ProfileSection title="تحلیل سئو">
           <SeoAnalysisButton sections={web.seoSections ?? {}} seoFacts={web.seoFacts} requestId={requestId} candidateId={web.id} name={web.name} domain={web.domain}
-            externalDone={offpageExternalSeoSettled(web.seoFacts) && !retryParts(web.seoSections ?? {}, web.seoFacts).includes("off_page")}
-            offpageScanBusy={web.seoFacts?.scan?.status === "queued" || web.seoFacts?.scan?.status === "running"}
+            externalDone={offpageExternalSeoSettled(web.seoFacts, web.seoSections) && !retryParts(web.seoSections ?? {}, web.seoFacts).includes("off_page")}
+            offpageScanBusy={(() => { const s = offpageScanEffectiveStatus(web.seoFacts, web.seoSections) ?? web.seoFacts?.scan?.status; return s === "queued" || s === "running"; })()}
             analyzedAt={web.seoAnalysis?.analyzedAt} />
         </ProfileSection>
       )}
@@ -493,7 +495,7 @@ export function SeoTab({ web, requestId }: { web: WebCandidateView; requestId?: 
     <div className="space-y-3">
       {SEO_ANALYSIS_PARTS.map((part) => {
         const { title, hint, icon: Icon } = PARTS[part];
-        const external = part === "off_page" && (linksEvident || offpageExternalSeoSettled(web.seoFacts)) && !retryParts(state, web.seoFacts).includes(part);
+        const external = part === "off_page" && (linksEvident || offpageExternalSeoSettled(web.seoFacts, state)) && !retryParts(state, web.seoFacts).includes(part);
         const offUi = part === "off_page" ? offpageSeoUiState(web.seoFacts, web.seoNote) : null;
         const results = external ? [{ status: "done" as const, error: undefined }]
           : enrichmentSectionsForSeoParts([part]).map((id) => state[id]);
@@ -534,9 +536,12 @@ export function SeoTab({ web, requestId }: { web: WebCandidateView; requestId?: 
                   <span>{faNum(referringHosts!)} دامنهٔ ارجاع‌دهنده</span>
                   <span>{faNum(reportageHosts!)} دامنهٔ رپورتاژ</span>
                 </div> : part !== "off_page" ? <MetricBar label="بررسی‌های تکمیل‌شده" value={completed} max={results.length} /> : null}
+                {part === "off_page" && (web.seoFacts?.offpageProviders || external || state.backlink_evidence?.status === "done") && (
+                  <OffpageProvidersPanel facts={web.seoFacts} />
+                )}
                 {part === "off_page" && (external || state.backlink_evidence?.status === "done") && <>
-                  {opr != null && <MetricBar label="Open PageRank" value={opr} max={10} />}
-                  {ahrefsDr != null && <MetricBar label="Ahrefs DR" value={ahrefsDr} />}
+                  {opr != null && !web.seoFacts?.offpageProviders && <MetricBar label="Open PageRank" value={opr} max={10} />}
+                  {ahrefsDr != null && !web.seoFacts?.offpageProviders && <MetricBar label="Ahrefs DR" value={ahrefsDr} />}
                 </>}
               <CollapsibleBlock quiet title="مشاهدهٔ گزارش">
                 {part === "on_page" && state.on_page_seo?.status === "done" && web.seoAnalysis &&

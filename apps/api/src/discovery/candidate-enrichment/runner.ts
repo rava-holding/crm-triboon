@@ -244,12 +244,18 @@ export async function processEnrichmentJob(deps: AppDeps, jobId: number): Promis
       if (block === "done" && !ck.force) continue;
       if (block === "uncertain") continue;
       const claim = await claimSectionRunForCandidate(deps.db, worker, ck.candidateId, section);
-      if (!claim) {
-        if (assess?.completeness === "complete" && !ck.force) continue;
-        if ((await sectionRunBlocksLeaseClaim(deps.db, ck.candidateId, section)) === "uncertain") continue;
-        fail(409, `بخش «${section}» اکنون قابل claim نیست`);
-      }
+      if (!claim) continue;
       sectionLeases.set(section, claim);
+    }
+    if (!sectionLeases.size) {
+      await deps.db.update(discoveryJobs).set({
+        status: "done",
+        finishedAt: new Date(),
+        checkpoint: ck as unknown as Record<string, unknown>,
+        log: sql`${discoveryJobs.log} || ${JSON.stringify(["بخش‌ها در اجرای موازی یا از قبل تکمیل بودند؛ این job بدون تغییر پایان یافت"])}::jsonb`,
+      }).where(eq(discoveryJobs.id, jobId));
+      await finalizePaidToken(deps, ck.paidToken, "released");
+      return;
     }
   }
 

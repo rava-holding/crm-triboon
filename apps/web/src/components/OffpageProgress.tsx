@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Check, Clock3, RefreshCw } from "lucide-react";
-import { faNum, liveOffpageProgress, offpageSummary } from "@triboon/shared";
+import { faNum, liveOffpageProgress, offpageProviderProgress, offpageScanEffectiveStatus, offpageSummary } from "@triboon/shared";
 import { useQueryClient } from "@tanstack/react-query";
 import { api } from "../lib/api";
 import { useApp } from "../lib/store";
@@ -17,8 +17,9 @@ export function scanCards(data?: WebState) {
 export async function pollOffpage(requestId: number, prev: WebState) {
   const watching = scanCards(prev).flatMap(c => {
     const scan = c.seoFacts?.scan;
-    return scan && (scan.status === "running" || scan.status === "queued")
-      ? [{ id: c.id, state: scan.status === "queued" && scan.retryAt ? "retrying" : scan.status }] : [];
+    const st = offpageScanEffectiveStatus(c.seoFacts, c.seoSections) ?? scan?.status;
+    return scan && (st === "running" || st === "queued")
+      ? [{ id: c.id, state: st === "queued" && scan.retryAt ? "retrying" : st }] : [];
   });
   const updates = new Map<number, Partial<Card>>();
   for (let i = 0; i < watching.length; i += 250) {
@@ -44,7 +45,9 @@ export function OffpageProgress({ data, requestId, onFilter, jobId }: {
   const confirm = useConfirm();
   const qc = useQueryClient();
   const [busy, setBusy] = useState(false);
-  const summary = offpageSummary(scanCards(data), jobId ?? undefined);
+  const rows = scanCards(data);
+  const summary = offpageSummary(rows, jobId ?? undefined);
+  const providerProg = offpageProviderProgress(rows, jobId ?? undefined);
   const { total, pending, issues, completed, running, queued, retrying } = summary;
   if (!total) return null;
   const active = pending.length > 0;
@@ -77,6 +80,14 @@ export function OffpageProgress({ data, requestId, onFilter, jobId }: {
       {active && <button type="button" className="text-vio hover:underline" onClick={() => onFilter("pending")}>
         {faNum(running)} در حال بررسی · {faNum(queued)} در صف{retrying > 0 && ` · ${faNum(retrying)} تلاش مجدد خودکار`}
       </button>}
+      {active && providerProg.siteTotal > 0 && (
+        <p className="w-full text-[10px] font-bold text-mist">
+          ابزارها:{" "}
+          {(["serper_search", "open_pagerank", "ahrefs_dr", "openpagescore"] as const).map((id, i) => (
+            <span key={id}>{i ? " · " : ""}{providerProg.label[id]} {faNum(providerProg.done[id])}/{faNum(providerProg.siteTotal)}</span>
+          ))}
+        </p>
+      )}
       {!!issues.length && <button type="button" className="text-gold-deep hover:underline" onClick={() => onFilter("issues")}>
         {faNum(issues.length)} نیازمند بررسی
       </button>}

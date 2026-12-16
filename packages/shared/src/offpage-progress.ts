@@ -1,7 +1,34 @@
 import { faNum } from "./format";
-import { offpageCoverageIsMateriallyIncomplete } from "./offpage-outcome";
+import type { EnrichmentSectionId, EnrichmentSectionRunState } from "./candidate-enrichment";
+import { offpageCoverageIsMateriallyIncomplete, offpageScanEffectiveStatus } from "./offpage-outcome";
+import { OFFPAGE_PROVIDER_IDS, type OffpageProviderId } from "./offpage-providers";
 import type { JobProgress } from "./progress";
 import type { SeoFacts } from "./scoring";
+
+const PROVIDER_PROGRESS_LABEL: Record<OffpageProviderId, string> = {
+  serper_search: "Serper",
+  open_pagerank: "OPR",
+  ahrefs_dr: "Ahrefs",
+  openpagescore: "OPS",
+};
+
+/** شمارش وضعیت هر Provider روی کارت‌های اسکن یک job (برای UI زنده). */
+export function offpageProviderProgress(rows: ScanRow[], jobId?: number) {
+  const done = Object.fromEntries(OFFPAGE_PROVIDER_IDS.map((id) => [id, 0])) as Record<OffpageProviderId, number>;
+  const seen = new Set<number>();
+  for (const row of rows) {
+    if (seen.has(row.id) || (jobId != null && jobId !== row.jobId)) continue;
+    const scan = row.seoFacts?.scan;
+    if (!scan) continue;
+    seen.add(row.id);
+    for (const id of OFFPAGE_PROVIDER_IDS) {
+      const st = row.seoFacts?.offpageProviders?.[id]?.state;
+      if (st === "completed" || st === "partial" || st === "failed") done[id]++;
+    }
+  }
+  const siteTotal = seen.size;
+  return { siteTotal, done, label: PROVIDER_PROGRESS_LABEL };
+}
 
 /** حداقل سهم تکمیل‌شدهٔ بک‌لینک/رپورتاژ پیش از پایان فاز inline کشف (بقیه در پس‌زمینه). */
 export const DISCOVERY_OFFPAGE_INLINE_TARGET_RATIO = 0.6;
@@ -18,7 +45,12 @@ export function discoveryOffpageInlineWaitMs(siteCount: number): number {
   return Math.min(20 * 60_000, Math.max(90_000, n * 12_000));
 }
 
-export type ScanRow = { id: number; jobId?: number; seoFacts?: SeoFacts | null };
+export type ScanRow = {
+  id: number;
+  jobId?: number;
+  seoFacts?: SeoFacts | null;
+  seoSections?: Partial<Record<EnrichmentSectionId, EnrichmentSectionRunState>>;
+};
 export function offpageSummary(rows: ScanRow[], jobId?: number) {
   const pending: number[] = [], issues: number[] = [];
   let running = 0, retrying = 0, completed = 0;
@@ -27,12 +59,13 @@ export function offpageSummary(rows: ScanRow[], jobId?: number) {
     const scan = row.seoFacts?.scan;
     if (!scan || seen.has(row.id) || (jobId != null && jobId !== row.jobId)) continue;
     seen.add(row.id);
-    if (scan.status === "done") completed++;
-    else if (scan.status === "failed" || (scan.status === "partial" && offpageCoverageIsMateriallyIncomplete(row.seoFacts?.coverage))) issues.push(row.id);
-    else if (scan.status === "partial") completed++;
+    const status = offpageScanEffectiveStatus(row.seoFacts, row.seoSections) ?? scan.status;
+    if (status === "done") completed++;
+    else if (status === "failed" || (status === "partial" && offpageCoverageIsMateriallyIncomplete(row.seoFacts?.coverage))) issues.push(row.id);
+    else if (status === "partial") completed++;
     else {
       pending.push(row.id);
-      if (scan.status === "running") running++;
+      if (status === "running") running++;
       else if (scan.retryAt) retrying++;
     }
   }

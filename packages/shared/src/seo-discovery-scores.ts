@@ -2,7 +2,8 @@ import type { SeoAnalysisReport, SeoField } from "./seo-analysis";
 import type { SeoDiscoveryScoreWeights } from "./seo-discovery-score-config";
 import { DEFAULT_SEO_DISCOVERY_SCORE_WEIGHTS } from "./seo-discovery-score-config";
 import { faNum } from "./format";
-import { offpageScanNeedsUserRetry } from "./offpage-outcome";
+import type { CandidateEnrichmentState } from "./candidate-enrichment";
+import { offpageScanEffectiveStatus, offpageScanNeedsUserRetry } from "./offpage-outcome";
 import type { SeoFacts } from "./scoring";
 
 export type BarterEligibilityStatus = "allowed" | "manager_review" | "disallowed" | "unknown";
@@ -184,7 +185,6 @@ export function scoreExternalFromSeoFacts(seoFacts: SeoFacts | null | undefined)
   const ref = seoFacts.referringHosts ?? null;
   const rep = seoFacts.reportageHosts ?? null;
   if (ref == null && rep == null) return null;
-  if (ref === 0 && rep === 0 && !(seoFacts.samples?.length)) return null;
   const refScore = ref == null ? null : ref === 0 ? 50 : clamp100(40 + Math.min(ref, 8) * 7);
   const repScore = rep == null ? null : rep === 0 ? 45 : clamp100(35 + Math.min(rep, 5) * 12);
   const parts = [
@@ -216,11 +216,29 @@ export function scoreLinkEvidence(report: SeoAnalysisReport, seoFacts?: SeoFacts
 /** @deprecated alias */
 export const scoreExternal = scoreLinkEvidence;
 
-export function scoreExternalComposite(report: SeoAnalysisReport, seoFacts?: SeoFacts | null): number | null {
-  const link = scoreLinkEvidence(report, seoFacts);
+function externalAuthorityParts(seoFacts?: SeoFacts | null) {
   const opr = seoFacts?.opr != null ? clamp100((seoFacts.opr / 10) * 100) : null;
   const dr = seoFacts?.ahrefsDr != null ? clamp100(seoFacts.ahrefsDr) : null;
   const ops = seoFacts?.opsProfileScore != null ? clamp100(seoFacts.opsProfileScore) : null;
+  return { opr, dr, ops };
+}
+
+export function scoreExternalComposite(report: SeoAnalysisReport, seoFacts?: SeoFacts | null): number | null {
+  const link = scoreLinkEvidence(report, seoFacts);
+  const { opr, dr, ops } = externalAuthorityParts(seoFacts);
+  const { score } = weightedAvg([
+    { key: "link_evidence", weight: 0.4, value: link },
+    { key: "opr", weight: 0.2, value: opr },
+    { key: "ahrefs_dr", weight: 0.2, value: dr },
+    { key: "ops_profile", weight: 0.2, value: ops },
+  ]);
+  return score;
+}
+
+/** امتیاز خارجی فقط از SeoFacts (بدون گزارش تحلیل تکمیلی) */
+export function scoreExternalCompositeFromSeoFacts(seoFacts?: SeoFacts | null): number | null {
+  const link = scoreExternalFromSeoFacts(seoFacts);
+  const { opr, dr, ops } = externalAuthorityParts(seoFacts);
   const { score } = weightedAvg([
     { key: "link_evidence", weight: 0.4, value: link },
     { key: "opr", weight: 0.2, value: opr },
@@ -480,16 +498,25 @@ export function hasOffpageLinkEvidence(facts?: SeoFacts | null): boolean {
   return (facts.referringHosts ?? 0) > 0 || (facts.reportageHosts ?? 0) > 0;
 }
 
-export function hasOffpageReviewCompleted(facts?: SeoFacts | null): boolean {
-  const st = facts?.scan?.status;
+export function hasOffpageReviewCompleted(
+  facts?: SeoFacts | null,
+  seoSections?: CandidateEnrichmentState["sections"],
+): boolean {
+  const st = offpageScanEffectiveStatus(facts, seoSections) ?? facts?.scan?.status;
   if (st === "done" || st === "partial") return true;
   return hasExternalSeoReport(facts);
 }
 
 /** کشف offpage تمام شده و نیاز به تلاش مجدد کاربر ندارد (حتی با صفر لینک). */
-export function offpageExternalSeoSettled(facts?: SeoFacts | null): boolean {
-  if (!hasOffpageReviewCompleted(facts)) return false;
-  return !offpageScanNeedsUserRetry(facts?.scan, facts?.coverage);
+export function offpageExternalSeoSettled(
+  facts?: SeoFacts | null,
+  seoSections?: CandidateEnrichmentState["sections"],
+): boolean {
+  if (!hasOffpageReviewCompleted(facts, seoSections)) return false;
+  const scan = facts?.scan
+    ? { ...facts.scan, status: offpageScanEffectiveStatus(facts, seoSections) ?? facts.scan.status }
+    : undefined;
+  return !offpageScanNeedsUserRetry(scan, facts?.coverage);
 }
 
 export function manualSeoGrades(report: SeoAnalysisReport | null | undefined, facts: SeoFacts | null | undefined,
@@ -498,8 +525,14 @@ export function manualSeoGrades(report: SeoAnalysisReport | null | undefined, fa
   const grade = (n: number | null) => n != null && Number.isFinite(n) ? Math.min(100, Math.max(1, Math.round(n))) : null;
   const on_page = done("on_page_seo") && report?.internal ? grade(scoreInternal(report)) : null;
   const technical = done("technical_seo", "broken_links") && report?.technical ? grade(scoreTechnical(report)) : null;
+  const offScoreRaw = report?.external
+    ? scoreExternalComposite(report, facts)
+    : (typeof facts?.offpageCompositeScore === "number"
+      ? facts.offpageCompositeScore
+      : scoreExternalCompositeFromSeoFacts(facts) ?? scoreExternalFromSeoFacts(facts));
   const off_page = hasExternalSeoReport(facts) || done("backlink_evidence", "open_page_score")
-    ? grade(report?.external ? scoreExternalComposite(report, facts) : scoreExternalFromSeoFacts(facts)) : null;
+    ? grade(offScoreRaw)
+    : null;
   const total = off_page && on_page && technical ? grade(0.4 * off_page + 0.3 * on_page + 0.3 * technical) : null;
   return { on_page, off_page, technical, total };
 }
