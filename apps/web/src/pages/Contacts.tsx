@@ -102,9 +102,12 @@ export function ContactsPage() {
         {editing && (
           <div className="space-y-3">
             <p className="pe-10 text-[11px] font-bold text-mist">تأمین‌کننده: <b className="text-navy-deep" dir="auto">{editing.supplierName}</b></p>
-            <ContactForm supplierId={editing.supplierId}
+            <ContactForm
+              key={editing.edit?.id ?? "new"}
+              supplierId={editing.supplierId}
               edit={editing.edit && { id: editing.edit.id, name: editing.edit.name, role: editing.edit.role, channel: editing.edit.channel, phone: editing.edit.phone, phoneDisplay: editing.edit.phoneDisplay, phoneRaw: editing.edit.phoneRaw }}
-              onDone={() => setEditing(null)} />
+              onDone={() => setEditing(null)}
+            />
           </div>
         )}
       </Modal>

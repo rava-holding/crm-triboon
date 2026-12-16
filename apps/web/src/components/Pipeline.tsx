@@ -1163,7 +1163,14 @@ function LeadDrawer({ leadId }: { leadId: string }) {
         </div>
       </div>
       <Modal open={!!contactModal} onClose={() => setContactModal(null)} label={contactModal?.edit ? "ویرایش مخاطب" : "افزودن مخاطب"}>
-        {contactModal && <ContactForm supplierId={d.supplierId} edit={contactModal.edit} onDone={() => setContactModal(null)} />}
+        {contactModal && (
+          <ContactForm
+            key={contactModal.edit?.id ?? "new"}
+            supplierId={d.supplierId}
+            edit={contactModal.edit}
+            onDone={() => setContactModal(null)}
+          />
+        )}
       </Modal>
       {layer}
     </>
