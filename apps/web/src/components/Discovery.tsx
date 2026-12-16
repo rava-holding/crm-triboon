@@ -1,6 +1,3 @@
-import { OffpageProgress, pollOffpage, scanCards, type ScanFilter } from "./OffpageProgress";
-import { liveOffpageProgress, offpageSummary } from "@triboon/shared";
-import { BatchDiscoveryActions } from "./BatchDiscoveryActions";
 import { motion } from "framer-motion";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
@@ -257,22 +254,9 @@ export default function Discovery({ lockedRequestId, stageDock = null, tools = n
     window.addEventListener("offline", down);
     return () => { window.removeEventListener("online", up); window.removeEventListener("offline", down); };
   }, [requestId, qc]);
-  const [scanFilter, setScanFilter] = useState<ScanFilter>(null);
-  const lastFull = useRef(0);
   const web = useQuery({
     queryKey: ["discovery", requestId],
-    queryFn: async () => {
-      const prev = qc.getQueryData<WebState>(["discovery", requestId]);
-      const rows = scanCards(prev);
-      if (requestId && prev?.job?.status === "done" && Date.now() - lastFull.current < 30000
-        && !qc.getQueryState(["discovery", requestId])?.isInvalidated
-        && !rows.some(c => c.profile?.status === "pending") && offpageSummary(rows).pending.length) {
-        return pollOffpage(requestId, prev);
-      }
-      const data = await api<WebState>(`/discovery/${requestId}`);
-      lastFull.current = Date.now();
-      return data;
-    },
+    queryFn: () => api<WebState>(`/discovery/${requestId}`),
     enabled: !!requestId,
     refetchInterval: (query) => {
       if (typeof navigator !== "undefined" && !navigator.onLine) return false;
@@ -280,31 +264,11 @@ export default function Discovery({ lockedRequestId, stageDock = null, tools = n
       const fails = query.state.fetchFailureCount ?? 0;
       const backoff = 1 + Math.min(4, fails) * 0.35;
       if (d?.job?.status === "running" || d?.job?.status === "queued") return Math.round(1000 * backoff);
-      const scanning = (s?: string) => s === "queued" || s === "running";
-      if (scanCards(d).some(c => scanning(c.seoFacts?.scan?.status))) return Math.round(3500 * backoff);
       if (d?.candidates.some((c) => c.profile?.status === "pending") || d?.added.some(c => c.web?.profile?.status === "pending")) return Math.round(2500 * backoff);
       if (d?.job?.status === "waiting_agent") return Math.round(5000 * backoff);
       return false;
     },
   });
-  const lastReview = useRef<{ requestId: number; pending: number[] } | null>(null);
-  useEffect(() => {
-    if (!requestId || !web.data) return;
-    const rows = scanCards(web.data);
-    const summary = offpageSummary(rows);
-    const prev = lastReview.current;
-    lastReview.current = { requestId, pending: summary.pending };
-    if (prev?.requestId !== requestId || !prev.pending.length) return;
-    if (summary.pending.length) {
-      const newIssues = summary.issues.filter(id => prev.pending.includes(id));
-      if (newIssues.length) toast(`بررسی سئوی خارجی ${faNum(newIssues.length)} سایت کامل نشد. بررسی سایر سایت‌ها ادامه دارد.`, "warning");
-      return;
-    }
-    const observed = new Set(rows.filter(r => r.seoFacts?.scan).map(r => r.id));
-    if (!prev.pending.every(id => observed.has(id))) return;
-    if (summary.issues.length) toast(`بررسی ${faNum(summary.completed)} سایت تکمیل شد. ${faNum(summary.issues.length)} سایت نیازمند تلاش مجدد است.`, "warning");
-    else if (web.data.job?.status === "done") toast(`بررسی بک‌لینک و رپورتاژ ${faNum(summary.total)} سایت تکمیل شد.`, "success");
-  }, [web.data, requestId, toast]);
   const scoredWeb = useMemo(() => [
     ...(web.data?.candidates ?? []),
     ...(web.data?.saved ?? []),
@@ -345,7 +309,7 @@ export default function Discovery({ lockedRequestId, stageDock = null, tools = n
     if (!livePanelOpen || !liveView.order.length) return null;
     return new Map(liveView.order.map((id, i) => [id, i]));
   }, [livePanelOpen, liveView.order]);
-  const { items: allItems, displayCounts } = useMemo(() => {
+  const { items, displayCounts } = useMemo(() => {
     const have = new Set<string>();
     const needle = debounced.toLowerCase();
     const matchesSearch = (domain: string | null, name: string) => {
@@ -386,14 +350,14 @@ export default function Discovery({ lockedRequestId, stageDock = null, tools = n
     const addedWeb: ListItem[] = (web.data?.added ?? [])
       .filter(c => jobFilter == null || c.web?.jobId === jobFilter)
       .filter((c) => !have.has(c.domain) && matchesWeb(c.domain, c.name))
-      .map((c) => { have.add(c.domain); return { key: `a:${c.id}`, kind: "added" as const, score: c.web?.score ?? c.score, domain: c.domain, c }; });
+      .map((c) => { have.add(c.domain); return { key: `a:${c.id}`, kind: "added" as const, score: c.score, domain: c.domain, c }; });
     const internalRows: ListItem[] = (cands.data ?? [])
       .filter((c) => jobFilter == null && !have.has(c.domain ?? "") && !hiddenSuppliers.has(c.supplierId) && matchesSearch(c.domain, c.name))
       .map((c) => {
         if (c.domain) have.add(c.domain);
         const parked = c.domain ? savedByDomain.get(c.domain) : undefined;
         if (c.domain) savedByDomain.delete(c.domain);
-        return { key: `i:${c.supplierId}`, kind: "internal" as const, score: parked?.score ?? c.score, domain: c.domain, c, web: parked };
+        return { key: `i:${c.supplierId}`, kind: "internal" as const, score: c.score, domain: c.domain, c, web: parked };
       });
     for (const c of savedByDomain.values()) {
       if (jobFilter != null && c.jobId !== jobFilter) continue;
@@ -448,7 +412,7 @@ export default function Discovery({ lockedRequestId, stageDock = null, tools = n
         if (need !== 0) return need;
         return effectiveScore(b) - effectiveScore(a);
       }
-      if (sortMode === "default" && !livePanelOpen) {
+      if (phase2 && sortMode === "default") {
         const c = compareDiscoveryByRunRank(wrap(a), wrap(b), listRankBy);
         if (c !== 0) return c;
       } else if (sortMode === "sales_opportunity") {
@@ -462,14 +426,6 @@ export default function Discovery({ lockedRequestId, stageDock = null, tools = n
   }, [web.data?.job?.status, web.data?.candidates, web.data?.saved, web.data?.added, web.data?.rejected, web.data?.hidden, web.data?.features, web.data?.job?.extras, cands.data, debounced, originFilter, jobFilter, sortMode, eff.config?.discoveryRun, livePanelOpen, liveView.scores, liveRank]);
 
   // ردیف‌های اضافه‌شده به پایپ‌لاین قابل انتخاب نیستند
-  const items = useMemo(() => {
-    if (!scanFilter) return allItems;
-    const ids = new Set(offpageSummary(scoredWeb)[scanFilter]);
-    return allItems.filter(it => ids.has(webOf(it)?.id ?? -1));
-  }, [allItems, scanFilter, scoredWeb]);
-  useEffect(() => {
-    if (scanFilter && web.data && !offpageSummary(scoredWeb)[scanFilter].length) setScanFilter(null);
-  }, [scanFilter, scoredWeb, web.data]);
   const selectable = useMemo(() => {
     if (originFilter === "hidden") return items.filter(isHiddenRow);
     return items.filter((x) => !isHiddenRow(x) && pipelineStage(x) === null && !isRejected(x));
@@ -486,22 +442,10 @@ export default function Discovery({ lockedRequestId, stageDock = null, tools = n
     setOverrides(emptyOverrides);
     setOriginFilter("all");
     setJobFilter(null);
-    setScanFilter(null);
     setSortMode("default");
     setLiveScales({ ...DEFAULT_DISCOVERY_LIVE_GROUP_SCALES });
     setLivePanelOpen(false);
   }, [requestId]);
-  const lastCompleted = useRef<string>("");
-  const latestJob = web.data?.job;
-  useEffect(() => {
-    if (!requestId || latestJob?.status !== "done" || !displayCounts.all || web.isFetching) return;
-    const token = requestId + "/" + latestJob.id;
-    if (lastCompleted.current === token || params.has("candidate") || jobFilter || debounced || picked.size) return;
-    lastCompleted.current = token;
-    if (!displayCounts.thisRun && originFilter === "this_run_web") setOriginFilter("all");
-    else if (displayCounts.thisRun && displayCounts.priorRun && originFilter === "all") setOriginFilter("this_run_web");
-  }, [requestId, latestJob, web.isFetching, displayCounts, params, jobFilter, debounced, picked, originFilter]);
-
   useEffect(() => {
     const candidateId = Number(params.get("candidate"));
     if (!candidateId || !requestId || !web.data || web.isFetching) return;
@@ -857,11 +801,6 @@ export default function Discovery({ lockedRequestId, stageDock = null, tools = n
             profileId={eff.profile?.id ?? null}
             overrides={overrides}
             q={web}
-            onScanFilter={filter => {
-              setOriginFilter("all");
-              setScanFilter(filter);
-              requestAnimationFrame(() => document.getElementById("discovery-results")?.scrollIntoView({ block: "start" }));
-            }}
             jobHistory={web.data?.jobHistory ?? []}
             activeOwners={web.data?.activeOwners ?? []}
             selectedJobId={jobFilter}
@@ -876,9 +815,6 @@ export default function Discovery({ lockedRequestId, stageDock = null, tools = n
 
       {/* فهرست واحد: تأمین‌کنندهٔ داخلی و نتیجهٔ کشف از وب با یک کارت و یک دکمهٔ «افزودن به پایپ‌لاین» */}
       <div id="discovery-results" className="scroll-mt-24" />
-      {scanFilter && <button className="rounded-full bg-vio/10 px-3 py-1 text-xs font-bold text-vio" onClick={() => setScanFilter(null)}>
-        {scanFilter === "pending" ? "در انتظار تکمیل" : "نیازمند بررسی"} · {faNum(items.length)} مورد × حذف فیلتر
-      </button>}
       {showWorkspace && ((web.isPending && !items.length) ? <ListSkeleton rows={4} /> : items.length === 0 && !web.data ? (
         <EmptyHint icon={<Radar size={22} />} text={debounced ? "با این جست‌وجو چیزی پیدا نشد." : "هنوز کشفی انجام نشده؛ «شروع کشف» را بزنید تا تأمین‌کننده‌های قبلی و فروشگاه‌های وب پیشنهاد شوند."} />
       ) : (
@@ -1033,15 +969,13 @@ export default function Discovery({ lockedRequestId, stageDock = null, tools = n
       ))}
 
       {showWorkspace && picked.size > 0 && (
-        <div className="sticky bottom-24 z-30 flex flex-wrap justify-center gap-2 lg:bottom-6">
+        <div className="sticky bottom-24 z-30 flex justify-center gap-2 lg:bottom-6">
           {originFilter === "hidden" ? (
             <button type="button" onClick={() => unhideResults.mutate([...picked].map((k) => k))} disabled={unhideResults.isPending} className="btn-triboon px-6 py-3 text-[13px] shadow-xl">
               <Undo2 size={16} /> بازگردانی {faNum(picked.size)} مورد
             </button>
           ) : (
             <>
-          {requestId && <BatchDiscoveryActions requestId={requestId} rows={items.flatMap(it =>
-            picked.has(it.key) && it.kind === "web" ? [it.c] : [])} />}
           <button onClick={() => approve.mutate([...picked])} disabled={approve.isPending || reject.isPending} className="btn-triboon px-6 py-3 text-[13px] shadow-xl">
             <ListPlus size={16} /> افزودن {faNum(picked.size)} مورد به پایپ‌لاین
           </button>
@@ -1311,7 +1245,7 @@ function WebDiscovery({
   autoPrepare = false,
   profileId,
   overrides,
-  q, onScanFilter,
+  q,
   jobHistory = [],
   activeOwners = [],
   selectedJobId = null,
@@ -1327,7 +1261,6 @@ function WebDiscovery({
   profileId: number | null;
   overrides: ScoringOverrides;
   q: UseQueryResult<WebState>;
-  onScanFilter: (filter: ScanFilter) => void;
   jobHistory?: WebState["jobHistory"];
   activeOwners?: WebState["activeOwners"];
   selectedJobId?: number | null;
@@ -1773,7 +1706,6 @@ function WebDiscovery({
           <button type="button" onClick={() => cancelTask.mutate()} disabled={cancelTask.isPending} className="shrink-0 px-2 py-1.5 text-[11px] font-black text-rose-deep">{waiting ? "لغو وظیفه" : "لغو"}</button>
         )}
       </header>
-      {!demoJob && q.data && <OffpageProgress data={q.data} requestId={requestId} jobId={selectedJobId} onFilter={onScanFilter} />}
       <DiscoveryHistoryPanel
         history={jobHistory ?? []}
         activeOwners={activeOwners ?? []}
@@ -1821,7 +1753,7 @@ function WebDiscovery({
       )}
       <DiscoveryShortageModal
         open={shortageOpen && !!shortageJob}
-        job={shortageJob && { ...shortageJob, progress: liveOffpageProgress(shortageJob.progress, scanCards(q.data), shortageJob.id) }}
+        job={shortageJob}
         onClose={closeShortage}
         liveQueuedTotal={shortageLiveQuota}
         continuationFromPrior={continueFromJobId != null && shortageJob?.id === continueFromJobId}

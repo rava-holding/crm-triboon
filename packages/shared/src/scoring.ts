@@ -195,12 +195,6 @@ export interface CandidateFacts {
 
 /** نتیجهٔ بررسی بک‌لینک/رپورتاژ یک دامنه (از وب‌سرچ + خواندن صفحه‌ها + Open PageRank) */
 export interface SeoFacts {
-  coverage?: {
-    at: string; queries: number; successful: number; pages: number; failed: number;
-    partial: boolean; deep: boolean; truncated: boolean;
-  };
-  scan?: { retryAt?: string; status: "queued" | "running" | "failed" | "partial" | "done"; deep: boolean; reason?: string };
-  previousSamples?: SeoFacts["samples"];
   /** تعداد سایت‌های خارجیِ سرمقاله‌ای (بدون تجمیع‌گر و پلتفرم) که صفحه‌شان در متن اصلی به دامنه لینک واقعی دارد */
   /** null = جست‌وجوی لینک انجام نشده؛ ۰ = جست‌وجو شد و لینکی ثبت نشد */
   referringHosts?: number | null;
@@ -501,9 +495,6 @@ export function evalCriterion(c: Criterion, f: CandidateFacts): EvalResult {
       if (f.crmIntegrationActive === false) return NA("اتصال به CRM تریبون برقرار نیست");
       return NA("برای این کاندید هنوز از CRM پرسیده نشده (خارج از سقف بررسی)");
     case "seo_activity": {
-      if (f.seo?.scan && f.seo.scan.status !== "done") {
-        return NA(["queued", "running"].includes(f.seo.scan.status) ? "تحلیل ادامه دارد" : "بررسی کامل نشد");
-      }
       if (!f.seo) return NA(f.seoNote ? `بررسی نشد: ${f.seoNote}` : "بررسی نشد");
       const v = seoValue(f.seo);
       const n = f.seo.referringHosts;

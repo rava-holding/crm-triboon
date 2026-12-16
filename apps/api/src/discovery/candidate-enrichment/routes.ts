@@ -1,4 +1,3 @@
-import { scheduleReview } from "../offpage-worker";
 import { Hono } from "hono";
 import { and, eq, sql } from "drizzle-orm";
 import { z } from "zod";
@@ -30,7 +29,7 @@ import { loadPaidBudgetPolicy } from "../paid-budget-hub";
 import { issuePaidApprovalToken, validatePaidSectionsNeeded } from "./paid-approval";
 import { buildEnrichmentPlanDigest } from "./plan-digest";
 import { readEnrichmentState } from "./state";
-import { cancelEnrichmentJob, enqueueCandidateEnrichment, enqueueWithStatus, findActiveEnrichmentRun } from "./runner";
+import { cancelEnrichmentJob, enqueueCandidateEnrichment, findActiveEnrichmentRun } from "./runner";
 import { loadSeoToolRegistry } from "../../seo-tools/load-registry";
 
 function enabledSeoSections(plan: ReturnType<typeof buildEnrichmentCompletionPlan>) {
@@ -253,21 +252,6 @@ export function candidateEnrichmentRoutes(deps: AppDeps) {
         },
       });
     })
-    .post("/:requestId/candidates/:candidateId/offpage-review", async c => {
-      const requestId = intParam(c.req.param("requestId"));
-      const candidateId = intParam(c.req.param("candidateId"));
-      if (!requestId || !candidateId) fail(404, "یافت نشد");
-      const body = await parseBody(c, z.object({ deep: z.boolean(), confirmed: z.literal(true), retryOnly: z.boolean().optional() }));
-      await assertCandidateOwned(deps, c.var.user, requestId, candidateId);
-      const policy = await loadPaidBudgetPolicy(deps);
-      if (!policy.paidOperationsEnabled || !policy.usdPerSearchCredit)
-        fail(403, "مدیر باید عملیات اعتباری و تعرفهٔ جست‌وجو را در تنظیمات فعال کند.");
-      const worstCase = (body.deep ? 10 : 7) * 2 * policy.usdPerSearchCredit;
-      if (policy.enrichmentMaxUsdPerCandidate > 0 && worstCase > policy.enrichmentMaxUsdPerCandidate)
-        fail(403, "هزینهٔ احتمالی بررسی از سقف هر تأمین‌کننده بیشتر است.");
-      const created = await scheduleReview(deps, candidateId, body.deep, body.retryOnly);
-      return c.json({ reused: !created }, 202);
-    })
     .post("/:requestId/candidates/:candidateId/seo-analysis", async (c) => {
       const requestId = intParam(c.req.param("requestId"));
       const candidateId = intParam(c.req.param("candidateId"));
@@ -279,7 +263,7 @@ export function candidateEnrichmentRoutes(deps: AppDeps) {
       }));
       const requested = enrichmentSectionsForSeoParts(body.parts);
       const row = await assertCandidateOwned(deps, c.var.user, requestId, candidateId);
-
+      const active = await findActiveEnrichmentRun(deps, candidateId);
 
       const ctx = await loadEnrichmentContext(deps, row, true);
       const plan = buildEnrichmentCompletionPlan(ctx, requested);
@@ -288,14 +272,14 @@ export function candidateEnrichmentRoutes(deps: AppDeps) {
       const { run, skippedPaid } = partitionSeoRunSections(enabled, plan.sections, allowPaid);
       if (!enabled.length) fail(400, "ابزار فعالی برای این بخش وجود ندارد");
       if (!run.length) fail(403, "بخش‌های انتخاب‌شده به مجوز بودجهٔ ابزار اعتباری نیاز دارند و بدون آن اجرا نمی‌شوند");
-      const {jobId, reused} = await enqueueWithStatus(deps, row, {
+      const jobId = await enqueueCandidateEnrichment(deps, row, {
         userId: c.var.user.id,
         sections: run,
         paidApprovalToken: allowPaid ? body.paidApprovalToken ?? null : null,
         force: body.force,
         rescore: true,
       });
-      return c.json({ jobId, sections: run, skippedPaid, reused }, 202);
+      return c.json({ jobId, sections: run, skippedPaid, reused: active === jobId }, 202);
     })
         .get("/:requestId/candidates/:candidateId/enrichment/runs/:jobId", async (c) => {
       const requestId = intParam(c.req.param("requestId"));

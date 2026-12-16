@@ -294,11 +294,7 @@ function CostStep({ plan, focusModels, starting, skippedAll, onClose, onBackToPh
       setRecalc(false);
     }
   };
-  const [approved, setApproved] = useState<string | null>(null);
-  const scope = [plan.resultCount, e?.usdTypical, e?.usdMax].join("/");
-  const useReserve = approved === scope && !!e && e.usdMax > e.usdTypical &&
-    (plan.dailyCapRemainingUsd == null || plan.dailyCapRemainingUsd >= e.usdMax);
-  const accepted = e && e.usdTypical > 0 ? (useReserve ? e.usdMax : e.usdTypical) : null;
+  const accepted = e && e.usdTypical > 0 ? e.usdTypical : null;
   const free = !e || e.usdTypical <= 0;
   const overCap = !free && plan.dailyCapRemainingUsd != null && e.usdMax > plan.dailyCapRemainingUsd;
   const creditsOver = plan.searchCredits != null && plan.searchCredits.remaining != null && plan.searchCredits.estimate > plan.searchCredits.remaining;
@@ -346,13 +342,7 @@ function CostStep({ plan, focusModels, starting, skippedAll, onClose, onBackToPh
       {(plan.searchCredits || e?.provider || plan.dailyCapRemainingUsd != null || (e != null && e.usdTypical > 0)) && (
         <div className="space-y-2 rounded-2xl border border-navy/8 bg-surface/40 px-3 py-2.5 text-[11px] font-bold leading-5">
           {e != null && e.usdTypical > 0 ? (
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span>برآورد <b dir="ltr">{fmtUsd(e.usdTypical)}</b></span>
-              {!overCap && e.usdMax > e.usdTypical && <label className="flex cursor-pointer items-center gap-1.5">
-                <input type="checkbox" checked={useReserve} onChange={ev => setApproved(ev.target.checked ? scope : null)} />
-                اجازهٔ ادامه در صورت کسری تا <b dir="ltr">{fmtUsd(e.usdMax)}</b>
-              </label>}
-            </div>
+            <p className="text-navy">برآورد این کشف <b dir="ltr">{fmtUsd(e.usdTypical)}</b></p>
           ) : null}
           {plan.searchCredits && plan.searchCredits.remaining != null ? (
             <p className={creditsOver ? "text-rose-deep" : "text-navy"}>

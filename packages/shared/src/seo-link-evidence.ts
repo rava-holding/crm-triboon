@@ -139,7 +139,7 @@ export function extractLinkEvidenceFromMain(opts: {
   if (!reportage) {
     let path = "";
     try { path = decodeURIComponent(new URL(opts.pageUrl).pathname).toLowerCase(); } catch { path = ""; }
-    if (/\/(pr|press-release|brand-content|partner-content|reportage|advertorial|sponsored|رپورتاژ|آگهی)/i.test(path) || (!opts.strictPageSignals && hasReportageSignal({ title: opts.serpTitle }))) advertorialKind = "probable";
+    if (/\/(reportage|advertorial|sponsored|رپورتاژ)/i.test(path) || (!opts.strictPageSignals && hasReportageSignal({ title: opts.serpTitle }))) advertorialKind = "probable";
   }
   return {
     linked: true,

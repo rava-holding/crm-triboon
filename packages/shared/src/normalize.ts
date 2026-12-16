@@ -125,13 +125,9 @@ export const isMobilePhone = (phone: string) => /^09\d{9}$/.test(phone);
 export const catalogKey = (name: string) => squashKey(name.replace(/[ً-ٟ]/gu, ""));
 
 export function requestChoices(title: string): string[] {
-  switch (catalogKey(title.replace(/^(?:خرید|تهیه|سفارش|تأمین|تامین)\s+/u, ""))) {
+  switch (catalogKey(title)) {
     case "گیفکارت":
     case "گیفتکارت": return ["اپل", "گوگل پلی", "استیم", "پلی استیشن", "ایکس باکس"].map(x => "گیفت کارت " + x);
-    case "مبل":
-    case "مبلمان": return ["مبلمان اداری", "مبلمان خانگی", "مبلمان فضای باز", "مبلمان رستورانی"];
-    case "حسابکاربری":
-    case "اکانت": return ["اکانت هوش مصنوعی", "اکانت بازی", "اکانت نرم‌افزار", "اکانت پخش موسیقی"];
     case "لپتاپ": return ["لپ تاپ اداری", "لپ تاپ گیمینگ", "لپ تاپ استوک"];
     case "جعبه": return ["جعبه پیتزا", "جعبه مقوایی", "جعبه شیرینی", "جعبه هدیه"];
     default: return [];

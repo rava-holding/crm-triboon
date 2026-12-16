@@ -296,7 +296,7 @@ describe.skipIf(!url)("candidate enrichment integration", () => {
     try {
       const first = await json(await start()) as {jobId: number};
       expect(first.jobId).toBeGreaterThan(active.id);
-      expect(await json(await start())).toMatchObject({ jobId: first.jobId, reused: true });
+      expect(await json(await start())).toMatchObject({ jobId: first.jobId });
       expect((await db.select().from(discoveryJobs).where(eq(discoveryJobs.id, first.jobId)))[0].status).toBe("queued");
     } finally {
       await drainActiveEnrichment();

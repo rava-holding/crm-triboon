@@ -47,7 +47,6 @@ export interface SearchMeta {
   jobId?: number | null;
   excludeDomains?: string[];
   page?: number;
-  reviewKey?: string;
   /** dedupe در محدودهٔ همان job */
   searchDedupe?: JobSearchDedupe;
 }
@@ -109,7 +108,7 @@ export async function rawWebSearch(deps: AppDeps, q: string, signal?: AbortSigna
       await recordSearchResult(deps.db, provider, meta, q, false, { errorKind: c.kind, httpStatus: c.httpStatus, credits: 0 });
       throw signal.reason ?? new Error("لغو شد");
     }
-    const reserveKey = `provider|${meta.reviewKey ? meta.reviewKey + "|" : ""}${dedupeKey}${attempt ? "|retry" : ""}`;
+    const reserveKey = attempt === 0 ? `provider|${dedupeKey}` : `provider|${dedupeKey}|retry`;
     let gate;
     try {
       gate = await assertPaidWebSearchAllowed(deps, {
@@ -222,7 +221,7 @@ async function providerSearch(
 ): Promise<{ provider: string; hits: WebHit[] }> {
   const key = await readSecret(deps, "discovery.webSearchKey");
   if (!key) throw new ProviderHttpError("جست‌وجو", 401, "کلید در تنظیمات وارد نشده است");
-  const safePage = Math.min(provider === "google_cse" ? 10 : 20, Math.max(1, Math.floor(page)));
+  const safePage = Math.min(10, Math.max(1, Math.floor(page)));
   let hits: WebHit[] = [];
   const relay = String(await readSetting(deps.db, "discovery.searchRelayUrl") ?? "").trim().replace(/\/+$/, "");
   const viaRelay = (service: "serper" | "serpapi", direct: string) => (relay ? `${relay}/${service}${direct.slice(direct.indexOf("/", 8))}` : direct);

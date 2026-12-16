@@ -69,14 +69,3 @@ describe("phase5 stale yield policy", () => {
     expect(STALE_YIELD_ROUNDS_BEFORE_STOP).toBeGreaterThan(1);
   });
 });
-it("explores productive phrases through page 20, respects provider depth and retires dry paths", () => {
-  const yields = initPhraseYields(["مبلمان اداری"], new Set());
-  const y = [...yields.values()][0]!;
-  y.triedMain = true;
-  const pages = new Set(Array.from({ length: 18 }, (_, i) => paginationPageKey(y.phrase, i+2)));
-  expect(pickNextGooglePagination(yields, pages, 1)?.page).toBe(20);
-  expect(pickNextGooglePagination(yields, pages, 1, new Map(), 10)).toBeNull();
-  expect(pickNextGooglePagination(yields, pages, 1, new Map([[y.phrase,3]]))).toBeNull();
-  pages.add(paginationPageKey(y.phrase, 20));
-  expect(pickNextGooglePagination(yields, pages, 1)).toBeNull();
-});

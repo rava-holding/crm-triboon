@@ -1,4 +1,4 @@
-import type { EnrichmentSectionId, SeoFacts, SeoAnalysisReport } from "@triboon/shared";
+import type { EnrichmentSectionId, SeoAnalysisReport } from "@triboon/shared";
 import { readEnrichmentState, writeEnrichmentState } from "./state";
 
 function reportSectionOk(report: SeoAnalysisReport | undefined, section: "internal" | "technical" | "google"): boolean {
@@ -59,17 +59,6 @@ export function mergeCandidateFactsAfterEnrichment(
     enrichment: mergedEnrichment,
   };
   if (prev.seo && patch.seo == null) out.seo = prev.seo;
-  // The domain worker owns publication evidence. Manual SEO can finish later
-  // with an old copy of the card, but can still add domain authority metrics.
-  const current = prev.seo as SeoFacts | undefined;
-  const incoming = patch.seo as SeoFacts | undefined;
-  if (current?.scan) {
-    out.seo = { ...current, opr: incoming?.opr ?? current.opr,
-      ahrefsDr: incoming?.ahrefsDr ?? current.ahrefsDr,
-      opsProfileScore: incoming?.opsProfileScore ?? current.opsProfileScore };
-    out.seoActivityStatus = prev.seoActivityStatus;
-    out.seoNote = prev.seoNote;
-  }
   if (prev.seoAnalysis && patch.seoAnalysis == null) out.seoAnalysis = prev.seoAnalysis;
   if (scoreUnchanged && prev.discoveryScores) out.discoveryScores = prev.discoveryScores;
   if (prevEnrichment.discoveryScoreSnapshot) {

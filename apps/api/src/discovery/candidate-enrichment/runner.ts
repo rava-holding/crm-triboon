@@ -44,24 +44,15 @@ export interface EnrichmentJobCheckpoint {
 
 const ACTIVE = ["queued", "running"] as const;
 const MAX_ENRICHMENT_LOCAL = 2;
-let reserved = 0;
+const enrichmentOwned = new Set<number>();
 
 /** یک بار صف enrichment را تا سقف هم‌زمانی محلی برمی‌دارد (بعد از ری‌استارت هم). */
 export async function workEnrichmentOnce(deps: AppDeps): Promise<void> {
-  while (reserved < MAX_ENRICHMENT_LOCAL) {
-    // Reserve before awaiting the database so concurrent kicks cannot overbook.
-    reserved++;
-    let job;
-    try {
-      job = await claimNextEnrichmentJob(deps.db);
-    } catch (error) {
-      reserved--;
-      throw error;
-    }
-    if (!job) { reserved--; return; }
-    void processEnrichmentJob(deps, job.id)
-      .catch(error => console.error("اجرای تحلیل", error))
-      .finally(() => { reserved--; void kickEnrichmentWorker(deps); });
+  while (enrichmentOwned.size < MAX_ENRICHMENT_LOCAL) {
+    const job = await claimNextEnrichmentJob(deps.db);
+    if (!job) return;
+    enrichmentOwned.add(job.id);
+    void processEnrichmentJob(deps, job.id).finally(() => enrichmentOwned.delete(job.id));
   }
 }
 
@@ -105,11 +96,7 @@ export async function reclaimStaleEnrichmentJobs(db: AppDeps["db"]): Promise<num
   return rows.length;
 }
 
-export async function enqueueCandidateEnrichment(...args: Parameters<typeof enqueueWithStatus>): Promise<number> {
-  return (await enqueueWithStatus(...args)).jobId;
-}
-
-export async function enqueueWithStatus(
+export async function enqueueCandidateEnrichment(
   deps: AppDeps,
   row: CandidateRow,
   args: {
@@ -119,7 +106,9 @@ export async function enqueueWithStatus(
     force?: boolean;
     rescore?: boolean;
   },
-){
+): Promise<number> {
+
+
   const ctx = await loadEnrichmentContext(deps, row, args.sections.some(isExplicitSeoEnrichmentSection));
   const plan = buildEnrichmentCompletionPlan(ctx, args.sections);
   const needsPaid = plan.sections.some((s) => args.sections.includes(s.id) && s.requiresPaidApproval && (s.completeness !== "complete" || args.force === true));
@@ -151,7 +140,7 @@ export async function enqueueWithStatus(
     rescore: args.rescore === true,
   };
 
-  const outcome = await deps.db.transaction(async (tx) => {
+  const jobId = await deps.db.transaction(async (tx) => {
     await tx.select({ id: discoveryCandidates.id }).from(discoveryCandidates)
       .where(eq(discoveryCandidates.id, row.id)).for("update");
     const pending = await tx.execute<{id: number; sections: string[]}>(sql`
@@ -159,11 +148,11 @@ export async function enqueueWithStatus(
       where kind = 'candidate_enrichment' and status in ('queued','running')
         and checkpoint->>'candidateId' = ${String(row.id)} order by id`);
     const duplicate = pending.find(j => args.sections.every(s => j.sections.includes(s)));
-    if (duplicate && !args.paidApprovalToken && !args.force) return { jobId: duplicate.id, reused: true };
+    if (duplicate && !args.paidApprovalToken && !args.force) return duplicate.id;
     const remaining = args.sections.filter(s => !pending.some(j => j.sections.includes(s)));
     if (remaining.length !== args.sections.length) {
       if (args.paidApprovalToken || args.force) fail(409, "لطفاً تا پایان تحلیل قبلی صبر کنید");
-      if (!remaining.length) return { jobId: pending[pending.length - 1].id, reused: true };
+      if (!remaining.length) return pending[pending.length - 1].id;
       ck.sections = remaining;
       ck.dedupeKey = enrichmentDedupeKey(row.id, remaining);
     }
@@ -188,11 +177,11 @@ export async function enqueueWithStatus(
         jobId: job.id,
       });
     }
-    return { jobId: job.id, reused: false };
+    return job.id;
   });
 
   void kickEnrichmentWorker(deps);
-  return outcome;
+  return jobId;
 }
 
 async function persistCandidateFacts(
