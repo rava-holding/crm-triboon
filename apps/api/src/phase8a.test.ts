@@ -209,6 +209,10 @@ describe.skipIf(!url)("counterparty accounts and the public portal", () => {
     expect(first).toMatchObject({ name: "آقای رضایی", phone: "09123456789", existing: false });
     const again = await json(await call(`/suppliers/${master}/contacts`, { method: "POST", cookie: sara, body: { phone: "+98 912 345 6789" } }));
     expect(again).toMatchObject({ id: first.id, existing: true });
+    const withExt = await json(await call(`/suppliers/${master}/contacts`, { method: "POST", cookie: sara, body: { phone: "02122334455", phoneExtension: "10", name: "ثابت" } }));
+    expect(withExt.existing).toBe(false);
+    const dupExt = await json(await call(`/suppliers/${master}/contacts`, { method: "POST", cookie: sara, body: { phone: "02122334455", phoneExtension: "10" } }));
+    expect(dupExt).toMatchObject({ id: withExt.id, existing: true });
     expect((await call(`/suppliers/${master}/contacts`, { method: "POST", cookie: sara, body: {} })).status).toBe(400);
     expect((await call(`/suppliers/${master}/contacts`, { method: "POST", cookie: org, body: { name: "x" } })).status).toBe(403);
     const named = await call(`/suppliers/${master}/contacts`, { method: "POST", cookie: sara, body: { name: "فقط نام" } });

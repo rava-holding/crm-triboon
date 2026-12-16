@@ -4,7 +4,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tansta
 import { Building2, UserPlus, UserRound, ArrowRight, Ban, Sparkles, ChevronDown, X, ExternalLink, Handshake, Merge, Pencil, Phone, PhoneCall, Plus, Search, Trash2, Wallet } from "lucide-react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import {
-  CREDIT_LABELS, faNum, normalizeDomain, fmtDate, fmtInput, fmtShort, fmtToman, fmtTime, formatJalali, isoToJalali, parseToman, periodLabel, fmtAgo, fmtFollowUp, stageById, type ActiveStageId,
+  CREDIT_LABELS, faNum, normalizeDomain, fmtDate, fmtInput, fmtShort, fmtToman, fmtTime, formatContactPickerLabel, formatJalali, isoToJalali, parseToman, periodLabel, fmtAgo, fmtFollowUp, stageById, type ActiveStageId,
   type CreditBalanceDto, type CreditKind, type DealDto, type RequestItemDto, type SupplierDetailDto, type SupplierFiltersDto, type SupplierListDto, type SupplierListItem,
 } from "@triboon/shared";
 import { api, ApiError } from "../lib/api";
@@ -244,7 +244,7 @@ export function SupplierDetailPage() {
     );
   }
   const s = q.data;
-  const contactOptions = s.contacts.map((c) => ({ id: c.id, label: [c.name, c.phoneDisplay ?? c.phoneRaw].filter(Boolean).join(" — ") || "بدون نام" }));
+  const contactOptions = s.contacts.map((c) => ({ id: c.id, label: formatContactPickerLabel(c) }));
 
   return (
     <div className="space-y-5">
@@ -311,11 +311,13 @@ export function SupplierDetailPage() {
             {s.contacts.map((c) => (
               <div key={c.id} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 py-2.5">
                 <div className="min-w-0 flex-1 leading-tight">
-                  <div className="truncate text-[12.5px] font-extrabold text-navy-deep">{c.name ?? "بدون نام"}</div>
-                  {c.role && <div className="mt-0.5 text-[10.5px] font-bold text-mist">{c.role}</div>}
+                  <div className="truncate text-[12.5px] font-extrabold text-navy-deep">{c.name ?? c.attnName ?? "بدون نام"}</div>
+                  {(c.attnName || c.role) && (
+                    <div className="mt-0.5 text-[10.5px] font-bold text-mist">{[c.attnName, c.role].filter(Boolean).join(" · ")}</div>
+                  )}
                 </div>
                 {c.phone ? (
-                  <PhoneActions phone={c.phone} display={c.phoneDisplay} size="sm" />
+                  <PhoneActions phone={c.phone} phoneExtension={c.phoneExtension} display={c.phoneDisplay} size="sm" />
                 ) : (
                   <span className="text-[11px] font-bold text-mist">{c.channel === "whatsapp" ? "واتس‌اپ" : c.channel === "meet" ? "گوگل میت" : c.phoneRaw ? `شمارهٔ ناقص: ${c.phoneRaw}` : "بدون شماره"}</span>
                 )}
@@ -502,6 +504,13 @@ function isPersonPrefixedName(rawName: string): boolean {
 }
 
 /** فرم «شخص» همیشه نام را با آقای/خانم ذخیره می‌کند؛ بقیهٔ نام‌ها = شمارهٔ شرکت (بخش/تلفن شرکت). */
+function parsePersonNameFields(rawName: string): { title: ContactTitle; name: string } {
+  const raw = rawName.trim();
+  if (/^(?:آقای|آقا)\s+/.test(raw)) return { title: "mr", name: raw.replace(/^(?:آقای|آقا)\s+/, "").trim() };
+  if (/^(?:سرکار\s+)?خانم\s+/.test(raw)) return { title: "ms", name: raw.replace(/^(?:سرکار\s+)?خانم\s+/, "").trim() };
+  return { title: "", name: raw };
+}
+
 function parseContactInitial(edit?: SupplierDetailDto["contacts"][number]): {
   kind: "person" | "company";
   title: ContactTitle;
@@ -509,25 +518,38 @@ function parseContactInitial(edit?: SupplierDetailDto["contacts"][number]): {
   companyLabel: string;
   role: string;
   phone: string;
+  extension: string;
+  attnTitle: ContactTitle;
+  attnName: string;
 } {
-  const empty = { kind: "person" as const, title: "" as ContactTitle, name: "", companyLabel: "", role: "", phone: "" };
+  const empty = {
+    kind: "person" as const, title: "" as ContactTitle, name: "", companyLabel: "", role: "", phone: "",
+    extension: "", attnTitle: "" as ContactTitle, attnName: "",
+  };
   if (!edit) return empty;
   const rawName = (edit.name ?? "").trim();
   const phone = edit.phone ?? edit.phoneRaw ?? "";
   const role = edit.role ?? "";
+  if (edit.phoneExtension || edit.attnName) {
+    const attn = parsePersonNameFields(edit.attnName ?? "");
+    return {
+      kind: "company", title: "", name: "", companyLabel: rawName === "تلفن شرکت" ? "" : rawName, role, phone,
+      extension: edit.phoneExtension ?? "", attnTitle: attn.title, attnName: attn.name,
+    };
+  }
   if (/^(?:آقای|آقا)\s+/.test(rawName)) {
-    return { kind: "person", title: "mr", name: rawName.replace(/^(?:آقای|آقا)\s+/, "").trim(), companyLabel: "", role, phone };
+    return { ...empty, kind: "person", title: "mr", name: rawName.replace(/^(?:آقای|آقا)\s+/, "").trim(), role, phone };
   }
   if (/^(?:سرکار\s+)?خانم\s+/.test(rawName)) {
-    return { kind: "person", title: "ms", name: rawName.replace(/^(?:سرکار\s+)?خانم\s+/, "").trim(), companyLabel: "", role, phone };
+    return { ...empty, kind: "person", title: "ms", name: rawName.replace(/^(?:سرکار\s+)?خانم\s+/, "").trim(), role, phone };
   }
   if (role.trim() && !isPersonPrefixedName(rawName)) {
-    return { kind: "person", title: "", name: rawName, companyLabel: "", role, phone };
+    return { ...empty, kind: "person", title: "", name: rawName, role, phone };
   }
   if (rawName === "تلفن شرکت" || !rawName || !isPersonPrefixedName(rawName)) {
-    return { kind: "company", title: "", name: "", companyLabel: rawName === "تلفن شرکت" ? "" : rawName, role: "", phone };
+    return { ...empty, kind: "company", companyLabel: rawName === "تلفن شرکت" ? "" : rawName, phone };
   }
-  return { kind: "person", title: "", name: rawName, companyLabel: "", role, phone };
+  return { ...empty, kind: "person", title: "", name: rawName, role, phone };
 }
 
 function stripTitlePrefix(name: string): string {
@@ -547,16 +569,30 @@ export function ContactForm({ supplierId, edit, onDone }: { supplierId: string; 
   const save = useMutation({
     mutationFn: () => {
       const cleanName = stripTitlePrefix(f.name);
+      const cleanAttn = stripTitlePrefix(f.attnName);
       const finalName = f.kind === "company"
         ? (f.companyLabel.trim() || "تلفن شرکت")
         : (f.title ? `${TITLE_PREFIX[f.title]} ${cleanName}` : cleanName);
+      const finalAttn = f.kind === "company" && f.attnName.trim()
+        ? (f.attnTitle ? `${TITLE_PREFIX[f.attnTitle]} ${cleanAttn}` : cleanAttn)
+        : null;
       return api<{ existing?: boolean }>(edit ? `/suppliers/${supplierId}/contacts/${edit.id}` : `/suppliers/${supplierId}/contacts`, {
         method: edit ? "PATCH" : "POST",
-        body: {
-          name: finalName || null,
-          role: f.kind === "person" ? (f.role.trim() || null) : (edit?.role?.trim() || null),
-          phone: f.phone.trim() || null,
-        },
+        body: f.kind === "company"
+          ? {
+            name: finalName || null,
+            role: f.role.trim() || null,
+            phone: f.phone.trim() || null,
+            phoneExtension: f.extension.trim() || null,
+            attnName: finalAttn,
+          }
+          : {
+            name: finalName || null,
+            role: f.role.trim() || null,
+            phone: f.phone.trim() || null,
+            phoneExtension: null,
+            attnName: null,
+          },
       });
     },
     onSuccess: (r) => {
@@ -580,8 +616,11 @@ export function ContactForm({ supplierId, edit, onDone }: { supplierId: string; 
           onClick={() => setF((x) => ({
             ...x,
             kind: "person",
-            name: x.name.trim() || x.companyLabel.trim(),
+            name: x.name.trim() || x.attnName.trim() || x.companyLabel.trim(),
             companyLabel: "",
+            extension: "",
+            attnName: "",
+            attnTitle: "",
           }))}
           className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-[11.5px] font-extrabold transition ${
             f.kind === "person" ? "bg-panel text-navy-deep shadow-xs" : "text-mist hover:text-navy"
@@ -599,7 +638,6 @@ export function ContactForm({ supplierId, edit, onDone }: { supplierId: string; 
             companyLabel: x.companyLabel.trim() || x.name.trim(),
             name: "",
             title: "",
-            role: "",
           }))}
           className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-[11.5px] font-extrabold transition ${
             f.kind === "company" ? "bg-panel text-navy-deep shadow-xs" : "text-mist hover:text-navy"
@@ -647,14 +685,48 @@ export function ContactForm({ supplierId, edit, onDone }: { supplierId: string; 
           </div>
         </>
       ) : (
-        <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="شمارهٔ تماس" required hint="تلفن ثابت یا موبایل شرکت" error={err?.fields?.phone}>
-            <input value={f.phone} onChange={(e) => setF((x) => ({ ...x, phone: e.target.value }))} dir="ltr" inputMode="tel" className="field text-left" autoFocus placeholder="۰۲۱۸۸۷۷…" />
-          </Field>
+        <>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="شمارهٔ تماس" required hint="تلفن ثابت یا موبایل شرکت" error={err?.fields?.phone}>
+              <input value={f.phone} onChange={(e) => setF((x) => ({ ...x, phone: e.target.value }))} dir="ltr" inputMode="tel" className="field text-left" autoFocus placeholder="۰۲۱۸۸۷۷…" />
+            </Field>
+            <Field label="داخلی" hint="اختیاری" error={err?.fields?.phoneExtension}>
+              <input value={f.extension} onChange={(e) => setF((x) => ({ ...x, extension: e.target.value }))} dir="ltr" inputMode="numeric" className="field text-left" placeholder="مثلاً ۱۰۰" />
+            </Field>
+          </div>
           <Field label="بخش / عنوان" hint="اختیاری">
             <input value={f.companyLabel} onChange={(e) => setF((x) => ({ ...x, companyLabel: e.target.value }))} className="field" placeholder="مثلاً دفتر مرکزی یا فروش" />
           </Field>
-        </div>
+          <div className="grid gap-3 sm:grid-cols-[auto_1fr]">
+            <Field label="عنوان مخاطب" hint="اختیاری">
+              <div className="inline-flex h-[42px] items-center gap-1 rounded-xl border border-navy/12 bg-surface/60 p-1" role="radiogroup" aria-label="جنسیت مخاطب پشت خط">
+                {([["mr", "آقای"], ["ms", "خانم"]] as const).map(([val, label]) => {
+                  const active = f.attnTitle === val;
+                  return (
+                    <button
+                      key={val}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      onClick={() => setF((x) => ({ ...x, attnTitle: x.attnTitle === val ? "" : val }))}
+                      className={`h-full rounded-lg px-3.5 text-[12px] font-extrabold transition ${
+                        active ? "bg-vio text-ink shadow-xs" : "text-mist hover:text-navy"
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
+            </Field>
+            <Field label="نام مخاطب" hint="اختیاری">
+              <input value={f.attnName} onChange={(e) => setF((x) => ({ ...x, attnName: e.target.value }))} className="field" placeholder="مثلاً کریمی" />
+            </Field>
+          </div>
+          <Field label="سمت" hint="اختیاری">
+            <input value={f.role} onChange={(e) => setF((x) => ({ ...x, role: e.target.value }))} className="field" placeholder="مثلاً مدیر مالی" />
+          </Field>
+        </>
       )}
 
       {err && !err.fields && <p role="alert" className="rounded-xl bg-rose-soft/10 px-3 py-2 text-[11.5px] font-bold text-rose-deep">{err.message}</p>}

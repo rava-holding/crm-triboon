@@ -62,6 +62,24 @@ describe.skipIf(!url)("suppliers with contacts, contacts list, request stages (i
     expect(ahmadi).toMatchObject({ role: "مدیر فروش", channel: "whatsapp", phone: "09121234567" });
   });
 
+  it("allows the same landline with different extensions on one supplier", async () => {
+    const res = await call("/suppliers", {
+      method: "POST", cookie: sara,
+      body: {
+        name: "شرکت خط ثابت", contacts: [
+          { name: "دفتر مرکزی", phone: "02188776655", phoneExtension: "100", attnName: "خانم الف", role: "مالی" },
+          { name: "فروش", phone: "02188776655", phoneExtension: "200", attnName: "آقای ب" },
+        ],
+      },
+    });
+    expect(res.status).toBe(201);
+    const detail = await json(await call(`/suppliers/${(await json(res)).id}`, { cookie: sara }));
+    expect(detail.contacts).toHaveLength(2);
+    expect(detail.contacts.map((c: any) => c.phoneExtension).sort()).toEqual(["100", "200"]);
+    const dup = await call(`/suppliers/${detail.id}/contacts`, { method: "POST", cookie: sara, body: { phone: "02188776655", phoneExtension: "100", name: "تکراری" } });
+    expect((await json(dup)).existing).toBe(true);
+  });
+
   it("still accepts the old single-contact body", async () => {
     const res = await call("/suppliers", { method: "POST", cookie: sara, body: { name: "فروشگاه قدیمی", contactName: "حسین", phone: "09351112233" } });
     expect(res.status).toBe(201);
@@ -80,7 +98,7 @@ describe.skipIf(!url)("suppliers with contacts, contacts list, request stages (i
 
   it("lists contacts with filters and hides the page from organisation users", async () => {
     const all = await json(await call("/contacts", { cookie: sara }));
-    expect(all.total).toBe(4);
+    expect(all.total).toBe(6);
     expect(all.items[0]).toHaveProperty("supplierName");
     const search = await json(await call(`/contacts?q=${encodeURIComponent("احمدی")}`, { cookie: sara }));
     expect(search.items.map((c: any) => c.name)).toEqual(["آقای احمدی"]);

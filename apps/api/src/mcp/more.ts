@@ -17,12 +17,19 @@ export const moreTools: ToolDef[] = [
   /* ---------- مخاطب تأمین‌کننده ---------- */
   {
     name: "add_supplier_contact", title: "افزودن مخاطب به تأمین‌کننده", description: "مخاطب تازه با نام، نقش و شماره (موبایل/ثابت)؛ شمارهٔ تکراری رد می‌شود.",
-    shape: { supplierId: uuid("تأمین‌کننده"), name: z.string().max(80).optional(), phone: z.string().max(40).optional(), role: z.string().max(60).optional() },
+    shape: {
+      supplierId: uuid("تأمین‌کننده"), name: z.string().max(80).optional(), phone: z.string().max(40).optional(),
+      role: z.string().max(60).optional(), phoneExtension: z.string().max(12).optional(), attnName: z.string().max(80).optional(),
+    },
     perm: "pipeline.work", method: "POST", path: (a) => `/api/suppliers/${a.supplierId}/contacts`, body: rest(["supplierId"]),
   },
   {
     name: "update_supplier_contact", title: "ویرایش مخاطب", description: "نام، نقش یا شمارهٔ یک مخاطب (null = پاک کردن).",
-    shape: { supplierId: uuid("تأمین‌کننده"), contactId: uuid("مخاطب"), name: z.string().max(80).nullable().optional(), phone: z.string().max(40).nullable().optional(), role: z.string().max(60).nullable().optional() },
+    shape: {
+      supplierId: uuid("تأمین‌کننده"), contactId: uuid("مخاطب"), name: z.string().max(80).nullable().optional(),
+      phone: z.string().max(40).nullable().optional(), role: z.string().max(60).nullable().optional(),
+      phoneExtension: z.string().max(12).nullable().optional(), attnName: z.string().max(80).nullable().optional(),
+    },
     perm: "pipeline.work", method: "PATCH", path: (a) => `/api/suppliers/${a.supplierId}/contacts/${a.contactId}`, body: rest(["supplierId", "contactId"]),
   },
   {
