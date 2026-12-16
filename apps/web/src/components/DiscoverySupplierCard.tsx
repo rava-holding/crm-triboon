@@ -57,7 +57,8 @@ function cardEvidence(item: SupplierItem) {
 function SeoStatus({ web }: { web: WebCand }) {
   const sections = web.seoSections;
   const scan = web.seoFacts?.scan?.status;
-  if (scan === "queued" || scan === "running") return <Chip tone="mist">{scan === "queued" ? "در صف سئوی خارجی" : "بررسی سئوی خارجی"}</Chip>;
+  if (scan === "queued") return <Chip tone="mist"><History size={12}/>{web.seoFacts?.scan?.retryAt ? "تلاش مجدد خودکار" : "در صف سئوی خارجی"}</Chip>;
+  if (scan === "running") return <Chip tone="gold"><Loader2 size={12} className="animate-spin motion-reduce:animate-none"/>بررسی سئوی خارجی</Chip>;
   if (scan === "partial" || scan === "failed") return <Chip tone="gold">{scan === "partial" ? "گزارش ناقص" : "بررسی ناموفق"}</Chip>;
   if (hasExternalSeoReport(web.seoFacts)) return <Chip tone="growth">✓ سئوی خارجی</Chip>;
   if (sections && [sections.on_page_seo, sections.technical_seo, sections.open_page_score, sections.backlink_evidence, sections.broken_links].some((r) => r?.status === "done")) {

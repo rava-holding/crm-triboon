@@ -102,7 +102,7 @@ function StageButton({ stage, st, selected, onSelect, smartRun }: {
   const issue = st.state === "failed" || stageLooksIncomplete(stage, st);
   const Icon = issue ? AlertCircle : st.state === "done" ? Check : ICONS[stage];
   const tone = issue ? "bg-rose-soft/12 text-rose-deep" : st.state === "done" ? "bg-growth/15 text-growth-deep"
-    : st.state === "active" ? "bg-vio text-ink" : "bg-navy/5 text-mist";
+    : st.state === "active" && stage === "seo" ? "bg-gold/15 text-gold-deep" : st.state === "active" ? "bg-vio text-ink" : "bg-navy/5 text-mist";
   const hint = nodeHint(st, stage) ?? "در انتظار";
   return (
     <button type="button" onClick={onSelect} aria-pressed={selected} aria-current={st.state === "active" ? "step" : undefined}
@@ -252,7 +252,7 @@ function Detail({
 }) {
   const took = st.startedAt && st.endedAt ? st.endedAt - st.startedAt : null;
   const pct = st.total ? Math.min(100, Math.round(((st.done ?? 0) / st.total) * 100)) : null;
-  const badge = { pending: "در انتظار", active: "در حال انجام", done: "انجام شد", skipped: "رد شد", failed: "خطا" }[st.state];
+  const badge = stageLooksIncomplete(stage, st) ? "نیازمند بررسی" : stage === "seo" && st.state === "active" ? "تحلیل ادامه دارد" : { pending: "در انتظار", active: "در حال انجام", done: "انجام شد", skipped: "رد شد", failed: "خطا" }[st.state];
   const hint = stage === "search"
     ? "سایت‌های مرتبط با نیاز شما از منابع فعال پیدا می‌شوند."
     : discoveryStageUserHint(stage, runContext);
@@ -271,7 +271,7 @@ function Detail({
         {st.state === "active" ? <Loader2 size={12} className="shrink-0 animate-spin text-vio" aria-hidden /> : null}
         <h5 className="text-sm font-black text-navy-deep">{discoveryProgressStageLabel(stage, runContext?.analysisMode === "smart")}</h5>
         <span
-          className={`rounded-full px-2 py-0.5 text-[11px] font-extrabold ${st.state === "done" ? "bg-growth/15 text-growth-deep" : st.state === "failed" ? "bg-rose-soft/15 text-rose-deep" : st.state === "active" ? "bg-vio/10 text-vio" : "bg-navy/6 text-mist"}`}
+          className={`rounded-full px-2 py-0.5 text-[11px] font-extrabold ${stage === "seo" && (stageLooksIncomplete(stage, st) || st.state === "active") ? "bg-gold/10 text-gold-deep" : st.state === "done" ? "bg-growth/15 text-growth-deep" : st.state === "failed" ? "bg-rose-soft/15 text-rose-deep" : st.state === "active" ? "bg-vio/10 text-vio" : "bg-navy/6 text-mist"}`}
         >
           {badge}
         </span>
