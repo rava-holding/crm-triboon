@@ -70,6 +70,7 @@ export const SETTINGS: SettingDef[] = [
   { key: "discovery.enrichmentMaxUsdPerCandidate", section: "discovery", label: "سقف دلاری تکمیل اطلاعات هر تأمین‌کننده", type: "number", default: 0, min: 0, hint: "۰ = فقط سقف مجوز یکجای همان اجرا؛ مقدار مثبت سقف سخت per-candidate است." },
   { key: "discovery.searchCreditCap", section: "discovery", label: "سقف اعتبار جست‌وجوی وب", type: "number", default: 2000, min: 0, hint: "جمع جست‌وجوهای پولی (Serper/SerpAPI/گوگل) از «شروع شمارش» به بعد؛ وقتی پر شود جست‌وجوی پولی متوقف می‌شود. ۰ = بدون سقف. اعتبار رایگان Serper یک‌باره ۲٬۵۰۰ است." },
   { key: "discovery.searchCreditsFrom", section: "discovery", label: "شروع شمارش اعتبار جست‌وجو (تاریخ)", type: "string", default: "", hint: "بعد از شارژ یا شروع ماه پلن، با دکمهٔ «شمارش از نو» در کارت مصرف روی امروز می‌رود. خالی = از ابتدا." },
+  { key: "discovery.offpageWorkers", section: "discovery", label: "هم‌زمانی Worker سئوی خارجی (offpage)", type: "number", default: 4, min: 1, max: 32, hint: "تعداد claim هم‌زمان از صف offpage_tasks؛ فقط admission؛ I/O شبکه جداگانه محدود می‌شود." },
   { key: "discovery.googleCx", section: "discovery", label: "شناسهٔ موتور جست‌وجو (cx)", type: "string", default: "", hint: "فقط برای Google Programmable Search؛ موتور را روی «کل وب» تنظیم کنید." },
   {
     key: "discovery.mode", section: "discovery", label: "روش کشف از وب", type: "select", default: "builtin",

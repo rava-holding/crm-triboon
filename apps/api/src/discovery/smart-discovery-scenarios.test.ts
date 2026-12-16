@@ -11,7 +11,7 @@ describe("smart discovery scenarios", () => {
     return applyOverrides(defaultScoringConfig(), { maxResults, discoveryRun: run });
   };
 
-  for (const n of [1, 10, 15, 20, 25, 30, 35, 40, 45, 50] as const) {
+  for (const n of [1, 10, 15, 20, 25, 30, 35, 40, 45, 50, 80, 200] as const) {
     it(`${n} finalists: manual research consumes no discovery credits`, () => {
       const cfg = smartCfg(n);
       const exec = analysisExecutionClampPaidSeo(cfg.discoveryRun!.analysisExecution!)!;
@@ -19,7 +19,7 @@ describe("smart discovery scenarios", () => {
       expect(cap).toBe(0);
       expect(cfg.maxResults).toBe(n);
       expect(exec.fetchSites).toBe(false);
-      expect(exec.insightsTarget).toBe(n);
+      expect(exec.insightsTarget).toBe(Math.min(n, 60));
       const credits = plannedSearchCredits({
         googleSource: true,
         googlePhrases: 8,
