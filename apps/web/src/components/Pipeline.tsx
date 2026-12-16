@@ -1147,6 +1147,7 @@ function LeadDrawer({ leadId }: { leadId: string }) {
             leadId={leadId}
             enabled={!splitNarrow || mobileTab === "chat"}
             canLogCall={!closed && can("pipeline.work")}
+            leadStage={d.stage}
             contacts={contactOptions}
             defaultContactId={d.lastCalledContactId ?? undefined}
             noAnswerFollowUpDays={d.noAnswerFollowUpDays}
