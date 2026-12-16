@@ -64,7 +64,7 @@ export function PipelineToolbar(p: Props) {
                 {count > 0 && <button onClick={clearAll} className="text-[11px] font-extrabold text-rose-deep hover:underline">پاک‌کردن همه</button>}
               </div>
 
-              <section aria-label="کارشناس" className="rounded-xl bg-surface/40 p-2.5">
+              {p.owners.length > 0 && <section aria-label="کارشناس" className="rounded-xl bg-surface/40 p-2.5">
                 <p className="mb-2 text-[10.5px] font-black text-mist">کارشناس</p>
                 <div className="flex flex-wrap gap-1.5">
                   <Chip on={p.ownerId === ""} onClick={() => p.onOwner("")}>همه</Chip>
@@ -74,7 +74,7 @@ export function PipelineToolbar(p: Props) {
                     </Chip>
                   ))}
                 </div>
-              </section>
+              </section>}
 
               <RequestPicker className="mt-2" requests={p.requests} requestId={p.requestId} onRequest={(id) => { p.onRequest(id); }} />
             </motion.div>
@@ -82,10 +82,10 @@ export function PipelineToolbar(p: Props) {
         </AnimatePresence>
       </div>
 
-      <button onClick={() => p.onOwner(meMode ? "" : p.meId)} aria-pressed={meMode}
+      {p.owners.length > 0 && <button onClick={() => p.onOwner(meMode ? "" : p.meId)} aria-pressed={meMode}
         className={`flex items-center gap-1.5 rounded-full border py-1 pe-3 ps-1 text-[11.5px] font-extrabold transition ${meMode ? "border-vio/50 bg-vio/10 text-vio" : "border-navy/12 bg-panel text-navy/80 hover:border-navy/25"}`}>
         <Avatar name={p.meName} color={colorFor(p.meName)} size={22} /> حالت من
-      </button>
+      </button>}
       {count > 0 && (
         <HoverTip text="پاک‌کردن فیلترها">
           <button type="button" onClick={clearAll} aria-label="پاک‌کردن فیلترها" className="grid size-8 shrink-0 place-items-center rounded-full border border-navy/12 bg-panel text-mist transition hover:border-rose-soft/50 hover:text-rose-deep"><X size={14} /></button>

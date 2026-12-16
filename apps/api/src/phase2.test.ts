@@ -53,6 +53,8 @@ describe.skipIf(!url)("deals, lists and credits API", () => {
     }]));
     const [s] = await db.execute<{ sid: string; lid: string }>(sql`select s.id sid, l.id lid from suppliers s join leads l on l.supplier_id = s.id`);
     supplierId = s.sid; leadId = s.lid;
+    await db.execute(sql`update leads set owner_id = (select id from users where username = 'sara') where id = ${leadId}`);
+    await db.execute(sql`update barter_requests set assignee_id = (select id from users where username = 'sara') where id = (select request_id from leads where id = ${leadId})`);
     [admin, sara, fin, org] = await Promise.all([login("admin", "admin-pass-123"), login("sara", "sara-pass-123"), login("fin", "fin-pass-123"), login("org1", "org-pass-123")]);
   });
   afterAll(() => close());

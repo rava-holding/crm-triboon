@@ -91,8 +91,10 @@ describe.skipIf(!url)("request assignment and lead history", () => {
     const bulk = await json(await call("/leads/assign", { method: "POST", cookie: mgr, body: { leadIds: board.columns.queued.cards.map((c: any) => c.id), ownerId: saraId } }));
     expect(bulk).toEqual({ moved: 1, unchanged: 1 });
     expect((await call("/leads/assign", { method: "POST", cookie: ali, body: { leadIds: [lead.id], ownerId: aliId } })).status).toBe(403);
-    await call("/calls", { method: "POST", cookie: sara, body: { leadId: lead.id, outcome: "talked", note: "گفت فردا" } });
-    const texts = (await json(await call(`/requests/${reqId}/timeline`, { cookie: sara }))).map((t: any) => t.text);
+    expect((await call("/calls", { method: "POST", cookie: sara, body: { leadId: lead.id, outcome: "talked" } })).status).toBe(404);
+    expect((await call(`/requests/${reqId}/timeline`, { cookie: sara })).status).toBe(404);
+    await call("/calls", { method: "POST", cookie: mgr, body: { leadId: lead.id, outcome: "talked", note: "گفت فردا" } });
+    const texts = (await json(await call(`/requests/${reqId}/timeline`, { cookie: mgr }))).map((t: any) => t.text);
     expect(texts.some((t: string) => t.includes("مرحله: در صف تماس ← در مذاکره"))).toBe(true);
     expect(texts.some((t: string) => t.startsWith("تماس:") && t.includes("گفت فردا"))).toBe(true);
   });

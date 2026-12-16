@@ -55,7 +55,7 @@ describe.skipIf(!url)("MCP tools for request details and scoring profiles", () =
       { username: "org1", name: "آویشه", role: "org_member", organizationId: a.id, passwordHash: await hashPassword("org-pass-123") },
     ]);
     [admin, mgr, sara] = await Promise.all([login("admin", "admin-pass-123"), login("mgr", "mgr-pass-123"), login("sara", "sara-pass-123")]);
-    requestId = (await json(await req("/api/requests", { method: "POST", cookie: mgr, body: { title: "قهوه" } }))).id;
+    requestId = (await json(await req("/api/requests", { method: "POST", cookie: sara, body: { title: "قهوه" } }))).id;
     await req("/api/settings/mcp.enabled", { method: "PUT", cookie: admin, body: { value: true } });
   });
   afterAll(() => close());

@@ -1,3 +1,4 @@
+import { leadScope, requestScope, visibleLead } from "../auth/request-scope";
 import { Hono } from "hono";
 import { sql } from "drizzle-orm";
 import { OUTCOME_LABELS, can, periodOfInstant, type CallOutcome, type DashboardDto } from "@triboon/shared";
@@ -16,11 +17,11 @@ export function dashboardRoutes(deps: AppDeps) {
       const ops = can(me.role, "pipeline.work");
       const seeAll = can(me.role, "settings.view");
       const period = periodOfInstant(new Date());
-      const own = seeAll ? sql`true` : sql`(l.owner_id is null or l.owner_id = ${me.id})`;
-
       const personal = me.role === "specialist";
+      const own = personal ? leadScope(me) : seeAll ? sql`true` : sql`(l.owner_id is null or l.owner_id = ${me.id})`;
+
       const dealScope = personal ? sql`d.specialist_id = ${me.id}` : sql`true`;
-      const callScope = personal ? sql`cl.user_id = ${me.id}` : sql`true`;
+      const callScope = personal ? sql`cl.user_id = ${me.id} and ${visibleLead(me, sql`cl.lead_id`)}` : sql`true`;
       const [k] = await db.execute<{ active: number; talk: number; due: number; deals: number; value: string }>(sql`
         select (select count(*)::int from leads l where l.stage not in ('won','lost') and l.archived_at is null and ${own}) active,
                (select count(*)::int from leads l where l.stage in ('negotiating','meeting','draft') and l.archived_at is null and ${own}) talk,
@@ -40,7 +41,7 @@ export function dashboardRoutes(deps: AppDeps) {
             where l.stage not in ('won','lost') and l.archived_at is null and l.next_follow_up_at is not null and not sx.do_not_contact and ${own}
             order by l.next_follow_up_at asc limit 6`)).map(toLeadCard)
         : [];
-      const requests = ops ? (await db.execute<ReqRow>(sql`${REQUEST_SELECT} order by r.id desc limit 5`)).map(toRequestItem) : [];
+      const requests = ops ? (await db.execute<ReqRow>(sql`${REQUEST_SELECT} where ${requestScope(me, sql`r.id`)} order by r.id desc limit 5`)).map(toRequestItem) : [];
 
       const activity = ops ? (await db.execute<{ kind: "call" | "deal"; at: string | null; supplier: string; outcome: string | null; by: string | null; total: string | null }>(sql`
         (select 'call' kind, cl.called_at at, s.name supplier, cl.outcome::text outcome, u.name by, null::text total

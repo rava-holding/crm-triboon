@@ -1,3 +1,4 @@
+import { assertRequestAccess, guardRequest, leadScope, requestScope } from "../auth/request-scope";
 import { supplierBrand, scoresForSupplierCard, stampAnalysisExecutionOnRun } from "@triboon/shared";
 import { searchCreditsEstimate } from "../discovery/search-usage";
 import { plannedSearchCredits } from "../discovery/search-cost-plan";
@@ -149,6 +150,7 @@ export function discoveryRoutes(deps: AppDeps) {
 
     .post("/start", async (c) => {
       const { requestId, profileId, overrides: rawOverrides, mode, force, confirmedQueries, acceptedUsd, queryModel, models, continueFromJobId } = await parseBody(c, z.object({ requestId: z.number().int().positive(), profileId: z.number().int().positive().nullable().optional(), overrides: OverridesSchema.optional(), mode: z.enum(["builtin", "agent"]).optional(), force: z.boolean().optional(), confirmedQueries: z.array(z.string().max(400)).max(MAX_QUERIES).optional(), acceptedUsd: z.number().min(0).max(1000).optional(), queryModel: QueryModel, models: RunModels, continueFromJobId: z.number().int().positive().optional() }));
+      await assertRequestAccess(db, c.var.user, requestId);
       // منبع‌ها، مدل‌ها و تعداد محصول هزینه می‌سازند؛ فقط کسی که تنظیم کشف را دارد می‌تواند برای یک اجرا عوضشان کند
       let overrides = rawOverrides && !can(c.var.user.role, "discovery.configure") ? { ...rawOverrides, sources: undefined } : rawOverrides;
       const forQuery = await loadRequestForQuery(deps, requestId);
@@ -242,7 +244,7 @@ export function discoveryRoutes(deps: AppDeps) {
      * پیش از کشف: آیا نیاز مبهم است (آن‌وقت سوال‌های چندگزینه‌ای می‌آید) و کشف تقریباً چند دلار خرج دارد.
      * فقط می‌خواند و برآورد می‌کند؛ کشف را شروع نمی‌کند. ممکن است یک پرسش ارزان برای ساخت عبارت‌ها بزند (همان کاری که /start می‌کرد).
      */
-    .post("/:requestId/plan", async (c) => {
+    .post("/:requestId/plan", guardRequest(db), async (c) => {
       const requestId = intParam(c.req.param("requestId"));
       if (!requestId) fail(404, "نیاز پیدا نشد");
       const { profileId, overrides: rawOverrides, mode, queryModel, models, continueFromJobId, reestimateOnly } = await parseBody(c, z.object({ profileId: z.number().int().positive().nullable().optional(), overrides: OverridesSchema.optional(), mode: z.enum(["builtin", "agent"]).optional(), queryModel: QueryModel, models: RunModels, continueFromJobId: z.number().int().positive().optional(), reestimateOnly: z.boolean().optional() }));
@@ -319,7 +321,7 @@ export function discoveryRoutes(deps: AppDeps) {
     })
 
     /** پاسخ سوال‌های روشن‌ساز روی نیاز ذخیره می‌شود و عبارت‌های جست‌وجو (و امتیازدهی هوشمند و جست‌وجوی AI) از آن استفاده می‌کنند. */
-    .put("/:requestId/brief", async (c) => {
+    .put("/:requestId/brief", guardRequest(db), async (c) => {
       const requestId = intParam(c.req.param("requestId"));
       if (!requestId) fail(404, "نیاز پیدا نشد");
       const body = await parseBody(c, z.object({ answers: z.array(z.object({ question: z.string().trim().min(1).max(300), answer: z.string().trim().min(1).max(300) })).min(1).max(5), queryModel: QueryModel }));
@@ -369,13 +371,14 @@ export function discoveryRoutes(deps: AppDeps) {
       const body = await parseBody(c, z.object({ domain: z.string().trim().min(3).max(300), name: z.string().trim().max(200).optional(), requestId: z.number().int().positive().optional() }));
       const domain = normalizeDomain(body.domain);
       if (!domain) fail(400, "دامنه نامعتبر است");
+      if (body.requestId) await assertRequestAccess(db, c.var.user, body.requestId);
       await enrichMany(deps, [{ domain, name: body.name || domain }], { requestId: body.requestId, force: true });
       await audit(db, { actorId: c.var.user.id, action: "company_research", entity: "discovery", entityId: domain });
       return c.json({ domain, status: "pending" }, 202);
     })
 
     /** یک گام پر کردن مخزن پنهان عبارت (آماده‌سازی پس‌زمینه؛ بدون ذخیره روی نیاز). */
-    .post("/:requestId/phrase-pool/warm", async (c) => {
+    .post("/:requestId/phrase-pool/warm", guardRequest(db), async (c) => {
       const requestId = intParam(c.req.param("requestId"));
       if (!requestId) fail(404, "نیاز پیدا نشد");
       const { existing, model } = await parseBody(c, z.object({
@@ -388,7 +391,7 @@ export function discoveryRoutes(deps: AppDeps) {
     })
 
     /** پیشنهاد عبارت‌های جست‌وجو از روی مشخصات نیاز؛ ذخیره نمی‌کند. */
-    .post("/:requestId/suggest-queries", async (c) => {
+    .post("/:requestId/suggest-queries", guardRequest(db), async (c) => {
       const requestId = intParam(c.req.param("requestId"));
       if (!requestId) fail(404, "نیاز پیدا نشد");
       const aiHealth = await aiCredentialsHealth(deps);
@@ -409,7 +412,7 @@ export function discoveryRoutes(deps: AppDeps) {
     })
 
     /** ثبت عبارت‌های جست‌وجو؛ کارشناس لازم نیست مسئول نیاز باشد چون این فقط ورودی کشف است. */
-    .put("/:requestId/queries", async (c) => {
+    .put("/:requestId/queries", guardRequest(db), async (c) => {
       const requestId = intParam(c.req.param("requestId"));
       if (!requestId) fail(404, "نیاز پیدا نشد");
       const body = await parseBody(c, z.object({ queries: z.array(z.string().max(400)).max(MAX_QUERIES) }));
@@ -425,7 +428,7 @@ export function discoveryRoutes(deps: AppDeps) {
       const id = intParam(c.req.param("id"));
       if (!id) fail(404, "وظیفه پیدا نشد");
       const [job] = await db.update(discoveryJobs).set({ status: "cancelled", finishedAt: new Date(), log: sql`${discoveryJobs.log} || ${JSON.stringify(["وظیفه لغو شد"])}::jsonb` })
-        .where(and(eq(discoveryJobs.id, id), eq(discoveryJobs.status, "waiting_agent"))).returning({ id: discoveryJobs.id, requestId: discoveryJobs.requestId });
+        .where(and(requestScope(c.var.user, discoveryJobs.requestId), eq(discoveryJobs.id, id), eq(discoveryJobs.status, "waiting_agent"))).returning({ id: discoveryJobs.id, requestId: discoveryJobs.requestId });
       if (!job) fail(404, "وظیفهٔ منتظر ایجنت پیدا نشد");
       await audit(db, { actorId: c.var.user.id, action: "agent_task_cancel", entity: "discovery", entityId: String(job.requestId), after: { jobId: id } });
       return c.json({ cancelled: id });
@@ -435,7 +438,7 @@ export function discoveryRoutes(deps: AppDeps) {
     .post("/jobs/:id/cancel", async (c) => {
       const id = intParam(c.req.param("id"));
       if (!id) fail(404, "کشف پیدا نشد");
-      const [job] = await db.select({ id: discoveryJobs.id, status: discoveryJobs.status, requestId: discoveryJobs.requestId }).from(discoveryJobs).where(eq(discoveryJobs.id, id));
+      const [job] = await db.select({ id: discoveryJobs.id, status: discoveryJobs.status, requestId: discoveryJobs.requestId }).from(discoveryJobs).where(and(eq(discoveryJobs.id, id), requestScope(c.var.user, discoveryJobs.requestId)));
       if (!job || (job.status !== "running" && job.status !== "queued")) fail(404, "کشف در حال اجرایی با این شناسه نیست");
       if ((await requestCancel(db, id)) === null) fail(404, "کشف در حال اجرایی با این شناسه نیست");
       cancelOwnedJob(id); // اگر کار همین‌جاست فوراً قطع شود، وگرنه کارگر دارنده ظرف چند ثانیه می‌بیند
@@ -459,7 +462,7 @@ export function discoveryRoutes(deps: AppDeps) {
           finishedAt: discoveryJobs.finishedAt,
         })
         .from(discoveryJobs)
-        .where(eq(discoveryJobs.id, id));
+        .where(and(eq(discoveryJobs.id, id), requestScope(c.var.user, discoveryJobs.requestId)));
       if (!job) fail(404, "اجرای کشف پیدا نشد");
       await assertOpenRequest(deps, job.requestId);
       await assertRequestDiscoveryVisible(deps, c.var.user, job.requestId);
@@ -488,7 +491,7 @@ export function discoveryRoutes(deps: AppDeps) {
       const outcomes = await db.execute<{ src: string; suggested: number; approved: number; rejected: number; saved: number; pending: number; won: number; avg_score: number | null }>(sql`
         with c as (
           select unnest(string_to_array(dc.source, '+')) src, dc.status, dc.score, dc.request_id, dc.existing_supplier_id sid
-          from discovery_candidates dc where dc.created_at >= ${since}::timestamptz)
+          from discovery_candidates dc where dc.created_at >= ${since}::timestamptz and ${requestScope(c.var.user, sql`dc.request_id`)})
         select src, count(*)::int suggested,
           count(*) filter (where status = 'approved')::int approved, count(*) filter (where status = 'rejected')::int rejected,
           count(*) filter (where status = 'saved')::int saved, count(*) filter (where status = 'pending')::int pending,
@@ -498,7 +501,7 @@ export function discoveryRoutes(deps: AppDeps) {
       const runs = await db.execute<{ source: string; runs: number; found: number; avg_ms: number; errors: number; cost: string }>(sql`
         select r.source, count(*)::int runs, coalesce(sum(r.found), 0)::int found, coalesce(round(avg(r.ms)), 0)::int avg_ms,
           count(*) filter (where r.error is not null)::int errors, coalesce(sum(r.cost_usd), 0)::text cost
-        from discovery_source_runs r join discovery_jobs j on j.id = r.job_id where j.started_at >= ${since}::timestamptz group by r.source`);
+        from discovery_source_runs r join discovery_jobs j on j.id = r.job_id where j.started_at >= ${since}::timestamptz and ${requestScope(c.var.user, sql`j.request_id`)} group by r.source`);
       const keys = new Set([...outcomes.map((o) => o.src), ...runs.map((r) => r.source)]);
       const rows = [...keys].map((source) => {
         const o = outcomes.find((x) => x.src === source), r = runs.find((x) => x.source === source);
@@ -528,7 +531,7 @@ export function discoveryRoutes(deps: AppDeps) {
           lastAt: sql<Date>`coalesce(${discoveryJobs.finishedAt}, ${discoveryJobs.startedAt})`,
         })
         .from(discoveryJobs)
-        .where(eq(discoveryJobs.startedBy, userId))
+        .where(and(eq(discoveryJobs.startedBy, userId), requestScope(c.var.user, discoveryJobs.requestId)))
         .orderBy(desc(sql`coalesce(${discoveryJobs.finishedAt}, ${discoveryJobs.startedAt})`))
         .limit(1);
       if (!row) {
@@ -547,7 +550,7 @@ export function discoveryRoutes(deps: AppDeps) {
     })
 
     /** تاریخچهٔ اجراهای کشف یک نیاز (تازه‌ترین اول). */
-    .get("/:requestId/jobs", async (c) => {
+    .get("/:requestId/jobs", guardRequest(db), async (c) => {
       const requestId = intParam(c.req.param("requestId"));
       if (!requestId) fail(404, "نیاز پیدا نشد");
       const { jobHistory } = await loadDiscoveryJobsContext(db, requestId, 30);
@@ -567,7 +570,7 @@ export function discoveryRoutes(deps: AppDeps) {
     .get("/tasks", async (c) => {
       const rows = await db.select({ j: discoveryJobs, r: barterRequests, product: products.name }).from(discoveryJobs)
         .innerJoin(barterRequests, eq(barterRequests.id, discoveryJobs.requestId)).leftJoin(products, eq(products.id, barterRequests.productId))
-        .where(eq(discoveryJobs.status, "waiting_agent")).orderBy(discoveryJobs.id).limit(50);
+        .where(and(eq(discoveryJobs.status, "waiting_agent"), requestScope(c.var.user, discoveryJobs.requestId))).orderBy(discoveryJobs.id).limit(50);
       const needs = new Map(await Promise.all([...new Set(rows.map((x) => x.r.id))].map(async (rid) => [rid, await loadNeed(db, rid)] as const)));
       return c.json(rows.map(({ j, r, product }) => {
         const need = needs.get(r.id)!;
@@ -584,7 +587,7 @@ export function discoveryRoutes(deps: AppDeps) {
     })
 
     /** ایجنت کاندیدهای پیداشده و شرح روش کار را می‌فرستد؛ مثل کشف خودکار به صف تأیید کارشناس می‌رود. */
-    .post("/:requestId/submit", async (c) => {
+    .post("/:requestId/submit", guardRequest(db), async (c) => {
       const requestId = intParam(c.req.param("requestId"));
       if (!requestId) fail(404, "نیاز پیدا نشد");
       const body = await parseBody(c, z.object({
@@ -654,7 +657,7 @@ export function discoveryRoutes(deps: AppDeps) {
     })
 
     /** امتیازدهی دوباره به کاندیدهای در انتظار با پروفایل دیگر یا تنظیم تازه؛ بدون جست‌وجوی مجدد در وب. */
-    .post("/:requestId/rescore", async (c) => {
+    .post("/:requestId/rescore", guardRequest(db), async (c) => {
       const requestId = intParam(c.req.param("requestId"));
       if (!requestId) fail(404, "نیاز پیدا نشد");
       const { profileId, overrides, refreshAi } = await parseBody(c, z.object({ profileId: z.number().int().positive().nullable().optional(), overrides: OverridesSchema.optional(), /** پاسخ هوشمند همهٔ کاندیدها از نو پرسیده شود (نه فقط بی‌پاسخ‌ها) */ refreshAi: z.boolean().optional() }));
@@ -731,7 +734,7 @@ export function discoveryRoutes(deps: AppDeps) {
     })
 
     /** آخرین اجرا و کاندیدهای در انتظار تأیید یک نیاز. */
-    .get("/:requestId", async (c) => {
+    .get("/:requestId", guardRequest(db), async (c) => {
       const requestId = intParam(c.req.param("requestId"));
       if (!requestId) fail(404, "نیاز پیدا نشد");
       const [job] = await db.select().from(discoveryJobs).where(discoveryRunsForRequest(requestId)).orderBy(desc(discoveryJobs.id)).limit(1);
@@ -751,11 +754,11 @@ export function discoveryRoutes(deps: AppDeps) {
             coalesce(dc.existing_supplier_id::text,
               (select s.id::text from suppliers s where s.domain = dc.domain limit 1)) supplier_id,
             (select l.id::text from leads l join suppliers s on s.id = l.supplier_id
-              where l.request_id = dc.request_id and s.domain = dc.domain and l.archived_at is null and l.stage not in ('won', 'lost') limit 1) lead_id,
+              where l.request_id = dc.request_id and ${leadScope(c.var.user)} and s.domain = dc.domain and l.archived_at is null and l.stage not in ('won', 'lost') limit 1) lead_id,
             (select l.stage from leads l join suppliers s on s.id = l.supplier_id
-              where l.request_id = dc.request_id and s.domain = dc.domain and l.archived_at is null and l.stage not in ('won', 'lost') limit 1) lead_stage,
+              where l.request_id = dc.request_id and ${leadScope(c.var.user)} and s.domain = dc.domain and l.archived_at is null and l.stage not in ('won', 'lost') limit 1) lead_stage,
             (select u.name from leads l join suppliers s on s.id = l.supplier_id join users u on u.id = l.owner_id
-              where l.request_id = dc.request_id and s.domain = dc.domain and l.archived_at is null and l.stage not in ('won', 'lost') limit 1) lead_owner
+              where l.request_id = dc.request_id and ${leadScope(c.var.user)} and s.domain = dc.domain and l.archived_at is null and l.stage not in ('won', 'lost') limit 1) lead_owner
           from discovery_candidates dc where dc.request_id = ${requestId} and dc.status = 'approved')
         select * from appr
         union all
@@ -765,7 +768,7 @@ export function discoveryRoutes(deps: AppDeps) {
           (case when l.archived_at is null and l.stage not in ('won', 'lost') then u.name else null end)
         from leads l join suppliers s on s.id = l.supplier_id
         left join users u on u.id = l.owner_id
-        where l.request_id = ${requestId} and s.domain is not null and s.domain not in (select domain from appr)
+        where l.request_id = ${requestId} and ${leadScope(c.var.user)} and s.domain is not null and s.domain not in (select domain from appr)
           and (l.archived_at is null or not exists (
             select 1 from leads l2 where l2.request_id = l.request_id and l2.supplier_id = l.supplier_id and l2.archived_at is null))
         order by 5 desc`);
@@ -895,7 +898,7 @@ export function discoveryRoutes(deps: AppDeps) {
     })
 
     /** تحلیل تکمیلی OpenPageScore — فقط دستی، دامنه از کاندید */
-    .post("/:requestId/candidates/:candidateId/open-page-score", async (c) => {
+    .post("/:requestId/candidates/:candidateId/open-page-score", guardRequest(db), async (c) => {
       const requestId = intParam(c.req.param("requestId"));
       const candidateId = intParam(c.req.param("candidateId"));
       if (!requestId || !candidateId) fail(404, "یافت نشد");
@@ -909,7 +912,7 @@ export function discoveryRoutes(deps: AppDeps) {
     })
 
     /** بررسی دستی لینک داخلی خراب — فقط با پرچم seo.brokenLinkCheck */
-    .post("/:requestId/candidates/:candidateId/broken-links", async (c) => {
+    .post("/:requestId/candidates/:candidateId/broken-links", guardRequest(db), async (c) => {
       const requestId = intParam(c.req.param("requestId"));
       const candidateId = intParam(c.req.param("candidateId"));
       if (!requestId || !candidateId) fail(404, "یافت نشد");
@@ -928,7 +931,7 @@ export function discoveryRoutes(deps: AppDeps) {
      */
     .post("/save", async (c) => {
       const body = await parseBody(c, z.object({ ids: z.array(z.number().int().positive()).min(1).max(100) }));
-      const rows = await db.select().from(discoveryCandidates).where(and(inArray(discoveryCandidates.id, body.ids), eq(discoveryCandidates.status, "pending")));
+      const rows = await db.select().from(discoveryCandidates).where(and(requestScope(c.var.user, discoveryCandidates.requestId), inArray(discoveryCandidates.id, body.ids), eq(discoveryCandidates.status, "pending")));
       const verifiedNames = await loadProfileNames(deps, rows.map((r) => r.domain));
       const saved: { supplierId: string; domain: string; name: string }[] = [];
       let skippedDnc = 0;
@@ -962,13 +965,13 @@ export function discoveryRoutes(deps: AppDeps) {
     .post("/restore", async (c) => {
       const body = await parseBody(c, z.object({ ids: z.array(z.number().int().positive()).min(1).max(100) }));
       const rows = await db.update(discoveryCandidates).set({ status: "pending", decidedBy: null })
-        .where(and(inArray(discoveryCandidates.id, body.ids), eq(discoveryCandidates.status, "rejected"))).returning({ id: discoveryCandidates.id, requestId: discoveryCandidates.requestId });
+        .where(and(requestScope(c.var.user, discoveryCandidates.requestId), inArray(discoveryCandidates.id, body.ids), eq(discoveryCandidates.status, "rejected"))).returning({ id: discoveryCandidates.id, requestId: discoveryCandidates.requestId });
       if (rows.length) await audit(db, { actorId: c.var.user.id, action: "restore_candidates", entity: "discovery", entityId: String(rows[0].requestId), after: { ids: rows.map((r) => r.id) } });
       return c.json({ restored: rows.length });
     })
 
     /** حذف نرم از نتایج کشف (بدون دست زدن به سرنخ/تأمین‌کننده). */
-    .post("/:requestId/hide", async (c) => {
+    .post("/:requestId/hide", guardRequest(db), async (c) => {
       const requestId = intParam(c.req.param("requestId"));
       if (!requestId) fail(404, "نیاز پیدا نشد");
       await assertCanManageDiscoveryResults(db, c.var.user, requestId);
@@ -979,7 +982,7 @@ export function discoveryRoutes(deps: AppDeps) {
     })
 
     /** بازگردانی به فهرست نتایج؛ وضعیت کاندید/سرنخ عوض نمی‌شود. */
-    .post("/:requestId/unhide", async (c) => {
+    .post("/:requestId/unhide", guardRequest(db), async (c) => {
       const requestId = intParam(c.req.param("requestId"));
       if (!requestId) fail(404, "نیاز پیدا نشد");
       await assertCanManageDiscoveryResults(db, c.var.user, requestId);
@@ -992,7 +995,7 @@ export function discoveryRoutes(deps: AppDeps) {
     /** تأیید دسته‌ای = ساخت تأمین‌کننده (اگر نبود) + سرنخ در مرحلهٔ «جدید» برای کاربر جاری. رد = حذف از صف. */
     .post("/decide", async (c) => {
       const body = await parseBody(c, z.object({ ids: z.array(z.number().int().positive()).min(1).max(100), action: z.enum(["approve", "reject"]) }));
-      const rows = await db.select().from(discoveryCandidates).where(and(inArray(discoveryCandidates.id, body.ids), eq(discoveryCandidates.status, "pending")));
+      const rows = await db.select().from(discoveryCandidates).where(and(requestScope(c.var.user, discoveryCandidates.requestId), inArray(discoveryCandidates.id, body.ids), eq(discoveryCandidates.status, "pending")));
       const verifiedNames = await loadProfileNames(deps, rows.map((r) => r.domain));
       const reqIds = [...new Set(rows.map((r) => r.requestId))];
       if (body.action === "approve" && reqIds.length) {

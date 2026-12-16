@@ -1,3 +1,4 @@
+import { requestScope } from "../auth/request-scope";
 import { checkSeoActivity } from "../scoring/seo";
 import { Hono } from "hono";
 import { and, asc, eq, ne } from "drizzle-orm";
@@ -121,7 +122,7 @@ export function scoringRoutes(deps: AppDeps) {
     /** آزمایشگاه: با پیکربندی ذخیره‌نشده، تأمین‌کننده‌های داخلی یک نیاز را امتیاز می‌دهد تا اثر تغییر دیده شود. */
     .post("/preview", async (c) => {
       const body = await parseBody(c, z.object({ requestId: z.number().int().positive(), config: ConfigIn, q: z.string().trim().max(80).optional() }));
-      const [req] = await db.select({ id: barterRequests.id }).from(barterRequests).where(eq(barterRequests.id, body.requestId));
+      const [req] = await db.select({ id: barterRequests.id }).from(barterRequests).where(and(eq(barterRequests.id, body.requestId), requestScope(c.var.user, barterRequests.id)));
       if (!req) fail(404, "نیاز پیدا نشد");
       return c.json(await internalCandidates(deps, body.requestId, body.config, body.q, true));
     })
@@ -131,7 +132,7 @@ export function scoringRoutes(deps: AppDeps) {
       const body = await parseBody(c, z.object({ requestId: z.number().int().positive(), config: ConfigIn, domain: z.string().trim().min(3).max(200) }));
       const domain = normalizeDomain(body.domain);
       if (!domain) fail(400, "دامنه نامعتبر است", { domain: "مثل example.ir وارد کنید" });
-      const [req] = await db.select({ title: barterRequests.title }).from(barterRequests).where(eq(barterRequests.id, body.requestId));
+      const [req] = await db.select({ title: barterRequests.title }).from(barterRequests).where(and(eq(barterRequests.id, body.requestId), requestScope(c.var.user, barterRequests.id)));
       if (!req) fail(404, "نیاز پیدا نشد");
       const { suppliers } = await import("../db/schema");
       const [ex] = await db.select({ id: suppliers.id, name: suppliers.name }).from(suppliers).where(eq(suppliers.domain, domain));

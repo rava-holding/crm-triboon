@@ -232,9 +232,7 @@ export default function Pipeline() {
   const me = useMe();
   const qc = useQueryClient();
   const confirm = useConfirm();
-  const canSeeAll = can("settings.view");
-  // کارشناس به‌طور پیش‌فرض فقط کارت‌های خودش را می‌بیند؛ مدیر کل تیم را
-  const [ownerId, setOwnerId] = useState(canSeeAll ? "" : me.id);
+  const [ownerId, setOwnerId] = useState("");
   const [dragging, setDragging] = useState<string | null>(null);
   const [overStage, setOverStage] = useState<StageId | null>(null);
   const [menuFor, setMenuFor] = useState<string | null>(null);

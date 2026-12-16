@@ -138,10 +138,10 @@ describe.skipIf(!url)("unpipeline phase 2 — modal tiers & owner", () => {
     expect((await call(`/leads/${l.id}/unpipeline`, { method: "POST", cookie: admin, body: { reason: "دلیل" } })).status).toBe(400);
   });
 
-  it("specialist without access gets 403 on preview", async () => {
+  it("specialist without access gets 404 on preview", async () => {
     const [r] = await db.insert(barterRequests).values({ code: "BTR-403", title: "دیگر" }).returning();
     const [s] = await db.insert(suppliers).values({ name: "X", nameKey: "x", domain: "x.ir" }).returning({ id: suppliers.id });
     const [l] = await db.insert(leads).values({ requestId: r.id, supplierId: s.id, stage: "queued", ownerId: adminId }).returning();
-    expect((await call(`/leads/${l.id}/unpipeline-preview`, { cookie: sara })).status).toBe(403);
+    expect((await call(`/leads/${l.id}/unpipeline-preview`, { cookie: sara })).status).toBe(404);
   });
 });

@@ -47,7 +47,7 @@ describe.skipIf(!url)("DELETE /leads/:id", () => {
     specialistCookie = (await call("/auth/login", { method: "POST", body: { username: "spec1", password: "spec-pass-123" } })).headers.get("set-cookie")!.split(";")[0];
     specialistId = (await db.select({ id: users.id }).from(users).where(eq(users.username, "spec1")))[0]!.id;
 
-    const [r] = await db.insert(barterRequests).values({ code: "DEL-1", title: "نیاز تست حذف" }).returning();
+    const [r] = await db.insert(barterRequests).values({ code: "DEL-1", assigneeId: specialistId, title: "نیاز تست حذف" }).returning();
     const [s] = await db.insert(suppliers).values({ name: "تأمین‌کننده تست", nameKey: "تامینکنندهتست", domain: "del-test.ir" }).returning();
     reqId = r.id;
     supId = s.id;

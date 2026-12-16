@@ -52,6 +52,7 @@ describe.skipIf(!url)("suppliers & calls API", () => {
     ]));
     // کاربر «هادی» را ETL غیرفعال ساخته؛ مدیر فعالش می‌کند و رمز می‌گذارد
     await db.update(users).set({ isActive: true, passwordHash: await hashPassword("hadi-pass-123") }).where(eq(users.username, "hadi"));
+    await db.execute(sql`update barter_requests set assignee_id = (select id from users where username = 'hadi')`);
     hadi = await login("hadi", "hadi-pass-123");
     sara = await login("sara", "sara-pass-123");
     orgUser = await login("avisheh1", "org-pass-123");
@@ -86,8 +87,11 @@ describe.skipIf(!url)("suppliers & calls API", () => {
     const list = await json(await call("/suppliers?q=sedastore", { cookie: sara }));
     const d = await json(await call(`/suppliers/${list.items[0].id}`, { cookie: sara }));
     expect(d.contacts[0]).toMatchObject({ name: "آقای جبارزاده", phone: "09121112233" });
-    expect(d.leads[0]).toMatchObject({ requestTitle: "میکروفون", organization: "تریبون" });
-    expect(d.calls[0]).toMatchObject({ outcome: "talked", by: "هادی" === d.calls[0].by ? "هادی" : null });
+    expect(d.leads).toEqual([]);
+    const own = await json(await call(`/suppliers/${list.items[0].id}`, { cookie: hadi }));
+    expect(own.leads[0]).toMatchObject({ requestTitle: "میکروفون", organization: "تریبون" });
+    expect(d.calls).toEqual([]);
+    expect(own.calls[0]).toMatchObject({ outcome: "talked", by: "هادی" });
     expect((await call("/suppliers/not-a-uuid", { cookie: sara })).status).toBe(404);
   });
 

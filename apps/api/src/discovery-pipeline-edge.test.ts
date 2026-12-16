@@ -93,11 +93,11 @@ describe.skipIf(!url)("discovery pipeline edge cases", () => {
     expect((await call(`/leads/${l.id}/unpipeline`, { method: "POST", cookie: admin, body: { version: prev.version, reason: "تست" } })).status).toBe(409);
   });
 
-  it("specialist without ownership gets 403 on unpipeline", async () => {
+  it("specialist without ownership gets 404 on unpipeline", async () => {
     const [r] = await db.insert(barterRequests).values({ code: "BTR-O", title: "مالکیت" }).returning({ id: barterRequests.id });
     const [s] = await db.insert(suppliers).values({ name: "Own", nameKey: "own-co", domain: "own-co.ir" }).returning({ id: suppliers.id });
     const [l] = await db.insert(leads).values({ requestId: r.id, supplierId: s.id, stage: "queued", ownerId: adminId }).returning({ id: leads.id });
-    expect((await call(`/leads/${l.id}/unpipeline`, { method: "POST", cookie: sara, body: { version: "queued|||||a:|om:0|d:0" } })).status).toBe(403);
+    expect((await call(`/leads/${l.id}/unpipeline`, { method: "POST", cookie: sara, body: { version: "queued|||||a:|om:0|d:0" } })).status).toBe(404);
   });
 
   it("discovery added payload includes supplierId for approved candidate", async () => {

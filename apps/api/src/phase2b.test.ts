@@ -68,6 +68,8 @@ describe.skipIf(!url)("requests, discovery and pipeline API", () => {
     expect((await json(await call("/requests", { cookie: org2 }))).every((r: any) => r.organizationId === imajId)).toBe(true);
     expect((await call(`/requests/${reqId}`, { cookie: org2 })).status).toBe(404);
     expect((await json(await call(`/requests/${reqId}`, { cookie: org }))).leadCards).toBeNull();
+    expect((await call(`/requests/${reqId}`, { cookie: sara })).status).toBe(404);
+    await db.execute(sql`update barter_requests set assignee_id = (select id from users where username = 'sara') where id = ${reqId}`);
     expect((await json(await call(`/requests/${reqId}`, { cookie: sara }))).leadCards).toEqual([]);
     expect((await call(`/requests/${reqId}/candidates`, { cookie: org })).status).toBe(403);
     expect((await call("/leads/board", { cookie: org })).status).toBe(403);

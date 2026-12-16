@@ -1,3 +1,4 @@
+import { visibleLead } from "../auth/request-scope";
 import { Hono } from "hono";
 import { and, asc, desc, eq, inArray, sql, type SQL } from "drizzle-orm";
 import { z } from "zod";
@@ -191,14 +192,14 @@ export function supplierRoutes(deps: AppDeps) {
         }).from(leads)
           .innerJoin(barterRequests, eq(barterRequests.id, leads.requestId))
           .leftJoin(organizations, eq(organizations.id, barterRequests.organizationId))
-          .where(eq(leads.supplierId, id)),
+          .where(and(eq(leads.supplierId, id), visibleLead(c.var.user, leads.id))),
         db.select({
           id: callLogs.id, leadId: callLogs.leadId, calledAt: callLogs.calledAt, dateUnknown: callLogs.dateUnknown,
           outcome: callLogs.outcome, note: callLogs.note, by: users.name, contactName: contacts.name,
         }).from(callLogs)
           .leftJoin(users, eq(users.id, callLogs.userId))
           .leftJoin(contacts, eq(contacts.id, callLogs.contactId))
-          .where(eq(callLogs.supplierId, id))
+          .where(and(eq(callLogs.supplierId, id), sql`(${callLogs.leadId} is null or ${visibleLead(c.var.user, callLogs.leadId)})`))
           .orderBy(desc(callLogs.calledAt), desc(callLogs.id)).limit(200),
         db.execute<{ id: number; name: string; category_id: number | null; source: ProductLinkSource }>(sql`select p.id, p.name, p.category_id, sp.source from supplier_products sp join products p on p.id = sp.product_id where sp.supplier_id = ${id} order by p.name`),
         db.execute<{ product_id: number; name: string; source: "lead" | "ai"; confidence: number | null; reason: string | null }>(sql`select sg.product_id, p.name, sg.source, sg.confidence, sg.reason from supplier_product_suggestions sg join products p on p.id = sg.product_id where sg.supplier_id = ${id} and sg.status = 'pending' order by sg.confidence desc nulls last, p.name`),
@@ -271,7 +272,7 @@ export function supplierRoutes(deps: AppDeps) {
       }
       const [row] = await db.insert(contacts).values({ supplierId: id, name: body.name || null, role: body.role || null, phone: phone?.phone ?? null, phoneRaw: phone?.raw ?? null, channel: phone?.channel ?? "tel" }).returning();
       if (body.leadId) {
-        const [lead] = await db.select({ id: leads.id, requestId: leads.requestId, supplierId: leads.supplierId }).from(leads).where(eq(leads.id, body.leadId));
+        const [lead] = await db.select({ id: leads.id, requestId: leads.requestId, supplierId: leads.supplierId }).from(leads).where(and(eq(leads.id, body.leadId), visibleLead(c.var.user, leads.id)));
         if (lead?.supplierId === id) {
           const label = [row.name, row.phone ? formatPhone(row.phone) : null].filter(Boolean).join(" — ") || "مخاطب";
           await recordLeadEvents(db, [{ leadId: lead.id, requestId: lead.requestId, type: "contact", actorId: c.var.user.id, note: label }]);

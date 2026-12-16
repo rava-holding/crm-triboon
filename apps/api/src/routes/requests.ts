@@ -1,3 +1,4 @@
+import { guardRequest, requestScope, leadScope } from "../auth/request-scope";
 import { Hono } from "hono";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
@@ -177,7 +178,7 @@ export const toLeadCard = (r: LeadRow): LeadCardDto => ({
 /** مدیر همیشه؛ کارشناس اگر مسئول یا ثبت‌کننده باشد؛ شرکت گروه فقط نیاز ثبت‌کردهٔ خودش در سازمان خودش. */
 export function canEditRequest(me: { id: string; role: string; organizationId: number | null }, r: { assigneeId: string | null; createdBy: string | null; organizationId: number | null }) {
   if (can(me.role as never, "requests.assign")) return true;
-  if (can(me.role as never, "pipeline.work")) return r.assigneeId === me.id || r.createdBy === me.id;
+  if (can(me.role as never, "pipeline.work")) return r.assigneeId === me.id || (r.assigneeId === null && r.createdBy === me.id);
   return r.createdBy === me.id && r.organizationId === me.organizationId;
 }
 
@@ -257,7 +258,7 @@ export function requestRoutes(deps: AppDeps) {
       const seeAll = can(me.role, "pipeline.work");
       const orgFilter = seeAll ? intParam(c.req.query("orgId")) : me.organizationId ?? -1;
       const q = c.req.query("q")?.trim();
-      const conds = [orgFilter ? sql`r.organization_id = ${orgFilter}` : sql`true`];
+      const conds = [requestScope(me, sql`r.id`), orgFilter ? sql`r.organization_id = ${orgFilter}` : sql`true`];
       const status = c.req.query("status");
       // آرشیو‌شده‌ها فقط با status=archived دیده می‌شوند
       conds.push(status === "archived" ? sql`r.archived_at is not null` : sql`r.archived_at is null`);
@@ -300,7 +301,7 @@ export function requestRoutes(deps: AppDeps) {
     /** شمار نیازهای باز برای نشان منو: بدون مسئول و اساین‌شده به من. */
     .get("/counts", async (c) => {
       const me = c.var.user;
-      const scope = can(me.role, "pipeline.work") ? sql`true` : sql`r.organization_id = ${me.organizationId ?? -1}`;
+      const scope = can(me.role, "pipeline.work") ? requestScope(me, sql`r.id`) : sql`r.organization_id = ${me.organizationId ?? -1}`;
       const [row] = await db.execute<{ open: number; unassigned: number; mine: number }>(sql`
         select count(*)::int open,
                count(*) filter (where r.assignee_id is null)::int unassigned,
@@ -316,7 +317,7 @@ export function requestRoutes(deps: AppDeps) {
       return c.json(rows);
     })
 
-    .get("/:id", async (c) => {
+    .get("/:id", guardRequest(db), async (c) => {
       const id = intParam(c.req.param("id"));
       if (!id) fail(404, "نیاز پیدا نشد");
       const me = c.var.user;
@@ -324,7 +325,7 @@ export function requestRoutes(deps: AppDeps) {
       if (!row || (!can(me.role, "pipeline.work") && row.organization_id !== me.organizationId)) fail(404, "نیاز پیدا نشد");
       let leadCards: LeadCardDto[] | null = null;
       if (can(me.role, "pipeline.work")) {
-        const rows = await db.execute<LeadRow>(sql`${LEAD_SELECT} where l.request_id = ${id} order by l.created_at desc`);
+        const rows = await db.execute<LeadRow>(sql`${LEAD_SELECT} where l.request_id = ${id} and ${leadScope(me)} order by l.created_at desc`);
         leadCards = rows.map(toLeadCard);
       }
       const [extra] = await db.select({ description: barterRequests.description, links: barterRequests.links, searchQueries: barterRequests.searchQueries, productId: barterRequests.productId, createdBy: barterRequests.createdBy })
@@ -362,7 +363,7 @@ export function requestRoutes(deps: AppDeps) {
       if (mainProduct && !body.allowDuplicate) {
         // نیاز مشابه (همان سازمان، هدف و محصول) هنوز باز است؟ اول هشدار می‌دهیم، کاربر می‌تواند بازهم ثبت کند
         const [dup] = await db.select({ id: barterRequests.id, code: barterRequests.code, title: barterRequests.title }).from(barterRequests).where(sql`
-          ${barterRequests.productId} = ${mainProduct} and ${barterRequests.purpose} = ${body.purpose ?? "unknown"}
+          ${requestScope(me, barterRequests.id)} and ${barterRequests.productId} = ${mainProduct} and ${barterRequests.purpose} = ${body.purpose ?? "unknown"}
           and ${barterRequests.organizationId} is not distinct from ${organizationId} and ${barterRequests.status} in ('open','in_progress') and ${barterRequests.archivedAt} is null`);
         if (dup) throw new HTTPException(409, { res: Response.json({ error: `نیاز بازِ مشابهی با کد ${dup.code} وجود دارد`, duplicate: dup }, { status: 409 }) });
       }
@@ -436,7 +437,7 @@ export function requestRoutes(deps: AppDeps) {
     })
 
     /** ویرایش مشخصات نیاز (عنوان، توضیحات، لینک‌ها، محصول، مقدار، ارزش، سازمان). */
-    .put("/:id/details", requirePerm("requests.create"), async (c) => {
+    .put("/:id/details", guardRequest(db), requirePerm("requests.create"), async (c) => {
       const id = intParam(c.req.param("id"));
       if (!id) fail(404, "نیاز پیدا نشد");
       const me = c.var.user;
@@ -488,7 +489,7 @@ export function requestRoutes(deps: AppDeps) {
     })
 
     /** آپلود پیوست (عکس یا PDF، حداکثر ۵ مگابایت و ۱۰ فایل برای هر نیاز). نوع فایل از روی محتوا بررسی می‌شود نه نام آن. */
-    .post("/:id/attachments", requirePerm("requests.create"), bodyLimit({ maxSize: ATTACH_MAX + 200_000, onError: (c) => c.json({ error: "حجم فایل بیش از ۵ مگابایت است" }, 413) }), async (c) => {
+    .post("/:id/attachments", guardRequest(db), requirePerm("requests.create"), bodyLimit({ maxSize: ATTACH_MAX + 200_000, onError: (c) => c.json({ error: "حجم فایل بیش از ۵ مگابایت است" }, 413) }), async (c) => {
       const id = intParam(c.req.param("id"));
       if (!id) fail(404, "نیاز پیدا نشد");
       const me = c.var.user;
@@ -515,12 +516,12 @@ export function requestRoutes(deps: AppDeps) {
       const me = c.var.user;
       const [a] = await db.select().from(requestAttachments).where(eq(requestAttachments.id, aid));
       if (!a) fail(404, "فایل پیدا نشد");
-      const [req] = await db.select({ organizationId: barterRequests.organizationId }).from(barterRequests).where(eq(barterRequests.id, a.requestId));
+      const [req] = await db.select({ organizationId: barterRequests.organizationId }).from(barterRequests).where(and(eq(barterRequests.id, a.requestId), requestScope(me, barterRequests.id)));
       if (!req || (!can(me.role, "pipeline.work") && req.organizationId !== me.organizationId)) fail(404, "فایل پیدا نشد");
       return fileResponse(a);
     })
 
-    .delete("/:id/attachments/:aid", requirePerm("requests.create"), async (c) => {
+    .delete("/:id/attachments/:aid", guardRequest(db), requirePerm("requests.create"), async (c) => {
       const id = intParam(c.req.param("id")), aid = intParam(c.req.param("aid"));
       if (!id || !aid) fail(404, "فایل پیدا نشد");
       const me = c.var.user;
@@ -615,7 +616,7 @@ export function requestRoutes(deps: AppDeps) {
     })
 
     /** تایم‌لاین نیاز: رویدادهای سرنخ‌ها و تماس‌ها، تازه‌ترین اول. */
-    .get("/:id/timeline", requirePerm("pipeline.work"), async (c) => {
+    .get("/:id/timeline", guardRequest(db), requirePerm("pipeline.work"), async (c) => {
       const id = intParam(c.req.param("id"));
       if (!id) fail(404, "نیاز پیدا نشد");
       const rows = await db.execute<{ at: string; kind: "event" | "call"; type: string; from_stage: string | null; to_stage: string | null; from_owner: string | null; to_owner: string | null; outcome: string | null; note: string | null; by: string | null; via: string | null; lead_id: string | null; supplier: string | null }>(sql`
@@ -623,15 +624,15 @@ export function requestRoutes(deps: AppDeps) {
           select e.at, 'event' kind, e.type, e.from_stage, e.to_stage, fo.name from_owner, tu.name to_owner, null::text outcome, e.note, a.name "by", e.via, e.lead_id::text, s.name supplier
           from lead_events e join leads l on l.id = e.lead_id join suppliers s on s.id = l.supplier_id
           left join users a on a.id = e.actor_id left join users fo on fo.id = e.from_owner left join users tu on tu.id = e.to_owner
-          where e.request_id = ${id}
+          where e.request_id = ${id} and ${leadScope(c.var.user)}
           union all
           select cl.called_at, 'call', 'call', null, null, null, null, cl.outcome::text, cl.note, u.name, 'web', cl.lead_id::text, s.name
           from call_logs cl join leads l on l.id = cl.lead_id join suppliers s on s.id = cl.supplier_id left join users u on u.id = cl.user_id
-          where l.request_id = ${id} and cl.called_at is not null and cl.source = 'manual'
+          where l.request_id = ${id} and ${leadScope(c.var.user)} and cl.called_at is not null and cl.source = 'manual'
           union all
           select n.created_at, 'call', n.kind, n.channel, n.direction, null, null, null, n.body, u.name, 'web', n.lead_id::text, s.name
           from lead_notes n join leads l on l.id = n.lead_id join suppliers s on s.id = n.supplier_id left join users u on u.id = n.user_id
-          where l.request_id = ${id}
+          where l.request_id = ${id} and ${leadScope(c.var.user)}
         ) t order by at desc limit 200`);
       const stageTitle = (s: string | null) => (s ? stageById(s).title : "—");
       const items: TimelineItemDto[] = rows.map((r) => ({
@@ -681,7 +682,7 @@ export function requestRoutes(deps: AppDeps) {
     })
 
     /** کاندیدهای داخلی: امتیاز با پروفایل انتخابی (یا پیش‌فرض) و ریز محاسبه برای هر مورد. */
-    .get("/:id/candidates", requirePerm("pipeline.work"), async (c) => {
+    .get("/:id/candidates", guardRequest(db), requirePerm("pipeline.work"), async (c) => {
       const id = intParam(c.req.param("id"));
       if (!id) fail(404, "نیاز پیدا نشد");
       const [req] = await db.select({ id: barterRequests.id }).from(barterRequests).where(eq(barterRequests.id, id));
@@ -691,7 +692,7 @@ export function requestRoutes(deps: AppDeps) {
     })
 
     /** افزودن تأمین‌کننده‌ها به پایپ‌لاین این نیاز (مرحلهٔ «جدید»، کارشناس = کاربر جاری). */
-    .post("/:id/leads", requirePerm("pipeline.work"), async (c) => {
+    .post("/:id/leads", guardRequest(db), requirePerm("pipeline.work"), async (c) => {
       const id = intParam(c.req.param("id"));
       if (!id) fail(404, "نیاز پیدا نشد");
       const body = await parseBody(c, AddLeadsBody);
