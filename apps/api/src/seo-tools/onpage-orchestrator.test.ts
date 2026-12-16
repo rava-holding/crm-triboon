@@ -111,6 +111,24 @@ describe("runOnPageOrchestrator", () => {
     expect(r.onPageProviders.cheerio_parse?.state).toBe("completed");
   });
 
+  it("does not crawl or audit pages without explicit user on-page request", async () => {
+    const { safeBoundedCrawl } = await import("./safe-bounded-crawl");
+    vi.mocked(safeBoundedCrawl).mockClear();
+    const r = await runOnPageOrchestrator({
+      domain: "a.ir",
+      home: { url: "https://a.ir/", html: richHtml, status: 200, fetchMs: 1, fromCache: false },
+      robotsSitemapUrls: [],
+      needTerms: [],
+      maxPages: 8,
+      multiPageEnabled: false,
+      userRequestedOnPage: false,
+      registry: DEFAULT_SEO_TOOL_REGISTRY,
+    });
+    expect(safeBoundedCrawl).not.toHaveBeenCalled();
+    expect(r.onPageProviders.crawlee_crawl?.state).toBe("skipped");
+    expect(r.multiPage.value).toBeNull();
+  });
+
   it("runs crawler on explicit user on-page even when multiPageEnabled is false", async () => {
     const { safeBoundedCrawl } = await import("./safe-bounded-crawl");
     vi.mocked(safeBoundedCrawl).mockResolvedValueOnce({
@@ -130,6 +148,7 @@ describe("runOnPageOrchestrator", () => {
     });
     expect(safeBoundedCrawl).toHaveBeenCalled();
     expect(r.onPageProviders.crawlee_crawl?.state).not.toBe("skipped");
+    expect(r.multiPage.value?.limits.sampled).toBeGreaterThanOrEqual(1);
   });
 
   it("isolates crawlee_crawl failure from triboon_onpage", async () => {

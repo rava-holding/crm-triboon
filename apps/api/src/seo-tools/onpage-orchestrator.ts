@@ -321,16 +321,19 @@ export async function runOnPageOrchestrator(opts: RunOnPageOrchestratorOpts): Pr
     });
   }
 
-  if (multiPageEnabled && html) {
+  const runPageAudit = (multiPageEnabled || userRequestedOnPage) && html;
+  /** درخواست دستی بدون تنظیم multiPage: همان سقف خزش (حداکثر ۶) */
+  const auditCap = multiPageEnabled ? cap : Math.min(cap, 6);
+  if (runPageAudit) {
     try {
       const links = analyzeInternalLinks(html, home.url);
       const picks = pickImportantPages(
         home.url,
         [...internalPathsFromLinkStats(links), ...extraPaths],
-        { sitemapUrls: robotsSitemapUrls, needTerms, maxPages: cap },
+        { sitemapUrls: robotsSitemapUrls, needTerms, maxPages: auditCap },
       );
       const loaded = await fetchMultiPages(domain, home.url, html, picks, signal);
-      let audit = buildMultiPageAudit(picks, loaded, cap);
+      let audit = buildMultiPageAudit(picks, loaded, auditCap);
       if (runs.cheerio_parse?.state === "completed") {
         const titles = loaded.map((p) => cheerioPageTitle(p.html)).filter(Boolean) as string[];
         const dup = [...new Set(titles.filter((t, i) => titles.indexOf(t) !== i))];
@@ -338,7 +341,10 @@ export async function runOnPageOrchestrator(opts: RunOnPageOrchestratorOpts): Pr
           audit = { ...audit, duplicateTitles: [...new Set([...(audit.duplicateTitles ?? []), ...dup])] };
         }
       }
-      multiPage = { value: audit, kind: "documented", note: `${audit.limits.sampled} صفحه نمونه (سقف ${cap})` };
+      const note = multiPageEnabled
+        ? `${audit.limits.sampled} صفحه نمونه (سقف ${auditCap})`
+        : `${audit.limits.sampled} صفحه از درخواست On-page و خزش محدود (سقف ${auditCap}؛ بدون تنظیم multiPageOnPage)`;
+      multiPage = { value: audit, kind: "documented", note };
     } catch (e) {
       const msg = e instanceof Error ? e.message : "خطا";
       multiPage = {

@@ -10,8 +10,8 @@ vi.mock("../lib/render", () => ({
 const { crawlMock } = vi.hoisted(() => ({
   crawlMock: vi.fn(async (_startUrl: string, _opts: { maxPages: number }) => ({
     startUrl: "https://a.ir/",
-    fetched: 2,
-    urls: ["https://a.ir/", "https://a.ir/about"],
+    fetched: 3,
+    urls: ["https://a.ir/", "https://a.ir/about", "https://a.ir/fail"],
   })),
 }));
 
@@ -21,14 +21,21 @@ vi.mock("./safe-bounded-crawl", () => ({
 
 vi.mock("../lib/safe-fetch", async (importOriginal) => {
   const orig = await importOriginal<typeof import("../lib/safe-fetch")>();
-  const home = `<html><head><title>Batch A</title><meta name="description" content="desc a long enough"></head><body><h1>A</h1></body></html>`;
+  const pageHtml = (title: string) =>
+    `<html><head><title>${title}</title><meta name="description" content="desc a long enough for meta"></head><body><h1>${title}</h1><p>content</p></body></html>`;
   return {
     ...orig,
     safeFetch: vi.fn(async (url: string) => {
       if (url.includes("robots.txt")) {
         return { status: 404, url, contentType: "text/plain", text: "", location: null };
       }
-      return { status: 200, url, contentType: "text/html", text: home.replace("Batch A", url.includes("b.ir") ? "Batch B" : "Batch A"), location: null };
+      let title = "Home A";
+      if (url.includes("b.ir")) title = "Home B";
+      if (url.includes("/about")) title = "About Crawled";
+      if (url.includes("/fail")) {
+        return { status: 500, url, contentType: "text/html", text: "", location: null };
+      }
+      return { status: 200, url, contentType: "text/html", text: pageHtml(title), location: null };
     }),
   };
 });
@@ -84,6 +91,30 @@ describe("on-page orchestrator via attachSeoInsights", () => {
     );
     expect(spy).toHaveBeenCalled();
     spy.mockRestore();
+  });
+
+  it("fetches crawled URLs into multi-page audit and score when multiPageOnPage is off", async () => {
+    const { readSetting } = await import("../routes/settings");
+    vi.mocked(readSetting).mockImplementation(async (_db, key: string) => {
+      if (key === "seo.multiPageOnPage") return false;
+      return defaultReadSetting(_db, key);
+    });
+    const deps = { db: {} } as never;
+    const report = await analyzeSeoInsights(
+      deps,
+      { domain: "a.ir", name: "A" },
+      undefined,
+      {},
+      { manualParts: { onPage: true, technical: false } },
+    );
+    expect(crawlMock).toHaveBeenCalled();
+    expect(report.multiPage?.value?.pages.length).toBeGreaterThanOrEqual(2);
+    const about = report.multiPage?.value?.pages.find((p) => p.url.includes("/about"));
+    expect(about?.internal.title.value).toBe("About Crawled");
+    expect(report.onPageScoreDetail?.score).not.toBeNull();
+    const failed = report.multiPage?.value?.pages.find((p) => p.url.includes("/fail"));
+    expect(failed?.inaccessible || (failed?.httpStatus != null && failed.httpStatus >= 400)).toBeTruthy();
+    expect(report.multiPage?.value?.pages.some((p) => p.url.includes("/") && !p.inaccessible)).toBe(true);
   });
 
   it("runs bounded crawl on manual on-page when seo.multiPageOnPage is off", async () => {
