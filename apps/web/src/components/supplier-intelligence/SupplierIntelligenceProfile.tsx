@@ -22,6 +22,7 @@ import {
   resolveSeoHealthDisplay,
   shouldShowCrmTriboonPending,
   seoActivityStatusFromLegacy,
+  offpageSeoUiState,
   type DiscoverySupplierContextDto,
   type ProfessionalSalesBrief,
   type SeoDiscoveryScores,
@@ -34,6 +35,7 @@ import { SiteFavicon } from "../SiteFavicon";
 import { Chip, DetailModeToggle, HoverTip, ScoreRing } from "../ui";
 import { criterionScorePercent } from "@triboon/shared";
 import { ScoreExplain } from "../ScoreExplain";
+import { ExternalReview } from "./ExternalReview";
 import { CompanyProfile, StartResearch } from "../CompanyProfile";
 import { SeoAnalysisPanel, BrokenLinkCheckPanel, OpenPageScorePanel } from "../SeoAnalysisPanel";
 import { SeoDiscoveryScoreExplain } from "../SeoDiscoveryScoreExplain";
@@ -454,6 +456,16 @@ function MetricBar({ label, value, max = 100, warning = false }: {
   );
 }
 
+const OFFPAGE_TONE: Record<string, string> = {
+  grey: "bg-surface text-mist",
+  blue: "bg-sky/15 text-sky-deep",
+  yellow: "bg-gold/15 text-gold-deep",
+  "green-light": "bg-growth/12 text-growth-deep",
+  "green-deep": "bg-growth text-white",
+  orange: "bg-amber/15 text-amber-deep",
+  red: "bg-rose/15 text-rose-deep",
+};
+
 export function SeoTab({ web, requestId }: { web: WebCandidateView; requestId?: number }) {
   const state = web.seoSections ?? {};
   const linksMeasured = hasExternalSeoReport(web.seoFacts);
@@ -465,6 +477,7 @@ export function SeoTab({ web, requestId }: { web: WebCandidateView; requestId?: 
       {SEO_ANALYSIS_PARTS.map((part) => {
         const { title, hint, icon: Icon } = PARTS[part];
         const external = part === "off_page" && linksMeasured && !retryParts(state).includes(part);
+        const offUi = part === "off_page" ? offpageSeoUiState(web.seoFacts, web.seoNote) : null;
         const results = external ? [{ status: "done" as const, error: undefined }]
           : enrichmentSectionsForSeoParts([part]).map((id) => state[id]);
         const completed = results.filter((r) => r?.status === "done" || (r?.status === "skipped" && r.fromCache)).length;
@@ -483,21 +496,24 @@ export function SeoTab({ web, requestId }: { web: WebCandidateView; requestId?: 
                       <span className="cursor-help text-xs font-black text-vio">امتیاز {faNum(grades[part]!)} از ۱۰۰</span>
                     </HoverTip>
                   )}
-                  <span className={`rounded-full px-2 py-1 text-[11px] font-bold ${complete ? "bg-growth/10 text-growth-deep" : failed ? "bg-gold/10 text-gold-deep" : "bg-surface text-mist"}`}>
-                    {complete ? "✓ تکمیل شد" : done ? "گزارش جزئی" : failed ? "ناموفق" : "بدون گزارش"}
+                  <span className={`rounded-full px-2 py-1 text-[11px] font-bold ${offUi ? OFFPAGE_TONE[offUi.tone] ?? OFFPAGE_TONE.grey : complete ? "bg-growth/10 text-growth-deep" : failed ? "bg-gold/10 text-gold-deep" : "bg-surface text-mist"}`}>
+                    {offUi ? offUi.headline : complete ? "✓ تکمیل شد" : done ? "گزارش جزئی" : failed ? "ناموفق" : "بدون گزارش"}
                   </span>
                 </div>
-                <p className="text-xs font-medium leading-5 text-mist">{external ? "بک‌لینک و رپورتاژ بررسی شد" : hint}</p>
+                <p className="text-xs font-medium leading-5 text-mist">{part === "off_page" && offUi ? offUi.headline : external ? "بک‌لینک و رپورتاژ بررسی شد" : hint}</p>
               </div>
               {requestId && !external && <SeoAnalysisButton sections={state} initialPart={part} requestId={requestId} candidateId={web.id} name={web.name} domain={web.domain} />}
             </div>
-            {failed && <p className="mt-2 text-xs font-bold text-gold-deep">{failed.error || "تحلیل انجام نشد. دوباره تلاش کنید."}</p>}
+            {failed && part !== "off_page" && <p className="mt-2 text-xs font-bold text-gold-deep">{failed.error || "تحلیل انجام نشد. دوباره تلاش کنید."}</p>}
+            {part === "off_page" && (web.seoFacts?.scan || linksMeasured || web.seoNote) && (
+              <ExternalReview web={web} requestId={requestId} />
+            )}
             {done && (
               <div className="mt-3 space-y-3">
-                {external ? <div className="flex flex-wrap gap-3 text-xs font-bold text-navy">
+                {external && part !== "off_page" ? <div className="flex flex-wrap gap-3 text-xs font-bold text-navy">
                   <span>{faNum(referringHosts!)} دامنهٔ ارجاع‌دهنده</span>
                   <span>{faNum(reportageHosts!)} دامنهٔ رپورتاژ</span>
-                </div> : <MetricBar label="بررسی‌های تکمیل‌شده" value={completed} max={results.length} />}
+                </div> : part !== "off_page" ? <MetricBar label="بررسی‌های تکمیل‌شده" value={completed} max={results.length} /> : null}
                 {part === "off_page" && (external || state.backlink_evidence?.status === "done") && <>
                   {opr != null && <MetricBar label="Open PageRank" value={opr} max={10} />}
                   {ahrefsDr != null && <MetricBar label="Ahrefs DR" value={ahrefsDr} />}
@@ -510,10 +526,12 @@ export function SeoTab({ web, requestId }: { web: WebCandidateView; requestId?: 
                   {state.broken_links?.status === "done" && <BrokenLinkCheckPanel field={web.brokenLinkCheck} autoOnly />}
                 </>}
                 {part === "off_page" && <>
-                  {(external || state.backlink_evidence?.status === "done") && <div className="space-y-3">
-                    <p>{seoActivityLabel(act)}</p>
-                    <BacklinkBlock web={web} />
-                  </div>}
+                  {!web.seoFacts?.scan && (external || state.backlink_evidence?.status === "done") && (
+                    <div className="space-y-3">
+                      <p>{seoActivityLabel(act)}</p>
+                      <BacklinkBlock web={web} />
+                    </div>
+                  )}
                   {state.open_page_score?.status === "done" && <OpenPageScorePanel field={web.openPageScore} autoOnly />}
                   {state.open_page_score?.status === "done" && !!web.openPageScore?.value?.history?.length && <OpsHistoryChart history={web.openPageScore.value.history} />}
                 </>}

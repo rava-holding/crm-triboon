@@ -1,0 +1,60 @@
+import type { SeoFacts } from "./scoring";
+
+export type OffpageSeoUiTone =
+  | "grey"
+  | "blue"
+  | "yellow"
+  | "green-light"
+  | "green-deep"
+  | "orange"
+  | "red";
+
+export type OffpageSeoUiState = {
+  tone: OffpageSeoUiTone;
+  headline: string;
+  operation: string;
+  quality: string;
+};
+
+/** وضعیت عملیات (رنگ) جدا از کیفیت گزارش — برای کارت سئوی خارجی. */
+export function offpageSeoUiState(facts?: SeoFacts | null, seoNote?: string | null): OffpageSeoUiState {
+  const scan = facts?.scan;
+  const c = facts?.coverage;
+  const hasEvidence = !!(facts?.samples?.length || (facts?.referringHosts ?? 0) > 0);
+  const searchFailed = c && c.queries > 0 && c.successful < c.queries && !hasEvidence;
+
+  if (!scan && !facts && !seoNote) {
+    return { tone: "grey", headline: "در انتظار بررسی", operation: "queued", quality: "none" };
+  }
+  if (scan?.status === "running") {
+    return { tone: "blue", headline: "در حال بررسی", operation: "running", quality: hasEvidence ? "partial" : "pending" };
+  }
+  if (scan?.status === "queued" || scan?.retryAt) {
+    return { tone: "grey", headline: scan.retryAt ? "در انتظار تلاش مجدد" : "در صف بررسی", operation: "queued", quality: hasEvidence ? "stale" : "none" };
+  }
+  if (scan?.status === "failed" && !hasEvidence) {
+    return { tone: "red", headline: "بررسی ناموفق", operation: "failed", quality: searchFailed ? "search_failed" : "failed" };
+  }
+  if (searchFailed && !hasEvidence) {
+    return { tone: "red", headline: "جست‌وجو ناموفق", operation: "failed", quality: "search_failed" };
+  }
+  const deepDone = scan?.deep && scan.status === "done" && c && !c.partial && (c.pages ?? 0) >= 8;
+  if (deepDone) {
+    return { tone: "green-deep", headline: "تحلیل عمیق تکمیل شد", operation: "done", quality: "deep_ok" };
+  }
+  if (scan?.status === "partial" || c?.partial || seoNote) {
+    if (hasEvidence) {
+      return { tone: "yellow", headline: "بررسی انجام شد · پوشش محدود", operation: "partial", quality: "usable_limited" };
+    }
+    return { tone: "orange", headline: "اطلاعات ناکافی", operation: "partial", quality: "insufficient" };
+  }
+  if (scan?.status === "done" || hasEvidence) {
+    return {
+      tone: scan?.deep ? "green-deep" : "green-light",
+      headline: scan?.deep ? "تحلیل عمیق تکمیل شد" : "بررسی انجام شد",
+      operation: "done",
+      quality: hasEvidence ? "ok" : "zero_verified",
+    };
+  }
+  return { tone: "orange", headline: "نیازمند تلاش مجدد", operation: "unknown", quality: "insufficient" };
+}
