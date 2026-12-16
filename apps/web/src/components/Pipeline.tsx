@@ -15,7 +15,7 @@ import {
   AlertTriangle, Archive, Undo2, ArrowLeft, CalendarClock, Check, ChevronDown, ChevronLeft, ChevronsLeft, CircleDot, Clock, Coins, ExternalLink, FileText, FoldHorizontal, Gauge, GitMerge, GripVertical, Handshake, MoreHorizontal, Pencil, Plus, Trash2, UserPlus, PhoneCall, Trophy, UserRound, X, XCircle,
 } from "lucide-react";
 import {
-  LOST_REASONS, STAGES, WIN_PROBABILITIES, faNum, fmtAmountWords, fmtDate, fmtInput, addDaysIso, fmtFollowUp, fmtFollowUpCompact, fmtShort, fmtTime, fmtToman, followUpTone, parseToman, suggestAmounts, tehranIsoDate, stageById, requestDiscoveryHref, winProbabilityInfo,
+  LOST_REASONS, STAGES, WIN_PROBABILITIES, faNum, fmtAmountWords, fmtDate, fmtInput, addDaysIso, fmtFollowUp, fmtFollowUpCompact, fmtShort, fmtTime, fmtToman, followUpTone, formatContactPickerLabel, parseToman, suggestAmounts, tehranIsoDate, stageById, requestDiscoveryHref, winProbabilityInfo,
   type ActiveStageId, type BoardDto, type CallOutcome, type DealDto, type LeadCardDto, type RequestItemDto, type StageId,
 } from "@triboon/shared";
 import { api, ApiError } from "../lib/api";
@@ -305,7 +305,7 @@ export default function Pipeline() {
     let contacts: { id: string; label: string }[] = [];
     try {
       const detail = await api<LeadDetail>(`/leads/${d.id}`);
-      contacts = detail.contacts.map((c) => ({ id: c.id, label: [c.name, c.phoneDisplay].filter(Boolean).join(" — ") || "بدون نام" }));
+      contacts = detail.contacts.map((c) => ({ id: c.id, label: formatContactPickerLabel(c) }));
     } catch { /* با فهرست خالی باز می‌شود و کاربر می‌تواند مخاطب اضافه کند */ }
     setQuickCall({ leadId: d.id, supplierId: d.supplierId, title: `${d.supplierName} — ${d.requestTitle}`, contacts });
   };
@@ -841,7 +841,10 @@ interface LeadDetail extends LeadCardDto {
   supplierNotes: string | null;
   lastCalledContactId?: string | null;
   noAnswerFollowUpDays?: number;
-  contacts: { id: string; name: string | null; role: string | null; phone: string | null; phoneRaw: string | null; phoneDisplay: string | null; channel: "tel" | "whatsapp" | "meet" }[];
+  contacts: {
+    id: string; name: string | null; role: string | null; phone: string | null; phoneRaw: string | null; phoneDisplay: string | null;
+    phoneExtension: string | null; phoneExtensionDisplay: string | null; attnName: string | null; channel: "tel" | "whatsapp" | "meet";
+  }[];
   callLog: { id: number; at: string | null; outcome: CallOutcome; note: string | null; by: string | null; contact: string | null }[];
   activity: { id: string; kind: "call" | "message" | "note"; at: string | null; outcome: CallOutcome | null; channel: string | null; direction: string | null; text: string | null; by: string | null; contact: string | null }[];
   deals: DealDto[];
@@ -902,7 +905,7 @@ function LeadDrawer({ leadId }: { leadId: string }) {
   const openStages = STAGES.filter((s) => s.id !== "won" && s.id !== "lost");
   const oi = openStages.findIndex((s) => s.id === d.stage);
   const next = oi >= 0 && oi < openStages.length - 1 ? openStages[oi + 1] : null;
-  const contactOptions = d.contacts.map((c) => ({ id: c.id, label: [c.name, c.phoneDisplay].filter(Boolean).join(" — ") || "بدون نام" }));
+  const contactOptions = d.contacts.map((c) => ({ id: c.id, label: formatContactPickerLabel(c) }));
 
   return (
     <>
@@ -1025,14 +1028,19 @@ function LeadDrawer({ leadId }: { leadId: string }) {
                 <span className="grid size-9 shrink-0 place-items-center rounded-full bg-surface text-[13px] font-black text-navy">{initialOf(c.name ?? "؟")}</span>
                 <span className="min-w-0 flex-1">
                   <span className="flex items-center gap-1.5">
-                    <span className="truncate text-[13px] font-extrabold text-navy-deep">{c.name ?? "بدون نام"}</span>
-                    {c.role && <span className="truncate text-[10.5px] font-bold text-mist">· {c.role}</span>}
+                    <span className="truncate text-[13px] font-extrabold text-navy-deep">{c.name ?? c.attnName ?? "بدون نام"}</span>
+                    {(c.attnName || c.role) && (
+                      <span className="truncate text-[10.5px] font-bold text-mist">
+                        · {[c.attnName, c.role].filter(Boolean).join(" · ")}
+                      </span>
+                    )}
                   </span>
                   {!c.phone && <span className="text-[11px] font-bold text-mist">{c.channel === "whatsapp" ? "واتس‌اپ" : c.channel === "meet" ? "گوگل میت" : "بدون شماره"}</span>}
                 </span>
                 {c.phone && (
                   <PhoneActions
                     phone={c.phone}
+                    phoneExtension={c.phoneExtension}
                     display={c.phoneDisplay}
                     onDial={!closed && can("pipeline.work") ? () => {
                       setCallTrigger((prev) => ({ contactId: c.id, seq: (prev?.seq ?? 0) + 1 }));

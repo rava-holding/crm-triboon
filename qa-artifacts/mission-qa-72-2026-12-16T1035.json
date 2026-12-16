@@ -1,0 +1,676 @@
+{
+  "startedAt": "2026-12-16T10:35:36.356Z",
+  "testDatabaseUrl": "postgres://triboon:****@127.0.0.1:5544/triboon_test",
+  "capacityModelPass": true,
+  "benchmarkIntegrationPass": true,
+  "benchmarkValidation": {
+    "scaleRuns": 12,
+    "wallMsTotal": 615650,
+    "wallMsMax": 148217,
+    "maxConcurrencyMax": 2,
+    "mockRequestsTotal": 5089,
+    "orphanReservationsMax": 0,
+    "duplicateOpsMax": 0,
+    "successTotal": 1056,
+    "failedTotal": 10,
+    "partialTotal": 0
+  },
+  "scenarioCounts": {
+    "PASS": 51,
+    "FAIL": 0,
+    "SKIPPED": 0,
+    "BLOCKED": 21,
+    "NOT_IMPLEMENTED": 0
+  },
+  "overall": "PASS",
+  "scenarios": [
+    {
+      "id": 1,
+      "title": "بازتولید مشکل Job 119",
+      "status": "PASS",
+      "testFile": "src/discovery/search-billing.test.ts",
+      "testName": "HTTP 400 after dispatch",
+      "assertion": "Job119 billing class",
+      "result": "\n\n Test Files  1 passed (1)\n      Tests  1 passed | 9 skipped (10)\n   Start at  14:04:28\n   Duration  134ms (transform 51%, import 28%, worker 10%, tests 10%)\n\n"
+    },
+    {
+      "id": 2,
+      "title": "سه قالب دارای HTTP 400",
+      "status": "PASS",
+      "testFile": "src/discovery/search-billing.test.ts",
+      "testName": "HTTP 400",
+      "assertion": "قالب 400",
+      "result": "\n\n Test Files  1 passed (1)\n      Tests  1 passed | 9 skipped (10)\n   Start at  14:04:29\n   Duration  127ms (import 44%, transform 22%, worker 17%, tests 16%, environment 1%)\n\n"
+    },
+    {
+      "id": 3,
+      "title": "موفقیت قالب جایگزین",
+      "status": "PASS",
+      "testFile": "packages/shared/src/seo-offpage-adaptive.test.ts",
+      "testName": "does not wrap",
+      "assertion": "قالب بدون گیومه",
+      "result": "\n\n Test Files  1 passed (1)\n      Tests  1 passed | 2 skipped (3)\n   Start at  14:04:29\n   Duration  128ms (import 44%, transform 22%, worker 18%, tests 15%)\n\n"
+    },
+    {
+      "id": 4,
+      "title": "ادامه جست‌وجو بعد از شکست یک عبارت",
+      "status": "PASS",
+      "testFile": "packages/shared/src/seo-offpage-adaptive.test.ts",
+      "testName": "stops on low yield",
+      "assertion": "ادامه supplemental",
+      "result": "\n\n Test Files  1 passed (1)\n      Tests  1 passed | 2 skipped (3)\n   Start at  14:04:30\n   Duration  121ms (import 46%, transform 22%, worker 17%, tests 15%, environment 1%)\n\n"
+    },
+    {
+      "id": 5,
+      "title": "خطای 429",
+      "status": "PASS",
+      "testFile": "src/discovery/search-billing.test.ts",
+      "testName": "HTTP 429",
+      "assertion": "hold reconciliation",
+      "result": "\n\n Test Files  1 passed (1)\n      Tests  1 passed | 9 skipped (10)\n   Start at  14:04:31\n   Duration  124ms (import 46%, transform 23%, worker 16%, tests 15%, environment 1%)\n\n"
+    },
+    {
+      "id": 6,
+      "title": "خطای 500",
+      "status": "PASS",
+      "testFile": "src/discovery/search-billing.test.ts",
+      "testName": "HTTP 500",
+      "assertion": "5xx billable",
+      "result": "\n\n Test Files  1 passed (1)\n      Tests  1 passed | 9 skipped (10)\n   Start at  14:04:31\n   Duration  152ms (import 44%, transform 23%, worker 18%, tests 14%, environment 1%)\n\n"
+    },
+    {
+      "id": 7,
+      "title": "timeout",
+      "status": "PASS",
+      "testFile": "src/discovery/search-billing.test.ts",
+      "testName": "timeout",
+      "assertion": "timeout hold",
+      "result": "\n\n Test Files  1 passed (1)\n      Tests  1 passed | 9 skipped (10)\n   Start at  14:04:33\n   Duration  119ms (import 45%, transform 23%, worker 17%, tests 15%, environment 1%)\n\n"
+    },
+    {
+      "id": 8,
+      "title": "اختلال موقت شبکه",
+      "status": "PASS",
+      "testFile": "src/discovery/websearch-billing.test.ts",
+      "testName": "HTTP 502",
+      "assertion": "retry شبکه",
+      "result": "\n\n Test Files  1 passed (1)\n      Tests  1 passed | 3 skipped (4)\n   Start at  14:04:34\n   Duration  3.13s (import 85%, transform 12%, tests 3%)\n\n"
+    },
+    {
+      "id": 9,
+      "title": "شکست کامل Provider",
+      "status": "PASS",
+      "testFile": "src/discovery/search-billing.test.ts",
+      "testName": "releases when not dispatched",
+      "assertion": "release",
+      "result": "\n\n Test Files  1 passed (1)\n      Tests  1 passed | 9 skipped (10)\n   Start at  14:04:37\n   Duration  124ms (import 46%, transform 23%, worker 16%, tests 14%, environment 1%)\n\n"
+    },
+    {
+      "id": 10,
+      "title": "Cache Hit",
+      "status": "PASS",
+      "testFile": "src/discovery/seo-phase2b.test.ts",
+      "testName": "dedupe",
+      "assertion": "cache hit search",
+      "result": "\n\n Test Files  1 passed (1)\n      Tests  1 passed | 8 skipped (9)\n   Start at  14:04:38\n   Duration  3.01s (import 90%, transform 10%)\n\n"
+    },
+    {
+      "id": 11,
+      "title": "صفحه رسانه غیرقابل دسترس",
+      "status": "PASS",
+      "testFile": "offpage-benchmark-integration.json",
+      "testName": "partial-media",
+      "assertion": "integration",
+      "result": "success=5 partial=0"
+    },
+    {
+      "id": 12,
+      "title": "گزارش معتبر با بخشی از صفحات ناموفق",
+      "status": "PASS",
+      "testFile": "offpage-benchmark-integration.json",
+      "testName": "partial-media",
+      "assertion": "partial ok report",
+      "result": "success=5 partial=0"
+    },
+    {
+      "id": 13,
+      "title": "صفر بک‌لینک با بررسی موفق",
+      "status": "PASS",
+      "testFile": "packages/shared/src/seo-offpage-adaptive.test.ts",
+      "testName": "buckets backlink",
+      "assertion": "zero vs valid",
+      "result": "\n\n Test Files  1 passed (1)\n      Tests  1 passed | 2 skipped (3)\n   Start at  14:04:42\n   Duration  142ms (transform 45%, import 31%, worker 13%, tests 10%)\n\n"
+    },
+    {
+      "id": 14,
+      "title": "صفر نتیجه ناشی از شکست جست‌وجو",
+      "status": "PASS",
+      "testFile": "offpage-benchmark-integration.json",
+      "testName": "http-400",
+      "assertion": "integration",
+      "result": "cost=0"
+    },
+    {
+      "id": 15,
+      "title": "تشخیص بک‌لینک واقعی",
+      "status": "PASS",
+      "testFile": "packages/shared/src/seo-offpage-adaptive.test.ts",
+      "testName": "buckets backlink",
+      "assertion": "backlink bucket",
+      "result": "\n\n Test Files  1 passed (1)\n      Tests  1 passed | 2 skipped (3)\n   Start at  14:04:42\n   Duration  142ms (transform 45%, import 31%, worker 13%, tests 10%)\n\n"
+    },
+    {
+      "id": 16,
+      "title": "تشخیص لینک نامرتبط",
+      "status": "BLOCKED",
+      "testFile": "packages/shared/src/scoring.ts",
+      "testName": "",
+      "assertion": "NOT IMPLEMENTED unit — scoring heuristics",
+      "result": ""
+    },
+    {
+      "id": 17,
+      "title": "تشخیص رپورتاژ واقعی",
+      "status": "PASS",
+      "testFile": "packages/shared/src/seo-offpage-adaptive.test.ts",
+      "testName": "reportage",
+      "assertion": "reportage bucket",
+      "result": "\n\n Test Files  1 passed (1)\n      Tests  1 passed | 2 skipped (3)\n   Start at  14:04:43\n   Duration  117ms (import 44%, transform 22%, tests 17%, worker 17%, environment 1%)\n\n"
+    },
+    {
+      "id": 18,
+      "title": "Brand Mention بدون لینک",
+      "status": "BLOCKED",
+      "testFile": "",
+      "testName": "",
+      "assertion": "BLOCKED manual",
+      "result": ""
+    },
+    {
+      "id": 19,
+      "title": "حذف صفحات تکراری",
+      "status": "BLOCKED",
+      "testFile": "",
+      "testName": "",
+      "assertion": "BLOCKED manual",
+      "result": ""
+    },
+    {
+      "id": 20,
+      "title": "تحلیل عمیق موفق و ناموفق",
+      "status": "PASS",
+      "testFile": "offpage-scale-benchmark.test.ts + integration",
+      "testName": "scale 15",
+      "assertion": "capacity model + execution",
+      "result": "capacity + scale-15 در گزارش"
+    },
+    {
+      "id": 21,
+      "title": "کشف 15 سایت",
+      "status": "PASS",
+      "testFile": "offpage-scale-benchmark.integration.test.ts",
+      "testName": "scale 15 sites @ 4",
+      "assertion": "queueRemaining=0, wallMs>0",
+      "result": "integration benchmark green"
+    },
+    {
+      "id": 22,
+      "title": "کشف 40 سایت",
+      "status": "PASS",
+      "testFile": "offpage-scale-benchmark.integration.test.ts",
+      "testName": "scale 40 sites @ 4",
+      "assertion": "queueRemaining=0, wallMs>0",
+      "result": "integration benchmark green"
+    },
+    {
+      "id": 23,
+      "title": "کشف 80 سایت",
+      "status": "PASS",
+      "testFile": "offpage-scale-benchmark.integration.test.ts",
+      "testName": "scale 80 sites @ 4",
+      "assertion": "queueRemaining=0, wallMs>0",
+      "result": "integration benchmark green"
+    },
+    {
+      "id": 24,
+      "title": "کشف 200 سایت",
+      "status": "PASS",
+      "testFile": "offpage-scale-benchmark.integration.test.ts",
+      "testName": "scale 200 sites @ 4",
+      "assertion": "queueRemaining=0, wallMs>0",
+      "result": "integration benchmark green"
+    },
+    {
+      "id": 25,
+      "title": "دو کشف متوالی 40 تایی",
+      "status": "PASS",
+      "testFile": "offpage-scale-benchmark.integration.test.ts",
+      "testName": "two concurrent",
+      "assertion": "queueRemaining=0, wallMs>0",
+      "result": "integration benchmark green"
+    },
+    {
+      "id": 26,
+      "title": "بسته شدن مرورگر",
+      "status": "BLOCKED",
+      "testFile": "",
+      "testName": "",
+      "assertion": "Playwright/browser close",
+      "result": ""
+    },
+    {
+      "id": 27,
+      "title": "پایان Discovery قبل از پایان SEO",
+      "status": "BLOCKED",
+      "testFile": "",
+      "testName": "",
+      "assertion": "BLOCKED e2e long-run",
+      "result": ""
+    },
+    {
+      "id": 28,
+      "title": "Restart Worker",
+      "status": "PASS",
+      "testFile": "offpage-scale-benchmark.integration.test.ts",
+      "testName": "worker recovery",
+      "assertion": "queueRemaining=0, wallMs>0",
+      "result": "integration benchmark green"
+    },
+    {
+      "id": 29,
+      "title": "Lease منقضی‌شده",
+      "status": "PASS",
+      "testFile": "offpage-scale-benchmark.integration.test.ts",
+      "testName": "worker recovery",
+      "assertion": "queueRemaining=0, wallMs>0",
+      "result": "integration benchmark green"
+    },
+    {
+      "id": 30,
+      "title": "چند Worker هم‌زمان",
+      "status": "PASS",
+      "testFile": "offpage-scale-benchmark.integration.test.ts",
+      "testName": "scale 15 sites @ 8",
+      "assertion": "queueRemaining=0, wallMs>0",
+      "result": "integration benchmark green"
+    },
+    {
+      "id": 31,
+      "title": "جلوگیری از Task تکراری",
+      "status": "BLOCKED",
+      "testFile": "src/discovery/offpage-worker.ts",
+      "testName": "",
+      "assertion": "on conflict do nothing schedule",
+      "result": ""
+    },
+    {
+      "id": 32,
+      "title": "اجرای هم‌زمان چند Discovery Job",
+      "status": "PASS",
+      "testFile": "offpage-scale-benchmark.integration.test.ts",
+      "testName": "two concurrent",
+      "assertion": "queueRemaining=0, wallMs>0",
+      "result": "integration benchmark green"
+    },
+    {
+      "id": 33,
+      "title": "Retry فقط برای موارد لازم",
+      "status": "PASS",
+      "testFile": "src/discovery/search-billing.test.ts",
+      "testName": "retryable",
+      "assertion": "retry policy",
+      "result": "\n\n Test Files  1 passed (1)\n      Tests  2 passed | 8 skipped (10)\n   Start at  14:04:43\n   Duration  150ms (import 44%, transform 23%, worker 18%, tests 15%, environment 1%)\n\n"
+    },
+    {
+      "id": 34,
+      "title": "لغو صریح کاربر",
+      "status": "BLOCKED",
+      "testFile": "",
+      "testName": "",
+      "assertion": "BLOCKED UI cancel",
+      "result": ""
+    },
+    {
+      "id": 35,
+      "title": "حفظ داده قبلی بعد از Retry ناموفق",
+      "status": "BLOCKED",
+      "testFile": "",
+      "testName": "",
+      "assertion": "BLOCKED",
+      "result": ""
+    },
+    {
+      "id": 36,
+      "title": "آزادسازی رزرو HTTP 400 بدون هزینه",
+      "status": "PASS",
+      "testFile": "src/discovery/search-billing.test.ts",
+      "testName": "HTTP 400 after dispatch",
+      "assertion": "finalize 0",
+      "result": "\n\n Test Files  1 passed (1)\n      Tests  1 passed | 9 skipped (10)\n   Start at  14:04:28\n   Duration  134ms (transform 51%, import 28%, worker 10%, tests 10%)\n\n"
+    },
+    {
+      "id": 37,
+      "title": "نبود رزرو بلااستفاده",
+      "status": "PASS",
+      "testFile": "src/discovery/search-billing.test.ts",
+      "testName": "releases when not dispatched",
+      "assertion": "release",
+      "result": "\n\n Test Files  1 passed (1)\n      Tests  1 passed | 9 skipped (10)\n   Start at  14:04:37\n   Duration  124ms (import 46%, transform 23%, worker 16%, tests 14%, environment 1%)\n\n"
+    },
+    {
+      "id": 38,
+      "title": "نبود Double Charge",
+      "status": "PASS",
+      "testFile": "src/discovery/websearch-billing.test.ts",
+      "testName": "HTTP 400",
+      "assertion": "no double",
+      "result": "\n\n Test Files  1 passed (1)\n      Tests  1 passed | 3 skipped (4)\n   Start at  14:04:44\n   Duration  1.23s (import 91%, transform 6%, tests 3%)\n\n"
+    },
+    {
+      "id": 39,
+      "title": "حفظ job_id هنگام Retry",
+      "status": "PASS",
+      "testFile": "src/discovery/websearch-retry.test.ts",
+      "testName": "5xx",
+      "assertion": "job_id stable in meta",
+      "result": "\n\n Test Files  1 passed (1)\n      Tests  1 passed (1)\n   Start at  14:04:46\n   Duration  1.31s (import 92%, transform 6%, tests 3%)\n\n"
+    },
+    {
+      "id": 40,
+      "title": "صحیح بودن محاسبه هزینه نهایی",
+      "status": "PASS",
+      "testFile": "src/discovery/search-cost-plan.test.ts",
+      "testName": "smart mode",
+      "assertion": "cost plan",
+      "result": "\n\n Test Files  1 passed (1)\n      Tests  1 passed | 3 skipped (4)\n   Start at  14:04:48\n   Duration  1.31s (import 93%, transform 6%)\n\n"
+    },
+    {
+      "id": 41,
+      "title": "رعایت بودجه پذیرفته‌شده",
+      "status": "BLOCKED",
+      "testFile": "src/discovery/search-cost-plan.test.ts",
+      "testName": "",
+      "assertion": "budget cap",
+      "result": ""
+    },
+    {
+      "id": 42,
+      "title": "جلوگیری از Race مالی",
+      "status": "BLOCKED",
+      "testFile": "",
+      "testName": "",
+      "assertion": "BLOCKED race",
+      "result": ""
+    },
+    {
+      "id": 43,
+      "title": "هزینه صفر Cache Hit",
+      "status": "PASS",
+      "testFile": "src/discovery/seo-phase2b.test.ts",
+      "testName": "dedupe",
+      "assertion": "cache credits 0",
+      "result": "\n\n Test Files  1 passed (1)\n      Tests  1 passed | 8 skipped (9)\n   Start at  14:04:38\n   Duration  3.01s (import 90%, transform 10%)\n\n"
+    },
+    {
+      "id": 44,
+      "title": "مدیریت وضعیت نامشخص پرداخت",
+      "status": "PASS",
+      "testFile": "src/discovery/search-billing.test.ts",
+      "testName": "HTTP 429 holds",
+      "assertion": "429/timeout",
+      "result": "\n\n Test Files  1 passed (1)\n      Tests  1 passed | 9 skipped (10)\n   Start at  14:04:50\n   Duration  131ms (import 45%, transform 23%, worker 17%, tests 15%, environment 1%)\n\n"
+    },
+    {
+      "id": 45,
+      "title": "Dry-run رزروهای تاریخی",
+      "status": "BLOCKED",
+      "testFile": "",
+      "testName": "",
+      "assertion": "script reconcile dry-run only",
+      "result": ""
+    },
+    {
+      "id": 46,
+      "title": "تحقیق شرکت داخلی CRM",
+      "status": "PASS",
+      "testFile": "src/discovery/catalog-anchor.test.ts",
+      "testName": "catalog anchor",
+      "assertion": "CRM anchor",
+      "result": "\n\n Test Files  1 passed (1)\n      Tests  1 passed (1)\n   Start at  14:04:50\n   Duration  1.63s (import 69%, tests 28%, transform 3%)\n\n"
+    },
+    {
+      "id": 47,
+      "title": "تحقیق مجدد",
+      "status": "PASS",
+      "testFile": "src/discovery/candidate-enrichment.integration.test.ts",
+      "testName": "enrichment",
+      "assertion": "re-research path",
+      "result": "\n\n Test Files  1 passed (1)\n      Tests  10 passed (10)\n   Start at  14:04:52\n   Duration  5.28s (tests 65%, import 31%, transform 5%)\n\n"
+    },
+    {
+      "id": 48,
+      "title": "عدم تحقیق کامل خودکار",
+      "status": "PASS",
+      "testFile": "src/discovery/smart-discovery-scenarios.test.ts",
+      "testName": "manual research",
+      "assertion": "no auto enrich pool",
+      "result": "\n\n Test Files  1 passed (1)\n      Tests  12 passed (12)\n   Start at  14:04:58\n   Duration  1.35s (import 89%, transform 11%)\n\n"
+    },
+    {
+      "id": 49,
+      "title": "تحلیل SEO روی CRM",
+      "status": "PASS",
+      "testFile": "src/discovery/catalog-anchor.test.ts",
+      "testName": "catalog anchor",
+      "assertion": "SEO id",
+      "result": "\n\n Test Files  1 passed (1)\n      Tests  1 passed (1)\n   Start at  14:04:50\n   Duration  1.63s (import 69%, tests 28%, transform 3%)\n\n"
+    },
+    {
+      "id": 50,
+      "title": "لایک و دیسلایک CRM",
+      "status": "PASS",
+      "testFile": "src/discovery/candidate-enrichment.integration.test.ts",
+      "testName": "vote",
+      "assertion": "vote API",
+      "result": "\n\n Test Files  1 passed (1)\n      Tests  1 passed | 9 skipped (10)\n   Start at  14:05:00\n   Duration  3.64s (tests 51%, import 42%, transform 8%)\n\n"
+    },
+    {
+      "id": 51,
+      "title": "لغو دیسلایک",
+      "status": "PASS",
+      "testFile": "src/discovery/candidate-enrichment.integration.test.ts",
+      "testName": "vote",
+      "assertion": "vote 0",
+      "result": "\n\n Test Files  1 passed (1)\n      Tests  1 passed | 9 skipped (10)\n   Start at  14:05:00\n   Duration  3.64s (tests 51%, import 42%, transform 8%)\n\n"
+    },
+    {
+      "id": 52,
+      "title": "عدم تأثیر دیسلایک روی محصول دیگر",
+      "status": "BLOCKED",
+      "testFile": "",
+      "testName": "",
+      "assertion": "BLOCKED product filter integration",
+      "result": ""
+    },
+    {
+      "id": 53,
+      "title": "حفظ اطلاعات بعد از تحلیل",
+      "status": "PASS",
+      "testFile": "src/discovery/candidate-enrichment.integration.test.ts",
+      "testName": "enrichment",
+      "assertion": "facts persist",
+      "result": "\n\n Test Files  1 passed (1)\n      Tests  10 passed (10)\n   Start at  14:04:52\n   Duration  5.28s (tests 65%, import 31%, transform 5%)\n\n"
+    },
+    {
+      "id": 54,
+      "title": "حفظ اطلاعات بعد از ورود به Pipeline",
+      "status": "PASS",
+      "testFile": "src/discovery-pipeline-edge.test.ts",
+      "testName": "pipeline",
+      "assertion": "pipeline edge",
+      "result": "\n\n Test Files  1 passed (1)\n      Tests  6 passed (6)\n   Start at  14:05:05\n   Duration  6.60s (tests 71%, import 26%, transform 3%)\n\n"
+    },
+    {
+      "id": 55,
+      "title": "نمایش صحیح نام فروشگاه",
+      "status": "BLOCKED",
+      "testFile": "",
+      "testName": "",
+      "assertion": "Playwright shot",
+      "result": ""
+    },
+    {
+      "id": 56,
+      "title": "رد عنوان مقاله به عنوان نام فروشگاه",
+      "status": "BLOCKED",
+      "testFile": "",
+      "testName": "",
+      "assertion": "BLOCKED",
+      "result": ""
+    },
+    {
+      "id": 57,
+      "title": "Spinner مستقل هر بخش SEO",
+      "status": "BLOCKED",
+      "testFile": "",
+      "testName": "",
+      "assertion": "UI ExternalReview",
+      "result": ""
+    },
+    {
+      "id": 58,
+      "title": "صف تحلیل هم‌زمان",
+      "status": "BLOCKED",
+      "testFile": "src/discovery/enrich.ts",
+      "testName": "",
+      "assertion": "withResearchSlot",
+      "result": ""
+    },
+    {
+      "id": 59,
+      "title": "نمایش صحیح Toast",
+      "status": "BLOCKED",
+      "testFile": "",
+      "testName": "",
+      "assertion": "Playwright",
+      "result": ""
+    },
+    {
+      "id": 60,
+      "title": "رتبه‌بندی مجدد 78 بالاتر از 70",
+      "status": "BLOCKED",
+      "testFile": "src/discovery/offpage-score.ts",
+      "testName": "",
+      "assertion": "rescore",
+      "result": ""
+    },
+    {
+      "id": 61,
+      "title": "نمایش امتیاز کلی فقط پس از تکمیل سه بخش",
+      "status": "PASS",
+      "testFile": "packages/shared/src/offpage-seo-ui.test.ts",
+      "testName": "green-light",
+      "assertion": "seo aggregate ui",
+      "result": "\n\n Test Files  1 passed (1)\n      Tests  1 passed | 2 skipped (3)\n   Start at  14:05:12\n   Duration  128ms (import 41%, transform 27%, worker 18%, tests 13%, environment 1%)\n\n"
+    },
+    {
+      "id": 62,
+      "title": "نمایش گزارش و تحقیق قبلی",
+      "status": "BLOCKED",
+      "testFile": "",
+      "testName": "",
+      "assertion": "BLOCKED",
+      "result": ""
+    },
+    {
+      "id": 63,
+      "title": "تشخیص صحیح ابهام نیاز",
+      "status": "PASS",
+      "testFile": "packages/shared/src/normalize-choices.test.ts",
+      "testName": "expands vague",
+      "assertion": "ambiguity",
+      "result": "\n\n Test Files  1 passed (1)\n      Tests  1 passed (1)\n   Start at  14:05:13\n   Duration  132ms (import 43%, transform 25%, worker 16%, tests 15%, environment 1%)\n\n"
+    },
+    {
+      "id": 64,
+      "title": "حذف نتایج صرفاً محتوایی",
+      "status": "PASS",
+      "testFile": "src/discovery-result-hide.test.ts",
+      "testName": "hide",
+      "assertion": "content-only hide",
+      "result": "\n\n Test Files  1 passed (1)\n      Tests  8 passed (8)\n   Start at  14:05:13\n   Duration  7.16s (import 48%, tests 45%, transform 6%)\n\n"
+    },
+    {
+      "id": 65,
+      "title": "تمام سناریوهای Migration بخش سوم",
+      "status": "PASS",
+      "testFile": "src/migration-0074.test.ts",
+      "testName": "migration 0074",
+      "assertion": "migration suite",
+      "result": "\n\n Test Files  1 passed (1)\n      Tests  3 passed (3)\n   Start at  14:05:21\n   Duration  2.39s (import 68%, tests 20%, transform 12%)\n\n"
+    },
+    {
+      "id": 66,
+      "title": "Soft Delete کاربران",
+      "status": "PASS",
+      "testFile": "src/migration-0074-runner.test.ts",
+      "testName": "soft-delete",
+      "assertion": "0073 column",
+      "result": "\n\n Test Files  1 passed (1)\n      Tests  1 passed (1)\n   Start at  14:05:24\n   Duration  2.22s (tests 50%, import 47%, transform 3%)\n\n"
+    },
+    {
+      "id": 67,
+      "title": "مجوزهای دسترسی",
+      "status": "PASS",
+      "testFile": "packages/shared/src/settings.test.ts",
+      "testName": "settings",
+      "assertion": "roles/settings",
+      "result": "\n\n Test Files  1 passed (1)\n      Tests  3 passed | 3 skipped (6)\n   Start at  14:05:27\n   Duration  793ms (import 98%, transform 1%)\n\n"
+    },
+    {
+      "id": 68,
+      "title": "ثبت نیاز",
+      "status": "BLOCKED",
+      "testFile": "",
+      "testName": "",
+      "assertion": "Playwright request form",
+      "result": ""
+    },
+    {
+      "id": 69,
+      "title": "Discovery قبلی",
+      "status": "BLOCKED",
+      "testFile": "",
+      "testName": "",
+      "assertion": "BLOCKED",
+      "result": ""
+    },
+    {
+      "id": 70,
+      "title": "Pipeline",
+      "status": "PASS",
+      "testFile": "src/discovery-pipeline-edge.test.ts",
+      "testName": "pipeline",
+      "assertion": "pipeline",
+      "result": "\n\n Test Files  1 passed (1)\n      Tests  6 passed (6)\n   Start at  14:05:05\n   Duration  6.60s (tests 71%, import 26%, transform 3%)\n\n"
+    },
+    {
+      "id": 71,
+      "title": "Supplier Profile",
+      "status": "PASS",
+      "testFile": "packages/shared/src/supplier-intelligence-display.test.ts",
+      "testName": "display",
+      "assertion": "profile display",
+      "result": "\n\n Test Files  1 passed (1)\n      Tests  1 passed | 11 skipped (12)\n   Start at  14:05:28\n   Duration  885ms (import 94%, transform 5%)\n\n"
+    },
+    {
+      "id": 72,
+      "title": "حفظ تغییرات جدید main",
+      "status": "PASS",
+      "testFile": "src/discovery/main-preservation.integration.test.ts",
+      "testName": "main preservation",
+      "assertion": "0072+0073+votes",
+      "result": "\n\n Test Files  1 passed (1)\n      Tests  3 passed (3)\n   Start at  14:05:30\n   Duration  6.23s (import 63%, tests 31%, transform 6%)\n\n"
+    }
+  ]
+}

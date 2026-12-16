@@ -1,0 +1,24 @@
+{
+  "at": "2026-12-16T10:16:41.645Z",
+  "runs": [
+    {
+      "label": "http-400",
+      "sites": 3,
+      "workers": 4,
+      "recordsCreated": 3,
+      "tasksProcessed": 6,
+      "success": 0,
+      "partial": 0,
+      "failed": 3,
+      "recovered": 0,
+      "retries": 0,
+      "duplicateOps": 0,
+      "orphanReservations": 0,
+      "maxConcurrency": 1,
+      "wallMs": 48837,
+      "mockProviderRequests": 9,
+      "computedCostUsd": 0,
+      "queueRemaining": 0
+    }
+  ]
+}
