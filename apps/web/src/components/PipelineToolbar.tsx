@@ -39,26 +39,26 @@ export function PipelineToolbar(p: Props) {
   const clearAll = () => { p.onOwner(""); p.onRequest(null); };
 
   return (
-    <div className="flex flex-wrap items-center gap-2">
-      <div className="flex rounded-full border border-navy/12 bg-panel p-0.5" role="group" aria-label="نحوهٔ نمایش">
+    <div className="relative flex min-h-10 flex-wrap items-center gap-x-2 gap-y-1 py-0.5">
+      <div className="flex shrink-0 rounded-xl border border-navy/12 bg-panel/70 p-0.5" role="group" aria-label="نحوهٔ نمایش">
         {VIEWS.map(([id, label, Icon]) => (
           <button key={id} onClick={() => p.onView(id)} aria-pressed={p.view === id}
-            className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[11.5px] font-extrabold transition ${p.view === id ? "bg-vio text-ink" : "text-mist hover:text-navy"}`}><Icon size={13} /> {label}</button>
+            className={`flex h-8 items-center gap-1 rounded-lg px-2 text-[11.5px] font-extrabold transition sm:px-2.5 ${p.view === id ? "bg-vio text-ink" : "text-mist hover:bg-surface/70 hover:text-navy"}`}><Icon size={13} /> {label}</button>
         ))}
       </div>
 
-      <span className="mx-0.5 hidden h-5 w-px bg-navy/12 sm:block" aria-hidden />
+      <span className="hidden h-4 w-px bg-navy/12 sm:block" aria-hidden />
 
-      <div ref={box} className="relative">
+      <div ref={box} className="shrink-0 sm:relative">
         <button onClick={() => setOpen((o) => !o)} aria-haspopup="dialog" aria-expanded={open}
-          className={`flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-[11.5px] font-extrabold transition ${count ? "border-vio/50 bg-vio/10 text-vio" : "border-navy/12 bg-panel text-navy/80 hover:border-navy/25"}`}>
+          className={`flex h-9 items-center gap-1.5 rounded-lg px-2 text-[11.5px] font-extrabold transition ${count || open ? "bg-vio/10 text-vio" : "text-mist hover:bg-surface/70 hover:text-navy"}`}>
           <ListFilter size={13} /> فیلترها
           {count > 0 && <span className="grid size-4.5 place-items-center rounded-full bg-vio text-[9.5px] font-black text-ink">{faNum(count)}</span>}
         </button>
         <AnimatePresence>
           {open && (
             <motion.div role="dialog" aria-label="فیلترها" initial={{ opacity: 0, y: 6, scale: 0.98 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 6, scale: 0.98 }} transition={{ duration: 0.12 }}
-              className="popover absolute start-0 top-full z-40 mt-2 w-[330px] max-w-[calc(100vw-2rem)] rounded-2xl p-3">
+              className="popover absolute start-0 top-full z-40 mt-1.5 w-[330px] max-w-full rounded-2xl p-3 sm:max-w-[calc(100vw-2rem)]">
               <div className="mb-2.5 flex items-center justify-between px-1">
                 <h3 className="text-[12.5px] font-black text-navy-deep">فیلترها</h3>
                 {count > 0 && <button onClick={clearAll} className="text-[11px] font-extrabold text-rose-deep hover:underline">پاک‌کردن همه</button>}
@@ -83,12 +83,12 @@ export function PipelineToolbar(p: Props) {
       </div>
 
       {p.owners.length > 0 && <button onClick={() => p.onOwner(meMode ? "" : p.meId)} aria-pressed={meMode}
-        className={`flex items-center gap-1.5 rounded-full border py-1 pe-3 ps-1 text-[11.5px] font-extrabold transition ${meMode ? "border-vio/50 bg-vio/10 text-vio" : "border-navy/12 bg-panel text-navy/80 hover:border-navy/25"}`}>
-        <Avatar name={p.meName} color={colorFor(p.meName)} size={22} /> حالت من
+        className={`flex h-9 shrink-0 items-center gap-1.5 rounded-lg pe-2 ps-1 text-[11.5px] font-extrabold transition ${meMode ? "bg-vio/10 text-vio" : "text-mist hover:bg-surface/70 hover:text-navy"}`}>
+        <Avatar name={p.meName} color={colorFor(p.meName)} size={20} /> حالت من
       </button>}
       {count > 0 && (
         <HoverTip text="پاک‌کردن فیلترها">
-          <button type="button" onClick={clearAll} aria-label="پاک‌کردن فیلترها" className="grid size-8 shrink-0 place-items-center rounded-full border border-navy/12 bg-panel text-mist transition hover:border-rose-soft/50 hover:text-rose-deep"><X size={14} /></button>
+          <button type="button" onClick={clearAll} aria-label="پاک‌کردن فیلترها" className="grid size-8 shrink-0 place-items-center rounded-lg text-mist transition hover:bg-rose-soft/10 hover:text-rose-deep"><X size={14} /></button>
         </HoverTip>
       )}
 
@@ -107,9 +107,9 @@ function Chip({ on, onClick, children }: { on: boolean; onClick: () => void; chi
 
 function Removable({ label, onRemove, what, icon }: { label: string; onRemove: () => void; what: string; icon?: React.ReactNode }) {
   return (
-    <span className="flex max-w-[260px] items-center gap-1.5 rounded-full bg-vio/10 py-1 ps-3 pe-1.5 text-[11px] font-extrabold text-vio">
+    <span className="flex h-8 min-w-0 max-w-[min(260px,100%)] items-center gap-1.5 rounded-lg bg-vio/10 ps-2 pe-1 text-[11px] font-extrabold text-vio">
       {icon}<span className="truncate">{label}</span>
-      <button onClick={onRemove} aria-label={`برداشتن فیلتر ${what}`} className="grid size-5 place-items-center rounded-full transition hover:bg-vio/20"><X size={11} /></button>
+      <button onClick={onRemove} aria-label={`برداشتن فیلتر ${what}`} className="grid size-5 shrink-0 place-items-center rounded-md transition hover:bg-vio/20"><X size={11} /></button>
     </span>
   );
 }

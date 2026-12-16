@@ -335,8 +335,8 @@ export default function Pipeline() {
   };
 
   return (
-    <div className="space-y-4">
-      <section className="glass rounded-3xl px-5 py-3.5">
+    <div className="space-y-2">
+      <section aria-label="نوار ابزار پایپ‌لاین" className="relative z-20">
         <PipelineToolbar view={view} onView={setView} meId={me.id} meName={me.name} owners={board.data?.owners ?? []}
           ownerId={ownerId} onOwner={setOwnerId} requests={reqOptions} requestId={requestId} onRequest={setRequestId} />
       </section>
@@ -353,7 +353,7 @@ export default function Pipeline() {
 
       {cols && view === "board" && (
         <div className="relative">
-          <div tabIndex={0} role="region" aria-label="ستون‌های کانبان (با کلیدهای جهت اسکرول می‌شود)" className="scroll-thin -mx-4 flex h-[calc(100dvh-200px)] min-h-[420px] snap-x snap-mandatory gap-3 overflow-x-auto px-4 pb-2 sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8 scroll-px-4 sm:scroll-px-6 lg:scroll-px-8">
+          <div tabIndex={0} role="region" aria-label="ستون‌های کانبان (با کلیدهای جهت اسکرول می‌شود)" className="scroll-thin -mx-4 flex h-[calc(100dvh-200px)] min-h-[420px] sm:h-[calc(100dvh-168px)] snap-x snap-mandatory gap-3 overflow-x-auto px-4 pb-2 sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8 scroll-px-4 sm:scroll-px-6 lg:scroll-px-8">
             {STAGES.map((stage) => {
               const col = cols[stage.id];
               const isOver = overStage === stage.id;

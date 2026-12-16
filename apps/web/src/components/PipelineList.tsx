@@ -76,7 +76,7 @@ export function PipelineList({ cols, onOpen, onMove }: { cols: BoardDto["columns
         <span className="ms-auto text-[11px] font-bold text-mist">{faNum(rows.length)} سرنخ</span>
       </div>
 
-      <div className="scroll-thin max-h-[calc(100dvh-250px)] min-h-[320px] overflow-auto">
+      <div className="scroll-thin max-h-[calc(100dvh-250px)] min-h-[320px] sm:max-h-[calc(100dvh-218px)] overflow-auto">
         <table className="w-full min-w-[980px] border-separate border-spacing-0 text-[12px]">
           <thead className="sticky top-0 z-10 bg-panel">
             <tr className="border-b border-navy/8">
