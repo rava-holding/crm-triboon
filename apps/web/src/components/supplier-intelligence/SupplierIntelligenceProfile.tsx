@@ -482,6 +482,7 @@ export function SeoTab({ web, requestId }: { web: WebCandidateView; requestId?: 
         const { title, hint, icon: Icon } = PARTS[part];
         const external = part === "off_page" && (linksEvident || offpageExternalSeoSettled(web.seoFacts, state)) && !retryParts(state, web.seoFacts).includes(part);
         const offUi = part === "off_page" ? offpageSeoUiState(web.seoFacts, web.seoNote) : null;
+        const opsTail = part === "off_page" && (!!web.openPageScore?.value || state.open_page_score?.status === "done");
         const results = external ? [{ status: "done" as const, error: undefined }]
           : enrichmentSectionsForSeoParts([part]).map((id) => state[id]);
         const completed = results.filter((r) => r?.status === "done" || (r?.status === "skipped" && r.fromCache)).length;
@@ -544,12 +545,19 @@ export function SeoTab({ web, requestId }: { web: WebCandidateView; requestId?: 
                         </p>
                       )}
                       <OffpageReportExtras facts={web.seoFacts} domain={web.domain} brand={web.name} />
+                      {opsTail && <OpsOffpageTail field={web.openPageScore} />}
                     </div>
                   )}
-                  {state.open_page_score?.status === "done" && <OpenPageScorePanel field={web.openPageScore} autoOnly />}
-                  {state.open_page_score?.status === "done" && !!web.openPageScore?.value?.history?.length && <OpsHistoryChart history={web.openPageScore.value.history} />}
+                  {opsTail && !(web.seoFacts?.scan || external || state.backlink_evidence?.status === "done") && (
+                    <OpsOffpageTail field={web.openPageScore} />
+                  )}
                 </>}
               </CollapsibleBlock>
+              </div>
+            )}
+            {opsTail && !done && (
+              <div className="mt-3">
+                <OpsOffpageTail field={web.openPageScore} />
               </div>
             )}
           </section>
@@ -579,6 +587,16 @@ export function SeoTab({ web, requestId }: { web: WebCandidateView; requestId?: 
           ) : null}
         </ProfileSection>
       ) : null}
+    </div>
+  );
+}
+
+function OpsOffpageTail({ field }: { field?: WebCandidateView["openPageScore"] }) {
+  const history = field?.value?.history;
+  return (
+    <div className="space-y-3 border-t border-navy/8 pt-3">
+      <OpenPageScorePanel field={field} autoOnly />
+      {history?.length ? <OpsHistoryChart history={history} /> : null}
     </div>
   );
 }
