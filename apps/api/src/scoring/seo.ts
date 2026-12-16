@@ -19,6 +19,7 @@ import {
   bucketOffpageEvidence,
   createOffpageAdaptiveState,
   nextAdaptiveQuery,
+  offpageScanLimits,
   planInitialOffpageQueries,
   planSupplementalOffpageQueries,
   recordOffpageHits,
@@ -50,8 +51,21 @@ const TTL = 30 * 86_400_000;
 /** کش حافظه برای خطای موقت جست‌وجو (فاز ۵)؛ در DB ذخیره نمی‌شود */
 const ERROR_TTL = 60 * 60 * 1000;
 const QUERY_HIT_TTL = 10 * 60 * 1000;
-const MAX_PAGES = 8;
 const SEARCH_LIMIT = 10;
+const PAGE_READ_CONCURRENCY = 4;
+
+async function mapPool<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  const out: R[] = new Array(items.length);
+  let cursor = 0;
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (cursor < items.length) {
+      const idx = cursor++;
+      out[idx] = await fn(items[idx]!);
+    }
+  });
+  await Promise.all(workers);
+  return out;
+}
 const RETRY_DELAY_MS = process.env.NODE_ENV === "test" ? 5 : 1500;
 const CONCURRENCY = 3;
 const CONCURRENCY_PHASE5 = 2;
@@ -315,6 +329,7 @@ export async function checkSeoActivity(deps: AppDeps, rawDomain: string | null, 
   }
 
   const serperT0 = Date.now();
+  const limits = offpageScanLimits(!!meta.deep);
   const queries = planInitialOffpageQueries(domain, name || label);
   const adaptiveState = phase5 ? createOffpageAdaptiveState() : null;
   const usedQueries = new Set(queries);
@@ -340,8 +355,8 @@ export async function checkSeoActivity(deps: AppDeps, rawDomain: string | null, 
   }
   if (phase5 && adaptiveState && found.ok) {
     recordOffpageHits(adaptiveState, found.hits);
-    const budget = { maxQueries: queries.length + 4, queriesUsed: queries.length, minYieldPerQuery: 1 };
-    const supplemental = planSupplementalOffpageQueries(domain, name || label);
+    const budget = { maxQueries: queries.length + limits.extraQueries, queriesUsed: queries.length, minYieldPerQuery: 1 };
+    const supplemental = planSupplementalOffpageQueries(domain, name || label, undefined, limits.extraQueries);
     while (!shouldStopAdaptiveOffpage(budget, adaptiveState, adaptiveState.seenHosts.size)) {
       const q = nextAdaptiveQuery(domain, name, supplemental, usedQueries);
       if (!q) break;
@@ -387,54 +402,65 @@ export async function checkSeoActivity(deps: AppDeps, rawDomain: string | null, 
     byHost.set(host, group);
   }
   const pageEntries = [...byHost.values()].flatMap((group) => group.map((hit, rank) => ({ hit, rank })))
-    .sort((a, b) => a.rank - b.rank).slice(0, MAX_PAGES);
-  const verified = new Set<string>();
-  let failedReads = 0, readable = 0;
-  const samples: NonNullable<SeoFacts["samples"]> = [];
-  const followedHosts: string[] = [];
-  const inferred: string[] = [];
-  let referring = 0, reportage = 0, followed = 0;
-  for (const { hit: h } of pageEntries) {
-    if (signal?.aborted) break;
-    let host = editorialHost(h.link, domain)!;
-    if (verified.has(host)) continue;
-    try {
-      const read = () => safeFetch(h.link, { timeoutMs: 8000, maxBytes: 600_000, accept: "text/html", signal });
-      let page = await read().catch(() => null);
-      if (initial && !signal?.aborted && (!page || page.status >= 500 || page.status === 408)) {
-        await sleep(RETRY_DELAY_MS);
-        if (signal?.aborted) break;
-        page = await read();
-      }
-      if (!page) { failedReads++; continue; }
-      const finalHost = editorialHost(page.url, domain);
-      if (!finalHost || verified.has(finalHost)) continue;
-      host = finalHost;
-      if (page.status !== 200 || !page.text.trim() || (page.contentType && !/html|text\/plain/i.test(page.contentType))) {
-        failedReads++;
-        if (phase5) inferred.push(`صفحهٔ ${host} پاسخ ${page.status} داد؛ در نتایج جست‌وجو بود`);
-        continue;
-      }
-      readable++;
-      const a = phase5
-        ? analyzeLinkingPage(page.text, page.url, domain, { serpTitle: h.title, strictPageSignals: true })
-        : analyzeLinkingPage(page.text, page.url, domain, h.title);
-      if (!a.linked) {
-        if (phase5) inferred.push(`در ${host} لینک به دامنه در متن اصلی تأیید نشد (عنوان جست‌وجو: ${h.title.slice(0, 80)})`);
-        continue;
-      }
-      verified.add(host);
-      referring++;
-      if (a.rel === "followed") { followed++; followedHosts.push(host); }
-      if (a.reportage) reportage++;
-      if (samples.length < 5) {
+    .sort((a, b) => a.rank - b.rank).slice(0, limits.maxPages);
+  const hostPlans: { host: string; hits: WebHit[] }[] = [];
+  const hostAt = new Map<string, number>();
+  for (const { hit } of pageEntries) {
+    const host = editorialHost(hit.link, domain);
+    if (!host) continue;
+    let at = hostAt.get(host);
+    if (at == null) {
+      at = hostPlans.length;
+      hostAt.set(host, at);
+      hostPlans.push({ host, hits: [] });
+    }
+    hostPlans[at]!.hits.push(hit);
+  }
+  type HostScan = {
+    failedReads: number;
+    readable: number;
+    inferred: string[];
+    sample?: NonNullable<SeoFacts["samples"]>[number];
+    followed: boolean;
+    reportage: boolean;
+  };
+  const scanned = await mapPool(hostPlans, PAGE_READ_CONCURRENCY, async (plan): Promise<HostScan> => {
+    const out: HostScan = { failedReads: 0, readable: 0, inferred: [], followed: false, reportage: false };
+    for (const h of plan.hits) {
+      if (signal?.aborted) break;
+      let host = plan.host;
+      try {
+        const read = () => safeFetch(h.link, { timeoutMs: 8000, maxBytes: 600_000, accept: "text/html", signal });
+        let page = await read().catch(() => null);
+        if (initial && !signal?.aborted && (!page || page.status >= 500 || page.status === 408)) {
+          await sleep(RETRY_DELAY_MS);
+          if (signal?.aborted) break;
+          page = await read().catch(() => null);
+        }
+        if (!page) { out.failedReads++; continue; }
+        const finalHost = editorialHost(page.url, domain);
+        if (!finalHost) continue;
+        host = finalHost;
+        if (page.status !== 200 || !page.text.trim() || (page.contentType && !/html|text\/plain/i.test(page.contentType))) {
+          out.failedReads++;
+          if (phase5) out.inferred.push(`صفحهٔ ${host} پاسخ ${page.status} داد؛ در نتایج جست‌وجو بود`);
+          continue;
+        }
+        out.readable++;
+        const a = phase5
+          ? analyzeLinkingPage(page.text, page.url, domain, { serpTitle: h.title, strictPageSignals: true })
+          : analyzeLinkingPage(page.text, page.url, domain, h.title);
+        if (!a.linked) {
+          if (phase5) out.inferred.push(`در ${host} لینک به دامنه در متن اصلی تأیید نشد (عنوان جست‌وجو: ${h.title.slice(0, 80)})`);
+          continue;
+        }
         const verifiedAt = new Date().toISOString();
         const { title: pageTitle } = pageHeadings(page.text);
         let safeTarget: string | undefined;
         if (a.targetUrl) {
           try { safeTarget = sanitizeEvidenceUrl(new URL(a.targetUrl, page.url).href); } catch { safeTarget = undefined; }
         }
-        const row: NonNullable<SeoFacts["samples"]>[0] = {
+        const row: NonNullable<SeoFacts["samples"]>[number] = {
           host,
           url: sanitizeEvidenceUrl(page.url),
           type: a.reportage ? "reportage" : "link",
@@ -451,12 +477,31 @@ export async function checkSeoActivity(deps: AppDeps, rawDomain: string | null, 
         row.mediaType = inferMediaType(page.url, pageTitle ?? "");
         row.activity = a.reportage ? "reportage" : "backlink";
         row.documented = true;
-        samples.push(row);
+        out.sample = row;
+        out.followed = a.rel === "followed";
+        out.reportage = !!a.reportage;
+        break;
+      } catch {
+        out.failedReads++;
+        if (phase5) out.inferred.push(`خواندن صفحهٔ ${host} ناموفق بود`);
       }
-    } catch {
-      failedReads++;
-      if (phase5) inferred.push(`خواندن صفحهٔ ${host} ناموفق بود`);
     }
+    return out;
+  });
+  let failedReads = 0, readable = 0;
+  const samples: NonNullable<SeoFacts["samples"]> = [];
+  const followedHosts: string[] = [];
+  const inferred: string[] = [];
+  let referring = 0, reportage = 0, followed = 0;
+  for (const row of scanned) {
+    failedReads += row.failedReads;
+    readable += row.readable;
+    inferred.push(...row.inferred);
+    if (!row.sample) continue;
+    referring++;
+    if (row.followed) { followed++; followedHosts.push(row.sample.host); }
+    if (row.reportage) reportage++;
+    if (samples.length < limits.maxSamples) samples.push(row.sample);
   }
   if (signal?.aborted || (!readable && failedReads)) {
     return { facts: null, status: "error", transient: true, reason: signal?.aborted
@@ -503,7 +548,7 @@ export async function checkSeoActivity(deps: AppDeps, rawDomain: string | null, 
       ...coveragePayload,
       partial: coveragePartial,
       deep: !!meta.deep,
-      truncated: pageEntries.length >= MAX_PAGES,
+      truncated: pageEntries.length >= limits.maxPages,
     },
     referringHosts: referring,
     reportageHosts: reportage,

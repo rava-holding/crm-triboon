@@ -634,7 +634,7 @@ function BacklinkBlock({ web, compact }: { web: WebCandidateView; compact?: bool
       )}
       {samples.length > 0 && (
         <ul className="space-y-2">
-          {samples.map((s) => (
+          {[...samples].sort((a, b) => Number(b.type === "reportage") - Number(a.type === "reportage")).map((s) => (
             <li key={`${s.host}:${s.url}`} className="rounded-xl bg-surface/70 px-3 py-2.5">
               <div className="flex flex-wrap items-center gap-1.5">
                 <span className="font-extrabold text-navy-deep">{s.host}</span>
@@ -650,6 +650,7 @@ function BacklinkBlock({ web, compact }: { web: WebCandidateView; compact?: bool
                 })()}
               </a>
               {!compact && (s.anchorText != null && s.anchorText !== "") && <p className="mt-1 text-[11.5px] leading-5 text-mist">لنگر: {s.anchorText}</p>}
+              {!compact && s.publicationDate && <p className="text-[11px] leading-5 text-mist">انتشار: {s.publicationDate}</p>}
             </li>
           ))}
         </ul>

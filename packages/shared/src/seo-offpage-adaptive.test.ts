@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   bucketOffpageEvidence,
   createOffpageAdaptiveState,
+  offpageScanLimits,
   planInitialOffpageQueries,
   planSupplementalOffpageQueries,
   recordOffpageHits,
@@ -15,7 +16,18 @@ describe("offpage adaptive", () => {
     expect(q[0]).toContain("technolife.com");
     expect(q[0]).toContain("-site:technolife.com");
     const sup = planSupplementalOffpageQueries("technolife.com", "تکنولایف");
+    expect(sup).toHaveLength(4);
     expect(sup.every((line) => !/"[a-z0-9.-]+\.[a-z]{2,}"/i.test(line))).toBe(true);
+    const deep = planSupplementalOffpageQueries("technolife.com", "تکنولایف", undefined, 7);
+    expect(deep.length).toBeGreaterThan(sup.length);
+    expect(deep.length).toBeLessThanOrEqual(7);
+  });
+
+  it("deep scan allows more pages and the ten-query budget", () => {
+    expect(offpageScanLimits(false)).toEqual({ maxPages: 8, maxSamples: 5, extraQueries: 4 });
+    const deep = offpageScanLimits(true);
+    expect(deep.maxPages).toBeGreaterThan(8);
+    expect(planInitialOffpageQueries("a.com", "برند").length + deep.extraQueries).toBe(10);
   });
 
   it("stops on low yield", () => {

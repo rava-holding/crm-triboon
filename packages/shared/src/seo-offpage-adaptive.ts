@@ -39,7 +39,14 @@ export function planInitialOffpageQueries(domain: string, brand: string): string
   return [...new Set(out)];
 }
 
-export function planSupplementalOffpageQueries(domain: string, brand: string, activityHint?: string): string[] {
+/** سقف جست‌وجو و صفحه: کشف معمولی سبک می‌ماند؛ به‌روزرسانی شواهد (deep) تا ۱۰ پرسش. */
+export function offpageScanLimits(deep: boolean): { maxPages: number; maxSamples: number; extraQueries: number } {
+  return deep
+    ? { maxPages: 12, maxSamples: 8, extraQueries: 7 }
+    : { maxPages: 8, maxSamples: 5, extraQueries: 4 };
+}
+
+export function planSupplementalOffpageQueries(domain: string, brand: string, activityHint?: string, limit = 4): string[] {
   const name = brand.replace(/["']/g, "").trim().slice(0, 40);
   const act = (activityHint ?? "").trim().slice(0, 40);
   const ex = excludeSite(domain);
@@ -51,7 +58,11 @@ export function planSupplementalOffpageQueries(domain: string, brand: string, ac
   out.push(clipQuery(`${domain} inurl:pr ${ex}`));
   if (name) out.push(clipQuery(`${name} آگهی ${ex}`));
   if (act) out.push(clipQuery(`${name || domain} ${act} ${ex}`));
-  return [...new Set(out)].slice(0, 4);
+  out.push(clipQuery(`${domain} بک‌لینک ${ex}`));
+  if (name && name !== domain) out.push(clipQuery(`${name} بک‌لینک ${ex}`));
+  out.push(clipQuery(`${domain} اسپانسر ${ex}`));
+  const cap = Number.isFinite(limit) ? Math.max(1, Math.min(8, limit)) : 4;
+  return [...new Set(out)].slice(0, cap);
 }
 
 export function createOffpageAdaptiveState(): OffpageAdaptiveState {
