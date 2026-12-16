@@ -23,6 +23,9 @@ export function mergeSeoAnalysisForSections(
     base.internal = next.internal;
     base.technologies = next.technologies;
     base.multiPage = next.multiPage;
+    if (next.onPageProviders) base.onPageProviders = next.onPageProviders;
+    if (next.onPageEnhance) base.onPageEnhance = next.onPageEnhance;
+    if (next.onPageScoreDetail) base.onPageScoreDetail = next.onPageScoreDetail;
   }
   if (wantTech && reportSectionOk(next, "technical")) base.technical = next.technical;
   if (wantGoogle && reportSectionOk(next, "google")) base.google = next.google;

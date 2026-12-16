@@ -1,4 +1,4 @@
-import type { SeoAnalysisReport, SeoField } from "./seo-analysis";
+import type { SeoAnalysisInternal, SeoAnalysisReport, SeoField } from "./seo-analysis";
 import type { SeoDiscoveryScoreWeights } from "./seo-discovery-score-config";
 import { DEFAULT_SEO_DISCOVERY_SCORE_WEIGHTS } from "./seo-discovery-score-config";
 import { faNum } from "./format";
@@ -92,17 +92,26 @@ function weightedAvg(parts: { key: string; weight: number; value: number | null 
   return { score: clamp100(score), weightsUsed };
 }
 
-export function scoreInternal(report: SeoAnalysisReport): number | null {
-  if (!report.internal) return null;
-  const t = report.internal.title;
-  const d = report.internal.metaDescription;
-  const h = report.internal.headings?.value;
+function normPageUrl(u: string): string {
+  try {
+    const x = new URL(u);
+    return `${x.origin}${x.pathname.replace(/\/+$/, "") || "/"}`;
+  } catch {
+    return u;
+  }
+}
+
+/** امتیاز On-page یک صفحه از عنوان، متا و تیترها */
+export function scoreInternalPage(internal: SeoAnalysisInternal): number | null {
+  const t = internal.title;
+  const d = internal.metaDescription;
+  const h = internal.headings?.value;
   if (!fieldUsable(t) && !fieldUsable(d) && !h) return null;
   let pts = 0;
   let max = 0;
   if (fieldUsable(t)) {
     max += 35;
-    pts += t.value && t.value.length >= 10 ? 35 : 15;
+    pts += t.value && t.value.length >= 10 ? 35 : t.value ? 15 : 0;
   }
   if (fieldUsable(d)) {
     max += 25;
@@ -113,9 +122,31 @@ export function scoreInternal(report: SeoAnalysisReport): number | null {
     if (!h.missingH1 && !h.multipleH1) pts += 25;
     if ((h.h1?.length ?? 0) > 0) pts += 15;
   }
-  let score = max ? clamp100((pts / max) * 100) : null;
+  return max ? clamp100((pts / max) * 100) : null;
+}
+
+export function scoreInternal(report: SeoAnalysisReport): number | null {
+  if (!report.internal) return null;
+  const homeScore = scoreInternalPage(report.internal);
+  if (homeScore == null) return null;
+
   const mp = report.multiPage?.value;
-  if (score != null && mp?.duplicateTitles?.length) {
+  let score = homeScore;
+  const accessible = mp?.pages?.filter((p) => !p.inaccessible) ?? [];
+  if (accessible.length > 0) {
+    const byUrl = new Map<string, number>();
+    for (const p of accessible) {
+      const isHome = p.role === "home";
+      const ps = isHome ? homeScore : scoreInternalPage(p.internal);
+      if (ps != null) byUrl.set(normPageUrl(p.url), ps);
+    }
+    const vals = [...byUrl.values()];
+    if (vals.length > 1) {
+      score = clamp100(vals.reduce((s, v) => s + v, 0) / vals.length);
+    }
+  }
+
+  if (mp?.duplicateTitles?.length) {
     score = clamp100(score - Math.min(12, mp.duplicateTitles.length * 4));
   }
   return score;
@@ -589,6 +620,10 @@ function explainOnPageGrade(report: SeoAnalysisReport | null | undefined): strin
   }
   const dup = report.multiPage?.value?.duplicateTitles?.length ?? 0;
   if (dup > 0) lines.push(`${faNum(dup)} عنوان تکراری بین صفحات، تا ۱۲ امتیاز از جمع کم کرده.`);
+  const sampled = report.multiPage?.value?.pages?.filter((p) => !p.inaccessible).length ?? 0;
+  if (sampled > 1) {
+    lines.push(`میانگین امتیاز ${faNum(sampled)} صفحهٔ نمونه (عنوان، متا و H1 هر صفحه) در امتیاز On-page لحاظ شده است.`);
+  }
   lines.push(`جمع این بخش ${faNum(score)} از ۱۰۰ است. عنوان تا ۳۵، توضیح متا تا ۲۵ و تیترها تا ۴۰ سهم دارند.`);
   return lines.join("\n");
 }

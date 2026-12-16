@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { analyzeInternalLinks, parseInternalSeo } from "./seo-analysis";
 import { buildMultiPageAudit, parseImageAlts } from "./seo-multipage-audit";
+import { scoreInternal } from "./seo-discovery-scores";
 import { absolutePageUrl, internalPathsFromLinkStats, pickImportantPages } from "./seo-page-picker";
 
 const homeHtml = `<!doctype html><html><head><title>فروشگاه الف</title><meta name="description" content="desc home"/></head>
@@ -40,6 +41,27 @@ describe("seo multipage", () => {
     expect(audit.aggregate.imagesMissingAlt).toBeGreaterThan(0);
     const alts = parseImageAlts(homeHtml, "https://example.com/");
     expect(alts.some((a) => a.missingAlt)).toBe(true);
+  });
+
+  it("scoreInternal averages accessible sampled pages not only home", () => {
+    const picks = [
+      { url: "https://example.com/", path: "/", role: "home" as const, score: 1, source: "home" as const },
+      { url: "https://example.com/weak", path: "/weak", role: "about" as const, score: 1, source: "internal_link" as const },
+    ];
+    const weakHtml = "<html><head><title>x</title></head><body><p>only</p></body></html>";
+    const audit = buildMultiPageAudit(picks, [
+      { pick: picks[0]!, html: homeHtml, url: picks[0]!.url, httpStatus: 200, fetchMs: 10 },
+      { pick: picks[1]!, html: weakHtml, url: picks[1]!.url, httpStatus: 200, fetchMs: 12 },
+    ], 8);
+    const internal = parseInternalSeo(homeHtml, "https://example.com/");
+    const homeOnly = scoreInternal({ internal } as import("./seo-analysis").SeoAnalysisReport);
+    const blended = scoreInternal({
+      internal,
+      multiPage: { value: audit, kind: "documented" },
+    } as import("./seo-analysis").SeoAnalysisReport);
+    expect(homeOnly).not.toBeNull();
+    expect(blended).not.toBeNull();
+    expect(blended!).toBeLessThan(homeOnly!);
   });
 
   it("parseInternalSeo extracts canonical context", () => {

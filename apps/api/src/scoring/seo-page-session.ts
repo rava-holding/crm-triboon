@@ -6,7 +6,7 @@ export interface SeoSessionPage {
   html: string;
   httpStatus: number;
   fetchMs: number;
-  source: "cache_home" | "fetch";
+  source: "cache_home" | "fetch" | "crawl";
 }
 
 const subpages = new Map<string, { at: number; page: SeoSessionPage }>();
@@ -26,6 +26,13 @@ export const clearSeoPageSession = () => {
   subpages.clear();
   inflight.clear();
 };
+
+/** HTML از خزش محدود یا fetch قبلی — جلوی fetch تکراری در ممیزی چندصفحه */
+export function seedSeoSessionPage(domain: string, page: SeoSessionPage): void {
+  const key = pageKey(domain, page.url);
+  subpages.set(key, { at: Date.now(), page });
+  if (subpages.size > 400) subpages.delete(subpages.keys().next().value!);
+}
 
 export function getSeoSessionHome(domain: string): SeoSessionPage | null {
   const c = getCachedHomeHtml(domain);
