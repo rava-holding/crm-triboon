@@ -2,7 +2,8 @@ import { guardLead, leadScope } from "../auth/request-scope";
 import { Hono } from "hono";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
-import { can, formatPhone, normalizeStage, STAGES, type LeadMeetingDto, type MeetingStatus, type ActiveStageId, type BoardDto, type StageId } from "@triboon/shared";
+import { can, normalizeStage, STAGES, type LeadMeetingDto, type MeetingStatus, type ActiveStageId, type BoardDto, type StageId } from "@triboon/shared";
+import { contactToDto } from "../lib/contact-dto";
 import { callLogs, contacts, deals, leadMeetings, leadNotes, leads, suppliers, users } from "../db/schema";
 import { fail, parseBody, type AppDeps, type AppEnv } from "../context";
 import { audit } from "../lib/audit";
@@ -99,8 +100,8 @@ export function leadRoutes(deps: AppDeps) {
       const [row] = await db.execute<LeadRow>(sql`${LEAD_SELECT} where l.id = ${id}`);
       if (!row) fail(404, "سرنخ پیدا نشد");
       const [contactRows, calls, lostNote, supRow, notes, noAnswerDaysRaw, discovery] = await Promise.all([
-        db.execute<{ id: string; name: string | null; role: string | null; phone: string | null; phone_raw: string | null; channel: string }>(sql`
-          select id, name, role, phone, phone_raw, channel from contacts where supplier_id = ${row.supplier_id} order by (phone is not null) desc, id`),
+        db.execute<{ id: string; name: string | null; role: string | null; phone: string | null; phone_raw: string | null; phone_extension: string | null; attn_name: string | null; channel: string }>(sql`
+          select id, name, role, phone, phone_raw, phone_extension, attn_name, channel from contacts where supplier_id = ${row.supplier_id} order by (phone is not null) desc, id`),
         db.execute<{ id: string; called_at: string | null; outcome: string; note: string | null; contact_id: string | null; by: string | null; contact: string | null }>(sql`
           select cl.id, cl.called_at, cl.outcome, cl.note, cl.contact_id, u.name by, ct.name contact from call_logs cl
           left join users u on u.id = cl.user_id left join contacts ct on ct.id = cl.contact_id
@@ -123,7 +124,12 @@ export function leadRoutes(deps: AppDeps) {
         supplierNotes: supRow[0]?.notes ?? null,
         lastCalledContactId: calls.find((k) => k.contact_id)?.contact_id ?? null,
         noAnswerFollowUpDays: Number.isFinite(noAnswerFollowUpDays) ? noAnswerFollowUpDays : 2,
-        contacts: contactRows.map((ct) => ({ id: ct.id, name: ct.name, role: ct.role, phone: ct.phone, phoneRaw: ct.phone_raw, phoneDisplay: ct.phone ? formatPhone(ct.phone) : null, channel: ct.channel })),
+        contacts: contactRows.map((ct) => ({
+          ...contactToDto({
+            id: ct.id, name: ct.name, role: ct.role, phone: ct.phone, phoneRaw: ct.phone_raw,
+            phoneExtension: ct.phone_extension, attnName: ct.attn_name, channel: ct.channel as "tel" | "whatsapp" | "meet",
+          }),
+        })),
         activity: [
           ...calls.map((k) => ({ id: `c${k.id}`, kind: "call" as const, at: toIso(k.called_at), outcome: k.outcome, channel: null, direction: null, text: k.note, by: k.by, contact: k.contact })),
           ...notes.map((n) => ({ id: `n${n.id}`, kind: n.kind as "message" | "note", at: toIso(n.created_at), outcome: null, channel: n.channel, direction: n.direction, text: n.body, by: n.by, contact: n.contact })),

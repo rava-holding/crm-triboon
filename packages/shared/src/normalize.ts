@@ -1,3 +1,5 @@
+import { faNum } from "./format";
+
 /* ---------- نرمال‌سازی دادهٔ ورودی (ETL و جست‌وجو) ---------- */
 
 const AR_TO_FA: Record<string, string> = { "ي": "ی", "ك": "ک", "ۀ": "ه", "ة": "ه", "أ": "ا", "إ": "ا" };
@@ -74,6 +76,43 @@ export function formatPhone(phone: string): string {
   else out = fa(phone);
   // داخل متن راست‌به‌چپ (فهرست‌ها، برچسب‌ها) ارقام شماره جابه‌جا نمایش داده می‌شد؛ ایزولهٔ چپ‌به‌راست ترتیب را ثابت نگه می‌دارد
   return `\u2066${out}\u2069`;
+}
+
+/** داخلی خط ثابت: فقط رقم (۱–۶). اگر متن نامعتبر باشد invalid. */
+export function normalizePhoneExtension(value: string | null | undefined): { extension: string | null; invalid?: boolean } {
+  if (!value?.trim()) return { extension: null };
+  const digits = normalizeFa(value).replace(/\D/g, "");
+  if (!digits || digits.length > 6) return { extension: null, invalid: true };
+  return { extension: digits };
+}
+
+/** «داخلی ۱۰۰» برای نمایش */
+export function formatPhoneExtension(ext: string): string {
+  return `داخلی ${faNum(ext)}`;
+}
+
+/** شمارهٔ نرمال + داخلی اختیاری */
+export function formatContactPhoneDisplay(opts: { phone: string; phoneExtension?: string | null }): string {
+  const base = formatPhone(opts.phone);
+  if (!opts.phoneExtension) return base;
+  return `${base} · ${formatPhoneExtension(opts.phoneExtension)}`;
+}
+
+/** برچسب یک‌خطی مخاطب در combobox و پیگیری */
+export function formatContactPickerLabel(c: {
+  name: string | null;
+  role?: string | null;
+  attnName?: string | null;
+  phone: string | null;
+  phoneDisplay?: string | null;
+  phoneExtension?: string | null;
+}): string {
+  const phonePart = c.phone
+    ? (c.phoneDisplay ?? formatContactPhoneDisplay({ phone: c.phone, phoneExtension: c.phoneExtension }))
+    : null;
+  const titleParts = [c.name, c.attnName, c.role].filter(Boolean);
+  const left = titleParts.length ? titleParts.join(" · ") : null;
+  return [left, phonePart].filter(Boolean).join(" — ") || "بدون نام";
 }
 
 /* ---------- نتیجهٔ تماس ---------- */

@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useDraftText } from "../lib/draft";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { PhoneCall, UserPlus } from "lucide-react";
-import { OUTCOME_LABELS, toEnDigits, type CallOutcome, type LogCallBody } from "@triboon/shared";
+import { OUTCOME_LABELS, formatContactPickerLabel, toEnDigits, type CallOutcome, type LogCallBody } from "@triboon/shared";
 import { api, ApiError } from "../lib/api";
 import { useApp } from "../lib/store";
 import { CLOSING_OUTCOMES, QUEUE_OUTCOMES, defaultFollowUp } from "../lib/outcomes";
@@ -57,8 +57,8 @@ function LogCallForm({ target, onClose }: { target: LogCallTarget; onClose: () =
 
   /** مخاطب تازه را به تأمین‌کننده اضافه و همین‌جا انتخاب می‌کند. */
   const addContact = async (name: string | null, phone: string | null) => {
-    const r = await api<{ id: string; name: string | null; phoneDisplay: string | null; existing: boolean }>(`/suppliers/${target.supplierId}/contacts`, { method: "POST", body: { name, phone, leadId: target.leadId } });
-    const label = [r.name, r.phoneDisplay].filter(Boolean).join(" — ") || "بدون نام";
+    const r = await api<{ id: string; name: string | null; role: string | null; attnName: string | null; phone: string | null; phoneDisplay: string | null; phoneExtension: string | null; existing: boolean }>(`/suppliers/${target.supplierId}/contacts`, { method: "POST", body: { name, phone, leadId: target.leadId } });
+    const label = formatContactPickerLabel(r);
     setContacts((c) => (c.some((x) => x.id === r.id) ? c : [...c, { id: r.id, label }]));
     setContactId(r.id);
     for (const k of [["suppliers"], ["leads"]]) qc.invalidateQueries({ queryKey: k });
