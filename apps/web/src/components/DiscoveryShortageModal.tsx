@@ -197,6 +197,11 @@ export function DiscoveryShortageModal({
           ) : null}
 
           <QuotaFigures quota={quota} pct={pct} />
+          {!!prog?.stages.seo.total && (
+            <p className={`mt-3 text-xs font-bold leading-6 ${prog.stages.seo.outcome === "complete" ? "text-growth-deep" : "text-gold-deep"}`}>
+              بک‌لینک و رپورتاژ این اجرا · {faNum(prog.stages.seo.done ?? 0)} از {faNum(prog.stages.seo.total)} · {prog.stages.seo.detail}
+            </p>
+          )}
           {tel?.priorQueued && tel.savedThisRun != null ? (
             <p className="mt-2 text-xs text-mist">
               {faNum(tel.priorQueued)} سایت از قبل در صف بود. با {faNum(tel.savedThisRun)} سایت تازه، مجموع به {faNum(tel.priorQueued + tel.savedThisRun)} رسید.

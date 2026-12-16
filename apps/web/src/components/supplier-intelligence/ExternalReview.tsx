@@ -75,9 +75,10 @@ export function ExternalReview({ web, requestId }: {web: WebCandidateView; reque
     finally { setSending(false); }
   }
   return <div className="mt-3 space-y-3 text-xs font-medium leading-6">
-    {pending ? <p role="status" className="flex items-center gap-2 text-vio">
-      {scan.status === "running" && <LoaderCircle className="animate-spin" size={15}/>}
-      {scan.status === "running" ? "در حال خواندن صفحات رسانه‌ها" : "در انتظار بررسی رسانه‌ها"}
+    {pending ? <p role="status" className="flex items-center gap-2 text-gold-deep">
+      {scan.status === "running" && <LoaderCircle className="animate-spin motion-reduce:animate-none" size={15}/>}
+      {scan.status === "running" ? "در حال خواندن صفحات رسانه‌ها" : scan.retryAt ? "در انتظار تلاش مجدد خودکار" : "در انتظار بررسی رسانه‌ها"}
+      {" · با بستن پنجره، بررسی ادامه دارد."}
       {c && " · نمایش گزارش قبلی"}
     </p> : issue && <p role="alert" className="rounded-xl bg-gold/10 px-3 py-2 font-bold text-gold-deep">
       {scan?.reason || web.seoNote || "پوشش بررسی ناقص است."} {scan?.status === "failed" && c && "اطلاعات زیر مربوط به بررسی قبلی است."}

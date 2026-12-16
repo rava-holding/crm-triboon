@@ -13,7 +13,7 @@ import { ensureDefaultProfile } from "../scoring/profiles";
 import { companyProfiles, discoveryCandidates, discoveryJobs, seoChecks } from "../db/schema";
 import { useFetchTransportForTests } from "../lib/safe-fetch";
 import { clearSuggestCacheForTests, REQUEST_SUGGEST_SYSTEM } from "../catalog/suggest";
-import { isSmartDiscoveryAnalysisMode } from "@triboon/shared";
+import { defaultScoringConfig, makeCriterion, emptyJobProgress, isSmartDiscoveryAnalysisMode } from "@triboon/shared";
 import { ProgressTracker } from "./progress";
 import { analyzeLinkingPage, clearSeoCache } from "../scoring/seo";
 
@@ -161,7 +161,12 @@ describe.skipIf(!url)("smart discovery full run (mock provider)", () => {
     });
   });
 
-  afterAll(async () => { vi.unstubAllGlobals(); await close(); });
+  afterAll(async () => {
+    const { offpageAdmissionIdle } = await import("./offpage-worker");
+    await vi.waitFor(() => expect(offpageAdmissionIdle(deps)).toBe(true));
+    vi.unstubAllGlobals();
+    await close();
+  });
 
   it("smart: start through done — score with backlink evidence and no automatic company research, no auto SEO hub", async () => {
     clearSuggestCacheForTests();
@@ -376,6 +381,33 @@ describe.skipIf(!url)("smart discovery full run (mock provider)", () => {
       expect(row.facts).toHaveProperty("seo.samples.length",2);
     }, {timeout:10000});
   },15000);
+
+  it("reconciles delayed scores, history and only changed saved cards after discovery ends", async () => {
+    const job = await fixtureJob();
+    const profileSnapshot = { ...defaultScoringConfig(), requireProductMatch:false,
+      criteria:[makeCriterion("seo_activity", {weight:100})] };
+    await db.update(discoveryJobs).set({profileSnapshot,progress:emptyJobProgress()}).where(eq(discoveryJobs.id,job.id));
+    const [row] = await db.insert(discoveryCandidates).values({
+      jobId:job.id, requestId:job.requestId, name:"سایت",domain:"late.ir", source:"google",status:"saved", score:65,
+      facts:{name:"سایت",domain:"late.ir",seo:{scan:{status:"queued",deep:false}}}
+    }).returning();
+    const path = "/api/discovery/"+job.requestId+"/offpage-updates";
+    const poll = async () => json(await req(path,{method:"POST",cookie:admin,body:{watching:[{id:row.id,state:"queued"}]}}));
+    expect(await poll()).toEqual([]);
+    const { kickOffpage, scheduleReview } = await import("./offpage-worker");
+    const spy = vi.spyOn(await import("../scoring/seo"),"attachSeoFacts").mockImplementation(async (_,items) => {
+      items[0].set({referringHosts:5,reportageHosts:2,followedHosts:5});
+      return {total:1,ok:1,failed:[],cacheHits:0,noSearch:false,budgetSkipped:0,cancelled:0,withSignal:1};
+    });
+    try {
+      await db.execute(sql`insert into offpage_tasks(candidate_id) values (${row.id})`);
+      kickOffpage(deps);
+      await vi.waitFor(async () => expect(await poll()).toMatchObject([{id:row.id,score:80,seoFacts:{scan:{status:"done"}}}]));
+      expect(await scheduleReview(deps,row.id,false,true)).toBe(false);
+      const report = await json(await req("/api/discovery/jobs/"+job.id+"/report",{cookie:admin}));
+      expect(report).toMatchObject({job:{progress:{stages:{seo:{done:1,total:1,outcome:"complete"}}}}});
+    } finally { spy.mockRestore(); }
+  });
 
   it("drains 200 durable tasks with bounded concurrency, including an expired lease", async () => {
     const { kickOffpage, scheduleReview } = await import("./offpage-worker");

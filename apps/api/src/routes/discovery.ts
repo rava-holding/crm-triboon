@@ -1,4 +1,4 @@
-import { supplierBrand, scoresForSupplierCard, stampAnalysisExecutionOnRun } from "@triboon/shared";
+import { liveOffpageProgress, supplierBrand, scoresForSupplierCard, stampAnalysisExecutionOnRun } from "@triboon/shared";
 import { searchCreditsEstimate } from "../discovery/search-usage";
 import { plannedSearchCredits } from "../discovery/search-cost-plan";
 import { Hono } from "hono";
@@ -463,13 +463,16 @@ export function discoveryRoutes(deps: AppDeps) {
       if (!job) fail(404, "اجرای کشف پیدا نشد");
       await assertOpenRequest(deps, job.requestId);
       await assertRequestDiscoveryVisible(deps, c.var.user, job.requestId);
+      const scans = await db.select({ id: discoveryCandidates.id, jobId: discoveryCandidates.jobId,
+        seoFacts: sql<SeoFacts>`jsonb_build_object('scan', facts#>'{seo,scan}')` })
+        .from(discoveryCandidates).where(eq(discoveryCandidates.jobId, id));
       const ck = (job.checkpoint ?? {}) as { partial?: boolean; partialReason?: string };
       return c.json({
         job: {
           id: job.id,
           status: job.status,
           kind: job.kind,
-          progress: job.progress ?? null,
+          progress: job.status === "done" ? liveOffpageProgress(job.progress, scans, id) : job.progress ?? null,
           partialRun: !!ck.partial,
           partialReason: ck.partialReason ?? null,
           startedAt: job.startedAt.toISOString(),
@@ -730,6 +733,30 @@ export function discoveryRoutes(deps: AppDeps) {
       return c.json({ rescored: rows.length - hidden, hidden, profile: profile.name });
     })
 
+    // Send only changed cards while the independent queue drains.
+    .post("/:requestId/offpage-updates", async c => {
+      const requestId = intParam(c.req.param("requestId"));
+      if (!requestId) fail(404, "نیاز پیدا نشد");
+      await assertRequestDiscoveryVisible(deps, c.var.user, requestId);
+      const { watching } = await parseBody(c, z.object({ watching: z.array(z.object({
+        id: z.number().int().positive(), state: z.enum(["queued", "running", "retrying"]),
+      })).min(1).max(250) }));
+      const hidden = await hiddenDomainsForRequest(db, requestId);
+      const changed = await db.select().from(discoveryCandidates)
+        .where(and(eq(discoveryCandidates.requestId, requestId),
+          inArray(discoveryCandidates.status, ["pending", "approved", "saved"]),
+          sql`exists (select 1 from jsonb_to_recordset(${JSON.stringify(watching)}::jsonb) as w(id int, state text)
+            where w.id = ${discoveryCandidates.id} and w.state is distinct from
+            case when facts#>>'{seo,scan,status}'='queued' and facts#>>'{seo,scan,retryAt}' is not null
+              then 'retrying' else facts#>>'{seo,scan,status}' end)`));
+      return c.json(changed.filter(x => !hidden.has(x.domain)).map(x => {
+        const f = x.facts as unknown as import("@triboon/shared").CandidateFacts;
+        return { id: x.id, score: x.score, breakdown: x.breakdown, aiReason: x.aiReason,
+          seoFacts: f?.seo ?? null, seoNote: f?.seoNote ?? null,
+          discoveryScores: scoresForSupplierCard(f?.discoveryScores, x.facts?.enrichment as import("@triboon/shared").CandidateEnrichmentState | undefined) };
+      }));
+    })
+
     /** آخرین اجرا و کاندیدهای در انتظار تأیید یک نیاز. */
     .get("/:requestId", async (c) => {
       const requestId = intParam(c.req.param("requestId"));
@@ -869,7 +896,8 @@ export function discoveryRoutes(deps: AppDeps) {
         activeOwners: jobsCtx.activeOwners,
         jobsById: jobsCtx.jobsById,
         job: job ? {
-          id: job.id, kind: job.kind, status: job.status, query: job.query, log: job.log, aiScored: job.aiScored, profileId: job.profileId, profileName: profileName, runs, progress: job.progress ?? null,
+          id: job.id, kind: job.kind, status: job.status, query: job.query, log: job.log, aiScored: job.aiScored, profileId: job.profileId, profileName: profileName, runs, progress: job.status === "done" ? liveOffpageProgress(job.progress,
+            [...visibleWeb, ...savedVis].map(x => ({ id:x.id, jobId:x.jobId, seoFacts:x.facts?.seo as SeoFacts })), job.id) : job.progress ?? null,
           planned: ((job.checkpoint as { planned?: string[] } | null)?.planned ?? []),
           partialRun: !!((job.checkpoint as { partial?: boolean } | null)?.partial),
           partialReason: ((job.checkpoint as { partialReason?: string } | null)?.partialReason ?? null),
