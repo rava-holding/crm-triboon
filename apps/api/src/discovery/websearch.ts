@@ -221,7 +221,7 @@ async function providerSearch(
 ): Promise<{ provider: string; hits: WebHit[] }> {
   const key = await readSecret(deps, "discovery.webSearchKey");
   if (!key) throw new ProviderHttpError("جست‌وجو", 401, "کلید در تنظیمات وارد نشده است");
-  const safePage = Math.min(10, Math.max(1, Math.floor(page)));
+  const safePage = Math.min(provider === "google_cse" ? 10 : 20, Math.max(1, Math.floor(page)));
   let hits: WebHit[] = [];
   const relay = String(await readSetting(deps.db, "discovery.searchRelayUrl") ?? "").trim().replace(/\/+$/, "");
   const viaRelay = (service: "serper" | "serpapi", direct: string) => (relay ? `${relay}/${service}${direct.slice(direct.indexOf("/", 8))}` : direct);

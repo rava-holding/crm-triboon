@@ -29,7 +29,7 @@ import { loadPaidBudgetPolicy } from "../paid-budget-hub";
 import { issuePaidApprovalToken, validatePaidSectionsNeeded } from "./paid-approval";
 import { buildEnrichmentPlanDigest } from "./plan-digest";
 import { readEnrichmentState } from "./state";
-import { cancelEnrichmentJob, enqueueCandidateEnrichment, findActiveEnrichmentRun } from "./runner";
+import { cancelEnrichmentJob, enqueueCandidateEnrichment, enqueueWithStatus, findActiveEnrichmentRun } from "./runner";
 import { loadSeoToolRegistry } from "../../seo-tools/load-registry";
 
 function enabledSeoSections(plan: ReturnType<typeof buildEnrichmentCompletionPlan>) {
@@ -263,7 +263,7 @@ export function candidateEnrichmentRoutes(deps: AppDeps) {
       }));
       const requested = enrichmentSectionsForSeoParts(body.parts);
       const row = await assertCandidateOwned(deps, c.var.user, requestId, candidateId);
-      const active = await findActiveEnrichmentRun(deps, candidateId);
+
 
       const ctx = await loadEnrichmentContext(deps, row, true);
       const plan = buildEnrichmentCompletionPlan(ctx, requested);
@@ -272,14 +272,14 @@ export function candidateEnrichmentRoutes(deps: AppDeps) {
       const { run, skippedPaid } = partitionSeoRunSections(enabled, plan.sections, allowPaid);
       if (!enabled.length) fail(400, "ابزار فعالی برای این بخش وجود ندارد");
       if (!run.length) fail(403, "بخش‌های انتخاب‌شده به مجوز بودجهٔ ابزار اعتباری نیاز دارند و بدون آن اجرا نمی‌شوند");
-      const jobId = await enqueueCandidateEnrichment(deps, row, {
+      const {jobId, reused} = await enqueueWithStatus(deps, row, {
         userId: c.var.user.id,
         sections: run,
         paidApprovalToken: allowPaid ? body.paidApprovalToken ?? null : null,
         force: body.force,
         rescore: true,
       });
-      return c.json({ jobId, sections: run, skippedPaid, reused: active === jobId }, 202);
+      return c.json({ jobId, sections: run, skippedPaid, reused }, 202);
     })
         .get("/:requestId/candidates/:candidateId/enrichment/runs/:jobId", async (c) => {
       const requestId = intParam(c.req.param("requestId"));

@@ -105,7 +105,7 @@ export function discoveryStatusView(job: PanelJob | null | undefined, live: bool
   if (job.status === "done" && job.partialRun) return { label: "ناقص", tone: "gold" };
   if (job.status === "done") {
     const full = discoveryOutcomeComplete(job, null);
-    return full ? { label: "کشف تکمیل شد", tone: "growth" } : { label: "کشف تمام شد", tone: "navy" };
+    return full ? { label: "کشف تکمیل شد", tone: "growth" } : { label: "کشف با کسری پایان یافت", tone: "gold" };
   }
   if (job.status === "waiting_agent") return { label: "منتظر ایجنت", tone: "vio", spin: true };
   return { label: "—", tone: "mist" };
