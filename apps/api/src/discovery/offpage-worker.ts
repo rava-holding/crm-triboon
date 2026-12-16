@@ -87,7 +87,7 @@ async function processTask(deps: AppDeps, task: Task) {
       domain: task.domain, name: task.name, set: s => { report = s; }, fail: reason => { error = reason; },
     }], AbortSignal.any([cancel.signal, AbortSignal.timeout(240_000)]), undefined, {
       purpose: "discovery_backlink", phase5: true, requestId: task.request_id,
-      reviewKey: task.lease, jobId: task.refresh ? undefined : task.job_id, deep: task.deep, refresh: task.refresh,
+      reviewKey: task.lease, jobId: task.job_id, deep: task.deep, refresh: task.refresh,
     });
     retryable = !result.noSearch && !/اعتبار|بودجه|تعرفه|سقف/.test(error);
   } catch { error = "ارتباط با منبع بررسی قطع شد."; }
@@ -99,7 +99,14 @@ async function processTask(deps: AppDeps, task: Task) {
   const partial = report?.coverage?.partial;
   const retry = retryable && !task.refresh && !report && task.attempts < 3;
   const status = retry ? "queued" : !report ? "failed" : partial ? "partial" : "done";
-  const reason = partial ? "برخی جست‌وجوها یا صفحات رسانه پاسخ ندادند." : error || undefined;
+  const cov = report?.coverage;
+  const reason = partial
+    ? (cov && cov.successful < cov.queries && cov.failed === 0
+      ? `${cov.queries - cov.successful} جست‌وجو ناموفق بود؛ ${cov.pages} صفحهٔ رسانه خوانده شد.`
+      : cov && cov.failed > 0
+        ? `${cov.failed} صفحهٔ رسانه خوانده نشد؛ ${cov.successful} از ${cov.queries} جست‌وجو موفق بود.`
+        : "برخی جست‌وجوها یا صفحات رسانه پاسخ ندادند.")
+    : error || undefined;
   await deps.db.transaction(async tx => {
     const [locked] = await tx.execute(sql`select candidate_id from offpage_tasks
       where candidate_id=${task.candidate_id} and lease=${task.lease}::uuid for update`);

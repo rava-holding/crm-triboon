@@ -228,7 +228,9 @@ export async function peekSeoCache(deps: AppDeps, rawDomain: string | null): Pro
   return null;
 }
 
-export type SeoActivityMeta = Pick<SearchMeta, "jobId" | "requestId" | "searchDedupe" | "purpose"> & { registry?: SeoToolRegistryState };
+export type SeoActivityMeta = Pick<SearchMeta, "jobId" | "requestId" | "searchDedupe" | "purpose"> & {
+  registry?: SeoToolRegistryState; refresh?: boolean; deep?: boolean; reviewKey?: string; page?: number;
+};
 
 export async function checkSeoActivity(deps: AppDeps, rawDomain: string | null, brand: string, signal?: AbortSignal, phase5 = false, meta: SeoActivityMeta = {}): Promise<SeoCheck> {
   const domain = rawDomain ? normalizeDomain(rawDomain) : null;
@@ -263,6 +265,7 @@ export async function checkSeoActivity(deps: AppDeps, rawDomain: string | null, 
   const queries = planInitialOffpageQueries(domain, name || label);
   const adaptiveState = phase5 ? createOffpageAdaptiveState() : null;
   const usedQueries = new Set(queries);
+  let attempted = queries.length;
   let found = await searchHits(deps, queries, signal, phase5, meta);
   if (found === "no_search") {
     return { facts: null, status: "no_search", reason: "جست‌وجوی وب در تنظیمات فعال نیست" };
@@ -276,10 +279,15 @@ export async function checkSeoActivity(deps: AppDeps, rawDomain: string | null, 
       if (!q) break;
       usedQueries.add(q);
       budget.queriesUsed++;
+      attempted++;
       const extra = await searchHits(deps, [q], signal, phase5, meta);
-      if (extra === "no_search" || !extra.ok) break;
-      recordOffpageHits(adaptiveState, extra.hits);
-      found = { hits: [...found.hits, ...extra.hits], ok: found.ok + extra.ok, lastError: extra.lastError ?? found.lastError };
+      if (extra === "no_search") break;
+      if (extra.ok) {
+        recordOffpageHits(adaptiveState, extra.hits);
+        found = { hits: [...found.hits, ...extra.hits], ok: found.ok + extra.ok, lastError: extra.lastError ?? found.lastError };
+      } else if (extra.lastError) {
+        found = { ...found, lastError: extra.lastError };
+      }
     }
   }
   if (!found.ok || (!found.hits.length && found.ok < queries.length)) {
@@ -390,7 +398,18 @@ export async function checkSeoActivity(deps: AppDeps, rawDomain: string | null, 
   const domainOpr = opr.get(domain);
   if (phase5 && domainOpr != null) inferred.push(`OPR دامنه (تخمین اعتبار): ${domainOpr}`);
   if (phase5 && linkOprs.length) inferred.push(`میانگین OPR لینک‌دهنده‌های دنبال‌شونده: ${Math.round((linkOprs.reduce((x, y) => x + y, 0) / linkOprs.length) * 10) / 10}`);
+  const searchIncomplete = attempted > 0 && found.ok < attempted;
   const facts: SeoFacts = {
+    coverage: {
+      at: new Date().toISOString(),
+      queries: attempted,
+      successful: found.ok,
+      pages: readable,
+      failed: failedReads,
+      partial: searchIncomplete || !!failedReads,
+      deep: !!meta.deep,
+      truncated: pageEntries.length >= MAX_PAGES,
+    },
     referringHosts: referring, reportageHosts: reportage, followedHosts: followed, opr: domainOpr ?? null,
     ...(linkOprs.length ? { linkingOpr: Math.round((linkOprs.reduce((a, b) => a + b, 0) / linkOprs.length) * 10) / 10 } : {}),
     samples,
@@ -400,7 +419,7 @@ export async function checkSeoActivity(deps: AppDeps, rawDomain: string | null, 
     } : {}),
   };
   const check: SeoCheck = { facts, status: "ok" };
-  if (signal?.aborted || failedReads || found.ok < queries.length) return check;
+  if (signal?.aborted || facts.coverage?.partial) return check;
   cache.set(domain, { at: Date.now(), check });
   try {
     await deps.db.insert(seoChecks).values({ domain, facts, checkedAt: new Date() })
@@ -452,7 +471,10 @@ function activityStatusFromCheck(r: SeoCheck, facts: SeoFacts | null | undefined
   return "failed";
 }
 
-export type SeoAttachMeta = Pick<SearchMeta, "jobId" | "requestId" | "searchDedupe" | "purpose"> & { phase5?: boolean; stageBudgetMs?: number; registry?: SeoToolRegistryState };
+export type SeoAttachMeta = Pick<SearchMeta, "jobId" | "requestId" | "searchDedupe" | "purpose"> & {
+  phase5?: boolean; stageBudgetMs?: number; registry?: SeoToolRegistryState;
+  refresh?: boolean; deep?: boolean; reviewKey?: string; page?: number;
+};
 
 export async function attachSeoFacts(deps: AppDeps, items: SeoFactItem[], signal?: AbortSignal, onProgress?: (done: number, total: number) => void, meta: SeoAttachMeta = {}): Promise<SeoRunResult> {
   const phase5 = meta.phase5 ?? (await readSetting(deps.db, "discovery.seoPhase5")) === true;

@@ -45,6 +45,7 @@ export * from "./paid-budget-reserve";
 export * from "./seo-page-picker";
 export * from "./seo-multipage-audit";
 export * from "./seo-offpage-adaptive";
+export * from "./offpage-progress";
 export * from "./seo-google-keywords-pro";
 export * from "./professional-sales-brief";
 export * from "./discovery-analysis-mode";

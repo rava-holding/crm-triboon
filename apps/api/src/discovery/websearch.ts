@@ -147,7 +147,6 @@ export async function rawWebSearch(deps: AppDeps, q: string, signal?: AbortSigna
       return r;
     } catch (e) {
       if (e instanceof HeldSearchError) throw e;
-      if (ledgerReserve && leaseToken && !dispatched) await releaseBudgetReservation(deps, gate!.key, leaseToken);
       const http = e instanceof ProviderHttpError ? e.httpStatus : null;
       const c = classifySearchFailure(e, http);
       // Only backlink lookups opt into a separately budgeted retry. A failed
@@ -158,8 +157,14 @@ export async function rawWebSearch(deps: AppDeps, q: string, signal?: AbortSigna
         httpStatus: c.httpStatus,
         credits: retryable ? 1 : 0,
       });
-      if (retryable && ledgerReserve && leaseToken) {
-        await finalizeBudgetReservation(deps, gate!.key, reserveUsd, leaseToken, { failed: true, http });
+      if (ledgerReserve && leaseToken) {
+        if (retryable) {
+          await finalizeBudgetReservation(deps, gate!.key, reserveUsd, leaseToken, { failed: true, http });
+        } else if (dispatched) {
+          await finalizeBudgetReservation(deps, gate!.key, 0, leaseToken, { failed: true, http, billable: false });
+        } else {
+          await releaseBudgetReservation(deps, gate!.key, leaseToken);
+        }
       }
       const message = e instanceof Error ? e.message : c.message;
       if (dispatched) throw new HeldSearchError(message, retryable);
