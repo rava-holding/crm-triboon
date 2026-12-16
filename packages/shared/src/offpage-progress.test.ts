@@ -5,7 +5,7 @@ import { discoveryOffpageInlineTargetRatio, discoveryOffpageInlineWaitMs, liveOf
 it("bounds inline offpage wait for discovery runner", () => {
   expect(discoveryOffpageInlineWaitMs(0)).toBe(90_000);
   expect(discoveryOffpageInlineWaitMs(15)).toBe(180_000);
-  expect(discoveryOffpageInlineTargetRatio(null)).toBe(0.6);
+  expect(discoveryOffpageInlineTargetRatio(null)).toBe(0.5);
   expect(discoveryOffpageInlineTargetRatio(0.7)).toBe(0.7);
   expect(discoveryOffpageInlineTargetRatio(2)).toBe(0.95);
 });

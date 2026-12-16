@@ -1713,7 +1713,6 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
         const sleepMs = remain > 8 ? 500 : 300;
         await new Promise(resolve => setTimeout(resolve, sleepMs));
       } while (Date.now() < offpageDeadline);
-      const pending = pendingTasks;
       const rows = await db.select().from(discoveryCandidates).where(eq(discoveryCandidates.jobId, jobId));
       const work = rows.map(row => {
         const facts = row.facts as unknown as import("@triboon/shared").CandidateFacts;
@@ -1746,8 +1745,18 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
       }
       await refreshSavedRows(rescored, rescored.length);
       tracker.top(rescored.slice(0, 3).map(({ raw, score }) => ({ name: raw.name, domain: raw.domain, score })));
-      if (pending) tracker.finish("seo", `بررسی ${faNum(pending)} سایت در پس‌زمینه ادامه دارد. گزارش هر سایت در کارت آن به‌روز می‌شود.`);
-      else if (!counts.ok) tracker.fail("seo", seoDetail);
+      const finalScanRows = rows.map(row => {
+        const facts = row.facts as unknown as import("@triboon/shared").CandidateFacts;
+        return { id: row.id, jobId: row.jobId, seoFacts: facts.seo };
+      });
+      const finalOffpage = offpageSummary(finalScanRows, jobId);
+      const [taskCount] = await db.execute<{ n: number }>(sql`select count(*)::int as n from offpage_tasks t
+        join discovery_candidates c on c.id=t.candidate_id where c.job_id=${jobId}`);
+      const backgroundWork = finalOffpage.pending.length > 0 || (taskCount?.n ?? 0) > 0;
+      if (backgroundWork) {
+        const remain = Math.max(finalOffpage.pending.length, taskCount?.n ?? 0);
+        tracker.finish("seo", `بررسی ${faNum(remain)} سایت در پس‌زمینه ادامه دارد. گزارش هر سایت در کارت آن به‌روز می‌شود.`, { outcome: "partial" });
+      } else if (!counts.ok && counts.total > 0) tracker.fail("seo", seoDetail);
       else tracker.finish("seo", seoDetail, { outcome: seoOutcome });
     } catch (e) {
       if (signal.aborted) throw signal.reason;

@@ -31,7 +31,7 @@ export function offpageProviderProgress(rows: ScanRow[], jobId?: number) {
 }
 
 /** حداقل سهم تکمیل‌شدهٔ بک‌لینک/رپورتاژ پیش از پایان فاز inline کشف (بقیه در پس‌زمینه). */
-export const DISCOVERY_OFFPAGE_INLINE_TARGET_RATIO = 0.6;
+export const DISCOVERY_OFFPAGE_INLINE_TARGET_RATIO = 0.5;
 
 export function discoveryOffpageInlineTargetRatio(setting?: number | string | null): number {
   const raw = setting != null && setting !== "" ? Number(setting) : DISCOVERY_OFFPAGE_INLINE_TARGET_RATIO;

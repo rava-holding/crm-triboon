@@ -1718,9 +1718,9 @@ function WebDiscovery({
   const shortageLiveQuota = shortageJob && job && shortageJob.id === job.id ? liveQuota : null;
   // فقط توسعه: ?demo=1 یک کشف ساختگی را برای دیدن انیمیشن نشان می‌دهد
   const demoJob = useDemoJob(import.meta.env.DEV && new URLSearchParams(window.location.search).get("demo") === "1");
-  const stageJob = demoJob ?? job;
-  const queued = stageJob?.status === "queued";
-  const running = stageJob?.status === "running" || queued;
+  const stageJobBase = demoJob ?? job;
+  const queued = stageJobBase?.status === "queued";
+  const running = stageJobBase?.status === "running" || queued;
   const waiting = !demoJob && job?.status === "waiting_agent";
   const agentMode = q.data?.mode === "agent";
   const cancelTask = useMutation({
@@ -1780,6 +1780,13 @@ function WebDiscovery({
     return offpageSummary(scanCards(q.data), jid ?? undefined);
   }, [q.data, selectedJobId]);
   const offpageFollowUp = !running && !queued && !demoJob && (offpageForPanel?.pending.length ?? 0) > 0;
+  const stageJob = useMemo(() => {
+    if (!stageJobBase || !q.data || stageJobBase.status !== "done") return stageJobBase;
+    const jid = stageJobBase.id;
+    if (!(offpageForPanel?.pending.length ?? 0)) return stageJobBase;
+    const progress = liveOffpageProgress(stageJobBase.progress, scanCards(q.data), jid);
+    return progress ? { ...stageJobBase, progress } : stageJobBase;
+  }, [stageJobBase, q.data, offpageForPanel?.pending.length]);
   const elapsedLive = running || queued || offpageFollowUp;
   const elapsedFinishedAt = offpageFollowUp ? null : metricsJob?.finishedAt ?? null;
   const elapsedMs = useJobElapsed(metricsJob?.startedAt, elapsedFinishedAt, elapsedLive);
@@ -1897,7 +1904,8 @@ function WebDiscovery({
         </p>
       )}
       {showStage && stageJob && (
-        <DiscoveryStage job={stageJob} metricsInParent dock={stageDock} onCancel={demoJob ? undefined : () => cancelTask.mutate()} cancelling={cancelTask.isPending} />
+        <DiscoveryStage job={stageJob} metricsInParent dock={stageDock} collapseWhenOffpageBackground={offpageFollowUp}
+          onCancel={demoJob ? undefined : () => cancelTask.mutate()} cancelling={cancelTask.isPending} />
       )}
       {job && <PartialRunNotice job={job} />}
       <CompactResearchBanner candidates={q.data?.candidates ?? []} />
