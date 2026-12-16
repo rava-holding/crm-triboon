@@ -34,9 +34,10 @@ const deps = {
   secretKey: parseMasterKey(requireEnv("APP_SECRET_KEY")),
   secureCookies: isProduction(),
 };
-const [admin] = await db.select({ id: users.id }).from(users).where(eq(users.username, "admin")).limit(1);
+const adminName = process.env.ADMIN_USERNAME ?? process.env.BATCH_SEO_USER ?? "omid";
+const [admin] = await db.select({ id: users.id }).from(users).where(eq(users.username, adminName)).limit(1);
 if (!admin) {
-  console.error("admin user not found");
+  console.error(`user ${adminName} not found`);
   process.exit(1);
 }
 
