@@ -2,6 +2,7 @@ import { QueryObserver, type QueryClient } from "@tanstack/react-query";
 import {
   enrichmentSectionsForSeoParts,
   hasOffpageReviewCompleted,
+  offpageExternalSeoSettled,
   offpageScanNeedsUserRetry,
   SEO_ANALYSIS_PARTS,
   type CompanyProfileDto,
@@ -21,10 +22,13 @@ export function sectionIssue(r?: Sections[keyof Sections]) {
     (r.status === "done" && (!!r.error && !r.fromCache || !!r.completeness && r.completeness !== "complete"));
 }
 
-export function retryParts(state: Sections = {}) {
+export function retryParts(state: Sections = {}, seoFacts?: SeoFacts | null) {
   return SEO_ANALYSIS_PARTS.filter(part => {
     const rows = enrichmentSectionsForSeoParts([part]).map(id => state[id]);
     if (rows.some(r => r?.status === "running" || r?.status === "queued")) return false;
+    if (part === "off_page" && offpageExternalSeoSettled(seoFacts)) {
+      return rows.some(r => r?.status === "failed");
+    }
     const complete = (r: typeof rows[number]) => r?.status === "done" || (r?.status === "skipped" && r.fromCache);
     return rows.some(sectionIssue) || (rows.some(complete) && rows.some(r => !complete(r)));
   });

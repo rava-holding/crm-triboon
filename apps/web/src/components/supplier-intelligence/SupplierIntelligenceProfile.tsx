@@ -12,7 +12,7 @@ import {
   confidencePercentLabel,
   type CandidateEnrichmentState,
   type EnrichmentCompletionPlan,
-  hasOffpageLinkEvidence, hasOffpageReviewCompleted, manualSeoGrades, explainManualSeoGrade, explainManualSeoTotal, explainNeedFitScore, SEO_ANALYSIS_PARTS, enrichmentSectionsForSeoParts,
+  hasOffpageLinkEvidence, hasOffpageReviewCompleted, offpageExternalSeoSettled, manualSeoGrades, explainManualSeoGrade, explainManualSeoTotal, explainNeedFitScore, SEO_ANALYSIS_PARTS, enrichmentSectionsForSeoParts,
   faNum, formatPhone, type SupplierDetailDto,
   formatDiscoveryEngineFlagState,
   listUnverifiedOrWeakFindings,
@@ -372,8 +372,8 @@ function SummaryTab({
 
       {crmDiscovery && web && requestId && (
         <ProfileSection title="تحلیل سئو">
-          <SeoAnalysisButton sections={web.seoSections ?? {}} requestId={requestId} candidateId={web.id} name={web.name} domain={web.domain}
-            externalDone={hasOffpageLinkEvidence(web.seoFacts) && !retryParts(web.seoSections ?? {}).includes("off_page")}
+          <SeoAnalysisButton sections={web.seoSections ?? {}} seoFacts={web.seoFacts} requestId={requestId} candidateId={web.id} name={web.name} domain={web.domain}
+            externalDone={offpageExternalSeoSettled(web.seoFacts) && !retryParts(web.seoSections ?? {}, web.seoFacts).includes("off_page")}
             offpageScanBusy={web.seoFacts?.scan?.status === "queued" || web.seoFacts?.scan?.status === "running"}
             analyzedAt={web.seoAnalysis?.analyzedAt} />
         </ProfileSection>
@@ -493,7 +493,7 @@ export function SeoTab({ web, requestId }: { web: WebCandidateView; requestId?: 
     <div className="space-y-3">
       {SEO_ANALYSIS_PARTS.map((part) => {
         const { title, hint, icon: Icon } = PARTS[part];
-        const external = part === "off_page" && linksEvident && !retryParts(state).includes(part);
+        const external = part === "off_page" && (linksEvident || offpageExternalSeoSettled(web.seoFacts)) && !retryParts(state, web.seoFacts).includes(part);
         const offUi = part === "off_page" ? offpageSeoUiState(web.seoFacts, web.seoNote) : null;
         const results = external ? [{ status: "done" as const, error: undefined }]
           : enrichmentSectionsForSeoParts([part]).map((id) => state[id]);
@@ -519,7 +519,7 @@ export function SeoTab({ web, requestId }: { web: WebCandidateView; requestId?: 
                 </div>
                 <p className="text-xs font-medium leading-5 text-mist">{part === "off_page" && offUi ? (offUi.quality === "zero_verified" ? "جست‌وجو انجام شد؛ در منابع بررسی‌شده لینکی تأیید نشد." : offUi.headline) : external ? "بک‌لینک و رپورتاژ بررسی شد" : part === "off_page" && linksMeasured ? "بررسی offpage ثبت شد؛ شواهد لینک در دسترس نیست." : hint}</p>
               </div>
-              {requestId && !external && <SeoAnalysisButton sections={state} initialPart={part} requestId={requestId} candidateId={web.id} name={web.name} domain={web.domain} />}
+              {requestId && !external && <SeoAnalysisButton sections={state} seoFacts={web.seoFacts} initialPart={part} requestId={requestId} candidateId={web.id} name={web.name} domain={web.domain} />}
             </div>
             {failed && part !== "off_page" && <p className="mt-2 text-xs font-bold text-gold-deep">{failed.error || "تحلیل انجام نشد. دوباره تلاش کنید."}</p>}
             {part === "off_page" && (web.seoFacts?.scan || linksMeasured || web.seoNote) && (
@@ -616,7 +616,14 @@ function BacklinkBlock({ web, compact }: { web: WebCandidateView; compact?: bool
                 <Chip tone={s.type === "reportage" ? "vio" : "mist"}>{s.type === "reportage" ? "رپورتاژ" : "لینک"}</Chip>
                 {!compact && <Chip tone="mist">{relTypeLabel(s.rel)}</Chip>}
               </div>
-              <a href={s.url} target="_blank" rel="noopener noreferrer" dir="ltr" className="mt-1 block truncate text-[11.5px] text-vio hover:underline">{s.url}</a>
+              <a href={s.url} target="_blank" rel="noopener noreferrer" className="mt-1 block truncate text-[11.5px] text-vio hover:underline" title={s.url}>
+                {s.articleTitle?.trim() || (() => {
+                  try {
+                    const u = new URL(s.url);
+                    return `${u.host}${decodeURIComponent(u.pathname).slice(0, 64)}`;
+                  } catch { return s.url; }
+                })()}
+              </a>
               {!compact && (s.anchorText != null && s.anchorText !== "") && <p className="mt-1 text-[11.5px] leading-5 text-mist">لنگر: {s.anchorText}</p>}
             </li>
           ))}

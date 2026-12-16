@@ -11,6 +11,18 @@ type Sample = NonNullable<SeoFacts["samples"]>[number];
 const date = (value?: string | null) => value && Number.isFinite(Date.parse(value))
   ? new Date(value).toLocaleDateString("fa-IR") : "تاریخ نامشخص";
 
+function linkLabel(url: string, title?: string | null) {
+  if (title?.trim()) return title.trim();
+  try {
+    const u = new URL(url);
+    const tail = decodeURIComponent(`${u.pathname}${u.search}`).replace(/\s+/g, " ");
+    const clip = tail.length > 72 ? `${tail.slice(0, 70)}…` : tail;
+    return clip.length > 1 ? `${u.host}${clip}` : u.host;
+  } catch {
+    try { return decodeURIComponent(url).slice(0, 96); } catch { return url; }
+  }
+}
+
 export function SeoMetrics({ entries }: { entries: [string, string | number | undefined | null][] }) {
   return <dl className="mt-3 grid grid-cols-2 gap-2 sm:flex">
     {entries.map(([label, value]) => <div key={label} className="min-w-0 flex-1 rounded-xl bg-surface px-3 py-2.5">
@@ -33,7 +45,7 @@ function Publication({ item }: {item: Sample}) {
     </div>
     {/^https?:\/\//i.test(item.url) && <a className="flex min-w-0 items-center gap-1 font-bold leading-6 text-vio hover:underline"
       href={item.url} target="_blank" rel="noopener noreferrer">
-      <span dir="auto" className="truncate">{item.articleTitle || item.url}</span><ArrowUpLeft className="shrink-0" size={14} />
+      <span dir="auto" className="truncate">{linkLabel(item.url, item.articleTitle)}</span><ArrowUpLeft className="shrink-0" size={14} />
     </a>}
     <div className="flex flex-wrap gap-2 text-[11px] text-mist">
       {item.anchorText && <span className="break-all">متن لینک «{item.anchorText}»</span>}

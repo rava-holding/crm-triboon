@@ -2,6 +2,7 @@ import type { SeoAnalysisReport, SeoField } from "./seo-analysis";
 import type { SeoDiscoveryScoreWeights } from "./seo-discovery-score-config";
 import { DEFAULT_SEO_DISCOVERY_SCORE_WEIGHTS } from "./seo-discovery-score-config";
 import { faNum } from "./format";
+import { offpageScanNeedsUserRetry } from "./offpage-outcome";
 import type { SeoFacts } from "./scoring";
 
 export type BarterEligibilityStatus = "allowed" | "manager_review" | "disallowed" | "unknown";
@@ -483,6 +484,12 @@ export function hasOffpageReviewCompleted(facts?: SeoFacts | null): boolean {
   const st = facts?.scan?.status;
   if (st === "done" || st === "partial") return true;
   return hasExternalSeoReport(facts);
+}
+
+/** کشف offpage تمام شده و نیاز به تلاش مجدد کاربر ندارد (حتی با صفر لینک). */
+export function offpageExternalSeoSettled(facts?: SeoFacts | null): boolean {
+  if (!hasOffpageReviewCompleted(facts)) return false;
+  return !offpageScanNeedsUserRetry(facts?.scan, facts?.coverage);
 }
 
 export function manualSeoGrades(report: SeoAnalysisReport | null | undefined, facts: SeoFacts | null | undefined,

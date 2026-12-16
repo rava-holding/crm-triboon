@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { faNum, hasExternalSeoReport, SEO_ANALYSIS_PARTS, type CompanyProfileDto, type SeoFacts } from "@triboon/shared";
+import { faNum, offpageExternalSeoSettled, SEO_ANALYSIS_PARTS, type CompanyProfileDto, type SeoFacts } from "@triboon/shared";
 import { api } from "../lib/api";
 import { useApp } from "../lib/store";
 import { useConfirm } from "./ConfirmDialog";
@@ -41,10 +41,10 @@ export function BatchDiscoveryActions({ requestId, rows }: { requestId: number; 
           });
           continue;
         }
-        const retry = retryParts(row.seoSections);
+        const retry = retryParts(row.seoSections, row.seoFacts);
         const scanning = ["queued", "running"].includes(row.seoFacts?.scan?.status ?? "");
         const parts = (action === "retry" ? retry : SEO_ANALYSIS_PARTS.filter(part =>
-          part !== "off_page" || !hasExternalSeoReport(row.seoFacts) || retry.includes(part))).filter(part => part !== "off_page" || !scanning);
+          part !== "off_page" || !offpageExternalSeoSettled(row.seoFacts) || retry.includes(part))).filter(part => part !== "off_page" || !scanning);
         if (!parts.length) continue;
         const path = `/discovery/${requestId}/candidates/${row.id}/seo-analysis`;
         try {

@@ -4,7 +4,7 @@ import { ThumbsDown, ThumbsUp } from "lucide-react";
 import { api } from "../lib/api";
 import { ArrowUpLeft, Ban, Building2, Check, History, EyeOff, ListChecks, Loader2, Mail, MapPin, Phone } from "lucide-react";
 import {
-  hasOffpageLinkEvidence, hasOffpageReviewCompleted, offpageScanNeedsUserRetry, DISCOVERY_ORIGIN_CARD_LABEL, faNum, formatPhone, isDiscoveryCrmCard, normalizePhone, resolveNeedFitDisplay, TEHRAN_TZ, type DiscoverySupplierHistorySummary,
+  hasOffpageLinkEvidence, hasOffpageReviewCompleted, offpageExternalSeoSettled, offpageScanNeedsUserRetry, DISCOVERY_ORIGIN_CARD_LABEL, faNum, formatPhone, isDiscoveryCrmCard, normalizePhone, resolveNeedFitDisplay, TEHRAN_TZ, type DiscoverySupplierHistorySummary,
   type BarterOrg, type BreakdownItem, type CandidateDto, type CandidateOrigin, type CompanyProfileDto,
   type SeoAnalysisReport, type SeoDiscoveryScores, type SupplierEvidenceReview,
 } from "@triboon/shared";
@@ -287,7 +287,8 @@ export function DiscoverySupplierCard({
             onClick={(e) => e.stopPropagation()}>
             <div className="flex min-w-0 flex-col items-start gap-0.5 @3xl:w-full">
             <SeoAnalysisButton compact sections={web?.seoSections ?? {}} requestId={requestId} candidateId={seoCandidateId} name={name} domain={domain}
-              externalDone={hasOffpageLinkEvidence(web?.seoFacts) && !retryParts(web?.seoSections ?? {}).includes("off_page")}
+              externalDone={offpageExternalSeoSettled(web?.seoFacts) && !retryParts(web?.seoSections ?? {}, web?.seoFacts).includes("off_page")}
+              seoFacts={web?.seoFacts}
               offpageScanBusy={web?.seoFacts?.scan?.status === "queued" || web?.seoFacts?.scan?.status === "running"}
               analyzedAt={web?.seoAnalysis?.analyzedAt} onViewStored={onViewSeo}>
               {web ? <SeoStatus web={web} /> : <span className="text-[10px] font-bold text-mist">تحلیل سئو</span>}

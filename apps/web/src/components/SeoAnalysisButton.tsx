@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { retryParts, sectionIssue, watchSeo, type Sections } from "./analysisFeedback";
 import { Gauge, Loader2, RotateCw } from "lucide-react";
-import { enrichmentSectionsForSeoParts, SEO_ANALYSIS_PARTS, type EnrichmentSectionId, type SeoAnalysisPart } from "@triboon/shared";
+import { enrichmentSectionsForSeoParts, SEO_ANALYSIS_PARTS, type EnrichmentSectionId, type SeoAnalysisPart, type SeoFacts } from "@triboon/shared";
 import { api, ApiError } from "../lib/api";
 import { useApp } from "../lib/store";
 import { Chip } from "./ui";
@@ -12,7 +12,7 @@ type StartResult = { jobId: number; skippedPaid: EnrichmentSectionId[]; reused?:
 const terminal = (status?: string) => status === "done" || status === "failed" || status === "cancelled";
 
 export function SeoAnalysisButton({
-  requestId, candidateId, name, domain, analyzedAt, onViewStored, children, initialPart, externalDone, offpageScanBusy, compact, sections,
+  requestId, candidateId, name, domain, analyzedAt, onViewStored, children, initialPart, externalDone, offpageScanBusy, compact, sections, seoFacts,
 }: {
   requestId: number;
   candidateId: number;
@@ -27,6 +27,7 @@ export function SeoAnalysisButton({
   /** دکمهٔ باریک برای ردیف کارت کشف */
   compact?: boolean;
   sections?: Sections;
+  seoFacts?: SeoFacts | null;
 }) {
   const { toast } = useApp();
   const qc = useQueryClient();
@@ -92,7 +93,7 @@ export function SeoAnalysisButton({
 
   const running = start.isPending || (jobId != null && !finished && !run.isError);
   const results = run.data?.checkpoint?.sectionResults ?? {};
-  const problems = retryParts({ ...sections, ...(finished && status !== "cancelled" ? results : {}) })
+  const problems = retryParts({ ...sections, ...(finished && status !== "cancelled" ? results : {}) }, seoFacts)
     .filter(part => (!initialPart || part === initialPart) && !(externalDone && part === "off_page"));
   const failed = status === "failed" || (status === "done" && Object.values(results).some(sectionIssue));
   const retry = !running && (start.isError || run.isError || plan.isError || (failed && !initialPart) || problems.length > 0);
