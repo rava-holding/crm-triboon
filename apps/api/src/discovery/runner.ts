@@ -1485,10 +1485,6 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
 
   const webPagOk = src.google && (await discoveryWebSearchSupportsPagination(deps));
 
-  const maxPage = webPagOk && await readSetting(db, "discovery.webSearchProvider") === "google_cse" ? 10 : 20;
-  const dryPages = new Map<string, number>();
-  let lastExtensionCount = 0;
-  let preferPhrase = false;
   // Every search consumes a unique page or phrase. Round estimates are for pricing only.
   while (savedCount < saveTarget && !signal.aborted && !adaptiveStop) {
     if (await overBudget()) {
@@ -1497,19 +1493,6 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
       break;
     }
     if (!hasTimeForSupplementRound(jobWallStart, discoveryJobDeadlineBudgetMs(jobId))) {
-      const clock = jobSoftDeadlines.get(jobId);
-      if (clock && clock.remainingMs() > 0 && savedCount > lastExtensionCount) {
-        const decision = evaluateSoftDeadline({
-          startedAt: clock.startedAt, currentEndsAt: clock.endsAtMs(), extensionsUsed: clock.extensions(),
-          saved: savedCount, requested: saveTarget, lastProgressAt: tracker.p.updatedAt ?? 0, budgetOk: true,
-        });
-        if (decision.action === "extend") {
-          lastExtensionCount = savedCount;
-          clock.extend(decision.extensionMs);
-          log("تمدید زمان تکمیل نتایج با حفظ فرصت بررسی بک‌لینک‌ها");
-          continue;
-        }
-      }
       adaptiveStop = "time_reserve";
       log(stopMessageFa("time_reserve"));
       break;
@@ -1530,12 +1513,10 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
       await persistAdaptiveCk();
       continue;
     }
-    const nextPage = webPagOk ? pickNextGooglePagination(phraseYields, triedPaginationKeys, gap, dryPages, maxPage) : null;
-    if (nextPage && !preferPhrase) {
-      const pag = nextPage;
+  if (webPagOk) {
+      const pag = pickNextGooglePagination(phraseYields, triedPaginationKeys, gap);
       if (pag && !(marginalAiBreachesBudget(await jobSpendUsd(db, jobId), budgetUsd, marginalAiUsd))) {
         supplementRound++;
-        preferPhrase = true;
         runStats.searchPagesExtra++;
         triedPaginationKeys.add(paginationPageKey(pag.phrase, pag.page));
         pushAdaptiveMeta(supplementRound);
@@ -1556,7 +1537,6 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
           }
           log(`صفحهٔ بعدی گوگل: ${e instanceof Error ? e.message : "خطا"}`);
         }
-        dryPages.set(pag.phrase, (dryPages.get(pag.phrase) ?? 0) + 1);
         const supplementRaws = shopsToSupplementRaws(extraFound, pag.phrase);
         if (!supplementRaws.length) {
           log("صفحهٔ بعدی گوگل دامنهٔ تازهٔ قابل‌ذخیره نیاورد");
@@ -1566,7 +1546,6 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
         }
         const added = await ingestSupplementRaws(supplementRaws, "صفحهٔ بعدی گوگل");
         savedCount += added;
-        if (added > 0) dryPages.set(pag.phrase, 0);
         if (added > 0 && tracker.p.stages.save.state === "active") {
           tracker.pulse("save", savedCount, saveTarget, `${faNum(savedCount)} از ${faNum(saveTarget)} در صف`);
         }
@@ -1576,16 +1555,12 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
         continue;
       }
     }
-    if (nextPage && !preferPhrase) { adaptiveStop = "budget"; break; }
-    const deferred = preferPhrase && nextPage;
-    preferPhrase = false;
     const pick = pickNextSupplementPhrase(phraseYields, triedSupplementKeys, needProfile, gap);
     if (!pick) {
       if (!complementGenerated && ephemeralQueries.length < complementCap && gap >= 2) {
         const ok = await runComplementOnce("پیش از تکمیلی");
         if (ok) continue;
       }
-      if (deferred) continue;
       if (!adaptiveStop) {
         adaptiveStop = staleYieldRounds >= STALE_YIELD_ROUNDS_BEFORE_STOP ? "yield_collapsed" : "no_paths";
         log(stopMessageFa(adaptiveStop));

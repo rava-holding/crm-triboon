@@ -1,4 +1,3 @@
-import { requestChoices } from "@triboon/shared";
 import { eq, sql } from "drizzle-orm";
 import { barterRequests, requestProducts } from "../db/schema";
 import { normalizeFa, catalogKey as squashKey, textMatchScore, type RequestKind } from "@triboon/shared";
@@ -388,11 +387,6 @@ export async function suggestForRequest(
   input: { title: string; kind?: RequestKind | null; attempt?: number; forceAi?: boolean },
   opts?: { actorId?: string },
 ): Promise<CatalogSuggestion | null> {
-  const choices = requestChoices(input.title);
-  if (choices.length && /مبلمان|مبل$|اکانت|حساب کاربری/.test(input.title.trim())) {
-    return { products: [], categoryId: null, categoryName: null, uncertain: true,
-      reason: "نوع موردنظر را مشخص کنید یا عنوان دقیق‌تر بنویسید." };
-  }
   const key = `${opts?.actorId ? "write" : "preview"}\0${squashKey(input.title.trim())}\0${input.kind ?? ""}\0${input.attempt ?? 0}\0${input.forceAi ? "ai" : "auto"}`;
   const cached = suggestCache.get(key);
   if (cached && Date.now() - cached.at < SUGGEST_CACHE_TTL_MS) return cached.value;

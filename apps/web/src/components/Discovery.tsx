@@ -1,4 +1,3 @@
-import { BatchDiscoveryActions } from "./BatchDiscoveryActions";
 import { motion } from "framer-motion";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
@@ -447,17 +446,6 @@ export default function Discovery({ lockedRequestId, stageDock = null, tools = n
     setLiveScales({ ...DEFAULT_DISCOVERY_LIVE_GROUP_SCALES });
     setLivePanelOpen(false);
   }, [requestId]);
-  const lastCompleted = useRef<string>("");
-  const latestJob = web.data?.job;
-  useEffect(() => {
-    if (!requestId || latestJob?.status !== "done" || !displayCounts.all || web.isFetching) return;
-    const token = requestId + "/" + latestJob.id;
-    if (lastCompleted.current === token || params.has("candidate") || jobFilter || debounced || picked.size) return;
-    lastCompleted.current = token;
-    if (!displayCounts.thisRun && originFilter === "this_run_web") setOriginFilter("all");
-    else if (displayCounts.thisRun && displayCounts.priorRun && originFilter === "all") setOriginFilter("this_run_web");
-  }, [requestId, latestJob, web.isFetching, displayCounts, params, jobFilter, debounced, picked, originFilter]);
-
   useEffect(() => {
     const candidateId = Number(params.get("candidate"));
     if (!candidateId || !requestId || !web.data || web.isFetching) return;
@@ -981,15 +969,13 @@ export default function Discovery({ lockedRequestId, stageDock = null, tools = n
       ))}
 
       {showWorkspace && picked.size > 0 && (
-        <div className="sticky bottom-24 z-30 flex flex-wrap justify-center gap-2 lg:bottom-6">
+        <div className="sticky bottom-24 z-30 flex justify-center gap-2 lg:bottom-6">
           {originFilter === "hidden" ? (
             <button type="button" onClick={() => unhideResults.mutate([...picked].map((k) => k))} disabled={unhideResults.isPending} className="btn-triboon px-6 py-3 text-[13px] shadow-xl">
               <Undo2 size={16} /> بازگردانی {faNum(picked.size)} مورد
             </button>
           ) : (
             <>
-          {requestId && <BatchDiscoveryActions requestId={requestId} rows={items.flatMap(it =>
-            picked.has(it.key) && it.kind === "web" ? [it.c] : [])} />}
           <button onClick={() => approve.mutate([...picked])} disabled={approve.isPending || reject.isPending} className="btn-triboon px-6 py-3 text-[13px] shadow-xl">
             <ListPlus size={16} /> افزودن {faNum(picked.size)} مورد به پایپ‌لاین
           </button>

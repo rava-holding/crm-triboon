@@ -120,11 +120,6 @@ export function relevantFallbackQueries(r: Pick<RequestForQuery, "title" | "prod
       "خرید عمده " + core + " با تحویل فوری", "تأمین " + core + " برای شرکت ها"].slice(0, count);
   }
   const profile = inferNeedSearchProfile(r as RequestForQuery, r.purpose ?? r.kind);
-  if (squashKey(core) === "مبلماناداری") {
-    return [core, "خرید " + core, "تولیدکننده " + core, "کارخانه تولید " + core, "فروش عمده " + core,
-      "فروشگاه تخصصی میز و صندلی اداری", "شرکت تجهیز فضای اداری و مبلمان سازمانی",
-      ...GOODS_SUPPLY_ROLES.map(role => role + " " + core)].slice(0, count);
-  }
   const roles = profile === "service"
     ? ["پیمانکار", "شرکت تخصصی", "مرکز تخصصی", "سفارش", "ارائه‌دهنده خدمات", "تیم متخصص"]
     : profile === "manufacturer"

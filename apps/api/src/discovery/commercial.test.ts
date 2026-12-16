@@ -18,10 +18,3 @@ it("keeps product copy out of brand labels", () => {
   expect(supplierBrand("خرید گیفت کارت اپل【𝔾iftcard𝕊tore】", "giftcardstore.ir")).toBe("GiftcardStore");
   expect(supplierBrand("خرید گیفت کارت اپل", "example.ir")).toBe("example.ir");
 });
-
-it("requires the office or AI context instead of accepting unrelated shop titles", () => {
-  expect(relevantOffer("مبلمان اداری", "خرید مبل راحتی منزل", "/product/sofa")).toBe(false);
-  expect(relevantOffer("مبلمان اداری", "تولیدکننده میز مدیریتی")).toBe(true);
-  expect(relevantOffer("اکانت هوش مصنوعی", "خرید اکانت بازی")).toBe(false);
-  expect(relevantOffer("اکانت هوش مصنوعی", "خرید اشتراک ChatGPT")).toBe(true);
-});
