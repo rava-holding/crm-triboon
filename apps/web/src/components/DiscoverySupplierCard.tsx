@@ -100,7 +100,7 @@ function Contact({ item, contact }: { item: SupplierItem; contact?: ContactInfo 
     return <span className="flex items-center gap-2 text-xs font-bold text-vio"><Loader2 size={14} className="animate-spin motion-reduce:animate-none" /> در حال تحقیق</span>;
   }
   const info = profile?.status === "done" ? profile : contact;
-  const [phone, ...others] = info?.phones ?? [];
+  const phone = info?.phones?.[0];
   const email = info?.emails[0];
   const internal = item.kind === "internal" ? item.c : null;
   const missingPhone = !phone && profile?.status === "done"
@@ -111,12 +111,6 @@ function Contact({ item, contact }: { item: SupplierItem; contact?: ContactInfo 
     <div className="space-y-1.5 text-xs font-bold">
       {missingPhone && <span className="flex items-center gap-1.5 text-[11px] font-medium leading-5 text-mist"><Phone size={13} className="shrink-0" />{missingPhone}</span>}
       {phone && <PhoneLine phone={phone} source={info?.phoneSources?.[phone]} />}
-      {!!others.length && (
-        <details onClick={(e) => e.stopPropagation()} className="space-y-1.5">
-          <summary className="cursor-pointer text-[11px] text-vio">{faNum(others.length)} شمارهٔ دیگر</summary>
-          {others.map((n, i) => <PhoneLine key={i} phone={n} source={info?.phoneSources?.[n]} />)}
-        </details>
-      )}
       {email && <div className="flex min-w-0 items-center gap-1.5 font-medium text-mist"><Mail size={13} className="shrink-0" /><bdi dir="ltr" className="truncate" title={email}>{email}</bdi></div>}
       {internal && (internal.calls > 0 || internal.deals > 0) && (
         <div className="flex flex-wrap items-center gap-2">
