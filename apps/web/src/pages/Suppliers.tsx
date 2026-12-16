@@ -449,7 +449,14 @@ export function SupplierDetailPage() {
         {editing && <SupplierEditForm s={s} onDone={() => setEditing(false)} />}
       </Modal>
       <Modal open={!!contactForm} onClose={() => setContactForm(null)} label={contactForm?.edit ? "ویرایش مخاطب" : "افزودن مخاطب"}>
-        {contactForm && <ContactForm supplierId={s.id} edit={contactForm.edit} onDone={() => setContactForm(null)} />}
+        {contactForm && (
+          <ContactForm
+            key={contactForm.edit?.id ?? "new"}
+            supplierId={s.id}
+            edit={contactForm.edit}
+            onDone={() => setContactForm(null)}
+          />
+        )}
       </Modal>
     </div>
   );
@@ -490,6 +497,11 @@ function SupplierEditForm({ s, onDone }: { s: SupplierDetailDto; onDone: () => v
 type ContactTitle = "mr" | "ms" | "";
 const TITLE_PREFIX: Record<Exclude<ContactTitle, "">, string> = { mr: "آقای", ms: "خانم" };
 
+function isPersonPrefixedName(rawName: string): boolean {
+  return /^(?:آقای|آقا|(?:سرکار\s+)?خانم)\s+/.test(rawName.trim());
+}
+
+/** فرم «شخص» همیشه نام را با آقای/خانم ذخیره می‌کند؛ بقیهٔ نام‌ها = شمارهٔ شرکت (بخش/تلفن شرکت). */
 function parseContactInitial(edit?: SupplierDetailDto["contacts"][number]): {
   kind: "person" | "company";
   title: ContactTitle;
@@ -498,17 +510,22 @@ function parseContactInitial(edit?: SupplierDetailDto["contacts"][number]): {
   role: string;
   phone: string;
 } {
-  const rawName = (edit?.name ?? "").trim();
-  const phone = edit?.phone ?? edit?.phoneRaw ?? "";
-  const role = edit?.role ?? "";
-  if (edit && (rawName === "تلفن شرکت" || (!rawName && !!phone))) {
-    return { kind: "company", title: "", name: "", companyLabel: rawName === "تلفن شرکت" ? "" : rawName, role: "", phone };
-  }
+  const empty = { kind: "person" as const, title: "" as ContactTitle, name: "", companyLabel: "", role: "", phone: "" };
+  if (!edit) return empty;
+  const rawName = (edit.name ?? "").trim();
+  const phone = edit.phone ?? edit.phoneRaw ?? "";
+  const role = edit.role ?? "";
   if (/^(?:آقای|آقا)\s+/.test(rawName)) {
     return { kind: "person", title: "mr", name: rawName.replace(/^(?:آقای|آقا)\s+/, "").trim(), companyLabel: "", role, phone };
   }
   if (/^(?:سرکار\s+)?خانم\s+/.test(rawName)) {
     return { kind: "person", title: "ms", name: rawName.replace(/^(?:سرکار\s+)?خانم\s+/, "").trim(), companyLabel: "", role, phone };
+  }
+  if (role.trim() && !isPersonPrefixedName(rawName)) {
+    return { kind: "person", title: "", name: rawName, companyLabel: "", role, phone };
+  }
+  if (rawName === "تلفن شرکت" || !rawName || !isPersonPrefixedName(rawName)) {
+    return { kind: "company", title: "", name: "", companyLabel: rawName === "تلفن شرکت" ? "" : rawName, role: "", phone };
   }
   return { kind: "person", title: "", name: rawName, companyLabel: "", role, phone };
 }
@@ -522,6 +539,11 @@ export function ContactForm({ supplierId, edit, onDone }: { supplierId: string; 
   const { toast } = useApp();
   const [f, setF] = useState(() => parseContactInitial(edit));
   const [err, setErr] = useState<ApiError | null>(null);
+
+  useEffect(() => {
+    setF(parseContactInitial(edit));
+    setErr(null);
+  }, [supplierId, edit?.id]);
   const save = useMutation({
     mutationFn: () => {
       const cleanName = stripTitlePrefix(f.name);
@@ -532,7 +554,7 @@ export function ContactForm({ supplierId, edit, onDone }: { supplierId: string; 
         method: edit ? "PATCH" : "POST",
         body: {
           name: finalName || null,
-          role: f.kind === "person" ? (f.role.trim() || null) : null,
+          role: f.kind === "person" ? (f.role.trim() || null) : (edit?.role?.trim() || null),
           phone: f.phone.trim() || null,
         },
       });
@@ -555,7 +577,12 @@ export function ContactForm({ supplierId, edit, onDone }: { supplierId: string; 
           type="button"
           role="tab"
           aria-selected={f.kind === "person"}
-          onClick={() => setF((x) => ({ ...x, kind: "person" }))}
+          onClick={() => setF((x) => ({
+            ...x,
+            kind: "person",
+            name: x.name.trim() || x.companyLabel.trim(),
+            companyLabel: "",
+          }))}
           className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-[11.5px] font-extrabold transition ${
             f.kind === "person" ? "bg-panel text-navy-deep shadow-xs" : "text-mist hover:text-navy"
           }`}
@@ -566,7 +593,14 @@ export function ContactForm({ supplierId, edit, onDone }: { supplierId: string; 
           type="button"
           role="tab"
           aria-selected={f.kind === "company"}
-          onClick={() => setF((x) => ({ ...x, kind: "company" }))}
+          onClick={() => setF((x) => ({
+            ...x,
+            kind: "company",
+            companyLabel: x.companyLabel.trim() || x.name.trim(),
+            name: "",
+            title: "",
+            role: "",
+          }))}
           className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-[11.5px] font-extrabold transition ${
             f.kind === "company" ? "bg-panel text-navy-deep shadow-xs" : "text-mist hover:text-navy"
           }`}
