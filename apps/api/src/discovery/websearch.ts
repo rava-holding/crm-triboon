@@ -17,7 +17,7 @@ import {
 } from "./paid-budget-hub";
 import { conservativeSearchReserveUsd } from "@triboon/shared";
 import { withSearchExcludes } from "./known";
-import { classifySearchFailure } from "./search-error";
+import { classifySearchFailure, type SearchErrorKind } from "./search-error";
 import { jobSearchDedupeKey, type JobSearchDedupe } from "./job-search-dedupe";
 import {
   buildProviderIdempotencyKey,
@@ -224,10 +224,6 @@ class HeldSearchError extends Error {
   constructor(message: string, readonly retryable: boolean) {
     super(message);
   }
-}
-
-function budgetedHttpRetry(e: unknown): boolean {
-  return e instanceof ProviderHttpError && e.httpStatus >= 500 && e.httpStatus <= 599;
 }
 
 async function assertProviderConfigured(deps: AppDeps, provider: string): Promise<void> {
