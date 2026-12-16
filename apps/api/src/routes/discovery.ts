@@ -733,6 +733,29 @@ export function discoveryRoutes(deps: AppDeps) {
       return c.json({ rescored: rows.length - hidden, hidden, profile: profile.name });
     })
 
+    .post("/:requestId/offpage-updates", async (c) => {
+      const requestId = intParam(c.req.param("requestId"));
+      if (!requestId) fail(404, "نیاز پیدا نشد");
+      await assertRequestDiscoveryVisible(deps, c.var.user, requestId);
+      const { watching } = await parseBody(c, z.object({ watching: z.array(z.object({
+        id: z.number().int().positive(), state: z.enum(["queued", "running", "retrying"]),
+      })).min(1).max(250) }));
+      const hidden = await hiddenDomainsForRequest(db, requestId);
+      const changed = await db.select().from(discoveryCandidates)
+        .where(and(eq(discoveryCandidates.requestId, requestId),
+          inArray(discoveryCandidates.status, ["pending", "approved", "saved"]),
+          sql`exists (select 1 from jsonb_to_recordset(${JSON.stringify(watching)}::jsonb) as w(id int, state text)
+            where w.id = ${discoveryCandidates.id} and w.state is distinct from
+            case when facts#>>'{seo,scan,status}'='queued' and facts#>>'{seo,scan,retryAt}' is not null
+              then 'retrying' else facts#>>'{seo,scan,status}' end)`));
+      return c.json(changed.filter((x) => !hidden.has(x.domain)).map((x) => {
+        const f = x.facts as unknown as import("@triboon/shared").CandidateFacts;
+        return { id: x.id, score: x.score, breakdown: x.breakdown, aiReason: x.aiReason,
+          seoFacts: f?.seo ?? null, seoNote: f?.seoNote ?? null,
+          discoveryScores: scoresForSupplierCard(f?.discoveryScores, x.facts?.enrichment as import("@triboon/shared").CandidateEnrichmentState | undefined) };
+      }));
+    })
+
     /** آخرین اجرا و کاندیدهای در انتظار تأیید یک نیاز. */
     .get("/:requestId", guardRequest(db), async (c) => {
       const requestId = intParam(c.req.param("requestId"));

@@ -115,22 +115,17 @@ export function pickNextGooglePagination(
   yields: Map<string, PhraseYield>,
   triedPages: Set<string>,
   gap: number,
+  dryPages = new Map<string, number>(),
+  maxPage = 1 + MAX_GOOGLE_EXTRA_PAGES_PER_PHRASE,
 ): { phrase: string; page: number; reason: string } | null {
   if (gap <= 0) return null;
   const list = [...yields.values()]
-    .filter((y) => y.triedMain && (y.freshStorable > 0 || y.savedStorable > 0))
+    .filter((y) => y.triedMain && (dryPages.get(y.phrase) ?? 0) < 3)
     .sort((a, b) => b.savedStorable + b.freshStorable - (a.savedStorable + a.freshStorable));
-  for (const y of list) {
-    for (let page = 2; page <= 1 + MAX_GOOGLE_EXTRA_PAGES_PER_PHRASE; page++) {
-      const key = paginationPageKey(y.phrase, page);
-      if (triedPages.has(key)) continue;
-      return {
-        phrase: y.phrase,
-        page,
-        reason: page === 2
-          ? "صفحهٔ دوم گوگل برای عبارت پربازده"
-          : "صفحهٔ بعدی گوگل برای عبارت پربازده",
-      };
+  for (let page = 2; page <= maxPage; page++) {
+    for (const y of list) {
+      if (triedPages.has(paginationPageKey(y.phrase, page))) continue;
+      return { phrase: y.phrase, page, reason: "بررسی دامنه‌های تازه در صفحهٔ بعد" };
     }
   }
   return null;

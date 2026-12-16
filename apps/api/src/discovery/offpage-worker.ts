@@ -1,0 +1,158 @@
+import { scoreOffpage } from "./offpage-score";
+import { discoveryCandidates, discoveryJobs } from "../db/schema";
+import { eq } from "drizzle-orm";
+import type { CandidateFacts } from "@triboon/shared";
+import { randomUUID } from "node:crypto";
+import { sql } from "drizzle-orm";
+import type { SeoFacts } from "@triboon/shared";
+import type { AppDeps } from "../context";
+import { readSetting } from "../routes/settings";
+import { attachSeoFacts } from "../scoring/seo";
+
+type Task = {
+  candidate_id: number; domain: string; name: string; request_id: number; job_id: number;
+  deep: boolean; refresh: boolean; attempts: number; lease: string;
+};
+
+export async function scheduleReview(deps: AppDeps, id: number, deep: boolean, retryOnly = false) {
+  const created = await deps.db.transaction(async tx => {
+    if (retryOnly) {
+      const [eligible] = await tx.execute(sql`select id from discovery_candidates where id=${id}
+        and facts#>>'{seo,scan,status}' in ('failed','partial') for update`);
+      if (!eligible) return false;
+    }
+    const tasks = await tx.execute(sql`insert into offpage_tasks(candidate_id, deep, refresh)
+      values (${id},${deep},true) on conflict do nothing returning candidate_id`);
+    if (!tasks.length) return false;
+    const queued = JSON.stringify({ status: "queued", deep });
+    await tx.execute(sql`update discovery_candidates set facts = coalesce(facts,'{}') ||
+      jsonb_build_object('seo', coalesce(nullif(facts->'seo','null'::jsonb),'{}') || jsonb_build_object('scan',${queued}::jsonb))
+      where id=${id}`);
+    return true;
+  });
+  kickOffpage(deps);
+  return created;
+}
+
+// Serialize only admission, never network I/O. A crashed worker's lease expires;
+// stale completions cannot overwrite a result from a newer lease.
+async function claim(deps: AppDeps, capacity: number) {
+  return deps.db.transaction(async tx => {
+    await tx.execute(sql`select pg_advisory_xact_lock(725301)`);
+    const [task] = await tx.execute<Task>(sql`
+      with pick as (
+        select candidate_id from offpage_tasks t
+        join discovery_candidates c on c.id=t.candidate_id
+        where t.ready_at <= now() and
+          (select count(*) from offpage_tasks where lease is not null and ready_at > now()) < ${capacity}
+          and not exists (select 1 from offpage_tasks x join discovery_candidates d on d.id=x.candidate_id
+            where d.domain=c.domain and x.lease is not null and x.ready_at>now())
+        order by ready_at,candidate_id limit 1 for update of t skip locked
+      )
+      update offpage_tasks t set lease=${randomUUID()}::uuid, ready_at=now()+interval '5 minutes', attempts=t.attempts+1
+      from discovery_candidates c, pick where t.candidate_id=pick.candidate_id and c.id=t.candidate_id
+      returning t.*, c.domain,c.name,c.request_id,c.job_id`);
+    if (task) await tx.execute(sql`update discovery_candidates set facts=jsonb_set(facts,'{seo,scan,status}','"running"')
+      where id=${task.candidate_id} and facts#>>'{seo,scan,status}'='queued'`);
+    return task;
+  });
+}
+
+export function mergeReport(old: SeoFacts, report: SeoFacts | undefined, scan: SeoFacts["scan"]): SeoFacts {
+  if (!report) return { ...old, scan };
+  const seen = new Set(report.samples?.map(s => s.url));
+  const history = [...(old.samples ?? []), ...(old.previousSamples ?? [])]
+    .filter(s => !seen.has(s.url) && seen.add(s.url)).slice(0, 100);
+  return { ...old, ...report, opr: report.opr ?? old.opr, previousSamples: history, scan };
+}
+
+async function processTask(deps: AppDeps, task: Task) {
+  let report: SeoFacts | undefined;
+  let error = "";
+  let retryable = true;
+  const cancel = new AbortController();
+  const checkCancelled = async () => {
+    const [job] = await deps.db.execute(sql`select id from discovery_jobs where id=${task.job_id}
+      and not cancel_requested and status <> 'cancelled'`);
+    if (!job) cancel.abort();
+  };
+  const timer = task.refresh ? undefined : setInterval(() => {
+    void checkCancelled().catch(() => cancel.abort());
+  }, 3000);
+  timer?.unref();
+  try {
+    if (!task.refresh) await checkCancelled();
+    cancel.signal.throwIfAborted();
+    const result = await attachSeoFacts(deps, [{
+      domain: task.domain, name: task.name, set: s => { report = s; }, fail: reason => { error = reason; },
+    }], AbortSignal.any([cancel.signal, AbortSignal.timeout(240_000)]), undefined, {
+      purpose: "discovery_backlink", phase5: true, requestId: task.request_id,
+      reviewKey: task.lease, jobId: task.job_id, deep: task.deep, refresh: task.refresh,
+    });
+    retryable = !result.noSearch && !/اعتبار|بودجه|تعرفه|سقف/.test(error);
+  } catch { error = "ارتباط با منبع بررسی قطع شد."; }
+  finally { clearInterval(timer); }
+  if (cancel.signal.aborted) {
+    retryable = false;
+    error = "بررسی متوقف شد. وضعیت کشف را بررسی کنید.";
+  }
+  const partial = report?.coverage?.partial;
+  const retry = retryable && !task.refresh && !report && task.attempts < 3;
+  const status = retry ? "queued" : !report ? "failed" : partial ? "partial" : "done";
+  const cov = report?.coverage;
+  const reason = partial
+    ? (cov && cov.successful < cov.queries && cov.failed === 0
+      ? `${cov.queries - cov.successful} جست‌وجو ناموفق بود؛ ${cov.pages} صفحهٔ رسانه خوانده شد.`
+      : cov && cov.failed > 0
+        ? `${cov.failed} صفحهٔ رسانه خوانده نشد؛ ${cov.successful} از ${cov.queries} جست‌وجو موفق بود.`
+        : "برخی جست‌وجوها یا صفحات رسانه پاسخ ندادند.")
+    : error || undefined;
+  await deps.db.transaction(async tx => {
+    const [locked] = await tx.execute(sql`select candidate_id from offpage_tasks
+      where candidate_id=${task.candidate_id} and lease=${task.lease}::uuid for update`);
+    if (!locked) return;
+    const [row] = await tx.select({ facts: discoveryCandidates.facts, config: discoveryJobs.profileSnapshot })
+      .from(discoveryCandidates).innerJoin(discoveryJobs, eq(discoveryJobs.id, discoveryCandidates.jobId))
+      .where(eq(discoveryCandidates.id, task.candidate_id)).for("update", { of: discoveryCandidates });
+    const facts = (row.facts ?? {}) as unknown as CandidateFacts;
+    facts.seo = mergeReport(facts.seo ?? {}, report, { status, deep: task.deep, reason,
+      retryAt: retry ? new Date(Date.now() + 5000 * task.attempts).toISOString() : undefined });
+    facts.seoNote = reason ?? null;
+    facts.seoActivityStatus = retry ? "queued" : !report || partial ? "failed"
+      : facts.seo.referringHosts ? "completed_with_evidence" : "completed_no_evidence";
+    const scores = scoreOffpage(facts, row.config);
+    await tx.update(discoveryCandidates).set({ ...scores, facts: facts as unknown as Record<string, unknown> })
+      .where(eq(discoveryCandidates.id, task.candidate_id));
+    if (retry) await tx.execute(sql`update offpage_tasks set lease=null, ready_at=now()+${5 * task.attempts} * interval '1 second'
+      where candidate_id=${task.candidate_id}`);
+    else await tx.execute(sql`delete from offpage_tasks where candidate_id=${task.candidate_id}`);
+  });
+}
+
+const pumps = new WeakSet<AppDeps>();
+const scheduled = new WeakMap<AppDeps, ReturnType<typeof setTimeout>>();
+function refill(deps: AppDeps) {
+  if (scheduled.has(deps)) return;
+  scheduled.set(deps, setTimeout(() => {
+    scheduled.delete(deps);
+    kickOffpage(deps);
+  }, 50).unref());
+}
+
+// Once the durable queue is empty, wait for the last admission check before closing the pool.
+export function offpageAdmissionIdle(deps: AppDeps) {
+  return !scheduled.has(deps) && !pumps.has(deps);
+}
+export function kickOffpage(deps: AppDeps) {
+  if (pumps.has(deps)) return;
+  pumps.add(deps);
+  void (async () => {
+    const capacity = Number(await readSetting(deps.db, "discovery.offpageWorkers"));
+    for (let i = 0; i < capacity; i++) {
+      const task = await claim(deps, capacity);
+      if (!task) return;
+      void processTask(deps, task).catch(e => console.error("offpage task", e))
+        .finally(() => refill(deps));
+    }
+  })().catch(e => console.error("offpage admission", e)).finally(() => pumps.delete(deps));
+}

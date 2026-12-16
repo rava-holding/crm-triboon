@@ -279,7 +279,24 @@ function DiscoveryVote({ requestId, candidateId }: { requestId: number; candidat
   const selected = votes.data?.[candidateId];
   const save = useMutation({
     mutationFn: (body: Vote) => api(`/discovery/${requestId}/candidates/${candidateId}/vote`, { method: "POST", body }),
-    onSuccess: (_, body) => qc.setQueryData<Record<number, Vote>>(key, old => ({ ...old, [candidateId]: body })),
+    onMutate: async (body) => {
+      await qc.cancelQueries({ queryKey: key });
+      const prev = qc.getQueryData<Record<number, Vote>>(key);
+      qc.setQueryData<Record<number, Vote>>(key, (old = {}) => {
+        const next = { ...old };
+        if (body.vote) next[candidateId] = body;
+        else delete next[candidateId];
+        return next;
+      });
+      return { prev };
+    },
+    onError: (_e, _b, ctx) => { if (ctx?.prev) qc.setQueryData(key, ctx.prev); },
+    onSuccess: (_, body) => qc.setQueryData<Record<number, Vote>>(key, (old = {}) => {
+      const next = { ...old };
+      if (body.vote) next[candidateId] = body;
+      else delete next[candidateId];
+      return next;
+    }),
   });
   const disabled = save.isPending || !votes.data;
   return (

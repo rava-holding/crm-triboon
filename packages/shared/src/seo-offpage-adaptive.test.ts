@@ -2,11 +2,22 @@ import { describe, expect, it } from "vitest";
 import {
   bucketOffpageEvidence,
   createOffpageAdaptiveState,
+  planInitialOffpageQueries,
+  planSupplementalOffpageQueries,
   recordOffpageHits,
   shouldStopAdaptiveOffpage,
 } from "./seo-offpage-adaptive";
 
 describe("offpage adaptive", () => {
+  it("does not wrap the registrable domain in quotes", () => {
+    const q = planInitialOffpageQueries("technolife.com", "تکنولایف");
+    expect(q.every((line) => !line.includes('"technolife.com"'))).toBe(true);
+    expect(q[0]).toContain("technolife.com");
+    expect(q[0]).toContain("-site:technolife.com");
+    const sup = planSupplementalOffpageQueries("technolife.com", "تکنولایف");
+    expect(sup.every((line) => !/"[a-z0-9.-]+\.[a-z]{2,}"/i.test(line))).toBe(true);
+  });
+
   it("stops on low yield", () => {
     const st = createOffpageAdaptiveState();
     recordOffpageHits(st, [{ link: "https://a.com/1" }]);

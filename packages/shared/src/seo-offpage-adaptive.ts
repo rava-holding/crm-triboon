@@ -15,27 +15,47 @@ export interface OffpageAdaptiveState {
   consecutiveLowYield: number;
 }
 
-export function createOffpageAdaptiveState(): OffpageAdaptiveState {
-  return { seenResultUrls: new Set(), seenHosts: new Set(), lastQueryYield: 0, consecutiveLowYield: 0 };
+const MAX_QUERY_LEN = 180;
+
+function clipQuery(q: string): string {
+  return q.replace(/\s+/g, " ").trim().slice(0, MAX_QUERY_LEN);
 }
 
+function excludeSite(domain: string): string {
+  return `-site:${domain}`;
+}
+
+/** برچسب برند بدون گیومه دور دامنه (Serper از قالب `"example.com"` خطای ۴۰۰ می‌دهد). */
 export function planInitialOffpageQueries(domain: string, brand: string): string[] {
   const name = brand.replace(/["']/g, "").trim().slice(0, 60);
   const label = domain.split(".")[0];
-  return [
-    `"${domain}" -site:${domain}`,
-    `"${domain}" رپورتاژ -site:${domain}`,
-    `"${name && name !== domain ? name : label}" "رپورتاژ آگهی" -site:${domain}`,
+  const token = name && name !== domain ? name : label;
+  const ex = excludeSite(domain);
+  const out = [
+    clipQuery(`${domain} ${ex}`),
+    clipQuery(`${domain} رپورتاژ ${ex}`),
+    clipQuery(`${token} رپورتاژ آگهی ${ex}`),
   ];
+  return [...new Set(out)];
 }
 
 export function planSupplementalOffpageQueries(domain: string, brand: string, activityHint?: string): string[] {
   const name = brand.replace(/["']/g, "").trim().slice(0, 40);
   const act = (activityHint ?? "").trim().slice(0, 40);
-  const out: string[] = [`"${domain}" "محتوای حمایت شده" -site:${domain}`, `"${domain}" معرفی -site:${domain}`];
-  if (name) out.push(`"${name}" معرفی`);
-  if (act) out.push(`"${name || domain}" ${act}`);
-  return out.slice(0, 4);
+  const ex = excludeSite(domain);
+  const out: string[] = [
+    clipQuery(`${domain} محتوای حمایت شده ${ex}`),
+    clipQuery(`${domain} معرفی ${ex}`),
+  ];
+  if (name && name !== domain) out.push(clipQuery(`${name} معرفی ${ex}`));
+  out.push(clipQuery(`${domain} inurl:pr ${ex}`));
+  if (name) out.push(clipQuery(`${name} آگهی ${ex}`));
+  if (act) out.push(clipQuery(`${name || domain} ${act} ${ex}`));
+  return [...new Set(out)].slice(0, 4);
+}
+
+export function createOffpageAdaptiveState(): OffpageAdaptiveState {
+  return { seenResultUrls: new Set(), seenHosts: new Set(), lastQueryYield: 0, consecutiveLowYield: 0 };
 }
 
 export function recordOffpageHits(

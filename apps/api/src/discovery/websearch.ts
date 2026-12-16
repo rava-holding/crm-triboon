@@ -9,6 +9,7 @@ import {
   finalizeBudgetReservation,
   isBudgetReserveOwner,
   loadPaidBudgetPolicy,
+  annotateBudgetReservationReconciliation,
   markBudgetReservationProviderDispatched,
   releaseBudgetReservation,
   reserveAcquireReplay,
@@ -18,6 +19,11 @@ import { conservativeSearchReserveUsd } from "@triboon/shared";
 import { withSearchExcludes } from "./known";
 import { classifySearchFailure, type SearchErrorKind } from "./search-error";
 import { jobSearchDedupeKey, type JobSearchDedupe } from "./job-search-dedupe";
+import {
+  buildProviderIdempotencyKey,
+  classifySearchBilling,
+  isSearchRetryableAfterDispatch,
+} from "./search-billing";
 
 const SOCIAL = /(^|\.)(instagram|facebook|twitter|x|linkedin|youtube|aparat|telegram|t|wikipedia|pinterest|tiktok|google|bing)\.(com|org|ir|me|net)$/i;
 
@@ -108,7 +114,7 @@ export async function rawWebSearch(deps: AppDeps, q: string, signal?: AbortSigna
       await recordSearchResult(deps.db, provider, meta, q, false, { errorKind: c.kind, httpStatus: c.httpStatus, credits: 0 });
       throw signal.reason ?? new Error("لغو شد");
     }
-    const reserveKey = attempt === 0 ? `provider|${dedupeKey}` : `provider|${dedupeKey}|retry`;
+    const reserveKey = buildProviderIdempotencyKey(dedupeKey, attempt);
     let gate;
     try {
       gate = await assertPaidWebSearchAllowed(deps, {
@@ -147,19 +153,40 @@ export async function rawWebSearch(deps: AppDeps, q: string, signal?: AbortSigna
       return r;
     } catch (e) {
       if (e instanceof HeldSearchError) throw e;
-      if (ledgerReserve && leaseToken && !dispatched) await releaseBudgetReservation(deps, gate!.key, leaseToken);
       const http = e instanceof ProviderHttpError ? e.httpStatus : null;
       const c = classifySearchFailure(e, http);
-      // Only backlink lookups opt into a separately budgeted retry. A failed
-      // discovery dispatch retains its reservation until reconciliation.
-      const retryable = dispatched && (purpose === "seo" || purpose === "discovery_backlink" || purpose === "enrichment_offpage") && budgetedHttpRetry(e);
+      const retryable = isSearchRetryableAfterDispatch({ dispatched, purpose, httpStatus: http, error: e });
+      const billing = classifySearchBilling({
+        dispatched,
+        succeeded: false,
+        httpStatus: c.httpStatus,
+        errorKind: c.kind,
+      });
+      const billableCharge = billing.kind === "finalize_billable";
       await recordSearchResult(deps.db, provider, meta, q, false, {
         errorKind: c.kind,
         httpStatus: c.httpStatus,
-        credits: retryable ? 1 : 0,
+        credits: billableCharge ? 1 : 0,
       });
-      if (retryable && ledgerReserve && leaseToken) {
-        await finalizeBudgetReservation(deps, gate!.key, reserveUsd, leaseToken, { failed: true, http });
+      if (ledgerReserve && leaseToken) {
+        if (billing.kind === "release_before_dispatch") {
+          await releaseBudgetReservation(deps, gate!.key, leaseToken);
+        } else if (billing.kind === "finalize_not_billable") {
+          await finalizeBudgetReservation(deps, gate!.key, 0, leaseToken, {
+            failed: true, http, billable: false, billingReason: billing.reason,
+          });
+        } else if (billing.kind === "finalize_billable") {
+          await finalizeBudgetReservation(deps, gate!.key, reserveUsd, leaseToken, {
+            failed: true, http, billable: true,
+          });
+        } else {
+          await annotateBudgetReservationReconciliation(deps, gate!.key, leaseToken, {
+            reconciliation: true,
+            billingReason: billing.reason,
+            http,
+            errorKind: c.kind,
+          });
+        }
       }
       const message = e instanceof Error ? e.message : c.message;
       if (dispatched) throw new HeldSearchError(message, retryable);
@@ -197,10 +224,6 @@ class HeldSearchError extends Error {
   constructor(message: string, readonly retryable: boolean) {
     super(message);
   }
-}
-
-function budgetedHttpRetry(e: unknown): boolean {
-  return e instanceof ProviderHttpError && e.httpStatus >= 500 && e.httpStatus <= 599;
 }
 
 async function assertProviderConfigured(deps: AppDeps, provider: string): Promise<void> {
