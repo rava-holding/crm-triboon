@@ -1,3 +1,4 @@
+import { publisherLeads } from "./publisher-leads";
 import {
   extractLinkEvidenceFromMain,
   inferMediaType,
@@ -91,7 +92,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
  */
 type SearchResult = { hits: WebHit[]; ok: number; lastError?: string };
 
-async function searchHits(deps: AppDeps, queries: string[], signal?: AbortSignal, phase5 = false, meta: Pick<SearchMeta, "jobId" | "requestId" | "searchDedupe" | "purpose"> = {}): Promise<SearchResult | "no_search"> {
+async function searchHits(deps: AppDeps, queries: string[], signal?: AbortSignal, phase5 = false, meta: SeoActivityMeta = {}): Promise<SearchResult | "no_search"> {
   const provider = String(await readSetting(deps.db, "discovery.webSearchProvider"));
   const reach = (await readSetting(deps.db, "reach.enabled")) === true;
   const hasKey = provider !== "none" && !!(await readSecret(deps, "discovery.webSearchKey"));
@@ -432,7 +433,13 @@ export async function checkSeoActivity(deps: AppDeps, rawDomain: string | null, 
     inferred: string[];
     samples: NonNullable<SeoFacts["samples"]>;
   };
-  const scanned = await mapPool(hostPlans, PAGE_READ_CONCURRENCY, async (plan): Promise<HostScan> => {
+  // Use idle slots for a second read per publisher. Keep original evidence order.
+  const readPlans = hostPlans.length > PAGE_READ_CONCURRENCY / 2 ? hostPlans : hostPlans.flatMap(plan => {
+    if (plan.hits.length < 2) return [plan];
+    const mid = Math.ceil(plan.hits.length / 2);
+    return [{ ...plan, hits: plan.hits.slice(0, mid) }, { ...plan, hits: plan.hits.slice(mid) }];
+  });
+  const scanned = await mapPool(readPlans, PAGE_READ_CONCURRENCY, async (plan): Promise<HostScan> => {
     const out: HostScan = { failedReads: 0, readable: 0, inferred: [], samples: [] };
     for (const h of plan.hits) {
       if (signal?.aborted) break;
@@ -792,34 +799,4 @@ function articleKey(raw: string): string {
     if (/^(utm_.*|fbclid|gclid)$/i.test(key)) url.searchParams.delete(key);
   }
   return url.href;
-}
-
-async function publisherLeads(deps: AppDeps, domain: string, signal?: AbortSignal): Promise<string[]> {
-  const { loadOpenPageScoreFields } = await import("./seo-open-page-score-service");
-  const fields = await loadOpenPageScoreFields(deps, [domain]);
-  const stored = fields.values().next().value?.value;
-  let rows: unknown[] = stored?.referringDomains.samples ?? [];
-  if (!rows.length) {
-    const { fetchOpsLinks } = await import("../integrations/open-page-score-client");
-    const rate = await import("../integrations/open-page-score-rate-limit");
-    if (signal?.aborted || !rate.openPageScoreRateLimitCheck().allowed) return [];
-    rate.recordOpenPageScoreRequest();
-    const res = await fetchOpsLinks(domain, (url, init) => fetch(url, {
-      ...init, signal: signal && init?.signal ? AbortSignal.any([signal, init.signal]) : signal ?? init?.signal,
-    }));
-    if (!res.ok) {
-      if (res.status === 429) rate.recordOpenPageScore429(res.retryAfterSec);
-      return [];
-    }
-    if (Array.isArray(res.data.domains)) rows = res.data.domains;
-  }
-  const queries = new Set<string>();
-  for (const row of rows) {
-    const raw = (row as { domain?: unknown } | null)?.domain;
-    const host = typeof raw === "string" ? normalizeDomain(raw) : null;
-    if (!host || host.length + domain.length > 170 || !editorialHost("https://" + host + "/", domain)) continue;
-    queries.add("site:" + host + " " + domain);
-    if (queries.size === 2) break;
-  }
-  return [...queries];
 }

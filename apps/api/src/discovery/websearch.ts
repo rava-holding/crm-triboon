@@ -1,3 +1,4 @@
+import { slowOffpage } from "./offpage-capacity";
 import { normalizeDomain, faNum } from "@triboon/shared";
 import type { AppDeps } from "../context";
 import { readSecret, readSetting } from "../routes/settings";
@@ -157,6 +158,7 @@ export async function rawWebSearch(deps: AppDeps, q: string, signal?: AbortSigna
     } catch (e) {
       if (e instanceof HeldSearchError) throw e;
       const http = e instanceof ProviderHttpError ? e.httpStatus : null;
+      if (http === 429) slowOffpage(deps);
       const c = classifySearchFailure(e, http);
       const retryable = isSearchRetryableAfterDispatch({ dispatched, purpose, httpStatus: http, error: e });
       const billing = classifySearchBilling({

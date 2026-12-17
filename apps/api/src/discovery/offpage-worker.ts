@@ -1,3 +1,4 @@
+import { offpageCapacity } from "./offpage-capacity";
 import { scoreOffpage } from "./offpage-score";
 import { discoveryCandidates, discoveryJobs } from "../db/schema";
 import { eq } from "drizzle-orm";
@@ -11,7 +12,7 @@ import { attachSeoFacts } from "../scoring/seo";
 import { offpageAuthorityProvidersNeedingRetry } from "@triboon/shared";
 import { runCandidateOffpageAnalysis } from "../seo-tools/offpage-orchestrator";
 import { loadSeoToolRegistry } from "../seo-tools/load-registry";
-import { queueDeferredOffpageAuthority, scheduleDeferredOffpageAuthorityFlush } from "./offpage-request-authority-flush";
+import { scheduleDeferredOffpageAuthorityFlush } from "./offpage-request-authority-flush";
 
 type Task = {
   candidate_id: number; domain: string; name: string; request_id: number; job_id: number;
@@ -48,8 +49,9 @@ async function claim(deps: AppDeps, capacity: number) {
       with pick as (
         select candidate_id from offpage_tasks t
         join discovery_candidates c on c.id=t.candidate_id
-        where t.ready_at <= now() and
-          (select count(*) from offpage_tasks where lease is not null and ready_at > now()) < ${capacity}
+        where t.ready_at <= now() and c.facts#>>'{seo,authorityPending}' is distinct from 'true' and
+          (select count(*) from offpage_tasks a join discovery_candidates b on b.id=a.candidate_id
+            where a.lease is not null and a.ready_at > now() and b.facts#>>'{seo,authorityPending}' is distinct from 'true') < ${capacity}
           and not exists (select 1 from offpage_tasks x join discovery_candidates d on d.id=x.candidate_id
             where d.domain=c.domain and x.lease is not null and x.ready_at>now())
         order by ready_at,candidate_id limit 1 for update of t skip locked
@@ -152,6 +154,7 @@ async function processTask(deps: AppDeps, task: Task) {
   const partial = materiallyIncomplete || providerPartial;
   const retry = retryable && !task.refresh && !report && task.attempts < 3;
   const status = retry ? "queued" : !report || deriveOffpageScanStatusFromProviders(report.offpageProviders) === "failed" ? "failed" : partial ? "partial" : "done";
+  const defer = !!(report || task.refresh) && !retry && !authorityRetryOnly && !cancel.signal.aborted;
   const cov = report?.coverage;
   const reason = partial
     ? (cov && cov.successful < cov.queries && cov.failed === 0
@@ -170,6 +173,7 @@ async function processTask(deps: AppDeps, task: Task) {
     const facts = (row.facts ?? {}) as unknown as CandidateFacts;
     facts.seo = mergeReport(facts.seo ?? {}, report, { status, deep: task.deep, reason,
       retryAt: retry ? new Date(Date.now() + 5000 * task.attempts).toISOString() : undefined });
+    if (defer) facts.seo.authorityPending = true;
     facts.seoNote = partial ? (reason ?? null) : null;
     if (retry) facts.seoActivityStatus = "queued";
     else if (!report) facts.seoActivityStatus = "failed";
@@ -183,11 +187,11 @@ async function processTask(deps: AppDeps, task: Task) {
       .where(eq(discoveryCandidates.id, task.candidate_id));
     if (retry) await tx.execute(sql`update offpage_tasks set lease=null, ready_at=now()+${5 * task.attempts} * interval '1 second'
       where candidate_id=${task.candidate_id}`);
+    else if (defer) await tx.execute(sql`update offpage_tasks set lease=null, ready_at=now(), attempts=0
+      where candidate_id=${task.candidate_id}`);
     else await tx.execute(sql`delete from offpage_tasks where candidate_id=${task.candidate_id}`);
   });
-  if ((report || task.refresh) && !retry && !authorityRetryOnly && !cancel.signal.aborted) {
-    queueDeferredOffpageAuthority(deps, task.request_id, task.candidate_id, task.domain);
-  }
+  if (defer) scheduleDeferredOffpageAuthorityFlush(deps);
 }
 
 const pumps = new WeakSet<AppDeps>();
@@ -208,7 +212,7 @@ export function kickOffpage(deps: AppDeps) {
   if (pumps.has(deps)) return;
   pumps.add(deps);
   void (async () => {
-    const capacity = Math.max(1, Math.min(32, Number(await readSetting(deps.db, "discovery.offpageWorkers")) || 4));
+    const capacity = offpageCapacity(deps, await readSetting(deps.db, "discovery.offpageWorkers"));
     for (let i = 0; i < capacity; i++) {
       const task = await claim(deps, capacity);
       if (!task) return;
@@ -217,8 +221,6 @@ export function kickOffpage(deps: AppDeps) {
     }
   })().catch(e => console.error("offpage admission", e)).finally(() => {
     pumps.delete(deps);
-    void deps.db.execute<{ c: number }>(sql`select count(*)::int as c from offpage_tasks`).then(async ([row]) => {
-      if ((row?.c ?? 0) === 0 && !pumps.has(deps)) scheduleDeferredOffpageAuthorityFlush(deps);
-    }).catch(() => undefined);
+    scheduleDeferredOffpageAuthorityFlush(deps);
   });
 }

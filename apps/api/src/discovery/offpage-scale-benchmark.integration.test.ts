@@ -73,6 +73,8 @@ describe("offpage execution benchmark (integration)", () => {
     const m = await runBenchRun(deps, sites, workers, `scale-${sites}-w${workers}`, putKey);
     reports.push(m);
     expect(m.recordsCreated).toBe(sites);
+    expect(m.success).toBe(sites);
+    expect(m.duplicateOps).toBe(0);
     expect(m.queueRemaining).toBe(0);
     expect(m.tasksProcessed).toBeGreaterThan(0);
     expect(m.wallMs).toBeGreaterThan(0);
@@ -142,6 +144,24 @@ describe("offpage execution benchmark (integration)", () => {
       }
     });
   }
+
+  it("resumes expired authority leases without repeating evidence searches", async () => {
+    mockBench.profile = "success";
+    await setupBenchDb(db, secretKey);
+    await seedOffpageSites(deps, 1, "resume-authority");
+    await drainOffpage(deps);
+    const searches = mockBench.serperRequests;
+    await db.execute(sql`update discovery_candidates set facts=jsonb_set(facts,'{seo,authorityPending}','true')`);
+    await db.execute(sql`insert into offpage_tasks(candidate_id, lease, ready_at)
+      select id, gen_random_uuid(), now()-interval '1 minute' from discovery_candidates`);
+    const restarted = { ...deps };
+    await drainOffpage(restarted);
+    expect(mockBench.serperRequests).toBe(searches);
+    const [row] = await db.execute(sql`select facts#>>'{seo,authorityPending}' pending,
+      facts#>>'{seo,ahrefsDr}' dr from discovery_candidates limit 1`);
+    expect(row.pending).toBeNull();
+    expect(row.dr).not.toBeNull();
+  });
 
   it("worker recovery after stuck lease clear", { timeout: 90_000 }, async () => {
     mockBench.profile = "success";

@@ -127,11 +127,12 @@ describe("offpage orchestrator fault isolation", () => {
 
   it("distinguishes a missing DR from a measured zero", async () => {
     vi.stubGlobal("fetch", async () => Response.json({
-      domain_rating: { targets: [{ target: "zero.ir", domain_rating: 0 }, { target: "bad.ir", domain_rating: 150 }] },
+      domain_rating: { targets: [{ target: "example.com/", domain_rating: 94 }, { target: "zero.ir", domain_rating: 0 }, { target: "bad.ir", domain_rating: 150 }] },
     }));
     const registry = await loadSeoToolRegistry(deps);
-    const { byDomain } = await runAuthorityProvidersBatch(deps, ["zero.ir", "absent.ir", "bad.ir"], registry, undefined,
+    const { byDomain } = await runAuthorityProvidersBatch(deps, ["example.com", "zero.ir", "absent.ir", "bad.ir"], registry, undefined,
       { onlyProviders: ["ahrefs_dr"] });
+    expect(byDomain.get("example.com")?.patch.ahrefsDr).toBe(94);
     expect(byDomain.get("zero.ir")?.patch.ahrefsDr).toBe(0);
     for (const domain of ["absent.ir", "bad.ir"]) {
       expect(byDomain.get(domain)?.patch.ahrefsDr).toBeUndefined();

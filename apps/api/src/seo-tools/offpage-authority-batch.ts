@@ -1,3 +1,4 @@
+import { slowOffpage } from "../discovery/offpage-capacity";
 import {
   buildOpsPayloadFromBulkRow,
   type OffpageProviderId,
@@ -191,6 +192,7 @@ export async function runAuthorityProvidersBatch(
     try {
       metrics.ahrefsHttpRequests = 1;
       const r = await fetchAhrefsDomainRatings(apiKey, keys, registry.ahrefsDrVersion, signal);
+      if (!r.ok && r.httpStatus === 429) slowOffpage(deps);
       await logSeoToolRun(deps, {
         toolId: "ahrefs_dr",
         status: r.ok ? "ok" : "error",
@@ -251,6 +253,7 @@ export async function runAuthorityProvidersBatch(
         httpRequests++;
         const bulk = await fetchOpsBulk(chunk, opts.fetchImpl);
         if (!bulk.ok) {
+          if (bulk.status === 429) slowOffpage(deps);
           for (const d of chunk) {
             byDomain.get(d)!.providers.openpagescore = stampRun(
               bulk.transient ? "partial" : "failed",
