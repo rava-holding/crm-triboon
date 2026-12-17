@@ -1,5 +1,5 @@
 import type { EnrichmentSectionId, EnrichmentSectionRunState } from "./candidate-enrichment";
-import { OFFPAGE_PROVIDER_IDS } from "./offpage-providers";
+import { deriveOffpageScanStatusFromProviders, OFFPAGE_PROVIDER_IDS } from "./offpage-providers";
 import type { SeoFacts } from "./scoring";
 
 type CoverageSlice = Pick<
@@ -15,6 +15,7 @@ export function offpageCoverageIsMateriallyIncomplete(c?: CoverageSlice | null):
   if (ok <= 0) return true;
   if (ok / q < 0.5) return true;
   const pages = c?.pages ?? 0;
+  if ((c?.failed ?? 0) > pages) return true;
   if (pages > 0) return false;
   return ok / q < 0.85;
 }
@@ -47,6 +48,7 @@ export function offpageScanStaleInFlight(
   if (!scan) return false;
   const st = scan.status;
   if (st !== "running" && st !== "queued") return false;
+  if (scan.reviewId && !scan.finishedAt) return false;
   if (scan.finishedAt) return true;
   if (seoSections?.backlink_evidence?.status === "done") return true;
   const c = seo?.coverage;
@@ -73,9 +75,14 @@ export function offpageScanEffectiveStatus(
 ): OffpageScanStatus | undefined {
   const scan = seo?.scan;
   if (!scan) return undefined;
-  if (!offpageScanStaleInFlight(seo, seoSections)) return scan.status;
-  const cov = seo?.coverage;
-  if (offpageScanSettledSuccessfully({ ...scan, status: "done" }, cov)) return "done";
-  if (offpageCoverageIsMateriallyIncomplete(cov)) return "partial";
-  return "done";
+  if (seo?.authorityPending) return "running";
+  if (scan.status === "failed") return "failed";
+  if ((scan.status === "queued" || scan.status === "running") && !offpageScanStaleInFlight(seo, seoSections)) return scan.status;
+  const limited = offpageCoverageIsMateriallyIncomplete(seo?.coverage);
+  return deriveOffpageScanStatusFromProviders(seo?.offpageProviders, limited) ?? (limited ? "partial" : "done");
+}
+
+export function needsOffpageRepair(seo?: SeoFacts | null): boolean {
+  const status = offpageScanEffectiveStatus(seo);
+  return status === "partial" || status === "failed";
 }

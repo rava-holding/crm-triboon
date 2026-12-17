@@ -349,8 +349,8 @@ function salesSignals(report: SeoAnalysisReport | null | undefined, seo: SeoFact
   const text = (facts?.siteText ?? "").slice(0, 12000);
   const shop = /افزودن به سبد|ثبت سفارش|خرید آنلاین|قیمت محصول|فروش عمده|درخواست پیش فاکتور|add to cart/i.test(text);
   const content = /وبلاگ|مقالات|مجله|blog/i.test(text);
-  const hosts = new Set(seo?.samples?.filter(s => s.type === "reportage" || s.rel === "sponsored").map(s => s.host.toLowerCase()));
-  const count = Math.max(hosts.size, seo?.reportageHosts ?? 0,
+  const hosts = new Set(seo?.samples?.filter(s => s.type === "reportage" && s.mediaType !== "directory").map(s => s.host.toLowerCase()));
+  const count = seo?.samples?.length ? hosts.size : Math.max(hosts.size, seo?.reportageHosts ?? 0,
     fieldUsable(report?.external?.reportageHosts) ? report!.external.reportageHosts.value ?? 0 : 0);
   const refs = seo?.referringHosts;
   const reach = refs != null && refs >= 0 && refs >= count ? refs : null;

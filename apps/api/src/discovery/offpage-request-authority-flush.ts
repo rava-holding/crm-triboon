@@ -72,6 +72,10 @@ export async function flushDeferredOffpageAuthority(deps: AppDeps): Promise<void
         const merged = mergeAuthorityIntoFacts(seo, patch);
         const scan = scanStatusAfterOffpageMerge(merged, seo.scan);
         facts.seo = scan ? { ...merged, scan } : merged;
+        if (scan) {
+          facts.seoActivityStatus = scan.status !== "done" ? "failed"
+            : merged.referringHosts || merged.samples?.length ? "completed_with_evidence" : "completed_no_evidence";
+        }
         const [job] = await tx
           .select({ profileSnapshot: discoveryJobs.profileSnapshot })
           .from(discoveryJobs)

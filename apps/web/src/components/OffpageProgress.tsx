@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Check, Clock3, RefreshCw } from "lucide-react";
-import { faNum, liveOffpageProgress, offpageProviderProgress, offpageScanEffectiveStatus, offpageSummary } from "@triboon/shared";
+import { faNum, offpageAuthorityProvidersNeedingRetry, liveOffpageProgress, offpageProviderProgress, offpageScanEffectiveStatus, offpageSummary } from "@triboon/shared";
 import { useQueryClient } from "@tanstack/react-query";
 import { api } from "../lib/api";
 import { useApp } from "../lib/store";
@@ -54,8 +54,12 @@ export function OffpageProgress({ data, requestId, onFilter, jobId }: {
   const clean = !active && !issues.length;
   const discovering = data.job?.status === "running" || data.job?.status === "queued";
   async function retry() {
+    const searches = issues.filter(id => {
+      const runs = rows.find(row => row.id === id)?.seoFacts?.offpageProviders;
+      return runs?.serper_search?.state !== "completed" || !offpageAuthorityProvidersNeedingRetry(runs).length;
+    }).length;
     if (busy || !await confirm.yes({ title: "تلاش مجدد برای سئوی خارجی",
-      message: `برای ${faNum(issues.length)} سایت بررسی عادی تکرار می‌شود. تا ${faNum(issues.length * 7)} جست‌وجو پیش از تکرار درخواست‌ها ممکن است اعتبار مصرف کند.`,
+      message: `گزارش ${faNum(issues.length)} سایت دوباره بررسی می‌شود. ${searches ? `برای ${faNum(searches)} سایت تا ${faNum(searches * 7)} جست‌وجو پیش از تکرار درخواست‌ها ممکن است اعتبار مصرف کند.` : "فقط ابزارهای ناقص اعتبار دامنه بررسی می‌شوند."}`,
       confirmLabel: "تأیید و شروع" })) return;
     setBusy(true);
     let errors = 0;

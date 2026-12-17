@@ -1,10 +1,11 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { retryParts, sectionIssue, watchSeo, type Sections } from "./analysisFeedback";
 import { Gauge, Loader2, RotateCw } from "lucide-react";
 import { enrichmentSectionsForSeoParts, SEO_ANALYSIS_PARTS, type EnrichmentSectionId, type SeoAnalysisPart, type SeoFacts } from "@triboon/shared";
 import { api, ApiError } from "../lib/api";
 import { useApp } from "../lib/store";
+import { SeoCardAction } from "./SeoCardAction";
 import { Chip } from "./ui";
 import { PARTS, SeoAnalysisDialog, type PlanDto, type RunDto } from "./SeoAnalysisDialog";
 
@@ -12,7 +13,7 @@ type StartResult = { jobId: number; skippedPaid: EnrichmentSectionId[]; reused?:
 const terminal = (status?: string) => status === "done" || status === "failed" || status === "cancelled";
 
 export function SeoAnalysisButton({
-  requestId, candidateId, name, domain, analyzedAt, onViewStored, children, initialPart, externalDone, offpageScanBusy, compact, sections, seoFacts,
+  requestId, candidateId, name, domain, analyzedAt, onViewStored, initialPart, externalDone, offpageScanBusy, compact, sections, seoFacts,
 }: {
   requestId: number;
   candidateId: number;
@@ -20,7 +21,6 @@ export function SeoAnalysisButton({
   domain: string;
   analyzedAt?: string | null;
   onViewStored?: () => void;
-  children?: ReactNode;
   initialPart?: SeoAnalysisPart;
   externalDone?: boolean;
   offpageScanBusy?: boolean;
@@ -117,24 +117,33 @@ export function SeoAnalysisButton({
     setJobId(null);
   }
 
-  const btnClass = compact
-    ? `inline-flex min-h-7 max-w-full items-center justify-center gap-1 whitespace-nowrap rounded-lg px-2 py-0.5 text-[10px] font-extrabold transition-colors focus-visible:ring-2 focus-visible:ring-vio ${retry ? "text-gold-deep hover:bg-gold/10" : "text-vio hover:bg-vio/10"}`
-    : `inline-flex min-h-9 w-28 items-center justify-center gap-1 whitespace-nowrap rounded-lg text-xs font-black transition-colors focus-visible:ring-2 focus-visible:ring-vio ${retry ? "bg-gold/10 text-gold-deep hover:bg-gold/20" : "bg-vio/10 text-vio hover:bg-vio hover:text-ink"}`;
-  const iconSz = compact ? 12 : 14;
-  const chipCls = compact ? "!px-1.5 !py-px !text-[9px]" : "";
+  function showDialog() {
+    if (run.isError) void run.refetch();
+    else if (!running) configure();
+    setOpen(true);
+  }
 
-  const inner = (
+  return (
     <>
-      <button type="button" aria-haspopup="dialog" aria-expanded={open} aria-label={retry ? `تلاش مجدد برای ${initialPart ? PARTS[initialPart].title : "تحلیل سئو"} · ${domain}` : initialPart ? `تحلیل ${PARTS[initialPart].title}` : `تحلیل سئو برای ${name || domain}`}
-        className={btnClass}
-        onClick={() => { if (run.isError) void run.refetch(); else if (!running) configure(); setOpen(true); }}>
-        {running && status === "running" ? <Loader2 size={iconSz} className="animate-spin motion-reduce:animate-none" /> : retry ? <RotateCw size={iconSz} /> : <Gauge size={iconSz} />}
-        {running && status === "queued" ? "در انتظار" : retry ? "تلاش مجدد" : initialPart ? "تحلیل" : "تحلیل سئو"}
-      </button>
-      {initialPart ? null : running ? <Chip tone="vio" className={chipCls}>{status === "queued" ? "در صف" : "در حال اجرا"}</Chip>
-        : run.isError ? <Chip tone="gold" className={chipCls}>خطای اتصال</Chip>
-        : retry ? <Chip tone="rose" className={chipCls}>{status === "failed" || start.isError ? "ناموفق" : "ناقص"}</Chip>
-        : children}
+      {compact ? (
+        <SeoCardAction name={name || domain} open={open} onClick={showDialog}
+          facts={seoFacts} sections={sections} running={running} queued={status === "queued"}
+          retry={retry} connectionError={run.isError || plan.isError} failed={start.isError || status === "failed"}
+          hasReport={!!analyzedAt || status === "done"} />
+      ) : (
+        <>
+          <button type="button" aria-haspopup="dialog" aria-expanded={open}
+            aria-label={retry ? `تلاش مجدد برای ${initialPart ? PARTS[initialPart].title : "تحلیل سئو"} · ${domain}` : initialPart ? `تحلیل ${PARTS[initialPart].title}` : `تحلیل سئو برای ${name || domain}`}
+            className={`inline-flex min-h-9 w-28 items-center justify-center gap-1 whitespace-nowrap rounded-lg text-xs font-black transition-colors focus-visible:ring-2 focus-visible:ring-vio ${retry ? "bg-gold/10 text-gold-deep hover:bg-gold/20" : "bg-vio/10 text-vio hover:bg-vio hover:text-ink"}`}
+            onClick={showDialog}>
+            {running && status === "running" ? <Loader2 size={14} className="animate-spin motion-reduce:animate-none" /> : retry ? <RotateCw size={14} /> : <Gauge size={14} />}
+            {running && status === "queued" ? "در انتظار" : retry ? "تلاش مجدد" : initialPart ? "تحلیل" : "تحلیل سئو"}
+          </button>
+          {!initialPart && (running ? <Chip tone="vio">{status === "queued" ? "در صف" : "در حال اجرا"}</Chip>
+            : run.isError ? <Chip tone="gold">خطای اتصال</Chip>
+            : retry ? <Chip tone="rose">{status === "failed" || start.isError ? "ناموفق" : "ناقص"}</Chip> : null)}
+        </>
+      )}
       {open && (
         <SeoAnalysisDialog
           externalDone={externalDone} offpageScanBusy={offpageScanBusy} name={name} domain={domain}
@@ -148,11 +157,5 @@ export function SeoAnalysisButton({
         />
       )}
     </>
-  );
-  if (!compact) return inner;
-  return (
-    <div onClick={(e) => e.stopPropagation()} className="flex min-w-0 max-w-full flex-col items-start gap-0.5">
-      {inner}
-    </div>
   );
 }

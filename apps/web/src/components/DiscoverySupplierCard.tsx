@@ -4,7 +4,7 @@ import { ThumbsDown, ThumbsUp } from "lucide-react";
 import { api } from "../lib/api";
 import { ArrowUpLeft, Ban, Building2, Check, History, EyeOff, ListChecks, Loader2, Mail, MapPin, Phone } from "lucide-react";
 import {
-  hasOffpageLinkEvidence, hasOffpageReviewCompleted, offpageExternalSeoSettled, offpageScanEffectiveStatus, offpageScanNeedsUserRetry, DISCOVERY_ORIGIN_CARD_LABEL, faNum, formatPhone, isDiscoveryCrmCard, normalizePhone, resolveNeedFitDisplay, TEHRAN_TZ, type DiscoverySupplierHistorySummary,
+  offpageExternalSeoSettled, offpageScanEffectiveStatus, DISCOVERY_ORIGIN_CARD_LABEL, faNum, formatPhone, isDiscoveryCrmCard, normalizePhone, resolveNeedFitDisplay, TEHRAN_TZ, type DiscoverySupplierHistorySummary,
   type BarterOrg, type BreakdownItem, type CandidateDto, type CandidateOrigin, type CompanyProfileDto,
   type SeoAnalysisReport, type SeoDiscoveryScores, type SupplierEvidenceReview,
 } from "@triboon/shared";
@@ -14,8 +14,8 @@ import { Chip } from "./ui";
 import { SupplierMetricRing } from "./supplier-intelligence/SupplierMetricRing";
 import { SiteFavicon } from "./SiteFavicon";
 import { StartResearch } from "./CompanyProfile";
+import { SeoCardAction } from "./SeoCardAction";
 import { SeoAnalysisButton } from "./SeoAnalysisButton";
-import { DiscoveryOffpageActivity } from "./DiscoveryOffpageActivity";
 import { discoverySupplierRowGridClass } from "./discovery-supplier-row-grid";
 import { useCatalogAnchor } from "../lib/catalog-anchor";
 import { useApp } from "../lib/store";
@@ -50,29 +50,11 @@ function googleResultRank(breakdown: BreakdownItem[] | null | undefined): string
 type SupplierItem = { score: number; domain: string | null } & (
   | { kind: "web"; c: WebCand }
   | { kind: "internal"; c: CandidateDto; web?: WebCand }
-  | { kind: "added" | "rejected" | "hidden"; c: { name: string; city: string | null; web?: WebCand } }
+  | { kind: "added" | "rejected" | "hidden"; c: { name: string; city: string | null; web?: WebCand; supplierId?: string | null } }
 );
 
 function cardEvidence(item: SupplierItem) {
   return item.kind === "web" ? item.c : item.kind === "internal" ? item.web : item.kind === "added" ? item.c.web : undefined;
-}
-
-const seoChipSm = "!px-1.5 !py-px !text-[9px] !gap-0.5";
-
-function SeoStatus({ web }: { web: WebCand }) {
-  const sections = web.seoSections;
-  const scanMeta = web.seoFacts?.scan;
-  const scan = scanMeta?.status;
-  const cov = web.seoFacts?.coverage;
-  if (scan === "queued") return <Chip tone="sky" className={seoChipSm}><History size={10}/>{scanMeta?.retryAt ? "تلاش مجدد" : "در صف خارجی"}</Chip>;
-  if (scan === "running") return <Chip tone="sky" className={seoChipSm}><Loader2 size={10} className="animate-spin motion-reduce:animate-none"/>در حال بررسی</Chip>;
-  if (offpageScanNeedsUserRetry(scanMeta, cov)) return <Chip tone="gold" className={seoChipSm}>{scan === "partial" ? "گزارش ناقص" : "بررسی ناموفق"}</Chip>;
-  if (hasOffpageLinkEvidence(web.seoFacts)) return <Chip tone="growth" className={seoChipSm}>✓ سئوی خارجی</Chip>;
-  if (hasOffpageReviewCompleted(web.seoFacts)) return <Chip tone="gold" className={seoChipSm}>بدون لینک</Chip>;
-  if (sections && [sections.on_page_seo, sections.technical_seo, sections.open_page_score, sections.backlink_evidence, sections.broken_links].some((r) => r?.status === "done")) {
-    return <Chip tone="growth" className={seoChipSm}>گزارش موجود</Chip>;
-  }
-  return <span className="text-[10px] font-bold text-mist">تحلیل نشده</span>;
 }
 
 type ContactInfo = Pick<CompanyProfileDto, "phones" | "phoneSources" | "emails">;
@@ -197,7 +179,8 @@ export function DiscoverySupplierCard({
   const web = cardEvidence(item) ?? null;
   const internal = kind === "internal" ? item.c : null;
   const name = web?.name || item.c.name || domain || "تأمین‌کننده";
-  const anchor = useCatalogAnchor(requestId, internal?.supplierId, domain, name, web?.id);
+  const crmSupplierId = internal?.supplierId ?? (item.kind === "added" ? item.c.supplierId ?? undefined : undefined);
+  const anchor = useCatalogAnchor(requestId, crmSupplierId, domain, name, web?.id);
   const voteCandidateId = web?.id ?? anchor.data;
   const crmCard = isDiscoveryCrmCard({ kind, origin: web?.origin, existingSupplier: web?.existing });
   const researchDomain = domain ?? internal?.domain ?? null;
@@ -276,29 +259,18 @@ export function DiscoverySupplierCard({
           <DiscoveryStatus item={item} pipelineLabel={pipelineLabel} leadOwner={leadOwner} onRestoreReject={onRestoreReject} />
         </div>
 
-        {domain && requestId && seoCandidateId && (
-          <div className="col-span-full flex min-w-0 flex-col gap-1 border-t border-navy/8 pt-2.5 @3xl:col-span-1 @3xl:col-start-6 @3xl:row-start-1 @3xl:border-0 @3xl:pt-0"
+        {domain && requestId && (seoCandidateId || crmSupplierId) && (
+          <div className="col-span-full flex min-w-0 items-center border-t border-navy/8 pt-2.5 @3xl:col-span-1 @3xl:col-start-6 @3xl:row-start-1 @3xl:border-0 @3xl:pt-0"
             onClick={(e) => e.stopPropagation()}>
-            <div className="flex min-w-0 flex-col items-start gap-0.5 @3xl:w-full">
-            <SeoAnalysisButton compact sections={web?.seoSections ?? {}} requestId={requestId} candidateId={seoCandidateId} name={name} domain={domain}
+            {seoCandidateId ? <SeoAnalysisButton compact sections={web?.seoSections ?? {}} requestId={requestId} candidateId={seoCandidateId} name={name} domain={domain}
               externalDone={offpageExternalSeoSettled(web?.seoFacts, web?.seoSections) && !retryParts(web?.seoSections ?? {}, web?.seoFacts).includes("off_page")}
               seoFacts={web?.seoFacts}
               offpageScanBusy={(() => { const s = offpageScanEffectiveStatus(web?.seoFacts, web?.seoSections) ?? web?.seoFacts?.scan?.status; return s === "queued" || s === "running"; })()}
-              analyzedAt={web?.seoAnalysis?.analyzedAt} onViewStored={onViewSeo}>
-              {web ? <SeoStatus web={web} /> : <span className="text-[10px] font-bold text-mist">تحلیل سئو</span>}
-            </SeoAnalysisButton>
-            </div>
-            {web && (() => {
-              const scan = web.seoFacts?.scan?.status;
-              const bl = web.seoSections?.backlink_evidence?.status;
-              if (scan === "queued" || scan === "running") {
-                return <DiscoveryOffpageActivity mode="discovery_scan" />;
-              }
-              if (bl === "queued" || bl === "running") {
-                return <DiscoveryOffpageActivity mode="enrichment" />;
-              }
-              return null;
-            })()}
+              analyzedAt={web?.seoAnalysis?.analyzedAt} onViewStored={onViewSeo} /> : (
+              <SeoCardAction name={name} open={false} onClick={() => { if (!anchor.isFetching) void anchor.refetch(); }}
+                running={anchor.isFetching} queued={false} retry={anchor.isError} connectionError={anchor.isError}
+                failed={false} hasReport={false} preparing={anchor.isFetching} />
+            )}
           </div>
         )}
 

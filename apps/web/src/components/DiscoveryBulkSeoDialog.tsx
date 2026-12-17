@@ -154,7 +154,7 @@ export function DiscoveryBulkSeoDialog({
               {picked.includes("off_page") && (
                 <label className="flex cursor-pointer items-start gap-2 rounded-lg border border-sky/15 bg-sky/5 px-3 py-2 text-[11px] font-medium leading-5 text-navy">
                   <input type="checkbox" className="mt-0.5" checked={retryOffpage} onChange={(e) => setRetryOffpage(e.target.checked)} />
-                  <span>برای سایت‌هایی که بررسی خارجی قبلاً ناموفق بود، دوباره از صف کشف هم زده شود.</span>
+                  <span>برای گزارش‌های ناقص، از صف تلاش مجدد استفاده شود. اگر جست‌وجو کامل بوده، فقط ابزارهای ناقص اعتبار دامنه بررسی می‌شوند.</span>
                 </label>
               )}
 
