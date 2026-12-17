@@ -1,3 +1,4 @@
+import { reviewDirectoryEvidence } from "@triboon/shared";
 import { assertRequestAccess, guardRequest, leadScope, requestScope } from "../auth/request-scope";
 import { supplierBrand, scoresForSupplierCard, stampAnalysisExecutionOnRun } from "@triboon/shared";
 import { searchCreditsEstimate } from "../discovery/search-usage";
@@ -785,7 +786,7 @@ export function discoveryRoutes(deps: AppDeps) {
       return c.json(changed.filter((x) => !hidden.has(x.domain)).map((x) => {
         const f = x.facts as unknown as import("@triboon/shared").CandidateFacts;
         return { id: x.id, score: x.score, breakdown: x.breakdown, aiReason: x.aiReason,
-          seoFacts: f?.seo ?? null, seoNote: f?.seoNote ?? null,
+          seoFacts: reviewDirectoryEvidence(f?.seo), seoNote: f?.seoNote ?? null,
           discoveryScores: scoresForSupplierCard(f?.discoveryScores, x.facts?.enrichment as import("@triboon/shared").CandidateEnrichmentState | undefined) };
       }));
     })
@@ -907,7 +908,7 @@ export function discoveryRoutes(deps: AppDeps) {
           id: x.id, jobId: x.jobId, origin, runAt, runByName: runMeta?.startedByName ?? null,
           name: shownName(x.domain, supplierBrand(x.name, x.domain, x.evidence)), domain: x.domain, city: x.city, source: x.source, evidence: x.evidence, score: x.score, aiReason: x.aiReason, agentLog: x.agentLog,
           seoSections: enrichment?.sections ?? {},
-          foundBy: f.foundBy ?? [], dataSources: f.dataSources, evidenceReview: f.evidenceReview, seoFacts: f.seo ?? null, seoNote: f.seoNote ?? null, seoAnalysis: f.seoAnalysis ?? null, seoAnalysisNote: f.seoAnalysisNote ?? null, discoveryScores: scoresForSupplierCard(f.discoveryScores, enrichment), smartSalesRecommendation: f.smartSalesRecommendation ?? null, professionalSalesBrief: f.professionalSalesBrief ?? null, professionalSalesBriefSource: f.professionalSalesBriefSource ?? null, seoPanelAiReview: f.seoPanelAiReview ?? null,
+          foundBy: f.foundBy ?? [], dataSources: f.dataSources, evidenceReview: f.evidenceReview, seoFacts: reviewDirectoryEvidence(f.seo), seoNote: f.seoNote ?? null, seoAnalysis: f.seoAnalysis ?? null, seoAnalysisNote: f.seoAnalysisNote ?? null, discoveryScores: scoresForSupplierCard(f.discoveryScores, enrichment), smartSalesRecommendation: f.smartSalesRecommendation ?? null, professionalSalesBrief: f.professionalSalesBrief ?? null, professionalSalesBriefSource: f.professionalSalesBriefSource ?? null, seoPanelAiReview: f.seoPanelAiReview ?? null,
           existing: !!x.existingSupplierId, barterWith: x.existingSupplierId ? barter.get(x.existingSupplierId) ?? [] : [], breakdown: x.breakdown ?? null, profile: profiles.get(x.domain) ?? null,
           openPageScore: openPageScoreEnabled ? opsByDomain.get(normalizeOpsQueryDomain(x.domain) ?? "") ?? null : null,
           brokenLinkCheck: brokenLinkCheckEnabled ? brokenByDomain.get(normalizeBrokenLinkDomain(x.domain) ?? "") ?? null : null,

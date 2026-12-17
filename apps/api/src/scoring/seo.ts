@@ -44,7 +44,7 @@ import { isDiscoveryJobBudgetError } from "../discovery/paid-budget-hub";
 
 /* ---------- بررسی بک‌لینک / رپورتاژ یک دامنه ----------
  * وب‌سرچ برای صفحه‌هایی که از دامنه حرف می‌زنند → خواندن «متن اصلی» صفحه (بدون منو/فوتر/سایدبار) و تأیید لینک واقعی (href) با rel →
- * تشخیص رپورتاژ از نشانهٔ قوی در خود صفحه یا rel="sponsored". تجمیع‌گرها و پلتفرم‌ها (ترب، ایمالز، شبکه‌های اجتماعی…) شمرده نمی‌شوند.
+ * تشخیص رپورتاژ از نشانهٔ قوی در خود صفحه. تجمیع‌گرها و پلتفرم‌ها (ترب، ایمالز، شبکه‌های اجتماعی…) شمرده نمی‌شوند.
  * Open PageRank (اختیاری، رایگان) اعتبار دامنه و لینک‌دهنده‌ها را می‌دهد.
  * فقط نتیجهٔ موفق در دیتابیس ۳۰ روز کش می‌شود؛ شکست (جست‌وجو خطا داد) هرگز کش نمی‌شود تا دفعهٔ بعد دوباره امتحان شود. */
 
@@ -434,8 +434,8 @@ export async function checkSeoActivity(deps: AppDeps, rawDomain: string | null, 
     samples: NonNullable<SeoFacts["samples"]>;
   };
   // Use idle slots for a second read per publisher. Keep original evidence order.
-  const readPlans = hostPlans.length > PAGE_READ_CONCURRENCY / 2 ? hostPlans : hostPlans.flatMap(plan => {
-    if (plan.hits.length < 2) return [plan];
+  const readPlans = hostPlans.flatMap(plan => {
+    if (plan.hits.length < 2 || (hostPlans.length > PAGE_READ_CONCURRENCY / 2 && plan.hits.length < 4)) return [plan];
     const mid = Math.ceil(plan.hits.length / 2);
     return [{ ...plan, hits: plan.hits.slice(0, mid) }, { ...plan, hits: plan.hits.slice(mid) }];
   });

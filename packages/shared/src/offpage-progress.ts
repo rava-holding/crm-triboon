@@ -1,6 +1,6 @@
 import { faNum } from "./format";
 import type { EnrichmentSectionId, EnrichmentSectionRunState } from "./candidate-enrichment";
-import { offpageCoverageIsMateriallyIncomplete, offpageScanEffectiveStatus } from "./offpage-outcome";
+import { offpageScanEffectiveStatus } from "./offpage-outcome";
 import { OFFPAGE_PROVIDER_IDS, type OffpageProviderId } from "./offpage-providers";
 import type { JobProgress } from "./progress";
 import type { SeoFacts } from "./scoring";
@@ -23,7 +23,7 @@ export function offpageProviderProgress(rows: ScanRow[], jobId?: number) {
     seen.add(row.id);
     for (const id of OFFPAGE_PROVIDER_IDS) {
       const st = row.seoFacts?.offpageProviders?.[id]?.state;
-      if (st === "completed" || st === "partial" || st === "failed") done[id]++;
+      if (st === "completed") done[id]++;
     }
   }
   const siteTotal = seen.size;
@@ -61,8 +61,7 @@ export function offpageSummary(rows: ScanRow[], jobId?: number) {
     seen.add(row.id);
     const status = offpageScanEffectiveStatus(row.seoFacts, row.seoSections) ?? scan.status;
     if (status === "done") completed++;
-    else if (status === "failed" || (status === "partial" && offpageCoverageIsMateriallyIncomplete(row.seoFacts?.coverage))) issues.push(row.id);
-    else if (status === "partial") completed++;
+    else if (status === "failed" || status === "partial") issues.push(row.id);
     else {
       pending.push(row.id);
       if (status === "running") running++;

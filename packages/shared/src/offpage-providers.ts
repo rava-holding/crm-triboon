@@ -89,6 +89,7 @@ export function deriveOffpageScanStatusFromProviders(
   if (!active.length) return undefined;
   const states = OFFPAGE_PROVIDER_IDS.map((id) => runs?.[id]?.state).filter((s) => s && s !== "skipped");
   if (states.some(s => s === "running" || s === "pending")) return undefined;
+  if (runs?.serper_search?.state === "failed") return "failed";
   if (states.every(s => s === "failed" || s === "retry_pending")) return "failed";
   if (coverageMateriallyIncomplete || states.some(s => s !== "completed")) return "partial";
   return "done";

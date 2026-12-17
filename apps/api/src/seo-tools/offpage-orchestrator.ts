@@ -1,5 +1,6 @@
 import {
   deriveOffpageScanStatusFromProviders,
+  offpageCoverageIsMateriallyIncomplete,
   mergeOffpageProviderRuns,
   offpageAuthorityProvidersNeedingRetry,
   scoreExternalCompositeFromSeoFacts,
@@ -169,7 +170,7 @@ export function scanStatusAfterOffpageMerge(
 ): SeoFacts["scan"] | undefined {
   const derived = deriveOffpageScanStatusFromProviders(
     facts.offpageProviders as OffpageProviderRuns | undefined,
-    !!facts.coverage?.partial,
+    offpageCoverageIsMateriallyIncomplete(facts.coverage),
   );
   if (!derived || !previousScan) return previousScan;
   return { ...previousScan, status: derived, reason: facts.offpageCoverageNote ?? previousScan.reason };

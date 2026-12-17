@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { faNum, offpageCoverageIsMateriallyIncomplete, offpageScanNeedsUserRetry, type SeoFacts } from "@triboon/shared";
+import { faNum, offpageCoverageIsMateriallyIncomplete, needsOffpageRepair, offpageScanEffectiveStatus, offpageAuthorityProvidersNeedingRetry, type SeoFacts } from "@triboon/shared";
 import { ArrowUpLeft, RefreshCw, LoaderCircle } from "lucide-react";
 import { useConfirm } from "../ConfirmDialog";
 import { api } from "../../lib/api";
@@ -62,10 +62,10 @@ export function ExternalReview({ web, requestId }: {web: WebCandidateView; reque
   const { toast } = useApp();
   const [sending, setSending] = useState(false);
   const f = web.seoFacts;
-  const scan = f?.scan;
+  const scan = f?.scan && { ...f.scan, status: offpageScanEffectiveStatus(f) };
   const c = f?.coverage;
   const pending = scan?.status === "queued" || scan?.status === "running";
-  const issue = offpageScanNeedsUserRetry(scan, c)
+  const issue = needsOffpageRepair(f)
     || (c?.partial && offpageCoverageIsMateriallyIncomplete(c))
     || !!(web.seoNote && offpageCoverageIsMateriallyIncomplete(c));
   const samples = [...(f?.samples ?? [])].sort((a,b) => (b.publicationDate ?? "").localeCompare(a.publicationDate ?? ""));
@@ -75,10 +75,13 @@ export function ExternalReview({ web, requestId }: {web: WebCandidateView; reque
   const probable = samples.filter(s => s.advertorialKind === "probable").length;
   async function submit() {
     if (!requestId || pending || sending) return;
-    const retryOnly = offpageScanNeedsUserRetry(scan, c);
+    const retryOnly = needsOffpageRepair(f);
     if (!await confirm.yes({
       title: issue ? "تلاش مجدد سئوی خارجی" : "به‌روزرسانی شواهد",
-      message: <>برای <bdi>{web.domain}</bdi> جست‌وجوی کامل بک‌لینک و رپورتاژ انجام می‌شود (تا {faNum(10)} پرسش و خواندن بیشتر صفحات رسانه). شواهد قبلی حفظ می‌شوند.</>,
+      message: retryOnly && f?.offpageProviders?.serper_search?.state === "completed" &&
+        offpageAuthorityProvidersNeedingRetry(f.offpageProviders).length
+        ? <>فقط ابزارهای ناقص اعتبار دامنه بررسی می‌شوند. جست‌وجوی لینک تکرار نمی‌شود.</>
+        : <>برای <bdi>{web.domain}</bdi> جست‌وجوی کامل بک‌لینک و رپورتاژ انجام می‌شود (تا {faNum(10)} پرسش و خواندن بیشتر صفحات رسانه). شواهد قبلی حفظ می‌شوند.</>,
       confirmLabel: "تأیید و شروع",
     })) return;
     setSending(true);
@@ -100,7 +103,7 @@ export function ExternalReview({ web, requestId }: {web: WebCandidateView; reque
   return <div className="mt-3 space-y-3 text-xs font-medium leading-6">
     {pending ? <p role="status" className="flex items-center gap-2 text-gold-deep">
       {scan.status === "running" && <LoaderCircle className="animate-spin motion-reduce:animate-none" size={15}/>}
-      {scan.status === "running" ? "در حال خواندن صفحات رسانه‌ها" : scan.retryAt ? "در انتظار تلاش مجدد خودکار" : "در انتظار بررسی رسانه‌ها"}
+      {f?.authorityPending ? "در حال بررسی اعتبار دامنه" : scan.status === "running" ? "در حال خواندن صفحات رسانه‌ها" : scan.retryAt ? "در انتظار تلاش مجدد خودکار" : "در انتظار بررسی رسانه‌ها"}
       {" · با بستن پنجره، بررسی ادامه دارد."}
       {c && " · نمایش گزارش قبلی"}
     </p> : issue && <p role="alert" className="rounded-xl bg-gold/10 px-3 py-2 font-bold text-gold-deep">

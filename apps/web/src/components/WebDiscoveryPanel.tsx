@@ -189,7 +189,7 @@ export function computePanelMetrics(job: PanelJob | null | undefined, elapsedMs:
   const detail = job.cost ?? prog?.costDetail;
   if (detail && detail.searchCredits > 0) {
     const disc = detail.searchCreditsDiscovery ?? 0;
-    const seo = detail.searchCreditsSeo ?? 0;
+    const seo = (detail.searchCreditsSeo ?? 0) + (detail.searchCreditsDiscoveryBacklink ?? 0) + (detail.searchCreditsSeoInsights ?? 0) + (detail.searchCreditsEnrichmentOffpage ?? 0);
     credits = faNum(detail.searchCredits);
     if (disc || seo) creditsSub = [disc ? `کشف ${faNum(disc)}` : null, seo ? `سئو ${faNum(seo)}` : null].filter(Boolean).join(" · ");
     else creditsSub = "بدون تفکیک";
@@ -263,7 +263,7 @@ export function DiscoveryKpiGrid({ metrics }: { metrics: PanelMetrics }) {
       <KpiCard label="ذخیره در صف" value={metrics.suppliers} icon={Users} tint="growth" progress={metrics.suppliersProgress} />
       <KpiCard label="مدت اجرا" value={metrics.duration} sub={metrics.durationSub} dir="ltr" icon={Clock} tint="vio" />
       <KpiCard label="هزینه AI" value={metrics.aiCost} dir="ltr" icon={CircleDollarSign} tint="gold" />
-      <KpiCard label="اعتبار جست‌وجو" value={metrics.credits} sub={metrics.creditsSub} icon={Search} tint="mist" />
+      <KpiCard label="اعتبار جست‌وجو تا این لحظه" value={metrics.credits} sub={metrics.creditsSub} icon={Search} tint="mist" />
     </div>
   );
 }

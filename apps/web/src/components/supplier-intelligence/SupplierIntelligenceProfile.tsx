@@ -1,3 +1,4 @@
+import { SalesSeoSummary } from "./SalesSeoSummary";
 import { retryParts, sectionIssue } from "../analysisFeedback";
 import { useId, useState, type ReactNode } from "react";
 import { BarChart3, Building2, ChevronDown, ExternalLink, FileText, Gauge, History, X } from "lucide-react";
@@ -23,7 +24,6 @@ import {
   seoActivityStatusFromLegacy,
   offpageSalesBrief,
   offpageSeoUiState,
-  offpageScanNeedsUserRetry,
   type DiscoverySupplierContextDto,
   type ProfessionalSalesBrief,
   type SeoDiscoveryScores,
@@ -478,6 +478,7 @@ export function SeoTab({ web, requestId }: { web: WebCandidateView; requestId?: 
   const { referringHosts, reportageHosts, opr, ahrefsDr } = web.seoFacts ?? {};
   return (
     <div className="space-y-3">
+      <SalesSeoSummary web={web} />
       {SEO_ANALYSIS_PARTS.map((part) => {
         const { title, hint, icon: Icon } = PARTS[part];
         const external = part === "off_page" && (linksEvident || offpageExternalSeoSettled(web.seoFacts, state)) && !retryParts(state, web.seoFacts).includes(part);
@@ -507,7 +508,7 @@ export function SeoTab({ web, requestId }: { web: WebCandidateView; requestId?: 
                 </div>
                 <p className="text-xs font-medium leading-5 text-mist">{part === "off_page" && offUi ? (offUi.quality === "zero_verified" ? "جست‌وجو انجام شد؛ در منابع بررسی‌شده لینکی تأیید نشد." : offUi.headline) : external ? "بک‌لینک و رپورتاژ بررسی شد" : part === "off_page" && linksMeasured ? "بررسی offpage ثبت شد؛ شواهد لینک در دسترس نیست." : hint}</p>
               </div>
-              {requestId && !external && <SeoAnalysisButton sections={state} seoFacts={web.seoFacts} initialPart={part} requestId={requestId} candidateId={web.id} name={web.name} domain={web.domain} />}
+              {requestId && !external && !(part === "off_page" && web.seoFacts?.scan) && <SeoAnalysisButton sections={state} seoFacts={web.seoFacts} initialPart={part} requestId={requestId} candidateId={web.id} name={web.name} domain={web.domain} />}
             </div>
             {failed && part !== "off_page" && <p className="mt-2 text-xs font-bold text-gold-deep">{failed.error || "تحلیل انجام نشد. دوباره تلاش کنید."}</p>}
             {part === "off_page" && (web.seoFacts?.scan || linksMeasured || web.seoNote) && (
@@ -536,7 +537,7 @@ export function SeoTab({ web, requestId }: { web: WebCandidateView; requestId?: 
                 {part === "off_page" && <>
                   {(web.seoFacts?.scan || external || state.backlink_evidence?.status === "done") && (
                     <div className="space-y-3">
-                      <p>{seoActivityLabel(act)}</p>
+                      {!web.seoFacts?.scan && <p>{seoActivityLabel(act)}</p>}
                       <BacklinkBlock web={web} />
                       {web.seoFacts?.coverage && (
                         <p className="text-xs text-mist">
@@ -563,9 +564,6 @@ export function SeoTab({ web, requestId }: { web: WebCandidateView; requestId?: 
           </section>
         );
       })}
-      {web.seoNote && offpageScanNeedsUserRetry(web.seoFacts?.scan, web.seoFacts?.coverage) && (
-        <p className="text-xs font-bold text-gold-deep">گزارش سئوی خارجی کامل نشد · {web.seoNote}</p>
-      )}
       {web.seoPanelAiReview ? (
         <ProfileSection title="مرور هوشمند" subtitle="بر اساس شواهد همین اجرا" tone="success">
           <p className="text-[13px] font-medium leading-6 text-navy-deep">{web.seoPanelAiReview.summary}</p>

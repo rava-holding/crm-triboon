@@ -285,6 +285,7 @@ export default function Discovery({ lockedRequestId, stageDock = null, tools = n
       const backoff = 1 + Math.min(4, fails) * 0.35;
       if (d?.job?.status === "running" || d?.job?.status === "queued") return Math.round(1000 * backoff);
       if (scanCards(d).some((c) => {
+        if (c.seoFacts?.authorityPending) return true;
         const s = offpageScanEffectiveStatus(c.seoFacts, c.seoSections) ?? c.seoFacts?.scan?.status;
         return s === "queued" || s === "running";
       })) return Math.round(3500 * backoff);
@@ -382,6 +383,7 @@ export default function Discovery({ lockedRequestId, stageDock = null, tools = n
     const matchesWeb = (domain: string, name: string) =>
       matchesSearch(domain, name) || matchesSearch(domain, crmNames.get(domain) ?? "");
     const pending: ListItem[] = [];
+    const pendingByDomain = new Map((web.data?.candidates ?? []).map(c => [c.domain, c]));
     for (const c of web.data?.candidates ?? []) {
       if (jobFilter != null && c.jobId !== jobFilter) continue;
       if (have.has(c.domain) || !matchesWeb(c.domain, c.name)) continue;
@@ -392,14 +394,18 @@ export default function Discovery({ lockedRequestId, stageDock = null, tools = n
     const addedWeb: ListItem[] = (web.data?.added ?? [])
       .filter(c => jobFilter == null || c.web?.jobId === jobFilter)
       .filter((c) => !have.has(c.domain) && matchesWeb(c.domain, c.name))
-      .map((c) => { have.add(c.domain); return { key: `a:${c.id}`, kind: "added" as const, score: c.web?.score ?? c.score, domain: c.domain, c }; });
+      .map((c) => {
+        have.add(c.domain);
+        const linked = c.web ?? savedByDomain.get(c.domain) ?? pendingByDomain.get(c.domain);
+        return { key: `a:${c.id}`, kind: "added" as const, score: c.web?.score ?? c.score, domain: c.domain, c: { ...c, web: linked } };
+      });
     const internalRows: ListItem[] = (cands.data ?? [])
       .filter((c) => jobFilter == null && !have.has(c.domain ?? "") && !hiddenSuppliers.has(c.supplierId) && matchesSearch(c.domain, c.name))
       .map((c) => {
         if (c.domain) have.add(c.domain);
-        const parked = c.domain ? savedByDomain.get(c.domain) : undefined;
+        const parked = c.domain ? savedByDomain.get(c.domain) ?? pendingByDomain.get(c.domain) : undefined;
         if (c.domain) savedByDomain.delete(c.domain);
-        return { key: `i:${c.supplierId}`, kind: "internal" as const, score: parked?.score ?? c.score, domain: c.domain, c, web: parked };
+        return { key: `i:${c.supplierId}`, kind: "internal" as const, score: parked?.source === "internal+catalog" ? c.score : parked?.score ?? c.score, domain: c.domain, c, web: parked };
       });
     for (const c of savedByDomain.values()) {
       if (jobFilter != null && c.jobId !== jobFilter) continue;
@@ -481,14 +487,12 @@ export default function Discovery({ lockedRequestId, stageDock = null, tools = n
     return items.filter((x) => !isHiddenRow(x) && pipelineStage(x) === null && !isRejected(x));
   }, [items, originFilter]);
   const bulkSeoTargets = useMemo((): BulkSeoTarget[] => {
-    const pool = picked.size > 0
-      ? items.filter((it) => picked.has(it.key) && it.kind === "web")
-      : selectable.filter((it) => it.kind === "web");
+    const pool = picked.size > 0 ? items.filter(it => picked.has(it.key)) : selectable;
     const out: BulkSeoTarget[] = [];
     for (const it of pool) {
-      if (it.kind !== "web") continue;
-      const c = it.c;
-      if (c.id <= 0) continue;
+      if (it.kind !== "web" && it.kind !== "internal") continue;
+      const c = webOf(it);
+      if (!c || c.id <= 0 || c.seoFacts?.authorityPending) continue;
       const hint = bulkSeoAttentionHint({ seoSections: c.seoSections, seoFacts: c.seoFacts });
       if (!hint) continue;
       out.push({ id: c.id, name: c.name, domain: c.domain ?? "", hint });

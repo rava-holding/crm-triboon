@@ -44,11 +44,16 @@ export function offpageSeoUiState(
   if (scan?.status === "queued" || scan?.retryAt) {
     return { tone: "grey", headline: scan.retryAt ? "در انتظار تلاش مجدد" : "در صف بررسی", operation: "queued", quality: hasEvidence ? "stale" : "none" };
   }
-  if (scan?.status === "failed" && !hasEvidence) {
+  if (scan?.status === "failed") {
     return { tone: "red", headline: "بررسی ناموفق", operation: "failed", quality: "search_failed" };
   }
   if (searchFailed) {
     return { tone: "red", headline: "جست‌وجو ناموفق", operation: "failed", quality: "search_failed" };
+  }
+  if (scan?.status === "partial") {
+    return hasEvidence
+      ? { tone: "yellow", headline: "شواهد موجود است · بررسی ناقص", operation: "partial", quality: "usable_limited" }
+      : { tone: "orange", headline: "اطلاعات ناکافی", operation: "partial", quality: "insufficient" };
   }
   if (zeroVerified) {
     return {
@@ -62,7 +67,7 @@ export function offpageSeoUiState(
   if (deepDone) {
     return { tone: "green-deep", headline: "تحلیل عمیق تکمیل شد", operation: "done", quality: "deep_ok" };
   }
-  if ((scan?.status === "partial" && materiallyIncomplete) || (c?.partial && materiallyIncomplete) || (seoNote && materiallyIncomplete)) {
+  if ((c?.partial && materiallyIncomplete) || (seoNote && materiallyIncomplete)) {
     if (hasEvidence) {
       return { tone: "yellow", headline: "بررسی انجام شد · پوشش محدود", operation: "partial", quality: "usable_limited" };
     }

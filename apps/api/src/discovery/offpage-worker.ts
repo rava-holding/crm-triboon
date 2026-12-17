@@ -9,7 +9,7 @@ import { deriveOffpageScanStatusFromProviders, offpageCoverageIsMateriallyIncomp
 import type { AppDeps } from "../context";
 import { readSetting } from "../routes/settings";
 import { attachSeoFacts } from "../scoring/seo";
-import { offpageAuthorityProvidersNeedingRetry } from "@triboon/shared";
+import { needsOffpageRepair, offpageAuthorityProvidersNeedingRetry } from "@triboon/shared";
 import { runCandidateOffpageAnalysis } from "../seo-tools/offpage-orchestrator";
 import { loadSeoToolRegistry } from "../seo-tools/load-registry";
 import { scheduleDeferredOffpageAuthorityFlush } from "./offpage-request-authority-flush";
@@ -23,9 +23,8 @@ type Task = {
 export async function scheduleReview(deps: AppDeps, id: number, deep: boolean, retryOnly = false) {
   const created = await deps.db.transaction(async tx => {
     if (retryOnly) {
-      const [eligible] = await tx.execute(sql`select id from discovery_candidates where id=${id}
-        and facts#>>'{seo,scan,status}' in ('failed','partial') for update`);
-      if (!eligible) return false;
+      const [eligible] = await tx.execute<{seo: SeoFacts}>(sql`select facts->'seo' as seo from discovery_candidates where id=${id} for update`);
+      if (!eligible || !needsOffpageRepair(eligible.seo)) return false;
     }
     const tasks = await tx.execute(sql`insert into offpage_tasks(candidate_id, deep, refresh)
       values (${id},${deep},true) on conflict do nothing returning candidate_id`);

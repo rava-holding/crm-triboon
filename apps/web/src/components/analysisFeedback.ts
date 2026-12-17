@@ -5,7 +5,7 @@ import {
   hasOffpageReviewCompleted,
   offpageExternalSeoSettled,
   offpageScanEffectiveStatus,
-  offpageScanNeedsUserRetry,
+  needsOffpageRepair,
   SEO_ANALYSIS_PARTS,
   type CompanyProfileDto,
   type CandidateEnrichmentState,
@@ -26,6 +26,7 @@ export function retryParts(state: Sections = {}, seoFacts?: SeoFacts | null) {
   return SEO_ANALYSIS_PARTS.filter(part => {
     const rows = enrichmentSectionsForSeoParts([part]).map(id => state[id]);
     if (rows.some(r => r?.status === "running" || r?.status === "queued")) return false;
+    if (part === "off_page" && needsOffpageRepair(seoFacts)) return true;
     if (part === "off_page" && offpageExternalSeoSettled(seoFacts, state)) {
       return rows.some(r => r?.status === "failed");
     }
@@ -54,14 +55,14 @@ export function bulkSeoAttentionHint(web: SeoBulkSlice): string | null {
 
   const problems = retryParts(sections, web.seoFacts);
   if (problems.length) return problems.map((p) => SEO_PART_LABEL[p]).join(" و ") + " ناقص";
-  if (offpageScanNeedsUserRetry(web.seoFacts?.scan, web.seoFacts?.coverage)) return "سئوی خارجی ناقص";
+  if (needsOffpageRepair(web.seoFacts)) return "سئوی خارجی ناقص";
 
   const missing: string[] = [];
   for (const part of SEO_ANALYSIS_PARTS) {
     if (
       part === "off_page" &&
       hasOffpageReviewCompleted(web.seoFacts) &&
-      !offpageScanNeedsUserRetry(web.seoFacts?.scan, web.seoFacts?.coverage)
+      !needsOffpageRepair(web.seoFacts)
     ) {
       continue;
     }

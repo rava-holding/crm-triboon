@@ -17,7 +17,7 @@ import {
   isExplicitSeoEnrichmentSection,
   stripAutomaticDiscoverySeoSections,
   type SeoAnalysisPart,
-  offpageScanNeedsUserRetry,
+  needsOffpageRepair,
   type SeoFacts,
 } from "@triboon/shared";
 import type { AppDeps, AppEnv } from "../../context";
@@ -324,15 +324,12 @@ export function candidateEnrichmentRoutes(deps: AppDeps) {
       for (const candidateId of unique) {
         try {
           const row = await assertCandidateOwned(deps, c.var.user, requestId, candidateId);
-          const out = await startCandidateSeoAnalysis(deps, c.var.user.id, row, body);
-          let offpageQueued = false;
-          if (body.retryOffpageFailed && body.parts.includes("off_page")) {
-            const seo = (row.facts as { seo?: SeoFacts } | null)?.seo;
-            if (offpageScanNeedsUserRetry(seo?.scan, seo?.coverage)) {
-              offpageQueued = await scheduleReview(deps, candidateId, false, true);
-            }
-          }
-          results.push({ candidateId, domain: row.domain, ok: true, jobId: out.jobId, offpageQueued });
+          const seo = (row.facts as { seo?: SeoFacts } | null)?.seo;
+          const repair = body.retryOffpageFailed && body.parts.includes("off_page") && needsOffpageRepair(seo);
+          const parts = repair ? body.parts.filter(p => p !== "off_page") : body.parts;
+          const out = parts.length ? await startCandidateSeoAnalysis(deps, c.var.user.id, row, { ...body, parts }) : undefined;
+          const offpageQueued = repair ? await scheduleReview(deps, candidateId, seo?.scan?.deep ?? false, true) : false;
+          results.push({ candidateId, domain: row.domain, ok: true, jobId: out?.jobId, offpageQueued });
         } catch (e) {
           results.push({
             candidateId,

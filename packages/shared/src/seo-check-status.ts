@@ -1,4 +1,4 @@
-import { offpageScanSettledSuccessfully } from "./offpage-outcome";
+import { offpageScanEffectiveStatus } from "./offpage-outcome";
 import type { SeoFacts } from "./scoring";
 
 /** وضعیت بررسی بک‌لینک/رپورتاژ در کشف (قرارداد facts؛ سازگار با رکوردهای قدیمی بدون فیلد). */
@@ -35,7 +35,10 @@ export function seoActivityStatusFromLegacy(f: {
   seoNote?: string | null;
 }): SeoActivityStatus {
   const seo = f.seo;
-  if (f.seoActivityStatus === "failed" && offpageScanSettledSuccessfully(seo?.scan, seo?.coverage)) {
+  const status = offpageScanEffectiveStatus(seo);
+  if (status === "queued" || status === "running") return "queued";
+  if (status === "partial" || status === "failed") return "failed";
+  if (f.seoActivityStatus === "failed" && status === "done") {
     return completedFromSeo(seo);
   }
   if (f.seoActivityStatus) return f.seoActivityStatus;

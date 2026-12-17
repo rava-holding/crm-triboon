@@ -1,4 +1,5 @@
 import { and, desc, eq, sql } from "drizzle-orm";
+import { normalizeDomain, type CandidateFacts } from "@triboon/shared";
 import type { AppDeps } from "../context";
 import { discoveryCandidates, discoveryJobs } from "../db/schema";
 
@@ -10,57 +11,66 @@ export async function ensureCatalogAnchorCandidate(
   domain: string,
   name: string,
 ): Promise<number> {
-  const dom = domain.trim().toLowerCase().replace(/^www\./, "");
+  const dom = normalizeDomain(domain);
   if (!dom) throw new Error("دامنه نامعتبر");
 
-  const [existing] = await deps.db.select({ id: discoveryCandidates.id })
-    .from(discoveryCandidates)
-    .where(and(
-      eq(discoveryCandidates.requestId, requestId),
-      eq(discoveryCandidates.domain, dom),
-      eq(discoveryCandidates.existingSupplierId, supplierId),
-    ))
-    .orderBy(desc(discoveryCandidates.id))
-    .limit(1);
-  if (existing) return existing.id;
+  // The unique key is (request, domain), including rows found before the CRM match.
+  const key = and(eq(discoveryCandidates.requestId, requestId), eq(discoveryCandidates.domain, dom));
+  return deps.db.transaction(async db => {
+    await db.execute(sql`select pg_advisory_xact_lock(186, ${requestId})`);
+    const [existing] = await db.select({ id: discoveryCandidates.id }).from(discoveryCandidates).where(key);
+    if (existing) return existing.id;
 
-  const [prior] = await deps.db.select({
-    facts: discoveryCandidates.facts,
-    score: discoveryCandidates.score,
-    breakdown: discoveryCandidates.breakdown,
-    aiReason: discoveryCandidates.aiReason,
-    evidence: discoveryCandidates.evidence,
-  }).from(discoveryCandidates)
-    .where(and(eq(discoveryCandidates.domain, dom), sql`${discoveryCandidates.facts} is not null`))
-    .orderBy(desc(discoveryCandidates.id))
-    .limit(1);
+    const [prior] = await db.select({
+      facts: discoveryCandidates.facts,
+      score: discoveryCandidates.score,
+      breakdown: discoveryCandidates.breakdown,
+      aiReason: discoveryCandidates.aiReason,
+      evidence: discoveryCandidates.evidence,
+    }).from(discoveryCandidates)
+      .where(and(eq(discoveryCandidates.domain, dom), sql`${discoveryCandidates.facts} is not null`))
+      .orderBy(desc(discoveryCandidates.id))
+      .limit(1);
 
-  const [job] = await deps.db.select({ id: discoveryJobs.id })
-    .from(discoveryJobs)
-    .where(and(eq(discoveryJobs.requestId, requestId), eq(discoveryJobs.kind, "builtin")))
-    .orderBy(desc(discoveryJobs.id))
-    .limit(1);
-  const jobId = job?.id;
-  if (!jobId) throw new Error("اجرای کشف برای این نیاز پیدا نشد");
+    const [job] = await db.select({ id: discoveryJobs.id })
+      .from(discoveryJobs)
+      .where(and(eq(discoveryJobs.requestId, requestId), sql`${discoveryJobs.kind} in ('builtin', 'catalog')`))
+      .orderBy(desc(discoveryJobs.id))
+      .limit(1);
+    // A CRM-only request may not have a web discovery run yet.
+    const jobId = job?.id ?? (await db.insert(discoveryJobs).values({
+      requestId, kind: "catalog", query: "تحلیل تأمین‌کنندگان CRM",
+      status: "done", active: false, finishedAt: new Date(),
+    }).returning({ id: discoveryJobs.id }))[0].id;
 
-  const facts = {
-    ...(prior?.facts as object ?? {}),
-    anchor: { supplierId, at: new Date().toISOString(), kind: "catalog" },
-  };
+    // A previous request may still be running. Never copy its work-in-progress flags.
+    const previous = prior?.facts as Partial<CandidateFacts> | null | undefined;
+    const seo = previous?.seo;
+    const facts = {
+      domain: dom,
+      name,
+      seo: seo?.authorityPending || seo?.scan?.status === "queued" || seo?.scan?.status === "running" ? undefined : seo,
+      seoAnalysis: previous?.seoAnalysis,
+      anchor: { supplierId, at: new Date().toISOString(), kind: "catalog" },
+    };
 
-  const [row] = await deps.db.insert(discoveryCandidates).values({
-    jobId,
-    requestId,
-    name: name.slice(0, 120),
-    domain: dom,
-    source: "internal+catalog",
-    score: prior?.score ?? 0,
-    breakdown: prior?.breakdown ?? [],
-    aiReason: prior?.aiReason ?? null,
-    evidence: prior?.evidence ?? null,
-    facts,
-    status: "saved",
-    existingSupplierId: supplierId,
-  }).returning({ id: discoveryCandidates.id });
-  return row.id;
+    const [row] = await db.insert(discoveryCandidates).values({
+      jobId,
+      requestId,
+      name: name.slice(0, 120),
+      domain: dom,
+      source: "internal+catalog",
+      score: prior?.score ?? 0,
+      breakdown: prior?.breakdown ?? [],
+      aiReason: prior?.aiReason ?? null,
+      evidence: prior?.evidence ?? null,
+      facts,
+      status: "saved",
+      existingSupplierId: supplierId,
+    }).onConflictDoNothing().returning({ id: discoveryCandidates.id });
+    if (row) return row.id;
+    // A web discovery worker can insert the same domain concurrently.
+    const [winner] = await db.select({ id: discoveryCandidates.id }).from(discoveryCandidates).where(key);
+    return winner.id;
+  });
 }

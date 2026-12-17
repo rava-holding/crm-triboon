@@ -3,7 +3,7 @@ import type { SeoDiscoveryScoreWeights } from "./seo-discovery-score-config";
 import { DEFAULT_SEO_DISCOVERY_SCORE_WEIGHTS } from "./seo-discovery-score-config";
 import { faNum } from "./format";
 import type { CandidateEnrichmentState } from "./candidate-enrichment";
-import { offpageScanEffectiveStatus, offpageScanNeedsUserRetry } from "./offpage-outcome";
+import { offpageScanEffectiveStatus } from "./offpage-outcome";
 import type { SeoFacts } from "./scoring";
 
 export type BarterEligibilityStatus = "allowed" | "manager_review" | "disallowed" | "unknown";
@@ -544,10 +544,7 @@ export function offpageExternalSeoSettled(
   seoSections?: CandidateEnrichmentState["sections"],
 ): boolean {
   if (!hasOffpageReviewCompleted(facts, seoSections)) return false;
-  const scan = facts?.scan
-    ? { ...facts.scan, status: offpageScanEffectiveStatus(facts, seoSections) ?? facts.scan.status }
-    : undefined;
-  return !offpageScanNeedsUserRetry(scan, facts?.coverage);
+  return !facts?.scan || offpageScanEffectiveStatus(facts, seoSections) === "done";
 }
 
 export function manualSeoGrades(report: SeoAnalysisReport | null | undefined, facts: SeoFacts | null | undefined,
@@ -561,7 +558,8 @@ export function manualSeoGrades(report: SeoAnalysisReport | null | undefined, fa
     : (typeof facts?.offpageCompositeScore === "number"
       ? facts.offpageCompositeScore
       : scoreExternalCompositeFromSeoFacts(facts) ?? scoreExternalFromSeoFacts(facts));
-  const off_page = hasExternalSeoReport(facts) || done("backlink_evidence", "open_page_score")
+  const off_page = (!facts?.scan || offpageScanEffectiveStatus(facts) === "done") &&
+    (hasExternalSeoReport(facts) || done("backlink_evidence", "open_page_score"))
     ? grade(offScoreRaw)
     : null;
   const total = off_page && on_page && technical ? grade(0.4 * off_page + 0.3 * on_page + 0.3 * technical) : null;
