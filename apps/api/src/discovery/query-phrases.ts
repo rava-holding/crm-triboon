@@ -121,10 +121,20 @@ export function formatGoogleSearchPhrase(phrase: string, profile: NeedSearchProf
   if (dim === "manufacturer" || dim === "wholesale" || dim === "service" || dim === "supplier") return phrase;
   if (dim === "organizational") return phrase;
   if (dim === "product" && (profile === "goods" || profile === "general" || profile === "specialized")) {
-    if (/^خرید\s/u.test(phrase.trim())) return phrase;
+    if (/^(?:خرید|قیمت|فروش|فروشگاه|نمایندگی|سفارش|استعلام|واردکننده|پخش|عرضه|فروشنده|لیست قیمت|بازرگانی|توزیع|مرکز|کارگاه)\s/u.test(phrase.trim())) return phrase;
     return `خرید ${phrase}`;
   }
   return phrase;
+}
+
+export function uniqueWebQueries(phrases: string[], profile: NeedSearchProfile): string[] {
+  const seen = new Set<string>();
+  return phrases.filter(q => {
+    const key = squashKey(formatGoogleSearchPhrase(q, profile));
+    if (!key || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
 }
 
 export function reachSearchPhrases(phrase: string, profile: NeedSearchProfile): string[] {
@@ -173,18 +183,19 @@ export function buildQueryUsagePlan(queries: string[], webQueries: string[], req
   const profile = inferNeedSearchProfile(req as RequestForQuery, req.purpose);
   const mp = pickMarketplaceQueries(queries, req);
   const ai = pickAiSearchQueries(queries);
-  const reachList = flattenReachSearches(webQueries, profile);
+  const distinct = uniqueWebQueries(webQueries, profile);
+  const reachList = flattenReachSearches(distinct, profile);
   return {
     total: queries.length,
     torob: flags.torob ? mp.length : 0,
     emalls: flags.emalls ? mp.length : 0,
-    google: flags.google ? webQueries.length : 0,
+    google: flags.google ? distinct.length : 0,
     reach: flags.reach ? reachList.length : 0,
     ai: flags.ai ? ai.length : 0,
     torobPhrases: flags.torob ? mp : [],
     emallsPhrases: flags.emalls ? mp : [],
     aiPhrases: flags.ai ? ai : [],
-    googlePhrases: flags.google ? webQueries.length : 0,
+    googlePhrases: flags.google ? distinct.length : 0,
     reachPhrases: flags.reach ? reachList.length : 0,
   };
 }

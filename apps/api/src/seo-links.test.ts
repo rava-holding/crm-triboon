@@ -21,8 +21,14 @@ describe("analyzeLinkingPage", () => {
     const html = page(`<nav><a href="https://shop.ir">منو</a></nav><footer><a href="https://shop.ir">فوتر</a></footer><aside><a href="https://shop.ir">کنار</a></aside><article><p>متن</p></article>`);
     expect(analyzeLinkingPage(html, "https://news.ir/a", D, "").linked).toBe(false);
   });
-  it("rel=sponsored is reportage; nofollow is a link but not followed", () => {
-    expect(analyzeLinkingPage(page(`<p><a rel="sponsored nofollow" href="https://shop.ir">x</a></p>`), "https://news.ir/a", D, "")).toMatchObject({ linked: true, rel: "sponsored", reportage: true, backlink: false });
+  it("sponsored links require corroboration for confirmed reportage; nofollow is not followed", () => {
+    const sponsored = page(`<p><a rel="sponsored nofollow" href="https://shop.ir">x</a></p>`);
+    expect(analyzeLinkingPage(sponsored, "https://news.ir/a", D, "")).toMatchObject({
+      linked: true, rel: "sponsored", reportage: false, backlink: true, advertorialKind: "probable",
+    });
+    expect(analyzeLinkingPage(sponsored, "https://news.ir/reportage/a", D, "")).toMatchObject({
+      linked: true, rel: "sponsored", reportage: true, backlink: false, advertorialKind: "confirmed",
+    });
     expect(analyzeLinkingPage(page(`<p><a rel="nofollow" href="https://shop.ir">x</a></p>`), "https://news.ir/a", D, "")).toMatchObject({ linked: true, rel: "nofollow", reportage: false, backlink: true });
   });
   it("a followed link wins over a nofollow one on the same page", () => {
@@ -62,7 +68,7 @@ describe("discovery backlink verification", () => {
   });
   it("reads JSON-LD and actual href, rel and label from the DOM", () => {
     const body = '<script type="application/ld+json">{"datePublished":"2025-03-16"}</script><article><a href=//www.shop.ir/page?a=1&amp;b=2 rel=sponsored><b>معرفی</b></a></article>';
-    expect(check(body)).toMatchObject({ linked: true, rel: "sponsored", reportage: true,
+    expect(check(body, "https://media.ir/advertorial/ad")).toMatchObject({ linked: true, rel: "sponsored", reportage: true,
       publicationDate: "2025-03-16", targetUrl: "https://www.shop.ir/page?a=1&b=2", anchorText: "معرفی" });
   });
 });

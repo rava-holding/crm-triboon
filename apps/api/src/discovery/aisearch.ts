@@ -57,7 +57,7 @@ async function verifyAll(domains: string[], signal?: AbortSignal): Promise<Set<s
   return ok;
 }
 
-type Hit = { name: string; city: string | null; domain: string; source: string; evidence: string; queries?: string[] };
+type Hit = { pageUrl?: string; name: string; city: string | null; domain: string; source: string; evidence: string; queries?: string[] };
 
 interface SearchOptions {
   signal?: AbortSignal;
@@ -191,7 +191,7 @@ async function searchOnce(deps: AppDeps, model: string, need: NeedContext, queri
   const shops = picked.filter((p) => cited.has(p.domain) || alive.has(p.domain));
   const dropped = picked.length - shops.length;
   log(`هوش مصنوعی «${model}»${queries[0] ? ` · «${queries[0]}»` : ""}: ${faNum(shops.length)} دامنه از ${faNum(citations.length)} منبع وب${dropped ? ` (${faNum(dropped)} دامنهٔ تأییدنشده حذف شد)` : ""}${usage.costUsd ? ` · هزینه ${usage.costUsd.toFixed(3)} دلار` : ""}`);
-  return shops.map((s) => ({ name: s.name, city: s.city, domain: s.domain, source: `ai:${model}`, evidence: evidenceForDomain(citations, s.domain, s.reason) }));
+  return shops.map((s) => ({ name: s.name, city: s.city, domain: s.domain, source: `ai:${model}`, pageUrl: citations.find(c => hostOf(c.url) === s.domain)?.url, evidence: evidenceForDomain(citations, s.domain, s.reason) }));
 }
 
 export interface AiModelOption { id: string; name: string; contextLength: number | null; promptPerM: number | null; completionPerM: number | null; created: number | null }

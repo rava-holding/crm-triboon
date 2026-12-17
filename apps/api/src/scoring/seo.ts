@@ -1,3 +1,4 @@
+import { withOffpageSearchSlot } from "../discovery/offpage-capacity";
 import { publisherLeads } from "./publisher-leads";
 import {
   extractLinkEvidenceFromMain,
@@ -55,13 +56,13 @@ const QUERY_HIT_TTL = 10 * 60 * 1000;
 const SEARCH_LIMIT = 10;
 const PAGE_READ_CONCURRENCY = 4;
 
-async function mapPool<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+async function mapPool<T, R>(items: T[], limit: number, fn: (item: T, index: number) => Promise<R>): Promise<R[]> {
   const out: R[] = new Array(items.length);
   let cursor = 0;
   const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
     while (cursor < items.length) {
       const idx = cursor++;
-      out[idx] = await fn(items[idx]!);
+      out[idx] = await fn(items[idx]!, idx);
     }
   });
   await Promise.all(workers);
@@ -101,13 +102,13 @@ async function searchHits(deps: AppDeps, queries: string[], signal?: AbortSignal
   const purpose = meta.purpose ?? "seo";
   if (hasKey) engines.push(async (q) => (await rawWebSearch(deps, q, signal, { purpose, jobId: meta.jobId, requestId: meta.requestId, searchDedupe: meta.searchDedupe, reviewKey: meta.refresh ? meta.reviewKey : undefined })).hits);
   if (reach) engines.push(async (q) => (await reachSearchGated(deps, q, SEARCH_LIMIT, { purpose, jobId: meta.jobId, requestId: meta.requestId })).filter((i) => i.url).map((i) => ({ link: i.url!, title: i.title ?? "" })));
-  const out: WebHit[] = [];
+  const ordered: WebHit[][] = [];
   let ok = 0;
   let lastError = "";
-  const runQuery = async (q: string) => {
+  const runQuery = async (q: string, index: number) => {
     if (phase5 && !meta.refresh) {
       const cached = queryHitCache.get(provider + "|" + reach + "|" + q);
-      if (cached && Date.now() - cached.at < QUERY_HIT_TTL) { out.push(...cached.hits); ok++; return; }
+      if (cached && Date.now() - cached.at < QUERY_HIT_TTL) { ordered[index] = cached.hits; ok++; return; }
     }
     // rawWebSearch already handles safe retries after dispatch. Do not wait on
     // the same reservation again, but still allow independent fallback engines.
@@ -118,7 +119,7 @@ async function searchHits(deps: AppDeps, queries: string[], signal?: AbortSignal
         if (signal?.aborted) return;
         try {
           const hits = await engine(q);
-          out.push(...hits);
+          ordered[index] = hits;
           if (phase5) queryHitCache.set(provider + "|" + reach + "|" + q, { at: Date.now(), hits });
           if (queryHitCache.size > 200) queryHitCache.delete(queryHitCache.keys().next().value!);
           ok++;
@@ -132,12 +133,14 @@ async function searchHits(deps: AppDeps, queries: string[], signal?: AbortSignal
       if (attempt === 0) await sleep(RETRY_DELAY_MS);
     }
   };
+  // Initial queries are independent. Keep the planner's order for page budgets.
   if (phase5) {
-    for (const q of queries) { if (signal?.aborted) break; await runQuery(q); }
+    const slots = await readSetting(deps.db, "discovery.offpageWorkers");
+    await mapPool(queries, 2, (q, i) => withOffpageSearchSlot(deps, slots, signal, () => runQuery(q, i)));
   } else {
-    await Promise.all(queries.map(runQuery));
+    await mapPool(queries, 3, runQuery);
   }
-  return { hits: out, ok, lastError: lastError || undefined };
+  return { hits: ordered.flat(), ok, lastError: lastError || undefined };
 }
 
 /** نمرهٔ Open PageRank چند دامنه در یک درخواست (تا ۱۰۰)؛ بدون کلید یا با خطا، نقشهٔ خالی. */
@@ -275,8 +278,23 @@ export async function peekSeoCache(deps: AppDeps, rawDomain: string | null): Pro
   return null;
 }
 
+type AuthorityResults = Pick<Awaited<ReturnType<typeof runAuthorityProvidersBatch>>, "byDomain">;
+
+async function authorityGroup(deps: AppDeps, domains: string[], registry: SeoToolRegistryState,
+  signal: AbortSignal | undefined, jobId: number | null | undefined, phase5: boolean): Promise<AuthorityResults> {
+  try {
+    return await runAuthorityProvidersBatch(deps, domains, registry, signal, { jobId, phase5 });
+  } catch {
+    const failed: OffpageProviderRun = { state: "failed", at: new Date().toISOString(), message: "دریافت اعتبار دامنه ناموفق بود" };
+    return { byDomain: new Map(domains.map(d => [d, { patch: {}, providers: {
+      open_pagerank: failed, ahrefs_dr: failed, openpagescore: failed,
+    } }])) };
+  }
+}
+
 export type SeoActivityMeta = Pick<SearchMeta, "jobId" | "requestId" | "searchDedupe" | "purpose"> & {
   registry?: SeoToolRegistryState; refresh?: boolean; deep?: boolean; reviewKey?: string; page?: number;
+  authorityFor?: (domain: string) => Promise<AuthorityResults>;
   /** فقط لینک/Serper — اعتبار دامنه در flush گروهی worker */
   deferAuthorityBatch?: boolean;
 };
@@ -285,6 +303,8 @@ export async function checkSeoActivity(deps: AppDeps, rawDomain: string | null, 
   const domain = rawDomain ? normalizeDomain(rawDomain) : null;
   if (!domain) return { facts: null, status: "error", reason: "دامنه نامعتبر است" };
   const registry = meta.registry ?? (await loadSeoToolRegistry(deps));
+  const authority = () => meta.authorityFor?.(domain) ??
+    authorityGroup(deps, [domain], registry, signal, meta.jobId, phase5);
   const cachedOnly = !meta.refresh && shouldRunSerperLinkSearch(registry) ? await peekSeoCache(deps, domain) : null;
   const initial = meta.purpose === "discovery_backlink";
   if (cachedOnly?.facts?.referringHosts != null && (!meta.deep || cachedOnly.facts.coverage?.deep)) {
@@ -293,10 +313,10 @@ export async function checkSeoActivity(deps: AppDeps, rawDomain: string | null, 
     const base: SeoFacts = { ...saved, opr: null, ahrefsDr: null, opsProfileScore: null,
       offpageProviders: { serper_search: { state: "completed", ...saved.offpageProviders?.serper_search, cached: true } } };
     const auth = meta.deferAuthorityBatch ? undefined :
-      (await runAuthorityProvidersBatch(deps, [domain], registry, signal, { jobId: meta.jobId, phase5 })).byDomain.get(domain);
+      (await authority()).byDomain.get(domain);
     return { status: "ok", facts: stampOffpageAnalysisMeta({ ...base, ...auth?.patch }, auth?.providers ?? {}) };
   }
-  if (phase5 && !meta.refresh && !registry.customized && shouldRunSerperLinkSearch(registry)) {
+  if (phase5 && !initial && !meta.refresh && !registry.customized && shouldRunSerperLinkSearch(registry)) {
     const err = errorCache.get(domain);
     if (err && Date.now() - err.at < ERROR_TTL) {
       return { facts: null, status: "error", reason: "جست‌وجوی وب موقتاً در دسترس نبود (کش کوتاه‌مدت)", transient: true };
@@ -311,9 +331,7 @@ export async function checkSeoActivity(deps: AppDeps, rawDomain: string | null, 
   });
 
   const deferAuthority = meta.deferAuthorityBatch === true;
-  const authorityPromise = deferAuthority
-    ? null
-    : runAuthorityProvidersBatch(deps, [domain], registry, signal, { jobId: meta.jobId, phase5 });
+  const authorityPromise = deferAuthority ? null : authority();
 
   if (!runSerper) {
     const { byDomain } = deferAuthority
@@ -390,7 +408,25 @@ export async function checkSeoActivity(deps: AppDeps, rawDomain: string | null, 
       }
     }
   }
+  const authorityOnly = async (note: string, successful: number, failed: number): Promise<SeoCheck | undefined> => {
+    const authority = (await authorityPromise)?.byDomain.get(domain);
+    if (!signal?.aborted && authority && Object.values(authority.providers).some(p => p?.state === "completed")) {
+      const providers = { ...authority.providers, serper_search: {
+        state: "failed" as const, at: new Date().toISOString(), httpRequests: attempted, message: note,
+      } };
+      const facts = stampOffpageAnalysisMeta({
+        ...authority.patch, offpageProviders: providers,
+        coverage: { at: new Date().toISOString(), partial: true, deep: !!meta.deep,
+          queries: attempted, successful, pages: 0, failed, truncated: false },
+      }, providers, note);
+      return { status: "ok", facts };
+    }
+  };
   if (!found.ok || (!found.hits.length && found.ok < queries.length)) {
+    // A failed web search says nothing about the authority providers or link count.
+    // The queue defers authority and keeps its own retry policy.
+    const partial = await authorityOnly("پوشش جست‌وجوی لینک کافی نبود؛ فقط اطلاعات اعتبار دامنه به‌روز شد.", found.ok, 0);
+    if (partial) return partial;
     const base = !found.ok ? "جست‌وجو خطا داد" : "جست‌وجو نتیجه‌ای نداد";
     const detail = found.lastError?.trim() ?? "";
     if (detail && isDiscoveryJobBudgetError(detail)) {
@@ -524,6 +560,10 @@ export async function checkSeoActivity(deps: AppDeps, rawDomain: string | null, 
   const reportage = new Set(samples.filter(s => s.type === "reportage").map(s => s.host)).size;
   const followedHosts = [...new Set(samples.filter(s => s.rel === "followed").map(s => s.host))];
   const followed = followedHosts.length;
+  if (!signal?.aborted && !readable && failedReads) {
+    const partial = await authorityOnly("صفحه‌های لینک‌دهنده خوانده نشدند؛ فقط اعتبار دامنه به‌روز شد.", found.ok, failedReads);
+    if (partial) return partial;
+  }
   if (signal?.aborted || (!readable && failedReads)) {
     return { facts: null, status: "error", transient: true, reason: signal?.aborted
       ? "بررسی صفحه‌های لینک‌دهنده متوقف شد" : "برخی صفحه‌های لینک‌دهنده قابل خواندن نبودند" };
@@ -632,6 +672,7 @@ function applySeoActivityStatus(it: SeoFactItem, status: SeoActivityStatus, fact
 
 function activityStatusFromCheck(r: SeoCheck, facts: SeoFacts | null | undefined): SeoActivityStatus {
   if (r.status === "ok" && facts) {
+    if (facts.offpageProviders?.serper_search?.state === "failed") return "failed";
     const n = facts.referringHosts ?? 0;
     const rph = facts.reportageHosts ?? 0;
     const samples = facts.samples?.length ?? 0;
@@ -650,7 +691,7 @@ export type SeoAttachMeta = Pick<SearchMeta, "jobId" | "requestId" | "searchDedu
 export async function attachSeoFacts(deps: AppDeps, items: SeoFactItem[], signal?: AbortSignal, onProgress?: (done: number, total: number) => void, meta: SeoAttachMeta = {}): Promise<SeoRunResult> {
   const phase5 = meta.phase5 ?? (await readSetting(deps.db, "discovery.seoPhase5")) === true;
   const registry = meta.registry ?? (await loadSeoToolRegistry(deps));
-  const runMeta = { ...meta, registry };
+  const runMeta: SeoActivityMeta = { ...meta, registry };
   const appliedFacts = new Map<string, { it: SeoFactItem; facts: SeoFacts }>();
   const res: SeoRunResult = { total: items.length, ok: 0, withSignal: 0, budgetSkipped: 0, cancelled: 0, failed: [], noSearch: false, cacheHits: 0 };
   if (!items.length) return res;
@@ -673,6 +714,19 @@ export async function attachSeoFacts(deps: AppDeps, items: SeoFactItem[], signal
   // Every saved smart-discovery domain gets a turn, subject to job cancellation.
   const budget = meta.purpose === "discovery_backlink" ? new AbortController().signal : AbortSignal.timeout(stageBudgetMs);
   const sig = signal ? AbortSignal.any([signal, budget]) : budget;
+  // Share each authority request across a bounded group. The durable worker
+  // owns its own flush and must not issue these requests here as well.
+  if (phase5 && registry.customized && !meta.deferAuthorityBatch && rows.length > 1) {
+    const domains = [...new Set(rows.map(r => normalizeDomain(r.it.domain)).filter((d): d is string => !!d))];
+    const groups = new Map<string, () => Promise<AuthorityResults>>();
+    for (let i = 0; i < domains.length; i += 20) {
+      const group = domains.slice(i, i + 20);
+      let result: Promise<AuthorityResults> | undefined;
+      const start = () => result ??= authorityGroup(deps, group, registry, sig, meta.jobId, phase5);
+      group.forEach(d => groups.set(d, start));
+    }
+    runMeta.authorityFor = d => groups.get(d)!();
+  }
   let next = 0;
   let done = 0;
   const workers = phase5 ? CONCURRENCY_PHASE5 : CONCURRENCY;

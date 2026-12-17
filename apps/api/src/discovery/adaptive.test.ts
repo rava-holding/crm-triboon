@@ -6,6 +6,7 @@ import {
   complementCapForQuota,
   estimateAdaptiveCalls,
   initPhraseYields,
+  pickNextGooglePagination,
   pickNextSupplementPhrase,
   effectivePreScoreCap,
   preScoreCap,
@@ -169,4 +170,11 @@ describe("applyRankedFreshYields", () => {
     expect(y.get("q1")?.freshStorable).toBe(1);
     expect(y.get("q2")?.freshStorable).toBe(0);
   });
+});
+it("prefers saved suppliers and moves past a dry page", () => {
+  const m = initPhraseYields(["الف","ب"], new Set());
+  Object.assign(m.get("الف")!, {triedMain:true, freshStorable:5});
+  Object.assign(m.get("ب")!, {triedMain:true, freshStorable:2, savedStorable:2});
+  expect(pickNextGooglePagination(m,new Set(),10)?.phrase).toBe("ب");
+  expect(pickNextGooglePagination(m,new Set(),10,new Map([["ب",1]]))?.phrase).toBe("الف");
 });

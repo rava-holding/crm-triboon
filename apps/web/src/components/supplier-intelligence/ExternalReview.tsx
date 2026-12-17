@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { faNum, offpageCoverageIsMateriallyIncomplete, needsOffpageRepair, offpageScanEffectiveStatus, offpageAuthorityProvidersNeedingRetry, type SeoFacts } from "@triboon/shared";
+import { inferMediaType, faNum, offpageCoverageIsMateriallyIncomplete, needsOffpageRepair, offpageScanEffectiveStatus, offpageAuthorityProvidersNeedingRetry, type SeoFacts } from "@triboon/shared";
 import { ArrowUpLeft, RefreshCw, LoaderCircle } from "lucide-react";
 import { useConfirm } from "../ConfirmDialog";
 import { api } from "../../lib/api";
@@ -33,14 +33,24 @@ export function SeoMetrics({ entries, className = "" }: { entries: [string, stri
   </dl>;
 }
 
+function sourceKind(item: Sample) {
+  const media = inferMediaType(item.url, item.articleTitle ?? "");
+  if (item.mediaType === "directory" || media === "directory") return "فهرست کسب‌وکارها";
+  if (item.type === "reportage" || item.advertorialKind === "probable" ||
+      ["news", "magazine", "blog"].includes(item.mediaType ?? "") || ["news", "magazine", "blog"].includes(media))
+    return "محتوای رسانه‌ای";
+  return "سایر لینک‌ها";
+}
+
 function Publication({ item }: {item: Sample}) {
-  const ad = item.type === "reportage";
-  const probable = item.advertorialKind === "probable";
+  const directory = sourceKind(item) === "فهرست کسب‌وکارها";
+  const ad = !directory && item.type === "reportage";
+  const probable = !directory && item.advertorialKind === "probable";
   return <li className="space-y-1 px-3 py-3 text-xs">
     <div className="flex flex-wrap items-center gap-2">
       <bdi className="font-black text-navy-deep">{item.host}</bdi>
       <span className={ad ? "text-growth-deep" : probable ? "text-gold-deep" : "text-mist"}>
-        {ad ? "رپورتاژ تأییدشده" : probable ? "رپورتاژ احتمالی" : "بک‌لینک"}
+        {ad ? "رپورتاژ تأییدشده" : probable ? "رپورتاژ احتمالی" : sourceKind(item)}
       </span>
       <span className="ms-auto text-mist">{date(item.publicationDate)}</span>
     </div>
@@ -69,10 +79,12 @@ export function ExternalReview({ web, requestId }: {web: WebCandidateView; reque
     || (c?.partial && offpageCoverageIsMateriallyIncomplete(c))
     || !!(web.seoNote && offpageCoverageIsMateriallyIncomplete(c));
   const samples = [...(f?.samples ?? [])].sort((a,b) => (b.publicationDate ?? "").localeCompare(a.publicationDate ?? ""));
-  const ads = samples.filter(s => s.type === "reportage");
+  const directories = samples.filter(s => sourceKind(s) === "فهرست کسب‌وکارها").length;
+  const media = samples.filter(s => sourceKind(s) === "محتوای رسانه‌ای").length;
+  const ads = samples.filter(s => s.type === "reportage" && sourceKind(s) === "محتوای رسانه‌ای");
   const dates = ads.map(s => Date.parse(s.publicationDate ?? "")).filter(t => Number.isFinite(t) && t <= Date.now());
   const recent = dates.filter(t => Date.now()-t <= 90*86400000).length;
-  const probable = samples.filter(s => s.advertorialKind === "probable").length;
+  const probable = samples.filter(s => s.advertorialKind === "probable" && sourceKind(s) === "محتوای رسانه‌ای").length;
   async function submit() {
     if (!requestId || pending || sending) return;
     const retryOnly = needsOffpageRepair(f);
@@ -109,9 +121,11 @@ export function ExternalReview({ web, requestId }: {web: WebCandidateView; reque
     </p> : issue && <p role="alert" className="rounded-xl bg-gold/10 px-3 py-2 font-bold text-gold-deep">
       {scan?.reason || web.seoNote || "پوشش بررسی ناقص است."} {scan?.status === "failed" && c && "اطلاعات زیر مربوط به بررسی قبلی است."}
     </p>}
+    {f?.offpageProviders?.serper_search?.state === "failed" && !pending &&
+      <p className="text-gold-deep">بررسی لینک‌ها کامل نشد. {samples.length > 0 ? "شواهد زیر از بررسی قبلی است." : "هنوز نمی‌توان دربارهٔ وجود لینک نظر داد."}</p>}
     {f?.referringHosts != null && <>
       <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
-        <SeoMetrics className="min-w-0 flex-1" entries={[["رسانهٔ لینک‌دهنده", f.referringHosts], ["رسانهٔ رپورتاژ", f.reportageHosts],
+        <SeoMetrics className="min-w-0 flex-1" entries={[["دامنهٔ لینک‌دهنده", f.referringHosts], ["رسانهٔ رپورتاژ", f.reportageHosts],
           [c ? "صفحهٔ رپورتاژ" : "نمونهٔ رپورتاژ", ads.length], ["انتشار در ۹۰ روز", dates.length ? recent : null]]} />
         {refreshBtn}
       </div>
@@ -122,6 +136,10 @@ export function ExternalReview({ web, requestId }: {web: WebCandidateView; reque
         </div>
       )}
     </>}
+    {samples.length > 0 && <p className="text-[11px] leading-5 text-mist">
+      نمونه‌ها · محتوای رسانه‌ای {faNum(media)} · فهرست کسب‌وکارها {faNum(directories)} · سایر لینک‌ها {faNum(samples.length - media - directories)}
+      {directories > 0 && !ads.length && <span className="block">ثبت در فهرست کسب‌وکارها به‌تنهایی خرید رپورتاژ را نشان نمی‌دهد.</span>}
+    </p>}
     {samples.length > 0 && <details className="group"><summary className="flex min-h-9 cursor-pointer list-none items-center gap-2 text-[12px] font-extrabold text-vio [&::-webkit-details-marker]:hidden">مشاهدهٔ شواهد ({faNum(samples.length)})</summary>
       <ul className="divide-y divide-navy/10">{samples.map(item => <Publication key={item.url} item={item}/>)}</ul></details>}
     {!!f?.previousSamples?.length && <details><summary className="cursor-pointer font-bold text-mist">شواهد قبلی خارج از شمارش فعلی ({faNum(f.previousSamples.length)})</summary>

@@ -1,4 +1,4 @@
-import { squashKey } from "@triboon/shared";
+import { normalizeFa, squashKey } from "@triboon/shared";
 import type { RequestForQuery } from "./queries";
 
 /** نمای فوق‌العاده برای تنظیم پرامپت و عبارات مکمل؛ بدون تغییر امتیازدهی. */
@@ -23,17 +23,17 @@ function corpus(req: RequestForQuery, purpose?: string | null): string {
     ...(req.brief?.map((b) => `${b.question} ${b.answer}`) ?? []),
     ...(req.products ?? []).flatMap((p) => [p.name, ...p.keywords.slice(0, 4)]),
   ].filter((x): x is string => typeof x === "string" && !!x.trim());
-  return squashKey(bits.join(" "));
+  return normalizeFa(bits.join(" ")).toLowerCase();
 }
 
 /** نوع نیاز را از متن و brief حدس می‌زند (قاعده‌محور، بدون مدل). */
 export function inferNeedSearchProfile(req: RequestForQuery, purpose?: string | null): NeedSearchProfile {
   const t = corpus(req, purpose);
   if (/گیفت?[ ‌]*کارت/u.test(req.title) && req.kind !== "service") return "goods";
-  if (purpose === "service" || req.kind === "service" || /^(?:شرکت\s+|خدمات\s+)?(?:نصب|تعمیرات?|پشتیبانی|مشاوره|طراحی|اجرای?|سرویس)\s/u.test(req.title.trim())) return "service";
+  if (purpose === "service" || req.kind === "service" || /^(?:شرکت\s+|خدمات\s+)?(?:نصب|تعمیر|تعمیرات|پشتیبانی|مشاوره|طراحی|اجرای?|سرویس)\s/u.test(req.title.trim())) return "service";
   if (WHOLESALE.test(t) || ORG.test(t)) return /سازمان|سازمانی|اداری|شرکت/u.test(t) ? "organizational" : "wholesale";
   if (MFG.test(t) && !/فروشگاه|فروش\s/u.test(t)) return "manufacturer";
-  if (SERVICE.test(t)) return "service";
+  if (req.kind !== "goods" && SERVICE.test(t)) return "service";
   if (SPECIAL.test(t) || (req.title.length > 45 && /\d/u.test(req.title))) return "specialized";
   if (req.product || (req.products?.length ?? 0) > 0) return "goods";
   return "general";

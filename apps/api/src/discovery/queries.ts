@@ -1,3 +1,4 @@
+import { isRelatedListing } from "./product-intent";
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import {
   normalizeFa, classifyQueryDimension,
@@ -106,8 +107,8 @@ export const resolveQueries = (r: Pick<RequestForQuery, "title" | "product" | "s
   r.searchQueries.length ? cleanQueries(r.searchQueries)
     : cleanQueries([r.title || r.product || "", ...(r.products ?? []).flatMap((p) => [p.name, ...p.keywords.slice(0, 2)])]);
 
-const COMMERCIAL_ROLES = ["تولید", "عمده‌فروشی", "پخش", "تأمین", "واردات", "فروش"] as const;
-const GOODS_SUPPLY_ROLES = ["خرید عمده", "واردکننده", "تأمین‌کننده سازمانی", "فروشگاه تخصصی", "پخش عمده", "فروش شرکتی", "تأمین برای شرکت‌ها"] as const;
+const COMMERCIAL_ROLES = ["نمایندگی فروش", "خرید عمده", "پخش", "فروش مستقیم", "تولیدکننده", "واردکننده"] as const;
+const GOODS_SUPPLY_ROLES = ["خرید عمده", "واردکننده", "تأمین‌کننده سازمانی", "فروشگاه تخصصی", "پخش عمده", "فروش شرکتی", "مرکز فروش"] as const;
 
 /** وقتی query_gen جواب ندهد: عنوان حفظ می‌شود و عبارت‌ها با نوع نیاز هماهنگ می‌شوند. */
 export function relevantFallbackQueries(r: Pick<RequestForQuery, "title" | "product"> & Partial<Pick<RequestForQuery, "kind" | "purpose" | "brief" | "description" | "products" | "categoryKeywords">>, count: number): string[] {
@@ -124,19 +125,21 @@ export function relevantFallbackQueries(r: Pick<RequestForQuery, "title" | "prod
     ? ["پیمانکار", "شرکت تخصصی", "مرکز تخصصی", "سفارش", "ارائه‌دهنده خدمات", "تیم متخصص"]
     : profile === "manufacturer"
       ? ["تولیدکننده", "کارخانه", "سازنده", "واحد تولیدی", "سفارش ساخت"]
+      : /[0-9۰-۹a-z]|آیفون|سامسونگ|اپل/i.test(core) ? ["نمایندگی فروش", "واردکننده", "خرید عمده", "فروش مستقیم", "پخش عمده"]
       : profile === "general" ? COMMERCIAL_ROLES : GOODS_SUPPLY_ROLES;
   const coreKey = squashKey(core);
   const service = profile === "service";
+  const item = core.replace(/^(?:خرید|قیمت|فروش) +/, "");
   const list = [
     core,
-    service ? `سفارش ${core}` : /^(خرید|فروش)\s/.test(core) ? `قیمت ${core}` : `خرید ${core}`,
-    service ? `شرکت تخصصی ${core}` : `تأمین کننده ${core}`,
-    service ? `شرکت ارائه دهنده خدمات ${core} برای سازمان ها` : `تأمین عمده ${core} برای شرکت ها`,
+    service ? `سفارش ${core}` : core === item ? `خرید ${item}` : `فروشگاه ${item}`,
+    service ? `شرکت تخصصی ${core}` : `فروشگاه تخصصی ${item}`,
+    service ? `شرکت ارائه دهنده خدمات ${core} برای سازمان ها` : `قیمت و خرید آنلاین ${item}`,
   ];
   const add = (word: string) => {
     const key = squashKey(word);
     if (!key || coreKey.includes(key)) return;
-    list.push(key.includes(coreKey) ? word : word + " " + core);
+    list.push(key.includes(coreKey) ? word : word + " " + item);
   };
   // Preserve the model, location and other title qualifiers even for broader catalog aliases.
   roles.slice(0, 2).forEach(add);
@@ -147,7 +150,22 @@ export function relevantFallbackQueries(r: Pick<RequestForQuery, "title" | "prod
   roles.slice(2).forEach(add);
   if (product && squashKey(product).includes(coreKey)) add(product);
   for (const kw of r.categoryKeywords ?? []) add(kw);
-  return cleanQueries(list, Math.max(1, count));
+  // Only expand a large requested list. Preserve the subject instead of inventing sizes or locations.
+  if (!service && count >= 15) {
+    // A bare product and its explicit buy phrase use the same Google query.
+    if (item === core) list.splice(1, 1);
+    if (profile === "manufacturer" || !/[0-9۰-۹a-z]|آیفون|سامسونگ|اپل/i.test(item)) {
+      for (const prefix of ["تولیدکننده", "خرید از تولیدی", "کارخانه", "کارگاه ساخت"]) add(prefix);
+    }
+    for (const prefix of ["فروش اینترنتی", "فروشگاه آنلاین", "فروش مستقیم", "نمایندگی فروش", "استعلام قیمت",
+      "قیمت روز", "خرید آنلاین", "خرید از فروشگاه", "مرکز فروش", "عرضه کننده", "فروشنده",
+      "سفارش اینترنتی", "لیست قیمت", "فروش عمده", "مرکز پخش", "توزیع کننده", "تامین کننده",
+      "قیمت عمده", "خرید مستقیم", "سفارش عمده", "بازرگانی", "خرید شرکتی", "فروش سازمانی",
+      "خرید عمده از تامین کننده", "قیمت همکاری"]) {
+      add(prefix);
+    }
+  }
+  return cleanQueries(service ? list : list.filter(q => q === core || isRelatedListing(core, q)), Math.max(1, count));
 }
 
 export function requestForQueryFromNeed(need: NeedContext, searchQueries?: string[]): RequestForQuery {
@@ -237,12 +255,18 @@ export function balanceSearchPhrases(title: string, generated: string[], rules: 
   return pool.filter(q => selected.has(q));
 }
 
+function matchesQueryIntent(r: RequestForQuery, q: string) {
+  if (inferNeedSearchProfile(r, r.purpose) === "service") return true;
+  if (/[۰-۹0-9]/.test(r.title) && /^(تولید|کارخانه)/.test(q) && !/تولید|کارخانه/.test(r.title)) return false;
+  return isRelatedListing(r.title, q);
+}
+
 function queryGenSystem(enhanced: boolean, targetCount: number, complement: boolean): string {
   const extra = enhanced
     ? " In at least two phrases, keep exact brand, model, city/region, and hard constraints from essentials; one phrase may target official import/agent channel when plausible."
     : "";
   const comp = complement ? " User already saved phrases are listed in existingQueries — append-only." : "";
-  return QUERY_GEN_BASE.replace("TARGET_COUNT", String(targetCount)) + extra + comp;
+  return QUERY_GEN_BASE.replace("TARGET_COUNT", String(targetCount)) + " Preserve the requested product and model in every phrase. Vary seller channels. Avoid accessories, repair, reviews and directories unless explicitly requested." + extra + comp;
 }
 
 export type SuggestQueriesMode = "replace" | "complement" | "append_one";
@@ -315,7 +339,7 @@ async function appendOneQueryAi(
       lastModel = usage.model || model;
       if (usage.recordId) usageIds.push(usage.recordId);
       const out = reply as { queries?: unknown };
-      const fresh = cleanGeneratedQueries(Array.isArray(out.queries) ? out.queries.filter((q): q is string => typeof q === "string") : []);
+      const fresh = cleanGeneratedQueries(Array.isArray(out.queries) ? out.queries.filter((q): q is string => typeof q === "string") : []).filter(q => matchesQueryIntent(r, q));
       const { merged, added } = mergeAppendOneQueries(existing, fresh);
       if (added.length) {
         return {
@@ -409,7 +433,7 @@ export async function suggestQueries(
       const out = reply as { queries?: unknown; specific?: unknown; reason?: unknown };
       const rawList = Array.isArray(out.queries) ? out.queries.filter((q): q is string => typeof q === "string") : [];
       const fresh = cleanGeneratedQueries(rawList).filter(q =>
-        !/چیست|کاربردهای|آموزش استفاده|راهنمای استفاده/u.test(q)
+        matchesQueryIntent(r, q) && !/چیست|کاربردهای|آموزش استفاده|راهنمای استفاده/u.test(q)
         && (!/گیفت?[ ‌]*کارت/u.test(r.title) || !/پیمانکار|خدمات|شرکت تخصصی/u.test(q)));
       let queries = complement && existing.length
         ? mergeComplementQueries(existing, fresh)
@@ -465,7 +489,7 @@ export async function prepareQueries(deps: AppDeps, requestId: number, r: Reques
     try {
       const { composeInitialPhraseList, unusedPoolEntries } = await import("./phrase-pool.js");
       const { entries, model } = await unusedPoolEntries(deps, requestId, [], { model: opts.model });
-      const composed = composeInitialPhraseList(entries, rules, count);
+      const composed = composeInitialPhraseList(entries.filter(e => matchesQueryIntent(r, e.text)), rules, count);
       const queries = composed.queries.length ? balanceSearchPhrases(r.title, composed.queries, rules, count) : rules;
       const source = composed.queries.length ? composed.source : "rule";
       return {

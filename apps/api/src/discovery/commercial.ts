@@ -1,3 +1,4 @@
+import { isRelatedListing } from "./product-intent";
 import { normalizeFa, squashKey } from "@triboon/shared";
 
 const article = /چیست|چگونه|کاربردهای|کاربرد |راهنمای (?:کامل|خرید|استفاده)|نحوه [ی ]*استفاده|آموزش (?:استفاده|خرید|فعال)|نقد و بررسی|معرفی بهترین|دانلود (?:اپلیکیشن|برنامه)/u;
@@ -29,5 +30,5 @@ export function relevantOffer(need: string, title: string, url = "", snippet = "
     return /تومان|قیمت|فروش|تحویل|سفارش|افزودنبهسبد|خریدمستقیم|موجودی|دلار|ریجن|پرداخت/.test(evidence)
       || /\/(?:products?|shop|store)\//i.test(url);
   }
-  return true;
+  return isRelatedListing(need, title);
 }
