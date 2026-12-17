@@ -1,3 +1,4 @@
+import { slowOffpage } from "./offpage-capacity";
 import { normalizeDomain, faNum } from "@triboon/shared";
 import type { AppDeps } from "../context";
 import { readSecret, readSetting } from "../routes/settings";
@@ -55,6 +56,7 @@ export interface SearchMeta {
   page?: number;
   /** dedupe در محدودهٔ همان job */
   searchDedupe?: JobSearchDedupe;
+  reviewKey?: string;
 }
 
 export function webSearchSeoCacheScope(provider: string): string {
@@ -96,7 +98,9 @@ export async function rawWebSearch(deps: AppDeps, q: string, signal?: AbortSigna
   if (provider === "none") return { provider, hits: [] };
   const page = meta.page ?? 1;
   const purpose = meta.purpose ?? "discovery";
-  const dedupeKey = jobSearchDedupeKey(provider, purpose, q, page);
+  const scope = meta.reviewKey && (purpose === "discovery_backlink" || purpose === "enrichment_offpage")
+    ? purpose + "|review=" + meta.reviewKey : purpose;
+  const dedupeKey = jobSearchDedupeKey(provider, scope, q, page);
 
   if (meta.searchDedupe?.has(dedupeKey)) {
     try {
@@ -154,6 +158,7 @@ export async function rawWebSearch(deps: AppDeps, q: string, signal?: AbortSigna
     } catch (e) {
       if (e instanceof HeldSearchError) throw e;
       const http = e instanceof ProviderHttpError ? e.httpStatus : null;
+      if (http === 429) slowOffpage(deps);
       const c = classifySearchFailure(e, http);
       const retryable = isSearchRetryableAfterDispatch({ dispatched, purpose, httpStatus: http, error: e });
       const billing = classifySearchBilling({

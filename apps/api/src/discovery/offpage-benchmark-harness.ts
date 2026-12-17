@@ -69,6 +69,18 @@ export const mockBench = {
   failAuthority: null as null | "opr" | "ahrefs" | "ops",
 };
 
+// Count repeated provider inputs within a single benchmark run, including
+// domains repeated across different authority batches.
+const seenInputs = new Set<string>();
+let repeatedInputs = 0;
+function trackInputs(provider: string, inputs: string[]) {
+  for (const input of inputs) {
+    const key = provider + "|" + input;
+    if (seenInputs.has(key)) repeatedInputs++;
+    seenInputs.add(key);
+  }
+}
+
 export function buildSerperBody(profile: MockProfile, targetDomain: string) {
   if (profile === "http_400" || profile === "provider_down") {
     return { message: "bad query" };
@@ -124,7 +136,10 @@ export function installMockFetch() {
   const handler = async (input: string | URL | Request, init?: RequestInit) => {
     const req = input instanceof Request ? input : new Request(input, init);
     const url = req.url;
-    if (/serper|google\.serper/i.test(url)) return serper(url);
+    if (/serper|google\.serper/i.test(url)) {
+      trackInputs("serper", [url + "|" + await req.clone().text()]);
+      return serper(url);
+    }
     if (/openpagerank\.keywordseverywhere/i.test(url)) {
       mockBench.providerRequests++;
       mockBench.oprRequests++;
@@ -137,6 +152,7 @@ export function installMockFetch() {
         const body = JSON.parse(await req.clone().text() || "{}") as { domains?: string[] };
         domains = body.domains ?? [];
       } catch { domains = ["example.com"]; }
+      trackInputs("opr", domains);
       if (!domains.length) domains = ["example.com"];
       return new Response(JSON.stringify({
         results: domains.map((domain) => ({ domain, found: true, open_page_rank: 5.2 })),
@@ -151,6 +167,7 @@ export function installMockFetch() {
       }
       const body = JSON.parse(await req.clone().text() || "{}") as { targets?: string[] };
       const targets = body.targets ?? ["example.com"];
+      trackInputs("ahrefs", targets);
       return new Response(JSON.stringify({
         domain_rating: {
           targets: targets.map((target) => ({ target, domain_rating: 37 + (target.length % 10) })),
@@ -166,6 +183,7 @@ export function installMockFetch() {
       }
       const q = new URL(url).searchParams.get("domains") ?? "";
       const domains = q.split(",").filter(Boolean);
+      trackInputs("ops", domains);
       return new Response(JSON.stringify({
         release: "bench",
         results: (domains.length ? domains : ["example.com"]).map((domain) => ({
@@ -184,7 +202,9 @@ export function installMockFetch() {
   return handler;
 }
 
-export async function setupBenchDb(db: Db, secretKey = randomBytes(32)) {
+export async function setupBenchDb(db: Db, secretKey: Buffer = randomBytes(32)) {
+  seenInputs.clear();
+  repeatedInputs = 0;
   await db.execute(sql`drop schema if exists public cascade; drop schema if exists drizzle cascade; create schema public;`);
   await runMigrations(db);
   await seed(db, { username: "bench", password: "bench-pass-123", name: "بنچ" });
@@ -335,7 +355,7 @@ export async function collectMetrics(
     failed: scans.failed,
     recovered: 0,
     retries,
-    duplicateOps: 0,
+    duplicateOps: repeatedInputs,
     orphanReservations: orphan,
     maxConcurrency: mockBench.maxConcurrency,
     wallMs,
@@ -362,15 +382,14 @@ export async function runBenchRun(
   mockBench.inFlight = 0;
   mockBench.claimsSeen = 0;
   clearSeoCache();
-  await setupBenchDb(db);
+  await setupBenchDb(db, deps.secretKey);
   if (putSecret) await putSecret("mock-serper-bench");
   await setWorkerCapacity(db, workers);
   const tag = `${sites}w${workers}-${Date.now()}`;
-  await seedOffpageSites(deps, sites, tag);
   const t0 = performance.now();
+  await seedOffpageSites(deps, sites, tag);
   await drainOffpage(deps);
   const wallMs = Math.round(performance.now() - t0);
   const m = await collectMetrics(db, label, sites, workers, wallMs);
-  m.recordsCreated = sites;
   return m;
 }

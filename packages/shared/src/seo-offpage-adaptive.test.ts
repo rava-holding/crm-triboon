@@ -25,7 +25,7 @@ describe("offpage adaptive", () => {
   });
 
   it("deep scan allows more pages and the ten-query budget", () => {
-    expect(offpageScanLimits(false)).toEqual({ maxPages: 8, maxSamples: 5, extraQueries: 4 });
+    expect(offpageScanLimits(false)).toEqual({ maxPages: 8, maxSamples: 8, extraQueries: 4 });
     const deep = offpageScanLimits(true);
     expect(deep.maxPages).toBeGreaterThan(8);
     expect(planInitialOffpageQueries("a.com", "برند").length + deep.extraQueries).toBe(10);

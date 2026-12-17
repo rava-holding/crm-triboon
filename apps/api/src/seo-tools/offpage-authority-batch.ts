@@ -1,3 +1,4 @@
+import { slowOffpage } from "../discovery/offpage-capacity";
 import {
   buildOpsPayloadFromBulkRow,
   type OffpageProviderId,
@@ -141,10 +142,10 @@ export async function runAuthorityProvidersBatch(
         const patch = byDomain.get(d)!;
         const v = scores.get(d);
         if (v != null) patch.patch.opr = v;
-        patch.providers.open_pagerank = stampRun("completed", t0, {
+        patch.providers.open_pagerank = stampRun(v != null ? "completed" : "partial", t0, {
           httpRequests,
           message: v != null ? `OPR ${v}` : "بدون نمره در پاسخ",
-          lastSuccessAt: new Date().toISOString(),
+          lastSuccessAt: v != null ? new Date().toISOString() : undefined,
         });
       }
       await logSeoToolRun(deps, {
@@ -191,6 +192,7 @@ export async function runAuthorityProvidersBatch(
     try {
       metrics.ahrefsHttpRequests = 1;
       const r = await fetchAhrefsDomainRatings(apiKey, keys, registry.ahrefsDrVersion, signal);
+      if (!r.ok && r.httpStatus === 429) slowOffpage(deps);
       await logSeoToolRun(deps, {
         toolId: "ahrefs_dr",
         status: r.ok ? "ok" : "error",
@@ -205,10 +207,10 @@ export async function runAuthorityProvidersBatch(
         if (r.ok) {
           const dr = r.ratings.get(d);
           if (dr != null) patch.patch.ahrefsDr = dr;
-          patch.providers.ahrefs_dr = stampRun("completed", t0, {
+          patch.providers.ahrefs_dr = stampRun(dr != null ? "completed" : "partial", t0, {
             httpRequests: 1,
             message: dr != null ? `DR ${dr}` : "بدون DR در پاسخ",
-            lastSuccessAt: new Date().toISOString(),
+            lastSuccessAt: dr != null ? new Date().toISOString() : undefined,
           });
         } else {
           patch.providers.ahrefs_dr = stampRun(r.transient ? "retry_pending" : "failed", t0, {
@@ -251,6 +253,7 @@ export async function runAuthorityProvidersBatch(
         httpRequests++;
         const bulk = await fetchOpsBulk(chunk, opts.fetchImpl);
         if (!bulk.ok) {
+          if (bulk.status === 429) slowOffpage(deps);
           for (const d of chunk) {
             byDomain.get(d)!.providers.openpagescore = stampRun(
               bulk.transient ? "partial" : "failed",
@@ -261,16 +264,16 @@ export async function runAuthorityProvidersBatch(
           continue;
         }
         for (const row of bulk.data.results) {
-          const d = normDomain(row.domain ?? row.query);
+          const d = normDomain(row.query || row.domain || "");
           const patch = byDomain.get(d);
           if (!patch) continue;
-          if (row.status === "ok" && typeof row.openpage_score === "number") {
+          if (row.status === "ok" && typeof row.openpage_score === "number" && row.openpage_score >= 0 && row.openpage_score <= 100) {
             patch.patch.opsProfileScore = row.openpage_score;
             const payload = buildOpsPayloadFromBulkRow(d, fetchedAt, row, bulk.data.release ?? null);
             await persistOpsPayload(deps, d, payload).catch(() => undefined);
           }
           patch.providers.openpagescore = stampRun(
-            row.status === "ok" ? "completed" : "partial",
+            patch.patch.opsProfileScore != null ? "completed" : "partial",
             t0,
             { httpRequests, message: row.status === "ok" ? `OPS ${row.openpage_score ?? "—"}` : row.status },
           );
