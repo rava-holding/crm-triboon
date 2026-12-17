@@ -69,6 +69,7 @@ describe("offpage orchestrator fault isolation", () => {
       registry,
       mode: "stored_evidence",
     });
+    expect(facts.offpageProviders?.serper_search?.cached).toBe(true);
     expect(facts.offpageProviders?.open_pagerank?.state).toBe("completed");
     expect(facts.offpageProviders?.ahrefs_dr?.state).toBe("completed");
     expect(facts.offpageProviders?.openpagescore?.state).toBe("completed");
@@ -103,5 +104,38 @@ describe("offpage orchestrator fault isolation", () => {
     expect(facts.opsProfileScore).toBe(60);
     expect(facts.offpageProviders?.open_pagerank?.state).toBe("completed");
     mockBench.failAuthority = null;
+  });
+
+  it("uses each selected tool alone and respects the off-page category switch", async () => {
+    const { checkSeoActivity } = await import("../scoring/seo");
+    const { OFFPAGE_PROVIDER_IDS, mergeSeoToolRegistryPatch } = await import("@triboon/shared");
+    const registry = await loadSeoToolRegistry(deps);
+    for (const selected of OFFPAGE_PROVIDER_IDS) {
+      const tools = Object.fromEntries(OFFPAGE_PROVIDER_IDS.map(id => [id, { enabled: selected === id, priority: 1 }]));
+      const custom = mergeSeoToolRegistryPatch(registry, { tools });
+      const check = await checkSeoActivity(deps, "only-" + selected.replaceAll("_", "-") + ".example", "نمونه", undefined, true, { registry: custom });
+      for (const id of OFFPAGE_PROVIDER_IDS) {
+        expect(check.facts?.offpageProviders?.[id]?.state).toBe(id === selected ? "completed" : "skipped");
+      }
+    }
+    const spy = vi.fn(installMockFetch());
+    vi.stubGlobal("fetch", spy);
+    await checkSeoActivity(deps, "only-serper-search.example", "نمونه", undefined, true,
+      { registry: { ...registry, categories: { ...registry.categories, off_page: false } } });
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  it("distinguishes a missing DR from a measured zero", async () => {
+    vi.stubGlobal("fetch", async () => Response.json({
+      domain_rating: { targets: [{ target: "zero.ir", domain_rating: 0 }, { target: "bad.ir", domain_rating: 150 }] },
+    }));
+    const registry = await loadSeoToolRegistry(deps);
+    const { byDomain } = await runAuthorityProvidersBatch(deps, ["zero.ir", "absent.ir", "bad.ir"], registry, undefined,
+      { onlyProviders: ["ahrefs_dr"] });
+    expect(byDomain.get("zero.ir")?.patch.ahrefsDr).toBe(0);
+    for (const domain of ["absent.ir", "bad.ir"]) {
+      expect(byDomain.get(domain)?.patch.ahrefsDr).toBeUndefined();
+      expect(byDomain.get(domain)?.providers.ahrefs_dr?.state).toBe("partial");
+    }
   });
 });

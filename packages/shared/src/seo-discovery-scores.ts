@@ -216,7 +216,7 @@ export function scoreExternalFromSeoFacts(seoFacts: SeoFacts | null | undefined)
   const ref = seoFacts.referringHosts ?? null;
   const rep = seoFacts.reportageHosts ?? null;
   if (ref == null && rep == null) return null;
-  const refScore = ref == null ? null : ref === 0 ? 50 : clamp100(40 + Math.min(ref, 8) * 7);
+  const refScore = ref == null ? null : clamp100(50 + Math.min(ref, 8) * 46 / 8);
   const repScore = rep == null ? null : rep === 0 ? 45 : clamp100(35 + Math.min(rep, 5) * 12);
   const parts = [
     { weight: 0.55, value: refScore },
@@ -234,7 +234,7 @@ export function scoreLinkEvidence(report: SeoAnalysisReport, seoFacts?: SeoFacts
   const ref = fieldUsable(hosts) ? hosts.value : seoFacts?.referringHosts ?? null;
   const rep = fieldUsable(ext.reportageHosts) ? ext.reportageHosts.value : seoFacts?.reportageHosts ?? null;
   if (ref == null && rep == null) return null;
-  const refScore = ref == null ? null : ref === 0 ? 50 : clamp100(40 + Math.min(ref, 8) * 7);
+  const refScore = ref == null ? null : clamp100(50 + Math.min(ref, 8) * 46 / 8);
   const repScore = rep == null ? null : rep === 0 ? 45 : clamp100(35 + Math.min(rep, 5) * 12);
   const parts = [
     { weight: 0.55, value: refScore },

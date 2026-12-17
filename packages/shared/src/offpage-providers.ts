@@ -59,20 +59,10 @@ export function mergeOffpageProviderRuns(
     const next = patch?.[id];
     if (!next) continue;
     const prev = out[id];
-    if (prev?.state === "completed" && (next.state === "failed" || next.state === "partial")) {
-      out[id] = {
-        ...prev,
-        retryCount: Math.max(prev.retryCount ?? 0, next.retryCount ?? 0),
-        message: next.message ?? prev.message,
-        errorCode: next.errorCode ?? prev.errorCode,
-      };
-      continue;
-    }
     out[id] = {
-      ...prev,
       ...next,
       retryCount: next.retryCount ?? prev?.retryCount,
-      lastSuccessAt: next.lastSuccessAt ?? prev?.lastSuccessAt ?? (next.state === "completed" ? next.at : prev?.lastSuccessAt),
+      lastSuccessAt: next.lastSuccessAt ?? (next.state === "completed" ? next.at : prev?.lastSuccessAt ?? (prev?.state === "completed" ? prev.at : undefined)),
     };
   }
   return out;
@@ -98,11 +88,9 @@ export function deriveOffpageScanStatusFromProviders(
   const active = OFFPAGE_PROVIDER_IDS.map((id) => runs?.[id]).filter((r) => r && r.state !== "skipped");
   if (!active.length) return undefined;
   const states = OFFPAGE_PROVIDER_IDS.map((id) => runs?.[id]?.state).filter((s) => s && s !== "skipped");
-  const failed = states.filter((s) => s === "failed").length;
-  const ok = states.filter((s) => s === "completed" || s === "partial").length;
-  if (failed && ok) return "partial";
-  if (failed && !ok) return "failed";
-  if (coverageMateriallyIncomplete) return "partial";
+  if (states.some(s => s === "running" || s === "pending")) return undefined;
+  if (states.every(s => s === "failed" || s === "retry_pending")) return "failed";
+  if (coverageMateriallyIncomplete || states.some(s => s !== "completed")) return "partial";
   return "done";
 }
 

@@ -43,8 +43,8 @@ export function planInitialOffpageQueries(domain: string, brand: string): string
 /** سقف جست‌وجو و صفحه: کشف معمولی سبک می‌ماند؛ به‌روزرسانی شواهد (deep) تا ۱۰ پرسش. */
 export function offpageScanLimits(deep: boolean): { maxPages: number; maxSamples: number; extraQueries: number } {
   return deep
-    ? { maxPages: 12, maxSamples: 8, extraQueries: 7 }
-    : { maxPages: 8, maxSamples: 5, extraQueries: 4 };
+    ? { maxPages: 24, maxSamples: 24, extraQueries: 7 }
+    : { maxPages: 8, maxSamples: 8, extraQueries: 4 };
 }
 
 export function planSupplementalOffpageQueries(domain: string, brand: string, activityHint?: string, limit = 4): string[] {

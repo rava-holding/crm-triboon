@@ -34,7 +34,7 @@ export async function fetchAhrefsDomainRatings(
     const ratings = new Map<string, number | null>();
     for (const row of json.domain_rating?.targets ?? []) {
       const key = row.target.toLowerCase().replace(/^www\./, "");
-      ratings.set(key, Number.isFinite(row.domain_rating) ? row.domain_rating : null);
+      ratings.set(key, Number.isFinite(row.domain_rating) && row.domain_rating >= 0 && row.domain_rating <= 100 ? row.domain_rating : null);
     }
     return { ok: true, ratings, licenseUrl: json.domain_rating?.license };
   } catch (e) {

@@ -15,6 +15,7 @@ import { queueDeferredOffpageAuthority, scheduleDeferredOffpageAuthorityFlush } 
 
 type Task = {
   candidate_id: number; domain: string; name: string; request_id: number; job_id: number;
+  review_id: string | null; retry_only: boolean;
   deep: boolean; refresh: boolean; attempts: number; lease: string;
 };
 
@@ -28,7 +29,7 @@ export async function scheduleReview(deps: AppDeps, id: number, deep: boolean, r
     const tasks = await tx.execute(sql`insert into offpage_tasks(candidate_id, deep, refresh)
       values (${id},${deep},true) on conflict do nothing returning candidate_id`);
     if (!tasks.length) return false;
-    const queued = JSON.stringify({ status: "queued", deep });
+    const queued = JSON.stringify({ status: "queued", deep, retryOnly, reviewId: randomUUID() });
     await tx.execute(sql`update discovery_candidates set facts = coalesce(facts,'{}') ||
       jsonb_build_object('seo', coalesce(nullif(facts->'seo','null'::jsonb),'{}') || jsonb_build_object('scan',${queued}::jsonb))
       where id=${id}`);
@@ -55,7 +56,9 @@ async function claim(deps: AppDeps, capacity: number) {
       )
       update offpage_tasks t set lease=${randomUUID()}::uuid, ready_at=now()+interval '5 minutes', attempts=t.attempts+1
       from discovery_candidates c, pick where t.candidate_id=pick.candidate_id and c.id=t.candidate_id
-      returning t.*, c.domain,c.name,c.request_id,c.job_id`);
+      returning t.*, c.domain,c.name,c.request_id,c.job_id,
+        c.facts#>>'{seo,scan,reviewId}' as review_id,
+        (c.facts#>>'{seo,scan,retryOnly}')='true' as retry_only`);
     if (task) await tx.execute(sql`update discovery_candidates set facts=jsonb_set(facts,'{seo,scan,status}','"running"')
       where id=${task.candidate_id} and facts#>>'{seo,scan,status}'='queued'`);
     return task;
@@ -104,7 +107,7 @@ async function processTask(deps: AppDeps, task: Task) {
       .from(discoveryCandidates).where(eq(discoveryCandidates.id, task.candidate_id)).limit(1);
     const prevSeo = (prev?.facts as unknown as CandidateFacts | undefined)?.seo;
     const registry = await loadSeoToolRegistry(deps);
-    const retryAuthority = task.refresh
+    const retryAuthority = task.retry_only
       && prevSeo?.offpageProviders?.serper_search?.state === "completed"
       && offpageAuthorityProvidersNeedingRetry(prevSeo.offpageProviders).length > 0;
     if (retryAuthority && prevSeo) {
@@ -127,7 +130,7 @@ async function processTask(deps: AppDeps, task: Task) {
         domain: task.domain, name: task.name, set: s => { report = s; }, fail: reason => { error = reason; },
       }], AbortSignal.any([cancel.signal, AbortSignal.timeout(240_000)]), undefined, {
         purpose: "discovery_backlink", phase5: true, requestId: task.request_id,
-        reviewKey: task.lease, jobId: task.job_id, deep: task.deep, refresh: task.refresh,
+        reviewKey: task.review_id ?? task.lease, jobId: task.job_id, deep: task.deep, refresh: task.refresh,
         deferAuthorityBatch: true,
         registry,
       });
@@ -139,12 +142,16 @@ async function processTask(deps: AppDeps, task: Task) {
     retryable = false;
     error = "بررسی متوقف شد. وضعیت کشف را بررسی کنید.";
   }
+  if (!report && (task.refresh || !retryable || task.attempts >= 3) && !authorityRetryOnly && !cancel.signal.aborted) {
+    report = { offpageProviders: { serper_search: { state: "failed", message: error, at: new Date().toISOString() } },
+      offpageCoverageNote: error };
+  }
   const materiallyIncomplete = report?.coverage
     ? offpageCoverageIsMateriallyIncomplete(report.coverage) : false;
   const providerPartial = deriveOffpageScanStatusFromProviders(report?.offpageProviders) === "partial";
   const partial = materiallyIncomplete || providerPartial;
   const retry = retryable && !task.refresh && !report && task.attempts < 3;
-  const status = retry ? "queued" : !report ? "failed" : partial ? "partial" : "done";
+  const status = retry ? "queued" : !report || deriveOffpageScanStatusFromProviders(report.offpageProviders) === "failed" ? "failed" : partial ? "partial" : "done";
   const cov = report?.coverage;
   const reason = partial
     ? (cov && cov.successful < cov.queries && cov.failed === 0
@@ -178,7 +185,7 @@ async function processTask(deps: AppDeps, task: Task) {
       where candidate_id=${task.candidate_id}`);
     else await tx.execute(sql`delete from offpage_tasks where candidate_id=${task.candidate_id}`);
   });
-  if (report && !retry && !authorityRetryOnly) {
+  if ((report || task.refresh) && !retry && !authorityRetryOnly && !cancel.signal.aborted) {
     queueDeferredOffpageAuthority(deps, task.request_id, task.candidate_id, task.domain);
   }
 }
