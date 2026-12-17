@@ -92,6 +92,8 @@ export function isNearDuplicatePhrase(a: string, b: string): boolean {
   const ka = squashKey(a);
   const kb = squashKey(b);
   if (ka === kb) return true;
+  // A single digit can identify a different capacity, size or product model.
+  if (ka.match(/\d+/g)?.join(",") !== kb.match(/\d+/g)?.join(",")) return false;
   const min = Math.min(ka.length, kb.length);
   const max = Math.max(ka.length, kb.length);
   if (classifyQueryDimension(a) !== classifyQueryDimension(b)) return false;

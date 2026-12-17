@@ -24,3 +24,6 @@ describe("discovery query hygiene", () => {
     expect(pickNextQueryChannel(existing)).not.toBe("manufacturer");
   });
 });
+it("keeps single digit sizes distinct and folds equivalent Persian/Latin digits", () => {
+  expect(cleanDiscoveryQueries(["میز ناهارخوری ۴ نفره", "میز ناهارخوری ۶ نفره", "میز ناهارخوری 6 نفره", "میز ناهارخوری ۸ نفره"])).toHaveLength(3);
+});

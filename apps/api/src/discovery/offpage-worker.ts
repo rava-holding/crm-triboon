@@ -77,11 +77,11 @@ export function mergeReport(old: SeoFacts, report: SeoFacts | undefined, scan: S
     opr: report.opr ?? old.opr,
     ahrefsDr: report.ahrefsDr ?? old.ahrefsDr,
     opsProfileScore: report.opsProfileScore ?? old.opsProfileScore,
-    offpageProviders: report.offpageProviders ?? old.offpageProviders,
+    offpageProviders: report.offpageProviders ? { ...old.offpageProviders, ...report.offpageProviders } : old.offpageProviders,
     offpageCompositeScore: report.offpageCompositeScore ?? old.offpageCompositeScore,
     offpageAnalyzedAt: report.offpageAnalyzedAt ?? old.offpageAnalyzedAt,
     offpageCoverageNote: report.offpageCoverageNote ?? old.offpageCoverageNote,
-    previousSamples: history,
+    previousSamples: report.samples == null ? old.previousSamples : history,
     scan,
   };
 }

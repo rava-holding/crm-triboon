@@ -29,6 +29,21 @@ describe("offpage orchestrator fault isolation", () => {
     vi.unstubAllGlobals();
   });
 
+  it.each(["network_fail", "partial_media"] as const)("retains authority without inventing a zero on %s", async profile => {
+    const { checkSeoActivity, peekSeoCache } = await import("../scoring/seo");
+    const previous = mockBench.profile;
+    try {
+      mockBench.profile = profile;
+      mockBench.failPageFetches = profile === "partial_media";
+      const domain = profile === "partial_media" ? "no-pages.example" : "no-search.example";
+      const r = await checkSeoActivity(deps, domain, "نمونه", undefined, true);
+      expect(r.facts?.offpageProviders?.serper_search?.state).toBe("failed");
+      expect(r.facts?.opr).toEqual(expect.any(Number));
+      expect(r.facts?.referringHosts).toBeUndefined();
+      expect(await peekSeoCache(deps, domain)).toBeNull();
+    } finally { mockBench.profile = previous; mockBench.failPageFetches = false; }
+  });
+
   it("Ahrefs fails independently; OPR and OPS succeed", async () => {
     mockBench.failAuthority = "ahrefs";
     mockBench.oprRequests = 0;

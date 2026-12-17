@@ -119,13 +119,15 @@ export function pickNextGooglePagination(
   maxPage = 1 + MAX_GOOGLE_EXTRA_PAGES_PER_PHRASE,
 ): { phrase: string; page: number; reason: string } | null {
   if (gap <= 0) return null;
-  const list = [...yields.values()]
-    .filter((y) => y.triedMain && (dryPages.get(y.phrase) ?? 0) < 3)
-    .sort((a, b) => b.savedStorable + b.freshStorable - (a.savedStorable + a.freshStorable));
+  const quality = (y: PhraseYield) => (3 * y.savedStorable + y.freshStorable) /
+    (1 + (dryPages.get(y.phrase) ?? 0) * 2);
+  const candidates = [...yields.values()].filter(y => y.triedMain && (dryPages.get(y.phrase) ?? 0) < 3);
+  const productive = candidates.filter(y => quality(y) > 0);
+  const list = (productive.length ? productive : candidates).sort((a,b) => quality(b) - quality(a));
   for (let page = 2; page <= maxPage; page++) {
     for (const y of list) {
       if (triedPages.has(paginationPageKey(y.phrase, page))) continue;
-      return { phrase: y.phrase, page, reason: "بررسی دامنه‌های تازه در صفحهٔ بعد" };
+      return { phrase: y.phrase, page, reason: productive.length ? "اولویت بر اساس فروشندگان ذخیره‌شده و بازده صفحات قبلی" : "بررسی دامنه‌های تازه در صفحهٔ بعد" };
     }
   }
   return null;

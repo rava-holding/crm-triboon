@@ -47,6 +47,9 @@ export function offpageSeoUiState(
   if (scan?.status === "failed") {
     return { tone: "red", headline: "بررسی ناموفق", operation: "failed", quality: "search_failed" };
   }
+  if (scan?.status === "partial" && facts?.offpageProviders?.serper_search?.state === "failed") {
+    return { tone: "orange", headline: "اعتبار دامنه موجود است · بررسی لینک ناقص", operation: "partial", quality: "usable_limited" };
+  }
   if (searchFailed) {
     return { tone: "red", headline: "جست‌وجو ناموفق", operation: "failed", quality: "search_failed" };
   }

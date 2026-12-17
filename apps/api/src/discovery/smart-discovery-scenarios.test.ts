@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { stampAnalysisExecutionOnRun, defaultScoringConfig, applyOverrides } from "@triboon/shared";
+import { offpageScanLimits, planInitialOffpageQueries } from "@triboon/shared";
 import { plannedSearchCredits } from "./search-cost-plan";
 import { discoveryEnrichPoolCap } from "@triboon/shared";
 import { analysisExecutionClampPaidSeo } from "./pipeline-v2";
@@ -28,7 +29,8 @@ describe("smart discovery scenarios", () => {
         openPageRankConfigured: false,
         analysisMode: "smart",
       });
-      expect(credits.discoveryBacklink).toBe(n * 3);
+      const initial = planInitialOffpageQueries("shop.ir", "فروشگاه").length;
+      expect(credits.discoveryBacklink).toBe(n * (initial + offpageScanLimits(false).extraQueries));
       expect(credits.offpage).toBe(0);
     });
   }
