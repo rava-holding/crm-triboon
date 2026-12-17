@@ -48,10 +48,10 @@ export function OffpageProgress({ data, requestId, onFilter, jobId }: {
   const rows = scanCards(data);
   const summary = offpageSummary(rows, jobId ?? undefined);
   const providerProg = offpageProviderProgress(rows, jobId ?? undefined);
-  const { total, pending, issues, completed, running, queued, retrying } = summary;
+  const { total, pending, issues, processed, completed, limited, running, queued, retrying } = summary;
   if (!total) return null;
   const active = pending.length > 0;
-  const clean = !active && !issues.length;
+  const clean = !active && !issues.length && !limited;
   const discovering = data.job?.status === "running" || data.job?.status === "queued";
   async function retry() {
     const searches = issues.filter(id => {
@@ -78,7 +78,8 @@ export function OffpageProgress({ data, requestId, onFilter, jobId }: {
     <div className="flex flex-wrap items-center gap-2">
       <span role="status" className={clean ? "text-growth-deep" : "text-gold-deep"}>
         {clean ? <Check className="inline" size={14}/> : <Clock3 className="inline" size={14}/>}
-        {" "}بک‌لینک و رپورتاژ{jobId ? " این اجرا" : ""} · {faNum(completed)} از {faNum(total)}
+        {" "}بک‌لینک و رپورتاژ{jobId ? " این اجرا" : ""} · {faNum(processed)} از {faNum(total)} بررسی شد · {faNum(completed)} کامل
+        {limited > 0 && ` · ${faNum(limited)} با دادهٔ محدود`}
         {active ? " · تحلیل ادامه دارد" : clean && !discovering ? " · تکمیل شد" : ""}
       </span>
       {active && <button type="button" className="text-vio hover:underline" onClick={() => onFilter("pending")}>
@@ -100,8 +101,8 @@ export function OffpageProgress({ data, requestId, onFilter, jobId }: {
         <RefreshCw size={13} className={busy ? "animate-spin motion-reduce:animate-none" : ""}/> تلاش مجدد برای {faNum(issues.length)} سایت
       </button>}
     </div>
-    {active && <div role="progressbar" aria-label="بررسی سئوی خارجی" aria-valuenow={completed} aria-valuemax={total}
+    {active && <div role="progressbar" aria-label="بررسی سئوی خارجی" aria-valuenow={processed} aria-valuemax={total}
       className="h-1 overflow-hidden rounded-full bg-navy/10"><div className="h-full rounded-full bg-sky-soft/80 motion-safe:transition-all"
-        style={{width: `${100 * completed / total}%`}}/></div>}
+        style={{width: `${100 * processed / total}%`}}/></div>}
   </div>;
 }

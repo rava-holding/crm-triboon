@@ -1,5 +1,5 @@
 import { pollOffpage, scanCards, type ScanFilter } from "./OffpageProgress";
-import { liveOffpageProgress, offpageScanEffectiveStatus, offpageSummary } from "@triboon/shared";
+import { discoverySourceRole, liveOffpageProgress, offpageScanEffectiveStatus, offpageSummary } from "@triboon/shared";
 import { BatchDiscoveryActions } from "./BatchDiscoveryActions";
 import { motion } from "framer-motion";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -302,14 +302,10 @@ export default function Discovery({ lockedRequestId, stageDock = null, tools = n
     const prev = lastReview.current;
     lastReview.current = { requestId, pending: summary.pending };
     if (prev?.requestId !== requestId || !prev.pending.length) return;
-    if (summary.pending.length) {
-      const newIssues = summary.issues.filter(id => prev.pending.includes(id));
-      if (newIssues.length) toast(`بررسی سئوی خارجی ${faNum(newIssues.length)} سایت کامل نشد. بررسی سایر سایت‌ها ادامه دارد.`, "warning");
-      return;
-    }
+    if (summary.pending.length) return;
     const observed = new Set(rows.filter(r => r.seoFacts?.scan).map(r => r.id));
     if (!prev.pending.every(id => observed.has(id))) return;
-    if (summary.issues.length) toast(`بررسی ${faNum(summary.completed)} سایت تکمیل شد. ${faNum(summary.issues.length)} سایت نیازمند تلاش مجدد است.`, "warning");
+    if (summary.issues.length || summary.limited) toast(`${faNum(summary.processed)} سایت بررسی شد · ${faNum(summary.completed)} کامل · ${faNum(summary.limited)} با دادهٔ محدود · ${faNum(summary.issues.length)} نیازمند پیگیری`, "warning");
     else if (web.data.job?.status === "done") toast(`بررسی بک‌لینک و رپورتاژ ${faNum(summary.total)} سایت تکمیل شد.`, "success");
   }, [web.data, requestId, toast]);
   const scoredWeb = useMemo(() => [
@@ -439,6 +435,11 @@ export default function Discovery({ lockedRequestId, stageDock = null, tools = n
       }
       return it.score;
     };
+    const sourcePriority = (item: ListItem) => {
+      if (item.kind !== "web") return 0;
+      const role = discoverySourceRole(item.c.name, item.c.evidence);
+      return role === "editorial" || role === "directory" ? 1 : 0;
+    };
     const sortable = [...visiblePending, ...visibleInternal, ...addedWeb.filter(it => matchOrigin(webOf(it)?.origin))].sort((a, b) => {
       if (livePanelOpen && liveRank && sortMode === "default") {
         const ra = liveRank.get(webOf(a)?.id ?? -1);
@@ -461,6 +462,8 @@ export default function Discovery({ lockedRequestId, stageDock = null, tools = n
         return effectiveScore(b) - effectiveScore(a);
       }
       if (sortMode === "default" && !livePanelOpen) {
+        const priority = sourcePriority(a) - sourcePriority(b);
+        if (priority) return priority;
         const c = compareDiscoveryByRunRank(wrap(a), wrap(b), listRankBy);
         if (c !== 0) return c;
       } else if (sortMode === "sales_opportunity") {
@@ -1786,7 +1789,7 @@ function WebDiscovery({
   const stageJob = useMemo(() => {
     if (!stageJobBase || !q.data || stageJobBase.status !== "done") return stageJobBase;
     const jid = stageJobBase.id;
-    if (jid == null || !(offpageForPanel?.pending.length ?? 0)) return stageJobBase;
+    if (jid == null || !offpageForPanel?.total) return stageJobBase;
     const progress = liveOffpageProgress(stageJobBase.progress, scanCards(q.data), jid);
     return progress ? { ...stageJobBase, progress } : stageJobBase;
   }, [stageJobBase, q.data, offpageForPanel?.pending.length]);
@@ -1795,7 +1798,7 @@ function WebDiscovery({
   const elapsedFinishedAt = offpageFollowUp ? null : metricsJob?.finishedAt ?? null;
   const elapsedMs = useJobElapsed(metricsJob?.startedAt, elapsedFinishedAt, elapsedLive);
   const durationSub = offpageFollowUp && offpageForPanel
-    ? `بک‌لینک ${faNum(offpageForPanel.completed)}/${faNum(offpageForPanel.total)}`
+    ? `بک‌لینک ${faNum(offpageForPanel.processed)}/${faNum(offpageForPanel.total)}`
     : null;
   const panelMetrics = useMemo(
     () => computePanelMetrics(metricsJob ?? undefined, elapsedMs, liveQuota, durationSub),

@@ -1,4 +1,3 @@
-import { SalesSeoSummary } from "./SalesSeoSummary";
 import { retryParts, sectionIssue } from "../analysisFeedback";
 import { useId, useState, type ReactNode } from "react";
 import { BarChart3, Building2, ChevronDown, ExternalLink, FileText, Gauge, History, X } from "lucide-react";
@@ -478,7 +477,6 @@ export function SeoTab({ web, requestId }: { web: WebCandidateView; requestId?: 
   const { referringHosts, reportageHosts, opr, ahrefsDr } = web.seoFacts ?? {};
   return (
     <div className="space-y-3">
-      <SalesSeoSummary web={web} />
       {SEO_ANALYSIS_PARTS.map((part) => {
         const { title, hint, icon: Icon } = PARTS[part];
         const external = part === "off_page" && (linksEvident || offpageExternalSeoSettled(web.seoFacts, state)) && !retryParts(state, web.seoFacts).includes(part);

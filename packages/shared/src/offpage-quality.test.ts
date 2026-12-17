@@ -2,7 +2,8 @@ import { expect, it } from "vitest";
 import { extractLinkEvidenceFromMain, reviewDirectoryEvidence } from "./seo-link-evidence";
 import { offpageSummary } from "./offpage-progress";
 import { offpageSeoUiState } from "./offpage-seo-ui";
-import { supplierBrand } from "./discovery-candidate-name";
+import { needsOffpageRepair } from "./offpage-outcome";
+import { discoverySourceRole, supplierBrand } from "./discovery-candidate-name";
 import type { SeoFacts } from "./scoring";
 
 const read = (path: string) => extractLinkEvidenceFromMain({
@@ -28,4 +29,25 @@ it("distinguishes incomplete tools, failed search and pending authority from zer
 });
 it.each(["شهریور ۱۴۰۵","یخچال فروشگاهی","تولید کننده یخچال صنعتی","مقایسه و انتخاب آسان"])("rejects generic title %s", name => {
   expect(supplierBrand(name,"shop.ir")).toBe("shop.ir");
+});
+
+
+it("counts 23 reviewed sites even with only two complete reports", () => {
+  const rows = Array.from({length: 27}, (_, id) => {
+    const seoFacts: SeoFacts = {scan: {deep: false, status: id >= 23 ? "queued" : "done"},
+      offpageProviders: id >= 23 ? undefined : {serper_search:{state:"completed"},
+        openpagescore: id < 2 ? {state:"completed"} : {state:"partial", message:id === 2 ? "not_found" : "network"}}};
+    return {id,seoFacts};
+  });
+  const result = offpageSummary(rows);
+  expect(result).toMatchObject({processed:23, total:27, completed:2, limited:1, queued:4});
+  expect(result.issues).toHaveLength(20);
+  expect(needsOffpageRepair(rows[2].seoFacts)).toBe(false);
+  expect(needsOffpageRepair(rows[3].seoFacts)).toBe(true);
+});
+it("distinguishes editorial results from sellers without hiding unknown sources", () => {
+  expect(discoverySourceRole("آیفون", "بررسی ارزش خرید")).toBe("editorial");
+  expect(discoverySourceRole("فروشندگان و قیمت گوشی")).toBe("directory");
+  expect(discoverySourceRole("فروشگاه اینترنتی", "نقد و بررسی")).toBe("supplier");
+  expect(discoverySourceRole("قیمت میز ناهار خوری")).toBe("unknown");
 });

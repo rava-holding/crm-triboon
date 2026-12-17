@@ -226,6 +226,7 @@ class ProviderHttpError extends Error {
 
 /** خطای پس از خروج درخواست؛ رزرو آزاد نمی‌شود. retryable فقط برای پاسخ قطعی ۵xx است. */
 class HeldSearchError extends Error {
+  readonly searchReservationHeld = true;
   constructor(message: string, readonly retryable: boolean) {
     super(message);
   }

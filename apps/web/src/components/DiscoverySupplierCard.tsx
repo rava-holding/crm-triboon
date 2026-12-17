@@ -4,7 +4,7 @@ import { ThumbsDown, ThumbsUp } from "lucide-react";
 import { api } from "../lib/api";
 import { ArrowUpLeft, Ban, Building2, Check, History, EyeOff, ListChecks, Loader2, Mail, MapPin, Phone } from "lucide-react";
 import {
-  offpageExternalSeoSettled, offpageScanEffectiveStatus, DISCOVERY_ORIGIN_CARD_LABEL, faNum, formatPhone, isDiscoveryCrmCard, normalizePhone, resolveNeedFitDisplay, TEHRAN_TZ, type DiscoverySupplierHistorySummary,
+  discoverySourceRole, offpageExternalSeoSettled, offpageScanEffectiveStatus, DISCOVERY_ORIGIN_CARD_LABEL, faNum, formatPhone, isDiscoveryCrmCard, normalizePhone, resolveNeedFitDisplay, TEHRAN_TZ, type DiscoverySupplierHistorySummary,
   type BarterOrg, type BreakdownItem, type CandidateDto, type CandidateOrigin, type CompanyProfileDto,
   type SeoAnalysisReport, type SeoDiscoveryScores, type SupplierEvidenceReview,
 } from "@triboon/shared";
@@ -21,6 +21,7 @@ import { useCatalogAnchor } from "../lib/catalog-anchor";
 import { useApp } from "../lib/store";
 
 type WebCand = {
+  evidence?: string | null;
   id: number;
   name: string;
   city: string | null;
@@ -130,10 +131,13 @@ function DiscoveryStatus({ item, pipelineLabel, leadOwner, onRestoreReject }: {
   onRestoreReject?: () => void;
 }) {
   const web = cardEvidence(item) ?? null;
+  const role = item.kind === "web" && web ? discoverySourceRole(web.name, web.evidence) : null;
   return (
     <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 @3xl:flex-col @3xl:items-start">
       <div className="flex flex-wrap gap-1">
         {web && item.kind === "web" && <Chip tone={web.origin === "this_run_web" ? "growth" : "sky"}>{web.origin ? DISCOVERY_ORIGIN_CARD_LABEL[web.origin] : "کشف وب"}</Chip>}
+        {(role === "editorial" || role === "directory") &&
+          <Chip tone="gold">{role === "editorial" ? "احتمالاً رسانه" : "احتمالاً واسطه"}</Chip>}
         {web?.evidenceReview?.status === "needs_review" && <Chip tone="gold">نیاز به بررسی</Chip>}
         {web?.existing && web.origin !== "internal" && <BarterBadges barterWith={web.barterWith} compact />}
         {item.kind === "internal" && <Chip tone="navy">داخلی CRM</Chip>}

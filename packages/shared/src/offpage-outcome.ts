@@ -1,5 +1,5 @@
 import type { EnrichmentSectionId, EnrichmentSectionRunState } from "./candidate-enrichment";
-import { deriveOffpageScanStatusFromProviders, OFFPAGE_PROVIDER_IDS } from "./offpage-providers";
+import { offpageNoData, deriveOffpageScanStatusFromProviders, OFFPAGE_PROVIDER_IDS } from "./offpage-providers";
 import type { SeoFacts } from "./scoring";
 
 type CoverageSlice = Pick<
@@ -82,7 +82,14 @@ export function offpageScanEffectiveStatus(
   return deriveOffpageScanStatusFromProviders(seo?.offpageProviders, limited) ?? (limited ? "partial" : "done");
 }
 
+export function limitedByMissingScores(seo?: SeoFacts | null): boolean {
+  if (seo?.offpageProviders?.serper_search?.state !== "completed" ||
+      offpageCoverageIsMateriallyIncomplete(seo.coverage)) return false;
+  const runs = OFFPAGE_PROVIDER_IDS.map(id => seo.offpageProviders?.[id]);
+  return runs.some(offpageNoData) && runs.every(r => !r || r.state === "completed" || r.state === "skipped" || offpageNoData(r));
+}
+
 export function needsOffpageRepair(seo?: SeoFacts | null): boolean {
   const status = offpageScanEffectiveStatus(seo);
-  return status === "partial" || status === "failed";
+  return status === "failed" || (status === "partial" && !limitedByMissingScores(seo));
 }
