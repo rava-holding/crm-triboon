@@ -1,5 +1,5 @@
 import {
-  OFFPAGE_PROVIDER_IDS,
+  offpageNoData, OFFPAGE_PROVIDER_IDS,
   faNum,
   type OffpageProviderId,
   type OffpageProviderRun,
@@ -74,8 +74,8 @@ export function OffpageProvidersPanel({ facts }: { facts?: SeoFacts | null }) {
               <tr key={id} className="border-t border-navy/5">
                 <td className="py-1.5 font-bold text-navy">{LABELS[id]}</td>
                 <td className={`py-1.5 font-bold ${live ? "text-vio" : run?.state === "failed" ? "text-gold-deep" : "text-navy-deep"}`}>
-                  {run?.state ? STATE_FA[run.state] : "—"}
-                  {run?.message && <span className="mt-0.5 block font-medium text-mist">{run.message}</span>}
+                  {offpageNoData(run) ? "امتیاز موجود نیست" : run?.state ? STATE_FA[run.state] : "—"}
+                  {!offpageNoData(run) && run?.message && <span className="mt-0.5 block font-medium text-mist">{run.message}</span>}
                 </td>
                 <td className="py-1.5 font-black text-navy-deep">{metricForProvider(id, facts)}</td>
               </tr>

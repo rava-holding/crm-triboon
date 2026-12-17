@@ -46,9 +46,24 @@ describe("offpage orchestrator fault isolation", () => {
       expect(row.patch.opr).not.toBeNull();
       expect(row.patch.opsProfileScore).not.toBeNull();
     }
+    expect(mockBench.ahrefsRequests).toBe(1); // No immediate retry on 429.
     expect(mockBench.oprRequests).toBeGreaterThan(0);
     expect(mockBench.opsRequests).toBeGreaterThan(0);
     mockBench.failAuthority = null;
+  });
+
+  it("retries a transient OPS failure once without rerunning other tools", async () => {
+    const registry = await loadSeoToolRegistry(deps);
+    let attempts = 0;
+    const out = await runAuthorityProvidersBatch(deps, ["retry.example"], registry, undefined, {
+      phase5: true, onlyProviders: ["openpagescore"],
+      fetchImpl: async (url, init) => {
+        if (++attempts === 1) throw new TypeError("fetch failed");
+        return fetch(url, init);
+      },
+    });
+    expect(out.metrics).toMatchObject({ opsHttpRequests: 2, oprHttpRequests: 0, ahrefsHttpRequests: 0 });
+    expect(out.byDomain.get("retry.example")?.providers.openpagescore?.state).toBe("completed");
   });
 
   it("manual stored_evidence uses four providers (Serper from cache + authority)", async () => {

@@ -68,8 +68,14 @@ export function mergeOffpageProviderRuns(
   return out;
 }
 
+/** Valid provider response without an indexed score, including legacy rows. */
+export function offpageNoData(run?: OffpageProviderRun): boolean {
+  return run?.state === "partial" && (run.errorCode === "no_data" ||
+    ["not_found", "بدون نمره در پاسخ", "بدون DR در پاسخ"].includes(run.message ?? ""));
+}
+
 export function offpageProviderEligibleForRetry(_id: OffpageProviderId, run?: OffpageProviderRun): boolean {
-  if (run?.state === "skipped" || run?.state === "completed") return false;
+  if (offpageNoData(run) || run?.state === "skipped" || run?.state === "completed") return false;
   if (run?.state === "failed" || run?.state === "partial" || run?.state === "retry_pending") return true;
   return false;
 }

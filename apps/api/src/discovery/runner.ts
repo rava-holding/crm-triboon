@@ -1546,6 +1546,12 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
       await persistAdaptiveCk();
       continue;
     }
+    // Give both pagination and alternate phrases a chance before stopping a dry tail.
+    if (smartMode && savedCount >= saveTarget * 0.8 && staleYieldRounds >= 2 * STALE_YIELD_ROUNDS_BEFORE_STOP) {
+      adaptiveStop = "yield_collapsed";
+      log(stopMessageFa(adaptiveStop));
+      break;
+    }
     const nextPage = webPagOk ? pickNextGooglePagination(phraseYields, triedPaginationKeys, gap, dryPages, maxPage) : null;
     if (nextPage && !preferPhrase) {
       const pag = nextPage;
@@ -1699,7 +1705,7 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
           return { id: row.id, jobId: row.jobId, seoFacts: facts.seo };
         });
         const offpage = offpageSummary(scanRows, jobId);
-        if (offpage.total > 0 && offpage.completed / offpage.total >= offpageTarget) break;
+        if (offpage.total > 0 && offpage.processed / offpage.total >= offpageTarget) break;
         if (offpage.total > 0 && !offpage.pending.length) break;
         const [count] = await db.execute<{n: number}>(sql`select count(*)::int as n from offpage_tasks t
           join discovery_candidates c on c.id=t.candidate_id where c.job_id=${jobId}`);
@@ -1707,9 +1713,9 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
         if (!pendingTasks && !offpage.pending.length) break;
         if (signal.aborted) break;
         kickOffpage(deps);
-        const remain = offpage.total > 0 ? Math.max(0, Math.ceil(offpageTarget * offpage.total) - offpage.completed) : pendingTasks;
-        tracker.pulse("seo", offpage.completed, offpage.total || savedCount,
-          offpage.total ? `بک‌لینک و رپورتاژ · ${faNum(offpage.completed)} از ${faNum(offpage.total)}` : `در صف بررسی · ${faNum(pendingTasks)}`);
+        const remain = offpage.total > 0 ? Math.max(0, Math.ceil(offpageTarget * offpage.total) - offpage.processed) : pendingTasks;
+        tracker.pulse("seo", offpage.processed, offpage.total || savedCount,
+          offpage.total ? `بک‌لینک و رپورتاژ · ${faNum(offpage.processed)} از ${faNum(offpage.total)}` : `در صف بررسی · ${faNum(pendingTasks)}`);
         const sleepMs = remain > 8 ? 500 : 300;
         await new Promise(resolve => setTimeout(resolve, sleepMs));
       } while (Date.now() < offpageDeadline);
@@ -1723,10 +1729,10 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
         return { raw, facts };
       });
       await resolveStorefrontNames(work.map(t => t.raw), signal);
-      const ok = work.filter(t => t.facts.seo?.scan?.status === "done");
+      const ok = work.filter(t => t.facts.seo?.scan?.status === "done" && !t.facts.seo.authorityPending);
       const failed = work.filter(t => ["partial", "failed"].includes(t.facts.seo?.scan?.status ?? ""));
       const counts = { total: work.length, ok: ok.length, budgetSkipped: 0, failedCount: failed.length, cacheHits: 0,
-        withSignal: ok.filter(t => t.facts.seo?.referringHosts).length };
+        withSignal: work.filter(t => t.facts.seo?.referringHosts).length };
       if (signal.aborted) throw signal.reason;
       const seoOutcome = discoverySeoStageOutcome(counts);
       lastDiscoverySeoPass = { at: new Date().toISOString(), ...counts };
@@ -1756,6 +1762,8 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
       if (backgroundWork) {
         const remain = Math.max(finalOffpage.pending.length, taskCount?.n ?? 0);
         tracker.finish("seo", `بررسی ${faNum(remain)} سایت در پس‌زمینه ادامه دارد. گزارش هر سایت در کارت آن به‌روز می‌شود.`, { outcome: "partial" });
+      } else if (finalOffpage.issues.length || finalOffpage.limited) {
+        tracker.finish("seo", `${faNum(finalOffpage.processed)} سایت بررسی شد · ${faNum(finalOffpage.completed)} کامل · ${faNum(finalOffpage.limited)} با دادهٔ محدود · ${faNum(finalOffpage.issues.length)} نیازمند پیگیری`, { outcome: "partial" });
       } else if (!counts.ok && counts.total > 0) tracker.fail("seo", seoDetail);
       else tracker.finish("seo", seoDetail, { outcome: seoOutcome });
     } catch (e) {

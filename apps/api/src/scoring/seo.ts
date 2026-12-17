@@ -109,8 +109,12 @@ async function searchHits(deps: AppDeps, queries: string[], signal?: AbortSignal
       const cached = queryHitCache.get(provider + "|" + reach + "|" + q);
       if (cached && Date.now() - cached.at < QUERY_HIT_TTL) { out.push(...cached.hits); ok++; return; }
     }
+    // rawWebSearch already handles safe retries after dispatch. Do not wait on
+    // the same reservation again, but still allow independent fallback engines.
+    let held = false;
     for (let attempt = 0; attempt < 2; attempt++) {
       for (const engine of engines) {
+        if (held && engine === engines[0]) continue;
         if (signal?.aborted) return;
         try {
           const hits = await engine(q);
@@ -120,9 +124,11 @@ async function searchHits(deps: AppDeps, queries: string[], signal?: AbortSignal
           ok++;
           return;
         } catch (e) {
+          if (e instanceof Error && "searchReservationHeld" in e && e.searchReservationHeld) held = true;
           lastError = e instanceof Error ? e.message : String(e);
         }
       }
+      if (held && engines.length === 1) return;
       if (attempt === 0) await sleep(RETRY_DELAY_MS);
     }
   };

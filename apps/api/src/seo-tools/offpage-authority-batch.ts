@@ -26,7 +26,7 @@ function sleep(ms: number) {
 }
 
 function isTransientMessage(msg: string): boolean {
-  return /429|timeout|503|502|500|network|موقتاً|rate/i.test(msg);
+  return /429|timeout|fetch failed|503|502|500|network|موقتاً|rate/i.test(msg);
 }
 
 export type AuthorityBatchMetrics = {
@@ -132,7 +132,7 @@ export async function runAuthorityProvidersBatch(
           break;
         } catch (e) {
           const msg = e instanceof Error ? e.message : String(e);
-          if (attempt >= MAX_TRANSIENT_RETRIES || !isTransientMessage(msg)) throw e;
+          if (signal?.aborted || /429|rate limit/i.test(msg) || attempt >= MAX_TRANSIENT_RETRIES || !isTransientMessage(msg)) throw e;
           await sleep(400 * (attempt + 1));
         }
       }
@@ -144,6 +144,7 @@ export async function runAuthorityProvidersBatch(
         if (v != null) patch.patch.opr = v;
         patch.providers.open_pagerank = stampRun(v != null ? "completed" : "partial", t0, {
           httpRequests,
+          errorCode: v == null ? "no_data" : undefined,
           message: v != null ? `OPR ${v}` : "بدون نمره در پاسخ",
           lastSuccessAt: v != null ? new Date().toISOString() : undefined,
         });
@@ -191,7 +192,15 @@ export async function runAuthorityProvidersBatch(
     const t0 = Date.now();
     try {
       metrics.ahrefsHttpRequests = 1;
-      const r = await fetchAhrefsDomainRatings(apiKey, keys, registry.ahrefsDrVersion, signal);
+      const fetchRatings = () => fetchAhrefsDomainRatings(apiKey, keys, registry.ahrefsDrVersion, signal);
+      let r = await fetchRatings();
+      if (!r.ok && r.transient && r.httpStatus !== 429 && !signal?.aborted) {
+        await sleep(600);
+        if (!signal?.aborted) {
+          metrics.ahrefsHttpRequests++;
+          r = await fetchRatings();
+        }
+      }
       if (!r.ok && r.httpStatus === 429) slowOffpage(deps);
       await logSeoToolRun(deps, {
         toolId: "ahrefs_dr",
@@ -208,13 +217,14 @@ export async function runAuthorityProvidersBatch(
           const dr = r.ratings.get(d);
           if (dr != null) patch.patch.ahrefsDr = dr;
           patch.providers.ahrefs_dr = stampRun(dr != null ? "completed" : "partial", t0, {
-            httpRequests: 1,
+            httpRequests: metrics.ahrefsHttpRequests,
+            errorCode: dr == null ? "no_data" : undefined,
             message: dr != null ? `DR ${dr}` : "بدون DR در پاسخ",
             lastSuccessAt: dr != null ? new Date().toISOString() : undefined,
           });
         } else {
           patch.providers.ahrefs_dr = stampRun(r.transient ? "retry_pending" : "failed", t0, {
-            httpRequests: 1,
+            httpRequests: metrics.ahrefsHttpRequests,
             message: r.reason,
             retryCount: (patch.providers.ahrefs_dr?.retryCount ?? 0) + 1,
             errorCode: "ahrefs_dr",
@@ -227,7 +237,7 @@ export async function runAuthorityProvidersBatch(
       for (const d of keys) {
         if (preservedCompleted(d, "ahrefs_dr")) continue;
         byDomain.get(d)!.providers.ahrefs_dr = stampRun(isTransientMessage(msg) ? "retry_pending" : "failed", t0, {
-          httpRequests: 1,
+          httpRequests: metrics.ahrefsHttpRequests,
           message: msg,
           errorCode: "ahrefs_dr",
         });
@@ -251,7 +261,14 @@ export async function runAuthorityProvidersBatch(
       for (let i = 0; i < keys.length; i += OPS_BATCH) {
         const chunk = keys.slice(i, i + OPS_BATCH);
         httpRequests++;
-        const bulk = await fetchOpsBulk(chunk, opts.fetchImpl);
+        let bulk = await fetchOpsBulk(chunk, opts.fetchImpl);
+        if (!bulk.ok && bulk.transient && bulk.status !== 429 && !signal?.aborted) {
+          await sleep(600);
+          if (!signal?.aborted) {
+            httpRequests++;
+            bulk = await fetchOpsBulk(chunk, opts.fetchImpl);
+          }
+        }
         if (!bulk.ok) {
           if (bulk.status === 429) slowOffpage(deps);
           for (const d of chunk) {
@@ -275,7 +292,7 @@ export async function runAuthorityProvidersBatch(
           patch.providers.openpagescore = stampRun(
             patch.patch.opsProfileScore != null ? "completed" : "partial",
             t0,
-            { httpRequests, message: row.status === "ok" ? `OPS ${row.openpage_score ?? "—"}` : row.status },
+            { httpRequests, errorCode: row.status === "not_found" ? "no_data" : undefined, message: row.status === "ok" ? `OPS ${row.openpage_score ?? "—"}` : row.status },
           );
         }
         for (const d of chunk) {
@@ -288,12 +305,16 @@ export async function runAuthorityProvidersBatch(
         }
       }
       metrics.opsHttpRequests += httpRequests;
+      const errors = keys.filter(d => {
+        const run = byDomain.get(d)?.providers.openpagescore;
+        return run?.state !== "completed" && run?.errorCode !== "no_data";
+      }).length;
       await logSeoToolRun(deps, {
         toolId: "openpagescore",
-        status: "ok",
-        message: `OPS bulk ${keys.length} دامنه`,
+        status: errors ? "error" : "ok",
+        message: `OPS bulk ${keys.length} دامنه · ${errors} خطا`,
         durationMs: Date.now() - t0,
-        httpStatus: 200,
+        httpStatus: errors ? null : 200,
       });
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);

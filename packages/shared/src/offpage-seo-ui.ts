@@ -1,4 +1,4 @@
-import { offpageCoverageIsMateriallyIncomplete, offpageScanEffectiveStatus } from "./offpage-outcome";
+import { limitedByMissingScores, offpageCoverageIsMateriallyIncomplete, offpageScanEffectiveStatus } from "./offpage-outcome";
 import type { CandidateEnrichmentState } from "./candidate-enrichment";
 import type { SeoFacts } from "./scoring";
 
@@ -51,6 +51,7 @@ export function offpageSeoUiState(
     return { tone: "red", headline: "جست‌وجو ناموفق", operation: "failed", quality: "search_failed" };
   }
   if (scan?.status === "partial") {
+    if (limitedByMissingScores(facts)) return { tone: "yellow", headline: "بررسی شد · برخی امتیازها موجود نیست", operation: "partial", quality: "usable_limited" };
     return hasEvidence
       ? { tone: "yellow", headline: "شواهد موجود است · بررسی ناقص", operation: "partial", quality: "usable_limited" }
       : { tone: "orange", headline: "اطلاعات ناکافی", operation: "partial", quality: "insufficient" };

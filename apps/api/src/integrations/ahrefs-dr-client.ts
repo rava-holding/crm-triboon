@@ -40,7 +40,7 @@ export async function fetchAhrefsDomainRatings(
     return { ok: true, ratings, licenseUrl: json.domain_rating?.license };
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
-    return { ok: false, httpStatus: null, reason: msg, transient: /timeout|abort|network/i.test(msg) };
+    return { ok: false, httpStatus: null, reason: msg, transient: /timeout|abort|network|fetch failed|econnreset/i.test(msg) };
   }
 }
 

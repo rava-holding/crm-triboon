@@ -48,3 +48,12 @@ export function supplierBrand(name: string, domain: string, title?: string | nul
   }
   return domain;
 }
+
+/** Only demote explicit editorial or comparison results. Never infer a seller from price alone. */
+export function discoverySourceRole(name: string, evidence?: string | null) {
+  const title = (name + " " + (evidence ?? "")).replace(/[‌\s]+/g, " ").replace(/ي/g, "ی");
+  if (/افزودن به سبد|ثبت سفارش|فروش مستقیم|فروشگاه اینترنتی|تولید کننده|وارد کننده|پخش عمده/.test(title)) return "supplier";
+  if (/مقایسه قیمت|مقایسه و انتخاب|لیست فروشندگان|فهرست فروشندگان|فروشندگان و قیمت|دایرکتوری/.test(title)) return "directory";
+  if (/نقد و بررسی|بررسی ارزش خرید|آخرین اخبار|پایگاه خبری|خبرگزاری|راهنمای خرید|تحریریه/.test(title)) return "editorial";
+  return "unknown";
+}

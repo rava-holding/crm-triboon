@@ -1,6 +1,6 @@
 import { faNum } from "./format";
 import type { EnrichmentSectionId, EnrichmentSectionRunState } from "./candidate-enrichment";
-import { offpageScanEffectiveStatus } from "./offpage-outcome";
+import { limitedByMissingScores, offpageScanEffectiveStatus } from "./offpage-outcome";
 import { OFFPAGE_PROVIDER_IDS, type OffpageProviderId } from "./offpage-providers";
 import type { JobProgress } from "./progress";
 import type { SeoFacts } from "./scoring";
@@ -39,10 +39,10 @@ export function discoveryOffpageInlineTargetRatio(setting?: number | string | nu
   return Math.min(0.95, Math.max(0.35, r));
 }
 
-/** سقف انتظار inline بر اساس تعداد سایت ذخیره‌شده (۹۰ ثانیه تا ۲۰ دقیقه). */
+/** Only wait briefly for ready results. The durable worker keeps its own timeouts. */
 export function discoveryOffpageInlineWaitMs(siteCount: number): number {
   const n = Math.max(1, siteCount);
-  return Math.min(20 * 60_000, Math.max(90_000, n * 12_000));
+  return Math.min(3_000, n * 300);
 }
 
 export type ScanRow = {
@@ -53,7 +53,7 @@ export type ScanRow = {
 };
 export function offpageSummary(rows: ScanRow[], jobId?: number) {
   const pending: number[] = [], issues: number[] = [];
-  let running = 0, retrying = 0, completed = 0;
+  let limited = 0, running = 0, retrying = 0, completed = 0;
   const seen = new Set<number>();
   for (const row of rows) {
     const scan = row.seoFacts?.scan;
@@ -61,6 +61,7 @@ export function offpageSummary(rows: ScanRow[], jobId?: number) {
     seen.add(row.id);
     const status = offpageScanEffectiveStatus(row.seoFacts, row.seoSections) ?? scan.status;
     if (status === "done") completed++;
+    else if (status === "partial" && limitedByMissingScores(row.seoFacts)) limited++;
     else if (status === "failed" || status === "partial") issues.push(row.id);
     else {
       pending.push(row.id);
@@ -68,18 +69,18 @@ export function offpageSummary(rows: ScanRow[], jobId?: number) {
       else if (scan.retryAt) retrying++;
     }
   }
-  return { total: seen.size, completed, running, retrying, queued: pending.length - running - retrying, pending, issues };
+  return { total: seen.size, processed: seen.size - pending.length, limited, completed, running, retrying, queued: pending.length - running - retrying, pending, issues };
 }
 
 export function liveOffpageProgress(progress: JobProgress | null | undefined, rows: ScanRow[], jobId: number) {
   if (!progress?.stages?.seo) return progress;
-  const { total, pending, completed, issues } = offpageSummary(rows, jobId);
+  const { total, pending, processed, limited, issues } = offpageSummary(rows, jobId);
   if (!total) return progress;
   const detail = pending.length ? `تحلیل بک‌لینک و رپورتاژ برای ${faNum(pending.length)} سایت ادامه دارد`
-    : issues.length ? `${faNum(issues.length)} سایت نیازمند تلاش مجدد` : `بررسی هر ${faNum(total)} سایت تکمیل شد`;
+    : issues.length ? `${faNum(issues.length)} سایت نیازمند تلاش مجدد` : limited ? `${faNum(limited)} سایت با دادهٔ محدود` : `بررسی هر ${faNum(total)} سایت تکمیل شد`;
   return { ...progress, stages: { ...progress.stages, seo: {
-    ...progress.stages.seo, total, done: completed, detail,
+    ...progress.stages.seo, total, done: processed, detail,
     state: pending.length ? "active" as const : "done" as const,
-    outcome: pending.length ? undefined : issues.length ? "partial" as const : "complete" as const,
+    outcome: pending.length ? undefined : issues.length || limited ? "partial" as const : "complete" as const,
   } } };
 }

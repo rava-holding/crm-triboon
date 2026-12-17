@@ -1,6 +1,6 @@
 import { CircleCheck, Gauge, Link2Off, Loader2, RotateCw } from "lucide-react";
 import {
-  hasOffpageLinkEvidence, hasOffpageReviewCompleted, offpageScanEffectiveStatus,
+  limitedByMissingScores, hasOffpageLinkEvidence, hasOffpageReviewCompleted, offpageScanEffectiveStatus,
   needsOffpageRepair, type SeoFacts,
 } from "@triboon/shared";
 import type { Sections } from "./analysisFeedback";
@@ -32,6 +32,9 @@ function presentation(p: Props) {
     const hint = active ? "تحلیل سئو در حال انجام است" : facts?.authorityPending ? "اعتبار دامنه در حال بررسی است"
       : facts?.scan?.retryAt ? "در صف تلاش مجدد" : "در صف تحلیل سئو";
     return { Icon: Loader2, tone: "text-sky-soft", hint };
+  }
+  if (scan === "partial" && limitedByMissingScores(facts) && !p.failed) {
+    return { Icon: hasOffpageLinkEvidence(facts) ? CircleCheck : Link2Off, tone: "text-gold-deep", hint: "بررسی انجام شد · برخی امتیازهای دامنه موجود نیست" };
   }
   if (p.retry || needsOffpageRepair(facts)) {
     const error = p.connectionError || p.failed || scan === "failed";
