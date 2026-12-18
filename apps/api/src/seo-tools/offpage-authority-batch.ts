@@ -273,7 +273,7 @@ export async function runAuthorityProvidersBatch(
           if (bulk.status === 429) slowOffpage(deps);
           for (const d of chunk) {
             byDomain.get(d)!.providers.openpagescore = stampRun(
-              bulk.transient ? "partial" : "failed",
+              bulk.transient ? "retry_pending" : "failed",
               t0,
               { httpRequests, message: "reason" in bulk ? bulk.reason : "bulk ناموفق" },
             );
@@ -321,7 +321,7 @@ export async function runAuthorityProvidersBatch(
       metrics.opsHttpRequests += httpRequests || 1;
       for (const d of keys) {
         if (!byDomain.get(d)!.providers.openpagescore) {
-          byDomain.get(d)!.providers.openpagescore = stampRun("failed", t0, { httpRequests, message: msg });
+          byDomain.get(d)!.providers.openpagescore = stampRun(isTransientMessage(msg) ? "retry_pending" : "failed", t0, { httpRequests, message: msg });
         }
       }
     }

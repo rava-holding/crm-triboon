@@ -26,11 +26,18 @@ function excludeSite(domain: string): string {
   return `-site:${domain}`;
 }
 
+function searchBrand(domain: string, brand: string) {
+  const clean = brand.normalize("NFKC").replace(/["'«»]/g, "").trim()
+    .replace(/^فروشگاه\s+(?:(?:اینترنتی|آنلاین)\s+)?/u, "")
+    .split(/\s*[،|–—:]\s*|\s+-\s+/)[0]!.trim();
+  if (clean.length < 2 || clean.length > 42 || clean.toLowerCase() === domain.toLowerCase() ||
+      /[./@]|نامشخص|قیمت|خرید|صفحه اصلی/u.test(clean)) return "";
+  return '"' + clean + '"';
+}
+
 /** برچسب برند بدون گیومه دور دامنه (Serper از قالب `"example.com"` خطای ۴۰۰ می‌دهد). */
 export function planInitialOffpageQueries(domain: string, brand: string): string[] {
-  const name = brand.replace(/["']/g, "").trim().slice(0, 60);
-  const label = domain.split(".")[0];
-  const token = name && name !== domain ? name : label;
+  const token = searchBrand(domain, brand) || domain.split(".")[0];
   const ex = excludeSite(domain);
   const out = [
     clipQuery(`${domain} ${ex}`),
@@ -48,20 +55,22 @@ export function offpageScanLimits(deep: boolean): { maxPages: number; maxSamples
 }
 
 export function planSupplementalOffpageQueries(domain: string, brand: string, activityHint?: string, limit = 4): string[] {
-  const name = brand.replace(/["']/g, "").trim().slice(0, 40);
-  const act = (activityHint ?? "").trim().slice(0, 40);
+  const name = searchBrand(domain, brand);
+  const act = (activityHint ?? "").replace(/[^\p{L}\p{N}‌ ]/gu, " ").trim().slice(0, 40);
   const ex = excludeSite(domain);
-  const out: string[] = [
+  const token = name || domain;
+  const out: string[] = [];
+  if (name) out.push(clipQuery(`${name} ${domain} ${ex}`));
+  if (act) out.push(clipQuery(`${token} ${act} ${ex}`));
+  out.push(
+    clipQuery(`${token} inurl:reportage ${ex}`),
+    clipQuery(`${token} معرفی ${ex}`),
     clipQuery(`${domain} محتوای حمایت شده ${ex}`),
-    clipQuery(`${domain} معرفی ${ex}`),
-  ];
-  if (name && name !== domain) out.push(clipQuery(`${name} معرفی ${ex}`));
-  out.push(clipQuery(`${domain} inurl:pr ${ex}`));
-  if (name) out.push(clipQuery(`${name} آگهی ${ex}`));
-  if (act) out.push(clipQuery(`${name || domain} ${act} ${ex}`));
-  out.push(clipQuery(`${domain} بک‌لینک ${ex}`));
-  if (name && name !== domain) out.push(clipQuery(`${name} بک‌لینک ${ex}`));
-  out.push(clipQuery(`${domain} اسپانسر ${ex}`));
+    clipQuery(`${domain} inurl:pr ${ex}`),
+    clipQuery(`${token} خبرگزاری ${ex}`),
+    clipQuery(`${domain} اسپانسر ${ex}`),
+    clipQuery(`${domain} بک‌لینک ${ex}`),
+  );
   const cap = Number.isFinite(limit) ? Math.max(1, Math.min(8, limit)) : 4;
   return [...new Set(out)].slice(0, cap);
 }
@@ -154,6 +163,7 @@ export function offpageSalesBrief(input: {
   domain: string;
   brand?: string | null;
   samples?: { host: string; type?: string; activity?: string }[] | null;
+  insufficientCoverage?: boolean;
   inferredNotes?: string[] | null;
 }): OffpageSalesBrief {
   const samples = input.samples ?? [];
@@ -177,7 +187,9 @@ export function offpageSalesBrief(input: {
   const lines: string[] = [];
   if (reportage.length) lines.push(`رپورتاژ تأییدشده در ${[...new Set(reportage)].join("، ")}.`);
   if (links.length) lines.push(`بک‌لینک زنده در ${[...new Set(links)].join("، ")} تأیید شد.`);
-  if (!samples.length && mentions.length) {
+  if (!samples.length && input.insufficientCoverage) {
+    lines.push("بررسی لینک‌ها کامل نشد. برای نتیجه‌گیری دربارهٔ فعالیت رسانه‌ای به شواهد بیشتری نیاز داریم.");
+  } else if (!samples.length && mentions.length) {
     lines.push("رپورتاژ آگهی تاریخ‌دار در این بررسی پیدا نشد.");
     lines.push(`${faNum(mentions.length)} صفحه برند یا دامنه را معرفی کرده‌اند، ولی لینک زنده داخل متن اصلی تأیید نشد.`);
   } else if (!samples.length && !mentions.length) {

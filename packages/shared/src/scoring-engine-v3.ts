@@ -3,8 +3,8 @@ import type { SeoDiscoveryScoreWeights } from "./seo-discovery-score-config";
 import { DEFAULT_SEO_DISCOVERY_SCORE_WEIGHTS } from "./seo-discovery-score-config";
 import type { TribunePurchaseSnapshot } from "./seo-discovery-scores";
 import {
-  scoreExternal,
-  scoreExternalFromSeoFacts,
+  scoreExternalComposite,
+  scoreExternalCompositeFromSeoFacts,
   scoreGoogle,
   scoreInternal,
   scoreTechnical,
@@ -211,7 +211,7 @@ function pillarState(
 ): { state: EvidenceState; value: number | null; quality: EvidenceQuality; note: string } {
   const reportUsable = !!report && (report.status === "ok" || report.status === "partial");
   if (key === "external" && !reportUsable && seoFacts) {
-    const v = scoreExternalFromSeoFacts(seoFacts);
+    const v = scoreExternalCompositeFromSeoFacts(seoFacts);
     if (v != null) {
       return { state: "measured", value: v, quality: "documented", note: "از جست‌وجوی بک‌لینک/رپورتاژ" };
     }
@@ -234,7 +234,7 @@ function pillarState(
       : key === "technical"
         ? scoreTechnical(rep)
         : key === "external"
-          ? scoreExternal(rep, seoFacts)
+          ? scoreExternalComposite(rep, seoFacts)
           : scoreGoogle(rep);
   if (v == null) return { state: "unavailable", value: null, quality: "unknown", note: "داده ناکافی" };
   return { state: "measured", value: v, quality: "documented", note: "" };

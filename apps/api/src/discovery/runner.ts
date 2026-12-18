@@ -1,6 +1,5 @@
 import { scoreOffpage } from "./offpage-score";
 import { kickOffpage } from "./offpage-worker";
-import { resolveStorefrontNames } from "./storefront";
 import { createOfferVerifier } from "./offer-verification";
 import { uniqueWebQueries } from "./query-phrases";
 import { relevantOffer } from "./commercial";
@@ -850,7 +849,7 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   if (marketplaces) log(`${faNum(marketplaces)} نتیجه از بازارچه‌ها (باسلام، دیجی‌کالا…) کنار گذاشته شد`);
   if (foreign) log(`${faNum(foreign)} نتیجه از سایت‌های خارجی کنار گذاشته شد`);
   const domains = [...byDomain.keys()];
-  const existing = domains.length ? await db.select({ id: suppliers.id, domain: suppliers.domain, dnc: suppliers.doNotContact }).from(suppliers).where(inArray(suppliers.domain, domains)) : [];
+  const existing = domains.length ? await db.select({ id: suppliers.id, domain: suppliers.domain, name: suppliers.name, dnc: suppliers.doNotContact }).from(suppliers).where(inArray(suppliers.domain, domains)) : [];
   const existingBy = new Map(existing.map((s) => [s.domain!, s]));
   const alreadyLead = new Set(existing.length
     ? (await db.select({ sid: leads.supplierId }).from(leads).where(and(eq(leads.requestId, requestId), inArray(leads.supplierId, existing.map((e) => e.id))))).map((l) => l.sid)
@@ -867,6 +866,17 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   for (const r of webFresh) r.existingSupplierId = existingBy.get(r.domain)?.id ?? null;
   const internalOnly = internalRaws.filter((i) => !byDomain.has(i.domain));
   const fresh = [...webFresh];
+  if (smartMode) {
+    const names = await loadProfileNames(deps, fresh.map(r => r.domain));
+    for (const raw of fresh) {
+      for (const name of [existingBy.get(raw.domain)?.name, names.get(raw.domain)]) {
+        if (name && supplierBrand(name, raw.domain) !== raw.domain) {
+          raw.name = name;
+          break;
+        }
+      }
+    }
+  }
   const seenBefore = [...byDomain.keys()].filter((d) => known.has(d)).length;
   log(`${faNum(fresh.length)} فروشگاه وب تازه (از ${faNum(byDomain.size)} یافت‌شده${seenBefore ? `؛ ${faNum(seenBefore)} مورد قبلاً برای این نیاز پیشنهاد شده بود` : ""})`);
   if (internalOnly.length) log(`${faNum(internalOnly.length)} تأمین‌کنندهٔ داخلی جدا از سهمیهٔ ${faNum(cfg.maxResults)} نتیجهٔ وب`);
@@ -1129,7 +1139,7 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
         }
         const updated = smartMode ? scoreOffpage(facts as unknown as import("@triboon/shared").CandidateFacts, cfg) : undefined;
         await tx.update(discoveryCandidates).set({
-          name: supplierBrand(t.raw.name, t.raw.domain, t.raw.evidence[0]),
+          name: smartMode ? undefined : supplierBrand(t.raw.name, t.raw.domain, t.raw.evidence[0]),
           score: updated?.score ?? t.score,
           aiReason: updated?.aiReason ?? t.reason,
           breakdown: updated?.breakdown ?? t.breakdown,
@@ -1753,7 +1763,6 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
         };
         return { raw, facts };
       });
-      await resolveStorefrontNames(work.map(t => t.raw), AbortSignal.any([signal, AbortSignal.timeout(4500)]));
       const ok = work.filter(t => t.facts.seo?.scan?.status === "done" && !t.facts.seo.authorityPending);
       const failed = work.filter(t => ["partial", "failed"].includes(t.facts.seo?.scan?.status ?? ""));
       const counts = { total: work.length, ok: ok.length, budgetSkipped: 0, failedCount: failed.length, cacheHits: 0,
@@ -1938,7 +1947,7 @@ export async function savePartialOnDeadline(
   const smart = isSmartDiscoveryAnalysisMode(ctx.cfg.discoveryRun?.analysisMode ?? ctx.cfg.discoveryRun?.analysisExecution?.mode);
   if (pending.length) await db.transaction(async tx => {
     const created = await tx.insert(discoveryCandidates).values(pending.map(({ raw, score, reason, breakdown, facts: f }) => ({
-    jobId: ctx.jobId, requestId: ctx.requestId, name: raw.name.slice(0, 200), domain: raw.domain, city: raw.city ?? null, source: raw.sources.join("+"), evidence: raw.evidence[0]?.slice(0, 300) ?? null,
+    jobId: ctx.jobId, requestId: ctx.requestId, name: smart ? supplierBrand(raw.name, raw.domain, raw.evidence[0]) : raw.name.slice(0, 200), domain: raw.domain, city: raw.city ?? null, source: raw.sources.join("+"), evidence: raw.evidence[0]?.slice(0, 300) ?? null,
     score, aiReason: reason, breakdown, facts: { ...f, siteText: f.siteText ? f.siteText.slice(0, 12000) : null, partialRun: true, ...(smart ? { seo: { ...f.seo, scan: { status: "queued", deep: false } } } : {}) } as unknown as Record<string, unknown>,
     existingSupplierId: raw.existingSupplierId ?? null,
   }))).onConflictDoNothing().returning({ id: discoveryCandidates.id });

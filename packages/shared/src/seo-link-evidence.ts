@@ -129,16 +129,16 @@ export function extractLinkEvidenceFromMain(opts: {
   const title = opts.pageTitle ?? null;
   const heading = opts.pageHeading ?? null;
   const pub = parsePublicationDateFromHtml(opts.mainHtml);
-  const directory = inferMediaType(opts.pageUrl, title ?? "") === "directory";
+  const nonEditorial = ["directory", "social"].includes(inferMediaType(opts.pageUrl, title ?? ""));
   let path = "";
   try { path = decodeURIComponent(new URL(opts.pageUrl).pathname).toLowerCase(); } catch { path = ""; }
-  const reportage = !directory && ((bestRel === "sponsored" && /^\/(?:reportage|advertorial|promoted)\//.test(path)) || hasReportageSignal({
+  const reportage = !nonEditorial && ((bestRel === "sponsored" && /^\/(?:reportage|advertorial|promoted)\//.test(path)) || hasReportageSignal({
     title,
     heading,
     articleText: opts.articleText ?? "",
   }));
   let advertorialKind: SeoAdvertorialKind = reportage ? "confirmed" : "none";
-  if (!reportage && !directory) {
+  if (!reportage && !nonEditorial) {
     if (bestRel === "sponsored" || /\/(pr|press-release|brand-content|partner-content|promoted|reportage|advertorial|sponsored|رپورتاژ|آگهی)(?:\/|$)/i.test(path) || (!opts.strictPageSignals && hasReportageSignal({ title: opts.serpTitle }))) advertorialKind = "probable";
   }
   return {
@@ -159,9 +159,10 @@ export function reviewDirectoryEvidence(facts?: import("./scoring").SeoFacts | n
   if (!facts?.samples?.length) return facts ?? null;
   let corrected = false;
   const samples = facts.samples.map(s => {
-    if (s.mediaType !== "directory" && inferMediaType(s.url) !== "directory") return s;
+    const mediaType = s.mediaType === "social" || s.mediaType === "directory" ? s.mediaType : inferMediaType(s.url);
+    if (mediaType !== "directory" && mediaType !== "social") return s;
     corrected ||= s.type === "reportage";
-    return { ...s, mediaType: "directory", type: "link", activity: "backlink", advertorialKind: "none" } as const;
+    return { ...s, mediaType, type: "link", activity: "backlink", advertorialKind: "none" } as const;
   });
   const reportageHosts = corrected ? new Set(samples.filter(s => s.type === "reportage").map(s => s.host)).size : facts.reportageHosts;
   return { ...facts, samples, reportageHosts };

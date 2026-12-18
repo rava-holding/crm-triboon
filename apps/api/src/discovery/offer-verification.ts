@@ -2,6 +2,7 @@
 import { normalizeDomain, normalizeFa, shouldRejectDiscoveryCandidate } from "@triboon/shared";
 import { htmlLinks, htmlToPlainText, mainContentHtml, pageHeadings, safeFetch } from "../lib/safe-fetch";
 import { isForeignDomain, isMarketplace, type FoundShop } from "./sources";
+import { offerPageBrand } from "./storefront";
 import { mapPool } from "./map-pool";
 import { productSubject, isDirectoryHeading, isRelatedListing } from "./product-intent";
 
@@ -116,7 +117,8 @@ export function createOfferVerifier(need: string, signal: AbortSignal) {
     if (r.status !== 200 || normalizeDomain(r.url) !== domain || shouldRejectDiscoveryCandidate(domain, r.url)) return;
     const proof = offerProof(need, r.text, r.url);
     const {heading, title} = pageHeadings(r.text);
-    return { proof, url:r.url, label:heading || title, next:proof ? undefined : productLink(need, r.text, r.url, domain) };
+    const brand = proof ? offerPageBrand(r.text, domain) : undefined;
+    return { proof, brand, url:r.url, label:heading || title, next:proof ? undefined : productLink(need, r.text, r.url, domain) };
   }
   const cache = new Map<string, ReturnType<typeof inspect>>();
   function read(url: string, domain: string) {
@@ -145,6 +147,7 @@ export function createOfferVerifier(need: string, signal: AbortSignal) {
       const accept = (shop: FoundShop, result: Awaited<ReturnType<typeof inspect>>) => {
         if (!result?.proof) return false;
         shop.pageUrl = result.url;
+        if (result.brand) shop.name = result.brand;
         const original = shop.evidence.replace(/«[^»]+»: */g, "").split(" · شاهد:")[0];
         const label = result.label && isRelatedListing(need, result.label) ? result.label : original || result.label || shop.domain;
         // Include the verified product in the evidence sent to the relevance gate.

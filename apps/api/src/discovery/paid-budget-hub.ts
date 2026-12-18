@@ -629,6 +629,7 @@ export const OPR_BUDGET_RESULT_V = 1 as const;
 
 export type StoredOpenPageRankResult = {
   v: typeof OPR_BUDGET_RESULT_V;
+  httpStatus?: number;
   scores: Record<string, number>;
 };
 
