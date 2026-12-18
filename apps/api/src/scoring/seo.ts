@@ -81,9 +81,9 @@ export interface SeoCheck { facts: SeoFacts | null; status: SeoStatus; /** دل�
 export function prioritizePublisherPages(groups: WebHit[][], domain: string) {
   function priority(hit: WebHit) {
     const text = hit.title + " " + (hit.snippet ?? "");
-    const directory = inferMediaType(hit.link, hit.title) === "directory";
-    const disclosure = /ر[یي]?پورتاژ|محتوای حمایت|advertorial|sponsored|\/pr\//i.test(text + " " + hit.link);
-    return (directory ? -4 : 0) + (text.toLowerCase().includes(domain) ? 2 : 0) + (disclosure ? 1 : 0);
+    const nonEditorial = ["directory", "social"].includes(inferMediaType(hit.link, hit.title));
+    const disclosure = /ر[یي]?پورتاژ|محتوای حمایت|advertorial|sponsored|\/(?:pr|reportage)\//i.test(text + " " + hit.link);
+    return (nonEditorial ? -5 : 0) + (text.toLowerCase().includes(domain) ? 2 : 0) + (disclosure ? 3 : 0);
   }
   return groups.flatMap(group => group.map(hit => ({ hit, priority: priority(hit) }))
     .sort((a,b) => b.priority - a.priority).map((page, rank) => ({ ...page, rank })))
@@ -104,7 +104,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
  * اگر یکی خطا داد یا متوقف بود (مثلاً «exa is temporarily paused») همان پرسش با بعدی امتحان می‌شود؛ هر پرسش یک بار دوباره هم تلاش می‌کند.
  * `ok` = چند پرسش واقعاً پاسخ دادند.
  */
-type SearchResult = { hits: WebHit[]; ok: number; lastError?: string };
+type SearchResult = { held?: boolean; hits: WebHit[]; ok: number; lastError?: string };
 
 async function searchHits(deps: AppDeps, queries: string[], signal?: AbortSignal, phase5 = false, meta: SeoActivityMeta = {}): Promise<SearchResult | "no_search"> {
   const provider = String(await readSetting(deps.db, "discovery.webSearchProvider"));
@@ -117,6 +117,7 @@ async function searchHits(deps: AppDeps, queries: string[], signal?: AbortSignal
   if (reach) engines.push(async (q) => (await reachSearchGated(deps, q, SEARCH_LIMIT, { purpose, jobId: meta.jobId, requestId: meta.requestId })).filter((i) => i.url).map((i) => ({ link: i.url!, title: i.title ?? "" })));
   const ordered: WebHit[][] = [];
   let ok = 0;
+  let anyHeld = false;
   let lastError = "";
   const runQuery = async (q: string, index: number) => {
     if (phase5 && !meta.refresh) {
@@ -138,7 +139,7 @@ async function searchHits(deps: AppDeps, queries: string[], signal?: AbortSignal
           ok++;
           return;
         } catch (e) {
-          if (e instanceof Error && "searchReservationHeld" in e && e.searchReservationHeld) held = true;
+          if (e instanceof Error && "searchReservationHeld" in e && e.searchReservationHeld) anyHeld = held = true;
           lastError = e instanceof Error ? e.message : String(e);
         }
       }
@@ -153,7 +154,7 @@ async function searchHits(deps: AppDeps, queries: string[], signal?: AbortSignal
   } else {
     await mapPool(queries, 3, runQuery);
   }
-  return { hits: ordered.flat(), ok, lastError: lastError || undefined };
+  return { hits: ordered.flat(), held: anyHeld, ok, lastError: lastError || undefined };
 }
 
 /** نمرهٔ Open PageRank چند دامنه در یک درخواست (تا ۱۰۰)؛ بدون کلید یا با خطا، نقشهٔ خالی. */
@@ -310,6 +311,7 @@ async function authorityGroup(deps: AppDeps, domains: string[], registry: SeoToo
 
 export type SeoActivityMeta = Pick<SearchMeta, "jobId" | "requestId" | "searchDedupe" | "purpose"> & {
   registry?: SeoToolRegistryState; refresh?: boolean; deep?: boolean; reviewKey?: string; page?: number;
+  activityHint?: string;
   authorityFor?: (domain: string) => Promise<AuthorityResults>;
   /** فقط لینک/Serper — اعتبار دامنه در flush گروهی worker */
   deferAuthorityBatch?: boolean;
@@ -399,10 +401,13 @@ export async function checkSeoActivity(deps: AppDeps, rawDomain: string | null, 
     }
     return { facts: null, status: "no_search", reason: "جست‌وجوی وب در تنظیمات فعال نیست" };
   }
-  if (phase5 && adaptiveState && found.ok) {
+  // Recover a transient outage with one distinct query within the original cap.
+  // Never do this for a held charge or a configuration error.
+  const recover = !found.ok && !found.held && found.lastError && isTransientSearchError(found.lastError);
+  if (phase5 && adaptiveState && (found.ok || recover)) {
     recordOffpageHits(adaptiveState, found.hits);
     const budget = { maxQueries: queries.length + limits.extraQueries, queriesUsed: queries.length, minYieldPerQuery: 1 };
-    const supplemental = planSupplementalOffpageQueries(domain, name || label, undefined, limits.extraQueries);
+    const supplemental = planSupplementalOffpageQueries(domain, name || label, meta.activityHint, limits.extraQueries);
     if (meta.deep && !signal?.aborted && await shouldRunOpsBulk(deps, registry, phase5)) {
       // A graph edge is only a lead. Require an editorial link on a live page.
       const leads = await publisherLeads(deps, domain, signal).catch(() => []);
@@ -432,7 +437,7 @@ export async function checkSeoActivity(deps: AppDeps, rawDomain: string | null, 
         }
         if (extra.lastError && !/بودجه|سقف|تعرفه/.test(found.lastError ?? "")) found.lastError = extra.lastError;
       }
-      if (results.every(extra => extra === "no_search")) break;
+      if (!found.ok || results.every(extra => extra === "no_search")) break;
     }
   }
   const authorityOnly = async (note: string, successful: number, failed: number): Promise<SeoCheck | undefined> => {
@@ -721,6 +726,7 @@ function activityStatusFromCheck(r: SeoCheck, facts: SeoFacts | null | undefined
 }
 
 export type SeoAttachMeta = Pick<SearchMeta, "jobId" | "requestId" | "searchDedupe" | "purpose"> & {
+  activityHint?: string;
   phase5?: boolean; stageBudgetMs?: number; registry?: SeoToolRegistryState;
   refresh?: boolean; deep?: boolean; reviewKey?: string; page?: number;
   deferAuthorityBatch?: boolean;

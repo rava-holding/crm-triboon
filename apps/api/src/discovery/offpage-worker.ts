@@ -8,6 +8,7 @@ import { sql } from "drizzle-orm";
 import { deriveOffpageScanStatusFromProviders, offpageCoverageIsMateriallyIncomplete, type SeoFacts } from "@triboon/shared";
 import type { AppDeps } from "../context";
 import { readSetting } from "../routes/settings";
+import { resolveStorefrontNames } from "./storefront";
 import { attachSeoFacts } from "../scoring/seo";
 import { needsOffpageRepair, offpageAuthorityProvidersNeedingRetry } from "@triboon/shared";
 import { runCandidateOffpageAnalysis } from "../seo-tools/offpage-orchestrator";
@@ -16,7 +17,7 @@ import { scheduleDeferredOffpageAuthorityFlush } from "./offpage-request-authori
 
 type Task = {
   candidate_id: number; domain: string; name: string; request_id: number; job_id: number;
-  review_id: string | null; retry_only: boolean;
+  evidence: string | null; review_id: string | null; retry_only: boolean;
   deep: boolean; refresh: boolean; attempts: number; lease: string;
 };
 
@@ -57,7 +58,7 @@ async function claim(deps: AppDeps, capacity: number) {
       )
       update offpage_tasks t set lease=${randomUUID()}::uuid, ready_at=now()+interval '5 minutes', attempts=t.attempts+1
       from discovery_candidates c, pick where t.candidate_id=pick.candidate_id and c.id=t.candidate_id
-      returning t.*, c.domain,c.name,c.request_id,c.job_id,
+      returning t.*, c.domain,c.name,c.request_id,c.job_id,c.evidence,
         c.facts#>>'{seo,scan,reviewId}' as review_id,
         (c.facts#>>'{seo,scan,retryOnly}')='true' as retry_only`);
     if (task) await tx.execute(sql`update discovery_candidates set facts=jsonb_set(facts,'{seo,scan,status}','"running"')
@@ -78,7 +79,8 @@ export function mergeReport(old: SeoFacts, report: SeoFacts | undefined, scan: S
     ahrefsDr: report.ahrefsDr ?? old.ahrefsDr,
     opsProfileScore: report.opsProfileScore ?? old.opsProfileScore,
     offpageProviders: report.offpageProviders ? { ...old.offpageProviders, ...report.offpageProviders } : old.offpageProviders,
-    offpageCompositeScore: report.offpageCompositeScore ?? old.offpageCompositeScore,
+    offpageCompositeScore: report.offpageCompositeScore === undefined
+      ? old.offpageCompositeScore : report.offpageCompositeScore,
     offpageAnalyzedAt: report.offpageAnalyzedAt ?? old.offpageAnalyzedAt,
     offpageCoverageNote: report.offpageCoverageNote ?? old.offpageCoverageNote,
     previousSamples: report.samples == null ? old.previousSamples : history,
@@ -127,11 +129,21 @@ async function processTask(deps: AppDeps, task: Task) {
         deep: task.deep,
       })).facts;
     } else {
+      if (task.name === task.domain) {
+        await resolveStorefrontNames([task], cancel.signal);
+        cancel.signal.throwIfAborted();
+        if (task.name !== task.domain) {
+          await deps.db.execute(sql`update discovery_candidates c set name=${task.name}
+            from offpage_tasks t where c.id=${task.candidate_id} and t.candidate_id=c.id
+            and t.lease=${task.lease}::uuid and c.name=c.domain`);
+        }
+      }
       const result = await attachSeoFacts(deps, [{
         domain: task.domain, name: task.name, set: s => { report = s; }, fail: reason => { error = reason; },
       }], AbortSignal.any([cancel.signal, AbortSignal.timeout(240_000)]), undefined, {
         purpose: "discovery_backlink", phase5: true, requestId: task.request_id,
         reviewKey: task.review_id ?? task.lease, jobId: task.job_id, deep: task.deep, refresh: task.refresh,
+        activityHint: task.evidence?.match(/·\s*شاهد:\s*([^·]+)/u)?.[1]?.trim(),
         deferAuthorityBatch: true,
         registry,
       });
@@ -153,7 +165,8 @@ async function processTask(deps: AppDeps, task: Task) {
   const partial = materiallyIncomplete || providerPartial;
   const retry = retryable && !task.refresh && !report && task.attempts < 3;
   const status = retry ? "queued" : !report || deriveOffpageScanStatusFromProviders(report.offpageProviders) === "failed" ? "failed" : partial ? "partial" : "done";
-  const defer = !!(report || task.refresh) && !retry && !authorityRetryOnly && !cancel.signal.aborted;
+  const pendingRetry = authorityRetryOnly && Object.values(report?.offpageProviders ?? {}).some(p => p?.state === "retry_pending");
+  const defer = !!(report || task.refresh) && !retry && (!authorityRetryOnly || pendingRetry) && !cancel.signal.aborted;
   const cov = report?.coverage;
   const reason = partial
     ? (cov && cov.successful < cov.queries && cov.failed === 0
@@ -172,9 +185,16 @@ async function processTask(deps: AppDeps, task: Task) {
     const facts = (row.facts ?? {}) as unknown as CandidateFacts;
     facts.seo = mergeReport(facts.seo ?? {}, report, { status, deep: task.deep, reason,
       retryAt: retry ? new Date(Date.now() + 5000 * task.attempts).toISOString() : undefined });
-    if (defer) facts.seo.authorityPending = true;
+    if (defer) {
+      facts.seo.authorityPending = true;
+      facts.seo.offpageCompositeScore = null;
+      if (pendingRetry && facts.seo.scan) {
+        facts.seo.scan.status = "queued";
+        facts.seo.scan.retryAt = new Date(Date.now() + 15_000).toISOString();
+      }
+    }
     facts.seoNote = partial ? (reason ?? null) : null;
-    if (retry) facts.seoActivityStatus = "queued";
+    if (retry || pendingRetry) facts.seoActivityStatus = "queued";
     else if (!report) facts.seoActivityStatus = "failed";
     else {
       const hosts = facts.seo.referringHosts ?? 0;
@@ -186,7 +206,8 @@ async function processTask(deps: AppDeps, task: Task) {
       .where(eq(discoveryCandidates.id, task.candidate_id));
     if (retry) await tx.execute(sql`update offpage_tasks set lease=null, ready_at=now()+${5 * task.attempts} * interval '1 second'
       where candidate_id=${task.candidate_id}`);
-    else if (defer) await tx.execute(sql`update offpage_tasks set lease=null, ready_at=now(), attempts=0
+    else if (defer) await tx.execute(sql`update offpage_tasks set lease=null,
+      ready_at=now()+${pendingRetry ? 15 : 0} * interval '1 second', attempts=${pendingRetry ? 1 : 0}
       where candidate_id=${task.candidate_id}`);
     else await tx.execute(sql`delete from offpage_tasks where candidate_id=${task.candidate_id}`);
   });

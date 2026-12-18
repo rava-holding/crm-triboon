@@ -101,5 +101,6 @@ describe("OpenPageRank key", () => {
     expect(begin).toHaveBeenCalledOnce();
     expect(mark).toHaveBeenCalledOnce();
     expect(finalize).toHaveBeenCalledOnce();
+    expect(finalize).toHaveBeenCalledWith(0.0001, { v: 1, httpStatus: 401, scores: {} });
   });
 });

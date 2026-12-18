@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { inferMediaType, faNum, offpageCoverageIsMateriallyIncomplete, needsOffpageRepair, offpageScanEffectiveStatus, offpageAuthorityProvidersNeedingRetry, type SeoFacts } from "@triboon/shared";
+import { externalScoreCoverage, reviewDirectoryEvidence, inferMediaType, faNum, offpageCoverageIsMateriallyIncomplete, needsOffpageRepair, offpageScanEffectiveStatus, offpageAuthorityProvidersNeedingRetry, type SeoFacts } from "@triboon/shared";
 import { ArrowUpLeft, RefreshCw, LoaderCircle } from "lucide-react";
 import { useConfirm } from "../ConfirmDialog";
 import { api } from "../../lib/api";
@@ -35,6 +35,7 @@ export function SeoMetrics({ entries, className = "" }: { entries: [string, stri
 
 function sourceKind(item: Sample) {
   const media = inferMediaType(item.url, item.articleTitle ?? "");
+  if (item.mediaType === "social" || media === "social") return "شبکهٔ اجتماعی";
   if (item.mediaType === "directory" || media === "directory") return "فهرست کسب‌وکارها";
   if (item.type === "reportage" || item.advertorialKind === "probable" ||
       ["news", "magazine", "blog"].includes(item.mediaType ?? "") || ["news", "magazine", "blog"].includes(media))
@@ -43,7 +44,7 @@ function sourceKind(item: Sample) {
 }
 
 function Publication({ item }: {item: Sample}) {
-  const directory = sourceKind(item) === "فهرست کسب‌وکارها";
+  const directory = ["شبکهٔ اجتماعی", "فهرست کسب‌وکارها"].includes(sourceKind(item));
   const ad = !directory && item.type === "reportage";
   const probable = !directory && item.advertorialKind === "probable";
   return <li className="space-y-1 px-3 py-3 text-xs">
@@ -71,7 +72,8 @@ export function ExternalReview({ web, requestId }: {web: WebCandidateView; reque
   const confirm = useConfirm();
   const { toast } = useApp();
   const [sending, setSending] = useState(false);
-  const f = web.seoFacts;
+  const f = reviewDirectoryEvidence(web.seoFacts);
+  const coverage = externalScoreCoverage(f);
   const scan = f?.scan && { ...f.scan, status: offpageScanEffectiveStatus(f) };
   const c = f?.coverage;
   const pending = scan?.status === "queued" || scan?.status === "running";
@@ -79,6 +81,7 @@ export function ExternalReview({ web, requestId }: {web: WebCandidateView; reque
     || (c?.partial && offpageCoverageIsMateriallyIncomplete(c))
     || !!(web.seoNote && offpageCoverageIsMateriallyIncomplete(c));
   const samples = [...(f?.samples ?? [])].sort((a,b) => (b.publicationDate ?? "").localeCompare(a.publicationDate ?? ""));
+  const social = samples.filter(s => sourceKind(s) === "شبکهٔ اجتماعی").length;
   const directories = samples.filter(s => sourceKind(s) === "فهرست کسب‌وکارها").length;
   const media = samples.filter(s => sourceKind(s) === "محتوای رسانه‌ای").length;
   const ads = samples.filter(s => s.type === "reportage" && sourceKind(s) === "محتوای رسانه‌ای");
@@ -115,14 +118,21 @@ export function ExternalReview({ web, requestId }: {web: WebCandidateView; reque
   return <div className="mt-3 space-y-3 text-xs font-medium leading-6">
     {pending ? <p role="status" className="flex items-center gap-2 text-gold-deep">
       {scan.status === "running" && <LoaderCircle className="animate-spin motion-reduce:animate-none" size={15}/>}
-      {f?.authorityPending ? "در حال بررسی اعتبار دامنه" : scan.status === "running" ? "در حال خواندن صفحات رسانه‌ها" : scan.retryAt ? "در انتظار تلاش مجدد خودکار" : "در انتظار بررسی رسانه‌ها"}
+      {f?.authorityPending ? scan.retryAt ? "در انتظار تلاش مجدد برای اعتبار دامنه" : "در حال بررسی اعتبار دامنه" : scan.status === "running" ? "در حال خواندن صفحات رسانه‌ها" : scan.retryAt ? "در انتظار تلاش مجدد خودکار" : "در انتظار بررسی رسانه‌ها"}
       {" · با بستن پنجره، بررسی ادامه دارد."}
-      {c && " · نمایش گزارش قبلی"}
+      {c && !f?.authorityPending && " · نمایش گزارش قبلی"}
     </p> : issue && <p role="alert" className="rounded-xl bg-gold/10 px-3 py-2 font-bold text-gold-deep">
       {scan?.reason || web.seoNote || "پوشش بررسی ناقص است."} {scan?.status === "failed" && c && "اطلاعات زیر مربوط به بررسی قبلی است."}
     </p>}
     {f?.offpageProviders?.serper_search?.state === "failed" && !pending &&
       <p className="text-gold-deep">بررسی لینک‌ها کامل نشد. {samples.length > 0 ? "شواهد زیر از بررسی قبلی است." : "هنوز نمی‌توان دربارهٔ وجود لینک نظر داد."}</p>}
+    {!pending && coverage.tracked && <p className="text-xs leading-6 text-navy-deep">
+      {coverage.confidence === "insufficient"
+        ? !coverage.links ? "پوشش بررسی لینک‌ها برای امتیازدهی کافی نیست." : "امتیاز خارجی تا دریافت شاخص معتبر دامنه مشخص نمی‌شود."
+        : coverage.confidence === "high" ? "اطمینان بالا به ارزیابی خارجی" : "اطمینان محدود به ارزیابی خارجی"}
+      {" · "}{faNum(coverage.count)} شاخص معتبر دامنه
+      {c && <> · {faNum(c.pages)} صفحه خوانده شد</>}
+    </p>}
     {f?.referringHosts != null && <>
       <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
         <SeoMetrics className="min-w-0 flex-1" entries={[["دامنهٔ لینک‌دهنده", f.referringHosts], ["رسانهٔ رپورتاژ", f.reportageHosts],
@@ -137,7 +147,11 @@ export function ExternalReview({ web, requestId }: {web: WebCandidateView; reque
       )}
     </>}
     {samples.length > 0 && <p className="text-[11px] leading-5 text-mist">
-      نمونه‌ها · محتوای رسانه‌ای {faNum(media)} · فهرست کسب‌وکارها {faNum(directories)} · سایر لینک‌ها {faNum(samples.length - media - directories)}
+      نمونه‌ها · محتوای رسانه‌ای {faNum(media)} · فهرست کسب‌وکارها {faNum(directories)} · شبکهٔ اجتماعی {faNum(social)} · سایر لینک‌ها {faNum(samples.length - media - directories - social)}
+      <span className="block">{(["followed", "nofollow", "sponsored", "ugc"] as const).map(rel => {
+        const n = samples.filter(s => s.rel === rel).length;
+        return n ? faNum(n) + " " + ({ followed: "فالو", nofollow: "نوفالو", sponsored: "تبلیغاتی", ugc: "محتوای کاربر" })[rel] : "";
+      }).filter(Boolean).join(" · ")}</span>
       {directories > 0 && !ads.length && <span className="block">ثبت در فهرست کسب‌وکارها به‌تنهایی خرید رپورتاژ را نشان نمی‌دهد.</span>}
     </p>}
     {samples.length > 0 && <details className="group"><summary className="flex min-h-9 cursor-pointer list-none items-center gap-2 text-[12px] font-extrabold text-vio [&::-webkit-details-marker]:hidden">مشاهدهٔ شواهد ({faNum(samples.length)})</summary>

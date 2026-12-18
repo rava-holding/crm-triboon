@@ -6,7 +6,7 @@ import { rankAll } from "../scoring/rank";
 
 // Both writers call this under the candidate lock. Never score a queued scan as zero.
 export function scoreOffpage(facts: CandidateFacts, snapshot: ScoringConfig | null) {
-  if (!snapshot || !facts.domain || facts.seo?.scan?.status !== "done") return;
+  if (!snapshot || !facts.domain || facts.seo?.authorityPending || facts.seo?.scan?.status !== "done") return;
   const cfg = sanitizeConfig(snapshot);
   const old = facts.discoveryScores;
   if (old?.tribunePurchases) {

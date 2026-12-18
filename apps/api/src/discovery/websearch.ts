@@ -141,6 +141,11 @@ export async function rawWebSearch(deps: AppDeps, q: string, signal?: AbortSigna
     const ledgerReserve = !!gate?.ledger;
     const leaseToken = gate && isBudgetReserveOwner(gate.acquire) ? gate.acquire.leaseToken : "";
     if (gate && reserveAcquireReplay(gate.acquire)) {
+      const prior = gate.acquire.kind === "duplicate" ? gate.acquire.resultJson : null;
+      if (prior && typeof prior === "object" &&
+          (("reconciliation" in prior && prior.reconciliation === true) || ("failed" in prior && prior.failed === true))) {
+        throw new HeldSearchError("نتیجهٔ جست‌وجوی قبلی قطعی نیست و درخواست تکرار نشد", false);
+      }
       const cached = await waitForBudgetReservationComplete(deps, gate.key, { timeoutMs: 15_000 });
       if (cached && typeof cached === "object" && cached != null && "provider" in cached && "hits" in cached) {
         await recordSearchResult(deps.db, provider, meta, q, true, { cacheHit: true, credits: 0 });

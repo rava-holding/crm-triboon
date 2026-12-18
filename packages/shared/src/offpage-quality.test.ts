@@ -4,6 +4,9 @@ import { offpageSummary } from "./offpage-progress";
 import { offpageSeoUiState } from "./offpage-seo-ui";
 import { needsOffpageRepair } from "./offpage-outcome";
 import { discoverySourceRole, supplierBrand } from "./discovery-candidate-name";
+import { discoveryDomainQualityReason } from "./discovery-domain-quality";
+import { externalScoreCoverage, manualSeoGrades, scoreExternalCompositeFromSeoFacts } from "./seo-discovery-scores";
+import { planSupplementalOffpageQueries } from "./seo-offpage-adaptive";
 import type { SeoFacts } from "./scoring";
 
 const read = (path: string) => extractLinkEvidenceFromMain({
@@ -50,4 +53,41 @@ it("distinguishes editorial results from sellers without hiding unknown sources"
   expect(discoverySourceRole("فروشندگان و قیمت گوشی")).toBe("directory");
   expect(discoverySourceRole("فروشگاه اینترنتی", "نقد و بررسی")).toBe("supplier");
   expect(discoverySourceRole("قیمت میز ناهار خوری")).toBe("unknown");
+});
+
+it("prevents a legacy 48 when search returned zero and authority was unavailable", () => {
+  const facts: SeoFacts = { referringHosts: 0, reportageHosts: 0, offpageCompositeScore: 48,
+    offpageProviders: { serper_search: { state: "completed" }, ahrefs_dr: { state: "retry_pending" },
+      open_pagerank: { state: "partial", errorCode: "no_data" } } };
+  expect(scoreExternalCompositeFromSeoFacts(facts)).toBeNull();
+  expect(manualSeoGrades(null, facts).off_page).toBeNull();
+  expect(externalScoreCoverage({ ...facts, ahrefsDr: 41 }).count).toBe(0);
+  const measured: SeoFacts = { ...facts, referringHosts: 1, opsProfileScore: 0,
+    offpageProviders: { serper_search: { state: "completed" }, openpagescore: { state: "completed" } } };
+  expect(scoreExternalCompositeFromSeoFacts(measured)).toBeGreaterThan(0);
+  expect(externalScoreCoverage(measured).confidence).toBe("limited");
+  expect(scoreExternalCompositeFromSeoFacts({ ...measured, authorityPending: true })).toBeNull();
+  expect(scoreExternalCompositeFromSeoFacts({ ...measured, offpageProviders: { serper_search: { state: "failed" } } })).toBeNull();
+});
+
+it("excludes social links from scoring and never interprets a directory listing as an ad", () => {
+  for (const host of ["ble.ir", "www.instagram.com", "jobinja.ir", "salehabad.org"]) {
+    const ev = extractLinkEvidenceFromMain({ mainHtml: "", pageUrl: "https://" + host + "/reportage/1",
+      articleText: "رپورتاژ آگهی", targetDomain: "shop.ir", links: [{ href: "https://shop.ir", label: "فروشگاه", rel: "sponsored" }] });
+    expect(ev).toMatchObject({ backlink: host === "jobinja.ir" || host === "salehabad.org", reportage: false, advertorialKind: "none" });
+  }
+  expect(reviewDirectoryEvidence({ reportageHosts: 1, samples: [
+    { host: "ble.ir", url: "https://ble.ir/post", type: "reportage" },
+  ] })).toMatchObject({ reportageHosts: 0, samples: [{ type: "link", mediaType: "social" }] });
+  expect(discoveryDomainQualityReason("www.babaomdeh.com")).toBe("aggregator");
+  expect(discoveryDomainQualityReason("salehabad.org")).toBe("aggregator");
+});
+
+it("keeps product evidence out of the name and uses it in bounded media queries", () => {
+  expect(supplierBrand("a.ir", "a.ir", "قیمت صندلی - هایپر خانگی اسدی · شاهد: صندلی · قیمت")).toBe("هایپر خانگی اسدی");
+  expect(supplierBrand("میز و صندلی", "a.ir", "میز و صندلی · شاهد: میز و صندلی · قیمت")).toBe("a.ir");
+  const queries = planSupplementalOffpageQueries("a.ir", "فروشگاه اینترنتی بلج", "میز و صندلی");
+  expect(queries).toHaveLength(4);
+  expect(queries).toContain('"بلج" میز و صندلی -site:a.ir');
+  expect(queries.every(q => q.endsWith("-site:a.ir"))).toBe(true);
 });

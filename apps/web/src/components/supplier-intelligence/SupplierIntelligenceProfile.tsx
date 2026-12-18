@@ -21,7 +21,7 @@ import {
   resolveSeoHealthDisplay,
   shouldShowCrmTriboonPending,
   seoActivityStatusFromLegacy,
-  offpageSalesBrief,
+  externalScoreCoverage, reviewDirectoryEvidence, offpageSalesBrief,
   offpageSeoUiState,
   type DiscoverySupplierContextDto,
   type ProfessionalSalesBrief,
@@ -605,10 +605,12 @@ function relTypeLabel(rel?: string) {
 /** جزئیات گزارش off-page که در DB هست ولی در خلاصهٔ بالا جا نمی‌شود */
 function OffpageReportExtras({ facts, domain, brand }: { facts?: SeoFacts | null; domain: string; brand?: string | null }) {
   if (!facts) return null;
+  const coverage = externalScoreCoverage(facts);
   const brief = offpageSalesBrief({
+    insufficientCoverage: coverage.tracked && !coverage.links,
     domain,
     brand,
-    samples: facts.samples,
+    samples: reviewDirectoryEvidence(facts)?.samples,
     inferredNotes: facts.seoEvidence?.inferredNotes,
   });
   const documented = (facts.samples?.length ?? 0) === 0 ? (facts.seoEvidence?.documentedNotes ?? []) : [];

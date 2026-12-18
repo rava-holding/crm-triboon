@@ -1,3 +1,4 @@
+import { externalScoreCoverage, scoreExternalCompositeFromSeoFacts } from "./seo-discovery-scores";
 import { normalizeFa, normalizeDomain, type CallOutcome } from "./normalize";
 import type { SeoAdvertorialKind, SeoPublicationDateSource } from "./seo-link-evidence";
 import { parseDiscoveryRunMeta } from "./discovery-scoring-goals";
@@ -220,7 +221,7 @@ export interface SeoFacts {
   samples?: {
     host: string; url: string; type: "reportage" | "link"; rel?: "followed" | "nofollow" | "sponsored" | "ugc";
     /** فاز ۵: نوع رسانه، نوع فعالیت (بک‌لینک ≠ رپورتاژ قطعی)، تأیید خواندن صفحه */
-    mediaType?: "news" | "blog" | "magazine" | "directory" | "unknown";
+    mediaType?: import("./seo").SeoMediaType;
     activity?: "reportage" | "backlink";
     documented?: boolean;
     /** فاز ۳C — از همان HTML خوانده‌شده؛ اختیاری برای نمونه‌های قدیمی */
@@ -512,10 +513,13 @@ export function evalCriterion(c: Criterion, f: CandidateFacts): EvalResult {
       return NA("برای این کاندید هنوز از CRM پرسیده نشده (خارج از سقف بررسی)");
     case "seo_activity": {
       if (!f.seo) return NA(f.seoNote ? `بررسی نشد: ${f.seoNote}` : "بررسی نشد");
-      const v = seoValue(f.seo);
+      const coverage = externalScoreCoverage(f.seo);
+      const score = coverage.tracked ? scoreExternalCompositeFromSeoFacts(f.seo) : null;
+      if (coverage.tracked && score == null) return NA("شواهد لینک یا اعتبار دامنه برای امتیازدهی کافی نیست");
+      const v = score == null ? seoValue(f.seo) : score / 100;
       const n = f.seo.referringHosts;
       const r = f.seo.reportageHosts;
-      if ((n == null || n === 0) && (r == null || r === 0) && f.seo.opr == null) return { value: 0, note: "لینک یا رپورتاژی پیدا نشد" };
+      if ((n == null || n === 0) && (r == null || r === 0) && f.seo.opr == null && score == null) return { value: 0, note: "لینک یا رپورتاژی پیدا نشد" };
       const ex = (f.seo.samples ?? []).slice(0, 3).map((x) => (x.type === "reportage" ? `${x.host} ‹رپورتاژ›` : x.host)).join("، ");
       const fl = f.seo.followedHosts;
       const nLabel = n == null ? "—" : String(n);

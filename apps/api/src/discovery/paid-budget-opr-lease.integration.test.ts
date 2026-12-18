@@ -101,6 +101,11 @@ describe.skipIf(!url)("OPR idempotency and lease recovery", () => {
     }));
     await Promise.all(pools.map((p) => p.close()));
     expect(settled.filter((r) => r.status === "rejected")).toHaveLength(0);
+    for (const result of settled) {
+      if (result.status === "fulfilled") {
+        expect(domains.map(domain => result.value.get(domain))).toEqual([4.2, 4.2]);
+      }
+    }
     expect(calls).toBe(1);
     const [row] = await db.select().from(budgetReservations).where(eq(budgetReservations.idempotencyKey, key));
     expect(row?.status).toBe("completed");
