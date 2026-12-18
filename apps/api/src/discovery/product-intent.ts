@@ -1,6 +1,7 @@
 import { normalizeFa } from "@triboon/shared";
 
 const canonical = (value: string) => normalizeFa(value).toLowerCase()
+  .replace(/میزو صندلی/g, "میز و صندلی").replace(/میزناهارخوری/g, "میز ناهارخوری")
   .replace(/آ/g, "ا").replace(/تلوزیون|\b(?:tv|television)\b/g, "تلویزیون")
   .replace(/\biphone\b/g, "ایفون").replace(/ناهار|نهار/g, "ناهار")
   .replace(/اسپرسو ساز/g, "اسپرسوساز").replace(/قهوه ساز/g, "قهوهساز")
@@ -24,6 +25,16 @@ export function isRelatedListing(need: string, value: string) {
   if (!subject) return false;
   const text = canonical(value);
   if (editorial.test(text)) return false;
+  // A coordinated need can appear as separate catalogue items, in either order.
+  // Keep each model and its qualifiers together.
+  const parts = subject.split(" و ");
+  if (parts.length === 2 && parts.every(p => p.length >= 2 && !/^\d/.test(p))) {
+    return parts.every(p => matchesTerms(p, text));
+  }
+  return matchesTerms(subject, text);
+}
+
+function matchesTerms(subject: string, text: string) {
   const terms = subject.split(" ");
   // Match whole words and model numbers, allowing intervening brands and adjectives.
   const tokens = text.split(" ");

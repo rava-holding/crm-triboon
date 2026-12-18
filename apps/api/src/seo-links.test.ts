@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { analyzeLinkingPage } from "./scoring/seo";
+import { analyzeLinkingPage, prioritizePublisherPages } from "./scoring/seo";
 import { mainContentHtml } from "./lib/safe-fetch";
 
 const page = (body: string, title = "یک صفحه") => `<html><head><title>${title}</title></head><body>${body}</body></html>`;
@@ -71,4 +71,18 @@ describe("discovery backlink verification", () => {
     expect(check(body, "https://media.ir/advertorial/ad")).toMatchObject({ linked: true, rel: "sponsored", reportage: true,
       publicationDate: "2025-03-16", targetUrl: "https://www.shop.ir/page?a=1&b=2", anchorText: "معرفی" });
   });
+});
+
+it("reads likely editorial references before directories and still requires an actual link", () => {
+  const directory = {link:"https://jobvision.ir/company/shop",title:"shop.ir"};
+  const news = {link:"https://news.ir/pr/story",title:"رپورتاژ",snippet:"shop.ir"};
+  expect(prioritizePublisherPages([[directory],[news]], D)[0]?.hit).toBe(news);
+  expect(analyzeLinkingPage(page("رپورتاژ بدون پیوند"),news.link,D,news.title).linked).toBe(false);
+});
+
+it("recognizes an explicit publisher disclosure after a long article", () => {
+  const body = '<article><a href="https://shop.ir">فروشگاه</a>' + "متن ".repeat(1200);
+  const check = (end:string) => analyzeLinkingPage(page(body + end + "</article>"),"https://news.ir/item", D, {strictPageSignals:true});
+  expect(check("این مطلب یک رپورتاژ آگهی است")).toMatchObject({linked:true,reportage:true});
+  expect(check("راهنمای خرید رپورتاژ آگهی")).toMatchObject({linked:true,reportage:false});
 });

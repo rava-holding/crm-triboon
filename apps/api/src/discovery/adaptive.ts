@@ -266,6 +266,7 @@ export function markMainSearchTried(yields: Map<string, PhraseYield>, aiPhrases:
 export function rewriteLowYieldPhrase(phrase: string, profile: NeedSearchProfile): string | null {
   const alts = reachSearchPhrases(phrase, profile);
   for (const a of alts) {
+    if (/^(فروشگاه|خرید|فروش|خدمات|عمده|پخش|شرکت) +\1(?: |$)/u.test(a)) continue;
     if (squashKey(a) !== squashKey(phrase)) return a;
   }
   const g = formatGoogleSearchPhrase(phrase, profile);
@@ -285,6 +286,7 @@ export function pickNextSupplementPhrase(
   triedKeys: Set<string>,
   needProfile: NeedSearchProfile,
   gap: number,
+  allowRepeat = true,
 ): PickPhraseResult | null {
   const tried = new Set([...triedKeys].map(p => squashKey(p)));
   const list = [...yields.values()].filter(y => !tried.has(squashKey(y.phrase)));
@@ -312,7 +314,7 @@ export function pickNextSupplementPhrase(
     .filter((y) => y.freshStorable > 0 || y.savedStorable > 0)
     .filter((y) => y.triedSupplement < 1)
     .sort((a, b) => b.savedStorable + b.freshStorable - (a.savedStorable + a.freshStorable));
-  if (high.length) {
+  if (allowRepeat && high.length) {
     return { phrase: high[0].phrase, reason: "عبارت پربازده قبلی با حذف دامنه‌های شناخته‌شده" };
   }
 
@@ -337,7 +339,7 @@ export function pickNextSupplementPhrase(
     }
   }
 
-  if (gap >= 3) {
+  if (allowRepeat && gap >= 3) {
     const repeat = list
       .filter((y) => y.triedMain && y.triedSupplement === 0 && (y.freshStorable > 0 || y.savedStorable > 0))
       .sort((a, b) => b.freshStorable - a.freshStorable)[0];

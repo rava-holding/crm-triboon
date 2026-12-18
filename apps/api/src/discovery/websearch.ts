@@ -100,7 +100,11 @@ export async function rawWebSearch(deps: AppDeps, q: string, signal?: AbortSigna
   const purpose = meta.purpose ?? "discovery";
   const scope = meta.reviewKey && (purpose === "discovery_backlink" || purpose === "enrichment_offpage")
     ? purpose + "|review=" + meta.reviewKey : purpose;
-  const dedupeKey = jobSearchDedupeKey(provider, scope, q, page);
+  // A completed billing reservation can replay its response indefinitely.
+  // Limit that replay to retries of this job. SEO caches keep their own TTL.
+  const jobScope = meta.jobId != null && (purpose === "discovery" || purpose === "discovery_backlink")
+    ? `${scope}|job=${meta.jobId}` : scope;
+  const dedupeKey = jobSearchDedupeKey(provider, jobScope, q, page);
 
   if (meta.searchDedupe?.has(dedupeKey)) {
     try {
