@@ -10,7 +10,7 @@ import { runMigrations } from "../db/migrate";
 import { seed } from "../db/seed";
 import { seedCatalog } from "../db/seed-catalog";
 import { ensureDefaultProfile } from "../scoring/profiles";
-import { companyProfiles, discoveryCandidates, discoveryJobs, seoChecks } from "../db/schema";
+import { companyProfiles, discoveryCandidates, discoveryJobs, discoveryResultHides, seoChecks } from "../db/schema";
 import { useFetchTransportForTests } from "../lib/safe-fetch";
 import { clearSuggestCacheForTests, REQUEST_SUGGEST_SYSTEM } from "../catalog/suggest";
 import { isSmartDiscoveryAnalysisMode } from "@triboon/shared";
@@ -55,6 +55,9 @@ describe.skipIf(!url)("smart discovery full run (mock provider)", () => {
   let available = SHOPS;
   let companyCalls = 0;
   let serperCalls = 0;
+  const supplierQueries: string[] = [];
+  const hiddenDomain = "hidden-seller.ir";
+  let hiddenReads = 0;
 
   beforeAll(async () => {
     process.env.DISCOVERY_HEARTBEAT_MS = "100";
@@ -121,7 +124,12 @@ describe.skipIf(!url)("smart discovery full run (mock provider)", () => {
         try {
           const body = JSON.parse(String(init?.body ?? "{}"));
           const q = String(body.q ?? "");
-          if (!q.includes("-site:rg-smart-")) return Response.json({ organic: [] });
+          if (!q.includes("-site:rg-smart-")) {
+            supplierQueries.push(q);
+            return Response.json({ organic: largeRun ? [] : [
+              { link: `https://${hiddenDomain}/`, title: "خرید جعبه پیتزا عمده" },
+            ] });
+          }
           const quoted = q.match(/"([^"]+\.ir)"/i)?.[1];
           if (quoted) target = quoted;
           else {
@@ -137,6 +145,7 @@ describe.skipIf(!url)("smart discovery full run (mock provider)", () => {
       if (u.startsWith("http")) {
         const pageUrl = new URL(u);
         const host = pageUrl.hostname;
+        if (host === hiddenDomain) hiddenReads++;
         if (host.endsWith("khabaronline.ir")) {
           if (++publisherAttempts === 1) return new Response("temporary", { status: 503 });
           const target = pageUrl.searchParams.get("to") ?? SHOPS[0]!.domain;
@@ -179,6 +188,7 @@ describe.skipIf(!url)("smart discovery full run (mock provider)", () => {
     const maxResults = 7;
     const { id: requestId } = await json(await req("/api/requests", { method: "POST", cookie: admin, body: { title: "جعبه پیتزا عمده", kind: "goods" } })) as { id: number };
 
+    await db.insert(discoveryResultHides).values({ requestId, domain: hiddenDomain });
     const overrides = {
       maxResults,
       sources: { ai: true, aiModels: ["gpt-6-luna"], google: true, torob: false, emalls: false, web: false, custom: false },
@@ -208,6 +218,10 @@ describe.skipIf(!url)("smart discovery full run (mock provider)", () => {
     expect(runMode).toBe("smart");
 
     const candidates = (state?.candidates ?? []) as { domain: string; score: number; profile?: { status?: string; phones?: string[] }; seoAnalysis?: { analyzedAt?: string; google?: unknown }; facts?: Record<string, unknown> }[];
+    expect(supplierQueries.length).toBeGreaterThan(0);
+    expect(supplierQueries.every(q => !q.includes(hiddenDomain))).toBe(true);
+    expect(hiddenReads).toBe(0);
+    expect(candidates.map(c => c.domain)).not.toContain(hiddenDomain);
     const saved = candidates.length;
     expect(saved).toBeGreaterThan(0);
     expect(saved).toBeLessThanOrEqual(maxResults);

@@ -107,3 +107,39 @@ it("checks one same-domain product and keeps its URL as evidence", async () => {
     expect(get).toHaveBeenCalledTimes(2);
   } finally { get.mockRestore(); }
 });
+
+it("requires both requested products and keeps accessory exclusions", () => {
+  const page = "<article>میز اداری ۳۰۰۰۰ تومان</article><article>صندلی گردان ۶۰۰۰۰ تومان</article>";
+  expect(offerProof("میز و صندلی", page)).toBeTruthy();
+  expect(offerProof("میز و صندلی", page.replace("صندلی", "روکش صندلی"))).toBeNull();
+  expect(offerProof("میز و صندلی", page.replace("صندلی", "صندلی ناموجود"))).toBeNull();
+  expect(isRelatedListing("میز و صندلی","تولید میزو صندلی")).toBe(true);
+});
+
+it("checks independent catalogue links on a manufacturer's own site", () => {
+  const page = '<h1>تولیدی چوب</h1><a href="/tables">میز اداری</a><a href="/chairs">صندلی</a>تماس با واحد فروش';
+  const proof = (html:string) => offerProof("میز و صندلی", html, "https://shop.ir/");
+  expect(proof(page)).toContain("کاتالوگ");
+  expect(proof(page.replace('/chairs','https://other.ir/chairs'))).toBeNull();
+  expect(proof(page.replace('/chairs','/blog/chairs'))).toBeNull();
+  expect(offerProof("میز و صندلی", page, "https://shop.ir/article/guide")).toBeNull();
+});
+
+it("publishes verified offers before slow hosts finish and skips directories", async () => {
+  let release!: () => void;
+  const slow = new Promise<void>(resolve => { release = resolve; });
+  const get = vi.spyOn(fetcher, "safeFetch").mockImplementation(async url => {
+    if (url.includes("slow")) await slow;
+    return { url, text:"<article>میز و صندلی 50000 تومان</article>", status:200, contentType:"text/html", location:null };
+  });
+  const verify = createOfferVerifier("میز و صندلی", new AbortController().signal);
+  const hits = ["slow.ir","parscenter.com","fast.ir"].map(domain=>({domain, name:domain, source:"google", city:null, evidence:"فروشگاه"}));
+  const live: string[] = [];
+  try {
+    const run = verify(hits, s => live.push(s.domain));
+    await vi.waitFor(() => expect(live).toEqual(["fast.ir"]));
+    release();
+    expect((await run).map(h=>h.domain)).toEqual(["slow.ir","fast.ir"]);
+    expect(get).toHaveBeenCalledTimes(2);
+  } finally { release(); get.mockRestore(); }
+});

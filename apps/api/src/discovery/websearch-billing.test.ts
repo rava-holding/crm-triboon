@@ -40,12 +40,26 @@ import { rawWebSearch } from "./websearch";
 
 describe("rawWebSearch billing settlement", () => {
   beforeEach(() => {
+    hub.assertPaid.mockClear();
     hub.finalize.mockClear();
     hub.release.mockClear();
     hub.annotate.mockClear();
     hub.markDispatched.mockClear();
   });
   afterEach(() => vi.unstubAllGlobals());
+
+  it.each(["discovery", "discovery_backlink"] as const)("deduplicates %s within a job and isolates new runs", async purpose => {
+    const fetch = vi.fn(async () => Response.json({ organic: [] }));
+    vi.stubGlobal("fetch", fetch);
+    const deps = { db: {} } as AppDeps;
+    const searchDedupe = new Map();
+    for (const jobId of [9, 9, 10]) {
+      await rawWebSearch(deps, "q", undefined, { jobId, purpose, searchDedupe });
+    }
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(hub.assertPaid).toHaveBeenNthCalledWith(1, deps, expect.objectContaining({ idempotencyKey: expect.stringContaining("|job=9|p1|q") }));
+    expect(hub.assertPaid).toHaveBeenNthCalledWith(2, deps, expect.objectContaining({ idempotencyKey: expect.stringContaining("|job=10|p1|q") }));
+  });
 
   it("HTTP 400 after dispatch finalizes zero without retry reservation", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ message: "bad" }), { status: 400 })));

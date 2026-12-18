@@ -178,3 +178,11 @@ it("prefers saved suppliers and moves past a dry page", () => {
   expect(pickNextGooglePagination(m,new Set(),10)?.phrase).toBe("ب");
   expect(pickNextGooglePagination(m,new Set(),10,new Map([["ب",1]]))?.phrase).toBe("الف");
 });
+
+it("does not reissue the first page when known sites are filtered locally", () => {
+  const q = "خرید میز و صندلی";
+  const yields = initPhraseYields([q], new Set());
+  Object.assign(yields.get(q)!, { triedMain: true, savedStorable: 3 });
+  expect(pickNextSupplementPhrase(yields, new Set(), "goods", 5, false)).toBeNull();
+  expect(pickNextGooglePagination(yields, new Set(), 5, new Map(), 4)?.page).toBe(2);
+});
