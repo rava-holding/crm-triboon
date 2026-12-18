@@ -35,7 +35,7 @@ import { SiteFavicon } from "../SiteFavicon";
 import { Chip, DetailModeToggle, HoverTip, ScoreRing } from "../ui";
 import { criterionScorePercent } from "@triboon/shared";
 import { ScoreExplain } from "../ScoreExplain";
-import { ExternalReview } from "./ExternalReview";
+import { ExternalReview, ExternalReviewRefreshButton, ExternalReviewReport } from "./ExternalReview";
 import { CompanyProfile, StartResearch } from "../CompanyProfile";
 import { SeoAnalysisPanel, BrokenLinkCheckPanel, OpenPageScorePanel } from "../SeoAnalysisPanel";
 import { SeoDiscoveryScoreExplain } from "../SeoDiscoveryScoreExplain";
@@ -108,6 +108,7 @@ function CollapsibleBlock({
   children,
   defaultOpen = false,
   quiet = false,
+  tone = "default",
 }: {
   title: string;
   hint?: string;
@@ -115,9 +116,16 @@ function CollapsibleBlock({
   defaultOpen?: boolean;
   /** بدون کادر دوم؛ برای گزارشی که خودش داخل یک کارت است */
   quiet?: boolean;
+  tone?: "default" | "warn" | "success";
 }) {
+  const ring =
+    tone === "warn"
+      ? "border-gold/20 bg-gold/[0.04]"
+      : tone === "success"
+        ? "border-growth/20 bg-growth/[0.04]"
+        : "border-navy/10 bg-panel";
   return (
-    <details className={quiet ? "group" : "group rounded-2xl border border-navy/10 bg-panel"} open={defaultOpen}>
+    <details className={quiet ? "group" : `group rounded-2xl border ${ring}`} open={defaultOpen}>
       <summary className={`flex cursor-pointer list-none items-center gap-2 [&::-webkit-details-marker]:hidden ${quiet ? "min-h-9 text-[12px] font-extrabold text-vio" : "min-h-12 px-4 py-3 text-[13px] font-black text-navy-deep"}`}>
         <span>{title}</span>
         {hint ? <span className="text-[11px] font-medium text-mist">{hint}</span> : null}
@@ -386,7 +394,7 @@ function SummaryTab({
       )}
 
       {weak.length > 0 && (
-        <ProfileSection title="موارد نیازمند بررسی" tone="warn">
+        <CollapsibleBlock title="موارد نیازمند بررسی" tone="warn" hint={`${faNum(weak.length)} مورد`}>
           <ul className="space-y-2 text-[13px] font-medium leading-6 text-gold-deep">
             {weak.map((w) => (
               <li key={w} className="flex gap-2">
@@ -395,7 +403,7 @@ function SummaryTab({
               </li>
             ))}
           </ul>
-        </ProfileSection>
+        </CollapsibleBlock>
       )}
       {kind === "web" && web?.evidenceReview?.documentedNotes?.length ? (
         <CollapsibleBlock title="یادداشت‌های اعتبارسنجی">
@@ -506,14 +514,17 @@ export function SeoTab({ web, requestId }: { web: WebCandidateView; requestId?: 
                 </div>
                 <p className="text-xs font-medium leading-5 text-mist">{part === "off_page" && offUi ? (offUi.quality === "zero_verified" ? "جست‌وجو انجام شد؛ در منابع بررسی‌شده لینکی تأیید نشد." : offUi.headline) : external ? "بک‌لینک و رپورتاژ بررسی شد" : part === "off_page" && linksMeasured ? "بررسی offpage ثبت شد؛ شواهد لینک در دسترس نیست." : hint}</p>
               </div>
-              {requestId && !external && !(part === "off_page" && web.seoFacts?.scan) && <SeoAnalysisButton sections={state} seoFacts={web.seoFacts} initialPart={part} requestId={requestId} candidateId={web.id} name={web.name} domain={web.domain} />}
+              {part === "off_page" && (web.seoFacts?.scan || linksMeasured || web.seoNote) && requestId ? (
+                <ExternalReviewRefreshButton web={web} requestId={requestId} />
+              ) : (
+                requestId && !external && !(part === "off_page" && web.seoFacts?.scan) && (
+                  <SeoAnalysisButton sections={state} seoFacts={web.seoFacts} initialPart={part} requestId={requestId} candidateId={web.id} name={web.name} domain={web.domain} />
+                )
+              )}
             </div>
             {failed && part !== "off_page" && <p className="mt-2 text-xs font-bold text-gold-deep">{failed.error || "تحلیل انجام نشد. دوباره تلاش کنید."}</p>}
             {part === "off_page" && (web.seoFacts?.scan || linksMeasured || web.seoNote) && (
-              <ExternalReview web={web} requestId={requestId} />
-            )}
-            {part === "off_page" && linksMeasured && !linksEvident && offUi?.quality === "zero_verified" && (
-              <p className="mt-2 text-xs font-medium text-navy-deep">امتیاز عددی نمایش داده نمی‌شود چون هیچ لینک یا رپورتاژی تأیید نشده است.</p>
+              <ExternalReview web={web} />
             )}
             {done && (
               <div className="mt-3 space-y-3">
@@ -535,6 +546,12 @@ export function SeoTab({ web, requestId }: { web: WebCandidateView; requestId?: 
                 {part === "off_page" && <>
                   {(web.seoFacts?.scan || external || state.backlink_evidence?.status === "done") && (
                     <div className="space-y-3">
+                      <ExternalReviewReport web={web} />
+                      {linksMeasured && !linksEvident && offUi?.quality === "zero_verified" && (
+                        <p className="text-xs font-medium text-navy-deep">
+                          امتیاز عددی نمایش داده نمی‌شود چون هیچ لینک یا رپورتاژی تأیید نشده است.
+                        </p>
+                      )}
                       {!web.seoFacts?.scan && <p>{seoActivityLabel(act)}</p>}
                       <BacklinkBlock web={web} />
                       {web.seoFacts?.coverage && (

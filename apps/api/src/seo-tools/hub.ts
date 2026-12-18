@@ -12,7 +12,7 @@ import { testAhrefsConnection } from "../integrations/ahrefs-dr-client";
 import { fetchCruxRecord } from "../integrations/google-crux-client";
 import { fetchPageSpeedInsights } from "../integrations/google-page-speed-client";
 import { fetchOpsRank } from "../integrations/open-page-score-client";
-import { searchUsageSummary } from "../discovery/search-usage";
+import { searchUsageSummary, serperBalance } from "../discovery/search-usage";
 import { rawWebSearch } from "../discovery/websearch";
 import { testOpenPageRankConnection } from "../discovery/open-pagerank-gated";
 import { safeFetch } from "../lib/safe-fetch";
@@ -62,6 +62,7 @@ export async function buildSeoToolsHubDto(deps: AppDeps) {
   const plan = buildSeoOrchestratorPlan(registry, registry.orchestratorMode);
   const search = await searchUsageSummary(deps);
   const provider = String(await readSetting(deps.db, "discovery.webSearchProvider"));
+  const balance = provider === "serper" ? await serperBalance(deps) : null;
   const runs = await lastSeoToolRunsByTool(deps, SEO_TOOL_CATALOG.map((t) => t.id));
   const aiReady = !!(await aiConfig(deps));
   const activeAi = await activeProvider(deps);
@@ -125,7 +126,7 @@ export async function buildSeoToolsHubDto(deps: AppDeps) {
     aiProviderReady: aiReady,
     aiProviderName: activeAi?.name ?? null,
     searchProvider: provider,
-    searchUsage: search,
+    searchUsage: { ...search, balance },
     categories: SEO_TOOL_CATEGORY_LABELS,
     tools,
   };

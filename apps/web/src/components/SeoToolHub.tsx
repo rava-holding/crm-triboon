@@ -62,6 +62,8 @@ type SearchUsage = {
   from: string | null;
   today: number;
   month: number;
+  /** موجودی زندهٔ اکانت Serper (GET /account) */
+  balance: number | null;
 };
 
 type HubDto = {
@@ -360,9 +362,13 @@ function ToolCard({
           <dd>{faNum(searchUsage.today)}</dd>
           <dt className="text-mist">این ماه</dt>
           <dd>{faNum(searchUsage.month)}</dd>
+          <dt className="text-mist">موجودی Serper</dt>
+          <dd className="font-black text-growth-deep">
+            {searchUsage.balance != null ? faNum(searchUsage.balance) : "—"}
+          </dd>
           {searchUsage.cap > 0 && (
             <>
-              <dt className="text-mist">سقف اعتبار</dt>
+              <dt className="text-mist">سقف داخلی تریبون</dt>
               <dd>
                 {faNum(searchUsage.used)} / {faNum(searchUsage.cap)}
               </dd>

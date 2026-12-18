@@ -66,7 +66,7 @@ function Publication({ item }: {item: Sample}) {
   </li>;
 }
 
-export function ExternalReview({ web, requestId }: {web: WebCandidateView; requestId?: number}) {
+export function ExternalReviewRefreshButton({ web, requestId }: { web: WebCandidateView; requestId?: number }) {
   const qc = useQueryClient();
   const confirm = useConfirm();
   const { toast } = useApp();
@@ -78,13 +78,6 @@ export function ExternalReview({ web, requestId }: {web: WebCandidateView; reque
   const issue = needsOffpageRepair(f)
     || (c?.partial && offpageCoverageIsMateriallyIncomplete(c))
     || !!(web.seoNote && offpageCoverageIsMateriallyIncomplete(c));
-  const samples = [...(f?.samples ?? [])].sort((a,b) => (b.publicationDate ?? "").localeCompare(a.publicationDate ?? ""));
-  const directories = samples.filter(s => sourceKind(s) === "فهرست کسب‌وکارها").length;
-  const media = samples.filter(s => sourceKind(s) === "محتوای رسانه‌ای").length;
-  const ads = samples.filter(s => s.type === "reportage" && sourceKind(s) === "محتوای رسانه‌ای");
-  const dates = ads.map(s => Date.parse(s.publicationDate ?? "")).filter(t => Number.isFinite(t) && t <= Date.now());
-  const recent = dates.filter(t => Date.now()-t <= 90*86400000).length;
-  const probable = samples.filter(s => s.advertorialKind === "probable" && sourceKind(s) === "محتوای رسانه‌ای").length;
   async function submit() {
     if (!requestId || pending || sending) return;
     const retryOnly = needsOffpageRepair(f);
@@ -98,20 +91,32 @@ export function ExternalReview({ web, requestId }: {web: WebCandidateView; reque
     })) return;
     setSending(true);
     try {
-      const result = await api<{reused:boolean}>(`/discovery/${requestId}/candidates/${web.id}/offpage-review`,
-        { method:"POST", body:{ deep: true, confirmed: true, retryOnly } });
+      const result = await api<{ reused: boolean }>(`/discovery/${requestId}/candidates/${web.id}/offpage-review`,
+        { method: "POST", body: { deep: true, confirmed: true, retryOnly } });
       toast(result.reused ? "بررسی این سایت از قبل در صف است." : "بررسی سئوی خارجی به صف اضافه شد.", "info");
-      await qc.invalidateQueries({queryKey:["discovery",requestId]});
+      await qc.invalidateQueries({ queryKey: ["discovery", requestId] });
     } catch (e) { toast(e instanceof Error ? e.message : "ثبت بررسی ناموفق بود.", "danger"); }
     finally { setSending(false); }
   }
-  const refreshBtn = requestId && !pending ? (
-    <button type="button" className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-navy/10 px-2 py-1 text-[11px] font-semibold text-mist transition hover:border-navy/20 hover:text-vio disabled:opacity-60"
+  if (!requestId || pending) return null;
+  return (
+    <button type="button" className="inline-flex shrink-0 items-center gap-1 self-start rounded-lg border border-navy/10 px-2 py-1 text-[11px] font-semibold text-mist transition hover:border-navy/20 hover:text-vio disabled:opacity-60"
       disabled={sending} onClick={() => void submit()}>
       <RefreshCw size={12} className={sending ? "animate-spin motion-reduce:animate-none" : ""} />
       {issue ? "تلاش مجدد" : "به‌روزرسانی شواهد"}
     </button>
-  ) : null;
+  );
+}
+
+export function ExternalReview({ web }: { web: WebCandidateView }) {
+  const f = web.seoFacts;
+  const scan = f?.scan && { ...f.scan, status: offpageScanEffectiveStatus(f) };
+  const c = f?.coverage;
+  const pending = scan?.status === "queued" || scan?.status === "running";
+  const issue = needsOffpageRepair(f)
+    || (c?.partial && offpageCoverageIsMateriallyIncomplete(c))
+    || !!(web.seoNote && offpageCoverageIsMateriallyIncomplete(c));
+  const samples = [...(f?.samples ?? [])].sort((a, b) => (b.publicationDate ?? "").localeCompare(a.publicationDate ?? ""));
   return <div className="mt-3 space-y-3 text-xs font-medium leading-6">
     {pending ? <p role="status" className="flex items-center gap-2 text-gold-deep">
       {scan.status === "running" && <LoaderCircle className="animate-spin motion-reduce:animate-none" size={15}/>}
@@ -122,28 +127,77 @@ export function ExternalReview({ web, requestId }: {web: WebCandidateView; reque
       {scan?.reason || web.seoNote || "پوشش بررسی ناقص است."} {scan?.status === "failed" && c && "اطلاعات زیر مربوط به بررسی قبلی است."}
     </p>}
     {f?.offpageProviders?.serper_search?.state === "failed" && !pending &&
-      <p className="text-gold-deep">بررسی لینک‌ها کامل نشد. {samples.length > 0 ? "شواهد زیر از بررسی قبلی است." : "هنوز نمی‌توان دربارهٔ وجود لینک نظر داد."}</p>}
-    {f?.referringHosts != null && <>
-      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
-        <SeoMetrics className="min-w-0 flex-1" entries={[["دامنهٔ لینک‌دهنده", f.referringHosts], ["رسانهٔ رپورتاژ", f.reportageHosts],
-          [c ? "صفحهٔ رپورتاژ" : "نمونهٔ رپورتاژ", ads.length], ["انتشار در ۹۰ روز", dates.length ? recent : null]]} />
-        {refreshBtn}
-      </div>
+      <p className="text-gold-deep">بررسی لینک‌ها کامل نشد. {samples.length > 0 ? "شواهد در «مشاهدهٔ گزارش» از بررسی قبلی است." : "هنوز نمی‌توان دربارهٔ وجود لینک نظر داد."}</p>}
+  </div>;
+}
+
+/** خلاصهٔ عددی و فهرست شواهد؛ داخل «مشاهدهٔ گزارش» در تب سئو */
+export function ExternalReviewReport({ web }: { web: WebCandidateView }) {
+  const f = web.seoFacts;
+  const c = f?.coverage;
+  const samples = [...(f?.samples ?? [])].sort((a, b) => (b.publicationDate ?? "").localeCompare(a.publicationDate ?? ""));
+  const directories = samples.filter((s) => sourceKind(s) === "فهرست کسب‌وکارها").length;
+  const media = samples.filter((s) => sourceKind(s) === "محتوای رسانه‌ای").length;
+  const ads = samples.filter((s) => s.type === "reportage" && sourceKind(s) === "محتوای رسانه‌ای");
+  const dates = ads.map((s) => Date.parse(s.publicationDate ?? "")).filter((t) => Number.isFinite(t) && t <= Date.now());
+  const recent = dates.filter((t) => Date.now() - t <= 90 * 86400000).length;
+  const probable = samples.filter((s) => s.advertorialKind === "probable" && sourceKind(s) === "محتوای رسانه‌ای").length;
+
+  if (f?.referringHosts == null) return null;
+
+  return (
+    <div className="space-y-3 text-xs font-medium leading-6">
+      <SeoMetrics
+        entries={[
+          ["دامنهٔ لینک‌دهنده", f.referringHosts],
+          ["رسانهٔ رپورتاژ", f.reportageHosts],
+          [c ? "صفحهٔ رپورتاژ" : "نمونهٔ رپورتاژ", ads.length],
+          ["انتشار در ۹۰ روز", dates.length ? recent : null],
+        ]}
+      />
       {(dates.length > 0 || probable > 0) && (
         <div className="space-y-0.5 text-[10px] leading-tight text-mist">
-          {dates.length > 0 && <p className="font-semibold text-navy-deep">آخرین رپورتاژ تاریخ‌دار در {date(new Date(Math.max(...dates)).toISOString())}</p>}
+          {dates.length > 0 && (
+            <p className="font-semibold text-navy-deep">
+              آخرین رپورتاژ تاریخ‌دار در {date(new Date(Math.max(...dates)).toISOString())}
+            </p>
+          )}
           {probable > 0 && <p>{faNum(probable)} رپورتاژ احتمالی در شمارش قطعی لحاظ نشده است.</p>}
         </div>
       )}
-    </>}
-    {samples.length > 0 && <p className="text-[11px] leading-5 text-mist">
-      نمونه‌ها · محتوای رسانه‌ای {faNum(media)} · فهرست کسب‌وکارها {faNum(directories)} · سایر لینک‌ها {faNum(samples.length - media - directories)}
-      {directories > 0 && !ads.length && <span className="block">ثبت در فهرست کسب‌وکارها به‌تنهایی خرید رپورتاژ را نشان نمی‌دهد.</span>}
-    </p>}
-    {samples.length > 0 && <details className="group"><summary className="flex min-h-9 cursor-pointer list-none items-center gap-2 text-[12px] font-extrabold text-vio [&::-webkit-details-marker]:hidden">مشاهدهٔ شواهد ({faNum(samples.length)})</summary>
-      <ul className="divide-y divide-navy/10">{samples.map(item => <Publication key={item.url} item={item}/>)}</ul></details>}
-    {!!f?.previousSamples?.length && <details><summary className="cursor-pointer font-bold text-mist">شواهد قبلی خارج از شمارش فعلی ({faNum(f.previousSamples.length)})</summary>
-      <ul>{f.previousSamples.map(item => <Publication key={item.url} item={item}/>)}</ul></details>}
-    {f?.referringHosts == null && refreshBtn}
-  </div>;
+      {samples.length > 0 && (
+        <p className="text-[11px] leading-5 text-mist">
+          نمونه‌ها · محتوای رسانه‌ای {faNum(media)} · فهرست کسب‌وکارها {faNum(directories)} · سایر لینک‌ها{" "}
+          {faNum(samples.length - media - directories)}
+          {directories > 0 && !ads.length && (
+            <span className="block">ثبت در فهرست کسب‌وکارها به‌تنهایی خرید رپورتاژ را نشان نمی‌دهد.</span>
+          )}
+        </p>
+      )}
+      {samples.length > 0 && (
+        <details className="group">
+          <summary className="flex min-h-9 cursor-pointer list-none items-center gap-2 text-[12px] font-extrabold text-vio [&::-webkit-details-marker]:hidden">
+            مشاهدهٔ شواهد ({faNum(samples.length)})
+          </summary>
+          <ul className="divide-y divide-navy/10">
+            {samples.map((item) => (
+              <Publication key={item.url} item={item} />
+            ))}
+          </ul>
+        </details>
+      )}
+      {!!f?.previousSamples?.length && (
+        <details>
+          <summary className="cursor-pointer font-bold text-mist">
+            شواهد قبلی خارج از شمارش فعلی ({faNum(f.previousSamples.length)})
+          </summary>
+          <ul>
+            {f.previousSamples.map((item) => (
+              <Publication key={item.url} item={item} />
+            ))}
+          </ul>
+        </details>
+      )}
+    </div>
+  );
 }
