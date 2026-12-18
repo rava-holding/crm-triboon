@@ -122,10 +122,9 @@ export function stampOffpageAnalysisMeta(
   providers: OffpageProviderRuns,
   coverageNote?: string,
 ): SeoFacts {
-  const merged = mergeOffpageProviderRuns(facts.offpageProviders, providers);
-  const compositeScore = offpageCompositeScore({ ...facts, offpageProviders: merged });
+  const compositeScore = offpageCompositeScore(facts);
   const meta: OffpageAnalysisMeta = {
-    providers: merged,
+    providers: mergeOffpageProviderRuns(facts.offpageProviders as OffpageProviderRuns | undefined, providers),
     analyzedAt: new Date().toISOString(),
     compositeScore,
     coverageNote,

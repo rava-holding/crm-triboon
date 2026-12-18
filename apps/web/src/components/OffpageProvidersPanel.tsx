@@ -1,5 +1,5 @@
 import {
-  scoreExternalCompositeFromSeoFacts, offpageNoData, OFFPAGE_PROVIDER_IDS,
+  offpageNoData, OFFPAGE_PROVIDER_IDS,
   faNum,
   type OffpageProviderId,
   type OffpageProviderRun,
@@ -43,7 +43,7 @@ function metricForProvider(id: OffpageProviderId, facts: SeoFacts | null | undef
 export function OffpageProvidersPanel({ facts }: { facts?: SeoFacts | null }) {
   const runs: OffpageProviderRuns = facts?.offpageProviders ?? {};
   const analyzedAt = facts?.offpageAnalyzedAt;
-  const composite = scoreExternalCompositeFromSeoFacts(facts);
+  const composite = facts?.offpageCompositeScore;
   const note = facts?.offpageCoverageNote;
 
   return (
@@ -69,12 +69,12 @@ export function OffpageProvidersPanel({ facts }: { facts?: SeoFacts | null }) {
         <tbody>
           {OFFPAGE_PROVIDER_IDS.map((id) => {
             const run = runs[id];
-            const live = run?.state === "running" || run?.state === "pending" || (run?.state === "retry_pending" && !!facts?.authorityPending);
+            const live = run?.state === "running" || run?.state === "pending" || run?.state === "retry_pending";
             return (
               <tr key={id} className="border-t border-navy/5">
                 <td className="py-1.5 font-bold text-navy">{LABELS[id]}</td>
                 <td className={`py-1.5 font-bold ${live ? "text-vio" : run?.state === "failed" ? "text-gold-deep" : "text-navy-deep"}`}>
-                  {offpageNoData(run) ? "امتیاز موجود نیست" : run?.state === "retry_pending" && !live ? "نیازمند تلاش مجدد" : run?.state ? STATE_FA[run.state] : "—"}
+                  {offpageNoData(run) ? "امتیاز موجود نیست" : run?.state ? STATE_FA[run.state] : "—"}
                   {!offpageNoData(run) && run?.message && <span className="mt-0.5 block font-medium text-mist">{run.message}</span>}
                 </td>
                 <td className="py-1.5 font-black text-navy-deep">{metricForProvider(id, facts)}</td>

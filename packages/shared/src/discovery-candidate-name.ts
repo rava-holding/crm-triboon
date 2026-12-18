@@ -19,8 +19,6 @@ export function supplierBrand(name: string, domain: string, title?: string | nul
   // Confirmed storefront name when the result contains only product copy.
   if (/^(?:www\.)?anargift\.com$/i.test(domain)) return "انار گیفت";
   if (/^(?:www\.)?subgame\.ir$/i.test(domain) && name === domain) return "ساب‌گیم";
-  const subject = title?.match(/·\s*شاهد:\s*([^·]+)/u)?.[1]?.trim();
-  title = title?.split(/·\s*شاهد:/u)[0];
   const clean = (x: string) => x.normalize("NFKC").replace(/[【】«»]/g, "").trim();
   const valid = (x: string) =>
     !/^(?:مقایسه و انتخاب آسان|(?:تولید کننده )?یخچال(?: صنعتی| فروشگاهی)?|(?:فروردین|اردیبهشت|خرداد|تیر|مرداد|شهریور|مهر|آبان|آذر|دی|بهمن|اسفند) [۰-۹0-9]{4})$/.test(x.replace(/[‌\s]+/g, " ")) && x.length >= 2 && x.length <= 42 && x.split(/\s+/).length <= 5 &&
@@ -31,15 +29,13 @@ export function supplierBrand(name: string, domain: string, title?: string | nul
   );
   const usable = (raw: string) => {
     const text = clean(raw).replace(/:\s*$/u, "").trim();
-    if (/^(?:صفحه اصلی|خانه|فروشگاه|فروشگاه اینترنتی|نام فروشگاه نامشخص)$/.test(text) ||
-        (subject && text.replace(/[\s‌]/g, "") === subject.replace(/[\s‌]/g, ""))) return null;
     if (!text || text.toLowerCase() === host.toLowerCase() || text.toLowerCase() === domain.toLowerCase()) return null;
     if (/[«»]/.test(raw) || /:\s*$/u.test(raw.trim())) return null;
     if (queries.has(text.toLowerCase())) return null;
     if (!valid(text) || /[|【】]/.test(raw)) return null;
     return text;
   };
-  const own = usable(name.replace(/\s*[:|–—-]\s*صفحه اصلی\s*$/u, ""));
+  const own = usable(name);
   if (own) return own;
   const marked = (name.match(/【([^】]+)】\s*$/u) ?? (title ?? "").match(/【([^】]+)】\s*$/u))?.[1];
   if (marked) {

@@ -41,7 +41,7 @@ it("keeps an exact model across distinct web queries", () => {
 it("checks independent page evidence once and rejects redirects, directories and query echoes", async () => {
   const get = vi.spyOn(fetcher, "safeFetch").mockImplementation(async url => ({
     url: url.includes("redirect") ? "https://other.ir" : url, status: 200,
-    text: url.includes("echo") ? "<h1>کتاب</h1>ثبت سفارش" : '<meta property="og:site_name" content="فروشگاه آزما"><h1>تلویزیون</h1>ثبت سفارش',
+    text: url.includes("echo") ? "<h1>کتاب</h1>ثبت سفارش" : "<h1>تلویزیون</h1>ثبت سفارش",
     contentType: "text/html", location: null,
   }));
   try {
@@ -50,7 +50,6 @@ it("checks independent page evidence once and rejects redirects, directories and
       name: domain, domain, city:null, source:"ai", evidence:"«تلویزیون»: فروشگاه",
     }));
     expect((await verify(shops)).map(s=>s.domain)).toEqual(["seller.ir"]);
-    expect(shops[3].name).toBe("آزما");
     await verify(shops);
     expect(get).toHaveBeenCalledTimes(3);
   } finally { get.mockRestore(); }

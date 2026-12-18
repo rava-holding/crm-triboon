@@ -5,7 +5,7 @@ const MARKETPLACE_ROOTS = [
   "azkivam.com", "hojrejo.ir", "homeservize.com", "omdbox.com", "buskool.com", "hoora.com", "divar.ir", "sheypoor.com", "amazon.com", "aliexpress.com",
 ];
 
-const AGGREGATOR_ROOTS = ["babaomdeh.com", "salehabad.org", "salehabad.com", "parscenter.com", "yekboom.com", "iran-tejarat.com", "bartarinmashaghel.com", "eitaa.com", "neshan.org", "karshod.ir", "asnafyab.ir", "namayandehyab.com", "abadis.ir", "meidane.com", "niazpardaz.com", "wikiomde.com", "kojabehtarast.com", "itbazar.com", "avval.ir", "vista.ir", "niazerooz.com"];
+const AGGREGATOR_ROOTS = ["parscenter.com", "yekboom.com", "iran-tejarat.com", "bartarinmashaghel.com", "eitaa.com", "neshan.org", "karshod.ir", "asnafyab.ir", "namayandehyab.com", "abadis.ir", "meidane.com", "niazpardaz.com", "wikiomde.com", "kojabehtarast.com", "itbazar.com", "avval.ir", "vista.ir", "niazerooz.com"];
 
 const REGISTRATION_SERVICE = [/sabtkarimkhan\.com$/i, /^sabt[a-z0-9-]*\./i, /ثبت[- ]?برند/i];
 

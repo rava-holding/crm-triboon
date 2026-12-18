@@ -1,20 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
-import type { CandidateFacts, SeoFacts, OffpageProviderId, OffpageProviderRuns } from "@triboon/shared";
+import type { CandidateFacts, SeoFacts } from "@triboon/shared";
 import type { AppDeps } from "../context";
 import { discoveryCandidates, discoveryJobs } from "../db/schema";
-import { type DomainAuthorityPatch, runAuthorityProvidersBatch } from "../seo-tools/offpage-authority-batch";
+import { runAuthorityProvidersBatch } from "../seo-tools/offpage-authority-batch";
 import { mergeAuthorityIntoFacts, scanStatusAfterOffpageMerge } from "../seo-tools/offpage-orchestrator";
 import { loadSeoToolRegistry } from "../seo-tools/load-registry";
 import { scoreOffpage } from "./offpage-score";
-
-const authorityIds = ["open_pagerank", "ahrefs_dr", "openpagescore"] as const;
-const MAX_ATTEMPTS = 3;
-type Claim = { candidateId: number; domain: string; jobId: number; attempts: number; providers: OffpageProviderRuns | null };
-
-function pendingProviders(runs?: OffpageProviderRuns | null) {
-  return authorityIds.filter(id => runs?.[id]?.state === "retry_pending");
-}
 
 const AUTHORITY_BATCH_SIZE = 20;
 const flushTimers = new WeakMap<AppDeps, ReturnType<typeof setTimeout>>();
@@ -37,7 +29,7 @@ export async function flushDeferredOffpageAuthority(deps: AppDeps): Promise<void
   flushing.set(deps, true);
   try {
     const lease = randomUUID();
-    const rows = await deps.db.execute<Claim>(sql`
+    const rows = await deps.db.execute<{ candidateId: number; domain: string; jobId: number }>(sql`
       with eligible as (
         select c.job_id, min(t.ready_at) oldest
         from offpage_tasks t join discovery_candidates c on c.id=t.candidate_id
@@ -48,51 +40,22 @@ export async function flushDeferredOffpageAuthority(deps: AppDeps): Promise<void
             where d.job_id=c.job_id and d.facts#>>'{seo,authorityPending}' is distinct from 'true')
         order by oldest limit 1
       ), picked as (
-        select t.candidate_id, c.domain, c.job_id, c.facts#>'{seo,offpageProviders}' providers from offpage_tasks t
+        select t.candidate_id, c.domain, c.job_id from offpage_tasks t
         join discovery_candidates c on c.id=t.candidate_id join eligible e on e.job_id=c.job_id
         where t.ready_at<=now() and c.facts#>>'{seo,authorityPending}'='true'
         order by t.ready_at limit ${AUTHORITY_BATCH_SIZE} for update of t skip locked
       )
       update offpage_tasks t set lease=${lease}::uuid, ready_at=now()+interval '5 minutes', attempts=attempts+1
       from picked p where p.candidate_id=t.candidate_id
-      returning t.candidate_id as "candidateId", p.domain, p.job_id as "jobId", t.attempts, p.providers`);
+      returning t.candidate_id as "candidateId", p.domain, p.job_id as "jobId"`);
     if (!rows.length) return;
-    const groups = new Map<string, { ids: OffpageProviderId[]; domains: string[] }>();
-    for (const row of rows) {
-      const ids = row.attempts > 1 ? pendingProviders(row.providers) : [];
-      const key = ids.join(",");
-      const group = groups.get(key) ?? { ids, domains: [] };
-      group.domains.push(row.domain);
-      groups.set(key, group);
-    }
-    const byDomain = new Map<string, DomainAuthorityPatch>();
-    const registry = await loadSeoToolRegistry(deps).catch(() => null);
-    for (const { ids, domains } of groups.values()) {
-      if (!registry) break;
-      try {
-        const batch = await runAuthorityProvidersBatch(deps, domains, registry, undefined, {
-          phase5: true, jobId: rows[0]!.jobId, onlyProviders: ids.length ? ids : undefined,
-        });
-        for (const [domain, patch] of batch.byDomain) byDomain.set(domain, patch);
-      } catch {
-        console.error("Authority batch unavailable", rows[0]!.jobId, ids);
-      }
-    }
+    const registry = await loadSeoToolRegistry(deps);
+    const domains = rows.map((r) => r.domain);
+    const { byDomain } = await runAuthorityProvidersBatch(deps, domains, registry, undefined, { phase5: true, jobId: rows[0]!.jobId });
     for (const row of rows) {
       const patch = byDomain.get(row.domain.toLowerCase().replace(/^www\./, ""))
-        ?? byDomain.get(row.domain) ?? { patch: {}, providers: {} };
-      const prior = row.attempts > 1 ? pendingProviders(row.providers) : [];
-      if (!Object.keys(patch.providers).length) {
-        for (const id of prior.length ? prior : authorityIds) {
-          patch.providers[id] = { state: "retry_pending", message: "پاسخ سرویس دریافت نشد" };
-        }
-      }
-      const pending = pendingProviders(patch.providers);
-      const retry = pending.length > 0 && row.attempts < MAX_ATTEMPTS;
-      const delay = 15 * row.attempts;
-      for (const id of pending) {
-        patch.providers[id] = { ...patch.providers[id], retryCount: row.attempts - 1, state: retry ? "retry_pending" : "failed" };
-      }
+        ?? byDomain.get(row.domain);
+      if (!patch) continue;
       await deps.db.transaction(async (tx) => {
         const [owned] = await tx.execute(sql`select candidate_id from offpage_tasks
           where candidate_id=${row.candidateId} and lease=${lease}::uuid for update`);
@@ -108,19 +71,8 @@ export async function flushDeferredOffpageAuthority(deps: AppDeps): Promise<void
         delete seo.authorityPending;
         const merged = mergeAuthorityIntoFacts(seo, patch);
         const scan = scanStatusAfterOffpageMerge(merged, seo.scan);
-        if (scan) {
-          delete scan.retryAt;
-          if (retry) {
-            scan.status = "queued";
-            scan.retryAt = new Date(Date.now() + delay * 1000).toISOString();
-          }
-        }
         facts.seo = scan ? { ...merged, scan } : merged;
-        if (retry) {
-          facts.seo.authorityPending = true;
-          facts.seo.offpageCompositeScore = null;
-          facts.seoActivityStatus = "queued";
-        } else if (scan) {
+        if (scan) {
           facts.seoActivityStatus = scan.status !== "done" ? "failed"
             : merged.referringHosts || merged.samples?.length ? "completed_with_evidence" : "completed_no_evidence";
         }
@@ -134,9 +86,7 @@ export async function flushDeferredOffpageAuthority(deps: AppDeps): Promise<void
           facts: facts as unknown as Record<string, unknown>,
           ...scores,
         }).where(eq(discoveryCandidates.id, row.candidateId));
-        if (retry) await tx.execute(sql`update offpage_tasks set lease=null,
-          ready_at=now()+${delay} * interval '1 second' where candidate_id=${row.candidateId}`);
-        else await tx.execute(sql`delete from offpage_tasks where candidate_id=${row.candidateId}`);
+        await tx.execute(sql`delete from offpage_tasks where candidate_id=${row.candidateId}`);
       });
     }
     scheduleDeferredOffpageAuthorityFlush(deps);

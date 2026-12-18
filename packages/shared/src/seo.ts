@@ -8,7 +8,7 @@ export const NON_EDITORIAL_HOSTS: readonly string[] = [
   "torob.com", "emalls.ir", "digikala.com", "basalam.com", "divar.ir", "sheypoor.com", "snapp.ir", "zarebin.ir",
   "google.com", "bing.com", "yahoo.com", "duckduckgo.com", "yandex.com", "baidu.com",
   "instagram.com", "facebook.com", "twitter.com", "x.com", "linkedin.com", "pinterest.com", "tiktok.com", "reddit.com",
-  "ble.ir", "t.me", "telegram.me", "wa.me", "whatsapp.com", "eitaa.com", "rubika.ir", "sapp.ir", "bale.ai", "gap.im",
+  "t.me", "telegram.me", "wa.me", "whatsapp.com", "eitaa.com", "rubika.ir", "sapp.ir", "bale.ai", "gap.im",
   "aparat.com", "youtube.com", "youtu.be", "wikipedia.org", "wikimedia.org", "github.com", "archive.org", "web.archive.org",
   "ahrefs.com", "semrush.com", "similarweb.com", "moz.com", "majestic.com", "alexa.com", "whois.com", "who.is",
   "yellowpages.ir", "irantvto.ir", "enamad.ir", "samandehi.ir", "trustseal.enamad.ir", "cloudflare.com",
@@ -58,7 +58,7 @@ export function hasReportageSignal(parts: { title?: string | null; heading?: str
   });
 }
 
-export type SeoMediaType = "news" | "blog" | "magazine" | "directory" | "social" | "unknown";
+export type SeoMediaType = "news" | "blog" | "magazine" | "directory" | "unknown";
 
 /** نوع رسانهٔ لینک‌دهنده از مسیر و عنوان (بدون شبکه؛ فقط برای نمایش/شواهد). */
 export function inferMediaType(url: string, pageTitle = ""): SeoMediaType {
@@ -66,8 +66,7 @@ export function inferMediaType(url: string, pageTitle = ""): SeoMediaType {
   try { path = decodeURIComponent(new URL(url).pathname).toLowerCase(); } catch { path = url.toLowerCase(); }
   const blob = `${path} ${pageTitle}`.toLowerCase();
   try {
-    if (/(^|\.)(?:ble\.ir|instagram\.com|facebook\.com|linkedin\.com|twitter\.com|x\.com|t\.me|eitaa\.com|pinterest\.com)$/.test(new URL(url).hostname)) return "social";
-    if (/(^|\.)(?:jobinja\.ir|iexhibition\.ir|salehabad\.(?:org|com)|babaomdeh\.com|jobvision\.ir|parscenter\.com|avval\.ir|irangaah\.ir|nazarkade\.com)$/.test(new URL(url).hostname)) return "directory";
+    if (/(^|\.)(?:jobvision\.ir|parscenter\.com|avval\.ir|irangaah\.ir|nazarkade\.com)$/.test(new URL(url).hostname)) return "directory";
   } catch { /* relative paths still have useful cues */ }
   if (/\/(websites|directory|listings?|profiles?|tag|tags|category|cat|archive|search|page)\b|فهرست|دایرکتوری/.test(blob)) return "directory";
   if (/\/blog\b|weblog|وبلاگ|blog\./.test(blob)) return "blog";

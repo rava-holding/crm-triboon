@@ -234,8 +234,7 @@ export function DiscoverySupplierCard({
                 <a href={`https://${domain}`} target="_blank" rel="noopener noreferrer"
                   onClick={(e) => e.stopPropagation()}
                   className="hover:underline focus-visible:ring-2">
-                  {domain !== name ? name : ["queued", "running"].includes(web?.seoFacts?.scan?.status ?? "")
-                    ? "در حال شناسایی فروشگاه" : "نام فروشگاه نامشخص"}
+                  {domain === name ? "نام فروشگاه نامشخص" : name}
                 </a>
               ) : name}
             </h3>

@@ -4,7 +4,7 @@ import { OPEN_PAGE_RANK_USD_FLOOR } from "@triboon/shared";
 import type { AppDeps } from "../context";
 import { readSecret } from "../routes/settings";
 import {
-  waitForBudgetReservationComplete,
+  awaitBudgetReservationOrThrowUncertain,
   beginPaidOpenPageRank,
   markBudgetReservationProviderDispatched,
   OPR_BUDGET_RESULT_V,
@@ -35,8 +35,8 @@ function parseOprResponse(body: OprBulkBody): Map<string, number> {
   return out;
 }
 
-function storedFromMap(map: Map<string, number>, httpStatus: number) {
-  return { v: OPR_BUDGET_RESULT_V, ...(httpStatus >= 400 ? { httpStatus } : {}), scores: Object.fromEntries(map) };
+function storedFromMap(map: Map<string, number>) {
+  return { v: OPR_BUDGET_RESULT_V, scores: Object.fromEntries(map) };
 }
 
 type OprRun = {
@@ -52,13 +52,7 @@ export async function openPageRankGated(
   signal?: AbortSignal,
   jobId?: number | null,
 ): Promise<Map<string, number>> {
-  const result = await runOpenPageRank(deps, domains, signal, jobId);
-  if (result.via === "error" || result.via === "skipped" ||
-      (result.httpStatus != null && result.httpStatus >= 400)) {
-    // A held reservation cannot safely be dispatched again.
-    throw new Error("پاسخ معتبر اعتبار دامنه دریافت نشد" + (result.httpStatus ? " (" + result.httpStatus + ")" : ""));
-  }
-  return result.scores;
+  return (await runOpenPageRank(deps, domains, signal, jobId)).scores;
 }
 
 /**
@@ -95,15 +89,13 @@ async function runOpenPageRank(
   if (!apiKey || !uniq.length) return empty("none");
 
   const lease = await beginPaidOpenPageRank(deps, { jobId, domains: uniq, idempotencyKey });
-  if (lease.cachedResult) return { scores: openPageRankScoresToMap(lease.cachedResult), httpStatus: lease.cachedResult.httpStatus ?? null, via: "cache" };
+  if (lease.cachedResult) return { scores: openPageRankScoresToMap(lease.cachedResult), httpStatus: null, via: "cache" };
 
   if (lease.inProgressDuplicate) {
     try {
-      // Another worker already dispatched this batch. Wait for its result without
-      // claiming a new lease or interpreting an in-flight call as missing data.
-      const raw = await waitForBudgetReservationComplete(deps, lease.idempotencyKey, { timeoutMs: 5000, pollMs: 100 });
+      const raw = await awaitBudgetReservationOrThrowUncertain(deps, lease.idempotencyKey);
       const parsed = parseStoredOpenPageRankResult(raw);
-      if (parsed) return { scores: openPageRankScoresToMap(parsed), httpStatus: parsed.httpStatus ?? null, via: "cache" };
+      if (parsed) return { scores: openPageRankScoresToMap(parsed), httpStatus: null, via: "cache" };
     } catch {
       return empty("error");
     }
@@ -122,16 +114,16 @@ async function runOpenPageRank(
   try {
     dispatched = await markBudgetReservationProviderDispatched(deps, lease.idempotencyKey, lease.leaseToken);
     if (!dispatched) {
-      const raw = await waitForBudgetReservationComplete(deps, lease.idempotencyKey, { timeoutMs: 5000, pollMs: 100 });
+      const raw = await awaitBudgetReservationOrThrowUncertain(deps, lease.idempotencyKey, { timeoutMs: 5000 });
       const parsed = parseStoredOpenPageRankResult(raw);
       return parsed
-        ? { scores: openPageRankScoresToMap(parsed), httpStatus: parsed.httpStatus ?? null, via: "cache" }
+        ? { scores: openPageRankScoresToMap(parsed), httpStatus: null, via: "cache" }
         : empty("skipped");
     }
     const live = await requestOpenPageRank(apiKey, uniq, signal);
     if (live.status === 429) slowOffpage(deps);
     const scores = live.ok ? live.scores : new Map();
-    await lease.finalize(OPEN_PAGE_RANK_USD_FLOOR, storedFromMap(scores, live.status));
+    await lease.finalize(OPEN_PAGE_RANK_USD_FLOOR, storedFromMap(scores));
     return { scores, httpStatus: live.status, via: "live" };
   } catch {
     if (!dispatched) await lease.release().catch(() => undefined);

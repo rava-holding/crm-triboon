@@ -12,8 +12,6 @@ vi.mock("../routes/settings", () => ({
 vi.mock("./search-usage", () => ({ recordSearch: vi.fn(async () => undefined) }));
 
 const hubMock = vi.hoisted(() => ({
-  wait: vi.fn(),
-  replay: vi.fn(() => false),
   markDispatched: vi.fn(async () => true),
   assertPaid: vi.fn(async () => ({
     key: "provider|k",
@@ -27,8 +25,8 @@ vi.mock("./paid-budget-hub", () => ({
   assertPaidWebSearchAllowed: hubMock.assertPaid,
   loadPaidBudgetPolicy: vi.fn(async () => ({})),
   isBudgetReserveOwner: () => true,
-  reserveAcquireReplay: hubMock.replay,
-  waitForBudgetReservationComplete: hubMock.wait,
+  reserveAcquireReplay: () => false,
+  waitForBudgetReservationComplete: vi.fn(),
   markBudgetReservationProviderDispatched: hubMock.markDispatched,
   finalizeBudgetReservation: vi.fn(),
   releaseBudgetReservation: vi.fn(),
@@ -42,19 +40,6 @@ describe("rawWebSearch 5xx after dispatch", () => {
     hubMock.assertPaid.mockClear();
   });
   afterEach(() => vi.unstubAllGlobals());
-
-  it("does not poll or dispatch a reconciliation hold again", async () => {
-    hubMock.replay.mockReturnValueOnce(true);
-    hubMock.assertPaid.mockResolvedValueOnce({
-      key: "provider|held", reserveUsd: 0.001, ledger: true,
-      acquire: { kind: "duplicate", state: "in_progress", resultJson: { reconciliation: true } },
-    } as unknown as Awaited<ReturnType<typeof hubMock.assertPaid>>);
-    await expect(rawWebSearch({ db: {} } as AppDeps, "held", undefined, { jobId: 1 }))
-      .rejects.toMatchObject({ searchReservationHeld: true, retryable: false });
-    expect(hubMock.wait).not.toHaveBeenCalled();
-    expect(hubMock.markDispatched).not.toHaveBeenCalled();
-    expect(fetch).not.toHaveBeenCalled();
-  });
 
   it("does not acquire a second reservation key after provider dispatch", async () => {
     const deps = { db: {} } as AppDeps;
