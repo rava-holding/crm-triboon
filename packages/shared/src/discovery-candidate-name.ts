@@ -20,7 +20,8 @@ export function supplierBrand(name: string, domain: string, title?: string | nul
   if (/^(?:www\.)?anargift\.com$/i.test(domain)) return "انار گیفت";
   if (/^(?:www\.)?subgame\.ir$/i.test(domain) && name === domain) return "ساب‌گیم";
   const clean = (x: string) => x.normalize("NFKC").replace(/[【】«»]/g, "").trim();
-  const valid = (x: string) => x.length >= 2 && x.length <= 42 && x.split(/\s+/).length <= 5 &&
+  const valid = (x: string) =>
+    !/^(?:مقایسه و انتخاب آسان|(?:تولید کننده )?یخچال(?: صنعتی| فروشگاهی)?|(?:فروردین|اردیبهشت|خرداد|تیر|مرداد|شهریور|مهر|آبان|آذر|دی|بهمن|اسفند) [۰-۹0-9]{4})$/.test(x.replace(/[‌\s]+/g, " ")) && x.length >= 2 && x.length <= 42 && x.split(/\s+/).length <= 5 &&
     !/خرید|قیمت|فروش |آموزش|تحویل|راهنما|کاربرد|چیست|دانلود|ارزان|https?:|[?!؟]|\p{Extended_Pictographic}/u.test(x);
   const host = domain.replace(/^www\./i, "");
   const queries = new Set(
@@ -46,4 +47,13 @@ export function supplierBrand(name: string, domain: string, title?: string | nul
     if (brand) return brand;
   }
   return domain;
+}
+
+/** Only demote explicit editorial or comparison results. Never infer a seller from price alone. */
+export function discoverySourceRole(name: string, evidence?: string | null) {
+  const title = (name + " " + (evidence ?? "")).replace(/[‌\s]+/g, " ").replace(/ي/g, "ی");
+  if (/افزودن به سبد|ثبت سفارش|فروش مستقیم|فروشگاه اینترنتی|تولید کننده|وارد کننده|پخش عمده/.test(title)) return "supplier";
+  if (/مقایسه قیمت|مقایسه و انتخاب|لیست فروشندگان|فهرست فروشندگان|فروشندگان و قیمت|دایرکتوری/.test(title)) return "directory";
+  if (/نقد و بررسی|بررسی ارزش خرید|آخرین اخبار|پایگاه خبری|خبرگزاری|راهنمای خرید|تحریریه/.test(title)) return "editorial";
+  return "unknown";
 }

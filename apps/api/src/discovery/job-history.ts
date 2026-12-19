@@ -11,7 +11,7 @@ export type DiscoveryJobsContext = {
 
 // Enrichment jobs share the queue but never define a discovery run or its origins.
 export function discoveryRunsForRequest(requestId: number) {
-  return and(eq(discoveryJobs.requestId, requestId), ne(discoveryJobs.kind, "candidate_enrichment"));
+  return and(eq(discoveryJobs.requestId, requestId), ne(discoveryJobs.kind, "candidate_enrichment"), ne(discoveryJobs.kind, "catalog"));
 }
 
 export async function loadDiscoveryJobsContext(db: Db, requestId: number, limit = 25): Promise<DiscoveryJobsContext> {

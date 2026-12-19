@@ -1,3 +1,4 @@
+import { isRelatedListing } from "./product-intent";
 import { bestTextMatch, discoveryDomainQualityReason, discoveryRejectReasonFa, normalizeFa, type CandidateFacts, type SupplierDataSource, type SupplierEvidenceReview } from "@triboon/shared";
 import type { NeedContext } from "../scoring/need";
 import type { RawCandidate } from "../scoring/rank";
@@ -74,8 +75,8 @@ export function assessSupplierEvidence(raw: RawCandidate, facts: CandidateFacts,
     return { status: "needs_review", documentedNotes: [discoveryRejectReasonFa(quality)], inferredNotes: [], hardReject: true };
   }
   const terms = needTerms(need);
-  const inEvidence = raw.evidence?.length ? keywordHitsIn(raw.evidence.join(" "), terms) : false;
-  const inSite = raw.siteText ? keywordHitsIn(raw.siteText, terms) : false;
+  const inEvidence = raw.evidence?.length ? raw.evidence.some(e => isRelatedListing(need.title, e.replace(/^«[^»]+»: */, ""))) : false;
+  const inSite = raw.siteText ? isRelatedListing(need.title, raw.siteText) : false;
   const inCtx = facts.contextText ? keywordHitsIn(facts.contextText, terms) : false;
   const kw = inEvidence || inSite || inCtx;
   const contact = contactHints(raw.siteText ?? facts.siteText);

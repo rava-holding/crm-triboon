@@ -39,3 +39,10 @@ describe("extractLinkEvidenceFromMain", () => {
     expect(ev.advertorialKind).toBe("probable");
   });
 });
+it("treats a /pr/ URL as a clue only and requires a real target", () => {
+  const page = { mainHtml: "", pageUrl: "https://zoomit.ir/pr/example/", targetDomain: "shop.ir", strictPageSignals: true };
+  const links = [{ href:"https://shop.ir/product", label:"محصول", rel:null }];
+  expect(extractLinkEvidenceFromMain({ ...page, links: [] }).linked).toBe(false);
+  expect(extractLinkEvidenceFromMain({ ...page, links })).toMatchObject({ reportage:false, advertorialKind:"probable" });
+  expect(extractLinkEvidenceFromMain({ ...page, links, articleText:"رپورتاژ آگهی" }).reportage).toBe(true);
+});

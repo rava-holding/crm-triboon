@@ -1,4 +1,8 @@
+import { scoreOffpage } from "./offpage-score";
+import { kickOffpage } from "./offpage-worker";
 import { resolveStorefrontNames } from "./storefront";
+import { createOfferVerifier } from "./offer-verification";
+import { uniqueWebQueries } from "./query-phrases";
 import { relevantOffer } from "./commercial";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import type { AppDeps } from "../context";
@@ -8,7 +12,7 @@ import { readSetting } from "../routes/settings";
 import { searchWeb, hitsToShops, discoveryWebSearchSupportsPagination, isSearchCreditExhaustedError } from "./websearch";
 import { reachSearchGated } from "./reach-gated";
 import { isForeignDomain, isMarketplace, searchEmalls, searchGenericPage, searchTorob, type FoundShop } from "./sources";
-import { catalogKey, supplierBrand, aiCriteria, applyOverrides, discoveryEnrichPoolCap, discoveryInsightsTargetCap, discoveryRunPledgeBullets, discoverySeoCheckTopForScoring, discoverySeoStageBudgetMs, discoverySeoStageOutcome, emptyDiscoveryRejectStats, formatDiscoverySeoStageDetail, isSmartDiscoveryAnalysisMode, needsSiteText, normalizeDiscoveryCandidateName, parseSeoDiscoveryScoreWeights, prioritizeForSupplementalAnalysis, resolveDiscoverySeoSupplementFlags, resolveJobBudgetCapUsd, discoveryAllowsAutomaticSeo, sanitizeConfig, scoreCandidate, SCORING_ENGINE_VERSION, SEO_DISCOVERY_WEIGHT_SETTING_KEY, SEO_INSIGHT_TRACKS, stampScoringV3DiscoveryRun, effectiveSeoDiscoveryWeights, shouldRejectDiscoveryCandidate, type DiscoveryAnalysisExecution, type DiscoveryRejectStats, type DiscoverySeoPassSnapshot, type ScoringOverrides, type SeoInsightTrackId, faNum, formatJobSearchCredits } from "@triboon/shared";
+import { catalogKey, supplierBrand, aiCriteria, applyOverrides, discoveryEnrichPoolCap, discoveryInsightsTargetCap, discoveryOffpageInlineTargetRatio, discoveryOffpageInlineWaitMs, discoveryRunPledgeBullets, discoverySeoCheckTopForScoring, discoverySeoStageBudgetMs, discoverySeoStageOutcome, emptyDiscoveryRejectStats, formatDiscoverySeoStageDetail, isSmartDiscoveryAnalysisMode, needsSiteText, normalizeDiscoveryCandidateName, offpageSummary, parseSeoDiscoveryScoreWeights, prioritizeForSupplementalAnalysis, resolveDiscoverySeoSupplementFlags, resolveJobBudgetCapUsd, discoveryAllowsAutomaticSeo, sanitizeConfig, scoreCandidate, SCORING_ENGINE_VERSION, SEO_DISCOVERY_WEIGHT_SETTING_KEY, SEO_INSIGHT_TRACKS, stampScoringV3DiscoveryRun, effectiveSeoDiscoveryWeights, shouldRejectDiscoveryCandidate, type DiscoveryAnalysisExecution, type DiscoveryRejectStats, type DiscoverySeoPassSnapshot, type ScoringOverrides, type SeoInsightTrackId, faNum, formatJobSearchCredits } from "@triboon/shared";
 import { attachScoreEngineV3ForRanked, isScoringEngineV3Enabled } from "../scoring/attach-score-engine-v3";
 import { loadProfile } from "../scoring/profiles";
 import { aiConfig, queryModelOverride } from "../ai/llm";
@@ -199,6 +203,7 @@ export type { DiscoveryJob };
 export function startDiscoveryWorker(deps: AppDeps, pollMs = 5_000): () => void {
   if (process.env.DISCOVERY_WORKER === "0") return () => undefined;
   const timer = setInterval(() => {
+    kickOffpage(deps);
     void reclaimStaleJobs(deps.db)
       .then(() => workOnce(deps))
       .then(() => import("./candidate-enrichment/runner").then((m) => m.reclaimStaleEnrichmentJobs(deps.db).then(() => m.kickEnrichmentWorker(deps))))
@@ -475,6 +480,7 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
     const capLeft = complementCap - ephemeralQueries.length;
     if (capLeft <= 0) return false;
     try {
+      complementGenerated = true;
       const plan = await suggestQueries(deps, requestId, req, { mode: "complement", existing: userQueries, jobId, need: jobNeed });
       const added = plan.added?.length
         ? plan.added
@@ -488,7 +494,6 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
       const slice = cleanQueries(added, capLeft).slice(0, capLeft);
       if (!slice.length) return false;
       ephemeralQueries.push(...slice);
-      complementGenerated = true;
       for (const p of slice) {
         if (!phraseYields.has(p)) phraseYields.set(p, initPhraseYields([p], new Set([p])).get(p)!);
       }
@@ -530,9 +535,13 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   const products = src.products ?? Number(await readSetting(db, "discovery.torobProducts"));
   const shopsPerProduct = src.shopsPerProduct ?? Number(await readSetting(db, "discovery.shopsPerProduct"));
   const knownDomains = await loadKnownDomainsForRequest(db, requestId);
-  if (knownDomains.length > 0 && complementCap > 0 && !signal.aborted) {
+  const smartMode = isSmartDiscoveryAnalysisMode(cfg.discoveryRun?.analysisMode ?? cfg.discoveryRun?.analysisExecution?.mode);
+  if (!smartMode && knownDomains.length > 0 && complementCap > 0 && !signal.aborted) {
     await runComplementOnce("کشف مجدد");
   }
+  // Keep the search text stable across pages. Negative site operators can
+  // suppress relevant results. qualify() filters known and hidden domains locally.
+  const localExcludes = smartMode && needProfile !== "service";
   const runQueries = cleanQueries([...userQueries, ...ephemeralQueries]);
   if (ephemeralQueries.length) {
     log(`جست‌وجوی این اجرا: ${faNum(userQueries.length)} عبارت ذخیره‌شده + ${faNum(ephemeralQueries.length)} مکمل موقت`);
@@ -540,11 +549,11 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
     for (const p of runQueries) phraseYields.set(p, initPhraseYields([p], new Set(ephemeralQueries.includes(p) ? [p] : [])).get(p)!);
   }
   // عبارت‌های جست‌وجوی وب: خود نیاز + مکمل موقت + عبارت‌های اضافهٔ پروفایل
-  const webQueries = [...runQueries, ...cfg.extraQueries.map((t) => fillQuery(t, query)).filter(Boolean)];
+  const webQueries = uniqueWebQueries([...runQueries, ...cfg.extraQueries.map((t) => fillQuery(t, query)).filter(Boolean)], needProfile);
   const extra = String(await readSetting(db, "discovery.extraSearchUrl") ?? "").trim();
   const marketplaceQs = pickMarketplaceQueries(userQueries, req, MARKETPLACE_QUERIES);
   const aiQueries = pickAiSearchQueries(runQueries);
-  markMainSearchTried(phraseYields, aiQueries);
+  markMainSearchTried(phraseYields, [...(src.google ? webQueries : []), ...(src.ai ? aiQueries : [])]);
   const reachEnabled = !!(await readSetting(db, "reach.enabled"));
   const usagePlan = buildQueryUsagePlan(runQueries, webQueries, req, {
     torob: !!src.torob, emalls: !!(src.emalls && (await readSetting(db, "discovery.emallsEnabled"))), google: !!src.google, reach: !!(src.web && reachEnabled), ai: !!(src.ai && src.aiModels.length),
@@ -566,7 +575,7 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
     key: `ai:${m}`, group: "ai", label: `هوش مصنوعی «${m}»`, timeoutMs: null,
     run: (sig, onCost) => searchWithAiModel(deps, m, aiNeed!, aiQueries, requestId, log, {
       signal: sig, jobId, onCost, webResults: src.webResults, resultTarget: Math.max(saveTarget, 1),
-      knownDomains, onPhrase: trackAiPhrase, onShops: (shops) => showLive(shops, `ai:${m}`),
+      knownDomains, onPhrase: trackAiPhrase, onShops: (shops) => { if (!verifyOffers) showLive(shops, `ai:${m}`); },
     }),
   });
   if (src.torob) tasks.push({ key: "torob", group: "torob", label: "ترب", timeoutMs: sourceDeadlineMs(), run: async (sig) => {
@@ -587,18 +596,27 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   } });
   if (src.google) tasks.push({ key: "google", group: "google", label: "گوگل", timeoutMs: sourceDeadlineMs(), run: async (sig) => {
     const out: FoundShop[] = [];
-    await mapPool(3, webQueries, async (q) => {
-      if (sig.aborted) throw sig.reason;
+    const checks: Promise<FoundShop[]>[] = [];
+    await mapPool(smartMode ? 5 : 3, webQueries, async (q) => {
+      if (sig.aborted) return;
       try {
-        const hits = await searchWeb(deps, q, log, sig, { requestId, jobId, excludeDomains: knownDomains, searchText: formatGoogleSearchPhrase(q, needProfile), searchDedupe });
+        const hits = await searchWeb(deps, q, log, sig, { requestId, jobId, excludeDomains: localExcludes ? [] : knownDomains, searchText: formatGoogleSearchPhrase(q, needProfile), searchDedupe });
         hits.forEach((x, i) => { x.rank = i; });
         out.push(...hits);
+        if (verifyOffers) {
+          checks.push(verifyOffers(hits.filter(h => !previousDomains.has(h.domain)), shop => showLive([shop], "google")));
+        }
         noteRaw(hits.length);
-        showLive(hits, "google");
+        if (!verifyOffers) showLive(hits, "google");
       }
-      catch (e) { if (sig.aborted) throw sig.reason; log(`گوگل «${q}»: ${e instanceof Error ? e.message : "خطا"}`); }
+      catch (e) { if (sig.aborted) return; log(`گوگل «${q}»: ${e instanceof Error ? e.message : "خطا"}`); }
     });
-    return out;
+    const verified = (await Promise.all(checks)).flat();
+    if (verifyOffers) log(`گوگل · شاهد عرضه در ${faNum(new Set(verified.map(s => s.domain)).size)} دامنه از ${faNum(new Set(out.map(s => s.domain)).size)} دامنه`);
+    // Keep successful phrases on a source deadline. A cancelled job still aborts.
+    if (signal.aborted || (sig.aborted && !out.length)) throw sig.reason;
+    if (sig.aborted) log(`مهلت گوگل تمام شد؛ ${faNum(out.length)} نتیجهٔ دریافت‌شده بررسی می‌شود`);
+    return verifyOffers ? verified : out;
   } });
   if (src.web && reachEnabled) tasks.push({ key: "web", group: "web", label: "جست‌وجوی وب", timeoutMs: sourceDeadlineMs(), run: async (sig) => {
     const out: FoundShop[] = [];
@@ -648,10 +666,19 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   tracker.step("search", 0, tasks.length, "جست‌وجوی سایت‌های مرتبط با نیاز");
   let searchDone = 0;
   /** پس از پایان هر منبع: پیشرفت، شمار یافته‌ها و چند فروشگاه برای تیکر زنده */
-  const smartMode = isSmartDiscoveryAnalysisMode(cfg.discoveryRun?.analysisMode ?? cfg.discoveryRun?.analysisExecution?.mode);
+
   const previousDomains = new Set(knownDomains);
+  const verifyOffers = smartMode && needProfile !== "service" ? createOfferVerifier(title, signal) : null;
+  const qualify = async (shops: FoundShop[], known = previousDomains) => {
+    if (!verifyOffers) return shops;
+    const fresh = shops.filter(s => !known.has(s.domain));
+    const verified = await verifyOffers(fresh);
+    checkpoint();
+    if (fresh.length) log(`شاهد عرضهٔ کالا در ${faNum(new Set(verified.map(s => s.domain)).size)} دامنه از ${faNum(new Set(fresh.map(s => s.domain)).size)} دامنه پیدا شد`);
+    return verified;
+  };
   const eligibleSearchResult = (s: FoundShop) => !previousDomains.has(s.domain)
-    && (!smartMode || !s.pageUrl || relevantOffer(title, s.evidence, s.pageUrl, s.snippet))
+    && (!smartMode || verifyOffers != null || !s.pageUrl || relevantOffer(title, s.evidence, s.pageUrl, s.snippet))
     && !isMarketplace(s.domain) && !isForeignDomain(s.domain) && !shouldRejectDiscoveryCandidate(s.domain, s.evidence);
   const liveSeen = new Set<string>();
   /** فروشگاه‌هایی که تازه رسیده‌اند: هم به شمارنده و هم به تیکر زنده؛ هر دامنه فقط یک بار شمرده می‌شود */
@@ -685,17 +712,19 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   const outcomes = new Map<string, string | null>();
   const runTask = async (t: SourceTask): Promise<FoundShop[]> => {
     const saved = checkpointed[t.key];
-    if (saved) { outcomes.set(t.key, null); log(`${t.label}: نتیجهٔ اجرای قبلی استفاده شد (${faNum(saved.found.length)} فروشگاه)`); await tick(t, saved.found); return saved.found; }
+    if (saved) { outcomes.set(t.key, null); log(`${t.label}: نتیجهٔ اجرای قبلی استفاده شد (${faNum(saved.found.length)} فروشگاه)`); const verified = await qualify(saved.found); await tick(t, verified); return verified; }
     const t0 = Date.now();
-    // AI owns its phrase deadlines so completed hits survive a slow sibling.
-    const sig = t.timeoutMs == null ? signal : AbortSignal.any([signal, AbortSignal.timeout(t.timeoutMs)]);
+    // Keep an auxiliary model from holding verified Google results for minutes.
+    const supplementalAi = smartMode && t.group === "ai" && src.google;
+    const timeout = supplementalAi ? (liveSeen.size ? 12_000 : 25_000) : t.timeoutMs;
+    const sig = timeout == null ? signal : AbortSignal.any([signal, AbortSignal.timeout(timeout)]);
     let found: FoundShop[] = [], error: string | null = null, cost = 0;
     // خودِ منبع اگر وسط مهلت نتیجهٔ آماده‌شده داشته باشد آن را برمی‌گرداند؛ race با abort همان نتیجه را دور می‌ریخت
     const runP = t.run(sig, (usd) => { cost += usd; });
-    try { found = await runP; }
+    try { found = t.key === "google" ? await runP : await qualify(await runP); }
     catch (e) {
       if (signal.aborted) throw signal.reason; // لغو یا مهلت کلِ کشف
-      error = sig.aborted && t.timeoutMs != null ? `مهلت منبع تمام شد (${faNum(Math.round(t.timeoutMs / 1000))} ثانیه)` : e instanceof Error ? e.message : "خطا";
+      error = sig.aborted && timeout != null ? `مهلت منبع تمام شد (${faNum(Math.round(timeout / 1000))} ثانیه)` : e instanceof Error ? e.message : "خطا";
       log(`${t.label}: ${error}`);
     }
     if (signal.aborted) throw signal.reason;
@@ -721,12 +750,12 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   checkpoint();
   const googleLive = src.google && outcomes.get("google") === null;
   let runAiTasks = aiTasksList.length > 0;
-  if (pipelineV2 && runAiTasks && src.google) {
+  if ((pipelineV2 || smartMode) && runAiTasks && src.google) {
     // Include resumed Google results. A repeated or filtered host cannot help fill the quota.
     const googleDomains = new Set(found
       .filter((s) => (s.source === "google" || s.source === "serpapi") && eligibleSearchResult(s))
       .map((s) => s.domain));
-    if (shouldSkipAiSearchForQuota({
+    if ((smartMode && googleDomains.size >= saveTarget) || shouldSkipAiSearchForQuota({
       saveTarget,
       googleTaskOk: outcomes.get("google") === null,
       googleUniqueDomains: googleDomains.size,
@@ -796,13 +825,13 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   const byDomain = new Map<string, RawCandidate>();
   let marketplaces = 0, foreign = 0;
   for (const s of found) {
-    if (smartMode && s.pageUrl && !relevantOffer(title, s.evidence, s.pageUrl, s.snippet)) continue;
+    if (smartMode && !verifyOffers && s.pageUrl && !relevantOffer(title, s.evidence, s.pageUrl, s.snippet)) continue;
     if (isMarketplace(s.domain) || shouldRejectDiscoveryCandidate(s.domain, s.evidence)) { marketplaces++; runStats.reject.marketplace++; continue; }
     if (isForeignDomain(s.domain)) { foreign++; runStats.reject.foreign++; continue; }
     // «رتبه در نتایج» فقط از گوگل؛ ترتیب فروشگاه‌ها در ترب/ایمالز/هوش مصنوعی رتبهٔ جست‌وجو نیست
     const rank: number | null = (s.source === "google" || s.source === "serpapi") && s.rank != null ? s.rank : null;
     const cur = byDomain.get(s.domain);
-    const by = (s.queries ?? []).map((query) => ({ source: s.source, query, title: s.evidence?.slice(0, 200), url: s.pageUrl, rank: rank == null ? undefined : rank + 1 }));
+    const by = (s.queries?.length ? s.queries : [title]).map((query) => ({ source: s.source, query, title: s.evidence?.slice(0, 200), url: s.pageUrl, rank: rank == null ? undefined : rank + 1 }));
     const displayName = normalizeDiscoveryCandidateName(s.name, s.domain);
     if (!cur) byDomain.set(s.domain, { name: displayName, domain: s.domain, city: s.city, sources: [s.source], rank, evidence: s.evidence ? [s.evidence] : [], foundBy: by });
     else {
@@ -953,7 +982,7 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
       });
       const counts = { total: r.total, ok: r.ok, budgetSkipped: r.budgetSkipped, failedCount: r.failed.length };
       const seoOutcome = discoverySeoStageOutcome(counts);
-      const why = [...new Set(r.failed.map((f) => f.reason))].join("؛ ");
+      const why = [...new Set(r.failed.map(f => f.reason))].join("؛ ");
       lastDiscoverySeoPass = { at: new Date().toISOString(), ...counts };
       const seoDetail = formatDiscoverySeoStageDetail({
         ...counts,
@@ -1022,11 +1051,17 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
     const slice = list.slice(0, Math.min(cap, remaining));
     if (!slice.length) return { saved: 0, conflicts: 0, inserted: [] };
     try {
-      const rows = await db.insert(discoveryCandidates).values(slice.map(({ raw, score, reason, breakdown, facts: f }) => ({
+      const rows = await db.transaction(async tx => {
+      const created = await tx.insert(discoveryCandidates).values(slice.map(({ raw, score, reason, breakdown, facts: f }) => ({
         jobId, requestId, name: supplierBrand(raw.name, raw.domain, raw.evidence[0]), domain: raw.domain, city: raw.city ?? null, source: raw.sources.join("+"), evidence: raw.evidence[0]?.slice(0, 300) ?? null,
-        score, aiReason: reason, breakdown, facts: { ...f, evaluationInitial: { score, breakdown, at: new Date().toISOString() }, siteText: f.siteText ? f.siteText.slice(0, 12000) : null } as unknown as Record<string, unknown>,
+        score, aiReason: reason, breakdown, facts: { ...f, ...(smartMode ? { seo: { ...f.seo, scan: { status: "queued", deep: false } } } : {}), evaluationInitial: { score, breakdown, at: new Date().toISOString() }, siteText: f.siteText ? f.siteText.slice(0, 12000) : null } as unknown as Record<string, unknown>,
         existingSupplierId: raw.existingSupplierId ?? null,
-      }))).onConflictDoNothing().returning({ domain: discoveryCandidates.domain, name: discoveryCandidates.name });
+      }))).onConflictDoNothing().returning({ id: discoveryCandidates.id, domain: discoveryCandidates.domain, name: discoveryCandidates.name });
+      if (smartMode && created.length) await tx.execute(sql`insert into offpage_tasks(candidate_id)
+        values ${sql.join(created.map(r => sql`(${r.id})`),sql`,`)}`);
+      return created;
+      });
+      if (smartMode && rows.length) kickOffpage(deps);
       const accepted = new Map(rows.map((r) => [r.domain, r]));
       const inserted = slice.filter(({ raw }) => accepted.has(raw.domain));
       if (rows.length) {
@@ -1076,24 +1111,31 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
 
   const refreshSavedRows = async (list: ReturnType<typeof rankAll>, cap: number) => {
     for (const t of list.slice(0, cap)) {
-      const [existing] = await db.select({ facts: discoveryCandidates.facts }).from(discoveryCandidates)
-        .where(and(eq(discoveryCandidates.jobId, jobId), eq(discoveryCandidates.domain, t.raw.domain)));
-      const incoming = {
-        ...t.facts,
-        siteText: t.facts.siteText ? t.facts.siteText.slice(0, 12000) : null,
-        seoNote: t.raw.seoNote ?? t.facts.seoNote ?? null,
-        seoActivityStatus: t.raw.seoActivityStatus ?? t.facts.seoActivityStatus ?? undefined,
-        seo: t.raw.seo ?? t.facts.seo ?? undefined,
-        discoverySeoPass: lastDiscoverySeoPass ?? (t.facts as { discoverySeoPass?: DiscoverySeoPassSnapshot }).discoverySeoPass ?? undefined,
-      } as Record<string, unknown>;
-      const facts = mergeDiscoveryRankedFactsForDbRefresh((existing?.facts ?? null) as Record<string, unknown> | null, incoming);
-      await db.update(discoveryCandidates).set({
-        name: supplierBrand(t.raw.name, t.raw.domain, t.raw.evidence[0]),
-        score: t.score,
-        aiReason: t.reason,
-        breakdown: t.breakdown,
-        facts: facts as unknown as Record<string, unknown>,
-      }).where(and(eq(discoveryCandidates.jobId, jobId), eq(discoveryCandidates.domain, t.raw.domain)));
+      await db.transaction(async tx => {
+        const [existing] = await tx.select({ facts: discoveryCandidates.facts }).from(discoveryCandidates)
+          .where(and(eq(discoveryCandidates.jobId, jobId), eq(discoveryCandidates.domain, t.raw.domain))).for("update");
+        const incoming = {
+          ...t.facts,
+          siteText: t.facts.siteText ? t.facts.siteText.slice(0, 12000) : null,
+          seoNote: t.raw.seoNote ?? t.facts.seoNote ?? null,
+          seoActivityStatus: t.raw.seoActivityStatus ?? t.facts.seoActivityStatus ?? undefined,
+          seo: t.raw.seo ?? t.facts.seo ?? undefined,
+          discoverySeoPass: lastDiscoverySeoPass ?? (t.facts as { discoverySeoPass?: DiscoverySeoPassSnapshot }).discoverySeoPass ?? undefined,
+        } as Record<string, unknown>;
+        const facts = mergeDiscoveryRankedFactsForDbRefresh((existing?.facts ?? null) as Record<string, unknown> | null, incoming);
+        if (!existing) return;
+        if (smartMode) {
+          for (const key of ["seo", "seoNote", "seoActivityStatus"]) facts[key] = existing.facts?.[key];
+        }
+        const updated = smartMode ? scoreOffpage(facts as unknown as import("@triboon/shared").CandidateFacts, cfg) : undefined;
+        await tx.update(discoveryCandidates).set({
+          name: supplierBrand(t.raw.name, t.raw.domain, t.raw.evidence[0]),
+          score: updated?.score ?? t.score,
+          aiReason: updated?.aiReason ?? t.reason,
+          breakdown: updated?.breakdown ?? t.breakdown,
+          facts,
+        }).where(and(eq(discoveryCandidates.jobId, jobId), eq(discoveryCandidates.domain, t.raw.domain)));
+      });
     }
   };
 
@@ -1197,26 +1239,6 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
           const i = fresh.indexOf(t.raw);
           if (i >= 0) applyPhase3Facts(t.raw, t.facts, jobNeed, { labels: phase3Labels, check: phase3Check });
         });
-      }
-      const finals = ranked.slice(0, saveTarget);
-      if (!(await overBudget()) && finals.length) {
-        const scored = await attachAiAnswers(deps, cfg, jobNeed, finals.map((t) => t.raw), log, requestId, {
-          jobId, signal, model: job.runModels?.scoring, maxStores: finals.length,
-          wallMs: discoveryScoreWallMs(finals.length),
-          onProgress: (done, total) => tracker.step("score", done, total, askLabel),
-        });
-        if (scored) aiScored = true;
-        else if (aiCriteria(cfg).length) log("هشدار: امتیازدهی هوشمند برای فینالیست‌ها کامل نشد");
-        restampLocal(finals);
-        for (const f of finals) {
-          const idx = ranked.findIndex((r) => r.raw.domain === f.raw.domain);
-          if (idx >= 0) ranked[idx] = f;
-        }
-        ranked = sortRankedForFinalistAdmission(ranked.filter((t) => !t.excluded), phase4TieBreak);
-        const phase2Scoring = (await readSetting(db, "discovery.seoInsightsPhase2")) === true;
-        if (await isScoringEngineV3Enabled(deps, cfg)) {
-          await attachScoreEngineV3ForRanked(deps, requestId, ranked.slice(0, saveTarget), cfg, { includeLegacyPhase2: phase2Scoring }).catch(() => undefined);
-        }
       }
     } catch (e) {
       log(`مسیر کشف هوشمند: ${e instanceof Error ? e.message : "خطا"}؛ با امتیاز موجود ادامه می‌یابد`);
@@ -1342,6 +1364,7 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   const dropped = fresh.length - ranked.length;
   if (dropped > 0) log(`${faNum(dropped)} کاندید طبق فیلترهای پروفایل (حداقل امتیاز ${faNum(cfg.minScore)}، شرط‌های الزامی، فهرست حذف) کنار گذاشته شد`);
 
+  const supplementalFinalists: typeof ranked = [];
   const ingestSupplementRaws = async (supplementRaws: RawCandidate[], label: string): Promise<number> => {
     if (!supplementRaws.length) return 0;
     runStats.rawHits += supplementRaws.length;
@@ -1359,15 +1382,13 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
     const supRanked = await qualifyWebBatch(deps, {
       raws: supplementRaws, cfg, requestId, jobId, job, signal, log, buildOpts, rankOpts,
       phase3Labels, phase3Check, phase3WeakFirst, overBudget, maxPre, jobNeed, searchDedupe,
-      deferDiscoveryScore: pipelineV2,
+      deferDiscoveryScore: smartMode || pipelineV2,
     });
     if (!supRanked.length) return 0;
     applyRankedFreshYields(supRanked, phraseYields, cfg.minScore);
     const { saved: added, inserted: savedSlice } = await insertRanked(supRanked, saveTarget - savedCount);
-    if (smartMode && savedSlice.length) {
-      await refreshSavedRows(savedSlice, savedSlice.length);
-    }
-    await discoveryScoreOnSavedSliceAfterInsert({
+    if (smartMode) supplementalFinalists.push(...savedSlice);
+    else await discoveryScoreOnSavedSliceAfterInsert({
       pipelineV2,
       added,
       savedSlice,
@@ -1466,10 +1487,10 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
   const shopsToSupplementRaws = (extraFound: FoundShop[], q: string): RawCandidate[] => {
     const extraBy = new Map<string, RawCandidate>();
     for (const s of extraFound) {
-      if (isMarketplace(s.domain)) { runStats.reject.marketplace++; continue; }
+      if (isMarketplace(s.domain) || shouldRejectDiscoveryCandidate(s.domain, s.evidence)) { runStats.reject.marketplace++; continue; }
       if (isForeignDomain(s.domain)) { runStats.reject.foreign++; continue; }
       if (knownLive.has(s.domain)) continue;
-      if (smartMode && s.pageUrl && !relevantOffer(title, s.evidence, s.pageUrl, s.snippet)) continue;
+      if (smartMode && !verifyOffers && s.pageUrl && !relevantOffer(title, s.evidence, s.pageUrl, s.snippet)) continue;
       const tagged = { ...s, queries: [q, ...(s.queries ?? [])] };
       const rank: number | null = (s.source === "google" || s.source === "serpapi") && s.rank != null ? s.rank : null;
       const cur = extraBy.get(s.domain);
@@ -1485,6 +1506,10 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
 
   const webPagOk = src.google && (await discoveryWebSearchSupportsPagination(deps));
 
+  const maxPage = smartMode && webQueries.length >= 4 ? 4 : webPagOk && await readSetting(db, "discovery.webSearchProvider") === "google_cse" ? 10 : 20;
+  const dryPages = new Map<string, number>();
+  let lastExtensionCount = 0;
+  let preferPhrase = false;
   // Every search consumes a unique page or phrase. Round estimates are for pricing only.
   while (savedCount < saveTarget && !signal.aborted && !adaptiveStop) {
     if (await overBudget()) {
@@ -1493,6 +1518,19 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
       break;
     }
     if (!hasTimeForSupplementRound(jobWallStart, discoveryJobDeadlineBudgetMs(jobId))) {
+      const clock = jobSoftDeadlines.get(jobId);
+      if (clock && clock.remainingMs() > 0 && savedCount > lastExtensionCount) {
+        const decision = evaluateSoftDeadline({
+          startedAt: clock.startedAt, currentEndsAt: clock.endsAtMs(), extensionsUsed: clock.extensions(),
+          saved: savedCount, requested: saveTarget, lastProgressAt: tracker.p.updatedAt ?? 0, budgetOk: true,
+        });
+        if (decision.action === "extend") {
+          lastExtensionCount = savedCount;
+          clock.extend(decision.extensionMs);
+          log("تمدید زمان تکمیل نتایج با حفظ فرصت بررسی بک‌لینک‌ها");
+          continue;
+        }
+      }
       adaptiveStop = "time_reserve";
       log(stopMessageFa("time_reserve"));
       break;
@@ -1513,10 +1551,18 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
       await persistAdaptiveCk();
       continue;
     }
-  if (webPagOk) {
-      const pag = pickNextGooglePagination(phraseYields, triedPaginationKeys, gap);
+    // Give both pagination and alternate phrases a chance before stopping a dry tail.
+    if (smartMode && staleYieldRounds >= 2 * STALE_YIELD_ROUNDS_BEFORE_STOP) {
+      adaptiveStop = "yield_collapsed";
+      log(stopMessageFa(adaptiveStop));
+      break;
+    }
+    const nextPage = webPagOk ? pickNextGooglePagination(phraseYields, triedPaginationKeys, gap, dryPages, maxPage) : null;
+    if (nextPage && !preferPhrase) {
+      const pag = nextPage;
       if (pag && !(marginalAiBreachesBudget(await jobSpendUsd(db, jobId), budgetUsd, marginalAiUsd))) {
         supplementRound++;
+        preferPhrase = true;
         runStats.searchPagesExtra++;
         triedPaginationKeys.add(paginationPageKey(pag.phrase, pag.page));
         pushAdaptiveMeta(supplementRound);
@@ -1525,7 +1571,7 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
         try {
           extraFound.push(
             ...await searchWeb(deps, pag.phrase, log, signal, {
-              requestId, jobId, page: pag.page, excludeDomains: [...knownLive], searchText: formatGoogleSearchPhrase(pag.phrase, needProfile), searchDedupe,
+              requestId, jobId, page: pag.page, excludeDomains: localExcludes ? [] : [...knownLive], searchText: formatGoogleSearchPhrase(pag.phrase, needProfile), searchDedupe,
             }),
           );
         } catch (e) {
@@ -1537,7 +1583,8 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
           }
           log(`صفحهٔ بعدی گوگل: ${e instanceof Error ? e.message : "خطا"}`);
         }
-        const supplementRaws = shopsToSupplementRaws(extraFound, pag.phrase);
+        dryPages.set(pag.phrase, (dryPages.get(pag.phrase) ?? 0) + 1);
+        const supplementRaws = shopsToSupplementRaws(await qualify(extraFound, knownLive), pag.phrase);
         if (!supplementRaws.length) {
           log("صفحهٔ بعدی گوگل دامنهٔ تازهٔ قابل‌ذخیره نیاورد");
           staleYieldRounds++;
@@ -1546,6 +1593,7 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
         }
         const added = await ingestSupplementRaws(supplementRaws, "صفحهٔ بعدی گوگل");
         savedCount += added;
+        if (added > 0) dryPages.set(pag.phrase, 0);
         if (added > 0 && tracker.p.stages.save.state === "active") {
           tracker.pulse("save", savedCount, saveTarget, `${faNum(savedCount)} از ${faNum(saveTarget)} در صف`);
         }
@@ -1555,12 +1603,16 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
         continue;
       }
     }
-    const pick = pickNextSupplementPhrase(phraseYields, triedSupplementKeys, needProfile, gap);
+    if (nextPage && !preferPhrase) { adaptiveStop = "budget"; break; }
+    const deferred = preferPhrase && nextPage;
+    preferPhrase = false;
+    const pick = pickNextSupplementPhrase(phraseYields, triedSupplementKeys, needProfile, gap, !localExcludes || !src.google);
     if (!pick) {
       if (!complementGenerated && ephemeralQueries.length < complementCap && gap >= 2) {
         const ok = await runComplementOnce("پیش از تکمیلی");
         if (ok) continue;
       }
+      if (deferred) continue;
       if (!adaptiveStop) {
         adaptiveStop = staleYieldRounds >= STALE_YIELD_ROUNDS_BEFORE_STOP ? "yield_collapsed" : "no_paths";
         log(stopMessageFa(adaptiveStop));
@@ -1583,7 +1635,7 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
     const extraFound: FoundShop[] = [];
     if (src.google) {
       try {
-        extraFound.push(...await searchWeb(deps, q, log, signal, { requestId, jobId, excludeDomains: [...knownLive], searchText: formatGoogleSearchPhrase(q, needProfile), searchDedupe }));
+        extraFound.push(...await searchWeb(deps, q, log, signal, { requestId, jobId, excludeDomains: localExcludes ? [] : [...knownLive], searchText: formatGoogleSearchPhrase(q, needProfile), searchDedupe }));
       } catch (e) {
         if (signal.aborted) throw signal.reason;
         if (isSearchCreditExhaustedError(e)) {
@@ -1594,11 +1646,11 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
         log(`تکمیلی گوگل: ${e instanceof Error ? e.message : "خطا"}`);
       }
     }
-    if (src.ai && aiNeed && !(await overBudget())) {
+    if (src.ai && aiNeed && (!smartMode || !src.google || found.some(h => h.source.startsWith("ai"))) && !(await overBudget())) {
       try {
         const pv = (await aiConfig(deps))?.provider;
         const configured = pv ? [providerModel(pv, "search")] : src.aiModels;
-        const healthy = configured.filter(model => !outcomes.get(`ai:${model}`));
+        const healthy = configured.filter(model => outcomes.get(`ai:${model}`) === null && !recoveredModels.has(model));
         // Prefer responsive models. Only give a timed-out model a new phrase when
         // no healthy alternative exists, once per run and within the approved budget.
         const m = healthy.length ? healthy[(supplementRound - 1) % healthy.length]
@@ -1609,9 +1661,11 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
           log(`جست‌وجوی تکمیلی «${m}» با عبارت جدید پس از تأخیر منبع`);
         }
         if (m) {
+          if (smartMode && src.google) recoveredModels.add(m);
           extraFound.push(
             ...await searchWithAiModel(deps, m, aiNeed, [q], requestId, log, {
-              signal, jobId, webResults: src.webResults, resultTarget: gap, knownDomains: [...knownLive],
+              signal: smartMode && src.google ? AbortSignal.any([signal, AbortSignal.timeout(12_000)]) : signal,
+              jobId, webResults: src.webResults, resultTarget: gap, knownDomains: [...knownLive],
             }),
           );
         }
@@ -1620,7 +1674,7 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
         log(`تکمیلی هوش مصنوعی: ${e instanceof Error ? e.message : "خطا"}`);
       }
     }
-    const supplementRaws = shopsToSupplementRaws(extraFound, q);
+    const supplementRaws = shopsToSupplementRaws(await qualify(extraFound, knownLive), q);
     if (!supplementRaws.length) {
       log("جست‌وجوی تکمیلی دامنهٔ تازهٔ قابل‌ذخیره نیاورد");
       staleYieldRounds++;
@@ -1639,10 +1693,57 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
 
   if (saveTarget <= 0 || savedCount >= saveTarget) adaptiveStop = adaptiveStop ?? "target_met";
 
+  // Score committed rows together so each extra search page does not wait on a model call.
+  if (smartMode && !signal.aborted && (ranked.length || supplementalFinalists.length)) {
+    const finals = [...ranked, ...supplementalFinalists];
+    try {
+      if (!(await overBudget())) {
+        aiScored = await discoveryScoreOnSavedSliceAfterInsert({
+          pipelineV2: true, added: finals.length, savedSlice: finals, fullRankedList: finals,
+          overBudget, deps, cfg, jobNeed, requestId, jobId, job, signal, log, buildOpts,
+          phase3Labels, phase3Check, restampLocal, refreshSavedRows,
+        });
+        snapshotAiScored = aiScored;
+      }
+    } catch (e) {
+      if (signal.aborted) throw signal.reason;
+      log("امتیازدهی هوشمند کامل نشد؛ امتیاز اولیه و شواهد ذخیره شدند");
+    }
+  }
+
   // Wait for supplemental rounds as well. Conflicts and earlier runs must never consume this budget.
   if (smartMode && !savedCount) tracker.skip("seo", "سایت تازه‌ای برای بررسی نبود");
   if (smartMode && savedCount && !signal.aborted) {
     try {
+      tracker.start("seo", "بررسی مستقل رسانه‌ها و بک‌لینک‌ها");
+      const ratioSetting = await readSetting(db, "discovery.offpageInlineTargetRatio");
+      const offpageTarget = discoveryOffpageInlineTargetRatio(
+        typeof ratioSetting === "number" || typeof ratioSetting === "string" ? ratioSetting : null,
+      );
+      const offpageDeadline = Date.now() + discoveryOffpageInlineWaitMs(savedCount);
+      let pendingTasks = 0;
+      do {
+        const slice = await db.select({ id: discoveryCandidates.id, jobId: discoveryCandidates.jobId, facts: discoveryCandidates.facts })
+          .from(discoveryCandidates).where(eq(discoveryCandidates.jobId, jobId));
+        const scanRows = slice.map(row => {
+          const facts = row.facts as unknown as import("@triboon/shared").CandidateFacts;
+          return { id: row.id, jobId: row.jobId, seoFacts: facts.seo };
+        });
+        const offpage = offpageSummary(scanRows, jobId);
+        if (offpage.total > 0 && offpage.processed / offpage.total >= offpageTarget) break;
+        if (offpage.total > 0 && !offpage.pending.length) break;
+        const [count] = await db.execute<{n: number}>(sql`select count(*)::int as n from offpage_tasks t
+          join discovery_candidates c on c.id=t.candidate_id where c.job_id=${jobId}`);
+        pendingTasks = count.n;
+        if (!pendingTasks && !offpage.pending.length) break;
+        if (signal.aborted) break;
+        kickOffpage(deps);
+        const remain = offpage.total > 0 ? Math.max(0, Math.ceil(offpageTarget * offpage.total) - offpage.processed) : pendingTasks;
+        tracker.pulse("seo", offpage.processed, offpage.total || savedCount,
+          offpage.total ? `بک‌لینک و رپورتاژ · ${faNum(offpage.processed)} از ${faNum(offpage.total)}` : `در صف بررسی · ${faNum(pendingTasks)}`);
+        const sleepMs = remain > 8 ? 500 : 300;
+        await new Promise(resolve => setTimeout(resolve, sleepMs));
+      } while (Date.now() < offpageDeadline);
       const rows = await db.select().from(discoveryCandidates).where(eq(discoveryCandidates.jobId, jobId));
       const work = rows.map(row => {
         const facts = row.facts as unknown as import("@triboon/shared").CandidateFacts;
@@ -1652,33 +1753,17 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
         };
         return { raw, facts };
       });
-      tracker.start("seo", `بک‌لینک و رپورتاژ اولیه · ${faNum(work.length)} تأمین‌کننده`);
-      const [r] = await Promise.all([attachSeoFacts(deps, work.map((t) => ({
-        persist: async () => {
-          const patch = JSON.stringify({ seo: t.raw.seo, seoNote: t.raw.seoNote, seoActivityStatus: t.raw.seoActivityStatus });
-          await db.update(discoveryCandidates).set({
-            facts: sql`coalesce(${discoveryCandidates.facts}, '{}'::jsonb) || ${patch}::jsonb`,
-          }).where(and(eq(discoveryCandidates.jobId, jobId), eq(discoveryCandidates.domain, t.raw.domain),
-            sql`exists (select 1 from discovery_jobs where ${mine})`));
-        },
-        domain: t.raw.domain, name: t.raw.name,
-        set: (s) => { t.raw.seo = s; t.raw.seoNote = null; },
-        fail: (why) => { t.raw.seoNote = why; },
-        setStatus: (st) => { t.raw.seoActivityStatus = st; },
-      })), signal, (done, total) => tracker.step("seo", done, total, "جست‌وجوی رپورتاژ و بک‌لینک"), {
-        jobId, requestId, searchDedupe,
-        phase5: false,
-        purpose: "discovery_backlink",
-
-      }), resolveStorefrontNames(work.map(t => t.raw), signal)]);
-      const counts = { total: r.total, ok: r.ok, budgetSkipped: r.budgetSkipped, failedCount: r.failed.length, cacheHits: r.cacheHits, withSignal: r.withSignal };
+      await resolveStorefrontNames(work.map(t => t.raw), AbortSignal.any([signal, AbortSignal.timeout(4500)]));
+      const ok = work.filter(t => t.facts.seo?.scan?.status === "done" && !t.facts.seo.authorityPending);
+      const failed = work.filter(t => ["partial", "failed"].includes(t.facts.seo?.scan?.status ?? ""));
+      const counts = { total: work.length, ok: ok.length, budgetSkipped: 0, failedCount: failed.length, cacheHits: 0,
+        withSignal: work.filter(t => t.facts.seo?.referringHosts).length };
       if (signal.aborted) throw signal.reason;
       const seoOutcome = discoverySeoStageOutcome(counts);
-      const why = [...new Set(r.failed.map((f) => f.reason))].join("؛ ");
       lastDiscoverySeoPass = { at: new Date().toISOString(), ...counts };
       const seoDetail = formatDiscoverySeoStageDetail({
         ...counts,
-        failedReasons: r.failed.map((f) => f.reason),
+        failedReasons: failed.map(t => t.facts.seoNote || "گزارش ناقص"),
       });
       const rescored = rankAll(cfg, work.map(t => t.raw), work.map(t => ({
         ...t.facts, seo: t.raw.seo, seoNote: t.raw.seoNote, seoActivityStatus: t.raw.seoActivityStatus,
@@ -1691,14 +1776,21 @@ async function runJob(deps: AppDeps, job: DiscoveryJob, signal: AbortSignal) {
       }
       await refreshSavedRows(rescored, rescored.length);
       tracker.top(rescored.slice(0, 3).map(({ raw, score }) => ({ name: raw.name, domain: raw.domain, score })));
-      if (r.noSearch) tracker.skip("seo", "جست‌وجوی وب در تنظیمات فعال نیست؛ رپورتاژ بررسی نشد");
-      else if (!counts.ok) tracker.fail("seo", seoDetail);
-      else {
-        for (const reason of [...new Set(r.failed.map((f) => f.reason))]) tracker.note(`خطای سرویس: ${reason}`, "seo");
-        tracker.finish("seo", seoDetail, { outcome: seoOutcome });
-      }
-      if (r.failed.length) log(`بک‌لینک اولیه: ${faNum(r.failed.length)} از ${faNum(r.total)} فروشگاه خطای سرویس داشت (${why})`);
-      if (r.budgetSkipped) log(`بک‌لینک: ${faNum(r.budgetSkipped)} فروشگاه به‌خاطر اتمام بودجه شروع نشد`);
+      const finalScanRows = rows.map(row => {
+        const facts = row.facts as unknown as import("@triboon/shared").CandidateFacts;
+        return { id: row.id, jobId: row.jobId, seoFacts: facts.seo };
+      });
+      const finalOffpage = offpageSummary(finalScanRows, jobId);
+      const [taskCount] = await db.execute<{ n: number }>(sql`select count(*)::int as n from offpage_tasks t
+        join discovery_candidates c on c.id=t.candidate_id where c.job_id=${jobId}`);
+      const backgroundWork = finalOffpage.pending.length > 0 || (taskCount?.n ?? 0) > 0;
+      if (backgroundWork) {
+        const remain = Math.max(finalOffpage.pending.length, taskCount?.n ?? 0);
+        tracker.finish("seo", `بررسی ${faNum(remain)} سایت در پس‌زمینه ادامه دارد. گزارش هر سایت در کارت آن به‌روز می‌شود.`, { outcome: "partial" });
+      } else if (finalOffpage.issues.length || finalOffpage.limited) {
+        tracker.finish("seo", `${faNum(finalOffpage.processed)} سایت بررسی شد · ${faNum(finalOffpage.completed)} کامل · ${faNum(finalOffpage.limited)} با دادهٔ محدود · ${faNum(finalOffpage.issues.length)} نیازمند پیگیری`, { outcome: "partial" });
+      } else if (!counts.ok && counts.total > 0) tracker.fail("seo", seoDetail);
+      else tracker.finish("seo", seoDetail, { outcome: seoOutcome });
     } catch (e) {
       if (signal.aborted) throw signal.reason;
       tracker.fail("seo", "بررسی بک‌لینک و رپورتاژ کامل نشد");
@@ -1843,11 +1935,17 @@ export async function savePartialOnDeadline(
   ctx.log(discoveryUserMessage(ctx.e, { partialSaved: true }));
   const existing = new Set((await savedForJob(db, ctx.jobId)).map((r) => r.domain));
   const pending = ranked.filter((r) => !existing.has(r.raw.domain)).slice(0, Math.max(0, ctx.cfg.maxResults - existing.size));
-  if (pending.length) await db.insert(discoveryCandidates).values(pending.map(({ raw, score, reason, breakdown, facts: f }) => ({
+  const smart = isSmartDiscoveryAnalysisMode(ctx.cfg.discoveryRun?.analysisMode ?? ctx.cfg.discoveryRun?.analysisExecution?.mode);
+  if (pending.length) await db.transaction(async tx => {
+    const created = await tx.insert(discoveryCandidates).values(pending.map(({ raw, score, reason, breakdown, facts: f }) => ({
     jobId: ctx.jobId, requestId: ctx.requestId, name: raw.name.slice(0, 200), domain: raw.domain, city: raw.city ?? null, source: raw.sources.join("+"), evidence: raw.evidence[0]?.slice(0, 300) ?? null,
-    score, aiReason: reason, breakdown, facts: { ...f, siteText: f.siteText ? f.siteText.slice(0, 12000) : null, partialRun: true } as unknown as Record<string, unknown>,
+    score, aiReason: reason, breakdown, facts: { ...f, siteText: f.siteText ? f.siteText.slice(0, 12000) : null, partialRun: true, ...(smart ? { seo: { ...f.seo, scan: { status: "queued", deep: false } } } : {}) } as unknown as Record<string, unknown>,
     existingSupplierId: raw.existingSupplierId ?? null,
-  }))).onConflictDoNothing();
+  }))).onConflictDoNothing().returning({ id: discoveryCandidates.id });
+    if (smart && created.length) await tx.execute(sql`insert into offpage_tasks(candidate_id)
+      values ${sql.join(created.map(r => sql`(${r.id})`),sql`,`)}`);
+  });
+  if (smart && pending.length) kickOffpage(deps);
   const saved = ctx.tracker.recordFinalized(await savedForJob(db, ctx.jobId), ctx.cfg.maxResults);
   ctx.tracker.outcome({
     requested: ctx.cfg.maxResults,

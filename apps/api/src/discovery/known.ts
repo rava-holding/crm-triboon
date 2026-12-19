@@ -7,7 +7,12 @@ export async function countQuotaDiscoveryCandidates(db: AppDeps["db"], requestId
   const [row] = await db
     .select({ n: sql<number>`count(*)::int` })
     .from(discoveryCandidates)
-    .where(and(eq(discoveryCandidates.requestId, requestId), fromJobId == null ? undefined : gte(discoveryCandidates.jobId, fromJobId), inArray(discoveryCandidates.status, ["pending", "approved", "saved"])));
+    .where(and(
+      eq(discoveryCandidates.requestId, requestId),
+      fromJobId == null ? undefined : gte(discoveryCandidates.jobId, fromJobId),
+      inArray(discoveryCandidates.status, ["pending", "approved", "saved"]),
+      sql`${discoveryCandidates.source} !~ '(^|[+])(history|internal)([+]|$)'`,
+    ));
   return row?.n ?? 0;
 }
 

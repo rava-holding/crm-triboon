@@ -65,7 +65,10 @@ export function inferMediaType(url: string, pageTitle = ""): SeoMediaType {
   let path = "";
   try { path = decodeURIComponent(new URL(url).pathname).toLowerCase(); } catch { path = url.toLowerCase(); }
   const blob = `${path} ${pageTitle}`.toLowerCase();
-  if (/\/(tag|tags|category|cat|archive|search|page)\b|list|فهرست|دایرکتوری/.test(blob)) return "directory";
+  try {
+    if (/(^|\.)(?:jobvision\.ir|parscenter\.com|avval\.ir|irangaah\.ir|nazarkade\.com)$/.test(new URL(url).hostname)) return "directory";
+  } catch { /* relative paths still have useful cues */ }
+  if (/\/(websites|directory|listings?|profiles?|tag|tags|category|cat|archive|search|page)\b|فهرست|دایرکتوری/.test(blob)) return "directory";
   if (/\/blog\b|weblog|وبلاگ|blog\./.test(blob)) return "blog";
   if (/\/mag\b|magazine|مجله/.test(blob)) return "magazine";
   if (/\/(news|akhbar|khabar)\b|خبر|khabar|news\./.test(blob)) return "news";

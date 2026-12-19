@@ -31,9 +31,6 @@ export async function opsHttpGet(url: string, fetchImpl: OpsFetchLike = fetch): 
     if (bytes > OPS_MAX_RESPONSE_BYTES) {
       return { ok: false, status: res.status, transient: false, reason: "حجم پاسخ بیش از حد مجاز" };
     }
-    const text = new TextDecoder().decode(buf);
-    let json: unknown = null;
-    try { json = text ? JSON.parse(text) : null; } catch { return { ok: false, status: res.status, transient: false, reason: "JSON نامعتبر" }; }
     if (res.status === 429) {
       return {
         ok: false,
@@ -44,6 +41,9 @@ export async function opsHttpGet(url: string, fetchImpl: OpsFetchLike = fetch): 
       };
     }
     if (res.status >= 500) return { ok: false, status: res.status, transient: true, reason: `خطای سرور (${res.status})` };
+    const text = new TextDecoder().decode(buf);
+    let json: unknown = null;
+    try { json = text ? JSON.parse(text) : null; } catch { return { ok: false, status: res.status, transient: false, reason: "JSON نامعتبر" }; }
     return { ok: true, status: res.status, json, bytes };
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);

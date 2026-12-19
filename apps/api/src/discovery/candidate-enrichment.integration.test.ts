@@ -11,7 +11,7 @@ import { createDb } from "../db/client";
 import { runMigrations } from "../db/migrate";
 import { seed } from "../db/seed";
 import { ensureDefaultProfile } from "../scoring/profiles";
-import { barterRequests, discoveryCandidates, discoveryJobs, seoChecks, settings, users } from "../db/schema";
+import { barterRequests, discoveryCandidates, discoveryJobs, seoChecks, settings, suppliers, users } from "../db/schema";
 import { useFetchTransportForTests } from "../lib/safe-fetch";
 import { clearSeoCache } from "../scoring/seo";
 import { resetOpenPageScoreServiceState } from "../scoring/seo-open-page-score-service";
@@ -333,5 +333,28 @@ describe.skipIf(!url)("candidate enrichment integration", () => {
     expect(n).toBeGreaterThan(0);
     const [row] = await db.select({ status: discoveryJobs.status }).from(discoveryJobs).where(eq(discoveryJobs.id, stale.id));
     expect(row?.status).toBe("queued");
+  });
+
+  it("supports CRM SEO before web discovery and reuses the request/domain under concurrent clicks", async () => {
+    const [request] = await db.insert(barterRequests).values({ code: "CRM-SEO", title: "CRM" }).returning();
+    const [supplier] = await db.insert(suppliers).values({ name: "نمونه", nameKey: "crmseo", domain: "crm-seo.example" }).returning();
+    const base = `/discovery/${request.id}`;
+    const resolve = async (path: string, domain: string) => {
+      const res = await call(path + "/catalog-anchor", { method: "POST", cookie: admin,
+        body: { supplierId: supplier.id, domain, name: supplier.name } });
+      expect(res.status).toBe(200);
+      return (await json(res)).candidateId;
+    };
+    const ids = await Promise.all([resolve(base, "www.crm-seo.example"), resolve(base, "crm-seo.example")]);
+    expect(ids[0]).toBe(ids[1]);
+    expect(await resolve(`/discovery/${reqId}`, "enrich-mock.ir")).toBe(candId);
+    const seo = base + "/candidates/" + ids[0] + "/seo-analysis";
+    expect((await call(seo + "/plan", { cookie: admin })).status).toBe(200);
+    const run = await call(seo, { method: "POST", cookie: admin, body: { parts: ["on_page"], force: true } });
+    expect(run.status).toBe(202);
+    await processEnrichmentJob(deps, Number((await json(run)).jobId));
+    const result = await json(await call(base, { cookie: admin }));
+    expect(result.job).toBeFalsy();
+    expect(result.saved).toMatchObject([{ id: ids[0], domain: "crm-seo.example", seoSections: { on_page_seo: { status: "done" } } }]);
   });
 });

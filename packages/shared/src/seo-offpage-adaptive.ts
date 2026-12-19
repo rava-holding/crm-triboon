@@ -1,5 +1,6 @@
 /* جست‌وجوی تطبیقی Off-page — برنامه‌ریزی و توقف بدون شبکه */
 
+import { faNum } from "./format";
 import type { SeoFacts } from "./scoring";
 
 export interface OffpageSearchBudget {
@@ -15,27 +16,58 @@ export interface OffpageAdaptiveState {
   consecutiveLowYield: number;
 }
 
-export function createOffpageAdaptiveState(): OffpageAdaptiveState {
-  return { seenResultUrls: new Set(), seenHosts: new Set(), lastQueryYield: 0, consecutiveLowYield: 0 };
+const MAX_QUERY_LEN = 180;
+
+function clipQuery(q: string): string {
+  return q.replace(/\s+/g, " ").trim().slice(0, MAX_QUERY_LEN);
 }
 
+function excludeSite(domain: string): string {
+  return `-site:${domain}`;
+}
+
+/** برچسب برند بدون گیومه دور دامنه (Serper از قالب `"example.com"` خطای ۴۰۰ می‌دهد). */
 export function planInitialOffpageQueries(domain: string, brand: string): string[] {
   const name = brand.replace(/["']/g, "").trim().slice(0, 60);
   const label = domain.split(".")[0];
-  return [
-    `"${domain}" -site:${domain}`,
-    `"${domain}" رپورتاژ -site:${domain}`,
-    `"${name && name !== domain ? name : label}" "رپورتاژ آگهی" -site:${domain}`,
+  const token = name && name !== domain ? name : label;
+  const ex = excludeSite(domain);
+  const out = [
+    clipQuery(`${domain} ${ex}`),
+    clipQuery(`${domain} رپورتاژ ${ex}`),
+    clipQuery(`${token} رپورتاژ آگهی ${ex}`),
   ];
+  return [...new Set(out)];
 }
 
-export function planSupplementalOffpageQueries(domain: string, brand: string, activityHint?: string): string[] {
+/** سقف جست‌وجو و صفحه: کشف معمولی سبک می‌ماند؛ به‌روزرسانی شواهد (deep) تا ۱۰ پرسش. */
+export function offpageScanLimits(deep: boolean): { maxPages: number; maxSamples: number; extraQueries: number } {
+  return deep
+    ? { maxPages: 24, maxSamples: 24, extraQueries: 7 }
+    : { maxPages: 12, maxSamples: 12, extraQueries: 4 };
+}
+
+export function planSupplementalOffpageQueries(domain: string, brand: string, activityHint?: string, limit = 4): string[] {
   const name = brand.replace(/["']/g, "").trim().slice(0, 40);
   const act = (activityHint ?? "").trim().slice(0, 40);
-  const out: string[] = [`"${domain}" "محتوای حمایت شده" -site:${domain}`, `"${domain}" معرفی -site:${domain}`];
-  if (name) out.push(`"${name}" معرفی`);
-  if (act) out.push(`"${name || domain}" ${act}`);
-  return out.slice(0, 4);
+  const ex = excludeSite(domain);
+  const out: string[] = [
+    clipQuery(`${domain} محتوای حمایت شده ${ex}`),
+    clipQuery(`${domain} معرفی ${ex}`),
+  ];
+  if (name && name !== domain) out.push(clipQuery(`${name} معرفی ${ex}`));
+  out.push(clipQuery(`${domain} inurl:pr ${ex}`));
+  if (name) out.push(clipQuery(`${name} آگهی ${ex}`));
+  if (act) out.push(clipQuery(`${name || domain} ${act} ${ex}`));
+  out.push(clipQuery(`${domain} بک‌لینک ${ex}`));
+  if (name && name !== domain) out.push(clipQuery(`${name} بک‌لینک ${ex}`));
+  out.push(clipQuery(`${domain} اسپانسر ${ex}`));
+  const cap = Number.isFinite(limit) ? Math.max(1, Math.min(8, limit)) : 4;
+  return [...new Set(out)].slice(0, cap);
+}
+
+export function createOffpageAdaptiveState(): OffpageAdaptiveState {
+  return { seenResultUrls: new Set(), seenHosts: new Set(), lastQueryYield: 0, consecutiveLowYield: 0 };
 }
 
 export function recordOffpageHits(
@@ -86,6 +118,73 @@ export interface OffpageEvidenceBuckets {
   verifiedBacklinks: NonNullable<SeoFacts["samples"]>;
   probableReportage: NonNullable<SeoFacts["samples"]>;
   brandMentionsInferred: string[];
+}
+
+function compactFa(value: string): string {
+  return value.toLowerCase().replace(/[\s\u200c._-]/g, "").replace(/ي/g, "ی").replace(/ك/g, "ک");
+}
+
+/** آیا عنوان یا میزبان واقعاً دربارهٔ همین برند است، نه یک صفحهٔ رپورتاژ عمومی؟ */
+export function offpageNoteMatchesBrand(text: string, domain: string, brand?: string | null): boolean {
+  const hay = compactFa(text);
+  const stem = domain.split(".")[0]?.replace(/^www/, "") ?? "";
+  const keys = new Set<string>();
+  if (stem.length >= 4) keys.add(compactFa(stem));
+  const name = (brand ?? "").trim();
+  if (name) {
+    keys.add(compactFa(name));
+    const parts = name.split(/\s+/).filter((p) => p.length >= 3);
+    if (parts.length >= 2) keys.add(compactFa(parts.slice(-2).join(" ")));
+  }
+  for (const key of keys) {
+    if (key.length >= 4 && hay.includes(key)) return true;
+  }
+  return false;
+}
+
+export interface OffpageSalesBrief {
+  summary: string;
+  mentions: { host: string; title: string }[];
+  unrelated: string[];
+  unread: string[];
+}
+
+/** گزارش فروش از شواهد همین اسکن: لینک تأییدشده، معرفی بدون لینک، نتیجهٔ نامرتبط. */
+export function offpageSalesBrief(input: {
+  domain: string;
+  brand?: string | null;
+  samples?: { host: string; type?: string; activity?: string }[] | null;
+  inferredNotes?: string[] | null;
+}): OffpageSalesBrief {
+  const samples = input.samples ?? [];
+  const mentions: { host: string; title: string }[] = [];
+  const unrelated: string[] = [];
+  const unread: string[] = [];
+  for (const note of input.inferredNotes ?? []) {
+    const fail = note.match(/^(?:خواندن صفحهٔ|صفحهٔ) (\S+)/);
+    if (fail || /ناموفق بود|پاسخ \d+/.test(note)) {
+      unread.push(note);
+      continue;
+    }
+    const hit = note.match(/در (\S+) لینک به دامنه[\s\S]*عنوان جست‌وجو: ([^)]+)/);
+    const host = hit?.[1] ?? "";
+    const title = hit?.[2]?.trim() ?? note;
+    if (offpageNoteMatchesBrand(`${host} ${title}`, input.domain, input.brand)) mentions.push({ host, title });
+    else unrelated.push(note);
+  }
+  const reportage = samples.filter((s) => s.type === "reportage" || s.activity === "reportage").map((s) => s.host);
+  const links = samples.filter((s) => s.type !== "reportage" && s.activity !== "reportage").map((s) => s.host);
+  const lines: string[] = [];
+  if (reportage.length) lines.push(`رپورتاژ تأییدشده در ${[...new Set(reportage)].join("، ")}.`);
+  if (links.length) lines.push(`بک‌لینک زنده در ${[...new Set(links)].join("، ")} تأیید شد.`);
+  if (!samples.length && mentions.length) {
+    lines.push("رپورتاژ آگهی تاریخ‌دار در این بررسی پیدا نشد.");
+    lines.push(`${faNum(mentions.length)} صفحه برند یا دامنه را معرفی کرده‌اند، ولی لینک زنده داخل متن اصلی تأیید نشد.`);
+  } else if (!samples.length && !mentions.length) {
+    lines.push("در صفحه‌های خوانده‌شده نه بک‌لینک زنده و نه معرفی مرتبط با همین برند تأیید شد.");
+  }
+  lines.push("این گزارش فقط حاصل همین جست‌وجوست و فهرست کامل بک‌لینک‌های وب نیست.");
+  return { summary: lines.join(" "), mentions, unrelated, unread };
 }
 
 /** بک‌لینک تأییدشده ≠ اشارهٔ برند ≠ رپورتاژ احتمالی */

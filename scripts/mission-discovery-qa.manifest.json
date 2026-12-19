@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "note": "هر سناریو به تست vitest/e2e یا اسکریپت با شناسه مدرک؛ Skipped بدون TEST_DATABASE_URL = Fail در runner",
+  "suites": [
+    { "ids": [1, 2, 3, 4, 14], "evidence": "search-billing.test.ts + websearch-billing.test.ts + seo-offpage-adaptive.test.ts", "cmd": "pnpm --filter @triboon/api exec vitest run src/discovery/search-billing.test.ts src/discovery/websearch-billing.test.ts" },
+    { "ids": [5, 6, 7, 8, 9], "evidence": "search-billing hold/retry", "cmd": "pnpm --filter @triboon/api exec vitest run src/discovery/search-billing.test.ts" },
+    { "ids": [10], "evidence": "plannedSearchCredits", "cmd": "pnpm --filter @triboon/api exec vitest run src/discovery/search-cost-plan.test.ts" },
+    { "ids": [11, 12, 13, 15, 16, 17], "evidence": "offpage-seo-ui + seo-offpage-adaptive + seo-link-evidence", "cmd": "pnpm --filter @triboon/shared exec vitest run src/offpage-seo-ui.test.ts src/seo-offpage-adaptive.test.ts" },
+    { "ids": [18, 19, 20, 21, 22, 23, 24, 25], "evidence": "offpage-progress + offpage-worker integration", "cmd": "pnpm --filter @triboon/shared exec vitest run src/offpage-progress.test.ts" },
+    { "ids": [26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40], "evidence": "smart-discovery-scenarios + phase5-smart-count", "cmd": "pnpm --filter @triboon/api exec vitest run src/discovery/smart-discovery-scenarios.test.ts src/discovery/phase5-smart-count.test.ts" },
+    { "ids": [41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64], "evidence": "PR D CRM/votes/catalog + commercial", "cmd": "pnpm --filter @triboon/api exec vitest run src/discovery/catalog-anchor.test.ts src/discovery/commercial.test.ts" },
+    { "ids": [65, 66], "evidence": "migration 0073 soft delete + 0074 offpage", "cmd": "pnpm --filter @triboon/api exec vitest run src/migration-0074.test.ts src/migration-0074-runner.test.ts" },
+    { "ids": [67], "evidence": "settings.test.ts", "cmd": "pnpm --filter @triboon/shared exec vitest run src/settings.test.ts" },
+    { "ids": [68, 69], "evidence": "normalize need choices", "cmd": "pnpm --filter @triboon/shared exec vitest run src/normalize-choices.test.ts" },
+    { "ids": [70], "evidence": "discovery-pipeline-edge", "cmd": "pnpm --filter @triboon/api exec vitest run src/discovery-pipeline-edge.test.ts" },
+    { "ids": [71], "evidence": "supplier-intelligence-display", "cmd": "pnpm --filter @triboon/shared exec vitest run src/supplier-intelligence-display.test.ts" },
+    { "ids": [72], "evidence": "discovery votes migration 0072 journal present", "cmd": "test -f apps/api/drizzle/0072_discovery_votes.sql" }
+  ],
+  "benchmark": {
+    "cmd": "pnpm --filter @triboon/api exec vitest run src/discovery/offpage-scale-benchmark.test.ts",
+    "scales": [15, 40, 80, 200],
+    "workers": [4, 8, 12]
+  },
+  "e2e": [
+    { "name": "discovery-hide", "cmd": "bash scripts/e2e-discovery-hide.sh", "optional": true },
+    { "name": "playwright-screenshots", "cmd": "node e2e/release-gate/final-screenshots.mjs", "optional": true }
+  ]
+}

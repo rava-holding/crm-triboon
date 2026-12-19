@@ -1,3 +1,6 @@
+import { offpageScanEffectiveStatus } from "./offpage-outcome";
+import type { SeoFacts } from "./scoring";
+
 /** وضعیت بررسی بک‌لینک/رپورتاژ در کشف (قرارداد facts؛ سازگار با رکوردهای قدیمی بدون فیلد). */
 export type SeoActivityStatus =
   | "never_queued"
@@ -19,18 +22,27 @@ export type SeoInsightsStatus =
   | "completed_no_evidence"
   | "completed_with_evidence";
 
+function completedFromSeo(seo: SeoFacts | null | undefined): SeoActivityStatus {
+  const n = seo?.referringHosts ?? 0;
+  const r = seo?.reportageHosts ?? 0;
+  const samples = seo?.samples?.length ?? 0;
+  return n || r || samples ? "completed_with_evidence" : "completed_no_evidence";
+}
+
 export function seoActivityStatusFromLegacy(f: {
   seoActivityStatus?: SeoActivityStatus | null;
-  seo?: { referringHosts?: number | null; reportageHosts?: number | null; samples?: unknown[] } | null;
+  seo?: SeoFacts | null;
   seoNote?: string | null;
 }): SeoActivityStatus {
-  if (f.seoActivityStatus) return f.seoActivityStatus;
-  if (f.seo) {
-    const n = f.seo.referringHosts ?? 0;
-    const r = f.seo.reportageHosts ?? 0;
-    const samples = f.seo.samples?.length ?? 0;
-    return n || r || samples ? "completed_with_evidence" : "completed_no_evidence";
+  const seo = f.seo;
+  const status = offpageScanEffectiveStatus(seo);
+  if (status === "queued" || status === "running") return "queued";
+  if (status === "partial" || status === "failed") return "failed";
+  if (f.seoActivityStatus === "failed" && status === "done") {
+    return completedFromSeo(seo);
   }
+  if (f.seoActivityStatus) return f.seoActivityStatus;
+  if (seo) return completedFromSeo(seo);
   if (!f.seoNote) return "never_queued";
   if (/بودجهٔ زمانی مرحله/.test(f.seoNote)) return "budget_skipped";
   if (/لغو/.test(f.seoNote)) return "cancelled";

@@ -1,6 +1,6 @@
 /* شواهد تکمیلی لینک از HTML صفحهٔ لینک‌دهنده — بدون شبکه */
 
-import { isNonEditorialHost, classifyRel, hasReportageSignal, registrableDomain, type LinkKind } from "./seo";
+import { inferMediaType, isNonEditorialHost, classifyRel, hasReportageSignal, registrableDomain, type LinkKind } from "./seo";
 
 export type SeoPublicationDateSource =
   | "article:published_time"
@@ -129,17 +129,17 @@ export function extractLinkEvidenceFromMain(opts: {
   const title = opts.pageTitle ?? null;
   const heading = opts.pageHeading ?? null;
   const pub = parsePublicationDateFromHtml(opts.mainHtml);
-  const reportage = bestRel === "sponsored" || hasReportageSignal({
+  const directory = inferMediaType(opts.pageUrl, title ?? "") === "directory";
+  let path = "";
+  try { path = decodeURIComponent(new URL(opts.pageUrl).pathname).toLowerCase(); } catch { path = ""; }
+  const reportage = !directory && ((bestRel === "sponsored" && /^\/(?:reportage|advertorial|promoted)\//.test(path)) || hasReportageSignal({
     title,
     heading,
-    url: opts.pageUrl,
     articleText: opts.articleText ?? "",
-  });
+  }));
   let advertorialKind: SeoAdvertorialKind = reportage ? "confirmed" : "none";
-  if (!reportage) {
-    let path = "";
-    try { path = decodeURIComponent(new URL(opts.pageUrl).pathname).toLowerCase(); } catch { path = ""; }
-    if (/\/(reportage|advertorial|sponsored|رپورتاژ)/i.test(path) || (!opts.strictPageSignals && hasReportageSignal({ title: opts.serpTitle }))) advertorialKind = "probable";
+  if (!reportage && !directory) {
+    if (bestRel === "sponsored" || /\/(pr|press-release|brand-content|partner-content|promoted|reportage|advertorial|sponsored|رپورتاژ|آگهی)(?:\/|$)/i.test(path) || (!opts.strictPageSignals && hasReportageSignal({ title: opts.serpTitle }))) advertorialKind = "probable";
   }
   return {
     linked: true,
@@ -153,4 +153,16 @@ export function extractLinkEvidenceFromMain(opts: {
     publicationDate: pub.date,
     publicationDateSource: pub.source,
   };
+}
+/** Reinterpret legacy directory samples without rewriting archived source data. */
+export function reviewDirectoryEvidence(facts?: import("./scoring").SeoFacts | null) {
+  if (!facts?.samples?.length) return facts ?? null;
+  let corrected = false;
+  const samples = facts.samples.map(s => {
+    if (s.mediaType !== "directory" && inferMediaType(s.url) !== "directory") return s;
+    corrected ||= s.type === "reportage";
+    return { ...s, mediaType: "directory", type: "link", activity: "backlink", advertorialKind: "none" } as const;
+  });
+  const reportageHosts = corrected ? new Set(samples.filter(s => s.type === "reportage").map(s => s.host)).size : facts.reportageHosts;
+  return { ...facts, samples, reportageHosts };
 }

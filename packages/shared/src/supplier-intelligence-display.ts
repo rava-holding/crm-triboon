@@ -10,7 +10,7 @@ import type {
   EnrichmentSectionCompleteness,
   EnrichmentSectionId,
 } from "./candidate-enrichment";
-import { ENRICHMENT_DISCOVERY_ALIGNED_BILLING } from "./candidate-enrichment";
+import { ENRICHMENT_DISCOVERY_ALIGNED_BILLING, ENRICHMENT_OFFPAGE_DISCOVERY_BUSY_NOTE } from "./candidate-enrichment";
 import {
   formatDiscoverySubscoreDisplay,
   resolveDiscoveryFamilyDisplay,
@@ -294,6 +294,7 @@ export function filterEnrichmentPlan(
 }
 
 export function enrichmentSectionSelectableForRun(s: EnrichmentSectionAssessment): boolean {
+  if (s.note === ENRICHMENT_OFFPAGE_DISCOVERY_BUSY_NOTE) return false;
   if (s.completeness === "unavailable") return false;
   if (s.requiresPaidApproval && !ENRICHMENT_PAID_UI_ENABLED) {
     if (ENRICHMENT_DISCOVERY_ALIGNED_BILLING) return true;
@@ -318,7 +319,11 @@ export function enrichmentRunPreview(
   }
   const runnable = sections.filter((s) => s.completeness !== "complete" && enrichmentSectionSelectableForRun(s));
   if (!runnable.length) {
-    return { canSubmit: false, blockReason: "بخش‌های انتخاب‌شده قابل اجرا نیستند یا کامل‌اند", needsPaidConfirm: false, selectedTotals: totals };
+    const offpageBusy = sections.some((s) => s.id === "backlink_evidence" && s.note === ENRICHMENT_OFFPAGE_DISCOVERY_BUSY_NOTE);
+    const blockReason = offpageBusy && selected.includes("backlink_evidence")
+      ? "بررسی بک‌لینک در کشف در حال انجام است. بخش‌های on-page یا تکنیکال را انتخاب کنید یا پس از اتمام کشف دوباره تلاش کنید."
+      : "بخش‌های انتخاب‌شده قابل اجرا نیستند یا کامل‌اند";
+    return { canSubmit: false, blockReason, needsPaidConfirm: false, selectedTotals: totals };
   }
   const needsPaid = runnable.some((s) => s.requiresPaidApproval);
   if (

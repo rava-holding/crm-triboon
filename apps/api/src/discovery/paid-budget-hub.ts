@@ -532,6 +532,25 @@ export async function finalizeBudgetReservation(
   return rows.length > 0;
 }
 
+/** فقط حالت in_progress؛ بدون تسویه یا آزادسازی — برای وضعیت مالی نامشخص پس از dispatch. */
+export async function annotateBudgetReservationReconciliation(
+  deps: AppDeps,
+  idempotencyKey: string,
+  leaseToken: string,
+  patch: Record<string, unknown>,
+): Promise<boolean> {
+  if (!(await probeBudgetLedger(deps))) return false;
+  const rows = await deps.db.update(budgetReservations).set({
+    resultJson: sql`coalesce(${budgetReservations.resultJson}, '{}'::jsonb) || ${JSON.stringify(patch)}::jsonb`,
+  }).where(and(
+    eq(budgetReservations.idempotencyKey, idempotencyKey),
+    eq(budgetReservations.leaseToken, leaseToken),
+    eq(budgetReservations.status, "in_progress"),
+    sql`${budgetReservations.providerDispatchedAt} is not null`,
+  )).returning({ idempotencyKey: budgetReservations.idempotencyKey });
+  return rows.length > 0;
+}
+
 export async function releaseBudgetReservation(
   deps: AppDeps,
   idempotencyKey: string,

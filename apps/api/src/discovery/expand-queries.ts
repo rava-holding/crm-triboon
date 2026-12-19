@@ -1,4 +1,5 @@
 import { squashKey } from "@triboon/shared";
+import { isRelatedListing } from "./product-intent";
 import { cleanQueries, type RequestForQuery } from "./queries";
 
 const BUY_PREFIX = /^خرید\s+/u;
@@ -13,6 +14,7 @@ export function maybeExpandSavedBuyQueries(saved: string[], req: RequestForQuery
   const push = (q: string | null | undefined) => {
     const t = q?.trim();
     if (!t || t === only || squashKey(t) === core) return;
+    if (req.kind !== "service" && !isRelatedListing(req.title, t)) return;
     extras.push(t.slice(0, 120));
   };
   push(req.title);

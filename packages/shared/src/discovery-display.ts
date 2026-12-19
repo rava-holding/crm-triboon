@@ -50,6 +50,15 @@ export const DISCOVERY_ORIGIN_CARD_LABEL: Record<CandidateOrigin, string> = {
   internal: "داخلی CRM",
 };
 
+/** کارت‌های مرتبط با CRM در لیست کشف: داخلی، منبع history، یا تأمین‌کنندهٔ موجود در کاتالوگ. */
+export function isDiscoveryCrmCard(input: {
+  kind: DiscoverySortable["kind"] | "hidden";
+  origin?: CandidateOrigin;
+  existingSupplier?: boolean;
+}): boolean {
+  return input.kind === "internal" || input.origin === "internal" || !!input.existingSupplier;
+}
+
 export type DiscoverySortable = {
   kind: "internal" | "web" | "added" | "rejected";
   score: number;

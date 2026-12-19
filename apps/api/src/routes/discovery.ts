@@ -1,3 +1,4 @@
+import { reviewDirectoryEvidence } from "@triboon/shared";
 import { assertRequestAccess, guardRequest, leadScope, requestScope } from "../auth/request-scope";
 import { supplierBrand, scoresForSupplierCard, stampAnalysisExecutionOnRun } from "@triboon/shared";
 import { searchCreditsEstimate } from "../discovery/search-usage";
@@ -17,11 +18,12 @@ import { ensureActiveLead } from "../lib/lead-pipeline";
 import { JobConflict, cancelOwnedJob, enqueueJob, kickWorker } from "../discovery/runner";
 import { requestCancel } from "../discovery/queue";
 import { attachPreJobAiUsage, jobCostBreakdown } from "../discovery/job-cost";
-import { classifyCandidateOrigin, discoveryAllowsAutomaticSeo } from "@triboon/shared";
+import { classifyCandidateOrigin, discoveryAllowsAutomaticSeo, discoveryJobBudgetCapUsd, discoveryStartNeedsReconfirm, mergeAcceptedUsdIntoEstimate } from "@triboon/shared";
 import { countQuotaDiscoveryCandidates } from "../discovery/known";
 import { loadDiscoveryFeed } from "../discovery/feed";
 import { discoveryRunsForRequest, loadDiscoveryJobsContext } from "../discovery/job-history";
 import { loadDiscoverySupplierContext } from "../discovery/supplier-context";
+import { ensureCatalogAnchorCandidate } from "../discovery/catalog-anchor";
 import { searchModelProblems, sourcesAvailable, usableSources } from "../discovery/availability";
 import { isForeignDomain, isMarketplace } from "../discovery/sources";
 import { readSecret, readSetting } from "./settings";
@@ -36,6 +38,7 @@ import { prepareDiscoveryJobSnapshot } from "../discovery/analysis-run-snapshot"
 import { analysisExecutionClampPaidSeo } from "../discovery/pipeline-v2";
 import { aiCredentialsHealth } from "../ai/credentials";
 import { applyDiscoverySourceDefaults } from "../discovery/source-defaults";
+import { reconcileOffpageFactsForRequest } from "../discovery/reconcile-offpage-facts";
 import { attachSeoFacts } from "../scoring/seo";
 import { attachSeoDiscoveryScores } from "../scoring/seo-discovery-scores";
 import { attachScoreEngineV3ForRanked } from "../scoring/attach-score-engine-v3";
@@ -216,17 +219,35 @@ export function discoveryRoutes(deps: AppDeps) {
           throw new HTTPException(409, { res: Response.json({ error: plan.reason ? `این نیاز برای جست‌وجو مبهم است: ${plan.reason}` : "این نیاز برای جست‌وجو مبهم است", needsDetail: true, reason: plan.reason, queries: plan.queries }, { status: 409 }) });
         }
         await attachPreJobAiUsage(deps, jobId, requestId, plan.usageRecordIds);
+        const analysisMode = runCfg.discoveryRun?.analysisExecution?.mode;
         let estimate: Awaited<ReturnType<typeof estimateDiscovery>> | null = null;
         if (acceptedUsd !== undefined) {
           estimate = await estimateDiscovery(deps, requestId, runCfg, { phrases: plan.queries.length, queryList: plan.queries, queryModel, scoringModel: models?.scoring, profileModel: models?.profile });
-          if (estimate.usdTypical > acceptedUsd * 1.5 + 0.01) {
-            throw new HTTPException(409, { res: Response.json({ error: "هزینهٔ احتمالی کشف از مقداری که تأیید کردید بیشتر شده؛ دوباره تأیید کنید", needsConfirm: true, estimate }, { status: 409 }) });
+          const cap = discoveryJobBudgetCapUsd(
+            { ...estimate, analysisMode },
+            acceptedUsd,
+          );
+          if (discoveryStartNeedsReconfirm({ ...estimate, analysisMode }, acceptedUsd)) {
+            throw new HTTPException(409, {
+              res: Response.json({
+                error: "هزینهٔ احتمالی کشف از مقداری که تأیید کردید بیشتر شده؛ دوباره تأیید کنید",
+                needsConfirm: true,
+                estimate: { ...estimate, budgetCapUsd: cap },
+              }, { status: 409 }),
+            });
           }
         }
+        const storedEstimate = estimate
+          ? {
+            ...mergeAcceptedUsdIntoEstimate(estimate, acceptedUsd),
+            analysisMode,
+            budgetCapUsd: discoveryJobBudgetCapUsd({ ...estimate, analysisMode }, acceptedUsd),
+          }
+          : null;
         // Publish the exact query list and budget together. A concurrent cancellation wins.
         const [ready] = await db.update(discoveryJobs).set({
           checkpoint: { confirmedQueries: plan.queries },
-          estimate: estimate ? { ...estimate, acceptedUsd } : null,
+          estimate: storedEstimate,
         }).where(and(eq(discoveryJobs.id, jobId), eq(discoveryJobs.status, "queued"),
           sql`${discoveryJobs.checkpoint}->>'preparing' = 'true'`)).returning({ id: discoveryJobs.id });
         if (!ready) fail(409, "این کشف در مرحلهٔ آماده‌سازی متوقف شد.");
@@ -364,6 +385,20 @@ export function discoveryRoutes(deps: AppDeps) {
       await syncProfileContacts(deps, domain);
       await audit(db, { actorId: c.var.user.id, action: "company_profile_save", entity: "discovery", entityId: domain });
       return c.json({ domain, status: "done" });
+    })
+
+    .post("/:requestId/catalog-anchor", guardRequest(db), async (c) => {
+      const requestId = intParam(c.req.param("requestId"));
+      if (!requestId) fail(404, "نیاز پیدا نشد");
+      const body = await parseBody(c, z.object({
+        supplierId: z.string().uuid(),
+        domain: z.string().trim().min(3).max(300),
+        name: z.string().trim().max(200),
+      }));
+      const domain = normalizeDomain(body.domain);
+      if (!domain) fail(400, "دامنه نامعتبر است");
+      const candidateId = await ensureCatalogAnchorCandidate(deps, requestId, body.supplierId, domain, body.name);
+      return c.json({ candidateId });
     })
 
     /** تحقیق دربارهٔ یک شرکت در پس‌زمینه؛ برای تأمین‌کننده‌های قدیمی یا به‌روزرسانی دستی. */
@@ -733,10 +768,34 @@ export function discoveryRoutes(deps: AppDeps) {
       return c.json({ rescored: rows.length - hidden, hidden, profile: profile.name });
     })
 
+    .post("/:requestId/offpage-updates", async (c) => {
+      const requestId = intParam(c.req.param("requestId"));
+      if (!requestId) fail(404, "نیاز پیدا نشد");
+      await assertRequestDiscoveryVisible(deps, c.var.user, requestId);
+      const { watching } = await parseBody(c, z.object({ watching: z.array(z.object({
+        id: z.number().int().positive(), state: z.enum(["queued", "running", "retrying"]),
+      })).min(1).max(250) }));
+      const hidden = await hiddenDomainsForRequest(db, requestId);
+      const changed = await db.select().from(discoveryCandidates)
+        .where(and(eq(discoveryCandidates.requestId, requestId),
+          inArray(discoveryCandidates.status, ["pending", "approved", "saved"]),
+          sql`exists (select 1 from jsonb_to_recordset(${JSON.stringify(watching)}::jsonb) as w(id int, state text)
+            where w.id = ${discoveryCandidates.id} and w.state is distinct from
+            case when facts#>>'{seo,scan,status}'='queued' and facts#>>'{seo,scan,retryAt}' is not null
+              then 'retrying' else facts#>>'{seo,scan,status}' end)`));
+      return c.json(changed.filter((x) => !hidden.has(x.domain)).map((x) => {
+        const f = x.facts as unknown as import("@triboon/shared").CandidateFacts;
+        return { id: x.id, score: x.score, breakdown: x.breakdown, aiReason: x.aiReason,
+          seoFacts: reviewDirectoryEvidence(f?.seo), seoNote: f?.seoNote ?? null,
+          discoveryScores: scoresForSupplierCard(f?.discoveryScores, x.facts?.enrichment as import("@triboon/shared").CandidateEnrichmentState | undefined) };
+      }));
+    })
+
     /** آخرین اجرا و کاندیدهای در انتظار تأیید یک نیاز. */
     .get("/:requestId", guardRequest(db), async (c) => {
       const requestId = intParam(c.req.param("requestId"));
       if (!requestId) fail(404, "نیاز پیدا نشد");
+      await reconcileOffpageFactsForRequest(db, requestId);
       const [job] = await db.select().from(discoveryJobs).where(discoveryRunsForRequest(requestId)).orderBy(desc(discoveryJobs.id)).limit(1);
       const profileName = job?.profileId ? (await db.select({ n: scoringProfilesT.name }).from(scoringProfilesT).where(eq(scoringProfilesT.id, job.profileId)))[0]?.n ?? null : null;
       // نتیجهٔ هر منبع در آخرین کشف (برای کارت خطا و «کدام منبع چه کرد»)
@@ -849,7 +908,7 @@ export function discoveryRoutes(deps: AppDeps) {
           id: x.id, jobId: x.jobId, origin, runAt, runByName: runMeta?.startedByName ?? null,
           name: shownName(x.domain, supplierBrand(x.name, x.domain, x.evidence)), domain: x.domain, city: x.city, source: x.source, evidence: x.evidence, score: x.score, aiReason: x.aiReason, agentLog: x.agentLog,
           seoSections: enrichment?.sections ?? {},
-          foundBy: f.foundBy ?? [], dataSources: f.dataSources, evidenceReview: f.evidenceReview, seoFacts: f.seo ?? null, seoNote: f.seoNote ?? null, seoAnalysis: f.seoAnalysis ?? null, seoAnalysisNote: f.seoAnalysisNote ?? null, discoveryScores: scoresForSupplierCard(f.discoveryScores, enrichment), smartSalesRecommendation: f.smartSalesRecommendation ?? null, professionalSalesBrief: f.professionalSalesBrief ?? null, professionalSalesBriefSource: f.professionalSalesBriefSource ?? null, seoPanelAiReview: f.seoPanelAiReview ?? null,
+          foundBy: f.foundBy ?? [], dataSources: f.dataSources, evidenceReview: f.evidenceReview, seoFacts: reviewDirectoryEvidence(f.seo), seoNote: f.seoNote ?? null, seoAnalysis: f.seoAnalysis ?? null, seoAnalysisNote: f.seoAnalysisNote ?? null, discoveryScores: scoresForSupplierCard(f.discoveryScores, enrichment), smartSalesRecommendation: f.smartSalesRecommendation ?? null, professionalSalesBrief: f.professionalSalesBrief ?? null, professionalSalesBriefSource: f.professionalSalesBriefSource ?? null, seoPanelAiReview: f.seoPanelAiReview ?? null,
           existing: !!x.existingSupplierId, barterWith: x.existingSupplierId ? barter.get(x.existingSupplierId) ?? [] : [], breakdown: x.breakdown ?? null, profile: profiles.get(x.domain) ?? null,
           openPageScore: openPageScoreEnabled ? opsByDomain.get(normalizeOpsQueryDomain(x.domain) ?? "") ?? null : null,
           brokenLinkCheck: brokenLinkCheckEnabled ? brokenByDomain.get(normalizeBrokenLinkDomain(x.domain) ?? "") ?? null : null,

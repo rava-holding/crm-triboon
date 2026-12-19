@@ -1,7 +1,9 @@
-import type { SeoAnalysisReport, SeoField } from "./seo-analysis";
+import type { SeoAnalysisInternal, SeoAnalysisReport, SeoField } from "./seo-analysis";
 import type { SeoDiscoveryScoreWeights } from "./seo-discovery-score-config";
 import { DEFAULT_SEO_DISCOVERY_SCORE_WEIGHTS } from "./seo-discovery-score-config";
 import { faNum } from "./format";
+import type { CandidateEnrichmentState } from "./candidate-enrichment";
+import { offpageScanEffectiveStatus } from "./offpage-outcome";
 import type { SeoFacts } from "./scoring";
 
 export type BarterEligibilityStatus = "allowed" | "manager_review" | "disallowed" | "unknown";
@@ -90,17 +92,26 @@ function weightedAvg(parts: { key: string; weight: number; value: number | null 
   return { score: clamp100(score), weightsUsed };
 }
 
-export function scoreInternal(report: SeoAnalysisReport): number | null {
-  if (!report.internal) return null;
-  const t = report.internal.title;
-  const d = report.internal.metaDescription;
-  const h = report.internal.headings?.value;
+function normPageUrl(u: string): string {
+  try {
+    const x = new URL(u);
+    return `${x.origin}${x.pathname.replace(/\/+$/, "") || "/"}`;
+  } catch {
+    return u;
+  }
+}
+
+/** امتیاز On-page یک صفحه از عنوان، متا و تیترها */
+export function scoreInternalPage(internal: SeoAnalysisInternal): number | null {
+  const t = internal.title;
+  const d = internal.metaDescription;
+  const h = internal.headings?.value;
   if (!fieldUsable(t) && !fieldUsable(d) && !h) return null;
   let pts = 0;
   let max = 0;
   if (fieldUsable(t)) {
     max += 35;
-    pts += t.value && t.value.length >= 10 ? 35 : 15;
+    pts += t.value && t.value.length >= 10 ? 35 : t.value ? 15 : 0;
   }
   if (fieldUsable(d)) {
     max += 25;
@@ -111,9 +122,31 @@ export function scoreInternal(report: SeoAnalysisReport): number | null {
     if (!h.missingH1 && !h.multipleH1) pts += 25;
     if ((h.h1?.length ?? 0) > 0) pts += 15;
   }
-  let score = max ? clamp100((pts / max) * 100) : null;
+  return max ? clamp100((pts / max) * 100) : null;
+}
+
+export function scoreInternal(report: SeoAnalysisReport): number | null {
+  if (!report.internal) return null;
+  const homeScore = scoreInternalPage(report.internal);
+  if (homeScore == null) return null;
+
   const mp = report.multiPage?.value;
-  if (score != null && mp?.duplicateTitles?.length) {
+  let score = homeScore;
+  const accessible = mp?.pages?.filter((p) => !p.inaccessible) ?? [];
+  if (accessible.length > 0) {
+    const byUrl = new Map<string, number>();
+    for (const p of accessible) {
+      const isHome = p.role === "home";
+      const ps = isHome ? homeScore : scoreInternalPage(p.internal);
+      if (ps != null) byUrl.set(normPageUrl(p.url), ps);
+    }
+    const vals = [...byUrl.values()];
+    if (vals.length > 1) {
+      score = clamp100(vals.reduce((s, v) => s + v, 0) / vals.length);
+    }
+  }
+
+  if (mp?.duplicateTitles?.length) {
     score = clamp100(score - Math.min(12, mp.duplicateTitles.length * 4));
   }
   return score;
@@ -183,7 +216,7 @@ export function scoreExternalFromSeoFacts(seoFacts: SeoFacts | null | undefined)
   const ref = seoFacts.referringHosts ?? null;
   const rep = seoFacts.reportageHosts ?? null;
   if (ref == null && rep == null) return null;
-  const refScore = ref == null ? null : ref === 0 ? 50 : clamp100(40 + Math.min(ref, 8) * 7);
+  const refScore = ref == null ? null : clamp100(50 + Math.min(ref, 8) * 46 / 8);
   const repScore = rep == null ? null : rep === 0 ? 45 : clamp100(35 + Math.min(rep, 5) * 12);
   const parts = [
     { weight: 0.55, value: refScore },
@@ -201,7 +234,7 @@ export function scoreLinkEvidence(report: SeoAnalysisReport, seoFacts?: SeoFacts
   const ref = fieldUsable(hosts) ? hosts.value : seoFacts?.referringHosts ?? null;
   const rep = fieldUsable(ext.reportageHosts) ? ext.reportageHosts.value : seoFacts?.reportageHosts ?? null;
   if (ref == null && rep == null) return null;
-  const refScore = ref == null ? null : ref === 0 ? 50 : clamp100(40 + Math.min(ref, 8) * 7);
+  const refScore = ref == null ? null : clamp100(50 + Math.min(ref, 8) * 46 / 8);
   const repScore = rep == null ? null : rep === 0 ? 45 : clamp100(35 + Math.min(rep, 5) * 12);
   const parts = [
     { weight: 0.55, value: refScore },
@@ -214,11 +247,29 @@ export function scoreLinkEvidence(report: SeoAnalysisReport, seoFacts?: SeoFacts
 /** @deprecated alias */
 export const scoreExternal = scoreLinkEvidence;
 
-export function scoreExternalComposite(report: SeoAnalysisReport, seoFacts?: SeoFacts | null): number | null {
-  const link = scoreLinkEvidence(report, seoFacts);
+function externalAuthorityParts(seoFacts?: SeoFacts | null) {
   const opr = seoFacts?.opr != null ? clamp100((seoFacts.opr / 10) * 100) : null;
   const dr = seoFacts?.ahrefsDr != null ? clamp100(seoFacts.ahrefsDr) : null;
   const ops = seoFacts?.opsProfileScore != null ? clamp100(seoFacts.opsProfileScore) : null;
+  return { opr, dr, ops };
+}
+
+export function scoreExternalComposite(report: SeoAnalysisReport, seoFacts?: SeoFacts | null): number | null {
+  const link = scoreLinkEvidence(report, seoFacts);
+  const { opr, dr, ops } = externalAuthorityParts(seoFacts);
+  const { score } = weightedAvg([
+    { key: "link_evidence", weight: 0.4, value: link },
+    { key: "opr", weight: 0.2, value: opr },
+    { key: "ahrefs_dr", weight: 0.2, value: dr },
+    { key: "ops_profile", weight: 0.2, value: ops },
+  ]);
+  return score;
+}
+
+/** امتیاز خارجی فقط از SeoFacts (بدون گزارش تحلیل تکمیلی) */
+export function scoreExternalCompositeFromSeoFacts(seoFacts?: SeoFacts | null): number | null {
+  const link = scoreExternalFromSeoFacts(seoFacts);
+  const { opr, dr, ops } = externalAuthorityParts(seoFacts);
   const { score } = weightedAvg([
     { key: "link_evidence", weight: 0.4, value: link },
     { key: "opr", weight: 0.2, value: opr },
@@ -466,9 +517,34 @@ export function compareDiscoveryBySalesOpportunity(a: DiscoverySortablePhase2, b
   if (sa !== sb) return sb - sa;
   return 0;
 }
-/** Zero counts are measured results. Authority metrics alone do not prove a link search. */
+/** شمارش بک‌لینک/رپورتاژ ثبت شده (حتی صفر) پس از اجرای offpage. */
 export function hasExternalSeoReport(facts?: SeoFacts | null): boolean {
   return facts?.referringHosts != null && facts.reportageHosts != null;
+}
+
+/** نمونهٔ لینک یا دامنهٔ لینک‌دهنده/رپورتاژ مثبت — بدون آن «گزارش کامل» در UI نشان داده نمی‌شود. */
+export function hasOffpageLinkEvidence(facts?: SeoFacts | null): boolean {
+  if (!facts) return false;
+  if ((facts.samples?.length ?? 0) > 0) return true;
+  return (facts.referringHosts ?? 0) > 0 || (facts.reportageHosts ?? 0) > 0;
+}
+
+export function hasOffpageReviewCompleted(
+  facts?: SeoFacts | null,
+  seoSections?: CandidateEnrichmentState["sections"],
+): boolean {
+  const st = offpageScanEffectiveStatus(facts, seoSections) ?? facts?.scan?.status;
+  if (st === "done" || st === "partial") return true;
+  return hasExternalSeoReport(facts);
+}
+
+/** کشف offpage تمام شده و نیاز به تلاش مجدد کاربر ندارد (حتی با صفر لینک). */
+export function offpageExternalSeoSettled(
+  facts?: SeoFacts | null,
+  seoSections?: CandidateEnrichmentState["sections"],
+): boolean {
+  if (!hasOffpageReviewCompleted(facts, seoSections)) return false;
+  return !facts?.scan || offpageScanEffectiveStatus(facts, seoSections) === "done";
 }
 
 export function manualSeoGrades(report: SeoAnalysisReport | null | undefined, facts: SeoFacts | null | undefined,
@@ -477,8 +553,15 @@ export function manualSeoGrades(report: SeoAnalysisReport | null | undefined, fa
   const grade = (n: number | null) => n != null && Number.isFinite(n) ? Math.min(100, Math.max(1, Math.round(n))) : null;
   const on_page = done("on_page_seo") && report?.internal ? grade(scoreInternal(report)) : null;
   const technical = done("technical_seo", "broken_links") && report?.technical ? grade(scoreTechnical(report)) : null;
-  const off_page = hasExternalSeoReport(facts) || done("backlink_evidence", "open_page_score")
-    ? grade(report?.external ? scoreExternalComposite(report, facts) : scoreExternalFromSeoFacts(facts)) : null;
+  const offScoreRaw = report?.external
+    ? scoreExternalComposite(report, facts)
+    : (typeof facts?.offpageCompositeScore === "number"
+      ? facts.offpageCompositeScore
+      : scoreExternalCompositeFromSeoFacts(facts) ?? scoreExternalFromSeoFacts(facts));
+  const off_page = (!facts?.scan || offpageScanEffectiveStatus(facts) === "done") &&
+    (hasExternalSeoReport(facts) || done("backlink_evidence", "open_page_score"))
+    ? grade(offScoreRaw)
+    : null;
   const total = off_page && on_page && technical ? grade(0.4 * off_page + 0.3 * on_page + 0.3 * technical) : null;
   return { on_page, off_page, technical, total };
 }
@@ -535,6 +618,10 @@ function explainOnPageGrade(report: SeoAnalysisReport | null | undefined): strin
   }
   const dup = report.multiPage?.value?.duplicateTitles?.length ?? 0;
   if (dup > 0) lines.push(`${faNum(dup)} عنوان تکراری بین صفحات، تا ۱۲ امتیاز از جمع کم کرده.`);
+  const sampled = report.multiPage?.value?.pages?.filter((p) => !p.inaccessible).length ?? 0;
+  if (sampled > 1) {
+    lines.push(`میانگین امتیاز ${faNum(sampled)} صفحهٔ نمونه (عنوان، متا و H1 هر صفحه) در امتیاز On-page لحاظ شده است.`);
+  }
   lines.push(`جمع این بخش ${faNum(score)} از ۱۰۰ است. عنوان تا ۳۵، توضیح متا تا ۲۵ و تیترها تا ۴۰ سهم دارند.`);
   return lines.join("\n");
 }

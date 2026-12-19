@@ -33,18 +33,21 @@ export async function fetchAhrefsDomainRatings(
     };
     const ratings = new Map<string, number | null>();
     for (const row of json.domain_rating?.targets ?? []) {
-      const key = row.target.toLowerCase().replace(/^www\./, "");
-      ratings.set(key, Number.isFinite(row.domain_rating) ? row.domain_rating : null);
+      const key = row.target.toLowerCase().replace(/^https?:\/\//, "").replace(/^www\./, "").replace(/\/+$/, "");
+      if (!list.includes(key)) continue;
+      ratings.set(key, Number.isFinite(row.domain_rating) && row.domain_rating >= 0 && row.domain_rating <= 100 ? row.domain_rating : null);
     }
     return { ok: true, ratings, licenseUrl: json.domain_rating?.license };
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
-    return { ok: false, httpStatus: null, reason: msg, transient: /timeout|abort|network/i.test(msg) };
+    return { ok: false, httpStatus: null, reason: msg, transient: /timeout|abort|network|fetch failed|econnreset/i.test(msg) };
   }
 }
 
 export async function testAhrefsConnection(apiKey: string, signal?: AbortSignal): Promise<{ ok: boolean; message: string }> {
   const r = await fetchAhrefsDomainRatings(apiKey, ["example.com"], "dr3", signal);
-  if (r.ok) return { ok: true, message: "اتصال Ahrefs DR برقرار است" };
+  if (r.ok) return r.ratings.get("example.com") != null
+    ? { ok: true, message: "اتصال Ahrefs DR برقرار است" }
+    : { ok: false, message: "امتیاز دامنه در پاسخ Ahrefs موجود نیست" };
   return { ok: false, message: r.reason };
 }

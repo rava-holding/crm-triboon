@@ -320,7 +320,7 @@ function Detail({
  * صحنهٔ کشف زنده: قطار مرحله‌ها، رادار با منبع‌های دورش، تیکر فروشگاه‌ها و جزئیات هر مرحله.
  * همهٔ عددها از progress واقعی runner می‌آیند. بعد از پایان به یک خلاصهٔ جمع‌وجور تبدیل می‌شود که با «مشاهدهٔ مراحل» باز می‌شود.
  */
-export function DiscoveryStage({ job, onCancel, cancelling, metricsInParent = false, dock = null }: { job: StageJob; onCancel?: () => void; cancelling?: boolean; /** شاخص‌های KPI در پنل والد؛ از تکرار زمان/هزینه در خلاصه جلوگیری می‌شود */ metricsInParent?: boolean; /** اگر باشد، دکمهٔ مراحل در این گره و جزئیات در پنجره نشان داده می‌شود */ dock?: HTMLElement | null; }) {
+export function DiscoveryStage({ job, onCancel, cancelling, metricsInParent = false, dock = null, collapseWhenOffpageBackground = false }: { job: StageJob; onCancel?: () => void; cancelling?: boolean; /** شاخص‌های KPI در پنل والد؛ از تکرار زمان/هزینه در خلاصه جلوگیری می‌شود */ metricsInParent?: boolean; /** اگر باشد، دکمهٔ مراحل در این گره و جزئیات در پنجره نشان داده می‌شود */ dock?: HTMLElement | null; /** کشف تمام شده ولی بک‌لینک روی کارت‌ها ادامه دارد → صحنه جمع شود */ collapseWhenOffpageBackground?: boolean; }) {
   const reduce = !!useReducedMotion();
   const p = job.progress ? normalizeProgress(job.progress) : null;
   const live = job.status === "queued" || job.status === "running";
@@ -336,10 +336,15 @@ export function DiscoveryStage({ job, onCancel, cancelling, metricsInParent = fa
   const [open, setOpen] = useState(live);
   useEffect(() => {
     if (live) { wasLive.current = true; setOpen(true); return; }
+    if (collapseWhenOffpageBackground && job.status === "done") {
+      wasLive.current = false;
+      setOpen(false);
+      return;
+    }
     if (!wasLive.current || pinned || revealing) return;
     const t = setTimeout(() => { wasLive.current = false; setOpen(false); }, 4500);
     return () => clearTimeout(t);
-  }, [live, job.status, pinned, revealing]);
+  }, [live, job.status, pinned, revealing, collapseWhenOffpageBackground]);
 
   const runs = useMemo(() => new Map((job.runs ?? []).map((r) => [r.source, r])), [job.runs]);
   const keys = useMemo(() => [...new Set([...(job.planned ?? []), ...runs.keys()])], [job.planned, runs]);

@@ -1,8 +1,11 @@
+import { pollOffpage, scanCards, type ScanFilter } from "./OffpageProgress";
+import { discoverySourceRole, liveOffpageProgress, offpageScanEffectiveStatus, offpageSummary } from "@triboon/shared";
+import { BatchDiscoveryActions } from "./BatchDiscoveryActions";
 import { motion } from "framer-motion";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { useNavigate, useSearchParams, Link } from "react-router";
-import { BarChart3, ChevronDown, CircleAlert, Pencil, Bookmark, CalendarClock, Check, CheckCheck, Globe, EyeOff, ListChecks, ListPlus, Loader2, Package, Radar, RefreshCw, Search, SlidersHorizontal, Undo2, Users, Wallet, X } from "lucide-react";
+import { BarChart3, ChevronDown, CircleAlert, Pencil, Bookmark, CalendarClock, Check, CheckCheck, Gauge, Globe, EyeOff, ListChecks, ListPlus, Loader2, Package, Radar, RefreshCw, Search, SlidersHorizontal, Undo2, Users, Wallet, X } from "lucide-react";
 import { type DiscoveryMenuItem } from "./DiscoveryResultMenu";
 import { UnpipelineModal } from "./UnpipelineModal";
 import { PRIORITY_LABELS, stageById, isActivePipelineLead, faNum, requestInfoGap, requestDiscoveryHref, fmtShort, formatJalali, isoToJalali, aiCriteria, compareDiscoveryByRunRank, compareDiscoveryBySalesOpportunity, defaultScoringConfig, DISCOVERY_DEFAULT_QUERY_COUNT, DISCOVERY_MAX_QUERIES, DISCOVERY_RANK_LABELS, DISCOVERY_ORIGIN_FILTER_LABEL,
@@ -35,6 +38,7 @@ import { PRIORITY_LABELS, stageById, isActivePipelineLead, faNum, requestInfoGap
   type SeoFacts,
   type SeoOpenPageScoreField,
   type SmartSalesRecommendation,
+  type SeoAnalysisPart,
   discoveryInlineStopSummary,
   discoveryStopNarrative,
 } from "@triboon/shared";
@@ -52,6 +56,8 @@ import { readModelPrefs, writeModelPrefs, type ModelPrefs } from "../lib/modelPr
 import { syncQueryUsageToPhraseList } from "../lib/query-usage-display";
 import { useCan, useMe } from "../lib/auth";
 import { DiscoveryStage, useDemoJob } from "./DiscoveryStage";
+import { DiscoveryBulkSeoDialog, type BulkSeoTarget } from "./DiscoveryBulkSeoDialog";
+import { bulkSeoAttentionHint } from "./analysisFeedback";
 import {
   CompactResearchBanner,
   computePanelMetrics,
@@ -202,6 +208,7 @@ export default function Discovery({ lockedRequestId, stageDock = null, tools = n
   const [jobFilter, setJobFilter] = useState<number | null>(null);
   const [historyReportJobId, setHistoryReportJobId] = useState<number | null>(null);
   const [sortMode, setSortMode] = useState<"default" | "sales_opportunity">("default");
+  const [bulkSeoOpen, setBulkSeoOpen] = useState(false);
 
   useEffect(() => { const t = setTimeout(() => setDebounced(q.trim()), 300); return () => clearTimeout(t); }, [q]);
 
@@ -256,9 +263,22 @@ export default function Discovery({ lockedRequestId, stageDock = null, tools = n
     window.addEventListener("offline", down);
     return () => { window.removeEventListener("online", up); window.removeEventListener("offline", down); };
   }, [requestId, qc]);
+  const [scanFilter, setScanFilter] = useState<ScanFilter>(null);
+  const lastFull = useRef(0);
   const web = useQuery({
     queryKey: ["discovery", requestId],
-    queryFn: () => api<WebState>(`/discovery/${requestId}`),
+    queryFn: async () => {
+      const prev = qc.getQueryData<WebState>(["discovery", requestId]);
+      const rows = scanCards(prev);
+      if (requestId && prev?.job?.status === "done" && Date.now() - lastFull.current < 30000
+        && !qc.getQueryState(["discovery", requestId])?.isInvalidated
+        && !rows.some(c => c.profile?.status === "pending") && offpageSummary(rows).pending.length) {
+        return pollOffpage(requestId, prev);
+      }
+      const data = await api<WebState>(`/discovery/${requestId}`);
+      lastFull.current = Date.now();
+      return data;
+    },
     enabled: !!requestId,
     refetchInterval: (query) => {
       if (typeof navigator !== "undefined" && !navigator.onLine) return false;
@@ -266,11 +286,30 @@ export default function Discovery({ lockedRequestId, stageDock = null, tools = n
       const fails = query.state.fetchFailureCount ?? 0;
       const backoff = 1 + Math.min(4, fails) * 0.35;
       if (d?.job?.status === "running" || d?.job?.status === "queued") return Math.round(1000 * backoff);
+      if (scanCards(d).some((c) => {
+        if (c.seoFacts?.authorityPending) return true;
+        const s = offpageScanEffectiveStatus(c.seoFacts, c.seoSections) ?? c.seoFacts?.scan?.status;
+        return s === "queued" || s === "running";
+      })) return Math.round(3500 * backoff);
       if (d?.candidates.some((c) => c.profile?.status === "pending") || d?.added.some(c => c.web?.profile?.status === "pending")) return Math.round(2500 * backoff);
       if (d?.job?.status === "waiting_agent") return Math.round(5000 * backoff);
       return false;
     },
   });
+  const lastReview = useRef<{ requestId: number; pending: number[] } | null>(null);
+  useEffect(() => {
+    if (!requestId || !web.data) return;
+    const rows = scanCards(web.data);
+    const summary = offpageSummary(rows);
+    const prev = lastReview.current;
+    lastReview.current = { requestId, pending: summary.pending };
+    if (prev?.requestId !== requestId || !prev.pending.length) return;
+    if (summary.pending.length) return;
+    const observed = new Set(rows.filter(r => r.seoFacts?.scan).map(r => r.id));
+    if (!prev.pending.every(id => observed.has(id))) return;
+    if (summary.issues.length || summary.limited) toast(`${faNum(summary.processed)} سایت بررسی شد · ${faNum(summary.completed)} کامل · ${faNum(summary.limited)} با دادهٔ محدود · ${faNum(summary.issues.length)} نیازمند پیگیری`, "warning");
+    else if (web.data.job?.status === "done") toast(`بررسی بک‌لینک و رپورتاژ ${faNum(summary.total)} سایت تکمیل شد.`, "success");
+  }, [web.data, requestId, toast]);
   const scoredWeb = useMemo(() => [
     ...(web.data?.candidates ?? []),
     ...(web.data?.saved ?? []),
@@ -311,7 +350,7 @@ export default function Discovery({ lockedRequestId, stageDock = null, tools = n
     if (!livePanelOpen || !liveView.order.length) return null;
     return new Map(liveView.order.map((id, i) => [id, i]));
   }, [livePanelOpen, liveView.order]);
-  const { items, displayCounts } = useMemo(() => {
+  const { items: allItems, displayCounts } = useMemo(() => {
     const have = new Set<string>();
     const needle = debounced.toLowerCase();
     const matchesSearch = (domain: string | null, name: string) => {
@@ -342,6 +381,7 @@ export default function Discovery({ lockedRequestId, stageDock = null, tools = n
     const matchesWeb = (domain: string, name: string) =>
       matchesSearch(domain, name) || matchesSearch(domain, crmNames.get(domain) ?? "");
     const pending: ListItem[] = [];
+    const pendingByDomain = new Map((web.data?.candidates ?? []).map(c => [c.domain, c]));
     for (const c of web.data?.candidates ?? []) {
       if (jobFilter != null && c.jobId !== jobFilter) continue;
       if (have.has(c.domain) || !matchesWeb(c.domain, c.name)) continue;
@@ -352,14 +392,18 @@ export default function Discovery({ lockedRequestId, stageDock = null, tools = n
     const addedWeb: ListItem[] = (web.data?.added ?? [])
       .filter(c => jobFilter == null || c.web?.jobId === jobFilter)
       .filter((c) => !have.has(c.domain) && matchesWeb(c.domain, c.name))
-      .map((c) => { have.add(c.domain); return { key: `a:${c.id}`, kind: "added" as const, score: c.score, domain: c.domain, c }; });
+      .map((c) => {
+        have.add(c.domain);
+        const linked = c.web ?? savedByDomain.get(c.domain) ?? pendingByDomain.get(c.domain);
+        return { key: `a:${c.id}`, kind: "added" as const, score: c.web?.score ?? c.score, domain: c.domain, c: { ...c, web: linked } };
+      });
     const internalRows: ListItem[] = (cands.data ?? [])
       .filter((c) => jobFilter == null && !have.has(c.domain ?? "") && !hiddenSuppliers.has(c.supplierId) && matchesSearch(c.domain, c.name))
       .map((c) => {
         if (c.domain) have.add(c.domain);
-        const parked = c.domain ? savedByDomain.get(c.domain) : undefined;
+        const parked = c.domain ? savedByDomain.get(c.domain) ?? pendingByDomain.get(c.domain) : undefined;
         if (c.domain) savedByDomain.delete(c.domain);
-        return { key: `i:${c.supplierId}`, kind: "internal" as const, score: c.score, domain: c.domain, c, web: parked };
+        return { key: `i:${c.supplierId}`, kind: "internal" as const, score: parked?.source === "internal+catalog" ? c.score : parked?.score ?? c.score, domain: c.domain, c, web: parked };
       });
     for (const c of savedByDomain.values()) {
       if (jobFilter != null && c.jobId !== jobFilter) continue;
@@ -393,6 +437,11 @@ export default function Discovery({ lockedRequestId, stageDock = null, tools = n
       }
       return it.score;
     };
+    const sourcePriority = (item: ListItem) => {
+      if (item.kind !== "web") return 0;
+      const role = discoverySourceRole(item.c.name, item.c.evidence);
+      return role === "editorial" || role === "directory" ? 1 : 0;
+    };
     const sortable = [...visiblePending, ...visibleInternal, ...addedWeb.filter(it => matchOrigin(webOf(it)?.origin))].sort((a, b) => {
       if (livePanelOpen && liveRank && sortMode === "default") {
         const ra = liveRank.get(webOf(a)?.id ?? -1);
@@ -414,7 +463,9 @@ export default function Discovery({ lockedRequestId, stageDock = null, tools = n
         if (need !== 0) return need;
         return effectiveScore(b) - effectiveScore(a);
       }
-      if (phase2 && sortMode === "default") {
+      if (sortMode === "default" && !livePanelOpen) {
+        const priority = sourcePriority(a) - sourcePriority(b);
+        if (priority) return priority;
         const c = compareDiscoveryByRunRank(wrap(a), wrap(b), listRankBy);
         if (c !== 0) return c;
       } else if (sortMode === "sales_opportunity") {
@@ -428,10 +479,32 @@ export default function Discovery({ lockedRequestId, stageDock = null, tools = n
   }, [web.data?.job?.status, web.data?.candidates, web.data?.saved, web.data?.added, web.data?.rejected, web.data?.hidden, web.data?.features, web.data?.job?.extras, cands.data, debounced, originFilter, jobFilter, sortMode, eff.config?.discoveryRun, livePanelOpen, liveView.scores, liveRank]);
 
   // ردیف‌های اضافه‌شده به پایپ‌لاین قابل انتخاب نیستند
+  const items = useMemo(() => {
+    if (!scanFilter) return allItems;
+    const ids = new Set(offpageSummary(scoredWeb)[scanFilter]);
+    return allItems.filter(it => ids.has(webOf(it)?.id ?? -1));
+  }, [allItems, scanFilter, scoredWeb]);
+  useEffect(() => {
+    if (scanFilter && web.data && !offpageSummary(scoredWeb)[scanFilter].length) setScanFilter(null);
+  }, [scanFilter, scoredWeb, web.data]);
   const selectable = useMemo(() => {
     if (originFilter === "hidden") return items.filter(isHiddenRow);
     return items.filter((x) => !isHiddenRow(x) && pipelineStage(x) === null && !isRejected(x));
   }, [items, originFilter]);
+  const bulkSeoTargets = useMemo((): BulkSeoTarget[] => {
+    const pool = picked.size > 0 ? items.filter(it => picked.has(it.key)) : selectable;
+    const out: BulkSeoTarget[] = [];
+    for (const it of pool) {
+      if (it.kind !== "web" && it.kind !== "internal") continue;
+      const c = webOf(it);
+      if (!c || c.id <= 0 || c.seoFacts?.authorityPending) continue;
+      const hint = bulkSeoAttentionHint({ seoSections: c.seoSections, seoFacts: c.seoFacts });
+      if (!hint) continue;
+      out.push({ id: c.id, name: c.name, domain: c.domain ?? "", hint });
+    }
+    return out;
+  }, [items, picked, selectable]);
+  const bulkSeoScopeLabel = picked.size > 0 ? "سایت‌های انتخاب‌شده" : "همهٔ سایت‌های فهرست";
   const addedCount = originFilter === "hidden" ? 0 : items.filter((x) => pipelineStage(x) !== null).length;
   const rejectedCount = originFilter === "hidden" ? 0 : items.filter(isRejected).length;
   const hiddenCount = web.data?.hidden?.length ?? 0;
@@ -444,10 +517,22 @@ export default function Discovery({ lockedRequestId, stageDock = null, tools = n
     setOverrides(emptyOverrides);
     setOriginFilter("all");
     setJobFilter(null);
+    setScanFilter(null);
     setSortMode("default");
     setLiveScales({ ...DEFAULT_DISCOVERY_LIVE_GROUP_SCALES });
     setLivePanelOpen(false);
   }, [requestId]);
+  const lastCompleted = useRef<string>("");
+  const latestJob = web.data?.job;
+  useEffect(() => {
+    if (!requestId || latestJob?.status !== "done" || !displayCounts.all || web.isFetching) return;
+    const token = requestId + "/" + latestJob.id;
+    if (lastCompleted.current === token || params.has("candidate") || jobFilter || debounced || picked.size) return;
+    lastCompleted.current = token;
+    if (!displayCounts.thisRun && originFilter === "this_run_web") setOriginFilter("all");
+    else if (displayCounts.thisRun && displayCounts.priorRun && originFilter === "all") setOriginFilter("this_run_web");
+  }, [requestId, latestJob, web.isFetching, displayCounts, params, jobFilter, debounced, picked, originFilter]);
+
   useEffect(() => {
     const candidateId = Number(params.get("candidate"));
     if (!candidateId || !requestId || !web.data || web.isFetching) return;
@@ -468,6 +553,22 @@ export default function Discovery({ lockedRequestId, stageDock = null, tools = n
     const visible = new Set(items.map((x) => x.key));
     setPicked((s) => (s.size && [...s].some((k) => !visible.has(k)) ? new Set([...s].filter((k) => visible.has(k))) : s));
   }, [items, cands.isPlaceholderData, web.isPending]);
+
+  const bulkSeo = useMutation({
+    mutationFn: (body: { parts: SeoAnalysisPart[]; retryOffpageFailed: boolean; candidateIds: number[] }) => {
+      if (!requestId) throw new Error("نیاز مشخص نیست");
+      return api<{ started: number; total: number }>(`/discovery/${requestId}/seo-analysis/batch`, {
+        method: "POST",
+        body: { candidateIds: body.candidateIds, parts: body.parts, retryOffpageFailed: body.retryOffpageFailed },
+      });
+    },
+    onSuccess: (r) => {
+      toast(`تحلیل سئو برای ${faNum(r.started)} از ${faNum(r.total)} سایت در صف قرار گرفت`, "success");
+      void qc.invalidateQueries({ queryKey: ["discovery", requestId] });
+      setBulkSeoOpen(false);
+    },
+    onError: (e) => toast(e instanceof ApiError ? e.message : "شروع تحلیل گروهی ناموفق بود", "danger"),
+  });
 
   const confirm = useConfirm();
   const [unpipeLeadId, setUnpipeLeadId] = useState<string | null>(null);
@@ -551,6 +652,28 @@ export default function Discovery({ lockedRequestId, stageDock = null, tools = n
   });
   const askReject = async (ids: number[]) => {
     if (await confirm.yes({ title: `${faNum(ids.length)} فروشگاه رد شود؟`, message: "برای این نیاز دوباره پیشنهاد نمی‌شوند.", confirmLabel: "بله، رد شود", danger: true })) reject.mutate(ids);
+  };
+  const askRestoreReject = async (it: ListItem) => {
+    if (it.kind !== "rejected") return;
+    const label = it.c.name?.trim() || it.domain || "این تأمین‌کننده";
+    if (!await confirm.yes({
+      title: "بازگردانی از رد؟",
+      message: (
+        <>
+          <p>
+            <span className="font-extrabold text-navy-deep">{label}</span>
+            {it.domain ? (
+              <> · <bdi dir="ltr" className="text-vio">{it.domain}</bdi></>
+            ) : null}
+          </p>
+          <p className="mt-2 text-mist">
+            این مورد به‌عنوان عدم تناسب برای همین نیاز رد شده بود. با بازگردانی دوباره در فهرست پیشنهادها دیده می‌شود و می‌توانید جزئیات را ببینید یا به پایپ‌لاین اضافه کنید.
+          </p>
+        </>
+      ),
+      confirmLabel: "بازگردانی به فهرست",
+    })) return;
+    restore.mutate([it.c.id]);
   };
   const rescore = useMutation({
     mutationFn: () => api<{ rescored: number; hidden: number; profile: string }>(`/discovery/${requestId}/rescore`, { method: "POST", body: { profileId: eff.profile?.id ?? null, refreshAi: false, ...(hasOverrides(overrides) ? { overrides } : {}) } }),
@@ -817,6 +940,9 @@ export default function Discovery({ lockedRequestId, stageDock = null, tools = n
 
       {/* فهرست واحد: تأمین‌کنندهٔ داخلی و نتیجهٔ کشف از وب با یک کارت و یک دکمهٔ «افزودن به پایپ‌لاین» */}
       <div id="discovery-results" className="scroll-mt-24" />
+      {scanFilter && <button className="rounded-full bg-vio/10 px-3 py-1 text-xs font-bold text-vio" onClick={() => setScanFilter(null)}>
+        {scanFilter === "pending" ? "در انتظار تکمیل" : "نیازمند بررسی"} · {faNum(items.length)} مورد × حذف فیلتر
+      </button>}
       {showWorkspace && ((web.isPending && !items.length) ? <ListSkeleton rows={4} /> : items.length === 0 && !web.data ? (
         <EmptyHint icon={<Radar size={22} />} text={debounced ? "با این جست‌وجو چیزی پیدا نشد." : "هنوز کشفی انجام نشده؛ «شروع کشف» را بزنید تا تأمین‌کننده‌های قبلی و فروشگاه‌های وب پیشنهاد شوند."} />
       ) : (
@@ -865,25 +991,40 @@ export default function Discovery({ lockedRequestId, stageDock = null, tools = n
               </span>
             )}
             {((web.data?.candidates.length ?? 0) > 0 || liveScoringCandidates.length > 0) && (
-              <span className="ms-auto inline-flex shrink-0 items-center gap-1">
-                {liveScoringCandidates.length > 0 && (
-                  <HoverTip text="معیارهای امتیاز (زنده)">
-                    <button
-                      type="button"
-                      aria-label="معیارهای امتیاز"
-                      aria-pressed={livePanelOpen}
-                      onClick={() => setLivePanelOpen((o) => !o)}
-                      className={`grid size-8 place-items-center rounded-full transition ${livePanelOpen ? "bg-vio text-ink" : "bg-surface text-mist hover:bg-vio hover:text-ink"}`}
-                    >
-                      <SlidersHorizontal size={14} />
-                    </button>
-                  </HoverTip>
-                )}
+              <span className="ms-auto inline-flex shrink-0 items-center gap-2">
                 {(web.data?.candidates.length ?? 0) > 0 && (
-                  <HoverTip text="امتیازدهی دوباره">
-                    <button type="button" aria-label="امتیازدهی دوباره" onClick={() => void askRescore()} disabled={rescore.isPending} className="grid size-8 place-items-center rounded-full bg-surface text-mist transition hover:text-navy disabled:opacity-50"><RefreshCw size={14} className={rescore.isPending ? "animate-spin" : ""} /></button>
-                  </HoverTip>
+                  <button
+                    type="button"
+                    aria-label="تحلیل سئوی گروهی برای سایت‌های فهرست"
+                    title="تحلیل سئوی گروهی — خارجی، داخلی یا تکنیکال برای همهٔ سطرهای نمایان"
+                    onClick={() => setBulkSeoOpen(true)}
+                    disabled={!bulkSeoTargets.length || bulkSeo.isPending}
+                    className="inline-flex h-8 max-w-[11rem] items-center gap-1.5 rounded-full bg-vio/12 px-2.5 text-[10px] font-black text-vio transition hover:bg-vio/20 disabled:opacity-40 sm:max-w-none sm:px-3 sm:text-[11px]"
+                  >
+                    <Gauge size={14} className="shrink-0" aria-hidden />
+                    <span className="truncate">تحلیل گروهی سئو</span>
+                  </button>
                 )}
+                <span className="inline-flex items-center gap-1">
+                  {liveScoringCandidates.length > 0 && (
+                    <HoverTip text="معیارهای امتیاز (زنده)">
+                      <button
+                        type="button"
+                        aria-label="معیارهای امتیاز"
+                        aria-pressed={livePanelOpen}
+                        onClick={() => setLivePanelOpen((o) => !o)}
+                        className={`grid size-8 place-items-center rounded-full transition ${livePanelOpen ? "bg-vio text-ink" : "bg-surface text-mist hover:bg-vio hover:text-ink"}`}
+                      >
+                        <SlidersHorizontal size={14} />
+                      </button>
+                    </HoverTip>
+                  )}
+                  {(web.data?.candidates.length ?? 0) > 0 && (
+                    <HoverTip text="امتیازدهی دوباره">
+                      <button type="button" aria-label="امتیازدهی دوباره" onClick={() => void askRescore()} disabled={rescore.isPending} className="grid size-8 place-items-center rounded-full bg-surface text-mist transition hover:text-navy disabled:opacity-50"><RefreshCw size={14} className={rescore.isPending ? "animate-spin" : ""} /></button>
+                    </HoverTip>
+                  )}
+                </span>
               </span>
             )}
             {rescore.isPending && (
@@ -932,7 +1073,7 @@ export default function Discovery({ lockedRequestId, stageDock = null, tools = n
                 ] : it.kind !== "rejected" ? [
                   { key: "detail", label: "جزئیات و امتیاز", icon: <BarChart3 size={15} />, onSelect: () => setDetail(it) },
                 ] : []),
-                ...(isRejected(it) ? [{ key: "restore-reject", label: "بازگردانی از رد (عدم تناسب)", icon: <Undo2 size={15} />, onSelect: () => restore.mutate([it.c.id]) }] : []),
+                ...(isRejected(it) ? [{ key: "restore-reject", label: "بازگردانی از رد (عدم تناسب)", icon: <Undo2 size={15} />, onSelect: () => void askRestoreReject(it) }] : []),
                 ...(canManageResults ? [{ key: "hide", label: "حذف از نتایج کشف", icon: <EyeOff size={15} />, danger: true, onSelect: () => void askHideMany([it]) }] : []),
               ];
               const openResultCard = () => {
@@ -955,6 +1096,7 @@ export default function Discovery({ lockedRequestId, stageDock = null, tools = n
                   onToggleSelect={() => toggle(it.key)}
                   onOpen={openResultCard}
                   onViewSeo={() => setDetail({ ...it, initialTab: "seo" })}
+                  onRestoreReject={isRejected(it) ? () => void askRestoreReject(it) : undefined}
                   liveScore={evidence && livePanelOpen ? liveView.scores.get(evidence.id) ?? null : undefined}
                 />
               );
@@ -970,14 +1112,27 @@ export default function Discovery({ lockedRequestId, stageDock = null, tools = n
         </>
       ))}
 
+      {showWorkspace && requestId && (
+        <DiscoveryBulkSeoDialog
+          open={bulkSeoOpen}
+          targets={bulkSeoTargets}
+          scopeLabel={bulkSeoScopeLabel}
+          busy={bulkSeo.isPending}
+          onClose={() => !bulkSeo.isPending && setBulkSeoOpen(false)}
+          onSubmit={(parts, retryOffpageFailed, candidateIds) => bulkSeo.mutate({ parts, retryOffpageFailed, candidateIds })}
+        />
+      )}
+
       {showWorkspace && picked.size > 0 && (
-        <div className="sticky bottom-24 z-30 flex justify-center gap-2 lg:bottom-6">
+        <div className="sticky bottom-24 z-30 flex flex-wrap justify-center gap-2 lg:bottom-6">
           {originFilter === "hidden" ? (
             <button type="button" onClick={() => unhideResults.mutate([...picked].map((k) => k))} disabled={unhideResults.isPending} className="btn-triboon px-6 py-3 text-[13px] shadow-xl">
               <Undo2 size={16} /> بازگردانی {faNum(picked.size)} مورد
             </button>
           ) : (
             <>
+          {requestId && <BatchDiscoveryActions requestId={requestId} rows={items.flatMap(it =>
+            picked.has(it.key) && it.kind === "web" ? [it.c] : [])} />}
           <button onClick={() => approve.mutate([...picked])} disabled={approve.isPending || reject.isPending} className="btn-triboon px-6 py-3 text-[13px] shadow-xl">
             <ListPlus size={16} /> افزودن {faNum(picked.size)} مورد به پایپ‌لاین
           </button>
@@ -1581,9 +1736,9 @@ function WebDiscovery({
   const shortageLiveQuota = shortageJob && job && shortageJob.id === job.id ? liveQuota : null;
   // فقط توسعه: ?demo=1 یک کشف ساختگی را برای دیدن انیمیشن نشان می‌دهد
   const demoJob = useDemoJob(import.meta.env.DEV && new URLSearchParams(window.location.search).get("demo") === "1");
-  const stageJob = demoJob ?? job;
-  const queued = stageJob?.status === "queued";
-  const running = stageJob?.status === "running" || queued;
+  const stageJobBase = demoJob ?? job;
+  const queued = stageJobBase?.status === "queued";
+  const running = stageJobBase?.status === "running" || queued;
   const waiting = !demoJob && job?.status === "waiting_agent";
   const agentMode = q.data?.mode === "agent";
   const cancelTask = useMutation({
@@ -1636,10 +1791,30 @@ function WebDiscovery({
     usedModel, vagueReason, queryUsage: displayQueryUsage,
   };
 
+  const offpageForPanel = useMemo(() => {
+    if (!q.data) return null;
+    const jid = selectedJobId ?? q.data.job?.id;
+    return offpageSummary(scanCards(q.data), jid ?? undefined);
+  }, [q.data, selectedJobId]);
+  const offpageFollowUp = !running && !queued && !demoJob && (offpageForPanel?.pending.length ?? 0) > 0;
+  const stageJob = useMemo(() => {
+    if (!stageJobBase || !q.data || stageJobBase.status !== "done") return stageJobBase;
+    const jid = stageJobBase.id;
+    if (jid == null || !offpageForPanel?.total) return stageJobBase;
+    const progress = liveOffpageProgress(stageJobBase.progress, scanCards(q.data), jid);
+    return progress ? { ...stageJobBase, progress } : stageJobBase;
+  }, [stageJobBase, q.data, offpageForPanel?.pending.length]);
   const metricsJob = stageJob ?? job;
-  const elapsedLive = running || queued;
-  const elapsedMs = useJobElapsed(metricsJob?.startedAt, metricsJob?.finishedAt ?? null, elapsedLive);
-  const panelMetrics = useMemo(() => computePanelMetrics(metricsJob ?? undefined, elapsedMs, liveQuota), [metricsJob, elapsedMs, liveQuota]);
+  const elapsedLive = running || queued || offpageFollowUp;
+  const elapsedFinishedAt = offpageFollowUp ? null : metricsJob?.finishedAt ?? null;
+  const elapsedMs = useJobElapsed(metricsJob?.startedAt, elapsedFinishedAt, elapsedLive);
+  const durationSub = offpageFollowUp && offpageForPanel
+    ? `بک‌لینک ${faNum(offpageForPanel.processed)}/${faNum(offpageForPanel.total)}`
+    : null;
+  const panelMetrics = useMemo(
+    () => computePanelMetrics(metricsJob ?? undefined, elapsedMs, liveQuota, durationSub),
+    [metricsJob, elapsedMs, liveQuota, durationSub],
+  );
   const openShortage = (view: ShortageJobView) => { setShortageJob(view); setShortageOpen(true); };
   const closeShortage = () => {
     if (shortageJob?.id) markShortageDismissed(requestId, shortageJob.id);
@@ -1709,7 +1884,7 @@ function WebDiscovery({
             <p className="text-[10.5px] font-bold leading-5 text-mist">تأمین‌کنندگان آنلاین مرتبط با این نیاز از منبع‌های فعال پیدا و برای تأیید شما در صف گذاشته می‌شوند.</p>
           )}
         </div>
-        <DiscoveryRunStatus job={metricsJob ?? job} live={running || !!demoJob} waiting={waiting} />
+        <DiscoveryRunStatus job={metricsJob ?? job} live={running || !!demoJob} waiting={waiting} offpageFollowUp={offpageFollowUp} />
         {!hideDiscoverBtn && (
           <DiscoverActionButton agentMode={agentMode} job={job} waiting={waiting} running={running} queued={queued} preparePending={prepare.isPending} startPending={start.isPending} onAction={onDiscover} />
         )}
@@ -1747,7 +1922,8 @@ function WebDiscovery({
         </p>
       )}
       {showStage && stageJob && (
-        <DiscoveryStage job={stageJob} metricsInParent dock={stageDock} onCancel={demoJob ? undefined : () => cancelTask.mutate()} cancelling={cancelTask.isPending} />
+        <DiscoveryStage job={stageJob} metricsInParent dock={stageDock} collapseWhenOffpageBackground={offpageFollowUp}
+          onCancel={demoJob ? undefined : () => cancelTask.mutate()} cancelling={cancelTask.isPending} />
       )}
       {job && <PartialRunNotice job={job} />}
       <CompactResearchBanner candidates={q.data?.candidates ?? []} />
@@ -1764,7 +1940,7 @@ function WebDiscovery({
       )}
       <DiscoveryShortageModal
         open={shortageOpen && !!shortageJob}
-        job={shortageJob}
+        job={shortageJob && { ...shortageJob, progress: liveOffpageProgress(shortageJob.progress, scanCards(q.data), shortageJob.id) }}
         onClose={closeShortage}
         liveQueuedTotal={shortageLiveQuota}
         continuationFromPrior={continueFromJobId != null && shortageJob?.id === continueFromJobId}

@@ -23,13 +23,19 @@ export type SyntheticCostInput = {
   seoInsightsOn: boolean;
 };
 
-export function searchUsdFromCredits(credits: PlannedSearchCredits, usdPerCredit: number | null, oprReserveUsd: number): number {
+export function searchUsdFromCredits(
+  credits: PlannedSearchCredits,
+  usdPerCredit: number | null,
+  oprReserveUsd: number,
+  opts?: { analysisMode?: DiscoveryAnalysisMode | null },
+): number {
   if (!usdPerCredit) return oprReserveUsd;
-  return (
-    (credits.discovery + credits.discoveryBacklink + credits.offpage + credits.visibility + credits.brand) *
-      usdPerCredit +
-    oprReserveUsd
-  );
+  const smart = opts?.analysisMode === "smart" || (opts?.analysisMode == null && credits.discoveryBacklink > 0 && credits.retry > credits.discovery);
+  const base =
+    credits.discovery + credits.discoveryBacklink + credits.offpage + credits.visibility + credits.brand;
+  /** کشف هوشمند: offpage واقعی نزدیک `serper` است (تلاش مجدد + مکمل عبارت‌ها). */
+  const chargeCredits = smart ? credits.serper : base;
+  return chargeCredits * usdPerCredit + oprReserveUsd;
 }
 
 function aiUsdForExec(input: SyntheticCostInput, exec: DiscoveryAnalysisExecution): number {
@@ -65,7 +71,7 @@ export function syntheticSearchUsdForMode(mode: DiscoveryAnalysisMode, input: Sy
     exec: execSearch,
     openPageRankConfigured: input.oprReserveUsd > 0,
   });
-  return searchUsdFromCredits(credits, input.usdPerCredit, input.oprReserveUsd);
+  return searchUsdFromCredits(credits, input.usdPerCredit, input.oprReserveUsd, { analysisMode: mode });
 }
 
 export function syntheticTypicalUsdForMode(mode: DiscoveryAnalysisMode, input: SyntheticCostInput): number {

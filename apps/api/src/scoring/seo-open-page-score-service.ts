@@ -45,6 +45,13 @@ async function saveStored(deps: AppDeps, domain: string, payload: SeoOpenPageSco
     });
 }
 
+/** ذخیرهٔ payload از مسیر bulk — یک منبع با opsProfileScore */
+export async function persistOpsPayload(deps: AppDeps, domain: string, payload: SeoOpenPageScorePayload) {
+  const key = normalizeOpsQueryDomain(domain);
+  if (!key) return;
+  await saveStored(deps, key, payload);
+}
+
 export async function opsEnabled(deps: AppDeps): Promise<boolean> {
   const reg = await loadSeoToolRegistry(deps);
   if (reg.customized) return isToolEnabled(reg, "openpagescore");

@@ -120,8 +120,11 @@ function FailedResearch({ profile, requestId }: { profile: CompanyProfileDto; re
   );
 }
 
-export function StartResearch({ domain, name, requestId, compact, retry }: {
+export function StartResearch({ domain, name, requestId, compact, retry, again, minimal }: {
   domain: string; name?: string | null; requestId?: number; compact?: boolean; retry?: boolean;
+  /** برچسب «تحقیق دوباره» برای تأمین‌کنندگان CRM / موجود در کاتالوگ */
+  again?: boolean;
+  minimal?: boolean;
 }) {
   const confirm = useConfirm();
   const { toast } = useApp();
@@ -138,10 +141,11 @@ export function StartResearch({ domain, name, requestId, compact, retry }: {
     },
   });
   const description = "معرفی شرکت، شماره‌ها، نشانی، ایمیل و پیام‌رسان‌ها در صورت یافتن روی کارت نمایش داده می‌شوند.";
-  const Icon = retry || start.isError ? RotateCw : FlaskConical;
+  const relaunch = again || retry || start.isError;
+  const Icon = relaunch ? RotateCw : FlaskConical;
   const ask = async () => {
     const accepted = await confirm.yes({
-      title: "تحقیق دربارهٔ شرکت",
+      title: again ? "تحقیق دوباره" : "تحقیق دربارهٔ شرکت",
       message: <>
         <bdi dir="ltr" className="mb-2 block truncate text-start text-vio">{domain}</bdi>
         <p>{description}</p>
@@ -158,10 +162,12 @@ export function StartResearch({ domain, name, requestId, compact, retry }: {
         <p className="mt-1 text-xs font-medium leading-6 text-mist">{description}</p>
       </div>}
       <button type="button" disabled={start.isPending} onClick={() => void ask()}
-        aria-label={`${retry || start.isError ? "تلاش مجدد برای تحقیق" : "تحقیق دربارهٔ شرکت"} ${domain}`}
-        className="inline-flex min-h-10 items-center justify-center gap-2 rounded-xl border border-vio/20 bg-vio/10 px-3 text-xs font-extrabold text-vio transition hover:bg-vio/15 focus-visible:ring-2 focus-visible:ring-vio disabled:opacity-60">
-        {start.isPending ? <Loader2 size={15} className="animate-spin motion-reduce:animate-none" /> : <Icon size={15} />}
-        {start.isPending ? "در حال شروع…" : retry || start.isError ? "تلاش مجدد" : "تحقیق شرکت"}
+        aria-label={`${again ? "تحقیق دوباره" : relaunch ? "تلاش مجدد برای تحقیق" : "تحقیق دربارهٔ شرکت"} ${domain}`}
+        className={minimal
+          ? "inline-flex min-h-7 items-center justify-center gap-1 rounded-lg px-2 py-0.5 text-[10px] font-extrabold text-vio transition hover:bg-vio/10 focus-visible:ring-2 focus-visible:ring-vio disabled:opacity-60"
+          : "inline-flex min-h-10 items-center justify-center gap-2 rounded-xl border border-vio/20 bg-vio/10 px-3 text-xs font-extrabold text-vio transition hover:bg-vio/15 focus-visible:ring-2 focus-visible:ring-vio disabled:opacity-60"}>
+        {start.isPending ? <Loader2 size={minimal ? 12 : 15} className="animate-spin motion-reduce:animate-none" /> : <Icon size={minimal ? 12 : 15} />}
+        {start.isPending ? "در حال شروع…" : again ? "تحقیق دوباره" : relaunch ? "تلاش مجدد" : "تحقیق شرکت"}
       </button>
       {start.isError && <p role="alert" className="text-xs font-bold text-rose-deep">{start.error instanceof ApiError ? start.error.message : "تحقیق شروع نشد. دوباره تلاش کنید."}</p>}
     </div>

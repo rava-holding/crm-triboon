@@ -115,22 +115,19 @@ export function pickNextGooglePagination(
   yields: Map<string, PhraseYield>,
   triedPages: Set<string>,
   gap: number,
+  dryPages = new Map<string, number>(),
+  maxPage = 1 + MAX_GOOGLE_EXTRA_PAGES_PER_PHRASE,
 ): { phrase: string; page: number; reason: string } | null {
   if (gap <= 0) return null;
-  const list = [...yields.values()]
-    .filter((y) => y.triedMain && (y.freshStorable > 0 || y.savedStorable > 0))
-    .sort((a, b) => b.savedStorable + b.freshStorable - (a.savedStorable + a.freshStorable));
-  for (const y of list) {
-    for (let page = 2; page <= 1 + MAX_GOOGLE_EXTRA_PAGES_PER_PHRASE; page++) {
-      const key = paginationPageKey(y.phrase, page);
-      if (triedPages.has(key)) continue;
-      return {
-        phrase: y.phrase,
-        page,
-        reason: page === 2
-          ? "صفحهٔ دوم گوگل برای عبارت پربازده"
-          : "صفحهٔ بعدی گوگل برای عبارت پربازده",
-      };
+  const quality = (y: PhraseYield) => (3 * y.savedStorable + y.freshStorable) /
+    (1 + (dryPages.get(y.phrase) ?? 0) * 2);
+  const candidates = [...yields.values()].filter(y => y.triedMain && (dryPages.get(y.phrase) ?? 0) < 3);
+  const productive = candidates.filter(y => quality(y) > 0);
+  const list = (productive.length ? productive : candidates).sort((a,b) => quality(b) - quality(a));
+  for (let page = 2; page <= maxPage; page++) {
+    for (const y of list) {
+      if (triedPages.has(paginationPageKey(y.phrase, page))) continue;
+      return { phrase: y.phrase, page, reason: productive.length ? "اولویت بر اساس فروشندگان ذخیره‌شده و بازده صفحات قبلی" : "بررسی دامنه‌های تازه در صفحهٔ بعد" };
     }
   }
   return null;
@@ -269,6 +266,7 @@ export function markMainSearchTried(yields: Map<string, PhraseYield>, aiPhrases:
 export function rewriteLowYieldPhrase(phrase: string, profile: NeedSearchProfile): string | null {
   const alts = reachSearchPhrases(phrase, profile);
   for (const a of alts) {
+    if (/^(فروشگاه|خرید|فروش|خدمات|عمده|پخش|شرکت) +\1(?: |$)/u.test(a)) continue;
     if (squashKey(a) !== squashKey(phrase)) return a;
   }
   const g = formatGoogleSearchPhrase(phrase, profile);
@@ -288,6 +286,7 @@ export function pickNextSupplementPhrase(
   triedKeys: Set<string>,
   needProfile: NeedSearchProfile,
   gap: number,
+  allowRepeat = true,
 ): PickPhraseResult | null {
   const tried = new Set([...triedKeys].map(p => squashKey(p)));
   const list = [...yields.values()].filter(y => !tried.has(squashKey(y.phrase)));
@@ -315,7 +314,7 @@ export function pickNextSupplementPhrase(
     .filter((y) => y.freshStorable > 0 || y.savedStorable > 0)
     .filter((y) => y.triedSupplement < 1)
     .sort((a, b) => b.savedStorable + b.freshStorable - (a.savedStorable + a.freshStorable));
-  if (high.length) {
+  if (allowRepeat && high.length) {
     return { phrase: high[0].phrase, reason: "عبارت پربازده قبلی با حذف دامنه‌های شناخته‌شده" };
   }
 
@@ -340,7 +339,7 @@ export function pickNextSupplementPhrase(
     }
   }
 
-  if (gap >= 3) {
+  if (allowRepeat && gap >= 3) {
     const repeat = list
       .filter((y) => y.triedMain && y.triedSupplement === 0 && (y.freshStorable > 0 || y.savedStorable > 0))
       .sort((a, b) => b.freshStorable - a.freshStorable)[0];

@@ -1,3 +1,4 @@
+import { slowOffpage } from "./offpage-capacity";
 import { randomBytes } from "node:crypto";
 import { OPEN_PAGE_RANK_USD_FLOOR } from "@triboon/shared";
 import type { AppDeps } from "../context";
@@ -105,6 +106,7 @@ async function runOpenPageRank(
 
   if (!lease.ledger) {
     const live = await requestOpenPageRank(apiKey, uniq, signal);
+    if (live.status === 429) slowOffpage(deps);
     return { scores: live.ok ? live.scores : new Map(), httpStatus: live.status, via: "live" };
   }
 
@@ -119,6 +121,7 @@ async function runOpenPageRank(
         : empty("skipped");
     }
     const live = await requestOpenPageRank(apiKey, uniq, signal);
+    if (live.status === 429) slowOffpage(deps);
     const scores = live.ok ? live.scores : new Map();
     await lease.finalize(OPEN_PAGE_RANK_USD_FLOOR, storedFromMap(scores));
     return { scores, httpStatus: live.status, via: "live" };

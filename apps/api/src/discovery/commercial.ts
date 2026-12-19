@@ -1,3 +1,4 @@
+import { isRelatedListing } from "./product-intent";
 import { normalizeFa, squashKey } from "@triboon/shared";
 
 const article = /چیست|چگونه|کاربردهای|کاربرد |راهنمای (?:کامل|خرید|استفاده)|نحوه [ی ]*استفاده|آموزش (?:استفاده|خرید|فعال)|نقد و بررسی|معرفی بهترین|دانلود (?:اپلیکیشن|برنامه)/u;
@@ -14,6 +15,14 @@ export function relevantOffer(need: string, title: string, url = "", snippet = "
   if (!commercialResult(title, url, snippet)) return false;
   const evidence = squashKey(title + " " + snippet);
   const subject = squashKey(need);
+  if (/مبلماناداری|مبلاداری/.test(subject)) {
+    return /(?:مبلمان|مبل|میز|صندلی|پارتیشن|تجهیزات|تجهیز)(?:اداری|مدیریت|کارمند|کنفرانس|دفتر|فضایاداری)|officefurniture/i.test(evidence)
+      || (/اداری|دفترکار|مدیریتی/.test(evidence) && /مبلمان|صندلی|میزکار|پارتیشن/.test(evidence));
+  }
+  if (/اکانتهوشمصنوعی/.test(subject)) {
+    return /اکانت|اشتراک|لایسنس|حسابکاربری/.test(evidence)
+      && /هوشمصنوعی|chatgpt|چتجیپیتی|gemini|claude|کلود|جمنای|midjourney/i.test(evidence);
+  }
   if (/گیفتکارت|گیفکارت/.test(subject)) {
     if (!/گیفت?کارت|کارتهایهدیه|کارتهدیه|giftcard/i.test(evidence)) return false;
     if (/اپل|ایتونز|آیتونز|apple/i.test(subject) && !/اپل|اپاستور|[اآ]یتونز|apple|itunes/i.test(evidence)) return false;
@@ -21,5 +30,5 @@ export function relevantOffer(need: string, title: string, url = "", snippet = "
     return /تومان|قیمت|فروش|تحویل|سفارش|افزودنبهسبد|خریدمستقیم|موجودی|دلار|ریجن|پرداخت/.test(evidence)
       || /\/(?:products?|shop|store)\//i.test(url);
   }
-  return true;
+  return isRelatedListing(need, title);
 }

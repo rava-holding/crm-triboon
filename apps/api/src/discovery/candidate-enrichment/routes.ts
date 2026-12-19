@@ -17,12 +17,14 @@ import {
   isExplicitSeoEnrichmentSection,
   stripAutomaticDiscoverySeoSections,
   type SeoAnalysisPart,
+  needsOffpageRepair,
+  type SeoFacts,
 } from "@triboon/shared";
 import type { AppDeps, AppEnv } from "../../context";
 import { fail, parseBody } from "../../context";
 import { intParam } from "../../lib/validate";
 import { discoveryJobs } from "../../db/schema";
-import { assertCandidateOwned, assertRequestDiscoveryVisible } from "./access";
+import { assertCandidateOwned, assertRequestDiscoveryVisible, type CandidateRow } from "./access";
 import { loadEnrichmentContext } from "./context";
 import { catalogKey, clampEnrichmentMaxUsd } from "@triboon/shared";
 import { loadPaidBudgetPolicy } from "../paid-budget-hub";
@@ -31,6 +33,7 @@ import { buildEnrichmentPlanDigest } from "./plan-digest";
 import { readEnrichmentState } from "./state";
 import { cancelEnrichmentJob, enqueueCandidateEnrichment, findActiveEnrichmentRun } from "./runner";
 import { loadSeoToolRegistry } from "../../seo-tools/load-registry";
+import { scheduleReview } from "../offpage-worker";
 
 function enabledSeoSections(plan: ReturnType<typeof buildEnrichmentCompletionPlan>) {
   return plan.sections.filter((s) => s.completeness !== "unavailable" && s.costClass !== "unavailable").map((s) => s.id);
@@ -54,6 +57,31 @@ function rejectManualSeoEnrichmentSections(sections: import("@triboon/shared").E
   if (sections.some(isExplicitSeoEnrichmentSection)) {
     fail(400, "تحلیل سئو فقط از دکمهٔ «تحلیل سئو» روی کارت شروع می‌شود");
   }
+}
+
+async function startCandidateSeoAnalysis(
+  deps: AppDeps,
+  userId: string,
+  row: CandidateRow,
+  body: { parts: SeoAnalysisPart[]; force?: boolean; paidApprovalToken?: string },
+) {
+  const requested = enrichmentSectionsForSeoParts(body.parts);
+  const active = await findActiveEnrichmentRun(deps, row.id);
+  const ctx = await loadEnrichmentContext(deps, row, true);
+  const plan = buildEnrichmentCompletionPlan(ctx, requested);
+  const allowPaid = ENRICHMENT_PAID_EXECUTION_ENABLED && !!body.paidApprovalToken;
+  const enabled = enabledSeoSections(plan);
+  const { run, skippedPaid } = partitionSeoRunSections(enabled, plan.sections, allowPaid);
+  if (!enabled.length) fail(400, "ابزار فعالی برای این بخش وجود ندارد");
+  if (!run.length) fail(403, "بخش‌های انتخاب‌شده به مجوز بودجهٔ ابزار اعتباری نیاز دارند و بدون آن اجرا نمی‌شوند");
+  const jobId = await enqueueCandidateEnrichment(deps, row, {
+    userId,
+    sections: run,
+    paidApprovalToken: allowPaid ? body.paidApprovalToken ?? null : null,
+    force: body.force,
+    rescore: true,
+  });
+  return { jobId, sections: run, skippedPaid, reused: active === jobId, domain: row.domain };
 }
 
 function parseSeoAnalysisParts(raw: string | undefined): SeoAnalysisPart[] {
@@ -252,6 +280,68 @@ export function candidateEnrichmentRoutes(deps: AppDeps) {
         },
       });
     })
+    .post("/:requestId/candidates/:candidateId/offpage-review", async (c) => {
+      const requestId = intParam(c.req.param("requestId"));
+      const candidateId = intParam(c.req.param("candidateId"));
+      if (!requestId || !candidateId) fail(404, "یافت نشد");
+      const body = await parseBody(c, z.object({
+        deep: z.boolean(),
+        confirmed: z.literal(true),
+        retryOnly: z.boolean().optional(),
+      }));
+      await assertCandidateOwned(deps, c.var.user, requestId, candidateId);
+      const policy = await loadPaidBudgetPolicy(deps);
+      if (!policy.paidOperationsEnabled || !policy.usdPerSearchCredit) {
+        fail(403, "مدیر باید عملیات اعتباری و تعرفهٔ جست‌وجو را در تنظیمات فعال کند.");
+      }
+      const worstCase = (body.deep ? 10 : 7) * 2 * policy.usdPerSearchCredit;
+      if (policy.enrichmentMaxUsdPerCandidate > 0 && worstCase > policy.enrichmentMaxUsdPerCandidate) {
+        fail(403, "هزینهٔ احتمالی بررسی از سقف هر تأمین‌کننده بیشتر است.");
+      }
+      const created = await scheduleReview(deps, candidateId, body.deep, body.retryOnly);
+      return c.json({ reused: !created }, 202);
+    })
+    .post("/:requestId/seo-analysis/batch", async (c) => {
+      const requestId = intParam(c.req.param("requestId"));
+      if (!requestId) fail(404, "یافت نشد");
+      await assertRequestDiscoveryVisible(deps, c.var.user, requestId);
+      const body = await parseBody(c, z.object({
+        candidateIds: z.array(z.number().int().positive()).min(1).max(80),
+        parts: z.array(z.enum(SEO_ANALYSIS_PARTS)).min(1),
+        force: z.boolean().optional(),
+        paidApprovalToken: z.string().min(10).optional(),
+        retryOffpageFailed: z.boolean().optional(),
+      }));
+      const unique = [...new Set(body.candidateIds)];
+      const results: {
+        candidateId: number;
+        domain: string;
+        ok: boolean;
+        jobId?: number;
+        offpageQueued?: boolean;
+        error?: string;
+      }[] = [];
+      for (const candidateId of unique) {
+        try {
+          const row = await assertCandidateOwned(deps, c.var.user, requestId, candidateId);
+          const seo = (row.facts as { seo?: SeoFacts } | null)?.seo;
+          const repair = body.retryOffpageFailed && body.parts.includes("off_page") && needsOffpageRepair(seo);
+          const parts = repair ? body.parts.filter(p => p !== "off_page") : body.parts;
+          const out = parts.length ? await startCandidateSeoAnalysis(deps, c.var.user.id, row, { ...body, parts }) : undefined;
+          const offpageQueued = repair ? await scheduleReview(deps, candidateId, seo?.scan?.deep ?? false, true) : false;
+          results.push({ candidateId, domain: row.domain, ok: true, jobId: out?.jobId, offpageQueued });
+        } catch (e) {
+          results.push({
+            candidateId,
+            domain: "",
+            ok: false,
+            error: e instanceof Error ? e.message : "شروع نشد",
+          });
+        }
+      }
+      const started = results.filter((r) => r.ok).length;
+      return c.json({ started, total: unique.length, results }, 202);
+    })
     .post("/:requestId/candidates/:candidateId/seo-analysis", async (c) => {
       const requestId = intParam(c.req.param("requestId"));
       const candidateId = intParam(c.req.param("candidateId"));
@@ -261,25 +351,9 @@ export function candidateEnrichmentRoutes(deps: AppDeps) {
         force: z.boolean().optional(),
         paidApprovalToken: z.string().min(10).optional(),
       }));
-      const requested = enrichmentSectionsForSeoParts(body.parts);
       const row = await assertCandidateOwned(deps, c.var.user, requestId, candidateId);
-      const active = await findActiveEnrichmentRun(deps, candidateId);
-
-      const ctx = await loadEnrichmentContext(deps, row, true);
-      const plan = buildEnrichmentCompletionPlan(ctx, requested);
-      const allowPaid = ENRICHMENT_PAID_EXECUTION_ENABLED && !!body.paidApprovalToken;
-      const enabled = enabledSeoSections(plan);
-      const { run, skippedPaid } = partitionSeoRunSections(enabled, plan.sections, allowPaid);
-      if (!enabled.length) fail(400, "ابزار فعالی برای این بخش وجود ندارد");
-      if (!run.length) fail(403, "بخش‌های انتخاب‌شده به مجوز بودجهٔ ابزار اعتباری نیاز دارند و بدون آن اجرا نمی‌شوند");
-      const jobId = await enqueueCandidateEnrichment(deps, row, {
-        userId: c.var.user.id,
-        sections: run,
-        paidApprovalToken: allowPaid ? body.paidApprovalToken ?? null : null,
-        force: body.force,
-        rescore: true,
-      });
-      return c.json({ jobId, sections: run, skippedPaid, reused: active === jobId }, 202);
+      const out = await startCandidateSeoAnalysis(deps, c.var.user.id, row, body);
+      return c.json({ jobId: out.jobId, sections: out.sections, skippedPaid: out.skippedPaid, reused: out.reused }, 202);
     })
         .get("/:requestId/candidates/:candidateId/enrichment/runs/:jobId", async (c) => {
       const requestId = intParam(c.req.param("requestId"));

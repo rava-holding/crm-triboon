@@ -1,5 +1,17 @@
 import { QueryObserver, type QueryClient } from "@tanstack/react-query";
-import { enrichmentSectionsForSeoParts, SEO_ANALYSIS_PARTS, type CompanyProfileDto, type CandidateEnrichmentState } from "@triboon/shared";
+import {
+  enrichmentSectionRecordHasIssue,
+  enrichmentSectionsForSeoParts,
+  hasOffpageReviewCompleted,
+  offpageExternalSeoSettled,
+  offpageScanEffectiveStatus,
+  needsOffpageRepair,
+  SEO_ANALYSIS_PARTS,
+  type CompanyProfileDto,
+  type CandidateEnrichmentState,
+  type SeoAnalysisPart,
+  type SeoFacts,
+} from "@triboon/shared";
 import { api } from "../lib/api";
 import type { RunDto } from "./SeoAnalysisDialog";
 
@@ -7,18 +19,64 @@ type Toast = (message: string, tone: "danger" | "warning") => void;
 export type Sections = CandidateEnrichmentState["sections"];
 
 export function sectionIssue(r?: Sections[keyof Sections]) {
-  if (!r) return false;
-  return r.status === "failed" || (r.status === "skipped" && !r.fromCache) ||
-    (r.status === "done" && (!!r.error && !r.fromCache || !!r.completeness && r.completeness !== "complete"));
+  return enrichmentSectionRecordHasIssue(r);
 }
 
-export function retryParts(state: Sections = {}) {
+export function retryParts(state: Sections = {}, seoFacts?: SeoFacts | null) {
   return SEO_ANALYSIS_PARTS.filter(part => {
     const rows = enrichmentSectionsForSeoParts([part]).map(id => state[id]);
     if (rows.some(r => r?.status === "running" || r?.status === "queued")) return false;
+    if (part === "off_page" && needsOffpageRepair(seoFacts)) return true;
+    if (part === "off_page" && offpageExternalSeoSettled(seoFacts, state)) {
+      return rows.some(r => r?.status === "failed");
+    }
     const complete = (r: typeof rows[number]) => r?.status === "done" || (r?.status === "skipped" && r.fromCache);
     return rows.some(sectionIssue) || (rows.some(complete) && rows.some(r => !complete(r)));
   });
+}
+
+const SEO_PART_LABEL: Record<SeoAnalysisPart, string> = {
+  off_page: "خارجی",
+  on_page: "داخلی",
+  technical: "تکنیکال",
+};
+
+export type SeoBulkSlice = {
+  seoSections?: Sections;
+  seoFacts?: SeoFacts | null;
+};
+
+/** آیا این کاندید برای تحلیل گروهی سئو واجد شرایط است (انجام‌نشده یا ناقص، نه در حال اجرا). */
+export function bulkSeoAttentionHint(web: SeoBulkSlice): string | null {
+  const sections = web.seoSections ?? {};
+  const scanSt = offpageScanEffectiveStatus(web.seoFacts, sections);
+  if (scanSt === "queued" || scanSt === "running") return null;
+  if (Object.values(sections).some((r) => r?.status === "running" || r?.status === "queued")) return null;
+
+  const problems = retryParts(sections, web.seoFacts);
+  if (problems.length) return problems.map((p) => SEO_PART_LABEL[p]).join(" و ") + " ناقص";
+  if (needsOffpageRepair(web.seoFacts)) return "سئوی خارجی ناقص";
+
+  const missing: string[] = [];
+  for (const part of SEO_ANALYSIS_PARTS) {
+    if (
+      part === "off_page" &&
+      hasOffpageReviewCompleted(web.seoFacts) &&
+      !needsOffpageRepair(web.seoFacts)
+    ) {
+      continue;
+    }
+    const ids = enrichmentSectionsForSeoParts([part]);
+    const anyDone = ids.some((id) => {
+      const r = sections[id];
+      return r?.status === "done" || (r?.status === "skipped" && r.fromCache);
+    });
+    if (!anyDone) missing.push(SEO_PART_LABEL[part]);
+  }
+  if (!missing.length) return null;
+  return missing.length === SEO_ANALYSIS_PARTS.length
+    ? "تحلیل سئو انجام نشده"
+    : `بدون تحلیل ${missing.join(" و ")}`;
 }
 
 export function incompleteProfile(p?: CompanyProfileDto | null) {

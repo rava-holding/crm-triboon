@@ -30,3 +30,9 @@ describe("augmentQueriesForProfile", () => {
     expect(augmentQueriesForProfile(base({ title: "هیتر" }), ["هیتر تابشی"], "general")).toEqual(["هیتر تابشی"]);
   });
 });
+it("adds distinct buying phrases for paired goods", () => {
+  const q = ["خرید میز و صندلی"];
+  const expanded = augmentQueriesForProfile(base({ title: "میز و صندلی" }), q, "goods");
+  expect(expanded).toEqual(expect.arrayContaining(["ست میز و صندلی", "قیمت میز و صندلی"]));
+  expect(q).toHaveLength(1);
+});
