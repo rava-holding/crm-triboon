@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Handshake, Plus, Search, Trash2 } from "lucide-react";
 import {
-  DEAL_LINE_KINDS, DEAL_LINE_LABELS, faNum, fmtInput, fmtToman, parseToman, tehranIsoDate,
+  DEAL_LINE_KINDS, DEAL_LINE_LABELS, faNum, fmtInputLatin, fmtToman, parseToman, tehranIsoDate,
   type DealDto, type DealLineKind, type SupplierFiltersDto, type SupplierListDto,
 } from "@triboon/shared";
 import { api, ApiError } from "../lib/api";
@@ -10,7 +10,7 @@ import { useApp } from "../lib/store";
 import { useMe } from "../lib/auth";
 import { clearDraft, readDraft, useDraftSave } from "../lib/draft";
 import { JalaliDateInput } from "./JalaliDateInput";
-import { Field, Modal, MultiChips, Select, initialOf } from "./ui";
+import { Field, Modal, MoneyInput, MultiChips, Select, initialOf } from "./ui";
 
 interface LineState { kind: DealLineKind; amount: string; listKind: "reportage" | "backlink" }
 export interface DealFormTarget {
@@ -28,6 +28,18 @@ export interface DealFormTarget {
 const LIST_KIND_OPTIONS = [{ value: "reportage", label: "رپورتاژ" }, { value: "backlink", label: "بک‌لینک" }];
 const KIND_OPTIONS = DEAL_LINE_KINDS.map((k) => ({ value: k, label: DEAL_LINE_LABELS[k] }));
 const USAGE_OPTIONS = [{ value: "unknown", label: "نامشخص" }, { value: "used", label: "استفاده شده" }, { value: "unused", label: "استفاده نشده" }];
+
+function DealFormSection({ n, title, hint, children }: { n: number; title: string; hint?: string; children: React.ReactNode }) {
+  return (
+    <section className="rounded-2xl border border-navy/8 bg-surface/40 p-4">
+      <h4 className="mb-3 flex items-center gap-2 text-[12.5px] font-black text-navy-deep">
+        <span className="grid size-5 place-items-center rounded-full bg-navy-deep text-[10px] font-black text-ink">{faNum(n)}</span>{title}
+        {hint && <span className="text-[10.5px] font-bold text-mist">{hint}</span>}
+      </h4>
+      {children}
+    </section>
+  );
+}
 
 /** انتخاب تأمین‌کننده با جست‌وجو؛ فقط وقتی فرم بدون تأمین‌کنندهٔ ازپیش‌تعیین‌شده باز شود. */
 export function SupplierPicker({ onPick }: { onPick: (s: { id: string; name: string }) => void }) {
@@ -82,14 +94,14 @@ function DealFormBody({ target, onClose }: { target: DealFormTarget; onClose: ()
   const [date, setDate] = useState(editing?.dealDate ?? saved?.date ?? tehranIsoDate(new Date()));
   const [lines, setLines] = useState<LineState[]>(
     editing
-      ? editing.lines.map((l) => ({ kind: l.kind, amount: fmtInput(String(l.amount)), listKind: l.listKind ?? "reportage" }))
+      ? editing.lines.map((l) => ({ kind: l.kind, amount: fmtInputLatin(String(l.amount)), listKind: l.listKind ?? "reportage" }))
       : saved?.lines?.length
         ? saved.lines
-        : [{ kind: "list_media", amount: target.initialAmount ? fmtInput(String(target.initialAmount)) : "", listKind: "reportage" }],
+        : [{ kind: "list_media", amount: target.initialAmount ? fmtInputLatin(String(target.initialAmount)) : "", listKind: "reportage" }],
   );
   const [recipients, setRecipients] = useState<string[]>(editing ? (editing.recipientOrgIds ?? []).map(String) : saved?.recipients ?? []);
   const [goods, setGoods] = useState(editing?.goods ?? saved?.goods ?? "");
-  const [cashPaid, setCashPaid] = useState(editing?.cashPaidAmount ? fmtInput(String(editing.cashPaidAmount)) : saved?.cashPaid ?? "");
+  const [cashPaid, setCashPaid] = useState(editing?.cashPaidAmount ? fmtInputLatin(String(editing.cashPaidAmount)) : saved?.cashPaid ?? "");
   const [isAsset, setIsAsset] = useState(editing?.isAsset ?? saved?.isAsset ?? false);
   const [usage, setUsage] = useState<string>(editing?.usage ?? saved?.usage ?? "unknown");
   const [resoldTo, setResoldTo] = useState(editing?.resoldTo ?? saved?.resoldTo ?? "");
@@ -135,16 +147,6 @@ function DealFormBody({ target, onClose }: { target: DealFormTarget; onClose: ()
     cash_received: { dot: "var(--color-growth)", tag: null },
     other: { dot: "#94a3b8", tag: null },
   };
-  const Section = ({ n, title, hint, children }: { n: number; title: string; hint?: string; children: React.ReactNode }) => (
-    <section className="rounded-2xl border border-navy/8 bg-surface/40 p-4">
-      <h4 className="mb-3 flex items-center gap-2 text-[12.5px] font-black text-navy-deep">
-        <span className="grid size-5 place-items-center rounded-full bg-navy-deep text-[10px] font-black text-ink">{faNum(n)}</span>{title}
-        {hint && <span className="text-[10.5px] font-bold text-mist">{hint}</span>}
-      </h4>
-      {children}
-    </section>
-  );
-
   return (
     <form onSubmit={(e) => { e.preventDefault(); setErr(null); save.mutate(); }} className="space-y-4">
       <header className="flex items-center gap-3 pe-10">
@@ -165,16 +167,16 @@ function DealFormBody({ target, onClose }: { target: DealFormTarget; onClose: ()
         </div>
       )}
 
-      <Section n={1} title="زمان و گیرنده">
+      <DealFormSection n={1} title="زمان و گیرنده">
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label="تاریخ توافق" required error={err?.fields?.dealDate}><JalaliDateInput value={date} onChange={setDate} /></Field>
           <Field label="دریافت‌کنندهٔ رسانه (شرکت‌های گروه)" optional hint="یک یا چند شرکت">
             <MultiChips value={recipients} onChange={setRecipients} ariaLabel="شرکت‌های دریافت‌کننده" options={(filters.data?.organizations ?? []).map((o) => ({ value: String(o.id), label: o.name }))} />
           </Field>
         </div>
-      </Section>
+      </DealFormSection>
 
-      <Section n={2} title="مبلغ‌ها">
+      <DealFormSection n={2} title="مبلغ‌ها">
         <div className="space-y-2">
           {lines.map((l, i) => (
             <div key={i} className="rounded-2xl border border-navy/8 bg-panel p-2.5">
@@ -183,8 +185,11 @@ function DealFormBody({ target, onClose }: { target: DealFormTarget; onClose: ()
                 {l.kind === "list_media"
                   ? <Select value={l.listKind} onChange={(v) => setLine(i, { listKind: v as LineState["listKind"] })} options={LIST_KIND_OPTIONS} />
                   : <span className="hidden sm:block" />}
-                <input value={l.amount} onChange={(e) => setLine(i, { amount: fmtInput(e.target.value) })} dir="ltr" inputMode="numeric"
-                  placeholder="مبلغ (تومان)" className="field col-span-2 text-left font-black sm:col-span-1" />
+                <div className="col-span-2 min-w-0 sm:col-span-1">
+                  <MoneyInput value={l.amount} showWords suffix=""
+                    onChange={(e) => setLine(i, { amount: fmtInputLatin(e.target.value) })}
+                    placeholder="مبلغ (تومان)" className="pr-3! font-black" />
+                </div>
                 <button type="button" onClick={() => setLines((ls) => ls.filter((_, j) => j !== i))} disabled={lines.length === 1} aria-label="حذف ردیف"
                   className="grid size-8 place-items-center rounded-full text-mist hover:bg-rose-soft/10 hover:text-rose-soft disabled:opacity-30"><Trash2 size={14} /></button>
               </div>
@@ -195,13 +200,13 @@ function DealFormBody({ target, onClose }: { target: DealFormTarget; onClose: ()
         <button type="button" onClick={() => setLines((ls) => [...ls, { kind: "list_media", amount: "", listKind: "reportage" }])}
           className="mt-2.5 flex items-center gap-1.5 rounded-full border border-dashed border-mint/50 px-3.5 py-1.5 text-[11.5px] font-extrabold text-mint-deep hover:bg-mint/[0.06]"><Plus size={13} /> افزودن ردیف</button>
         {err?.fields?.lines && <p className="mt-1 text-[11px] font-bold text-rose-soft">{err.fields.lines}</p>}
-      </Section>
+      </DealFormSection>
 
-      <Section n={3} title="کالا یا خدمت دریافتی" hint="اختیاری">
+      <DealFormSection n={3} title="کالا یا خدمت دریافتی" hint="اختیاری">
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label="چه چیزی گرفتیم؟"><input value={goods} onChange={(e) => setGoods(e.target.value)} className="field" placeholder="مثلاً: ۱۰ دستگاه لپ‌تاپ" /></Field>
           <Field label="نقد پرداخت‌شده توسط ما" hint="خارج از مبالغ بالا">
-            <input value={cashPaid} onChange={(e) => setCashPaid(fmtInput(e.target.value))} dir="ltr" inputMode="numeric" className="field text-left" placeholder="۰" />
+            <MoneyInput value={cashPaid} showWords suffix="" onChange={(e) => setCashPaid(fmtInputLatin(e.target.value))} className="pr-3!" placeholder="0" />
           </Field>
           <Field label="وضعیت استفاده"><Select value={usage} onChange={setUsage} options={USAGE_OPTIONS} /></Field>
           <Field label="فروخته‌شده به"><input value={resoldTo} onChange={(e) => setResoldTo(e.target.value)} className="field" /></Field>
@@ -210,7 +215,7 @@ function DealFormBody({ target, onClose }: { target: DealFormTarget; onClose: ()
           <input type="checkbox" checked={isAsset} onChange={(e) => setIsAsset(e.target.checked)} className="tri-check" />
           دارایی است (کالا/خدمتِ قابل نگه‌داری، نه هزینه)
         </label>
-      </Section>
+      </DealFormSection>
 
       <Field label="یادداشت" hint="اختیاری"><textarea value={note} onChange={(e) => setNote(e.target.value)} rows={2} className="field resize-none text-[12px]" /></Field>
 
