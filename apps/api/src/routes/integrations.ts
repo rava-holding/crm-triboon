@@ -5,7 +5,7 @@ import { PROVIDER_ROLES, providerModel } from "../ai/providers";
 import { searchModelProblems } from "../discovery/availability";
 import { readSecret, readSetting } from "./settings";
 import { rawWebSearch } from "../discovery/websearch";
-import { searchUsageSummary, serperBalance, resetSerperBalanceCache } from "../discovery/search-usage";
+import { searchUsageSummary, resetSerperBalanceCache } from "../discovery/search-usage";
 import { reachSearchGated } from "../discovery/reach-gated";
 import { testOpenPageRankConnection } from "../discovery/open-pagerank-gated";
 import { buildSeoToolsHubDto, testSeoToolById } from "../seo-tools/hub";
@@ -97,12 +97,7 @@ export function integrationRoutes(deps: AppDeps) {
      * تست اتصال جست‌وجوی وب: موتور رسمی انتخاب‌شده (گوگل CSE/SerpAPI/Serper) و agent-reach (Exa) جدا امتحان می‌شوند
      * تا معلوم شود کلید درست است، اعتبار مانده، و کدام موتور خراب است. هزینه: یک جست‌وجو برای هر موتور.
      */
-    .get("/search/usage", requirePerm("settings.view"), async (c) => {
-      const provider = String(await readSetting(deps.db, "discovery.webSearchProvider"));
-      const summary = await searchUsageSummary(deps);
-      const balance = provider === "serper" ? await serperBalance(deps) : null;
-      return c.json({ ...summary, provider, balance });
-    })
+    .get("/search/usage", requirePerm("settings.view"), async (c) => c.json(await searchUsageSummary(deps)))
 
     .post("/open-pagerank/test", requirePerm("settings.manage"), async (c) => {
       const t0 = Date.now();

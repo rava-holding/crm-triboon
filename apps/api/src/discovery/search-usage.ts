@@ -64,6 +64,9 @@ export async function recordSearch(db: Db, row: {
 export interface SearchUsageSummary {
   used: number; cap: number; from: string | null; pct: number | null;
   today: number; month: number;
+  provider: string;
+  /** موجودی حساب Serper از API خود سرویس؛ برای سایر ارائه‌دهندگان null */
+  balance: number | null;
   byPurpose: { purpose: string; searches: number; credits: number }[];
   recent: { at: string; purpose: string; provider: string; query: string; ok: boolean; credits: number; cacheHit: boolean; errorKind: string | null; requestId: number | null }[];
 }
@@ -71,6 +74,8 @@ export interface SearchUsageSummary {
 /** گزارش مصرف: امروز و ماه تقویمی (به وقت تهران)، از تاریخ شروع شمارش، تفکیک کاربرد، و آخرین جست‌وجوها. */
 export async function searchUsageSummary(deps: AppDeps): Promise<SearchUsageSummary> {
   const { db } = deps;
+  const provider = String(await readSetting(deps.db, "discovery.webSearchProvider"));
+  const balance = provider === "serper" ? await serperBalance(deps) : null;
   const { cap, from } = await searchBudget(deps);
   const used = await creditsUsed(db, from);
   const [t] = await db.execute<{ today: string; month: string }>(sql`
@@ -83,7 +88,7 @@ export async function searchUsageSummary(deps: AppDeps): Promise<SearchUsageSumm
   const recent = await db.select().from(searchUsage).orderBy(desc(searchUsage.at)).limit(15);
   return {
     used, cap, from: from ? from.toISOString() : null, pct: cap ? Math.min(100, Math.round((used / cap) * 100)) : null,
-    today: Number(t?.today ?? 0), month: Number(t?.month ?? 0),
+    today: Number(t?.today ?? 0), month: Number(t?.month ?? 0), provider, balance,
     byPurpose: by.map((r) => ({ purpose: r.purpose, searches: r.searches, credits: Number(r.credits) })),
     recent: recent.map((r) => ({
       at: r.at.toISOString(), purpose: r.purpose, provider: r.provider, query: r.query, ok: r.ok, credits: r.credits,

@@ -411,3 +411,51 @@ export function discoveryPrimaryStopText(job: ShortageProgressView): string | nu
   if (job.partialReason) return job.partialReason;
   return null;
 }
+
+/** علت کوتاه برای خط «… متوقف شد چون …» در کارت کشف */
+function inlineStopReason(job: ShortageJobView, outcome: JobOutcome | undefined, stop: DiscoveryStopCode): string | null {
+  switch (stop) {
+    case "search_credit":
+      return "سقف اعتبار جست‌وجوی وب پر شد";
+    case "budget":
+      return "سقف بودجهٔ هوش مصنوعی که پیش از شروع پذیرفتید پر شد";
+    case "deadline":
+    case "time_reserve":
+      return "مهلت کلی کشف تمام شد";
+    case "round_cap":
+      return "به سقف دورهای جست‌وجوی تکمیلی رسیدیم";
+    case "yield_collapsed":
+      return "چند دور پیاپی نتیجهٔ تازهٔ قابل‌ذخیره نیاورد";
+    case "no_paths":
+      return "عبارت یا صفحهٔ جدیدی برای ادامه نماند";
+    case "provider_error":
+      return "یکی از سرویس‌های جست‌وجو خطا داد";
+    case "save_error":
+      return "ذخیرهٔ بخشی از کاندیداها ناموفق بود";
+    case "cancelled":
+    case "user_cancel":
+      return "کشف توسط کاربر متوقف شد";
+    case "failed":
+      return "اجرای کشف با خطا تمام شد";
+    case "target_met":
+      return null;
+    case "legacy_unknown":
+    default: {
+      const legacy = outcome?.shortageReason ?? readJobProgress(job)?.adaptive?.stopMessage ?? discoveryPrimaryStopText(job);
+      if (!legacy) return null;
+      return legacy.split("؛")[0]!.replace(/\.$/, "").trim();
+    }
+  }
+}
+
+/** یک خط برای `<summary>` کارت هشدار کشف — علت توقف حتی وقتی جزئیات بسته است دیده می‌شود. */
+export function discoveryInlineStopSummary(job: ShortageJobView, liveQueuedTotal?: number | null): string | null {
+  const quota = discoveryQuotaFromJob(job, liveQueuedTotal);
+  if (!quota || quota.gap <= 0) return null;
+  const prog = readJobProgress(job);
+  const outcome = prog?.outcome ?? job.progress?.outcome;
+  const reason = inlineStopReason(job, outcome, resolveStopCode(job, outcome));
+  const { queuedTotal: saved, requested, gap } = quota;
+  const base = `${faNum(saved)} سایت از ${faNum(requested)} ذخیره شد. جست‌وجو برای ${faNum(gap)} سایت دیگر متوقف شد`;
+  return reason ? `${base} چون ${reason}.` : `${base}.`;
+}
