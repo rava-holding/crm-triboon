@@ -477,15 +477,17 @@ export function Field({ label, error, hint, tip, required, optional, children }:
 }
 
 /** فیلد مبلغ: واحد داخل کادر است نه در برچسب. با onPick، حین تایپ مبلغ‌های پیشنهادی (عدد × ۱۰^k) مثل دیوار نشان داده می‌شود. */
-export function MoneyInput({ className = "", suffix = "تومان", onPick, ...rest }: InputHTMLAttributes<HTMLInputElement> & { suffix?: string; onPick?: (digits: string) => void }) {
-  const typed = onPick ? parseToman(String(rest.value ?? "")) : 0;
+export function MoneyInput({ className = "", suffix = "تومان", onPick, showWords, ...rest }: InputHTMLAttributes<HTMLInputElement> & { suffix?: string; onPick?: (digits: string) => void; showWords?: boolean }) {
+  const typed = parseToman(String(rest.value ?? ""));
   const options = onPick ? suggestAmounts(typed) : [];
+  const words = showWords && typed > 0 ? fmtAmountWords(typed) : null;
   return (
     <div>
       <div className="relative">
-        <input inputMode="numeric" dir="ltr" {...rest} className={`field pr-16 text-left ${className}`} />
+        <input inputMode="numeric" dir="ltr" {...rest} className={`field pr-16 text-left tabular-nums ${className}`} />
         <span className="pointer-events-none absolute inset-y-0 right-4 flex items-center text-[11.5px] font-extrabold text-mist">{suffix}</span>
       </div>
+      {words && <p className="mt-1.5 text-[10.5px] font-extrabold text-growth-deep">{words}</p>}
       {onPick && options.length > 0 && (
         <div className="mt-2" aria-label="مبلغ‌های پیشنهادی">
           <p className="mb-1.5 text-[10.5px] font-extrabold text-mist">مبلغ را انتخاب کنید</p>

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { can, homePath } from "./roles";
 import { settingByKey, SETTINGS, validateSettingValue } from "./settings";
-import { fmtInput, parseToman } from "./format";
+import { fmtInput, fmtInputLatin, parseToman } from "./format";
 
 describe("settings registry", () => {
   it("has unique keys", () => {
@@ -55,5 +55,10 @@ describe("money input", () => {
     expect(fmtInput("12500000")).toBe("۱۲٬۵۰۰٬۰۰۰");
     expect(parseToman("۱۲٬۵۰۰٬۰۰۰")).toBe(12_500_000);
     expect(parseToman("")).toBe(0);
+  });
+  it("formats latin money input with dots and normalizes Persian digits", () => {
+    expect(fmtInputLatin("12500000")).toBe("12.500.000");
+    expect(fmtInputLatin("۲٬۰۰۰٬۰۰۰")).toBe("2.000.000");
+    expect(parseToman("2.000.000")).toBe(2_000_000);
   });
 });
