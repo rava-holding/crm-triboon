@@ -55,6 +55,7 @@ import { sourceLabel } from "../lib/scoring";
 import { readModelPrefs, writeModelPrefs, type ModelPrefs } from "../lib/modelPrefs";
 import { syncQueryUsageToPhraseList } from "../lib/query-usage-display";
 import { useCan, useMe } from "../lib/auth";
+import { SerperCreditsPanel, type SerperUsageSummary } from "./SerperCreditsPanel";
 import { DiscoveryStage, useDemoJob } from "./DiscoveryStage";
 import { DiscoveryBulkSeoDialog, type BulkSeoTarget } from "./DiscoveryBulkSeoDialog";
 import { bulkSeoAttentionHint } from "./analysisFeedback";
@@ -1866,6 +1867,13 @@ function WebDiscovery({
   const hideDiscoverBtn = !!(running && (job?.progress || demoJob));
   const showStage = !!(demoJob || job?.progress);
   const onDiscover = () => (agentMode ? start.mutate({ force: false }) : prepare.mutate());
+  const canViewSerper = useCan()("settings.view");
+  const serperUsage = useQuery({
+    queryKey: ["search-usage"],
+    queryFn: () => api<SerperUsageSummary>("/integrations/search/usage"),
+    enabled: canViewSerper,
+    staleTime: 60_000,
+  });
   const autoOnce = useRef(false);
   useEffect(() => {
     if (!autoPrepare || autoOnce.current || q.isPending) return;
@@ -1892,6 +1900,9 @@ function WebDiscovery({
           <button type="button" onClick={() => cancelTask.mutate()} disabled={cancelTask.isPending} className="shrink-0 px-2 py-1.5 text-[11px] font-black text-rose-deep">{waiting ? "لغو وظیفه" : "لغو"}</button>
         )}
       </header>
+      {canViewSerper && serperUsage.data && serperUsage.data.provider !== "none" && (
+        <SerperCreditsPanel data={serperUsage.data} compact />
+      )}
       <DiscoveryHistoryPanel
         history={jobHistory ?? []}
         activeOwners={activeOwners ?? []}

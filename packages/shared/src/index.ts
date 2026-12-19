@@ -57,6 +57,7 @@ export * from "./professional-sales-brief";
 export * from "./discovery-analysis-mode";
 export * from "./discovery-seo-supplement-flags";
 export * from "./discovery-seo-policy";
+export * from "./discovery-serper-policy";
 export * from "./discovery-candidate-name";
 export * from "./discovery-domain-quality";
 export * from "./seo-panel-ai-review";
