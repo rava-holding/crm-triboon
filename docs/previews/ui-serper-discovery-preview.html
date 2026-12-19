@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>پیش‌نمایش UI — اعتبار Serper و کارت توقف کشف</title>
+  <link href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;700;800;900&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --panel: #ffffff;
+      --surface: #e6eef3;
+      --mist: #5b6472;
+      --navy: #004557;
+      --navy-deep: #003544;
+      --growth: #007d6b;
+      --growth-deep: #006b5c;
+      --gold: #f59e0b;
+      --gold-deep: #a35004;
+      --rose-soft: #e11d48;
+      --rose-deep: #be123c;
+      --mint: #c8193f;
+      --radius: 16px;
+    }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: "Vazirmatn", system-ui, sans-serif;
+    background: linear-gradient(165deg, #f0f4f7 0%, #e6eef3 100%);
+    color: var(--navy);
+    line-height: 1.6;
+  }
+  .wrap { max-width: 820px; margin: 0 auto; padding: 24px 16px 48px; }
+  h1 { font-size: 1.15rem; font-weight: 900; color: var(--navy-deep); margin: 0 0 6px; }
+  .lead { font-size: 0.8rem; font-weight: 700; color: var(--mist); margin: 0 0 20px; }
+  .tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 20px; }
+  .tabs button {
+    font-family: inherit; font-size: 0.72rem; font-weight: 800;
+    padding: 8px 14px; border-radius: 999px; border: 1px solid rgba(0,69,87,.12);
+    background: var(--panel); color: var(--navy); cursor: pointer;
+  }
+  .tabs button[aria-pressed="true"] { background: var(--mint); color: #fff; border-color: transparent; }
+  .scene { display: none; }
+  .scene.active { display: block; }
+  .glass {
+    background: rgba(255,255,255,.72);
+    backdrop-filter: blur(8px);
+    border-radius: 24px;
+    padding: 20px;
+    margin-bottom: 20px;
+    border: 1px solid rgba(0,69,87,.06);
+  }
+  .section-title { font-size: 0.88rem; font-weight: 900; color: var(--navy-deep); margin: 0 0 12px; }
+  .context { font-size: 0.65rem; font-weight: 800; color: var(--mist); margin-bottom: 10px; }
+
+  /* —— SerperCreditsPanel —— */
+  .credits-panel {
+    border-radius: 14px;
+    border: 1px solid rgba(0,69,87,.08);
+    background: rgba(230,238,243,.45);
+    padding: 14px;
+  }
+  .credits-panel.compact { padding: 10px; }
+  .panel-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
+  .panel-head h5 { margin: 0; font-size: 0.75rem; font-weight: 900; color: var(--navy-deep); }
+  .pill { font-size: 0.62rem; font-weight: 800; padding: 2px 8px; border-radius: 999px; background: rgba(0,69,87,.06); color: var(--mist); }
+  .grid2 { display: grid; gap: 12px; }
+  @media (min-width: 560px) { .grid2 { grid-template-columns: 1fr 1fr; } .credits-panel.compact .grid2 { grid-template-columns: 1fr; } }
+  .card {
+    border-radius: 10px;
+    border: 1px solid rgba(0,69,87,.06);
+    background: rgba(255,255,255,.55);
+    padding: 12px;
+  }
+  .card-label { font-size: 0.62rem; font-weight: 900; color: var(--mist); margin: 0; }
+  .card-hint { font-size: 0.66rem; font-weight: 700; color: var(--navy); margin: 4px 0 0; }
+  .wallet-num { font-size: 1.15rem; font-weight: 900; margin: 8px 0 0; direction: ltr; text-align: right; font-variant-numeric: tabular-nums; }
+  .wallet-num.ok { color: var(--growth-deep); }
+  .wallet-num.bad { color: var(--rose-deep); }
+  .wallet-num.unk { color: var(--mist); }
+  .warn { font-size: 0.66rem; font-weight: 800; margin: 8px 0 0; }
+  .warn.rose { color: var(--rose-soft); }
+  .warn.gold { color: var(--gold-deep); }
+  .cap-num { font-size: 0.88rem; font-weight: 900; margin: 8px 0 0; }
+  .cap-num .dim { color: var(--mist); font-weight: 700; }
+  .bar { height: 8px; border-radius: 999px; background: rgba(0,69,87,.1); margin-top: 8px; overflow: hidden; }
+  .bar > i { display: block; height: 100%; border-radius: inherit; transition: width .3s; }
+  .bar .mint { background: var(--mint); }
+  .bar .gold { background: var(--gold); }
+  .bar .rose { background: var(--rose-soft); }
+  .btn-ghost {
+    font-family: inherit; font-size: 0.66rem; font-weight: 800;
+    margin-top: 8px; padding: 6px 12px; border-radius: 10px;
+    border: 1px solid rgba(0,69,87,.15); background: transparent; color: var(--navy); cursor: pointer;
+  }
+  .footer-stats { margin-top: 12px; padding-top: 10px; border-top: 1px solid rgba(0,69,87,.06); font-size: 0.62rem; font-weight: 700; color: var(--mist); }
+
+  /* —— SEO tool card shell —— */
+  .tool-card {
+    border-radius: 16px;
+    border: 1px solid rgba(0,69,87,.08);
+    background: rgba(255,255,255,.6);
+    padding: 16px;
+    box-shadow: 0 1px 0 rgba(255,255,255,.8) inset;
+  }
+  .tool-card h4 { margin: 0; font-size: 0.82rem; font-weight: 900; }
+  .tool-card .purpose { font-size: 0.66rem; font-weight: 700; color: var(--mist); margin-top: 4px; }
+  .badges { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  .badge { font-size: 0.58rem; font-weight: 800; padding: 3px 8px; border-radius: 999px; }
+  .badge.growth { background: rgba(0,125,107,.12); color: var(--growth-deep); }
+  .badge.navy { background: rgba(0,69,87,.08); color: var(--navy); }
+
+  /* —— Discovery failure details —— */
+  details.discovery-warn {
+    border-radius: 12px;
+    background: rgba(245,158,11,.1);
+    padding: 10px 14px;
+    font-size: 0.72rem;
+    font-weight: 700;
+    color: var(--gold-deep);
+    line-height: 1.75;
+  }
+  details.discovery-warn summary { cursor: pointer; font-weight: 900; }
+  details.discovery-warn p { margin: 6px 0 0; }
+  details.discovery-warn .sources { margin-top: 8px; padding-top: 8px; border-top: 1px solid rgba(245,158,11,.25); }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>پیش‌نمایش UI (آرتifact محلی — هنوز دیپلوی نشده)</h1>
+    <p class="lead">سه سناریو برای بررسی متن و چیدمان. فایل: <code dir="ltr">docs/previews/ui-serper-discovery-preview.html</code></p>
+
+    <div class="tabs" role="tablist">
+      <button type="button" role="tab" aria-pressed="true" data-scene="prod">وضعیت فعلی پروداکشن (−۳)</button>
+      <button type="button" role="tab" aria-pressed="false" data-scene="charged">بعد از شارژ Serper</button>
+      <button type="button" role="tab" aria-pressed="false" data-scene="cap">سقف داخلی پر</button>
+    </div>
+
+    <!-- پروداکشن -->
+    <div id="scene-prod" class="scene active">
+      <form class="glass" onsubmit="return false">
+        <p class="context">تنظیمات → کشف</p>
+        <p class="section-title">کارت SerperCreditsPanel (نسخهٔ کامل)</p>
+        <div class="credits-panel" data-panel="full"></div>
+      </form>
+      <form class="glass">
+        <p class="context">مرکز ابزار SEO → Serper / جست‌وجوی وب</p>
+        <div class="tool-card">
+          <h4>Serper / جست‌وجوی وب</h4>
+          <p class="purpose">بک‌لینک، رپورتاژ و SERP — همان کلید تنظیمات کشف</p>
+          <div class="badges">
+            <span class="badge growth">روشن</span>
+            <span class="badge growth">متصل</span>
+            <span class="badge navy">اعتبار</span>
+          </div>
+          <div style="margin-top:12px" class="credits-panel compact" data-panel="compact"></div>
+        </div>
+      </form>
+      <form class="glass">
+        <p class="context">کشف از وب — نیاز لباس مردانه (بهبود کارت زرد)</p>
+        <details class="discovery-warn" open>
+          <summary>۵ سایت از ۱۵ ذخیره شد. جست‌وجو برای ۱۰ سایت دیگر متوقف شد چون سقف اعتبار جست‌وجوی وب پر شد.</summary>
+          <p>سقف اعتبار جست‌وجوی وب در این بازه پر شد. ۵ از ۱۵ در صف است؛ ممکن است هنوز تأمین‌کنندهٔ دیگری در وب باشد که این اجرا به آن نرسید.</p>
+          <p>سقف اعتبار جست‌وجوی وب را در تنظیمات → کشف بررسی کنید یا پس از شارژ Serper دوباره تکمیل کنید.</p>
+          <p>پس از تأمین اعتبار، تکمیل کسری می‌تواند جست‌وجوی تازه مصرف کند.</p>
+          <p>نتایج ذخیره‌شده در دسترس‌اند.</p>
+          <div class="sources">
+            <p style="font-weight:900;margin:0 0 4px">برخی منابع جست‌وجو هم پاسخ کامل ندادند:</p>
+            <p style="margin:0" dir="ltr">gpt-6-luna · پاسخ منبع در زمان مجاز دریافت نشد · ۱۳ ثانیه</p>
+          </div>
+        </details>
+      </form>
+    </div>
+
+    <div id="scene-charged" class="scene"></div>
+    <div id="scene-cap" class="scene"></div>
+  </div>
+
+  <script>
+    const fa = (n) => String(n).replace(/\d/g, (d) => "۰۱۲۳۴۵۶۷۸۹"[d]);
+    const scenarios = {
+      prod: { balance: -3, used: 0, cap: 1500, pct: 0, today: 25, month: 1430, from: "۱۴۰۴/۰۹/۲۹", capFull: false },
+      charged: { balance: 2480, used: 42, cap: 1500, pct: 3, today: 8, month: 120, from: "۱۴۰۴/۰۹/۲۹", capFull: false },
+      cap: { balance: 500, used: 1500, cap: 1500, pct: 100, today: 19, month: 19, from: "۱۴۰۴/۰۹/۲۹", capFull: true },
+    };
+
+    function renderPanel(el, s) {
+      const walletClass = s.balance == null ? "unk" : s.balance <= 0 ? "bad" : "ok";
+      const walletText = s.balance == null ? "نامشخص" : s.balance <= 0
+        ? `${fa(s.balance)} (خالی یا منفی)` : fa(s.balance);
+      const barTone = s.pct >= 100 ? "rose" : s.pct >= 80 ? "gold" : "mint";
+      const compact = el.classList.contains("compact");
+      el.innerHTML = `
+        <div class="panel-head">
+          <h5>اعتبار جست‌وجوی وب</h5>
+          <span class="pill">CRM Triboon</span>
+        </div>
+        <div class="grid2">
+          <div class="card">
+            <p class="card-label">کیف پول Serper (serper.dev)</p>
+            <p class="card-hint">هر جست‌وجوی گوگل ≈ ۱ اعتبار از همین موجودی کم می‌شود.</p>
+            <p class="wallet-num ${walletClass}">${walletText}${s.balance > 0 ? ' <span style="font-size:.7rem;font-weight:800;color:var(--mist)">اعتبار</span>' : ""}</p>
+            ${s.balance <= 0 ? '<p class="warn rose">حساب را در serper.dev شارژ کنید؛ چند دقیقه بعد این عدد به‌روز می‌شود.</p>' : ""}
+          </div>
+          <div class="card">
+            <p class="card-label">سقف ایمنی داخل CRM</p>
+            <p class="card-hint">مستقل از Serper؛ وقتی پر شود جست‌وجوی جدید متوقف می‌شود.</p>
+            <p class="cap-num"><span dir="ltr">${fa(s.used)}</span> <span class="dim">از</span> <span dir="ltr">${fa(s.cap)}</span> <span class="dim" style="font-size:.7rem">اعتبار شمارش‌شده</span></p>
+            <p class="card-hint">از ${s.from}</p>
+            <div class="bar"><i class="${barTone}" style="width:${s.pct}%"></i></div>
+            ${s.capFull ? '<p class="warn gold">سقف داخلی پر است — «شمارش از نو» بزنید یا سقف را در تنظیمات بالا ببرید.</p><button type="button" class="btn-ghost">شمارش داخلی از نو</button>' : ""}
+          </div>
+        </div>
+        ${compact ? "" : `<p class="footer-stats">مصرف ثبت‌شده: امروز ${fa(s.today)} · این ماه ${fa(s.month)} اعتبار</p>`}
+      `;
+    }
+
+    function applyScene(name) {
+      const s = scenarios[name];
+      document.querySelectorAll("[data-panel]").forEach((el) => renderPanel(el, s));
+      document.querySelectorAll(".scene").forEach((sc) => sc.classList.remove("active"));
+      const main = document.getElementById("scene-prod");
+      main.classList.add("active");
+      document.querySelectorAll('.tabs button').forEach((b) => {
+        b.setAttribute("aria-pressed", b.dataset.scene === name ? "true" : "false");
+      });
+    }
+
+    document.querySelectorAll(".tabs button").forEach((btn) => {
+      btn.addEventListener("click", () => applyScene(btn.dataset.scene));
+    });
+    applyScene("prod");
+  </script>
+</body>
+</html>

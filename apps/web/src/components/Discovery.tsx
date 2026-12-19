@@ -39,6 +39,8 @@ import { PRIORITY_LABELS, stageById, isActivePipelineLead, faNum, requestInfoGap
   type SeoOpenPageScoreField,
   type SmartSalesRecommendation,
   type SeoAnalysisPart,
+  discoveryInlineStopSummary,
+  discoveryStopNarrative,
 } from "@triboon/shared";
 import { api, ApiError } from "../lib/api";
 import { DISCOVERY_FEED_PREVIEW_RUNS } from "../lib/discovery-feed-preview";
@@ -1315,8 +1317,9 @@ function FailureCard({ job, onFix, onEditPhrases }: { job: NonNullable<WebState[
   const runs = job.runs ?? [];
   const failed = runs.filter((r) => r.error);
   const found = runs.reduce((n, r) => n + r.found, 0);
-  if (!failed.length && (found > 0 || !runs.length)) return null;
   const outcome = job.progress?.outcome;
+  const inlineSummary = discoveryInlineStopSummary(job);
+  if (!inlineSummary && !failed.length && (found > 0 || !runs.length)) return null;
   const reason = (r: typeof failed[number]) => {
     const label = /timeout|timed out|مهلت/i.test(r.error ?? "") ? "پاسخ منبع در زمان مجاز دریافت نشد" : failReason(r.error!);
     return label + (r.ms ? " · " + faNum(Math.ceil(r.ms / 1000)) + " ثانیه" : "");
@@ -1327,14 +1330,22 @@ function FailureCard({ job, onFix, onEditPhrases }: { job: NonNullable<WebState[
       {failed.map(r => <p key={r.source}>{sourceLabel(r.source)} · {reason(r)}</p>)}
     </details> : null;
   }
-  if (job.status === "done" && outcome && outcome.saved > 0 && outcome.saved < outcome.requested
-      && failed.length && failed.every(r => /timeout|timed out|مهلت/i.test(r.error ?? ""))) {
+  if (job.status === "done" && inlineSummary) {
+    const narrative = discoveryStopNarrative(job);
     return <details className="rounded-xl bg-gold/10 px-4 py-2 text-xs leading-6 text-gold-deep">
-      <summary className="cursor-pointer">
-        {faNum(outcome.saved)} سایت از {faNum(outcome.requested)} ذخیره شد. برای {faNum(outcome.requested - outcome.saved)} سایت باقی‌مانده نتیجهٔ تازه و قابل قبول پیدا نشد.
-      </summary>
-      <p>پاسخ برخی جست‌وجوها به‌موقع نرسید. نتایج ذخیره‌شده در دسترس‌اند.</p>
-      {failed.map(r => <p key={r.source}>{sourceLabel(r.source)} · {reason(r)}</p>)}
+      <summary className="cursor-pointer font-extrabold">{inlineSummary}</summary>
+      <p>{narrative.detail}</p>
+      {outcome?.stopCode === "search_credit" && (
+        <p>سقف اعتبار جست‌وجوی وب را در تنظیمات → کشف بررسی کنید یا پس از شارژ Serper دوباره تکمیل کنید.</p>
+      )}
+      {narrative.hint && <p>{narrative.hint}</p>}
+      <p>نتایج ذخیره‌شده در دسترس‌اند.</p>
+      {failed.length > 0 && (
+        <div className="mt-1 space-y-0.5 border-t border-gold/25 pt-2">
+          <p className="font-extrabold">برخی منابع جست‌وجو هم پاسخ کامل ندادند:</p>
+          {failed.map((r) => <p key={r.source}>{sourceLabel(r.source)} · {reason(r)}</p>)}
+        </div>
+      )}
     </details>;
   }
   const aiFailed = failed.some((r) => r.source.startsWith("ai:"));

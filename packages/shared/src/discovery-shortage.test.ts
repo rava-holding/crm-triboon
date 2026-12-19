@@ -4,6 +4,7 @@ import {
   discoveryOpsSummaryFromTelemetry,
   discoveryOutcomeFull,
   discoveryQuotaFromOutcome,
+  discoveryInlineStopSummary,
   discoveryStopNarrative,
   shouldAutoOpenShortageModal,
   type ShortageJobView,
@@ -94,6 +95,25 @@ describe("discovery shortage quota", () => {
     expect(s.searchPhrasesSupplement).toBeUndefined();
     expect(s.duplicates).toBe(2);
     expect(s.rejects).toHaveLength(2);
+  });
+
+  it("inline stop summary names search credit cap (not only source timeout)", () => {
+    const j = job({
+      id: 5,
+      status: "done",
+      progress: {
+        outcome: {
+          requested: 15,
+          saved: 5,
+          shortageReason: "سقف اعتبار جست‌وجوی وب پر شد؛ احتمالاً هنوز تأمین‌کنندهٔ دیگری در وب باشد",
+          stopCode: "search_credit",
+          telemetry: { gap: 10, priorQueued: 0, savedThisRun: 5, uniqueDomains: 5, rawHits: 93, qualified: 5, reject: emptyDiscoveryRejectStats(), searchPhrasesMain: 19, searchPhrasesSupplement: 0, searchPagesExtra: 1 },
+        },
+      } as never,
+    });
+    expect(discoveryInlineStopSummary(j)).toBe(
+      "۵ سایت از ۱۵ ذخیره شد. جست‌وجو برای ۱۰ سایت دیگر متوقف شد چون سقف اعتبار جست‌وجوی وب پر شد.",
+    );
   });
 
   it("budget stop allows fill gap with caution (not permanent block)", () => {

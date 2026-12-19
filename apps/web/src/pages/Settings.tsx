@@ -14,6 +14,7 @@ import { ListsTab } from "./ListsTab";
 import { RulesTab, SchemesTab } from "./CommissionSettings";
 import { McpTab } from "./McpSettings";
 import { AiProviders } from "../components/AiProviders";
+import { SerperCreditsPanel, type SerperUsageSummary } from "../components/SerperCreditsPanel";
 import { SeoToolHub } from "../components/SeoToolHub";
 import { ScoringTab } from "./ScoringSettings";
 import { CatalogTab } from "./CatalogSettings";
@@ -398,6 +399,7 @@ function GeneralTab({ query = "", quiet = false, only, skip }: { query?: string;
             {sec === "ai" && showCards(sec, "ارائه‌دهنده سفارشی api openai starimg کلید فعال") && <AiProviders editable={editable} />}
             {sec === "discovery" && showCards(sec, "تست اتصال جست‌وجو مصرف اعتبار سقف سرپر serper") && (
               <>
+              <SearchCreditsSnapshot editable={editable} />
               <SearchTest editable={editable} provider={String(q.data.find((x) => x.def.key === "discovery.webSearchProvider")?.value ?? "none")} keySet={!!q.data.find((x) => x.def.key === "discovery.webSearchKey")?.isSet} />
               <SearchUsageReport editable={editable} />
               </>
@@ -498,17 +500,40 @@ function AiUsageReport() {
   );
 }
 
-type SearchUsageDto = {
-  used: number; cap: number; from: string | null; pct: number | null; today: number; month: number; provider: string; balance: number | null;
+type SearchUsageDto = SerperUsageSummary & {
   byPurpose: { purpose: string; searches: number; credits: number }[];
   recent: { at: string; purpose: string; provider: string; query: string; ok: boolean; credits: number; requestId: number | null }[];
 };
 const SEARCH_PURPOSE_FA: Record<string, string> = { seo: "بررسی بک‌لینک", discovery: "کشف", test: "تست اتصال" };
+
+/** موجودی Serper و سقف شمارش داخلی — همیشه در تب کشف دیده می‌شود. */
+function SearchCreditsSnapshot({ editable }: { editable: boolean }) {
+  const qc = useQueryClient();
+  const q = useQuery({ queryKey: ["search-usage"], queryFn: () => api<SearchUsageDto>("/integrations/search/usage"), staleTime: 60_000 });
+  const reset = useMutation({
+    mutationFn: () => api("/settings/discovery.searchCreditsFrom", { method: "PUT", body: { value: new Date().toISOString() } }),
+    onSuccess: () => { void qc.invalidateQueries({ queryKey: ["search-usage"] }); void qc.invalidateQueries({ queryKey: ["settings"] }); },
+  });
+  const r = q.data;
+  if (q.isPending) return <div className="rounded-2xl bg-surface/50 p-3 text-[11px] font-bold text-mist">در حال خواندن اعتبار Serper…</div>;
+  if (q.isError || !r || r.provider === "none") return null;
+  return (
+    <div className="rounded-2xl bg-surface/50 p-3">
+      <SerperCreditsPanel
+        data={r}
+        editable={editable}
+        onResetInternalCount={() => reset.mutate()}
+        resetPending={reset.isPending}
+      />
+    </div>
+  );
+}
+
 /** مصرف اعتبار جست‌وجوی وب (Serper/SerpAPI): شمارش داخلی، سقف قابل تغییر و موجودی خود سرویس اگر در دسترس باشد. */
 function SearchUsageReport({ editable }: { editable: boolean }) {
   const [open, setOpen] = useState(false);
   const qc = useQueryClient();
-  const q = useQuery({ queryKey: ["search-usage"], queryFn: () => api<SearchUsageDto>("/integrations/search/usage"), enabled: open });
+  const q = useQuery({ queryKey: ["search-usage"], queryFn: () => api<SearchUsageDto>("/integrations/search/usage"), staleTime: 60_000 });
   const reset = useMutation({
     mutationFn: () => api("/settings/discovery.searchCreditsFrom", { method: "PUT", body: { value: new Date().toISOString() } }),
     onSuccess: () => { void qc.invalidateQueries({ queryKey: ["search-usage"] }); void qc.invalidateQueries({ queryKey: ["settings"] }); },
@@ -566,7 +591,11 @@ type SearchTestResult = { ok: boolean; message: string; engines: { name: string;
  * تا لازم نباشد کاربر حدس بزند کلید درست است یا نه. هر تست یک جست‌وجو برای هر موتور خرج دارد.
  */
 function SearchTest({ editable, provider, keySet }: { editable: boolean; provider: string; keySet: boolean }) {
-  const test = useMutation({ mutationFn: () => api<SearchTestResult>("/integrations/search/test", { method: "POST" }) });
+  const qc = useQueryClient();
+  const test = useMutation({
+    mutationFn: () => api<SearchTestResult>("/integrations/search/test", { method: "POST" }),
+    onSettled: () => { void qc.invalidateQueries({ queryKey: ["search-usage"] }); },
+  });
   const sig = `${provider}|${keySet}`;
   const first = useRef(true);
   useEffect(() => {
@@ -677,6 +706,7 @@ function SettingRow({ setting, editable }: { setting: SettingDto; editable: bool
     onSuccess: () => {
       if (def.type === "secret") setValue("");
       qc.invalidateQueries({ queryKey: ["settings"] });
+      if (def.key === "discovery.webSearchKey" || def.key === "discovery.webSearchProvider") void qc.invalidateQueries({ queryKey: ["search-usage"] });
       toast(`«${def.label}» ذخیره شد`, "success");
     },
   });

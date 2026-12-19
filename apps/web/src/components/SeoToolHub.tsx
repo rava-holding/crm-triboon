@@ -28,6 +28,7 @@ import {
 import { api, ApiError } from "../lib/api";
 import { useApp } from "../lib/store";
 import { Switch } from "./controls";
+import { SerperCreditsPanel, type SerperUsageSummary } from "./SerperCreditsPanel";
 
 type ConnectionState = "ok" | "needs_key" | "error" | "untested";
 type ReadinessState = "ready" | "not_ready";
@@ -56,15 +57,7 @@ type HubTool = {
   lastErrorMessage: string | null;
 };
 
-type SearchUsage = {
-  used: number;
-  cap: number;
-  from: string | null;
-  today: number;
-  month: number;
-  /** موجودی زندهٔ اکانت Serper (GET /account) */
-  balance: number | null;
-};
+type SearchUsage = SerperUsageSummary;
 
 type HubDto = {
   registry: SeoToolRegistryState;
@@ -355,26 +348,9 @@ function ToolCard({
       )}
 
       {isSerper && searchUsage && (
-        <dl className="mt-3 grid grid-cols-2 gap-x-3 gap-y-1 rounded-xl border border-navy/6 bg-surface/40 p-3 text-[10px] font-bold text-navy">
-          <dt className="text-mist">ارائه‌دهنده</dt>
-          <dd>{searchProvider || "—"}</dd>
-          <dt className="text-mist">امروز (اعتبار)</dt>
-          <dd>{faNum(searchUsage.today)}</dd>
-          <dt className="text-mist">این ماه</dt>
-          <dd>{faNum(searchUsage.month)}</dd>
-          <dt className="text-mist">موجودی Serper</dt>
-          <dd className="font-black text-growth-deep">
-            {searchUsage.balance != null ? faNum(searchUsage.balance) : "—"}
-          </dd>
-          {searchUsage.cap > 0 && (
-            <>
-              <dt className="text-mist">سقف داخلی تریبون</dt>
-              <dd>
-                {faNum(searchUsage.used)} / {faNum(searchUsage.cap)}
-              </dd>
-            </>
-          )}
-        </dl>
+        <div className="mt-3">
+          <SerperCreditsPanel data={{ ...searchUsage, provider: searchProvider || searchUsage.provider }} compact />
+        </div>
       )}
 
       {secretKey && <CardSecretKey setting={settingByKey.get(secretKey)} editable={editable} helpUrl={tool.keyHelpUrl} />}
@@ -574,7 +550,8 @@ export function SeoToolHub({ editable }: { editable: boolean }) {
       }),
     onSuccess: (res, { id }) => {
       setTestMsg({ id, ok: res.ok, message: res.message });
-      qc.invalidateQueries({ queryKey: ["seo-tools-hub"] });
+      void qc.invalidateQueries({ queryKey: ["seo-tools-hub"] });
+      void qc.invalidateQueries({ queryKey: ["search-usage"] });
     },
   });
 
