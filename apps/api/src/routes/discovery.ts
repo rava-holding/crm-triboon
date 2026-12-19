@@ -1,7 +1,7 @@
-import { reviewDirectoryEvidence } from "@triboon/shared";
+import { reviewDirectoryEvidence, discoveryMaxResultsForbidden, DISCOVERY_MIN_RESULTS_ADMIN_ONLY } from "@triboon/shared";
 import { assertRequestAccess, guardRequest, leadScope, requestScope } from "../auth/request-scope";
 import { supplierBrand, scoresForSupplierCard, stampAnalysisExecutionOnRun } from "@triboon/shared";
-import { searchCreditsEstimate } from "../discovery/search-usage";
+import { searchCreditsEstimate, SERPER_FUEL_BLOCK_MESSAGE } from "../discovery/search-usage";
 import { plannedSearchCredits } from "../discovery/search-cost-plan";
 import { Hono } from "hono";
 import { and, desc, eq, inArray, isNotNull, or, sql } from "drizzle-orm";
@@ -61,7 +61,7 @@ import { estimateDiscovery, dailyCapRemainingUsd } from "../discovery/estimate";
 import { generateQuestions } from "../discovery/clarify";
 import { aiConfig, queryModelOverride } from "../ai/llm";
 import { providerModel, roleForPurpose } from "../ai/providers";
-import type { ScoringConfig } from "@triboon/shared";
+import type { DiscoveryAnalysisExecution, ScoringConfig } from "@triboon/shared";
 
 /** مدل مرحلهٔ آماده‌سازی (عبارت‌ها و سوال‌های روشن‌ساز) که کاربر کنار دکمهٔ پیشنهاد انتخاب کرده؛ خالی = تنظیمات سیستم. روی جست‌وجوی فروشگاه و امتیازدهی اثری ندارد. */
 const QueryModel = z.string().trim().regex(/^[\w.\-:/@]{3,100}$/).optional();
@@ -84,6 +84,31 @@ async function assertUsableSources(deps: AppDeps, cfg: ScoringConfig) {
   fail(409, cfg.sources.ai && !cfg.sources.aiModels.length
     ? "جست‌وجوی هوش مصنوعی روشن است ولی مدلی انتخاب نشده؛ در «سفارشی‌سازی» مدل انتخاب کنید"
     : "هیچ منبع آماده‌ای برای کشف نیست؛ کلید و مدل هوش مصنوعی را در تنظیمات وارد کنید یا یک منبع دیگر را روشن کنید");
+}
+
+function assertDiscoveryMaxResults(role: string, maxResults: number) {
+  if (discoveryMaxResultsForbidden(role, maxResults)) {
+    fail(403, `تعداد کمتر از ${DISCOVERY_MIN_RESULTS_ADMIN_ONLY} سایت فقط برای مدیر سیستم مجاز است`);
+  }
+}
+
+async function assertSerperFuelForCfg(
+  deps: AppDeps,
+  cfg: ScoringConfig,
+  role: string,
+  googlePhrases: number,
+  exec: DiscoveryAnalysisExecution | null,
+) {
+  const credits = await searchCreditsEstimate(deps, plannedSearchCredits({
+    googleSource: !!cfg.sources.google,
+    googlePhrases,
+    maxResults: cfg.maxResults,
+    exec,
+    openPageRankConfigured: !!(await readSecret(deps, "seo.openPageRankKey")),
+    includeAutomaticSeo: true,
+    analysisMode: cfg.discoveryRun?.analysisMode ?? exec?.mode ?? null,
+  }), { googleSource: !!cfg.sources.google, userRole: role });
+  if (credits?.serperBlockedForUser) fail(409, SERPER_FUEL_BLOCK_MESSAGE);
 }
 
 /** نیاز بسته یا آرشیوشده کشف نمی‌خواهد. */
@@ -197,8 +222,20 @@ export function discoveryRoutes(deps: AppDeps) {
         runCfg = await prepareDiscoveryJobSnapshot(deps, await applyDiscoverySourceDefaults(deps, merged, overrides));
       }
       await assertUsableSources(deps, runCfg);
+      assertDiscoveryMaxResults(c.var.user.role, runCfg.maxResults);
       if (confirmedQueries) forQuery.searchQueries = cleanQueries(confirmedQueries);
-      const seedQueries = resolveQueries(forQuery);
+      const seedForFuel = resolveQueries(forQuery);
+      const shownExecStart = analysisExecutionClampPaidSeo(runCfg.discoveryRun?.analysisExecution) ?? runCfg.discoveryRun?.analysisExecution ?? null;
+      const reachOnStart = !!(await readSetting(db, "reach.enabled"));
+      const queryUsageFuel = buildQueryUsagePlan(seedForFuel, [...seedForFuel, ...runCfg.extraQueries], forQuery, {
+        torob: !!runCfg.sources.torob,
+        emalls: !!(runCfg.sources.emalls && (await readSetting(db, "discovery.emallsEnabled"))),
+        google: !!runCfg.sources.google,
+        reach: !!(runCfg.sources.web && reachOnStart),
+        ai: !!(runCfg.sources.ai && runCfg.sources.aiModels.length),
+      });
+      await assertSerperFuelForCfg(deps, runCfg, c.var.user.role, queryUsageFuel.google, shownExecStart ?? null);
+      const seedQueries = seedForFuel;
       const pvStart = (await aiConfig(deps))?.provider ?? null;
       const runModels = pvStart
         ? { scoring: providerModel(pvStart, "main"), profile: providerModel(pvStart, "light") }
@@ -290,6 +327,7 @@ export function discoveryRoutes(deps: AppDeps) {
         cfg = await prepareDiscoveryJobSnapshot(deps, await applyDiscoverySourceDefaults(deps, merged, overrides));
       }
       await assertUsableSources(deps, cfg);
+      assertDiscoveryMaxResults(c.var.user.role, cfg.maxResults);
       const problems = await searchModelProblems(db);
       const plan = await prepareQueries(deps, requestId, forQuery, false, { model: queryModel, prefillOnly: !forQuery.searchQueries.length });
       const questions = plan.specific || reestimateOnly ? null : await generateQuestions(deps, requestId, forQuery, plan.reason, { model: queryModel });
@@ -323,7 +361,9 @@ export function discoveryRoutes(deps: AppDeps) {
           maxResults: cfg.maxResults,
           exec: shownExec,
           openPageRankConfigured: !!(await readSecret(deps, "seo.openPageRankKey")),
-        })),
+          includeAutomaticSeo: true,
+          analysisMode: cfg.discoveryRun?.analysisMode ?? shownExec?.mode ?? null,
+        }), { googleSource: !!cfg.sources.google, userRole: c.var.user.role }),
         // مدل مؤثر هر مرحله (برای نمایش در انتخابگرها) و مدل‌های جست‌وجوی این اجرا
         models: pv ? { query: pvModel("query_gen"), scoring: pvModel("discovery_score"), profile: pvModel("company_profile") } : { query: queryModel ?? (await queryModelOverride(deps)) ?? (await aiConfig(deps))?.model ?? null, scoring: models?.scoring ?? (await aiConfig(deps))?.model ?? null, profile: models?.profile ?? (await queryModelOverride(deps)) ?? (await aiConfig(deps))?.model ?? null },
         searchModels: pv ? (cfg.sources.ai ? [pvModel("ai_search")] : []) : cfg.sources.ai ? cfg.sources.aiModels : [],

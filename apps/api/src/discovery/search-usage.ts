@@ -1,5 +1,5 @@
 import { desc, gte, sql } from "drizzle-orm";
-import { faNum } from "@triboon/shared";
+import { can, faNum, serperFuelBlocked, SERPER_LOW_BALANCE_THRESHOLD, type Role } from "@triboon/shared";
 import type { AppDeps } from "../context";
 import type { Db } from "../db/client";
 import { searchUsage } from "../db/schema";
@@ -123,14 +123,39 @@ export async function serperBalance(deps: AppDeps): Promise<number | null> {
   return value;
 }
 
+export type SearchCreditsEstimateDto = {
+  estimate: number;
+  remaining: number | null;
+  provider: string;
+  discovery: number;
+  offpage: number;
+  visibility: number;
+  brand: number;
+  retry: number;
+  providerBalance: number | null;
+  lowBalanceThreshold: number;
+  serperBlockedForUser: boolean;
+};
+
 /** تخمین اعتبار Serper همین اجرا: عبارت‌های گوگل به‌علاوهٔ آف‌پیج، دیده شدن و یک retry. */
 export async function searchCreditsEstimate(
   deps: AppDeps,
   plan: { serper: number; discovery: number; offpage: number; visibility: number; brand: number; retry: number },
-): Promise<{ estimate: number; remaining: number | null; provider: string; discovery: number; offpage: number; visibility: number; brand: number; retry: number } | null> {
+  opts?: { googleSource?: boolean; userRole?: string },
+): Promise<SearchCreditsEstimateDto | null> {
   const provider = String(await readSetting(deps.db, "discovery.webSearchProvider"));
   if (provider === "none" || plan.serper <= 0) return null;
   const { cap, from } = await searchBudget(deps);
+  const providerBalance = provider === "serper" ? await serperBalance(deps) : null;
+  const role = opts?.userRole;
+  const isAdmin = role != null && can(role as Role, "settings.manage");
+  const serperBlockedForUser = serperFuelBlocked({
+    googleEnabled: opts?.googleSource ?? true,
+    provider,
+    estimate: plan.serper,
+    providerBalance,
+    isAdmin,
+  });
   return {
     estimate: plan.serper,
     discovery: plan.discovery,
@@ -140,5 +165,11 @@ export async function searchCreditsEstimate(
     retry: plan.retry,
     remaining: cap ? Math.max(0, cap - (await creditsUsed(deps.db, from))) : null,
     provider,
+    providerBalance,
+    lowBalanceThreshold: SERPER_LOW_BALANCE_THRESHOLD,
+    serperBlockedForUser,
   };
 }
+
+export const SERPER_FUEL_BLOCK_MESSAGE =
+  "موجودی Serper برای این کشف کافی نیست (یا زیر سقف امنیت است). حساب را در serper.dev شارژ کنید یا مدیر سیستم از طرف شما ادامه دهد.";

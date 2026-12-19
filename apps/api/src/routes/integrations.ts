@@ -115,6 +115,15 @@ export function integrationRoutes(deps: AppDeps) {
     })
 
     .post("/search/test", requirePerm("settings.manage"), async (c) => {
+      const body = (await c.req.json().catch(() => ({}))) as { confirmPaid?: boolean };
+      if (body.confirmPaid !== true) {
+        return c.json({
+          ok: false,
+          engines: [],
+          message: "برای تست زنده حدود ۱ اعتبار Serper مصرف می‌شود؛ دوباره با تأیید بزنید.",
+          needsConfirm: true,
+        });
+      }
       resetSerperBalanceCache();
       type Engine = { name: string; label: string; ok: boolean; message: string; ms?: number; results?: number };
       const engines: Engine[] = [];
@@ -147,7 +156,12 @@ export function integrationRoutes(deps: AppDeps) {
       const ok = engines.some((e) => e.ok);
       const u = await searchUsageSummary(deps);
       const usage = u.cap ? `مصرف: ${u.used} از ${u.cap} اعتبار` : `مصرف: ${u.used} اعتبار`;
-      return c.json({ ok, engines, message: `${ok ? "جست‌وجوی وب کار می‌کند" : "هیچ موتور جست‌وجویی جواب نداد"} — ${usage}` });
+      return c.json({
+        ok,
+        engines,
+        message: `${ok ? "جست‌وجوی وب کار می‌کند" : "هیچ موتور جست‌وجویی جواب نداد"} — ${usage}`,
+        balance: u.balance,
+      });
     })
 
     .post("/ai/test", requirePerm("settings.manage"), async (c) => {

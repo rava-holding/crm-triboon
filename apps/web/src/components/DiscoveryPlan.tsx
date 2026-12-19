@@ -44,7 +44,19 @@ export interface DiscoveryPlanDto {
   queryReason?: string | null;
   queryReasonDetail?: string | null;
   estimate: PlanEstimate | null; dailyCapRemainingUsd: number | null; needsConfirm: boolean;
-  searchCredits?: { estimate: number; remaining: number | null; provider: string; discovery?: number; offpage?: number; visibility?: number; brand?: number; retry?: number } | null;
+  searchCredits?: {
+    estimate: number;
+    remaining: number | null;
+    provider: string;
+    discovery?: number;
+    offpage?: number;
+    visibility?: number;
+    brand?: number;
+    retry?: number;
+    providerBalance?: number | null;
+    lowBalanceThreshold?: number;
+    serperBlockedForUser?: boolean;
+  } | null;
   /** مدل مؤثر هر مرحله و مدل‌های جست‌وجوی همین اجرا */
   models?: { query: string | null; scoring: string | null; profile: string | null }; searchModels?: string[]; /** نتایج وب برای هر جست‌وجو در همین اجرا */ webResults?: number;
   /** مدل‌های جست‌وجوی این اجرا که دفعهٔ قبل از این سرور ۴۰۳ گرفتند */
@@ -273,9 +285,13 @@ function ModeRunPledge({ plan }: { plan: DiscoveryPlanDto }) {
   );
 }
 
+const RESULT_COUNT_OPTIONS_USER = [15, 20, 30, 40] as const;
+
 function CostStep({ plan, focusModels, starting, skippedAll, onClose, onBackToPhrases, onChangeModels, onStart }: { plan: DiscoveryPlanDto; focusModels: boolean; starting: boolean; skippedAll: boolean; onClose: () => void; onBackToPhrases?: () => void; onChangeModels: (patch: ModelsPatch) => Promise<void>; onStart: (acceptedUsd: number | null) => void }) {
   const e = plan.estimate;
   const canConfigure = useCan()("discovery.configure");
+  const isAdmin = useCan()("settings.manage");
+  const resultCountOptions = isAdmin ? ([5, ...RESULT_COUNT_OPTIONS_USER] as const) : RESULT_COUNT_OPTIONS_USER;
   const [modelsOpen, setModelsOpen] = useState(focusModels || !!plan.blockedModels?.length);
   const [recalc, setRecalc] = useState(false);
   /** فقط یک ردیف مدل هم‌زمان باز است */
@@ -298,6 +314,11 @@ function CostStep({ plan, focusModels, starting, skippedAll, onClose, onBackToPh
   const free = !e || e.usdTypical <= 0;
   const overCap = !free && plan.dailyCapRemainingUsd != null && e.usdMax > plan.dailyCapRemainingUsd;
   const creditsOver = plan.searchCredits != null && plan.searchCredits.remaining != null && plan.searchCredits.estimate > plan.searchCredits.remaining;
+  const sc = plan.searchCredits;
+  const serperBlocked = sc?.serperBlockedForUser === true;
+  const serperLow = sc?.providerBalance != null && sc.lowBalanceThreshold != null && sc.providerBalance < sc.lowBalanceThreshold;
+  const serperUnderEstimate = sc?.providerBalance != null && sc.estimate > 0 && sc.providerBalance < sc.estimate;
+  const startBlocked = serperBlocked || !!failed;
   const sources = plan.activeSources ? activeSourceChips(plan.activeSources) : [];
   return (
     <RequestModalLayout
@@ -313,7 +334,7 @@ function CostStep({ plan, focusModels, starting, skippedAll, onClose, onBackToPh
               <ArrowRight size={14} /> ویرایش عبارت‌ها
             </button>
           )}
-          <button type="button" onClick={() => onStart(accepted)} disabled={starting || recalc || !!failed}
+          <button type="button" onClick={() => onStart(accepted)} disabled={starting || recalc || startBlocked}
             className="btn-triboon dark:enabled:hover:bg-rose-700! dark:disabled:bg-surface! dark:disabled:text-mist! dark:disabled:opacity-100! ms-auto min-h-11 flex-wrap gap-2 px-5 py-2 text-[12px] disabled:opacity-60 max-sm:w-full">
             {starting || recalc ? <><Loader2 size={14} className="animate-spin" /> {starting ? "در حال شروع…" : "در حال محاسبه…"}</> : (
               <>تأیید و شروع کشف</>
@@ -328,12 +349,12 @@ function CostStep({ plan, focusModels, starting, skippedAll, onClose, onBackToPh
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h4 className="text-[13px] font-black text-navy-deep">چند سایت جدید پیدا کنیم؟</h4>
           </div>
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-            {[15, 20, 30, 40].map((n) => (
+          <div className={`grid gap-2 ${isAdmin ? "grid-cols-2 sm:grid-cols-5" : "grid-cols-2 sm:grid-cols-4"}`}>
+            {resultCountOptions.map((n) => (
               <button type="button" key={n} aria-pressed={count === n} disabled={recalc || starting}
                 onClick={() => { if (n !== count) void change({ resultCount: n }); }}
                 className={`min-h-10 rounded-xl border text-[12px] font-extrabold transition disabled:opacity-60 ${count === n ? "border-growth bg-growth/10 text-growth-deep ring-1 ring-growth" : "border-navy/12 bg-panel text-navy hover:bg-surface dark:border-navy/25"}`}>
-                {faNum(n)} سایت
+                {n === 5 ? "۵ سایت · آزمایشی" : `${faNum(n)} سایت`}
               </button>
             ))}
           </div>
@@ -344,12 +365,28 @@ function CostStep({ plan, focusModels, starting, skippedAll, onClose, onBackToPh
           {e != null && e.usdTypical > 0 ? (
             <p className="text-navy">برآورد این کشف <b dir="ltr">{fmtUsd(e.usdTypical)}</b></p>
           ) : null}
+          {sc && sc.providerBalance != null ? (
+            <p className={serperLow || serperUnderEstimate ? "text-rose-deep" : "text-navy"}>
+              موجودی Serper <b dir="ltr">{faNum(sc.providerBalance)}</b>
+              {sc.estimate > 0 ? (
+                <>
+                  <span className="text-mist"> · برآورد این کشف </span>
+                  <b dir="ltr">{faNum(sc.estimate)}</b>
+                </>
+              ) : null}
+            </p>
+          ) : null}
           {plan.searchCredits && plan.searchCredits.remaining != null ? (
             <p className={creditsOver ? "text-rose-deep" : "text-navy"}>
-              اعتبار باقی‌ماندهٔ جست‌وجو <b>{faNum(plan.searchCredits.remaining)}</b>
+              سقف داخلی CRM <b>{faNum(plan.searchCredits.remaining)}</b>
               {creditsOver ? " · به سقف می‌رسد" : ""}
             </p>
           ) : null}
+          {serperBlocked && (
+            <p role="alert" className="rounded-lg border border-gold/30 bg-gold/10 px-2 py-1.5 text-[10.5px] font-extrabold leading-5 text-gold-deep">
+              موجودی Serper برای این کشف کافی نیست. serper.dev را شارژ کنید؛ فقط مدیر سیستم می‌تواند با موجودی کم ادامه دهد.
+            </p>
+          )}
           {e?.provider ? <CreditBar p={e.provider} showBar={e.provider.balancePct != null} /> : null}
           {plan.dailyCapRemainingUsd != null && (
             <p className={overCap ? "text-gold-deep" : "text-mist"}>
